@@ -40,7 +40,7 @@ import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selected
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleBarPaint, drawDropLineEnvelopes, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawUpDownBars } from '../shared/line-decorations.js';
 import { drawChartMarker } from '../shared/markers.js';
-import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
+import { appendCurve, leavesPlot, markRect, paintWithin } from '../shared/geometry.js';
 import { seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import { drawCategoryErrorBars } from '../shared/error-bars.js';
 
@@ -317,7 +317,7 @@ export function renderStockChart(
     );
   }
 
-  const valueRows = { x, y: py0, w, h: ph };
+  const valueRows = markRect(r, { x: px0, y: py0, w: pw, h: ph }, dateAxisPlan);
   // CT_StockChart/dropLines uses the same chart-line paint contract as line
   // and area charts. A stock drop line connects the category axis to the
   // envelope of every finite stock value at that category.
@@ -404,7 +404,7 @@ export function renderStockChart(
       if (v == null) continue;
       const cx = toX(ci);
       const cy = toYFor(s)(v);
-      if (leavesPlot(cy, py0, ph)) continue;
+      if (leavesPlot(cy, py0, ph) || leavesPlot(cx, px0, pw)) continue;
       const point = pointOverrides.get(ci);
       if (point?.markerSymbol === 'none' || (point?.markerSymbol == null && s.markerSymbol === 'none')) {
         continue;
@@ -532,7 +532,7 @@ export function renderStockChart(
         const symbol = effectiveMarkerSymbol(
           lineSeries, point, 'circle', seriesMarkersVisible,
         );
-        if (symbol === 'none' || leavesPlot(yOf(value), py0, ph)) continue;
+        if (symbol === 'none' || leavesPlot(yOf(value), py0, ph) || leavesPlot(toX(categoryIndex), px0, pw)) continue;
         drawChartMarker(
           ctx, chart, lineSeries, point, categoryIndex, toX(categoryIndex), yOf(value), symbol,
           point?.markerSize ?? lineSeries.markerSize ?? 5,

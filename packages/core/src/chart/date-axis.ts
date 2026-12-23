@@ -7,11 +7,11 @@ export interface DateCategoryAxisPlan {
   positions: number[];
   /** See {@link dateOrder}. */
   order: readonly number[] | undefined;
-  /** Base units from the first date, which is 1: the x values of trendlines. */
+  /** Base units from the first date, which is 1, as the periods of trendlines count. */
   units: number[];
-  /** Serials of the days that open the dates' base units, the x values of the
-   * equation (PowerPoint control export of days and of months). */
-  equationXs: number[];
+  /** Serial of the day that opens such a unit, in proportion between two of them:
+   * the x value that trendlines are fitted against. */
+  unitSerial: (unit: number) => number;
   /** Position of such an x value, also between and beyond the dates. */
   unitFraction: (unit: number) => number;
   categoryBandFractions: number[];
@@ -54,14 +54,6 @@ function timeUnit(value: string | null | undefined): ChartDateTimeUnit | null {
   return value === 'days' || value === 'months' || value === 'years' ? value : null;
 }
 
-function floorToUnit(date: Date, unit: ChartDateTimeUnit): Date {
-  switch (unit) {
-    case 'years': return new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-    case 'months': return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
-    case 'days': return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  }
-}
-
 function addUnits(date: Date, count: number, unit: ChartDateTimeUnit): Date {
   if (unit === 'days') return new Date(date.getTime() + count * 86_400_000);
   const result = new Date(date.getTime());
@@ -77,6 +69,15 @@ function unitCoordinate(date: Date, unit: ChartDateTimeUnit): number {
     case 'years': return date.getUTCFullYear();
     case 'months': return date.getUTCFullYear() * 12 + date.getUTCMonth();
     case 'days': return Math.floor(date.getTime() / 86_400_000);
+  }
+}
+
+/** The day that opens the unit of a {@link unitCoordinate}. */
+function unitStart(coordinate: number, unit: ChartDateTimeUnit): Date {
+  switch (unit) {
+    case 'years': return new Date(Date.UTC(coordinate, 0, 1));
+    case 'months': return new Date(Date.UTC(Math.floor(coordinate / 12), coordinate % 12, 1));
+    case 'days': return new Date(coordinate * 86_400_000);
   }
 }
 
@@ -247,7 +248,7 @@ export function planDateCategoryAxis(
     step: number | null,
   ): DateCategoryAxisPlan['majorTicks'] => {
     if (step == null) return [];
-    const origin = floorToUnit(excelSerialToUtcDate(tickMinSerial, date1904), baseUnit);
+    const origin = unitStart(coordinate(tickMinSerial), baseUnit);
     let index = 0;
     let tickDate = origin;
     let tickSerial = utcDateToExcelSerial(tickDate, date1904);
@@ -298,10 +299,13 @@ export function planDateCategoryAxis(
   return {
     positions,
     order: dateOrder(options.categories),
-    equationXs: serials.map(serial => utcDateToExcelSerial(
-      floorToUnit(excelSerialToUtcDate(serial, date1904), baseUnit), date1904,
-    )),
     units: coordinates.map(value => value - dataMin + 1),
+    unitSerial: unit => {
+      const whole = Math.floor(unit);
+      const serial = (at: number): number => utcDateToExcelSerial(unitStart(dataMin + at - 1, baseUnit), date1904);
+      const start = serial(whole);
+      return whole === unit ? start : start + (unit - whole) * (serial(whole + 1) - start);
+    },
     unitFraction: unit => coordinateFraction(dataMin + unit - 1),
     categoryBandFractions, majorTicks, minorTicks,
     labelTicks: labelStep === 1 ? majorTicks : majorTicks.filter((_, index) => index % labelStep === 0),

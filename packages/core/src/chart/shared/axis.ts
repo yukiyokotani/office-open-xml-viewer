@@ -1363,17 +1363,21 @@ function wrapMeasuredWords(
       line = token;
       return;
     }
-    // Find each largest fitting code-point prefix by binary search. Measuring
-    // every growing prefix makes a single long unbroken label quadratic.
+    // Find each largest fitting code-point prefix by binary search, in twice the
+    // length of the line before. Measuring every growing prefix, or searching the
+    // whole rest for each line, makes a single long unbroken label quadratic.
     const chars = Array.from(token);
+    const fits = (from: number, to: number): boolean => ctx.measureText(chars.slice(from, to).join('')).width <= maxWidth;
     let start = 0;
+    let reach = 32;
     while (start < chars.length) {
+      while (start + reach < chars.length && fits(start, start + reach)) reach *= 2;
       let low = start + 1;
-      let high = chars.length;
+      let high = Math.min(chars.length, start + reach);
       let end = start + 1; // Always make progress, even if one glyph is wider.
       while (low <= high) {
         const mid = Math.floor((low + high) / 2);
-        if (ctx.measureText(chars.slice(start, mid).join('')).width <= maxWidth) {
+        if (fits(start, mid)) {
           end = mid;
           low = mid + 1;
         } else {
@@ -1381,6 +1385,7 @@ function wrapMeasuredWords(
         }
       }
       const chunk = chars.slice(start, end).join('');
+      reach = Math.max(2, 2 * (end - start));
       start = end;
       if (start < chars.length) lines.push(chunk);
       else line = chunk;

@@ -690,6 +690,7 @@ mod tests {
         paragraph_value.runs.push(docx_model::DocRun::Break {
             break_type: docx_model::BreakType::Line,
             clear: None,
+            font_facts: None,
         });
         assert!(paragraph(&paragraph_value)
             .unwrap_err()

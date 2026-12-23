@@ -58,7 +58,9 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
     fontSize: run.fontSize, fontFamily: run.fontFamily,
     fontFamilyHighAnsi: run.fontFamilyHighAnsi, fontFamilyEastAsia: run.fontFamilyEastAsia,
     fontFamilyCs: run.fontFamilyCs, fontSlots: run.fontSlots, fontHint: run.fontHint,
-    fontSizeCs: run.fontSizeCs, bold: run.bold, italic: run.italic,
+    // (w:szCs sizes complex-script runs only; it is no format of other text.)
+    fontSizeCs: run.rtl === true || run.cs === true ? run.fontSizeCs : undefined,
+    bold: run.bold, italic: run.italic,
     boldCs: run.boldCs, italicCs: run.italicCs, rtl: run.rtl, cs: run.cs,
     // No §17.3.2.20 language: a language seam is not a sequence boundary
     // (SequenceLanguages).

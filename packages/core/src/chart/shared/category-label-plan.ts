@@ -40,11 +40,11 @@ export function flatLabelsBreak(
 }
 
 /** Categories from one label beside a vertical axis to the next: authored, else
- *  the fewest at which the lines do not overlap, as in Word, PowerPoint and Excel. */
+ *  the fewest at which the lines do not overlap, as in Word, PowerPoint and Excel.
+ *  Excel also leaves out innermost labels of several levels. */
 export function sideCategoryLabelSkip(
   ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], fontPx: number, axisPx: number,
 ): number {
-  if ((chart.categoryLevels?.length ?? 0) > 1 && chart.catAxisNoMultiLevelLabels !== true) return 1;
   const box = axisLabelBox(ctx, chart, 'cat');
   if (chart.catAxisTickLabelSkip != null || !box || !(axisPx > 0) || catLabelRotationRad(chart) !== 0) return categoryLabelSkip(chart);
   return Math.max(1, Math.ceil(box.height * fontPx / categoryLabelRoomPx(chart, categories, axisPx, 1) - 1e-6));

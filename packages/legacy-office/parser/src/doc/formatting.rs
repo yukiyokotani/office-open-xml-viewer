@@ -106,6 +106,9 @@ pub struct Formatting<'a> {
     fonts: Vec<String>,
     /// Names of the fonts whose FFN states the symbol character set.
     symbol_fonts: Vec<String>,
+    /// The default East Asian font of the style sheet (MS-DOC 2.9.274
+    /// Stshif ftcFE) states an East Asian character set.
+    pub(in crate::doc) east_asian_default_font: bool,
     defaults: Properties,
     styles: Vec<Option<Style<'a>>>,
     paragraph_cache: BTreeMap<(usize, Option<TableFormattingKey>), Properties>,
@@ -123,10 +126,12 @@ pub struct Formatting<'a> {
     pub unsupported_piece_properties: bool,
     pub missing_tables: bool,
     pub unsupported_table_properties: bool,
-    /// The document is shown without its tracked changes unless the caller
-    /// asks for them (MS-DOC 2.7.2 DopBase fRMPrint is 0), so a deleted page
-    /// or column break and a deleted section end are left out.
+    /// The model is the view without markup, in which deleted paragraph marks,
+    /// rows, breaks and section ends are resolved
+    /// (`direct_model::final_view`), instead of the document as written.
     pub(in crate::doc) final_view: bool,
+    /// Whether the projection met such a deletion.
+    pub(in crate::doc) structural_deletion: bool,
     /// No HTML block has margins or borders of its own (see `html_blocks`).
     plain_html_blocks: bool,
     /// MS-DOC 2.5.6 fcSttbfRMark/lcbSttbfRMark: raw SttbfRMark (revision
@@ -134,6 +139,14 @@ pub struct Formatting<'a> {
     /// records an out-of-range table so documents without revision marks are
     /// unaffected, while a revision mark that needs it still fails.
     revision_authors: direct::RevisionAuthors<'a>,
+}
+
+/// What a paragraph takes from its list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum List {
+    None,
+    Properties,
+    Marker,
 }
 
 pub(in crate::doc) struct ResolvedParagraph {
@@ -155,8 +168,11 @@ impl<'a> Formatting<'a> {
     }
 
     pub fn read(word: &'a [u8], table: &'a [u8], data: &'a [u8]) -> Result<Self, String> {
-        let (fonts, symbol_fonts) = read_fonts(fkp::table_part(word, table, 0x112)?)?;
+        let (fonts, symbol_fonts, east_asian_fonts) =
+            read_fonts(fkp::table_part(word, table, 0x112)?)?;
         let (defaults, styles) = read_styles(fkp::table_part(word, table, 0xa2)?)?;
+        let east_asian_default_font =
+            defaults.fonts[1].is_some_and(|font| east_asian_fonts.contains(&font));
         let characters = Index::read(word, table, Kind::Character)?;
         let paragraphs = Index::read(word, table, Kind::Paragraph)?;
         let missing_tables =
@@ -166,6 +182,7 @@ impl<'a> Formatting<'a> {
             paragraphs,
             fonts,
             symbol_fonts,
+            east_asian_default_font,
             defaults,
             styles,
             paragraph_cache: BTreeMap::new(),
@@ -183,6 +200,7 @@ impl<'a> Formatting<'a> {
             missing_tables,
             unsupported_table_properties: false,
             final_view: false,
+            structural_deletion: false,
             plain_html_blocks: super::html_blocks::are_plain(word, table),
             // FibRgFcLcb97 entry 51 (0x9A + 51 * 8).
             revision_authors: fkp::table_part(word, table, 0x232).ok().into(),
@@ -251,7 +269,20 @@ impl<'a> Formatting<'a> {
         prm: u16,
         prcs: &[&[u8]],
     ) -> Result<ResolvedParagraph, String> {
-        self.resolve_paragraph_cascade(style, table_style, fc, prm, prcs, true)
+        self.resolve_paragraph_cascade(style, table_style, fc, prm, prcs, List::Marker)
+    }
+
+    /// Whether a paragraph outside tables starts a page.
+    pub(in crate::doc) fn page_break_before(
+        &mut self,
+        style: usize,
+        fc: usize,
+        prm: u16,
+        prcs: &[&[u8]],
+    ) -> Result<bool, String> {
+        let resolved =
+            self.resolve_paragraph_cascade(style, None, fc, prm, prcs, List::Properties)?;
+        Ok(resolved.properties.direct_paragraph().page_break_before)
     }
 
     /// [MS-DOC] 2.4.3 table-grammar input: the effective frame operands of a
@@ -270,7 +301,8 @@ impl<'a> Formatting<'a> {
         prm: u16,
         prcs: &[&[u8]],
     ) -> Result<super::table_structure::FrameKey, String> {
-        let resolved = self.resolve_paragraph_cascade(style, None, fc, prm, prcs, false)?;
+        let resolved =
+            self.resolve_paragraph_cascade(style, None, fc, prm, prcs, List::Properties)?;
         Ok(paragraph::NativeFrameFacts::table_row_key(
             resolved.properties.native_frame().as_ref(),
         ))
@@ -283,7 +315,7 @@ impl<'a> Formatting<'a> {
         fc: usize,
         prm: u16,
         prcs: &[&[u8]],
-        acquire_marker: bool,
+        list: List,
     ) -> Result<ResolvedParagraph, String> {
         let key = (style, table_style);
         let cached = if let Some(cached) = self.paragraph_layout_cache.get(&key) {
@@ -359,15 +391,18 @@ impl<'a> Formatting<'a> {
         // MS-DOC 2.4.6.3 part 1 step 3: when PlfLfo has no LFO for the iLfo,
         // "the file is invalid and the algorithm ends", so the paragraph takes
         // no list formatting.
-        let reference = numbering::Reference::new(props.ilfo, props.ilvl)?.filter(|reference| {
-            let listed = self.numbering.has_override(reference.index);
-            if !listed {
-                crate::rejection::ignored_value(
-                    "Word paragraph references a missing list override",
-                );
-            }
-            listed
-        });
+        let reference = numbering::Reference::new(props.ilfo, props.ilvl)?;
+        let reference = reference
+            .filter(|_| list != List::None)
+            .filter(|reference| {
+                let listed = self.numbering.has_override(reference.index);
+                if !listed {
+                    crate::rejection::ignored_value(
+                        "Word paragraph references a missing list override",
+                    );
+                }
+                listed
+            });
         if let Some(reference) = reference {
             let selected = self.numbering.resolve(reference)?;
             let level = *selected.level;
@@ -447,7 +482,7 @@ impl<'a> Formatting<'a> {
                 self.unsupported_paragraph_properties = true;
                 props.clear_alignment();
             }
-            if !acquire_marker {
+            if list != List::Marker {
                 return Ok(ResolvedParagraph {
                     properties: props,
                     numbering: None,
@@ -1061,10 +1096,16 @@ impl<'a> Formatting<'a> {
 
 /// MS-DOC 2.9.82 FFN chs of the symbol character set (SYMBOL_CHARSET).
 const SYMBOL_CHARSET: u8 = 2;
+/// FFN chs of Japanese, Korean, Simplified and Traditional Chinese.
+const EAST_ASIAN_CHARSETS: [u8; 4] = [0x80, 0x81, 0x86, 0x88];
 
-fn read_fonts(bytes: &[u8]) -> Result<(Vec<String>, Vec<String>), String> {
+/// The font names, the names of the symbol fonts and the indices of the fonts
+/// with an East Asian character set.
+type Fonts = (Vec<String>, Vec<String>, Vec<usize>);
+
+fn read_fonts(bytes: &[u8]) -> Result<Fonts, String> {
     if bytes.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(Fonts::default());
     }
     let count = u16_at(bytes, 0)? as usize;
     if count > 0x7ff0 || u16_at(bytes, 2)? != 0 {
@@ -1073,7 +1114,8 @@ fn read_fonts(bytes: &[u8]) -> Result<(Vec<String>, Vec<String>), String> {
     let mut offset = 4;
     let mut fonts = Vec::with_capacity(count);
     let mut symbol_fonts = Vec::new();
-    for _ in 0..count {
+    let mut east_asian_fonts = Vec::new();
+    for index in 0..count {
         let size = *bytes
             .get(offset)
             .ok_or_else(|| unsupported("truncated Word font record"))? as usize;
@@ -1111,10 +1153,13 @@ fn read_fonts(bytes: &[u8]) -> Result<(Vec<String>, Vec<String>), String> {
         if font[3] == SYMBOL_CHARSET && !name.is_empty() {
             symbol_fonts.push(name.clone());
         }
+        if EAST_ASIAN_CHARSETS.contains(&font[3]) {
+            east_asian_fonts.push(index);
+        }
         fonts.push(name);
         offset += size;
     }
-    Ok((fonts, symbol_fonts))
+    Ok((fonts, symbol_fonts, east_asian_fonts))
 }
 
 /// The NUL-terminated UTF-16LE string that starts at code unit `start` of an
@@ -1322,6 +1367,7 @@ mod tests {
             paragraphs: Index::default(),
             fonts: vec![],
             symbol_fonts: vec![],
+            east_asian_default_font: false,
             defaults: Properties::default(),
             styles: vec![],
             paragraph_cache: BTreeMap::new(),
@@ -1339,6 +1385,7 @@ mod tests {
             missing_tables: true,
             unsupported_table_properties: false,
             final_view: false,
+            structural_deletion: false,
             plain_html_blocks: false,
             revision_authors: Some(&[][..]).into(),
         }
@@ -4492,7 +4539,7 @@ mod tests {
         assert!(!f.unsupported_character_properties);
         assert!(crate::rejection::take_best_effort()
             .iter()
-            .any(|(_, site)| *site == "Word paragraph mark revision"));
+            .any(|(_, site)| *site == "Word paragraph mark insertion"));
     }
 
     #[test]

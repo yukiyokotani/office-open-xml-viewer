@@ -699,9 +699,13 @@ export function linearTrendlineStats(
     if (Math.abs(slope) * reach <= size * 1e-12) slope = 0;
     intercept = meanY - slope * meanX;
   }
-  // Office measures a forced intercept against that intercept, not the mean
-  // (control chart-2332-trendlabels for 0; other intercepts are inferred).
-  const mean = forcedIntercept != null && isFinite(forcedIntercept) ? forcedIntercept : sy / n;
+  // Office measures a line forced through 0 against 0, not the mean (control
+  // chart-2332-trendlabels). For another intercept it gives the squared
+  // correlation of the values with the line, that of the free line (chart-review).
+  if (forcedIntercept && isFinite(forcedIntercept)) {
+    return { slope, intercept, rSquared: linearTrendlineStats(xs, ys)!.rSquared };
+  }
+  const mean = forcedIntercept === 0 ? 0 : sy / n;
   const alike = ys.every(y => y === ys[0]);
   let residual = 0;
   let total = 0;
@@ -777,8 +781,9 @@ export function fitTrendlineCurve(
     if (!stats || ![stats.slope, stats.intercept].every(Number.isFinite)) return null;
     const { slope } = stats;
     const constant = type === 'log' ? stats.intercept : Math.exp(stats.intercept);
-    return withFit([constant, slope], type === 'exp' ? x => constant * Math.exp(slope * x)
-      : type === 'log' ? x => slope * Math.log(x) + constant : x => constant * x ** slope);
+    // In the exponent, where the constant underflows beside dates.
+    return withFit([constant, slope], type === 'log' ? x => slope * Math.log(x) + constant
+      : x => Math.exp(slope * (type === 'exp' ? x : Math.log(x)) + stats.intercept));
   }
 
   if (type === 'poly') {
@@ -866,7 +871,7 @@ export function fitTrendlineCurve(
 /** Fit a trendline to `(xs, ys)` data points (nulls already filtered by the
  *  caller). Implements every ECMA-376 `ST_TrendlineType` (§21.2.3.50):
  *   - `linear` — ordinary least-squares `y = m·x + b` (honors a forced
- *     `intercept`), sampled at the first and last x (a straight line).
+ *     `intercept`), sampled at both ends (a straight line).
  *   - `exp`, `log`, `power` and `poly` — see {@link fitTrendlineCurve}, sampled
  *     as a bounded 65-point curve.
  *   - `movingAvg` — the trailing average of the previous `period` points
@@ -883,18 +888,20 @@ export function fitTrendline(
     backward?: number | null;
     /** The x values that the line spans before its periods; the points otherwise. */
     range?: readonly [number, number];
+    /** The x value that the line is fitted against, where it differs. */
+    equationX?: (x: number) => number;
   },
 ): TrendlinePoints {
   const n = Math.min(xs.length, ys.length);
   if (n < 2) return { xs: [], ys: [] };
+  const equationX = opts?.equationX ?? (x => x);
+  const fittedXs = opts?.equationX ? xs.map(equationX) : xs;
   if (type === 'linear') {
-    const stats = linearTrendlineStats(xs, ys, opts?.intercept);
+    const stats = linearTrendlineStats(fittedXs, ys, opts?.intercept);
     if (!stats) return { xs: [], ys: [] };
-    const [x0, x1] = opts?.range ?? [xs[0], xs[n - 1]];
-    return {
-      xs: [x0, x1],
-      ys: [stats.slope * x0 + stats.intercept, stats.slope * x1 + stats.intercept],
-    };
+    const [first, last] = opts?.range ?? [xs[0], xs[n - 1]];
+    const ends = [first - (opts?.backward ?? 0), last + (opts?.forward ?? 0)];
+    return { xs: ends, ys: ends.map(x => stats.slope * equationX(x) + stats.intercept) };
   }
   if (type === 'movingAvg') {
     const period = Math.max(2, Math.round(opts?.period ?? 2));
@@ -910,14 +917,14 @@ export function fitTrendline(
     return { xs: ox, ys: oy };
   }
 
-  const curve = fitTrendlineCurve(xs, ys, type, opts?.order, opts?.intercept);
+  const curve = fitTrendlineCurve(fittedXs, ys, type, opts?.order, opts?.intercept);
   if (!curve) return { xs: [], ys: [] };
   const [rangeMin, rangeMax] = opts?.range ?? [curve.minX, curve.maxX];
   const backward = Number.isFinite(opts?.backward) ? Math.max(0, opts?.backward ?? 0) : 0;
   const forward = Number.isFinite(opts?.forward) ? Math.max(0, opts?.forward ?? 0) : 0;
   let sampleMin = rangeMin - backward;
   const sampleMax = rangeMax + forward;
-  if (type === 'log' || type === 'power') sampleMin = Math.max(Number.MIN_VALUE, sampleMin);
+  if (!opts?.equationX && (type === 'log' || type === 'power')) sampleMin = Math.max(Number.MIN_VALUE, sampleMin);
   if (!Number.isFinite(sampleMin) || !Number.isFinite(sampleMax) || sampleMax <= sampleMin) {
     return { xs: [], ys: [] };
   }
@@ -928,7 +935,7 @@ export function fitTrendline(
     for (let index = 0; index <= 64; index++) {
       const fraction = index / 64;
       const x = sampleMin * (1 - fraction) + sampleMax * fraction;
-      const y = evaluate(x);
+      const y = evaluate(equationX(x));
       if (!Number.isFinite(x) || !Number.isFinite(y)) return { xs: [], ys: [] };
       sampledXs.push(x);
       sampledYs.push(y);

@@ -682,7 +682,7 @@ function drawPieRichLabels(
     const labelFont = (ov?.fontFace ?? def.fontFace)
       ? chartFontFamily(chart, ov?.fontFace ?? def.fontFace, 'minor')
       : font;
-    const textStyle = effectiveDataLabelTextStyle(ov, def);
+    const textStyle = effectiveDataLabelTextStyle(ov, def, outerR);
     const rich = customRichDataLabelOptions(
       chart, ov, ptToPx, labelFont, bold ?? false, textStyle,
     );

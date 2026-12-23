@@ -435,12 +435,12 @@ export function appendTextPiece(
   const forceCs = r.rtl === true || r.cs === true;
 
   // Complex-script (cs) formatting sources. SIZE (§17.3.2.39 szCs) and TYPEFACE
-  // (§17.3.2.26 rFonts@cs) fall back to their Latin counterpart when absent —
-  // the parser resolves szCs through the full style chain, mirroring a
-  // directly-set `w:sz` per §17.3.2.18. But BOLD (§17.3.2.3 bCs) and ITALIC
-  // (§17.3.2.17 iCs) are independent toggles: absent `bCs`/`iCs` defaults off
-  // and must not inherit Latin-axis `w:b`/`w:i`, which govern only non-complex
-  // content.
+  // (§17.3.2.26 rFonts@cs) fall back to their Latin counterpart when absent.
+  // A parsed w:rtl or w:cs run always names its szCs size, never the size of
+  // `w:sz`; the size fallback serves hand-built models. But BOLD (§17.3.2.3
+  // bCs) and ITALIC (§17.3.2.17 iCs) are independent toggles: absent
+  // `bCs`/`iCs` defaults off and must not inherit Latin-axis `w:b`/`w:i`,
+  // which govern only non-complex content.
   const csFontSize = r.fontSizeCs ?? base.fontSize;
   const csFontFamily = r.fontFamilyCs ?? base.fontFamily;
   const highAnsiFontFamily = r.fontFamilyHighAnsi ?? base.fontFamily;
@@ -2361,13 +2361,8 @@ function emitResolvedTextSegment(
     compatOf(environment).latinInterwordXavgFloor &&
     // The xAvg floor was measured for horizontal Latin words; upright
     // vertical runs and tate-chu-yoko use distinct advance allocation.
-    environment.verticalCJK !== true &&
-    documentCharacterCompressionApplies &&
-    (resolvedScript === 'ascii' || resolvedScript === 'highAnsi') &&
-    !emissionState.reduced &&
-    effectiveVertAlign == null &&
-    (effectiveCharacterSpacing == null || effectiveCharacterSpacing === 0) &&
-    (effectiveCharacterScale == null || effectiveCharacterScale === 1);
+    !verticalGlyphFlow(environment) &&
+    (resolvedScript === 'ascii' || resolvedScript === 'highAnsi');
   const latinSpaceAverageWidthRatio = latinSpaceCompressionEligible
     || (environment.justifiedSpaceMaximumNeedsFace === true && text.includes(' '))
     ? selectedAverageWidth(resolvedSpan?.font, text)
@@ -2906,6 +2901,7 @@ function appendRunsToSegments(
             // WORD_TAB_DISPLACED_READING_FRAME
             ...(compatOf(environment).tabDisplacedReadingFrame
               ? { displacedFloatTabFrame: true } : {}),
+            ...(environment.layoutServices?.text.libreOfficeLineBoxes === true ? { libreOffice: true as const } : {}),
           });
         }
       }
@@ -2966,13 +2962,15 @@ function appendRunsToSegments(
       });
     } else if (run.type === 'break') {
       if (run.breakType === 'line') {
-        // The model does not carry the break's own run properties: a run of
-        // text near it stands for them, else the paragraph's properties.
-        const near = nearbyRun(runIndex) ?? environment.paragraphRun;
+        // Without the break's own font, a run of text near it stands for it,
+        // else the paragraph's properties. Only the break's own raise counts,
+        // and lowering it does not.
+        const own = (run as BreakRunLayoutFacts).fontFacts;
+        const near = own ?? nearbyRun(runIndex) ?? environment.paragraphRun;
         segs.push({
           lineBreak: true, fontSize: near?.fontSize ?? 10, measuredWidth: 0, ...clearOf(run),
           ...(near && lineOfRunCharacter && !libreOfficeBoxes
-            ? { runCharacter: characterOf({ type: 'text', ...near, vertAlign: null, position: undefined } as unknown as ParagraphTextBearingRun, runIndex) }
+            ? { runCharacter: characterOf({ type: 'text', ...near, vertAlign: null, position: Math.max(0, own?.position ?? 0), typographyInput: undefined } as unknown as ParagraphTextBearingRun, runIndex) }
             : {}),
         });
       }

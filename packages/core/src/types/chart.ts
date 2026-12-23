@@ -797,8 +797,7 @@ export interface ChartSurfaceBandFormat {
 }
 
 /** Numeric `c:style` dataPoint3D roles resolved in the semantic Surface-band
- * index domain. Pattern palettes are count-independent; Table 5 Fade palettes
- * retain one bounded role for each evidenced 1..48 band count. */
+ * index domain, one for each band count from 1 to 48. `fixed` serves every count. */
 export interface ChartClassicSurfaceBandStyles {
   fixed?: ChartExElementStyle | null;
   byBandCount?: Array<ChartExElementStyle | null> | null;

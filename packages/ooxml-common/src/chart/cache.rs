@@ -179,13 +179,6 @@ pub trait ColorResolver {
     fn office_dark_title_contrast_applies(&self, _style: u8) -> bool {
         false
     }
-
-    /// Application-defined tint/shade for a repeated six-accent Pattern 2 set
-    /// (ECMA-376 §21.2.3.46 Table 6). The first set is normative and unmodified;
-    /// later sets remain unresolved unless the host has measured evidence.
-    fn classic_pattern2_set_transform(&self, set_index: usize) -> Option<f64> {
-        (set_index == 0).then_some(0.0)
-    }
 }
 
 /// OPC relationship scope for a chart picture fill. A chart part and its
@@ -434,10 +427,6 @@ impl ColorResolver for ChartMappedColorResolver<'_> {
 
     fn office_dark_title_contrast_applies(&self, style: u8) -> bool {
         self.base.office_dark_title_contrast_applies(style)
-    }
-
-    fn classic_pattern2_set_transform(&self, set_index: usize) -> Option<f64> {
-        self.base.classic_pattern2_set_transform(set_index)
     }
 }
 
@@ -1455,6 +1444,7 @@ pub(super) fn parse_data_labels_node_with_paint_policy(
         percent_format_locales: Vec::new(),
         separator,
         category_first: false,
+        width_share: None,
         font_bold: font_bold_default,
         font_italic: font_italic_default,
         font_language: font_language_default,
