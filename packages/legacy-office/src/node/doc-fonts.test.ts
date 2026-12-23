@@ -20,11 +20,11 @@ it('hands the font table to the model in WordprocessingML font table terms', asy
     ],
   });
   expect(await materializeDocxDocument(bytes, { legacyDoc: testDocSource() })).toMatchObject({
-    fontFamilyClasses: { 'Invented Serif': 'roman', 'Invented Mincho': 'roman' },
+    fontFamilyClasses: { 'Invented Serif': 'roman', 'Invented Mincho': 'roman', 'Invented Alternate': 'roman' },
     fontFamilyPitches: { 'Invented Serif': 'variable', 'Invented Mincho': 'fixed' },
     fontFamilyCharsets: { 'Invented Serif': '00', 'Invented Mincho': '80' },
     fontFamilyPanoses: { 'Invented Mincho': '02020400000000000000' },
-    fontFamilyCodePages: { 'Invented Mincho': '00020009' },
+    fontFamilyCodePages: { 'Invented Serif': '00000000', 'Invented Mincho': '00020009', 'Invented Alternate': '00020009' },
     fontFamilyAltNames: { 'Invented Mincho': ['Invented Alternate'] },
   });
 });

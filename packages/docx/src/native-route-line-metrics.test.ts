@@ -274,11 +274,11 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
         run('x', { fontFamily: 'Unrecorded Mincho 1843', fontFamilyEastAsia: 'Zero Sig 1843' }),
         run('x', { fontFamily: 'Recorded Serif 1843', fontFamilyEastAsia: 'Recorded Mincho 1843' }),
         run('x', { fontFamily: 'Latin Charset 1843', fontFamilyEastAsia: 'Default Charset 1843' }),
-        run('x', { fontFamily: 'Displayed Theme 1843' }),
+        run('x', { fontFamily: 'Displayed Theme 1843', fontFamilyEastAsia: 'Unknown To Producer 1843' }),
       ], {
         codePages: { 'recorded mincho 1843': '00020000', 'Recorded Serif 1843': '00000001',
-          'Absent Serif 1843': '00000001', 'Zero Sig 1843': '00000000' },
-        charsets: { 'Latin Charset 1843': '00', 'Default Charset 1843': '01' },
+          'Absent Serif 1843': '00000001', 'Zero Sig 1843': '00000000', 'Unknown To Producer 1843': '00000000' },
+        charsets: { 'Latin Charset 1843': '00', 'Default Charset 1843': '01', 'Unknown To Producer 1843': '00' },
       }),
       majorFont: 'Undisplayed Theme 1843',
       minorFont: 'Displayed Theme 1843',
@@ -287,9 +287,10 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
       nativeRouteLineRequests(source, model).map((request) => request.unrecordedFamily).filter(Boolean))].sort();
     // Neither a recorded class, Far East or not, nor a theme face that no
     // text displays asks for the installed face. A theme face that text
-    // displays does, and so does a record of the default charset alone.
+    // displays does, and so do a record of the default charset alone and the
+    // ANSI charset beside a zero signature.
     expect(unrecorded(model)).toEqual(['Default Charset 1843', 'Displayed Theme 1843',
-      'Unrecorded Mincho 1843', 'Zero Sig 1843']);
+      'Unknown To Producer 1843', 'Unrecorded Mincho 1843', 'Zero Sig 1843']);
     // Another producer's line boxes never ask.
     for (const setting of ['__plainFontLineBoxes', '__libreOfficeLineBoxes']) {
       expect(unrecorded({ ...model, settings: { [setting]: true } } as unknown as DocxDocumentModel), setting).toEqual([]);

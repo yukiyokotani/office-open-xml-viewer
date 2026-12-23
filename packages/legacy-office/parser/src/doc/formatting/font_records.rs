@@ -6,6 +6,11 @@
 use docx_model::Document;
 use std::collections::BTreeMap;
 
+/// Bound on one retained alternate name, in UTF-8 bytes, that of the DOCX
+/// parser (`MAX_FONT_ALT_NAME_BYTES`). A font family name has at most 31
+/// UTF-16 code units in a GDI LOGFONT.
+const MAX_ALTERNATE_NAME_BYTES: usize = 128;
+
 /// Font name to each recorded fact. The first FFN of a name owns it.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(in crate::doc) struct FontRecords {
@@ -44,24 +49,54 @@ impl FontRecords {
             record(&mut self.classes, (*class).to_string());
         }
         record(&mut self.charsets, format!("{:02X}", ffn[3]));
-        // Zeros record nothing: PANOSE "Any" and a signature without pages.
+        // PANOSE "Any" records nothing. A signature without code pages does:
+        // the producer had no such font (`documentFamilyLineClasses` in
+        // packages/docx/src/layout/production-services.ts).
         let panose = &ffn[5..15];
         if panose.iter().any(|byte| *byte != 0) {
             let digits = panose.iter().map(|byte| format!("{byte:02X}")).collect();
             record(&mut self.panoses, digits);
         }
         let code_pages = u32::from_le_bytes([ffn[31], ffn[32], ffn[33], ffn[34]]);
-        if code_pages != 0 {
-            record(&mut self.code_pages, format!("{code_pages:08X}"));
-        }
+        record(&mut self.code_pages, format!("{code_pages:08X}"));
         // An unusable alternate name leaves the font without one.
         let alternate = match ffn[4] {
             0 => None,
             start => super::ffn_string(&ffn[39..], start.into())
                 .and_then(|units| String::from_utf16(&units).ok()),
         };
-        if let Some(alternate) = alternate.filter(|other| !other.is_empty() && other != name) {
+        if let Some(alternate) = alternate.filter(|other| {
+            !other.trim().is_empty()
+                && other.len() <= MAX_ALTERNATE_NAME_BYTES
+                && other.trim().to_lowercase() != name.trim().to_lowercase()
+        }) {
             self.alternates.insert(name.to_string(), vec![alternate]);
+        }
+    }
+
+    /// Gives every alternate name without a record of its own the record of
+    /// its font, as the DOCX parser does: it is the same font. Called once,
+    /// after the last `add`.
+    pub(super) fn share_with_alternates(&mut self) {
+        let shared: Vec<_> = self
+            .alternates
+            .iter()
+            .flat_map(|(name, others)| others.iter().map(move |other| (name, other)))
+            .filter(|(_, other)| !self.charsets.contains_key(*other))
+            .map(|(name, other)| (name.clone(), other.clone()))
+            .collect();
+        for (name, other) in shared {
+            for facts in [
+                &mut self.classes,
+                &mut self.pitches,
+                &mut self.charsets,
+                &mut self.panoses,
+                &mut self.code_pages,
+            ] {
+                if let Some(value) = facts.get(&name).cloned() {
+                    facts.entry(other.clone()).or_insert(value);
+                }
+            }
         }
     }
 
@@ -130,29 +165,53 @@ mod tests {
     }
 
     #[test]
-    fn zeros_and_reserved_values_record_nothing() {
+    fn a_zero_panose_and_reserved_values_record_nothing() {
         let mut records = FontRecords::default();
         records.add("Font", &ffn(0x73, 0, 0, [0; 10], 0, "Font\0"));
         let expected = FontRecords {
             charsets: BTreeMap::from([("Font".to_string(), "00".to_string())]),
+            code_pages: BTreeMap::from([("Font".to_string(), "00000000".to_string())]),
             ..FontRecords::default()
         };
         assert_eq!(records, expected);
-        assert_eq!(records.byte_len(), 6);
+        assert_eq!(records.byte_len(), 6 + 12);
     }
 
     #[test]
     fn an_unusable_alternate_name_is_left_out() {
+        let long = format!("Font\0{}\0", "a".repeat(129));
         for (alt, names) in [
             (5, "Font\0Al"),
             (200, "Font\0"),
             (5, "Font\0\0"),
-            (5, "Font\0Font\0"),
+            (5, "Font\0 \0"),
+            (5, "Font\0FONT\0"),
+            (5, long.as_str()),
         ] {
             let mut records = FontRecords::default();
             records.add("Font", &ffn(0, 0, alt, [0; 10], 0, names));
             assert!(records.alternates.is_empty(), "{alt} {names:?}");
         }
+    }
+
+    #[test]
+    fn an_alternate_name_without_a_record_takes_that_of_its_font() {
+        let mut records = FontRecords::default();
+        records.add(
+            "Font",
+            &ffn(0x11, 0x80, 5, [0; 10], 0x20000, "Font\0Alias\0"),
+        );
+        records.add("Other", &ffn(0x22, 0x80, 6, [0; 10], 0, "Other\0Own\0"));
+        records.add("Own", &ffn(3, 0, 0, [0; 10], 1, "Own\0"));
+        records.share_with_alternates();
+        assert_eq!(records.classes["Alias"], "roman");
+        assert_eq!(records.pitches["Alias"], "fixed");
+        assert_eq!(records.charsets["Alias"], "80");
+        assert_eq!(records.code_pages["Alias"], "00020000");
+        assert_eq!(records.classes["Own"], "auto");
+        assert!(!records.pitches.contains_key("Own"));
+        assert_eq!(records.charsets["Own"], "00");
+        assert_eq!(records.code_pages["Own"], "00000001");
     }
 
     #[test]
@@ -164,6 +223,7 @@ mod tests {
         records.add("Font", &ffn(0x22, 0xee, 0, [2; 10], 2, "Font\0"));
         assert_eq!(records.classes["Font"], "roman");
         assert_eq!(records.charsets["Font"], "00");
-        assert!(records.panoses.is_empty() && records.code_pages.is_empty());
+        assert_eq!(records.code_pages["Font"], "00000000");
+        assert!(records.panoses.is_empty());
     }
 }

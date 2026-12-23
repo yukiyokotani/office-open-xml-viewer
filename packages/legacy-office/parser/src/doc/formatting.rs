@@ -1178,6 +1178,7 @@ fn read_fonts(bytes: &[u8]) -> Result<Fonts, String> {
         fonts.push(name);
         offset += size;
     }
+    records.share_with_alternates();
     Ok(Fonts {
         names: fonts,
         symbol: symbol_fonts,
