@@ -2733,19 +2733,21 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   // WORD_MODE15_JUSTIFIED_SHARES decides every prefix of a justified mode-15
   // line that holds U+0020. A mark that may hang gives its whole cell, so a
   // longer prefix may be admitted where a shorter one is not; none is once
-  // the line cannot give the overflow.
+  // the line cannot give the overflow. The whole segment is judged too: a unit
+  // that goes on with a closing mark of the next segment was refused before.
   let sharesDecide = false;
   let sharedHead: Readonly<{ text: string; overflowPx: number }> | undefined;
   if (!mixedSpaceExtended && breakerState.currentLine.length > 0 && justifiedSharesApply(context)) {
     const naturalLength = allChars.slice(0, naturalRawSplit).join('').length;
-    for (const offset of graphemeClusterOffsets(s.text)) {
+    for (const offset of graphemeClusterOffsets(s.text).concat(s.text.length)) {
       if (offset <= naturalLength) continue;
       const text = s.text.slice(0, offset);
       const shares = justifiedShares(context, [measuredPrefix(context, s, text)]);
       sharesDecide ||= shares !== undefined;
       if (shares === undefined || shares.overflowPx > shares.shrinkPx + 1e-6) break;
       if (shares.admitted && legalTextSplitAtOrBefore(s, offset, 0) === offset
-        && !(kinsoku.enabled && textBreakForbidden(text, s.text.codePointAt(offset), kinsoku, undefined))) {
+        && !(kinsoku.enabled && textBreakForbidden(text,
+          s.text.codePointAt(offset) ?? queuedFollowingCharacter(context, s)?.codePointAt(0), kinsoku, undefined))) {
         sharedHead = { text, overflowPx: shares.overflowPx };
       }
     }
@@ -2913,6 +2915,9 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const extended = prefix === sharedHead.text ? undefined : justifiedShares(context, [measuredPrefix(context, s, prefix)]);
     if (!extended?.admitted) prefix = sharedHead.text;
     justifiedOverflow = extended?.admitted ? extended.overflowPx : sharedHead.overflowPx;
+  } else if (sharesDecide && Math.max(breakerState.punctuationCompressionPx, breakerState.justifiedCompressionPx) > 0) {
+    // The line gives already for what it holds: a refused mark does not hang.
+    prefix = proposedPrefixFor(naturalRawSplit, false);
   }
   if (justifiedExtended) {
     // The final head (after kinsoku and hanging) is itself admitted, or the

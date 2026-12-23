@@ -485,6 +485,20 @@ describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
     }
   });
 
+  it('judges the last character of a run like any other', () => {
+    // 寅 ends its run (bold, so that the runs stay apart). The gaps of 12 make
+    // the line refuse it at 8pt, where its marks alone would keep it.
+    const head = '甲、乙丙、丁戊、己庚辛壬癸甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己庚辛12';
+    for (const rest of ['卯辰巳午', '」卯辰巳午', '、卯辰巳午']) {
+      for (const overPt of [5, 7.5, 8, 8.5, 9]) {
+        // 12 is 12pt wide with a gap of 3pt on each side.
+        const line = (runs: string) => firstLine(run12(head) + runs, naturalPt(`${head}子丑寅`) - 6 - overPt)
+          .map((piece) => piece.text).join('');
+        expect(line(run12('子丑寅', '<w:b/>') + run12(rest)), `${rest} ${overPt}`).toBe(line(run12(`子丑寅${rest}`)));
+      }
+    }
+  });
+
   it('takes a number after an ideograph whole', () => {
     // 3 spaces give 4.5; without the number the line leaves 18 - C.
     const text = '甲乙丙 丁戊己庚 辛壬癸 子丑寅123';
