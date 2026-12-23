@@ -521,6 +521,28 @@ describe('playWmf — object table create / delete / slot reuse', () => {
     expect(m.styles.stroke.at(-1)?.toLowerCase()).toBe('#ff0000');
   });
 
+  it('takes the lowest free slot, in every part of a large table', () => {
+    const pen = (colorref: number) =>
+      record(FN.CREATEPENINDIRECT, (w) => w.u16(0).i16(1).i16(0).u32(colorref));
+    const free = (index: number) => record(FN.DELETEOBJECT, (w) => w.u16(index));
+    const file = concat(
+      wmfHeader(),
+      ...Array.from({ length: 600 }, () => pen(0)),
+      record(0x001e, () => {}), // SAVEDC: the object table is not part of it
+      free(599), free(300), free(299), free(2), free(2),
+      pen(1), pen(2), // slots 2 and 299
+      record(0x0127, (w) => w.i16(-1)),
+      pen(3), pen(4), pen(5), // slots 300, 599 and 600
+      ...[2, 299, 300, 599, 600].flatMap((index) => [
+        record(FN.SELECTOBJECT, (w) => w.u16(index)),
+        record(FN.POLYLINE, (w) => w.i16(2).i16(0).i16(0).i16(10).i16(10)),
+      ]),
+    );
+    const m = makeRecordingCtx();
+    playWmf(file, m.ctx, 10, 10);
+    expect(m.styles.stroke).toEqual(['#010000', '#020000', '#030000', '#040000', '#050000']);
+  });
+
   it('selecting a brush vs a pen routes by object kind', () => {
     // slot0 = brush(green), slot1 = pen(red). select#0 (brush) then #1 (pen).
     const file = concat(
