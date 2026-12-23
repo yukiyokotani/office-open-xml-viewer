@@ -60,6 +60,21 @@ describe('formatChartValWithCode — percent & null', () => {
   });
 });
 
+describe('formatChartValWithCode — scaling commas (§18.8.30)', () => {
+  it.each([
+    // PDF of Word: an axis to 6,000,000 with this format ends at 6.0M.
+    [6_000_000, '0.0,,"M"', '6.0M'],
+    [12_200_000, '0.0,,', '12.2'],
+    [12_200_000, '#,##0,', '12,200'],
+    [1_234_567, '#,##0,"K"', '1,235K'],
+    [-2_500, '#,##0,"K";(#,##0.0,"K")', '(2.5K)'],
+    [1_234_567, '#,##0', '1,234,567'],
+    [1_200_000, '0.0,E+00', '1.2E+03'],
+  ])('writes %d with %s as %s', (value, code, text) => {
+    expect(formatChartValWithCode(value, code)).toBe(text);
+  });
+});
+
 describe('chart date1904 (c:date1904 §21.2.2.38 / §18.17.4.1)', () => {
   it('shares fractional-second carry with worksheet cells in either date system', () => {
     expect(formatChartValWithCode(59.96 / 86400, 'mm:ss.0')).toBe('01:00.0');
