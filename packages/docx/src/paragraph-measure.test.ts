@@ -228,6 +228,27 @@ describe('measureParagraph', () => {
       expect(lines[0]!.layout.ascent).toBe(ascentPt);
     }
   });
+  it('leaves a vertical grid line at the box of its text', () => {
+    // A vertical line's box is centred in its cells: a label of the text's
+    // own size (13 pt) must not move it off the column centre or take a
+    // second 18 pt cell.
+    const doc = paragraph({ runs: [{ type: 'text', ...textRun('日本'), fontSize: 13 }] });
+    const context = layoutContext({ spaceBeforePt: 0, lineGrid: { active: true, pitchPt: 18 } });
+    for (const flow of [
+      { verticalCJK: true, verticalPageFrame: true, pageWritingMode: 'vertical-rl' as const },
+      { verticalCJK: true, verticalPageFrame: true, pageWritingMode: 'vertical-lr' as const },
+      { nonHorizontalContainerFlow: true as const },
+    ]) {
+      const [plain, labelled] = [{}, { firstLineNumberingMarkerBox: { ascentPt: 16, descentPt: 3 } }].map((marker) =>
+        measureParagraph(doc, context, placement({ startYPt: 0 }), measurer,
+          environment({ compatibilityMode: 15, ...flow, ...marker, verticalGlyphMeasurement: {
+            fingerprint: 'vertical:test', measureRunInkExtra: () => 0, planRun: () => [],
+          } })).lines[0]!);
+      expect(plain!.advancePt).toBe(18);
+      expect(labelled!.advancePt).toBe(18);
+      expect(labelled!.layout.ascent).toBe(plain!.layout.ascent);
+    }
+  });
   it.each([undefined, 11, 12])('keeps marker descent out of a legacy list line (mode %s)', (compatibilityMode) => {
     const doc = paragraph({ runs: [{ type: 'text', ...textRun('List item') }] });
     const context = layoutContext({ spaceBeforePt: 0,

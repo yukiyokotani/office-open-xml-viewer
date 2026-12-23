@@ -738,8 +738,12 @@ export function measureParagraph(
         && fragment.physicalLineIndex === lines[0]!.physicalLineIndex);
       const markerBox = onFirstPhysicalLine && !continuation
         && (windowsMarkerUnion || !placement.wrap)
-        // On a grid single lines and automatic multiples were measured.
-        && (!context.lineGrid.active || (markerAscentOnly && context.lineSpacing?.rule !== 'atLeast'))
+        // On a grid single lines and automatic multiples of horizontal text
+        // were measured; a vertical line's box is centred in its cells
+        // (WORD_VERTICAL_LINE_CENTRED_BOX), so the label's full ascent
+        // would raise it even at the text's size.
+        && (!context.lineGrid.active || (markerAscentOnly && context.lineSpacing?.rule !== 'atLeast'
+          && !verticalLine && environment.verticalPageFrame !== true && !environment.nonHorizontalContainerFlow))
         && (context.lineSpacing == null
           || (windowsMarkerUnion && context.lineSpacing.rule === 'atLeast')
           || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value >= 1))
