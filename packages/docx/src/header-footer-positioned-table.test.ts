@@ -349,6 +349,18 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
     expect(fragments(result).flat().reduce((sum, [, , rows]) => sum + rows!, 0)).toBe(2);
   });
 
+  it.each([14, 15])('do not stop a row whose footnote fills the page in mode %i', (mode) => {
+    // Beside the page's 220pt: a line, a row of 25pt and a note of 186pt.
+    const row = table(1, null, { colWidths: [60] });
+    Object.assign((row as unknown as { rows: { cells: { content: BodyElement[] }[] }[] }).rows[0]!,
+      { rowHeight: 25, rowHeightRule: 'exact', cantSplit: true });
+    (row as unknown as { rows: { cells: { content: BodyElement[] }[] }[] }).rows[0]!.cells[0]!.content = [noted('b')];
+    const header = [table(5, { tblpY: 10 }, { colWidths: [60] }), paragraph('')];
+    const result = pages({ header, body: [paragraph('p'), row] }, mode,
+      [{ id: '1', content: Array.from({ length: 18 }, () => paragraph('note')) }]);
+    expect(fragments(result).flat()).toHaveLength(1);
+  });
+
   it('do not shorten a page without footnotes', () => {
     // A row of 130pt has no room above the table of an odd page.
     const result = pages({

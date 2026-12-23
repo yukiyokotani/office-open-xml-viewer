@@ -9140,7 +9140,7 @@ export function* paginateBodySteps(
     }
   };
   // A body moved for the tables of a header or footer can cycle likewise, and
-  // the notes kept above them can leave a page without room for its content.
+  // they can leave a page without room for a row and its notes.
   // It is then laid out with the notes over the tables, and last without them.
   const acquireAtStoryTables = function* (): PaginationSteps<DocumentLayout> {
     let body = input;
@@ -9150,8 +9150,8 @@ export function* paginateBodySteps(
           yield* acquireConverging(body, body === input ? observer : undefined))) as DocumentLayout;
       } catch (caught) {
         const error = policy.errorForAttempt(caught);
-        if (!next || !bodiesAtStoryTables.has(input) || !(error instanceof LayoutInvariantError)
-          || (error.code !== 'NON_CONVERGENCE' && (error.code !== 'FLOW_OVERLAP' || next === 'ignored'))) throw error;
+        if (!next || !bodiesAtStoryTables.has(input)
+          || !(error instanceof LayoutInvariantError || error instanceof FootnoteAdmissionOverflowError)) throw error;
         body = Object.freeze({ ...input });
         bodiesAtStoryTables.set(body, next);
         policy = new NoteOverflowPolicy();

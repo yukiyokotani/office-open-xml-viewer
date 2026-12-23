@@ -2118,11 +2118,7 @@ function takeInFlowTableFragment(
   const takeAbove = (room: StoryTableRoom) => takeAboveStoryTables(
     retained, cursor, fragmentContext, room, request, (extentPt) => admittedAt(extentPt, false));
   if (story && request.pageStoryTables?.fit === 'above') {
-    const above = takeAbove(story);
-    if (above) return above;
-    const next = storyTableRooms(story, request).find(({ startPt }) => startPt > request.location.cursorPt.yPt);
-    return next ? Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt: next.startPt })
-      : Object.freeze({ kind: 'fresh-flow-region' as const });
+    return takeAbove(story) ?? Object.freeze({ kind: 'fresh-flow-region' as const });
   }
   let result = takeTableFragment(retained, cursor, fragmentContext);
   const remainingTableExtentPt = result.fragment?.advancePt ?? 0;
@@ -2171,8 +2167,11 @@ function takeInFlowTableFragment(
     if (story && placesBeside && !request.pageStoryTables?.fit
       && retryAtBlockStartPt + remainingTableExtentPt - cursorPt - request.availableBlockExtentPt > FLOAT_OVERLAP_EPS) {
       // No room of the page holds the rest of the table. In mode 15 it takes
-      // the last one, before that each in turn.
-      const rooms = storyTableRooms(story, request);
+      // the last one that holds a row, before that each in turn.
+      const rooms = storyTableRooms(story, request).filter(({ startPt, endPt }) => {
+        const taken = takeTableFragment(retained, cursor, { ...fragmentContext, availableHeightPt: endPt - startPt });
+        return taken.fragment && !taken.requiresFreshPage;
+      });
       const room = story.wraps ? rooms.at(-1) : rooms.find(({ startPt }) => startPt > cursorPt);
       const inRoom = room && room.startPt <= cursorPt ? takeAbove(story) : undefined;
       if (inRoom) return inRoom;
@@ -2183,12 +2182,7 @@ function takeInFlowTableFragment(
     return Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt });
   }
   if (!result.fragment || result.requiresFreshPage) {
-    // No room from here on holds a row: go past the last story table first, as
-    // a row that fits the page but no room does.
-    const pastPt = story && placesBeside && !request.pageStoryTables?.fit
-      ? Math.max(...story.exclusions.map((bounds) => bounds.yPt + bounds.heightPt)) : 0;
-    return pastPt > request.location.cursorPt.yPt ? Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt: pastPt })
-      : Object.freeze({ kind: 'fresh-flow-region' as const });
+    return Object.freeze({ kind: 'fresh-flow-region' as const });
   }
   const initial = request.unwrappedLocation;
   if (initial && initial.flowDomainId === request.location.flowDomainId
