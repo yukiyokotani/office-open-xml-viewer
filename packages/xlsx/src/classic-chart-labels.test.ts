@@ -148,8 +148,10 @@ it.each([undefined, 'square'])('paints the entire equation and R² for position-
     </c:trendlineLbl></c:trendline>`;
   const { textCalls } = paint(classicChart([1, 2, 3, 4], [3, 3, 5, 6], { trendline }));
   const labels = textCalls.filter(call => call.text.startsWith('y = ') || call.text.startsWith('R² = '));
-  expect(labels.map(call => call.text)).toEqual(['y = 1.1x + 1.5', 'R² = 0.896296']);
-  expect(labels.map(call => call.x)).toEqual([RECT.w / 8, RECT.w / 8]);
+  expect(labels.map(call => call.text)).toEqual(['y = 1.1x + 1.5', 'R² = 0.8963']);
+  // Centred lines; the longer one starts at the authored place.
+  expect(labels[0].x - labels[0].width / 2).toBeCloseTo(RECT.w / 8);
+  expect(labels[1].x).toBe(labels[0].x);
   expect(labels[0].y).toBeCloseTo(RECT.h / 4 + 4.8);
   expect(labels[1].y - labels[0].y).toBeCloseTo(12.8);
 });
