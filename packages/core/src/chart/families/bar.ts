@@ -930,9 +930,10 @@ function* paintBarChart(
   // target in that case. Feeding the plot length into the visible-tick planner
   // over-refines the major unit and stretches bars relative to slide-authored
   // overlay labels.
+  let valueAxisW = pwEst - (pair?.other.categoryW ?? 0);
   const planPrimaryScale = (plotHeight: number) => {
     const valAxisLenPt = chart.valAxisHidden && !pair?.sharedScale
-      ? undefined : (isH ? pwEst - (pair?.other.categoryW ?? 0) : plotHeight) / ptToPx;
+      ? undefined : (isH ? valueAxisW : plotHeight) / ptToPx;
     // `planValueAxis` folds in the CH6 major unit / logBase / orientation; with
     // none set it is byte-identical to `valueAxisScale` + a linear map.
     return usesChartExColumnSharedPlan
@@ -1389,6 +1390,15 @@ function* paintBarChart(
     const secondaryCrowded = sec != null && !sec.hidden && crowded(secScale?.majorLines, secFontPx);
     if (primaryCrowded || secondaryCrowded) {
       heights = [primaryCrowded ? ph : height, secondaryCrowded ? ph : height];
+      layout = resolvePlotLayout(...heights);
+    }
+  }
+  if (isH && !pair && layout.pw > 0) {
+    // The labels have to fit on the drawn axis: an authored plot and the reach of the
+    // last label change its length.
+    valueAxisW = layout.pw;
+    const { min, max, step } = planPrimaryScale(heights[0]);
+    if (min !== layout.plan.min || max !== layout.plan.max || step !== layout.plan.step) {
       layout = resolvePlotLayout(...heights);
     }
   }
