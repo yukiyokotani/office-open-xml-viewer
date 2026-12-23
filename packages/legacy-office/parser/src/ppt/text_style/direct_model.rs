@@ -13,6 +13,7 @@ use ooxml_common::text::SpaceLine;
 use pptx_model::{
     Bullet as ModelBullet, Paragraph as ModelParagraph, TabStop, TextRun, TextRunData,
 };
+use std::collections::BTreeMap;
 
 /// `paragraphs_with_axes` without ruler, document or ambiguity axes.
 #[cfg(test)]
@@ -388,17 +389,37 @@ fn model_run(
         }
     }
     let color = model_color(character.color, context.scheme, model_budget)?;
-    let mut font = |id: Option<u16>| -> Result<Option<String>, String> {
-        let value = id.and_then(|n| context.fonts.get(usize::from(n)));
-        if let Some(value) = value {
+    let mut character_child_attributes = BTreeMap::new();
+    let mut font = |id: Option<u16>, slot: Option<&str>| -> Result<Option<String>, String> {
+        let Some(value) = id.and_then(|n| context.fonts.get(usize::from(n))) else {
+            return Ok(None);
+        };
+        charge_units(
+            model_budget,
+            value.name.len(),
+            "PowerPoint direct text model budget exceeded",
+        )?;
+        if let Some(slot) = slot.filter(|_| !value.attributes.is_empty()) {
+            let attributes: BTreeMap<_, _> = [("typeface", value.name.clone())]
+                .into_iter()
+                .chain(value.attributes.iter().cloned())
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect();
+            let text = attributes
+                .iter()
+                .map(|(key, value)| key.len() + value.len());
             charge_units(
                 model_budget,
-                value.len(),
+                slot.len() + text.sum::<usize>(),
                 "PowerPoint direct text model budget exceeded",
             )?;
+            character_child_attributes.insert(slot.to_owned(), attributes);
         }
-        Ok(value.cloned())
+        Ok(Some(value.name.clone()))
     };
+    let font_family = font(character.font, Some("latin"))?;
+    let font_family_ea = font(character.ea, Some("ea"))?;
+    let font_family_sym = font(character.symbol, None)?;
     Ok(TextRunData {
         text: text.to_owned(),
         bold: (character.mask & 1 != 0).then_some(character.style & 1 != 0),
@@ -415,15 +436,15 @@ fn model_run(
         strike_double: false,
         font_size: (character.mask & 0x20000 != 0).then_some(f64::from(character.size)),
         color,
-        font_family: font(character.font)?,
-        font_family_ea: font(character.ea)?,
+        font_family,
+        font_family_ea,
         font_family_cs: None,
         lang: None,
         alt_lang: None,
         glyph_fill: None,
         pattern_fill: None,
         no_fill: false,
-        font_family_sym: font(character.symbol)?,
+        font_family_sym,
         // MS-PPT baseline is a percentage of line height, whereas this model's
         // baseline is thousandths of a point. Character::read validates it, but
         // no dimensionally invalid conversion is invented here.
@@ -441,7 +462,7 @@ fn model_run(
         outline: None,
         highlight: None,
         character_attributes: Default::default(),
-        character_child_attributes: Default::default(),
+        character_child_attributes,
     })
 }
 
@@ -634,11 +655,11 @@ fn model_bullet(
         if let Some(value) = value {
             charge_units(
                 model_budget,
-                value.len(),
+                value.name.len(),
                 "PowerPoint direct text model budget exceeded",
             )?;
         }
-        value.cloned()
+        value.map(|value| value.name.clone())
     } else {
         None
     };
@@ -1179,7 +1200,7 @@ mod tests {
         ]
         .concat();
         let gate = std::cell::Cell::new(None);
-        let fonts = ["Arial".to_owned()];
+        let fonts = ["Arial".into()];
         let model = paragraphs(
             "X",
             &style,
@@ -1429,7 +1450,7 @@ mod tests {
         };
         // One paragraph run and one character run, both covering "A\nB" + CR.
         let style = [u32s(4), u16s(0), u32s(0), u32s(4), u32s(0)].concat();
-        let fonts = ["Example".to_string()];
+        let fonts = ["Example".into()];
         let model = paragraphs(
             "A\nB",
             &style,
@@ -1670,7 +1691,7 @@ mod tests {
         // Only the enabled bit is valid; zero bits for the other flags in this
         // same word must not override inherited font/color/size flags.
         let direct = read_bullet(1, &[1, 0]);
-        let fonts = ["Arial".to_string()];
+        let fonts = ["Arial".into()];
         let scheme = [0x123456; 8];
         let context = Context {
             fonts: &fonts,
