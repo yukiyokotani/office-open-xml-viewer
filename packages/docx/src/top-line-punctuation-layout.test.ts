@@ -181,10 +181,40 @@ describe('topLinePunct through the parser and layout', () => {
     expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:rtl/>')))).toEqual({ xPt: 0, line: 0 });
   });
 
-  it('keeps the tab exclusion of the source paragraph across a page break', () => {
+  it('keeps the positional tab exclusion of the source paragraph across a page break', () => {
+    const positional = '<w:r><w:ptab w:relativeTo="margin" w:alignment="left" w:leader="none"/></w:r>';
     expect(markStart(paragraph(run('甲') + pageBreak + run('（乙乙')), '（', 1)).toEqual({ xPt: -5, line: 0 });
-    expect(markStart(paragraph(run('甲') + tab + run('甲') + pageBreak + run('（乙乙')), '（', 1))
+    expect(markStart(paragraph(run('甲') + positional + run('甲') + pageBreak + run('（乙乙')), '（', 1))
       .toEqual({ xPt: 0, line: 0 });
+  });
+
+  it('leaves the stops of a tab in their places', () => {
+    const pPr = '<w:tabs><w:tab w:val="left" w:pos="1200"/></w:tabs>';
+    const text = paragraph(run('（甲') + tab + run('乙'), { pPr });
+    expect(markStart(text)).toEqual({ xPt: -5, line: 0 });
+    expect(markStart(text, '乙')).toEqual({ xPt: 60, line: 0 });
+    // A mark after a tab does not start the line.
+    expect(markStart(paragraph(tab + run('（乙'), { pPr }))).toEqual({ xPt: 60, line: 0 });
+    // One cell more fits before the stop: the text starts half a cell early.
+    expect(markStart(paragraph(run('（甲甲甲甲甲') + tab + run('乙'), { pPr }), '乙')).toEqual({ xPt: 60, line: 0 });
+  });
+
+  it('compresses in a table cell, and an AutoFit column needs half a cell less', () => {
+    const table = (cell: string, layoutType: string) => '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/>'
+      + `<w:tblLayout w:type="${layoutType}"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>`
+      + '<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr>'
+      + `<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr>${cell}</w:tc>`
+      + `<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr>${paragraph(run('丁'))}</w:tc></w:tr></w:tbl>${paragraph('')}`;
+    const laidOut = (top: boolean, layoutType: string) => {
+      const node = layout(table(paragraph(run('（乙乙'), { top }), layoutType))[0]!.layers.body.find((item) => item.kind === 'table');
+      if (node?.kind !== 'table') throw new Error('no table');
+      const cell = node.rows[0]!.cells[0]!.blocks[0]!.layout;
+      const piece = cell.kind === 'paragraph' ? cell.lines[0]!.placements[0] : undefined;
+      return { xPt: piece?.kind === 'text' ? piece.origin.xPt : NaN, columnPt: node.columnWidthsPt[0]! };
+    };
+    expect(laidOut(true, 'fixed').xPt - laidOut(false, 'fixed').xPt).toBe(-5);
+    expect(laidOut(true, 'autofit')).toEqual({ xPt: -5, columnPt: 25 });
+    expect(laidOut(false, 'autofit')).toEqual({ xPt: 0, columnPt: 30 });
   });
 
   it('leaves a line beside a float alone', () => {
@@ -219,10 +249,6 @@ describe('topLinePunct through the parser and layout', () => {
     expect(texts).not.toContain('（');
     expect(texts).toEqual(lineTexts(paragraph(picture(0, 100) + run('甲甲（') + run('ABC') + run(' 甲'),
       { bandPt: 136, top: false })));
-  });
-
-  it('counts a tab character in run text across a page break', () => {
-    expect(markStart(paragraph(run('甲\t甲') + pageBreak + run('（乙乙')), '（', 1)).toEqual({ xPt: 0, line: 0 });
   });
 
   it('leaves a paragraph with field result text alone', () => {
