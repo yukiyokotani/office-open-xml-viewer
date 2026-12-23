@@ -32,6 +32,7 @@ import {
   wordJustifiedInterwordCompressionFactor,
   wordJustifiedCompressionExceedsCap,
   wordIsOverflowPunctuation,
+  wordCjkClosingMarkHangRefused,
   wordLatinLineEndMarkStaysInside,
   lastCharacterOf,
   WORD_RUBY_LINE_ASCENT,
@@ -390,6 +391,43 @@ export function minimalLegalTextPrefix(operationState: PassOperationState, segme
   return lineEndSpaceCharged(operationState) ? prefix : prefix.replace(/ +$/u, '');
 }
 
+/** §17.3.1.21: whether `mark`, at the offset `at` yields in `s`, may stand
+ * past the end of the current line after `previous`. `next` yields the
+ * character after it. Paragraph-edge hanging is no intrusion into a DrawingML
+ * exclusion (§20.4.2.17): a narrowed float gap owns its full ink. */
+export function markMayHang(
+  context: Pick<PassOperationState, 'overflowPunct' | 'breakerState' | 'cjkClosingMarkHang' | 'kinsoku'>, s: LayoutTextSeg, mark: string, at: () => number,
+  previous: string | undefined, next: () => string | undefined,
+): boolean {
+  return context.breakerState.gapTransaction?.endsAtExclusion !== true && markIsHangable(context, s, mark, at, previous, next);
+}
+
+/** `markMayHang` for a line end that is no exclusion, whatever the current
+ * window ends at. */
+function markIsHangable(
+  context: Pick<PassOperationState, 'overflowPunct' | 'cjkClosingMarkHang' | 'kinsoku'>, s: LayoutTextSeg, mark: string, at: () => number,
+  previous: string | undefined, next: () => string | undefined,
+): boolean {
+  const { overflowPunct } = context;
+  if (!overflowPunct) return false;
+  if (wordLatinLineEndMarkStaysInside(overflowPunct, mark, s.rtl === true ? undefined : previous)) return false;
+  // The mark's own language range where the segment crosses language ranges;
+  // text without ranges reads the segment's own facts, as before languages.
+  const range = s.languageRanges === undefined ? undefined : segmentPunctuationRange(s, at());
+  // `word-overflow-punctuation-latin-parent-run`: classify by the parent run.
+  return wordIsOverflowPunctuation(
+    mark,
+    range ? range.langEastAsia : s.eastAsiaLanguage,
+    s.overflowPunctuationEastAsianRun === true,
+    s.script === 'ascii' || s.script === 'highAnsi',
+    s.script === 'complexScript',
+    range ? range.langBidi : s.overflowPunctuationBidiLanguage,
+  )
+    // word-justification-punctuation-hang, the following character taken
+    // across queued segments.
+    && !wordCjkClosingMarkHangRefused(context.cjkClosingMarkHang, mark, next, context.kinsoku, s.verticalRun === true);
+}
+
 /** §17.3.1.21 at a line head: the width break-time admission
  * (admitsTrailingOverflowPunctuation) needs for the queued head unit whose
  * minimal width is `head` in a window that may hang punctuation (one that
@@ -430,21 +468,8 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   count -= [...prefix].length - characters.length;
   const last = characters.at(-1);
   if ((count < 2 && !precededByItem) || last === undefined) return head;
-  // The mark's own language range where the segment crosses language ranges;
-  // text without ranges reads the segment's facts, as before languages.
-  const markRange = segment.languageRanges === undefined
-    ? undefined : segmentPunctuationRange(segment, characters.slice(0, -1).join('').length);
-  if (wordLatinLineEndMarkStaysInside(overflowPunct, last,
-    segment.rtl === true ? undefined
-      : characters.at(-2) ?? previousText ?? lineEndCharacter(breakerState.currentLine))) return head;
-  if (!wordIsOverflowPunctuation(
-    last,
-    markRange ? markRange.langEastAsia : segment.eastAsiaLanguage,
-    segment.overflowPunctuationEastAsianRun === true,
-    segment.script === 'ascii' || segment.script === 'highAnsi',
-    segment.script === 'complexScript',
-    markRange ? markRange.langBidi : segment.overflowPunctuationBidiLanguage,
-  )) return head;
+  if (!markIsHangable(operationState, segment, last, () => characters.slice(0, -1).join('').length,
+    characters.at(-2) ?? previousText ?? lineEndCharacter(breakerState.currentLine), () => undefined)) return head;
   return before + operationState.strAdvance(segment, characters.slice(0, -1).join(''));
 }
 
@@ -1304,12 +1329,10 @@ function overflowingLineEnd(
   if (!operationState.overflowPunct || lastInk === undefined || operationState.cjkClosingMarkHang === 'none') return end;
   const mark = String.fromCodePoint(lastInkText.codePointAt(lastInkText.length - (
     lastInkText.length > 1 && /[\uDC00-\uDFFF]$/.test(lastInkText) ? 2 : 1))!);
-  if (!wordIsOverflowPunctuation(mark,
-    lastInk.eastAsiaLanguage, lastInk.overflowPunctuationEastAsianRun === true,
-    lastInk.script === 'ascii' || lastInk.script === 'highAnsi', lastInk.script === 'complexScript',
-    lastInk.overflowPunctuationBidiLanguage)) return end;
-  // Prefix advances only: the mark's share of its segment's advance.
   const head = lastInkText.slice(0, lastInkText.length - mark.length);
+  // Where the line ended is decided: the character after the mark has no say.
+  if (!markMayHang(operationState, lastInk, mark, () => head.length, lastCharacterOf(head), () => undefined)) return end;
+  // Prefix advances only: the mark's share of its segment's advance.
   end.hangingMarkPx = strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0);
   return end;
 }
