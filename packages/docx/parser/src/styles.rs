@@ -1554,6 +1554,12 @@ impl StyleMap {
         self.defaults_run.lang_east_asia.as_deref()
     }
 
+    /// §17.7.2 `w:rPrDefault/w:rPr/w:rFonts`: the document's default East
+    /// Asian font as written, a name or the `@theme:` marker of its slot.
+    pub fn doc_default_east_asia_font(&self) -> Option<&str> {
+        self.defaults_run.font_family_east_asia.as_deref()
+    }
+
     /// Whether `pPrDefault` carries a framePr, which turns frame
     /// cancellation off for the whole document (#2618).
     pub fn doc_default_frame(&self) -> bool {

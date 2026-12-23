@@ -844,6 +844,16 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub plain_table_row_pagination: bool,
+    /// The East Asian font of `w:docDefaults` (from `word/styles.xml`) is an
+    /// East Asian font by the document's own data: the theme's East Asian
+    /// slot, else the font table's character set or code pages, else the
+    /// script the name is written in. Word lays out justified Latin text
+    /// differently with such a default.
+    #[serde(
+        rename = "__eastAsianDefaultFont",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub east_asian_default_font: bool,
 }
 
 /// Single track-changes event extracted from a body revision wrapper.
@@ -2749,7 +2759,7 @@ pub struct ShapeRun {
     pub fill: Option<ShapeFill>,
     /// stroke hex. None = no stroke.
     pub stroke: Option<String>,
-    /// stroke width in pt.
+    /// stroke width in pt, also of an outline that is not painted.
     #[serde(skip_serializing_if = "is_zero_f64")]
     pub stroke_width: f64,
     /// Authored non-solid DrawingML line paint.

@@ -36,6 +36,7 @@
 
 import { decodePackedDib, blitDibToCtx } from './dib.js';
 import { createAuxCanvas } from '../canvas/aux-canvas.js';
+import { MAX_METAFILE_CLIP_COMMANDS, OoxmlDecodedImageLimitError } from './pixel-budget.js';
 import { drawWmfText, parseWmfFont, ETO_CLIPPED, ETO_OPAQUE, TA_UPDATECP, type SymbolCoverageCache, type WmfFont } from './wmf-text.js';
 
 // WMF record function codes (the subset we act on; others are skipped by size).
@@ -230,14 +231,15 @@ function clipTree(rects: readonly RectBounds[], start = 0, end = rects.length): 
 
 /** Inserts an object at the FIRST free slot (lowest index whose slot is empty
  *  or was deleted), mirroring the WMF object-table allocation rule. */
-function insertObject(table: (WmfObject | null)[], obj: WmfObject): void {
-  for (let i = 0; i < table.length; i++) {
-    if (table[i] == null) {
-      table[i] = obj;
-      return;
-    }
+function insertObject(s: PlayState, obj: WmfObject): void {
+  let block = 0;
+  while (s.freeSlots[block] === 0) block++;
+  if (block === s.freeSlots.length) {
+    s.objects.push(obj);
+    return;
   }
-  table.push(obj);
+  s.freeSlots[block]--;
+  s.objects[s.objects.indexOf(null, block * 256)] = obj;
 }
 
 // ── little-endian cursor over the param region of one record ───────────────
@@ -308,9 +310,14 @@ interface PlayState {
   vpH: number;
   clip: WmfClip;
   clipDirty: boolean;
+  /** Clip work charged so far, for the whole playback (see chargeClipWork). */
+  clipWork: number;
   mapMode: number;
   // GDI state
   objects: (WmfObject | null)[];
+  /** Empty slots of `objects` in each block of 256, so that a record looks
+   *  at no more than one block. A record names a slot with 16 bits. */
+  freeSlots: Uint16Array;
   curPen: Pen | null;
   curBrush: Brush | null;
   curFont: Font | null;
@@ -411,6 +418,22 @@ function clipRect(clip: WmfClip, rect: RectBounds): RectBounds {
   return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
 }
 
+/** Commands of one `cutClip` visit, which may split a leaf into four pieces
+ * and rejoin the branches above it: a million visits fit the limit. */
+const CUT_COMMANDS = 8;
+
+/** Charge `commands` of clip work before it is done. Crossing strips cut a
+ * region into the product of their counts, and every drawing record after a
+ * clip change traces all of it. The EMF player has the same limit. */
+function chargeClipWork(s: PlayState, commands: number): void {
+  s.clipWork += commands;
+  if (s.clipWork > MAX_METAFILE_CLIP_COMMANDS) {
+    throw new OoxmlDecodedImageLimitError(
+      'metafile-path-commands', MAX_METAFILE_CLIP_COMMANDS, s.clipWork,
+    );
+  }
+}
+
 /** MS-WMF 2.3.5.2–3: Boolean operations affect the actual device region,
  * including off-surface pieces that OFFSETCLIPRGN can later bring into view.
  * Prune disjoint/contained subtrees; copy only affected branches. Work follows
@@ -418,8 +441,9 @@ function clipRect(clip: WmfClip, rect: RectBounds): RectBounds {
  * scanning/copying every saved region or replaying a growing operation log.
  * The implicit region is the plane; the surface/caller clip is applied only at
  * Canvas emission, never used as a subtraction universe. */
-function cutClip(node: ClipNode | null, bounds: RectBounds, exclude: boolean): ClipNode | null {
+function cutClip(s: PlayState, node: ClipNode | null, bounds: RectBounds, exclude: boolean): ClipNode | null {
   if (!node) return null;
+  chargeClipWork(s, CUT_COMMANDS);
   const [pl, pt, pr, pb] = node.bounds;
   const il = Math.max(pl, bounds[0]); const it = Math.max(pt, bounds[1]);
   const ir = Math.min(pr, bounds[2]); const ib = Math.min(pb, bounds[3]);
@@ -427,7 +451,7 @@ function cutClip(node: ClipNode | null, bounds: RectBounds, exclude: boolean): C
   if (il === pl && it === pt && ir === pr && ib === pb) return exclude ? null : node;
   if (node.children) {
     const [a, b] = node.children;
-    const l = cutClip(a, bounds, exclude); const r = cutClip(b, bounds, exclude);
+    const l = cutClip(s, a, bounds, exclude); const r = cutClip(s, b, bounds, exclude);
     return l === a && r === b ? node : joinClip(l, r);
   }
   if (!exclude) return { bounds: [il, it, ir, ib], height: 1 };
@@ -451,7 +475,7 @@ function combineClip(s: PlayState, bounds: RectBounds, exclude: boolean): void {
     const y0 = (local[1] - ty) / sy; const y1 = (local[3] - ty) / sy;
     local = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
   }
-  s.clip = { ...s.clip, tree: cutClip(s.clip.tree, local, exclude) };
+  s.clip = { ...s.clip, tree: cutClip(s, s.clip.tree, local, exclude) };
   s.clipDirty = true;
 }
 
@@ -466,6 +490,8 @@ function applyClip(s: PlayState): void {
   const pending = s.clip.tree ? [s.clip.tree] : [];
   while (pending.length) {
     const node = pending.pop() as ClipNode;
+    // One command per node, and the four sides of a rectangle.
+    chargeClipWork(s, node.children ? 1 : 5);
     const rect = clipRect(s.clip, node.bounds);
     const l = Math.max(0, rect[0] + s.clip.dx); const t = Math.max(0, rect[1] + s.clip.dy);
     const r = Math.min(s.W, rect[2] + s.clip.dx); const b = Math.min(s.H, rect[3] + s.clip.dy);
@@ -777,10 +803,12 @@ export function playWmf(
     vpX: 0, vpY: 0, vpW: W, vpH: H,
     clip: UNBOUNDED_CLIP,
     clipDirty: false,
+    clipWork: 0,
     // MS-WMF 3.1.5 leaves initial DC attributes device-dependent. Preserve
     // this player's caller-sized anisotropic viewport until SETMAPMODE.
     mapMode: 8,
     objects: [],
+    freeSlots: new Uint16Array(256),
     curPen: null,
     curBrush: null,
     curFont: null,
@@ -822,7 +850,7 @@ export function playWmf(
 /** Replay owns the WMF DC stack; the public wrapper owns Canvas state cleanup. */
 function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
   // Object table, diagnostics and output are player-owned, not saved DC state.
-  type SavedDc = Omit<PlayState, 'objects' | 'unsupported' | 'drew' | 'ctx' | 'clipDirty'>;
+  type SavedDc = Omit<PlayState, 'objects' | 'freeSlots' | 'unsupported' | 'drew' | 'ctx' | 'clipDirty' | 'clipWork'>;
   const stack: SavedDc[] = [];
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
@@ -854,7 +882,10 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
       }
       case META.SAVEDC: {
         if (c.remaining !== 0) { s.unsupported.add('META_SAVEDC malformed'); break; }
-        const { objects: _objects, unsupported: _unsupported, drew: _drew, ctx: _ctx, clipDirty: _clipDirty, ...dc } = s;
+        const {
+          objects: _objects, freeSlots: _freeSlots, unsupported: _unsupported, drew: _drew, ctx: _ctx,
+          clipDirty: _clipDirty, clipWork: _clipWork, ...dc
+        } = s;
         stack.push(dc);
         break;
       }
@@ -872,7 +903,7 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
       }
       case META.CREATEREGION: {
         const region = createRegion(c);
-        insertObject(s.objects, region);
+        insertObject(s, region);
         if (!region.valid) s.unsupported.add('META_CREATEREGION malformed');
         break;
       }
@@ -1029,17 +1060,17 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
       case META.CREATEPATTERNBRUSH:
       case META.DIBCREATEPATTERNBRUSH: {
         // MS-WMF 3.1.4.1: every object record takes the lowest free slot.
-        insertObject(s.objects, { kind: 'other' });
+        insertObject(s, { kind: 'other' });
         break;
       }
       case META.CREATEPENINDIRECT: {
         if (c.remaining !== 10) s.lineStateSafe = false;
-        insertObject(s.objects, createPen(c));
+        insertObject(s, createPen(c));
         break;
       }
       case META.CREATEBRUSHINDIRECT: {
         if (c.remaining !== 8) s.lineStateSafe = false;
-        insertObject(s.objects, createBrush(c));
+        insertObject(s, createBrush(c));
         break;
       }
       case META.CREATEFONTINDIRECT: {
@@ -1048,7 +1079,7 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
         // takes an object slot; a malformed font is reported when used.
         const created = parseWmfFont(c.bytes(c.remaining));
         if (!created.valid) s.lineStateSafe = false;
-        insertObject(s.objects, created);
+        insertObject(s, created);
         break;
       }
       case META.SELECTOBJECT: {
@@ -1082,6 +1113,7 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
           if (obj === s.curBrush) s.curBrush = null;
           if (obj === s.curFont) s.curFont = null;
           s.objects[idx] = null;
+          s.freeSlots[idx >> 8]++;
         }
         break;
       }

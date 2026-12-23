@@ -1,4 +1,5 @@
 // Classic chart axis helpers.
+import { categoryTickLabeler } from '../category-tick-label.js';
 import type { ChartAxisNumberFormat, ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
 import { categorySlotFraction, categorySlots, trendlineSlots, type CategorySlots } from '../category-slots.js';
@@ -13,8 +14,7 @@ import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fil
 import type { ChartExStyle } from './chartex-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
-import { categoryNumericAt } from '../derived-category-labels.js';
-import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
+import { automaticPercentMajorUnit, planNumericValueAxis, type HorizontalTickLabels } from '../axis-scale.js';
 import { clamp, dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily, textLineBox } from './fonts.js';
 import type { TextLineBox } from './fonts.js';
@@ -237,6 +237,20 @@ export function tickLabelWidthsPx(
   return widths;
 }
 
+/** The labels of a horizontal axis for the choice of its unit. */
+export function horizontalTickLabels(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, axis: 'cat' | 'val' | AxisLabelFont,
+  fontPx: number, ptToPx: number, roomPx: number, format: (value: number) => string,
+): HorizontalTickLabels {
+  return {
+    fontPt: fontPx / ptToPx,
+    roomPt: roomPx / ptToPx,
+    widthPt: values => Math.max(
+      0, ...tickLabelWidthsPx(ctx, chart, axis, fontPx, values.map(format)),
+    ) / ptToPx,
+  };
+}
+
 /** Tick labels and axis title on one side of an automatic classic 2-D plot. */
 export interface PlotSideAxis {
   /** {@link tickLabelBandPx} of the labels, 0 without labels. */
@@ -299,6 +313,13 @@ export function plotSideSpacePx(
   return spaces;
 }
 
+/** {@link HorizontalTickLabels.roomPt} in px: `size` is the width without legends,
+ *  `titles` the extents of the axis titles at the left and right. */
+export function horizontalLabelRoomPx(size: number, ptToPx: number, titles: readonly [number, number]): number {
+  const [left, right] = plotSideSpacePx(size, ptToPx, [{ title: titles[0] }, { title: titles[1] }]);
+  return size - left.labels - left.title - right.labels - right.title;
+}
+
 /** Top and bottom pad of such a plot, below `topH` of title and legend and above
  *  `bottomH` of legend and data table. */
 export function plotVerticalPads(
@@ -333,12 +354,10 @@ export function categoryLabelReachPx(
   const slots = categorySlots(chart, categories.length);
   if (last < 0 || slots.count < 2 || isCrossBetween(chart) || chart.catAxisIsDate === true || catLabelRotationRad(chart) !== 0) return [0, 0];
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
+  const labelAt = categoryTickLabeler(chart, categories, numeric);
   const label = (index: number): [number, string] => [
     categorySlotFraction(slots, index, false, catAxisReversed(chart)),
-    formatCategoryLabel(
-      categories[index], chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
-      categoryNumericAt(categories, numeric, index), chart.regionalFormat,
-    ),
+    labelAt(index).text,
   ];
   return tickLabelReachPx(
     ctx, chart, 'cat', fontPx, [label(0), label(last - last % skip)], w, w * 0.7 * skip / (slots.count - 1),
@@ -357,10 +376,8 @@ function turnedCategoryLabels(
   chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
 ): string[] {
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
-  return categories.flatMap((category, index) => index % skip ? [] : [formatCategoryLabel(
-    category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
-    categoryNumericAt(categories, numeric, index), chart.regionalFormat,
-  )]);
+  const labelAt = categoryTickLabeler(chart, categories, numeric);
+  return categories.flatMap((_, index) => index % skip ? [] : [labelAt(index).text]);
 }
 
 /** How far turned labels reach to the left and right of their places on a
@@ -440,6 +457,13 @@ function axisTitleRunPx(across: number, size: number): number {
   return across > 1e-6 ? size / 3 / across : Infinity;
 }
 
+/** Longest run of an automatic title below or above a horizontal axis. */
+export function horizontalTitleRunPx(
+  rotation: number | null | undefined, verticalMode: ChartModel['catAxisTitleVerticalMode'], size: number,
+): number {
+  return axisTitleRunPx(axisTitleTurn('horizontal', rotation, verticalMode)[1], size);
+}
+
 /** Extent of an automatic axis title across its axis, 0 without a title. `size`
  *  is that of the chart in this direction. */
 export function axisTitleExtentPx(
@@ -493,6 +517,14 @@ export function primaryAxisTitleExtents(
 /** Space of a title of that extent. */
 export function axisTitleBandPx(extent: number, ptToPx: number): number {
   return extent + OFFICE_AXIS_PT.title * ptToPx;
+}
+
+/** The part of the space below the plot, down to its outer edge, that moves below
+ *  a second category axis there: the title and the margin outside the labels.
+ *  Office puts both titles below both axes, that of the first axis first (control
+ *  two-axis-titles-r1). */
+export function belowSecondAxisPx(hasLabels: boolean, titleExtent: number, ptToPx: number): number {
+  return (hasLabels ? OFFICE_AXIS_PT.edge * ptToPx : 0) + (titleExtent > 0 ? axisTitleBandPx(titleExtent, ptToPx) : 0);
 }
 
 /** Distance from the edge of the chart, or of the legend there, to the centre of
@@ -1085,7 +1117,7 @@ export function planValueAxis(
   percentStacked = false,
   axisOrientation: 'vertical' | 'horizontal' = 'vertical',
   percentExtent: readonly [number, number] = [0, 0],
-  labelLinePt?: number,
+  labelLinePt?: number | HorizontalTickLabels,
 ): ValueAxisPlan {
   const reversed = valAxisReversed(chart);
   const logBase = chart.valAxisLogBase;
@@ -1262,6 +1294,12 @@ function heldSpaces(label: ChartLabelText): ReadonlySet<number> | null {
   return spaces;
 }
 
+/** The words of `label` between which a line may break. */
+export function labelWords(label: ChartLabelText): string[] {
+  const held = heldSpaces(label);
+  return held ? heldParagraphs(label.text, held).flat() : label.text.split(/\s+/);
+}
+
 /** The words of each paragraph of `source` as the plain path finds them
  * (outer whitespace trimmed, authored breaks, runs of spaces), except that a
  * held position is not whitespace. */
@@ -1394,7 +1432,7 @@ export function catLabelRotationRad(chart: ChartModel): number {
 }
 
 /** Whether the labels keep an authored angle, 0 included. */
-function authoredCatLabelRotation({ catAxisLabelRotation: rot }: ChartModel): boolean {
+export function authoredCatLabelRotation({ catAxisLabelRotation: rot }: ChartModel): boolean {
   return rot != null && Math.abs(rot) <= FIXED_ANGLE_LIMIT_60K;
 }
 

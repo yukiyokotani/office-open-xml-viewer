@@ -47,6 +47,7 @@ import {
   wordExactLineBaselineOffsetPt,
   wholeGridExtent,
   wordCharacterSpacingKeepsPunctuationCells,
+  wordJustifiedSpaceMaximumNeedsFace,
   wordPunctuationOnDemand,
   wordSnapToCharsCellPt,
 } from './layout/line-compatibility.js';
@@ -510,6 +511,8 @@ export function measureParagraph(
       paragraph.alignment,
       context.characterGrid.active && context.characterGrid.kind === 'snapToChars',
     ),
+    ...(wordJustifiedSpaceMaximumNeedsFace(compatOf(environment), paragraph.alignment)
+      ? { justifiedSpaceMaximumNeedsFace: true } : {}),
     ...(context.topLinePunct === true ? { topLinePunct: true } : {}),
     uprightResourceOrientation: environment.verticalCellPictureTurn
       ?? uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),

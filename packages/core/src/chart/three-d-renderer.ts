@@ -1,3 +1,4 @@
+import { categoryNameLabel, categoryTickLabeler } from './category-tick-label.js';
 import type {
   ChartDataLabelOverride,
   ChartDataPointOverride,
@@ -28,7 +29,8 @@ import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
 import { clusteredBarsRunUp, percentAxisFormatCode, turnedLabelStartsAtTick } from './shared/axis.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
-import { chartFormatSections, formatCategoryLabel, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
+import { chartFormatSections, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
+import type { ChartLabelSource } from './chart-number-format.js';
 import {
   axisTitleFontPx,
   axisTitleMargin,
@@ -52,7 +54,7 @@ import { authoredExtraLinesHeight, authoredLineCount, authoredTextLines, axisLab
 import { chartFallbackFontStack, chartFaceList, resolveThemeFontRef } from './shared/fonts.js';
 import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from './rich-data-label.js';
-import { effectiveDataLabelLabel, labelCategoryFirst, effectiveDataLabelText } from './data-label-content.js';
+import { effectiveDataLabelLabel, labelCategoryFirst, effectiveDataLabelText, sliceValueFormat } from './data-label-content.js';
 import { mergeChartLabelBoxes, paintChartLabelBox } from './label-box.js';
 import {
   anchoredDataLabelPoint,
@@ -1463,12 +1465,14 @@ function paintThreeDMarker(
 
 /** A 3-D point label's category: the series' own entry, else the chart's,
  * else the generated index, with the provenance of the list that supplied it. */
-function threeDPointCategory(chart: ChartModel, series: ChartSeries, index: number): string {
-  const own = series.categories?.[index];
-  if (own != null) return localizedCategoryText(own, series.categoriesNumeric, chart.regionalFormat);
-  const shared = chart.categories[index];
-  return shared != null
-    ? localizedCategoryText(shared, sharedCategoriesNumeric(chart.categoriesNumeric, series), chart.regionalFormat)
+function threeDPointCategory(chart: ChartModel, series: ChartSeries, index: number): ChartLabelSource {
+  if (series.categories?.[index] != null) {
+    return categoryNameLabel(chart, series, series.categories, index, series.categoriesNumeric);
+  }
+  return chart.categories[index] != null
+    ? categoryNameLabel(
+      chart, series, chart.categories, index, sharedCategoriesNumeric(chart.categoriesNumeric, series),
+    )
     : `${index + 1}`;
 }
 
@@ -1482,6 +1486,20 @@ function threeDPieLegendCategories(chart: ChartModel): readonly string[] {
     ? first?.categoriesNumeric
     : sharedCategoriesNumeric(chart.categoriesNumeric, first);
   return numeric === true ? list.map(label => localizedCategoryText(label, true, chart.regionalFormat)) : list;
+}
+
+/** The number formats of a label; {@link sliceValueFormat} beside a percentage. */
+function threeDLabelFormats(
+  chart: ChartModel, series: ChartSeries, override: ChartDataLabelOverride | undefined, besidePercent: boolean,
+) {
+  const defaults = series.seriesDataLabels;
+  return {
+    ...sliceValueFormat(besidePercent, override, defaults,
+      besidePercent ? series.valFormatCode : chart.dataLabelFormatCode ?? series.valFormatCode),
+    percentFormatCode: override?.formatCode
+      ?? defaults?.percentFormatCode ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? '0%',
+    percentFormatSections: override?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
+  };
 }
 
 function drawThreeDDataLabel(
@@ -1534,12 +1552,7 @@ function drawThreeDDataLabel(
     sourceValue: value,
     valueDivisor: valueDisplayUnits?.divisor,
     percentRatio: percentValue != null && Number.isFinite(percentValue) ? percentValue : undefined,
-    formatCode: override?.formatCode
-      ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? series.valFormatCode,
-    formatSections: override?.formatCode != null ? null : chartFormatSections(defaults),
-    percentFormatCode: override?.formatCode
-      ?? defaults?.percentFormatCode ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? '0%',
-    percentFormatSections: override?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
+    ...threeDLabelFormats(chart, series, override, showPercent && percentValue != null),
     date1904: chart.date1904,
     separator: override?.separator ?? defaults?.separator,
     categoryFirst: labelCategoryFirst(defaults),
@@ -4530,15 +4543,9 @@ function renderCartesian(
       ),
       chart.catAxisLabelOffsetPercent,
     );
+    const categoryLabelAt = categoryTickLabeler(chart, categories, categoriesNumeric);
     const formattedCategories = Array.from({ length: categoryCount }, (_, index) =>
-      formatCategoryLabel(
-        String(categories[index] ?? index + 1),
-        chart.catAxisFormatCode,
-        chart.date1904,
-        chartFormatSections(chart, 'catAxisFormat'),
-        categoriesNumeric,
-        chart.regionalFormat,
-      )
+      categoryLabelAt(index, String(categories[index] ?? index + 1)).text
     );
     let rotation = authoredCategoryRotation(chart);
     if (rotation == null) {
@@ -4886,22 +4893,19 @@ function renderPie(
         ?? chart.dataLabelFontBold ? 'bold ' : ''}${fontPx}px ${chartFontFamily(
         chart, labelOverride?.fontFace ?? defaults?.fontFace ?? chart.dataLabelFontFace,
       )}`;
+      const showPercent = labelOverride?.showPercent ?? defaults?.showPercent ?? false;
       const labelText = effectiveDataLabelText({
         regionalFormat: chart.regionalFormat,
         customText: labelOverride?.text,
         showCategory: labelOverride?.showCatName ?? defaults?.showCatName ?? false,
         showSeries: labelOverride?.showSerName ?? defaults?.showSerName ?? false,
         showValue: labelOverride?.showVal ?? defaults?.showVal ?? chart.showDataLabels,
-        showPercent: labelOverride?.showPercent ?? defaults?.showPercent ?? false,
+        showPercent,
         category: threeDPointCategory(chart, series, slice.index),
         seriesName: series.name || 'Series 1',
         sourceValue: slice.value,
         percentRatio: slice.percentValue,
-        formatCode: labelOverride?.formatCode
-          ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? series.valFormatCode,
-        formatSections: labelOverride?.formatCode != null ? null : chartFormatSections(defaults),
-        percentFormatCode: labelOverride?.formatCode ?? defaults?.percentFormatCode,
-        percentFormatSections: labelOverride?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
+        ...threeDLabelFormats(chart, series, labelOverride, showPercent),
         separator: labelOverride?.separator ?? defaults?.separator,
         categoryFirst: labelCategoryFirst(defaults),
         slice: true,

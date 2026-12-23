@@ -67,8 +67,6 @@ export interface SegStretch {
 
 /** Result of distributing a line's slack across its gap opportunities. */
 export interface DistributeResult {
-  /** A caller-supplied unweighted expansion family retained its old allocation. */
-  usedUnweightedExpansion?: true;
   /** px added at each gap (negative when the line is compressed). */
   perGap: number;
   /** Per-segment stretch, keyed by the segment's index in `segments`. Segments
@@ -83,11 +81,6 @@ export interface DistributeOptions {
   gapModel?: Readonly<{ gaps: readonly LineGap[]; state: Readonly<GapScanState> }>;
   /** Allocate proportionally to natural advances in a retained gap model. */
   proportional?: boolean;
-  /** A separately measured expansion family whose allocation is unweighted.
-   * Select it only for positive slack with a non-ASCII-space opportunity;
-   * callers without this option retain their ordinary family. This bounds the
-   * proportional observation without changing ideographic/SEA expansion. */
-  unweightedExpansion?: Readonly<{ gaps: readonly LineGap[]; slack: number }>;
 
   /** Index of the first segment holding non-whitespace content; earlier
    *  (leading-indent / 字下げ whitespace) segments are fixed and never open a
@@ -143,12 +136,11 @@ export interface DistributeOptions {
    *  this way; non-SEA boundaries keep the ordinary space/CJK rules. Verified
    *  against the Word-exported adjudication fixture (issue #959). */
   seaClusterGaps?: boolean;
-  /** With {@link seaClusterGaps}: the SEA cluster before an inter-word space
-   *  run opens its own gap too (committed with the run, so a line-end run
-   *  opens none). WordprocessingML `thaiDistribute` before compatibility mode
-   *  15 widens every Thai cluster and space; omitted callers keep the run as
-   *  the only opportunity. */
-  seaClusterSpaceGaps?: boolean;
+  /** Whether a gap of its own opens between the character `cp` and the run
+   *  of inter-word spaces that starts with `space` (committed with the run,
+   *  so a line-end run opens none). Omitted, the run is the only opportunity
+   *  there. */
+  isGapBeforeSpace?: (cp: number, space: number) => boolean;
 }
 
 /** Distribute slack over the enumerated opportunities. Existing callers use
@@ -159,18 +151,8 @@ export function distributeLineSlack<T extends DistributeSeg>(
   slack: number,
   opts: DistributeOptions = {},
 ): DistributeResult | null {
-  let proportional = opts.proportional ?? opts.gapWidth !== undefined;
-  const enumeration = opts.gapModel ?? enumerateGaps(segments, opts);
-  let { gaps, state } = enumeration;
-  const expansion = opts.unweightedExpansion;
-  const useExpansion = slack > 0 && expansion?.gaps.some(gap =>
-    gap.kind === 'boundary' || gap.codePoint !== 0x20);
-  if (useExpansion && expansion) {
-    gaps = expansion.gaps;
-    state = { ...state, naturalGapSum: gaps.length };
-    slack = expansion.slack;
-    proportional = false;
-  }
+  const proportional = opts.proportional ?? opts.gapWidth !== undefined;
+  const { gaps, state } = opts.gapModel ?? enumerateGaps(segments, opts);
   if (proportional ? slack === 0 : Math.abs(slack) <= 0.5) return null;
   if (!(state.naturalGapSum > 0) || gaps.length === 0) return null;
   let factor = slack / state.naturalGapSum;
@@ -193,6 +175,5 @@ export function distributeLineSlack<T extends DistributeSeg>(
       stretch.gapDeltas?.push(delta);
     }
   }
-  return { perGap: proportional ? 0 : factor, perSeg,
-    ...(useExpansion ? { usedUnweightedExpansion: true } : {}) };
+  return { perGap: proportional ? 0 : factor, perSeg };
 }

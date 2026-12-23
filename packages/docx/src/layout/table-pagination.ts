@@ -42,7 +42,7 @@ import {
   tableFragmentPastBandPt,
   wordOverBandExactRow,
   wordOverPageCantSplitRow,
-  wordDefersCellOwnedAnchorPastPageBand,
+  WORD_CELL_OWNED_ANCHOR_PAGE_CUT,
   wordRelocatesAuthoredHeightRowAtPageBoundary,
   wordRelocatesParallelParagraphRowCut,
   wordGridFramePreservesEmptyCarrierReference,
@@ -269,6 +269,9 @@ export interface TableFragmentContext {
    * 'continue'`: a selection that cannot advance from a fresh band returns
    * no fragment instead of failing, so the parent row decides. */
   readonly reportsNoProgress?: true;
+  /** Set by nestedTableFragmentContext before compatibility mode 15
+   * (WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY). */
+  readonly nestedBeforeMode15?: true;
   /** Set by takeTableFragmentPass for a second pass where the first could
    * not advance from a fresh band, and inherited by the tables nested in
    * it: a row none of whose cells has anything left to select is then
@@ -449,6 +452,10 @@ export interface TableFragmentResult {
    * repeated header rows: its notes start on the next page, where the body
    * goes on above them (WORD_REPEATED_HEADER_ROW_ADMISSION, round 3). */
   readonly defersFootnote?: true;
+  /** The fragment ends before an atLeast row that moves for its minimum
+   * height: the least height in which the row is cut instead
+   * (WORD_ROW_FOOTNOTE_START). */
+  readonly minimumRowExtentPt?: number;
   readonly nextCursor: TableFragmentCursor | null;
   readonly requiresFreshPage: boolean;
   readonly floatingTablePlacements?: readonly ResolvedFloatingTablePlacementLayout[];
@@ -757,7 +764,8 @@ function nestedTableFragmentContext(
       ? { overBandCantSplitRow: undefined } : {}),
     // A nested selection that cannot advance tells the row that holds it,
     // which then keeps the clip it had before it was fragmented.
-    ...(inherited.overBandCantSplitRow === 'continue' ? { reportsNoProgress: true as const } : {}),
+    ...(inherited.overBandCantSplitRow === 'continue'
+      ? { reportsNoProgress: true as const } : { nestedBeforeMode15: true as const }),
     availableHeightPt: bounds.heightPt,
     freshPageHeightPt: Math.max(0, freshHeightPt),
     placement: Object.freeze({
@@ -2694,8 +2702,12 @@ function partialRow(
   // A selection is admissible when some cell progresses and, under the
   // compatibility authority that owns the cross-cell cut selection ECMA-376
   // §17.4.6 leaves undefined, no unfinished paragraph cell is left without
-  // progress. This call site deliberately checks only paragraph children;
-  // nested tables retain their own fragmentation path.
+  // progress. Nested tables retain their own fragmentation path, but in mode
+  // 15 one whose first row waits for its minimum height holds the row
+  // (WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY).
+  const holdsRow = (block: ReturnType<typeof nextFlowBlockAt>): boolean => block?.layout.kind === 'paragraph'
+    || (block?.layout.kind === 'table' && context.overBandCantSplitRow === 'continue' && canGainPageSpace
+      && source.nestedById[block.layout.id]?.input.rows[0]?.heightRule === 'atLeast');
   // A row none of whose cells has anything left to select (no cell at all,
   // or only cells a vertical merge leaves empty, §17.4.84) is complete
   // without progress: in a band no fresh page enlarges, its selection is the
@@ -2713,7 +2725,7 @@ function partialRow(
       hasUnfinishedParagraphWithoutProgress: cells.some((cell, index) => (
         !cell.complete
         && !cellMadeProgress(cell, index)
-        && nextFlowBlockAt(row.cells[index]!, cellCursors[index]!)?.layout.kind === 'paragraph'
+        && holdsRow(nextFlowBlockAt(row.cells[index]!, cellCursors[index]!))
       )),
     });
   let selectedCells = selectCells();
@@ -3206,37 +3218,6 @@ export function pageEndClipBounds(ink: LayoutRect, flow: LayoutRect): LayoutRect
   return { xPt, yPt, widthPt: rightPt - xPt, heightPt: flow.yPt + flow.heightPt - yPt };
 }
 
-function firstCellAnchorPastPageBand(
-  fragment: TableFragmentLayout,
-  pageBottomPt: number,
-): number {
-  for (let rowIndex = 0; rowIndex < fragment.rows.length; rowIndex += 1) {
-    const row = fragment.rows[rowIndex]!;
-    for (const cell of row.cells) {
-      // The block positions of a turned cell run along its turned axis.
-      if (cell.verticalText) continue;
-      for (const block of cell.blocks) {
-        const paragraph = block.layout;
-        if (paragraph.kind !== 'paragraph') continue;
-        for (const drawing of paragraph.drawings) {
-          if (drawing.anchorLayer?.layoutInCell !== true
-            || drawing.anchorLayer.cellContainment === true
-            || drawing.anchorLayer.verticalOwnership !== 'host'
-            || drawing.orientation === 'upright-physical') continue;
-          // An overlay placed from the cell content top is measured from
-          // there, as it is painted (page-layers.ts).
-          const bottomPt = (drawing.anchorLayer.cellTopVertical
-            ? cell.contentBounds.yPt - (cell.blockShiftPt ?? 0) + drawing.flowBounds.yPt
-            : tableCellBlockPlacement(cell, block).yPt + drawing.flowBounds.yPt - paragraph.flowBounds.yPt)
-            + drawing.flowBounds.heightPt;
-          if (bottomPt > pageBottomPt + EPSILON_PT) return rowIndex;
-        }
-      }
-    }
-  }
-  return -1;
-}
-
 /** How a selection pass prepares the row at one fragment position
  * ({@link takeTableFragment}): `final`, the track a previous pass's
  * materialization gave that position (absent before one did), and `seed`,
@@ -3380,6 +3361,23 @@ export function withRepeatedHeaderPages(
   return Object.freeze({ ...next, headerPages });
 }
 
+/** Whether the first header rows of the table end this page, a row that is
+ * no header row comes next, and a fresh page has more room for both. */
+function holdsOnlyHeaderRows(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  { fragment, nextCursor }: TableFragmentResult,
+  context: TableFragmentContext,
+): boolean {
+  const { rows } = source.input;
+  return fragment !== null && nextCursor !== null
+    && context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt
+    && cursor.rowIndex === 0 && cursor.rowFragmentIndex === 0
+    && nextCursor.rowIndex > 0 && nextCursor.rowFragmentIndex === 0
+    && !rows[nextCursor.rowIndex]!.repeatedHeader
+    && rows.slice(0, nextCursor.rowIndex).every((row) => row.repeatedHeader);
+}
+
 function takeTableFragmentOnPage(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
@@ -3401,6 +3399,12 @@ function takeTableFragmentOnPage(
   if (context.narrowedBodyBand === undefined) {
     const decides = context.repeatedHeaderRowAdmission === 'next-unit' && context.compatibility === 'word';
     const result = takeTableFragmentPasses(source, cursor, context);
+    // Mode 15 leaves no repeated header rows alone at the end of a page.
+    if (decides && holdsOnlyHeaderRows(source, cursor, result, context)) {
+      const { minimumRowExtentPt } = result;
+      return Object.freeze({ fragment: null, nextCursor: cursor, requiresFreshPage: true,
+        ...(minimumRowExtentPt === undefined ? {} : { minimumRowExtentPt }) });
+    }
     // §17.4.49 repeats the header rows at the top of each page, which header
     // rows taller than every band of the section cannot be: every page would
     // ask for the next one and the table would never progress (#2495). They
@@ -3983,6 +3987,7 @@ function takeTableFragmentPass(
   const selected: SelectedRow[] = [];
   /** The cantSplit row this pass hands to the row selection. */
   let splitCantSplitRowIndex = -1;
+  let minimumRow: Pick<TableFragmentResult, 'minimumRowExtentPt'> = {};
   const admissionRows: TableRowLayoutInput[] = [];
   const spacedAdmissionTracks = source.input.rows[0]?.spacingGeometry
     ? tablePrefixTracks(source.input, context.services) : null;
@@ -4362,18 +4367,28 @@ function takeTableFragmentPass(
       // only the explicit compatibility mode clips it.
     }
 
+    // An atLeast row of the height that its minimum gives it needs that
+    // height with the borders and the cell spacing it brings to the page.
+    const minimumHeightPt = canTakeWhole && row.heightRule === 'atLeast' && row.heightPt !== null
+      ? row.heightPt + (admittedRow ? wholeHeightPt - admittedRow.heightPt : sourceRowFootprintsPt(source)[rowIndex] ?? 0)
+      : null;
     if (canTakeWhole && wordRelocatesAuthoredHeightRowAtPageBoundary({
       compatibility: context.compatibility,
       heightRule: row.heightRule,
+      nestedBeforeMode15: context.nestedBeforeMode15 === true,
       repeatedHeader: row.repeatedHeader,
-      authoredHeightPt: row.heightPt,
+      authoredHeightPt: minimumHeightPt !== null && context.nestedBeforeMode15 !== true
+        && wholeHeightPt <= minimumHeightPt + EPSILON_PT ? wholeHeightPt : row.heightPt,
       availableHeightPt: availablePt,
       wholeHeightPt,
       freshAvailableHeightPt: freshSourceHeightPt,
       epsilonPt: EPSILON_PT,
     })) {
+      if (minimumHeightPt !== null) {
+        minimumRow = { minimumRowExtentPt: context.availableHeightPt - availablePt + minimumHeightPt };
+      }
       if (selected.some((item) => item.ownership === 'source')) break;
-      return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
+      return passOf({ fragment: null, ...minimumRow, nextCursor: cursor, requiresFreshPage: true });
     }
 
     // Floating overflow is not defined by §17.4.57. The retained floating
@@ -4556,38 +4571,12 @@ function takeTableFragmentPass(
     });
   }
   let { fragment, pastBandPt } = materializeFragment(source, selected, context);
-  // §20.4.2.3 identifies the drawing as cell-owned; it does not specify this
-  // page-cut choice. An overlapping drawing need not enlarge row flow height,
-  // so a legal text cut can leave its image outside the body band. The bounded
-  // Word choice and counterexamples are owned by WORD_CELL_OWNED_ANCHOR_PAGE_CUT.
-  const pageBottomPt = context.placement.cursor.yPt + context.availableHeightPt;
+  // A picture of a cell never moves its row.
+  void WORD_CELL_OWNED_ANCHOR_PAGE_CUT;
   // Before the clip of materializeFragment: rows are given back by the
   // extent the fragment needs, not by the extent the clip leaves it.
   const overBand = (): boolean => pastBandPt > EPSILON_PT
     || fragment.advancePt > context.availableHeightPt + EPSILON_PT;
-  while (wordDefersCellOwnedAnchorPastPageBand({
-    compatibility: context.compatibility,
-    availableHeightPt: context.availableHeightPt,
-    freshPageHeightPt: context.freshPageHeightPt,
-    epsilonPt: EPSILON_PT,
-  })) {
-    const conflictIndex = firstCellAnchorPastPageBand(fragment, pageBottomPt);
-    if (conflictIndex < 0) break;
-    const conflict = selected[conflictIndex];
-    const authoredRow = conflict && sourceRowFor(source, conflict.logicalRowIndex);
-    if (conflict?.ownership !== 'source' || conflict.fragmentIndex !== 0
-      || authoredRow?.heightRule !== 'atLeast' || authoredRow.cantSplit) break;
-    if (selected.slice(0, conflictIndex).every((item) => item.ownership !== 'source')) {
-      return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
-    }
-    selected.splice(conflictIndex);
-    nextCursor = Object.freeze({
-      rowIndex: inputRowIndexOf(source, conflict.logicalRowIndex),
-      rowFragmentIndex: 0,
-      cells: Object.freeze([]),
-    });
-    ({ fragment, pastBandPt } = materializeFragment(source, selected, context));
-  }
   {
     // A producer row that cuts in place (TableRowFormatInput.cutsInPlace),
     // admitted whole only because whole-row selection does not reserve the
@@ -4645,6 +4634,7 @@ function takeTableFragmentPass(
     ...(selected.some((row) => row.exactPastBand === true) ? { exactRowPastBand: true as const } : {}),
     ...(selected.some((row) => row.cellUnitPastBand === true) ? { cellUnitPastBand: true as const } : {}),
     ...(selected.some((row) => row.defersFootnote === true) ? { defersFootnote: true as const } : {}),
+    ...minimumRow,
     nextCursor,
     requiresFreshPage: false,
     floatingTablePlacements: fragment.resolvedFloatingTables,

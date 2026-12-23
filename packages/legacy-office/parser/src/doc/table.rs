@@ -396,6 +396,24 @@ impl Properties {
 }
 
 impl Row {
+    /// The position this row takes from its first paragraph's frame in a
+    /// header or footer, if it states none itself (`Position::from_row_frame`).
+    /// Nested, right-to-left and aligned rows were not observed.
+    #[cfg(feature = "direct-doc")]
+    pub(in crate::doc) fn frame_position(
+        &self,
+        depth: usize,
+        frame: super::table_structure::FrameKey,
+    ) -> Option<Position> {
+        (depth == 1
+            && !self.position.specifies_nondefault_placement()
+            && self.position.direct().0.is_none()
+            && !self.bidi
+            && self.alignment.0 == 0)
+            .then(|| Position::from_row_frame(frame))
+            .flatten()
+    }
+
     /// Resets the independently authored row properties for which native Word
     /// controls establish sprmTIstd replacement. Positioning and table/cell
     /// geometry remain separate preserved semantic properties ([MS-DOC] 2.6.3).

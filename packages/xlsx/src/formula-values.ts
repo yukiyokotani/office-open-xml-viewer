@@ -58,9 +58,11 @@ export function below(values: number[], x: number): number {
 
 /** A rectangle of values: computed `elements` in row-major order, or an area
  * of the sheet, which refers to the sheet's columns and is written out only
- * for an element-wise use. `more` counts the rows a whole-column reference
- * leaves out: every one of them is blank and is represented by the last row
- * kept, so an element-wise result represents them the same way. */
+ * for an element-wise use. `more` counts the rows a long reference leaves out
+ * (`keptRows`): every one of them is blank and is represented by the last row
+ * kept, so an element-wise result represents them the same way. How many rows
+ * are kept follows from the data of the sheet: the size of the area that a
+ * formula names is `height` by `cols`. */
 export class EvalArray {
   constructor(
     readonly rows: number, readonly cols: number, readonly more: number, private elements?: EvalScalar[],
@@ -69,6 +71,15 @@ export class EvalArray {
   ) {}
 
   get length(): number { return this.rows * this.cols; }
+  get height(): number { return this.rows + this.more; }
+
+  /** The same area with `rows` rows kept, which are no fewer. */
+  keeping(rows: number): EvalArray {
+    if (rows === this.rows) return this;
+    const { length, cols, elements } = this;
+    return new EvalArray(rows, cols, this.height - rows,
+      elements && Array.from({ length: rows * cols }, (_, i) => elements[i < length ? i : length - cols + i % cols]!), this.sheet);
+  }
 
   /** Calls `f` for each column that has values, with the range of its entries
    *  that lie in the area. */
@@ -151,16 +162,19 @@ export const MAX_AREA_CELLS = 1 << 19;
  * conditional-formatting formula is an array formula, so an operator or a
  * scalar argument that receives an area yields an array: a single row or
  * column extends to the other operand's size, and a position outside a
- * larger-than-one operand is #N/A. An element's error stays in that element. */
+ * larger-than-one operand is #N/A. An element's error stays in that element.
+ * Operands of different height of which one leaves rows out are unsupported. */
 export function broadcast(args: EvalValue[], f: (values: EvalScalar[]) => EvalScalar): EvalValue {
   let rows = 1;
   let cols = 1;
-  let more = 0;
+  let height = 1;
+  let clipped = false;
   for (const a of args) {
     if (!isMulti(a)) continue;
     if (a.rows > 1) {
-      if (rows > 1 && more !== a.more) throw new FormulaFailure('unsupported');
-      more = a.more;
+      clipped ||= a.more > 0;
+      if (clipped && rows > 1 && height !== a.height) throw new FormulaFailure('unsupported');
+      height = Math.max(height, a.height);
     }
     rows = Math.max(rows, a.rows);
     cols = Math.max(cols, a.cols);
@@ -171,7 +185,7 @@ export function broadcast(args: EvalValue[], f: (values: EvalScalar[]) => EvalSc
   // SUMPRODUCT rules, and `f` never keeps it.
   const values = args.map(toScalar);
   const areas = args.flatMap((a, i) => (isMulti(a)
-    ? [{ a: a.values, width: a.cols, i, row: a.rows === 1 ? 0 : a.cols, col: a.cols === 1 ? 0 : 1 }] : []));
+    ? [{ a: (a.more ? a.keeping(rows) : a).values, width: a.cols, i, row: a.rows === 1 ? 0 : a.cols, col: a.cols === 1 ? 0 : 1 }] : []));
   const aligned = areas.every(({ a, width }) => a.length === out.length && width === cols);
   for (let k = 0, r = 0, c = 0; k < out.length; k++) {
     for (const { a, width, i, row, col } of areas) {
@@ -185,7 +199,7 @@ export function broadcast(args: EvalValue[], f: (values: EvalScalar[]) => EvalSc
     }
     if (++c === cols) { c = 0; r++; }
   }
-  return out.length === 1 ? out[0]! : evalArray(out, cols, more);
+  return out.length === 1 ? out[0]! : evalArray(out, cols, height - rows);
 }
 
 /** The value of an Excel error that a step raised; library admission and
@@ -205,9 +219,13 @@ export function flatten(v: EvalValue, zeros = false): EvalScalar[] {
   return values;
 }
 
-/** An area above this size is not read past the row below the last value of
- *  the sheet. */
-export const CLIPPED_AREA_CELLS = 4096;
+const CLIPPED_AREA_CELLS = 4096;
+
+/** How many rows of an area are kept: of a larger one no more than reach a blank
+ * row below the last value of the sheet from wherever the area begins, so that
+ * areas of one size keep the same number, and never one of several. */
+export const keptRows = (height: number, cols: number, lastRow: number): number => (
+  height * cols > CLIPPED_AREA_CELLS ? Math.min(height, Math.max(lastRow, 1) + 1) : height);
 
 /** The elements of a value for a function that ignores blanks: all of them, or
  *  for a larger area of the sheet its cells column by column. */

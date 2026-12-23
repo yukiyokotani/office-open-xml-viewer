@@ -1,3 +1,4 @@
+import { wordKinsokuLanguage } from '@silurus/ooxml-core';
 import type { DocSettings } from '../types.js';
 
 /** How a page shows and reserves a header or footer story
@@ -37,6 +38,12 @@ export interface DocxCompatProfile {
    */
   readonly pageWideFootnoteArea: boolean;
   /**
+   * Compatibility mode 15 leaves an atLeast row on the page where its minimum
+   * height fits beside the start of its footnote.
+   * @compatRule word-row-footnote-start
+   */
+  readonly rowStaysAboveFootnoteStart: boolean;
+  /**
    * Compatibility mode 15 balances the final body columns and flows
    * document-end notes through the section columns.
    * @compatRule word-page-wide-endnote-area
@@ -57,6 +64,14 @@ export interface DocxCompatProfile {
    * reserves every story whole (`whole-story`).
    * @compatRule word-header-footer-displayed-extent */
   readonly headerFooterDisplayedExtent: HeaderFooterDisplayedExtentMode;
+  /** The text of a header or footer flows around a positioned table (§17.4.57)
+   * of that story in compatibility mode 15 (and any later mode); an earlier or
+   * omitted mode lays it out as if the table were not there. A producer that
+   * shows stories whole (`__wholeHeaderFooterStories`) keeps the text clear.
+   * It also selects how flow tables and footnotes of the body avoid it.
+   * @compatRule word-header-footer-positioned-table
+   * @compatRule word-body-table-at-story-table */
+  readonly headerFooterTextWrapsTables: boolean;
   /** An earlier or omitted compatibility mode of a Word source (not a
    * producer that shows stories whole) places a body table row that starts a
    * page whose interval a header or footer narrows whole past the band.
@@ -270,6 +285,16 @@ export interface DocxCompatProfile {
    */
   readonly lineEndJustificationBeforeMode15: boolean;
   /**
+   * The document's default East Asian language is Korean.
+   * @compatRule word-justified-stretch-order
+   */
+  readonly justifiesWordSpacesOnly: boolean;
+  /**
+   * The document's default East Asian font is an East Asian font.
+   * @compatRule word-justified-stretch-order
+   */
+  readonly eastAsianDefaultFont: boolean;
+  /**
    * Compatibility mode omitted or below 15.
    * @compatRule word-thai-distribute-proportional-spread
    */
@@ -437,10 +462,11 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
   | 'balanceSingleByteDoubleByteWidth' | 'lineWrapLikeWord6' | 'enableOpenTypeFeatures'
   | 'ulTrailSpace' | 'doNotExpandShiftReturn' | 'doNotSuppressIndentation' | 'ww11IndentRules'
   | 'doNotUseIndentAsNumberingTabStop' | 'noTabHangInd' | 'doNotUseHtmlParagraphAutoSpacing'
-  | 'characterSpacingControl'>>
+  | 'characterSpacingControl' | 'eastAsiaLanguage'>>
   & {
     readonly __footnoteColumnBands?: boolean;
     readonly __wholeHeaderFooterStories?: boolean;
+    readonly __eastAsianDefaultFont?: boolean;
     readonly __plainTableRowPagination?: boolean;
   };
 
@@ -471,10 +497,12 @@ export function buildDocxCompatProfile(
   const noTabHangInd = flag(settings?.noTabHangInd);
   return Object.freeze({
     pageWideFootnoteArea: mode15,
+    rowStaysAboveFootnoteStart: mode15 && settings?.__plainTableRowPagination !== true,
     pageWideEndnoteArea: mode15,
     perColumnFootnoteBands: settings?.__footnoteColumnBands === true || authoredPreMode15,
     headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories === true ? 'whole-story'
       : preMode15 ? 'pre-mode15' : 'mode15',
+    headerFooterTextWrapsTables: settings?.__wholeHeaderFooterStories === true || !preMode15,
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
     overBandCantSplitRow: settings?.__plainTableRowPagination === true ? 'clip'
       : preMode15 ? 'whole' : 'continue',
@@ -512,6 +540,8 @@ export function buildDocxCompatProfile(
     spaceBeforeFollowsFloatPush: mode14 || mode15,
     gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
+    justifiesWordSpacesOnly: wordKinsokuLanguage(settings?.eastAsiaLanguage) === 'ko-KR',
+    eastAsianDefaultFont: settings?.__eastAsianDefaultFont === true,
     thaiDistributeProportionalSpread: preMode15,
     kashidaLineFitMode15: mode15,
     justifiedInterwordCompression: mode15,

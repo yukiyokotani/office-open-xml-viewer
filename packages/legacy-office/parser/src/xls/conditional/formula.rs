@@ -146,6 +146,8 @@ pub(in super::super) struct Externs {
     /// Each XTI (2.5.172): its SupBook index, itabFirst and itabLast. The
     /// prefix a 3-D reference writes is built when one reads it.
     xtis: Vec<(u16, u16, u16)>,
+    /// Text the formulas of the workbook expanded to so far (see `charge`).
+    expanded: std::cell::Cell<usize>,
 }
 
 /// Sheet names held as one string and each name's end, so a list costs a
@@ -497,7 +499,22 @@ impl Externs {
                 .collect(),
             links,
             own_sheets: sheet_names,
+            expanded: std::cell::Cell::default(),
         })
+    }
+
+    /// Counts text that is longer than the token it stands for against one
+    /// budget for the workbook, before the text is copied: a name of up to
+    /// 255 characters stands behind five bytes.
+    fn charge(&self, bytes: usize) -> Result<(), String> {
+        let expanded = self.expanded.get().saturating_add(bytes);
+        if expanded > super::super::rich::MAX_MODEL_BYTES {
+            return Err(crate::rejection::resource(
+                "XLS formula text budget exceeded",
+            ));
+        }
+        self.expanded.set(expanded);
+        Ok(())
     }
 
     fn sheet(&self, xti: u16) -> Option<Sheets> {
@@ -691,6 +708,9 @@ fn reject() -> String {
     unsupported(WITHOUT_TEXT[0])
 }
 
+/// Longest formula text of Excel, 8,192 characters, in UTF-8.
+const LONG_TEXT: usize = 8_192 * 3;
+
 /// Operator precedence is carried by the token order and explicit PtgParen,
 /// so text is built without inserting parentheses.
 enum Item {
@@ -711,6 +731,16 @@ enum Item {
 }
 
 impl Item {
+    fn len(&self) -> usize {
+        match self {
+            Item::Text(text)
+            | Item::Name(text)
+            | Item::Function(text)
+            | Item::Union(text)
+            | Item::Isect(text) => text.len(),
+        }
+    }
+
     /// Writes `space` before the item's text.
     fn prefix(&mut self, space: &str) {
         match self {
@@ -1009,6 +1039,12 @@ fn decompile_inner(
     };
     while at < rgce.len() {
         lead(&mut leading, &mut stack, at);
+        // Each operator copies its operands. That is charged only for text
+        // no formula of Excel reaches, so that a chain of operators over
+        // such text ends early and other formulas pay for names alone.
+        if let Some(item) = stack.last() {
+            externs.charge(item.len().saturating_sub(LONG_TEXT))?;
+        }
         let token = rgce[at];
         let pending = std::mem::take(&mut space);
         match token {
@@ -1130,6 +1166,7 @@ fn decompile_inner(
                         if !matches!(kind, 0x00 | 0x02) {
                             return Err(reject());
                         }
+                        externs.charge(pending.len() + count)?;
                         space = format!("{pending}{}", " ".repeat(count));
                         at += 4;
                     }
@@ -1276,11 +1313,13 @@ fn decompile_inner(
                     let text = match sheets {
                         Sheets::Missing => "#REF!".to_string(),
                         Sheets::Prefix(prefix) if size == 7 => {
+                            externs.charge(prefix.len())?;
                             let text =
                                 cell(u16_at(rgce, at + 3)?, u16_at(rgce, at + 5)?, anchor, name);
                             format!("{prefix}!{text}")
                         }
                         Sheets::Prefix(prefix) => {
+                            externs.charge(prefix.len())?;
                             let text = area_text(
                                 (u16_at(rgce, at + 3)?, u16_at(rgce, at + 5)?),
                                 (u16_at(rgce, at + 7)?, u16_at(rgce, at + 9)?),
@@ -1302,6 +1341,7 @@ fn decompile_inner(
                     let (name, procedure) = externs
                         .name(u32_at(rgce, at + 1)?)
                         .ok_or_else(|| unsupported(WITHOUT_TEXT[1]))?;
+                    externs.charge(name.len())?;
                     if procedure {
                         // A future function called through PtgFuncVar 0x00FF
                         // (MS-XLS 2.2.2.3): functions ECMA-376 predefines
@@ -1833,6 +1873,7 @@ mod tests {
                 sheets
             },
             xtis: vec![(0, 0, 0)],
+            ..Externs::default()
         };
         // 'Data'!$B$4:$I$49 through a name's PtgArea3d.
         let area = [0x3b, 0, 0, 3, 0, 48, 0, 1, 0xc0, 8, 0xc0];
@@ -1892,6 +1933,41 @@ mod tests {
         assert_eq!(number(9.99e307).unwrap(), "9.99E+307");
         assert_eq!(number(1e-10).unwrap(), "1E-10");
         assert_eq!(number(35.3).unwrap(), "35.3");
+    }
+
+    /// Each formula adds a name of 765 bytes to itself 800 times, from 4,805
+    /// bytes of tokens. One budget covers the formulas of a workbook, and the
+    /// copies the chain of operators makes of the long text count as well.
+    #[test]
+    fn repeated_long_names_end_at_the_workbook_text_budget() {
+        let mut data = vec![0u8, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        data.extend(
+            "\u{3042}"
+                .repeat(255)
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        );
+        let externs = Externs::parse(&[record(0x0018, &data)]).unwrap();
+        let name = [0x23u8, 1, 0, 0, 0];
+        let mut rgce = name.to_vec();
+        for _ in 1..800 {
+            rgce.extend(name);
+            rgce.push(0x03);
+        }
+        let mut formulas = 0;
+        let error = loop {
+            match decompile(&rgce, (0, 0), &externs) {
+                Ok(text) => assert_eq!(text.len(), 800 * 765 + 799),
+                Err(error) => break error,
+            }
+            formulas += 1;
+            assert!(formulas < 10, "{formulas} formulas without a limit");
+        };
+        assert!(error.starts_with("LEGACY_RESOURCE_LIMIT:"), "{error}");
+        // An ordinary formula of the same names is still within the budget
+        // of a workbook of its own.
+        let externs = Externs::parse(&[record(0x0018, &data)]).unwrap();
+        assert!(decompile(&rgce[..5 + 32 * 6], (0, 0), &externs).is_ok());
     }
 
     #[test]

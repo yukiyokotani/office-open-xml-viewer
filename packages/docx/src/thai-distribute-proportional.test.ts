@@ -173,8 +173,11 @@ describe('word-thai-distribute-proportional-spread', () => {
   });
 
   it('keeps the equal per-cluster spread from mode 15', () => {
-    const [line] = lines(para([textRun('กากา'), BR, textRun('x')], 'thaiDistribute'), { compatibilityMode: 15 });
-    expect(xs(line!)).toEqual(near([20, 140, 255, 375]));
+    const mode15 = (text: string) => xs(lines(para([textRun(text), BR, textRun('x')], 'thaiDistribute'), { compatibilityMode: 15 })[0]!);
+    expect(mode15('กากา')).toEqual(near([20, 140, 255, 375]));
+    // WORD_JUSTIFIED_STRETCH_ORDER is not measured in Thai text: its spaces
+    // are not widened first.
+    expect(mode15('กา กา')).toEqual(near([20, 111.25, 283.75, 375]));
   });
 
   // Unmeasured line classes keep the equal spread of v0.89 (the values below

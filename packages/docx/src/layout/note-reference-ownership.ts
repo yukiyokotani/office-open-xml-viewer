@@ -417,6 +417,53 @@ export function footnoteIdsInRetainedSlice(
   return noteIdsInRetainedSlice(slice, 'footnote', repeatedHeaderRefersOnce);
 }
 
+interface FootnoteReferenceLineExtent {
+  readonly ids: readonly string[];
+  readonly aboveRowPt: number;
+  readonly abovePt: number;
+  readonly belowPt: number;
+}
+
+/** Where the lines that refer to footnotes stand in a table fragment, from its
+ * top: the least extent that ends the fragment above such a line, and the one
+ * that ends it below the line. Both hold the bottom margins of the cells the
+ * line is in. `aboveRowPt` ends it above the table row of the line. Rotated cells (§17.4.72) have no such line. */
+export function footnoteReferenceLineExtents(
+  table: TableLayout,
+): readonly FootnoteReferenceLineExtent[] {
+  const extents: FootnoteReferenceLineExtent[] = [];
+  const visit = (current: TableLayout, topPt: number, marginsPt: number, outerRowPt?: number) => {
+    if (!refersToFootnote(current)) return;
+    for (const cell of current.rows.flatMap((row) => row.cells)) {
+      if (cell.verticalText) continue;
+      const cellTopPt = topPt + cell.flowBounds.yPt;
+      const bottomPt = marginsPt + Math.max(0, cell.flowBounds.yPt + cell.flowBounds.heightPt
+        - (cell.contentBounds.yPt + cell.contentBounds.heightPt));
+      const aboveRowPt = outerRowPt ?? topPt + cell.contentBounds.yPt + bottomPt;
+      for (const { layout, offsetPt } of cell.blocks) {
+        const dyPt = cellTopPt + offsetPt;
+        if (layout.kind === 'table') {
+          visit(layout, dyPt, bottomPt, aboveRowPt);
+          continue;
+        }
+        layout.lines.forEach((line, index) => {
+          const ids = footnoteIdsInRetainedLines([line]);
+          if (ids.length === 0) return;
+          const lineTopPt = dyPt + line.bounds.yPt - layout.flowBounds.yPt;
+          extents.push(Object.freeze({
+            ids,
+            aboveRowPt,
+            abovePt: lineTopPt + bottomPt,
+            belowPt: (index === layout.lines.length - 1 ? dyPt + layout.advancePt : lineTopPt + line.advancePt) + bottomPt,
+          }));
+        });
+      }
+    }
+  };
+  visit(table, -table.flowBounds.yPt, 0);
+  return Object.freeze(extents);
+}
+
 /** §17.18.22: unreferenced endnotes are not displayed. */
 export function endnoteIdsInRetainedSlice(
   slice: ParagraphLayout | TableLayout,

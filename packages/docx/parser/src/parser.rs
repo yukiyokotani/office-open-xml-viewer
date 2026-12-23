@@ -2768,6 +2768,18 @@ fn finish_document_in_final_section(
         font_family_code_pages,
         font_family_alt_names,
     ) = parse_font_table(&font_table_xml);
+    if environment
+        .style_map
+        .doc_default_east_asia_font()
+        .is_some_and(|font| {
+            is_east_asian_font(font, &font_family_charsets, &font_family_code_pages)
+        })
+    {
+        environment
+            .document_settings
+            .get_or_insert_with(Default::default)
+            .east_asian_default_font = true;
+    }
     environment
         .theme
         .fill_missing_panoses(&mut font_family_panoses);
@@ -5616,6 +5628,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         libre_office_ms_word_grid_metrics: false,
         libre_office_no_external_leading: false,
         plain_table_row_pagination: false,
+        east_asian_default_font: false,
     })
 }
 
@@ -5979,6 +5992,37 @@ fn parse_font_table(
         }
     }
     (classes, pitches, charsets, panoses, code_pages, alternates)
+}
+
+/// Whether the East Asian font of a `w:rFonts` (a name, or the `@theme:`
+/// reference it was parsed to) is an East Asian font, from the document's own
+/// data: the East Asian slots of the theme are and its other slots are not. A
+/// named font is by its font table entry, with the Far East class of
+/// core/src/fonts/far-east-class.ts (§17.8.3.20 `csb0`, else §17.8.3.2), and
+/// without a record there by the script the name is written in.
+fn is_east_asian_font(
+    font: &str,
+    charsets: &BTreeMap<String, String>,
+    code_pages: &BTreeMap<String, String>,
+) -> bool {
+    const FAR_EAST_CODE_PAGES: u32 = 0x001E_0000;
+    if let Some(slot) = font.strip_prefix("@theme:") {
+        return matches!(slot, "minorEastAsia" | "majorEastAsia");
+    }
+    let key = font_name_key(font);
+    let recorded = |facts: &BTreeMap<String, String>| {
+        let (_, value) = facts.iter().find(|(name, _)| font_name_key(name) == key)?;
+        u32::from_str_radix(value.trim(), 16).ok()
+    };
+    if let Some(pages) = recorded(code_pages).filter(|pages| *pages != 0) {
+        return pages & FAR_EAST_CODE_PAGES != 0;
+    }
+    if let Some(charset) = recorded(charsets) {
+        return matches!(charset, 0x80 | 0x81 | 0x86 | 0x88);
+    }
+    font.chars().any(|c| {
+        matches!(c, '\u{2E80}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7A3}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}')
+    })
 }
 
 /// The Windows charset byte (as the transitional hexadecimal `w:val`) for an
@@ -9458,6 +9502,45 @@ fn level_frame_cascade(
     cascade.frame_pr
 }
 
+/// Whether the paragraph ends a section (§17.6.17) and holds nothing but its
+/// mark. ECMA-376 does not say that such a paragraph differs from any other
+/// empty one, but Word shows nothing of it: no number or picture bullet, no
+/// border and no shading, and the next paragraph of the list takes the number
+/// it would have had. An empty paragraph that ends no section keeps them all.
+/// Windows Word 16.0 PDF exports: number, picture bullet, box border and
+/// shading, each without a page break, with pageBreakBefore and after a page
+/// break (mode 15, all but the picture bullet also mode 14); continuous and
+/// evenPage starts. An empty run, a run with properties only, empty text, a
+/// bookmark and a layout-cache hint leave the mark alone; hidden text, a space,
+/// a tab, a break and a floating picture do not. After a table, and where the
+/// mark is all of its section, Word keeps the shading only; it is left out here
+/// too.
+fn section_end_mark_alone(paragraph: roxmltree::Node) -> bool {
+    body_block_section_properties(paragraph).is_some()
+        && paragraph
+            .children()
+            .filter(|child| child.is_element())
+            .all(|child| {
+                is_w_ns(child.tag_name().namespace())
+                    && match child.tag_name().name() {
+                        "pPr" | "bookmarkStart" | "bookmarkEnd" | "proofErr" | "permStart"
+                        | "permEnd" => true,
+                        "r" => child
+                            .children()
+                            .filter(|item| item.is_element())
+                            .all(|item| {
+                                is_w_ns(item.tag_name().namespace())
+                                    && match item.tag_name().name() {
+                                        "rPr" | "lastRenderedPageBreak" => true,
+                                        "t" => item.text().is_none_or(str::is_empty),
+                                        _ => false,
+                                    }
+                            }),
+                        _ => false,
+                    }
+            })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_paragraph_cond_at_depth_with_diagnostics(
     node: roxmltree::Node,
@@ -9533,6 +9616,11 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
             let direct_run = parse_run_fmt(rpr);
             apply_direct_run(&mut mark_run, &direct_run);
         }
+    }
+    if section_end_mark_alone(node) {
+        base_para.num_id = None;
+        base_para.para_borders = None;
+        base_para.shading = None;
     }
 
     let alignment = base_para
@@ -18790,10 +18878,12 @@ fn docx_line_wire_properties(line: &ooxml_common::line::LineProperties) -> DocxL
         | Some(ooxml_common::line::LinePaint::Gradient(None))
         | None => (None, None),
     };
-    let width = stroke
-        .as_ref()
-        .map(|_| line.width.unwrap_or(9525) as f64 / 12700.0)
-        .unwrap_or(0.0);
+    // An outline without paint keeps its authored width, which still moves the
+    // insets of a text box; the default width belongs to a painted one.
+    let width = line
+        .width
+        .unwrap_or(if stroke.is_some() { 9525 } else { 0 }) as f64
+        / 12700.0;
     let cap = line.cap.as_deref().and_then(|cap| match cap {
         "rnd" => Some("round".to_owned()),
         "sq" => Some("square".to_owned()),
@@ -25976,6 +26066,69 @@ mod theme_cs_tests {
         assert_eq!(settings.kinsoku, Some(false));
         let document = east_asia_language_package(r#"<w:lang w:val="en-US"/>"#, None);
         assert!(document.settings.is_none());
+    }
+
+    #[test]
+    fn east_asian_default_font_follows_the_theme_slot_the_font_table_and_the_name() {
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let flag = |fonts: &str, table: &str| {
+            let styles = format!(
+                r#"<w:styles xmlns:w="{w}"><w:docDefaults><w:rPrDefault><w:rPr>{fonts}</w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:rFonts w:eastAsia="Zen"/></w:rPr></w:style></w:styles>"#
+            );
+            let table = format!(r#"<w:fonts xmlns:w="{w}">{table}</w:fonts>"#);
+            let mut bytes = Vec::new();
+            {
+                let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+                write_test_content_types(&mut writer);
+                for (path, xml) in [
+                    ("word/styles.xml", styles),
+                    ("word/fontTable.xml", table),
+                    (
+                        "word/document.xml",
+                        format!(
+                            r#"<w:document xmlns:w="{w}"><w:body><w:p><w:r><w:t>a</w:t></w:r></w:p></w:body></w:document>"#
+                        ),
+                    ),
+                ] {
+                    writer
+                        .start_file(path, zip::write::SimpleFileOptions::default())
+                        .unwrap();
+                    std::io::Write::write_all(&mut writer, xml.as_bytes()).unwrap();
+                }
+                writer.finish().unwrap();
+            }
+            parse_from_bytes(&bytes)
+                .expect("package parses")
+                .settings
+                .is_some_and(|settings| settings.east_asian_default_font)
+        };
+        let named = r#"<w:rFonts w:eastAsia="Zen"/>"#;
+        let record = |facts: &str| format!(r#"<w:font w:name="zen">{facts}</w:font>"#);
+        // The slot of the theme, whatever name the element also carries.
+        assert!(flag(
+            r#"<w:rFonts w:eastAsia="Zen" w:eastAsiaTheme="minorEastAsia"/>"#,
+            ""
+        ));
+        assert!(!flag(r#"<w:rFonts w:eastAsiaTheme="minorHAnsi"/>"#, ""));
+        // The code pages of the font table entry, then its character set.
+        assert!(flag(named, &record(r#"<w:sig w:csb0="00020000"/>"#)));
+        assert!(!flag(
+            named,
+            &record(r#"<w:charset w:val="80"/><w:sig w:csb0="0000019F"/>"#)
+        ));
+        assert!(flag(
+            named,
+            &record(r#"<w:charset w:val="80"/><w:sig w:csb0="00000000"/>"#)
+        ));
+        assert!(flag(named, &record(r#"<w:charset w:characterSet="GBK"/>"#)));
+        assert!(!flag(
+            "<w:rFonts w:eastAsia=\"\u{660E}\u{671D}\"/>",
+            "<w:font w:name=\"\u{660E}\u{671D}\"><w:charset w:val=\"00\"/></w:font>"
+        ));
+        // Without a record, the script of the name; without a font, nothing.
+        assert!(flag("<w:rFonts w:eastAsia=\"\u{660E}\u{671D}\"/>", ""));
+        assert!(!flag(named, ""));
+        assert!(!flag("", &record(r#"<w:charset w:val="80"/>"#)));
     }
 
     #[test]
@@ -35170,6 +35323,32 @@ mod shape_preset_geometry_tests {
 
         assert_eq!(shape.stroke, None);
         assert_eq!(shape.stroke_width, 0.0);
+    }
+
+    #[test]
+    fn unpainted_outline_keeps_its_authored_or_style_width() {
+        let width = |line: &str, style: &str| {
+            let shape = shape_with_sppr_and_style(
+                &format!(r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{line}"#),
+                style,
+                &theme_with_complete_line_style(),
+            );
+            (shape.stroke, shape.stroke_width)
+        };
+        let styled =
+            r#"<wps:style><a:lnRef idx="1"><a:srgbClr val="FF0000"/></a:lnRef></wps:style>"#;
+        assert_eq!(
+            width(r#"<a:ln w="6350"><a:noFill/></a:ln>"#, ""),
+            (None, 0.5)
+        );
+        assert_eq!(width(r#"<a:ln w="6350"/>"#, ""), (None, 0.5));
+        assert_eq!(width(r#"<a:ln><a:noFill/></a:ln>"#, ""), (None, 0.0));
+        let style_width = width("", styled).1;
+        assert!(style_width > 0.0);
+        assert_eq!(
+            width(r#"<a:ln><a:noFill/></a:ln>"#, styled),
+            (None, style_width)
+        );
     }
 
     #[test]

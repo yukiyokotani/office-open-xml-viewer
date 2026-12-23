@@ -1,4 +1,5 @@
 // Classic chart secondary axis helpers.
+import { secondaryCategoryTickLabeler } from '../category-tick-label.js';
 import type { ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
 import { excelSerialToUtcDate } from '../../excel-date.js';
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
@@ -9,8 +10,7 @@ import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
-import { categoryNumericAt } from '../derived-category-labels.js';
-import { OFFSET_AXIS_PADDING, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace } from './axis.js';
+import { OFFSET_AXIS_PADDING, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace, type ValueAxisPlan } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -24,6 +24,8 @@ export interface SecondaryAxisScale {
   min: number;
   max: number;
   step: number;
+  /** What the axis has to cover, before rounding; nothing without values. */
+  extent: readonly number[];
   majorLines: number[];
   minorTicks: number[];
   makeToY: (py0: number, ph: number) => (v: number) => number;
@@ -171,6 +173,7 @@ export function computeSecondaryAxis(
     include(extraMin);
     include(extraMax);
   }
+  const empty = !Number.isFinite(Math.min(dMin, extraMin));
   if (!Number.isFinite(dMin) || !Number.isFinite(dMax)) {
     dMin = 0;
     dMax = percentStacked && sec.logBase == null ? 100 : 1;
@@ -218,6 +221,7 @@ export function computeSecondaryAxis(
     min,
     max,
     step,
+    extent: empty ? [] : [Math.min(dMin, extraMin), Math.max(dMax, extraMax)],
     majorLines: numeric.majorTicks,
     minorTicks: numeric.minorTicks,
     makeToY: (py0: number, ph: number) => (v: number): number =>
@@ -225,6 +229,44 @@ export function computeSecondaryAxis(
   };
 }
 
+
+type ValueRange = readonly [number, number];
+
+/** The scales of the two value axes of a chart. A deleted one (`<c:delete>`,
+ * §21.2.2.40) has no scale of its own: both groups then share one, over the values
+ * of both, with the bounds and units of the axis that is shown or else of the
+ * first one. Each keeps its direction, and an axis that only hides its labels
+ * keeps its scale. Word, PowerPoint and Excel exports of 22 charts agree.
+ * In Word a second group without values adds nothing, a first one its range 0 to 1.
+ *
+ * `data` is what the first axis covers, and `percentExtent` what a percent one draws
+ * beyond its stacks (see planValueAxis). The other group widens the latter there, so
+ * that the bound is a whole unit. `also` is what the second axis covers besides.
+ * Percent groups run in percentage points here, but share a scale as ratios: 80
+ * beside them is 8000%. */
+export function planValueAxisPair(
+  chart: ChartModel, sec: SecondaryValueAxis | null, data: ValueRange, percentExtent: ValueRange,
+  [firstPercent, secondPercent]: readonly [boolean, boolean],
+  planFirst: (chart: ChartModel, data: ValueRange, percentExtent: ValueRange) => ValueAxisPlan,
+  planSecond: (sec: SecondaryValueAxis | null, also: readonly number[]) => SecondaryAxisScale | null,
+): [ValueAxisPlan, SecondaryAxisScale | null] {
+  if (!sec || !(sec.hidden || chart.valAxisHidden) || chartModelIsChartEx(chart)) return [planFirst(chart, data, percentExtent), planSecond(sec, [])];
+  const [first, second] = [firstPercent ? 100 : 1, secondPercent ? 100 : 1];
+  if (sec.hidden) {
+    const other = planSecond({ ...sec, logBase: chart.valAxisLogBase }, [])!;
+    const also = other.extent.map(value => value * first / second);
+    const wider = ([low, high]: ValueRange): ValueRange => [Math.min(low, ...also), Math.max(high, ...also)];
+    const plan = firstPercent && chart.valAxisLogBase == null
+      ? planFirst(chart, data, wider(percentExtent)) : planFirst(chart, wider(data), percentExtent);
+    return [plan, planSecond({
+      ...sec, min: plan.min / first, max: plan.max / first, majorUnit: plan.step / first, logBase: chart.valAxisLogBase,
+    }, [])];
+  }
+  const scale = planSecond(sec, (firstPercent ? [...data, ...percentExtent] : data).map(value => value * second / first))!;
+  return [planFirst({
+    ...chart, valMin: scale.min / second, valMax: scale.max / second, valAxisMajorUnit: scale.step / second, valAxisLogBase: sec.logBase,
+  }, data, percentExtent), scale];
+}
 
 /** Tick text of a secondary value axis, for the painter and for every caller
  * that measures its gutter. Mirrors `formatPrimaryValueAxisTick`: a
@@ -474,6 +516,7 @@ export function drawSecondaryCategoryAxis(
     labelTickClearance: number;
     titleAnchorY: number;
     titleAbove: boolean;
+    titleMaxPx?: number;
   },
   /** Provenance of `categories` (`categoriesNumeric` of that list). */
   categoriesNumeric?: boolean,
@@ -521,12 +564,13 @@ export function drawSecondaryCategoryAxis(
       labelTickClearance,
       categoryLabelOffsetPx(categoryTickLabelGapPx(fontPx), axis.labelOffsetPercent),
     );
+    const labelAt = secondaryCategoryTickLabeler(chart, axis, categories, categoriesNumeric);
     for (let index = 0; index < scale.count; index += labelSkip) {
       const anchor = scale.label(index);
       ctx.textAlign = anchor.textAlign;
       fillAuthoredText(
         ctx,
-        formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index), chart.regionalFormat),
+        labelAt(index).text,
         px0 + anchor.fraction * pw,
         labelY + (labelsBelow ? labelGap : -labelGap),
         axisLabelLineHeightPx(fontPx),
@@ -549,7 +593,7 @@ export function drawSecondaryCategoryAxis(
       axis.titleFontBold ?? true,
       axis.titleFontItalic ?? false,
       axis.titleFontColor ? `#${axis.titleFontColor}` : '#555',
-      pw,
+      Math.min(pw, layout.titleMaxPx ?? Infinity),
       chartFontFamily(chart, axis.titleFontFace, 'major'),
       axis.titleRotation,
       axis.titleVerticalMode,
@@ -579,8 +623,9 @@ export function secondaryCategoryLabelExtraH(
   if (axis.tickLabelPos === 'none') return 0;
   const labelSkip = Math.max(1, Math.floor(axis.tickLabelSkip ?? 1));
   const labels: string[] = [];
+  const labelAt = secondaryCategoryTickLabeler(chart, axis, categories, categoriesNumeric);
   for (let index = 0; index < categories.length; index += labelSkip) {
-    labels.push(formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index), chart.regionalFormat));
+    labels.push(labelAt(index).text);
   }
   return authoredExtraLinesHeight(labels, axisLabelLineHeightPx(fontPx));
 }

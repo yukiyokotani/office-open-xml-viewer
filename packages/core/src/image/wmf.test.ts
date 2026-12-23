@@ -403,6 +403,32 @@ describe('playWmf — clip and raster-state diagnostics', () => {
     expect(mock.calls.filter(c => c.op === 'rect').length).toBeLessThanOrEqual(drawEach ? 4000 : 0);
   });
 
+  // The limit itself is in wmf-limits.test.ts.
+  it('draws a clip of many separate cuts, and a region selected for each drawing', () => {
+    const draw = record(FN.RECTANGLE, w => w.i16(4000).i16(4000).i16(0).i16(0));
+    const cuts = Array.from({ length: 2500 }, (_, i) => {
+      const x = (i % 50) * 40; const y = Math.floor(i / 50) * 40;
+      return record(0x0415, w => w.i16(y + 20).i16(x + 20).i16(y).i16(x));
+    });
+    // 200 bands of one interval each.
+    const region = record(0x06ff, w => {
+      w.u16(0).i16(6).u32(0).i16(0).i16(200).i16(2).i16(0).i16(0).i16(4000).i16(4000);
+      for (let i = 0; i < 200; i++) w.u16(2).u16(20 * i).u16(20 * i + 10).u16(0).u16(4000).u16(2);
+    });
+    const select = record(0x012c, w => w.u16(1));
+    for (const [records, clips] of [
+      [[...cuts, draw], 1],
+      [[region, ...Array.from({ length: 50 }, () => [select, draw]).flat()], 50],
+    ] as const) {
+      const mock = makeRecordingCtx();
+      playWmf(concat(wmfHeader(),
+        record(FN.SETWINDOWEXT, w => w.i16(4000).i16(4000)),
+        record(FN.CREATEBRUSHINDIRECT, w => w.u16(0).u32(0xff).u16(0)),
+        record(FN.SELECTOBJECT, w => w.u16(0)), ...records), mock.ctx, 4000, 4000);
+      expect(mock.calls.filter(c => c.op === 'clip')).toHaveLength(clips);
+    }
+  });
+
   it.each([{ params: [] }, { params: [9] }])('diagnoses an invalid or malformed mapping mode $params', ({ params }) => {
     const report = vi.fn();
     playWmf(concat(wmfHeader(), record(0x0103, w => params.forEach(p => w.u16(p)))),
@@ -460,6 +486,28 @@ describe('playWmf — object table create / delete / slot reuse', () => {
     playWmf(file, m.ctx, 10, 10);
     // The stroke uses the recreated red pen in the reused slot 0.
     expect(m.styles.stroke.at(-1)?.toLowerCase()).toBe('#ff0000');
+  });
+
+  it('takes the lowest free slot, in every part of a large table', () => {
+    const pen = (colorref: number) =>
+      record(FN.CREATEPENINDIRECT, (w) => w.u16(0).i16(1).i16(0).u32(colorref));
+    const free = (index: number) => record(FN.DELETEOBJECT, (w) => w.u16(index));
+    const file = concat(
+      wmfHeader(),
+      ...Array.from({ length: 600 }, () => pen(0)),
+      record(0x001e, () => {}), // SAVEDC: the object table is not part of it
+      free(599), free(300), free(299), free(2), free(2),
+      pen(1), pen(2), // slots 2 and 299
+      record(0x0127, (w) => w.i16(-1)),
+      pen(3), pen(4), pen(5), // slots 300, 599 and 600
+      ...[2, 299, 300, 599, 600].flatMap((index) => [
+        record(FN.SELECTOBJECT, (w) => w.u16(index)),
+        record(FN.POLYLINE, (w) => w.i16(2).i16(0).i16(0).i16(10).i16(10)),
+      ]),
+    );
+    const m = makeRecordingCtx();
+    playWmf(file, m.ctx, 10, 10);
+    expect(m.styles.stroke).toEqual(['#010000', '#020000', '#030000', '#040000', '#050000']);
   });
 
   it('selecting a brush vs a pen routes by object kind', () => {
