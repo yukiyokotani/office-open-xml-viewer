@@ -1,4 +1,5 @@
 // Classic chart data table helpers.
+import { pointCategoryFormatCodes, sourceFormatCode } from '../category-tick-label.js';
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { chartDataTableFamilyIsPainted } from '../marker-style.js';
 import { chartTextFontSizePx } from '../layout.js';
@@ -148,15 +149,17 @@ export function measureChartDataTable(
     .find(series => series.catFormatBuiltinId != null)?.catFormatBuiltinId;
   const categoriesNumeric = chartCategoriesNumeric(chart);
   const headerCategories = chartCategories(chart);
+  const pointFormats = pointCategoryFormatCodes(chart, headerCategories);
   const headerLines = headerCategories.map((category, index) => {
     const numeric = category.trim() === '' ? Number.NaN : Number(category);
-    const localized = categoryBuiltinId != null && Number.isFinite(numeric)
+    const own = pointFormats?.[index];
+    const localized = !own && categoryBuiltinId != null && Number.isFinite(numeric)
       ? formatLocalizedExcelBuiltinDate(categoryBuiltinId, numeric, chart.date1904, chart.regionalFormat)
       : undefined;
     const label = localized !== undefined
       ? localized
       : withDerivedHeldBreaks(headerCategories, index, formatCategoryLabelText(
-        category, categoryFormat, chart.date1904, categorySections,
+        category, own ? sourceFormatCode(own) : categoryFormat, chart.date1904, own ? undefined : categorySections,
         categoryNumericAt(headerCategories, categoriesNumeric, index),
         chart.regionalFormat,
       ));

@@ -1969,8 +1969,11 @@ pub(super) fn parse_classic_impl(
                         if idx >= formats.len() {
                             formats.resize(idx + 1, None);
                         }
-                        formats[idx] = attr(&point, "formatCode")
-                            .filter(|format| !format.is_empty() && format != "General");
+                        // General says something only where the source has
+                        // another format: it opts the point out of that one.
+                        formats[idx] = attr(&point, "formatCode").filter(|format| {
+                            !format.is_empty() && (format != "General" || cat_format_code.is_some())
+                        });
                     }
                     formats.iter().any(Option::is_some).then_some(formats)
                 });

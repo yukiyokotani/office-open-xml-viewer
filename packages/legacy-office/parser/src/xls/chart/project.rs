@@ -11,6 +11,8 @@ use ooxml_common::chart::{
 };
 use ooxml_common::color::{parse_color_node, ThemeResolver, TintMode};
 
+type PointFormats<'a> = dyn Fn(&[u8], usize) -> Vec<Option<u16>> + 'a;
+
 pub(crate) struct Palette<'a> {
     /// Global Font record by FontX one-based index (2.4.123).
     pub global_font: &'a dyn Fn(u16) -> Option<super::super::styles::ChartFont>,
@@ -24,8 +26,11 @@ pub(crate) struct Palette<'a> {
     /// The workbook's FORMAT record string for an IFmt.
     pub format_record: &'a dyn Fn(u16) -> Option<String>,
     /// IFmt of the first cell a BRAI reference (rgce) names, when the
-    /// workbook has a record of that cell.
+    /// workbook holds that cell's sheet.
     pub source_format: &'a dyn Fn(&[u8]) -> Option<u16>,
+    /// IFmt of each cell a BRAI reference names, up to a number of cells;
+    /// `None` for a cell without a record.
+    pub point_formats: &'a PointFormats<'a>,
 }
 
 impl ThemeResolver for Palette<'_> {
@@ -78,8 +83,7 @@ impl Palette<'_> {
 
     /// The IFmt a series part is displayed with. A linked part takes the
     /// format of its first source cell, as Excel does for XLSX charts; the
-    /// stored ifmt stands in when this workbook has no record of that cell,
-    /// as the axis's own format code does in the XLSX parser.
+    /// stored ifmt stands in when the source is not in this workbook.
     fn part_format(&self, series: &super::reader::Series, part: usize) -> Option<u16> {
         let stored = series.number_formats[part]?;
         if !stored.unlinked {
@@ -89,6 +93,57 @@ impl Palette<'_> {
             }
         }
         Some(stored.ifmt)
+    }
+
+    /// The format codes of the category cells whose format differs from
+    /// `first`, that of the whole linked part. In Excel each category label
+    /// takes the format of its own cell (control `xls-stored-format`), never
+    /// that of the first cell, the row, the column or the stored ifmt.
+    /// `numeric` tells the cells that hold a number.
+    fn category_formats(
+        &self,
+        series: &super::reader::Series,
+        first: Option<u16>,
+        numeric: &[bool],
+        budget: &std::cell::Cell<usize>,
+    ) -> Result<Option<Vec<Option<String>>>, String> {
+        let source = series.references[2].as_deref();
+        let (
+            Some(source),
+            Some(NumberFormat {
+                unlinked: false, ..
+            }),
+        ) = (source, series.number_formats[2])
+        else {
+            return Ok(None);
+        };
+        // The formats are read into a list of the points before the codes are.
+        let slots = std::mem::size_of::<Option<u16>>() + std::mem::size_of::<Option<String>>();
+        charge(
+            budget,
+            numeric
+                .len()
+                .checked_mul(slots)
+                .ok_or("XLS chart allocation overflow")?,
+        )?;
+        let formats = (self.point_formats)(source, numeric.len());
+        let own =
+            |(ifmt, numeric): (Option<u16>, &bool)| ifmt.filter(|_| *numeric && ifmt != first);
+        if !formats
+            .iter()
+            .copied()
+            .zip(numeric)
+            .any(|point| own(point).is_some())
+        {
+            return Ok(None);
+        }
+        let mut codes = Vec::with_capacity(numeric.len());
+        for point in formats.into_iter().zip(numeric) {
+            let code = own(point).map(|ifmt| self.format_code(ifmt).unwrap_or("General".into()));
+            charge(budget, code.as_ref().map_or(0, String::len))?;
+            codes.push(code);
+        }
+        Ok(Some(codes))
     }
 
     /// Format code of a data label, `None` for the renderer's default. A
@@ -560,6 +615,10 @@ pub(crate) fn project_bounded(
             || categories
                 .iter()
                 .any(|value| matches!(value, Some(Cached::Number(_))));
+        let numeric_points = categories
+            .iter()
+            .map(|value| matches!(value, Some(Cached::Number(_))))
+            .collect::<Vec<_>>();
         let mut series_categories = Vec::with_capacity(category_count);
         if categories.is_empty() {
             for point in 1..=count {
@@ -604,6 +663,11 @@ pub(crate) fn project_bounded(
             model_series.cat_format_code =
                 drop_general(ifmt.and_then(|ifmt| palette.format_code(ifmt)));
             model_series.cat_format_builtin_id = ifmt.map(u32::from);
+            // The X values of a scatter chart are no category labels.
+            if !matches!(group.kind, GroupKind::Scatter { .. }) {
+                model_series.cat_format_codes =
+                    palette.category_formats(series, ifmt, &numeric_points, budget)?;
+            }
         }
         if group.axis_group == 0 && !axis_formats_resolved {
             axis_formats_resolved = true;
@@ -623,7 +687,13 @@ pub(crate) fn project_bounded(
                     (drop_general(code), authored)
                 }
                 // No IFmtRecord: linked to the first series of the axis.
-                Some(None) => (source.clone(), None),
+                Some(None) => {
+                    let authored = ChartAxisNumberFormat {
+                        authored_code: "General".into(),
+                        source_linked: Some(true),
+                    };
+                    (source.clone(), Some(authored))
+                }
                 None => (None, None),
             };
             if numeric_categories || matches!(group.kind, GroupKind::Scatter { .. }) {

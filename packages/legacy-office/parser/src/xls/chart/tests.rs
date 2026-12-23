@@ -146,6 +146,7 @@ fn palette() -> Palette<'static> {
     Palette {
         format_record: &|ifmt| (ifmt == 164).then(|| "0.0\"x\"".into()),
         source_format: &|_| None,
+        point_formats: &|_, _| Vec::new(),
         global_font: &no_font,
         decode_font: &no_decode,
         global_font_count: 0,
@@ -922,20 +923,23 @@ pub(in crate::xls) fn worksheet_chart_stream() -> Vec<u8> {
     stream(&records)
 }
 
-/// The substream of a worksheet whose chart reads its dates from A2:A3 (XF 1)
-/// and its values from B2:B3 (XF 2) through EXTERNSHEET entry 0. As Excel
-/// writes a chart with default axes, its axes carry no IFmtRecord. A row
-/// without a date has no cell records; `stored` is the ifmt of both BRAI.
-pub(in crate::xls) fn worksheet_date_chart_stream(dates: [Option<f64>; 2], stored: u16) -> Vec<u8> {
+/// The substream of a worksheet whose chart reads its dates from A2:A3 (the
+/// number and its XF, or no records in that row) and its values from B2:B3
+/// (XF 2) through EXTERNSHEET entry 0. As Excel writes a chart with default
+/// axes, its axes carry no IFmtRecord. `stored` is the ifmt of both BRAI.
+pub(in crate::xls) fn worksheet_date_chart_stream(
+    dates: [Option<(f64, u16)>; 2],
+    stored: u16,
+) -> Vec<u8> {
     let mut records = vec![
         record(0x0809, u16s(&[0x0600, 0x0010, 0, 0])),
         record(0x0225, u16s(&[0, 300])),
         record(0x0055, u16s(&[8])),
     ];
     for (row, date) in [1u16, 2].into_iter().zip(dates) {
-        let Some(date) = date else { continue };
-        for (column, value) in [(0u16, date), (1, 0.25)] {
-            let mut data = u16s(&[row, column, column + 1]);
+        let Some((date, xf)) = date else { continue };
+        for (column, value, xf) in [(0u16, date, xf), (1, 0.25, 2)] {
+            let mut data = u16s(&[row, column, xf]);
             data.extend(value.to_le_bytes());
             records.push(record(0x0203, data));
         }
@@ -1092,7 +1096,8 @@ fn linked_axes_and_series_take_the_format_of_the_source_cells() {
     assert_eq!(model.categories, ["45000", "45001"]);
     assert_eq!(model.cat_axis_format_code.as_deref(), Some("m/d/yy"));
     assert_eq!(model.val_axis_format_code.as_deref(), Some("0.00%"));
-    assert_eq!(model.cat_axis_number_format, None);
+    let linked = model.cat_axis_number_format.unwrap();
+    assert_eq!(linked.source_linked, Some(true));
     let series = &model.series[0];
     assert_eq!(series.cat_format_code.as_deref(), Some("m/d/yy"));
     assert_eq!(series.cat_format_builtin_id, Some(14));

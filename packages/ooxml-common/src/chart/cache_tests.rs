@@ -165,6 +165,33 @@ mod tests {
         );
     }
 
+    /// A `General` point of a source with another format keeps its format;
+    /// where the source is General too, there is nothing to tell apart.
+    #[test]
+    fn category_points_keep_a_general_format_of_their_own() {
+        for (source, codes) in [
+            ("m/d/yy", Some(vec![None, Some("General".to_string())])),
+            ("General", None),
+        ] {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
+                  <c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/>
+                    <c:cat><c:numLit><c:formatCode>{source}</c:formatCode><c:pt idx="0"><c:v>45000</c:v></c:pt><c:pt idx="1" formatCode="General"><c:v>7</c:v></c:pt></c:numLit></c:cat>
+                    <c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numLit></c:val>
+                  </c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
+                  <c:catAx><c:axId val="1"/></c:catAx><c:valAx><c:axId val="2"/></c:valAx>
+                </c:plotArea></c:chart></c:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            let context = ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                ..Default::default()
+            };
+            let model = parse_chart_part(doc.root_element(), &context).unwrap();
+            assert_eq!(model.series[0].cat_format_codes, codes);
+        }
+    }
+
     #[test]
     fn parse_chart_part_bar_scatter_combo_keeps_xy_sources_and_both_numeric_axes() {
         let xml = format!(

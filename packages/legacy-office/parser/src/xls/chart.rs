@@ -123,14 +123,43 @@ impl<'a> Cells<'a> {
         Ok(result)
     }
 
-    /// The XF index of the first cell of a reference `resolve` reads, `None`
-    /// for a cell without a record: its format is that of its row or column,
-    /// which is not looked up here.
+    /// The XF index of the first cell of a reference `resolve` reads. A cell
+    /// without a record has the default XF 0.
     fn first_cell_xf(&self, rgce: &[u8]) -> Option<u16> {
         let (xti, rows, columns, _) = reference_token(rgce)?;
         let sheet = (*self.sheets_by_xti.get(usize::from(xti))?)?;
         let styles = &self.sheets[sheet].1.cell_styles;
-        styles.get(&(rows.0, columns.0)).copied()
+        Some(styles.get(&(rows.0, columns.0)).copied().unwrap_or(0))
+    }
+
+    /// The XF index of up to `limit` cells of a reference, in the order in
+    /// which `resolve` reads them; `None` for a cell without a record.
+    fn cell_xfs(&self, rgce: &[u8], limit: usize) -> Vec<Option<u16>> {
+        let mut output = Vec::new();
+        let mut at = 0usize;
+        while at < rgce.len() {
+            if matches!(rgce[at], 0x10 | 0x15) {
+                at += 1;
+                continue;
+            }
+            let Some((xti, rows, columns, size)) = reference_token(&rgce[at..]) else {
+                break;
+            };
+            let Some(&Some(sheet)) = self.sheets_by_xti.get(usize::from(xti)) else {
+                break;
+            };
+            let styles = &self.sheets[sheet].1.cell_styles;
+            for row in rows.0..=rows.1 {
+                for column in columns.0..=columns.1 {
+                    if output.len() >= limit {
+                        return output;
+                    }
+                    output.push(styles.get(&(row, column)).copied());
+                }
+            }
+            at += size;
+        }
+        output
     }
 
     fn resolve_optional(&self, rgce: &[u8]) -> Option<Vec<Option<reader::Cached>>> {
@@ -227,9 +256,15 @@ fn with_context<R>(
         let xf = cells.first_cell_xf(rgce)?;
         Some(styles.cell_number_format(xf).unwrap_or(0))
     };
+    let point_formats = |rgce: &[u8], limit: usize| {
+        let xfs = cells.cell_xfs(rgce, limit).into_iter();
+        xfs.map(|xf| xf.map(|xf| styles.cell_number_format(xf).unwrap_or(0)))
+            .collect()
+    };
     let palette = Palette {
         format_record: &format_record,
         source_format: &source_format,
+        point_formats: &point_formats,
         global_font: &global_font,
         decode_font: &decode_font,
         global_font_count: styles.font_count(),
