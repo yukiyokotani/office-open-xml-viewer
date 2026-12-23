@@ -13,6 +13,7 @@ import type {
   ChartModel,
   ChartRect,
   ChartSeries,
+  ChartSeriesDataLabels,
   ChartThreeDPictureOptions,
 } from '../types/chart';
 import {
@@ -18912,6 +18913,57 @@ describe('radar value-axis planning', () => {
     expect(low.lines.length).toBeLessThan(high.lines.length);
     expect(low.lines.at(-1)!.text).toMatch(/\w\u2026$/);
     expect(low.lines[0].y).toBeLessThan(low.titleY + 10);
+  });
+
+  // PDFs of Word, PowerPoint and Excel for Windows.
+  it('centers data labels on the spoke, a fifth of the radius outside the point', () => {
+    const draw = (options: Partial<ChartModel>, own: Partial<ChartSeries> = {}) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', showLegend: false, categories: ['A', 'B', 'C', 'D'],
+        series: [series({ name: 'S', values: [2, 1, null, 0], valFormatCode: '0"x"', ...own })],
+        valMin: 0, valMax: 4, valAxisMajorUnit: 4, catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000, ...options,
+      }), RECT, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      const radius = y('0') - y('4');
+      return {
+        texts: rec.texts.map(text => text.text),
+        at: (value: string) => {
+          const text = rec.texts.find(entry => entry.text === value)!;
+          return [(text.x - RECT.w / 2) / radius, (y('0') - text.y) / radius, text.align];
+        },
+      };
+    };
+    const labels = (over: Partial<ChartSeriesDataLabels> = {}): ChartSeriesDataLabels => (
+      { showVal: true, showCatName: false, showSerName: false, showPercent: false, formatCode: '0"x"', ...over });
+    const near = (actual: unknown[], x: number, y: number) => {
+      expect(actual[0]).toBeCloseTo(x, 2);
+      expect(actual[1]).toBeCloseTo(y, 2);
+      expect(actual[2]).toBe('center');
+    };
+    for (const radarStyle of ['standard', 'marker', 'filled']) {
+      for (const chart of [
+        draw({ radarStyle, showDataLabels: true }),
+        draw({ radarStyle }, { seriesDataLabels: labels() }),
+        // A radar chart has no label position.
+        draw({ radarStyle }, { seriesDataLabels: labels({ position: 'outEnd', fontSizeHpt: 2000 }) }),
+      ]) {
+        near(chart.at('2x'), 0, 0.7);
+        near(chart.at('1x'), 0.45, 0);
+        near(chart.at('0x'), -0.2, 0);
+        expect(chart.texts.filter(text => text.endsWith('x'))).toHaveLength(3);
+      }
+    }
+    const composed = draw({}, {
+      seriesDataLabels: labels({ showCatName: true, showSerName: true, separator: '; ' }),
+      dataLabelOverrides: [{ idx: 0, text: '', deleted: true }, { idx: 1, text: 'Own text' }],
+    }).texts;
+    expect(composed.some(text => text.split('; ').sort().join() === '0x,D,S')).toBe(true);
+    expect(composed).toContain('Own text');
+    expect(composed.some(text => text.includes('2x'))).toBe(false);
+    // Office separates the parts with a comma where the file names nothing.
+    expect(draw({}, { seriesDataLabels: labels({ showCatName: true }) }).texts).toContain('A, 2x');
+    expect(draw({}).texts.some(text => text.endsWith('x'))).toBe(false);
   });
 
   it('draws values above the maximum beyond the ring and cuts them at its square', () => {
