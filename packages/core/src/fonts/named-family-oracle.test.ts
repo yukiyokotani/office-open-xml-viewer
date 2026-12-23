@@ -243,6 +243,9 @@ describe('named-family oracle (Canvas lang admission)', () => {
       expect(localFontMetricShare(metric, '\u3000', route)).toBe('whole');
       expect(localFontMetricShare(metric, 'ж\u3000', route)).toBe('none');
       expect(localFontMetricShare(metric, 'ж\u3000г', route)).toBe('part');
+      // A zero width space between fallback words draws nothing either.
+      expect(localFontMetricShare(metric, '\u200b', route)).toBe('whole');
+      expect(localFontMetricShare(metric, 'ж\u200bж', route)).toBe('none');
       const oracle = createNamedFamilyOracle(owner, factory);
       expect(oracle.draws('"Covering"', 400, 'normal', 'г\u3000д')).toBe(true);
       expect(oracle.draws('"Covering"', 400, 'normal', 'ж\u3000')).toBe(false);

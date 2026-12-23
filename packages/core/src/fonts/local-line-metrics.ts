@@ -160,6 +160,9 @@ function scalesLinearly(full: NormalBox, half: NormalBox): boolean {
  * (some visible cluster, others fall back) or `none` of its visible clusters. */
 export type MeasuredFaceShare = 'whole' | 'part' | 'none';
 
+/** Blanks and default-ignorable characters (U+200B between Thai words). */
+const INKLESS_RE = /^[\s\p{Default_Ignorable_Code_Point}]*$/u;
+
 interface CoverageRoute {
   /** Native judgement of one cluster; undefined when the realm cannot judge. */
   readonly measure: (cluster: string) => boolean | undefined;
@@ -187,8 +190,8 @@ const coverageResults = new WeakMap<ResolvedFontMetric, WeakMap<CanvasFontRoute,
  * per-span DOM reads or font loads; bounded weak caches die with the metric.
  * A measured metric (`nativeRoutePrimaryFamily`) describes its route's first
  * available face; its clusters are judged with the route sentinels
- * (native-route-line-metrics.ts). Blanks never make a part: a text whose
- * visible clusters all fall back is `none`. */
+ * (native-route-line-metrics.ts). Clusters without ink never make a part: a
+ * text whose visible clusters all fall back is `none`. */
 export function localFontMetricShare(
   metric: ResolvedFontMetric, text: string, route: CanvasFontRoute | undefined,
 ): MeasuredFaceShare {
@@ -229,7 +232,7 @@ export function localFontMetricShare(
       rememberCluster(prepared, cluster, owned);
     }
     if (!owned) lacks = true;
-    else if (cluster.trim() !== '') draws = true;
+    else if (!INKLESS_RE.test(cluster)) draws = true;
     if (draws && lacks) break;
   }
   const share: MeasuredFaceShare = !lacks ? 'whole' : draws ? 'part' : 'none';
