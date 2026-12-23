@@ -1163,7 +1163,8 @@ pub(super) mod tests {
         assert_eq!(chart.cat_axis_format_code, None);
         assert_eq!(chart.series[0].cat_format_codes, Some(vec![None, date()]));
         assert_eq!(chart.val_axis_format_code, None);
-        // Case 0: each cell has a format of its own. General is one as well.
+        // Case 0: each cell has a format of its own. The control has dates
+        // only; General is taken to be a format like any other.
         for (xf, code) in [(2, "0.00%"), (0, "General")] {
             let dates = [Some((45_000.0, 1)), Some((45_001.0, xf))];
             let chart = date_chart(false, dates, 3);

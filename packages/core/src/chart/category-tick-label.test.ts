@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { ChartModel, ChartSeries } from '../types/chart';
+import type { ChartModel, ChartSeries, SecondaryValueAxis } from '../types/chart';
 import { renderChart } from './renderer.js';
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
+import { categoryLabelDepth, categoryLabelReachPx } from './shared/axis.js';
+import { drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryScale } from './shared/secondary-axis.js';
 import { categoryTickLabeler, secondaryCategoryTickLabeler } from './category-tick-label.js';
 
-function paintedTexts(chart: ChartModel, threeD = false): string[] {
-  const texts: string[] = [];
+const RECT = { x: 0, y: 0, w: 900, h: 400 };
+
+function recorder(texts: string[]): CanvasRenderingContext2D {
   const state: Record<string, unknown> = { font: '10px sans-serif' };
-  const ctx = new Proxy(state, {
+  return new Proxy(state, {
     get(_target, prop: string) {
       if (prop in state) return state[prop];
       switch (prop) {
@@ -20,9 +23,13 @@ function paintedTexts(chart: ChartModel, threeD = false): string[] {
       }
     },
   }) as unknown as CanvasRenderingContext2D;
-  const rect = { x: 0, y: 0, w: 900, h: 400 };
-  if (threeD) renderSimpleThreeDChart(ctx, chart, rect, 1);
-  else renderChart(ctx, chart, rect, 1);
+}
+
+function paintedTexts(chart: ChartModel, threeD = false): string[] {
+  const texts: string[] = [];
+  const ctx = recorder(texts);
+  if (threeD) renderSimpleThreeDChart(ctx, chart, RECT, 1);
+  else renderChart(ctx, chart, RECT, 1);
   return texts;
 }
 
@@ -66,6 +73,38 @@ describe('category labels of an axis linked to its source', () => {
     expect(painted).toEqual(expect.arrayContaining(OWN_LABELS));
   });
 
+  it('leave the header of a data table alone where the axis is not linked', () => {
+    const dataTable = { showKeys: false, showHorizontalBorder: true, showVerticalBorder: true, showOutline: true };
+    const painted = paintedTexts(chart({
+      dataTable, catAxisFormatCode: '0.0', catAxisNumberFormat: { authoredCode: '0.0', sourceLinked: false },
+    } as Partial<ChartModel>, { catFormatCode: null }));
+    expect(painted).toEqual(expect.arrayContaining(['45000.0', '45001.0', '0.5', '7.0']));
+  });
+
+  it('take them on a secondary axis and in the measured label room', () => {
+    const model = chart();
+    const axis = { formatCode: '"first "yyyy', numberFormat: LINKED, hidden: false, lineHidden: true } as unknown as SecondaryValueAxis;
+    const texts: string[] = [];
+    const ctx = recorder(texts);
+    drawSecondaryCategoryAxis(ctx, model, axis, model.categories, RECT, 0, 900, 1, {
+      scale: secondaryCategoryScale(4, axis, axis), axisY: 20, ticksAbove: true, labelY: 20,
+      labelSide: 'top', labelTickClearance: 0, titleAnchorY: 0, titleAbove: true,
+    }, true);
+    expect(texts).toEqual(OWN_LABELS);
+    const twoLines = { ...model, series: [{ ...model.series[0], catFormatCodes: ['"a\nb"0', null, null, null] }] };
+    expect(secondaryCategoryLabelExtraH(model.categories, axis, twoLines, 10, true)).toBeGreaterThan(0);
+
+    const wide = (codes: string[]) => ({ ...model, catAxisCrossBetween: 'midCat',
+      series: [{ ...model.series[0], catFormatCodes: codes }] }) as ChartModel;
+    const long = '"a very long label indeed "0';
+    const room = (codes: string[], turned: boolean) => turned
+      ? categoryLabelDepth(ctx, { ...wide(codes), catAxisLabelRotation: -5400000 } as ChartModel, CATEGORIES, true, 10, 12, 900).depth
+      : categoryLabelReachPx(ctx, { ...wide(codes), catAxisLabelRotation: 0 } as ChartModel, CATEGORIES, true, 10, 900)[0];
+    for (const turned of [false, true]) {
+      expect(room([long, '0', '0', '0'], turned)).toBeGreaterThan(room(['0', '0', '0', '0'], turned));
+    }
+  });
+
   it('draws the control case of a first cell without a record', () => {
     const next = '"next "yyyy\\-mm\\-dd';
     const painted = paintedTexts(chart(
@@ -91,9 +130,9 @@ describe('categoryTickLabeler', () => {
     expect(labels(chart({ catAxisNumberFormat: { authoredCode: 'x' } }))).toEqual(OWN_LABELS);
   });
 
-  it('lets the axis code stand for a point that repeats the format of its source', () => {
-    const model = chart({ catAxisFormatCode: '0.0' }, { catFormatCode: '0%', catFormatCodes: ['0%', null, '0', null] });
-    expect(labels(model)).toEqual(['45000.0', '45001.0', '1', '7.0']);
+  it('lets the axis code stand only for a point without a format', () => {
+    const model = chart({ catAxisFormatCode: '0.0' }, { catFormatCode: null, catFormatCodes: ['General', null, '0', null] });
+    expect(labels(model)).toEqual(['45000', '45001.0', '1', '7.0']);
   });
 
   it('takes the formats of the series whose labels are painted', () => {

@@ -165,18 +165,21 @@ mod tests {
         );
     }
 
-    /// A `General` point of a source with another format keeps its format;
-    /// where the source is General too, there is nothing to tell apart.
+    /// A point without a code has the format of its cache, and `General` is a
+    /// format of its own; without a difference there is nothing to tell apart.
     #[test]
-    fn category_points_keep_a_general_format_of_their_own() {
-        for (source, codes) in [
-            ("m/d/yy", Some(vec![None, Some("General".to_string())])),
-            ("General", None),
+    fn category_points_that_differ_all_name_their_format() {
+        let codes = |a: &str, b: &str| Some(vec![Some(a.to_string()), Some(b.to_string())]);
+        for (source, point, codes) in [
+            ("m/d/yy", "General", codes("m/d/yy", "General")),
+            ("General", "yyyy", codes("General", "yyyy")),
+            ("General", "General", None),
+            ("m/d/yy", "m/d/yy", None),
         ] {
             let xml = format!(
                 r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
                   <c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/>
-                    <c:cat><c:numLit><c:formatCode>{source}</c:formatCode><c:pt idx="0"><c:v>45000</c:v></c:pt><c:pt idx="1" formatCode="General"><c:v>7</c:v></c:pt></c:numLit></c:cat>
+                    <c:cat><c:numLit><c:formatCode>{source}</c:formatCode><c:pt idx="0"><c:v>45000</c:v></c:pt><c:pt idx="1" formatCode="{point}"><c:v>7</c:v></c:pt></c:numLit></c:cat>
                     <c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numLit></c:val>
                   </c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
                   <c:catAx><c:axId val="1"/></c:catAx><c:valAx><c:axId val="2"/></c:valAx>

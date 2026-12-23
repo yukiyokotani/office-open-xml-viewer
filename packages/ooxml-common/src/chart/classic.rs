@@ -1957,6 +1957,10 @@ pub(super) fn parse_classic_impl(
                                 .unwrap_or(0)
                         });
                     let mut formats = vec![None; point_count];
+                    // A point without a code has that of the cache. It is
+                    // spelled out, General included, where another point
+                    // differs: a linked axis code can be a third one.
+                    let source = cat_format_code.as_deref().unwrap_or("General");
                     for point in cache
                         .children()
                         .filter(|node| node.is_element() && node.tag_name().name() == "pt")
@@ -1969,13 +1973,15 @@ pub(super) fn parse_classic_impl(
                         if idx >= formats.len() {
                             formats.resize(idx + 1, None);
                         }
-                        // General says something only where the source has
-                        // another format: it opts the point out of that one.
-                        formats[idx] = attr(&point, "formatCode").filter(|format| {
-                            !format.is_empty() && (format != "General" || cat_format_code.is_some())
-                        });
+                        formats[idx] = attr(&point, "formatCode")
+                            .filter(|format| !format.is_empty())
+                            .or_else(|| Some(source.to_string()));
                     }
-                    formats.iter().any(Option::is_some).then_some(formats)
+                    formats
+                        .iter()
+                        .flatten()
+                        .any(|format| format != source)
+                        .then_some(formats)
                 });
 
             // Series-level data-label text colour from `<c:dLbls><c:txPr>…solidFill`.

@@ -124,7 +124,10 @@ impl<'a> Cells<'a> {
     }
 
     /// The XF index of the first cell of a reference `resolve` reads. A cell
-    /// without a record has the default XF 0.
+    /// without a record counts as XF 0: Excel then draws the value axis as
+    /// General (control `xls-stored-format`, cases 3a and 3b), not in the
+    /// stored ifmt. A format of the row or column is not looked up; what Excel
+    /// makes of one for a value axis was not observed.
     fn first_cell_xf(&self, rgce: &[u8]) -> Option<u16> {
         let (xti, rows, columns, _) = reference_token(rgce)?;
         let sheet = (*self.sheets_by_xti.get(usize::from(xti))?)?;
@@ -132,9 +135,9 @@ impl<'a> Cells<'a> {
         Some(styles.get(&(rows.0, columns.0)).copied().unwrap_or(0))
     }
 
-    /// The XF index of up to `limit` cells of a reference, in the order in
-    /// which `resolve` reads them; `None` for a cell without a record.
-    fn cell_xfs(&self, rgce: &[u8], limit: usize) -> Vec<Option<u16>> {
+    /// The number and XF index of up to `limit` cells of a reference, in the
+    /// order in which `resolve` reads them; `None` for any other cell.
+    fn number_xfs(&self, rgce: &[u8], limit: usize) -> Vec<Option<(f64, u16)>> {
         let mut output = Vec::new();
         let mut at = 0usize;
         while at < rgce.len() {
@@ -148,13 +151,25 @@ impl<'a> Cells<'a> {
             let Some(&Some(sheet)) = self.sheets_by_xti.get(usize::from(xti)) else {
                 break;
             };
-            let styles = &self.sheets[sheet].1.cell_styles;
+            if rows.0 > rows.1 || columns.0 > columns.1 {
+                break;
+            }
+            let SheetData {
+                rows: cells,
+                cell_styles,
+                ..
+            } = &self.sheets[sheet].1;
             for row in rows.0..=rows.1 {
                 for column in columns.0..=columns.1 {
                     if output.len() >= limit {
                         return output;
                     }
-                    output.push(styles.get(&(row, column)).copied());
+                    let value = cells.get(&row).and_then(|cells| cells.get(&column));
+                    let xf = cell_styles.get(&(row, column));
+                    output.push(match (value, xf) {
+                        (Some(CellValue::Number(number)), Some(&xf)) => Some((*number, xf)),
+                        _ => None,
+                    });
                 }
             }
             at += size;
@@ -257,9 +272,9 @@ fn with_context<R>(
         Some(styles.cell_number_format(xf).unwrap_or(0))
     };
     let point_formats = |rgce: &[u8], limit: usize| {
-        let xfs = cells.cell_xfs(rgce, limit).into_iter();
-        xfs.map(|xf| xf.map(|xf| styles.cell_number_format(xf).unwrap_or(0)))
-            .collect()
+        let format = |(number, xf)| (number, styles.cell_number_format(xf).unwrap_or(0));
+        let points = cells.number_xfs(rgce, limit).into_iter();
+        points.map(|point| point.map(format)).collect()
     };
     let palette = Palette {
         format_record: &format_record,

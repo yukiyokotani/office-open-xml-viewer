@@ -1741,7 +1741,9 @@ pub struct ChartSeries {
     /// literal cache format, ID 14 is localized by the consuming application.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_format_builtin_id: Option<u32>,
-    /// Per-point category/X number formats from `<c:pt@formatCode>`.
+    /// Per-point category/X number formats (`<c:pt@formatCode>`), present only
+    /// where they differ. `General` is a format of its own; `None` leaves the
+    /// point in the format of the whole source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_format_codes: Option<Vec<Option<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

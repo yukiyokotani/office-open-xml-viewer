@@ -1110,6 +1110,25 @@ fn linked_axes_and_series_take_the_format_of_the_source_cells() {
     assert_eq!(model.cat_axis_format_code.as_deref(), Some("0.0\"x\""));
 }
 
+/// A cached point whose cell holds another number is not that cell's point.
+#[test]
+fn cached_categories_take_the_format_of_cells_that_hold_them() {
+    let owned = formatted_chart([None, None]);
+    let codes = |cells: &super::project::PointFormats<'_>| {
+        let mut resources = palette();
+        resources.source_format = &|_| Some(14);
+        resources.point_formats = cells;
+        let model = project(&read(&as_records(&owned)).unwrap(), &resources, &|_| None).unwrap();
+        assert_eq!(model.categories, ["45000", "45001"]);
+        model.series[0].cat_format_codes.clone()
+    };
+    let own = codes(&|_, _| vec![Some((45_000.0, 14)), Some((45_001.0, 9))]);
+    assert_eq!(own, Some(vec![None, Some("0%".to_string())]));
+    // The cell between the two dates is in a hidden row.
+    let shifted = codes(&|_, _| vec![Some((45_000.0, 14)), Some((7.0, 0))]);
+    assert_eq!(shifted, None);
+}
+
 #[test]
 fn unlinked_formats_win_over_the_source_cells() {
     let source = |_: &[u8]| Some(10);
