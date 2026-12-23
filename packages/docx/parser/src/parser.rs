@@ -18834,10 +18834,12 @@ fn docx_line_wire_properties(line: &ooxml_common::line::LineProperties) -> DocxL
         | Some(ooxml_common::line::LinePaint::Gradient(None))
         | None => (None, None),
     };
-    let width = stroke
-        .as_ref()
-        .map(|_| line.width.unwrap_or(9525) as f64 / 12700.0)
-        .unwrap_or(0.0);
+    // An outline without paint keeps its authored width, which still moves the
+    // insets of a text box; the default width belongs to a painted one.
+    let width = line
+        .width
+        .unwrap_or(if stroke.is_some() { 9525 } else { 0 }) as f64
+        / 12700.0;
     let cap = line.cap.as_deref().and_then(|cap| match cap {
         "rnd" => Some("round".to_owned()),
         "sq" => Some("square".to_owned()),
@@ -35277,6 +35279,32 @@ mod shape_preset_geometry_tests {
 
         assert_eq!(shape.stroke, None);
         assert_eq!(shape.stroke_width, 0.0);
+    }
+
+    #[test]
+    fn unpainted_outline_keeps_its_authored_or_style_width() {
+        let width = |line: &str, style: &str| {
+            let shape = shape_with_sppr_and_style(
+                &format!(r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{line}"#),
+                style,
+                &theme_with_complete_line_style(),
+            );
+            (shape.stroke, shape.stroke_width)
+        };
+        let styled =
+            r#"<wps:style><a:lnRef idx="1"><a:srgbClr val="FF0000"/></a:lnRef></wps:style>"#;
+        assert_eq!(
+            width(r#"<a:ln w="6350"><a:noFill/></a:ln>"#, ""),
+            (None, 0.5)
+        );
+        assert_eq!(width(r#"<a:ln w="6350"/>"#, ""), (None, 0.5));
+        assert_eq!(width(r#"<a:ln><a:noFill/></a:ln>"#, ""), (None, 0.0));
+        let style_width = width("", styled).1;
+        assert!(style_width > 0.0);
+        assert_eq!(
+            width(r#"<a:ln><a:noFill/></a:ln>"#, styled),
+            (None, style_width)
+        );
     }
 
     #[test]

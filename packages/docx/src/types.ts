@@ -1056,6 +1056,8 @@ export interface ShapeRun {
   /** Absent when the shape has no fill. */
   fill?: ShapeFill | null;
   stroke: string | null;
+  /** Outline width in pt; also set for an outline that is not painted
+   *  (`stroke` null), which still moves the insets of a text box. */
   strokeWidth?: number;
   strokeFill?: ShapeStrokeFill | null;
   /** `<a:ln><a:prstDash val>` — ECMA-376 §20.1.8.48. Absent = solid. */
