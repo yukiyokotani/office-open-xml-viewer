@@ -540,6 +540,22 @@ fn layout_values(layout: &Layout) -> [Option<f64>; 4] {
     std::array::from_fn(|at| (layout.modes[at] != 0).then_some(layout.values[at]))
 }
 
+fn manual_layout(layout: &Layout) -> ChartManualLayout {
+    let [x_mode, y_mode, w_mode, h_mode] = layout_modes(layout);
+    let [x, y, w, h] = layout_values(layout);
+    ChartManualLayout {
+        x_mode,
+        y_mode,
+        w_mode,
+        h_mode,
+        layout_target: None,
+        x: x.unwrap_or(0.0),
+        y: y.unwrap_or(0.0),
+        w,
+        h,
+    }
+}
+
 type AxisFormat = (Option<String>, Option<ChartAxisNumberFormat>);
 
 /// An axis of the second group (AxisParent.iax 1): the value axis, or the
@@ -1442,20 +1458,10 @@ pub(crate) fn project_bounded(
             }
         });
     }
-    model.plot_area_manual_layout = raw.plot_layout.map(|(inner, layout)| {
-        let [x_mode, y_mode, w_mode, h_mode] = layout_modes(&layout);
-        let [x, y, w, h] = layout_values(&layout);
-        ChartManualLayout {
-            x_mode,
-            y_mode,
-            w_mode,
-            h_mode,
-            layout_target: Some(if inner { "inner" } else { "outer" }.into()),
-            x: x.unwrap_or(0.0),
-            y: y.unwrap_or(0.0),
-            w,
-            h,
-        }
+    model.title_manual_layout = raw.title_layout.map(|layout| manual_layout(&layout));
+    model.plot_area_manual_layout = raw.plot_layout.map(|(inner, layout)| ChartManualLayout {
+        layout_target: Some(if inner { "inner" } else { "outer" }.into()),
+        ..manual_layout(&layout)
     });
     if let Some(axis) = raw.axes.iter().find(|a| a.kind == 1 && a.axis_group == 0) {
         let canonical_value = |value| axis_value(primary.kind, value);

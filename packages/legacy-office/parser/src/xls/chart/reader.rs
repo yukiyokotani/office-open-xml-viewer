@@ -408,6 +408,8 @@ pub(crate) struct RawChart {
     pub groups: Vec<Group>,
     pub axes: Vec<Axis>,
     pub title: Option<String>,
+    /// The place of a moved title: CrtLayout12 of its Text.
+    pub title_layout: Option<Layout>,
     pub axis_titles: BTreeMap<(usize, u16), String>,
     /// Number formats of the data label texts by (series, point), point
     /// 0xffff for the whole series (ObjectLink wLinkObj 4).
@@ -453,6 +455,9 @@ struct Block {
     link_target: Option<(u16, u16)>,
     number_format: Option<NumberFormat>,
     text: Option<String>,
+    /// The checksum of CrtLayout12 over the Pos of a Text.
+    text_checksum: u32,
+    layout: Option<Layout>,
     group: Option<Group>,
     axis: Option<Axis>,
     legend: Option<Legend>,
@@ -472,6 +477,8 @@ impl Block {
             link_target: None,
             number_format: None,
             text: None,
+            text_checksum: 1,
+            layout: None,
             group: None,
             axis: None,
             legend: None,
@@ -648,16 +655,39 @@ pub(crate) fn read(
                 }
             }
             id::POS => {
-                if let Some(legend) = stack.last_mut().and_then(|b| b.legend.as_mut()) {
-                    let sides = record.data.get(4..20).unwrap_or_default();
-                    for side in sides.as_chunks::<4>().0 {
-                        legend.checksum ^= u32::from_le_bytes(*side);
+                let sides = record
+                    .data
+                    .get(4..20)
+                    .unwrap_or_default()
+                    .as_chunks::<4>()
+                    .0;
+                let sum = |sides: &[[u8; 4]]| {
+                    sides
+                        .iter()
+                        .fold(0, |sum, side| sum ^ u32::from_le_bytes(*side))
+                };
+                match stack.last_mut() {
+                    Some(Block {
+                        legend: Some(legend),
+                        ..
+                    }) => legend.checksum ^= sum(sides),
+                    // Of a text only the place counts, not the size: with 1 the sum is
+                    // right in every title that Excel wrote.
+                    Some(text) if text.owner == Owner::Text => {
+                        text.text_checksum ^= sum(sides.get(..2).unwrap_or_default());
                     }
+                    _ => {}
                 }
             }
             id::CRT_LAYOUT12 => {
                 if let Some(legend) = stack.last_mut().and_then(|b| b.legend.as_mut()) {
                     read_legend_layout(record.data, legend);
+                } else if let (Some(text), Some((head, rectangle))) =
+                    (stack.last_mut(), record.data.split_at_checked(18))
+                {
+                    if head[12..16] == text.text_checksum.to_le_bytes() {
+                        text.layout = Layout::read(rectangle);
+                    }
                 }
             }
             id::CRT_LAYOUT12A => {
@@ -1256,6 +1286,7 @@ fn finish_block(
             }
             if block.text_link == Some(1) {
                 chart.title_font = block.font;
+                chart.title_layout = block.layout;
             }
             if let (Some(link), Some(text)) = (block.text_link, block.text.take()) {
                 match link {
