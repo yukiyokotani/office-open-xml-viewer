@@ -245,9 +245,9 @@ export interface ChartSeries {
   /**
    * `<c:ser><c:smooth val>` (ECMA-376 §21.2.2.194) — line/area series flag
    * requesting a smoothed (spline) curve through the points instead of straight
-   * segments. Only consulted for the line and area families (scatter carries its
-   * smoothing in `ChartModel.scatterStyle`). null/undefined/false = straight
-   * polyline (the default; byte-stable for series that never set it).
+   * segments. false = straight. null/undefined = straight, or for a scatter
+   * series what `ChartModel.scatterStyle` says. The OOXML parser sets true for a
+   * line or scatter series without the element, as Office draws it.
    */
   smooth?: boolean | null;
   /**
@@ -1294,7 +1294,7 @@ export interface ChartModel {
   /**
    * `<c:scatterChart><c:scatterStyle val>` (ECMA-376 §21.2.2.42). Drives
    * whether scatter charts connect points with lines and whether those
-   * lines are smoothed. Values: "marker" (markers only — Excel default
+   * lines are smoothed in a series that has no `smooth` of its own. Values: "marker" (markers only — Excel default
    * "Scatter"), "line" / "lineMarker" (straight segments), "smooth" /
    * "smoothMarker" (cubic Bézier through points), "lineNoMarker",
    * "smoothNoMarker". null = renderer default ("marker"). Only consulted

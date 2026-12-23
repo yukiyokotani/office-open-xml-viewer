@@ -1790,8 +1790,9 @@ pub struct ChartSeries {
     #[serde(rename = "bubble3D", default, skip_serializing_if = "Option::is_none")]
     pub bubble_3d: Option<bool>,
     /// `<c:ser><c:smooth val>` (ECMA-376 §21.2.2.194) — line/area series flag
-    /// requesting a smoothed (spline) curve. `None` (omitted) = straight
-    /// polyline (the default); only serialized when the file sets it.
+    /// requesting a smoothed (spline) curve. `None` = straight polyline, or
+    /// what the group's `scatterStyle` says. The OOXML parser gives `Some(true)`
+    /// to a line or scatter series without the element, as Office does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smooth: Option<bool>,
     /// `<c:ser><c:trendline>` per-series trendlines (§21.2.2.211). `None`/empty

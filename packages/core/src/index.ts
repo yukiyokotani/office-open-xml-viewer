@@ -889,6 +889,7 @@ export { loadNativeRouteSentinels } from './fonts/route-sentinels';
 export {
   createNamedFamilyOracle,
   measureNativeRouteNormalLines,
+  nativeFamilyDrawsFarEast,
   type NamedFamilyOracle,
   verifyNativeRouteNormalLines,
   type NativeRouteLineRequest,
