@@ -65,8 +65,8 @@ function para(runs: DocParagraph['runs'], alignment: DocParagraph['alignment']):
   return { type: 'paragraph', ...p } as BodyElement;
 }
 
-function lines(body: BodyElement, settings?: DocSettings, sectionProps = section): LineLayout[] {
-  const node = layoutBodyModel([body], sectionProps, makeCtx(), {}, settings).pages[0]!.layers.body[0]!;
+function lines(body: BodyElement, settings?: DocSettings, props?: Partial<SectionProps>): LineLayout[] {
+  const node = layoutBodyModel([body], { ...section, ...props }, makeCtx(), {}, settings).pages[0]!.layers.body[0]!;
   if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
   return [...node.lines];
 }
@@ -235,6 +235,21 @@ describe('word-justification-punctuation-hang', () => {
       expect(text(first!), alignment).toBe(KANA.slice(0, 35));
       expect(text(next!).startsWith(KANA[35]! + '。'), alignment).toBe(true);
     }
+  });
+
+  it('hangs one mark in every alignment on a snapToChars grid in mode 15', () => {
+    // Cells of 10 pt: 36 fill the band.
+    const grid = (docGridType: string) => ({ docGridType, docGridLinePitch: 20, docGridCharSpace: 0 });
+    const line = (mark: string, alignment: string, type: string, mode = 15) => {
+      const body = withAlignment(overflowing(mark), alignment) as BodyElement & DocParagraph;
+      return text(lines({ ...body, defaultFontSize: 10 } as BodyElement, { compatibilityMode: mode }, grid(type))[0]!);
+    };
+    for (const alignment of ['left', 'right', 'both', 'thaiDistribute']) {
+      expect(line('。', alignment, 'snapToChars'), alignment).toBe(KANA.slice(0, 36) + '。');
+      expect(line('」。', alignment, 'snapToChars'), alignment).toBe(KANA.slice(0, 35));
+    }
+    expect(line('。', 'left', 'linesAndChars')).toBe(KANA.slice(0, 35));
+    expect(line('。', 'thaiDistribute', 'snapToChars', 14)).toBe(KANA.slice(0, 35));
   });
 
   it('keeps excluded hanging behavior while applying admitted mode15 paragraph-OFF no-hang', () => {

@@ -636,7 +636,9 @@ function resolveParagraphLayoutContextFor(
       settings.compat.cjkClosingMarkHangProfile,
       settings.kinsoku.enabled,
       paragraphOffAdmitted,
+      section.grid.kind === 'snapToChars',
     ), (!isSectionLineGrid(section.grid.kind) && !characterGridActive)
+      || (section.grid.kind === 'snapToChars' && settings.compat.cjkClosingMarkHangProfile === 'mode15')
       || (paragraphOffAdmitted && paragraph.kinsoku === false)),
     ...(paragraph.topLinePunct === true && wordTopLinePunctuationInScope({
       story: story.story,
