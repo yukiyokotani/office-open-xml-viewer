@@ -924,14 +924,16 @@ pub(in crate::xls) fn worksheet_chart_stream() -> Vec<u8> {
 
 /// The substream of a worksheet whose chart reads its dates from A2:A3 (XF 1)
 /// and its values from B2:B3 (XF 2) through EXTERNSHEET entry 0. As Excel
-/// writes a chart with default axes, its axes carry no IFmtRecord.
-pub(in crate::xls) fn worksheet_date_chart_stream(dates: [f64; 2]) -> Vec<u8> {
+/// writes a chart with default axes, its axes carry no IFmtRecord. A row
+/// without a date has no cell records; `stored` is the ifmt of both BRAI.
+pub(in crate::xls) fn worksheet_date_chart_stream(dates: [Option<f64>; 2], stored: u16) -> Vec<u8> {
     let mut records = vec![
         record(0x0809, u16s(&[0x0600, 0x0010, 0, 0])),
         record(0x0225, u16s(&[0, 300])),
         record(0x0055, u16s(&[8])),
     ];
     for (row, date) in [1u16, 2].into_iter().zip(dates) {
+        let Some(date) = date else { continue };
         for (column, value) in [(0u16, date), (1, 0.25)] {
             let mut data = u16s(&[row, column, column + 1]);
             data.extend(value.to_le_bytes());
@@ -942,6 +944,9 @@ pub(in crate::xls) fn worksheet_date_chart_stream(dates: [f64; 2]) -> Vec<u8> {
     // Without its data cache the chart reads the referenced cells.
     objects.retain(|(kind, _)| !matches!(kind, 0x1065 | 0x0203 | 0x0204));
     insert_axes(&mut objects, [None, None]);
+    for part in [1, 2] {
+        set_part_format(&mut objects, part, false, stored);
+    }
     records.extend(objects);
     records.push(record(0x023e, [u16s(&[0x00b6]), vec![0; 16]].concat()));
     records.push(record(0x000a, vec![]));

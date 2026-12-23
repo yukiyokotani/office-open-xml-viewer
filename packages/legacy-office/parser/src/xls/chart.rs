@@ -123,13 +123,14 @@ impl<'a> Cells<'a> {
         Ok(result)
     }
 
-    /// The XF index of the first cell of a reference `resolve` reads. A cell
-    /// without a record has the default XF 0.
+    /// The XF index of the first cell of a reference `resolve` reads, `None`
+    /// for a cell without a record: its format is that of its row or column,
+    /// which is not looked up here.
     fn first_cell_xf(&self, rgce: &[u8]) -> Option<u16> {
         let (xti, rows, columns, _) = reference_token(rgce)?;
         let sheet = (*self.sheets_by_xti.get(usize::from(xti))?)?;
         let styles = &self.sheets[sheet].1.cell_styles;
-        Some(styles.get(&(rows.0, columns.0)).copied().unwrap_or(0))
+        styles.get(&(rows.0, columns.0)).copied()
     }
 
     fn resolve_optional(&self, rgce: &[u8]) -> Option<Vec<Option<reader::Cached>>> {
