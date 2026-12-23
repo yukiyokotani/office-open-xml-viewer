@@ -201,7 +201,7 @@ describe('PowerPoint line metric of the painting face', () => {
     // canvas's generic lacks it; that of a canvas in another language has it.
     const faces = {};
     const glyph = (lacks: string[], extra: Partial<RenderContext>) =>
-      metricOf(realm('Latin Face', '__served', true, [0.8, 0.2], [], ['Noto Sans', ...lacks]),
+      metricOf(realm('Latin Face', '__served', true, [0.8, 0.2], [], ['Noto Sans', 'Arial', ...lacks]),
         paragraph('※', 'Latin Face'), renderContext(extra), '※')?.glyph;
     const kept = { realmFaces: () => faces };
     const [lacking, drawing] = [glyph(['sans-serif'], {}), glyph([], {})];
