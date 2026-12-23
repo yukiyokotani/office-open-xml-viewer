@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
 
 use ooxml_common::{
-    json_measurement::serialize_json_with_limit,
+    json_measurement::{serialize_json, serialize_json_with_limit},
     pull::insufficient_credit_error,
     resource::{
         HardResourceLimitKind, HARD_MAX_DOCX_BODY_CHUNK_JSON_BYTES,
@@ -113,23 +113,15 @@ impl FinalView {
     }
 }
 
-/// Length and hash of a block's JSON, which is all a receiver sees of it.
+/// Length and hash of a block's JSON, which is all a receiver sees of it. The
+/// block is serialized to a buffer, through the crate's one serializer: a
+/// writer of its own would compile the serialization of the whole model again
+/// (`ooxml_common::json_measurement`).
 fn digest(block: &BodyElement) -> Option<(u64, u64)> {
-    #[derive(Default)]
-    struct Digest(DefaultHasher, u64);
-    impl std::io::Write for Digest {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.write(bytes);
-            self.1 += bytes.len() as u64;
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut digest = Digest::default();
-    serde_json::to_writer(&mut digest, block).ok()?;
-    Some((digest.1, digest.0.finish()))
+    let bytes = serialize_json(block).ok()?;
+    let mut hash = DefaultHasher::new();
+    hash.write(&bytes);
+    Some((bytes.len() as u64, hash.finish()))
 }
 
 struct Prepared {
