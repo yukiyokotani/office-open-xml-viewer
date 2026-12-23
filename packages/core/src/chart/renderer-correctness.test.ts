@@ -7541,7 +7541,7 @@ describe('bar chart authored layout and fills', () => {
         valAxisFontSizeHpt: 1000,
         plotAreaManualLayout: { layoutTarget: 'inner', x: 0.2, y: 0.1, w: 0.6, h, xMode: 'edge', yMode: 'edge' },
       });
-      expect(labelHeights(320, 'autoZero', primary(0.25))[0].length)
+      expect(labelHeights(320, 'autoZero', primary(0.3))[0].length)
         .toBeLessThan(labelHeights(320, 'autoZero', primary(0.6))[0].length);
     });
   });
