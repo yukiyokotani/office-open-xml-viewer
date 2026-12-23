@@ -404,6 +404,45 @@ fn an_automatic_series_color_follows_the_number_in_its_data_format() {
 }
 
 #[test]
+fn automatic_series_colors_vary_by_the_number_of_series() {
+    let mut data = checksum::line_properties(&line_format(0, 0, 8))
+        .unwrap()
+        .to_vec();
+    let area = area_format(0, 10);
+    data.extend(checksum::interior_properties(&area, &area).unwrap());
+    let owned = bar_chart(true, Some((checksum::crc(&data), "")));
+    let mut raw = read(&as_records(&owned)).unwrap();
+    let series = raw.series[0].clone();
+    // An Excel export of 8 series: 24 % darker, then 23 % lighter.
+    for (count, first, last) in [(5, "4472C4", None), (7, "3B64AD", Some("8FA2D4"))] {
+        raw.series = vec![series.clone(); count];
+        for (number, series) in raw.series.iter_mut().enumerate() {
+            series.color_index = Some(number as u16);
+        }
+        let model = project(&raw, &palette(), &|_| None).unwrap();
+        assert_eq!(model.series[0].color.as_deref(), Some(first));
+        assert_eq!(model.series[count - 1].color.as_deref(), last);
+    }
+    // The stored number counts, not the number of series.
+    raw.series = vec![series.clone()];
+    raw.series[0].color_index = Some(6);
+    let model = project(&raw, &palette(), &|_| None).unwrap();
+    assert_eq!(model.series[0].color.as_deref(), Some("8FA2D4"));
+    // Varied points belong to the only series of a group.
+    raw.groups[0].varied_colors = true;
+    for (count, varied) in [(1, Some(true)), (2, None)] {
+        raw.series = vec![series.clone(); count];
+        let model = project(&raw, &palette(), &|_| None).unwrap();
+        assert_eq!(model.vary_colors, varied);
+        assert_eq!(
+            model.series[0].data_point_colors.is_some(),
+            varied.is_some()
+        );
+        assert_eq!(model.series[0].color.is_none(), varied.is_some());
+    }
+}
+
+#[test]
 fn a_maximal_shape_xml_length_leaves_the_biff_formats() {
     let mut data = checksum::line_properties(&line_format(0, 0, 8))
         .unwrap()

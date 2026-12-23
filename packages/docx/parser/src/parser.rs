@@ -30028,7 +30028,7 @@ mod anchor_image_relative_from_tests {
     }
 
     #[test]
-    fn word_chart_host_style_scope_retains_seventh_point_fallback() {
+    fn word_chart_host_style_scope_varies_the_sets_of_seven_points() {
         let theme = ThemeColors::parse(
             r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="Test"><a:dk1><a:srgbClr val="111111"/></a:dk1><a:lt1><a:srgbClr val="FEFEFE"/></a:lt1><a:accent1><a:srgbClr val="808080"/></a:accent1></a:clrScheme><a:fmtScheme name="Test"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#,
         );
@@ -30057,12 +30057,9 @@ mod anchor_image_relative_from_tests {
             .fill_colors
             .as_ref()
             .unwrap_or_else(|| panic!("point palette: {role:?}"));
-        assert_eq!(colors[0].as_deref(), Some("808080"));
-        assert_eq!(colors[6].as_deref(), None);
-        assert_eq!(
-            role.fill_semantic_fallback_indices.as_deref(),
-            Some(&[6][..])
-        );
+        // Seven points take two sets: 24 % darker, then 23 % lighter.
+        assert_eq!(colors[0].as_deref(), Some("717171"));
+        assert_eq!(colors[6].as_deref(), Some("A9A9A9"));
         // Direct point paint stays separate from the automatic palette so
         // the renderer can preserve its precedence at either host boundary.
         assert_eq!(

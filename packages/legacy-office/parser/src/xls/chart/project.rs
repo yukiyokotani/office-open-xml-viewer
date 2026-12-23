@@ -5,10 +5,10 @@
 //! Automatic formatting is left unset so the shared renderer applies its
 //! ordinary automatic series colors.
 use super::reader::{
-    solid_gel_fill, Cached, DateUnits, Format, Group, GroupKind, NumberFormat, RawChart,
+    solid_gel_fill, Cached, DateUnits, Format, Group, GroupKind, NumberFormat, RawChart, Series,
 };
 use ooxml_common::chart::{
-    builtin_number_format_code, ChartAxisNumberFormat, ChartDataLabelOverride,
+    builtin_number_format_code, vary_pattern_set, ChartAxisNumberFormat, ChartDataLabelOverride,
     ChartDecorationLineStyle, ChartLineGroupDecorations, ChartModel, ChartPlotGroup, ChartSeries,
     ChartStockBarPaint, ChartStockUpDownBarStyle, ChartThreeD, ChartThreeDSeriesAxis,
 };
@@ -169,11 +169,13 @@ impl Palette<'_> {
             .or_else(|| values.filter(|_| !percent).map(str::to_owned))
     }
 
-    /// Theme accentN for an automatic series or varied point (N = i mod 6 + 1).
-    fn accent(&self, index: usize) -> Option<String> {
-        self.theme[4 + index % 6]
-            .as_deref()
-            .map(|hex| hex.trim_start_matches('#').to_uppercase())
+    /// Color of automatic object `index` of `count`: theme accentN (N = i mod 6 + 1),
+    /// darker or lighter in each set of six as in the numeric chart styles.
+    fn accent(&self, index: usize, count: usize) -> Option<String> {
+        self.theme[4 + index % 6].as_deref().map(|hex| {
+            let accent = hex.trim_start_matches('#').to_uppercase();
+            vary_pattern_set(&accent, index, count, TintMode::PowerPointLinear)
+        })
     }
 }
 
@@ -760,12 +762,44 @@ pub(crate) fn project_bounded(
         .axes
         .iter()
         .any(|axis| axis.kind == 0 && axis.axis_group == 0 && axis.no_multi_level);
+    // The number that Excel stores for an automatic color, else the place in the file.
+    let color_number =
+        |index: usize, series: &Series| series.color_index.map_or(index, usize::from);
+    let automatic_colors = raw
+        .series
+        .iter()
+        .enumerate()
+        .filter(|(_, series)| !series.trend_or_error)
+        .map(|(index, series)| color_number(index, series) + 1)
+        .max()
+        .unwrap_or(0);
+    let mut group_sizes = vec![0usize; raw.groups.len()];
+    for series in raw.series.iter().filter(|series| !series.trend_or_error) {
+        if let Some(size) = group_sizes.get_mut(usize::from(series.group)) {
+            *size += 1;
+        }
+    }
+    // ChartFormat.fVaried colors the points of pies and of the only series of
+    // another group, never an area (Excel exports of these cases).
+    let varied = |group: usize| {
+        raw.groups.get(group).is_some_and(|format| {
+            format.varied_colors
+                && match format.kind {
+                    GroupKind::Pie { .. } | GroupKind::OfPie => true,
+                    GroupKind::Area { .. }
+                    | GroupKind::Surface { .. }
+                    | GroupKind::Radar { filled: true } => false,
+                    _ => group_sizes[group] == 1,
+                }
+        })
+    };
     for (index, series) in raw.series.iter().enumerate() {
         if series.trend_or_error {
             continue;
         }
         let key = index as u16;
         let group = raw.groups.get(usize::from(series.group)).unwrap_or(primary);
+        let varied_points = varied(usize::from(series.group));
         let part = |numindex: u16,
                     cache: Option<&std::collections::BTreeMap<(u16, u16), Cached>>|
          -> Result<Vec<Option<Cached>>, String> {
@@ -1047,8 +1081,8 @@ pub(crate) fn project_bounded(
         }
         // Automatic series formatting uses the theme accents by the series' own number,
         // matching the XLSX parser's automatic series color.
-        if model_series.color.is_none() && !group.varied_colors {
-            model_series.color = palette.accent(series.color_index.map_or(index, usize::from));
+        if model_series.color.is_none() && !varied_points {
+            model_series.color = palette.accent(color_number(index, series), automatic_colors);
         }
         if let Some(marker) = series
             .series_format
@@ -1131,7 +1165,7 @@ pub(crate) fn project_bounded(
                 model_series.smooth = Some(true);
             }
         }
-        if !series.point_formats.is_empty() || group.varied_colors {
+        if !series.point_formats.is_empty() || varied_points {
             let points = count.max(
                 series
                     .point_formats
@@ -1152,7 +1186,11 @@ pub(crate) fn project_bounded(
                         .point_formats
                         .get(&(point as u16))
                         .and_then(|format| paint(format, palette).fill)
-                        .or_else(|| group.varied_colors.then(|| palette.accent(point)).flatten())
+                        .or_else(|| {
+                            varied_points
+                                .then(|| palette.accent(point, points))
+                                .flatten()
+                        })
                 })
                 .collect::<Vec<_>>();
             if colors.iter().any(Option::is_some) {
@@ -1206,6 +1244,10 @@ pub(crate) fn project_bounded(
         Some(levels)
     });
     model.series = series_models;
+    model.vary_colors = match primary.kind {
+        GroupKind::Pie { .. } | GroupKind::OfPie => Some(primary.varied_colors),
+        _ => (raw.groups.len() == 1 && varied(0)).then_some(true),
+    };
     // A BIFF 3-D chart has one axis/chart group (MS-XLS 2.2.3.5). Preserve
     // its ownership metadata just as the XLSX parser does, without changing
     // the existing projection/dispatch of ordinary 2-D combination charts.
