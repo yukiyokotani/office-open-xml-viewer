@@ -1,4 +1,5 @@
 // Classic line chart family.
+import { categoryNameLabel } from '../category-tick-label.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import type { ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
@@ -592,6 +593,7 @@ export function renderLineChart(
           shapeRotationDeg,
           selectedCategoriesNumeric(chart, cats, catsNumeric, s),
           chart.regionalFormat,
+          ci => categoryNameLabel(chart, s, cats, ci, selectedCategoriesNumeric(chart, cats, catsNumeric, s)),
         );
       });
     }

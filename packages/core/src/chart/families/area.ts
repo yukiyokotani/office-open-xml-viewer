@@ -1,4 +1,5 @@
 // Classic area chart family.
+import { categoryNameLabel } from '../category-tick-label.js';
 import type { ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
 import { classicDataPointFillDecision } from '../classic-data-point-style.js';
@@ -740,6 +741,7 @@ export function renderAreaChart(
         shapeRotationDeg,
         selectedCategoriesNumeric(chart, cats, catsNumeric, s),
         chart.regionalFormat,
+        ci => categoryNameLabel(chart, s, cats, ci, selectedCategoriesNumeric(chart, cats, catsNumeric, s)),
       );
     }
   }
@@ -843,6 +845,7 @@ export function renderAreaChart(
       shapeRotationDeg,
       selectedCategoriesNumeric(chart, cats, catsNumeric, s),
       chart.regionalFormat,
+      ci => categoryNameLabel(chart, s, cats, ci, selectedCategoriesNumeric(chart, cats, catsNumeric, s)),
     );
     drawSeriesTrendlines(
       ctx, s, stroke, trendlineAxis, yOf, ptToPx,

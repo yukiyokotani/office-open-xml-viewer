@@ -1,7 +1,7 @@
 // Interval, angle and lines of category labels.
 import type { ChartModel } from '../../types/chart';
-import { chartFormatSections, formatCategoryLabel, type ChartLabelText } from '../chart-number-format.js';
-import { categoryNumericAt } from '../derived-category-labels.js';
+import { categoryTickLabeler } from '../category-tick-label.js';
+import type { ChartLabelText } from '../chart-number-format.js';
 import {
   authoredCatLabelRotation, axisLabelBox, axisLabelFontCss, catLabelRotationRad, catLabelsVisible, tickLabelWidthsPx, wrapMeasuredText,
 } from './axis.js';
@@ -51,10 +51,8 @@ export function sideCategoryLabelSkip(
 }
 
 function categoryLabels(chart: ChartModel, categories: readonly string[], numeric: boolean | undefined): string[] {
-  return categories.map((category, index) => formatCategoryLabel(
-    category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
-    categoryNumericAt(categories, numeric, index), chart.regionalFormat,
-  ));
+  const labelAt = categoryTickLabeler(chart, categories, numeric);
+  return categories.map((_, index) => labelAt(index).text);
 }
 
 /** The labels of a line or area chart, flat ones broken into their lines. */
