@@ -261,6 +261,25 @@ describe('WORD_LINE_END_PUNCTUATION_OVERHANG on mixed lines', () => {
     expect(at(4.3).at(-1)![0]).not.toBe('丙');
   });
 
+  it('narrows the single spaces of a Latin line but no balanced pair', () => {
+    const line = (text: string, bandPt: number, balance: boolean) => layoutStubParagraph({
+      runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text }],
+      environment: { ...MODE_14, balanceSingleByteDoubleByteWidth: balance }, bandPt, justification: 'left',
+    })[0]!;
+    /** Whether `text` stays on the line when it is `overflow` too wide. */
+    const keeps = (text: string, overflow: number, balance = true) => {
+      const width = line(text, 1000, balance).reduce((sum, segment) => sum + segment.width, 0);
+      return line(`${text} o o o o`, width - overflow, balance).map((segment) => segment.text).join('').trimEnd() === text;
+    };
+    // WORD_BALANCED_SPACE_CELL: two spaces of 5pt give nothing.
+    expect(keeps('o  o  o  o', -0.01)).toBe(true);
+    expect(keeps('o  o  o  o', 0.1)).toBe(false);
+    expect(keeps('o  o  o  o', 0.1, false)).toBe(true);
+    // The two single spaces give 0.28pt each.
+    expect(keeps('o o  o o', 0.5)).toBe(true);
+    expect(keeps('o o  o o', 0.6)).toBe(false);
+  });
+
   it('keeps a Latin word directly after an ideograph while its first letter is inside', () => {
     const last = (overflow: number) => first(['甲、甲、甲 乙11 一一一'], 4 * 8.5 + 8.5 + 4.25 + 17 - overflow)
       .map((segment) => segment.text).join('').trimEnd();

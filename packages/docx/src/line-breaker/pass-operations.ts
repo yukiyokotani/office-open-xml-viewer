@@ -260,10 +260,12 @@ export function performMaterializeLatinSpaceCompression(operationState: PassOper
 }
 
 /** What the advance of `spaces` U+0020 holds over their floors
- * (WORD_LATIN_INTERWORD_XAVG_FLOOR). */
+ * (WORD_LATIN_INTERWORD_XAVG_FLOOR); widened ones give nothing
+ * (WORD_BALANCED_SPACE_CELL), whatever pair follows them. */
 function latinSpaceOverFloorPx(
   operationState: PassOperationState, piece: LayoutTextSeg, spacePx: number, spaces: number,
 ): number {
+  if (piece.widthBalanceSpaceSequence) return -Infinity;
   const { scale, characterGrid } = operationState;
   return spacePx - spaces * (
     calcEffectiveFontPx(piece, scale) * piece.latinSpaceFloorRatio! * charScaleFactor(piece)
