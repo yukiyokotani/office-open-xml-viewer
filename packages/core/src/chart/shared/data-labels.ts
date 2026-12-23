@@ -6,7 +6,7 @@ import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from '../rich-data
 import type { RichDataLabelOptions } from '../rich-data-label.js';
 import { anchoredDataLabelPoint, dataLabelCanvasTextAlign, dataLabelInsets, dataLabelIsDeleted, effectiveDataLabelTextStyle, fitStyledDataLabelLines, rotatedDataLabelSize, transformDataLabelText } from '../data-label-style.js';
 import type { DataLabelTextStyle } from '../data-label-style.js';
-import { effectiveDataLabelLabel } from '../data-label-content.js';
+import { effectiveDataLabelLabel, labelCategoryFirst } from '../data-label-content.js';
 import { chartFormatSections, formatCategoryLabelText, formatChartValLabel, labelSourceText, localizedCategoryText } from '../chart-number-format.js';
 import type { ChartLabelSource } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
@@ -122,6 +122,7 @@ export function drawSeriesDataLabels(
       formatSections: ovr?.formatCode != null ? null : chartFormatSections(seriesDef),
       date1904,
       separator: ovr?.separator ?? seriesDef?.separator,
+      categoryFirst: labelCategoryFirst(seriesDef),
     });
     const legendKey = showLegendKey ? legendKeyAt?.(i) : undefined;
     const text = label.text;
@@ -604,6 +605,8 @@ export function drawCategoryDataLabels(
   /** Provenance of `cats` (`categoriesNumeric` of that list). */
   catsNumeric?: boolean,
   regionalFormat?: string,
+  /** The category name of a point, where it is not the text of `cats`. */
+  categoryNameAt?: (index: number) => ChartLabelSource,
 ): boolean {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -632,7 +635,7 @@ export function drawCategoryDataLabels(
       showSeries: showSerName,
       showValue: showVal,
       showPercent,
-      category: localizedCategoryText(cats[ci] ?? '', categoryNumericAt(cats, catsNumeric, ci), regionalFormat),
+      category: categoryNameAt?.(ci) ?? localizedCategoryText(cats[ci] ?? '', categoryNumericAt(cats, catsNumeric, ci), regionalFormat),
       seriesName: s.name,
       sourceValue,
       valueDivisor: displayUnitDivisor(valueDisplayUnits),
@@ -643,6 +646,7 @@ export function drawCategoryDataLabels(
       percentFormatSections: ovr?.formatCode != null ? null : chartFormatSections(seriesDef, 'percentFormat'),
       date1904,
       separator: ovr?.separator ?? seriesDef?.separator,
+      categoryFirst: labelCategoryFirst(seriesDef),
     });
     const legendKey = showLegendKey ? legendKeyAt?.(ci) : undefined;
     const text = label.text;

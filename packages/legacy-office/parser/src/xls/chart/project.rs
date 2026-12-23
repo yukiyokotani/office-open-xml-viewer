@@ -283,6 +283,28 @@ fn paint(format: &Format, palette: &Palette<'_>) -> Paint {
     }
 }
 
+/// The rings and spokes of a radar chart: the gridlines of its two axes, and the
+/// line of the value axis, which stands on every spoke. The shared renderer takes
+/// a value axis without a color for the automatic one of Office 2007 and later,
+/// which has no line. In BIFF that is an empty ShapePropsStream; an automatic
+/// LineFormat alone is a black line.
+fn radar_axes(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>) {
+    for axis in raw.axes.iter().filter(|a| a.axis_group == 0) {
+        match axis.kind {
+            0 => model.cat_axis_major_gridlines = Some(axis.major_gridlines),
+            1 => {
+                let line = paint(&axis.format, palette);
+                let biff = !axis.format.shape_xml.contains_key(&0);
+                model.val_axis_major_gridlines = Some(axis.major_gridlines);
+                model.val_axis_line_hidden = line.line_hidden;
+                model.val_axis_line_color = line.line.or_else(|| biff.then(|| "000000".into()));
+                model.val_axis_line_width_emu = line.line_width_emu;
+            }
+            _ => {}
+        }
+    }
+}
+
 fn number_text(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e15 {
         format!("{}", value as i64)
@@ -667,8 +689,15 @@ pub(crate) fn project_bounded(
             model_series.cat_format_code =
                 drop_general(ifmt.and_then(|ifmt| palette.format_code(ifmt)));
             model_series.cat_format_builtin_id = ifmt.map(u32::from);
-            // The X values of a scatter chart are no category labels.
-            if !matches!(group.kind, GroupKind::Scatter { .. }) {
+            // The X values of a scatter chart are no category labels, and every
+            // label of a date axis (AxcExt.fDateAxis, which the model does not
+            // keep) has the format of the whole source. Where that is General no
+            // control shows the labels, and the cells keep their own formats.
+            let date_axis = model_series.cat_format_code.is_some()
+                && raw.axes.iter().any(|axis| {
+                    axis.kind == 0 && axis.axis_group == group.axis_group && axis.date_axis
+                });
+            if !date_axis && !matches!(group.kind, GroupKind::Scatter { .. }) {
                 model_series.cat_format_codes =
                     palette.category_formats(series, ifmt, &category_numbers, budget)?;
             }
@@ -1021,6 +1050,21 @@ pub(crate) fn project_bounded(
         model.val_axis_minor_unit = axis.minor.map(canonical_value);
         model.val_axis_orientation = axis.reversed.then(|| "maxMin".into());
     }
+    // AxcExt.fAutoDate (MS-XLS 2.4.9) is c:auto (ECMA-376 21.2.2.7): the type of
+    // the axis follows the data. That the labels then have the formats that
+    // Office gives them in DrawingML is taken from there; no XLS control shows it.
+    model.cat_axis_auto_type = raw
+        .axes
+        .iter()
+        .any(|a| a.kind == 0 && a.axis_group == 0 && a.auto_date && !a.date_axis)
+        .then_some(true);
+    // MS-XLS 2.4.39 CatSerRange, also of a date axis. The two belong together: a
+    // reversed axis takes the value axis to the other side unless it stands at
+    // the last category. The axes of the secondary group are not projected.
+    if let Some(axis) = raw.axes.iter().find(|a| a.kind == 0 && a.axis_group == 0) {
+        model.cat_axis_orientation = axis.reversed.then(|| "maxMin".into());
+        model.val_axis_crosses = axis.max_cross.then(|| "max".into());
+    }
     // As in DrawingML, only a category axis has label and tick mark skips. A date
     // axis (AxcExt.fDateAxis) stays a category axis with one label per category,
     // evenly spaced, and its AxcExt units and bounds are not projected: the
@@ -1055,6 +1099,9 @@ pub(crate) fn project_bounded(
             }
             _ => {}
         }
+    }
+    if matches!(primary.kind, GroupKind::Radar { .. }) {
+        radar_axes(&mut model, raw, palette);
     }
     // Font records carry twips; the shared model uses hundredths of a point.
     let hpt = |twips: u16| i32::from(twips) * 5;

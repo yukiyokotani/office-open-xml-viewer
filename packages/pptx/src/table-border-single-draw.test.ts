@@ -579,10 +579,9 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
         '#000000', undefined, { themeMajorFont: null, themeMinorFont: 'Courier New', dpr: 1 });
     });
     expect(rendered).toBe(true);
-    expect(outer.texts[0].font).toContain('Arial');
+    expect(outer.texts[0].font).toMatch(/px "?Arial"?,/u);
     expect(nested.texts.map((entry) => entry.text)).toEqual(['theme']);
-    expect(nested.texts[0].font).toContain('Courier New');
-    expect(nested.texts[0].font).not.toContain('Arial');
+    expect(nested.texts[0].font).toMatch(/px "Courier New",/u);
   });
 
   it('keeps a positive row for rotated cell text, whose measure is the box width', () => {

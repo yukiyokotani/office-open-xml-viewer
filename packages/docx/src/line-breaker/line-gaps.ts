@@ -17,6 +17,10 @@ export interface GapSegment {
    * hangs: it then stands outside the visible width like U+0020
    * (WORD_LINE_END_SPACE_HANGS). */
   ideographicSpaceWidths?: ReadonlyMap<number, number>;
+  /** WORD_BALANCED_SPACE_CELL: the U+0020 of the segment are half cells, wider
+   * than their natural advance by this much (included in the widths above).
+   * They keep their width in a line fitted by compression. */
+  balancedSpacePx?: number;
   /** Right-to-left text: the line keeps its U+3000 inside the visible width. */
   rtl?: boolean;
   /** WORD_EAST_ASIAN_AUTO_SPACE gap included in `widthPx` before the first
@@ -32,6 +36,12 @@ export const textCellGapOptions: DistributeOptions = {
   lastDrawnSi: Infinity,
 };
 
+/** An opportunity of a line. A half-cell space offers no width to compression
+ * (`naturalPx` 0); a stretch weighs it by its natural advance `stretchPx`. */
+export interface TextLineGap extends LineGap {
+  stretchPx?: number;
+}
+
 /** Complete opportunities retained once when the accepted line closes. The
  * streaming prefix remains constant-size during candidate comparisons. */
 export interface LineGapPlan extends LineGapModel {
@@ -39,7 +49,7 @@ export interface LineGapPlan extends LineGapModel {
 }
 
 export interface LineGapModel {
-  gaps: LineGap[];
+  gaps: TextLineGap[];
   /** Natural opportunity sum, without the gaps before a hanging U+3000 tail. */
   S: number;
   visibleWidthPx: number;
@@ -64,12 +74,13 @@ export function lineGapModel(
   collect = true,
 ): LineGapModel {
   const offset = prefix?.segmentCount ?? 0;
+  const spaceWidth = (segment: GapSegment, off: number): number => segment.spaceWidths?.get(off) ?? segment.spacePx;
   const enumerate = (input: readonly GapSegment[], collectGaps: boolean) => enumerateGaps(input, {
     ...textCellGapOptions,
     segmentOffset: offset,
     prefix: prefix?.scan,
     collect: collectGaps,
-    gapWidth: (si, cpOffset) => input[si - offset].spaceWidths?.get(cpOffset) ?? input[si - offset].spacePx,
+    gapWidth: (si, cpOffset) => input[si - offset].balancedSpacePx === undefined ? spaceWidth(input[si - offset], cpOffset) : 0,
     leadingGapWidth: (si) => input[si - offset]?.leadingGapPx ?? 0,
   });
   const enumeration = enumerate(segments, collect);
@@ -94,17 +105,16 @@ export function lineGapModel(
       return;
     }
     const characters = [...segment.text];
-    const spaceWidth = (off: number): number => segment.spaceWidths?.get(off) ?? segment.spacePx;
     let latin = characters.length;
     while (latin > 0 && characters[latin - 1] === ' ') latin -= 1;
     latinPx = 0;
-    for (let off = latin; off < characters.length; off++) latinPx += spaceWidth(off);
+    for (let off = latin; off < characters.length; off++) latinPx += spaceWidth(segment, off);
     let full = characters.length;
     while (full > 0 && (characters[full - 1] === ' '
       || segment.ideographicSpaceWidths?.has(full - 1) === true)) full -= 1;
     let trailingPx = 0;
     for (let off = full; off < characters.length; off++) {
-      trailingPx += characters[off] === ' ' ? spaceWidth(off) : segment.ideographicSpaceWidths!.get(off)!;
+      trailingPx += characters[off] === ' ' ? spaceWidth(segment, off) : segment.ideographicSpaceWidths!.get(off)!;
     }
     if (full === 0) {
       fullPx += trailingPx;
@@ -131,9 +141,16 @@ export function lineGapModel(
     || gap.segIndex - offset > lastVisible[0]
     || (gap.segIndex - offset === lastVisible[0] && gap.cpOffset >= lastVisible[1]);
   const ideographicTail = !rtl;
+  const gaps: TextLineGap[] = enumeration.gaps;
+  for (const gap of gaps) {
+    const segment = segments[gap.segIndex - offset];
+    if (segment?.balancedSpacePx !== undefined && gap.kind === 'space') {
+      gap.stretchPx = spaceWidth(segment, gap.cpOffset) - segment.balancedSpacePx;
+    }
+  }
   const lineEndSeparatorPx = ideographicTail ? fullPx : latinPx;
   return {
-    gaps: ideographicTail && gapPx > 0 ? enumeration.gaps.filter((gap) => !inTail(gap)) : enumeration.gaps,
+    gaps: ideographicTail && gapPx > 0 ? gaps.filter((gap) => !inTail(gap)) : gaps,
     S: enumeration.state.naturalGapSum - (ideographicTail ? gapPx : 0),
     naturalWidthPx,
     visibleWidthPx: naturalWidthPx - lineEndSeparatorPx,

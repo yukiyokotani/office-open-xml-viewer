@@ -310,6 +310,51 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     }
   });
 
+  it('divides text in its East Asian font like ideographs (WORD_AUTOFIT_LATIN_WORD_WITH_MARK)', () => {
+    const HINT = '<w:rFonts w:hint="eastAsia"/>';
+    // Canvas text of this file: 10pt a character, `AB ` before the token.
+    for (const token of ['\u25cb\u25cb\u25cb\u25cb\u25cb', '\u03b1\u03b2\u03b3\u03b4\u03b5', '\u{20bb7}\u{20bb7}\u{20bb7}\u{20bb7}\u{20bb7}']) {
+      const cells = [...token];
+      const always = cells[0]!.length === 2;
+      for (const parts of [[token], [cells.slice(0, 2).join(''), cells.slice(2).join('')]]) for (const eastAsia of ['ja-JP', 'zh-CN']) {
+        const lines = (hint: string, language = eastAsia) => wrapped(r('AB ') + runs(parts, hint), { eastAsia: language, widthPt: 60 });
+        const divided = `AB ${cells.slice(0, 3).join('')}|${cells.slice(3).join('')}`;
+        const whole = `AB |${token}`;
+        expect(lines(HINT), `${token} ${parts.length} ${eastAsia}`).toBe(divided);
+        expect(lines(''), `${token} ${parts.length} ${eastAsia}`).toBe(always ? divided : whole);
+        if (parts.length === 1) for (const other of ['ko-KR', 'en-US']) expect(lines(HINT, other), `${token} ${other}`).toBe(always ? divided : whole);
+      }
+    }
+    // No line ends after an opening mark or begins with a closing one.
+    expect(wrapped(r('AB ') + r('\u25cb\u25cb\u25cb\u2019\u25cb', HINT), { eastAsia: 'ja-JP', widthPt: 60 })).toBe('AB \u25cb\u25cb|\u25cb\u2019\u25cb');
+    // Letters of the ASCII font stay a word.
+    expect(wrapped(r('AB ') + r('CD\u25cb\u25cb\u25cb', HINT), { eastAsia: 'ja-JP', widthPt: 60 })).toBe('AB CD\u25cb|\u25cb\u25cb');
+    expect(wrapped(r('AB ') + r('CDEF\u25cb', HINT), { eastAsia: 'ja-JP', widthPt: 60 })).toBe('AB |CDEF\u25cb');
+  });
+
+  it('keeps letters whole that take no East Asian font by a hint in a known language', () => {
+    const HINT = '<w:rFonts w:hint="eastAsia"/>';
+    const lines = (token: string, eastAsia?: string, rPr = '') =>
+      wrapped(r('AB ') + r(token, rPr), { ...(eastAsia ? { eastAsia } : {}), widthPt: 60 });
+    // Letters beyond U+FFFF of no ideographic plane, without the hint: Gothic,
+    // Adlam, Chakma, Arabic and mathematical letters.
+    for (const letter of ['\u{10330}', '\u{1e900}', '\u{11103}', '\u{10ec3}', '\u{1d400}']) for (const eastAsia of ['ja-JP', 'zh-CN', undefined]) {
+      expect(lines(letter.repeat(5), eastAsia), `${letter} ${eastAsia}`).toBe(`AB |${letter.repeat(5)}`);
+    }
+    // Emoji divide.
+    for (const eastAsia of ['ja-JP', 'zh-CN', undefined]) {
+      expect(lines('\u{1f600}'.repeat(5), eastAsia), String(eastAsia)).toBe(`AB ${'\u{1f600}'.repeat(3)}|${'\u{1f600}'.repeat(2)}`);
+    }
+    // Hinted letters where no East Asian language is known; symbols divide.
+    for (const word of ['\u043f\u0440\u0438\u0432\u0435', '\u03b1\u03b2\u03b3\u03b4\u03b5']) {
+      expect(lines(word, undefined, HINT)).toBe(`AB |${word}`);
+    }
+    expect(lines('\u25cb'.repeat(5), undefined, HINT)).toBe('AB \u25cb\u25cb\u25cb|\u25cb\u25cb');
+    // A middle dot is a letter of the word in Simplified Chinese only.
+    expect(lines('kN\u00b7mm', 'zh-CN', HINT)).toBe('AB |kN\u00b7mm');
+    for (const eastAsia of ['zh-TW', 'ja-JP']) expect(lines('kN\u00b7mm', eastAsia, HINT), eastAsia).toBe('AB kN\u00b7|mm');
+  });
+
   it('hangs no closing mark of a unit after a dash', () => {
     // WORD_JUSTIFICATION_PUNCTUATION_HANG: none in a table cell or in mode 15,
     // with or without a document grid.

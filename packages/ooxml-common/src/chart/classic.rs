@@ -844,10 +844,10 @@ pub(super) fn parse_classic_impl(
     // category/value pair in its axId list (CT_BarChart etc. axId), and Excel
     // draws the group whose pair holds the primary (non-right) value axis on the
     // primary category axis, in either XML order of the axes (observed in Excel
-    // 365). The pairing is adopted only when every group agrees with it and the
-    // secondary category axis is deleted; a visible second axis on the same side
-    // has its own label row, which no painter lays out, so it stays ambiguous,
-    // as do two same-side date axes.
+    // 365). The pairing is adopted only when every group agrees with it. A
+    // visible second axis takes the row below the first one, or the top with
+    // crosses="max" (PowerPoint control chart-2332-trend3). Two same-side date
+    // axes stay ambiguous.
     let paired_category_axes = (|| {
         if is_scatter_axes || !combo_scatter_axis_ids.is_empty() {
             return None;
@@ -923,8 +923,7 @@ pub(super) fn parse_classic_impl(
                         .filter(|other| ax_id_of(other) == id)
                         .count()
                         == 1
-            })
-            && axis_is_deleted(secondary))
+            }))
         .then_some((primary, secondary))
     })();
     let real_cat_ax = paired_category_axes
@@ -2542,7 +2541,8 @@ pub(super) fn parse_classic_impl(
 
     // Plot groups carry the axis IDs and series ranges. A linked axis reads
     // its source format from the first series bound to that axis, in XML
-    // order. A numRef's chart cache must not substitute for worksheet style;
+    // order. Except on a catAx or dateAx (`category_source_code` below) a
+    // numRef's chart cache must not substitute for worksheet style;
     // an actual numLit formatCode is the source format for literal data.
     // Excel uses General when the first numLit omits formatCode; it does not
     // advance to a later source-backed series or use the authored axis code.
@@ -2553,8 +2553,9 @@ pub(super) fn parse_classic_impl(
     // bubble horizontal/vertical axes, with differing source styles and
     // explicit/omitted sourceLinked. A scatter series without xVal/yVal source
     // nodes retains the authored code. DOCX/PPTX have no worksheet
-    // resolver, so only literal source formats can replace authored codes.
-    let axis_source = |axis_role: &str, category: bool| {
+    // resolver, so only literal source formats can replace the authored codes
+    // of value, scatter and bubble axes.
+    let axis_source_node = |axis_role: &str, category: bool| {
         plot_groups
             .iter()
             .filter(|group| {
@@ -2579,20 +2580,48 @@ pub(super) fn parse_classic_impl(
                 } else {
                     "val"
                 };
-                let source = child(*series, source_tag);
-                Some(match source {
-                    Some(source) if child(source, "numLit").is_some() => child(source, "numLit")
-                        .and_then(|literal| child(literal, "formatCode"))
-                        .and_then(|code| code.text())
-                        .map(|code| AxisNumberFormatSource::Literal(code.to_string()))
-                        .unwrap_or_else(|| AxisNumberFormatSource::Literal("General".to_string())),
-                    Some(source) => reference_formula(source)
-                        .map(AxisNumberFormatSource::Formula)
-                        .unwrap_or(AxisNumberFormatSource::Unavailable),
-                    None => AxisNumberFormatSource::Unavailable,
-                })
+                Some(child(*series, source_tag))
             })
     };
+    let axis_source = |axis_role: &str, category: bool| {
+        axis_source_node(axis_role, category).map(|source| match source {
+            Some(source) if child(source, "numLit").is_some() => child(source, "numLit")
+                .and_then(|literal| child(literal, "formatCode"))
+                .and_then(|code| code.text())
+                .map(|code| AxisNumberFormatSource::Literal(code.to_string()))
+                .unwrap_or_else(|| AxisNumberFormatSource::Literal("General".to_string())),
+            Some(source) => reference_formula(source)
+                .map(AxisNumberFormatSource::Formula)
+                .unwrap_or(AxisNumberFormatSource::Unavailable),
+            None => AxisNumberFormatSource::Unavailable,
+        })
+    };
+    // The format of a category axis's numeric source, None for General. It wins
+    // over the code of a linked axis, and an axis without c:numFmt has it for
+    // every label, whatever the points' own formats (control category-formats,
+    // charts c06 and c05, in Word, PowerPoint and Excel). Unlike the value
+    // axes, a reference that the host cannot resolve has the cache's format.
+    let mut category_source_code = |axis: Node, axis_role: &str| {
+        let unlinked = axis_number_format(axis).is_some_and(|f| f.source_linked == Some(false));
+        if !matches!(axis.tag_name().name(), "catAx" | "dateAx") || unlinked {
+            return None;
+        }
+        let source = axis_source_node(axis_role, true)??;
+        let reference = child(source, "numRef");
+        reference
+            .and_then(|_| reference_formula(source))
+            .and_then(|formula| references.resolve_number_format(&formula))
+            .or_else(|| {
+                let numbers = reference
+                    .and_then(|reference| child(reference, "numCache"))
+                    .or_else(|| child(source, "numLit"))?;
+                child(numbers, "formatCode")?.text().map(str::to_string)
+            })
+            .filter(|code| !code.is_empty() && code != "General")
+    };
+    let cat_source_code = cat_ax.and_then(|axis| category_source_code(axis, "primary"));
+    let secondary_cat_source_code =
+        secondary_cat_ax.and_then(|axis| category_source_code(axis, "secondary"));
     let primary_value_source = axis_source("primary", false);
     let primary_category_source = axis_source("primary", true);
     let secondary_value_source = axis_source("secondary", false);
@@ -2602,8 +2631,10 @@ pub(super) fn parse_classic_impl(
     let val_axis_format_code = val_axis_number_format.as_ref().and_then(|format| {
         effective_axis_format_code(format, primary_value_source.as_ref(), references)
     });
-    let cat_axis_format_code = cat_axis_number_format.as_ref().and_then(|format| {
-        effective_axis_format_code(format, primary_category_source.as_ref(), references)
+    let cat_axis_format_code = cat_source_code.or_else(|| {
+        cat_axis_number_format.as_ref().and_then(|format| {
+            effective_axis_format_code(format, primary_category_source.as_ref(), references)
+        })
     });
     let val_axis_display_units =
         val_ax.and_then(|axis| parse_axis_display_units(axis, color_resolver));
@@ -2709,6 +2740,7 @@ pub(super) fn parse_classic_impl(
                 .filter(|value| *value > 0),
             cross_between: child(ax, "crossBetween").and_then(|node| attr(&node, "val")),
             date_axis: (ax.tag_name().name() == "dateAx").then_some(true),
+            auto_type: automatic_category_axis(ax),
             paired_beside_primary: None,
             crosses,
             crosses_at,
@@ -2727,14 +2759,18 @@ pub(super) fn parse_classic_impl(
     };
     let secondary_val_axis = secondary_val_ax
         .map(|axis| parse_auxiliary_value_axis(axis, secondary_value_source.as_ref()));
-    let secondary_cat_axis = secondary_cat_ax.map(|axis| SecondaryValueAxis {
-        // Only the same-side pairing above (`paired_category_axes`) sets this;
-        // the dispatcher keeps a group on such an axis to the shared-category
-        // routes that pairing opened.
-        paired_beside_primary: paired_category_axes
-            .is_some_and(|(_, secondary)| secondary == axis)
-            .then_some(true),
-        ..parse_auxiliary_value_axis(axis, secondary_category_source.as_ref())
+    let secondary_cat_axis = secondary_cat_ax.map(|axis| {
+        let parsed = parse_auxiliary_value_axis(axis, secondary_category_source.as_ref());
+        SecondaryValueAxis {
+            // Only the same-side pairing above (`paired_category_axes`) sets this;
+            // the dispatcher keeps a group on such an axis to the shared-category
+            // routes that pairing opened.
+            paired_beside_primary: paired_category_axes
+                .is_some_and(|(_, secondary)| secondary == axis)
+                .then_some(true),
+            format_code: secondary_cat_source_code.or(parsed.format_code),
+            ..parsed
+        }
     });
 
     // `<c:plotArea><c:layout><c:manualLayout>` — use the shared parser so
@@ -3023,6 +3059,7 @@ pub(super) fn parse_classic_impl(
     let cat_axis_is_date = real_cat_ax
         .filter(|axis| axis.tag_name().name() == "dateAx")
         .map(|_| true);
+    let cat_axis_auto_type = real_cat_ax.and_then(automatic_category_axis);
     let date_axis_time_unit = |name: &str| {
         real_cat_ax
             .filter(|axis| axis.tag_name().name() == "dateAx")
@@ -3588,6 +3625,7 @@ pub(super) fn parse_classic_impl(
         cat_axis_major_unit,
         cat_axis_minor_unit,
         cat_axis_is_date,
+        cat_axis_auto_type,
         cat_axis_base_time_unit,
         cat_axis_major_time_unit,
         cat_axis_minor_time_unit,

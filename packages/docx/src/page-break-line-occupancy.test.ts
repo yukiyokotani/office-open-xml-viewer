@@ -1106,10 +1106,10 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
   });
 
-  it('keeps the successor spacing of a hinted break as without break lines', () => {
-    // The layout-cache hint may decide nothing about the successor: a break
-    // it splits from its paragraph is not standalone, as on the earlier path,
-    // so the successor keeps its 30pt (or 70pt) space before.
+  it('starts the successor of a hinted break at the top, as without break lines', () => {
+    // The layout-cache hint may decide nothing about the successor: as after
+    // the same break without the hint, its 30pt (or 70pt) space before is
+    // suppressed (WORD_INLINE_BREAK_CONTINUATION).
     const hinted = '<w:p><w:r><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>';
     for (const before of [600, 1400]) {
       const text = `<w:p><w:pPr><w:spacing w:before="${before}"/></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>`;
@@ -1120,7 +1120,7 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
         expect(geometry(`${lines('L', 10)}${hinted}${text}`, options).at(-1))
           .toBe(geometry(`${lines('L', 10)}${hinted}${text}`, { ...options, withoutBreakLines: true }).at(-1));
       }
-      expect(geometry(`${lines('L', 9)}${hinted}${text}`, { mode: 15 })[1]).toMatch(new RegExp(`^TEXT@${20 + before / 20}( |$)`));
+      expect(geometry(`${lines('L', 9)}${hinted}${text}`, { mode: 15 })[1]).toMatch(/^TEXT@20( |$)/);
     }
   });
 

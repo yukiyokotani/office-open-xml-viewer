@@ -4,7 +4,7 @@ import { renderChart } from './renderer.js';
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { categoryLabelDepth, categoryLabelReachPx } from './shared/axis.js';
 import { drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryScale } from './shared/secondary-axis.js';
-import { categoryTickLabeler, secondaryCategoryTickLabeler } from './category-tick-label.js';
+import { categoryNameLabel, categoryTickLabeler, secondaryCategoryTickLabeler } from './category-tick-label.js';
 
 const RECT = { x: 0, y: 0, w: 900, h: 400 };
 
@@ -87,7 +87,7 @@ describe('category labels of an axis linked to its source', () => {
     const texts: string[] = [];
     const ctx = recorder(texts);
     drawSecondaryCategoryAxis(ctx, model, axis, model.categories, RECT, 0, 900, 1, {
-      scale: secondaryCategoryScale(4, axis, axis), axisY: 20, ticksAbove: true, labelY: 20,
+      scale: secondaryCategoryScale(4, axis, axis, model), axisY: 20, ticksAbove: true, labelY: 20,
       labelSide: 'top', labelTickClearance: 0, titleAnchorY: 0, titleAbove: true,
     }, true);
     expect(texts).toEqual(OWN_LABELS);
@@ -120,6 +120,85 @@ const labels = (model: ChartModel, categories = model.categories): string[] => {
   const labelAt = categoryTickLabeler(model, categories, true);
   return categories.map((_, index) => labelAt(index).text);
 };
+
+// The control category-formats, rendered by Word, PowerPoint and Excel.
+describe('category labels as in the control category-formats', () => {
+  const DATES = ['45292', '45293', '45294', '45295'];
+  const DATE_CODES = [null, '"own "yyyy', '"own "yyyy', 'm/d/yyyy'];
+  const dates = (over: Partial<ChartModel> = {}) =>
+    chart({ categories: DATES, ...over }, { categories: [...DATES], catFormatCodes: DATE_CODES });
+  const dataTable = { showKeys: false, showHorizontalBorder: true, showVerticalBorder: true, showOutline: true };
+  const threeD = { view3dPresent: true, rotationX: 15, rotationY: 20, barGrouping: 'clustered' };
+  const count = (texts: string[], text: string) => texts.filter(painted => painted === text).length;
+
+  it.each([
+    ['date axis (c16, c18)', { catAxisIsDate: true }],
+    ['axis of automatic type with dates only (c25)', { catAxisAutoType: true }],
+  ])('have the format of the source on a %s', (_name, axis) => {
+    for (const [over, is3D] of [
+      [{}, false], [{ chartType: 'line' }, false], [{ threeD }, true], [{ dataTable }, false],
+    ] as const) {
+      const painted = paintedTexts(dates({ ...axis, ...over } as Partial<ChartModel>), is3D);
+      expect(painted).toContain('first 2024');
+      expect(painted.filter(text => /own|1\/4/.test(text))).toEqual([]);
+    }
+    const secondary = { formatCode: '"two "yyyy', numberFormat: LINKED,
+      dateAxis: 'catAxisIsDate' in axis, autoType: 'catAxisAutoType' in axis } as unknown as SecondaryValueAxis;
+    const model = dates();
+    const labelAt = secondaryCategoryTickLabeler(model, secondary, model.categories, true);
+    expect(DATES.map((_, index) => labelAt(index).text)).toEqual(Array(4).fill('two 2024'));
+  });
+
+  it('have their own formats on an axis of automatic type with other numbers', () => {
+    expect(paintedTexts(chart({ catAxisAutoType: true }))).toEqual(expect.arrayContaining(OWN_LABELS));
+    const times = chart({ catAxisAutoType: true, categories: ['0.25', '0.5'] },
+      { categories: ['0.25', '0.5'], catFormatCode: 'h:mm', catFormatCodes: [null, '"at "h:mm'] });
+    expect(labels(times)[1]).toBe('at 12:00');
+  });
+
+  it('skip a blank category when they are all dates', () => {
+    const categories = ['', ...DATES.slice(1)];
+    const model = chart({ catAxisAutoType: true, categories }, { categories, catFormatCodes: DATE_CODES });
+    expect(labels(model)).toEqual(['', 'first 2024', 'first 2024', 'first 2024']);
+  });
+
+  it.each([{ catAxisIsDate: true }, { catAxisAutoType: true }])('of points stay dates where the source is General (%o)', (axis) => {
+    const codes = ['yyyy', '"own "yyyy', '"own "yyyy', '"own "yyyy'];
+    const model = chart({ ...axis, categories: DATES, catAxisFormatCode: null },
+      { categories: [...DATES], catFormatCode: null, catFormatCodes: codes });
+    expect(labels(model)).toEqual(['2024', 'own 2024', 'own 2024', 'own 2024']);
+  });
+
+  it('name a point by the axis and the list that it uses, in the date system of the chart', () => {
+    const model = chart({ date1904: true, secondaryCatAxis: { numberFormat: { authoredCode: 'x', sourceLinked: false } } } as Partial<ChartModel>);
+    const [series] = model.series;
+    const name = (own: Partial<ChartSeries>, list = CATEGORIES) => categoryNameLabel(model, { ...series, ...own }, list, 0, true).text;
+    expect(name({})).toBe('first 2027');
+    expect(name({ useSecondaryAxis: true })).toBe('45000');
+    expect(name({ categories: ['1'] })).toBe('45000');
+  });
+
+  it('have the axis format in a data table under an axis that is not linked (c15)', () => {
+    const painted = paintedTexts(chart({
+      dataTable, catAxisFormatCode: '"axis "yyyy', catAxisNumberFormat: { authoredCode: '"axis "yyyy', sourceLinked: false },
+    } as Partial<ChartModel>));
+    expect(count(painted, 'axis 2023')).toBe(2);
+    expect(painted).not.toContain('first 2023');
+  });
+
+  it.each(['clusteredBar', 'line', 'area', 'radar', '3-D'])(
+    'have the point formats as category names in the data labels of a %s chart (c20)', (type) => {
+      const model = (over: Partial<ChartModel> = {}) => paintedTexts(chart({
+        chartType: type === '3-D' ? 'clusteredBar' : type, ...(type === '3-D' ? { threeD } : {}), ...over,
+      } as Partial<ChartModel>, {
+        seriesDataLabels: { showCatName: true, showVal: false, showSerName: false, showPercent: false },
+      } as Partial<ChartSeries>), type === '3-D');
+      for (const label of OWN_LABELS) expect(count(model(), label)).toBe(2);
+      // Not observed for an axis with its own format: the cached text stays.
+      const unlinked = model({ catAxisNumberFormat: { authoredCode: 'x', sourceLinked: false } });
+      expect(count(unlinked, '45000')).toBe(1);
+    });
+});
 
 describe('categoryTickLabeler', () => {
   it('keeps the axis code on an axis that is not linked', () => {

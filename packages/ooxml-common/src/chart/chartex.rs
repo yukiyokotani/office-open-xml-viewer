@@ -394,6 +394,7 @@ pub(super) fn parse_chartex_series_labels(
         percent_format_divisors: None,
         percent_format_locales: Vec::new(),
         separator: child(labels, "separator").map(|node| node.text().unwrap_or("").to_owned()),
+        category_first: false,
         font_bold: chart_text_bool_from_present_props(series_run_props, "b"),
         font_italic: chart_text_bool_from_present_props(series_run_props, "i"),
         font_language: series_run_props
@@ -2501,6 +2502,7 @@ fn parse_chartex_impl(
         cat_axis_major_unit: None,
         cat_axis_minor_unit: None,
         cat_axis_is_date: None,
+        cat_axis_auto_type: None,
         cat_axis_base_time_unit: None,
         cat_axis_major_time_unit: None,
         cat_axis_minor_time_unit: None,

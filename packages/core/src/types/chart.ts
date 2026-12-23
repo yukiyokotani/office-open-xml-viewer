@@ -1476,6 +1476,10 @@ export interface ChartModel {
    * calendar slots rather than assigning every source point an ordinal slot.
    */
   catAxisIsDate?: boolean | null;
+  /** The application chooses between a category and a date axis by the data
+   * (`<c:catAx><c:auto val="1">`, §21.2.2.7). Drawn as a category axis; only
+   * the number format of its labels follows the choice. */
+  catAxisAutoType?: boolean | null;
   /** `<c:dateAx><c:baseTimeUnit val>` (`days` by schema default). */
   catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;
   /** `<c:dateAx><c:majorTimeUnit val>` (`days` by schema default). */
@@ -2140,9 +2144,11 @@ export interface SecondaryValueAxis {
   /** The axis is a `<c:dateAx>` (only when used as `secondaryCatAxis`): its
    *  categories follow its own date scale. */
   dateAxis?: boolean | null;
+  /** As `ChartModel.catAxisAutoType`, for `secondaryCatAxis`. */
+  autoType?: boolean | null;
   /** `<c:valAx><c:crossBetween>` (§21.2.2.32) of a secondary value axis. */
   crossBetween?: 'between' | 'midCat' | string | null;
-  /** The deleted axis shares the primary category axis's position and was
+  /** The axis shares the primary category axis's position and was
    *  paired with it through the chart groups' axis IDs (only when used as
    *  `secondaryCatAxis`): the form Excel writes for a secondary-axis combo.
    *  Absent when the axis sits on another side and was resolved by position. */

@@ -1,5 +1,7 @@
 // Classic chart data table helpers.
-import { linkedPointFormatCodes, sourceFormatCode } from '../category-tick-label.js';
+import { categoryTickLabeler, linkedPointFormatCodes, primaryCategoryAxisFormat, sourceFormatCode } from '../category-tick-label.js';
+import { categorySlots } from '../category-slots.js';
+import type { CategorySlots } from '../category-slots.js';
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { chartDataTableFamilyIsPainted } from '../marker-style.js';
 import { chartTextFontSizePx } from '../layout.js';
@@ -10,7 +12,7 @@ import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthored
 import { axisLineWidthPx } from '../axis-style.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
-import { catAxisReversed, wrapMeasuredText } from './axis.js';
+import { catAxisReversed, clusteredBarsRunUp, wrapMeasuredText } from './axis.js';
 import { buildLegendEntries, drawLegendSwatch } from './legend.js';
 import { dashPatternForPreset } from './geometry.js';
 
@@ -78,11 +80,8 @@ export function chartDataTableCategoryWidth(
 
 
 function chartDataTableRows(chart: ChartModel): Array<{ series: ChartSeries; sourceIndex: number }> {
-  const horizontal = chart.chartType === 'clusteredBarH'
-    || chart.chartType === 'stackedBarH'
-    || chart.chartType === 'stackedBarHPct';
   const rows = chart.series.map((series, sourceIndex) => ({ series, sourceIndex }));
-  return horizontal ? rows.reverse() : rows;
+  return clusteredBarsRunUp(chart) ? rows.reverse() : rows;
 }
 
 
@@ -149,18 +148,22 @@ export function measureChartDataTable(
     .find(series => series.catFormatBuiltinId != null)?.catFormatBuiltinId;
   const categoriesNumeric = chartCategoriesNumeric(chart);
   const headerCategories = chartCategories(chart);
-  const pointFormats = linkedPointFormatCodes(chart, headerCategories, chart.catAxisNumberFormat);
+  const pointFormats = linkedPointFormatCodes(chart, headerCategories, primaryCategoryAxisFormat(chart));
+  // Under an axis that is not linked to its source the header has the format
+  // of the axis (control category-formats, chart c15).
+  const axisLabelAt = chart.catAxisNumberFormat?.sourceLinked === false
+    ? categoryTickLabeler(chart, headerCategories, categoriesNumeric) : null;
   const headerLines = headerCategories.map((category, index) => {
     const numeric = category.trim() === '' ? Number.NaN : Number(category);
     // A point that repeats the source's format keeps its built-in id.
     const pointFormat = pointFormats?.[index];
     const own = pointFormat === seriesCategoryFormat ? null : pointFormat;
-    const localized = !own && categoryBuiltinId != null && Number.isFinite(numeric)
+    const localized = !axisLabelAt && !own && categoryBuiltinId != null && Number.isFinite(numeric)
       ? formatLocalizedExcelBuiltinDate(categoryBuiltinId, numeric, chart.date1904, chart.regionalFormat)
       : undefined;
     const label = localized !== undefined
       ? localized
-      : withDerivedHeldBreaks(headerCategories, index, formatCategoryLabelText(
+      : withDerivedHeldBreaks(headerCategories, index, axisLabelAt ? axisLabelAt(index) : formatCategoryLabelText(
         category, own ? sourceFormatCode(own) : categoryFormat, chart.date1904, own ? undefined : categorySections,
         categoryNumericAt(headerCategories, categoriesNumeric, index),
         chart.regionalFormat,
@@ -193,6 +196,14 @@ export function measureChartDataTable(
 }
 
 
+/** The table has a column for every slot of the axis above it. PowerPoint's
+ * export leaves those of the trendline periods without a category, and shifts
+ * the values beside a backward period by its slots, which is not followed. */
+export function chartDataTableSlots(chart: ChartModel): CategorySlots {
+  const count = chartCategories(chart).length;
+  return chart.chartType.includes('BarH') ? { before: 0, count } : categorySlots(chart, count);
+}
+
 /** Draw `CT_DTable` as a measured chart foreground band. Category columns use
  * the resolved table span; the leading key/name column occupies
  * the already-reserved value-axis gutter. Border switches are honored
@@ -211,12 +222,13 @@ export function drawChartDataTable(
   if (!table || !layout) return;
   const categories = chartCategories(chart);
   if (categories.length === 0) return;
-  const categoryWidth = plotWidth / categories.length;
-  // The columns stand under the categories, so they follow a reversed axis.
-  // Below horizontal bars they line up with no category and keep their order.
-  const reversed = catAxisReversed(chart) && !chart.chartType.includes('BarH');
+  const slots = chartDataTableSlots(chart);
+  const categoryWidth = plotWidth / slots.count;
+  // The columns follow a reversed axis, also below horizontal bars, where they
+  // line up with no category (Word, PowerPoint and Excel exports).
+  const reversed = catAxisReversed(chart);
   const columnCenterX = (index: number): number =>
-    plotX + ((reversed ? categories.length - 1 - index : index) + 0.5) * categoryWidth;
+    plotX + ((reversed ? slots.count - 1 - slots.before - index : slots.before + index) + 0.5) * categoryWidth;
   const face = chartFontFamily(chart, table.fontFace, 'minor');
   const font = chartFontCss(
     layout.fontPx, face, table.fontBold ?? false, table.fontItalic ?? false,
@@ -382,7 +394,7 @@ export function drawChartDataTable(
     }
     if (table.showVerticalBorder) {
       ctx.beginPath(); ctx.moveTo(plotX, tableY); ctx.lineTo(plotX, tableBottom); ctx.stroke();
-      for (let category = 1; category < categories.length; category++) {
+      for (let category = 1; category < slots.count; category++) {
         const lineX = plotX + category * categoryWidth;
         ctx.beginPath(); ctx.moveTo(lineX, tableY); ctx.lineTo(lineX, tableBottom); ctx.stroke();
       }
