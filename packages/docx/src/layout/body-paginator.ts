@@ -1,4 +1,5 @@
 import { translateTableLayout } from './retained-geometry-translation.js';
+import { bodiesAtStoryTables } from './story-table-attempts.js';
 import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
 import { layoutLimitScaleOf } from './runtime-state.js';
 import {
@@ -6640,10 +6641,6 @@ function solveBandStory(
  */
 /** Inputs of a second attempt, laid out with `withoutFloatMoves`. */
 const bodiesWithoutFloatMoves = new WeakSet<BodyLayoutInput>();
-/** Inputs that meet a header or footer table, and how a further attempt is
- * laid out: with footnotes over the footer tables, or as if there were no
- * tables. */
-const bodiesAtStoryTables = new WeakMap<BodyLayoutInput, 'met' | 'notes-over' | 'ignored'>();
 /** Whether footnotes keep above footer tables that leave them no room
  * (WORD_BODY_TABLE_AT_STORY_TABLE (4)). */
 function liftsFootnotes(input: BodyLayoutInput): boolean {
@@ -9121,7 +9118,7 @@ export function* paginateBodySteps(
   // Moving placed lines for a float feeds the placement of the floats that
   // follow them, so a body can cycle that has a layout without those rules.
   // Only a body that would otherwise fail is laid out without them.
-  const acquireConverging = function* (input: BodyLayoutInput, observer?: BodyPaginationObserver): PaginationSteps<DocumentLayout> {
+  const acquireConverging = function* (): PaginationSteps<DocumentLayout> {
     try {
       return yield* acquire(input, services, observer);
     } catch (caught) {
@@ -9137,27 +9134,8 @@ export function* paginateBodySteps(
       return yield* acquire(body, services);
     }
   };
-  // A body moved for the tables of a header or footer can cycle likewise, and
-  // they can leave a page without room for a row and its notes.
-  // It is then laid out with the notes over the tables, and last without them.
-  const acquireAtStoryTables = function* (): PaginationSteps<DocumentLayout> {
-    let body = input;
-    for (let next: 'notes-over' | 'ignored' | undefined = 'notes-over'; ; next = next === 'notes-over' ? 'ignored' : undefined) {
-      try {
-        return (yield* assertAndDeepFreezeDocumentLayoutSteps(
-          yield* acquireConverging(body, body === input ? observer : undefined))) as DocumentLayout;
-      } catch (caught) {
-        const error = policy.errorForAttempt(caught);
-        if (!next || !bodiesAtStoryTables.has(input)
-          || !(error instanceof LayoutInvariantError || error instanceof FootnoteAdmissionOverflowError)) throw error;
-        body = Object.freeze({ ...input });
-        bodiesAtStoryTables.set(body, next);
-        policy = new NoteOverflowPolicy();
-      }
-    }
-  };
   try {
-    return yield* acquireAtStoryTables();
+    return (yield* assertAndDeepFreezeDocumentLayoutSteps(yield* acquireConverging())) as DocumentLayout;
   } catch (error) {
     throw policy.errorForAttempt(error);
   }
