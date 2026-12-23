@@ -47,7 +47,7 @@ import {
 import { layoutSourceStore } from './layout-source-model-adapter.js';
 import {
   planVerticalRunWithCapability,
-  verticalRunInkExtraPx,
+  verticalRunInkExtraPx, type VerticalMeasureMemo,
   verticalVertGlyphReachable,
 } from './vertical-text.js';
 import { attachReloadParagraphSession, type ReloadParagraphSession } from './layout/reload-paragraph-cache.js';
@@ -301,6 +301,15 @@ export function createLayoutServices(
         && canvasElement instanceof HTMLCanvasElement
       )
     );
+  // One memo per text state. These services measure with the faces settled
+  // before layout, as the shaping caches do.
+  const verticalMemos = new Map<string, VerticalMeasureMemo>();
+  const verticalMemo = (font: string, kerning: string, lang: string | undefined): VerticalMeasureMemo => {
+    const key = `${font}|${kerning}|${lang ?? selectedLang ?? ''}|${measured!.letterSpacing}`;
+    let memo = verticalMemos.get(key);
+    if (!memo) verticalMemos.set(key, memo = new Map());
+    return memo;
+  };
   const verticalGlyphMeasurement: VerticalGlyphMeasurementService = Object.freeze({
     fingerprint: canvasContext === null
       ? 'vertical-glyph-measurement:deterministic-v1'
@@ -314,7 +323,9 @@ export function createLayoutServices(
       applyLang();
       return withVertFeatureCanvasScope(
         canvasContext,
-        () => verticalRunInkExtraPx(verticalContext, text, lang),
+        () => verticalRunInkExtraPx(
+          verticalContext, text, lang, verticalMemo(verticalContext.font, canvasContext.fontKerning, lang),
+        ),
       );
     },
     planRun(input: Parameters<VerticalGlyphMeasurementService['planRun']>[0]) {
@@ -348,6 +359,7 @@ export function createLayoutServices(
             input.characterAdjustmentPt,
             input.turned,
             input.turnedCenterPt,
+            verticalMemo(input.font, input.fontKerning, input.lang),
           );
         } finally {
           if (previousLang !== undefined) restoreCanvasLanguage(canvasContext, previousLang);

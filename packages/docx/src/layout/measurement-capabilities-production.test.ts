@@ -83,6 +83,27 @@ describe('production measurement capability composition', () => {
     expect(glyphCall?.font).toBe(runCall?.font);
   });
 
+  it('measures each vertical character once per text state', () => {
+    const calls: MeasureCall[] = [];
+    const service = verticalGlyphMeasurementServiceOf(
+      createLayoutServices(model, { measureContext: measurementContext({}, calls) }),
+    )!;
+    const plan = (text: string, font = '20px serif', fontKerning: CanvasFontKerning = 'normal') => service.planRun({
+      text, font, fontKerning, fontSizePt: 20, letterSpacingPt: 1, charScale: 1, growTrRotateInk: true,
+      writingMode: 'vertical-rl',
+    });
+    const first = plan('\u7E26\u66F8\u30FCab');
+    const measured = calls.length;
+    expect(plan('\u7E26\u66F8\u30FCab')).toEqual(first);
+    expect(calls).toHaveLength(measured);
+    // Another state is measured again.
+    plan('\u7E26\u66F8\u30FCab', '10px serif');
+    const other = calls.length;
+    expect(other).toBeGreaterThan(measured);
+    plan('\u7E26\u66F8\u30FCab', '20px serif', 'none');
+    expect(calls.length).toBeGreaterThan(other);
+  });
+
   it('fingerprints DOM vertical probing separately from worker-safe measurement', () => {
     const canvasDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'HTMLCanvasElement');
     const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
