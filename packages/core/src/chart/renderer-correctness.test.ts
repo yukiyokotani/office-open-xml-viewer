@@ -8293,16 +8293,18 @@ describe('CH6 — negative bar data-label placement mirrors the positive convent
           // Positive value edge is the RIGHT edge; negative value edge the LEFT.
           const posValueEdge = posBar.x + posBar.w;
           const negValueEdge = negBar.x;
+          // The centres differ by half of the minus sign.
           const posOff = posLbl.x - posValueEdge;
           const negOff = negLbl.x - negValueEdge;
-          expect(negOff).toBeCloseTo(-posOff, 3);
+          const side = pos === 'outEnd' ? 1 : -1;
+          expect(-negOff - side * (negLbl.width ?? 0) / 2).toBeCloseTo(posOff - side * (posLbl.width ?? 0) / 2, 3);
         } else {
           // inBase: zero-line edge. Positive base is the LEFT edge, negative base
           // the RIGHT edge — mirrored across the zero line.
           const posBaseEdge = posBar.x;                  // left (zero line)
           const negBaseEdge = negBar.x + negBar.w;       // right (zero line)
-          const posOff = posLbl.x - posBaseEdge;
-          const negOff = negLbl.x - negBaseEdge;
+          const posOff = posLbl.x - posBaseEdge - (posLbl.width ?? 0) / 2;
+          const negOff = negLbl.x - negBaseEdge + (negLbl.width ?? 0) / 2;
           expect(negOff).toBeCloseTo(-posOff, 3);
         }
       });
@@ -8311,6 +8313,26 @@ describe('CH6 — negative bar data-label placement mirrors the positive convent
 });
 
 describe('bar point styles, clustered order, and stacked labels', () => {
+  it.each(['stackedBar', 'stackedBarH'] as const)('paints the labels of a %s chart over all of its bars', chartType => {
+    const rec = recordingCtx();
+    const barsBefore = new Map<string, number>();
+    const bars = () => rec.rects.filter(rect => /^#(111111|222222)$/.test(rect.fs)).length;
+    rec.texts.push = (...calls) => {
+      for (const call of calls) barsBefore.set(call.text, bars());
+      return Array.prototype.push.apply(rec.texts, calls);
+    };
+    renderChart(rec.ctx, baseModel({
+      chartType,
+      categories: ['A', 'B'],
+      showDataLabels: true,
+      series: [
+        series({ name: 'S1', color: '111111', values: [31, 32] }),
+        series({ name: 'S2', color: '222222', values: [33, 34] }),
+      ],
+    }), RECT, 1);
+    expect(['31', '32', '33', '34'].map(text => barsBefore.get(text))).toEqual([4, 4, 4, 4]);
+  });
+
   it('keeps a direct structured dPt outline when scalar geometry is also authored', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
@@ -15286,22 +15308,21 @@ describe('CH9 — line/area per-point data labels (§21.2.2.45)', () => {
     expect(label).toMatchObject({ align: 'center', baseline: 'middle', fillStyle: '#FF0000' });
     expect(label?.font).toContain('bold 12px');
     expect(rec.texts.some(text => text.text === 'HIDDEN' || text.text === 'B 7')).toBe(false);
-    expect(rec.clips.some(clip => clip.w > 0 && clip.h > 0 && clip.w < RECT.w / 2)).toBe(true);
+    expect(label?.x).toBeCloseTo(RECT.w * 0.55, 4);
+    expect(label?.y).toBeCloseTo(RECT.h * 0.55, 4);
   });
 });
 
 describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)', () => {
-  // drawDataLabelText encodes each position purely through textAlign/textBaseline
-  // (+ a directional offset), so the recorded align/baseline of a value label is
-  // a faithful witness of the resolved <c:dLblPos>:
-  //   r → left/middle   l → right/middle   t → center/bottom
-  //   b → center/top     ctr → center/middle
-  const expectPos: Record<string, { align: string; baseline: string }> = {
-    r: { align: 'left', baseline: 'middle' },
-    l: { align: 'right', baseline: 'middle' },
-    t: { align: 'center', baseline: 'bottom' },
-    b: { align: 'center', baseline: 'top' },
-    ctr: { align: 'center', baseline: 'middle' },
+  // The text stands centred in its box, so the side of the marker on which its
+  // centre lies tells the resolved <c:dLblPos>.
+  const sideOf = (rec: Recorded, label: TextCall): string => {
+    expect(label).toMatchObject({ align: 'center', baseline: 'middle' });
+    const [marker] = rec.arcs;
+    const dx = Math.round(label.x - marker.x);
+    const dy = Math.round(label.y - marker.y);
+    if (dx !== 0 && dy !== 0) return 'none';
+    return dx > 0 ? 'r' : dx < 0 ? 'l' : dy < 0 ? 't' : dy > 0 ? 'b' : 'ctr';
   };
   // Find the value label for the single data point (text "42").
   const valLabel = (rec: Recorded): TextCall => {
@@ -15318,9 +15339,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
       series: [series({ name: 'S', values: [42], showMarker: true })],
       showDataLabels: true,       // family-level value dump (legacy path)
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('left');    // right-of-point → left-aligned text
-    expect(lbl.baseline).toBe('middle');
+    expect(sideOf(rec, valLabel(rec))).toBe('r');
   });
 
   it('line: seriesDataLabels default position is r when no dLblPos is set', () => {
@@ -15333,9 +15352,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false },
       })],
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('left');
-    expect(lbl.baseline).toBe('middle');
+    expect(sideOf(rec, valLabel(rec))).toBe('r');
   });
 
   for (const pos of ['t', 'b', 'l', 'r', 'ctr'] as const) {
@@ -15352,9 +15369,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
           },
         })],
       }), RECT, 1);
-      const lbl = valLabel(rec);
-      expect(lbl.align).toBe(expectPos[pos].align);
-      expect(lbl.baseline).toBe(expectPos[pos].baseline);
+      expect(sideOf(rec, valLabel(rec))).toBe(pos);
     });
 
     it(`line: a chart-level dataLabelPosition="${pos}" flows to the family value dump`, () => {
@@ -15366,9 +15381,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         showDataLabels: true,
         dataLabelPosition: pos,
       }), RECT, 1);
-      const lbl = valLabel(rec);
-      expect(lbl.align).toBe(expectPos[pos].align);
-      expect(lbl.baseline).toBe(expectPos[pos].baseline);
+      expect(sideOf(rec, valLabel(rec))).toBe(pos);
     });
   }
 
@@ -15386,9 +15399,40 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         dataLabelOverrides: [{ idx: 0, text: '42', position: 't' }],
       })],
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('center');  // 't' wins over series 'r'
-    expect(lbl.baseline).toBe('bottom');
+    expect(sideOf(rec, valLabel(rec))).toBe('t');
+  });
+
+  it.each([
+    ['without a text body', {}, 6],
+    ['with the default insets of a text body', { textBodyAuthored: true }, 6],
+    ['with insets of 12 pt', {
+      textBodyAuthored: true, textLInsEmu: 152400, textRInsEmu: 152400,
+    }, 24],
+  ] as const)('wraps the text at a fifth of the chart less the insets %s', (_, style, insets) => {
+    for (const chartType of ['line', 'clusteredBar', 'pie', 'doughnut'] as const) {
+      for (const showLegendKey of [false, true]) {
+        const rec = recordingCtx();
+        renderChart(rec.ctx, baseModel({
+          chartType,
+          categories: ['aa '.repeat(40).trim()],
+          series: [series({
+            name: 'S', values: [42], showMarker: true,
+            seriesDataLabels: {
+              showVal: false, showCatName: true, showSerName: false, showPercent: false,
+              position: 'ctr', fontSizeHpt: 1000, fontColor: '123456', showLegendKey, ...style,
+            },
+          })],
+        }), RECT, 1);
+        const lines = rec.texts.filter(call => call.fillStyle === '#123456');
+        const widths = lines.map(call => call.width ?? 0);
+        rec.ctx.font = lines[0]?.font ?? '';
+        const room = RECT.w / 5 - insets;
+        expect(widths.length, chartType).toBeGreaterThan(1);
+        expect(Math.max(...widths), chartType).toBeLessThanOrEqual(room);
+        // Another word would not have fitted.
+        expect(Math.max(...widths) + rec.ctx.measureText(' aa').width, chartType).toBeGreaterThan(room);
+      }
+    }
   });
 
   it('line: endpoint labels stay outside the plot and clear authored markers', () => {
@@ -15417,13 +15461,10 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
     const right = rec.texts.find(call => call.text === 'Right endpoint');
     expect(left).toBeDefined();
     expect(right).toBeDefined();
-    // fillText x is the text's right edge for `l`, left edge for `r`.
-    // Office separates each label from the marker center by marker radius +
-    // half an em: 3.5pt + 6pt at the authored 12pt label size.
-    expect(left?.x).toBeCloseTo(markers[0].x - 9.5, 4);
-    expect(right?.x).toBeCloseTo(markers[1].x + 9.5, 4);
-    expect(left?.x).toBeLessThan(RECT.w * 0.2);
-    expect(right?.x).toBeGreaterThan(RECT.w * 0.8);
+    // Office keeps 3 pt between the marker of 3.5 pt radius and the box, whose
+    // text stands another 3 pt inside.
+    expect((left?.x ?? 0) + (left?.width ?? 0) / 2).toBeCloseTo(markers[0].x - 9.5, 4);
+    expect((right?.x ?? 0) - (right?.width ?? 0) / 2).toBeCloseTo(markers[1].x + 9.5, 4);
   });
 
   it('line: custom rich label runs stay inline with per-run size and weight', () => {
@@ -15469,7 +15510,8 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
     delete plainModel.series[0].dataLabelOverrides?.[0].richRuns;
     renderChart(plain.ctx, plainModel, RECT, 1);
     const flattened = plain.texts.find(text => text.text === 'Employer 36.0%');
-    expect((value?.x ?? 0) + (value?.width ?? 0)).toBeCloseTo(flattened?.x ?? 0, 6);
+    expect((value?.x ?? 0) + (value?.width ?? 0))
+      .toBeCloseTo((flattened?.x ?? 0) + (flattened?.width ?? 0) / 2, 6);
   });
 
   it('line: custom rich labels are bounded to 4096 scalars and four lines', () => {
@@ -15623,12 +15665,11 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
     const marker = rec.arcs.find(arc => Math.abs(arc.r - 5) < 1e-6);
     const label = rec.texts.find(text => text.text === '132%');
     expect(marker).toBeDefined();
-    expect(label).toMatchObject({ align: 'left', baseline: 'middle' });
-    expect((label as TextCall).x).toBeGreaterThan((marker?.x ?? 0) + (marker?.r ?? 0));
+    const { x, width = 0 } = label as TextCall;
+    expect(x - width / 2).toBeCloseTo((marker?.x ?? 0) + (marker?.r ?? 0) + 6, 4);
     // The authored inner plot ends at 80% of chart width. Office permits this
     // automatic endpoint label to occupy the surrounding chart-area gutter.
-    expect((label as TextCall).x + ((label as TextCall).width ?? 0))
-      .toBeGreaterThan(RECT.w * 0.8);
+    expect(x + width / 2).toBeGreaterThan(RECT.w * 0.8);
   });
 
   it('bar-scatter combo: an automatic right label retains marker clearance at the chart edge', () => {
@@ -15727,8 +15768,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
       .filter(arc => Math.abs(arc.y - (label?.y ?? Number.POSITIVE_INFINITY)) < 1e-6)
       .sort((a, b) => b.x - a.x)[0];
     expect(marker).toBeDefined();
-    expect(label).toMatchObject({ align: 'left', baseline: 'middle' });
-    expect((label as TextCall).x)
+    expect((label as TextCall).x - ((label as TextCall).width ?? 0) / 2)
       .toBeGreaterThanOrEqual((marker?.x ?? 0) + (marker?.r ?? 0) + 6);
   });
 
@@ -15818,9 +15858,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false },
       })],
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('left');
-    expect(lbl.baseline).toBe('middle');
+    expect(sideOf(rec, valLabel(rec))).toBe('r');
   });
 });
 

@@ -639,8 +639,8 @@ export function renderLineChart(
             chart.dataLabelPosition ?? 'r', dataLabelPx,
             chart.dataLabelFontColor ?? undefined, chart.dataLabelFontBold ?? false,
             chartFontFamily(chart, chart.dataLabelFontFace, 'minor'),
-            drawMarkers ? markerR + 1 : 2,
-            { x, y, w, h },
+            drawMarkers ? markerR : 0,
+            { x, y, w, h }, undefined, undefined, undefined, ptToPx,
           );
         }
       });
