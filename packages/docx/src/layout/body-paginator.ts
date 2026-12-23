@@ -5652,7 +5652,9 @@ function* paginateBodyPassSteps(
         const reservedNotes = footnoteLayoutsByPage.get(state.flow.pageIndex) ?? [];
         const authorizedReserve = state.footnoteReservePt > 0 && reservedNotes.length > 0
           && reservedNotes.every(note => recoveryAllowed('footnote', [note.source.storyInstance]));
-        if (acquired.requiresFreshFlowRegion && !state.flow.pageHasContent && authorizedReserve) {
+        // A table fitted to the story tables has its own next step (over them).
+        if (acquired.requiresFreshFlowRegion && !state.flow.pageHasContent && authorizedReserve
+          && (!fittedToStoryTables || fittedToStoryTables.fit === 'over')) {
           // A recovered note's own reserve may leave zero body height. Try the
           // ordinary fresh-band table unit before admitting its references;
           // repeatedly moving that unchanged source cut cannot free capacity.
@@ -6025,7 +6027,8 @@ function* paginateBodyPassSteps(
         // alone. Drain it before scanning anchors for the next body unit.
         if (noteAlone) yield* drainPendingFootnotes(entryIndex);
         let hiddenOverflowPt = noteAlone ? 0 : acquired.unpaintedOverflowPt ?? 0;
-        rowEndsPhysicalPage = acquired.endsPhysicalPage === true || noteAlone
+        const endsPage = acquired.endsPhysicalPage === true || noteAlone;
+        rowEndsPhysicalPage = endsPage
           || fittedToStoryTables?.fit === 'over' || fittedToStoryTables?.fit === 'below';
         if (hiddenOverflowPt > 0) {
           if (!Number.isFinite(hiddenOverflowPt)) throw new Error('Table overflow extent must be finite');
@@ -6070,6 +6073,8 @@ function* paginateBodyPassSteps(
             hiddenOverflowPt -= pageExtentPt;
             overflowPages += 1;
           }
+          // The overflow has ended the page of a row at a story table.
+          if (overflowPages > 0) rowEndsPhysicalPage = endsPage;
           if (overflowPages > 1) severalPageOverflowEndPage = state.flow.pageIndex;
           cursor = enteringFreshRegion(cursor);
           currentEntryResume = tableResume;

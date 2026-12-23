@@ -225,6 +225,9 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
     // A row taller than the page would lose its text below the table.
     const short = [wide(2, 10, { tblpY: 200, rightFromText: 30 }), paragraph('')];
     expect(fragments(pages({ footer: short, body: [wide(2, 250)] }, 14))[0]).toEqual([[40, 40, 1]]);
+    // Its overflow has opened the next page already: no second one is added.
+    const tall = pages({ footer: short, body: [wide(1, 250), paragraph('z')] }, 15);
+    expect(tall.map((page) => [fragments([page])[0]!.length, lines(page.body).length])).toEqual([[1, 0], [0, 1]]);
   });
 
   const noted = (text: string) => {
@@ -256,6 +259,16 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
     // 84 words take 21 lines beside the table, which with the referring line
     // and the separator do not fit the page, and 14 over it.
     expect(new Set(last(84).map(([, x]) => x))).toEqual(new Set([40]));
+  });
+
+  it('take a tall row with a footnote that finds no room below them', () => {
+    const tall = table(1, null, { colWidths: [140] });
+    const [row] = (tall as unknown as { rows: { cells: { content: BodyElement[] }[] }[] }).rows;
+    Object.assign(row!, { rowHeight: 250, rowHeightRule: 'atLeast', cantSplit: true });
+    row!.cells[0]!.content = [noted('b')];
+    const footer = [table(15, { tblpX: 125, tblpY: 255 }, { colWidths: [150] }), paragraph('')];
+    const result = pages({ footer, body: [tall] }, 15, [{ id: '1', content: [paragraph('note')] }], twoColumns);
+    expect(result.flatMap((page) => page.notes.filter((note) => note.kind === 'note'))).toHaveLength(1);
   });
 
   it('keep the text of a page clear that is laid out again for its notes', () => {
