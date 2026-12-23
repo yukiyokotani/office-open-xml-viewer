@@ -239,6 +239,19 @@ fn calcext_conditions_supersede_style_maps() {
     );
 }
 
+/// A conditional formula of the model is relative to the top row and left
+/// column of all its ranges, whichever range is written first.
+#[test]
+fn conditional_formulas_are_restated_to_the_corner_of_all_ranges() {
+    let common = r##"<style:style style:name="Good" style:family="table-cell"><style:table-cell-properties fo:background-color="#00ff00"/></style:style>"##;
+    let body = r#"<table:table table:name="Sheet1"><table:table-row><table:table-cell office:value-type="float" office:value="3"/></table:table-row><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="Sheet1.B5:Sheet1.B6 Sheet1.C2:Sheet1.C3"><calcext:condition calcext:apply-style-name="Good" calcext:value="formula-is([.E5]&gt;1)" calcext:base-cell-address="Sheet1.B5"/></calcext:conditional-format></calcext:conditional-formats></table:table>"#;
+    let workbook = read_text(&content("", body), Some(&styles(common))).unwrap();
+    match &workbook.sheets[0].worksheet.conditional_formats[0].rules[0] {
+        xlsx_model::CfRule::Expression { formula, .. } => assert_eq!(formula, "E2>1"),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn draw_path_reads_its_svg_path_data() {
     let body = r#"<table:table table:name="Sheet1"><table:shapes><draw:path svg:x="0cm" svg:y="0cm" svg:width="2cm" svg:height="2cm" svg:viewBox="0 0 100 100" svg:d="M0 0 L100 0 L50 100 Z"/><draw:polygon svg:x="0cm" svg:y="0cm" svg:width="2cm" svg:height="2cm" svg:viewBox="0 0 10 10" draw:points="0,0 10,0 5,10"/></table:shapes><table:table-row><table:table-cell/></table:table-row></table:table>"#;

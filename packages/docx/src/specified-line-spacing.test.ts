@@ -117,14 +117,16 @@ describe('numbered specified lines outside compatibility mode 15 (#1884)', () =>
   it.each([
     { empty: false, rule: 'exact' as const }, { empty: true, rule: 'exact' as const },
     { empty: false, rule: 'atLeast' as const }, { empty: true, rule: 'atLeast' as const },
-  ])('keeps the established $rule line, empty=$empty', ({ empty, rule }) => {
-    // An atLeast line centres its added leading around the text's own box
-    // (10pt Arial); an exact line keeps four fifths in every mode
+  ])('places the text or mark of the $rule line, empty=$empty', ({ empty, rule }) => {
+    // An atLeast text line adds its space above the text's own box (10pt
+    // Arial, WORD_AT_LEAST_LINE_LEADING_BEFORE), an empty item's mark stays
+    // centred; an exact line keeps four fifths in every mode
     // (WORD_EXACT_LINE_BASELINE).
     const ascent = 10 * (1854 + 67) / 2048, descent = 10 * 434 / 2048;
     const paragraph = render('Arial', 10, { rule, value: 18, explicit: true },
       false, undefined, 14, false, 10, false, false, false, undefined, { markerSize: 30, empty });
-    expect(paragraph.lines[0].baselinePt - paragraph.lines[0].bounds.yPt).toBeCloseTo(rule === 'exact' ? 14.4 : ascent + (18 - ascent - descent) / 2, 9);
+    expect(paragraph.lines[0].baselinePt - paragraph.lines[0].bounds.yPt).toBeCloseTo(rule === 'exact' ? 14.4
+      : empty ? ascent + (18 - ascent - descent) / 2 : 18 - descent, 9);
     expect(paragraph.lines[0].advancePt).toBe(18);
   });
 });

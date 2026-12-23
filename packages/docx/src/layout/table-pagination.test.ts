@@ -1435,6 +1435,33 @@ describe('retained table pagination', () => {
     expect(cut.fragment?.rows.map((item) => item.logicalRowIndex)).toEqual([0]);
     expect(cut.nextCursor?.rowIndex).toBe(1);
     expect(cut.nextCursor?.rowFragmentIndex).toBe(0);
+
+    // The drawing of a centred or low cell is measured where it is painted:
+    // the shift of the content counts once. The 100pt cell holds one 20pt
+    // line, so the drawing ends at 40 + 80 or at 80 + 80.
+    const aligned = (vAlign: 'center' | 'bottom', availablePt: number) => take(acquisition([{
+      ...base,
+      heightPt: 100,
+      cells: [{ ...base.cells[0]!, vAlign, blocks: [{ layout: anchored, sourceBlockIndex: 0 }] }],
+    }]), availablePt, startTableFragmentCursor(), { freshPageHeightPt: 300 }).fragment;
+    expect(aligned('center', 121)?.rows).toHaveLength(1);
+    expect(aligned('center', 119)).toBeNull();
+    expect(aligned('bottom', 161)?.rows).toHaveLength(1);
+    expect(aligned('bottom', 159)).toBeNull();
+
+    // The blocks of a turned cell run along its turned axis, so they say
+    // nothing about the end of the page.
+    const turned = take(acquisition([preceding, {
+      ...base,
+      logicalRowIndex: 1,
+      heightPt: 60,
+      cells: [{
+        ...base.cells[0]!,
+        verticalText: { mode: 'vert' as const, lineLengthPt: 60, requiredLineLengthPt: 60 },
+        blocks: [{ layout: anchored, sourceBlockIndex: 0 }],
+      }],
+    }]), 90, startTableFragmentCursor(), { freshPageHeightPt: 300 }).fragment;
+    expect(turned?.rows).toHaveLength(2);
   });
 
   it('keeps a table-cell paragraph widow off the next page', () => {

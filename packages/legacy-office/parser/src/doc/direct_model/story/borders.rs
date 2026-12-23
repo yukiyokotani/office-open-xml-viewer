@@ -38,13 +38,15 @@ impl SourceSpans {
         let mut len = 0;
         let mut start = 0;
         while start < row.cells.len() {
-            let flags = row.cells[start].flags & 3;
-            if flags == 1 {
+            let flags = row.cells[start].flags;
+            if table::continues_horizontal_merge(flags) {
                 return None;
             }
             let mut end = start + 1;
-            if flags >= 2 {
-                while end < row.cells.len() && row.cells[end].flags & 3 == 1 {
+            if table::starts_horizontal_merge(flags) {
+                while end < row.cells.len()
+                    && table::continues_horizontal_merge(row.cells[end].flags)
+                {
                     end += 1;
                 }
                 if end == start + 1 {
@@ -428,7 +430,7 @@ fn apply_conditional_regions(
                 )? {
                     set(prepared, context, row, first_start, 1, sides[1])?;
                 }
-                let &(last_start, last_end) = spans.as_slice().last().expect("nonempty spans");
+                let &(_, last_end) = spans.as_slice().last().expect("nonempty spans");
                 if matches_condition(
                     index,
                     table_id,
@@ -438,10 +440,10 @@ fn apply_conditional_regions(
                     options,
                     condition,
                 )? {
-                    set(prepared, context, row, last_start, 3, sides[3])?;
+                    set(prepared, context, row, last_end - 1, 3, sides[3])?;
                 }
                 for pair in spans.as_slice().windows(2) {
-                    let (left_start, left_end) = pair[0];
+                    let (_, left_end) = pair[0];
                     let (right_start, _) = pair[1];
                     if matches_condition(
                         index,
@@ -460,7 +462,7 @@ fn apply_conditional_regions(
                         options,
                         condition,
                     )? {
-                        set(prepared, context, row, left_start, 3, sides[5])?;
+                        set(prepared, context, row, left_end - 1, 3, sides[5])?;
                         set(prepared, context, row, right_start, 1, sides[5])?;
                     }
                 }
@@ -610,15 +612,15 @@ mod tests {
         assert!(SourceSpans::parse(&row).is_none());
 
         row.cells.truncate(3);
-        row.cells[0].flags = 2;
-        row.cells[1].flags = 1;
+        row.cells[0].flags = table::HORZ_MERGE_FIRST;
+        row.cells[1].flags = table::HORZ_MERGE_CONTINUED;
         assert_eq!(
             SourceSpans::parse(&row).unwrap().as_slice(),
             [(0, 2), (2, 3)]
         );
         row.cells[0].flags = 0;
         assert!(SourceSpans::parse(&row).is_none());
-        row.cells[0].flags = 2;
+        row.cells[0].flags = table::HORZ_MERGE_FIRST;
         row.cells[1].flags = 0;
         assert!(SourceSpans::parse(&row).is_none());
     }

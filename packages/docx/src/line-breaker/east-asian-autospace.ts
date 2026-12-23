@@ -73,7 +73,7 @@ function lastClusterBase(text: string): string | undefined {
 /** The [start, end) piece of an ordinary text segment, with every
  * offset-bearing fact projected through the shared slicing authority. A piece
  * after the first starts at a grapheme boundary that is not a source seam. */
-function segmentPiece(segment: LayoutTextSeg, start: number, end: number): LayoutTextSeg {
+export function segmentPiece(segment: LayoutTextSeg, start: number, end: number): LayoutTextSeg {
   return {
     ...segment,
     ...RESET_SLICED_TEXT_MEASUREMENT,
@@ -165,7 +165,8 @@ export function assignEastAsianAutoSpace(
     // WORD_EAST_ASIAN_AUTO_SPACE: a ruby cell's edges interrupt adjacency;
     // its base pieces are spaced among themselves.
     if (previous && rubyCellOf(previous) !== rubyCellOf(segment)) previous = undefined;
-    segment.autoSpaceBeforePt = undefined;
+    // The seam of two marks (closing-pair-advance.ts, never positive) stays.
+    if ((segment.autoSpaceBeforePt ?? 1) > 0) segment.autoSpaceBeforePt = undefined;
     segment.autoSpaceCompressible = undefined;
     // An empty metric host (an anchor character) has no glyph and no
     // advance; it neither forms nor interrupts the visible adjacency. A run

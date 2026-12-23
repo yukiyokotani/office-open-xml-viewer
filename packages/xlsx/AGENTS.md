@@ -20,10 +20,22 @@ This file records only XLSX-specific facts.
   treated as a cell with no (empty) value regardless of the function, and its
   number format is applied to that value (some number formats still produce
   text).
-- Conditional-formatting formulas (`expression`, etc.) are evaluated by a
-  partial evaluator (`src/formula.ts`) that takes cached values as input.
-  `TODAY()` / `NOW()` inside this evaluator refer to the current time. Full
-  evaluation is tracked in #1547.
+- Conditional-formatting formulas (`expression`, the operands of `cellIs`,
+  scale thresholds and activity conditions) are evaluated by a partial
+  evaluator that takes the sheet's cached values as input: `src/formula.ts`
+  (grammar, operators, most functions), `src/formula-values.ts` (coercion,
+  areas), and `src/formula-lookup.ts`, `formula-statistics.ts` and
+  `formula-dates.ts` (function families). `TODAY()` / `NOW()` inside this
+  evaluator refer to the current time. A formula it cannot evaluate completely
+  is unsupported and its rule does nothing. A rule applies to all its matching
+  cells or to none, in paints, row heights and text search alike:
+  `compileRuleFormula` decides once, by an estimate of the work, in the order
+  of the rules' priorities and within a total for the sheet. Never let earlier
+  paints, the scroll position or elapsed time decide. Evaluation itself has no
+  limit, so the estimate (`measure`) has to be an upper bound: when an
+  evaluation path gets a new cost, add it there. Scale thresholds are evaluated
+  once, when the rules are compiled. Another sheet's cells are unsupported,
+  because each sheet is parsed on its own. Full evaluation is tracked in #1547.
 
 ## Directory Layout (main entries)
 

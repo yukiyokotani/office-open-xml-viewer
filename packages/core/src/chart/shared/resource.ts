@@ -42,8 +42,8 @@ function markerKeyPaintSizesPx(
       chartTextFontSizePx(label.fontSizeHpt, ptToPx) ?? labelFontPx,
     );
   }
-  // Side legends retain at most two lines. Their marker receives 0.58× the
-  // final row height; data-table and data-label keys are no larger than their
+  // A marker in a classic legend is at most half a line high (office-legend.ts),
+  // which is below this older, wider bound; data-table and data-label keys are no larger than their
   // respective font boxes. Use those actual consumer bounds, not markerSize.
   return {
     legend: Math.max(2, (2 * legendFontPx + LEGEND_ROW_EXTRA_PX) * 0.58),

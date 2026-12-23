@@ -55,6 +55,8 @@ export interface BodyAcquisitionLocation {
   /** The cursor is at the page's content start: the next block is the first
    * of its page, or of a column that starts there. */
   readonly opensPageColumn?: boolean;
+  /** Height of the page's body, whatever stands on the page. */
+  readonly pageExtentPt?: number;
 }
 
 export interface BodyLayoutSessionInput {

@@ -61,14 +61,16 @@ function geometry(o: Options = {}, fragments?: TableLayout[]): TableLayout {
   const files = new Map<string, string>([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
     ['_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="d" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`],
-    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="${R}/settings" Target="settings.xml"/><Relationship Id="h" Type="${R}/header" Target="header1.xml"/>${o.spacingScope === 'style' ? `<Relationship Id="st" Type="${R}/styles" Target="styles.xml"/>` : ''}</Relationships>`],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="${R}/settings" Target="settings.xml"/><Relationship Id="h" Type="${R}/header" Target="header1.xml"/><Relationship Id="st" Type="${R}/styles" Target="styles.xml"/></Relationships>`],
     ['word/document.xml', `<w:document xmlns:w="${W}" xmlns:r="${R}"><w:body>${o.header ? para('body') : o.nested ? outer : table}${para('after')}<w:sectPr><w:headerReference w:type="default" r:id="h"/><w:pgSz w:w="12240" w:h="${o.pageHeight ?? 15840}"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440" w:header="360"/></w:sectPr></w:body></w:document>`],
     ['word/header1.xml', `<w:hdr xmlns:w="${W}">${o.header ? table : ''}${para('header')}</w:hdr>`],
     ['word/settings.xml', `<w:settings xmlns:w="${W}">${mode === null ? '' : `<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat>`}</w:settings>`],
   ]);
-  if (o.spacingScope === 'style') files.set('word/styles.xml', `<w:styles xmlns:w="${W}">`
-    + `<w:style w:type="table" w:styleId="SpacingBase"><w:tblPr><w:tblCellSpacing w:w="${o.spacing ?? 200}" w:type="dxa"/></w:tblPr></w:style>`
-    + '<w:style w:type="table" w:styleId="SpacingDerived"><w:basedOn w:val="SpacingBase"/></w:style></w:styles>');
+  // Without w:rPrDefault the text would be kerned.
+  const defaults = '<w:docDefaults><w:rPrDefault/></w:docDefaults>';
+  files.set('word/styles.xml', `<w:styles xmlns:w="${W}">${defaults}` + (o.spacingScope !== 'style' ? '</w:styles>'
+    : `<w:style w:type="table" w:styleId="SpacingBase"><w:tblPr><w:tblCellSpacing w:w="${o.spacing ?? 200}" w:type="dxa"/></w:tblPr></w:style>`
+    + '<w:style w:type="table" w:styleId="SpacingDerived"><w:basedOn w:val="SpacingBase"/></w:style></w:styles>'));
   const archive = new DocxArchive(storeZip(new Map([...files].map(([name, xml]) => [name, encoder.encode(xml)]))));
   try {
     const model = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document;

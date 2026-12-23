@@ -6,7 +6,7 @@ import {
   type DocxCompatSettingsInput,
 } from './compat-profile.js';
 import { wordContinuousSectionMayShareFootnotePage } from './body-pagination-compatibility.js';
-import { wordCjkClosingMarkHang, wordLatinInterwordXavgFloorApplies } from './line-compatibility.js';
+import { wordCjkClosingMarkHang } from './line-compatibility.js';
 
 // Modes Word writes (11, 12, 14, 15), an omitted mode, and out-of-range values
 // that a document may still author.
@@ -19,6 +19,7 @@ const INDENT_FLAGS = ['doNotSuppressIndentation', 'ww11IndentRules',
 function previousGates(s: DocxCompatSettingsInput) {
   const mode = s.compatibilityMode;
   return {
+    latinInterwordXavgFloor: mode === undefined || mode < 15,
     pageWideFootnoteArea: mode === 15,
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
@@ -61,6 +62,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     tabDisplacedReadingFrame: mode === undefined || mode < 15,
     compressedSpaceLineFitMode: mode !== undefined && mode < 15,
     firstOwnerClosingPairAdvance: ([undefined, 11, 12, 14, 15] as (number | undefined)[]).includes(mode),
+    closedPairSurvivesLineEnd: mode === undefined || mode < 15,
     gridRightIndentPitchAlignment: mode === undefined || mode < 15,
     paragraphOffJapaneseLineEdges: mode === undefined || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     paragraphOffThaiLineEdges: !(mode !== undefined && mode !== 11 && mode !== 12 && mode !== 14),
@@ -78,12 +80,6 @@ function previousGates(s: DocxCompatSettingsInput) {
     noTabHangInd: s.noTabHangInd === true,
     loneSectionMarkCollapses: mode === undefined || [12, 14, 15].includes(mode),
   };
-}
-
-function previousXavgFloor(s: DocxCompatSettingsInput, hasExplicitKerningThreshold: boolean): boolean {
-  const mode = s.compatibilityMode;
-  if (mode !== undefined) return mode < 15 && (mode === 14 || s.enableOpenTypeFeatures !== true);
-  return s.lineWrapLikeWord6 !== true && s.enableOpenTypeFeatures !== true && !hasExplicitKerningThreshold;
 }
 
 function previousClosingMarkHang(
@@ -142,7 +138,7 @@ describe('DocxCompatProfile', () => {
     for (const settings of settingsCases()) {
       const profile = buildDocxCompatProfile(settings);
       const {
-        latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang,
+        cjkClosingMarkHangProfile: _hang,
         verticalExactLineAxisMode15: _verticalExactLineAxis,
         latinLineEndMarksInside, dashLineBreaks, overBandCantSplitRow, repeatedHeaderRowAdmission, nestedTableHeaderRows,
         repeatedHeaderRowFields, overBandExactRow, overBandCellUnit, squareWrapGap, rotatedTextSizesTable,
@@ -180,10 +176,6 @@ describe('DocxCompatProfile', () => {
       }
       expect(booleans, JSON.stringify(settings)).toEqual(previousGates(settings));
       expect(Object.isFrozen(profile)).toBe(true);
-      for (const explicit of [false, true]) {
-        expect(wordLatinInterwordXavgFloorApplies(profile, explicit), JSON.stringify(settings))
-          .toBe(previousXavgFloor(settings, explicit));
-      }
       for (const hasColumnBands of [false, true]) {
         expect(wordContinuousSectionMayShareFootnotePage(profile, hasColumnBands))
           .toBe(settings.compatibilityMode === 15

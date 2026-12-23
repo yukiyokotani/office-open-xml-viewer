@@ -133,6 +133,10 @@ pub(in crate::doc) struct Linked {
 /// Validated field structure of one aggregate story (main, header, footnote
 /// or endnote document), with CPs relative to that document.
 pub(in crate::doc) struct StoryFields {
+    /// Fields this reader cannot display, by begin CP, with the reason. Only a
+    /// slice that shows one is refused (`apply`): a header story no page
+    /// shows is not projected.
+    refused: Vec<(usize, String)>,
     evaluated: Vec<(usize, usize, Evaluated)>,
     /// Piecewise-constant link context: each entry applies from its CP up to
     /// the next entry.
@@ -202,6 +206,7 @@ impl StoryFields {
         let mut stack: Vec<Open> = Vec::new();
         let mut evaluated: Vec<(usize, usize, Evaluated)> = Vec::new();
         let mut private: Vec<(usize, usize)> = Vec::new();
+        let mut refused: Vec<(usize, String)> = Vec::new();
         let mut links = Vec::new();
         let mut listed = 0usize;
         let mut cp = 0usize;
@@ -276,7 +281,11 @@ impl StoryFields {
                     if first != last {
                         return Err(unsupported("Word field crosses a story boundary"));
                     }
-                    match classify(&field, flags)? {
+                    let display = classify(&field, flags).unwrap_or_else(|reason| {
+                        refused.push((field.begin, reason));
+                        Display::Result
+                    });
+                    match display {
                         Display::Result => {}
                         Display::Evaluated(entry) => {
                             // The token replaces everything the field holds,
@@ -333,8 +342,10 @@ impl StoryFields {
         // remaining ranges are disjoint.
         evaluated.sort_unstable_by_key(|(begin, ..)| *begin);
         private.sort_unstable();
+        refused.sort_unstable_by_key(|(begin, _)| *begin);
         Ok(Self {
             evaluated,
+            refused,
             links,
             private,
         })
@@ -365,6 +376,12 @@ impl StoryFields {
         let Some(limit) = paragraphs.last().map(|paragraph| paragraph.end_cp) else {
             return Ok(());
         };
+        let refused = self.refused.partition_point(|(begin, _)| *begin < base_cp);
+        if let Some((begin, reason)) = self.refused.get(refused) {
+            if *begin <= limit {
+                return Err(reason.clone());
+            }
+        }
         let first = self
             .evaluated
             .partition_point(|(begin, ..)| *begin < base_cp);
