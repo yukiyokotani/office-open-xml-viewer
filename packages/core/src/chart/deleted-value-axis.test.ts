@@ -110,6 +110,23 @@ describe('a deleted value axis', () => {
     expect(texts).not.toContain('0');
   });
 
+  // Word control deleted-axis-review-3.
+  it.each<[string, string, Partial<ChartModel>, Partial<SecondaryValueAxis>, number[], string[], string[]]>([
+    ['second', 'bar', {}, { hidden: true }, [0.05, 0.2, 0.1], ['0.25'], ['1.2']],
+    ['second', 'line', {}, { hidden: true }, [1010, 1020, 1015], [], ['0', '1200']],
+    ['first', 'line', { valAxisHidden: true }, {}, [0.05, 0.2, 0.1], ['0', '1.2'], ['0.25']],
+    ['first', 'line', { valAxisHidden: true }, {}, [1010, 1020, 1015], ['0', '1200'], []],
+  ])('has an empty group on the deleted %s axis beside a %s group (case %#)', (deleted, kind, over, second, values, shown, absent) => {
+    const empty = [null, null, null] as unknown as number[];
+    const { texts } = draw(
+      { ...over, ...(deleted === 'second' && kind === 'line' && { chartType: 'line' }) } as Partial<ChartModel>, second,
+      deleted === 'second' ? [kind, 'line'] : ['bar', kind], ['standard', 'standard'],
+      deleted === 'second' ? [values, values, empty, empty] : [empty, empty, values, values],
+    );
+    shown.forEach(text => { expect(texts).toContain(text); });
+    absent.forEach(text => { expect(texts).not.toContain(text); });
+  });
+
   it.each([['bar', 'line'], ['line', 'line'], ['area', 'line']])('covers a %s and a %s group', (first, second) => {
     const drawn = draw({ chartType: first === 'bar' ? 'clusteredBar' : first } as Partial<ChartModel>, { hidden: true }, [first, second], ['standard', 'standard']);
     const [top, height] = drawn.plot;

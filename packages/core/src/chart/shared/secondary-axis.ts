@@ -24,8 +24,8 @@ export interface SecondaryAxisScale {
   min: number;
   max: number;
   step: number;
-  /** What the axis has to cover, before rounding. */
-  extent: readonly [number, number];
+  /** What the axis has to cover, before rounding; nothing without values. */
+  extent: readonly number[];
   majorLines: number[];
   minorTicks: number[];
   makeToY: (py0: number, ph: number) => (v: number) => number;
@@ -173,6 +173,7 @@ export function computeSecondaryAxis(
     include(extraMin);
     include(extraMax);
   }
+  const empty = !Number.isFinite(Math.min(dMin, extraMin));
   if (!Number.isFinite(dMin) || !Number.isFinite(dMax)) {
     dMin = 0;
     dMax = percentStacked && sec.logBase == null ? 100 : 1;
@@ -220,7 +221,7 @@ export function computeSecondaryAxis(
     min,
     max,
     step,
-    extent: [Math.min(dMin, extraMin), Math.max(dMax, extraMax)],
+    extent: empty ? [] : [Math.min(dMin, extraMin), Math.max(dMax, extraMax)],
     majorLines: numeric.majorTicks,
     minorTicks: numeric.minorTicks,
     makeToY: (py0: number, ph: number) => (v: number): number =>
@@ -236,6 +237,7 @@ type ValueRange = readonly [number, number];
  * of both, with the bounds and units of the axis that is shown or else of the
  * first one. Each keeps its direction, and an axis that only hides its labels
  * keeps its scale. Word, PowerPoint and Excel exports of 22 charts agree.
+ * In Word a second group without values adds nothing, a first one its range 0 to 1.
  *
  * `data` is what the first axis covers, and `percentExtent` what a percent one draws
  * beyond its stacks (see planValueAxis). The other group widens the latter there, so
