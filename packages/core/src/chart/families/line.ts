@@ -45,7 +45,7 @@ import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selected
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
+import { appendCurve, leavesPlot, markRect, paintWithin } from '../shared/geometry.js';
 import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -459,10 +459,12 @@ export function renderLineChart(
   const decorationSlotWidth = dateAxisPlan
     ? (dateAxisPlan.categoryBandFractions[0] ?? 0) * pw
     : pw / Math.max(1, between ? slots.count : slots.count - 1);
+  const lineBounds = { x: px0, y: py0, w: pw, h: ph };
+  const valueRows = markRect(r, lineBounds, dateAxisPlan);
   const lineSeriesIndex = new Map(
     chart.series.map((series, seriesIndex) => [series, seriesIndex]),
   );
-  paintWithin(ctx, { x, y: py0, w, h: ph }, () => drawLineGroupDecorations(
+  paintWithin(ctx, valueRows, () => drawLineGroupDecorations(
     ctx, chart, n, toX, yMapFor,
     categoryAxisYFor,
     (series, index) => {
@@ -484,8 +486,6 @@ export function renderLineChart(
   // series geometry, so collect the label painters and flush them only after
   // every line, error bar, marker, and trendline has been painted.
   const deferredDataLabels: Array<() => void> = [];
-  const lineBounds = { x: px0, y: py0, w: pw, h: ph };
-  const valueRows = { x, y: py0, w, h: ph };
   for (let si = 0; si < chart.series.length; si++) {
     const s = chart.series[si];
     const seriesStacked = stackedBySeries[si];
@@ -601,7 +601,7 @@ export function renderLineChart(
       // "gap"/"span" leave the hole empty.
       if (!seriesStacked && s.values[ci] == null && dispBlanks !== 'zero') continue;
       const pv = plotted(si, ci);
-      if (drawMarkers && !leavesPlot(yOf(pv), py0, ph)) {
+      if (drawMarkers && !leavesPlot(yOf(pv), py0, ph) && !leavesPlot(toX(ci), px0, pw)) {
         const dpt = pointOverrides.get(ci);
         if (hasMarkerDetail || pointHasMarkerDetail(dpt)) {
           const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
@@ -666,7 +666,7 @@ export function renderLineChart(
     );
   }
 
-  paintWithin(ctx, { x, y: py0, w, h: ph }, () => drawLineGroupDecorations(
+  paintWithin(ctx, valueRows, () => drawLineGroupDecorations(
     ctx, chart, n, toX, yMapFor,
     categoryAxisYFor,
     (series, index) => {

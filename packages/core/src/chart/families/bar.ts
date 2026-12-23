@@ -111,7 +111,7 @@ import { axisPairPitchPx, axisPairTitlePx, joinedPlotSide, paintHorizontalBarPai
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { drawScatterSeriesLayer, scatterCoordinates } from '../shared/scatter-paint.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { clamp, appendCurve, leavesPlot, paintWithin, dashPatternForPreset } from '../shared/geometry.js';
+import { clamp, appendCurve, datesLeavePlot, leavesPlot, markRect, paintWithin, dashPatternForPreset } from '../shared/geometry.js';
 
 import { chartExDataPointFill, chartExDataPointPaint, paintClassicDataPointPath, paintClassicDataPointRect, applyChartExSeriesLineStyle, applyResolvedChartExLineStyle, chartExLegendSeries, resolveChartExLineChain, resolveChartExPointFill, resolveChartExPointLine, chartExSolidLineCarrier } from '../shared/chartex-style.js';
 
@@ -1772,7 +1772,7 @@ function* paintBarChart(
     (horizontal ? py0 : px0) - (pointsOnTicks ? categoryGap(horizontal) / 2 : 0);
   const catGap = categoryGap(isH);
   const clipOuterBars = (paint: () => void): void => {
-    if (pointsOnTicks) paintWithin(ctx, { x: px0, y: py0, w: pw, h: ph }, paint); else paint();
+    if (pointsOnTicks || datesLeavePlot(dateAxisPlan)) paintWithin(ctx, { x: px0, y: py0, w: pw, h: ph }, paint); else paint();
   };
   const catRev = catAxisReversed(chart);
   // Horizontal categories run upwards unless the axis is reversed.
@@ -1831,7 +1831,8 @@ function* paintBarChart(
       ? barSeries.map(() => new Array<BarSeriesLinePoint | null>(n).fill(null))
       : null;
 
-  const valueRows = { x, y: py0, w, h: ph };
+  // Series with categories of their own have none of these dates.
+  const valueRows = markRect(r, { x: px0, y: py0, w: pw, h: ph }, independentSeries.size === 0 ? dateAxisPlan : null);
   const overlayYMap = (series: ChartSeries) =>
     sec && isSecondarySeries(series) ? toYSecondarySeries : toYPrimaryLine;
   const paintOverlayErrorBars = (
@@ -2033,7 +2034,7 @@ function* paintBarChart(
         if (symbol === 'none') continue;
         const markerX = lineX(ci);
         const markerY = yOf(overlayValue(series, ci));
-        if (leavesPlot(markerY, py0, ph)) continue;
+        if (leavesPlot(markerY, py0, ph) || leavesPlot(markerX, px0, pw)) continue;
         if (resolvedMarkerDetail || pointHasMarkerDetail(point)) {
           const lineWidthEmu = point?.markerLineWidthEmu ?? series.markerLineWidthEmu;
           drawChartMarker(
@@ -2983,7 +2984,7 @@ function* paintBarChart(
           if (v == null) continue;
           const lx = lineX(ci);
           const ly = yOf(plotted(ci));
-          if (leavesPlot(ly, py0, ph)) continue;
+          if (leavesPlot(ly, py0, ph) || leavesPlot(lx, px0, pw)) continue;
           const point = pointOverrides.get(ci);
           const symbol = effectiveMarkerSymbol(s, point, 'circle', seriesMarkersVisible);
           if (symbol === 'none') continue;
