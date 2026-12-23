@@ -185,9 +185,9 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // (49 of the paragraphs, §17.3.1.16), that a mark hanging from a
     // justified line starts at the end of the line (10 of the paragraphs,
     // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND), and that a justified line
-    // widens its spaces first (238 of the paragraphs, with the same lines in
+    // widens its spaces first (232 of the paragraphs, with the same lines in
     // other places, WORD_JUSTIFIED_STRETCH_ORDER). A change to the
     // established rules changes it.
-    expect(digest(lines.join('\n\n'))).toBe('f476a451');
+    expect(digest(lines.join('\n\n'))).toBe('161f8352');
   }, 120_000);
 });

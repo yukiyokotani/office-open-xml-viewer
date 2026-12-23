@@ -23,7 +23,7 @@ function firstLine(runs: readonly StubRun[], bandPt: number, justification: Stub
 /** What justification adds after every character but the last of the line
  * `runs`, given `slackPt` more room than it needs, before a word that wraps. */
 function added(runs: readonly StubRun[], slackPt: number, options: Options = {}): number[] {
-  const environment = { compatibilityMode: 15, ...options.environment };
+  const environment = { compatibilityMode: 15, __eastAsianDefaultFont: true, ...options.environment };
   const count = runs.reduce((sum, { text }) => sum + text.length, 0);
   const natural = firstLine([...runs, run(' A')], 5000, 'left', environment).slice(0, count + 1);
   const after = options.after ?? ' AAAAAAAAAAAAAAAAAAAA';
@@ -69,6 +69,38 @@ describe('WORD_JUSTIFIED_STRETCH_ORDER', () => {
     expect(added(runs, 6, { environment: { compatibilityMode: 14 } })).toEqual(near([0, 0, 6, 0, 0, 0, 0]));
     expect(added(runs, 2 * roomPt, { environment: { compatibilityMode: 14 } }))
       .toEqual(near([0, 0, 1.5 * roomPt, 0, 0, roomPt / 2, 0]));
+  });
+
+  it('gives every space the same before mode 15 without an East Asian default font', () => {
+    const environment = { compatibilityMode: 14, __eastAsianDefaultFont: false };
+    expect(added([run('AB'), run(' ', 40), run('CD'), run(' '), run('AB')], 6, { environment }))
+      .toEqual(near([0, 0, 3, 0, 0, 3, 0]));
+    expect(added([run('一丙 乙甲')], 8, { environment })).toEqual(near([2, 2, 2, 2]));
+    // The gap grows to 10pt; then the space, both gaps and the ideographs take a part each.
+    expect(added([run('一丙AB CD')], 4, { environment })).toEqual(near([0, 4, 0, 0, 0, 0]));
+    expect(added([run('一丙AB CD')], 11, { environment })).toEqual(near([2, 7, 0, 0, 2, 0]));
+  });
+
+  it.each([15, 14])('leaves the letters of a distribute line alone in mode %i without an East Asian default font', (compatibilityMode) => {
+    const environment = { compatibilityMode, __eastAsianDefaultFont: false };
+    expect(added([run('AB CD')], 13, { justification: 'distribute', environment })).toEqual(near([0, 0, 13, 0]));
+  });
+
+  it('keeps the equal spread of a final distribute line before mode 15 without an East Asian default font', () => {
+    const environment = { compatibilityMode: 14, __eastAsianDefaultFont: false };
+    expect(added([run('一丙AB CD')], 12, { justification: 'distribute', environment, after: '' }))
+      .toEqual(near([2, 2, 2, 2, 2, 2]));
+  });
+
+  it('gives a space between ideographs one part, and U+3000 between words none, in mode 15 without an East Asian default font', () => {
+    const environment = { __eastAsianDefaultFont: false };
+    for (const justification of ['both', 'distribute'] as const) {
+      const line = (text: string, slackPt: number) => added([run(text)], slackPt, { justification, environment });
+      // The space of 10pt grows to 15pt, and is one opening of three.
+      expect(line('一丙 乙甲', 11)).toEqual(near([2, 0, 7, 2]));
+      expect(line('AB\u3000CD AB', 13)).toEqual(near([0, 0, 0, 0, 0, 13, 0]));
+      expect(line('一\u3000CD AB', 9)).toEqual(near([0, 2, 0, 0, 7, 0]));
+    }
   });
 
   it('widens automatic gaps after the spaces and before the ideographs', () => {

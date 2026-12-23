@@ -137,13 +137,10 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
       .toBeCloseTo(2 * (brokenChars[1]!.xPt - brokenChars[0]!.xPt));
   });
 
-  it('spreads final and break-ended distribute lines per character from mode 15 and centres a single word', () => {
+  it('justifies final distribute lines at their gaps from mode 15 and centres a single word', () => {
     const [broken, final] = lines(para([textRun('aaaa bbbb'), BR, textRun('cccc')], 'distribute'), MODE_15);
     expect(end(broken!)).toBeCloseTo(380);
-    // 90pt of a 360pt band: 5pt for the space (WORD_JUSTIFIED_STRETCH_ORDER) and eight equal parts.
-    const part = (360 - 90 - 5) / 8;
-    expect(characters(broken!)[1]!.xPt).toBeCloseTo(20 + 10 + part);
-    expect(characters(broken!)[4]!.xPt).toBeCloseTo(20 + 50 + 5 + 5 * part);
+    expect(characters(broken!)[4]!.xPt).toBeCloseTo(340);
     expect(start(final!)).toBeCloseTo(180);
   });
 

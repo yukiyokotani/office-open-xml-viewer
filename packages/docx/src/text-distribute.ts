@@ -97,6 +97,8 @@ const isStretchedCharacter = (cp: number): boolean => isCjkBreakChar(cp) && !(cp
  * @param gapCharacters  The characters whose boundaries an expansion opens
  *                       (`word-justified-stretch-order`): every East Asian one,
  *                       all but Hangul, or none, U+3000 included.
+ * @param opensBeforeSpace Whether the boundary between such a character and a
+ *                       space after it is a gap besides the space.
  * @returns The distribution, or `null` when nothing stretches.
  */
 export function distributeLineSlack(
@@ -109,6 +111,7 @@ export function distributeLineSlack(
   seaClusterGaps = false,
   clusterAdvanceWeights?: (segmentIndex: number, cpOffset: number) => number,
   gapCharacters: 'east-asian' | 'no-hangul' | 'word-spaces' = 'east-asian',
+  opensBeforeSpace = true,
 ): DistributeResult | null {
   const isGapChar = !includeCJK || gapCharacters === 'word-spaces' ? () => false
     : gapCharacters === 'no-hangul' ? isStretchedCharacter : isCjkBreakChar;
@@ -121,7 +124,8 @@ export function distributeLineSlack(
     // with the SEA cluster before a space opening its own gap.
     ...(clusterAdvanceWeights
       ? { isGapBeforeSpace: isSeaScriptCodePoint, gapWidth: (si: number, off: number) => clusterAdvanceWeights(si, off) }
-      : seaClusterGaps ? {} : { atomicSpaceGaps: true, isGapBeforeSpace: (cp: number, space: number) => isGapChar(cp) || isGapChar(space) }),
+      : seaClusterGaps ? {} : { atomicSpaceGaps: true,
+        ...(opensBeforeSpace ? { isGapBeforeSpace: (cp: number, space: number) => isGapChar(cp) || isGapChar(space) } : {}) }),
     // Compression (includeCJK=false) opens spaces only; never narrow an inter-CJK
     // boundary, which would overlap ideographs.
     isGapChar,
