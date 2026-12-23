@@ -226,6 +226,11 @@ export interface TableFragmentContext {
    * row is cut (selection of a whole row ignores the rule; a cut reserves
    * it). */
   readonly cutRowIndex?: number;
+  /** The fragment ends before this input row (WORD_KEEP_NEXT_ROW). */
+  readonly breakBeforeRowIndex?: number;
+  /** WORD_KEEP_NEXT_ROW: rows are kept with the next one; `movesTable` where
+   * the page holds something above the table. In-flow body tables only. */
+  readonly keepNextRows?: Readonly<{ movesTable: boolean }>;
   readonly freshPageHeightPt: number;
   readonly placement: FlowBlockPlacement;
   readonly services: LayoutServices;
@@ -747,7 +752,7 @@ function nestedTableFragmentContext(
     narrowedBodyBand: _narrowedBodyOnly, wholeRowChargePt: _wholeRowOnly,
     omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly,
     repeatedHeaderRowAdmission: _outermostOnly,
-    pageBandBoundPt: _bodyBandsOnly,
+    pageBandBoundPt: _bodyBandsOnly, breakBeforeRowIndex: _bodyRowsOnly, keepNextRows: _bodyTablesOnly,
     // WORD_REPEATED_HEADER_ROW_FIELD_COPY: where it applies, a nested table
     // repeats no header row (WORD_NESTED_TABLE_HEADER_ROWS_ONCE; both rules
     // are off only under __plainTableRowPagination, compat-profile.ts), so
@@ -3303,7 +3308,7 @@ export function takeTableFragment(
   const copies = context.repeatedHeaderRowFields === 'first-occurrence';
   // Read only where a repeated header row is prepared.
   const fieldPages = copies ? cursor.headerPages : undefined;
-  const result = takeTableFragmentOnPage(
+  const result = takeKeptTableFragment(
     source,
     cursor,
     context.repeatedHeaderFieldPages === fieldPages ? context : Object.freeze({ ...context, repeatedHeaderFieldPages: fieldPages }),
@@ -3359,6 +3364,37 @@ export function withRepeatedHeaderPages(
   }
   if (headerPages === undefined || next.headerPages === headerPages) return next;
   return Object.freeze({ ...next, headerPages });
+}
+
+/** The first of the rows kept together that end with row `last`. */
+export function keptRowsStart(rows: TableLayoutInput['rows'], from: number, last: number): number {
+  let start = last;
+  while (start > from && rows[start - 1]!.keepNext) start -= 1;
+  return start;
+}
+
+/** WORD_KEEP_NEXT_ROW: a page that ends within rows kept with the next one, or
+ * between them and that one, ends above the first of them. Rows that start a
+ * page stay on it. */
+function takeKeptTableFragment(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentResult {
+  const result = takeTableFragmentOnPage(source, cursor, context);
+  const { rows } = source.input;
+  const next = result.nextCursor;
+  if (!context.keepNextRows || !result.fragment || !next) return result;
+  const last = next.rowFragmentIndex > 0 ? next.rowIndex : next.rowIndex - 1;
+  if (last < cursor.rowIndex || !rows[last]?.keepNext) return result;
+  const start = keptRowsStart(rows, cursor.rowIndex, last);
+  if (start > cursor.rowIndex) {
+    return takeTableFragmentOnPage(source, cursor, Object.freeze({ ...context, breakBeforeRowIndex: start }));
+  }
+  return cursor.rowIndex === 0 && cursor.rowFragmentIndex === 0 && context.keepNextRows.movesTable
+    && context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt
+    ? Object.freeze({ fragment: null, nextCursor: cursor, requiresFreshPage: true })
+    : result;
 }
 
 /** Whether the first header rows of the table end this page, a row that is
@@ -4135,7 +4171,7 @@ function takeTableFragmentPass(
       ? metrics.suffixHeights[cursor.rowIndex]! <= availablePt + EPSILON_PT
       : retainedRemainderFitsWithin(source, cursor.rowIndex, availablePt + EPSILON_PT));
   let followsCompletedPartialRow = false;
-  while (rowIndex < source.input.rows.length) {
+  while (rowIndex < source.input.rows.length && rowIndex !== context.breakBeforeRowIndex) {
     // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP (#2443): one logical row per
     // empty-band fragment, whatever the band would still admit (a completed
     // continuation, a zero-height row); the next row starts the next page.

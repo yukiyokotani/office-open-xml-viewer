@@ -147,6 +147,8 @@ export interface BodyTableAcquisitionInput {
   /** Whether the block before the table in source order is a keepNext
    * paragraph (§17.3.1.15), which the paginator keeps with the table. */
   readonly followsKeepWithNext?: boolean;
+  /** WORD_KEEP_NEXT_ROW: the fragment ends before this row. */
+  readonly breakBeforeRowIndex?: number;
   /** Whether no further column of the page follows the current one. */
   readonly lastColumnOfPage?: boolean;
   /** Where the section region of the current column starts on this page. */
@@ -244,6 +246,9 @@ export interface AcquiredTableBlock {
   /** The least extent in which the row that the fragment ends before is cut
    * (table-pagination.ts TableFragmentResult). */
   readonly minimumRowExtentPt?: number;
+  /** WORD_KEEP_NEXT_ROW: the table ends here, and the block after it is kept
+   * with its rows from this one on. */
+  readonly keptRowsStartIndex?: number;
   readonly retryAtBlockStartPt?: number;
   /** `word-vertical-section-upright-block-table`: what accepting this
    * fragment adds to the page's upright blocks
@@ -424,6 +429,9 @@ export interface FollowingBodyBlockMeasurement {
    * fresh region, and a keep set ending with it starts there too
    * (`word-vertical-section-upright-block-table`). */
   readonly startsFreshRegion?: true;
+  /** Table only: every row is kept with the next, so that the block after the
+   * table belongs to the keep set too (WORD_KEEP_NEXT_ROW). */
+  readonly keptWithNextBlock?: true;
   /** Paragraph only: the text exclusions of the wrapped drawings it anchors
    * (uprightPrecedingDrawings), which its keep set is not committed with. */
   readonly precedingDrawings?: readonly LayoutRect[];

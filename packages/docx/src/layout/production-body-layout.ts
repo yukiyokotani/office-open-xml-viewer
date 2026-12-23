@@ -120,6 +120,7 @@ import {
   uprightBlockPaginates,
   uprightDrawingLimits,
   bodyUprightBlockLookAhead,
+  keptTableLead,
   measureBodyTableEntry,
   ownerSegmentedFlowExtents,
   uprightTableFlowExtents,
@@ -2987,6 +2988,20 @@ function measureFollowingBodyBlock(
       });
     }
   }
+  // The room left after the keep set and the notes it refers to.
+  const keptLead = (retained: RetainedTableAcquisition) => {
+    const { input, location, availableInlineExtentPt } = request;
+    if (input.kind === 'paragraph' || request.freshPageBlockExtentPt === undefined) return null;
+    return keptTableLead({ ...context, state: candidate }, {
+      input,
+      location,
+      availableInlineExtentPt,
+      availableBlockExtentPt: Math.max(0, location.availableBounds.heightPt - (request.precedingFootnoteReservePt ?? 0)),
+      freshPageBlockExtentPt: request.freshPageBlockExtentPt,
+      pageHasContent: true,
+      ...(request.lastColumnOfPage === undefined ? {} : { lastColumnOfPage: request.lastColumnOfPage }),
+    }, tableOperations, retained);
+  };
   if (request.input.kind === 'adjacent-table-group') {
     // A logical table of a vertical section is upright, as when it is
     // measured (body-table-measurement.ts measureUprightTable).
@@ -3031,6 +3046,7 @@ function measureFollowingBodyBlock(
       fullExtentPt: ownerExtents?.fullExtentPt ?? layout.advancePt,
       leadContentExtentPt: ownerExtents?.leadContentExtentPt
         ?? layout.rows[0]?.advancePt ?? layout.advancePt,
+      ...keptLead(combined),
       fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
       leadFootnoteReferenceIds: footnoteIdsInRetainedSlice({
         ...layout,
@@ -3133,6 +3149,7 @@ function measureFollowingBodyBlock(
     fullExtentPt: ownerExtents?.fullExtentPt ?? layout.advancePt,
     leadContentExtentPt: ownerExtents?.leadContentExtentPt
       ?? layout.rows[0]?.advancePt ?? layout.advancePt,
+    ...keptLead(acquisition),
     fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
     leadFootnoteReferenceIds: footnoteIdsInRetainedSlice({
       ...layout,

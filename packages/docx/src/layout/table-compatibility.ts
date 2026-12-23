@@ -726,6 +726,33 @@ export const WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY = defineCompatibilityRule({
   description: 'A table-cell paragraph taller than the body band counts its invisible continuation page before a following authored page break. A fitting paragraph does not. This holds with and without cantSplit; without the authored break, the next paragraph starts at the top of the continuation page. Tested at 500pt and 800pt against a 648pt body band, so farther overflow remains an inferred geometric extension.',
 });
 
+/** Consumed by body-table-measurement.ts keptTableLead. */
+export const WORD_KEEP_NEXT_BEFORE_TABLE = defineCompatibilityRule({
+  id: 'word-keep-next-before-table',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2545-keep-next-rows',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.15 keeps a paragraph on the page of the next paragraph and does not say how much of a table that is. Word keeps it with the part of the first row that the page takes: 34 cases per mode (12, 14, 15), one or two such paragraphs with 5 to 80pt left below them, above rows of automatic and atLeast height, exact, cantSplit, longer than a page, and below repeated header rows. The paragraph stays above one line of a row that is cut, and moves where the page takes nothing of the row: a cantSplit or exact row that does not fit, an atLeast minimum that does not fit, no room for a line, or in mode 15 no more than the header rows. Not measured, kept as before (the whole first row): a first row that refers to a footnote, floating tables and tables of vertical sections.',
+});
+
+/** Consumed by table-pagination.ts takeKeptTableFragment and, at the end of a
+ * table, by body-paginator.ts nextBlockStartsBelow. */
+export const WORD_KEEP_NEXT_ROW = defineCompatibilityRule({
+  id: 'word-keep-next-row',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2545-keep-next-rows',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.15 does not say what w:keepNext means for the paragraphs of a table row. In Word the first paragraph of the first cell decides for its row: such a row is not cut, and the next row, or the paragraph after the table, starts on its page. 39 cases per mode (12, 14, 15), equal: with w:keepNext on that paragraph alone the row moves as with it on every paragraph; with it only on the last paragraph of the cell, or only in the second cell, the row is cut as any other. Rows that follow one another this way move together to a page that has more room, the rows above them stay, and rows that no page holds start on a page of their own and are cut there. One line of the next row, or its atLeast minimum, is enough. Mode 15 alone also keeps the paragraphs of another cell together (one case, not implemented). Applied to tables in the text flow of the body; tables in cells and notes and floating tables are not measured.',
+});
+
 export const WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY = defineCompatibilityRule({
   id: 'word-authored-row-height-page-boundary',
   evidence: {
