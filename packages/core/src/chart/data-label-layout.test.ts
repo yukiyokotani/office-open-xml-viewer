@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { formatChartValLabel, joinLabelText, type ChartLabelText } from './chart-number-format';
 import { effectiveDataLabelLabel, effectiveDataLabelText } from './data-label-content';
 import { fitDataLabelLines, resolveDataLabelPlacement, type DataLabelRect } from './data-label-layout';
+import type { ChartManualLayout } from '../types/chart';
 
 const bounds = { x: 0, y: 0, w: 200, h: 100 };
 
@@ -322,13 +323,14 @@ describe('places of pie labels', () => {
   const chart = { x: -154, y: -118.5, w: 308, h: 237 };
   const place = (
     position: string, mid: number, sweep: number, w: number, h: number,
-    placed: DataLabelRect[] = [], explosion = 0, radius = 92.6, room: DataLabelRect = chart,
+    placed = new Map<number, DataLabelRect>(), explosion = 0, radius = 92.6, room: DataLabelRect = chart,
+    manualLayout?: ChartManualLayout,
   ) => resolveDataLabelPlacement({
     kind: 'slice', x: 0, y: 0, radius, explosion, position, placed, room, office: true,
     angle: (mid - 90) * Math.PI / 180, sweep: sweep * Math.PI / 180,
-  }, chart, { w, h }, 12, undefined, chart, 1)!;
+  }, chart, { w, h }, 12, manualLayout, chart, 1)!;
 
-  const apart = (boxes: DataLabelRect[]) => boxes.every((a, i) => boxes.slice(i + 1).every(b =>
+  const apart = (placed: Map<number, DataLabelRect>) => [...placed.values()].every((a, i, boxes) => boxes.slice(i + 1).every(b =>
     a.x + a.w <= b.x + 1e-9 || b.x + b.w <= a.x + 1e-9 || a.y + a.h <= b.y + 1e-9 || b.y + b.h <= a.y + 1e-9));
 
   it.each([
@@ -342,40 +344,74 @@ describe('places of pie labels', () => {
   });
 
   it('moves an automatic label past a former one and along the rim at the edge of the room', () => {
-    const placed: DataLabelRect[] = [];
+    const placed = new Map<number, DataLabelRect>();
     place('bestFit', 315, 10, 19.4, 16.8, placed);
     const second = place('bestFit', 322, 7, 19.4, 16.8, placed);
     const alone = place('bestFit', 322, 7, 19.4, 16.8);
     expect(Math.hypot(second.x - alone.x, second.y - alone.y)).toBeGreaterThan(1);
     expect(apart(placed)).toBe(true);
     const room = { ...chart, y: chart.y + 4, h: chart.h - 4 };
-    const held = place('bestFit', 2.5, 5, 17.1, 40, [], 0, 92.6, room);
+    const held = place('bestFit', 2.5, 5, 17.1, 30, undefined, 0, 92.6, room);
     expect(held.rect.y).toBeCloseTo(room.y);
     expect(Math.hypot(held.rect.x, held.rect.y + held.rect.h)).toBeCloseTo(92.6);
   });
 
-  it('keeps automatic labels apart, inside and outside, and leaves out the ones without room', () => {
+  it('keeps automatic labels apart, in the order of the slices and near their own', () => {
     for (const [count, w, all] of [[12, 40, true], [40, 20, true], [90, 60, false]] as const) {
-      const placed: DataLabelRect[] = [];
-      const drawn = Array.from({ length: count }, (_, i) =>
-        place('bestFit', (i + 0.5) * 360 / count, 360 / count, w, 14, placed)).filter(Boolean);
+      const placed = new Map<number, DataLabelRect>();
+      const drawn = Array.from({ length: count }, (_, i) => (i + 0.5) * 360 / count).flatMap(mid => {
+        const label = place('bestFit', mid, 360 / count, w, 14, placed);
+        return label ? [{ mid, ...label }] : [];
+      });
       expect(apart(placed)).toBe(true);
-      expect(drawn).toHaveLength(placed.length);
+      expect(drawn).toHaveLength(placed.size);
       expect(drawn.length === count).toBe(all);
-      for (const { rect } of drawn) {
+      const around = drawn.map(({ x, y }) => (Math.atan2(x, -y) * 180 / Math.PI + 360) % 360);
+      expect(around).toEqual([...around].sort((a, b) => a - b));
+      for (const { mid, rect } of drawn) {
         expect(rect.x).toBeGreaterThanOrEqual(chart.x);
         expect(rect.x + rect.w).toBeLessThanOrEqual(chart.x + chart.w + 1e-9);
+        const [x, y] = [92.6 * Math.sin(mid * Math.PI / 180), -92.6 * Math.cos(mid * Math.PI / 180)];
+        const away = Math.hypot(
+          Math.max(0, rect.x + 3 - x, x - rect.x - rect.w + 3),
+          Math.max(0, rect.y + 1.5 - y, y - rect.y - rect.h + 1.5),
+        );
+        expect(away).toBeLessThanOrEqual(3.5 * 12 + 1e-9);
       }
     }
   });
 
+  it('keeps a label without a free place inside if half of it fits the slice', () => {
+    const wall = new Map([[Math.PI, { x: -154, y: 85, w: 308, h: 35 }]]);
+    const box = place('bestFit', 180, 40, 90, 14, wall);
+    expect([box.x, box.y < 85]).toEqual([expect.closeTo(0), true]);
+    expect(place('bestFit', 180, 5, 90, 14, wall)).toBeNull();
+  });
+
+  it('asked twice for one slice, does not avoid its own place', () => {
+    const placed = new Map<number, DataLabelRect>();
+    const first = place('bestFit', 45, 90, 30, 16, placed);
+    expect(place('bestFit', 45, 90, 30, 16, placed).rect).toEqual(first.rect);
+    expect(placed.size).toBe(1);
+  });
+
+  it('counts an authored offset from the place of the label alone, which stays free', () => {
+    const placed = new Map<number, DataLabelRect>();
+    place('bestFit', 315, 10, 19.4, 16.8, placed);
+    const layout = { xMode: 'factor', yMode: 'factor', x: -0.1, y: 0 } as const;
+    const alone = place('bestFit', 322, 7, 19.4, 16.8);
+    const moved = place('bestFit', 322, 7, 19.4, 16.8, placed, 0, 92.6, chart, layout);
+    expect([moved.x, moved.y]).toEqual([expect.closeTo(alone.x - 30.8), expect.closeTo(alone.y)]);
+    expect(placed.size).toBe(1);
+  });
+
   it('places an automatic label that is wider than the pie', () => {
-    const box = place('bestFit', 175, 11, 61, 14, [], 0, 20);
+    const box = place('bestFit', 175, 11, 61, 14, undefined, 0, 20);
     expect(box.rect.y).toBeGreaterThan(19);
   });
 
   it('moves the label with an exploded slice', () => {
-    expect(place('inEnd', 90, 90, 20, 16, [], 10).x).toBeCloseTo(place('inEnd', 90, 90, 20, 16).x + 10);
-    expect(place('bestFit', 90, 90, 20, 16, [], 10).x).toBeCloseTo(place('bestFit', 90, 90, 20, 16).x + 10);
+    expect(place('inEnd', 90, 90, 20, 16, undefined, 10).x).toBeCloseTo(place('inEnd', 90, 90, 20, 16).x + 10);
+    expect(place('bestFit', 90, 90, 20, 16, undefined, 10).x).toBeCloseTo(place('bestFit', 90, 90, 20, 16).x + 10);
   });
 });

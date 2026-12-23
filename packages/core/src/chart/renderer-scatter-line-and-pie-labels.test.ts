@@ -393,7 +393,7 @@ describe('pie / doughnut ctr data-label radius (§21.2.2.48, PowerPoint layout)'
   });
 
   it.each([
-    ['title', [30, 28, 25, 1, 1, 1]], ['legend', [30, 14, 1, 1, 14, 30]],
+    ['title', [30, 28, 25, 2, 6, 1]], ['legend', [30, 14, 1, 1, 14, 30]],
   ] as const)('keeps the automatic labels of small slices off the %s', (part, values) => {
     const model = pieModel('pie', 'bestFit');
     const names = ['North', 'South', 'West', 'East', 'Centre', 'Abroad'];
@@ -417,6 +417,21 @@ describe('pie / doughnut ctr data-label radius (§21.2.2.48, PowerPoint layout)'
     } else {
       const edge = Math.min(...others.map(t => t.y));
       for (const { y } of labels) expect(y + 5.75).toBeLessThan(edge);
+    }
+  });
+
+  it('keeps an automatic label with a legend key inside its slice', () => {
+    const at = (showLegendKey: boolean) => {
+      const model = pieModel('pie', 'bestFit');
+      model.series[0].seriesDataLabels = { ...model.series[0].seriesDataLabels!, showLegendKey, fontSizeHpt: 900 };
+      const rec = recordingCtx();
+      renderChart(rec.ctx, model, RECT, 1);
+      const { cx, cy, outerR } = pieGeometry(rec.arcs);
+      return rec.texts.filter(t => /^(27|14)%$/.test(t.text)).map(t => Math.hypot(t.x - cx, t.y - cy) / outerR);
+    };
+    for (const distances of [at(false), at(true)]) {
+      expect(distances).toHaveLength(2);
+      for (const distance of distances) expect(distance).toBeLessThan(1);
     }
   });
 

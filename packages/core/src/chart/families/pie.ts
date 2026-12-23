@@ -619,7 +619,7 @@ function drawPieRichLabels(
     );
   }
 
-  const placed: DataLabelRect[] = [];
+  const placed = new Map<number, DataLabelRect>();
   let angle = startAngle;
   for (let i = 0; i < vals.length; i++) {
     const slice = (vals[i] / total) * Math.PI * 2;
