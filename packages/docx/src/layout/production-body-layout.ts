@@ -1182,10 +1182,13 @@ function layoutBodyStory(
       ...(request.container.verticalFrameLines ? { verticalFrameLines: request.container.verticalFrameLines } : {}),
       ...(textBoxStoryHostedByHeaderFooter(request.source) ? { headerFooterHosted: true as const } : {}),
       // WORD_JUSTIFICATION_PUNCTUATION_HANG: Word matches the main body in a
-      // header and a footnote (blk-0898-cjk-kincell); footers, endnotes, note
-      // separators and text-box stories are unmeasured.
+      // header and a footnote (blk-0898-cjk-kincell); an unturned text box
+      // hangs none; footers, endnotes, note separators and turned text
+      // boxes are unmeasured.
       ...(!separatorRoot && (request.source.story === 'header' || request.source.story === 'footnote')
         ? { closingMarkHangAdmitted: true as const } : {}),
+      ...(request.source.story === 'textbox' && !request.container.quarterTurned
+        && !request.container.withinRotatedFrame ? { closingMarkHangAdmitted: 'none' as const } : {}),
     },
   };
   if (fieldBlockIndex === undefined) preRegisterPageFloats(root, request.sourceStart?.blockIndex ?? 0, candidate);

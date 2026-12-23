@@ -234,7 +234,10 @@ export function createFontResolver(
   const forText = (familyList: FamilyListSource, request: Readonly<FontRequest>, prefix?: string): string => {
     if (typeof familyList === 'string') return prefix ? `${quoteCssFontFamily(prefix)}, ${familyList}` : familyList;
     const stack = prefix ? { ...familyList, lead: [prefix, ...familyList.lead] } : familyList;
-    return fallbackFamilyList(stack, request.fallbackScripts ?? []);
+    // DOCX promotes the CJK chain only for text of the eastAsia slot (text.ts
+    // slotFallbackScripts), which is East Asian by its own data.
+    const scripts = request.fallbackScripts ?? [];
+    return fallbackFamilyList(stack, scripts, scripts.includes('cjk'));
   };
   const scriptScopedFamilies = Object.freeze(Object.fromEntries(
     Object.entries(options.scriptScopedFamilies ?? {})
