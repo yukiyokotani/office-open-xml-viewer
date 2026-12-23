@@ -6,6 +6,7 @@
 
 import { graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
 import { wordJustifiedLineShrink, wordJustifiedSharesAdmit } from '../layout/line-compatibility.js';
+import { opensJustifiedGap } from '../text-distribute.js';
 import { charScaleFactor, leadingAutoSpacePx } from './advance.js';
 import { textBreakForbidden } from './kinsoku.js';
 import { lineGapModel, type LineGapModel } from './line-gaps.js';
@@ -14,7 +15,7 @@ import { gapSegment, justifiedCompressionApplies, markMayHang, type PassOperatio
 import { continuesFixedUnit, isTabBoundary, onDemandUnitFacts } from './punctuation-on-demand.js';
 
 type State = Pick<PassOperationState, 'breakerState' | 'strAdvance' | 'availW' | 'scale' | 'characterGrid'
-  | 'kinsoku' | 'overflowPunct' | 'cjkClosingMarkHang' | 'justifiedCompression' | 'justifiedSharesApply' | 'baseRtl' | 'widthPolicy'
+  | 'kinsoku' | 'overflowPunct' | 'cjkClosingMarkHang' | 'justifiedCompression' | 'justifiedShares' | 'baseRtl' | 'widthPolicy'
   | 'lineEndIdeographicSpaceHangs'>;
 
 /** One grapheme cluster of the line, or an item that is not text. */
@@ -39,9 +40,9 @@ export function mayBreakBetween(state: Pick<State, 'kinsoku' | 'lineEndIdeograph
 }
 
 /** The paragraphs of WORD_MODE15_JUSTIFIED_SHARES. */
-export function justifiedSharesApply(state: Pick<State, 'justifiedSharesApply' | 'justifiedCompression' | 'baseRtl'
+export function justifiedSharesApply(state: Pick<State, 'justifiedShares' | 'justifiedCompression' | 'baseRtl'
   | 'widthPolicy' | 'characterGrid'>): boolean {
-  return state.justifiedSharesApply === true && justifiedCompressionApplies(state);
+  return state.justifiedShares !== undefined && justifiedCompressionApplies(state);
 }
 
 export function holdsEastAsianText(items: readonly LayoutSeg[]): boolean {
@@ -126,14 +127,15 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAft
   while (end > 0 && cells[end - 1]!.text === ' ') end -= 1;
   const separatorPx = widthPx(end, first);
   const gapPx = first > 0 && cells[first]!.start === 0 ? leadingAutoSpacePx(state, items[cells[first]!.item] as LayoutTextSeg) : 0;
-  // The boundaries that WORD_JUSTIFIED_STRETCH_ORDER opens: beside an East
-  // Asian character, also where a space follows it but not after one. An
-  // automatic gap widens as such.
+  // The boundaries that WORD_JUSTIFIED_STRETCH_ORDER opens, also where a
+  // space follows the character but not after one. An automatic gap widens as
+  // such.
+  const opens = (text: string): boolean => opensJustifiedGap(text.codePointAt(0)!, state.justifiedShares!);
   let boundaryEmPx = 0;
   for (let at = 1; at < end; at += 1) {
     const [before, cell] = [cells[at - 1]!, cells[at]!];
     if (before.text === undefined || cell.text === undefined) continue;
-    const beside = eastAsian(cell.text) && before.text !== ' ' ? cell : eastAsian(before.text) ? before : undefined;
+    const beside = opens(cell.text) && before.text !== ' ' ? cell : opens(before.text) ? before : undefined;
     if (!beside || continuesFixedUnit(items[cell.item] as LayoutTextSeg, cell.start)
       || (cell.start === 0 && leadingAutoSpacePx(state, items[cell.item] as LayoutTextSeg) > 0)) continue;
     const segment = items[beside.item] as LayoutTextSeg;

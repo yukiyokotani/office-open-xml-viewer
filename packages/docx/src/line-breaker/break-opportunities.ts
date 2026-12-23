@@ -106,7 +106,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'justifiedCompression'
   | 'lineEndIdeographicSpaceHangs'
   | 'justifiedCompressionAdmissionOnly'
-  | 'justifiedSharesApply'
+  | 'justifiedShares'
   | 'lineFit'
   | 'isJustified'
   | 'stretchLastLine'
