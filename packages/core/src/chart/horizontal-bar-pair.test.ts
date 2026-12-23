@@ -223,6 +223,18 @@ describe('horizontal bars on two axis pairs', () => {
     expect(at('Outer names')[0].x).toBeLessThan(at('Names')[0].x);
   });
 
+  it('end long names before the title on their side', () => {
+    const long = 'A very long category name that fills its band';
+    const { texts } = render(model({
+      second: [{ categories: [long, long, long] }], cat2: { hidden: false, crosses: 'max', title: 'Second' },
+      extra: { catAxisTitle: 'First' },
+    }));
+    const names = texts.filter(({ text }) => text.startsWith('A very'));
+    expect(names).toHaveLength(3);
+    const title = texts.find(({ text }) => text === 'Second')!;
+    for (const { text, x } of names) expect(x + text.length * 6).toBeLessThan(title.x - 4);
+  });
+
   it('write the labels over the bars of both groups, in the legend order of Office', () => {
     const { order, texts } = render(model({
       extra: { showDataLabels: true, showLegend: true, legendPos: 'r' } as Partial<ChartModel>, secondFirst: true,
