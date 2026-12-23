@@ -1,4 +1,5 @@
 // Classic bar chart family.
+import { categoryNameLabel, categoryTickLabeler } from '../category-tick-label.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import type { ChartDataLabelOverride, ChartDataPointOverride, ChartLabelBox, ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
 import type { DataLabelRect } from '../data-label-layout.js';
@@ -39,7 +40,7 @@ import {
 import type { ChartFrame, ChartPad } from '../layout.js';
 import { planNumericValueAxis, finiteDataExtent } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
-import { chartFormatSections, formatCategoryLabel, formatCategoryLabelText, localizedCategoryText, type ChartLabelSource, type ChartLabelText } from '../chart-number-format.js';
+import { chartFormatSections, formatCategoryLabel, type ChartLabelSource, type ChartLabelText } from '../chart-number-format.js';
 import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillSideLabelLines, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { elideToWidth } from '../text-elide.js';
@@ -97,6 +98,9 @@ import { drawChartTitleForLayout, measuredCartesianTitleBand, officeTitleBand } 
 import type { MeasuredTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
 import { categorySlots } from '../category-slots.js';
+import {
+  categoryLabelRoomPx, categoryLabelSkip, flatLabelsBreak, planCategoryLabels, sideCategoryLabelSkip, wrapCategoryLabel,
+} from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
@@ -278,6 +282,7 @@ function* paintBarChart(
   // Per label: a list a ChartEx delegate assembled from several sources keeps
   // each label's own provenance (derived-category-labels.ts).
   const catNumericAt = (index: number): boolean | undefined => categoryNumericAt(cats, catsNumeric, index);
+  const categoryLabelAt = categoryTickLabeler(chart, cats, catsNumeric);
   // A point label's category: the series' own entry, else the chart's, with
   // the provenance of whichever list supplied it.
   const pointCategoryText = (series: ChartSeries, index: number): ChartLabelSource => {
@@ -286,20 +291,11 @@ function* paintBarChart(
     // the separators its labels were generated with.
     if (own == null && primaryCategoryOwner && independentSeries.has(series)) {
       const numeric = sharedCategoriesNumeric(chart.categoriesNumeric, series);
-      return withDerivedHeldBreaks(chart.categories, index, {
-        text: localizedCategoryText(chart.categories[index] ?? '', categoryNumericAt(chart.categories, numeric, index), chart.regionalFormat),
-        heldBreaks: [],
-      });
+      return withDerivedHeldBreaks(chart.categories, index, categoryNameLabel(chart, series, chart.categories, index, categoryNumericAt(chart.categories, numeric, index)));
     }
     return own != null
-      ? withDerivedHeldBreaks(series.categories!, index, {
-        text: localizedCategoryText(own, categoryNumericAt(series.categories!, series.categoriesNumeric, index), chart.regionalFormat),
-        heldBreaks: [],
-      })
-      : withDerivedHeldBreaks(cats, index, {
-        text: localizedCategoryText(cats[index] ?? '', selectedCategoriesNumeric(primaryCategoryChart, cats, catNumericAt(index), series), primaryCategoryChart.regionalFormat),
-        heldBreaks: [],
-      });
+      ? withDerivedHeldBreaks(series.categories!, index, categoryNameLabel(chart, series, series.categories!, index, categoryNumericAt(series.categories!, series.categoriesNumeric, index)))
+      : withDerivedHeldBreaks(cats, index, categoryNameLabel(chart, series, cats, index, selectedCategoriesNumeric(primaryCategoryChart, cats, catNumericAt(index), series)));
   };
   const n = cats.length;
   const slots = categorySlots(chart, n);
@@ -636,10 +632,12 @@ function* paintBarChart(
       chart.catAxisFontBold ?? false,
       chart.catAxisFontItalic ?? false,
     );
-    for (const [categoryIndex, category] of cats.entries()) {
+    const skip = sideCategoryLabelSkip(ctx, chart, cats, measuredHorizontalCatTickFontPx, basePlotHeight);
+    for (const categoryIndex of cats.keys()) {
+      if (categoryIndex % skip !== 0) continue;
       horizontalCategoryLabelTextW = Math.max(
         horizontalCategoryLabelTextW,
-        measureAuthoredTextWidth(ctx, formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat)),
+        measureAuthoredTextWidth(ctx, categoryLabelAt(categoryIndex).text),
       );
     }
     ctx.restore();
@@ -1026,6 +1024,7 @@ function* paintBarChart(
     ? planChartExColumnDateCategoryVisibility(chart, barSeries, dateAxisPlan)
     : null;
 
+  const labelSkip = isChartExColumn || categoryLevels ? 1 : categoryLabelSkip(chart);
   const paintChartTitle = (): void => {
     if (pair?.second) return;
     drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
@@ -1208,7 +1207,6 @@ function* paintBarChart(
     let py0 = hasSecondaryBands && !frame.plotAreaManualLayoutApplied && frame.plotRect.ph < 1
       ? Math.min(frame.plotRect.py0, y + h - ph)
       : frame.plotRect.py0;
-    if (!visibleSecondaryCat) paintChartTitle();
 
     // Horizontal DrawingML category text (`wrap="square"`) wraps within its
     // category slot. Measure the complete strings with the actual tick font and
@@ -1237,18 +1235,16 @@ function* paintBarChart(
         chart.catAxisFontBold ?? false,
         chart.catAxisFontItalic ?? false,
       );
-      for (const [categoryIndex, category] of cats.entries()) {
+      const roomPx = isChartExColumn || categoryLevels ? 0 : categoryLabelRoomPx(chart, cats, pw);
+      for (const categoryIndex of cats.keys()) {
+        if (roomPx > 0 && categoryIndex % labelSkip !== 0) {
+          wrappedColumnCategories.push([]);
+          continue;
+        }
         // Wrapping gets the label with the positions of its generated group
         // separators, so a grouped number is not split at them.
-        const label = withDerivedHeldBreaks(cats, categoryIndex, formatCategoryLabelText(
-          category,
-          chart.catAxisFormatCode,
-          chart.date1904,
-          chartFormatSections(chart, 'catAxisFormat'),
-          catNumericAt(categoryIndex),
-          chart.regionalFormat,
-        ));
-        wrappedColumnCategories.push(wrapMeasuredText(
+        const label = withDerivedHeldBreaks(cats, categoryIndex, categoryLabelAt(categoryIndex));
+        wrappedColumnCategories.push(roomPx > 0 ? wrapCategoryLabel(ctx, label, roomPx) : wrapMeasuredText(
           ctx,
           label,
           Math.max(1, slotW),
@@ -1259,9 +1255,14 @@ function* paintBarChart(
       const maxLines = Math.max(1, ...wrappedColumnCategories.map(lines => lines.length));
       if (maxLines > 1) innerCategoryExtraH = (maxLines - 1) * (wrapFontPx + 2);
       innerAuthoredExtraH = authoredExtraLinesHeight(
-        cats.map((category, categoryIndex) => formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat)),
+        cats.map((_, categoryIndex) => categoryLabelAt(categoryIndex).text),
         axisLabelLineHeightPx(wrapFontPx),
       );
+      if (roomPx > 0 && maxLines > 1 && !flatLabelsBreak(ctx, chart, maxLines, wrapFontPx, ph)) {
+        // Painted with their authored breaks only.
+        wrappedColumnCategories.length = 0;
+        innerCategoryExtraH = innerAuthoredExtraH;
+      }
     } else if (pw > 0 && ph > 0 && !tableOwnsCategoryLabels && !isH && !chart.catAxisHidden && catLabelsVisible(chart)) {
       // Date-axis and rotated column labels are not width-wrapped, but their
       // authored breaks still stack lines (perpendicular to rotated text).
@@ -1271,8 +1272,8 @@ function* paintBarChart(
       const labels = dateAxisPlan
         ? dateAxisPlan.labelTicks.map(tick =>
           formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
-        : cats.map((category, categoryIndex) =>
-          formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat));
+        : cats.map((_, categoryIndex) =>
+          categoryLabelAt(categoryIndex).text);
       innerCategoryExtraH = authoredExtraLinesHeight(
         labels,
         axisLabelLineHeightPx(labelFontPx),
@@ -1377,7 +1378,16 @@ function* paintBarChart(
   const titleH = titleBand.bandH;
   const { step } = plan;
   const primaryCatCrossValue = categoryAxisCrossingValue(chart, plan.min, plan.max, primaryPercentAxis);
-  if (visibleSecondaryCat) paintChartTitle();
+  // Nothing is painted before this.
+  const labelled = isH ? null : planCategoryLabels(
+    ctx, chart, cats, catsNumeric,
+    chart.catAxisFontSizeHpt != null ? catAxFontPx : Math.max(8, Math.min(11, pw / slots.count * 0.5)), pw,
+  );
+  if (labelled) {
+    renderBarChart(ctx, { ...chart, ...labelled }, r, ptToPx, options, shapeRotationDeg);
+    return;
+  }
+  paintChartTitle();
   const paintLegend = (): void => {
     if (pair?.second) return;
     const legendPaints = varyingBarSeries && wholeChart.series.length === 1
@@ -2636,15 +2646,18 @@ function* paintBarChart(
         fraction: tick.labelFraction,
         categoryIndex: -1,
       }))
-      : cats.map((category, categoryIndex) => ({
+      : cats.map((_, categoryIndex) => ({
         // §21.2.2.71: a category-axis numFmt formats numeric-serial categories
         // (e.g. dateAx serials → real dates). No-op for string categories.
-        raw: formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat),
+        raw: categoryLabelAt(categoryIndex).text,
         fraction: null,
         categoryIndex,
       }));
+    const drawnLabelSkip = isH
+      ? sideCategoryLabelSkip(ctx, chart, cats, drawnCatTickFontPx, ph) : labelSkip;
     for (const entry of labelEntries) {
       const { raw } = entry;
+      if (entry.categoryIndex > 0 && entry.categoryIndex % drawnLabelSkip !== 0) continue;
       if (!isH) {
         const anchor = entry.fraction != null || entry.categoryIndex < 0
           ? { fraction: entry.fraction ?? 0.5, textAlign: 'center' as CanvasTextAlign }
