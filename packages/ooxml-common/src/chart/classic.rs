@@ -1957,9 +1957,9 @@ pub(super) fn parse_classic_impl(
                                 .unwrap_or(0)
                         });
                     let mut formats = vec![None; point_count];
-                    // A point without a code has that of the cache. It is
-                    // spelled out, General included, where another point
-                    // differs: a linked axis code can be a third one.
+                    // Only authored codes are kept, and those only where a
+                    // point differs from the cache. General is a difference
+                    // where the cache has a code.
                     let source = cat_format_code.as_deref().unwrap_or("General");
                     for point in cache
                         .children()
@@ -1973,9 +1973,8 @@ pub(super) fn parse_classic_impl(
                         if idx >= formats.len() {
                             formats.resize(idx + 1, None);
                         }
-                        formats[idx] = attr(&point, "formatCode")
-                            .filter(|format| !format.is_empty())
-                            .or_else(|| Some(source.to_string()));
+                        formats[idx] =
+                            attr(&point, "formatCode").filter(|format| !format.is_empty());
                     }
                     formats
                         .iter()

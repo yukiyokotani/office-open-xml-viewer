@@ -130,9 +130,11 @@ describe('categoryTickLabeler', () => {
     expect(labels(chart({ catAxisNumberFormat: { authoredCode: 'x' } }))).toEqual(OWN_LABELS);
   });
 
-  it('lets the axis code stand only for a point without a format', () => {
-    const model = chart({ catAxisFormatCode: '0.0' }, { catFormatCode: null, catFormatCodes: ['General', null, '0', null] });
-    expect(labels(model)).toEqual(['45000', '45001.0', '1', '7.0']);
+  it('gives a point left out of the list the format of the source, not of the axis', () => {
+    const own = { catFormatCodes: [null, null, '0%', null] };
+    expect(labels(chart({ catAxisFormatCode: 'yyyy' }, { ...own, catFormatCode: null }))).toEqual(['45000', '45001', '50%', '7']);
+    expect(labels(chart({ catAxisFormatCode: 'yyyy' }, { ...own, catFormatCode: '0.0' }))).toEqual(['45000.0', '45001.0', '50%', '7.0']);
+    expect(labels(chart({ catAxisFormatCode: '0.0' }, { catFormatCodes: null }))).toEqual(['45000.0', '45001.0', '0.5', '7.0']);
   });
 
   it('takes the formats of the series whose labels are painted', () => {
@@ -145,5 +147,8 @@ describe('categoryTickLabeler', () => {
       model, { formatCode: null, numberFormat: LINKED } as never, other.categories!, true,
     );
     expect(labelAt(0).text).toBe('1.00');
+    // A secondary axis without c:numFmt does not take the primary axis's link.
+    const unlinked = secondaryCategoryTickLabeler(model, { formatCode: null } as never, other.categories!, true);
+    expect(unlinked(0).text).toBe('1');
   });
 });

@@ -101,7 +101,8 @@ impl Palette<'_> {
     /// cell, in no case that of the first cell or the stored ifmt.
     /// `numbers` holds the numeric categories. A data cache is not known to
     /// have a point for every cell (rows can be hidden), so a cell counts only
-    /// where it holds the number of its point.
+    /// where it holds the number of its point. A skipped cell that holds the
+    /// same number as the point is not told apart.
     fn category_formats(
         &self,
         series: &super::reader::Series,

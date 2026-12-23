@@ -149,7 +149,7 @@ export function measureChartDataTable(
     .find(series => series.catFormatBuiltinId != null)?.catFormatBuiltinId;
   const categoriesNumeric = chartCategoriesNumeric(chart);
   const headerCategories = chartCategories(chart);
-  const pointFormats = linkedPointFormatCodes(chart, headerCategories);
+  const pointFormats = linkedPointFormatCodes(chart, headerCategories, chart.catAxisNumberFormat);
   const headerLines = headerCategories.map((category, index) => {
     const numeric = category.trim() === '' ? Number.NaN : Number(category);
     // A point that repeats the source's format keeps its built-in id.

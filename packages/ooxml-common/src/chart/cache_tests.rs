@@ -165,14 +165,14 @@ mod tests {
         );
     }
 
-    /// A point without a code has the format of its cache, and `General` is a
-    /// format of its own; without a difference there is nothing to tell apart.
+    /// The codes of the points are kept as authored where one differs from its
+    /// cache, and `General` is a format of its own.
     #[test]
-    fn category_points_that_differ_all_name_their_format() {
-        let codes = |a: &str, b: &str| Some(vec![Some(a.to_string()), Some(b.to_string())]);
+    fn category_points_that_differ_name_their_format() {
+        let codes = |code: &str| Some(vec![None, Some(code.to_string())]);
         for (source, point, codes) in [
-            ("m/d/yy", "General", codes("m/d/yy", "General")),
-            ("General", "yyyy", codes("General", "yyyy")),
+            ("m/d/yy", "General", codes("General")),
+            ("General", "yyyy", codes("yyyy")),
             ("General", "General", None),
             ("m/d/yy", "m/d/yy", None),
         ] {
