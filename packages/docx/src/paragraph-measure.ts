@@ -254,7 +254,7 @@ export function measureParagraph(
 ): MeasuredParagraph {
   const compat = compatOf(environment);
   const grid = paragraphGrid(context);
-  if (compat.snapToCharsCellsFillWidth && grid.type === 'snapToChars' && grid.characterPitchPt) {
+  if (compat.snapToCharsCellsFillWidth && !context.baseRtl && grid.type === 'snapToChars' && grid.characterPitchPt) {
     grid.characterPitchPt = wordSnapToCharsCellPt(placement.availableWidthPt, grid.characterPitchPt);
   }
   const rightGridAdjustmentPt = paragraphGridRightAdjustmentPt(

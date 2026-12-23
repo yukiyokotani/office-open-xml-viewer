@@ -331,9 +331,9 @@ describe('snap-to-chars-terminal-underline-boundaries', () => {
 });
 
 describe('WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH', () => {
-  const starts = async (compatibilityMode: number, columnPt: number, indentPt = 0) => {
+  const starts = async (compatibilityMode: number, columnPt: number, indentPt = 0, bidi = false) => {
     const { canvas, texts } = recordingCanvas();
-    const model = document('あいうえ', { compatibilityMode });
+    const model = document('あいうえ', { compatibilityMode, bidi });
     model.section.pageWidth = columnPt;
     (model.body[0] as unknown as DocParagraph).indentRight = indentPt;
     await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: columnPt });
@@ -348,6 +348,10 @@ describe('WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH', () => {
 
   it('takes the width without the paragraph indents', async () => {
     expect(await starts(15, 70, 20)).toBe('あ6.67 い30 う6.67 え30');
+  });
+
+  it('keeps the nominal cells of a right-to-left paragraph', async () => {
+    expect(await starts(15, 50, 0, true)).toBe('あ15 い35 う15 え35');
   });
 
   it('keeps the nominal cells before mode 15 and in a column narrower than one', async () => {
