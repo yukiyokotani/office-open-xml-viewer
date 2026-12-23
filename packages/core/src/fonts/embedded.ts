@@ -26,7 +26,7 @@
  * measures/paints text).
  */
 import { activeFontSet, retainFace, releaseFaces, withFontCeiling } from './font-registry.js';
-import type { VertAliasSession } from './vert-feature-aliases.js';
+import type { VertAliasSession } from './vert-alias-binding.js';
 import { HARD_MAX_EMBEDDED_FONT_BYTES } from '../worker/resource-policy.generated.js';
 
 /** Shared admission check for work that must inspect an embedded font before
