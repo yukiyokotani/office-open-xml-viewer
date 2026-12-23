@@ -4838,6 +4838,10 @@ function* paginateBodyPassSteps(
           let terminalUprightEndPt: number | undefined;
           let terminalUprightReferenceIds: readonly string[] = [];
           let keepSetBlockedByDeferral = false;
+          // WORD_KEEP_NEXT_ROW: the set as it ends with the first table it
+          // runs through, taken where no page holds all of it.
+          let endingWithTable: Readonly<{ extentPt: number; leadExtentPt: number; ids: readonly string[]; startsFreshRegion: boolean }> | undefined;
+          let lastMemberIsTable = false;
           let bridgeSuccessor = wordEmptyKeepNextBridgesSuccessor({
             keepNext: block.keepNext,
             inkless: block.inkless === true,
@@ -4939,6 +4943,16 @@ function* paginateBodyPassSteps(
                 continues ? undefined : keptLineCount).line !== undefined) {
               keepSetBlockedByDeferral = true;
             }
+            lastMemberIsTable = nextBlock.kind !== 'paragraph';
+            if (continues && lastMemberIsTable) {
+              endingWithTable ??= {
+                extentPt: keepSetExtentPt + following.leadContentExtentPt,
+                leadExtentPt: following.leadContentExtentPt,
+                ids: [...keepSetReferenceIds, ...following.leadFootnoteReferenceIds ?? []],
+                startsFreshRegion: following.startsFreshRegion === true,
+              };
+              if (following.startsFreshRegion) terminalStartsFreshRegion = true;
+            }
             keepSetExtentPt += continues
               ? following.fullExtentPt
               : keptLead ? followingKeptLeadExtentPt! : followingLeadContentExtentPt;
@@ -4956,7 +4970,7 @@ function* paginateBodyPassSteps(
               terminalLeadExtentPt = keptLead ? followingKeptLeadExtentPt! : followingLeadContentExtentPt;
               terminalFreshExtraPt = (keptLead ? freshKeptLeadExtentPt!
                 : following.reservedLeadContentExtentPt ?? following.leadContentExtentPt) - terminalLeadExtentPt;
-              terminalStartsFreshRegion = following.startsFreshRegion === true
+              terminalStartsFreshRegion ||= following.startsFreshRegion === true
                 || (nextBlock.kind !== 'paragraph' && uprightReleasedHere(sourceKey(nextBlock.source)));
             }
             if (!continues || keepSetBlockedByDeferral) {
@@ -4969,6 +4983,21 @@ function* paginateBodyPassSteps(
             // the bound, stop re-measuring the shared tail of a long chain.
             if (!atMostWithinLayoutPrecision(
               keepSetExtentPt - previousKeepParagraph.spaceAfterPt, freshPageExtent(state))) break;
+          }
+          // A table that nothing follows ends the set.
+          if (lastMemberIsTable) hasTerminalBlock = true;
+          if (endingWithTable && !atMostWithinLayoutPrecision(keepSetExtentPt + footnoteAdmissionForIds(
+            [...keepSetReferenceIds], location.availableBounds.widthPt).reservePt, freshPageExtent(state))) {
+            keepSetExtentPt = endingWithTable.extentPt;
+            terminalLeadExtentPt = endingWithTable.leadExtentPt;
+            terminalStartsFreshRegion = endingWithTable.startsFreshRegion;
+            terminalFreshExtraPt = 0;
+            terminalCompletes = false;
+            terminalGridParagraph = undefined;
+            terminalUprightEndPt = undefined;
+            keepSetReferenceIds.clear();
+            endingWithTable.ids.forEach((id) => keepSetReferenceIds.add(id));
+            hasTerminalBlock = true;
           }
           const keepSetReservePt = footnoteAdmissionForIds(
             [...keepSetReferenceIds],

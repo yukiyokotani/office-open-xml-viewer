@@ -2243,12 +2243,15 @@ export function keptTableLead(
     || footnoteIdsInRetainedSlice({ ...retained.layout, rows: retained.layout.rows.slice(0, 1) }).length > 0) return null;
   const taken = takeInFlowTableFragment(context, request, operations, retained, startTableFragmentCursor());
   if (taken.kind === 'retry') return null;
-  return taken.kind === 'fragment'
-    ? {
-        leadContentExtentPt: taken.fragment.rows[0]?.advancePt ?? 0,
-        ...(!taken.result.nextCursor && retained.input.rows.every((_, index) => rowKeptWithNext(retained, index)) ? { keptWithNextBlock: true } : {}),
-      }
-    : { leadContentExtentPt: 0, startsFreshRegion: true };
+  return {
+    ...(taken.kind === 'fragment'
+      ? { leadContentExtentPt: taken.fragment.rows[0]?.advancePt ?? 0 }
+      : { leadContentExtentPt: 0, startsFreshRegion: true }),
+    // Decided for a page of its own, not for the room left here: rows that
+    // reach the next page do not end the rows and paragraphs kept together.
+    ...(retained.layout.advancePt <= request.freshPageBlockExtentPt + 1e-6
+      && retained.input.rows.every((_, index) => rowKeptWithNext(retained, index)) ? { keptWithNextBlock: true } : {}),
+  };
 }
 
 function deferredCellFootnote(
