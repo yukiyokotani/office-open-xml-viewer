@@ -276,6 +276,11 @@ export interface DocxCompatProfile {
    */
   readonly justifiesWordSpacesOnly: boolean;
   /**
+   * The document's default East Asian font is an East Asian font.
+   * @compatRule word-justified-stretch-order
+   */
+  readonly eastAsianDefaultFont: boolean;
+  /**
    * Compatibility mode omitted or below 15.
    * @compatRule word-thai-distribute-proportional-spread
    */
@@ -447,6 +452,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
   & {
     readonly __footnoteColumnBands?: boolean;
     readonly __wholeHeaderFooterStories?: boolean;
+    readonly __eastAsianDefaultFont?: boolean;
     readonly __plainTableRowPagination?: boolean;
   };
 
@@ -519,6 +525,7 @@ export function buildDocxCompatProfile(
     gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
     justifiesWordSpacesOnly: wordKinsokuLanguage(settings?.eastAsiaLanguage) === 'ko-KR',
+    eastAsianDefaultFont: settings?.__eastAsianDefaultFont === true,
     thaiDistributeProportionalSpread: preMode15,
     kashidaLineFitMode15: mode15,
     justifiedInterwordCompression: mode15,

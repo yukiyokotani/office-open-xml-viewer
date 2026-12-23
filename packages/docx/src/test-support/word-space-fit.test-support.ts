@@ -185,7 +185,7 @@ export interface StubParagraph {
   /** Environment overrides; document settings keys become its `compat`. */
   readonly environment: Partial<LineLayoutEnvironment> & DocxCompatSettingsInput;
   readonly bandPt: number;
-  readonly justification: 'left' | 'both' | 'distribute' | 'center';
+  readonly justification: 'left' | 'both' | 'distribute' | 'center' | 'thaiDistribute' | 'lowKashida';
   /** Build uncached text services (for measurement counting). */
   readonly freshServices?: boolean;
   /** Custom tab stops of the retained paragraph. */

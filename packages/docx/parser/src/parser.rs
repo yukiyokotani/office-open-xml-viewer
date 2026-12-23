@@ -2442,6 +2442,18 @@ fn finish_document_in_final_section(
         font_family_code_pages,
         font_family_alt_names,
     ) = parse_font_table(&font_table_xml);
+    if environment
+        .style_map
+        .doc_default_east_asia_font()
+        .is_some_and(|font| {
+            is_east_asian_font(font, &font_family_charsets, &font_family_code_pages)
+        })
+    {
+        environment
+            .document_settings
+            .get_or_insert_with(Default::default)
+            .east_asian_default_font = true;
+    }
     environment
         .theme
         .fill_missing_panoses(&mut font_family_panoses);
@@ -5286,6 +5298,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         libre_office_ms_word_grid_metrics: false,
         libre_office_no_external_leading: false,
         plain_table_row_pagination: false,
+        east_asian_default_font: false,
     })
 }
 
@@ -5649,6 +5662,37 @@ fn parse_font_table(
         }
     }
     (classes, pitches, charsets, panoses, code_pages, alternates)
+}
+
+/// Whether the East Asian font of a `w:rFonts` (a name, or the `@theme:`
+/// reference it was parsed to) is an East Asian font, from the document's own
+/// data: the East Asian slots of the theme are and its other slots are not. A
+/// named font is by its font table entry, with the Far East class of
+/// core/src/fonts/far-east-class.ts (§17.8.3.20 `csb0`, else §17.8.3.2), and
+/// without a record there by the script the name is written in.
+fn is_east_asian_font(
+    font: &str,
+    charsets: &BTreeMap<String, String>,
+    code_pages: &BTreeMap<String, String>,
+) -> bool {
+    const FAR_EAST_CODE_PAGES: u32 = 0x001E_0000;
+    if let Some(slot) = font.strip_prefix("@theme:") {
+        return matches!(slot, "minorEastAsia" | "majorEastAsia");
+    }
+    let key = font_name_key(font);
+    let recorded = |facts: &BTreeMap<String, String>| {
+        let (_, value) = facts.iter().find(|(name, _)| font_name_key(name) == key)?;
+        u32::from_str_radix(value.trim(), 16).ok()
+    };
+    if let Some(pages) = recorded(code_pages).filter(|pages| *pages != 0) {
+        return pages & FAR_EAST_CODE_PAGES != 0;
+    }
+    if let Some(charset) = recorded(charsets) {
+        return matches!(charset, 0x80 | 0x81 | 0x86 | 0x88);
+    }
+    font.chars().any(|c| {
+        matches!(c, '\u{2E80}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7A3}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}')
+    })
 }
 
 /// The Windows charset byte (as the transitional hexadecimal `w:val`) for an
@@ -25658,6 +25702,69 @@ mod theme_cs_tests {
         assert_eq!(settings.kinsoku, Some(false));
         let document = east_asia_language_package(r#"<w:lang w:val="en-US"/>"#, None);
         assert!(document.settings.is_none());
+    }
+
+    #[test]
+    fn east_asian_default_font_follows_the_theme_slot_the_font_table_and_the_name() {
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let flag = |fonts: &str, table: &str| {
+            let styles = format!(
+                r#"<w:styles xmlns:w="{w}"><w:docDefaults><w:rPrDefault><w:rPr>{fonts}</w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:rFonts w:eastAsia="Zen"/></w:rPr></w:style></w:styles>"#
+            );
+            let table = format!(r#"<w:fonts xmlns:w="{w}">{table}</w:fonts>"#);
+            let mut bytes = Vec::new();
+            {
+                let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+                write_test_content_types(&mut writer);
+                for (path, xml) in [
+                    ("word/styles.xml", styles),
+                    ("word/fontTable.xml", table),
+                    (
+                        "word/document.xml",
+                        format!(
+                            r#"<w:document xmlns:w="{w}"><w:body><w:p><w:r><w:t>a</w:t></w:r></w:p></w:body></w:document>"#
+                        ),
+                    ),
+                ] {
+                    writer
+                        .start_file(path, zip::write::SimpleFileOptions::default())
+                        .unwrap();
+                    std::io::Write::write_all(&mut writer, xml.as_bytes()).unwrap();
+                }
+                writer.finish().unwrap();
+            }
+            parse_from_bytes(&bytes)
+                .expect("package parses")
+                .settings
+                .is_some_and(|settings| settings.east_asian_default_font)
+        };
+        let named = r#"<w:rFonts w:eastAsia="Zen"/>"#;
+        let record = |facts: &str| format!(r#"<w:font w:name="zen">{facts}</w:font>"#);
+        // The slot of the theme, whatever name the element also carries.
+        assert!(flag(
+            r#"<w:rFonts w:eastAsia="Zen" w:eastAsiaTheme="minorEastAsia"/>"#,
+            ""
+        ));
+        assert!(!flag(r#"<w:rFonts w:eastAsiaTheme="minorHAnsi"/>"#, ""));
+        // The code pages of the font table entry, then its character set.
+        assert!(flag(named, &record(r#"<w:sig w:csb0="00020000"/>"#)));
+        assert!(!flag(
+            named,
+            &record(r#"<w:charset w:val="80"/><w:sig w:csb0="0000019F"/>"#)
+        ));
+        assert!(flag(
+            named,
+            &record(r#"<w:charset w:val="80"/><w:sig w:csb0="00000000"/>"#)
+        ));
+        assert!(flag(named, &record(r#"<w:charset w:characterSet="GBK"/>"#)));
+        assert!(!flag(
+            "<w:rFonts w:eastAsia=\"\u{660E}\u{671D}\"/>",
+            "<w:font w:name=\"\u{660E}\u{671D}\"><w:charset w:val=\"00\"/></w:font>"
+        ));
+        // Without a record, the script of the name; without a font, nothing.
+        assert!(flag("<w:rFonts w:eastAsia=\"\u{660E}\u{671D}\"/>", ""));
+        assert!(!flag(named, ""));
+        assert!(!flag("", &record(r#"<w:charset w:val="80"/>"#)));
     }
 
     #[test]

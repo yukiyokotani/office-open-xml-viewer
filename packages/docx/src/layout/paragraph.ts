@@ -536,6 +536,8 @@ export interface PlanLineInput {
   readonly lineEndJustificationBeforeMode15?: boolean;
   /** DocxCompatProfile.justifiesWordSpacesOnly. */
   readonly justifiesWordSpacesOnly?: boolean;
+  /** DocxCompatProfile.eastAsianDefaultFont. */
+  readonly eastAsianDefaultFont?: boolean;
   /** Compatibility shape-text fallback preserves its prior ordering when
    * authoritative WordprocessingML direction provenance is unavailable. */
   readonly runDirectionUnauthored?: boolean;
@@ -605,6 +607,25 @@ function distributionSegments(
     && !segment.listLabel
     ? { text: segment.text }
     : hostsAreHanging && index >= suffixStart && segment.kind === 'anchor-host' ? { text: '' } : {});
+}
+
+const EAST_ASIAN_CELL = '[\\u3001-\\u9fff\\uac00-\\ud7a3\\uf900-\\ufaff\\uff00-\\uffef\\p{Script=Han}]';
+/** A U+3000 before the last character of the line with no East Asian
+ * character next to its run of spaces, on either side. */
+const LATIN_IDEOGRAPHIC_SPACE = new RegExp(
+  `(?<!${EAST_ASIAN_CELL}\\p{Grapheme_Extend}*[ \\u3000]*)\\u3000(?=[ \\u3000]*(?!${EAST_ASIAN_CELL})[^ \\u3000])`, 'gu');
+
+/** WORD_JUSTIFIED_STRETCH_ORDER: the segments with a letter, which opens no
+ * gap, for every U+3000 that keeps its width in mode 15. */
+function withoutLatinIdeographicSpaces(segments: readonly { text?: string }[]): readonly { text?: string }[] {
+  if (!segments.some(({ text }) => text?.includes('\u3000'))) return segments;
+  const closed = segments.map(({ text }) => text ?? '\ufffc').join('').replace(LATIN_IDEOGRAPHIC_SPACE, 'x');
+  let end = 0;
+  return segments.map(({ text }) => {
+    const start = end;
+    end += text?.length ?? 1;
+    return text === undefined ? {} : { text: closed.slice(start, end) };
+  });
 }
 
 /** {@link WORD_THAI_DISTRIBUTE_PROPORTIONAL_SPREAD} weights: the advance of
@@ -1881,20 +1902,23 @@ function filledRooms(rooms: readonly number[], slackPt: number, beforeMode15: bo
 }
 
 /** WORD_JUSTIFIED_STRETCH_ORDER: gives `slackPt` to the openings that
- * `distribution` found on the line. */
+ * `distribution` found on the line and to its automatic gaps, which are
+ * openings too. The spaces, then with `gapsFirst` those gaps, first take the
+ * room each has. */
 function inStretchOrder(
   distribution: DistributeResult | null,
   segments: readonly MeasuredLinePlanSegment[],
   slackPt: number,
-  beforeMode15: boolean,
+  { beforeMode15, gapsFirst, afterLastTab }: Readonly<{
+    beforeMode15: boolean; gapsFirst: boolean; afterLastTab: number;
+  }>,
 ): DistributeResult | null {
-  if (!distribution) return null;
   const perSeg = new Map<number, SegStretch & { gapDeltas: number[]; trailingDelta: number }>();
   /** A gap that widens before the others: a cut of its segment, or (-1) the segment's end. */
   const spaces: { stretch: { gapDeltas: number[]; trailingDelta: number }; at: number; roomPt: number }[] = [];
   const automatic: typeof spaces = [];
   let openings = 0;
-  for (const [index, { splitBefore, trailingGap }] of distribution.perSeg) {
+  for (const [index, { splitBefore, trailingGap }] of distribution?.perSeg ?? []) {
     const segment = segments[index]!;
     const stretch = {
       splitBefore, trailingGap, internalStretch: 0, gapDeltas: splitBefore.map(() => 0), trailingDelta: 0,
@@ -1912,13 +1936,24 @@ function inStretchOrder(
     if (roomPt > 0) spaces.push({ stretch, at: -1, roomPt });
   }
   segments.forEach((segment, index) => {
-    if (segment.kind !== 'text' || !segment.autoSpace) return;
+    if (index <= afterLastTab || segment.kind !== 'text' || !segment.autoSpace) return;
+    // The gap belongs to the text before it, like any gap between two segments.
+    let owner = index - 1;
+    while (owner > 0 && segments[owner]!.kind === 'anchor-host') owner -= 1;
+    let stretch = perSeg.get(owner);
+    if (!stretch) {
+      stretch = { splitBefore: [], trailingGap: false, internalStretch: 0, gapDeltas: [], trailingDelta: 0 };
+      perSeg.set(owner, stretch);
+    }
+    if (!stretch.trailingGap) {
+      stretch.trailingGap = true;
+      openings += 1;
+    }
     const roomPt = wordEastAsianAutoSpaceJustifiedMaximumPt(segment.autoSpace.naturalPt)
       - segment.autoSpace.appliedPt;
-    // The gap belongs to the segment before it, like any gap between two segments.
-    const stretch = perSeg.get(index - 1);
-    if (roomPt > 0 && stretch?.trailingGap) automatic.push({ stretch, at: -1, roomPt });
+    if (gapsFirst && roomPt > 0) automatic.push({ stretch, at: -1, roomPt });
   });
+  if (openings === 0) return null;
   let restPt = slackPt;
   for (const stage of [spaces, automatic]) {
     const taken = filledRooms(stage.map(({ roomPt }) => roomPt), restPt, beforeMode15);
@@ -2171,9 +2206,16 @@ export function planLine(input: PlanLineInput): LineLayout {
   // is centred instead (mode-15 distribute).
   let centreUnjustified = false;
   // WORD_JUSTIFIED_STRETCH_ORDER. The kashida and Thai types keep one equal
-  // share for every gap of theirs.
+  // share for every gap of theirs on a line without automatic gaps, and in
+  // every line before mode 15.
   const beforeMode15 = input.lineEndJustificationBeforeMode15 === true;
-  const stretchesInOrder = kashida === null && input.alignment !== 'thaiDistribute';
+  const eastAsianDefaultFont = input.eastAsianDefaultFont === true;
+  const thai = input.alignment === 'thaiDistribute';
+  const stretchesInOrder = kashida === null && !thai ? true
+    : !beforeMode15 && segments.some((segment) => segment.kind === 'text' && segment.autoSpace !== undefined);
+  const stretchOrder = { beforeMode15, gapsFirst: kashida === null, afterLastTab };
+  // Ideographs and U+3000 open their boundaries with a space beside them too.
+  const opensBesideSpaces = beforeMode15 || eastAsianDefaultFont;
   const plan = line.gapPlan;
   // The slack of a line fitted by its visible width: the hanging line-end
   // spaces that the fit dropped (a fitted, opaque U+3000 stays inside).
@@ -2187,8 +2229,8 @@ export function planLine(input: PlanLineInput): LineLayout {
       segments, justifySlackPt, firstContentIndex, visual.order,
       wordLineEndSpaceHangs(bidi, input.wordWrap !== false),
     );
-    const distribution = stretchesInOrder
-      ? inStretchOrder(openings, segments, justifySlackPt, beforeMode15) : openings;
+    const distribution = stretchesInOrder && eastAsianDefaultFont
+      ? inStretchOrder(openings, segments, justifySlackPt, stretchOrder) : openings;
     perGapPt = distribution?.perGap ?? 0;
     stretchByIndex = distribution?.perSeg ?? null;
     distributedWidthPt = distributedDelta(distribution);
@@ -2244,7 +2286,8 @@ export function planLine(input: PlanLineInput): LineLayout {
     // only after its last tab (WORD_LINE_END_JUSTIFICATION).
     let distribution = keepGraphemeSafeCuts(distributeLineSlack(
       // (In stretch order only the openings are read, however small the slack.)
-      distSegments, inOrder ? Math.max(1, justifySlackPt) : justifySlackPt, Math.max(firstContentIndex, afterLastTab),
+      opensBesideSpaces || bidi || kashida !== null || thai ? distSegments : withoutLatinIdeographicSpaces(distSegments),
+      inOrder ? Math.max(1, justifySlackPt) : justifySlackPt, Math.max(firstContentIndex, afterLastTab),
       bidi ? lastDrawnIndex : segments.length,
       -(line.baselinePt - line.topPt) * .25,
       // A justified line ended by a manual break opens only space gaps under
@@ -2256,7 +2299,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         && !((line.endsWithBreak || (input.isLastLine && input.endsAtHardBreak === true))
           && !lineEndOpensCjkGaps(input))
         && !softLineSpacesOnly,
-      input.alignment === 'thaiDistribute' && stretches,
+      thai && stretches,
       // Only soft-wrapped and manual-break-ended lines were measured; a piece
       // ended by a page or column break keeps the equal spread.
       input.thaiProportionalSpread === true
@@ -2264,13 +2307,14 @@ export function planLine(input: PlanLineInput): LineLayout {
         ? thaiProportionalClusterAdvance(segments, bidi)
         : undefined,
       input.alignment === 'distribute' ? 'east-asian' : input.justifiesWordSpacesOnly ? 'word-spaces' : 'no-hangul',
+      opensBesideSpaces,
     ), segments);
     if (inOrder) {
-      if (distribution && input.alignment === 'distribute' && !bidi) {
+      if (distribution && input.alignment === 'distribute' && eastAsianDefaultFont && !bidi) {
         distribution = distributeCharacterSlack(segments, justifySlackPt, firstContentIndex, visual.order,
           wordLineEndSpaceHangs(bidi, input.wordWrap !== false));
       }
-      distribution = inStretchOrder(distribution, segments, justifySlackPt, beforeMode15);
+      distribution = inStretchOrder(distribution, segments, justifySlackPt, stretchOrder);
     }
     perGapPt = distribution?.perGap ?? 0;
     stretchByIndex = distribution?.perSeg ?? null;
@@ -5633,6 +5677,7 @@ function planMeasuredLines(
       ...(context.runDirectionUnauthored ? { runDirectionUnauthored: true } : {}),
       ...(compat.lineEndJustificationBeforeMode15 ? { lineEndJustificationBeforeMode15: true } : {}),
       ...(compat.justifiesWordSpacesOnly ? { justifiesWordSpacesOnly: true } : {}),
+      ...(compat.eastAsianDefaultFont ? { eastAsianDefaultFont: true } : {}),
       ...(paragraph.alignment === 'thaiDistribute' && compat.thaiDistributeProportionalSpread
         && !context.characterGrid.active ? { thaiProportionalSpread: true } : {}),
       ...(context.wordWrap === false ? { wordWrap: false } : {}),

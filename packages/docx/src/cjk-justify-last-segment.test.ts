@@ -134,6 +134,18 @@ describe('CJK justification — even slack distribution across the last segment 
     expect(await render([paragraph], sec, 15)).toEqual(previous);
   });
 
+  it('widens an automatic gap across an empty metric host once', async () => {
+    const sec = section({ pageWidth: 166, docGridType: 'default', docGridCharSpace: undefined });
+    const line = async (host: boolean) => {
+      const paragraph = twoRunPara('ああ', 'aa bb cccccccc') as DocParagraph & { type: 'paragraph' };
+      if (host) paragraph.runs.splice(1, 0, {
+        type: 'anchorHost', fontSize: FONT_PX, fontFamily: 'NotInMetrics',
+      } as unknown as DocRun);
+      return (await render([paragraph], sec, 15)).map(({ text, x }) => ({ text, x }));
+    };
+    expect(await line(true)).toEqual(await line(false));
+  });
+
   it('gives the visually-last CJK segment the SAME inter-glyph pitch as the first', async () => {
     // Cell = 20 + (-2048/4096) = 19.5 px. availW 210 → 10 cells (195) fit with
     // 15 px slack; the 11th (214.5) overflows. So line 1 = "ああああ" (run A, 4) +

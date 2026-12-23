@@ -52,6 +52,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     gridLineWrapBandExcludesTrailingLeading: mode === 15,
     lineEndJustificationBeforeMode15: mode !== 15,
     justifiesWordSpacesOnly: false,
+    eastAsianDefaultFont: false,
     thaiDistributeProportionalSpread: (mode ?? 0) < 15,
     kashidaLineFitMode15: mode === 15,
     justifiedInterwordCompression: mode === 15,
