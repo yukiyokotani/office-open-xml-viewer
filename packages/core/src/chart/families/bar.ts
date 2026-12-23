@@ -917,7 +917,8 @@ export function renderBarChart(
       : 'inside';
     // Excel control, #2368: coincident category rules stack outward. The lower
     // secondary rule (including its ticks) clears the primary labels, and
-    // stands above both titles (Office control two-axis-titles-r1).
+    // stands above both titles (control two-axis-titles-r1, the same in Word,
+    // PowerPoint and Excel).
     // With its labels at the opposite edge the rule stays on the primary one
     // (PowerPoint control chart-2332-trend2; inferred for a rule at the top).
     const secondaryNextTo = visibleSecondaryCat?.tickLabelPos !== 'high' && visibleSecondaryCat?.tickLabelPos !== 'low';
@@ -950,8 +951,9 @@ export function renderBarChart(
         categoryTickInwardExtentPx(chart.catAxisMinorTickMark, 'minor', catLineW, ptToPx, catLabelAscentPx),
       ) : 0;
     // Both titles stand below both axes, the first one before the second, also
-    // with the second labels at the top or a deleted first axis (Office control
-    // two-axis-titles-r1). So does the margin outside the labels.
+    // with the second labels at the top, a data table or a deleted first axis
+    // (same control). So does the margin outside the labels. Unmeasured: `low`
+    // second labels with a first axis elsewhere, which stay below its title.
     const titlesBelow = secondaryAxisSide === 'bottom' && axisTitles;
     const belowBothAxes = secondaryStacked && titlesBelow;
     // Labels without a size may be painted larger than their band, up to 11 px.
@@ -1286,7 +1288,9 @@ export function renderBarChart(
   // its labels, as part of the plot when it chooses the steps, also in an
   // authored plot, but not the titles (controls chart-2332-trend3 and
   // two-axis-titles-r1). An axis whose labels would then stand closer than 0.8
-  // of their font size (0.81 in the controls) follows the plot itself (ours).
+  // of their font size (0.81 in the controls) follows the plot itself. That
+  // limit is ours, as is the one to the height without the second axis; an axis
+  // inside the plot takes no band and has no title in it.
   let layout = resolvePlotLayout(basePlotHeight);
   if (visibleSecondaryCat && layout.ph > 0) {
     const { bands, frame } = layout;

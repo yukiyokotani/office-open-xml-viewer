@@ -7537,18 +7537,32 @@ describe('bar chart authored layout and fills', () => {
       }
     });
 
-    // With the narrower lines of this canvas 142 px match the 150 pt chart.
-    it.each([[130, 5, 3], [142, 5, 6]])('have the steps of the PowerPoint control in a chart %d px high', (h, first, second) => {
+    const steps = (h: number, title: string | null, plotH?: number, firstTitle: string | null = null): number[] => {
       const rec = recordingCtx();
-      const text = { fontSizeHpt: 1000, titleFontSizeHpt: 1000 };
+      const axis = { min: null, max: null, title: null, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000 };
       renderChart(rec.ctx, baseModel({
-        chartType: 'clusteredBar', categories: ['A', 'B', 'C'], catAxisTitle: 'First title', catAxisTitleFontSizeHpt: 1000,
+        chartType: 'clusteredBar', categories: ['A', 'B', 'C'], catAxisTitle: firstTitle, catAxisTitleFontSizeHpt: 1000,
         catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000, valAxisFormatCode: '0" p"',
+        ...(plotH == null ? {} : {
+          plotAreaManualLayout: { layoutTarget: 'inner', x: 0.2, y: 0.05, w: 0.6, h: plotH, xMode: 'edge', yMode: 'edge' },
+        }),
         series: [series({ values: [2, 3, 1] }), series({ values: [40, 80, 20], useSecondaryAxis: true })],
-        secondaryValAxis: { ...text, min: null, max: null, title: null, hidden: false, lineHidden: false, majorTickMark: 'out', formatCode: '0" s"' },
-        secondaryCatAxis: { ...text, min: null, max: null, title: 'Second title', hidden: false, lineHidden: false, majorTickMark: 'out', crosses: 'autoZero' },
+        secondaryValAxis: { ...axis, formatCode: '0" s"' },
+        secondaryCatAxis: { ...axis, title, titleFontSizeHpt: 1000, crosses: 'autoZero' },
       }), { x: 0, y: 0, w: 360, h }, 1);
-      expect([' p', ' s'].map(suffix => rec.texts.filter(call => call.text.endsWith(suffix)).length)).toEqual([first, second]);
+      return [' p', ' s'].map(suffix => rec.texts.filter(call => call.text.endsWith(suffix)).length);
+    };
+
+    // The lines of this canvas are lower: 142 px match the 150 pt chart.
+    it.each([[130, 5, 3], [142, 5, 6]])('have the steps of the PowerPoint control in a chart %d px high', (h, first, second) => {
+      expect(steps(h, 'Second title', undefined, 'First title')).toEqual([first, second]);
+    });
+
+    it('count the second axis with its outer margin as plot, up to the height without that axis', () => {
+      expect(steps(132, 'Second title')).toEqual([8, 6]);
+      expect(steps(150, 'Second title')).toEqual([8, 10]);
+      expect(steps(132, null)).toEqual([8, 6]);
+      expect(steps(320, 'Second title', 0.25)).toEqual([8, 10]);
     });
 
     it('follow the height of an authored plot', () => {
