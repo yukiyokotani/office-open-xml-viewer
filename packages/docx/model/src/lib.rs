@@ -1696,10 +1696,10 @@ pub struct DocParagraph {
     )]
     pub top_line_punct: bool,
     /// topLinePunct is on and the source paragraph holds content the
-    /// topLinePunct layout scope leaves out: a tab the renderer lays out
-    /// (`w:tab`, `w:ptab`, or U+0009 in run or deleted text), or field result
-    /// text (a simple field, any part of a complex field, or a complex field
-    /// carried over from an earlier paragraph), even where the runs do not keep
+    /// topLinePunct layout scope leaves out: a positional tab (`w:ptab`), or
+    /// field result text (a simple field, any part of a complex field, or a
+    /// complex field carried over from an earlier paragraph), even where the
+    /// runs do not keep
     /// it. Normalization splits a paragraph at page and column breaks
     /// (`split_para_on_page_breaks`) and every piece carries this fact of the
     /// whole source paragraph.

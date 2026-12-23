@@ -2,6 +2,7 @@ import { layoutLimitScaleOf } from './runtime-state.js';
 import { dividesLikeIdeograph } from '../line-breaker/text-runs.js';
 import { closingPairScopeApplies } from '../line-breaker/closing-pair-advance.js';
 import { rubyCellOf } from '../line-breaker/ruby-cell.js';
+import { topLineAllowance } from '../line-breaker/top-line-punctuation.js';
 import { sameNativeLevelUnit } from '../line-breaker/native-unit-contract.js';
 import { textBreakWindow, textBreakOffsets } from '../line-breaker/text-break-window.js';
 import { uprightResourceOrientation } from './coordinate-space.js';
@@ -31,7 +32,7 @@ import type {
 } from '../paragraph-measure.js';
 import { paragraphCharacterGrid } from '../paragraph-measure.js';
 import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, nextTabStop, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
-import { wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
+import { WORD_TOP_LINE_COMPRESSED_PUNCTUATION, wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import { compatOf } from './compat-profile.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, TextFontSlots } from './text.js';
 import { projectEffectiveCellPreferredWidth, type TableLayoutSource } from './table-source-acquisition.js';
@@ -352,6 +353,7 @@ export function mergeCompatibleTextSegments(
       // The merged piece keeps one WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH
       // spacing, which its advance floor reads (condensedSpacingMayFloor).
       && previous.balancedRunSpacingPt === segment.balancedRunSpacingPt
+      && previous.topLinePunct === segment.topLinePunct
       // A kerned seam beside U+0020 keeps the WORD_KERNED_SPACE_PAIRS ownership
       // of bounded lines, where the line breaker acquires it between pieces:
       // slot-by-slot shaping of a merged string would drop a font-slot seam
@@ -704,8 +706,10 @@ function leastUnitRightPt(
   let rightPt = 0;
   let startPt = firstPt;
   let gapPt: number | undefined;
-  const place = (widthPt: number): void => {
-    rightPt = Math.max(rightPt, startPt + (gapPt ?? 0) + widthPt);
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a unit led by such a mark starts
+  // `halfCellPt` earlier, unless a tab stands before it on its line.
+  const place = (widthPt: number, halfCellPt = 0): void => {
+    rightPt = Math.max(rightPt, startPt + (gapPt ?? -halfCellPt) + widthPt);
     startPt = continuationPt;
     gapPt = undefined;
   };
@@ -740,12 +744,13 @@ function leastUnitRightPt(
   return rightPt;
 }
 
-/** Visit every unbreakable text atom's width in source order. */
+/** Visit every unbreakable text atom's width in source order, and the half
+ * cell it gains where it leads a line (WORD_TOP_LINE_PUNCTUATION_COMPRESSION). */
 function visitTextAtomWidths(
   segments: readonly LayoutSeg[],
   context: ParagraphLayoutContext,
   measurer: TextMeasurer,
-  visit: (widthPt: number) => void,
+  visit: (widthPt: number, halfCellPt?: number) => void,
 ): void {
   const characterGrid = paragraphCharacterGrid(context);
   for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
@@ -770,6 +775,23 @@ function visitTextAtomWidths(
       segmentIndex += 1;
     }
 
+    const topLinePunct = pieces.some((piece) => piece.segment.topLinePunct === true);
+    const leadingHalfCellPt = (start: number): number => {
+      if (!topLinePunct || !WORD_TOP_LINE_COMPRESSED_PUNCTUATION.has(joinedText.charAt(start))) return 0;
+      const index = pieces.findIndex((piece) => piece.end > start);
+      const piece = pieces[index];
+      return piece === undefined ? 0 : topLineAllowance(
+        piece.segment,
+        pieces.slice(index + 1).map((following) => following.segment),
+        {
+          strAdvance: (_segment, mark) => measureTextRange(
+            pieces, joinedText, start, start + mark.length, measurer, characterGrid),
+          characterGrid,
+          scale: 1,
+        },
+        start - piece.start,
+      );
+    };
     const explicitBreaks = pieces.flatMap(piece => [...textBreakOffsets(piece.segment.explicitBreaks)]
       .map(offset => piece.start + offset));
     const wordBreaks = new Set(explicitBreaks);
@@ -819,7 +841,8 @@ function visitTextAtomWidths(
         let atomStart = trimmedStart;
         for (const atomEnd of new Set(ends)) {
           visit(measureTextRange(
-            pieces, joinedText, atomStart, atomEnd, measurer, characterGrid, optionalBreaks.get(atomEnd)));
+            pieces, joinedText, atomStart, atomEnd, measurer, characterGrid, optionalBreaks.get(atomEnd)),
+          leadingHalfCellPt(atomStart));
           atomStart = atomEnd;
         }
         continue;
@@ -868,7 +891,7 @@ function visitTextAtomWidths(
           measurer,
           characterGrid,
           optionalBreaks.get(unbreakable.end),
-        ));
+        ), leadingHalfCellPt(unbreakable.start));
       }
     }
   }
@@ -885,7 +908,10 @@ function logicalLineInterval(
   const startPt = leadingIndentPt
     + (lineIndex === 0 ? context.firstIndentPt : 0)
     + line.xOffset;
-  const widthPt = line.segments.reduce((sum, segment) => sum + segment.measuredWidth, 0);
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the half cell before the line start
+  // is no width the column needs.
+  const widthPt = line.segments.reduce((sum, segment) => sum + segment.measuredWidth, 0)
+    - (line.lineStartCompressionPx ?? 0);
   return { startPt, endPt: startPt + widthPt };
 }
 
@@ -922,6 +948,7 @@ export function measureParagraphIntrinsicWidths(
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,
     characterGridActive: context.characterGrid.active,
+    ...(context.topLinePunct === true ? { topLinePunct: true } : {}),
     ...(context.characterGrid.active && context.characterGrid.kind === 'linesAndChars'
       && context.characterGrid.deltaPt !== null
       ? { linesAndCharsDeltaPt: context.characterGrid.deltaPt } : {}),

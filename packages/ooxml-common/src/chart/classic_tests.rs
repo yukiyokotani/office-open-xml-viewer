@@ -1407,8 +1407,8 @@ mod tests {
             r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:style val="11"/>
               <c:chart><c:plotArea>
                 <c:areaChart>{}</c:areaChart>
-                <c:lineChart><c:varyColors val="1"/>{}</c:lineChart>
-                <c:radarChart><c:radarStyle val="marker"/><c:varyColors val="1"/>{}</c:radarChart>
+                <c:pieChart><c:varyColors val="1"/>{}</c:pieChart>
+                <c:doughnutChart><c:varyColors val="1"/>{}</c:doughnutChart>
               </c:plotArea></c:chart></c:chartSpace>"#,
             series(0, 100),
             series(1, 3),
@@ -1444,6 +1444,40 @@ mod tests {
                 .as_deref(),
             Some(&[0, 1, 2, 3, 4][..]),
         );
+    }
+
+    /// Word, PowerPoint and Excel obey c:varyColors of an axis group only when
+    /// its series is the only one of the whole chart (control exports of bar +
+    /// line, bar + scatter, bar + bar and line + line).
+    #[test]
+    fn combined_axis_groups_have_no_point_domain() {
+        let group = |kind: &str, idx: usize| {
+            format!(
+                r#"<c:{kind}><c:varyColors val="1"/><c:ser><c:idx val="{idx}"/><c:order val="{idx}"/>
+                  <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numLit></c:val>
+                </c:ser></c:{kind}>"#
+            )
+        };
+        let point_domain = |groups: String| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>{groups}</c:plotArea></c:chart></c:chartSpace>"#
+            );
+            let document = chart_space_of(&xml);
+            parse_chart_part(
+                document.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses")
+            .classic_varying_point_chart_style_roles
+            .is_some()
+        };
+        assert!(point_domain(group("barChart", 0)));
+        assert!(point_domain(group("lineChart", 0)));
+        assert!(!point_domain(group("barChart", 0) + &group("lineChart", 1)));
+        assert!(point_domain(group("barChart", 0) + &group("pieChart", 1)));
     }
 
     /// §21.2.2.140 pie3DChart retains the canonical `pie` family plus the

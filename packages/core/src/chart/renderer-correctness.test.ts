@@ -9459,8 +9459,8 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
 
     it.each([
       'line', 'stock', 'clusteredBar', 'area',
-    ] as const)('stay complete and apart on a %s chart', chartType => {
-      const { labels, width } = months(13, { chartType });
+    ] as const)('stay complete and apart on a %s chart that keeps them flat', chartType => {
+      const { labels, width } = months(13, { chartType, catAxisLabelRotation: 0 });
       expect(labels.length).toBeGreaterThan(1);
       const need = Math.max(...labels.map(label => width(label.text)));
       for (let index = 1; index < labels.length; index++) {
@@ -9469,7 +9469,7 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
     });
 
     it('take a line height, not their width, when rotated or stacked', () => {
-      const horizontal = months(13, { chartType: 'line' }).labels.length;
+      const horizontal = months(13, { chartType: 'line', catAxisLabelRotation: 0 }).labels.length;
       for (const chartType of ['line', 'area'] as const) {
         expect(months(13, { chartType, catAxisLabelRotation: -5_400_000 }).labels.length)
           .toBeGreaterThan(horizontal);
@@ -9482,7 +9482,7 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
       }
     });
 
-    it('plan their width, half a font size of gap and the painted rotation', () => {
+    it('plan their width with a gap and the painted rotation', () => {
       const { rec, width } = months(1, { chartType: 'line' });
       const chart = baseModel({
         catAxisIsDate: true, catAxisFormatCode: 'yyyy', catAxisLabelRotation: -5_400_000,
@@ -9490,9 +9490,23 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
       const share = (vertical: boolean, rotation?: number) =>
         dateLabelFraction(rec.ctx, chart, ['45292'], FONT, 1000, vertical, rotation)! * 1000;
       rec.ctx.font = `${FONT}px sans-serif`;
-      expect(share(false, 0)).toBeCloseTo(width('2024') + FONT / 2);
+      expect(share(false, 0)).toBeCloseTo(1.21 * width('2024'));
       expect(share(false)).toBeCloseTo(axisLabelLineHeightPx(FONT));
       expect(share(true)).toBeCloseTo(axisLabelLineHeightPx(FONT));
+    });
+
+    // Word, PowerPoint and Excel go by the first label (chart-mixed-5,
+    // chart-2332-trend2); the widest one is kept apart by library policy.
+    it.each([
+      ['the first label', 'm/d', ['45367', '45374'], '3/16', 1.21, 0],
+      ['a much wider later label', 'm/d', ['45292', '45306'], '1/15', 1, 0.15],
+      ['the day that opens a month', 'm/d', ['45306', '45337', '45366'], '1/1', 1.21, 0],
+    ])('go by %s', (_name, format, dates, text, factor, gap) => {
+      const { rec, width } = months(1, { chartType: 'line' });
+      const chart = baseModel({ catAxisIsDate: true, catAxisFormatCode: format });
+      const share = dateLabelFraction(rec.ctx, chart, dates, FONT, 1000)! * 1000;
+      rec.ctx.font = `${FONT}px sans-serif`;
+      expect(share).toBeCloseTo(factor * width(text) + gap * FONT);
     });
 
     it.each(['line', 'stock', 'area', 'clusteredBar'] as const)(
@@ -13058,25 +13072,24 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
     expect(rec.drawImages.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('does not prefetch label-key pictures for unpainted inner doughnut labels', () => {
+  it('prefetches the label pictures of every doughnut ring', () => {
     const picture = {
       fillType: 'image' as const, stretch: true,
-      imagePath: 'xl/media/inner-doughnut-label-key.png', mimeType: 'image/png',
+      imagePath: 'xl/media/doughnut-label.png', mimeType: 'image/png',
     };
-    const model = baseModel({
-      chartType: 'doughnut', categories: ['A'], showLegend: false,
-      series: [
-        series({ values: [1] }),
-        series({
-          values: [1], markerSymbol: 'picture', markerFillPaint: picture,
-          seriesDataLabels: {
-            showVal: true, showCatName: false, showSerName: false,
-            showPercent: false, showLegendKey: true,
-          },
-        }),
-      ],
+    const labelled = series({
+      values: [1],
+      seriesDataLabels: {
+        showVal: true, showCatName: false, showSerName: false, showPercent: false,
+        labelBox: { fillPaint: picture },
+      },
     });
-    expect(collectChartMarkerImageFills(model)).toEqual([]);
+    const plain = series({ values: [1] });
+    for (const rings of [[labelled, plain], [plain, labelled]]) {
+      expect(collectChartMarkerImageFills(baseModel({
+        chartType: 'doughnut', categories: ['A'], showLegend: false, series: rings,
+      }))).toEqual([picture]);
+    }
   });
 
   it('rejects oversized public chart models before picture-prefetch traversal', () => {
@@ -17522,8 +17535,8 @@ describe('CH8 — pie / doughnut geometry', () => {
       chartType: 'doughnut',
       categories: ['A', 'B'],
       series: [
-        series({ name: 'Outer', values: [1, 1] }),
-        series({ name: 'Inner', values: [1, 1] }),
+        series({ name: 'First', values: [1, 1] }),
+        series({ name: 'Second', values: [1, 1] }),
       ],
       holeSize: 40,
     }), RECT, 1);
@@ -17551,13 +17564,82 @@ describe('CH8 — pie / doughnut geometry', () => {
       actual.forEach((r, i) => expect(r).toBeCloseTo(wanted[i], 2));
     };
     // Each ring draws 2 arcs (outer + inner annulus edge) per category (A, B) →
-    // 4 arcs per ring, 8 total. Ring 0 ("Outer" series) is drawn FIRST and
-    // occupies the OUTERMOST band.
-    expectRadiiCloseTo(rec.arcs.slice(0, 4), [outerR, outerR - ringBand]);
-    // Ring 1 ("Inner" series) is drawn SECOND and occupies the band adjacent to
-    // the hole; its outer edge meets ring 0's inner edge, its inner edge is the
-    // hole radius.
-    expectRadiiCloseTo(rec.arcs.slice(4), [outerR - ringBand, innerR]);
+    // 4 arcs per ring, 8 total. The first series is drawn first, next to the
+    // hole; the second one lies around it.
+    expectRadiiCloseTo(rec.arcs.slice(0, 4), [outerR - ringBand, innerR]);
+    expectRadiiCloseTo(rec.arcs.slice(4), [outerR, outerR - ringBand]);
+  });
+
+  // Facts of Word, PowerPoint and Excel control exports.
+  describe('doughnut with several rings', () => {
+    const doughnut = (seriesList: ChartModel['series'], extra: Partial<ChartModel> = {}) => {
+      const rec = ringRecordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'doughnut', categories: ['A', 'B'], varyColors: true, holeSize: 50, series: seriesList, ...extra,
+      }), RECT, 1);
+      const radii = [...new Set(rec.arcs.map(arc => Math.round(arc.r * 1000) / 1000))].sort((a, b) => a - b);
+      return { ...rec, radii };
+    };
+    const two = [1, 1];
+    const four = [1, 3, 1, 1];
+
+    it('pulls out the outermost ring only', () => {
+      const still = doughnut([series({ values: two }), series({ values: four })]);
+      const inner = doughnut([
+        series({ values: two, explosion: 25, dataPointOverrides: [{ idx: 0, explosion: 40 }] }),
+        series({ values: four }),
+      ]);
+      expect(inner.arcs).toEqual(still.arcs);
+
+      const outer = doughnut([series({ values: two }), series({ values: four, explosion: 25 })]);
+      expect(outer.radii.at(-1)).toBeCloseTo(still.radii.at(-1)! / 1.25, 2);
+      const centre = still.arcs[0]!;
+      expect(outer.arcs.slice(0, 4).every(arc => arc.x === centre.x && arc.y === centre.y)).toBe(true);
+      expect(outer.arcs.slice(4).every(arc => arc.x !== centre.x || arc.y !== centre.y)).toBe(true);
+    });
+
+    it('keeps the band of a ring without a value', () => {
+      const [hole, middle, rim] = doughnut([series({ values: two }), series({ values: four })]).radii;
+      expect(doughnut([series({ values: [0, 0] }), series({ values: four })]).radii).toEqual([middle, rim]);
+      expect(doughnut([series({ values: two }), series({ values: [0, 0, 0, 0] })]).radii).toEqual([hole, middle]);
+    });
+
+    // LibreOffice, OpenDocument chart with a reversed x axis.
+    it('turns the order of the rings round with a reversed x axis', () => {
+      const rings = [series({ values: two }), series({ values: four })];
+      const forward = doughnut(rings);
+      const reversed = doughnut(rings, { catAxisOrientation: 'maxMin' });
+      const outerArcs = ({ arcs, radii }: typeof forward) =>
+        arcs.filter(arc => Math.abs(arc.r - radii.at(-1)!) < 0.01).length;
+      expect(reversed.radii).toEqual(forward.radii);
+      expect(outerArcs(forward)).toBe(4);
+      expect(outerArcs(reversed)).toBe(2);
+    });
+
+    it('lists the points of the longest ring under the names of the first series', () => {
+      const legend = (vals: number[][]) => doughnut(vals.map((values, index) => series({
+        values, categories: values.map((_, point) => `${index ? 'later' : 'first'}${point}`),
+      })), { showLegend: true, legendPos: 'r' }).fontTexts.map(item => item.text).filter(Boolean);
+      expect(legend([two, four])).toEqual(['first0', 'first1']);
+      expect(legend([four, two])).toEqual(['first0', 'first1', 'first2', 'first3']);
+    });
+
+    it('labels every ring on its own band', () => {
+      const labels = (format: { showVal?: boolean; showPercent?: boolean }) => ({
+        showVal: false, showCatName: false, showSerName: false, showPercent: false, ...format,
+      });
+      const { fontTexts, arcs, radii } = doughnut([
+        series({ values: [5, 5], seriesDataLabels: labels({ showVal: true }) }),
+        series({ values: [1, 3], seriesDataLabels: labels({ showPercent: true }) }),
+      ]);
+      const [hole, middle, rim] = radii as [number, number, number];
+      const distance = (text: string) => {
+        const label = fontTexts.find(item => item.text === text)!;
+        return Math.hypot(label.x - arcs[0]!.x, label.y - arcs[0]!.y);
+      };
+      expect(distance('5')).toBeCloseTo((hole + middle) / 2, 2);
+      expect(distance('75%')).toBeCloseTo((middle + rim) / 2, 2);
+    });
   });
 
   it('rich pie dLbls compose showCatName + showPercent', () => {
@@ -23535,12 +23617,12 @@ describe('CH14 — pie callout data labels', () => {
       holeSize: 50,
       categories: ['A', 'B'],
       series: [
+        series({ name: 'Inner', values: [1, 1] }),
         series({
           name: 'Outer',
           values: [1, 1],
           dataLabelOverrides: [{ idx: 0, text: 'outer-ring' }],
         }),
-        series({ name: 'Inner', values: [1, 1] }),
       ],
     }), RECT, 1);
 
