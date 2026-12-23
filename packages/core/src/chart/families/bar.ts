@@ -1013,8 +1013,16 @@ function* paintBarChart(
     // Labels without a size may be painted larger than their band, up to 11 px.
     const unsizedLabelsH = belowBothAxes && primaryLabelsVisible && chart.catAxisFontSizeHpt == null && catAxFontPx < 11
       ? catLabelGapPx(11) - catLabelGapPx(catAxFontPx) + (catLabelBox?.height ?? 1) * (11 - catAxFontPx) : 0;
+    // Below a first axis without labels the second rule clears its ticks, and the
+    // margin of that edge stands below the second labels (the same control and
+    // two-axis-height-review). Without a first title this is unmeasured.
+    const clearsTicksOnly = belowBothAxes && !primaryLabelsVisible && axisTitles.cat > 0;
+    const primaryTickOut = clearsTicksOnly ? Math.max(
+      axisTickOutwardExtentPx(chart.catAxisMajorTickMark, 'major', catLineW, ptToPx, catLabelAscentPx),
+      axisTickOutwardExtentPx(chart.catAxisMinorTickMark, 'minor', catLineW, ptToPx, catLabelAscentPx),
+    ) : 0;
     const secondaryRuleOffset = secondaryStacked
-      ? primaryTopTickExtent + secondaryTickExtent(true) + (catLineW + secondaryTickWidth) / 2 + unsizedLabelsH : 0;
+      ? primaryTopTickExtent + primaryTickOut + secondaryTickExtent(true) + (catLineW + secondaryTickWidth) / 2 + unsizedLabelsH : 0;
     const labelsOnRuleBandH = labelsOnSecondaryRule && secondaryCatLabelBandH > 0
       ? secondaryCatLabelBandH + Math.max(0, secondaryTickOut - secondaryCatLabelGap) : 0;
     const secondaryRuleTextH = Math.max(secondaryTickOut, labelsOnRuleBandH);
@@ -1026,8 +1034,9 @@ function* paintBarChart(
     const secondaryCatTitleBandH = !showsSecondaryCatTitle ? 0
       : titlesBelow ? axisTitleBandPx(secondaryTitleExtent, ptToPx) : secondaryCatTitleFontPx + 6 + secondaryCatTitleExtraH;
     // The margin below the second labels, which the first ones otherwise lend.
-    const secondaryMarginH = belowBothAxes && !primaryLabelsVisible ? tickLabelBandPx(0, 0, ptToPx) : 0;
-    const secondaryRuleLiftH = belowBothAxes ? belowSecondAxisPx(primaryLabelsVisible, axisTitles.cat, ptToPx) : 0;
+    const secondaryMarginH = belowBothAxes && !primaryLabelsVisible && !clearsTicksOnly ? tickLabelBandPx(0, 0, ptToPx) : 0;
+    const secondaryRuleLiftH = belowBothAxes ? belowSecondAxisPx(primaryLabelsVisible, axisTitles.cat, ptToPx)
+      + (clearsTicksOnly ? OFFICE_AXIS_PT.titleMargin * ptToPx : 0) : 0;
     const secondaryRuleBandH = secondaryRuleOffset + secondaryRuleTextH + secondaryMarginH + secondaryCatTitleBandH;
     const attachedBottomBandH = secondaryAxisSide === 'bottom' && !secondaryStacked
       ? titlesBelow ? labelsOnRuleBandH : secondaryRuleBandH : 0;
@@ -1041,9 +1050,7 @@ function* paintBarChart(
       secondaryLabelSide, labelsOnSecondaryRule, secondaryTicksAbove, secondaryTickOut,
       secondaryRuleOffset, secondaryRuleTextH, attachedBottomBandH, detachedBottomLabelsH,
       secondaryTopBandH, secondaryBottomBandH, secondaryCatTitleBandH, secondaryTitleExtent, secondaryRuleLiftH,
-      // Where the second axis stands in place of a first one without labels, the
-      // layout already holds this margin (seen in Word, charts of 110 and 146 pt).
-      secondaryScaleMarginH: axesCoincide && !primaryLabelsVisible ? 0 : tickLabelBandPx(0, 0, ptToPx),
+      secondaryReplacesPrimary: axesCoincide && !primaryLabelsVisible && !tableOwnsCategoryLabels,
     };
   };
 
@@ -1369,7 +1376,9 @@ function* paintBarChart(
   // Office counts the band of a second category axis, with the margin outside
   // its labels, as part of the plot when it chooses the steps, also in an
   // authored inner plot, but not the titles (controls chart-2332-trend3 and
-  // two-axis-titles-r1; no control has an authored outer plot). An axis whose
+  // two-axis-titles-r1; no control has an authored outer plot). A second axis in
+  // place of a first one without labels adds the margin only (Word control
+  // two-axis-height-review), beside a data table its band too. An axis whose
   // labels would then stand closer than 0.8 of their font size (0.81 in the
   // controls) follows the plot itself. That limit is ours, as is the one to the
   // height without the second axis; an axis inside the plot takes no band and
@@ -1379,7 +1388,7 @@ function* paintBarChart(
     const { bands, frame } = layout;
     const bandH = bands.secondaryTopBandH + bands.secondaryBottomBandH
       - (bands.secondaryAxisSide === 'inside' ? 0 : bands.secondaryCatTitleBandH);
-    const scaleH = layout.ph + (bandH > 0 ? bandH + bands.secondaryScaleMarginH : 0);
+    const scaleH = layout.ph + (bandH > 0 ? (bands.secondaryReplacesPrimary ? 0 : bandH) + tickLabelBandPx(0, 0, ptToPx) : 0);
     const height = frame.plotAreaManualLayoutApplied ? scaleH : Math.min(basePlotHeight, scaleH);
     layout = resolvePlotLayout(height);
     const { ph, plan, secScale, secFontPx, valueLabelTopExtraH } = layout;

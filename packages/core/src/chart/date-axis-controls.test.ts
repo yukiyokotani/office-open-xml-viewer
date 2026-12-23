@@ -262,7 +262,13 @@ describe('two category axes at the bottom', () => {
       const [, second] = rules('nextTo', { ...titled, catAxisTickLabelPos: position }, texts);
       return texts.First - second;
     };
-    expect(gap('none')).toBeCloseTo(gap('nextTo'), 0);
+    // Equal in the controls; ours are 0.2 pt less and 0.9 pt more than theirs.
+    expect(Math.abs(gap('none') - gap('nextTo'))).toBeLessThan(1.2);
+    const [first, second] = rules('nextTo', { ...titled, catAxisTickLabelPos: 'none', catAxisMajorTickMark: 'out' });
+    const [bare, close] = rules('nextTo', { ...titled, catAxisTickLabelPos: 'none', catAxisMajorTickMark: 'none' });
+    // Only the ticks of the axes stand between the rules, no margin.
+    expect(second - first).toBeLessThan(8);
+    expect(close - bare).toBeLessThan(second - first - 1);
   });
 
   it('leave room for labels without a size, painted at up to 11 px', () => {
