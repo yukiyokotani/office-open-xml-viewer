@@ -403,7 +403,9 @@ export function renderRadarChart(
     let beyondRing = false;
     for (let i = 0; i < n; i++) {
       const v = s.values[i];
-      if (!placed(v)) { pts.push(null); continue; }
+      // An area keeps its corner for a value without a place on a logarithmic
+      // axis, at the center (PowerPoint control export chart-review-2).
+      if (!placed(v)) { pts.push(filled && v != null ? [cx2, cy2] : null); continue; }
       // A value below an authored minimum stands on the opposite side of the
       // center, as its label does (PowerPoint control export chart-review).
       const frac = radarAxisPlan.fraction(v);
@@ -433,17 +435,19 @@ export function renderRadarChart(
       }
     }
     if (indexedRun.length > 0) indexedRuns.push(indexedRun);
+    // The last spoke is beside the first one: a hole elsewhere leaves the line
+    // between them (Word control exports of a gap and of a logarithmic axis).
+    if (indexedRuns.length > 1 && pts[0] != null && pts[pts.length - 1] != null) {
+      indexedRuns[0] = [...indexedRuns.pop()!, ...indexedRuns[0]];
+    }
     const radarBounds = { x: plotLeft, y: plotTop, w: pw, h: ph };
     const paintRadarSeries = (target: CanvasRenderingContext2D): void => {
       const previousDash = target.getLineDash ? target.getLineDash() : [];
       const previousCap = target.lineCap;
       const previousJoin = target.lineJoin;
       target.beginPath();
-      let pen = false;
-      for (const pt of pts) {
-        if (pt == null) { pen = false; continue; }
-        if (!pen) { target.moveTo(pt[0], pt[1]); pen = true; }
-        else { target.lineTo(pt[0], pt[1]); }
+      for (const run of indexedRuns) {
+        run.forEach(({ x, y }, index) => (index === 0 ? target.moveTo(x, y) : target.lineTo(x, y)));
       }
       if (allPresent) target.closePath();
       if (filled && allPresent) {

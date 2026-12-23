@@ -261,4 +261,31 @@ describe('a line on a logarithmic axis', () => {
     expect(chart.at('0')).toBeUndefined();
     expect(chart.at('-5')).toBeUndefined();
   });
+
+  const radar = (values: (number | null)[], radarStyle: string, extra: object = {}) => draw({
+    ...model([{ kind: 'line', series: [{ values }] }], {
+      chartType: 'radar', radarStyle, categories: ['N', 'E', 'S', 'W'], valAxisHidden: false, ...extra,
+    }), plotGroups: undefined,
+  } as unknown as ChartModel);
+
+  it.each([['a blank', [3, null, 1, 2], {}, 1], ['a value of zero', [100, 0, -5, 10], log, 0]])(
+    'of a radar chart joins the last spoke with the first one beside %s', (_name, values, extra, more) => {
+      const [line] = radar(values as (number | null)[], 'standard', extra).of('stroke', COLORS[0]);
+      expect(line.subpaths).toBe(1);
+      expect(line.points).toHaveLength(2 + (more as number));
+      // It ends on the first spoke, above the points of the others.
+      expect(Math.min(...ys(line))).toBe(line.points.at(-1)![1]);
+    },
+  );
+
+  it('of a filled radar chart keeps the corner of such a value at the center', () => {
+    const axis = { ...log, categories: ['N', 'E', 'S', 'W'] };
+    const [area] = radar([0, 100, 5, 10], 'filled', axis).of('stroke', COLORS[0]);
+    const [full] = radar([100, 100, 100, 100], 'filled', { ...axis, valMin: 1 }).of('stroke', COLORS[0]);
+    expect(area.points).toHaveLength(4);
+    const [north, east, , west] = full.points;
+    expect(area.points[0][0]).toBeCloseTo(north[0], 5);
+    expect(area.points[0][1]).toBeCloseTo((east[1] + west[1]) / 2, 5);
+    expect(area.points[1][1]).toBeCloseTo(area.points[0][1], 5);
+  });
 });
