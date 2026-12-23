@@ -5286,20 +5286,13 @@ function planMeasuredLines(
     return true;
   };
   const { verticalPageFrame = false, nonHorizontalContainerFlow = false } = flow;
-  // WORD_GRID_LINE_CONTENT_FIT_ADMISSION covers plain captions only. Decide
-  // authored paragraph eligibility before continuation/keep-next slicing removes
-  // border edges. Include CT_PBdr's between/bar rules even when no edge is painted in
-  // this slice. The shared admission predicate separately whitelists retained
-  // plain text paint, including run-level formatting, on each terminal line.
+  // WORD_GRID_LINE_CONTENT_FIT_ADMISSION. The admission predicate decides which
+  // terminal lines may use the leading.
   // A model source whose grid lines take whole cells (`plainLineBoxes`,
   // LibreOffice: a snapped line's real height is its cell count times the
   // pitch, and the page admits it only when the whole height fits) never
   // lends the grid leading.
-  const allowsGridLeadingOverhang = textService?.plainLineBoxes !== true
-    && !paragraph.shading
-    && !Object.values(paragraph.borders ?? {}).some(Boolean)
-    && !Object.values(paragraph.typographyInput?.borders ?? {}).some(Boolean)
-    && !paragraph.tabStops?.some(stop => stop.alignment === 'bar');
+  const allowsGridLeadingOverhang = textService?.plainLineBoxes !== true;
   let sourceOffset = 0;
   const consumedByRun = new Map<number, number>();
   const sequenceOwners = new Map<NonNullable<LayoutTextSeg['sourceTextSequence']>, number>();
@@ -5773,14 +5766,17 @@ function planMeasuredLines(
         segments,
       },
     });
-    // §17.3.1.33 / §17.18.48: authored line spacing belongs to the line's
-    // own box. Only the extra leading supplied by §17.6.5 grid allocation
-    // may overhang at admission; atLeast minima and auto multiples stay charged.
-    // Reuse the allocator without a grid (no shaping or text remeasurement).
-    // Centering splits grid-only excess equally; the visible-content bottom
+    // WORD_GRID_LINE_CONTENT_FIT_ADMISSION: the line's own box is centred in
+    // its §17.6.5 grid allocation, and only that box must fit at a page
+    // bottom. An automatic multiple (§17.3.1.33) is part of the allocation,
+    // not of the box; an atLeast minimum stays charged, and so do the
+    // unmeasured multiples of a positioned line. Reuse the allocator without
+    // a grid (no shaping or text remeasurement). The visible-content bottom
     // also bounds the allowance when a separate baseline policy applies.
+    const ownSpacing = context.lineSpacing?.rule === 'auto' && !raw.positionAuto && !raw.sharedPosition
+      ? null : context.lineSpacing;
     const ownHeightPt = context.lineGrid.active ? lineBoxHeight(
-      context.lineSpacing, raw.ascent, raw.descent, 1, undefined, context.hasRuby,
+      ownSpacing, raw.ascent, raw.descent, 1, undefined, context.hasRuby,
       raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined,
       raw.positionAuto, raw.inlinePictureTextSingle, raw.latinGridCountSingle,
     ) : measuredLine.advancePt;

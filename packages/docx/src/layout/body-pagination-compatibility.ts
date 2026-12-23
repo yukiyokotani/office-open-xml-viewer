@@ -290,29 +290,29 @@ export const WORD_GRID_LINE_CONTENT_FIT_ADMISSION = defineCompatibilityRule({
     version: '16.0.20430',
     platform: 'Windows',
   },
-  description: 'Windows Word 16.0 build 20430 admits a centered text box inside a 20pt line-grid cell when the natural box ends inside the body, even when the cell overhangs the bottom margin. A later-positioned caption whose natural box crosses the body bottom moves to the next page. These inside/outside observations support content-box admission, not baseline-only admission or a fixed overhang tolerance. ECMA-376 §§17.6.5 and 17.3.1.32 define grid participation, not this page-edge rule. trr3 family D further observes the same page boundary for 11pt MS Mincho empty marks and single-character paragraphs on a 16.4pt grid (modes 14/15, lines/linesAndChars, zero/one preceding empty mark): 15pt moves and 15.5pt stays. Empty marks carry the equivalent metric-only allowance through word-trailing-empty-mark-baseline-admission. Only leading added beyond its own natural/authored height is eligible; authored atLeast minima and auto multiples remain charged. The allowance is restricted to a positive whitelist of plain glyph paint in undecorated paragraphs: paragraph/run borders (including between/bar rules), shading/highlight, underline/strike/emphasis, ruby, fields, tabs, objects and unknown retained paint retain the full cell, even when a continuation slice omits paragraph edges. The issue #2099 restriction removes grid-leading relief only for whole source paragraphs with no placements on any acquired line (break-only/empty-line-only, bookmarks allowed), retaining full-box admission. Placements include text, tabs, anchor hosts, resources and drawings. Mixed paragraphs are unmeasured and keep v0.89 behaviour, including blank candidate prefixes and blank-only continuations after earlier placements; the trr3 family C counterexamples and evidence limits are recorded beside the predicate. Off-grid and exact lines retain full-box admission. This observation applies only at the physical body bottom with no intervening reservation; note bands and shortened column regions retain the whole grid cell, and so does a line that a wrap exclusion overlaps. In compatibility mode 15 a wrap exclusion beside the line leaves the allowance too: Windows Word 16.0.20625 line1 L1b and line2 L2a controls (20pt grid, 16.5pt left, a square float beside a trailing empty Noto Sans 9pt or Times New Roman 11pt mark or a one-word text line, float inside the body or ending 0.5pt inside it, paragraph-, margin- or page-relative) keep the line on the page, while the same mode-14 controls move it; a mode-14 float that starts exactly at the body bottom still lies beside the line\'s cell and moves it (line2 028 and 030: a square or topAndBottom float whose top is the 776.7pt body bottom moves the following 760.2pt grid line to the next page, while the wrapNone control 032 keeps it). In mode 15 a snapped automatic single grid line also meets floats with its centred content box rather than its whole cell: a square or topAndBottom float that reaches only the line\'s trailing grid leading neither narrows nor pushes it (Windows Word line2 and line3 controls: the float\'s own anchor line and the following line, 9pt Noto Sans on a 20pt grid, float tops 1-3pt above a cell bottom leave the line, 4pt above push it); leading above the content box is unmeasured and still counts. A wrap exclusion elsewhere on the page leaves the allowance: Windows Word 16.0.20527 controls (mode 14, 20pt lines grid, 16.5pt left for a trailing empty mark) keep the mark on the page with a square-wrapped float higher on the page (one or two empty marks) and with a wrapNone float, and move it to the next page when the square float lies beside the mark (16.5 and 17.5pt left) or when only 16.0pt is left. Evidence: issue #1674 / PR #1796 controls; issue #2099.',
+  description: 'Windows Word 16.0 build 20430 admits a centered text box inside a 20pt line-grid cell when the natural box ends inside the body, even when the cell overhangs the bottom margin. A later-positioned caption whose natural box crosses the body bottom moves to the next page. These inside/outside observations support content-box admission, not baseline-only admission or a fixed overhang tolerance. ECMA-376 §§17.6.5 and 17.3.1.32 define grid participation, not this page-edge rule. trr3 family D further observes the same page boundary for 11pt MS Mincho empty marks and single-character paragraphs on a 16.4pt grid (modes 14/15, lines/linesAndChars, zero/one preceding empty mark): 15pt moves and 15.5pt stays. Empty marks carry the equivalent metric-only allowance through word-trailing-empty-mark-baseline-admission. The natural box is centred in the line\'s whole grid allocation, automatic multiples included, so the line needs (advance + natural line) / 2 above the bottom: Windows Word 16.0.20625 page-fit controls (42 page starts each, about 1pt apart; pitches 12, 15.6, 18, 20 and 24pt; automatic 1.0, 1.15, 1.5 and 2.0; Calibri 11 and 20pt, Times New Roman 12pt, MS Mincho 10.5pt; modes 14 and 15; one-line paragraphs and one long paragraph; lines and linesAndChars) end every page at that line, while the natural line, the whole cell and the whole advance each miss pages. The same holds in a two-column section, for trailing empty marks, and at a body bottom that a tall footer raised. An authored atLeast minimum remains charged (one control, 25pt on an 18pt grid, let half of the 18pt cell\'s own leading hang; other minima are unmeasured), and so do multiples of positioned lines. Paint on the line does not change it: controls of the same kind (Calibri 11pt at 1.5 on a 24pt grid, 20 page starts each) with paragraph shading, a single underline, a box border around the run of paragraphs, or a tab end all 80 pages at that line too (the whole cell misses 25 of them). Highlight, run shading, strike, tab leaders, bar tabs and between borders, and a numbering label with its tab, are taken as those are, not measured. The allowance is a positive whitelist: a paragraph\'s own bottom border, run borders, emphasis marks, ruby, fields, objects and unknown retained content retain the full cell (ruby measured only as following another rule). The issue #2099 restriction removes grid-leading relief only for whole source paragraphs with no placements on any acquired line (break-only/empty-line-only, bookmarks allowed), retaining full-box admission. Placements include text, tabs, anchor hosts, resources and drawings. Mixed paragraphs are unmeasured and keep v0.89 behaviour, including blank candidate prefixes and blank-only continuations after earlier placements; the trr3 family C counterexamples and evidence limits are recorded beside the predicate. Off-grid and exact lines retain full-box admission. This observation applies only at the physical body bottom, or the one a tall footer raised, with no note on the page; note bands and shortened column regions retain the whole grid cell, and so does a line that a wrap exclusion overlaps. In compatibility mode 15 a wrap exclusion beside the line leaves the allowance too: Windows Word 16.0.20625 line1 L1b and line2 L2a controls (20pt grid, 16.5pt left, a square float beside a trailing empty Noto Sans 9pt or Times New Roman 11pt mark or a one-word text line, float inside the body or ending 0.5pt inside it, paragraph-, margin- or page-relative) keep the line on the page, while the same mode-14 controls move it; a mode-14 float that starts exactly at the body bottom still lies beside the line\'s cell and moves it (line2 028 and 030: a square or topAndBottom float whose top is the 776.7pt body bottom moves the following 760.2pt grid line to the next page, while the wrapNone control 032 keeps it). In mode 15 a snapped automatic single grid line also meets floats with its centred content box rather than its whole cell: a square or topAndBottom float that reaches only the line\'s trailing grid leading neither narrows nor pushes it (Windows Word line2 and line3 controls: the float\'s own anchor line and the following line, 9pt Noto Sans on a 20pt grid, float tops 1-3pt above a cell bottom leave the line, 4pt above push it); leading above the content box is unmeasured and still counts. A wrap exclusion elsewhere on the page leaves the allowance: Windows Word 16.0.20527 controls (mode 14, 20pt lines grid, 16.5pt left for a trailing empty mark) keep the mark on the page with a square-wrapped float higher on the page (one or two empty marks) and with a wrapNone float, and move it to the next page when the square float lies beside the mark (16.5 and 17.5pt left) or when only 16.0pt is left. Evidence: issue #1674 / PR #1796 controls; issue #2099.',
 });
 
 // Positive paint whitelist for the bounded plain-caption observation. Unknown
-// retained properties fail closed: adding a decoration must not silently widen
-// this compatibility rule. Geometry, source ownership and ordinary glyph paint
-// are safe. §17.3.2.4 requires run borders; their retained geometry surrounds
-// the full allocated cell. Shading, underline/strike/emphasis, ruby, fields,
-// tabs and objects are outside the evidence.
+// retained properties fail closed: adding a property must not silently widen
+// this compatibility rule. Geometry, source ownership, glyph paint, tabs and
+// paint that takes no height (shading, highlight, underline, strike, side and
+// between borders, bar tabs) are safe. Run borders (§17.3.2.4), emphasis marks,
+// ruby, fields and objects may take height and are outside the evidence.
 const GRID_PLAIN_PARAGRAPH_KEYS = new Set([
   'kind', 'id', 'source', 'flowDomainId', 'ordinaryFlow', 'sectionFlowOwnership',
   'flowBounds', 'inkBounds', 'clipBounds', 'advancePt', 'diagnostics',
   'paragraphId', 'styleId', 'bookmarkStarts', 'spacing', 'contextualSpacing', 'additiveParagraphGap',
   'lines', 'resources', 'events', 'exclusions', 'cellContainmentBounds', 'anchorCollisions',
   'anchorFrames',
-  'continuation',
+  'continuation', 'shading',
   // A tbLrV line strip paints as a tbRl strip (word-section-tblrv-line-strip);
   // its reflection does not move ink across the strip's block edges.
   'lineFrame',
 ]);
 const GRID_PLAIN_LINE_KEYS = new Set([
   'range', 'bounds', 'baselinePt', 'advancePt', 'gridAfterLeadingPt', 'pageEdgeOverhangPt',
-  'pageEdgeOverhangNoteFreeBottomOnly', 'placements', 'wrapBounds', 'wrapFragments', 'justificationExpansionPt',
+  'pageEdgeOverhangNoteFreeBottomOnly', 'placements', 'barTabRules', 'wrapBounds', 'wrapFragments', 'justificationExpansionPt',
 ]);
 const GRID_PLAIN_TEXT_KEYS = new Set([
   'kind', 'text', 'optionalHyphenGlyph', 'semanticSlotSpans', 'sourceRunIndex',
@@ -321,7 +321,7 @@ const GRID_PLAIN_TEXT_KEYS = new Set([
   'fontWeight', 'fontStyle', 'direction', 'writingMode', 'characterSpacingPt',
   'characterScale', 'fitText', 'kerning', 'ownedTrailingSlackPt', 'hyperlink',
   // The colours of runs that share the piece: glyph paint, as `color`.
-  'paintSpans',
+  'paintSpans', 'highlight', 'highlightFragments', 'background', 'decorations',
   // Position data for readers of the piece's geometry, not paint.
   'kashidaInsertions',
 ]);
@@ -333,7 +333,7 @@ const GRID_PLAIN_GLYPH_KEYS = new Set([
   'sourceMapping', 'inkBounds', 'blockAxisInkBounds', 'naturalAdvancePt', 'joinedPieces',
 ]);
 const GRID_PLAIN_TYPOGRAPHY_KEYS = new Set([
-  'caps', 'smallCaps', 'strike', 'doubleStrike', 'verticalAlign', 'positionPt', 'emphasis',
+  'caps', 'smallCaps', 'strike', 'doubleStrike', 'underline', 'verticalAlign', 'positionPt', 'emphasis',
 ]);
 
 function wordGridLineHasPlainPaint(paragraph: ParagraphLayout, line: LineLayout): boolean {
@@ -356,25 +356,23 @@ function wordGridLineHasPlainPaint(paragraph: ParagraphLayout, line: LineLayout)
   // not establish automatic grid pitch, caret-to-line geometry or other faces.
   return Object.entries(paragraph).every(([key, value]) => value === undefined
     || GRID_PLAIN_PARAGRAPH_KEYS.has(key)
-    || (['borders', 'drawings', 'textBoxes'].includes(key)
-      && Array.isArray(value) && value.length === 0))
-    && paragraph.lines.every(candidate => (candidate.barTabRules?.length ?? 0) === 0)
+    || (['drawings', 'textBoxes'].includes(key)
+      && Array.isArray(value) && value.length === 0)
+    // A bottom border lies below the whole cell, where the paragraph ends.
+    || (key === 'borders' && paragraph.borders.every(border => border.edge !== 'bottom')))
     && Object.entries(line).every(([key, value]) => value === undefined
-      || GRID_PLAIN_LINE_KEYS.has(key)
-      || (key === 'barTabRules' && Array.isArray(value) && value.length === 0))
-    && line.placements.every(placement => placement.kind === 'text'
+      || GRID_PLAIN_LINE_KEYS.has(key))
+    && line.placements.every(placement => placement.kind === 'tab' || placement.kind === 'text'
       && Object.entries(placement).every(([key, value]) => value === undefined
         || GRID_PLAIN_TEXT_KEYS.has(key)
         || ((key === 'paintOps' || key === 'basePaintOps') && Array.isArray(value)
           && value.every(operation => Object.keys(operation).every(name => GRID_PLAIN_GLYPH_KEYS.has(name))))
-        || (key === 'role' && value === 'content')
+        || (key === 'role' && (value === 'content' || value === 'numbering-marker'))
         || (key === 'sourceRuns' && placement.sourceRuns?.every(owner =>
           owner.role === undefined && owner.dependency === undefined))
-        || (key === 'decorations' && placement.decorations.length === 0)
         || (key === 'unsupportedGeometry' && placement.unsupportedGeometry?.length === 0)
         || (key === 'typography' && placement.typography
           && Object.keys(placement.typography).every(name => GRID_PLAIN_TYPOGRAPHY_KEYS.has(name))
-          && !placement.typography.strike && !placement.typography.doubleStrike
           && placement.typography.verticalAlign.status === 'missing'
           && placement.typography.positionPt.status === 'missing'
           && placement.typography.emphasis.status === 'missing')));
@@ -401,8 +399,8 @@ export function wordGridLeadingWrapExclusionOverlaps(
 /** Omit only eligible blank terminal grid leading, preserving paragraph trailing extents
  * and all retained placement/paint geometry. Applies to complete and continuing
  * fragments; earlier lines still consume their full grid cells. The caller
- * supplies a physical body bottom only when the active region reaches it
- * without a footer, committed note band or column-balancing reservation. */
+ * supplies a body bottom only when the active region reaches it without a
+ * committed note band or column-balancing reservation. */
 export function wordGridLineAdmissionExtentPt(
   paragraph: ParagraphLayout,
   wholeParagraphHasPlacements: boolean,
@@ -428,8 +426,6 @@ export function wordGridLineAdmissionExtentPt(
     paragraph, lastLine.bounds.yPt,
     Math.max(unreservedBodyBottomPt, lastLine.bounds.yPt + lastLine.bounds.heightPt),
   )) return logicalLineBoxExtentPt;
-  // Authored paragraph paint also disables gridAfterLeadingPt at acquisition,
-  // before continuation/keep-next slicing can remove a top/bottom/between edge.
   if (!lastLine || !wordGridLineHasPlainPaint(paragraph, lastLine)) {
     return logicalLineBoxExtentPt;
   }
@@ -496,7 +492,7 @@ export const WORD_AUTO_MULTIPLE_LINE_PAGE_FIT = defineCompatibilityRule({
     version: 'Microsoft 365 (16.0.20625)',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.1.33 defines an automatic line spacing (lineRule auto) as a multiple of the single line but not which part of the line must fit above the bottom of the text area. Word keeps the last line of a page when its single line (the line top plus the single line height) ends at or above the body bottom; the extra space of a multiple above 1, which lies below the text, may hang past the bottom margin, and the next line starts the next page. Evidence: Windows Word controls, Letter, 1 in margins, 42 sections whose bottom margin grows by 1 pt, the first page of each counted, Calibri 11 pt (single line 13.43 pt): at 1.15, 1.5, 2.0 and 3.0 the last line kept is the one whose top plus single line ends at or above the body bottom (1.5: line top 696.4 pt, single end 709.8 pt, kept with the body bottom at 710 pt and moved at 709 pt; 3.0: line top 676.3 pt, kept at 690 pt, moved at 689 pt); a compressed multiple (0.8) needs its whole advance, as before; compatibility mode 14 equals mode 15; a multi-line paragraph, with widow control off and on, has the same thresholds for the page\'s last line; 12 pt space after on every paragraph needs no room at the page bottom; East Asian faces whose single line includes leading split above and below (MS Mincho 10.5 pt, single 13.65 pt; Yu Gothic 10.5 pt, 17.57 pt) at 1.5 need that whole single line. A footer taller than the bottom margin raises the body bottom, and the same rule holds there: Windows Word 16.0.20625 controls whose footer distance grows by 1 pt over 42 sections (reservation 0 to 36 pt), Calibri 11 pt at 1.5, 2.0 and 3.0, at 2.0 also in compatibility mode 14 and for one long paragraph, keep on all 210 first pages exactly the lines whose top plus single line ends at or above the raised bottom (the whole line would miss 98 of them). So does a column of a two-column section at the physical bottom (2.0, 42 of 42 pages; the whole line would miss 24). Covered: lines of ordinary main-body paragraphs (not framed, not in a table cell, text box or note) in horizontal sections that define no document grid (a paragraph that does not snap to its section\'s grid is not covered either), at the body bottom, physical or raised by the footer, of the page where the line lands (a fresh page whose bottom is not yet known is judged by the whole line), under automatic multiples above 1, without ruby, inline pictures or uniformly raised or lowered text. Kept on the earlier path (the whole line must fit): a page with a footnote area (including the notes the line itself brings), where Word needs the whole line too (42 of 42 sections at 2.0 above a one-line note and its separator); and, unmeasured, a column that a balanced section ends above the body bottom, table cells, vertical writing, frames, empty paragraphs (at an unreserved bottom WORD_TRAILING_EMPTY_MARK_BASELINE_ADMISSION), ruby lines, and lines snapped to a document grid (on an 18 pt lines grid an automatic 1.5 line of 27 pt was kept with about 20.6 pt of it inside the body, neither its single nor its whole line).',
+  description: 'ECMA-376 §17.3.1.33 defines an automatic line spacing (lineRule auto) as a multiple of the single line but not which part of the line must fit above the bottom of the text area. Word keeps the last line of a page when its single line (the line top plus the single line height) ends at or above the body bottom; the extra space of a multiple above 1, which lies below the text, may hang past the bottom margin, and the next line starts the next page. Evidence: Windows Word controls, Letter, 1 in margins, 42 sections whose bottom margin grows by 1 pt, the first page of each counted, Calibri 11 pt (single line 13.43 pt): at 1.15, 1.5, 2.0 and 3.0 the last line kept is the one whose top plus single line ends at or above the body bottom (1.5: line top 696.4 pt, single end 709.8 pt, kept with the body bottom at 710 pt and moved at 709 pt; 3.0: line top 676.3 pt, kept at 690 pt, moved at 689 pt); a compressed multiple (0.8) needs its whole advance, as before; compatibility mode 14 equals mode 15; a multi-line paragraph, with widow control off and on, has the same thresholds for the page\'s last line; 12 pt space after on every paragraph needs no room at the page bottom; East Asian faces whose single line includes leading split above and below (MS Mincho 10.5 pt, single 13.65 pt; Yu Gothic 10.5 pt, 17.57 pt) at 1.5 need that whole single line. A footer taller than the bottom margin raises the body bottom, and the same rule holds there: Windows Word 16.0.20625 controls whose footer distance grows by 1 pt over 42 sections (reservation 0 to 36 pt), Calibri 11 pt at 1.5, 2.0 and 3.0, at 2.0 also in compatibility mode 14 and for one long paragraph, keep on all 210 first pages exactly the lines whose top plus single line ends at or above the raised bottom (the whole line would miss 98 of them). So does a column of a two-column section at the physical bottom (2.0, 42 of 42 pages; the whole line would miss 24). Covered: lines of ordinary main-body paragraphs (not framed, not in a table cell, text box or note) in horizontal sections that define no document grid (a paragraph that does not snap to its section\'s grid is not covered either), at the body bottom, physical or raised by the footer, of the page where the line lands (a fresh page whose bottom is not yet known is judged by the whole line), under automatic multiples above 1, without ruby, inline pictures or uniformly raised or lowered text. Kept on the earlier path (the whole line must fit): a page with a footnote area (including the notes the line itself brings), where Word needs the whole line too (42 of 42 sections at 2.0 above a one-line note and its separator); and, unmeasured, a column that a balanced section ends above the body bottom, table cells, vertical writing, frames, empty paragraphs (at an unreserved bottom WORD_TRAILING_EMPTY_MARK_BASELINE_ADMISSION), ruby lines, and lines snapped to a document grid (WORD_GRID_LINE_CONTENT_FIT_ADMISSION).',
 });
 
 /** The page-edge overhang of a fragment's last line (or empty paragraph's

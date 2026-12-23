@@ -799,9 +799,8 @@ export interface LineLayout {
   readonly bounds: LayoutRect;
   readonly baselinePt: number;
   readonly advancePt: number;
-  /** Trailing grid leading eligible for plain-paragraph page-edge admission.
-   * Authored paragraph decorations disable it before continuation slicing;
-   * only whitelisted plain text paint can use it at unreserved body boundaries.
+  /** Trailing grid leading eligible for page-edge admission. Only whitelisted
+   * line content can use it, at unreserved body boundaries.
    * Placement and paint always retain the full advance. */
   readonly gridAfterLeadingPt?: number;
   /** Trailing part of the advance that a page or column bottom may cut

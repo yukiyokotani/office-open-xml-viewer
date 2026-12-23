@@ -4847,6 +4847,8 @@ function* paginateBodyPassSteps(
             && (reserve?.bottom ?? 0) > 0 && !reserve?.noteLift
             && activeBlockEndPt(state) === state.flow.pageContentEndBlockPt
             && state.footnoteReservePt === 0);
+        // WORD_GRID_LINE_CONTENT_FIT_ADMISSION is measured at both edges too.
+        const gridLineBodyBottomPt = noteFreeBodyBottom ? activeBlockEndPt(state) : undefined;
         // WORD_KEEP_NEXT_SPLIT: the keep set does not fit here, and moves
         // unless this paragraph, its last member that can be cut, is.
         let keepNextCut = false;
@@ -5082,7 +5084,7 @@ function* paginateBodyPassSteps(
           const terminalGridAdmissionPt = terminalGridParagraph
             ? wordGridLineAdmissionExtentPt(terminalGridParagraph,
               terminalWholeParagraphHasPlacements, terminalLeadExtentPt,
-              unreservedBodyBottomPt, keepSetReservePt,
+              gridLineBodyBottomPt, keepSetReservePt,
               compat.gridEdgeBesideFloatKeepsRelief)
             : terminalLeadExtentPt;
           // A completing kept fragment: the selector's vertical final-line admission.
@@ -5351,7 +5353,7 @@ function* paginateBodyPassSteps(
               keepLines: block.keepLines,
                 widowControl: block.widowControl,
                 authoredSpaceAfterPt: block.spaceAfterPt,
-                ...(unreservedBodyBottomPt === undefined ? {} : { unreservedBodyBottomPt }),
+                ...(gridLineBodyBottomPt === undefined ? {} : { unreservedBodyBottomPt: gridLineBodyBottomPt }),
                 ...(noteFreeBodyBottom ? { noteFreeBodyBottom } : {}),
                 writingMode: activeRegion(state).writingMode,
               ...(anchorLineBreak === undefined ? {} : { lineEndLimit: anchorLineBreak }),
