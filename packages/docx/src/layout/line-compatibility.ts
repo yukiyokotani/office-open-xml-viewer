@@ -548,6 +548,11 @@ export const WORD_NUMBERING_MARKER_FIRST_LINE_UNION = defineCompatibilityRule({
  * Wingdings, Courier New and Arial markers at 6/12/20pt; auto 1.15/1.5, with
  * atLeast/exact 18pt counterexamples. A marker can raise the first ascent,
  * but its descent does not increase the step to the continuation/successor.
+ * Mode 11, which a Word 97-2003 document has, follows (2026-12-23): the same
+ * list in modes 11 and 12 has equal baselines in 36 cases, Arial 10pt and
+ * Times New Roman 12pt bodies with no marker or Symbol 10/20pt, Wingdings
+ * 14pt and Courier New 12/16pt ones, auto 1/1.15 and atLeast 18pt. No marker
+ * descent, up to that of the 16pt one, moves the second line of an item.
  * This extends the earlier mode-15 observation, not an ECMA line-box formula.
  * The caller retains eligibility: only mode 15 admits floats and atLeast;
  * legacy atLeast participation remains unsupported despite the new controls.
