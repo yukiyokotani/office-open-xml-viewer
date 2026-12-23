@@ -72,10 +72,12 @@ pub(super) fn build(
             do_not_expand_shift_return: Some(settings.do_not_expand_shift_return),
             character_spacing_control: settings.character_spacing_control.map(str::to_string),
             compatibility_mode: Some(11),
+            east_asian_default_font: facts.formatting.east_asian_default_font,
             ..DocumentSettings::default()
         },
         None => DocumentSettings {
             compatibility_mode: Some(11),
+            east_asian_default_font: facts.formatting.east_asian_default_font,
             ..DocumentSettings::default()
         },
     });

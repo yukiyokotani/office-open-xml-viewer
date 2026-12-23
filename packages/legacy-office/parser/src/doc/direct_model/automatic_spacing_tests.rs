@@ -278,3 +278,28 @@ fn dop_compatibility_settings_reach_canonical_document_without_neighbor_bit_alia
     assert_eq!(absent.default_tab_stop, None);
     assert_eq!(absent.adjust_line_height_in_table, None);
 }
+
+#[test]
+fn the_default_east_asian_font_is_one_by_its_character_set() {
+    let source = base("default font\r");
+    let cfb = CompoundFile::open(&source).unwrap();
+    let word = cfb.stream("WordDocument").unwrap();
+    let table = cfb.stream("0Table").unwrap();
+    let at = |field: usize| u32::from_le_bytes(word[field..field + 4].try_into().unwrap()) as usize;
+    for (character_set, expected) in [(0, false), (0x80, true), (0x86, true), (0xa1, false)] {
+        let mut table = table.clone();
+        // Stshif ftcFE selects the first font; its chs follows the
+        // record size, ffid and the weight.
+        table[at(0xa2) + 16..at(0xa2) + 18].fill(0);
+        table[at(0x112) + 4 + 1 + 3] = character_set;
+        let doc = document(&build_scoped_cfb(&[
+            ("WordDocument", word.clone()),
+            ("0Table", table),
+        ]));
+        assert_eq!(
+            doc.settings.unwrap().east_asian_default_font,
+            expected,
+            "chs {character_set:#x}"
+        );
+    }
+}

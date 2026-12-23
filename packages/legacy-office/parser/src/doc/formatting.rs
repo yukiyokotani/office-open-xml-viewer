@@ -106,6 +106,9 @@ pub struct Formatting<'a> {
     fonts: Vec<String>,
     /// Names of the fonts whose FFN states the symbol character set.
     symbol_fonts: Vec<String>,
+    /// The default East Asian font of the style sheet (MS-DOC 2.9.274
+    /// Stshif ftcFE) states an East Asian character set.
+    pub(in crate::doc) east_asian_default_font: bool,
     defaults: Properties,
     styles: Vec<Option<Style<'a>>>,
     paragraph_cache: BTreeMap<(usize, Option<TableFormattingKey>), Properties>,
@@ -151,8 +154,11 @@ impl<'a> Formatting<'a> {
     }
 
     pub fn read(word: &'a [u8], table: &'a [u8], data: &'a [u8]) -> Result<Self, String> {
-        let (fonts, symbol_fonts) = read_fonts(fkp::table_part(word, table, 0x112)?)?;
+        let (fonts, symbol_fonts, east_asian_fonts) =
+            read_fonts(fkp::table_part(word, table, 0x112)?)?;
         let (defaults, styles) = read_styles(fkp::table_part(word, table, 0xa2)?)?;
+        let east_asian_default_font =
+            defaults.fonts[1].is_some_and(|font| east_asian_fonts.contains(&font));
         let characters = Index::read(word, table, Kind::Character)?;
         let paragraphs = Index::read(word, table, Kind::Paragraph)?;
         let missing_tables =
@@ -162,6 +168,7 @@ impl<'a> Formatting<'a> {
             paragraphs,
             fonts,
             symbol_fonts,
+            east_asian_default_font,
             defaults,
             styles,
             paragraph_cache: BTreeMap::new(),
@@ -1056,10 +1063,16 @@ impl<'a> Formatting<'a> {
 
 /// MS-DOC 2.9.82 FFN chs of the symbol character set (SYMBOL_CHARSET).
 const SYMBOL_CHARSET: u8 = 2;
+/// FFN chs of Japanese, Korean, Simplified and Traditional Chinese.
+const EAST_ASIAN_CHARSETS: [u8; 4] = [0x80, 0x81, 0x86, 0x88];
 
-fn read_fonts(bytes: &[u8]) -> Result<(Vec<String>, Vec<String>), String> {
+/// The font names, the names of the symbol fonts and the indices of the fonts
+/// with an East Asian character set.
+type Fonts = (Vec<String>, Vec<String>, Vec<usize>);
+
+fn read_fonts(bytes: &[u8]) -> Result<Fonts, String> {
     if bytes.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(Fonts::default());
     }
     let count = u16_at(bytes, 0)? as usize;
     if count > 0x7ff0 || u16_at(bytes, 2)? != 0 {
@@ -1068,7 +1081,8 @@ fn read_fonts(bytes: &[u8]) -> Result<(Vec<String>, Vec<String>), String> {
     let mut offset = 4;
     let mut fonts = Vec::with_capacity(count);
     let mut symbol_fonts = Vec::new();
-    for _ in 0..count {
+    let mut east_asian_fonts = Vec::new();
+    for index in 0..count {
         let size = *bytes
             .get(offset)
             .ok_or_else(|| unsupported("truncated Word font record"))? as usize;
@@ -1106,10 +1120,13 @@ fn read_fonts(bytes: &[u8]) -> Result<(Vec<String>, Vec<String>), String> {
         if font[3] == SYMBOL_CHARSET && !name.is_empty() {
             symbol_fonts.push(name.clone());
         }
+        if EAST_ASIAN_CHARSETS.contains(&font[3]) {
+            east_asian_fonts.push(index);
+        }
         fonts.push(name);
         offset += size;
     }
-    Ok((fonts, symbol_fonts))
+    Ok((fonts, symbol_fonts, east_asian_fonts))
 }
 
 /// The NUL-terminated UTF-16LE string that starts at code unit `start` of an
@@ -1317,6 +1334,7 @@ mod tests {
             paragraphs: Index::default(),
             fonts: vec![],
             symbol_fonts: vec![],
+            east_asian_default_font: false,
             defaults: Properties::default(),
             styles: vec![],
             paragraph_cache: BTreeMap::new(),
