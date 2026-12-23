@@ -4566,7 +4566,7 @@ function textPlanSegment(
   if (verticalCells && verticalGlyphMeasurement
     && condensedSpacingMayFloor(segment, characterGrid, 1)) {
     const planned = verticalGlyphMeasurement.planRun({
-        turned: symbolTextTurns(segment.symbolFontText, segment.text),
+      turned: symbolTextTurns(segment.symbolFontText, segment.text),
       text: segment.text,
       font: canvasFontString(
         projected.fontRoute,
