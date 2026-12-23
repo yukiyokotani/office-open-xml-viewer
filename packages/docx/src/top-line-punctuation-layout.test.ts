@@ -207,8 +207,9 @@ describe('topLinePunct through the parser and layout', () => {
     expect(markStart(paragraph(fitted))).toEqual({ xPt: 0, line: 0 });
   });
 
-  it('leaves a run with any authored character spacing alone', () => {
-    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:spacing w:val="0"/>')))).toEqual({ xPt: 0, line: 0 });
+  it('gives half of the spaced cell where the run has character spacing', () => {
+    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:spacing w:val="0"/>')))).toEqual({ xPt: -5, line: 0 });
+    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:spacing w:val="40"/>')))).toEqual({ xPt: -6, line: 0 });
   });
 
   it('gives kinsoku retraction no half cell beside a float', () => {

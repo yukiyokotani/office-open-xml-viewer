@@ -1161,12 +1161,14 @@ export const WORD_TOP_LINE_COMPRESSED_PUNCTUATION: ReadonlySet<string> = new Set
  * {@link WORD_TOP_LINE_PUNCTUATION_COMPRESSION}. */
 export function wordTopLinePunctuationInScope(input: Readonly<{
   story: string;
-  nested: boolean;
+  /** Content of a header or footer, text boxes and tables in it included. */
+  headerFooter: boolean;
   framed: boolean;
   rtl: boolean;
   horizontal: boolean;
   grid: 'none' | 'lines' | 'linesAndChars' | 'snapToChars';
-  tabs: boolean;
+  /** The paragraph holds a positional tab (§17.3.3.23). */
+  positionalTabs: boolean;
   /** The paragraph holds field result text: a simple field, or a complex
    * field's result (or part of one). */
   fields: boolean;
@@ -1177,8 +1179,9 @@ export function wordTopLinePunctuationInScope(input: Readonly<{
    * highKashida), whose line fit reserves room for kashida. */
   kashida: boolean;
 }>): boolean {
-  return input.story === 'body' && !input.nested && !input.framed && !input.rtl && input.horizontal
-    && input.grid !== 'snapToChars' && !input.tabs && !input.fields && !input.sourceExcluded
+  return (input.story === 'body' || input.story === 'textbox') && !input.headerFooter
+    && !input.framed && !input.rtl && input.horizontal
+    && input.grid !== 'snapToChars' && !input.positionalTabs && !input.fields && !input.sourceExcluded
     && !input.kashida;
 }
 

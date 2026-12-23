@@ -9454,25 +9454,18 @@ fn resolve_numbering_marker(
 /// scope leaves out (`DocParagraph::top_line_punct_source_excluded`), wherever
 /// it sits among the paragraph's runs (a field result, a hyperlink, a content
 /// control, a revision):
-/// - a tab the renderer can lay out: `w:tab` or `w:ptab` (§17.3.3.32,
-///   §17.3.3.23), or a U+0009 in `w:t` or `w:delText` (deleted text is laid
-///   out when tracked changes are shown);
+/// - a positional tab: `w:ptab` (§17.3.3.23);
 /// - field result text: a simple field (`w:fldSimple`, §17.16.19) or any part
 ///   of a complex field (`w:fldChar`, §17.16.18), whose cached result runs the
 ///   layout does not keep apart from ordinary runs.
 ///
-/// Tab stops (`w:pPr/w:tabs/w:tab`) and the paragraphs of text boxes, drawings
-/// and embedded objects are not the paragraph's content.
+/// The paragraphs of text boxes, drawings and embedded objects are not the
+/// paragraph's content.
 fn paragraph_source_excludes_top_line_punct(node: roxmltree::Node) -> bool {
     let mut stack: Vec<roxmltree::Node> = node.children().filter(|n| n.is_element()).collect();
     while let Some(item) = stack.pop() {
         match item.tag_name().name() {
-            "tab" | "ptab" | "fldSimple" | "fldChar" => return true,
-            "t" | "delText" => {
-                if item.text().is_some_and(|text| text.contains('\t')) {
-                    return true;
-                }
-            }
+            "ptab" | "fldSimple" | "fldChar" => return true,
             "pPr" | "rPr" | "drawing" | "pict" | "object" | "AlternateContent" | "txbxContent" => {}
             _ => stack.extend(item.children().filter(|n| n.is_element())),
         }
@@ -26713,7 +26706,7 @@ mod rtl_tests {
                 <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
                 <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>"#
             ),
-            vec![true, false, true, false, true, true, true, true, true, true, false]
+            vec![true, false, true, false, false, false, true, true, true, true, false]
         );
     }
 
