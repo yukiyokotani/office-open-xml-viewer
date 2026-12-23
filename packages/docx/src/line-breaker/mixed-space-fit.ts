@@ -511,8 +511,13 @@ export function performMarkMixedSpacesCompressed(operationState: PassOperationSt
  * advance still exceeds the band (a kinsoku retraction may have shortened it),
  * write each space-bearing segment once, and reset for the next line. */
 export function performSettleMixedSpaces(operationState: PassOperationState): void {
-  const { breakerState, availW, characterGrid } = operationState;
-  if (breakerState.mixedSpace.compressed) {
+  const { breakerState, availW, characterGrid, baseRtl, widthPolicy } = operationState;
+  // A closing mark that hangs past the band was placed without the gaps: they
+  // take its overflow where they can take all of it.
+  const hanging = !breakerState.mixedSpace.compressed && breakerState.mixedSpaceEnabled
+    && breakerState.mixedSpace.eastAsianItems > 0 && breakerState.currentWidth > availW()
+    && !baseRtl && widthPolicy === 'bounded' && characterGrid?.type !== 'snapToChars';
+  if (breakerState.mixedSpace.compressed || hanging) {
     const line = summaryLine(breakerState.mixedSpace);
     // Finalization walks the line once; every gap is written exactly once.
     const gaps = breakerState.mixedSpace.contributions.flatMap((contribution) => {
@@ -549,7 +554,7 @@ export function performSettleMixedSpaces(operationState: PassOperationState): vo
       : [];
     const autoSpaceCapacity = autoSpaceGaps.reduce((sum, gap) => sum + gap.autoSpaceCapacity, 0);
     const reduction = Math.min(needed, spaceCapacity + autoSpaceCapacity);
-    if (reduction > 0) {
+    if (reduction > 0 && !(hanging && reduction < needed)) {
       // Every gap gives up the same share of its own room; with U+0020 alone
       // that is the same amount per space.
       const spaceReduction = autoSpaceCapacity > 0

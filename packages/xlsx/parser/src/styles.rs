@@ -16,11 +16,13 @@ use ooxml_common::retained_package::FormatPackage;
 /// unchanged, while a larger `<fonts>[0]` widens them.
 pub(crate) type DefaultFont = (Option<String>, Option<f64>, bool, bool, DefaultFontData);
 
-/// `<fonts>[0]`'s `<family val>` and `<charset val>` (§18.8.18).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `<fonts>[0]`'s `<family val>` and `<charset val>` (§18.8.18), and its
+/// `<scheme val>` (§18.8.35).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DefaultFontData {
     pub(crate) family: Option<u8>,
     pub(crate) charset: Option<u8>,
+    pub(crate) scheme: Option<String>,
 }
 
 fn parse_default_font(doc: &roxmltree::Document) -> DefaultFont {
@@ -43,9 +45,15 @@ fn parse_default_font(doc: &roxmltree::Document) -> DefaultFont {
                     "sz" => sz = child.attribute("val").and_then(|s| s.parse().ok()),
                     "b" => bold = parse_st_on_off(&child),
                     "i" => italic = parse_st_on_off(&child),
-                    // Parsed exactly as the cell font's `<family>`/`<charset>`.
+                    // Parsed exactly as the cell font's own elements.
                     "family" => data.family = child.attribute("val").and_then(|v| v.parse().ok()),
                     "charset" => data.charset = child.attribute("val").and_then(|v| v.parse().ok()),
+                    "scheme" => {
+                        data.scheme = child
+                            .attribute("val")
+                            .filter(|value| matches!(*value, "major" | "minor"))
+                            .map(str::to_owned);
+                    }
                     _ => {}
                 }
             }
@@ -923,10 +931,10 @@ mod strict_namespace_tests {
     }
 
     #[test]
-    fn default_font_keeps_its_family_and_charset() {
+    fn default_font_keeps_its_family_charset_and_scheme() {
         let xml = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
           <fonts count="1">
-            <font><sz val="10"/><name val="Courier New"/><family val="3"/><charset val="134"/></font>
+            <font><sz val="10"/><name val="Courier New"/><family val="3"/><charset val="134"/><scheme val="minor"/></font>
           </fonts>
         </styleSheet>"#;
         let doc = roxmltree::Document::parse(xml).unwrap();
@@ -934,7 +942,8 @@ mod strict_namespace_tests {
             parse_default_font(&doc).4,
             DefaultFontData {
                 family: Some(3),
-                charset: Some(134)
+                charset: Some(134),
+                scheme: Some("minor".into()),
             }
         );
     }

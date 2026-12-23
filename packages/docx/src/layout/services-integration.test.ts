@@ -770,7 +770,7 @@ describe('production layout service integration', () => {
     expect(services.text.shape({
       text: 'x', fontSizePt: 10, fonts: { ascii: 'Roman Face' },
     }).spans[0]?.font.route).toMatchObject({
-      familyList: expect.stringMatching(/^"Roman Face", "Noto Serif", serif(, |$)/),
+      familyList: expect.stringMatching(/^"Roman Face", "Noto Serif", "Times New Roman", serif(, |$)/),
       scope: 'native',
     });
   });
@@ -791,7 +791,7 @@ describe('production layout service integration', () => {
     }).spans.map((span) => [span.text, span.font.route.familyList] as const);
     const before = (list: string, family: string) => list.indexOf(`"${family}"`) < list.indexOf(', serif');
     for (const [, list] of spans('Ab')) {
-      expect(list.startsWith('"Latin Face", "Noto Serif", serif, ')).toBe(true);
+      expect(list.startsWith('"Latin Face", "Noto Serif", "Times New Roman", serif, ')).toBe(true);
       expect(before(list, 'Noto Serif JP')).toBe(false);
       expect(before(list, 'Noto Sans Arabic')).toBe(false);
     }

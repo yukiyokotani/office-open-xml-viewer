@@ -58,9 +58,9 @@ describe('a cell font naming no face', () => {
     expect(painted).toMatch(/monospace$/u);
   });
 
-  it('keeps the generic chain when the workbook names no default face', () => {
+  it('takes the sans class when the workbook names no default face', () => {
     const painted = drawnFont(sheet({}), styles([font(null), font(null)]), 'unnamed');
-    expect(painted).toMatch(/px sans-serif, "Noto Sans", /u);
+    expect(painted).toMatch(/px "Arial", sans-serif, "Noto Sans", /u);
   });
 });
 

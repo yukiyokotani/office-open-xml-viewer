@@ -969,7 +969,8 @@ describe('table intrinsic content widths', () => {
     // Symbols are letters of a word, unless w:hint gives them the East Asian font.
     expect([least('○○○○、丙'), least('AB○○'), least('αβγ')]).toEqual([5, 4, 3]);
     hint = 'eastAsia';
-    expect([least('○○○○、丙'), least('AB○○'), least('αβγ'), least('甲乙1234、丙'), least('①②③④')]).toEqual([2, 2, 1, 5, 1]);
+    // Hinted letters stay a word where no East Asian language is known.
+    expect([least('○○○○、丙'), least('AB○○'), least('αβγ'), least('甲乙1234、丙'), least('①②③④')]).toEqual([2, 2, 3, 5, 1]);
     hint = undefined;
     expect([least('\u{20bb7}\u{20bb7}\u{20bb7}'), least('AB\u{20bb7}')]).toEqual([1, 2]);
     // The part before an optional hyphen shows the hyphen.
