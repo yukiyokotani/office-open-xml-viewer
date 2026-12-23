@@ -207,7 +207,8 @@ export async function renderMetafileToBitmap(
   }
   const { width, height } = metafileTarget(bytes, options);
   // The caller may reuse or transfer its buffer as soon as this call returns.
-  const file = bytes.slice();
+  // `bytes.slice()` is no copy of a Node Buffer: it shares the memory.
+  const file = new Uint8Array(bytes);
   // The players ask through these faces whether an installed symbol font draws
   // a code (`symbolCodeCoverage`), as they do in documents. Without them the
   // question is decided on metrics that a face without the code can pass, and

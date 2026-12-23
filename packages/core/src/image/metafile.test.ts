@@ -194,7 +194,8 @@ describe('renderMetafileToBitmap with a font set', () => {
       constructor() { canvases += 1; }
       getContext() { return null; }
     });
-    for (const file of [placeable([0, 0, 1440, 720], 1440), emf([0, 0, 2540, 1270])]) {
+    const files = [placeable([0, 0, 1440, 720], 1440), emf([0, 0, 2540, 1270])];
+    for (const file of [...files, ...files.map((bytes) => Buffer.from(bytes))]) {
       canvases = 0;
       const drawn = renderMetafileToBitmap(file);
       file.fill(0);
