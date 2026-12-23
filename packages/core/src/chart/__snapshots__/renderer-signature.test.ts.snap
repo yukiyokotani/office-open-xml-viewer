@@ -289,6 +289,10 @@ set font=16.2px sans-serif
 set font=10px sans-serif
 set font=16.2px sans-serif
 set font=10px sans-serif
+set font=16.2px sans-serif
+set font=10px sans-serif
+set font=16.2px sans-serif
+set font=10px sans-serif
 set font=11px sans-serif
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
@@ -808,6 +812,8 @@ restore
 save
 set font=11px sans-serif
 restore
+set font=16.2px sans-serif
+set font=11px sans-serif
 set font=1000px sans-serif
 set font=11px sans-serif
 save
@@ -816,6 +822,8 @@ set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set fillStyle=#333
 fillText "Horizontal" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
+set font=16.2px sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set textBaseline=middle
 set font=11px sans-serif
 set fillStyle=#555
@@ -2530,6 +2538,10 @@ set textAlign=center
 set fillStyle=#333
 fillText "XY" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
+set font=16.2px sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=16.2px sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=16.2px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=16.2px sans-serif

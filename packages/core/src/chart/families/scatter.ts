@@ -4,7 +4,7 @@ import type { ChartDisplayUnits, ChartModel, ChartRect, ChartSeries } from '../.
 
 import { axisTitleFontPx, computeChartFrame, chartLegendBands, chartTextFontSizePx } from '../layout.js';
 import { planNumericValueAxis, finiteDataExtent } from '../axis-scale.js';
-import type { NumericValueAxisPlan } from '../axis-scale.js';
+import type { HorizontalTickLabels, NumericValueAxisPlan } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine } from '../axis-style.js';
 
 import { indexChartPlotGroups } from '../plot-groups.js';
@@ -17,7 +17,7 @@ import {
   primaryAxisTitleExtents, tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx,
 } from '../shared/axis.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx, horizontalTickLabels } from '../shared/axis.js';
 import { forEachErrorBarEndpoint, drawSecondaryValueAxis, secondaryAxisSpace, secondaryLabelLinePt } from '../shared/secondary-axis.js';
 import type { SecondaryAxisScale } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
@@ -213,6 +213,15 @@ export function renderScatterChart(
   const secondaryXGapPx = tickLabelGapPx(secondaryXBox, secondaryXFontPx, 'below', ptToPx, 0);
   const secondaryXLabelBandH = secondaryX && secondaryXBox && !secondaryX.hidden && secondaryX.tickLabelPos !== 'none'
     ? tickLabelBandPx(secondaryXGapPx, secondaryXBox.height * secondaryXFontPx, ptToPx) : 0;
+  const formatXTick = (value: number): string => formatAxisTickWithUnits(value, chart.catAxisFormatCode, chart.date1904,
+    chart.catAxisDisplayUnits, chartFormatSections(chart, 'catAxisFormat'), chart.regionalFormat);
+  const formatSecondaryXTick = (value: number): string => secondaryX
+    ? formatAxisTickWithUnits(value, secondaryX.formatCode, chart.date1904,
+      secondaryX.displayUnits, chartFormatSections(secondaryX), chart.regionalFormat) : '';
+  const xTickLabels = xLabelBandH > 0
+    ? horizontalTickLabels(ctx, chart, 'cat', xAxLabelFontPx, ptToPx, formatXTick) : undefined;
+  const secondaryXTickLabels = secondaryX && secondaryXLabelBandH > 0
+    ? horizontalTickLabels(ctx, chart, secondaryX, secondaryXFontPx, ptToPx, formatSecondaryXTick) : undefined;
   // Value tick labels with authored breaks (a number format containing a line
   // feed) stack lines: Y labels are centred on their ticks (the top label
   // rises half its extra lines), bottom X labels hang downward and top
@@ -227,6 +236,7 @@ export function renderScatterChart(
     majorUnit: number | null | undefined,
     logBase: number | null | undefined,
     reversed: boolean,
+    xTickLabels?: HorizontalTickLabels,
   ) => planNumericValueAxis({
     dataMin: explicitMin ?? extent.min,
     dataMax: explicitMax ?? extent.max,
@@ -234,7 +244,7 @@ export function renderScatterChart(
     explicitMax,
     axisLenPt: Math.max(1, axisLenPx / ptToPx),
     axisOrientation,
-    labelLinePt: axisOrientation === 'vertical' ? yLabelLineH / ptToPx : undefined,
+    labelLinePt: axisOrientation === 'vertical' ? yLabelLineH / ptToPx : xTickLabels,
     majorUnit,
     minorUnit: null,
     needMinor: false,
@@ -250,6 +260,7 @@ export function renderScatterChart(
     chart.catAxisMin ?? (textBubbleOrdinalMax == null ? null : 0),
     chart.catAxisMax ?? textBubbleOrdinalMax,
     w * 0.7, 'horizontal', chart.catAxisMajorUnit, chart.catAxisLogBase, catAxisReversed(chart),
+    xTickLabels,
   );
   // The label band moves with labels at the far edge (top, or right for the Y
   // axis). A visible secondary axis already owns that edge, so an axis there
@@ -278,7 +289,7 @@ export function renderScatterChart(
   const yLabels = yLabelLineH > 0
     ? primaryYProvisional.majorTicks.map(value => formatPrimaryValueAxisTick(chart, value, false)) : [];
   const xLabels = xLabelBandH > 0
-    ? primaryXProvisional.majorTicks.map(value => formatAxisTickWithUnits(value, chart.catAxisFormatCode, chart.date1904, chart.catAxisDisplayUnits, chartFormatSections(chart, 'catAxisFormat'), chart.regionalFormat))
+    ? primaryXProvisional.majorTicks.map(formatXTick)
     : [];
   const primaryYLabelExtraH = authoredExtraLinesHeight(yLabels, axisLabelLineHeightPx(yAxLabelFontPx));
   const primaryXLabelExtraH = authoredExtraLinesHeight(xLabels, axisLabelLineHeightPx(xAxLabelFontPx));
@@ -286,8 +297,8 @@ export function renderScatterChart(
     ? authoredExtraLinesHeight(
       provisionalPlan(
         secondaryExtent.x, secondaryX.min, secondaryX.max, w * 0.7, 'horizontal',
-        secondaryX.majorUnit, secondaryX.logBase, secondaryX.orientation === 'maxMin',
-      ).majorTicks.map(value => formatAxisTickWithUnits(value, secondaryX.formatCode, chart.date1904, secondaryX.displayUnits, chartFormatSections(secondaryX), chart.regionalFormat)),
+        secondaryX.majorUnit, secondaryX.logBase, secondaryX.orientation === 'maxMin', secondaryXTickLabels,
+      ).majorTicks.map(formatSecondaryXTick),
       axisLabelLineHeightPx(secondaryXFontPx),
     )
     : 0;
@@ -386,6 +397,7 @@ export function renderScatterChart(
     explicitMax: chart.catAxisMax ?? textBubbleOrdinalMax,
     axisLenPt: pw / ptToPx,
     axisOrientation: 'horizontal',
+    labelLinePt: xTickLabels,
     majorUnit: chart.catAxisMajorUnit,
     minorUnit: chart.catAxisMinorUnit,
     needMinor: xNeedsMinor,
@@ -403,6 +415,7 @@ export function renderScatterChart(
         explicitMax: secondaryX.max,
         axisLenPt: pw / ptToPx,
         axisOrientation: 'horizontal',
+        labelLinePt: secondaryXTickLabels,
         majorUnit: secondaryX.majorUnit,
         minorUnit: secondaryX.minorUnit,
         needMinor: secondaryX.minorGridlines === true
@@ -581,7 +594,7 @@ export function renderScatterChart(
       if (labelPos !== 'none') {
         drawCategoryTickLabel(
           ctx,
-          formatAxisTickWithUnits(v, chart.catAxisFormatCode, chart.date1904, chart.catAxisDisplayUnits, chartFormatSections(chart, 'catAxisFormat'), chart.regionalFormat),
+          formatXTick(v),
           gx, labelRuleY, tickGap, xLabelsAbove, 0, xLabelBox, tickFontPx,
         );
       }
@@ -681,7 +694,7 @@ export function renderScatterChart(
       if (secondaryX.tickLabelPos !== 'none') {
         drawCategoryTickLabel(
           ctx,
-          formatAxisTickWithUnits(value, secondaryX.formatCode, chart.date1904, secondaryX.displayUnits, chartFormatSections(secondaryX), chart.regionalFormat),
+          formatSecondaryXTick(value),
           sx, py0, secondaryXGapPx, true, 0, secondaryXBox, fontPx,
         );
       }

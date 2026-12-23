@@ -295,3 +295,29 @@ describe('labels beyond the axis range (§21.2.2.180)', () => {
     expect(shown(labelled('clusteredBar', [values], 'outEnd', range), values)).toEqual([-40, -50, -60]);
   });
 });
+
+describe('unit of a horizontal axis with labels', () => {
+  const auto = { valMin: null, valMax: null } as Partial<ChartModel>;
+  const secondary = (formatCode: string) => ({
+    ...auto, secondaryCatAxis: { formatCode, hidden: false, position: 't' },
+    secondaryValAxis: { hidden: false, position: 'r' },
+  });
+  it.each([
+    ['horizontal bars', (formatCode: string) => chart('clusteredBarH', [series()], { ...auto, valAxisFormatCode: formatCode })],
+    ['the X axis of a scatter chart', (formatCode: string) => chart('scatter', [series({
+      categories: ['0', '20', '45', '70', '95'],
+    })], { ...auto, catAxisFormatCode: formatCode })],
+    ['the second X axis of a scatter chart', (formatCode: string) => chart('scatter', [
+      series({ categories: ['1', '2', '3', '4', '5'] }),
+      series({ categories: ['0', '20', '45', '70', '95'], useSecondaryAxis: true }),
+    ], secondary(formatCode) as unknown as Partial<ChartModel>)],
+  ])('depends on the width of the labels of %s', (_name, make) => {
+    const ticks = (formatCode: string, pattern: RegExp): Text[] => render(make(formatCode)).texts
+      .filter(({ text }) => pattern.test(text)).sort((a, b) => a.x - b.x);
+    const narrow = ticks('0"x"', /^\d+x$/), wide = ticks('0.00000000"x"', /^\d+\.0{8}x$/);
+    expect(narrow.map(({ text }) => parseFloat(text))).toEqual([0, 20, 40, 60, 80, 100]);
+    expect(wide.map(({ text }) => parseFloat(text))).toEqual([0, 50, 100]);
+    // The labels are centred on their ticks.
+    expect(wide[2].x - wide[1].x).toBeGreaterThanOrEqual(wide[2].text.length * 6);
+  });
+});

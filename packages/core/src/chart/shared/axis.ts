@@ -14,7 +14,7 @@ import type { ChartExStyle } from './chartex-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
-import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
+import { automaticPercentMajorUnit, planNumericValueAxis, type HorizontalTickLabels } from '../axis-scale.js';
 import { clamp, dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily, textLineBox } from './fonts.js';
 import type { TextLineBox } from './fonts.js';
@@ -235,6 +235,19 @@ export function tickLabelWidthsPx(
   const widths = labels.map(label => measureAuthoredTextWidth(ctx, label));
   ctx.font = previous;
   return widths;
+}
+
+/** The labels of a horizontal axis for the choice of its unit. */
+export function horizontalTickLabels(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, axis: 'cat' | 'val' | AxisLabelFont,
+  fontPx: number, ptToPx: number, format: (value: number) => string,
+): HorizontalTickLabels {
+  return {
+    fontPt: fontPx / ptToPx,
+    widthPt: values => Math.max(
+      0, ...tickLabelWidthsPx(ctx, chart, axis, fontPx, values.map(format)),
+    ) / ptToPx,
+  };
 }
 
 /** Tick labels and axis title on one side of an automatic classic 2-D plot. */
@@ -1085,7 +1098,7 @@ export function planValueAxis(
   percentStacked = false,
   axisOrientation: 'vertical' | 'horizontal' = 'vertical',
   percentExtent: readonly [number, number] = [0, 0],
-  labelLinePt?: number,
+  labelLinePt?: number | HorizontalTickLabels,
 ): ValueAxisPlan {
   const reversed = valAxisReversed(chart);
   const logBase = chart.valAxisLogBase;
