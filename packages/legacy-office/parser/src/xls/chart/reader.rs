@@ -530,8 +530,8 @@ pub(crate) fn read(
             id::POS => {
                 if let Some(legend) = stack.last_mut().and_then(|b| b.legend.as_mut()) {
                     let sides = record.data.get(4..20).unwrap_or_default();
-                    for side in sides.chunks_exact(4) {
-                        legend.checksum ^= u32::from_le_bytes([side[0], side[1], side[2], side[3]]);
+                    for side in sides.as_chunks::<4>().0 {
+                        legend.checksum ^= u32::from_le_bytes(*side);
                     }
                 }
             }
