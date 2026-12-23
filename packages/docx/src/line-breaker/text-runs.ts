@@ -529,7 +529,7 @@ export function splitByEastAsia(text: string): { text: string; ea: boolean }[] {
  * separator like `-` is ES, NOT CS, and W4's ES clause is EN-only — these run
  * digits are AN — so a hyphen still splits, preserving the date case.) Splitting
  * a decimal sent "1234.56" through the RTL segment reorder and drew it "56.1234".
- * Word splits at a slash, which UAX#9 counts as a CS too (WORD_RTL_DIGITS).
+ * A slash, which UAX#9 counts as a CS too, splits (WORD_RTL_DIGITS).
  */
 export function splitDigitGroups(text: string): string[] {
   const isEuDigit = (c: number) => c >= 0x30 && c <= 0x39;
