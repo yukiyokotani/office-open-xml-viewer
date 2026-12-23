@@ -250,6 +250,11 @@ describe('the category axis with trendline periods', () => {
     expect(end.trends[0][1].x).toBeCloseTo(end.at('E').x + slotWidth(end), 6);
     const start = render(chart('line', [series({ backward: 1 }, { values: [null, 45, 60, 25, 70] })]));
     expect(start.trends[0][0].x).toBeCloseTo(start.at('A').x - slotWidth(start), 6);
+    for (const trendlineType of ['exp', 'log', 'power', 'poly']) {
+      const curve = render(chart('line', [series({ trendlineType, forward: 1 }, { values: [null, 45, 60, 25, null] })]));
+      expect(curve.trends[0][0].x).toBeCloseTo(curve.at('A').x, 6);
+      expect(curve.trends[0].at(-1)!.x).toBeCloseTo(curve.at('E').x + slotWidth(curve), 6);
+    }
   });
 
   it('counts a blank that is plotted as zero', () => {
