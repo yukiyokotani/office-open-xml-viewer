@@ -528,8 +528,9 @@ interface Texts { chars: number; longest: number; special: number; wild: number;
  * computing it takes apart from kept results, and what it depends on. */
 interface Cost extends Texts {
   rows: number; cols: number; height: number; units: number; inputs: Input[];
-  /** For a reference: all cells it is while the rule moves, and how often. */
-  swept?: { rect: CellRect; times: number };
+  /** For a reference: all cells it is while the rule moves, those its first
+   *  column is, and how often. */
+  swept?: { rect: CellRect; first: CellRect; times: number };
 }
 
 const literal = (v: EvalScalar): Texts => {
@@ -552,9 +553,12 @@ const readsAll = (v: EvalScalar, blanks: boolean, several: boolean) => (
   (typeof v === 'string' && /^[<>]|[*?]/u.test(v))
     || (blanks && (v === '' || (several && (typeof v === 'string' ? parseNumericText(v) : v || 0) === 0))));
 
-/** A part of the sheet: its cells, how many hold a value, and their texts. As
- *  criteria: how many `readsAll`, and how many different ones and values. */
-interface Facts extends Texts { cells: number; filled: number; read: number; kinds: number; values: number }
+/** A part of the sheet: its cells, how many hold a value, their texts, and the
+ *  most values and characters in one column of it. As criteria: how many
+ *  `readsAll`, and how many different ones and values. */
+interface Facts extends Texts {
+  cells: number; filled: number; tallest: number; fullest: number; read: number; kinds: number; values: number;
+}
 
 const partOf = ({ r1, c1, r2, c2 }: CellRect, ctx: SheetCtx): EvalArray => (
   new EvalArray(r2 - r1 + 1, c2 - c1 + 1, 0, undefined, { columns: gridOf(ctx).columns, top: r1, left: c1 }));
@@ -566,7 +570,7 @@ function factsOf(rect: CellRect, ctx: SheetCtx, ...criteria: [] | [blanks: boole
   let all = facts.get(key);
   if (all) return all;
   const cells = Math.max(0, Math.min(rect.r2, grid!.lastRow + 1) - rect.r1 + 1) * (rect.c2 - rect.c1 + 1);
-  facts.set(key, all = { ...NO_TEXT, cells, filled: 0, read: 0, kinds: 0, values: 0 });
+  facts.set(key, all = { ...NO_TEXT, cells, filled: 0, tallest: 0, fullest: 0, read: 0, kinds: 0, values: 0 });
   const [blanks, several] = criteria;
   const different = new Set<EvalScalar>();
   const add = (v: EvalScalar) => {
@@ -586,8 +590,11 @@ function factsOf(rect: CellRect, ctx: SheetCtx, ...criteria: [] | [blanks: boole
     all.kinds += reads;
   };
   partOf(rect, ctx).eachColumn(({ values }, _, from, to) => {
+    const { chars } = all;
     all.filled += to - from;
     for (let i = from; i < to; i++) add(values[i]!);
+    all.tallest = Math.max(all.tallest, to - from);
+    all.fullest = Math.max(all.fullest, all.chars - chars);
   });
   // The blanks are a value too.
   const { read } = all;
@@ -655,7 +662,8 @@ function measureReference(n: FormulaNode, estimate: Estimate, named: boolean, co
   const { chars, longest, special, wild, long } = factsOf(rect, sheet);
   // While the range moves by as many rows as it has, it leaves a cell behind.
   const share = Math.min(rows, cost.rows) * Math.min(cols, cost.cols) / (rows * cols * sizeOf(cost));
-  return { ...cost, chars: Math.min(chars * share, longest), longest, special: Math.min(1, special * share), wild, long, swept: { rect, times: rows * cols } };
+  const swept = { rect, first: { ...rect, c2: last.c1 < first.c1 ? rect.c2 : last.c1 }, times: rows * cols };
+  return { ...cost, chars: Math.min(chars * share, longest), longest, special: Math.min(1, special * share), wild, long, swept };
 }
 
 /** The units of a function that selects cells by criteria or looks one up, for
@@ -669,14 +677,15 @@ function selection(
   const several = name.endsWith('IFS');
   // The range of a criterion stands before it, and that of a lookup value behind.
   const areaOf = (c: number) => parts[c ? c - 1 : 1]!;
-  /** Of a scan. A lookup reads one row, or the filled cells of one column and
-   *  those 20 halvings of it meet; the others are unsupported for a larger area. */
+  /** Of a scan. A lookup reads one row, or the filled cells of the first column
+   *  of its area and those 20 halvings of it meet; the others are unsupported
+   *  for a larger area. */
   const all = criteria.reduce((sum, c) => {
-    const { rows, cols, chars, longest, swept } = areaOf(c);
-    const line = lookup && swept ? factsOf({ ...swept.rect, c2: swept.rect.c1 }, sheet) : undefined;
-    const size = lookup ? Math.max(Math.min(rows, line ? line.filled + 20 : rows), cols) : rows * cols;
+    const { rows, cols, chars, swept } = areaOf(c);
+    const line = lookup && swept ? factsOf(swept.first, sheet) : undefined;
+    const size = lookup ? Math.max(Math.min(rows, line ? line.tallest + 20 : rows), cols) : rows * cols;
     if (!lookup && size > MAX_AREA_CELLS) return sum;
-    const text = { ...areaOf(c), chars: Math.max(chars, line?.filled ? Math.min(longest, line.chars / line.filled) : 0) };
+    const text = { ...areaOf(c), chars: Math.max(chars, line?.tallest ? line.fullest / line.tallest : 0) };
     return sum + scan(size, 8, text) + size * text.chars * Math.min(MAX_CRITERIA_TEXT, parts[c]!.wild) / 8;
   }, 0);
   // Only an exact match in a column uses its index.

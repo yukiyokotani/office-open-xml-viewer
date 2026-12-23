@@ -342,6 +342,31 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     }
   });
 
+  it('charges a lookup in a moving column for the fullest one it reaches', () => {
+    // A to C: sizes with a wildcard character, checked against the lists in E, F and G, of which the first is short.
+    const compiled = (formula: string, right = 3) => {
+      const cells = new Map<string, Cell>();
+      const add = (row: number, col: number, v: Raw) => cells.set(`${row}:${col}`, { row, col, styleIndex: 0, value: cellValue(v) });
+      for (let row = 1; row <= 5000; row++) {
+        for (let col = 1; col <= 3; col++) add(row, col, `${100 + row * col % 997}*${row % 50}`);
+        if (row <= 20) add(row, 5, `L${row}`);
+        for (const col of [6, 7]) add(row, col, `${100 + row * col % 991}*${row % 49}x`);
+        add(row, 8, row);
+      }
+      const at = sheetContext({ cellIndex: cells, definedNames: new Map() });
+      return !(compileRuleFormula(formula, at, [{ top: 2, left: 1, bottom: 5000, right }], true).node instanceof FormulaFailure);
+    };
+    for (const [formula, admitted] of [
+      ['ISNA(MATCH(A2,E:E,0))', false], ['ISNA(MATCH(A2,E$2:E$5000,0))', false], ['ISNA(VLOOKUP(A2,E:F,1,FALSE))', false],
+      // The left edge moves towards a fixed one.
+      ['ISNA(VLOOKUP(A2,E:$G,1,FALSE))', false],
+      // Only the first column of a table is searched.
+      ['ISNA(MATCH($A2,$E:$E,0))', true], ['ISNA(VLOOKUP(A2,$E:$G,1,FALSE))', true], ['ISNA(VLOOKUP($A2,$E:G,1,FALSE))', true],
+    ] as const) expect([formula, compiled(formula)]).toEqual([formula, admitted]);
+    // One column of numbers in order, beside the full lists.
+    expect(compiled('MATCH($H2,$H:$H,1)>0', 1)).toBe(true);
+  });
+
   it('admits a count of a computed text in a whole column', () => {
     const cf = sheet(20_000, (r) => [`n${r % 19_990}`], ['COUNTIF($A:$A,$A2&"")>1'], {}, [BOLD]);
     expect(refused(cf)).toEqual([false]);
