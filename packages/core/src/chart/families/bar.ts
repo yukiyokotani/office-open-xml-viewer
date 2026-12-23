@@ -98,7 +98,7 @@ import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secon
 import { drawChartTitleForLayout, measuredCartesianTitleBand, officeTitleBand } from '../shared/title.js';
 import type { MeasuredTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
-import { categorySlots } from '../category-slots.js';
+import { categorySlotFraction, categorySlots, scatterUsesCategoryAxis } from '../category-slots.js';
 import {
   categoryLabelRoomPx, categoryLabelSkip, flatLabelsBreak, planCategoryLabels, sideCategoryLabelSkip, wrapCategoryLabel,
 } from '../shared/category-label-plan.js';
@@ -841,6 +841,25 @@ function* paintBarChart(
       dataMax = Math.max(dataMax, pair.other.extent[1]);
     }
   }
+  // A scatter group whose axis is deleted is measured on the first value axis,
+  // when that lies in the same direction, and widens its range. The bounds of
+  // the deleted axis do not count (Word, PowerPoint and Excel control exports).
+  // Unmeasured: a percent axis, which keeps the two scales apart.
+  const scatterAxisOnValueAxis = !primaryPercentAxis
+    && (isH ? chart.secondaryCatAxis : chart.secondaryValAxis)?.hidden === true;
+  const scatterXOnValueAxis = isH && scatterAxisOnValueAxis;
+  const scatterYOnValueAxis = !isH && scatterAxisOnValueAxis;
+  const scatterEntries = scatterSeries.map((series, index) => ({ series, index: sourceSeriesIndices.get(series) ?? index }));
+  const scatterLogBases = {
+    x: scatterXOnValueAxis ? chart.valAxisLogBase : chart.secondaryCatAxis?.logBase,
+    y: scatterYOnValueAxis ? chart.valAxisLogBase : chart.secondaryValAxis?.logBase,
+  };
+  const scatterPoints = scatterCoordinates(
+    chart, scatterEntries, false,
+    () => ({ style: chart.scatterStyle ?? 'marker', isBubble: false }),
+    scatterLogBases,
+  );
+  if (scatterAxisOnValueAxis) scatterPoints[isH ? 'x' : 'y'].forEach(includeInRange);
   if (dataMin > dataMax) dataMin = dataMax = 0;
   if (chart.valMax != null) {
     dataMax = primaryPercentAxis ? chart.valMax * 100 : chart.valMax;
@@ -909,13 +928,6 @@ function* paintBarChart(
       if (curve) secondaryCurveValues.push(...curve);
     }
   }
-  const scatterEntries = scatterSeries.map((series, index) => ({ series, index: sourceSeriesIndices.get(series) ?? index }));
-  const scatterLogBases = { x: chart.secondaryCatAxis?.logBase, y: chart.secondaryValAxis?.logBase };
-  const scatterPoints = scatterCoordinates(
-    chart, scatterEntries, false,
-    () => ({ style: chart.scatterStyle ?? 'marker', isBubble: false }),
-    scatterLogBases,
-  );
   // One by one: a cache can hold more values than a call takes arguments.
   if (sec) for (const value of scatterPoints.y) secondaryCurveValues.push(value);
   const scatterOwnsSecondary = chart.series.every(series => !isSecondarySeries(series) || seriesKind(series) === 'scatter');
@@ -3059,8 +3071,11 @@ function* paintBarChart(
       chart,
       scatterEntries,
       false,
-      value => px0 + xScale.fraction(value) * pw,
-      yScale.makeToY(py0, ph),
+      scatterXOnValueAxis ? valX
+        : scatterUsesCategoryAxis(chart, isH)
+          ? value => px0 + categorySlotFraction(slots, value - 1, isCrossBetween(chart), catAxisReversed(chart)) * pw
+          : value => px0 + xScale.fraction(value) * pw,
+      scatterYOnValueAxis ? valY : yScale.makeToY(py0, ph),
       r,
       px0,
       py0,
@@ -3070,7 +3085,7 @@ function* paintBarChart(
       false,
       chart.scatterStyle ?? 'marker',
       { x, y, w, h },
-      yScale,
+      scatterYOnValueAxis ? plan : yScale,
       undefined,
       shapeRotationDeg,
       undefined,

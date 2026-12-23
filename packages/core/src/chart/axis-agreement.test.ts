@@ -289,3 +289,50 @@ describe('a line on a logarithmic axis', () => {
     expect(area.points[1][1]).toBeCloseTo(area.points[0][1], 5);
   });
 });
+
+// PowerPoint, Word and Excel control exports errorbar-range-r1 and -r2.
+describe('a scatter group beside bars whose own axes are deleted', () => {
+  const xs = ['0.15', '0.83', '1.32'];
+  const scene = (direction: string, scatter: object, extra: object = {}) => {
+    const chart = draw(model([
+      { kind: 'bar', direction, series: [{ values: [1, 2, 3] }] },
+      { kind: 'scatter', axis: 'secondary', series: [{ values: [0.5, 1.5, 2.5], categories: xs, showMarker: true, markerSymbol: 'circle', markerFill: RED, ...scatter }] },
+    ], { valAxisHidden: false, secondaryCatAxis: { hidden: true }, secondaryValAxis: { hidden: true, min: null, max: 9 }, ...extra }));
+    return { chart, dots: chart.of('fill', RED).map(({ points }) => points[0]) };
+  };
+  const between = (from: number, to: number, share: number): number => from + (to - from) * share;
+
+  it('shares the value axis of horizontal bars along x and not a range of its own', () => {
+    const errBars = [{ dir: 'x', barType: 'plus', plus: [0, 0, 0.08], minus: [0, 0, 0], noEndCap: true }];
+    const { chart, dots } = scene('bar', { errBars });
+    expect(dots).toHaveLength(3);
+    xs.forEach((x, index) => expect(dots[index][0]).toBeCloseTo(between(chart.at('0').x, chart.at('3').x, Number(x) / 3), 4));
+    expect(chart.at('3.5')).toBeDefined();
+  });
+
+  it('widens that axis with its points, and keeps to stated bounds', () => {
+    expect(scene('bar', { categories: ['40', '50', '60'] }).chart.at('70')).toBeDefined();
+    const { chart, dots } = scene('bar', {}, { valMin: 0, valMax: 1.4 });
+    expect(dots[2][0]).toBeCloseTo(between(chart.at('0').x, chart.at('1.4').x, 1.32 / 1.4), 4);
+  });
+
+  it('shares the value axis of columns along y, and their categories along x', () => {
+    const { chart, dots } = scene('col', { categories: ['1', '2.5', '3'] });
+    [0.5, 1.5, 2.5].forEach((y, index) => expect(dots[index][1]).toBeCloseTo(between(chart.at('0').y, chart.at('3').y, y / 3), 4));
+    const [a, b] = [chart.at('a').x, chart.at('b').x];
+    [1, 2.5, 3].forEach((x, index) => expect(dots[index][0]).toBeCloseTo(between(a, b, x - 1), 4));
+  });
+
+  it('adds empty categories up to the largest x, and leaves out points before the first one', () => {
+    const { chart, dots } = scene('col', { categories: ['0.2', '2', '6'] });
+    expect(dots).toHaveLength(2);
+    expect(dots[1][0]).toBeCloseTo(between(chart.at('a').x, chart.at('b').x, 5), 4);
+    expect(dots[1][0]).toBeLessThan(400);
+  });
+
+  it('keeps stated bounds of the x axis beside columns', () => {
+    const { chart, dots } = scene('col', {}, { secondaryCatAxis: { hidden: true, min: 0, max: 2 } });
+    const pitch = chart.at('b').x - chart.at('a').x;
+    expect(dots[1][0] - dots[0][0]).toBeCloseTo((0.83 - 0.15) / 2 * 3 * pitch, 4);
+  });
+});
