@@ -153,6 +153,18 @@ describe('formatting-only run boundaries are transparent to text acquisition', (
     // the suite ran on a loaded machine.
   }, 30_000);
 
+  it('kerns across runs that differ only in the complex-script size they do not use', () => {
+    const acquireRuns = (runs: DocParagraph['runs']) => {
+      const doc = model({ ...paragraph([], {}, 'left'), runs }, 100, 'paragraph');
+      return geometry(layoutDocument(doc, createLayoutServices(doc, { measureContext: context() })));
+    };
+    const joined = acquireRuns([run('AV')]);
+    expect(joined[0]!.lines[0]!.advance).toBe(18);
+    expect(acquireRuns([run('A'), run('V', { fontSizeCs: 10 })])).toEqual(joined);
+    expect(acquireRuns([run('A', { cs: true, fontSizeCs: 18 }), run('V', { cs: true, fontSizeCs: 9 })]))
+      .not.toEqual(joined);
+  });
+
   it('keeps original source ownership after shaping a sequence', () => {
     const layout = acquire(['A', 'V T', ' i'], 100, 'paragraph');
     const runs = textRunsForPage(layout, 0, { scale: 1 });

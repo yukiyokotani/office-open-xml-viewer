@@ -387,7 +387,7 @@ describe('retained text-frame grouping', () => {
       markerInput,
       {
         authoredFirstIndentPt: numbered.indentFirst,
-        physicalIndentLeftPt: 0,
+        leadingIndentPt: 0,
         tabStops: [],
         defaultTabPt: 36,
       },
@@ -441,7 +441,7 @@ describe('retained text-frame grouping', () => {
     ).numberingMarkerShapeInput!;
     const marker = resolveNumberingMarkerGeometry(framed.numbering!, markerInput, {
       authoredFirstIndentPt: framed.indentFirst,
-      physicalIndentLeftPt: 7,
+      leadingIndentPt: 7,
       tabStops: [],
       defaultTabPt: 36,
     }, service);

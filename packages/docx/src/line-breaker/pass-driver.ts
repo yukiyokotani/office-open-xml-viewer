@@ -375,6 +375,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
 
   const tabFollowingMetrics = (physicalDecimalTab?: LayoutTabSeg): Readonly<{
     totalWidth: number;
+    trailingSpaceWidth: number;
     decimalPrefixWidth?: number;
     physicalDecimalOffset?: number;
   }> => performTabFollowingMetrics(operationState, physicalDecimalTab);

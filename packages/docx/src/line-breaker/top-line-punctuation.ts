@@ -27,16 +27,16 @@ function graphemeSegmenter(): Intl.Segmenter | null {
 /** How many items past a mark are searched for the character after it. */
 const MARK_LOOKAHEAD_ITEMS = 16;
 
-/** The opening mark `seg` starts with, when the mark is in the scope of
+/** The opening mark `seg` holds at `from`, where a line starts, when the mark is in the scope of
  * WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a left-to-right run whose East Asian
  * language, read at the mark's own language range, is one the rule names,
  * and the mark is a grapheme cluster of its own (UAX #29). The character
  * that decides that may lie in a later segment or run: `following` gives the
  * items after `seg`. Where it cannot be read, the mark is not compressed. */
-export function topLineMark(seg: LayoutTextSeg, following: Iterable<LayoutSeg>): string | undefined {
+export function topLineMark(seg: LayoutTextSeg, following: Iterable<LayoutSeg>, from = 0): string | undefined {
   // The line starts at its first inked grapheme: zero-width controls before
   // the mark draw nothing (isTopLineInkless).
-  const start = leadingZeroWidthControls(seg.text);
+  const start = from + leadingZeroWidthControls(from === 0 ? seg.text : seg.text.slice(from));
   if (seg.topLinePunct !== true || seg.rtl === true
     || !WORD_TOP_LINE_COMPRESSED_PUNCTUATION.has(seg.text.charAt(start))) return undefined;
   const range = seg.languageRanges === undefined ? undefined : segmentPunctuationRange(seg, start);
@@ -106,7 +106,7 @@ export interface TopLineAllowanceContext {
   readonly scale: number;
 }
 
-/** The half cell a line led by `head` gains: half the advance of its mark,
+/** The half cell a line led by `head` (its text from `from` on) gains: half the advance of its mark,
  * or 0 where {@link topLineAllowanceAvailable} refuses it.
  *
  * On a linesAndChars grid (§17.6.5) the controls measured only marks whose
@@ -117,9 +117,10 @@ export function topLineAllowance(
   head: LayoutSeg,
   following: Iterable<LayoutSeg>,
   context: TopLineAllowanceContext,
+  from = 0,
 ): number {
   if (!('text' in head) || !topLineAllowanceAvailable(context.wrapCtx)) return 0;
-  const mark = topLineMark(head, following);
+  const mark = topLineMark(head, following, from);
   if (mark === undefined) return 0;
   const advance = context.strAdvance(head, mark);
   const grid = context.characterGrid;

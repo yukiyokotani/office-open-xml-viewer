@@ -271,7 +271,8 @@ mod tests {
         .expect("chart parses");
 
         assert_eq!(chart.series[0].color.as_deref(), Some("ED7D31"));
-        assert_eq!(chart.series[1].color.as_deref(), Some("ED7D31"));
+        // The same accent, 23 % lighter in the second set of six.
+        assert_eq!(chart.series[1].color.as_deref(), Some("F1A78A"));
     }
 
     #[test]
@@ -1283,10 +1284,10 @@ mod tests {
         let groups = (0..MAX_CHART_PLOT_GROUPS)
             .map(|idx| {
                 format!(
-                    r#"<c:barChart><c:barDir val="col"/><c:varyColors val="1"/><c:ser>
+                    r#"<c:pieChart><c:varyColors val="1"/><c:ser>
                   <c:idx val="{idx}"/><c:order val="{idx}"/><c:val><c:numLit>
                   <c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt>
-                  </c:numLit></c:val></c:ser></c:barChart>"#,
+                  </c:numLit></c:val></c:ser></c:pieChart>"#,
                 )
             })
             .collect::<String>();

@@ -1466,7 +1466,7 @@ impl Reader<'_> {
                 }
             }
             budget::tick(1)?;
-            if let Some(labels) = self.data_labels(&chain, data, own_values) {
+            if let Some(labels) = self.data_labels(kind, &chain, data, own_values) {
                 series.series_data_labels = Some(labels);
             }
             // Data points (§11.13): per-point styles and repeats.
@@ -1608,6 +1608,7 @@ impl Reader<'_> {
     /// Series data labels (§20.32-§20.36 chart:data-label-*).
     fn data_labels(
         &self,
+        kind: &str,
         chain: &[&Style],
         data: &mut DataStyles,
         values_address: Option<&str>,
@@ -1660,12 +1661,27 @@ impl Reader<'_> {
         } else {
             Default::default()
         };
+        let position = get(chain, "chart:chart:label-position");
+        // ODF states only whether the text wraps (§20.230). The width is that of
+        // LibreOffice, whose default is not to wrap: four fifths of the radius of
+        // a pie for a label inside its slice, a third of the shorter side of any
+        // other chart. Its PDFs of 229 pies with centred labels break as this
+        // says, but for a few numbers with a unit in parts of the word. Outside
+        // the pie it takes a fifth of the chart's width, the limit of Office. An
+        // automatic place can be either, and that fifth fits more of 229 PDFs.
+        let inside = kind == "doughnut" || matches!(position, Some("center" | "inside"));
+        let width_share = match get(chain, "graphic:fo:wrap-option") {
+            Some("wrap") if inside && matches!(kind, "pie" | "doughnut") => Some(0.8),
+            Some("wrap") if kind == "pie" => None,
+            Some("wrap") => Some(1.0 / 3.0),
+            _ => Some(0.0),
+        };
         Some(ChartSeriesDataLabels {
             show_val,
             show_percent,
             show_cat_name,
             show_ser_name,
-            position: get(chain, "chart:chart:label-position").map(|p| {
+            position: position.map(|p| {
                 match p {
                     "outside" => "outEnd",
                     "inside" => "inEnd",
@@ -1686,6 +1702,7 @@ impl Reader<'_> {
             font_face: font.face,
             separator,
             category_first: true,
+            width_share,
             format_code,
             format_divisors,
             format_locales,
@@ -2214,6 +2231,43 @@ mod tests {
         assert_eq!(labels.percent_format_code.as_deref(), Some("0%"));
         assert_eq!(labels.separator.as_deref(), Some(" "));
         assert!(labels.category_first);
+    }
+
+    #[test]
+    fn wrapped_labels_state_the_width_of_libreoffice() {
+        let share = |class: &str, label: &str, wrap: &str| {
+            let styles = format!(
+                r##"<style:style style:name="s" style:family="chart"><style:chart-properties chart:data-label-number="value" {label}/><style:graphic-properties {wrap}/></style:style>"##
+            );
+            let body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:series chart:style-name="s" chart:values-cell-range-address="S.B1:S.B2"/></chart:plot-area></chart:chart>"##
+            );
+            let model = read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            model.series[0]
+                .series_data_labels
+                .as_ref()
+                .unwrap()
+                .width_share
+        };
+        let [center, inside, outside] = [
+            r#"chart:label-position="center""#,
+            r#"chart:label-position="inside""#,
+            r#"chart:label-position="outside""#,
+        ];
+        let wrap = r#"fo:wrap-option="wrap""#;
+        assert_eq!(share("circle", center, wrap), Some(0.8));
+        assert_eq!(share("circle", inside, wrap), Some(0.8));
+        assert_eq!(share("ring", "", wrap), Some(0.8));
+        assert_eq!(share("bar", outside, wrap), Some(1.0 / 3.0));
+        // The fifth of the chart's width, as in Office.
+        assert_eq!(share("circle", outside, wrap), None);
+        assert_eq!(share("circle", "", wrap), None);
+        for alone in [r#"fo:wrap-option="no-wrap""#, ""] {
+            assert_eq!(share("circle", outside, alone), Some(0.0));
+            assert_eq!(share("bar", center, alone), Some(0.0));
+        }
     }
 
     #[test]

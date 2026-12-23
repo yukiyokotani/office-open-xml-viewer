@@ -656,7 +656,7 @@ export interface ChartPlotGroup {
   barDirection?: string | null;
   scatterStyle?: string | null;
   radarStyle?: string | null;
-  /** Group-local `<c:varyColors>`; point domains must not depend on siblings. */
+  /** `<c:varyColors>` of this group; `chartSeriesVariesByPoint` says when it applies. */
   varyColors?: boolean | null;
   gapWidth?: number | null;
   overlap?: number | null;
@@ -797,8 +797,7 @@ export interface ChartSurfaceBandFormat {
 }
 
 /** Numeric `c:style` dataPoint3D roles resolved in the semantic Surface-band
- * index domain. Pattern palettes are count-independent; Table 5 Fade palettes
- * retain one bounded role for each evidenced 1..48 band count. */
+ * index domain, one for each band count from 1 to 48. `fixed` serves every count. */
 export interface ChartClassicSurfaceBandStyles {
   fixed?: ChartExElementStyle | null;
   byBandCount?: Array<ChartExElementStyle | null> | null;
@@ -1477,8 +1476,8 @@ export interface ChartModel {
    */
   catAxisIsDate?: boolean | null;
   /** The application chooses between a category and a date axis by the data
-   * (`<c:catAx><c:auto val="1">`, §21.2.2.7). Drawn as a category axis; only
-   * the number format of its labels follows the choice. */
+   * (`<c:catAx>` without `<c:auto val="0">`, §21.2.2.7): a date axis where the
+   * categories are dates. */
   catAxisAutoType?: boolean;
   /** `<c:dateAx><c:baseTimeUnit val>` (`days` by schema default). */
   catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;

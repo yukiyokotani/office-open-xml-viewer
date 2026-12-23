@@ -44,6 +44,13 @@
 // lines of it are drawn over the chart edge. Here they keep their space.
 //
 // No legend is limited for the sake of the plot, which may keep no height.
+//
+// A legend with an authored size (`layoutSizedLegend`; 38 charts, Excel and
+// PowerPoint): the entries share one row, with equal gaps between them and at
+// its ends, when the box is wide enough, however low it is. Otherwise as few
+// equal columns as the fewest rows take, over the whole box. Entries wrap at the
+// width of the box. Rows may be a little lower than their text; the last ones
+// are left out only below 5/6 of its height (shown at 0.87, left out at 0.8).
 
 export const OFFICE_LEGEND_PT = {
   rowExtra: 5.9, keyShift: 0.75, textGap: 0.35,
@@ -51,6 +58,7 @@ export const OFFICE_LEGEND_PT = {
   /** Side legends: beside the entries, between them and the plot (with the
    *  `plotMargin` a chart has without a legend), and at the chart edges. */
   sideBand: 12, plotMargin: 11, rightEdge: 10.5, leftEdge: 7.5, sideEnd: 9,
+  /** Also what every column of a side legend with an authored size keeps free. */
   filledInset: 3.2,
   topEdge: 5.8, topRightMargin: 6,
   /** What one row, or several, reserve besides their height. */
@@ -89,10 +97,10 @@ export interface OfficeLegendLayout {
   cells: Array<{ index: number; x: number; y: number; lineH: number; textW: number; lines: string[]; cut: boolean }>;
 }
 
-/** Column count of the rows of top and bottom legends. */
-function columnCount(slots: readonly number[], maxW: number): number {
+/** Column count of rows at most `maxW` wide. */
+function columnCount(slots: readonly number[], maxW: number, inset = 0): number {
   if (slots.reduce((sum, slot) => sum + slot, 0) <= maxW) return slots.length;
-  const columns = Math.max(1, Math.floor(maxW / Math.max(...slots)));
+  const columns = Math.max(1, Math.floor(maxW / (Math.max(...slots) + inset)));
   return Math.ceil(slots.length / Math.ceil(slots.length / columns));
 }
 
@@ -182,4 +190,41 @@ export function layoutOfficeLegend(input: OfficeLegendInput): OfficeLegendLayout
     cells: visible.map((_, index) =>
       cell(index, lefts[index], y + Math.floor(index / columns) * rowH, maxLines)),
   };
+}
+
+/** Lowest row of a legend with an authored size, per height of its text. */
+const OFFICE_LEGEND_LOW_ROW = 5 / 6;
+
+/** Entries of a legend whose size is authored, from the top left corner of its
+ *  box. */
+export function layoutSizedLegend(
+  input: OfficeLegendInput, box: { w: number; h: number },
+): OfficeLegendLayout['cells'] {
+  const { slotW, lineHeights } = input;
+  const entries = lineHeights.map((_, index) => input.breakLines(index, box.w - slotW));
+  if (entries.length === 0) return [];
+  const slots = entries.map(entry => Math.min(box.w, slotW + entry.width));
+  const inset = input.side === 'r' || input.side === 'l'
+    ? OFFICE_LEGEND_PT.filledInset * input.ptToPx : 0;
+  const columns = columnCount(slots, box.w, inset);
+  const lineH = Math.max(...lineHeights);
+  const textH = Math.max(...entries.map((entry, index) =>
+    Math.max(1, entry.lines.length) * lineHeights[index]));
+  const lowest = textH * OFFICE_LEGEND_LOW_ROW;
+  const rows = Math.min(Math.ceil(entries.length / columns), Math.max(1, Math.floor(box.h / lowest)));
+  const maxLines = lowest <= box.h ? Infinity : Math.max(1, Math.floor(box.h / lineH));
+  const rowH = box.h / rows;
+  const visible = slots.slice(0, rows * columns);
+  const columnW = box.w / columns;
+  const lefts = rows > 1
+    ? visible.map((_, index) => index % columns * columnW + Math.max(0, columnW - Math.max(...slots) - inset) / 2)
+    : spread(visible, 0, box.w);
+  const room = rowH - Math.min(textH, maxLines * lineH);
+  // Only the text of a single row stays below the top of a lower box.
+  const above = (rows > 1 ? room : Math.max(0, room)) / 2;
+  return visible.map((slot, index) => ({
+    index, x: lefts[index], y: Math.floor(index / columns) * rowH + above + lineHeights[index] / 2,
+    lineH: lineHeights[index], textW: slot - slotW,
+    lines: entries[index].lines.slice(0, maxLines), cut: entries[index].lines.length > maxLines,
+  }));
 }

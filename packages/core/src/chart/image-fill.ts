@@ -992,7 +992,7 @@ function collectChartMarkerImageFillResult(
         || (label?.showLegendKey ?? series.seriesDataLabels?.showLegendKey)
       );
       if (!hasContent || !classicDataLabelPointIsPainted(
-        chart, series, family, index, scatterHasNumericX, seriesIndex,
+        chart, series, family, index, scatterHasNumericX,
       )) continue;
       const direct = mergeChartLabelBoxes(label?.labelBox, series.seriesDataLabels?.labelBox);
       const usesCalloutRole = chartLabelBoxHasVisiblePaint(direct);
@@ -1019,7 +1019,7 @@ function collectChartMarkerImageFillResult(
       }
     }
     const labelKeyVisible = dataLabelLegendKeyCount(
-      chart, series, family, pointCount, scatterHasNumericX, markerContext, seriesIndex,
+      chart, series, family, pointCount, scatterHasNumericX, markerContext,
     ) > 0;
     const labelOverrides = new Map(
       (series.dataLabelOverrides ?? []).map(label => [label.idx, label]),
@@ -1029,7 +1029,7 @@ function collectChartMarkerImageFillResult(
       return !dataLabelIsDeleted(series.seriesDataLabels, label)
         && (label?.showLegendKey ?? series.seriesDataLabels?.showLegendKey ?? false) === true
         && classicDataLabelPointIsPainted(
-          chart, series, family, pointIndex, scatterHasNumericX, seriesIndex,
+          chart, series, family, pointIndex, scatterHasNumericX,
         );
     };
     const pointDrivenLegend = legendRanges[seriesIndex]?.pointDriven === true;
