@@ -4,10 +4,11 @@
 //! ignores their rgb fields on load (MS-XLS 2.4.3 footnotes <23>/<24>).
 //! Automatic formatting is left unset so the shared renderer applies its
 //! ordinary automatic series colors.
-use super::reader::{Cached, Format, GroupKind, NumberFormat, RawChart};
+use super::reader::{solid_gel_fill, Cached, Format, Group, GroupKind, NumberFormat, RawChart};
 use ooxml_common::chart::{
-    builtin_number_format_code, ChartAxisNumberFormat, ChartDataLabelOverride, ChartModel,
-    ChartPlotGroup, ChartSeries, ChartThreeD, ChartThreeDSeriesAxis,
+    builtin_number_format_code, ChartAxisNumberFormat, ChartDataLabelOverride,
+    ChartDecorationLineStyle, ChartLineGroupDecorations, ChartModel, ChartPlotGroup, ChartSeries,
+    ChartStockBarPaint, ChartStockUpDownBarStyle, ChartThreeD, ChartThreeDSeriesAxis,
 };
 use ooxml_common::color::{parse_color_node, ThemeResolver, TintMode};
 
@@ -307,12 +308,7 @@ fn axis_gridlines(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>)
         for (minor, line) in axis.gridlines.iter().enumerate() {
             let paint = line.map(|line| {
                 let xml = axis.format.shape_xml.get(&(minor as u16 + 1));
-                let format = Format {
-                    line: Some(line),
-                    shape_xml: xml.map(|xml| (0, xml.clone())).into_iter().collect(),
-                    ..Format::default()
-                };
-                paint(&format, palette)
+                paint(&Format::of_line(line, xml), palette)
             });
             let shown = Some(paint.as_ref().is_some_and(|paint| !paint.line_hidden));
             let (color, width, dash) = paint.map_or((None, None, None), |paint| {
@@ -347,6 +343,81 @@ fn axis_gridlines(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>)
             }
         }
     }
+}
+
+/// The paint of high-low lines, up bars and down bars. Unlike other elements,
+/// automatic ones (an empty or missing shape XML) are drawn as their BIFF records
+/// say: Excel's PDFs show the color of GelFrame, and lines of 0.75 pt for the
+/// weight "hairline" and of 1 pt for "narrow". No file shows the other weights.
+fn decoration_paint(format: &Format, palette: &Palette<'_>) -> Paint {
+    let xml = format.shape_xml.get(&0);
+    if let Some(xml) = xml.filter(|xml| !xml.trim().is_empty()) {
+        if let Some(paint) = xml_paint(xml, palette) {
+            return paint;
+        }
+    }
+    let mut paint = biff_paint(format, palette);
+    if paint.fill.is_some() {
+        let gel = format.gel_frame.as_deref();
+        paint.fill = gel.and_then(solid_gel_fill).or(paint.fill);
+    }
+    if paint.line.is_some() {
+        paint.line_width_emu = match format.line {
+            Some([_, _, _, _, _, _, 0xff, 0xff, ..]) => Some(9525),
+            Some([_, _, _, _, _, _, 0, 0, ..]) => Some(12700),
+            _ => None,
+        };
+    }
+    paint
+}
+
+fn is_line(group: &Group) -> bool {
+    matches!(group.kind, GroupKind::Line { .. })
+}
+
+/// The high-low lines and the up and down bars of a line chart group. A stock
+/// chart is such a group in BIFF.
+fn line_group_decorations(
+    group: &Group,
+    group_index: u32,
+    palette: &Palette<'_>,
+) -> Option<ChartLineGroupDecorations> {
+    let hi_low_lines = group.high_low_lines.as_ref().map(|format| {
+        let paint = decoration_paint(format, palette);
+        ChartDecorationLineStyle {
+            color: paint.line,
+            width_emu: paint.line_width_emu,
+            dash: paint.line_dash,
+            hidden: paint.line_hidden.then_some(true),
+            ..Default::default()
+        }
+    });
+    let bar = |format: &Format| {
+        let paint = decoration_paint(format, palette);
+        ChartStockBarPaint {
+            fill_color: paint.fill,
+            fill_hidden: paint.fill_hidden.then_some(true),
+            line_color: paint.line,
+            line_width_emu: paint.line_width_emu,
+            line_dash: paint.line_dash,
+            line_hidden: paint.line_hidden.then_some(true),
+            ..Default::default()
+        }
+    };
+    let up_down_bars = match group.drop_bars.as_slice() {
+        [(gap, up), (_, down)] => Some(ChartStockUpDownBarStyle {
+            gap_width_percent: f64::from(*gap),
+            up: bar(up),
+            down: bar(down),
+        }),
+        _ => None,
+    };
+    (hi_low_lines.is_some() || up_down_bars.is_some()).then_some(ChartLineGroupDecorations {
+        group_index,
+        drop_lines: None,
+        hi_low_lines,
+        up_down_bars,
+    })
 }
 
 /// The line of the value axis of a radar chart, which stands on every spoke. The shared renderer takes
@@ -776,6 +847,10 @@ pub(crate) fn project_bounded(
             category_outer_levels: (!outer_levels.is_empty()).then_some(outer_levels),
             ..ChartSeries::default()
         };
+        model_series.line_group_index = is_line(group).then(|| {
+            let before = raw.groups.iter().take(usize::from(series.group));
+            before.filter(|group| is_line(group)).count() as u32
+        });
         model_series.val_format_code = drop_general(
             palette
                 .part_format(series, 1)
@@ -1206,6 +1281,14 @@ pub(crate) fn project_bounded(
         }
     }
     axis_gridlines(&mut model, raw, palette);
+    let line_groups = raw.groups.iter().filter(|group| is_line(group));
+    let decorations: Vec<_> = (0u32..)
+        .zip(line_groups)
+        .filter_map(|(index, group)| line_group_decorations(group, index, palette))
+        .collect();
+    if !decorations.is_empty() {
+        model.line_group_decorations = Some(decorations);
+    }
     if matches!(primary.kind, GroupKind::Radar { .. }) {
         radar_axis(&mut model, raw, palette);
     }

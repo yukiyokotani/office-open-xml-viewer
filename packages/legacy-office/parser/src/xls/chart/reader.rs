@@ -48,6 +48,7 @@ mod id {
     pub const BEGIN: u16 = 0x1033;
     pub const END: u16 = 0x1034;
     pub const PLOT_AREA: u16 = 0x1035;
+    pub const DROP_BAR: u16 = 0x103d;
     pub const CHART3D: u16 = 0x103a;
     pub const CHART3D_BAR_SHAPE: u16 = 0x105f;
     pub const RADAR: u16 = 0x103e;
@@ -120,6 +121,10 @@ pub(crate) struct Group {
     /// Number formats of the group's default data label texts, by DefaultText
     /// id: 0 for labels without a value or percentage, 1 for labels with one.
     pub label_formats: [Option<NumberFormat>; 2],
+    /// CrtLine.id 1: the high-low lines.
+    pub high_low_lines: Option<Format>,
+    /// DropBar.pcGap and the format of the up bars, then of the down bars.
+    pub drop_bars: Vec<(u16, Format)>,
 }
 
 /// MS-XLS 2.4.46 Chart3d. Keep automatic-height provenance rather than
@@ -163,6 +168,17 @@ fn three_d(data: &[u8]) -> Result<ThreeD, String> {
 pub(crate) struct Legend {
     /// Legend.wType (2.4.152): 0 bottom, 1 corner, 2 top, 3 right, 4 left, 7 not docked.
     pub position: u8,
+}
+
+impl Format {
+    /// The format of a line that shares its block with others.
+    pub fn of_line(line: [u8; 12], xml: Option<&String>) -> Self {
+        Self {
+            line: Some(line),
+            shape_xml: xml.map(|xml| (0, xml.clone())).into_iter().collect(),
+            ..Self::default()
+        }
+    }
 }
 
 /// One chart element's formatting (FRAME / SS / AXS record sets).
@@ -316,6 +332,7 @@ enum Owner {
     AxisParent,
     Axis,
     ChartFormat,
+    DropBar,
     Other,
 }
 
@@ -589,9 +606,19 @@ pub(crate) fn read(
                         legend: None,
                         default_format: None,
                         label_formats: [None; 2],
+                        high_low_lines: None,
+                        drop_bars: Vec::new(),
                     });
                 }
                 pending = Some(Owner::ChartFormat);
+            }
+            id::DROP_BAR => {
+                let gap = u16_at(record.data, 0)?;
+                let group = stack.last_mut().and_then(|b| b.group.as_mut());
+                if let Some(group) = group.filter(|group| group.drop_bars.len() < 2) {
+                    group.drop_bars.push((gap, Format::default()));
+                    pending = Some(Owner::DropBar);
+                }
             }
             id::BAR
             | id::LINE
@@ -1076,14 +1103,39 @@ fn finish_block(
                 chart.axes.push(axis);
             }
         }
+        Owner::DropBar => {
+            let group = stack.last_mut().and_then(|parent| parent.group.as_mut());
+            if let Some(bars) = group.and_then(|group| group.drop_bars.last_mut()) {
+                bars.1 = block.format;
+            }
+        }
         Owner::ChartFormat => {
-            if let Some(group) = block.group.take() {
+            if let Some(mut group) = block.group.take() {
+                let mut kinds = block.records.iter();
+                group.high_low_lines = kinds
+                    .by_ref()
+                    .find(|(kind, data)| *kind == id::CRT_LINE && data.starts_with(&[1, 0]))
+                    .and_then(|_| kinds.next())
+                    .filter(|(kind, _)| *kind == id::LINE_FORMAT)
+                    .and_then(|(_, data)| data.get(..12)?.try_into().ok())
+                    .map(|line| Format::of_line(line, block.format.shape_xml.get(&1)));
                 chart.groups.push(group);
             }
         }
         Owner::AxisParent | Owner::Other => {}
     }
     Ok(())
+}
+
+/// The color of a solid GelFrame fill (MS-ODRAW 2.3.7.1 and 2.3.7.2), of which
+/// AreaFormat holds the nearest palette color.
+pub(super) fn solid_gel_fill(gel_frame: &[u8]) -> Option<String> {
+    let properties = gel_properties(gel_frame).ok()?;
+    let value = |opid| properties.get(&opid).map(|p| p.0);
+    let [red, green, blue, flags] = value(0x181)?.to_le_bytes();
+    // fPaletteIndex, fSchemeIndex and fSysIndex: no RGB value.
+    (value(0x180).unwrap_or(0) == 0 && flags & 0x19 == 0)
+        .then(|| format!("{red:02X}{green:02X}{blue:02X}"))
 }
 
 /// Keep ShapePropsStream XML only when its checksum matches the related
@@ -1163,7 +1215,7 @@ fn verify_shape_xml(block: &mut Block) -> Result<(), String> {
         }
         let fill_scope = match owner {
             Owner::Axis => context == 3,
-            Owner::DataFormat | Owner::Frame | Owner::Other => true,
+            Owner::DataFormat | Owner::Frame | Owner::DropBar | Owner::Other => true,
             _ => false,
         };
         if fill_scope && area_auto == Some(false) {
@@ -1195,9 +1247,11 @@ fn verify_shape_xml(block: &mut Block) -> Result<(), String> {
     Ok(())
 }
 
-fn fill_style(gel_frame: &[u8], output: &mut Vec<u8>) -> Result<(), String> {
+type GelProperties = BTreeMap<u16, (u32, Option<Vec<u8>>)>;
+
+fn gel_properties(gel_frame: &[u8]) -> Result<GelProperties, String> {
     let mut work = 1_000_000usize;
-    let mut properties: BTreeMap<u16, (u32, Option<Vec<u8>>)> = BTreeMap::new();
+    let mut properties = GelProperties::new();
     let mut position = 0usize;
     while position < gel_frame.len() {
         let (record, end) =
@@ -1216,6 +1270,11 @@ fn fill_style(gel_frame: &[u8], output: &mut Vec<u8>) -> Result<(), String> {
         }
         position = end;
     }
+    Ok(properties)
+}
+
+fn fill_style(gel_frame: &[u8], output: &mut Vec<u8>) -> Result<(), String> {
+    let properties = gel_properties(gel_frame)?;
     checksum::fill_style_properties(
         |opid| {
             properties

@@ -1588,3 +1588,57 @@ fn a_range_outside_the_workbook_keeps_its_cached_texts() {
     assert_eq!(model.categories, ["North", "South"]);
     assert_eq!(model.category_levels, None);
 }
+
+/// The records of a line group with bars and lines, as Excel writes them for a
+/// stock chart: up bars, down bars, then `lines` (CrtLine.id and LineFormat).
+fn stock_chart(lines: &[(u16, Vec<u8>)]) -> ooxml_common::chart::ChartModel {
+    let bar = |[red, green, blue]: [u8; 3], icv: u16| {
+        // OfficeArtFOPT with fillType 0 (solid) and fillColor, flag fPaletteRGB.
+        let mut gel = vec![0x23, 0, 0x0b, 0xf0, 12, 0, 0, 0, 0x80, 1, 0, 0, 0, 0];
+        gel.extend([0x81, 1, red, green, blue, 2]);
+        [
+            record(0x103d, u16s(&[120])),
+            record(0x1033, vec![]),
+            record(0x1007, [vec![0; 6], u16s(&[0, 0, 10])].concat()),
+            record(0x100a, area_format(0, icv)),
+            record(0x1066, gel),
+            record(0x1034, vec![]),
+        ]
+    };
+    let mut owned = bar_chart(true, None);
+    let group = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+    owned[group] = record(0x1018, u16s(&[0]));
+    let mut records = [bar([0xf9; 3], 10), bar([0x3f; 3], 10)].concat();
+    for (id, format) in lines {
+        records.extend([record(0x101c, u16s(&[*id])), record(0x1007, format.clone())]);
+    }
+    owned.splice(group + 1..group + 1, records);
+    let raw = read(&as_records(&owned)).unwrap();
+    project(&raw, &palette(), &|_| None).unwrap()
+}
+
+#[test]
+fn a_stock_chart_has_its_high_low_lines_and_its_up_and_down_bars() {
+    // Drop lines (id 0) come first in the group.
+    let high_low = line_format(0, 0, 10);
+    let model = stock_chart(&[(0, line_format(0, 0, 8)), (1, high_low)]);
+    assert_eq!(model.series[0].line_group_index, Some(0));
+    let decorations = model.line_group_decorations.unwrap();
+    assert_eq!(decorations.len(), 1);
+    let lines = decorations[0].hi_low_lines.as_ref().unwrap();
+    assert_eq!(lines.color.as_deref(), Some("FF0000"));
+    assert_eq!(lines.width_emu, Some(9525));
+    let bars = decorations[0].up_down_bars.as_ref().unwrap();
+    assert_eq!(bars.gap_width_percent, 120.0);
+    assert_eq!(bars.up.fill_color.as_deref(), Some("F9F9F9"));
+    assert_eq!(bars.down.fill_color.as_deref(), Some("3F3F3F"));
+    assert_eq!(bars.up.line_color.as_deref(), Some("FF0000"));
+    assert_eq!(bars.up.line_width_emu, Some(12700));
+
+    // Drop lines alone are no high-low lines, and a group of bars has neither.
+    let model = stock_chart(&[(0, line_format(0, 0, 8))]);
+    assert_eq!(model.line_group_decorations.unwrap()[0].hi_low_lines, None);
+    let raw = read(&as_records(&bar_chart(true, None))).unwrap();
+    let model = project(&raw, &palette(), &|_| None).unwrap();
+    assert_eq!(model.line_group_decorations, None);
+}
