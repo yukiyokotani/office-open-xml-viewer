@@ -1605,6 +1605,22 @@ fn bubble_groups_state_whether_their_colors_vary() {
     assert_eq!(group(0, 0), None);
 }
 
+/// Series (2.4.252) sdtX: a lone bubble series over text lists its points.
+#[test]
+fn bubble_series_state_whether_their_horizontal_values_are_text() {
+    let text = |data_type: u8, bubbles: u16| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1003).unwrap();
+        owned[at].1[0] = data_type;
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at] = record(0x101b, u16s(&[100, 1, bubbles]));
+        project_formats(&owned, &|_| None).series[0].bubble_x_source_is_string
+    };
+    assert_eq!(text(3, 1), Some(true));
+    assert_eq!(text(1, 1), Some(false));
+    assert_eq!(text(3, 0), None);
+}
+
 /// DataLabExtContents (2.4.76) rgchSep of the label's Text.
 #[test]
 fn data_labels_take_the_separator_of_their_text() {

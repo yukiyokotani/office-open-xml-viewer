@@ -1205,6 +1205,7 @@ pub(crate) fn project_bounded(
                 .map(str::to_string);
         }
         if matches!(group.kind, GroupKind::Scatter { bubbles: Some(_) }) {
+            model_series.bubble_x_source_is_string = Some(series.text_categories);
             // SerFmt belongs to the series/point SS. Bubble's shading is a
             // marker effect, not Chart3d camera projection (MS-XLS 2.4.251).
             model_series.bubble_3d = series

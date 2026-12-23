@@ -254,6 +254,10 @@ pub(crate) struct NumberFormat {
 pub(crate) struct Series {
     pub name: Option<String>,
     pub group: u16,
+    /// Series (2.4.252) sdtX: the categories or horizontal values are text.
+    /// Only bubbles use it: the values come from the cached cells whatever
+    /// their type.
+    pub text_categories: bool,
     pub series_format: Option<Format>,
     /// DataFormat.iss (2.4.74) of the series, the number of its automatic color.
     /// The specification calls it the plot order, but Excel plots the series in
@@ -760,11 +764,10 @@ pub(crate) fn read(
                 if chart.series.len() >= MAX_SERIES {
                     return Err(crate::rejection::resource("too many chart series"));
                 }
-                // Series (2.4.252) sdtX: the projection takes category values
-                // from the cached cells whatever their type, so only the
-                // record's presence is checked.
-                u16_at(record.data, 0)?;
-                chart.series.push(Series::default());
+                chart.series.push(Series {
+                    text_categories: u16_at(record.data, 0)? == 3,
+                    ..Series::default()
+                });
                 pending = Some(Owner::Series(chart.series.len() - 1));
             }
             id::DATA_FORMAT => {
