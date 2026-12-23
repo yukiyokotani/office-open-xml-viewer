@@ -1161,8 +1161,8 @@ export function finalizeBuiltSegments(
   //   replaces the East Asian table and must not re-orphan a Latin comma).
   // - The paragraph's per-character kinsoku start table (WORD_KINSOKU_TABLES,
   //   the same set the retraction and emergency paths read inside one run):
-  //   small kana and ー are not members in Japanese, Korean has none between
-  //   characters (seamLeadForbidden). A glued member that cannot fit is placed by
+  //   small kana and ー are not members in Japanese (seamLeadForbidden). A
+  //   glued member that cannot fit is placed by
   //   break-opportunities.ts, which never lets the table run it past the band.
   //   With kinsoku off no retraction can make room for a glued group, so the
   //   seams glue by the established table (DEFAULT_KINSOKU_RULES), as they

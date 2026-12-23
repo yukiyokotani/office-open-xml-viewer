@@ -83,6 +83,10 @@ describe('WORD_KOREAN_WORD_BREAKS', () => {
   it('breaks between any two characters with w:wordWrap off', () => {
     const paragraphProperties = '<w:wordWrap w:val="0"/>';
     expect(set(5, '가나다라마바사 漢字漢字', { paragraphProperties })).toBe('가나다라마/바사 漢字/漢字');
+    // Under the Korean table (WORD_KINSOKU_TABLES), which 、 is no member of.
+    expect(set(5, '가나다라마）바사', { paragraphProperties })).toBe('가나다라/마）바사');
+    expect(set(5, '가나다라（마바사', { paragraphProperties })).toBe('가나다라/（마바사');
+    expect(set(5, '가나다라마、바사', { paragraphProperties })).toBe('가나다라마/、바사');
   });
 
   it('gives an AutoFit cell the width of its longest word, with w:wordWrap off too', () => {

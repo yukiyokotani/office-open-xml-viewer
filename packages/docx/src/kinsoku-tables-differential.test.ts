@@ -844,7 +844,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     const flagged: Case[] = [
       // Round-8 repros: a Latin word before spaces and marks on a Korean
       // character grid, and a mark pair after a space in mode 14.
-      { ...plain, runs: ['abcdefghijklmnop   ›°》'], settings: { eastAsiaLanguage: 'ko-KR' }, overflowPunct: true,
+      { ...plain, runs: ['abcdefghijklmnop   °°》'], settings: { eastAsiaLanguage: 'ko-KR' }, overflowPunct: true,
         grid: { type: 'linesAndChars', charSpace: 0 } },
       { ...plain, runs: ['hello banana 。¢banana'], settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 14 }, band: 140 },
       // A table member in a run of its own after a number it would cut.
