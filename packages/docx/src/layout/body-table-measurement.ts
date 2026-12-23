@@ -1927,7 +1927,8 @@ function inFlowTableRowRules(
     // start (TableFragmentContext.clipsNestedOverBandTrack).
     clipsNestedOverBandTrack: true,
     // The paragraph kept with the table has moved with its rows already.
-    keepNextRows: { movesTable: request.pageHasContent === true && !request.followsKeepWithNext && !request.startsFullRegion },
+    keepNextRows: { movesTable: request.pageHasContent === true && !request.startsFullRegion
+      && (!request.followsKeepWithNext || state.layoutSettings.compat.keptRowsLeaveHeading) },
     ...(request.breakBeforeRowIndex === undefined ? {} : { breakBeforeRowIndex: request.breakBeforeRowIndex }),
     ...wordTableRowPolicies(state.layoutSettings.compat, request),
     // No page of the section offers a body band taller than its margins
@@ -2234,18 +2235,23 @@ export function keptTableLead(
   request: BodyTableRequest,
   operations: BodyTableMeasurementOperations,
   retained: RetainedTableAcquisition,
-): Pick<FollowingBodyBlockMeasurement, 'leadContentExtentPt' | 'startsFreshRegion' | 'keptWithNextBlock'> | null {
+): Pick<FollowingBodyBlockMeasurement, 'leadContentExtentPt' | 'startsFreshRegion' | 'keptWithNextBlock' | 'keptAboveRows'> | null {
   const { state } = context;
   const table = request.input.kind === 'adjacent-table-group' ? null
     : operations.sourceElement(context.dependencies.source, request.input.source);
   if (state.verticalPhys || retained.input.rows.length === 0 || tableOwnerSegments(retained.input)
     || (table?.type === 'table' && state.acquisitionInputs.tableFormatInput(table).positioning)
     || footnoteIdsInRetainedSlice({ ...retained.layout, rows: retained.layout.rows.slice(0, 1) }).length > 0) return null;
-  const taken = takeInFlowTableFragment(context, request, operations, retained, startTableFragmentCursor());
-  if (taken.kind === 'retry') return null;
+  // A table that fits the page whole, with nothing to clear, is not cut.
+  const whole = context.sessionState.floatRegistry.entries.length === 0
+    && retained.layout.advancePt <= request.availableBlockExtentPt;
+  const taken = whole ? null
+    : takeInFlowTableFragment(context, request, operations, retained, startTableFragmentCursor());
+  if (taken?.kind === 'retry') return null;
   return {
-    ...(taken.kind === 'fragment'
-      ? { leadContentExtentPt: taken.fragment.rows[0]?.advancePt ?? 0 }
+    keptAboveRows: true,
+    ...(taken === null || taken.kind === 'fragment'
+      ? { leadContentExtentPt: (taken?.fragment ?? retained.layout).rows[0]?.advancePt ?? 0 }
       : { leadContentExtentPt: 0, startsFreshRegion: true }),
     // Decided for a page of its own, not for the room left here: rows that
     // reach the next page do not end the rows and paragraphs kept together.

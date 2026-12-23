@@ -445,6 +445,8 @@ export interface FollowingBodyBlockMeasurement {
   /** Table only: every row is kept with the next, so that the block after the
    * table belongs to the keep set too (WORD_KEEP_NEXT_ROW). */
   readonly keptWithNextBlock?: true;
+  /** Table only: placed under WORD_KEEP_NEXT_BEFORE_TABLE. */
+  readonly keptAboveRows?: true;
   /** Paragraph only: the text exclusions of the wrapped drawings it anchors
    * (uprightPrecedingDrawings), which its keep set is not committed with. */
   readonly precedingDrawings?: readonly LayoutRect[];

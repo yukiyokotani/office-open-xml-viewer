@@ -3616,6 +3616,20 @@ function* paginateBodyPassSteps(
     state.flow.pageHasContent || (state.footnoteReservePt > 0
       && !(noteController?.hasForcedHeads && incomingTailSourceIds.size === 0))
   );
+  /** WORD_KEEP_NEXT_BEFORE_TABLE: the column of the page holds nothing above
+   * the entry but the paragraphs kept with it: the page starts with them. */
+  const startsColumnWithKept = (entryIndex: number): boolean => {
+    if (state.flow.regionStartBlockPt > state.flow.pageContentStartBlockPt + 1e-6) return false;
+    const { flowDomainId } = acquisitionLocation(state);
+    let at = entryIndex - 1;
+    let last = allocations.length - 1;
+    for (; allocations[last]?.flowDomainId === flowDomainId; last -= 1, at -= 1) {
+      while (input.sequence[at]?.kind === 'consume-source') at -= 1;
+      const entry = input.sequence[at];
+      if (entry?.kind !== 'body-block' || entry.block.kind !== 'paragraph' || !entry.block.keepNext) return false;
+    }
+    return last < allocations.length - 1;
+  };
   const noteContinuationEligibilityByEntry = new Map<number, boolean>();
   const noteContinuationBeforeHardBreak = (entryIndex: number): boolean => {
     const cached = noteContinuationEligibilityByEntry.get(entryIndex);
@@ -4842,6 +4856,7 @@ function* paginateBodyPassSteps(
           // runs through, taken where no page holds all of it.
           let endingWithTable: Readonly<{ extentPt: number; leadExtentPt: number; ids: readonly string[]; startsFreshRegion: boolean }> | undefined;
           let lastMemberIsTable = false;
+          let partsPageStart = false;
           let bridgeSuccessor = wordEmptyKeepNextBridgesSuccessor({
             keepNext: block.keepNext,
             inkless: block.inkless === true,
@@ -4944,6 +4959,10 @@ function* paginateBodyPassSteps(
               keepSetBlockedByDeferral = true;
             }
             lastMemberIsTable = nextBlock.kind !== 'paragraph';
+            if (following.keptAboveRows && !keepSetBlockedByDeferral && startsColumnWithKept(entryIndex)) {
+              partsPageStart = true;
+              break;
+            }
             if (continues && lastMemberIsTable) {
               endingWithTable ??= {
                 extentPt: keepSetExtentPt + following.leadContentExtentPt,
@@ -5030,7 +5049,7 @@ function* paginateBodyPassSteps(
             keepSetReservePt, location.availableBounds.widthPt,
           )) terminalStartsFreshRegion = true;
           if (
-            hasTerminalBlock
+            hasTerminalBlock && !partsPageStart
             && (!atMostWithinLayoutPrecision(keepSetAdmissionPt, location.availableBounds.heightPt)
               || keepSetBlockedByDeferral
               // `word-vertical-section-upright-block-table`: the table the

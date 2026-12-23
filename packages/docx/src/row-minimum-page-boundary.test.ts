@@ -161,6 +161,21 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
       expect(starts([...paras('p', 16), kept('k'), whole])).toEqual(['p16,k1,a1,b2']);
     });
 
+    it.each([12, 14, 15])('does not part headings that start a page (mode %d)', (mode) => {
+      const heads = (count: number) => Array.from({ length: count }, () => kept('h'));
+      const rows = (count: number, last = true) => table(...Array.from({ length: count }, (_, index) => row([[last || index < count - 1 ? kept('a') : para('a')]])));
+      // Rows that do not fit below the headings leave them in mode 15 and are cut there before it.
+      const below = (count: number, left: number, last: string) => mode === 15 ? [`h${count}`, 'a20', `a2,${last}`] : [`h${count},a${left}`, `a${22 - left},${last}`];
+      expect(starts([...heads(1), rows(22), para('z')], mode)).toEqual(below(1, 19, 'z1'));
+      expect(starts([...heads(2), rows(22), para('z')], mode)).toEqual(below(2, 18, 'z1'));
+      expect(starts([...heads(3), rows(22), para('z')], mode)).toEqual(below(3, 17, 'z1'));
+      expect(starts([...heads(2), rows(22, false), para('z')], mode)).toEqual(below(2, 18, 'z1'));
+      expect(starts([...paras('p', 5), ...heads(2), rows(22), para('z')], mode)).toEqual(['p5', ...below(2, 18, 'z1')]);
+      expect(starts([...heads(2), rows(19), para('z')], mode)).toEqual(mode === 15 ? ['h2', 'a19,z1'] : ['h2,a18', 'a1,z1']);
+      expect(starts([...heads(2), rows(18), para('z')], mode)).toEqual(['h2,a18', 'z1']);
+      expect(starts([...paras('p', 5), ...heads(2), rows(17), para('z')], mode)).toEqual(['p5', 'h2,a17,z1']);
+    });
+
     it.each([12, 14, 15])('moves headings and tables that are all kept only where one page holds them (mode %d)', (mode) => {
       const units = (count: number) => Array.from({ length: count }, () => [kept('k'), table(row([[kept('a')]]), row([[kept('b')]]))]).flat();
       expect(starts([...paras('p', 16), ...units(2), para('z')], mode)).toEqual(['p16', 'k2,a2,b2,z1']);
