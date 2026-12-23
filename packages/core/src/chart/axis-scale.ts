@@ -38,8 +38,9 @@ export function niceStep(range: number, targetSteps = 5): number {
 
 /**
  * The first step of the 1/2/5 ladder from `unit` on that leaves a line of tick
- * label text for each interval of a vertical axis and 12 pt, or the last one
- * that still takes away intervals.
+ * label text for each interval of a vertical axis and 12 pt, or the first one
+ * that is not smaller than the range. (Word on charts 30 to 72 pt high: 95 to
+ * 103 gives 80, 100, 120, and 1 to 3 gives 0, 5.)
  *
  * `fixed` bounds stay where they are, with a last interval that may be shorter
  * and still counts; others move out to the unit.
@@ -62,14 +63,10 @@ function unitWithLabelRoom(
       ? Math.ceil(spanQuotient(lo, hi, step) - 1e-9)
       : Math.ceil(hi / step - 1e-9) - Math.floor(lo / step + 1e-9)
   );
-  let intervals = intervalsOf(unit);
-  while (intervals > 1 && intervals * labelLinePt + 12 > axisLenPt) {
-    // An axis across zero, or one around a round number, keeps two intervals.
+  while (unit < hi - lo && intervalsOf(unit) * labelLinePt + 12 > axisLenPt) {
     const next = ceilingNiceStep(unit * 1.5);
-    const fewer = intervalsOf(next);
-    if (!(fewer < intervals) || (fixed && next > hi - lo)) break;
+    if (!(next > unit)) break;
     unit = next;
-    intervals = fewer;
   }
   return unit;
 }
@@ -97,7 +94,7 @@ export function automaticPercentMajorUnit(
   const hi = Number.isFinite(max) ? max : 100;
   const span = hi > lo ? hi - lo : 100;
   if (labelLinePt && orientation === 'vertical' && hi > lo) {
-    return unitWithLabelRoom(ceilingNiceStep(span / 10), lo, hi, axisLenPt, labelLinePt);
+    return Math.min(100, unitWithLabelRoom(ceilingNiceStep(span / 10), lo, hi, axisLenPt, labelLinePt));
   }
   const signed = lo < 0 && hi > 0;
   const compact = orientation === 'horizontal'
@@ -154,6 +151,9 @@ export interface LinearValueAxisOptions {
   /** Share of the range that an automatic axis goes beyond the values
    *  elsewhere; 5 % by default. */
   outerPadding?: number;
+  /** An automatic end does not follow an authored other end. For the axes whose
+   *  Office rule is not measured (ChartEx, surface and 3-D charts). */
+  independentEnds?: boolean;
   majorUnit?: number | null;
   minorUnit?: number | null;
   /** Minor positions are needed by either minor ticks or minor gridlines. */
@@ -271,10 +271,27 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
   let dataMax = isFinite(options.dataMax) ? options.dataMax : 1;
   if (dataMin > dataMax) [dataMin, dataMax] = [dataMax, dataMin];
 
+  const explicitMin = finiteBound(options.explicitMin);
+  const explicitMax = finiteBound(options.explicitMax);
+  // One authored end, measured in PDFs of Word for Windows (47 charts): it
+  // first cuts the values. Where nothing is left, the axis is as long as the
+  // distance of this end from zero, or 1. The unit and the ticks count from it.
+  const oneEnd = !options.independentEnds && (explicitMin == null) !== (explicitMax == null);
+  let outside = false;
+  if (oneEnd) {
+    const end = (explicitMin ?? explicitMax) as number;
+    const cut = explicitMin != null ? Math.max : Math.min;
+    dataMin = cut(dataMin, end);
+    dataMax = cut(dataMax, end);
+    outside = dataMin === end && dataMax === end;
+    if (outside && explicitMin != null) dataMax = Math.min(Number.MAX_VALUE, end + (Math.abs(end) || 1));
+    else if (outside) dataMin = Math.max(-Number.MAX_VALUE, end - (Math.abs(end) || 1));
+  }
+
   let autoMin: number;
   let autoMax: number;
   let autoMajor: number;
-  if (dataMin === 0 && dataMax === 0) {
+  if (dataMin === 0 && dataMax === 0 && !oneEnd) {
     autoMin = 0;
     autoMax = 1;
     autoMajor = 0.1;
@@ -322,20 +339,29 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     // size matters for low charts, below, and for the separately observed
     // explicit-bounds rule; the fully automatic compact policy is otherwise one
     // shared ten-interval rule across chart families.
-    autoMajor = ceilingNiceStep(hi / 10 - lo / 10);
-    if (options.labelLinePt && positiveUnit(options.majorUnit) == null) {
-      const from = finiteBound(options.explicitMin) ?? lo;
-      const to = finiteBound(options.explicitMax) ?? hi;
-      if (to > from) {
-        autoMajor = unitWithLabelRoom(
-          ceilingNiceStep(spanQuotient(from, to, 10)), from, to, options.axisLenPt, options.labelLinePt,
-        );
-      }
+    if (outside) [lo, hi] = [dataMin, dataMax];
+    const from = explicitMin ?? lo;
+    const to = explicitMax ?? hi;
+    // A horizontal axis, whose rule needs the width of its labels, keeps the unit
+    // of the padded range, also with an authored end.
+    autoMajor = ceilingNiceStep(Math.max(
+      hi / 10 - lo / 10, oneEnd ? spanQuotient(from, to, 10) * (outside ? 1.05 : 1) : 0,
+    ));
+    if (options.labelLinePt && positiveUnit(options.majorUnit) == null && to > from) {
+      autoMajor = unitWithLabelRoom(
+        ceilingNiceStep(spanQuotient(from, to, 10)), from, to, options.axisLenPt, options.labelLinePt, oneEnd,
+      );
     }
     // The tolerance keeps an end that is a multiple of the unit but for the
     // rounding of the padding: 0.95 - 0.5 * 0.02 is 0.94, not 0.935.
     autoMin = Math.floor(lo / autoMajor + 1e-9) * autoMajor;
     autoMax = Math.ceil(hi / autoMajor - 1e-9) * autoMajor + 0; // no negative zero
+    if (oneEnd && positiveUnit(options.majorUnit) == null) {
+      const length = Math.ceil(spanQuotient(from, to, autoMajor) - 1e-9) * autoMajor;
+      autoMin = explicitMin ?? to - length;
+      autoMax = explicitMax ?? from + length;
+      if (Math.abs(autoMin) < autoMajor * 1e-9) autoMin = 0;
+    }
     // Large offsets can erase sub-ULP padding/rounding. Keep a finite range
     // containing the data without inventing special offset heuristics.
     if (!isFinite(autoMin) || !isFinite(autoMax) || !(autoMax > autoMin)) {
@@ -344,8 +370,6 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     }
   }
 
-  const explicitMin = finiteBound(options.explicitMin);
-  const explicitMax = finiteBound(options.explicitMax);
   const authoredMajor = positiveUnit(options.majorUnit);
   // When only a major unit is authored, Excel keeps automatic bounds aligned
   // to that unit.  The previous coarser automatic unit happened to mask this

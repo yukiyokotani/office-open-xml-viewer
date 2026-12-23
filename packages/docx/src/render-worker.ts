@@ -413,7 +413,9 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           // such as unavailable-drawing geometry. Stream the untouched parser
           // model to the main-thread normalization boundary one body block at a
           // time, without exposing those facts through `DocxDocument.document`.
-          const fallbackArchive = new MaterializedDocumentCursorArchive(pulledModels.document);
+          const fallbackArchive = new MaterializedDocumentCursorArchive(
+            pulledModels.document, pulledModels.finalView,
+          );
           fallbackPull = new DocumentPullWorker(() => fallbackArchive);
           documentGeneration += 1;
           const fallbackIdentity = {
@@ -443,6 +445,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
             pulledModels.document,
             pulledModels.ownedLayoutDocument,
             capabilities,
+            pulledModels.finalView,
           );
           nativeRouteRequests = nativeRouteLineRequests(adapted.source, adapted.document, {
             fontSubstitutes: declaredFontSubstitutions(fontSources), cjkFallback: req.cjkFallback,

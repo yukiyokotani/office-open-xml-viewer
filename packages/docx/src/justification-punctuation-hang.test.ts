@@ -7,7 +7,7 @@ import { acquireShapeTextBoxLayout } from './layout/paragraph.js';
 import { normalizeInternalDocumentModel, textBoxAcquisitionInput } from './parser-model.js';
 import { layoutDocument } from './document-layout.js';
 import type { ParagraphLayoutContext } from './layout-context.js';
-import { wordCjkClosingMarkHangRefused } from './layout/line-compatibility.js';
+import { wordCjkClosingMarkHang, wordCjkClosingMarkHangRefused } from './layout/line-compatibility.js';
 import type { LineLayout, ParagraphLayout, TextPlacement } from './layout/types.js';
 import type {
   BodyElement, CellElement, DocParagraph, DocSettings, DocTable, DocTableCell, DocTableRow,
@@ -250,6 +250,17 @@ describe('word-justification-punctuation-hang', () => {
     }
     expect(line('。', 'left', 'linesAndChars')).toBe(KANA.slice(0, 35));
     expect(line('。', 'thaiDistribute', 'snapToChars', 14)).toBe(KANA.slice(0, 35));
+    // Without kinsoku, of the paragraph or the document, the alignment decides.
+    const off = withAlignment(overflowing('。'), 'thaiDistribute') as BodyElement & DocParagraph;
+    for (const [extra, settings] of [[{ kinsoku: false }, {}], [{}, { kinsoku: false }]]) {
+      expect(text(lines({ ...off, defaultFontSize: 10, ...extra } as BodyElement, { compatibilityMode: 15, ...settings },
+        grid('snapToChars'))[0]!), JSON.stringify([extra, settings])).not.toContain('。');
+    }
+    // A table cell and a text box hang none.
+    for (const alignment of ['left', 'center', 'both']) {
+      expect(wordCjkClosingMarkHang(alignment, true, true, false, 'mode15', true, false, true), alignment).toBe('none');
+      expect(wordCjkClosingMarkHang(alignment, true, false, false, 'mode15', true, false, true), alignment).toBe('one');
+    }
   });
 
   it('keeps excluded hanging behavior while applying admitted mode15 paragraph-OFF no-hang', () => {

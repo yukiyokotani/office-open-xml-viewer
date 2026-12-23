@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { wordSnapToCharsCellPt } from './layout/line-compatibility.js';
 import { renderDocumentToCanvas } from './renderer.js';
 import type {
   BodyElement,
@@ -348,6 +349,30 @@ describe('WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH', () => {
 
   it('takes the width without the paragraph indents', async () => {
     expect(await starts(15, 70, 20)).toBe('あ6.67 い30 う6.67 え30');
+  });
+
+  it('fills a text box that wraps and keeps the nominal cells of one that does not', async () => {
+    const box = async (textWrap: string, widthPt: number, textAutofit = 'none', compatibilityMode = 15) => {
+      const { canvas, texts } = recordingCanvas();
+      const model = document('', { compatibilityMode, runs: [{
+        type: 'shape', widthPt, heightPt: 60, anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: true, anchorYFromPara: true,
+        wrapMode: 'none', zOrder: 0, subpaths: [], presetGeometry: 'rect', fill: null, stroke: null, textAnchor: 't',
+        textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0, textVert: null, textWrap, textAutofit,
+        textBlocks: [], textBoxContent: document('あい').body,
+      } as unknown as DocRun] });
+      model.section.pageWidth = 400;
+      await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 400 });
+      return texts.map(({ text, x }) => `${text}${Math.round(x * 100) / 100}`).join(' ');
+    };
+    for (const mode of [14, 15]) expect(await box('square', 50, 'none', mode), `${mode}`).toBe('あ7.5 い32.5');
+    for (const widthPt of [30, 40, 50]) {
+      for (const fit of ['none', 'sp']) expect(await box('none', widthPt, fit), `${widthPt} ${fit}`).toBe('あ5 い25');
+    }
+  });
+
+  it('counts a cell that ends a rounding error past the width', () => {
+    expect(wordSnapToCharsCellPt(0.3, 0.1)).toBeCloseTo(0.1, 12);
+    expect(wordSnapToCharsCellPt(39.9, 20)).toBe(39.9);
   });
 
   it('keeps the nominal cells of a right-to-left paragraph', async () => {

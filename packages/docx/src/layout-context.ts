@@ -197,6 +197,8 @@ export interface CharacterGridPolicy {
   /** Full character pitch: Normal-style font size plus w:docGrid/@w:charSpace. */
   readonly pitchPt: number | null;
   readonly deltaPt: number;
+  /** The cells fill the text width (WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH). */
+  readonly cellsFillWidth?: true;
 }
 
 export interface RightIndentGridPolicy {
@@ -570,6 +572,10 @@ function resolveParagraphLayoutContextFor(
       pitchPt: characterPitchPt != null && characterPitchPt > 0
         ? characterPitchPt
         : null,
+      ...(section.grid.kind === 'snapToChars' && !baseRtl
+        && (settings.compat.snapToCharsCellsFillWidth || (story.story === 'textbox'
+          && story.containers.length === 0 && !story.quarterTurned && !story.withinRotatedFrame))
+        ? { cellsFillWidth: true as const } : {}),
     },
     rightIndentGrid: {
       pitchPt: rightIndentPitchPt != null && rightIndentPitchPt > 0

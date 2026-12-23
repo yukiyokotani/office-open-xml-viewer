@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { wordJustifiedPunctuationCompressionAdmits, wordJustifiedPunctuationOnDemand } from './layout/line-compatibility.js';
+import { wordLineOverflowShares, wordJustifiedPunctuationCompressionAdmits, wordJustifiedPunctuationOnDemand } from './layout/line-compatibility.js';
 import type { DocGridCtx, LayoutTextSeg } from './line-breaker/model.js';
 import {
   latinWordContinuations,
@@ -168,7 +168,7 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
       // At a line start the gap does not exist.
       expect(onDemandLineFacts([seg('1000', { autoSpaceBeforePt: 2.5 })], 1, undefined).capacity).toBe(0);
       const items = line();
-      expect(materializeOnDemandCompression(items, 3, 1, undefined)).toBeCloseTo(3, 9);
+      expect(materializeOnDemandCompression(items, 3, 1, undefined).removedPx).toBeCloseTo(3, 9);
       expect(items[2]!.autoSpaceLeadingPx).toBeCloseTo(1.5, 9);
       expect(items[2]!.measuredWidth).toBeCloseTo(21.5, 9);
       expect(items[1]!.punctuationCompressions).toEqual([{ end: 1, adjustmentPt: -2 }]);
@@ -178,7 +178,7 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
       const dot = (text: string, end: number) =>
         seg(text, { measuredWidth: 10 * text.length, punctuationCompressionCapacities: [{ end, adjustmentPt: -5, leadingShare: 0.5 }] });
       const inside = [dot('甲・甲', 2)];
-      expect(materializeOnDemandCompression(inside, 3, 1, undefined)).toBeCloseTo(3, 9);
+      expect(materializeOnDemandCompression(inside, 3, 1, undefined).removedPx).toBeCloseTo(3, 9);
       expect(inside[0]!.punctuationCompressions).toEqual([{ end: 1, adjustmentPt: -1.5 }, { end: 2, adjustmentPt: -1.5 }]);
       const acrossSeam = [seg('甲', { measuredWidth: 10 }), dot('・', 1)];
       expect(onDemandLineFacts(acrossSeam, 1, undefined)).toEqual({ capacity: 5, marks: 1, cells: 2, gaps: 0 });
@@ -187,19 +187,37 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
         [10, undefined, undefined], [7, -1.5, [{ end: 1, adjustmentPt: -1.5 }]]]);
       const lineStart = [dot('・', 1), seg('甲', { measuredWidth: 10 })];
       expect(onDemandLineFacts(lineStart, 1, undefined)).toEqual({ capacity: 2.5, marks: 0.5, cells: 2, gaps: 0 });
-      expect(materializeOnDemandCompression(lineStart, 2.5, 1, undefined)).toBeCloseTo(2.5, 9);
+      expect(materializeOnDemandCompression(lineStart, 2.5, 1, undefined).removedPx).toBeCloseTo(2.5, 9);
       expect(lineStart[0]!.punctuationCompressions).toEqual([{ end: 1, adjustmentPt: -2.5 }]);
+    });
+
+    it.each([
+      // overflow, then what the end mark, the spaces, the marks and the gaps give
+      [0, 0, 0, 0, 0], [2, 5, 0, 0, 0], [5, 5, 0, 0, 0],
+      [6, 0, 4, 2, 0], [14, 0, 4, 10, 0],
+      [15, 5, 4, 6, 0], [19, 5, 4, 10, 0], [20, 5, 4, 10, 1], [40, 5, 4, 10, 2],
+    ])('shares an overflow of %f', (overflow, endMark, spaces, marks, gaps) => {
+      expect(wordLineOverflowShares(overflow, { endMark: 5, spaces: 4, marks: 10, gaps: 2 }, false))
+        .toEqual({ endMark, spaces, marks, gaps });
+    });
+
+    it('takes the half of a last mark that may not hang first', () => {
+      const room = { endMark: 5, spaces: 4, marks: 10, gaps: 2 };
+      expect(wordLineOverflowShares(6, room, true)).toEqual({ endMark: 5, spaces: 1, marks: 0, gaps: 0 });
+      expect(wordLineOverflowShares(14, room, true)).toEqual({ endMark: 5, spaces: 4, marks: 5, gaps: 0 });
     });
 
     it('takes from the last mark, the other marks and half of the gaps in turn before mode 15', () => {
       // WORD_LINE_END_PUNCTUATION_OVERHANG: 甲、1000、 with one gap of 2.5pt.
       const given = (overflowPx: number) => {
         const items = [seg('甲'), mark(), seg('1000', { autoSpaceBeforePt: 2.5 }), mark()];
-        const removed = materializeOnDemandCompression(items, overflowPx, 1, undefined, undefined, true);
+        const removed = materializeOnDemandCompression(items, overflowPx, 1, undefined, undefined, true).removedPx;
         const compressed = (item: LayoutTextSeg) => item.punctuationCompressions?.[0]?.adjustmentPt ?? 0;
         return [compressed(items[3]!), compressed(items[1]!), items[2]!.autoSpaceLeadingPx, removed];
       };
-      expect(given(3)).toEqual([-3, 0, undefined, 3]);
+      // The last mark gives its half cell or nothing: whole for a smaller
+      // overflow, and nothing where the marks inside take all of it.
+      expect(given(3)).toEqual([-5, 0, undefined, 5]);
       expect(given(8)).toEqual([-5, -3, undefined, 8]);
       expect(given(11)).toEqual([-5, -5, 1.5, 11]);
       expect(given(20)).toEqual([-5, -5, 1.25, 11.25]);
