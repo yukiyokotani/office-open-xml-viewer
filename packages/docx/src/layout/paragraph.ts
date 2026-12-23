@@ -32,7 +32,7 @@ import { createParagraphAnchorReferenceWorkBudget } from './resource-budgets.js'
 import { addExactRational, exactRationalFromNumber, exactRationalToNumberUp } from './exact-geometry.js';
 import { revisionIsOmitted } from './revision-visibility.js';
 import { trackedCursivePieces } from './cursive-tracking.js';
-import { wordArabicTextKerned, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKerningApplies, wordLineEndSpaceHangs, wordRtlLineEndSpaceHangs, wordSoftLineJustifiesAtSpacesOnly } from './line-compatibility.js';
+import { WORD_NUMBERING_MARKER_POSITION, wordArabicTextKerned, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKerningApplies, wordLineEndSpaceHangs, wordRtlLineEndSpaceHangs, wordSoftLineJustifiesAtSpacesOnly } from './line-compatibility.js';
 import type { LineGapPlan } from '../line-breaker/line-gaps.js';
 import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend, type LineGap } from '@silurus/ooxml-core';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './specified-line-spacing.js';
@@ -137,7 +137,6 @@ import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import {
   paragraphBorderHangingOutsetPt,
   paragraphBorderStrokeOutsetPt,
-  topBorderExtentPt,
   wordParagraphWaveBorder,
 } from './paragraph-border-adjacency.js';
 import {
@@ -408,6 +407,8 @@ export interface MeasuredTabPlanSegment {
     fontStyle: 'normal' | 'italic';
     color: import('./types.js').TextColorPolicy;
   }>;
+  /** w:position of the tab's run: the baseline of its leader and underline. */
+  readonly raisePt?: number;
 }
 
 export interface MeasuredResourcePlanSegment {
@@ -489,6 +490,8 @@ export type MeasuredLinePlanSegment =
 
 export interface MeasuredLinePlanInput {
   readonly justifiedCompressionPt?: number;
+  /** Advance of the mark that hangs past the band (LayoutLine.hangingMarkPx). */
+  readonly hangingMarkPt?: number;
   readonly gapPlan?: LineGapPlan;
   readonly range: import('./types.js').TextRange;
   readonly topPt: number;
@@ -2138,11 +2141,14 @@ export function planLine(input: PlanLineInput): LineLayout {
   let perGapPt = 0;
   let distributedWidthPt = 0;
   const distSegments = distributionSegments(segments, bidi, input.wordWrap !== false);
+  // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND: the text before the mark fills
+  // the band. Right-to-left lines are unmeasured.
+  const hangingMarkPt = bidi ? 0 : line.hangingMarkPt ?? 0;
   // WORD_LINE_END_JUSTIFICATION: a word-justified line without any opportunity
   // is centred instead (mode-15 distribute).
   let centreUnjustified = false;
   if (justification === 'character' && !(line.justifiedCompressionPt! > 0)) {
-    const justifySlackPt = lineSlackPt + hangingLineEndSpacePt;
+    const justifySlackPt = lineSlackPt + hangingLineEndSpacePt + hangingMarkPt;
     // Cuts fall on retained cluster starts and seams on UAX #29 boundaries;
     // formatting seams that only forbid a line break still open a gap.
     const distribution = distributeCharacterSlack(
@@ -2168,27 +2174,30 @@ export function planLine(input: PlanLineInput): LineLayout {
     if (applyJustify || line.justifiedCompressionPt > 0) {
       // Opportunities and measured advances belong to the breaker. No text or
       // width reconstruction may change its accepted line in retained planning.
-      const autoSpace = applyJustify ? justifiedAutoSpaceExpansion(segments, lineSlackPt, afterLastTab) : undefined;
-      const autoSpaceTakenPt = autoSpace?.takenPt ?? 0;
       // A compressed line shrinks by its accepted overflow only; content
-      // forced onto it afterwards overflows the band.
-      const compressionSlackPt = line.justifiedCompressionPt > 0
-        && lineSlackPt < -line.justifiedCompressionPt - 1e-6
-        ? -line.justifiedCompressionPt
-        : lineSlackPt;
+      // forced onto it afterwards, a hanging mark included, overflows the band.
+      const justifySlackPt = line.justifiedCompressionPt > 0
+        ? Math.max(lineSlackPt, -line.justifiedCompressionPt)
+        : lineSlackPt + hangingMarkPt;
+      const autoSpace = applyJustify ? justifiedAutoSpaceExpansion(segments, justifySlackPt, afterLastTab) : undefined;
+      const autoSpaceTakenPt = autoSpace?.takenPt ?? 0;
       // A line ended by a manual break, or a final distribute line, is
       // justified only after its last tab (WORD_LINE_END_JUSTIFICATION).
       // A compressed line keeps the opportunities its accepted fit used.
       const afterTab = line.justifiedCompressionPt > 0 ? 0 : afterLastTab;
-      const gaps = afterTab > 0 ? model.gaps.filter((gap) => gap.segIndex >= afterTab) : model.gaps;
+      const gapSlackPt = justifySlackPt - autoSpaceTakenPt;
+      let gaps = afterTab > 0 ? model.gaps.filter((gap) => gap.segIndex >= afterTab) : model.gaps;
+      if (gapSlackPt > 0 && gaps.some((gap) => gap.stretchPx !== undefined)) {
+        gaps = gaps.map((gap) => gap.stretchPx === undefined ? gap : { ...gap, naturalPx: gap.stretchPx });
+      }
       const expansionGaps = afterTab > 0
         ? model.expansionGaps.filter((gap) => gap.segIndex >= afterTab)
         : model.expansionGaps;
       const distribution = keepGraphemeSafeCuts(distributeProportionalSlack(
-        [], compressionSlackPt - autoSpaceTakenPt, {
+        [], gapSlackPt, {
           gapModel: {
             gaps,
-            state: afterTab > 0
+            state: gaps !== model.gaps
               ? { ...model.scan, naturalGapSum: gaps.reduce((sum, gap) => sum + gap.naturalPx, 0) }
               // The fit's sum, without gaps before a hanging U+3000 tail.
               : { ...model.scan, naturalGapSum: model.S },
@@ -2203,7 +2212,7 @@ export function planLine(input: PlanLineInput): LineLayout {
             // drops the same part, looking through zero-advance anchor hosts.
             // A fitted (opaque) U+3000 stays inside the visible width.
             slack: effectiveAvailableWidthPt - physicalStartOffsetPt - retainedNaturalWidthPt
-              + Math.min(hangingLineEndSpacePt, model.lineEndSeparatorPx) - autoSpaceTakenPt,
+              + Math.min(hangingLineEndSpacePt, model.lineEndSeparatorPx) + hangingMarkPt - autoSpaceTakenPt,
           },
         },
       ), segments);
@@ -2222,7 +2231,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       }
     }
   } else if (applyJustify) {
-    const justifySlackPt = lineSlackPt + hangingLineEndSpacePt + rtlJustifySlackBonusPt;
+    const justifySlackPt = lineSlackPt + hangingLineEndSpacePt + rtlJustifySlackBonusPt + hangingMarkPt;
     const autoSpace = justifiedAutoSpaceExpansion(segments, justifySlackPt, afterLastTab);
     const autoSpaceTakenPt = autoSpace?.takenPt ?? 0;
     const residualSlackPt = justifySlackPt - autoSpaceTakenPt;
@@ -2374,9 +2383,10 @@ export function planLine(input: PlanLineInput): LineLayout {
     const widthPt = segmentWidth(segment) + internalStretchPt + sourceSpaceDeltaPt;
     if (segment.kind === 'tab') {
       const bounds = { xPt, yPt: line.topPt, widthPt: segment.measuredWidthPt, heightPt: line.advancePt };
+      const baselinePt = line.baselinePt - (segment.raisePt ?? 0);
       const tabDecorations = segment.underline
         ? retainedTextDecorations({
-            origin: { xPt, yPt: line.baselinePt },
+            origin: { xPt, yPt: baselinePt },
             advancePt: segment.measuredWidthPt,
             base: segment.underline.base,
             color: segment.underline.color,
@@ -2387,7 +2397,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       const decorations = input.underlineOverSide && segment.underline
         ? overSideUnderlines(
             tabDecorations,
-            line.baselinePt + (segment.underline.base.descentPt - segment.underline.base.ascentPt) / 2,
+            baselinePt + (segment.underline.base.descentPt - segment.underline.base.ascentPt) / 2,
           )
         : tabDecorations;
       placements.push({
@@ -2400,7 +2410,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         ...(segment.leader === 'none' ? {} : segment.leaderShape ? {
           leaderGlyphs: centeredLeaderGlyphOrigins({
             interval: bounds,
-            baselinePt: line.baselinePt,
+            baselinePt,
             ...segment.leaderShape,
           }),
         } : {}),
@@ -3445,9 +3455,10 @@ function textPlacement(
   const rubyScale = rubyCell?.scale ?? 1;
   const rubyOriginsPx = rubyCell && rubyGuideOriginsPx(rubyPieces ?? [segment], rubyCell);
   const baselineOffsetPt = retainedBaselineOffsetPt(segment);
-  // The vertical guide follows its positioned base. Horizontal guides
-  // retain their placement relative to the line baseline.
-  const rubyBaselineOffsetPt = rubyCell && rubyUsesVerticalLine(segment) ? baselineOffsetPt : 0;
+  // The guide follows its positioned base (WORD_POSITIONED_RUN_LINE_BOX); a
+  // horizontal guide does not follow the base's vertAlign.
+  const rubyBaselineOffsetPt = rubyCell && rubyUsesVerticalLine(segment) ? baselineOffsetPt
+    : 0 - (segment.lineRelativePosition ?? segment.position ?? 0);
   // WORD_RUBY_ALIGN_PLACEMENT: a rightVertical column stands at its axis,
   // its top half its length above the centre of the base's font box.
   const rubyColumn = rubyCell?.column;
@@ -3797,6 +3808,17 @@ function numberingAlignedLeadingEdgePt(
     : line.bounds.xPt - plan.bodyOffsetPt;
 }
 
+/** WORD_NUMBERING_MARKER_POSITION: how far the marker stands above the
+ * baseline of its line. An upright vertical line keeps it on the axis. */
+function numberingMarkerPositionPt(
+  paragraph: ParagraphAcquisitionInput,
+  environment: Pick<ParagraphMeasurementEnvironment, 'verticalCJK' | 'verticalFrameLines'>,
+): number {
+  void WORD_NUMBERING_MARKER_POSITION;
+  return environment.verticalCJK === true || environment.verticalFrameLines !== undefined
+    ? 0 : paragraph.numberingMarkerShapeInput?.positionPt ?? 0;
+}
+
 function numberingMarkerPlacements(
   plan: RetainedNumberingPlan,
   paragraph: ParagraphAcquisitionInput,
@@ -3806,6 +3828,7 @@ function numberingMarkerPlacements(
   line: LineLayout,
   movedLeadingEdgePx?: number,
   markup?: TrackChangeMarkup,
+  baselinePt = line.baselinePt,
 ): readonly TextPlacement[] {
   if (!plan.shape || plan.markerText === '') return [];
   // A hidden label (level rPr w:vanish) keeps its placement and geometry for
@@ -3858,9 +3881,9 @@ function numberingMarkerPlacements(
       kind: 'text', role: 'numbering-marker', text: span.text,
       ...(hidden ? { hidden: true as const } : {}),
       range: { start: rangeBase + span.start, end: rangeBase + span.end },
-      origin: { xPt, yPt: line.baselinePt },
+      origin: { xPt, yPt: baselinePt },
       bounds: {
-        xPt, yPt: line.baselinePt - span.ascentPt,
+        xPt, yPt: baselinePt - span.ascentPt,
         widthPt: span.advancePt, heightPt: span.ascentPt + span.descentPt,
       },
       advancePt: span.advancePt, clusters,
@@ -3926,14 +3949,14 @@ function lineWithInsertedNumber(
   if (!probe || !plan.shape) return { ...line, placements };
   const fromPt = baseRtl ? Math.min(textEdgePt, leftPt) : leftPt;
   const rules = retainedTextDecorations({
-    origin: { xPt: fromPt, yPt: line.baselinePt },
+    origin: { xPt: fromPt, yPt: first.origin.yPt },
     advancePt: (baseRtl ? rightPt : Math.max(textEdgePt, rightPt)) - fromPt,
     base: plan.shape,
     color: markup.color,
     underline: { color: markup.color, probe },
   });
   const decorations = overSide
-    ? overSideUnderlines(rules, line.baselinePt + (plan.shape.descentPt - plan.shape.ascentPt) / 2)! : rules;
+    ? overSideUnderlines(rules, first.origin.yPt + (plan.shape.descentPt - plan.shape.ascentPt) / 2)! : rules;
   return { ...line, placements: [{ ...first, decorations }, ...placements.slice(1)] };
 }
 
@@ -5424,6 +5447,7 @@ function planMeasuredLines(
           fontSizePt: tab.fontSize, bold: tab.bold, italic: tab.italic,
           ...(underline ? { underline } : {}),
           ...(leaderShape ? { leaderShape } : {}),
+          ...(tab.lineRelativePosition ? { raisePt: tab.lineRelativePosition } : {}),
         });
       } else if ('imagePath' in segment) {
         const image = segment as LayoutImageSeg;
@@ -5611,6 +5635,8 @@ function planMeasuredLines(
         availableWidthPt: raw.availWidth,
         ...(raw.marginExtension ? { marginExtensionPt: raw.marginExtension } : {}),
         justifiedCompressionPt: raw.justifiedCompressionPx,
+        ...(raw.hangingMarkPx !== undefined && context.clipsHangingMark !== true
+          ? { hangingMarkPt: raw.hangingMarkPx } : {}),
         gapPlan: raw.gapPlan,
         endsWithBreak: raw.endsWithBreak ?? false,
         segments,
@@ -5625,7 +5651,7 @@ function planMeasuredLines(
     const ownHeightPt = context.lineGrid.active ? lineBoxHeight(
       context.lineSpacing, raw.ascent, raw.descent, 1, undefined, context.hasRuby,
       raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined,
-      raw.uniformPositionAuto, raw.inlinePictureTextSingle, raw.latinGridCountSingle,
+      raw.positionAuto, raw.inlinePictureTextSingle, raw.latinGridCountSingle,
     ) : measuredLine.advancePt;
     // LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT: an unsnapped proportional
     // line of a LibreOffice producer needs only its natural line at a page
@@ -5642,7 +5668,7 @@ function planMeasuredLines(
     // plannedBaselinePt) may hang. Only lines whose advance is the single
     // line times the multiple (§17.3.1.33): an inline picture's or a
     // uniformly positioned line's allocation is unmeasured here.
-    const wordSingleLinePt = wordAutoMultipleOverhang && !raw.uniformPositionAuto
+    const wordSingleLinePt = wordAutoMultipleOverhang && !raw.sharedPosition
       && !((raw.inlinePictureTextSingle ?? 0) > 0)
       ? lineBoxHeight(null, raw.ascent, raw.descent, 1, undefined, false, raw.intendedSingle)
       : undefined;
@@ -7088,9 +7114,8 @@ function textBoxParagraphContext(
   const hasEastAsianText = paragraph.runs.some((run) =>
     run.type === 'text' && EAST_ASIAN_RE.test(run.text));
   // Whether the paragraph ends at a page or column break is its own fact,
-  // never the host's (WORD_LINE_END_JUSTIFICATION). A text-box paragraph is
-  // outside the measured class of WORD_JUSTIFICATION_PUNCTUATION_HANG, so it
-  // never takes the host's closing-mark policy either.
+  // never the host's (WORD_LINE_END_JUSTIFICATION). It never takes the host's
+  // closing-mark policy (WORD_JUSTIFICATION_PUNCTUATION_HANG) either.
   // This compatibility shape is a separate paragraph; its host OFF toggle
   // and observed line-edge exception do not describe its own source. The
   // same transformation derives its established rules (mapKinsokuRuleFields).
@@ -7107,6 +7132,7 @@ function textBoxParagraphContext(
     // measured for the host's class, not for a text box: keep only on or off.
     ...(host.overflowPunct === undefined ? {} : { overflowPunct: host.overflowPunct !== false }),
     ...(paragraph.endsAtHardBreak === true ? { endsAtHardBreak: true as const } : {}),
+    clipsHangingMark: true,
     // This compatibility model can include flattened WML text; its direction
     // provenance is not authoritative. Complete WML stories bypass this path.
     runDirectionUnauthored: true,
@@ -8862,7 +8888,8 @@ function paragraphAcquisitionKey(
     lineOnly || !hasAnchoredPayload ? null : ownAnchorFramesKey(paragraph, options.pinnedAnchorFrames),
     continuation ? JSON.stringify(continuation) : null,
     lineOnly ? null : options.paragraphBorderEdges
-      ? [options.paragraphBorderEdges.top, options.paragraphBorderEdges.bottom]
+      ? [options.paragraphBorderEdges.top, options.paragraphBorderEdges.bottom,
+          options.paragraphBorderEdges.gapBeforePt ?? 0, options.paragraphBorderEdges.gapAfterPt ?? 0]
       : null,
     lineOnly ? null : options.frameGroupMember ?? null,
     lineOnly ? null : options.trailingExtentPt ?? null,
@@ -9268,6 +9295,7 @@ export function acquireParagraphResult(
   const numberingFirstLine = numberingPlan
     ? numberingFirstLineWindow(paragraph, acquisitionOptions.context, acquisitionOptions, ownsUnresolvedFloatFrame)
     : undefined;
+  const markerPositionPt = numberingPlan ? numberingMarkerPositionPt(paragraph, options.environment) : 0;
   const measureInPlacement = (placement: MeasurementPlacement) => measureParagraph(
     paragraph,
     acquisitionOptions.context,
@@ -9281,13 +9309,14 @@ export function acquireParagraphResult(
         firstLineNumberingMarkerBox: numberingPlan.lineBox,
       } : {}),
       ...(numberingFirstLine ? { numberingFirstLine } : {}),
+      ...(markerPositionPt === 0 ? {} : { numberingMarkerPositionPt: markerPositionPt }),
       ...(numberingPlan?.markerText && numberingPlan.lineBox ? {
         markOnlyTextMarkerAscentPt: numberingPlan.lineBox.ascentPt,
       } : {}),
       ...(paragraph.numbering?.picBulletImagePath ? {
-        // The same display height the marker placement below paints.
-        firstLinePictureMarkerHeightPt: paragraph.numbering.picBulletHeightPt
-          ?? paragraph.numberingMarkerShapeInput?.fontSizePt,
+        // The top of the picture that the marker placement below paints.
+        firstLinePictureMarkerHeightPt: (paragraph.numbering.picBulletHeightPt
+          ?? paragraph.numberingMarkerShapeInput?.fontSizePt ?? Number.NaN) + markerPositionPt,
       } : {}),
     },
     continuation,
@@ -10006,6 +10035,7 @@ function projectAcquiredParagraph(
     const markerPlacements = numberingMarkerPlacements(
       numberingPlan, paragraph, options.context, paragraphXPt, availableWidthPt, lines[0],
       firstLineMovedMarkerEdgePx, markup,
+      lines[0].baselinePt - numberingMarkerPositionPt(paragraph, options.environment),
     );
     if (markerPlacements.length > 0) {
       lines = [markup
@@ -10218,7 +10248,7 @@ function projectAcquiredParagraph(
       resourceKey: imageResourceKey(options.source, paragraph.numbering.picBulletImagePath),
       bounds: {
         xPt: markerLeftPt,
-        yPt: lines[0].baselinePt - heightPt,
+        yPt: lines[0].baselinePt - numberingMarkerPositionPt(paragraph, options.environment) - heightPt,
         widthPt, heightPt,
       },
       advancePt: 0,
@@ -10231,23 +10261,19 @@ function projectAcquiredParagraph(
     options.containerShading,
   );
   const contentHeightPt = measured.contentEndYPt - measured.contentStartYPt;
-  const paragraphBorderEdges = options.paragraphBorderEdges ?? {
-    top: 'top' as const,
-    bottom: 'bottom' as const,
-  };
+  const paragraphBorderEdges: ParagraphBorderEdges = options.paragraphBorderEdges ?? { top: 'top', bottom: 'bottom' };
   const topEdge = paragraphBorderEdges.top === 'none' ? null : paragraph.borders?.[paragraphBorderEdges.top];
   const bottomEdge = paragraphBorderEdges.bottom === 'none' ? null : paragraph.borders?.bottom;
-  const topSpacePt = visibleParagraphBorder(topEdge) ? topEdge.space ?? 0 : 0;
-  const bottomSpacePt = visibleParagraphBorder(bottomEdge) ? bottomEdge.space ?? 0 : 0;
-  const topStrokePt = !options.frameGroupMember && visibleParagraphBorder(topEdge)
+  // WORD_PARAGRAPH_BOX_GAP: a box the neighbour continues also covers its
+  // part of the gap between the two.
+  const topSpacePt = (visibleParagraphBorder(topEdge) ? topEdge.space ?? 0 : 0)
+    + (paragraphBorderEdges.gapBeforePt ?? 0);
+  const bottomSpacePt = (visibleParagraphBorder(bottomEdge) ? bottomEdge.space ?? 0 : 0)
+    + (paragraphBorderEdges.gapAfterPt ?? 0);
+  const topOutsetPt = !options.frameGroupMember && visibleParagraphBorder(topEdge)
     ? paragraphBorderStrokeOutsetPt(topEdge) : 0;
   const bottomOutsetPt = !options.frameGroupMember && visibleParagraphBorder(bottomEdge)
     ? paragraphBorderStrokeOutsetPt(bottomEdge) : 0;
-  // The following member owns the between rule and both of its space bands
-  // so the group's sides and shading meet across the join.
-  const betweenExtentPt = !options.frameGroupMember && paragraphBorderEdges.top === 'between'
-    ? topBorderExtentPt(paragraph.borders, 'between') : 0;
-  const topOutsetPt = betweenExtentPt > 0 ? 0 : topStrokePt;
   const borderBounds = paragraphDecorationBox(
     paragraph,
     lines,
@@ -10255,7 +10281,7 @@ function projectAcquiredParagraph(
     availableWidthPt,
     measured.contentStartYPt,
     contentHeightPt,
-    betweenExtentPt || topSpacePt,
+    topSpacePt,
     bottomSpacePt,
   );
   const borderEntries: Array<readonly [
@@ -10291,7 +10317,7 @@ function projectAcquiredParagraph(
         const coordinate = horizontal
           ? atEnd
             ? borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt / 2
-            : measured.contentStartYPt - topSpacePt - topStrokePt / 2
+            : borderBounds.yPt - topOutsetPt / 2
           : atEnd
             ? borderBounds.xPt + borderBounds.widthPt + sideBandOutsetPt
             : borderBounds.xPt - sideBandOutsetPt;

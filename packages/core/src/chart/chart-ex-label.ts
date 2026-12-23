@@ -5,7 +5,8 @@ import type {
   ChartModel,
   ChartSeries,
 } from '../types/chart.js';
-import { effectiveDataLabelLabel } from './data-label-content.js';
+import { effectiveDataLabelLabel, labelCategoryFirst } from './data-label-content.js';
+import { chartModelIsChartEx } from './effective-style.js';
 import { chartFormatSections } from './chart-number-format.js';
 import type { ChartLabelSource, ChartLabelText } from './chart-number-format.js';
 import {
@@ -81,6 +82,7 @@ export function resolveChartExLabel(
     ?? definition?.formatCode
     ?? chart.dataLabelFormatCode
     ?? null;
+  const chartEx = chartModelIsChartEx(chart);
   const source = effectiveDataLabelLabel({
     regionalFormat: chart.regionalFormat,
     customText: override?.text,
@@ -98,7 +100,9 @@ export function resolveChartExLabel(
     percentFormatCode: override?.formatCode ?? definition?.percentFormatCode ?? authoredFormatCode ?? '0%',
     percentFormatSections: override?.formatCode != null ? null : chartFormatSections(definition, 'percentFormat'),
     date1904: chart.date1904,
-    separator: override?.separator ?? definition?.separator,
+    // The order and the default separator of ChartEx are not measured.
+    separator: override?.separator ?? definition?.separator ?? (chartEx ? ' ' : null),
+    categoryFirst: chartEx || labelCategoryFirst(definition),
   });
   const text = source.text;
   if (!text && !showLegendKey) return null;

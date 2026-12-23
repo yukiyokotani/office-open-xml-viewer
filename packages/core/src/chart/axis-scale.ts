@@ -108,27 +108,6 @@ export function automaticPercentMajorUnit(
   return ceilingNiceStep(hi > lo ? spanQuotient(lo, hi, intervals) : span / intervals);
 }
 
-/**
- * Automatic radar-ring unit in value space. The 36-case Office corpus shows
- * three radial densities: about 4 intervals on a small spoke, 8 on an ordinary
- * spoke and 10 on a large spoke. Keeping this in the shared axis module avoids
- * the former renderer-local fixed five-ring path while preserving authored
- * majorUnit and logarithmic axes at the call site.
- */
-export function automaticRadarMajorUnit(
-  min: number,
-  max: number,
-  spokeLenPt?: number,
-): number {
-  const lo = Number.isFinite(min) ? min : 0;
-  const hi = Number.isFinite(max) ? max : 1;
-  const span = hi > lo ? null : 1;
-  const intervals = spokeLenPt != null && Number.isFinite(spokeLenPt)
-    ? spokeLenPt < 45 ? 4 : spokeLenPt < 90 ? 8 : 10
-    : 8;
-  return ceilingNiceStep(hi > lo ? spanQuotient(lo, hi, intervals) : (span ?? 1) / intervals);
-}
-
 /** Automatic major unit for classic Surface value bands.
  *
  * OOXML leaves an omitted major unit application-defined. The Surface
@@ -170,8 +149,11 @@ export interface LinearValueAxisOptions {
   /** Height of one line of tick labels on a vertical axis with labels. */
   labelLinePt?: number;
   /** Share of the range of the values that an axis which does not reach zero
-   *  goes beyond them toward zero. By default both ends take 5 %. */
+   *  goes beyond them toward zero. By default both ends take `outerPadding`. */
   offsetPadding?: number;
+  /** Share of the range that an automatic axis goes beyond the values
+   *  elsewhere; 5 % by default. */
+  outerPadding?: number;
   majorUnit?: number | null;
   minorUnit?: number | null;
   /** Minor positions are needed by either minor ticks or minor gridlines. */
@@ -310,15 +292,16 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     const paddedMin = anchorPositiveAtZero ? 0 : dataMin;
     const paddedMax = anchorNegativeAtZero ? 0 : dataMax;
     const span = paddedMax - paddedMin;
+    const share = options.outerPadding ?? 0.05;
     const padding = isFinite(span)
-      ? span * 0.05
-      : paddedMax * 0.05 - paddedMin * 0.05;
+      ? span * share
+      : paddedMax * share - paddedMin * share;
     let lo = anchorPositiveAtZero ? 0 : dataMin - padding;
     let hi = anchorNegativeAtZero ? 0 : dataMax + padding;
     if (options.offsetPadding != null && isFinite(span) && lo !== 0 && hi !== 0 && dataMin * dataMax > 0) {
-      // The other end takes its 5 % of the range that this makes.
+      // The other end takes its share of the range that this makes.
       const toZero = span * options.offsetPadding;
-      const outer = (span + toZero) * 0.05;
+      const outer = (span + toZero) * share;
       lo = dataMin - (dataMin > 0 ? toZero : outer);
       hi = dataMax + (dataMin > 0 ? outer : toZero);
     }
@@ -616,6 +599,7 @@ export interface TrendlinePoints { xs: number[]; ys: number[] }
 export interface LinearTrendlineStats {
   slope: number;
   intercept: number;
+  /** NaN for values that are all alike: Office shows #N/A. */
   rSquared: number;
 }
 
@@ -636,11 +620,26 @@ export function linearTrendlineStats(
     slope = sxx === 0 ? 0 : (sxy - forcedIntercept * sx) / sxx;
     intercept = forcedIntercept;
   } else {
-    const denom = n * sxx - sx * sx;
-    slope = denom === 0 ? 0 : (n * sxy - sx * sy) / denom;
-    intercept = (sy - slope * sx) / n;
+    // Centred, so that years or dates leave no rounding of their own size.
+    const meanX = sx / n;
+    const meanY = sy / n;
+    let spread = 0, shared = 0, reach = 0, size = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = xs[i] - meanX;
+      spread += dx * dx;
+      shared += dx * (ys[i] - meanY);
+      reach = Math.max(reach, Math.abs(dx));
+      size = Math.max(size, Math.abs(ys[i]));
+    }
+    slope = spread === 0 ? 0 : shared / spread;
+    // The label would show a slope that is only rounding, as 5E-17.
+    if (Math.abs(slope) * reach <= size * 1e-12) slope = 0;
+    intercept = meanY - slope * meanX;
   }
-  const mean = sy / n;
+  // Office measures a forced intercept against that intercept, not the mean
+  // (control chart-2332-trendlabels for 0; other intercepts are inferred).
+  const mean = forcedIntercept != null && isFinite(forcedIntercept) ? forcedIntercept : sy / n;
+  const alike = ys.every(y => y === ys[0]);
   let residual = 0;
   let total = 0;
   for (let i = 0; i < n; i++) {
@@ -649,22 +648,167 @@ export function linearTrendlineStats(
     const centered = ys[i] - mean;
     total += centered * centered;
   }
-  const rSquared = total === 0 ? (residual === 0 ? 1 : 0) : 1 - residual / total;
+  const rSquared = alike ? Number.NaN : 1 - residual / total;
   return { slope, intercept, rSquared };
+}
+
+/** A nonlinear trendline: `y = b·e^(a·x)`, `y = a·ln(x) + b`, `y = b·x^a` with
+ * the coefficients [b, a], or a polynomial with one coefficient per power. */
+export interface TrendlineCurve {
+  coefficients: number[];
+  /** NaN for values that are all alike, as for a line, and for a curve that comes
+   * out flat. */
+  rSquared: number;
+  evaluate: (x: number) => number;
+  minX: number;
+  maxX: number;
+}
+
+/** Fit an exponential, logarithmic, power or polynomial trendline. R² is the
+ * squared correlation of the values with the curve, also for the types that are
+ * fitted in logarithms. A forced `intercept` applies to exponentials and
+ * polynomials. An exponential has no fit beside a value of zero (all from the
+ * PowerPoint control chart-2332-trend3; inferred for powers and negative
+ * values). Points without a logarithm of x are omitted. Polynomials of order 2
+ * to 6 use a scaled Vandermonde matrix, centred without a forced intercept,
+ * solved by modified Gram-Schmidt rather than unstable normal equations. */
+export function fitTrendlineCurve(
+  xs: readonly number[], ys: readonly number[], type: string, order?: number | null, intercept?: number | null,
+): TrendlineCurve | null {
+  const transformed: Array<{ x: number; y: number }> = [];
+  for (let index = 0; index < Math.min(xs.length, ys.length); index++) {
+    const x = xs[index];
+    const y = ys[index];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if ((type === 'log' || type === 'power') && x <= 0) continue;
+    if ((type === 'exp' || type === 'power') && y <= 0) return null;
+    transformed.push({ x, y });
+  }
+  if (transformed.length < 2) return null;
+
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  for (const point of transformed) {
+    minX = Math.min(minX, point.x);
+    maxX = Math.max(maxX, point.x);
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX) return null;
+  const withFit = (coefficients: number[], evaluate: (x: number) => number): TrendlineCurve => {
+    const mean = (value: (point: { x: number; y: number }) => number): number =>
+      transformed.reduce((sum, point) => sum + value(point) / transformed.length, 0);
+    const meanY = mean(point => point.y);
+    const meanFit = mean(point => evaluate(point.x));
+    const shared = mean(point => (point.y - meanY) * (evaluate(point.x) - meanFit));
+    const spread = mean(point => (point.y - meanY) ** 2) * mean(point => (evaluate(point.x) - meanFit) ** 2);
+    const alike = transformed.every(point => point.y === transformed[0].y);
+    return { coefficients, evaluate, minX, maxX, rSquared: alike ? Number.NaN : shared ** 2 / spread };
+  };
+  const forced = intercept != null && Number.isFinite(intercept) ? intercept : null;
+
+  if (type === 'exp' || type === 'log' || type === 'power') {
+    const stats = linearTrendlineStats(
+      transformed.map(point => type === 'exp' ? point.x : Math.log(point.x)),
+      transformed.map(point => type === 'log' ? point.y : Math.log(point.y)),
+      type === 'exp' && forced != null ? Math.log(forced) : null,
+    );
+    if (!stats || ![stats.slope, stats.intercept].every(Number.isFinite)) return null;
+    const { slope } = stats;
+    const constant = type === 'log' ? stats.intercept : Math.exp(stats.intercept);
+    return withFit([constant, slope], type === 'exp' ? x => constant * Math.exp(slope * x)
+      : type === 'log' ? x => slope * Math.log(x) + constant : x => constant * x ** slope);
+  }
+
+  if (type === 'poly') {
+    // A forced intercept leaves out the constant column, so x is not centred.
+    const first = forced == null ? 0 : 1;
+    const distinct = new Set(transformed.map(point => point.x));
+    if (first) distinct.delete(0);
+    const degree = Math.min(6, distinct.size - 1 + first, Math.max(2, Math.round(order ?? 2)));
+    if (degree < 2) return null;
+    // Halved addition avoids overflow for large opposite-sign endpoints.
+    const center = first ? 0 : minX / 2 + maxX / 2;
+    const scale = Math.max(Math.abs(minX - center), Math.abs(maxX - center));
+    if (!Number.isFinite(center) || !Number.isFinite(scale) || scale <= 0) {
+      return null;
+    }
+    const rowCount = transformed.length;
+    const columnCount = degree + 1 - first;
+    const columns: number[][] = Array.from({ length: columnCount }, () => Array(rowCount).fill(0));
+    for (let row = 0; row < rowCount; row++) {
+      const z = (transformed[row].x - center) / scale;
+      let power = first ? z : 1;
+      for (let column = 0; column < columnCount; column++) {
+        columns[column][row] = power;
+        power *= z;
+      }
+    }
+    const orthonormal: number[][] = [];
+    const upper: number[][] = Array.from(
+      { length: columnCount },
+      () => Array(columnCount).fill(0),
+    );
+    const projectedY = Array(columnCount).fill(0);
+    for (let column = 0; column < columnCount; column++) {
+      const vector = columns[column].slice();
+      // The second pass removes what rounding left: the columns of a forced
+      // intercept are not centred and nearly parallel for years or dates.
+      for (let pass = 0; pass < column * 2; pass++) {
+        const prior = pass % column;
+        let projection = 0;
+        for (let row = 0; row < rowCount; row++) projection += orthonormal[prior][row] * vector[row];
+        upper[prior][column] += projection;
+        for (let row = 0; row < rowCount; row++) vector[row] -= projection * orthonormal[prior][row];
+      }
+      let magnitudeSquared = 0;
+      for (const value of vector) magnitudeSquared += value * value;
+      const magnitude = Math.sqrt(magnitudeSquared);
+      if (!Number.isFinite(magnitude) || magnitude <= Number.EPSILON * Math.sqrt(rowCount)) {
+        return null;
+      }
+      upper[column][column] = magnitude;
+      const normalized = vector.map(value => value / magnitude);
+      orthonormal.push(normalized);
+      let projection = 0;
+      for (let row = 0; row < rowCount; row++) projection += normalized[row] * (transformed[row].y - (forced ?? 0));
+      if (!Number.isFinite(projection)) return null;
+      projectedY[column] = projection;
+    }
+    const coefficients: number[] = Array(columnCount).fill(0);
+    for (let row = columnCount - 1; row >= 0; row--) {
+      let remainder = projectedY[row];
+      for (let column = row + 1; column < columnCount; column++) {
+        remainder -= upper[row][column] * coefficients[column];
+      }
+      coefficients[row] = remainder / upper[row][row];
+      if (!Number.isFinite(coefficients[row])) return null;
+    }
+    if (first) coefficients.unshift(forced!);
+    const evaluate = (x: number): number => {
+      const z = (x - center) / scale;
+      let value = coefficients[degree];
+      for (let index = degree - 1; index >= 0; index--) value = value * z + coefficients[index];
+      return value;
+    };
+    // The same Horner scheme on polynomials in x gives the authored powers.
+    let powers = [coefficients[degree]];
+    for (let index = degree - 1; index >= 0; index--) {
+      powers = [0, ...powers].map((value, power) =>
+        (value - center * (powers[power] ?? 0)) / scale + (power === 0 ? coefficients[index] : 0));
+    }
+    return withFit(powers, evaluate);
+  }
+  return null;
 }
 
 /** Fit a trendline to `(xs, ys)` data points (nulls already filtered by the
  *  caller). Implements every ECMA-376 `ST_TrendlineType` (§21.2.3.50):
  *   - `linear` — ordinary least-squares `y = m·x + b` (honors a forced
  *     `intercept`), sampled at the first and last x (a straight line).
- *   - `exp`, `log`, and `power` — least squares in their standard transformed
- *     domains, sampled as a bounded 65-point curve.
- *   - `poly` — order 2..6 least squares over a centred/scaled Vandermonde
- *     matrix, solved by modified Gram-Schmidt rather than unstable normal
- *     equations, then sampled as a bounded 65-point curve.
+ *   - `exp`, `log`, `power` and `poly` — see {@link fitTrendlineCurve}, sampled
+ *     as a bounded 65-point curve.
  *   - `movingAvg` — the trailing average of the previous `period` points
  *     (default 2), producing a point from index `period-1` onward.
- * Invalid transformed-domain points are omitted. Any non-finite fit or sample
+ * Any non-finite fit or sample
  * fails closed instead of sending invalid geometry to Canvas. */
 export function fitTrendline(
   xs: number[], ys: number[], type: string,
@@ -674,6 +818,8 @@ export function fitTrendline(
     intercept?: number | null;
     forward?: number | null;
     backward?: number | null;
+    /** The x values that the line spans before its periods; the points otherwise. */
+    range?: readonly [number, number];
   },
 ): TrendlinePoints {
   const n = Math.min(xs.length, ys.length);
@@ -681,7 +827,7 @@ export function fitTrendline(
   if (type === 'linear') {
     const stats = linearTrendlineStats(xs, ys, opts?.intercept);
     if (!stats) return { xs: [], ys: [] };
-    const x0 = xs[0]; const x1 = xs[n - 1];
+    const [x0, x1] = opts?.range ?? [xs[0], xs[n - 1]];
     return {
       xs: [x0, x1],
       ys: [stats.slope * x0 + stats.intercept, stats.slope * x1 + stats.intercept],
@@ -701,30 +847,13 @@ export function fitTrendline(
     return { xs: ox, ys: oy };
   }
 
-  const transformed: Array<{ x: number; y: number }> = [];
-  for (let index = 0; index < n; index++) {
-    const x = xs[index];
-    const y = ys[index];
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-    if ((type === 'log' && x <= 0) || (type === 'exp' && y <= 0)
-      || (type === 'power' && (x <= 0 || y <= 0))) continue;
-    transformed.push({ x, y });
-  }
-  if (transformed.length < 2) return { xs: [], ys: [] };
-
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  for (const point of transformed) {
-    minX = Math.min(minX, point.x);
-    maxX = Math.max(maxX, point.x);
-  }
-  if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX) {
-    return { xs: [], ys: [] };
-  }
+  const curve = fitTrendlineCurve(xs, ys, type, opts?.order, opts?.intercept);
+  if (!curve) return { xs: [], ys: [] };
+  const [rangeMin, rangeMax] = opts?.range ?? [curve.minX, curve.maxX];
   const backward = Number.isFinite(opts?.backward) ? Math.max(0, opts?.backward ?? 0) : 0;
   const forward = Number.isFinite(opts?.forward) ? Math.max(0, opts?.forward ?? 0) : 0;
-  let sampleMin = minX - backward;
-  const sampleMax = maxX + forward;
+  let sampleMin = rangeMin - backward;
+  const sampleMax = rangeMax + forward;
   if (type === 'log' || type === 'power') sampleMin = Math.max(Number.MIN_VALUE, sampleMin);
   if (!Number.isFinite(sampleMin) || !Number.isFinite(sampleMax) || sampleMax <= sampleMin) {
     return { xs: [], ys: [] };
@@ -744,93 +873,5 @@ export function fitTrendline(
     return { xs: sampledXs, ys: sampledYs };
   };
 
-  if (type === 'exp' || type === 'log' || type === 'power') {
-    const regressionXs = transformed.map(point =>
-      type === 'log' || type === 'power' ? Math.log(point.x) : point.x
-    );
-    const regressionYs = transformed.map(point =>
-      type === 'exp' || type === 'power' ? Math.log(point.y) : point.y
-    );
-    const stats = linearTrendlineStats(regressionXs, regressionYs);
-    if (!stats || ![stats.slope, stats.intercept].every(Number.isFinite)) {
-      return { xs: [], ys: [] };
-    }
-    if (type === 'exp') {
-      const coefficient = Math.exp(stats.intercept);
-      return sample(x => coefficient * Math.exp(stats.slope * x));
-    }
-    if (type === 'log') return sample(x => stats.slope * Math.log(x) + stats.intercept);
-    const coefficient = Math.exp(stats.intercept);
-    return sample(x => coefficient * x ** stats.slope);
-  }
-
-  if (type === 'poly') {
-    const degree = Math.min(
-      6,
-      transformed.length - 1,
-      Math.max(2, Math.round(opts?.order ?? 2)),
-    );
-    if (degree < 2) return { xs: [], ys: [] };
-    // Halved addition avoids overflow for large opposite-sign endpoints.
-    const center = minX / 2 + maxX / 2;
-    const scale = Math.max(Math.abs(minX - center), Math.abs(maxX - center));
-    if (!Number.isFinite(center) || !Number.isFinite(scale) || scale <= 0) {
-      return { xs: [], ys: [] };
-    }
-    const rowCount = transformed.length;
-    const columnCount = degree + 1;
-    const columns: number[][] = Array.from({ length: columnCount }, () => Array(rowCount).fill(0));
-    for (let row = 0; row < rowCount; row++) {
-      const z = (transformed[row].x - center) / scale;
-      let power = 1;
-      for (let column = 0; column < columnCount; column++) {
-        columns[column][row] = power;
-        power *= z;
-      }
-    }
-    const orthonormal: number[][] = [];
-    const upper: number[][] = Array.from(
-      { length: columnCount },
-      () => Array(columnCount).fill(0),
-    );
-    const projectedY = Array(columnCount).fill(0);
-    for (let column = 0; column < columnCount; column++) {
-      const vector = columns[column].slice();
-      for (let prior = 0; prior < column; prior++) {
-        let projection = 0;
-        for (let row = 0; row < rowCount; row++) projection += orthonormal[prior][row] * vector[row];
-        upper[prior][column] = projection;
-        for (let row = 0; row < rowCount; row++) vector[row] -= projection * orthonormal[prior][row];
-      }
-      let magnitudeSquared = 0;
-      for (const value of vector) magnitudeSquared += value * value;
-      const magnitude = Math.sqrt(magnitudeSquared);
-      if (!Number.isFinite(magnitude) || magnitude <= Number.EPSILON * Math.sqrt(rowCount)) {
-        return { xs: [], ys: [] };
-      }
-      upper[column][column] = magnitude;
-      const normalized = vector.map(value => value / magnitude);
-      orthonormal.push(normalized);
-      let projection = 0;
-      for (let row = 0; row < rowCount; row++) projection += normalized[row] * transformed[row].y;
-      if (!Number.isFinite(projection)) return { xs: [], ys: [] };
-      projectedY[column] = projection;
-    }
-    const coefficients = Array(columnCount).fill(0);
-    for (let row = columnCount - 1; row >= 0; row--) {
-      let remainder = projectedY[row];
-      for (let column = row + 1; column < columnCount; column++) {
-        remainder -= upper[row][column] * coefficients[column];
-      }
-      coefficients[row] = remainder / upper[row][row];
-      if (!Number.isFinite(coefficients[row])) return { xs: [], ys: [] };
-    }
-    return sample(x => {
-      const z = (x - center) / scale;
-      let value = coefficients[degree];
-      for (let index = degree - 1; index >= 0; index--) value = value * z + coefficients[index];
-      return value;
-    });
-  }
-  return { xs: [], ys: [] };
+  return sample(curve.evaluate);
 }

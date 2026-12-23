@@ -181,21 +181,19 @@ describe('WD4 run character metrics reach the glyph draw (measure==paint)', () =
     expect(lowered.runs[0].h).toBeCloseTo(FONT_PX + 6, 5);
   });
 
-  it('centers uniformly positioned runs within their enlarged line box', async () => {
+  it('extends the line of uniformly raised runs below the text by what the descent does not hold', async () => {
+    // WORD_POSITIONED_RUN_LINE_BOX
     // §17.3.2.24 defines position relative to surrounding non-positioned text.
-    // With no differently-positioned peer on the line, nothing pins the extra
-    // leading to one side, so the surplus is shared above and below the glyphs.
+    // With no differently-positioned peer on the line, the text keeps its place.
     const plain = await render([textRun('N')]);
     const uniformlyRaised = await render([
       textRun('A', { position: 6 }),
       textRun('B', { position: 6 }),
     ]);
 
-    expect(uniformlyRaised.runs[0].h).toBeCloseTo(FONT_PX + 6, 5);
-    expect(drawOf(uniformlyRaised.fills, 'AB').y - drawOf(plain.fills, 'N').y)
-      .toBeCloseTo(3, 5);
-    expect(drawOf(uniformlyRaised.fills, 'AB').y - drawOf(plain.fills, 'N').y)
-      .toBeCloseTo(3, 5);
+    // The face's descent holds 4pt of the 6pt.
+    expect(uniformlyRaised.runs[0].h).toBeCloseTo(FONT_PX + 2, 5);
+    expect(drawOf(uniformlyRaised.fills, 'AB').y).toBeCloseTo(drawOf(plain.fills, 'N').y, 5);
   });
 
   it('w:vertAlign raises superscript, lowers subscript, and leaves ordinary baselines unchanged', async () => {

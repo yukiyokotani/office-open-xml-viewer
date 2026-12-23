@@ -371,6 +371,12 @@ export interface DocxCompatProfile {
    */
   readonly gridRightIndentPitchAlignment: boolean;
   /**
+   * The cells of a snapToChars grid fill the width of the text: compatibility
+   * mode 15.
+   * @compatRule word-snap-to-chars-cells-fill-width
+   */
+  readonly snapToCharsCellsFillWidth: boolean;
+  /**
    * Closing-mark hang profile: compatibility mode 15, an earlier measured mode
    * (omitted, 11, 12, 14) or an unmeasured mode.
    * @compatRule word-justification-punctuation-hang
@@ -522,6 +528,7 @@ export function buildDocxCompatProfile(
     characterSpacingKeepsPunctuationCells: mode15,
     dashLineBreaks: !preMode15 || !compressesPunctuation ? 'all' : mode14 ? 'en-dash' : 'none',
     gridRightIndentPitchAlignment: preMode15,
+    snapToCharsCellsFillWidth: mode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',
     latinLineEndMarksInside: mode15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none',
     paragraphOffJapaneseLineEdges: omitted || measuredMode,

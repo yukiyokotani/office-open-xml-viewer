@@ -1107,7 +1107,11 @@ impl Reader<'_> {
                 ("y", false) => {
                     model.val_axis_hidden = !visible;
                     model.val_axis_line_hidden = paint.line_hidden;
-                    model.val_axis_line_color = paint.line;
+                    // On every spoke of a radar chart; the shared renderer draws
+                    // none for a line without a color, which is black here.
+                    model.val_axis_line_color = paint
+                        .line
+                        .or_else(|| (primary == "radar").then(|| "000000".into()));
                     model.val_axis_line_width_emu = paint.line_width;
                     model.val_axis_major_tick_mark = major_tick;
                     model.val_axis_minor_tick_mark = Some(minor_tick);
@@ -1441,14 +1445,7 @@ impl Reader<'_> {
             if let Some(size) = get(&chain, "chart:chart:symbol-width").and_then(length_pt) {
                 series.marker_size = Some(size);
             }
-            // §20.27 chart:interpolation. The `step-*` values are not drawn as
-            // steps yet: their points are joined by straight lines.
-            if matches!(
-                get(&chain, "chart:chart:interpolation"),
-                Some("cubic-spline" | "b-spline")
-            ) {
-                series.smooth = Some(true);
-            }
+            series.smooth = smooth(kind, &chain, (primary, plot_chain));
             if let Some(offset) =
                 get(&chain, "chart:chart:pie-offset").and_then(|v| v.parse::<f64>().ok())
             {
@@ -1554,6 +1551,7 @@ impl Reader<'_> {
                     color: Some(DEFAULT_COLORS[index % DEFAULT_COLORS.len()].to_string()),
                     values: points.iter().map(Point::number).collect(),
                     source_hidden: hidden_flags(&points),
+                    smooth: smooth(primary, &[], (primary, plot_chain)),
                     categories: (!copy.is_empty()).then_some(copy),
                     ..ChartSeries::default()
                 });
@@ -1613,7 +1611,9 @@ impl Reader<'_> {
         let font = self.font(chain);
         let separator = get_element(chain, "chart:chart:label-separator")
             .and_then(|e| e.get("#text"))
-            .cloned();
+            .cloned()
+            // ODF names no default; LibreOffice writes a space.
+            .or_else(|| Some(" ".to_owned()));
         let format_code = if get(chain, "chart:chart:link-data-style-to-source") == Some("true") {
             self.source_format(values_address)
         } else {
@@ -1673,6 +1673,7 @@ impl Reader<'_> {
             font_italic: font.italic,
             font_face: font.face,
             separator,
+            category_first: true,
             format_code,
             format_divisors,
             format_locales,
@@ -1758,6 +1759,33 @@ fn stroke_dashes(root: roxmltree::Node<'_, '_>) -> HashMap<String, &'static str>
         out.insert(name.to_string(), preset);
     }
     out
+}
+
+/// Whether the line of a series is a curve: §20.27 `chart:interpolation`, "for
+/// line and scatter charts", on the style of the series or of the plot area.
+///
+/// The value of the plot area counts when the chart itself is one of the two:
+/// LibreOffice writes it for a bar chart with a line series too, and draws that
+/// line straight. The standard does not say which value wins when both exist;
+/// the series does here, by analogy with `chart:class` (§19.15). The `step-*`
+/// values are not drawn as steps yet: straight lines join their points.
+///
+/// A scatter series needs the value for a straight line too: without one the
+/// shared renderer draws a curve, as Office does for a missing `c:smooth`.
+fn smooth(kind: &str, series: &[&Style], (class, plot): (&str, &[&Style])) -> Option<bool> {
+    let key = "chart:chart:interpolation";
+    let plot = if matches!(class, "line" | "scatter") {
+        plot
+    } else {
+        &[]
+    };
+    let interpolation = get(series, key).or_else(|| get(plot, key));
+    let curve = matches!(interpolation, Some("cubic-spline" | "b-spline"));
+    match kind {
+        "scatter" => Some(curve),
+        "line" => curve.then_some(true),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -2172,6 +2200,8 @@ mod tests {
         let model = read("plain");
         let labels = model.series[0].series_data_labels.as_ref().unwrap();
         assert_eq!(labels.percent_format_code.as_deref(), Some("0%"));
+        assert_eq!(labels.separator.as_deref(), Some(" "));
+        assert!(labels.category_first);
     }
 
     #[test]
@@ -2297,27 +2327,78 @@ mod tests {
 
     #[test]
     fn only_spline_interpolations_are_curves() {
-        for (interpolation, smooth) in [
-            ("none", None),
-            ("cubic-spline", Some(true)),
-            ("b-spline", Some(true)),
-            ("step-start", None),
-            ("step-end", None),
-            ("step-center-x", None),
-            ("step-center-y", None),
+        // On the plot area, on the series, and whether the line is a curve.
+        for (plot, series, curve) in [
+            ("", "", false),
+            ("", "none", false),
+            ("", "cubic-spline", true),
+            ("", "b-spline", true),
+            ("", "step-start", false),
+            ("", "step-end", false),
+            ("", "step-center-x", false),
+            ("", "step-center-y", false),
+            ("cubic-spline", "", true),
+            ("step-start", "", false),
+            ("cubic-spline", "none", false),
+            ("none", "cubic-spline", true),
         ] {
-            let styles = format!(
-                r##"<style:style style:name="s" style:family="chart"><style:chart-properties chart:interpolation="{interpolation}"/></style:style>"##
-            );
-            for class in ["line", "scatter"] {
+            let style = |name: &str, value: &str| {
+                let value = match value {
+                    "" => String::new(),
+                    _ => format!(r##" chart:interpolation="{value}""##),
+                };
+                format!(
+                    r##"<style:style style:name="{name}" style:family="chart"><style:chart-properties{value}/></style:style>"##
+                )
+            };
+            let styles = style("p", plot) + &style("s", series);
+            for (class, smooth) in [
+                ("line", curve.then_some(true)),
+                ("scatter", Some(curve)),
+                ("area", None),
+            ] {
                 let body = format!(
-                    r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:series chart:style-name="s" chart:values-cell-range-address="local-table.B2:.B3"/></chart:plot-area>{LOCAL}</chart:chart>"##
+                    r##"<chart:chart chart:class="chart:{class}"><chart:plot-area chart:style-name="p"><chart:series chart:style-name="s" chart:values-cell-range-address="local-table.B2:.B3"/></chart:plot-area>{LOCAL}</chart:chart>"##
                 );
                 let model = read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
                     .unwrap()
                     .unwrap();
-                assert_eq!(model.series[0].smooth, smooth, "{class} {interpolation}");
+                assert_eq!(
+                    model.series[0].smooth, smooth,
+                    "{class}, {plot} on the plot area, {series} on the series"
+                );
             }
+            // A line series in a bar chart: the plot area has no say.
+            let body = format!(
+                r##"<chart:chart chart:class="chart:bar"><chart:plot-area chart:style-name="p"><chart:series chart:class="chart:line" chart:style-name="s" chart:values-cell-range-address="local-table.B2:.B3"/></chart:plot-area>{LOCAL}</chart:chart>"##
+            );
+            let model = read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            let own = matches!(series, "cubic-spline" | "b-spline");
+            assert_eq!(
+                model.series[0].smooth,
+                own.then_some(true),
+                "{plot}, {series}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_value_axis_of_a_radar_chart_has_a_line_without_a_color() {
+        for (class, color) in [
+            ("radar", Some("000000")),
+            ("filled-radar", Some("000000")),
+            ("line", None),
+        ] {
+            let body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:axis chart:dimension="y"/><chart:series chart:values-cell-range-address="local-table.B2:.B3"/></chart:plot-area>{LOCAL}</chart:chart>"##
+            );
+            let model = read_chart_document(&chart(&body, ""), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            assert_eq!(model.val_axis_line_color.as_deref(), color, "{class}");
+            assert!(!model.val_axis_line_hidden);
         }
     }
 

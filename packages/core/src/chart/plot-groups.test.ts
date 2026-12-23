@@ -174,6 +174,16 @@ test('an axis paired beside the primary one draws only when it shares', () => {
   })).toBe('unsupported');
 });
 
+test('a visible axis beside the primary one draws groups with a category scale of their own', () => {
+  const beside = { hidden: false, pairedBesidePrimary: true };
+  expect(classicPlotDispatch(combo(['bar', 'line'], beside))).toBe('bar-combo');
+  expect(classicPlotDispatch(combo(['bar', 'area'], beside))).toBe('mixed-bar');
+  for (const kinds of [['bar', 'bar'], ['line', 'bar'], ['area', 'bar'], ['line', 'line'], ['area', 'area']] as [Kind, Kind][]) {
+    expect(classicPlotDispatch(combo(kinds, beside))).toBe('unsupported');
+  }
+  expect(classicPlotDispatch(combo(['bar', 'line'], { ...beside, orientation: 'maxMin' }))).toBe('unsupported');
+});
+
 test('crossBetween of the value axis across a deleted secondary category axis is ignored', () => {
   // PowerPoint control export: a midCat area over columns keeps their bands.
   for (const [kinds, route] of [

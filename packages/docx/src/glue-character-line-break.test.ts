@@ -221,9 +221,10 @@ describe('overlong glued units', () => {
   });
 
   it('never cuts a Latin word in kinsoku retraction', () => {
-    // 、 may not begin a line (WORD_KINSOKU_TABLES; ー may).
-    const result = lines(['Introduction Tokyo\u00a0コ', '、ト']);
-    expect(result).toEqual(['Introduction ', 'Tokyo\u00a0コ、ト']);
+    // 、 may not begin a line (WORD_KINSOKU_TABLES; ー may). A 190 pt band
+    // holds the line before コ, with 200 pt 、 hangs.
+    expect(lines(['Introduction Tokyo\u00a0コ', '、ト'], 230)).toEqual(['Introduction ', 'Tokyo\u00a0コ、ト']);
+    expect(lines(['Introduction Tokyo\u00a0コ', '、ト'])).toEqual(['Introduction Tokyo\u00a0コ、', 'ト']);
   });
 });
 

@@ -89,6 +89,9 @@ it for removal.
   Symbol, the Wingdings family, Webdings and six MT Extra codes. The code-point
   tables need the name because the same code means a different character in each
   font and the file identifies the font only by name.
+- A CSS generic keyword can be an East Asian face, so stacks of Latin text name
+  one Latin face per generic class ahead of it, the same for every authored font
+  (`LATIN_GENERIC_FACES`).
 - Never store per-font values measured from Office output (line pitches,
   advances or positions taken from Word, Excel or PowerPoint renderings or
   PDFs); Office behavior is reproduced as a general rule over font data.

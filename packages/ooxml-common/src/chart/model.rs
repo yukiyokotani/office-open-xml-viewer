@@ -2178,6 +2178,14 @@ pub struct ChartSeriesDataLabels {
     /// components. Office commonly stores a line break here for pie labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub separator: Option<String>,
+    /// The category name of a label stands before the series name. Internal;
+    /// never set by DrawingML parsers.
+    #[serde(
+        default,
+        rename = "__categoryFirst",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub category_first: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_bold: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2380,7 +2388,7 @@ pub struct SecondaryValueAxis {
     /// whether the categories it crosses sit between or on its tick marks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_between: Option<String>,
-    /// The deleted secondary category axis shares the primary category axis's
+    /// The secondary category axis shares the primary category axis's
     /// position and was paired with it by the chart groups' axis IDs (only when
     /// used as the secondary category axis). Excel writes this form for every
     /// secondary-axis combo; an axis on another side was resolved by position.
