@@ -485,7 +485,7 @@ function* paintBarChart(
   const categoryLevels = isH ? null : allCategoryLevels;
   const sideLevelsAt = (fontPx: number, slotPx: number): SideCategoryLevels | null =>
     isH && allCategoryLevels ? planSideCategoryLevels(
-      ctx, allCategoryLevels, n, slotPx, axisLabelLineHeightPx(fontPx), catLabelGapPx(fontPx), w / 4,
+      ctx, allCategoryLevels, n, slotPx, axisLabelLineHeightPx(fontPx), catLabelGapPx(fontPx), w / 2,
     ) : null;
   // Extra height authored breaks add to one outer category level (its labels
   // are elided, never width-wrapped, so only authored breaks add lines).
@@ -621,6 +621,7 @@ function* paintBarChart(
   const basePlotHeight = h - estimatedPads.t - estimatedPads.b + (turnedLabels?.extraPx ?? 0);
   let horizontalCategoryLabelTextW = 0;
   let automaticHorizontalCategoryLabelBandW = 0;
+  let sideLevelsW = 0;
   let horizontalCategoryLabelBandW = 0;
   if (isH && !chart.catAxisHidden && catLabelsVisible(chart)) {
     // The paint path derives an unauthored tick font from the category slot,
@@ -644,25 +645,29 @@ function* paintBarChart(
         measureAuthoredTextWidth(ctx, categoryLabelAt(categoryIndex).text),
       );
     }
-    const outerLevelsW = sideLevelsAt(measuredHorizontalCatTickFontPx, basePlotHeight / slots.count)?.widthPx ?? 0;
+    sideLevelsW = sideLevelsAt(measuredHorizontalCatTickFontPx, basePlotHeight / slots.count)?.widthPx ?? 0;
     ctx.restore();
-    horizontalCategoryLabelBandW = horizontalCategoryLabelTextW + outerLevelsW + categoryLabelOffsetPx(
+    horizontalCategoryLabelBandW = horizontalCategoryLabelTextW + sideLevelsW + categoryLabelOffsetPx(
       chart.catAxisFontSizeHpt != null
         ? valueTickLabelGapPx(measuredHorizontalCatTickFontPx)
         : 4,
       chart.catAxisLabelOffsetPercent,
     ) + AXIS_OUTER_TEXT_MARGIN_PT * ptToPx;
     automaticHorizontalCategoryLabelBandW = tickLabelBandPx(
-      catLabelGapPx(measuredHorizontalCatTickFontPx), horizontalCategoryLabelTextW + outerLevelsW, ptToPx,
+      catLabelGapPx(measuredHorizontalCatTickFontPx), horizontalCategoryLabelTextW + sideLevelsW, ptToPx,
     );
   }
   const catTitleBandW = isH && axisTitles && axisTitles.cat > 0 ? axisTitleBandPx(axisTitles.cat, ptToPx) : 0;
   // Auto layout keeps at least half of the frame available to the data plot;
-  // labels beyond that measured budget are elided at paint time. Authored outer
-  // layouts still use the full measured band in `manualOuterInsets` below.
+  // labels beyond that measured budget are elided at paint time. Outer category
+  // levels stay whole and take more (Word and PowerPoint control exports), which
+  // leaves the innermost labels at most a quarter of the frame. That quarter is
+  // ours. Authored outer layouts still use the full measured band in
+  // `manualOuterInsets` below.
+  const halfBandW = w / 2 - catTitleBandW - legLeftW;
   automaticHorizontalCategoryLabelBandW = Math.min(
     automaticHorizontalCategoryLabelBandW,
-    Math.max(0, w / 2 - catTitleBandW - legLeftW),
+    Math.max(0, halfBandW, sideLevelsW && w / 4 + Math.min(sideLevelsW, halfBandW)),
   );
   // Horizontal bars run the value axis along the (wide) bottom, so its length is
   // the plot WIDTH. Estimate it from the same measured category-label band that
@@ -1240,7 +1245,20 @@ function* paintBarChart(
       isChartExColumn || chart.plotAreaManualLayout?.layoutTarget === 'inner', frameFor,
     );
     const secLabelBandW = secondaryBandW(secLabelW);
-    const { px0, pw } = frame.plotRect;
+    let { px0, pw } = frame.plotRect;
+    if (sideLevelsW > 0 && !pair && chart.plotAreaManualLayout?.layoutTarget === 'inner'
+      && frame.plotAreaManualLayoutApplied && !categoryLabelsRight) {
+      // Word, PowerPoint and Excel move the left edge of an authored inner plot
+      // that leaves too little room for the levels: they then begin at the edge
+      // of the chart. The right edge, which Office moves by a few points without
+      // a rule we know, stays.
+      const labelsEndX = x + legLeftW + catTitleBandW
+        // A tenth of a pixel keeps rounding from cutting the widest label.
+        + automaticHorizontalCategoryLabelBandW - tickLabelBandPx(0, 0, ptToPx) + 0.1;
+      const shift = Math.min(Math.max(0, labelsEndX - px0), pw);
+      px0 += shift;
+      pw -= shift;
+    }
     const hasSecondaryBands = secondaryTopBandH > 0 || secondaryBottomBandH > 0;
     let ph = hasSecondaryBands ? Math.max(1, frame.plotRect.ph) : frame.plotRect.ph;
     let py0 = hasSecondaryBands && !frame.plotAreaManualLayoutApplied && frame.plotRect.ph < 1

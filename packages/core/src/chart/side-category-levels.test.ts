@@ -86,8 +86,27 @@ describe('the outer category levels of horizontal bars', () => {
     expect(lines.map(line => line.text).join('').replace(' ', '')).toBe('Northernpart');
     expect(lines.length).toBeGreaterThan(1);
     lines.slice(1).forEach((line, index) => expect(line.x - lines[index].x).toBeCloseTo(12, 6));
-    const { texts } = outer('one of very many words that would leave no room at all for the bars of the chart');
+    const { texts } = outer('one of very many words that would leave no room at all for the bars of the chart '.repeat(3));
     expect(texts.some(drawn => drawn.text.endsWith('…'))).toBe(true);
+  });
+
+  it('move the left edge of an authored plot that leaves them too little room', () => {
+    const plot = (x: number, over: object = {}) => {
+      const layout = { xMode: 'edge', yMode: 'edge', layoutTarget: 'inner', x, y: 0.1, w: 0.95 - x, h: 0.7 };
+      const drawn = draw({ plotAreaManualLayout: layout, ...over });
+      const longest = Math.max(...drawn.rules.map(rule => Math.max(rule.from, rule.to)));
+      return { ...drawn, axisX: longest, starts: drawn.rules.map(rule => Math.min(rule.from, rule.to)) };
+    };
+    expect(plot(0.3).axisX).toBeCloseTo(126, 0);
+    const narrow = plot(0.05);
+    // The names stay whole and the levels begin at the edge of the chart.
+    expect(narrow.at('Green').text).toBe('Green');
+    expect(Math.min(...narrow.starts)).toBeCloseTo(0, 0);
+    expect(narrow.axisX).toBeGreaterThan(50);
+    // Values end at the authored right edge.
+    expect(narrow.at('40').x).toBeCloseTo(399, 0);
+    // Names without levels are not covered by the controls.
+    expect(plot(0.05, { catAxisNoMultiLevelLabels: true }).texts.some(drawn => drawn.text.endsWith('…'))).toBe(true);
   });
 
   it('follow a reversed axis', () => {
