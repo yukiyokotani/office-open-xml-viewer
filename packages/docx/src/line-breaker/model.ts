@@ -223,8 +223,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * (offsets into `text`), for paint and hit testing. */
   snapGridClusterCells?: readonly SnapGridClusterCells[];
   /** Registered Word projection of ECMA-376 §17.15.3.3 onto a `linesAndChars`
-   * grid: half of `charSpace` for SBCS and the observed space classes, full
-   * delta for DBCS. Present only when width balancing is enabled. */
+   * grid: the share of `charSpace` the segment is set in, before the clusters
+   * of its other class are adjusted. Present only when width balancing is
+   * enabled. */
   widthBalanceGridDeltaFactor?: 0.5 | 1;
   /** Registered compatibility projection for a two-or-more authored U+0020 sequence.
    * The flag preserves sequence membership through source/split boundaries;
@@ -243,15 +244,6 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** The source run's explicit U+0020 advance (pt, unchanged by horizontal
    * scaling), projected onto the same per-space adjustment. */
   spaceAdvancePt?: number;
-  /** Internal marker assigned once after queue construction: this segment is
-   * part of the paragraph-final U+3000-only suffix. */
-  paragraphFinalIdeographicSpaceTail?: true;
-  /** Number of trailing U+3000 characters owned by this segment. Kept
-   * separately from the suffix-wide count so a source seam cannot move visible
-   * text into the tail when the segment is split for line breaking. */
-  paragraphFinalIdeographicSpaceLocalCount?: number;
-  paragraphFinalIdeographicSpaceCount?: number;
-  paragraphFinalIdeographicSpaceTailStart?: true;
   /** Zero-advance anchor-character placeholder: contributes run metrics to the
    * line box but paints no glyph. */
   metricOnly?: true;
@@ -516,6 +508,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * least one cluster of this segment (retainBalancedRunSpacing). Paint
    * reads it: a segment without it paints exactly as without the rule. */
   balancedRunSpacingAdjusted?: true;
+  /** WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA: the adjustment (pt) of a
+   * cluster whose class is not the one the segment is set in, as an entry of
+   * {@link punctuationCompressions}. */
+  balancedGridAdjustmentPt?: number;
   /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the compression each mark
    * may take (negative, as {@link punctuationCompressions}): exactly what the
    * unconditional path settled for it, deferred until a line is admitted with

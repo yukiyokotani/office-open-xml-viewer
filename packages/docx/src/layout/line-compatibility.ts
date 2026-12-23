@@ -1449,12 +1449,12 @@ export const WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA = defineCompatibilityRule(
   id: 'word-balanced-lines-and-chars-grid-delta',
   evidence: {
     kind: 'office-observation',
-    syntheticFixtureId: 'single-double-byte-width-grid-observation-matrix',
+    syntheticFixtureId: 'balance-grid-delta-character-class-sweep',
     application: 'Microsoft Word',
-    version: '16.111.1',
-    platform: 'macOS 26.5.2',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'With balanceSingleByteDoubleByteWidth enabled on linesAndChars, Word applies half of the authored charSpace delta to ASCII SBCS text and to U+0020/U+3000 space characters, while applying the full delta to CJK ideographs and full-width ASCII forms. The Word-output evidence covers ASCII digits, letters, punctuation, spaces, CJK, full-width ASCII, mixed text, proportional/fixed-pitch faces, negative/zero/positive charSpace, and line-only controls. Non-ASCII high-ANSI and complex-script text are outside the observed matrix and retain the preexisting grid behavior.',
+  description: 'With balanceSingleByteDoubleByteWidth on a linesAndChars grid, Word adds the whole charSpace to a double-width character and half of it to a single-width one. The classes are those of WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, by the character and by the kana widths of the face that draws it. Windows controls measure 840 characters (JIS X 0208 rows 1-8, the NEC row 13, Latin-1, half-width kana, samples of the CJK extensions and compatibility blocks) in six East Asian faces and 80 in four Latin faces, four times each, at charSpace 0, 4096 and -1725. In the three faces whose kana are one em wide, every character outside the always-double class that takes the whole has a glyph one em wide, and the one-em glyphs that take half are Latin-1 and one Hangul syllable of a fallback face; so ideographs, kana, U+3000, circled digits and symbols take the whole there. In the three faces with proportional kana, kana, U+3000, circled digits and symbols take half even where the glyph is one em wide, and ideographs, full-width forms and the CJK brackets take the whole. Every character of the Latin faces takes half, dashes, quotation marks and Greek included. A second matrix has the same classes in compatibility modes none, 14 and 15 and with run spacing of -0.5 and 1pt, and the line ends of 192 paragraphs per file; without the setting every character takes the whole. A turned table cell has them too. The automatic gap beside East Asian text grows by a quarter of the whole in every face. A character outside the inventory, U+2010, U+2020 and U+2021 (issue #2621), and one whose face the host does not establish keep the share of their text: the whole in East Asian text, half in Latin text. Complex-script text and other high-ANSI scripts are unmeasured and keep the grid\'s own pitch, as do lines that do not run horizontally outside turned cells, fitText runs and vertical sections for their single-width East Asian characters.',
 });
 
 export const WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH = defineCompatibilityRule({
@@ -1466,7 +1466,7 @@ export const WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.15.3.3 balanceSingleByteDoubleByteWidth asks for a 1:2 ratio between single-byte and double-byte character widths without saying how §17.3.2.35 run character spacing takes part. With it on, Word adds the authored w:spacing twice after a double-width character and once after any other, whatever the grid (none, lines, linesAndChars at negative/zero/positive charSpace), compatibility mode (none, 12, 14, 15), characterSpacingControl or size; without it every character takes the spacing once. Which characters are double width was measured per character: Windows Word 16.0.20625 controls set every JIS X 0208 row 1-8 character, the Unicode variants Japanese text uses, a sample of 25 CJK unified ideographs and the cp932 single-byte set three times at spacing 0 and +2.5pt in eight East Asian faces (four whose kana are all one em wide, four with proportional kana; 5832 observations, every k within 0.3 of 1 or 2). Three classes fit 5823 of them. Ideographs, full-width forms (U+FF01-FF5F, U+FFE0-FFE5), the CJK brackets U+3008-3011/3014-3015, U+30FB, U+309B/309C and U+31F0 are double in every face, at any advance (proportional full-width Latin included). Latin-1, half-width kana, ASCII and U+FF60 are single in every face, even where the glyph is one em wide. Every other measured character (kana, U+3000, CJK symbols, Greek, Cyrillic, box drawing, arrows, mathematical and general punctuation) is double only when every kana of the face that draws it is exactly one em wide and its own glyph is exactly one em wide, and single otherwise: in a face with proportional kana an em-wide circle or Greek capital is single, and in a face with em-wide kana a proportional Greek letter or a Cyrillic letter 1.3% wider than the em is single. A pair of faces with identical glyph, hmtx and vmtx data for those characters but different kana widths disagree, so no per-glyph font table decides it; the face is judged by its kana, measured in the face that draws the character. Unmodelled: U+2010, U+2020 and U+2021 are double in three faces with proportional kana whose glyphs for them are half an em, and single in two others (issue #2621); they, U+0020 in an East Asian face, and every character outside the measured inventory take the spacing once, as without the setting. The text of a rotated table cell (tbRl, btLr and tbRlV, upright ideographs included) takes the spacing of a horizontal line, and its lines break by it: Windows controls of ideographs, em-wide kana, Latin and mixed text at -0.7, 0, +1 and +2.5pt, with the setting on and off, no grid and linesAndChars +3686, modes 14 and 15, have the pitches of a horizontal cell in all three directions (384 rotated texts, differences up to 0.03pt), and six ideographs of -0.7pt fit a 56pt cell only with the setting. A further round (mode 15, the same settings and grids, 第12回会議 and 確認AB項目) shows the automatic gap at a quarter of the cell with its doubled spacing there as well (32 rotated texts beside the horizontal ones, differences up to 0.03pt). Other lines that do not run horizontally (a vertical section, tbRl or btLr, and every quarter-turned text box, also a cell inside one), fitText and complex-script runs keep single spacing, and their automatic gap keeps WORD_EAST_ASIAN_AUTO_SPACE (unmeasured). The automatic East Asian/Latin gap of WORD_EAST_ASIAN_AUTO_SPACE then grows by a quarter of the East Asian side\'s doubled spacing and of its linesAndChars delta: (size + grid delta + k*s)/4, as Windows controls of East Asian/Latin pairs with spacing on either side under no grid and linesAndChars -1161/+4096 show (without the setting the same controls show (size + grid delta + s)/4; that case stays with WORD_EAST_ASIAN_AUTO_SPACE, which this rule does not change). Line fitting counts the spacing after the line\'s last character too: a 20-character line fits from 3927 twips and not at 3925. A half-cell U+0020 (WORD_BALANCED_SPACE_CELL) takes the spacing twice.',
+  description: 'ECMA-376 §17.15.3.3 balanceSingleByteDoubleByteWidth asks for a 1:2 ratio between single-byte and double-byte character widths without saying how §17.3.2.35 run character spacing takes part. With it on, Word adds the authored w:spacing twice after a double-width character and once after any other, whatever the grid (none, lines, linesAndChars at negative/zero/positive charSpace), compatibility mode (none, 12, 14, 15), characterSpacingControl or size; without it every character takes the spacing once. Which characters are double width was measured per character: Windows Word 16.0.20625 controls set every JIS X 0208 row 1-8 character, the Unicode variants Japanese text uses, a sample of 25 CJK unified ideographs and the cp932 single-byte set three times at spacing 0 and +2.5pt in eight East Asian faces (four whose kana are all one em wide, four with proportional kana; 5832 observations, every k within 0.3 of 1 or 2). Three classes fit 5823 of them. Ideographs, full-width forms (U+FF01-FF5F, U+FFE0-FFE5), the CJK brackets U+3008-3011/3014-3015, U+30FB, U+309B/309C and U+31F0 are double in every face, at any advance (proportional full-width Latin included). Latin-1, half-width kana, ASCII and U+FF60 are single in every face, even where the glyph is one em wide. Every other measured character (kana, U+3000, CJK symbols, Greek, Cyrillic, box drawing, arrows, mathematical and general punctuation) is double only when every kana of the face that draws it is exactly one em wide and its own glyph is exactly one em wide, and single otherwise: in a face with proportional kana an em-wide circle or Greek capital is single, and in a face with em-wide kana a proportional Greek letter or a Cyrillic letter 1.3% wider than the em is single. A pair of faces with identical glyph, hmtx and vmtx data for those characters but different kana widths disagree, so no per-glyph font table decides it; the face is judged by its kana, measured in the face that draws the character. Unmodelled: U+2010, U+2020 and U+2021 are double in three faces with proportional kana whose glyphs for them are half an em, and single in two others (issue #2621); they, U+0020 in an East Asian face, and every character outside the measured inventory take the spacing once, as without the setting. The circled digits, Roman numerals, unit and other symbols of the NEC row 13 and the CJK extension and compatibility ideographs follow the em-wide class: measured for the grid delta (WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA), where the enclosed, compatibility and extension blocks are taken whole from samples that all agree, and confirmed for the spacing on a circled digit and a Roman numeral at -0.5 and 1pt in two em-wide and two proportional faces. The text of a rotated table cell (tbRl, btLr and tbRlV, upright ideographs included) takes the spacing of a horizontal line, and its lines break by it: Windows controls of ideographs, em-wide kana, Latin and mixed text at -0.7, 0, +1 and +2.5pt, with the setting on and off, no grid and linesAndChars +3686, modes 14 and 15, have the pitches of a horizontal cell in all three directions (384 rotated texts, differences up to 0.03pt), and six ideographs of -0.7pt fit a 56pt cell only with the setting. A further round (mode 15, the same settings and grids, 第12回会議 and 確認AB項目) shows the automatic gap at a quarter of the cell with its doubled spacing there as well (32 rotated texts beside the horizontal ones, differences up to 0.03pt). Other lines that do not run horizontally (a vertical section, tbRl or btLr, and every quarter-turned text box, also a cell inside one), fitText and complex-script runs keep single spacing, and their automatic gap keeps WORD_EAST_ASIAN_AUTO_SPACE (unmeasured). The automatic East Asian/Latin gap of WORD_EAST_ASIAN_AUTO_SPACE then grows by a quarter of the East Asian side\'s doubled spacing and of its linesAndChars delta: (size + grid delta + k*s)/4, as Windows controls of East Asian/Latin pairs with spacing on either side under no grid and linesAndChars -1161/+4096 show (without the setting the same controls show (size + grid delta + s)/4; that case stays with WORD_EAST_ASIAN_AUTO_SPACE, which this rule does not change). Line fitting counts the spacing after the line\'s last character too: a 20-character line fits from 3927 twips and not at 3925. A half-cell U+0020 (WORD_BALANCED_SPACE_CELL) takes the spacing twice.',
 });
 
 /** Faces whose kana advance probe stays within this share of the em are
@@ -1503,23 +1503,27 @@ const BALANCED_RUN_SPACING_EM_GLYPH_DOUBLE: readonly number[] = [
   0x0391, 0x03A1, 0x03A3, 0x03A9, 0x03B1, 0x03C1, 0x03C3, 0x03C9,
   0x0401, 0x0401, 0x0410, 0x044F, 0x0451, 0x0451, 0x2014, 0x2016,
   0x2018, 0x2019, 0x201C, 0x201D, 0x2025, 0x2026, 0x2030, 0x2030,
-  0x2032, 0x2033, 0x203B, 0x203B, 0x2103, 0x2103, 0x212B, 0x212B,
+  0x2032, 0x2033, 0x203B, 0x203B, 0x2103, 0x2103, 0x2116, 0x2116,
+  0x2121, 0x2121, 0x212B, 0x212B, 0x2160, 0x2169, 0x2170, 0x2179,
   0x2190, 0x2193, 0x21D2, 0x21D2, 0x21D4, 0x21D4, 0x2200, 0x2200,
-  0x2202, 0x2203, 0x2207, 0x2208, 0x220B, 0x220B, 0x221A, 0x221A,
-  0x221D, 0x221E, 0x2220, 0x2220, 0x2225, 0x2225, 0x2227, 0x222C,
-  0x2234, 0x2235, 0x223D, 0x223D, 0x2252, 0x2252, 0x2260, 0x2261,
-  0x2266, 0x2267, 0x226A, 0x226B, 0x2282, 0x2283, 0x2286, 0x2287,
-  0x22A5, 0x22A5, 0x2312, 0x2312, 0x2500, 0x2503, 0x250C, 0x250C,
-  0x250F, 0x2510, 0x2513, 0x2514, 0x2517, 0x2518, 0x251B, 0x251D,
-  0x2520, 0x2520, 0x2523, 0x2525, 0x2528, 0x2528, 0x252B, 0x252C,
-  0x252F, 0x2530, 0x2533, 0x2534, 0x2537, 0x2538, 0x253B, 0x253C,
-  0x253F, 0x253F, 0x2542, 0x2542, 0x254B, 0x254B, 0x25A0, 0x25A1,
-  0x25B2, 0x25B3, 0x25BC, 0x25BD, 0x25C6, 0x25C7, 0x25CB, 0x25CB,
-  0x25CE, 0x25CF, 0x25EF, 0x25EF, 0x2605, 0x2606, 0x2640, 0x2640,
-  0x2642, 0x2642, 0x266A, 0x266A, 0x266D, 0x266D, 0x266F, 0x266F,
-  0x3000, 0x3003, 0x3005, 0x3007, 0x3012, 0x3013, 0x3016, 0x3019,
-  0x301C, 0x301D, 0x301F, 0x301F, 0x303B, 0x303C, 0x3041, 0x3094,
-  0x309D, 0x309E, 0x30A1, 0x30FA, 0x30FC, 0x30FE,
+  0x2202, 0x2203, 0x2207, 0x2208, 0x220B, 0x220B, 0x2211, 0x2211,
+  0x221A, 0x221A, 0x221D, 0x2220, 0x2225, 0x2225, 0x2227, 0x222C,
+  0x222E, 0x222E, 0x2234, 0x2235, 0x223D, 0x223D, 0x2252, 0x2252,
+  0x2260, 0x2261, 0x2266, 0x2267, 0x226A, 0x226B, 0x2282, 0x2283,
+  0x2286, 0x2287, 0x22A5, 0x22A5, 0x22BF, 0x22BF, 0x2312, 0x2312,
+  0x2460, 0x2503, 0x250C, 0x250C, 0x250F, 0x2510, 0x2513, 0x2514,
+  0x2517, 0x2518, 0x251B, 0x251D, 0x2520, 0x2520, 0x2523, 0x2525,
+  0x2528, 0x2528, 0x252B, 0x252C, 0x252F, 0x2530, 0x2533, 0x2534,
+  0x2537, 0x2538, 0x253B, 0x253C, 0x253F, 0x253F, 0x2542, 0x2542,
+  0x254B, 0x254B, 0x25A0, 0x25A1, 0x25B2, 0x25B3, 0x25BC, 0x25BD,
+  0x25C6, 0x25C7, 0x25CB, 0x25CB, 0x25CE, 0x25CF, 0x25EF, 0x25EF,
+  0x2600, 0x2600, 0x2602, 0x2602, 0x2605, 0x2606, 0x2640, 0x2640,
+  0x2642, 0x2642, 0x2660, 0x2660, 0x2668, 0x2668, 0x266A, 0x266A,
+  0x266D, 0x266D, 0x266F, 0x266F, 0x2713, 0x2713, 0x2715, 0x2715,
+  0x2776, 0x2776, 0x3000, 0x3003, 0x3005, 0x3007, 0x3012, 0x3013,
+  0x3016, 0x3019, 0x301C, 0x301D, 0x301F, 0x301F, 0x303B, 0x303D,
+  0x3041, 0x3095, 0x309D, 0x309E, 0x30A1, 0x30FA, 0x30FC, 0x30FE,
+  0x3200, 0x4DBF, 0xF900, 0xFAFF, 0x1F100, 0x1F100, 0x20000, 0x2FA1F,
 ];
 
 function inPairRanges(ranges: readonly number[], codePoint: number): boolean {
@@ -1534,14 +1538,24 @@ function inPairRanges(ranges: readonly number[], codePoint: number): boolean {
   return false;
 }
 
-/** Class of a code point under {@link WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH}:
- * `double` always takes the spacing twice, `em-glyph` twice only in a face
- * whose kana are one em wide and where its own glyph is one em wide, and
- * `single` (every other code point, measured or not) once. */
-export function wordBalancedRunSpacingClass(codePoint: number): 'double' | 'em-glyph' | 'single' {
+/** Inclusive code point ranges, as pairs, measured single in every face:
+ * ASCII, Latin-1 and the Latin letters and signs beyond it, and half-width
+ * kana. */
+const BALANCED_RUN_SPACING_SINGLE: readonly number[] = [
+  0x0020, 0x024F, 0x1E00, 0x1EFF, 0x2013, 0x2013, 0x2022, 0x2022,
+  0x2039, 0x203A, 0x20AC, 0x20AC, 0x2122, 0x2122, 0xFF60, 0xFF9F,
+];
+
+/** Class of a code point under {@link WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH}
+ * and {@link WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA}: `double` in every
+ * face, `em-glyph` double only in a face whose kana are one em wide and
+ * where its own glyph is one em wide, `single` in every face; undefined for
+ * a code point outside the measured inventory. */
+export function wordBalancedRunSpacingClass(codePoint: number): 'double' | 'em-glyph' | 'single' | undefined {
   if (inPairRanges(BALANCED_RUN_SPACING_ALWAYS_DOUBLE, codePoint)) return 'double';
   if (inPairRanges(BALANCED_RUN_SPACING_EM_GLYPH_DOUBLE, codePoint)) return 'em-glyph';
-  return 'single';
+  if (inPairRanges(BALANCED_RUN_SPACING_SINGLE, codePoint)) return 'single';
+  return undefined;
 }
 
 /** Whether `advancePt` is one em of `fontSizePt` within
@@ -1626,7 +1640,7 @@ export const WORD_COMPRESSED_SPACE_LINE_FIT = defineCompatibilityRule({
     version: '16.113.3',
     platform: 'macOS 27.0',
   },
-  description: 'Issue #1660 controls (1773 Word-exported fixed-cell lines: 576 coarse, 595 fine one-twip, 602 hypothesis-targeted) establish U+0020 fitting on lines mixing East Asian and Latin text, which WORD_LATIN_INTERWORD_XAVG_FLOOR (homogeneous Latin lines, unchanged) never compresses. In compatibility modes 12 and 14 with characterSpacingControl compressPunctuation or compressPunctuationAndJapaneseKana, every U+0020 on such a line shrinks by the same amount (single, consecutive and source-run-split spaces alike) while ideographs, kana and other glyphs keep their natural advances; enableOpenTypeFeatures and explicit w:kern thresholds do not gate it, and left, both and distribute alignment behave alike. Each space keeps at least min(xAvgCharWidth / 2, font size / 4) of its own face: Arial and Times New Roman spaces follow half their OS/2 xAvgCharWidth, while BIZ UDGothic, Meiryo and Yu Gothic (xAvgCharWidth 0.84-0.96 em) and BIZ derivatives with only post.isFixedPitch or only the far-east code-page bits changed all stop at a quarter em, rejecting fixed-pitch, code-page and weighted-lowercase-average selectors. A candidate whose last character before trailing closing punctuation is East Asian is admitted only while its natural overflow, measured without that trailing punctuation, is at most half the font size: a final ideograph or half-width kana admits 0.5 em of overflow at 8.5/10.5/16 pt, a final kana followed by a full-width closing parenthesis keeps that limit before the parenthesis (which keeps half its cell at the line end), and a final Latin word only while the text before its space fits at its natural width (WORD_LATIN_INTERWORD_XAVG_FLOOR, measured there on mixed lines too). characterSpacingControl omitted or doNotCompress and compatibility mode 15 keep natural spaces on mixed lines; lineWrapLikeWord6 ([MS-OE376] §2.1.472) and an omitted compatibility mode are outside the projection. Mode-15 justified mixed lines (Word admits 2.60pt of overflow over four 4.25pt spaces but not 2.65pt) are unexplained and keep natural fitting. No control contains U+3000, whose line-end hanging (WORD_IDEOGRAPHIC_SPACE_LINE_END_ALLOWANCE) this observation does not define, so paragraphs holding U+3000 are ineligible for this compression rule; formatting-only source seams are still normalized before ordinary fitting. Spaces of different faces or sizes keep the same room over their own floors, as in WORD_LATIN_INTERWORD_XAVG_FLOOR. The limit of half the font size holds for a character that follows another directly: after a U+0020 an ideograph stays, like a Latin word, while the text before that space fits. A Latin word that follows an ideograph directly stays only when its first letter is inside the line (WORD_LINE_END_PUNCTUATION_OVERHANG). With balanceSingleByteDoubleByteWidth the same holds with other rooms: a U+0020 of WORD_BALANCED_SPACE_CELL gives nothing, one between Latin letters goes down to a quarter em, and the marks take the rest (Windows controls at 10pt, mode 14, spaces beside ideographs, between Latin words, beside brackets and automatic gaps, 582 lines, all reproduced). Automatic East Asian/Latin gaps (WORD_EAST_ASIAN_AUTO_SPACE) on a line without marks shrink with its spaces down to an eighth em, every gap giving up the same share of its room; on a line with marks they give way last. The marks of such a line give way after its spaces, in the order of WORD_LINE_END_PUNCTUATION_OVERHANG; only where the marks are compressed unconditionally (WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL) does such a mark keep natural fitting, paragraph-wide and read on the joined text. A closing mark that would hang past the band (§17.3.1.21) stays inside where these gaps can take its whole overflow (WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND). Windows Word 16.0 build 16.0.20430 retest is consistent within the tested subset; see the officeObservations entry for this rule in scripts/docx-compatibility-microsoft-evidence.json for values and evidence limits.',
+  description: 'Issue #1660 controls (1773 Word-exported fixed-cell lines: 576 coarse, 595 fine one-twip, 602 hypothesis-targeted) establish U+0020 fitting on lines mixing East Asian and Latin text, which WORD_LATIN_INTERWORD_XAVG_FLOOR (homogeneous Latin lines, unchanged) never compresses. In compatibility modes 12 and 14 with characterSpacingControl compressPunctuation or compressPunctuationAndJapaneseKana, every U+0020 on such a line shrinks by the same amount (single, consecutive and source-run-split spaces alike) while ideographs, kana and other glyphs keep their natural advances; enableOpenTypeFeatures and explicit w:kern thresholds do not gate it, and left, both and distribute alignment behave alike. Each space keeps at least min(xAvgCharWidth / 2, font size / 4) of its own face: Arial and Times New Roman spaces follow half their OS/2 xAvgCharWidth, while BIZ UDGothic, Meiryo and Yu Gothic (xAvgCharWidth 0.84-0.96 em) and BIZ derivatives with only post.isFixedPitch or only the far-east code-page bits changed all stop at a quarter em, rejecting fixed-pitch, code-page and weighted-lowercase-average selectors. A candidate whose last character before trailing closing punctuation is East Asian is admitted only while its natural overflow, measured without that trailing punctuation, is at most half the font size: a final ideograph or half-width kana admits 0.5 em of overflow at 8.5/10.5/16 pt, a final kana followed by a full-width closing parenthesis keeps that limit before the parenthesis (which keeps half its cell at the line end), and a final Latin word only while the text before its space fits at its natural width (WORD_LATIN_INTERWORD_XAVG_FLOOR, measured there on mixed lines too). characterSpacingControl omitted or doNotCompress and compatibility mode 15 keep natural spaces on mixed lines; lineWrapLikeWord6 ([MS-OE376] §2.1.472) and an omitted compatibility mode are outside the projection. Mode-15 justified mixed lines (Word admits 2.60pt of overflow over four 4.25pt spaces but not 2.65pt) are unexplained and keep natural fitting. No control contains U+3000, whose line-end hanging (WORD_IDEOGRAPHIC_SPACE_LINE_END) this observation does not define, so paragraphs holding U+3000 are ineligible for this compression rule; formatting-only source seams are still normalized before ordinary fitting. Spaces of different faces or sizes keep the same room over their own floors, as in WORD_LATIN_INTERWORD_XAVG_FLOOR. The limit of half the font size holds for a character that follows another directly: after a U+0020 an ideograph stays, like a Latin word, while the text before that space fits. A Latin word that follows an ideograph directly stays only when its first letter is inside the line (WORD_LINE_END_PUNCTUATION_OVERHANG). With balanceSingleByteDoubleByteWidth the same holds with other rooms: a U+0020 of WORD_BALANCED_SPACE_CELL gives nothing, one between Latin letters goes down to a quarter em, and the marks take the rest (Windows controls at 10pt, mode 14, spaces beside ideographs, between Latin words, beside brackets and automatic gaps, 582 lines, all reproduced). Automatic East Asian/Latin gaps (WORD_EAST_ASIAN_AUTO_SPACE) on a line without marks shrink with its spaces down to an eighth em, every gap giving up the same share of its room; on a line with marks they give way last. The marks of such a line give way after its spaces, in the order of WORD_LINE_END_PUNCTUATION_OVERHANG; only where the marks are compressed unconditionally (WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL) does such a mark keep natural fitting, paragraph-wide and read on the joined text. A closing mark that would hang past the band (§17.3.1.21) stays inside where these gaps can take its whole overflow (WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND). Windows Word 16.0 build 16.0.20430 retest is consistent within the tested subset; see the officeObservations entry for this rule in scripts/docx-compatibility-microsoft-evidence.json for values and evidence limits.',
 });
 
 /** Document gate of {@link WORD_COMPRESSED_SPACE_LINE_FIT}: an authored
@@ -1658,46 +1672,36 @@ export function wordCompressedSpaceEastAsianOverflowLimit(
   return lastCharacterIsEastAsian ? fontSize / 2 : undefined;
 }
 
-export const WORD_IDEOGRAPHIC_SPACE_LINE_END_ALLOWANCE = defineCompatibilityRule({
-  id: 'word-ideographic-space-line-end-allowance',
+export const WORD_IDEOGRAPHIC_SPACE_LINE_END = defineCompatibilityRule({
+  id: 'word-ideographic-space-line-end',
   evidence: {
     kind: 'office-observation',
-    syntheticFixtureId: 'ideographic-space-line-end-count-and-run-boundary-matrix',
+    syntheticFixtureId: 'final-spaces-r1',
     application: 'Microsoft Word',
-    version: '16.111.1',
-    platform: 'macOS 26.5.2',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'Word keeps a single U+3000 immediately following visible East-Asian text on that line when the visible glyph is force-fitted into a narrow table cell. A paragraph-final sequence of two or more U+3000 characters remains authored width-bearing content and may form blank continuation lines. The observed matrix covers single and trailing multiple spaces, linesAndChars with negative/positive charSpace, line-only grids, and snapToGrid opt-out.',
+  description: 'With w:wordWrap on (§17.3.1.45, the default) every U+3000 at the end of a line stays on that line, past its edge where it does not fit: one or many, after Japanese text, 。 or Latin text, inside a paragraph, before a line break and at the end of the paragraph, in the same run or further ones. None counts in the alignment, and a paragraph of U+3000 alone is one line. ECMA-376 does not say so. Evidence: Windows Word 16.0.20625 controls (6 documents of about 320 paragraphs: modes 15 and 14; no character grid, and linesAndChars with charSpace 3686, with and without balanceSingleByteDoubleByteWidth; MS Mincho 10.5pt) with 1, 2, 3 and 9 U+3000 and a line from 1pt wider than the content down to 5pt narrower than the text without them, in steps from 0.1pt, left, right, centred, justified and distributed, in the body and in table cells: the line count and the start of the text follow the text without its U+3000 in all 1926. With w:wordWrap="0" a U+3000 is a cell like any other: it takes its width, counts in the alignment, and goes to the next line where it does not fit, a single one on a full line too. Evidence: 400 paragraphs of the same Word with wordWrap off beside the same 400 with it on (modes 15 and 14, with and without the grid, 1 to 20 U+3000, in the places above); 382 of the 400 are laid out as Word does, and in the other 18, with 9 or 20 U+3000 in mode 14 or a justified line, Word narrows them by about a twentieth to hold one more on a line, which is not modelled. Word for Mac 16.111.1 was seen to move two or more U+3000 at a paragraph end to lines of their own; Windows is followed.',
 });
 
-/** Compatibility projection governed by
- * {@link WORD_IDEOGRAPHIC_SPACE_LINE_END_ALLOWANCE}. */
-export function wordIdeographicSpaceLineEndAllowanceCount(
-  hasEastAsianVisiblePredecessor: boolean,
-  consecutiveSpaceCount: number,
-): 0 | 1 {
-  return hasEastAsianVisiblePredecessor && consecutiveSpaceCount === 1 ? 1 : 0;
-}
-
-/** Compatibility projection governed by
- * {@link WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA}. Script-slot acquisition
- * has already separated ordinary East-Asian and ASCII SBCS text; the explicit
- * space branch retains Word's observed U+3000 exception without reclassifying
- * other East-Asian glyphs. Non-ASCII high-ANSI/complex text stays outside the
- * observed projection. */
+/** The share of the grid's charSpace a segment is set in under
+ * {@link WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA} before its clusters of
+ * the other class are adjusted (retainBalancedRunSpacing): the whole for
+ * East Asian text, half for spaces, ASCII and the other Latin, Greek and
+ * Cyrillic text of the high-ANSI slot. Undefined, the grid's own pitch, for
+ * complex-script text and for what else the high-ANSI slot may hold. */
 export function wordBalancedLinesAndCharsGridDeltaFactor(
   text: string,
   script: 'ascii' | 'highAnsi' | 'eastAsia' | 'complexScript',
 ): 0.5 | 1 | undefined {
   if (script === 'complexScript') return undefined;
-  const spaceOnly = text.length > 0 && [...text].every(
-    (character) => character === ' ' || character === '\u3000',
-  );
-  if (spaceOnly) return 0.5;
+  if (/^ +$/u.test(text)) return 0.5;
   if (script === 'eastAsia') return 1;
-  return [...text].every((character) => (character.codePointAt(0) ?? 0x80) <= 0x7f)
-    ? 0.5
-    : undefined;
+  return [...text].every((character) => {
+    const codePoint = character.codePointAt(0)!;
+    return codePoint < 0x0590 || wordBalancedRunSpacingClass(codePoint) !== undefined
+      || (codePoint >= 0x2010 && codePoint <= 0x2027);
+  }) ? 0.5 : undefined;
 }
 
 /** Compatibility projection governed by

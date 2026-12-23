@@ -112,8 +112,9 @@ export interface LineBreakerPassInput {
   readonly justifiedCompression?: boolean;
   /** Acquisition-only capability: no unused positive-expansion gap plan. */
   readonly justifiedCompressionAdmissionOnly?: boolean;
-  /** A line-end U+3000 hangs from the visible fit (WORD_LINE_END_SPACE_HANGS). */
-  readonly lineEndIdeographicSpaceHangs?: boolean;
+  /** The U+3000 that end a line hang past it
+   * (WORD_IDEOGRAPHIC_SPACE_LINE_END); false where w:wordWrap is off. */
+  readonly lineEndIdeographicSpaceHangs: boolean;
   /** WORD_KASHIDA_LINE_FIT: a bounded line's text may fill `fraction` of its
    * available width less its reserve (absent: the whole width; paint still
    * justifies to the full width), and WORD_RTL_LINE_END_SPACE_HANGS. */
@@ -172,9 +173,9 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
   const breakerState = createLineBreakerState(maxWidth, wrapCtx);
   // WORD_COMPRESSED_SPACE_LINE_FIT scope, fixed for the paragraph: only
   // segments acquired under its document gate carry the eligibility. No
-  // Word control measured U+3000, whose hanging and paragraph-final rules
-  // (WORD_IDEOGRAPHIC_SPACE_LINE_END_ALLOWANCE) the observed rule does not
-  // define; a paragraph holding U+3000 keeps this compression rule disabled.
+  // control of that rule holds U+3000, which hangs at a line's end
+  // (WORD_IDEOGRAPHIC_SPACE_LINE_END); a paragraph holding U+3000 keeps this
+  // compression rule disabled.
   breakerState.mixedSpaceEnabled = segs.some(
     (segment) => 'text' in segment
       && (segment.mixedSpaceAverageWidthRatio !== undefined || segment.autoSpaceCompressible === true),

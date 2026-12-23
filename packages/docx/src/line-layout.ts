@@ -20,11 +20,8 @@ export { KinsokuTablesUnsafeStop } from './line-breaker/pass-operations.js';
 export { DEFAULT_TAB_PT, resolveDefaultTabPt, type BidiTabItem, type BidiTabResult, layoutBidiTabStops } from './line-breaker/tabs.js';
 export { buildSegments, keepsWordLineBoxes } from './line-breaker/segment-builder.js';
 
-/** WORD_JUSTIFIED_INTERWORD_COMPRESSION for the paragraph; the object form
- * also says whether a line-end U+3000 hangs from the visible fit
- * (WORD_LINE_END_SPACE_HANGS: not with wordWrap off). */
+/** WORD_JUSTIFIED_INTERWORD_COMPRESSION for the paragraph. */
 export type JustifiedCompressionOption = boolean | Readonly<{
-  lineEndIdeographicSpaceHangs: boolean;
   /** No positive-expansion plan: acquire gap work only for contraction. */
   admissionOnly?: boolean;
 }>;
@@ -57,6 +54,7 @@ export function layoutLines(
   lineEdgeRules?: KinsokuRules,
   internalLimitScale?: number,
   kinsokuTablesStop?: boolean,
+  lineEndIdeographicSpaceHangs?: boolean,
 ): LayoutLine[];
 
 export function layoutLines(
@@ -123,6 +121,8 @@ export function layoutLines(
   // stops: every pass of its wrap convergence breaks the same lines, where
   // with exclusions the final pass alone decides.
   kinsokuTablesStop = false,
+  // WORD_IDEOGRAPHIC_SPACE_LINE_END: false where w:wordWrap is off.
+  lineEndIdeographicSpaceHangs = true,
   passContext?: Readonly<{
     probeHeights: readonly number[] | null;
     decimalOrder?: LineOrderResolver;
@@ -175,6 +175,7 @@ export function layoutLines(
       lineEdgeRules,
       internalLimitScale,
       kinsokuTablesStop && wrapCtx?.hasExclusions !== true,
+      lineEndIdeographicSpaceHangs,
       { probeHeights, probeFloors, probeLeadings, preparedFloatWrap, decimalOrder },
     );
     // DrawingML wrap=none (§21.1.2.1.1) removes only the automatic break at the
@@ -230,9 +231,7 @@ export function layoutLines(
     justifiedCompression: justifiedCompression !== false,
     justifiedCompressionAdmissionOnly: typeof justifiedCompression === 'object'
       && justifiedCompression.admissionOnly === true,
-    lineEndIdeographicSpaceHangs: typeof justifiedCompression === 'object'
-      ? justifiedCompression.lineEndIdeographicSpaceHangs
-      : justifiedCompression,
+    lineEndIdeographicSpaceHangs,
     ...(lineFit ? { lineFit } : {}),
     ...(cjkClosingMarkHang ? { cjkClosingMarkHang } : {}), internalLimitScale, passContext,
     ...(kinsokuTablesStop ? { kinsokuTablesStop } : {}),

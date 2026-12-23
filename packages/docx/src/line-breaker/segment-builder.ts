@@ -1432,7 +1432,7 @@ export function buildSegments(
   finalizeBuiltSegments(runs, environment, segs, balancedDoubles);
   // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
   // finalizeBuiltSegments (deferPunctuationCompressions last).
-  if (balancedDoubles) retainBalancedRunSpacing(segs, balancedDoubles);
+  if (balancedDoubles) retainBalancedRunSpacing(segs, balancedDoubles, environment.linesAndCharsDeltaPt);
   assignEastAsianAutoSpace(segs, environment, balancedDoubles);
   if (environment.punctuationCompressionOnDemand !== 'overhang') withdrawMixedSpaceEligibilityOutsideScope(segs);
 

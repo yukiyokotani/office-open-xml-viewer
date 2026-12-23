@@ -96,7 +96,7 @@ function checkPass(count: number, rtl: boolean, float: boolean) {
     tabStops: [], fontFamilyClasses: {}, tabOriginPx: 0,
     kinsoku: DEFAULT_KINSOKU_RULES, defaultTabPt: 36, marginRightPx: 468,
     baseRtl: rtl, isJustified: false, stretchLastLine: false,
-    widthPolicy: 'bounded', overflowPunct: false,
+    widthPolicy: 'bounded', overflowPunct: false, lineEndIdeographicSpaceHangs: true,
     passContext: { probeHeights: float ? Array(count + 1).fill(12) : null },
     wrapCtx: float ? {
       startPageY: 0, paraX: 0, columnXPt: 0, columnWidthPt: 468,

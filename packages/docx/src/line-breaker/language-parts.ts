@@ -369,7 +369,6 @@ export function splitLineLanguageParts(
           explicitBreakBefore: undefined,
           breakBefore: true,
           ruby: undefined,
-          paragraphFinalIdeographicSpaceTailStart: undefined,
         }),
         ...(segment.snapGridClass !== undefined ? {
           snapGridClass: segment.snapGridClass,
@@ -381,11 +380,7 @@ export function splitLineLanguageParts(
             - (last ? segment.snapGridTrailingPadPx ?? 0 : 0),
         } : {}),
         // The space that ends the segment, as the closed line narrowed it.
-        ...(last ? { latinSpaceCompressionPx: segment.latinSpaceCompressionPx } : {
-          paragraphFinalIdeographicSpaceTail: undefined,
-          paragraphFinalIdeographicSpaceLocalCount: undefined,
-          paragraphFinalIdeographicSpaceCount: undefined,
-        }),
+        ...(last ? { latinSpaceCompressionPx: segment.latinSpaceCompressionPx } : {}),
       };
       result.push(piece);
     }

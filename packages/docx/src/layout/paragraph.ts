@@ -4804,7 +4804,8 @@ function textPlanSegment(
             // cluster keeps main's check.
             const balancedSpacingPt = segment.balancedRunSpacingPt;
             const spacingOnly = (adjustment: number | null) => adjustment === null
-              || (balancedSpacingPt !== undefined && adjustment === balancedSpacingPt);
+              || (balancedSpacingPt !== undefined && adjustment === balancedSpacingPt)
+              || adjustment === segment.balancedGridAdjustmentPt;
             const groups: Array<{
               start: number;
               end: number;

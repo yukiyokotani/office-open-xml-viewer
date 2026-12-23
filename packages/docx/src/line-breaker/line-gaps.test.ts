@@ -70,7 +70,7 @@ describe('structural line gaps', () => {
 
 it.each([
   { label: 'full plan', compression: true },
-  { label: 'admission only', compression: { admissionOnly: true, lineEndIdeographicSpaceHangs: false } },
+  { label: 'admission only', compression: { admissionOnly: true } },
 ])('admits a protected successor group as a whole even after a separator ($label)', ({ compression }) => {
   const seg = (text: string, extra: Partial<LayoutTextSeg> = {}): LayoutTextSeg => ({
     text, bold: false, italic: false, underline: false, strikethrough: false,
@@ -136,7 +136,7 @@ describe('retained contextual space projection through line acquisition', () => 
     });
     return layoutLines(context, [segment('😀a  ', firstClusters), segment('b ', [cluster(1, 4)]), segment('cccc')],
       width, 0, 1, [], undefined, {}, 0, undefined, undefined, undefined, undefined,
-      false, true, false, undefined, 'bounded', undefined, false, { admissionOnly: true, lineEndIdeographicSpaceHangs: false });
+      false, true, false, undefined, 'bounded', undefined, false, { admissionOnly: true });
   }
   it('keeps unequal contextual advances and the last duplicate offset across astral text', () => {
     // Natural48 and S=1+3+4=8: the existing quarter-space cap admits2pt,
@@ -166,7 +166,7 @@ describe('retained contextual space projection through line acquisition', () => 
       [segment('a ', 1), segment('b ', 4), segment('cccc')], width, 0, 1,
       [], undefined, {}, 0, undefined, undefined, undefined, undefined,
       false, true, false, undefined, 'bounded', undefined, false,
-      { admissionOnly: true, lineEndIdeographicSpaceHangs: false })
+      { admissionOnly: true })
       .map(line => line.segments.map(part => 'text' in part ? part.text : '').join(''));
     // Natural37pt, authoritative gaps1+4=5pt: the existing cap permits
     // exactly1.25pt. The adjacent lower double must refuse, without an epsilon.
