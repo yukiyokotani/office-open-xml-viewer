@@ -192,11 +192,46 @@ it('has no R² for values that are all alike, whatever their rounding', () => {
   }
 });
 
-it('measures R² against the forced intercept', () => {
-  // Inferred for intercepts other than zero.
-  const stats = linearTrendlineStats([1, 2, 3], [11, 12, 14], 10)!;
-  expect(stats.slope).toBeCloseTo(17 / 14, 9);
-  expect(stats.rSquared).toBeCloseTo(17 ** 2 / 14 / 21, 9);
+describe('a trendline over dates', () => {
+  // PowerPoint control export chart-review. The constant beside ln(x) reads
+  // 6.0402E+06 there, a rounding of its own: the fit gives 6040274.
+  const DAYS = [45000, 45001, 45003, 45006, 45007], MONTHS = [44927, 44958, 44986, 45017, 45047];
+  const V = [10, 25, 45, 70, 110];
+  const on = (categories: number[], chart: object = {}) => ({
+    catAxisIsDate: true, categories: categories.map(String), valMax: 120, ...chart,
+  });
+  const months = on(MONTHS, { catAxisBaseTimeUnit: 'months' });
+
+  it.each([
+    ['linear', { intercept: 0 }, on(DAYS), 'y = 1.1555E-03x|R² = 6.8461E-01'],
+    ['linear', { intercept: 20 }, on(DAYS), 'y = 7.1110E-04x + 2.0000E+01|R² = 9.3700E-01'],
+    ['linear', { intercept: 0 }, months, 'y = 1.1566E-03x|R² = 6.8541E-01'],
+    ['exp', {}, on(DAYS), 'y = 0.0000E+00e{2.9277E-01x}|R² = 9.5704E-01'],
+    ['exp', { intercept: 5 }, on(DAYS), 'y = 5.0000E+00e{4.5464E-05x}|R² = 9.3701E-01'],
+    ['log', {}, on(DAYS), 'y = 5.6375E+05ln(x) - 6.0403E+06|R² = 9.3700E-01'],
+    ['poly', { order: 2, intercept: 0 }, on(DAYS), 'y = 2.7833E-04x{2} - 1.2525E+01x|R² = 9.3701E-01'],
+    ['exp', {}, months, 'y = 0.0000E+00e{1.9478E-02x}|R² = 9.8260E-01'],
+  ] as [string, Partial<ChartTrendline>, object, string][])('of type %s %o has its equation and R²', (type, extra, chart, expected) => {
+    expect(label(type, { dispRSqr: true, labelFormatCode: '0.0000E+00', ...extra }, V, chart)).toBe(expected);
+  });
+
+  it.each([
+    ['linear', { intercept: 0 }, on(DAYS), 52], ['linear', { intercept: 0 }, months, 52.1],
+    ['exp', { intercept: 5 }, on(DAYS), 38.7], ['log', {}, on(DAYS), 97], ['poly', { order: 2 }, on(DAYS), 101.2],
+    // Drawn here although PowerPoint, whose constant underflows, draws no line.
+    ['exp', {}, on(DAYS), 111],
+  ] as [string, Partial<ChartTrendline>, object, number][])('of type %s %o ends where its equation says', (type, extra, chart, value) => {
+    const at = (level: number): number => draw('linear', {}, Array(5).fill(level), chart).end![1];
+    const { end } = draw(type, extra, V, chart);
+    expect((at(0) - end![1]) / (at(0) - at(100)) * 100).toBeCloseTo(value, 0);
+  });
+});
+
+it('measures R² against an intercept of 0, but by correlation for another one', () => {
+  // Both are those of the control export above.
+  const xs = [1, 2, 3], ys = [11, 12, 14];
+  expect(linearTrendlineStats(xs, ys, 0)!.rSquared).toBeCloseTo(1 - (461 - 77 ** 2 / 14) / 461, 9);
+  expect(linearTrendlineStats(xs, ys, 10)!.rSquared).toBe(linearTrendlineStats(xs, ys)!.rSquared);
 });
 
 it('fits a forced intercept exactly far from zero', () => {

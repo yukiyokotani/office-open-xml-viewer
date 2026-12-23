@@ -1,5 +1,6 @@
 import type {
   BodyElement,
+  BreakRunLayoutFacts,
   DocParagraph,
   DocRun,
   DocxTextRun,
@@ -286,6 +287,10 @@ function* runContentUsages(run: DocRun, collection: FontCollection): Generator<D
       { fieldType: field.fieldType, instruction: field.instruction });
   } else if (run.type === 'shape') {
     yield* shapeTextUsages(run, collection);
+  } else if (run.type === 'break') {
+    // A line that holds only the break is measured in the break's own face.
+    const font = (run as BreakRunLayoutFacts).fontFacts;
+    if (font) yield* textResultUsages('', font.fontFamily ?? null, font, font.bold === true, font.italic === true, collection);
   } else if (run.type === 'anchorHost') {
     yield {
       text: '',

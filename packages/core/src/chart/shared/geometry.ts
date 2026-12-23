@@ -13,6 +13,22 @@ export const leavesPlot = (y: number, plotTop: number, plotHeight: number): bool
   y < plotTop - 0.01 || y > plotTop + plotHeight + 0.01;
 
 
+/** Whether the bounds of a date axis (`<c:dateAx>` `<c:min>` / `<c:max>`,
+ * §21.2.2.107 / §21.2.2.95) leave out some of its `points`. */
+export const datesLeavePlot = (dates: { positions: readonly number[] } | null | undefined): boolean =>
+  dates?.positions.some(at => at < 0 || at > 1) === true;
+
+
+/** What {@link paintWithin} cuts lines and the like at: the rows of the plot over the
+ * whole chart, so that an outer line keeps its ends, or the plot where a date axis
+ * leaves points out. There Excel cuts lines and areas, and leaves out markers, bars,
+ * error bars, drop and high-low lines. The value axis still covers all the values,
+ * and data labels stay (control of 15 charts). */
+export const markRect = (
+  frame: ChartRect, plot: ChartRect, dates: { positions: readonly number[] } | null | undefined,
+): ChartRect => datesLeavePlot(dates) ? plot : { x: frame.x, y: plot.y, w: frame.w, h: plot.h };
+
+
 /** Paint marks that follow the values, cut at `rect`. Lines, their error bars
  * and trendlines end at the plot edge, and a line on a bound loses its outer
  * half; markers of points beyond it are left out whole, and data labels only

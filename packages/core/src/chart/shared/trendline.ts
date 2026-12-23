@@ -310,8 +310,8 @@ export interface TrendlineAxis {
   /** The x values that the line spans before its periods. */
   range?: readonly [number, number];
   toX: (x: number) => number;
-  /** The x values of the equation where they differ from `xs`. */
-  equationXs?: readonly number[];
+  /** The x value of the equation where it differs from that of the axis. */
+  equationX?: (x: number) => number;
   /** The order of the points for a moving average. */
   order?: readonly number[];
 }
@@ -319,8 +319,10 @@ export interface TrendlineAxis {
 /** Categories count from 1, dates by their base units. The line spans all of
  * them, also those without a value (PowerPoint control exports of a blank first
  * and last value and of dates with gaps). The equation of a date axis counts in
- * serial dates, also for months. An exponential line fitted against serials
- * underflows in PowerPoint, which then draws none; here it is drawn. */
+ * serial dates, also for months, and the line follows it: with a forced intercept
+ * it is nearly level. Where the constant of an exponential line underflows,
+ * PowerPoint draws none; here it is drawn (control exports chart-2332-trend2 and
+ * chart-review). */
 export function categoryTrendlineAxis(
   count: number,
   toX: (index: number) => number,
@@ -331,7 +333,7 @@ export function categoryTrendlineAxis(
     xs: datePlan.units,
     range: [1, Math.max(...datePlan.units)],
     toX: x => fromFraction(datePlan.unitFraction(x)),
-    equationXs: datePlan.equationXs,
+    equationX: datePlan.unitSerial,
     order: datePlan.order,
   } : { range: [1, count], toX: x => toX(x - 1) };
 }
@@ -368,7 +370,7 @@ export function drawSeriesTrendlines(
   const tls = s.trendLines;
   if (!tls || tls.length === 0) return;
   // Collect the fittable (index, value) points once.
-  const xs: number[] = []; const ys: number[] = []; const equationXs: number[] = [];
+  const xs: number[] = []; const ys: number[] = [];
   // A blank that the chart plots as zero counts as zero (PowerPoint control
   // export of a line; the other category charts are inferred).
   const blank = axis.range && labelContext?.chart.dispBlanksAs === 'zero' ? 0 : null;
@@ -381,7 +383,6 @@ export function drawSeriesTrendlines(
     if (v != null && x != null && Number.isFinite(v) && Number.isFinite(x)
       && x <= (axis.range?.[1] ?? x)) {
       xs.push(x);
-      equationXs.push(axis.equationXs?.[i] ?? x);
       ys.push(v);
     }
   }
@@ -395,23 +396,13 @@ export function drawSeriesTrendlines(
       forward: tl.forward,
       backward: tl.backward,
       range: axis.range,
+      equationX: axis.equationX,
     });
     if (fit.xs.length < 2) continue;
     if (![...fit.xs, ...fit.ys].every(Number.isFinite)) continue;
-    // For a linear fit, forward/backward extend the two endpoints along the
-    // fitted slope (in category-index units).
-    let fxs = fit.xs; let fys = fit.ys;
-    if (tl.trendlineType === 'linear') {
-      const m = (fit.ys[1] - fit.ys[0]) / ((fit.xs[1] - fit.xs[0]) || 1);
-      const bwd = tl.backward ?? 0; const fwd = tl.forward ?? 0;
-      const x0 = fit.xs[0] - bwd; const x1 = fit.xs[1] + fwd;
-      fxs = [x0, x1];
-      fys = [fit.ys[0] - m * bwd, fit.ys[1] + m * fwd];
-    }
-    if (![...fxs, ...fys].every(Number.isFinite)) continue;
-    const mapped = fxs.map((x, index) => mapPoint
-      ? mapPoint(x, fys[index])
-      : ({ x: axis.toX(x), y: toY(fys[index]) }));
+    const mapped = fit.xs.map((x, index) => mapPoint
+      ? mapPoint(x, fit.ys[index])
+      : ({ x: axis.toX(x), y: toY(fit.ys[index]) }));
     if (!mapped.every(point => Number.isFinite(point.x) && Number.isFinite(point.y))) continue;
   if (!tl.lineHidden && (tl.linePaintAuthored !== true || tl.lineColor != null)) {
       const stroke = (): void => {
@@ -428,7 +419,7 @@ export function drawSeriesTrendlines(
       };
       if (labelContext) paintWithin(ctx, labelContext.plotRect, stroke); else stroke();
     }
-    drawTrendlineLabel(ctx, tl, tl.dispEq || tl.dispRSqr ? labelFit(tl, equationXs, ys) : null, ptToPx, labelContext ? {
+    drawTrendlineLabel(ctx, tl, tl.dispEq || tl.dispRSqr ? labelFit(tl, axis.equationX ? xs.map(axis.equationX) : xs, ys) : null, ptToPx, labelContext ? {
       ...labelContext,
       automaticAnchor: mapped.at(-1),
     } : undefined, s.valFormatCode);

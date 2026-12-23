@@ -1183,34 +1183,27 @@ describe('layoutPages — mid-page split of rows with vMerge restart cells (§17
 
   it('re-derives the span extension once after the split (no double counting)', () => {
     // ECMA-376 §17.4.84: restart content 200pt, normal cell 80pt (4
-    // lines), two 20pt continue rows, 100pt page body. The ORIGINAL heights
-    // resolver extended the merge-END row by 200 − (80+20+20) = 80pt; after
-    // the split that extension must be RE-DERIVED against the remaining
-    // restart content, not left in place while the pieces also carry the
-    // fitted content — the double count overflowed the body band and leaked
-    // an extra page.
+    // lines), two 20pt continue rows, 100pt page body. The merge-END row is
+    // extended by 200 − (80+20+20) = 80pt; after the split that extension
+    // must be RE-DERIVED against the remaining restart content, or the page
+    // charges it twice. By WORD_MERGED_CELL_PAGE_CUT rows 0 and 1 fill the
+    // first page beside five labels, and row 2 holds the other five.
     const pages = layoutPages([restartSpanTable(10)], section(), makeCtx());
     const tables = pages.map(retainedTableOn).filter((table) => table !== undefined);
 
-    // Every page's table charges at most the 100pt body band.
-    for (const table of tables) {
-      expect(table.fragment.flowBounds.heightPt).toBeLessThanOrEqual(100 + 1e-6);
-    }
+    // Every page's table charges the 100pt body band once.
+    expect(tables.map((table) => table.fragment.flowBounds.heightPt)).toEqual([100, 100]);
 
-    // Stable source block/line ranges prove that every label paragraph and
-    // content line is owned by exactly one retained fragment.
-    const labelBlocks = tables.flatMap((table) => table.fragment.rows)
-      .filter((row) => row.logicalRowIndex === 0)
-      .flatMap((row) => sourceBlockIndices(row.cells[0]));
-    expect(labelBlocks).toEqual(Array.from({ length: 10 }, (_v, index) => index));
-    const coveredLines = tables.flatMap((table) => table.fragment.rows)
-      .filter((row) => row.logicalRowIndex === 0)
-      .flatMap((row) => paragraphRanges(row.cells[1]))
-      .flatMap((range) => Array.from(
-        { length: range.lineEnd - range.lineStart },
-        (_v, offset) => range.lineStart + offset,
-      ));
-    expect(coveredLines).toEqual([0, 1, 2, 3]);
+    // Stable source block indices prove that every label paragraph is owned by
+    // exactly one retained fragment, and the first row is not split.
+    expect(tables.map((table) => table.fragment.rows.map((row) => [
+      row.logicalRowIndex, sourceBlockIndices(row.cells[0]),
+    ]))).toEqual([
+      [[0, [0, 1, 2, 3, 4]], [1, []]],
+      [[2, [5, 6, 7, 8, 9]]],
+    ]);
+    expect(tables[0]!.fragment.rows[0]!.cells[1]!.contentRanges)
+      .toEqual([{ kind: 'whole', blockIndex: 0 }]);
   });
 
   it('preserves center vAlign on every retained piece of a split restart cell', () => {

@@ -64,6 +64,7 @@ export function applyNumberingBodyOffset<Context extends Readonly<{
   baseRtl: boolean;
   firstIndentPt: number;
   physicalIndentLeftPt: number;
+  physicalIndentRightPt: number;
   defaultTabPt: number;
 }>>(
   context: Context,
@@ -81,17 +82,13 @@ export function applyNumberingBodyOffset<Context extends Readonly<{
   const { numbering, markerInput, service } = input;
   const hasMarker = numbering != null
     && (numbering.text !== '' || numbering.picBulletImagePath != null);
-  const usesResolvedBodyOffset = hasMarker
-    && (!context.baseRtl
-      || ((numbering?.suff || 'tab') === 'tab' && input.authoredFirstIndentPt < 0));
-  if (!numbering || !markerInput || !service || !usesResolvedBodyOffset) return context;
+  if (!numbering || !markerInput || !service || !hasMarker) return context;
   const geometry = resolveNumberingMarkerGeometry(numbering, markerInput, {
     authoredFirstIndentPt: input.authoredFirstIndentPt,
-    physicalIndentLeftPt: context.physicalIndentLeftPt,
+    leadingIndentPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
     tabStops: input.tabStops,
     defaultTabPt: input.defaultTabPt ?? context.defaultTabPt,
     ...(input.compat ? { compat: input.compat } : {}),
-    baseRtl: context.baseRtl,
   }, service, input.clusterGeometry ?? true);
   return {
     ...context,
@@ -187,7 +184,8 @@ export function resolveNumberingMarkerGeometry(
   markerInput: NumberingMarkerShapeInput,
   input: Readonly<{
     authoredFirstIndentPt: number;
-    physicalIndentLeftPt: number;
+    /** Start indent: the right one of a right-to-left paragraph. */
+    leadingIndentPt: number;
     /** Observed legacy false-flag numbering window. Ordinary custom/grid
      * coordinates follow this origin; the implicit indent stop does not. */
     suffixFrameOriginPt?: number;
@@ -195,8 +193,6 @@ export function resolveNumberingMarkerGeometry(
     defaultTabPt: number;
     /** Document profile; absent means DEFAULT_DOCX_COMPAT_PROFILE. */
     compat?: DocxCompatProfile;
-    /** Paragraph direction (the suffix body floor). */
-    baseRtl?: boolean;
   }>,
   service: TextLayoutService,
   clusterGeometry = true,
@@ -306,23 +302,17 @@ export function resolveNumberingMarkerGeometry(
     if (markerEndPt > 0) {
       const origin = input.suffixFrameOriginPt;
       const stop = origin === undefined
-        ? numberingSuffixTabStop(input.physicalIndentLeftPt + markerEndPt, input.tabStops, input.defaultTabPt)
-        : numberingSuffixTabStop(input.physicalIndentLeftPt + markerEndPt - origin,
-          [...input.tabStops, { pos: Math.max(input.physicalIndentLeftPt, origin) - origin, alignment: 'num', leader: 'none' }],
+        ? numberingSuffixTabStop(input.leadingIndentPt + markerEndPt, input.tabStops, input.defaultTabPt)
+        : numberingSuffixTabStop(input.leadingIndentPt + markerEndPt - origin,
+          [...input.tabStops, { pos: Math.max(input.leadingIndentPt, origin) - origin, alignment: 'num', leader: 'none' }],
           input.defaultTabPt);
-      bodyOffsetPt = stop ? stop.pos + (origin ?? 0) - input.physicalIndentLeftPt : markerEndPt;
+      bodyOffsetPt = stop ? stop.pos + (origin ?? 0) - input.leadingIndentPt : markerEndPt;
     }
   }
   // `word-numbering-hanging-region-suffix-body`: a nothing or space suffix
   // body may start inside the hanging region (§17.9.28), never before the
-  // paragraph frame edge; right-to-left keeps the clamp at the start indent.
-  bodyOffsetPt = Math.max(
-    wordNumberingSuffixBodyFloorPt({
-      baseRtl: input.baseRtl === true,
-      physicalIndentLeftPt: input.physicalIndentLeftPt,
-    }),
-    bodyOffsetPt,
-  );
+  // paragraph frame edge.
+  bodyOffsetPt = Math.max(wordNumberingSuffixBodyFloorPt(input.leadingIndentPt), bodyOffsetPt);
   return {
     bodyOffsetPt,
     markerText,

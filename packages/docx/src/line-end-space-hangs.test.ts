@@ -298,6 +298,20 @@ describe('WORD_LINE_END_SPACE_HANGS', () => {
     expect(visibleEnd(wrapped!)).toBeCloseTo(380, 6);
   });
 
+  it('lays out lines of only U+3000, whose cells do not add up to the run exactly', () => {
+    // 5 pt cells with w:spacing -18: 4.1 pt each.
+    for (const docGrid of [{}, { docGridType: 'linesAndChars', docGridLinePitch: 16.75, docGridCharSpace: 0 }] as const) {
+      for (let count = 1; count <= 40; count += 1) {
+        const run = textRun('\u3000'.repeat(count), { fontSize: 10, charSpacing: -0.9 });
+        const node = layoutBodyModel([para([run], 'both')], { ...section, ...docGrid }, makeCtx(), {}, MODE_15)
+          .pages[0]!.layers.body[0]!;
+        if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
+        expect(node.lines).toHaveLength(1);
+        expect(node.inkBounds.widthPt).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
   it('hangs the spaces before a manual break', () => {
     const br = { type: 'break', breakType: 'line' } as DocParagraph['runs'][number];
     for (const tail of ['aaaa ', 'aaaa   ', 'aaaa\u3000']) {

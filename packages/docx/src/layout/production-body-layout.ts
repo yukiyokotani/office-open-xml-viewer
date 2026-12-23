@@ -5136,11 +5136,10 @@ function acquireTableColumnInput(
               ?? (paragraph.numbering && markerInput && state.layoutServices?.text
                 ? resolveNumberingMarkerGeometry(paragraph.numbering, markerInput, {
                     authoredFirstIndentPt: paragraph.indentFirst,
-                    physicalIndentLeftPt: context.physicalIndentLeftPt,
+                    leadingIndentPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
                     tabStops: paragraph.tabStops,
                     defaultTabPt: state.defaultTabPt,
                     compat: state.layoutSettings.compat,
-                    baseRtl: context.baseRtl,
                   }, state.layoutServices.text, false)
                 : undefined);
             const intrinsic = measureParagraphIntrinsicWidths(

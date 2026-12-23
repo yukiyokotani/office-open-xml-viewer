@@ -381,11 +381,8 @@ export function splitLineParts(
           snapGridNaturalWidthPx: width - (first ? segment.snapGridLeadingPadPx ?? 0 : 0)
             - (last ? segment.snapGridTrailingPadPx ?? 0 : 0),
         } : {}),
-        ...(last ? {} : {
-          latinNaturalTrailingSpacePx: undefined,
-          latinSpaceCompressionPx: undefined,
-          mixedNaturalTrailingSpacePx: undefined,
-          mixedNaturalTrailingSpaceCount: undefined,
+        // The space that ends the segment, as the closed line narrowed it.
+        ...(last ? { latinSpaceCompressionPx: segment.latinSpaceCompressionPx } : {
           paragraphFinalIdeographicSpaceTail: undefined,
           paragraphFinalIdeographicSpaceLocalCount: undefined,
           paragraphFinalIdeographicSpaceCount: undefined,

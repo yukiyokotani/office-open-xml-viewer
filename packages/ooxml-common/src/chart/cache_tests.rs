@@ -236,7 +236,7 @@ mod tests {
         let auto = |axis: &str| model(axis, &cached("yyyy")).cat_axis_auto_type;
         assert_eq!(auto(r#"<c:auto val="1"/>"#), Some(true));
         assert_eq!(auto(r#"<c:auto val="0"/>"#), None);
-        assert_eq!(auto(""), None);
+        assert_eq!(auto(""), Some(true));
     }
 
     /// The worksheet's format wins over the cache, and the secondary category
@@ -283,7 +283,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(model.cat_axis_format_code.as_deref(), Some("mmm"));
-        assert_eq!(model.cat_axis_auto_type, None);
+        assert_eq!(model.cat_axis_auto_type, Some(true));
         let secondary = model.secondary_cat_axis.unwrap();
         assert_eq!(secondary.format_code.as_deref(), Some("yyyy"));
         assert_eq!(secondary.auto_type, Some(true));

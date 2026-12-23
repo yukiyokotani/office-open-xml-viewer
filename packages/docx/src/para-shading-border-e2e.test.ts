@@ -139,9 +139,10 @@ describe('paragraph shading meets the bottom border, end-to-end (§17.3.1.7)', (
     });
 
     // The shading fill is the wide, tall rect painted in the shading color and
-    // spanning the full paragraph width (paraW === PAGE_WIDTH at scale 1, margins 0).
+    // spanning the full paragraph width (paraW === PAGE_WIDTH at scale 1, margins 0)
+    // plus 1.5pt on each side, `word-paragraph-box-side-reach`.
     const shadingRects = fillRects.filter(
-      (r) => r.fillStyle === `#${SHADING}` && Math.abs(r.w - PAGE_WIDTH) < 0.5,
+      (r) => r.fillStyle === `#${SHADING}` && Math.abs(r.w - (PAGE_WIDTH + 3)) < 0.5,
     );
     expect(shadingRects.length).toBe(1);
     const shading = shadingRects[0];
