@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createNamedFamilyOracle } from './native-route-line-metrics.js';
-import { localFontMetricCoversText } from './local-line-metrics.js';
+import { localFontMetricShare } from './local-line-metrics.js';
 import type { ResolvedFontMetric } from './resource-metrics.js';
 import type { CanvasFontRoute } from './canvas-route.js';
 import { PROBE_EM, SENTINELS, SENTINEL_UPM } from './route-sentinels.js';
@@ -239,9 +239,13 @@ describe('named-family oracle (Canvas lang admission)', () => {
         family: 'Covering', requiresGlyphCoverage: true, nativeRoutePrimaryFamily: '"Covering"',
       } as ResolvedFontMetric;
       const route = { familyList: '"Covering", serif' } as CanvasFontRoute;
-      expect(localFontMetricCoversText(metric, 'г\u3000д', route)).toBe(true);
-      expect(localFontMetricCoversText(metric, '\u3000', route)).toBe(true);
-      expect(localFontMetricCoversText(metric, 'ж\u3000', route)).toBe(false);
+      expect(localFontMetricShare(metric, 'г\u3000д', route)).toBe('whole');
+      expect(localFontMetricShare(metric, '\u3000', route)).toBe('whole');
+      expect(localFontMetricShare(metric, 'ж\u3000', route)).toBe('none');
+      expect(localFontMetricShare(metric, 'ж\u3000г', route)).toBe('part');
+      // A zero width space between fallback words draws nothing either.
+      expect(localFontMetricShare(metric, '\u200b', route)).toBe('whole');
+      expect(localFontMetricShare(metric, 'ж\u200bж', route)).toBe('none');
       const oracle = createNamedFamilyOracle(owner, factory);
       expect(oracle.draws('"Covering"', 400, 'normal', 'г\u3000д')).toBe(true);
       expect(oracle.draws('"Covering"', 400, 'normal', 'ж\u3000')).toBe(false);
@@ -269,8 +273,8 @@ describe('named-family oracle (Canvas lang admission)', () => {
         family: 'Covering', requiresGlyphCoverage: true, nativeRoutePrimaryFamily: '"Covering"',
       } as ResolvedFontMetric;
       const route = { familyList: '"Covering", serif' } as CanvasFontRoute;
-      expect(localFontMetricCoversText(metric, '\u1820\u180b', route)).toBe(true);
-      expect(localFontMetricCoversText(metric, '\u1820\ufe0f', route)).toBe(false);
+      expect(localFontMetricShare(metric, '\u1820\u180b', route)).toBe('whole');
+      expect(localFontMetricShare(metric, '\u1820\ufe0f', route)).toBe('none');
       const oracle = createNamedFamilyOracle(owner, factory);
       expect(oracle.draws('"Covering"', 400, 'normal', '\u1820')).toBe(true);
       expect(oracle.draws('"Covering"', 400, 'normal', '\u1820\u180b')).toBe(false);
