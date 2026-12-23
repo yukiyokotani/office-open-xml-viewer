@@ -307,6 +307,40 @@ describe('pie per-point dLbl flags override series defaults (§21.2.2.47)', () =
   });
 });
 
+describe('number format of a value beside a percentage', () => {
+  const texts = (over: Partial<ChartModel>, labels: object, point?: object, valFormatCode?: string) => {
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'pie',
+      categories: ['Alpha', 'Beta'],
+      series: [series({
+        values: [21, 63],
+        categories: ['Alpha', 'Beta'],
+        valFormatCode,
+        seriesDataLabels: {
+          showVal: true, showCatName: false, showSerName: false, showPercent: true, fontSizeHpt: 900, ...labels,
+        },
+        dataLabelOverrides: point ? [{ idx: 0, text: '', ...point }] : undefined,
+      })],
+      ...over,
+    }), { x: 0, y: 0, w: 640, h: 400 }, 1);
+    return rec.texts.map(t => t.text).join('|');
+  };
+
+  it.each([
+    ['pie', {}], ['doughnut', { chartType: 'doughnut' }], ['3-D pie', { threeD: { rotationX: 30, rotationY: 0, perspective: 0 } }],
+  ] as const)('gives the format of the label to the percentage alone in a %s', (_, over) => {
+    expect(texts(over, { formatCode: '0%' })).toBe('21, 25%|63, 75%');
+    expect(texts(over, { formatCode: '0.0%' }, undefined, '#,##0.00')).toBe('21.00, 25.0%|63.00, 75.0%');
+    expect(texts(over, { formatCode: '0' }, { formatCode: '0"x"' })).toBe('21, 0x|63, 1');
+    expect(texts(over, { formatCode: '0"x"', showPercent: false })).toBe('21x|63x');
+  });
+
+  it('keeps the format of the value where the percentage has its own', () => {
+    expect(texts({}, { formatCode: '0.0', percentFormatCode: '0%' })).toBe('21.0, 25%|63.0, 75%');
+  });
+});
+
 describe('pie / doughnut ctr data-label radius (§21.2.2.48, PowerPoint layout)', () => {
   // `ctr` centers labels halfway along the radial data marker. Unlike inEnd,
   // it does not require the text rectangle to fit inside the wedge: even a
