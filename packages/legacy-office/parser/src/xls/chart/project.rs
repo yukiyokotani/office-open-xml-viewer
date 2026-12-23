@@ -7,7 +7,7 @@
 use super::reader::{Cached, Format, GroupKind, NumberFormat, RawChart};
 use ooxml_common::chart::{
     builtin_number_format_code, ChartAxisNumberFormat, ChartDataLabelOverride, ChartModel,
-    ChartPlotGroup, ChartSeries, ChartThreeD, ChartThreeDSeriesAxis,
+    ChartPlotGroup, ChartSeries, ChartThreeD, ChartThreeDSeriesAxis, LegendManualLayout,
 };
 use ooxml_common::color::{parse_color_node, ThemeResolver, TintMode};
 
@@ -1016,6 +1016,19 @@ pub(crate) fn project_bounded(
             }
             .into(),
         );
+        model.legend_manual_layout =
+            legend
+                .edges
+                .map(|[left, top, right, bottom]| LegendManualLayout {
+                    x_mode: "edge".into(),
+                    y_mode: "edge".into(),
+                    w_mode: "factor".into(),
+                    h_mode: "factor".into(),
+                    x: left,
+                    y: top,
+                    w: Some(right - left),
+                    h: Some(bottom - top),
+                });
     }
     if let Some(axis) = raw.axes.iter().find(|a| a.kind == 1 && a.axis_group == 0) {
         // MS-XLS Bar/Line/Area f100 (2.4.15 / 2.4.155 / 2.4.2) declares
