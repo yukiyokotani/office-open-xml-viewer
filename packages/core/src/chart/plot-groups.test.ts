@@ -56,7 +56,7 @@ test('a line on the shared category axis and a secondary value axis is a bar com
   })).toBe('unsupported');
 });
 
-test('only columns on primary categories can pair with a line on visible secondary axes', () => {
+test('only a line on both visible secondary axes pairs with columns on primary categories', () => {
   const model = combo(['bar', 'line'], { hidden: false });
   const [bar, line] = model.plotGroups!;
   expect(classicPlotDispatch(model)).toBe('bar-combo');
@@ -185,7 +185,14 @@ test('a visible axis beside the primary one draws groups with a category scale o
   const beside = { hidden: false, pairedBesidePrimary: true };
   expect(classicPlotDispatch(combo(['bar', 'line'], beside))).toBe('bar-combo');
   expect(classicPlotDispatch(combo(['bar', 'area'], beside))).toBe('mixed-bar');
-  for (const kinds of [['bar', 'bar'], ['line', 'bar'], ['area', 'bar'], ['line', 'line'], ['area', 'area']] as [Kind, Kind][]) {
+  expect(classicPlotDispatch(combo(['bar', 'bar'], beside))).toBe('bar-combo');
+  const dated = { ...combo(['bar', 'bar'], beside), catAxisIsDate: true };
+  const horizontal = combo(['bar', 'bar'], beside);
+  (horizontal.plotGroups as ChartPlotGroup[])[0].barDirection = 'bar';
+  for (const chart of [dated, horizontal, combo(['bar', 'bar'], { ...beside, orientation: 'maxMin' }), combo(['bar', 'bar'], { ...beside, dateAxis: true })]) {
+    expect(classicPlotDispatch(chart)).toBe('unsupported');
+  }
+  for (const kinds of [['line', 'bar'], ['area', 'bar'], ['line', 'line'], ['area', 'area']] as [Kind, Kind][]) {
     expect(classicPlotDispatch(combo(kinds, beside))).toBe('unsupported');
   }
   expect(classicPlotDispatch(combo(['bar', 'line'], { ...beside, orientation: 'maxMin' }))).toBe('unsupported');
@@ -260,13 +267,16 @@ test('area, column and line groups mix in any file order and on both value axes'
   expect(mix([['area', 'primary', 'stacked'], ['line', 'primary', 'stacked']])).toBe('mixed-area');
   expect(mix([['area', 'primary'], ['line', 'secondary', 'stacked']])).toBe('mixed-area');
   // A line or an unstacked area has its own scale on a visible secondary
-  // category axis; columns have not.
+  // category axis, and columns beside others.
   const visible = { secondaryCatAxis: { hidden: false } };
   expect(mix([['area', 'primary'], ['line', 'secondary']], visible)).toBe('mixed-bar');
   expect(mix([['line', 'primary'], ['area', 'secondary']], visible)).toBe('mixed-bar');
   expect(mix([['bar', 'primary'], ['area', 'secondary']], visible)).toBe('mixed-bar');
   expect(mix([['bar', 'primary'], ['area', 'secondary', 'stacked']], visible)).toBe('unsupported');
   expect(mix([['line', 'primary'], ['bar', 'secondary']], visible)).toBe('unsupported');
+  expect(mix([['bar', 'primary'], ['bar', 'secondary'], ['line', 'primary']], visible)).toBe('mixed-bar');
+  expect(mix([['bar', 'primary'], ['bar', 'secondary', 'stacked'], ['line', 'secondary']], visible)).toBe('mixed-bar');
+  expect(mix([['bar', 'primary'], ['bar', 'secondary'], ['area', 'primary']], visible)).toBe('unsupported');
   const onTicks = { catAxisCrossBetween: 'midCat' };
   expect(mix([['area', 'primary'], ['bar', 'primary'], ['line', 'primary']], onTicks)).toBe('mixed-bar');
   expect(mix([['line', 'primary'], ['area', 'primary']], onTicks)).toBe('mixed-area');

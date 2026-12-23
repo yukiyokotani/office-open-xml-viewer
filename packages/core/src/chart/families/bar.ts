@@ -325,9 +325,10 @@ function* paintBarChart(
     barGroups.get(barGroupKey(series)) ?? [series];
   const percentDenominators = new Map<string, number[]>();
   for (const [key, members] of barGroups) {
-    const totals = new Array<number>(n).fill(0);
+    const count = overlayCountFor(members[0]);
+    const totals = new Array<number>(count).fill(0);
     for (const member of members) {
-      for (let categoryIndex = 0; categoryIndex < n; categoryIndex++) {
+      for (let categoryIndex = 0; categoryIndex < count; categoryIndex++) {
         totals[categoryIndex] += Math.abs(member.values[categoryIndex] ?? 0);
       }
     }
@@ -1756,8 +1757,8 @@ function* paintBarChart(
   const categoryOrigin = (horizontal: boolean): number =>
     (horizontal ? py0 : px0) - (pointsOnTicks ? categoryGap(horizontal) / 2 : 0);
   const catGap = categoryGap(isH);
-  const clipOuterBars = (paint: () => void): void => {
-    if (pointsOnTicks) paintWithin(ctx, { x: px0, y: py0, w: pw, h: ph }, paint); else paint();
+  const clipOuterBars = (series: ChartSeries, paint: () => void): void => {
+    if (independentSeries.has(series) ? sec?.crossBetween === 'midCat' : pointsOnTicks) paintWithin(ctx, { x: px0, y: py0, w: pw, h: ph }, paint); else paint();
   };
   const catRev = catAxisReversed(chart);
   // Horizontal categories run upwards unless the axis is reversed.
@@ -1777,16 +1778,29 @@ function* paintBarChart(
   const categoryCenterX = (ci: number): number => dateAxisPlan
     ? px0 + (isH ? 1 - dateAxisPlan.positions[ci]! : dateAxisPlan.positions[ci]!) * pw
     : categoryOrigin(false) + categorySlotIndex(ci, false) * categoryGap(false) + categoryGap(false) / 2;
+  // Columns on a visible second category axis stand on its categories.
+  const ownScale = (series: ChartSeries) => independentSeries.has(series) ? secondaryCategoriesScale : null;
+  const barBandSize = (series: ChartSeries, ci: number): number => {
+    const scale = ownScale(series);
+    return scale ? pw / scale.slotCount : categoryBandSize(ci, groupIsHorizontal(series));
+  };
+  const barBandStart = (series: ChartSeries, ci: number): number => {
+    const scale = ownScale(series);
+    return scale ? px0 + scale.center(ci) * pw - barBandSize(series, ci) / 2 : categoryStart(ci, groupIsHorizontal(series));
+  };
+  const barCategoryCount = barSeries.reduce((count, series) => Math.max(count, overlayCountFor(series)), 0);
   const clusterGeometry = (group: readonly ChartSeries[], categorySize: number) => {
     const owner = group[0];
     const isStackedGroup = owner ? groupIsStacked(owner) : stacked;
     const effective = isStackedGroup ? 1 : Math.max(1, group.length);
-    const rawOverlap = owner?.barGroupOverlap ?? chart.barOverlap ?? 0;
+    // The gap and overlap of the chart are those of its first group that has them.
+    const own = independentSeries.size > 0 && owner?.barGroupIndex != null;
+    const rawOverlap = owner?.barGroupOverlap ?? (own ? 0 : chart.barOverlap) ?? 0;
     const overlapPct = isStackedGroup || !Number.isFinite(rawOverlap)
       ? 0
       : Math.max(-100, Math.min(100, rawOverlap));
     const gapWidthPct = resolveCategoryGapWidthPercent(
-      owner?.barGroupGapWidth ?? chart.barGapWidth,
+      owner?.barGroupGapWidth ?? (own ? null : chart.barGapWidth),
       options.gapPolicy ?? 'legacy',
     );
     const denom = 1 + (effective - 1) * (1 - overlapPct / 100) + gapWidthPct / 100;
@@ -1812,7 +1826,7 @@ function* paintBarChart(
   );
   const barSeriesLinePoints: Array<Array<BarSeriesLinePoint | null>> | null =
     hasVerifiedBarSeriesLines
-      ? barSeries.map(() => new Array<BarSeriesLinePoint | null>(n).fill(null))
+      ? barSeries.map(series => new Array<BarSeriesLinePoint | null>(overlayCountFor(series)).fill(null))
       : null;
 
   const valueRows = { x, y: py0, w, h: ph };
@@ -2068,9 +2082,11 @@ function* paintBarChart(
     }
   }
 
-  // Labels of horizontal bars on two axis pairs stand over the bars of both.
+  // The second axis pair is painted over the first one, and the labels over the
+  // bars of both (horizontal bars, and control chart-2332-columns2).
   const barLabels: (() => void)[] = [];
-  for (let ci = 0; ci < n; ci++) {
+  const twoColumnPairs = barSeries.some(series => independentSeries.has(series));
+  for (const secondPair of twoColumnPairs ? [false, true] : [false]) for (let ci = 0; ci < barCategoryCount; ci++) {
     // Stacked charts accumulate positive and negative contributions on opposite
     // sides of the zero line, so each category tracks two running offsets.
     const positiveOffsets = new Map<string, number>();
@@ -2078,7 +2094,8 @@ function* paintBarChart(
     for (let si = 0; si < barSeries.length; si++) {
       const s = barSeries[si];
       const seriesIsHorizontal = groupIsHorizontal(s);
-      const categorySize = categoryBandSize(ci, seriesIsHorizontal);
+      if (ci >= overlayCountFor(s) || independentSeries.has(s) !== secondPair) continue;
+      const categorySize = barBandSize(s, ci);
       const secondary = sec != null && s.useSecondaryAxis === true;
       const group = barGroupFor(s);
       const groupKey = barGroupKey(s);
@@ -2093,7 +2110,7 @@ function* paintBarChart(
       const { barW, clusterGap, catStart } = clusterGeometry(group, categorySize);
       const valueY = secondary && secScale ? secScale.makeToY(py0, ph) : valY;
       // Clustered bars start where their category axis crosses the value axis.
-      const groupBaseY = secondary ? secondaryBarBaseY : valY(primaryCatCrossValue);
+      const groupBaseY = independentSeries.has(s) ? secondaryCatAxisY : secondary ? secondaryBarBaseY : valY(primaryCatCrossValue);
       const raw = s.values[ci] ?? 0;
       // Signed value in axis units (percent keeps its sign — a negative slice of
       // a percentStacked chart reaches below the zero line).
@@ -2277,8 +2294,8 @@ function* paintBarChart(
 
       if (!seriesIsHorizontal) {
         const bx = isStackedGroup
-          ? categoryStart(ci, false) + catStart
-          : categoryStart(ci, false) + catStart + groupIndex * clusterGap;
+          ? barBandStart(s, ci) + catStart
+          : barBandStart(s, ci) + catStart + groupIndex * clusterGap;
         // A date axis can explicitly crop categories through min/max. Marks
         // wholly outside that authored plot interval do not bleed into the
         // value-axis/title gutter.
@@ -2313,7 +2330,7 @@ function* paintBarChart(
           valueClipStart: py0,
           valueClipEnd: py0 + ph,
         })) {
-          clipOuterBars(() => paintChartStyleEffects(
+          clipOuterBars(s, () => paintChartStyleEffects(
             ctx,
             pointEffect,
             chartDataPointStyleRole(chart, 'dataPoint', sourceSeriesIndices.get(s) ?? si),
@@ -2353,7 +2370,6 @@ function* paintBarChart(
           const labelFont = chartFontFamily(
             chart, label.fontFace ?? chart.dataLabelFontFace, 'minor',
           );
-          ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${lsz}px ${labelFont}`;
           // drawBarDataLabel takes (bx, by, barL=length, barW=thickness). For
           // a vertical column bar, "length" is the bar's height and
           // "thickness" is its horizontal width — pass them in that order.
@@ -2361,34 +2377,38 @@ function* paintBarChart(
           // two and made `cx = bx + barW/2` (the horizontal-center formula
           // inside the helper) use the bar's HEIGHT instead of its width,
           // pushing data labels far to the right of the bar.
-          drawBarDataLabel(
-            ctx, label.source,
-            bx, by, barH, barW,
-            'vertical',
-            labelPosition,
-            s.dataLabelColors?.[ci] ?? label.fontColor ?? s.labelColor ?? chart.dataLabelFontColor ?? null,
-            lsz,
-            { x: px0, y: py0, w: pw, h: ph },
-            { x, y, w, h },
-            authoredLabel?.manualLayout,
-            hangs,
-            customRichDataLabelOptions(
-              chart,
-              authoredLabel,
-              ptToPx,
-              labelFont,
-              bold,
+          const paintLabel = (): void => {
+            ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${lsz}px ${labelFont}`;
+            drawBarDataLabel(
+              ctx, label.source,
+              bx, by, barH, barW,
+              'vertical',
+              labelPosition,
+              s.dataLabelColors?.[ci] ?? label.fontColor ?? s.labelColor ?? chart.dataLabelFontColor ?? null,
+              lsz,
+              { x: px0, y: py0, w: pw, h: ph },
+              { x, y, w, h },
+              authoredLabel?.manualLayout,
+              hangs,
+              customRichDataLabelOptions(
+                chart,
+                authoredLabel,
+                ptToPx,
+                labelFont,
+                bold,
+                label.textStyle,
+              ),
+              label.showLegendKey
+                ? dataLabelLegendKey(sourceSeriesIndices.get(s) ?? si, ci)
+                : undefined,
               label.textStyle,
-            ),
-            label.showLegendKey
-              ? dataLabelLegendKey(sourceSeriesIndices.get(s) ?? si, ci)
-              : undefined,
-            label.textStyle,
-            ptToPx,
-            mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
-            shapeRotationDeg,
-            labelSpan,
-          );
+              ptToPx,
+              mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
+              shapeRotationDeg,
+              labelSpan,
+            );
+          };
+          if (twoColumnPairs) barLabels.push(paintLabel); else paintLabel();
         }
       } else {
         // Cluster positions are local to the owning `<c:barChart>` group.
@@ -2421,7 +2441,7 @@ function* paintBarChart(
           valueClipStart: px0,
           valueClipEnd: px0 + pw,
         })) {
-          clipOuterBars(() => paintChartStyleEffects(
+          clipOuterBars(s, () => paintChartStyleEffects(
             ctx,
             pointEffect,
             chartDataPointStyleRole(chart, 'dataPoint', sourceSeriesIndices.get(s) ?? si),
@@ -2534,7 +2554,7 @@ function* paintBarChart(
       for (const seriesIndex of barSeriesByGroup.get(decoration.groupIndex) ?? []) {
         const points = barSeriesLinePoints[seriesIndex];
         const seriesIsHorizontal = groupIsHorizontal(barSeries[seriesIndex]);
-        for (let categoryIndex = 0; categoryIndex + 1 < n; categoryIndex++) {
+        for (let categoryIndex = 0; categoryIndex + 1 < points.length; categoryIndex++) {
           const current = points[categoryIndex];
           const next = points[categoryIndex + 1];
           if (!current || !next) continue;
@@ -2575,10 +2595,8 @@ function* paintBarChart(
   const barCategoryCenter = (series: ChartSeries, categoryIndex: number): number => {
     const group = barGroupFor(series);
     const groupIndex = clusterIndex(group, series);
-    const horizontal = groupIsHorizontal(series);
-    const categorySize = categoryBandSize(categoryIndex, horizontal);
-    const geometry = clusterGeometry(group, categorySize);
-    const start = categoryStart(categoryIndex, horizontal) + geometry.catStart;
+    const geometry = clusterGeometry(group, barBandSize(series, categoryIndex));
+    const start = barBandStart(series, categoryIndex) + geometry.catStart;
     if (groupIsStacked(series)) return start + geometry.barW / 2;
     return start + groupIndex * geometry.clusterGap + geometry.barW / 2;
   };
@@ -2594,7 +2612,7 @@ function* paintBarChart(
       plottedBarValue(seriesIndex, categoryIndex);
     for (const errorBars of effectiveBarErrorBars(series)) {
       paintWithin(ctx, { x: px0, y: py0, w: pw, h: ph }, () => drawBarErrorBars(
-        ctx, series, chartStyleRoleErrorBar(chart, errorBars), n, seriesIsHorizontal,
+        ctx, series, chartStyleRoleErrorBar(chart, errorBars), overlayCountFor(series), seriesIsHorizontal,
         categoryIndex => barCategoryCenter(series, categoryIndex),
         valueAt,
         plotted, color, ptToPx,
@@ -2603,13 +2621,15 @@ function* paintBarChart(
     // The line keeps the distance of the series' bars from the category centres.
     const start = seriesIsHorizontal ? py0 : px0;
     const length = seriesIsHorizontal ? ph : pw;
-    const center = (index: number): number =>
-      categoryStart(index, seriesIsHorizontal) + categoryGap(seriesIsHorizontal) / 2;
+    const own = ownScale(series);
+    const dates = own ? null : dateAxisPlan;
+    const center = (index: number): number => own ? px0 + own.center(index) * pw
+      : categoryStart(index, seriesIsHorizontal) + categoryGap(seriesIsHorizontal) / 2;
     const offset = barCategoryCenter(series, 0)
-      - (dateAxisPlan ? start + dateAxisPlan.positions[0] * length : center(0));
+      - (dates ? start + dates.positions[0] * length : center(0));
     const trendlineAxis = categoryTrendlineAxis(
-      n, index => center(index) + offset,
-      dateAxisPlan, fraction => start + fraction * length + offset,
+      overlayCountFor(series), index => center(index) + offset,
+      dates, fraction => start + fraction * length + offset,
     );
     drawSeriesTrendlines(
       ctx, series, color,
@@ -2632,8 +2652,8 @@ function* paintBarChart(
     );
   }
 
-  if (pair) {
-    yield;
+  if (pair) yield;
+  if (pair || twoColumnPairs) {
     ctx.textBaseline = 'middle';
     for (const paint of barLabels) paint();
   }
