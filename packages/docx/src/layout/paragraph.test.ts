@@ -2926,7 +2926,7 @@ describe('planLine visual geometry', () => {
         line: {
           range: segment.range, topPt: 0, baselinePt: 10, advancePt: 12,
           xOffsetPt: 0, availableWidthPt: xPt + slack, endsWithBreak: false,
-          justifiedCompressionPt: 0, gapPlan: { ...model, expansionGaps: [] },
+          justifiedCompressionPt: 0, gapPlan: model,
           segments: [segment],
         },
       });
