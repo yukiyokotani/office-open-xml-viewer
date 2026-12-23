@@ -1468,7 +1468,9 @@ pub(crate) fn project_bounded(
     // A BIFF 3-D chart has one axis/chart group (MS-XLS 2.2.3.5). Preserve
     // its ownership metadata just as the XLSX parser does, without changing
     // the existing projection/dispatch of ordinary 2-D combination charts.
-    if raw.groups.len() == 1 && primary.three_d.is_some() {
+    // A lone bubble group states its kind and its varied colors here, too.
+    let bubbles = matches!(primary.kind, GroupKind::Scatter { bubbles: Some(_) });
+    if raw.groups.len() == 1 && (primary.three_d.is_some() || bubbles) {
         let no_axes = matches!(primary.kind, GroupKind::Pie { .. });
         let axis = if no_axes { "none" } else { "primary" };
         let (grouping, direction, gap, overlap) = match primary.kind {
@@ -1507,6 +1509,7 @@ pub(crate) fn project_bounded(
                 GroupKind::Line { .. } => "line3D",
                 GroupKind::Area { .. } => "area3D",
                 GroupKind::Pie { .. } => "pie3D",
+                GroupKind::Scatter { .. } => "bubble",
                 _ => "surface",
             }
             .into(),

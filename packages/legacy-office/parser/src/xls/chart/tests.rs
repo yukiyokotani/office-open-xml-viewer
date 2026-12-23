@@ -1586,6 +1586,25 @@ fn bubble_groups_take_their_size_settings() {
     assert_eq!(settings([40, 2, 2]), (None, None, None));
 }
 
+/// The renderer reads "no flag" of a lone bubble series as varied, so the
+/// group states it, as for the bubbleChart of an XLSX.
+#[test]
+fn bubble_groups_state_whether_their_colors_vary() {
+    let group = |varied: u8, bubbles: u16| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1014).unwrap();
+        owned[at].1[16] = varied;
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at] = record(0x101b, u16s(&[100, 1, bubbles]));
+        let groups = project_formats(&owned, &|_| None).plot_groups?;
+        assert_eq!(groups.len(), 1);
+        Some((groups[0].kind.clone(), groups[0].vary_colors))
+    };
+    assert_eq!(group(0, 1), Some(("bubble".into(), Some(false))));
+    assert_eq!(group(1, 1), Some(("bubble".into(), Some(true))));
+    assert_eq!(group(0, 0), None);
+}
+
 /// DataLabExtContents (2.4.76) rgchSep of the label's Text.
 #[test]
 fn data_labels_take_the_separator_of_their_text() {
