@@ -4,7 +4,7 @@ import { chartCategories } from './category-spacing.js';
 
 export type ClassicPlotDispatch =
   | 'legacy' | 'bar-combo' | 'line-groups' | 'area-groups' | 'scatter-bubble'
-  | 'mixed-bar' | 'mixed-area' | 'stock-line' | 'unsupported';
+  | 'mixed-bar' | 'mixed-area' | 'bar-pair' | 'stock-line' | 'unsupported';
 
 const THREE_D_GROUPS = new Set(['area3D', 'line3D', 'pie3D', 'bar3D', 'surface3D']);
 
@@ -87,8 +87,9 @@ export function usesVisibleSecondaryCategories(
 
 /** Legend entries keep the file order while all groups share one axis pair.
  * With a group on a secondary value axis they are listed area, column, line,
- * in file order within a family (PowerPoint control exports of columns; for
- * horizontal bars it is inferred). */
+ * in file order within a family (PowerPoint control exports of columns; beside
+ * horizontal bars it is inferred). The horizontal bars of the primary axis pair
+ * come before those of the second one (Word, PowerPoint and Excel). */
 export function legendFollowsFamilyOrder(chart: ChartModel): boolean {
   const groups = (chart.plotGroups ?? []).filter(group => group.seriesCount > 0);
   return groups.every(({ kind }) => kind === 'area' || kind === 'bar' || kind === 'line')
@@ -115,6 +116,24 @@ export function drawsLinesOverHorizontalBars(chart: ChartModel): boolean {
         && axis?.crosses === 'max' && axis.orientation !== 'maxMin' && axis.crossBetween !== 'midCat')));
 }
 
+/** Whether every group is horizontal bars and some hang from a second value axis:
+ * each axis pair then paints its bars, categories and values by itself, the
+ * second one over the first. Word, PowerPoint and Excel control exports of two
+ * pairs and of two value axes on one category axis. No control has date axes, or
+ * a deleted value axis between percent and other values, whose bars go to the
+ * other scale. */
+function drawsHorizontalBarPairs(chart: ChartModel, groups: readonly ChartPlotGroup[]): boolean {
+  const percent = groups.filter(group => group.grouping === 'percentStacked').length;
+  return groups.every(({ kind, barDirection, categoryAxis, valueAxis }) =>
+    kind === 'bar' && barDirection === 'bar' && (valueAxis === 'primary' || valueAxis === 'secondary')
+      && (categoryAxis === 'primary' || categoryAxis === valueAxis))
+    && new Set(groups.map(group => group.valueAxis)).size === 2
+    && new Set(groups.map(group => group.categoryAxis + group.valueAxis)).size === 2
+    && chart.catAxisIsDate !== true && chart.secondaryCatAxis?.dateAxis !== true
+    && (percent === 0 || percent === groups.length
+      || (!chart.valAxisHidden && chart.secondaryValAxis?.hidden !== true));
+}
+
 /** Determine only the Office-observed/spec-safe mixed-family routing boundary.
  * `mixed-bar` and `mixed-area` use the column and area painters like
  * `bar-combo` and `area-groups`, with the rules of an area/column/line mix. */
@@ -134,6 +153,7 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     (group.categoryAxis === 'secondary' && chart.secondaryCatAxis == null)
     || (group.valueAxis === 'secondary' && chart.secondaryValAxis == null)
   )) return 'unsupported';
+  if (drawsHorizontalBarPairs(chart, groups)) return 'bar-pair';
   // A deleted secondary category axis has no layout of its own: Excel draws
   // its group against the shared categories, and writes that axis beside the
   // primary one in every secondary-axis combo (bar, line or area on either
@@ -148,7 +168,8 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   //   series must carry the same count (group order does not matter: the
   //   model's categories come from the first series, whichever axis it uses);
   // - date axes keep their own date scales;
-  // - horizontal bars have no secondary axes; only a line over them has
+  // - horizontal bars on two axis pairs are painted before; beside another
+  //   family only a line over them has secondary axes
   //   (`drawsLinesOverHorizontalBars`).
   // crossBetween (§21.2.2.32) of the secondary value axis is ignored: a midCat
   // area over `between` columns keeps their bands (PowerPoint control export).
@@ -224,8 +245,8 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     || group.valueAxis === 'unresolved' || group.seriesAxis === 'unresolved')) {
     return 'unsupported';
   }
-  // The bar painter has one value scale for horizontal bars. A group on a
-  // secondary value axis would be read off the primary one, or be left out if
+  // The bar painter has one value scale for horizontal bars. A group of another
+  // family on a secondary value axis would be read off the primary one, or be left out if
   // it is a line.
   if (horizontalBars && groups.some(group => group.valueAxis === 'secondary')
     && !drawsLinesOverHorizontalBars(chart)) return 'unsupported';

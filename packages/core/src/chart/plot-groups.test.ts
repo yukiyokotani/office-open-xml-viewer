@@ -112,9 +112,9 @@ test('a line on deleted secondary categories shares the plot of horizontal bars'
   ]) expect(classicPlotDispatch(chart)).toBe('unsupported');
 });
 
-test('horizontal bars keep no group on a secondary value axis', () => {
-  // They have one value scale: bars of the second axis would be read off the
-  // first, a line would be missing. openpyxl writes the shared category axis.
+test('horizontal bars take bars on a second value axis, and no other group there', () => {
+  // A line or an area on the second value axis of their categories would be
+  // missing. openpyxl writes the shared category axis.
   const horizontal = (kinds: [Kind, Kind], groupAxis: object, axis: object = {}): ChartModel => {
     const model = combo(kinds, { hidden: true });
     const groups = (model.plotGroups as ChartPlotGroup[]).map(group => ({
@@ -127,10 +127,17 @@ test('horizontal bars keep no group on a secondary value axis', () => {
     } as ChartModel;
   };
   const shared = { categoryAxis: 'primary', valueAxis: 'secondary' };
+  const paired = { categoryAxis: 'secondary', valueAxis: 'secondary' };
+  const percent = horizontal(['bar', 'bar'], { ...paired, grouping: 'percentStacked' });
   for (const chart of [
     horizontal(['bar', 'bar'], shared), horizontal(['bar', 'bar'], shared, { hidden: true }),
-    horizontal(['bar', 'bar'], { categoryAxis: 'secondary', valueAxis: 'secondary' }),
+    horizontal(['bar', 'bar'], paired), percent,
+  ]) expect(classicPlotDispatch(chart)).toBe('bar-pair');
+  for (const chart of [
     horizontal(['bar', 'line'], shared), horizontal(['bar', 'area'], shared),
+    { ...horizontal(['bar', 'bar'], paired), catAxisIsDate: true },
+    horizontal(['bar', 'bar'], { ...paired, barDirection: 'col' }),
+    { ...percent, valAxisHidden: true },
   ]) expect(classicPlotDispatch(chart)).toBe('unsupported');
   expect(classicPlotDispatch(horizontal(['bar', 'bar'], { categoryAxis: 'primary', valueAxis: 'primary' })))
     .toBe('bar-combo');

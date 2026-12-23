@@ -81,7 +81,9 @@ function chartDataTableRows(chart: ChartModel): Array<{ series: ChartSeries; sou
     || chart.chartType === 'stackedBarH'
     || chart.chartType === 'stackedBarHPct';
   const rows = chart.series.map((series, sourceIndex) => ({ series, sourceIndex }));
-  return horizontal ? rows.reverse() : rows;
+  // In the order of the legend: the bars on a second axis pair come last.
+  const pair = ({ series }: { series: ChartSeries }): number => series.useSecondaryAxis === true ? 1 : 0;
+  return horizontal ? rows.reverse().sort((a, b) => pair(a) - pair(b)) : rows;
 }
 
 

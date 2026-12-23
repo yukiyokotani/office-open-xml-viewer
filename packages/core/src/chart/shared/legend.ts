@@ -562,7 +562,9 @@ function legendReversesGroup(chart: ChartModel, group: ChartPlotGroup | undefine
   const stacked = group
     ? group.grouping === 'stacked' || group.grouping === 'percentStacked' : type.startsWith('stacked');
   if (kind === 'bar' && (group?.barDirection ? group.barDirection === 'bar' : type.includes('BarH'))) {
-    return !stacked && chart.catAxisOrientation !== 'maxMin';
+    const orientation = group?.categoryAxis === 'secondary' && group.valueAxis === 'secondary'
+      ? chart.secondaryCatAxis?.orientation : chart.catAxisOrientation;
+    return !stacked && orientation !== 'maxMin';
   }
   return stacked && chart.legendPos !== 't' && chart.legendPos !== 'b';
 }
@@ -586,7 +588,9 @@ function legendDisplayOrder(
   if (legendFollowsFamilyOrder(chart)) {
     const family = ({ group }: { group?: ChartPlotGroup }): number =>
       ['area', 'bar', 'line'].indexOf(group?.kind ?? 'line');
-    groups.sort((a, b) => family(a) - family(b));
+    const pair = ({ group }: { group?: ChartPlotGroup }): number =>
+      group?.barDirection === 'bar' && group.valueAxis === 'secondary' ? 1 : 0;
+    groups.sort((a, b) => family(a) - family(b) || pair(a) - pair(b));
   }
   return groups.flatMap(({ group, series }) =>
     (legendReversesGroup(chart, group) ? series.reverse() : series).flat());

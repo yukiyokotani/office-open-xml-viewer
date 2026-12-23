@@ -79,7 +79,7 @@ import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import {
   axisLabelAscentPx, axisLabelBox, axisTickOutwardExtentPx, axisTitleBandPx, categoryLabelDepth, categoryLabelReachPx, drawAxisTitles, drawCategoryTickLabel,
   frameBetweenLabels, horizontalTickLabelY, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents,
-  tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx, valueAxisPlacement,
+  tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx, valueAxisPlacement, type PlotSideAxis,
 } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
@@ -99,6 +99,7 @@ import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, c
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
 import { drawCategoryErrorBars, errorBarCapHalfPx, errorBarLineWidthPx, scaledErrorBars } from '../shared/error-bars.js';
 import { drawsLinesOverHorizontalBars, usesVisibleSecondaryCategories } from '../plot-groups.js';
+import { axisPairPitchPx, axisPairTitlePx, joinedPlotSide, paintHorizontalBarPairs, type BarPairPart } from './horizontal-bar-pair.js';
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
 import { drawScatterSeriesLayer, scatterSmoothCurveExtent } from '../shared/scatter-paint.js';
@@ -123,12 +124,26 @@ export function chartExValueTickLabelOffsetPx(ptToPx: number): number {
   return 7 * ptToPx;
 }
 
-export function renderBarChart(
+/** Horizontal bars on two axis pairs (`bar-pair` in plot-groups.ts). */
+export function renderHorizontalBarPairs(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, r: ChartRect, ptToPx: number, shapeRotationDeg = 0,
+): void {
+  paintHorizontalBarPairs(chart, (part, pair) => paintBarChart(ctx, part, r, ptToPx, { pair }, shapeRotationDeg));
+}
+
+export function renderBarChart(...args: Parameters<typeof paintBarChart>): void {
+  const painter = paintBarChart(...args);
+  while (!painter.next().done) { /* All layers of one chart follow each other. */ }
+}
+
+function* paintBarChart(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
   r: ChartRect,
   ptToPx: number,
   options: {
+    /** One of the two axis pairs of horizontal bars. */
+    pair?: BarPairPart;
     gapPolicy?: CategoryGapPolicy;
     semanticLineNoStyleFallback?: boolean;
     /** The `mixed-bar` route (plot-groups.ts): a mix of area, column and line
@@ -139,8 +154,10 @@ export function renderBarChart(
     mixed?: boolean;
   } = {},
   shapeRotationDeg = 0,
-): void {
+): Generator<void, void, void> {
   const mixed = options.mixed === true;
+  const pair = options.pair;
+  const wholeChart = pair?.whole ?? chart;
   const { x, y, w, h } = r;
   const isH = chart.chartType === 'clusteredBarH' || chart.chartType === 'stackedBarH' || chart.chartType === 'stackedBarHPct';
   const stacked = chart.chartType.startsWith('stacked');
@@ -186,10 +203,10 @@ export function renderBarChart(
   const lineSeries = chart.series.filter(series => seriesKind(series) === 'line');
   const areaSeries = chart.series.filter(series => seriesKind(series) === 'area');
   const scatterSeries = chart.series.filter(series => seriesKind(series) === 'scatter');
-  const sourceSeriesIndices = new Map(chart.series.map((series, index) => [series, index]));
+  const sourceSeriesIndices = new Map(wholeChart.series.map((series, index) => [series, index]));
   /** Palette and format slot: per family in `bar-combo`, per chart in a mix. */
   const seriesSlot = (series: ChartSeries, familyIndex: number): number =>
-    mixed ? sourceSeriesIndices.get(series) ?? familyIndex : familyIndex;
+    mixed || pair ? sourceSeriesIndices.get(series) ?? familyIndex : familyIndex;
   const axisPercentState = new Map<string, { count: number; percentCount: number }>();
   for (const group of chart.plotGroups ?? []) {
     if (group.seriesCount === 0) continue;
@@ -202,7 +219,7 @@ export function renderBarChart(
     const state = axisPercentState.get(group.valueAxis);
     return state != null && state.count === state.percentCount;
   };
-  const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
+  const dataLabelLegendKey = createDataLabelLegendKeyResolver(wholeChart, ptToPx);
 
   const isSecondarySeries = (series: ChartSeries): boolean =>
     series.useSecondaryAxis === true || independentSeries.has(series);
@@ -430,8 +447,8 @@ export function renderBarChart(
     ? barSeries[varyingBarSeriesIndex]
     : undefined;
   const legendChart: ChartModel = {
-    ...chart,
-    series: (isChartExColumn ? barSeries : chart.series).map(series =>
+    ...wholeChart,
+    series: (isChartExColumn ? barSeries : wholeChart.series).map(series =>
       styledBarLegendSeries.get(series) ?? series
     ),
   };
@@ -480,8 +497,8 @@ export function renderBarChart(
   }
   const hasDataTable = chartHasDataTable(chart);
   const tableOwnsCategoryLabels = hasDataTable && chartDataTableSharesCategoryAxis(chart);
-  const dataTableBaseH = chartDataTableBaseHeight(chart, ptToPx);
-  const dataTableHeaderW = chartDataTableHeaderWidth(ctx, chart, ptToPx);
+  const dataTableBaseH = chartDataTableBaseHeight(hasDataTable ? wholeChart : chart, ptToPx);
+  const dataTableHeaderW = chartDataTableHeaderWidth(ctx, hasDataTable ? wholeChart : chart, ptToPx);
   const leg = measuredLegendReserve(ctx, legendChart, w, h, ptToPx);
   const { legRightW, legLeftW, legTopH, legBottomH } = chartLegendBands(
     leg, chart.legendOverlay === true,
@@ -567,16 +584,23 @@ export function renderBarChart(
       ) };
     }
     const title = isH ? axisTitles.val : axisTitles.cat;
+    let bottom: PlotSideAxis = {
+      band: labelsAbove || (hasDataTable && !isH) ? 0 : horizontalLabelBandH, inside, title: valueLabelsTop ? 0 : title,
+      table: hasDataTable,
+    };
+    let top: PlotSideAxis = {
+      band: labelsAbove ? horizontalLabelBandH
+        : secondaryTopBandH > 0 ? tickLabelBandPx(0, secondaryTopBandH, ptToPx) : 0,
+      title: valueLabelsTop ? title : 0,
+    };
+    if (pair) {
+      Object.assign(pair.own.sides, { bottom, top });
+      bottom = joinedPlotSide(bottom, pair.other.sides.bottom, h, ptToPx);
+      top = joinedPlotSide(top, pair.other.sides.top, h, ptToPx);
+    }
     return plotVerticalPads(h, ptToPx, {
-      bottom: {
-        band: labelsAbove || (hasDataTable && !isH) ? 0 : horizontalLabelBandH, inside, title: valueLabelsTop ? 0 : title,
-        table: hasDataTable,
-      },
-      top: {
-        band: labelsAbove ? horizontalLabelBandH
-          : secondaryTopBandH > 0 ? tickLabelBandPx(0, secondaryTopBandH, ptToPx) : 0,
-        title: valueLabelsTop ? title : 0,
-      },
+      bottom,
+      top,
       lineH: !isH && showsValueLabels && valLabelBox ? valLabelBox.height * valAxLabelFontPx : 0,
     }, topH, bottomH);
   };
@@ -791,6 +815,22 @@ export function renderBarChart(
       dataMin = Math.min(dataMin, -100);
     }
   }
+  if (pair) {
+    pair.own.extent = [dataMin, dataMax];
+    pair.own.categoryW = Math.max(0, automaticHorizontalCategoryLabelBandW - edgeMarginPx) + catTitleBandW;
+    yield;
+    if (pair.bothCategories) {
+      // The labels of both pairs share the half of the frame, a quarter each if need be.
+      automaticHorizontalCategoryLabelBandW = Math.min(
+        automaticHorizontalCategoryLabelBandW,
+        Math.max(0, Math.max(w / 4, w / 2 - pair.other.categoryW) - catTitleBandW - legLeftW),
+      );
+    }
+    if (pair.sharedScale && pair.other.extent) {
+      dataMin = Math.min(dataMin, pair.other.extent[0]);
+      dataMax = Math.max(dataMax, pair.other.extent[1]);
+    }
+  }
   if (dataMin > dataMax) dataMin = dataMax = 0;
   if (chart.valMax != null) {
     dataMax = primaryPercentAxis ? chart.valMax * 100 : chart.valMax;
@@ -880,7 +920,8 @@ export function renderBarChart(
   // over-refines the major unit and stretches bars relative to slide-authored
   // overlay labels.
   const planPrimaryScale = (plotHeight: number) => {
-    const valAxisLenPt = chart.valAxisHidden ? undefined : (isH ? pwEst : plotHeight) / ptToPx;
+    const valAxisLenPt = chart.valAxisHidden && !pair?.sharedScale
+      ? undefined : (isH ? pwEst - (pair?.other.categoryW ?? 0) : plotHeight) / ptToPx;
     // `planValueAxis` folds in the CH6 major unit / logBase / orientation; with
     // none set it is byte-identical to `valueAxisScale` + a linear map.
     return usesChartExColumnSharedPlan
@@ -978,6 +1019,7 @@ export function renderBarChart(
     : null;
 
   const paintChartTitle = (): void => {
+    if (pair?.second) return;
     drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
   };
   const resolvePlotLayout = (plotHeight: number) => {
@@ -997,6 +1039,7 @@ export function renderBarChart(
       && !visibleSecondaryCat && !categoryLevels && catLabelRotationRad(chart) === 0;
     // Labels beside an axis at the right edge of horizontal bars.
     const categoryLabelsRight = isH && categorySides.labels && primaryLabelsVisible;
+    const categoryTitleRight = pair != null && categorySides.axis && !chart.catAxisHidden;
     // Share of the plot between its bottom or left edge and the rule that the
     // category labels stand at.
     const categoryLabelsInside = visibleSecondaryCat || categoryLabelsRight
@@ -1051,10 +1094,23 @@ export function renderBarChart(
           };
         // The title follows value labels at the right edge.
         const far = isH ? categoryLabelsRight : valueAxis.labelsFar;
-        const [left, right] = plotSideSpacePx(w, ptToPx, [
-          { ...(far ? {} : primary), title: classicAxisRight ? 0 : primary.title },
-          far ? { ...primary, title: classicAxisRight ? primary.title : 0 } : { band: secLabelBandW, title: secSpace.title },
-        ], { reach });
+        const titleRight = classicAxisRight || categoryTitleRight;
+        let sides: [PlotSideAxis, PlotSideAxis] = [
+          { ...(far ? {} : primary), title: titleRight ? 0 : primary.title },
+          far || categoryTitleRight ? { ...(far ? primary : {}), title: titleRight ? primary.title : 0 }
+            : { band: secLabelBandW, title: secSpace.title },
+        ];
+        let endReach = reach;
+        if (pair) {
+          Object.assign(pair.own.sides, { left: sides[0], right: sides[1] });
+          pair.own.reach = reach ?? [0, 0];
+          sides = [
+            joinedPlotSide(sides[0], pair.other.sides.left, w, ptToPx),
+            joinedPlotSide(sides[1], pair.other.sides.right, w, ptToPx),
+          ];
+          endReach = [Math.max(pair.own.reach[0], pair.other.reach[0]), Math.max(pair.own.reach[1], pair.other.reach[1])];
+        }
+        const [left, right] = plotSideSpacePx(w, ptToPx, sides, { reach: endReach });
         pad.l = legLeftW + Math.max(left.labels + left.title, dataTableHeaderW);
         pad.r = legRightW + right.labels + right.title;
       } else {
@@ -1107,6 +1163,14 @@ export function renderBarChart(
         manualOuterInsets.b = 0;
       }
       moveOuterAxisInsets(manualOuterInsets, classicAxisRight, categoryLabelsAbove, catTitleH);
+      if (pair) {
+        const { outer } = pair.other;
+        pair.own.outer = { ...manualOuterInsets };
+        manualOuterInsets.t += outer.t;
+        manualOuterInsets.b += outer.b;
+        manualOuterInsets.l += outer.l;
+        manualOuterInsets.r = Math.max(manualOuterInsets.r, outer.r);
+      }
       // Plot-area placement: honor `<c:plotArea><c:layout><c:manualLayout>` when
       // present (ECMA-376 §21.2.2.32). Templates use this to keep bars from
       // overflowing into side annotations; an explicit inner rectangle keeps the
@@ -1220,7 +1284,7 @@ export function renderBarChart(
       chart, pw, primaryAxisRight ? 0 : Math.max(0, secLabelBandW + secSpace.titleW - tickLabelBandPx(0, 0, ptToPx)),
     );
     const dataTableLayout = hasDataTable && pw > 0 && ph > 0
-      ? measureChartDataTable(ctx, primaryCategoryChart, dataTableWidth / n, ptToPx)
+      ? measureChartDataTable(ctx, pair ? wholeChart : primaryCategoryChart, dataTableWidth / n, ptToPx)
       : null;
     if (dataTableLayout && dataTableLayout.totalHeight > dataTableBaseH) {
       ph = Math.max(1, ph - (dataTableLayout.totalHeight - dataTableBaseH));
@@ -1248,6 +1312,7 @@ export function renderBarChart(
       catLabelRotation, wrappedColumnCategories, innerAuthoredExtraH, interiorCategoryOverflowH,
       dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
       valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight, categoryLabelsInside, padB,
+      categoryTitleRight,
     };
   };
 
@@ -1271,12 +1336,23 @@ export function renderBarChart(
       layout.ph = Math.min(layout.ph, shortestHeight);
     }
   }
+  if (pair) {
+    pair.own.rect = { px0: layout.px0, py0: layout.py0, pw: layout.pw, ph: layout.ph };
+    yield;
+    if (pair.second) Object.assign(layout, pair.other.rect);
+  }
   const {
     plan, secScale, bands, frame, px0, py0, pw, ph,
     catLabelRotation, wrappedColumnCategories, innerAuthoredExtraH, interiorCategoryOverflowH,
     dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
     valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight, categoryLabelsInside, padB,
+    categoryTitleRight,
   } = layout;
+  // The second axis pair stands outside the labels of the first one.
+  const pairPitch = (side: 'left' | 'right' | 'top' | 'bottom'): number => pair?.second
+    ? axisPairPitchPx(pair.other.sides[side], pair.own.sides[side], ptToPx) : 0;
+  const valueLabelShift = valueAxis.labels === 1 ? -pairPitch('top') : valueAxis.labels === 0 ? pairPitch('bottom') : 0;
+  const categoryLabelShift = categoryLabelsRight ? pairPitch('right') : -pairPitch('left');
   const {
     secondaryCrossing, secondaryCrossingSide, secondaryAxisSide, secondaryStacked,
     secondaryLabelSide, labelsOnSecondaryRule, secondaryTicksAbove, secondaryTickOut,
@@ -1288,7 +1364,8 @@ export function renderBarChart(
   const primaryCatCrossValue = categoryAxisCrossingValue(chart, plan.min, plan.max, primaryPercentAxis);
   if (visibleSecondaryCat) paintChartTitle();
   const paintLegend = (): void => {
-    const legendPaints = varyingBarSeries && chart.series.length === 1
+    if (pair?.second) return;
+    const legendPaints = varyingBarSeries && wholeChart.series.length === 1
       ? varyingBarSeries.values.map((_, pointIndex) => classicDataPointFillDecision(
         chart,
         varyingBarSeries,
@@ -1314,7 +1391,7 @@ export function renderBarChart(
     return;
   }
 
-  paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
+  if (!pair?.second) paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 
   // `axMax`/`step` (primary) and `sMin`/`sMax`/`sStep` (secondary) were computed
   // above the `pad` block so the gutters could be sized to the labels. The
@@ -1420,7 +1497,7 @@ export function renderBarChart(
           paintValueLabel(() => {
             ctx.textAlign = 'center';
             drawCategoryTickLabel(
-              ctx, label, gx, py0 + ph - valueAxis.labels * ph, valLabelGapPx(drawnValTickFontPx), valueAxis.labelsFar, 0,
+              ctx, label, gx, py0 + ph - valueAxis.labels * ph + valueLabelShift, valLabelGapPx(drawnValTickFontPx), valueAxis.labelsFar, 0,
               valLabelBox, drawnValTickFontPx,
             );
           });
@@ -1490,6 +1567,8 @@ export function renderBarChart(
     }
   }
 
+  if (pair) yield;
+
   // Axis rules. The CATEGORY axis runs along the bars' baseline — bottom
   // (horizontal) for a column chart, left (vertical) for a horizontal bar
   // chart — and the VALUE axis is perpendicular to it. The previous code
@@ -1505,9 +1584,11 @@ export function renderBarChart(
   const { color: valLineColor, width: valLineW } = resolveAxisLine(chart.valAxisLineColor, chart.valAxisLineWidthEmu, ptToPx);
   const drawValLine = !chart.valAxisHidden && !chart.valAxisLineHidden && chart.valAxisLineColor != null;
   const valueAxisX = px0 + valueAxis.axis * pw;
-  const valueAxisY = py0 + ph - valueAxis.axis * ph;
+  const valueAxisY = py0 + ph - valueAxis.axis * ph + (valueAxis.axis === valueAxis.labels ? valueLabelShift : 0);
   const primaryCatAxisY = !isH ? valY(primaryCatCrossValue) : py0 + ph;
-  const primaryCatAxisX = isH ? valX(primaryCatCrossValue) : px0;
+  const categoryCrossing = plan.frac(primaryCatCrossValue);
+  const primaryCatAxisX = isH
+    ? valX(primaryCatCrossValue) + (categoryCrossing === (categoryLabelsRight ? 1 : 0) ? categoryLabelShift : 0) : px0;
   const categoryLabelAxisY = categoryLabelsAbove ? py0 : !isH && (chart.catAxisTickLabelPos ?? 'nextTo') === 'nextTo'
     ? primaryCatAxisY + (Math.abs(primaryCatAxisY - (py0 + ph)) < 0.01 ? interiorCategoryOverflowH : 0)
     : py0 + ph + attachedBottomBandH + interiorCategoryOverflowH;
@@ -1657,6 +1738,13 @@ export function renderBarChart(
     const clusterGap = isStackedGroup ? 0 : barW * (1 - overlapPct / 100);
     const clusterWidth = barW + (effective - 1) * clusterGap;
     return { barW, clusterGap, catStart: (categorySize - clusterWidth) / 2 };
+  };
+  // The series of clustered horizontal bars run from the bottom up unless the
+  // categories are reversed (Word, PowerPoint and Excel control exports). Bars
+  // on one axis pair are still painted from the top down.
+  const clusterIndex = (group: readonly ChartSeries[], series: ChartSeries): number => {
+    const index = Math.max(0, group.indexOf(series));
+    return pair && !catRev ? group.length - 1 - index : index;
   };
   type BarSeriesLinePoint = {
     categoryStart: number;
@@ -1918,6 +2006,8 @@ export function renderBarChart(
     }
   }
 
+  // Labels of horizontal bars on two axis pairs stand over the bars of both.
+  const barLabels: (() => void)[] = [];
   for (let ci = 0; ci < n; ci++) {
     // Stacked charts accumulate positive and negative contributions on opposite
     // sides of the zero line, so each category tracks two running offsets.
@@ -1937,7 +2027,7 @@ export function renderBarChart(
         : 1;
       const posOffset = positiveOffsets.get(groupKey) ?? 0;
       const negOffset = negativeOffsets.get(groupKey) ?? 0;
-      const groupIndex = Math.max(0, group.indexOf(s));
+      const groupIndex = clusterIndex(group, s);
       const { barW, clusterGap, catStart } = clusterGeometry(group, categorySize);
       const valueY = secondary && secScale ? secScale.makeToY(py0, ph) : valY;
       // Clustered bars start where their category axis crosses the value axis.
@@ -2305,35 +2395,38 @@ export function renderBarChart(
           const labelFont = chartFontFamily(
             chart, label.fontFace ?? chart.dataLabelFontFace, 'minor',
           );
-          ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${lsz}px ${labelFont}`;
-          drawBarDataLabel(
-            ctx, label.source,
-            bx, by, barL, barW,
-            'horizontal',
-            labelPosition,
-            s.dataLabelColors?.[ci] ?? label.fontColor ?? s.labelColor ?? chart.dataLabelFontColor ?? null,
-            lsz,
-            { x: px0, y: py0, w: pw, h: ph },
-            { x, y, w, h },
-            authoredLabel?.manualLayout,
-            pointsLeft,
-            customRichDataLabelOptions(
-              chart,
-              authoredLabel,
-              ptToPx,
-              labelFont,
-              bold,
+          const paintLabel = (): void => {
+            ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${lsz}px ${labelFont}`;
+            drawBarDataLabel(
+              ctx, label.source,
+              bx, by, barL, barW,
+              'horizontal',
+              labelPosition,
+              s.dataLabelColors?.[ci] ?? label.fontColor ?? s.labelColor ?? chart.dataLabelFontColor ?? null,
+              lsz,
+              { x: px0, y: py0, w: pw, h: ph },
+              { x, y, w, h },
+              authoredLabel?.manualLayout,
+              pointsLeft,
+              customRichDataLabelOptions(
+                chart,
+                authoredLabel,
+                ptToPx,
+                labelFont,
+                bold,
+                label.textStyle,
+              ),
+              label.showLegendKey
+                ? dataLabelLegendKey(sourceSeriesIndices.get(s) ?? si, ci)
+                : undefined,
               label.textStyle,
-            ),
-            label.showLegendKey
-              ? dataLabelLegendKey(sourceSeriesIndices.get(s) ?? si, ci)
-              : undefined,
-            label.textStyle,
-            ptToPx,
-            mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
-            shapeRotationDeg,
-            labelSpan,
-          );
+              ptToPx,
+              mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
+              shapeRotationDeg,
+              labelSpan,
+            );
+          };
+          if (pair) barLabels.push(paintLabel); else paintLabel();
         }
       }
       if (isStackedGroup) {
@@ -2419,7 +2512,7 @@ export function renderBarChart(
   // the bars, so a clustered series' adornments remain centered on its bars.
   const barCategoryCenter = (series: ChartSeries, categoryIndex: number): number => {
     const group = barGroupFor(series);
-    const groupIndex = Math.max(0, group.indexOf(series));
+    const groupIndex = clusterIndex(group, series);
     const horizontal = groupIsHorizontal(series);
     const categorySize = categoryBandSize(categoryIndex, horizontal);
     const geometry = clusterGeometry(group, categorySize);
@@ -2432,7 +2525,7 @@ export function renderBarChart(
       return barCategoryCenter(series, index);
     }
     const group = barGroupFor(series);
-    const groupIndex = Math.max(0, group.indexOf(series));
+    const groupIndex = clusterIndex(group, series);
     const horizontal = groupIsHorizontal(series);
     const gap = categoryGap(horizontal);
     const geometry = clusterGeometry(group, gap);
@@ -2483,6 +2576,12 @@ export function renderBarChart(
     );
   }
 
+  if (pair) {
+    yield;
+    ctx.textBaseline = 'middle';
+    for (const paint of barLabels) paint();
+  }
+
   if (primaryLabelsVisible) {
     // `<c:catAx><c:txPr>…<a:solidFill>` colors the category tick labels.
     ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#555';
@@ -2501,12 +2600,14 @@ export function renderBarChart(
     // label sits right-aligned in the left gutter between the val-title/legend
     // band and the plot edge, so cap it at that band width.
     const catSlotMaxPx = catGap - 4;
-    const horizLabelAxisX = px0 + categoryLabelsInside * pw;
+    const horizLabelAxisX = px0 + categoryLabelsInside * pw + (categoryLabelsRight ? 0 : categoryLabelShift);
     // The margin at the edge of the chart is spare for labels wider than estimated
     // and beside an authored plot.
     const horizLabelMaxPx = categoryLabelsRight
-      ? x + w - legRightW - gap - (px0 + pw)
-      : horizLabelAxisX - gap - (x + legLeftW + catTitleBandW);
+      ? x + w - legRightW - gap - (px0 + pw) - categoryLabelShift
+      : pair && !pair.second && axisPairPitchPx(pair.own.sides.left, pair.other.sides.left, ptToPx) > 0
+        ? pair.own.sides.left.band! - gap
+        : horizLabelAxisX - gap - (x + legLeftW + catTitleBandW);
     // `<c:catAx><c:txPr><a:bodyPr rot>` rotates the column labels (0 = flat).
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
@@ -2561,7 +2662,7 @@ export function renderBarChart(
         const ly = entry.fraction != null
           ? py0 + entry.fraction * ph
           : categoryStart(entry.categoryIndex, true) + catGap / 2;
-        const boxStart = categoryLabelsRight ? px0 + pw + gap : x + legLeftW + catTitleBandW + tickLabelBandPx(0, 0, ptToPx);
+        const boxStart = categoryLabelsRight ? px0 + pw + categoryLabelShift + gap : x + legLeftW + catTitleBandW + tickLabelBandPx(0, 0, ptToPx);
         const boxEnd = horizLabelAxisX - gap;
         // Labels on the right start beside the axis; a PowerPoint control
         // export shows it with `lblAlgn="ctr"`, no control covers `r`.
@@ -2995,20 +3096,24 @@ export function renderBarChart(
   if (dataTableLayout) {
     const tableY = py0 + ph + attachedBottomBandH + interiorCategoryOverflowH + (isH
       ? (showsValueLabels && !valueLabelsTop ? horizontalLabelBandH - tickLabelBandPx(0, 0, ptToPx) : h * 0.02)
-      : dataTableGap);
+      : dataTableGap) + (pair ? axisPairPitchPx(pair.own.sides.bottom, pair.other.sides.bottom, ptToPx) : 0);
     drawChartDataTable(
-      ctx, primaryCategoryChart, dataTableLayout, px0, tableY, dataTableWidth, x + legLeftW, ptToPx,
+      ctx, pair ? wholeChart : primaryCategoryChart, dataTableLayout, px0, tableY, dataTableWidth, x + legLeftW, ptToPx,
     );
   }
 
   paintLegend();
+  // The title of the first axis pair stands inside that of the second one.
+  const pairTitle = (side: 'left' | 'right' | 'top' | 'bottom'): number =>
+    pair && !pair.second ? axisPairTitlePx(pair.other.sides[side], ptToPx) : 0;
   drawAxisTitles(
     ctx, chart, x, y, w, h, px0, py0, pw, ph,
-    legLeftW, secondaryBottomBandH > 0 ? y + h - primaryBottomBandEnd : legBottomH,
+    legLeftW + pairTitle('left'), secondaryBottomBandH > 0 ? y + h - primaryBottomBandEnd : legBottomH + pairTitle('bottom'),
     catTitlePx, valTitlePx, isH,
-    valueLabelsTop ? y + titleH + legTopH
+    valueLabelsTop ? y + titleH + legTopH + pairTitle('top')
       : classicAxisRight ? x + w - legRightW : undefined,
     axisTitles,
+    categoryTitleRight ? x + w - legRightW - pairTitle('right') : undefined,
   );
 }
 
