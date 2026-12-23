@@ -256,7 +256,7 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
     [95, 103, 0, [-1, -0.8, -0.6, -0.4, -0.2, 0]],
     [95, 103, -110, [-230, -210, -190, -170, -150, -130, -110]],
   ])('takes no finer unit on a horizontal axis: %d to %d up to %d', (dataMin, dataMax, explicitMax, expected) => {
-    const { majorTicks } = planLinearValueAxis({ dataMin, dataMax, explicitMax, axisLenPt: 290, orientation: 'horizontal' });
+    const { majorTicks } = planLinearValueAxis({ dataMin, dataMax, explicitMax, axisLenPt: 290, axisOrientation: 'horizontal' });
     expect(majorTicks.map(tick => +tick.toFixed(9) + 0)).toEqual(expected);
   });
 
