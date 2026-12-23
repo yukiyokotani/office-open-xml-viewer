@@ -3272,8 +3272,7 @@ function measureFollowingBodyBlock(
       sessionState.drawingCollisionRegistry.entries,
     );
     const firstLine = layout.lines[0];
-    // Use the same retained first-line slice as fragment selection. Acquisition
-    // keeps decorated paragraphs ineligible even if slicing removes an edge.
+    // Use the same retained first-line slice as fragment selection.
     const leadFragment = !firstLine?.gridAfterLeadingPt ? undefined
       : layout.lines.length === 1 ? layout : sliceParagraphLayout(layout, engineContinuation({
       lineStart: 0, lineEnd: 1,
@@ -3288,8 +3287,8 @@ function measureFollowingBodyBlock(
     // overhang) are kept beside them when they differ.
     const firstLineEndPt = firstLine
       ? firstLine.bounds.yPt + firstLine.advancePt - layout.flowBounds.yPt : layout.advancePt;
-    const leadExtentAt = (pageBottomIsUnreserved: boolean): number => {
-      const overhangPt = pageEdgeOverhangOf(firstLine ?? layout.paragraphMark, pageBottomIsUnreserved);
+    const leadExtentAt = (pageBottomIsNoteFree: boolean): number => {
+      const overhangPt = pageEdgeOverhangOf(firstLine ?? layout.paragraphMark, pageBottomIsNoteFree);
       return !(overhangPt > 0) ? firstLineEndPt
         : firstLine && layout.lines.length > 1 ? firstLineEndPt - overhangPt
         // A single-line successor: the selector's own completing extent
@@ -3299,7 +3298,7 @@ function measureFollowingBodyBlock(
           advancePt: layout.advancePt,
           retainedSpaceAfterPt: layout.spacing.afterPt,
           authoredSpaceAfterPt: element.spaceAfter ?? 0,
-        }), pageBottomIsUnreserved);
+        }), pageBottomIsNoteFree);
     };
     const leadLineBoxExtentPt = leadExtentAt(true);
     const reservedLeadLineBoxExtentPt = leadExtentAt(false);
@@ -3319,6 +3318,7 @@ function measureFollowingBodyBlock(
       fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
       leadFootnoteReferenceIds: firstLine ? footnoteIdsInRetainedLines([firstLine]) : [],
       ...keptLeadFacts(layout, element, leadLineBoxExtentPt, reservedLeadLineBoxExtentPt),
+      lineCount: layout.lines.length,
       pageOwnedAnchorKeysByLine: pageOwnedAnchorKeysByLine(layout),
       ...hostFloatDeferralFacts(candidate.layoutSettings.compat, layout),
       ...(() => {

@@ -96,16 +96,26 @@ function retainedColumnBalanceFragments(
     const identity = sourceKey(node.source);
     const policy = policies.get(identity);
     if (!policy) continue;
+    // The page admits a last line by less than its advance where its extra
+    // space may hang below the body bottom (WORD_AUTO_MULTIPLE_LINE_PAGE_FIT,
+    // WORD_GRID_LINE_CONTENT_FIT_ADMISSION, LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT).
+    // The allocation then ends at the bottom. A balanced column ends higher,
+    // where the line needs its whole advance again, and the text below the
+    // columns starts after the paragraph's own space.
+    const lastLine = node.kind === 'paragraph' ? node.lines.at(-1) : undefined;
+    const blockEndPt = node.kind === 'paragraph' && lastLine
+      ? Math.max(allocation.blockEndPt, lastLine.bounds.yPt + lastLine.advancePt + node.spacing.afterPt)
+      : allocation.blockEndPt;
     const retainedBoundariesPt = node.kind === 'paragraph'
       && !policy.keepLines
       && node.lines.length > 1
       ? node.lines.map((line) => line.bounds.yPt + line.advancePt)
       : node.kind === 'table' && node.rows.length > 1
         ? node.rows.map((row) => row.flowBounds.yPt + row.advancePt)
-        : [allocation.blockEndPt];
+        : [blockEndPt];
     const pieces = splitRetainedExtent(
       allocation.blockStartPt,
-      allocation.blockEndPt,
+      blockEndPt,
       retainedBoundariesPt,
     );
     // WORD_KEEP_NEXT_ROW, for the tables it applies to.
