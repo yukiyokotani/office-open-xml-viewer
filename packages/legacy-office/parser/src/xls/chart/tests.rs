@@ -1321,6 +1321,27 @@ fn category_axis_takes_the_intervals_of_its_labels_and_ticks() {
 }
 
 #[test]
+fn category_axis_takes_its_direction_and_the_side_of_the_value_axis() {
+    let project_flags = |flags: u16, more: &[(u16, Vec<u8>)]| {
+        let range = record(0x1020, u16s(&[1, 1, 1, flags]));
+        let model = category_axis_model(&[&[range], more].concat());
+        // The value axis keeps its own direction.
+        assert_eq!(model.val_axis_orientation, None);
+        assert_eq!(model.cat_axis_crosses, None);
+        (model.cat_axis_orientation, model.val_axis_crosses)
+    };
+    let max_min = || Some("maxMin".to_string());
+    let max = || Some("max".to_string());
+    assert_eq!(project_flags(1, &[]), (None, None));
+    assert_eq!(project_flags(1 | 4, &[]), (max_min(), None));
+    assert_eq!(project_flags(1 | 2, &[]), (None, max()));
+    assert_eq!(project_flags(1 | 2 | 4, &[]), (max_min(), max()));
+    // A date axis has the same record.
+    let date = [axc_ext(2, 0xff)];
+    assert_eq!(project_flags(1 | 4, &date), (max_min(), None));
+}
+
+#[test]
 fn date_axis_keeps_one_label_per_category() {
     let range = record(0x1020, u16s(&[1, 2, 3, 1]));
     // The all-automatic date axis Excel writes, then an authored interval.
@@ -1341,6 +1362,8 @@ fn secondary_category_axis_does_not_set_the_primary_intervals() {
         date_axis,
         tick_label_skip: Some(2),
         tick_mark_skip: Some(3),
+        reversed: axis_group == 1,
+        max_cross: axis_group == 1,
         ..Default::default()
     };
     let owned = formatted_chart([None, None]);
@@ -1349,4 +1372,6 @@ fn secondary_category_axis_does_not_set_the_primary_intervals() {
     let model = project(&raw, &palette(), &|_| None).unwrap();
     assert_eq!(model.cat_axis_tick_label_skip, None);
     assert_eq!(model.cat_axis_tick_mark_skip, None);
+    assert_eq!(model.cat_axis_orientation, None);
+    assert_eq!(model.val_axis_crosses, None);
 }
