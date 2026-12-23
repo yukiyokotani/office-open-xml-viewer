@@ -194,17 +194,24 @@ function retainedColumnBalanceFragments(
   return Object.freeze(fragments.map((fragment) => Object.freeze(fragment)));
 }
 
+/**
+ * The shared column extent of the section's content on the page.
+ *
+ * Compatibility rule: WORD_BALANCE_BESIDE_NOTES
+ * §17.18.77 asks for balanced columns and says nothing of the page's
+ * footnotes. Word balances each section on its own content, whatever notes
+ * the page holds and whichever section refers to them: compatibility modes 14
+ * and 15, two and three columns, one or several sections on a page.
+ */
 export function exactRetainedColumnBalanceTarget(
   input: BodyLayoutInput,
   allocations: readonly BodyFlowAllocation[],
-  footnoteReserveByPage: ReadonlyMap<number, number>,
   page: LayoutPage,
   outgoing: PageSectionRegion,
 ): number {
   const fragments = retainedColumnBalanceFragments(input, allocations, page, outgoing);
-  const reservePt = footnoteReserveByPage.get(page.pageIndex) ?? 0;
   return solveExactColumnBalance({
     columnCount: outgoing.flowDomainIds.length,
     fragments,
-  }).targetPt + reservePt;
+  }).targetPt;
 }
