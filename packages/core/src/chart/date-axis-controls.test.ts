@@ -153,7 +153,7 @@ describe('labels without room', () => {
     expect(steps(0.24, { ...daily, thinLabels: false })).toEqual([0, 1]);
   });
 
-  it('are all kept at an automatic interval, also beside a short month', () => {
+  it('are all kept where an automatic interval has room, also beside a short month', () => {
     const plan = planDateCategoryAxis({
       categories: ['45292', '45474'], baseTimeUnit: 'days', thinLabels: true, minLabelFraction: 27.5 / 183,
     })!;
