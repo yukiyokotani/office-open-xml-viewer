@@ -4,7 +4,7 @@ import { boundDataLabelText, officeLabelRoom, resolveDataLabelPlacement } from '
 import type { DataLabelAnchor, DataLabelRect } from '../data-label-layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from '../rich-data-label.js';
 import type { RichDataLabelOptions } from '../rich-data-label.js';
-import { anchoredDataLabelPoint, dataLabelCanvasTextAlign, dataLabelInsets, dataLabelIsDeleted, dataLabelRotationRadians, effectiveDataLabelTextStyle, fitStyledDataLabelLines, rotatedDataLabelSize, transformDataLabelText } from '../data-label-style.js';
+import { anchoredDataLabelPoint, dataLabelCanvasTextAlign, dataLabelInsets, dataLabelIsDeleted, dataLabelRotationRadians, effectiveDataLabelTextStyle, fitStyledDataLabelLines, ownLabelWidth, rotatedDataLabelSize, transformDataLabelText } from '../data-label-style.js';
 import type { DataLabelTextStyle } from '../data-label-style.js';
 import { effectiveDataLabelLabel, labelCategoryFirst } from '../data-label-content.js';
 import { chartFormatSections, formatCategoryLabelText, formatChartValLabel, labelSourceText, localizedCategoryText } from '../chart-number-format.js';
@@ -277,6 +277,7 @@ export function drawBoundedDataLabelText(
   const text = labelSourceText(source);
   if ((!text && !legendKey) || !Number.isFinite(fontSizePx) || fontSizePx <= 0) return;
   const office = anchor.kind !== 'box' && anchor.office === true;
+  const ownWidth = ownLabelWidth(textStyle, layoutReferenceRect);
   if (legendKey) {
     drawBoundedDataLabelWithLegendKey(
       ctx, source, anchor, bounds, fontSizePx, color, manualLayout,
@@ -299,7 +300,7 @@ export function drawBoundedDataLabelText(
     );
     const placement = resolveDataLabelPlacement(
       anchor, bounds, { w: rotated.w, h: rotated.h }, fontSizePx, manualLayout,
-      layoutReferenceRect, textPtToPx,
+      layoutReferenceRect, textPtToPx, ownWidth,
     );
     if (!placement) return;
 
@@ -334,7 +335,7 @@ export function drawBoundedDataLabelText(
   if (office) {
     room = officeLabelRoom(
       layoutReferenceRect, insets,
-      dataLabelRotationRadians(textStyle?.textRotation, textStyle?.textVerticalMode), fontSizePx,
+      dataLabelRotationRadians(textStyle?.textRotation, textStyle?.textVerticalMode), fontSizePx, ownWidth,
     );
   } else {
     const sourceLines = boundDataLabelText(text).value.split(/\r?\n/);
@@ -367,7 +368,7 @@ export function drawBoundedDataLabelText(
   );
   const placement = resolveDataLabelPlacement(
     anchor, bounds, { w: fittedRotated.w, h: fittedRotated.h }, fontSizePx, manualLayout,
-    layoutReferenceRect, textPtToPx,
+    layoutReferenceRect, textPtToPx, ownWidth,
   );
   if (!placement) return;
 
@@ -443,6 +444,7 @@ function drawBoundedDataLabelWithLegendKey(
   const sourceTextHeight = richBlock?.height
     ?? (sourceLines.length > 0 ? Math.max(lineHeight, sourceLines.length * lineHeight) : 0);
   const office = anchor.kind !== 'box' && anchor.office === true;
+  const ownWidth = ownLabelWidth(textStyle, layoutReferenceRect);
   const insets = dataLabelInsets(textStyle, ptToPx, office);
   const sourceWidth = keyWidth + gap + sourceTextWidth + insets.left + insets.right;
   const sourceHeight = Math.max(keyHeight, sourceTextHeight) + insets.top + insets.bottom;
@@ -457,13 +459,14 @@ function drawBoundedDataLabelWithLegendKey(
     manualLayout,
     layoutReferenceRect,
     ptToPx,
+    ownWidth,
   );
   if (!placement) return;
 
   let lines = sourceLines;
   if (text && !richBlock) {
     // The key takes nothing of the room of the text in Office.
-    const room = office ? officeLabelRoom(layoutReferenceRect, insets, sourceRotated.radians, fontSizePx) : null;
+    const room = office ? officeLabelRoom(layoutReferenceRect, insets, sourceRotated.radians, fontSizePx, ownWidth) : null;
     lines = fitStyledDataLabelLines(
       source,
       // Subtracting the key from the uncut width could round below the text.
@@ -491,7 +494,7 @@ function drawBoundedDataLabelWithLegendKey(
   );
   placement = resolveDataLabelPlacement(
     anchor, bounds, { w: rotated.w, h: rotated.h }, fontSizePx, manualLayout,
-    layoutReferenceRect, ptToPx,
+    layoutReferenceRect, ptToPx, ownWidth,
   );
   if (!placement) return;
 

@@ -2193,6 +2193,15 @@ pub struct ChartSeriesDataLabels {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub category_first: bool,
+    /// The widest line of a label as a share of the radius of its pie, or of
+    /// the shorter side of the chart for any other label; 0 is no limit.
+    /// Absent: the limits of Office. Internal; never set by DrawingML parsers.
+    #[serde(
+        default,
+        rename = "__widthShare",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub width_share: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_bold: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
