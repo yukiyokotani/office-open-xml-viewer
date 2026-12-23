@@ -1,3 +1,4 @@
+import { finalViewMathResources, finalViewSourceOf } from './layout/final-view-source.js';
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { cjkLangFromCharset, type CjkLang } from '@silurus/ooxml-core';
 import {
@@ -52,6 +53,7 @@ import {
 import { attachReloadParagraphSession, type ReloadParagraphSession } from './layout/reload-paragraph-cache.js';
 import {
   attachBodyLayoutKernel,
+  attachFinalViewServices,
   attachLayoutSourceStore,
   attachLayoutLimitScale,
   attachTextAdvancePlanner,
@@ -179,7 +181,7 @@ export function createLayoutServices(
     readonly reuseParagraphsAcrossLoads?: boolean;
   } = {},
 ): LayoutServices {
-  const source = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
+  const markupSource = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
   // Main-thread layout must use an element-backed canvas when one is available:
   // OpenType `vert` of faces the library did not register (installed, generic,
   // fallback) is selected only through the canvas element's CSS feature state,
@@ -358,53 +360,68 @@ export function createLayoutServices(
     ...localMetrics,
     ...options.fontMetrics,
   });
-  const cjkFallback = layoutCjkFallback(source, options.cjkFallback);
-  const services = createProductionLayoutServices(source, {
-    ...options,
-    cjkFallback,
-    localMetrics,
-    fontMetrics: inputFontMetrics,
-    measureContext: context,
-    ...(advancePlanner ? { textAdvancePlanner: advancePlanner } : {}),
-    symbolProbeOwner: canvasContext,
-    ...(options.namedFamilyOracle ? { namedFamilyOracle: options.namedFamilyOracle } : {}),
-    ...(options.createCanvas ? { symbolProbeCanvas: options.createCanvas } : {}),
-    // A caller canvas may belong to a popup/iframe. CSS face admission must
-    // inspect the FontFaceSet that also shapes this context's glyphs.
-    fontSet: (isHTMLCanvas(canvasElement) ? canvasElement.ownerDocument?.fonts : undefined)
-      ?? activeFontSet(),
-    verticalGlyphMeasurement,
-  });
-  const fontSet = activeFontSet();
-  // A served font has a private family name per document, which is part of
-  // the kept text: no other document could use it.
-  if (options.reuseParagraphsAcrossLoads && deferLang && context && advancePlanner && fontSet
-    && !options.vertAliases && !options.sourceFonts?.loaded.families.size) {
-    reloadParagraphs = attachReloadParagraphSession({
-      text: services.text,
-      measureContext: context,
-      fonts: fontSet,
-      ambient: () => [typeof document === 'undefined' ? undefined : document.documentElement?.lang,
-        globalThis.devicePixelRatio],
-      serviceFacts: [services.verticalGlyphFingerprint, services.allowFootnoteContinuation, options.internalLimitScale],
-      usesReferenceEm: (font) => advancePlanner.plan(font) !== null,
-    });
-  }
-  // Body layout and text measurement share one immutable resource snapshot,
-  // including caller-supplied or decoded embedded font metrics.
-  const fontMetrics = services.text.fontMetrics ?? inputFontMetrics;
-  attachLayoutSourceStore(services, source);
-  attachLayoutLimitScale(services, options.internalLimitScale ?? 1);
-  if (advancePlanner !== null) attachTextAdvancePlanner(services, advancePlanner);
-  if (options.vertAliases) attachVertAliasSession(services, options.vertAliases);
-  attachBodyLayoutKernel(
-    services,
-    createConcreteBodyLayoutKernel(
-      source,
-      context,
-      fontMetrics,
+  const cjkFallback = layoutCjkFallback(markupSource, options.cjkFallback);
+  const finalView = finalViewSourceOf(markupSource);
+  const createViewServices = (
+    source: LayoutSourceStore,
+    math?: ReturnType<typeof finalViewMathResources>,
+  ): LayoutServices => {
+    const services = createProductionLayoutServices(source, {
+      ...options,
+      ...math,
       cjkFallback,
-    ),
-  );
+      localMetrics,
+      fontMetrics: inputFontMetrics,
+      measureContext: context,
+      ...(advancePlanner ? { textAdvancePlanner: advancePlanner } : {}),
+      symbolProbeOwner: canvasContext,
+      ...(options.namedFamilyOracle ? { namedFamilyOracle: options.namedFamilyOracle } : {}),
+      ...(options.createCanvas ? { symbolProbeCanvas: options.createCanvas } : {}),
+      // A caller canvas may belong to a popup/iframe. CSS face admission must
+      // inspect the FontFaceSet that also shapes this context's glyphs.
+      fontSet: (isHTMLCanvas(canvasElement) ? canvasElement.ownerDocument?.fonts : undefined)
+        ?? activeFontSet(),
+      verticalGlyphMeasurement,
+    });
+    const fontSet = activeFontSet();
+    // A served font has a private family name per document, which is part of
+    // the kept text: no other document could use it. A document with a final
+    // view of its own has two text services on this one context, and a session
+    // belongs to one.
+    if (options.reuseParagraphsAcrossLoads && !finalView && deferLang && context && advancePlanner && fontSet
+      && !options.vertAliases && !options.sourceFonts?.loaded.families.size) {
+      reloadParagraphs = attachReloadParagraphSession({
+        text: services.text,
+        measureContext: context,
+        fonts: fontSet,
+        ambient: () => [typeof document === 'undefined' ? undefined : document.documentElement?.lang,
+          globalThis.devicePixelRatio],
+        serviceFacts: [services.verticalGlyphFingerprint, services.allowFootnoteContinuation, options.internalLimitScale],
+        usesReferenceEm: (font) => advancePlanner.plan(font) !== null,
+      });
+    }
+    // Body layout and text measurement share one immutable resource snapshot,
+    // including caller-supplied or decoded embedded font metrics.
+    const fontMetrics = services.text.fontMetrics ?? inputFontMetrics;
+    attachLayoutSourceStore(services, source);
+    attachLayoutLimitScale(services, options.internalLimitScale ?? 1);
+    if (advancePlanner !== null) attachTextAdvancePlanner(services, advancePlanner);
+    if (options.vertAliases) attachVertAliasSession(services, options.vertAliases);
+    attachBodyLayoutKernel(
+      services,
+      createConcreteBodyLayoutKernel(
+        source,
+        context,
+        fontMetrics,
+        cjkFallback,
+      ),
+    );
+    return services;
+  };
+  const services = createViewServices(markupSource);
+  if (finalView) {
+    attachFinalViewServices(services, createViewServices(finalView, options.mathResources
+      && finalViewMathResources(markupSource, finalView, options.mathResources, options.mathDrawables)));
+  }
   return services;
 }

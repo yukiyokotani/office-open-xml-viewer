@@ -146,6 +146,7 @@ fn palette() -> Palette<'static> {
     Palette {
         format_record: &|ifmt| (ifmt == 164).then(|| "0.0\"x\"".into()),
         source_format: &|_| None,
+        point_formats: &|_, _| Vec::new(),
         global_font: &no_font,
         decode_font: &no_decode,
         global_font_count: 0,
@@ -922,18 +923,23 @@ pub(in crate::xls) fn worksheet_chart_stream() -> Vec<u8> {
     stream(&records)
 }
 
-/// The substream of a worksheet whose chart reads its dates from A2:A3 (XF 1)
-/// and its values from B2:B3 (XF 2) through EXTERNSHEET entry 0. As Excel
-/// writes a chart with default axes, its axes carry no IFmtRecord.
-pub(in crate::xls) fn worksheet_date_chart_stream(dates: [f64; 2]) -> Vec<u8> {
+/// The substream of a worksheet whose chart reads its dates from A2:A3 (the
+/// number and its XF, or no records in that row) and its values from B2:B3
+/// (XF 2) through EXTERNSHEET entry 0. As Excel writes a chart with default
+/// axes, its axes carry no IFmtRecord. `stored` is the ifmt of both BRAI.
+pub(in crate::xls) fn worksheet_date_chart_stream(
+    dates: [Option<(f64, u16)>; 2],
+    stored: u16,
+) -> Vec<u8> {
     let mut records = vec![
         record(0x0809, u16s(&[0x0600, 0x0010, 0, 0])),
         record(0x0225, u16s(&[0, 300])),
         record(0x0055, u16s(&[8])),
     ];
     for (row, date) in [1u16, 2].into_iter().zip(dates) {
-        for (column, value) in [(0u16, date), (1, 0.25)] {
-            let mut data = u16s(&[row, column, column + 1]);
+        let Some((date, xf)) = date else { continue };
+        for (column, value, xf) in [(0u16, date, xf), (1, 0.25, 2)] {
+            let mut data = u16s(&[row, column, xf]);
             data.extend(value.to_le_bytes());
             records.push(record(0x0203, data));
         }
@@ -942,6 +948,9 @@ pub(in crate::xls) fn worksheet_date_chart_stream(dates: [f64; 2]) -> Vec<u8> {
     // Without its data cache the chart reads the referenced cells.
     objects.retain(|(kind, _)| !matches!(kind, 0x1065 | 0x0203 | 0x0204));
     insert_axes(&mut objects, [None, None]);
+    for part in [1, 2] {
+        set_part_format(&mut objects, part, false, stored);
+    }
     records.extend(objects);
     records.push(record(0x023e, [u16s(&[0x00b6]), vec![0; 16]].concat()));
     records.push(record(0x000a, vec![]));
@@ -1130,7 +1139,8 @@ fn linked_axes_and_series_take_the_format_of_the_source_cells() {
     assert_eq!(model.categories, ["45000", "45001"]);
     assert_eq!(model.cat_axis_format_code.as_deref(), Some("m/d/yy"));
     assert_eq!(model.val_axis_format_code.as_deref(), Some("0.00%"));
-    assert_eq!(model.cat_axis_number_format, None);
+    let linked = model.cat_axis_number_format.unwrap();
+    assert_eq!(linked.source_linked, Some(true));
     let series = &model.series[0];
     assert_eq!(series.cat_format_code.as_deref(), Some("m/d/yy"));
     assert_eq!(series.cat_format_builtin_id, Some(14));
@@ -1141,6 +1151,25 @@ fn linked_axes_and_series_take_the_format_of_the_source_cells() {
     set_part_format(&mut owned, 2, false, 164);
     let model = project_formats(&owned, &|_| None);
     assert_eq!(model.cat_axis_format_code.as_deref(), Some("0.0\"x\""));
+}
+
+/// A cached point whose cell holds another number is not that cell's point.
+#[test]
+fn cached_categories_take_the_format_of_cells_that_hold_them() {
+    let owned = formatted_chart([None, None]);
+    let codes = |cells: &super::project::PointFormats<'_>| {
+        let mut resources = palette();
+        resources.source_format = &|_| Some(14);
+        resources.point_formats = cells;
+        let model = project(&read(&as_records(&owned)).unwrap(), &resources, &|_| None).unwrap();
+        assert_eq!(model.categories, ["45000", "45001"]);
+        model.series[0].cat_format_codes.clone()
+    };
+    let own = codes(&|_, _| vec![Some((45_000.0, 14)), Some((45_001.0, 9))]);
+    assert_eq!(own, Some(vec![None, Some("0%".to_string())]));
+    // The cell between the two dates is in a hidden row.
+    let shifted = codes(&|_, _| vec![Some((45_000.0, 14)), Some((7.0, 0))]);
+    assert_eq!(shifted, None);
 }
 
 #[test]
@@ -1382,6 +1411,42 @@ fn date_axis_keeps_one_label_per_category() {
         assert_eq!(model.cat_axis_format_code.as_deref(), Some("m/d/yy"));
         assert_eq!(model.categories, ["45000", "45001"]);
     }
+}
+
+/// Office gives every label of a date axis the format of the source, and the
+/// labels of an axis of automatic type too if all categories are dates.
+#[test]
+fn date_axis_has_no_formats_of_single_categories() {
+    let project_flags = |flags| {
+        let mut owned = formatted_chart([None, None]);
+        let begin = owned.iter().position(|r| r.0 == 0x101d).unwrap() + 2;
+        owned.splice(begin..begin, [axc_ext(1, flags)]);
+        let mut resources = palette();
+        resources.source_format = &|_| Some(14);
+        resources.point_formats = &|_, _| vec![Some((45_000.0, 14)), Some((45_001.0, 17))];
+        let model = project(&read(&as_records(&owned)).unwrap(), &resources, &|_| None).unwrap();
+        assert_eq!(model.cat_axis_format_code.as_deref(), Some("m/d/yy"));
+        (
+            model.series[0].cat_format_codes.is_some(),
+            model.cat_axis_auto_type,
+        )
+    };
+    assert_eq!(project_flags(0x6f), (true, None));
+    assert_eq!(project_flags(0x7f), (false, None));
+    assert_eq!(project_flags(0xff), (false, None));
+    assert_eq!(project_flags(0xef), (true, Some(true)));
+    // A source in General keeps the formats of its cells.
+    let mut owned = formatted_chart([None, None]);
+    let begin = owned.iter().position(|r| r.0 == 0x101d).unwrap() + 2;
+    owned.splice(begin..begin, [axc_ext(1, 0xff)]);
+    let mut resources = palette();
+    resources.source_format = &|_| Some(0);
+    resources.point_formats = &|_, _| vec![Some((45_000.0, 0)), Some((45_001.0, 17))];
+    let model = project(&read(&as_records(&owned)).unwrap(), &resources, &|_| None).unwrap();
+    assert_eq!(
+        model.series[0].cat_format_codes,
+        Some(vec![None, Some("mmm-yy".to_string())])
+    );
 }
 
 #[test]

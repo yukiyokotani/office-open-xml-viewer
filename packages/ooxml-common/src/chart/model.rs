@@ -982,6 +982,11 @@ pub struct ChartModel {
     /// The category axis is `<c:dateAx>` rather than `<c:catAx>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_is_date: Option<bool>,
+    /// The application chooses between a category and a date axis by the data
+    /// (`<c:catAx><c:auto val="1">`). Kept as a category axis; the renderer
+    /// uses it only for the number format of the labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cat_axis_auto_type: Option<bool>,
     /// `<c:dateAx><c:baseTimeUnit val>` (`days` when omitted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_base_time_unit: Option<String>,
@@ -1741,7 +1746,9 @@ pub struct ChartSeries {
     /// literal cache format, ID 14 is localized by the consuming application.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_format_builtin_id: Option<u32>,
-    /// Per-point category/X number formats from `<c:pt@formatCode>`.
+    /// Per-point category/X number formats (`<c:pt@formatCode>`), present only
+    /// where they differ. `General` is a format of its own; `None` leaves the
+    /// point in the format of the whole source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_format_codes: Option<Vec<Option<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2384,6 +2391,9 @@ pub struct SecondaryValueAxis {
     /// axis): its categories follow its own date scale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date_axis: Option<bool>,
+    /// As `ChartModel::cat_axis_auto_type`, for the secondary category axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_type: Option<bool>,
     /// `<c:valAx><c:crossBetween>` (§21.2.2.32) of a secondary value axis:
     /// whether the categories it crosses sit between or on its tick marks.
     #[serde(default, skip_serializing_if = "Option::is_none")]

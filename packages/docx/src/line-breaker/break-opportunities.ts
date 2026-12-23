@@ -501,12 +501,14 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       : 0;
   s.latinNaturalTrailingSpacePx =
     trailingSpaceW > 0 &&
-    // One U+0020 after a word, which may be a run of its own.
-    s.latinSpaceCompressionEligible === true &&
-    (/^[^ ]+ $/u.test(s.text) || (s.text === ' ' && /[^ ]/u.test(lineEndCharacter(breakerState.currentLine) ?? ' ')))
+    // The U+0020 after a word, which may be runs of their own.
+    s.latinSpaceCompressionEligible === true && !trimmed.includes(' ') &&
+    (trimmed.length > 0 || /[^ ]/u.test(lineEndCharacter(breakerState.currentLine) ?? ' ')
+      || (breakerState.latinLineGaps.length > 0
+        && breakerState.latinLineGaps.at(-1)!.piece === breakerState.currentLine.at(-1)))
       // The pair of the word's last glyph and the space narrows that glyph,
       // not the space (WORD_KERNED_SPACE_PAIRS).
-      ? s.textShapeRequest?.kerning === true ? strAdvance(s, ' ', true) : trailingSpaceW
+      ? s.textShapeRequest?.kerning === true ? strAdvance(s, s.text.slice(trimmed.length), true) : trailingSpaceW
       : undefined;
   s.latinSpaceCompressionPx = undefined;
   // WORD_COMPRESSED_SPACE_LINE_FIT: the trailing U+0020 of a word, or a
@@ -1429,7 +1431,9 @@ function mixedSeamCandidate(
   const pieces: { segment: LayoutTextSeg; text: string }[] = [{ segment, text }];
   // Unread text of an overlong source goes on after `segment`
   // (overlong-window.ts): the candidate, already wider than a line, ends here.
-  if (text !== segment.text || text.length === 0 || text.endsWith(' ') || holdsUnreadText(segment)) return { pieces, fitWidth };
+  if (text !== segment.text || text.length === 0 || text.endsWith(' ') || holdsUnreadText(segment)) {
+    return { pieces, fitWidth, hangingMarkPx: () => candidateHangingMarkPx(context, pieces) };
+  }
   const { kinsoku, strAdvance } = context;
   const pairIllegal = (previous: string, next: string): boolean => kinsoku.enabled && (
     kinsoku.lineEndForbidden.has(previous.codePointAt(0)!) ||
@@ -1468,7 +1472,36 @@ function mixedSeamCandidate(
     }
     if (complete || take < characters.length) break;
   }
-  return { pieces, fitWidth: width };
+  return { pieces, fitWidth: width, hangingMarkPx: () => candidateHangingMarkPx(context, pieces) };
+}
+
+/** The advance of the mark that ends the text of `pieces` and may hang past
+ * the line end (§17.3.1.21), or 0. */
+function candidateHangingMarkPx(
+  context: BreakOpportunityIteratorContext,
+  pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[],
+): number {
+  const { segment, text } = pieces.at(-1)!;
+  const visible = text.replace(/ +$/u, '');
+  const mark = visible.at(-1);
+  if (mark === undefined) return 0;
+  const at = visible.length - 1;
+  const previous = at > 0 ? lastCharacterOf(visible.slice(0, at))
+    : pieces.length > 1 ? lastCharacterOf(pieces.at(-2)!.text) : lineEndCharacter(context.breakerState.currentLine);
+  const next = (): string | undefined => {
+    if (visible.length < segment.text.length) return segment.text[visible.length];
+    const unread = unreadFollowingCharacter(segment);
+    if (unread !== null) return unread;
+    let found = pieces.length === 1;
+    for (const follower of context.breakerState.queue) {
+      if (!('text' in follower)) return undefined;
+      if (found && follower.text.length > 0) return String.fromCodePoint(follower.text.codePointAt(0)!);
+      found ||= follower === segment;
+    }
+    return undefined;
+  };
+  return previous !== undefined && previous !== ' ' && markMayHang(context, segment, mark, () => at, previous, next)
+    ? context.strAdvance(segment, visible) - context.strAdvance(segment, visible.slice(0, at)) : 0;
 }
 
 /** WORD_COMPRESSED_SPACE_LINE_FIT admission of a whole segment. */
@@ -1588,7 +1621,7 @@ function overhangAdmits(
   const centredPx = last !== undefined && 'text' in last
     ? onDemandCentredEndPx(last, texts.at(-1) ?? last.text, context.scale, context.characterGrid) : 0;
   return wordLineEndOverhangWithinCapacity(overflow, { ...facts, capacity: facts.capacity - centredPx })
-    && onDemandOverhangAdmits(items, context.strAdvance, overflow, (before, lead) =>
+    && onDemandOverhangAdmits(items, context.strAdvance, context.scale, overflow, (before, lead) =>
       context.kinsoku.enabled && textBreakForbidden(before, lead, context.kinsoku, undefined), texts);
 }
 

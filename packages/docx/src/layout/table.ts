@@ -1837,6 +1837,7 @@ function materializeTableRow(
       bottomInsetPt: margins.bottomPt,
       ...(clipBounds ? { exactVerticalClip: clipBounds } : {}),
     });
+    const openingBlock = cell.blocks.findIndex((block) => block.ownsNoCellFlow !== true);
     const blocks = cell.verticalMerge === 'continue'
       ? []
       : flow.blocks.map((block, index) => {
@@ -1847,7 +1848,7 @@ function materializeTableRow(
             cellWidthPt,
             leftPt,
             rightPt: leftPt + layout.flowBounds.widthPt,
-            opensCell: index === 0,
+            opensCell: index === openingBlock,
             exactRow: clipBounds !== undefined,
           }) : undefined;
           return {

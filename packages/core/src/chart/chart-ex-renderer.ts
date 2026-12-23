@@ -1340,6 +1340,7 @@ function renderBoxWhiskerChart(
     explicitMax: boxAxisChart.valMax,
     axisLenPt: h / ptToPx,
     majorUnit: boxAxisChart.valAxisMajorUnit,
+    independentEnds: true,
   });
   if (!usableScale({
     min: provisionalScale.min,

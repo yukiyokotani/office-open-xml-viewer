@@ -15,11 +15,13 @@ import type { LineAdmission } from './line-admission.js';
 
 /** One gap of a line under WORD_LATIN_INTERWORD_XAVG_FLOOR. */
 export interface LatinLineGap {
-  /** The word piece whose one trailing U+0020 is the gap. */
+  /** The piece whose trailing U+0020 are the gap. */
   readonly piece: LayoutTextSeg;
-  /** The space's own advance less its floor. */
+  /** How many they are. */
+  readonly spaces: number;
+  /** Their own advances less their floors. */
   readonly overFloorPx: number;
-  /** What the space can give up, 0 until the piece that follows it is on the
+  /** What they can give up, 0 until the piece that follows it is on the
    * line (their pair narrows the space, WORD_KERNED_SPACE_PAIRS). */
   roomPx: number;
 }
@@ -442,6 +444,11 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** The line's extents are those of its tabs only
      * (WORD_TAB_BESIDE_TEXT_LINE_HEIGHT). */
     lineTabMetrics: false,
+    /** Largest size (px) of the ideographic spaces that alone make the line's
+     * extents, else 0 (WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT). */
+    lineIdeographicSpacePx: 0,
+    /** Largest size (px) of the line's other text. */
+    lineTextPx: 0,
     lineAscent: 0,
     lineDescent: 0,
     /** Largest descent of the line's items before the zero floor (a vertical

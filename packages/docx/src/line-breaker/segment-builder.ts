@@ -2454,7 +2454,9 @@ function emitResolvedTextSegment(
         }
       : {}),
     ...(mixedSpaceAverageWidthRatio != null && mixedSpaceAverageWidthRatio > 0
-      ? { mixedSpaceAverageWidthRatio }
+      // With balanceSingleByteDoubleByteWidth the floor is a quarter em for every face.
+      ? { mixedSpaceAverageWidthRatio: compatOf(environment).balanceSingleByteDoubleByteWidth
+        ? Math.max(mixedSpaceAverageWidthRatio, 1 / 2) : mixedSpaceAverageWidthRatio }
       : {}),
     vertAlign: effectiveVertAlign,
     measuredWidth: 0,

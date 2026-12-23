@@ -1,4 +1,5 @@
 // Classic chart axis helpers.
+import { categoryTickLabeler } from '../category-tick-label.js';
 import type { ChartAxisNumberFormat, ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
 import { categorySlotFraction, categorySlots, trendlineSlots, type CategorySlots } from '../category-slots.js';
@@ -13,7 +14,6 @@ import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fil
 import type { ChartExStyle } from './chartex-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
-import { categoryNumericAt } from '../derived-category-labels.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { clamp, dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily, textLineBox } from './fonts.js';
@@ -333,12 +333,10 @@ export function categoryLabelReachPx(
   const slots = categorySlots(chart, categories.length);
   if (last < 0 || slots.count < 2 || isCrossBetween(chart) || chart.catAxisIsDate === true || catLabelRotationRad(chart) !== 0) return [0, 0];
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
+  const labelAt = categoryTickLabeler(chart, categories, numeric);
   const label = (index: number): [number, string] => [
     categorySlotFraction(slots, index, false, catAxisReversed(chart)),
-    formatCategoryLabel(
-      categories[index], chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
-      categoryNumericAt(categories, numeric, index), chart.regionalFormat,
-    ),
+    labelAt(index).text,
   ];
   return tickLabelReachPx(
     ctx, chart, 'cat', fontPx, [label(0), label(last - last % skip)], w, w * 0.7 * skip / (slots.count - 1),
@@ -357,10 +355,8 @@ function turnedCategoryLabels(
   chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
 ): string[] {
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
-  return categories.flatMap((category, index) => index % skip ? [] : [formatCategoryLabel(
-    category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
-    categoryNumericAt(categories, numeric, index), chart.regionalFormat,
-  )]);
+  const labelAt = categoryTickLabeler(chart, categories, numeric);
+  return categories.flatMap((_, index) => index % skip ? [] : [labelAt(index).text]);
 }
 
 /** How far turned labels reach to the left and right of their places on a
@@ -440,6 +436,13 @@ function axisTitleRunPx(across: number, size: number): number {
   return across > 1e-6 ? size / 3 / across : Infinity;
 }
 
+/** Longest run of an automatic title below or above a horizontal axis. */
+export function horizontalTitleRunPx(
+  rotation: number | null | undefined, verticalMode: ChartModel['catAxisTitleVerticalMode'], size: number,
+): number {
+  return axisTitleRunPx(axisTitleTurn('horizontal', rotation, verticalMode)[1], size);
+}
+
 /** Extent of an automatic axis title across its axis, 0 without a title. `size`
  *  is that of the chart in this direction. */
 export function axisTitleExtentPx(
@@ -493,6 +496,14 @@ export function primaryAxisTitleExtents(
 /** Space of a title of that extent. */
 export function axisTitleBandPx(extent: number, ptToPx: number): number {
   return extent + OFFICE_AXIS_PT.title * ptToPx;
+}
+
+/** The part of the space below the plot, down to its outer edge, that moves below
+ *  a second category axis there: the title and the margin outside the labels.
+ *  Office puts both titles below both axes, that of the first axis first (control
+ *  two-axis-titles-r1). */
+export function belowSecondAxisPx(hasLabels: boolean, titleExtent: number, ptToPx: number): number {
+  return (hasLabels ? OFFICE_AXIS_PT.edge * ptToPx : 0) + (titleExtent > 0 ? axisTitleBandPx(titleExtent, ptToPx) : 0);
 }
 
 /** Distance from the edge of the chart, or of the legend there, to the centre of
@@ -1141,7 +1152,8 @@ export function planValueAxis(
     axisLenPt,
     axisOrientation,
     labelLinePt,
-    offsetPadding: chartModelIsChartEx(chart) || /^surface/.test(chart.chartType) ? undefined : OFFSET_AXIS_PADDING,
+    ...(chartModelIsChartEx(chart) || /^surface/.test(chart.chartType)
+      ? { independentEnds: true } : { offsetPadding: OFFSET_AXIS_PADDING }),
     majorUnit,
     minorUnit: mu,
     needMinor: chart.valAxisMinorGridlines === true || needsMinorTicks,
@@ -1393,7 +1405,7 @@ export function catLabelRotationRad(chart: ChartModel): number {
 }
 
 /** Whether the labels keep an authored angle, 0 included. */
-function authoredCatLabelRotation({ catAxisLabelRotation: rot }: ChartModel): boolean {
+export function authoredCatLabelRotation({ catAxisLabelRotation: rot }: ChartModel): boolean {
   return rot != null && Math.abs(rot) <= FIXED_ANGLE_LIMIT_60K;
 }
 

@@ -81,10 +81,27 @@ describe('selected-face Latin inter-word space fit', () => {
     expect(line(11, { latinSpaceCompressionEligible: undefined })).toHaveLength(2);
   });
 
-  it('narrows a space in a run of its own, but not two spaces in a row', () => {
+  it('narrows every space of a run of spaces, in one run or in several', () => {
     expect(lay([word('A'), word(' '), word('B')], 6)).toHaveLength(1);
-    expect(lay([word('A '), word(' '), word('B')], 10)).toHaveLength(1);
-    expect(lay([word('A '), word(' '), word('B')], 9.9)).toHaveLength(2);
+    // Two 4 px spaces give 2 each: 12 px of text fit in 8.
+    for (const spaced of [[word('A  ')], [word('A '), word(' ')], [word('A'), word('  ')],
+      [word('A '), { ...word(' '), color: 'FF0000', joinPrev: true as const }]]) {
+      expect(lay([...spaced, word('B')], 8)).toHaveLength(1);
+      expect(lay([...spaced, word('B')], 7.9)).toHaveLength(2);
+    }
+    // A gap of two spaces gives as much per space as one of a single space.
+    const [line] = lay([word('A  '), word('B '), word('C')], 15);
+    expect(line!.segments.map((segment) => segment.measuredWidth)).toEqual([8, 5, 2]);
+  });
+
+  it('gives nothing for the spaces that end the line', () => {
+    // At 7, "A B" needs 1 of the first space, at 8 none; the spaces after it hang.
+    for (const tail of [[word('B  ')], [word('B '), { ...word(' '), joinPrev: true as const }]]) for (const width of [7, 8, 9]) {
+      const lines = lay([word('A '), ...tail, word('CCC')], width);
+      expect(lines).toHaveLength(2);
+      expect(lines[0]!.segments[0]!.measuredWidth).toBe(width === 7 ? 5 : 6);
+      expect(lines[0]!.segments.slice(1).reduce((sum, segment) => sum + segment.measuredWidth, 0)).toBe(10);
+    }
   });
 
   it('fits a word whose halves differ in face as one unit', () => {

@@ -132,7 +132,7 @@ describe('valueAxisScale (shared linear compatibility policy)', () => {
     expect(valueAxisScale(0, 41, -5, 60)).toEqual({ min: -5, max: 60, step: 5 });
   });
   it('a null explicit bound falls back to the auto value', () => {
-    expect(valueAxisScale(0, 41, null, 60)).toEqual({ min: 0, max: 60, step: 5 });
+    expect(valueAxisScale(0, 41, null, 60)).toEqual({ min: 0, max: 60, step: 10 });
     expect(valueAxisScale(0, 41, -5, null)).toEqual({ min: -5, max: 45, step: 5 });
   });
   it('keeps fully automatic axes on the measured ten-interval policy regardless of length', () => {
@@ -227,6 +227,46 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
     }).majorTicks).toEqual(expected);
   });
 
+  it.each([
+    // Word's labels with one authored bound. [values, bound, length, labels]
+    [95, 103, { explicitMax: 100 }, 181, [92, 93, 94, 95, 96, 97, 98, 99, 100]],
+    [95, 103, { explicitMin: 100 }, 181, [100, 100.5, 101, 101.5, 102, 102.5, 103, 103.5]],
+    [95, 103, { explicitMax: 90 }, 181, [0, 10, 20, 30, 40, 50, 60, 70, 80, 90]],
+    [95, 103, { explicitMin: 110 }, 181, [110, 130, 150, 170, 190, 210, 230]],
+    [95, 103, { explicitMax: -110 }, 194, [-230, -210, -190, -170, -150, -130, -110]],
+    [1, 3, { explicitMax: 0 }, 194, [-1, -0.9, -0.8, -0.7, -0.6, -0.5, -0.4, -0.3, -0.2, -0.1, 0]],
+    [1, 3, { explicitMin: 5 }, 181, [5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10]],
+    [-103, -95, { explicitMin: -90 }, 194, [-90, -80, -70, -60, -50, -40, -30, -20, -10, 0]],
+    [9, 18, { explicitMax: 25 }, 37.3, [-15, 5, 25]],
+    [1, 3, { explicitMax: 4 }, 25.3, [-1, 4]],
+  ])('counts from the one authored bound: %d to %d with %o on %d pt', (dataMin, dataMax, bound, axisLenPt, expected) => {
+    const options = {
+      dataMin, dataMax, ...bound, axisLenPt, labelLinePt: 11.5, axisOrientation: 'vertical', offsetPadding: 0.5,
+    } as const;
+    const ticks = planLinearValueAxis(options).majorTicks;
+    expect(ticks).toHaveLength(expected.length);
+    ticks.forEach((tick, index) => expect(tick).toBeCloseTo(expected[index], 9));
+  });
+
+  it.each([
+    [0, 1, 1, [0, 0.2, 0.4, 0.6, 0.8, 1]],
+    [20, 100, 100, [0, 20, 40, 60, 80, 100]],
+    // Word's labels on horizontal bars 360 pt wide.
+    [95, 103, 0.5, [0, 0.1, 0.2, 0.3, 0.4, 0.5]],
+    [95, 103, 0, [-1, -0.8, -0.6, -0.4, -0.2, 0]],
+    [95, 103, -110, [-230, -210, -190, -170, -150, -130, -110]],
+  ])('takes no finer unit on a horizontal axis: %d to %d up to %d', (dataMin, dataMax, explicitMax, expected) => {
+    const { majorTicks } = planLinearValueAxis({ dataMin, dataMax, explicitMax, axisLenPt: 290, axisOrientation: 'horizontal' });
+    expect(majorTicks.map(tick => +tick.toFixed(9) + 0)).toEqual(expected);
+  });
+
+  it('keeps an automatic end of an axis with independent ends on multiples of the unit', () => {
+    const plan = { dataMin: 9, dataMax: 18, explicitMax: 25, independentEnds: true };
+    expect(planLinearValueAxis(plan).min).toBe(0);
+    expect(planLinearValueAxis({ ...plan, dataMax: 41, explicitMin: -5, explicitMax: null }))
+      .toMatchObject({ min: -5, max: 45, majorUnit: 5 });
+  });
+
   it('stays bounded on axes that are too low for their labels', () => {
     const plan = (dataMin: number, dataMax: number, axisLenPt: number, bounds: object = {}) => planLinearValueAxis({
       dataMin, dataMax, axisLenPt, labelLinePt: 11.17, axisOrientation: 'vertical', ...bounds,
@@ -235,9 +275,9 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
       expect(plan(-5, 10, axisLenPt).majorTicks, `${axisLenPt} pt`).toEqual([-20, 0, 20]);
       expect(plan(-10, 5, axisLenPt).majorTicks).toEqual([-20, 0, 20]);
       expect(plan(-3, -1, axisLenPt).majorTicks).toEqual([-5, 0]);
-      expect(plan(95, 103, axisLenPt).majorTicks).toEqual([90, 100, 110]);
-      expect(plan(-5, 10, axisLenPt, { explicitMin: -5, explicitMax: 10 }).majorTicks).toEqual([-5, 5]);
-      expect(plan(1, 3, axisLenPt, { explicitMin: 0, explicitMax: 4 }).majorTicks).toEqual([0, 2, 4]);
+      expect(plan(95, 103, axisLenPt, { offsetPadding: 0.5 }).majorTicks).toEqual([80, 100, 120]);
+      expect(plan(-5, 10, axisLenPt, { explicitMin: -5, explicitMax: 10 }).majorTicks).toEqual([-5]);
+      expect(plan(1, 3, axisLenPt, { explicitMin: 0, explicitMax: 4 }).majorTicks).toEqual([0]);
       expect(automaticPercentMajorUnit(-100, 100, 'vertical', axisLenPt, 11.17)).toBe(100);
       expect(automaticPercentMajorUnit(0, 100, 'vertical', axisLenPt, 11.17)).toBe(100);
     }

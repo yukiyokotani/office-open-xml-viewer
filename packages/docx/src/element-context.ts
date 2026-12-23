@@ -9,7 +9,7 @@ import {
   type DrawingGeometry,
   type ElementGeometry,
 } from './layout/text-index.js';
-import { paintResourceRegistryOf } from './layout/runtime-state.js';
+import { layoutViewServices, paintResourceRegistryOf } from './layout/runtime-state.js';
 import { resourcePlacementOutline } from './layout/resource-outline.js';
 import type {
   DeepReadonly,
@@ -361,7 +361,7 @@ export function collectSelectedDocxElementContexts(
     defaultCurrentDateMs: options.defaultCurrentDateMs,
     showTrackedChanges: options.showTrackedChanges,
   }, pageIndex);
-  return collectDocxElementContexts(selected.layout, pageIndex, paintResourceRegistryOf(services), options);
+  return collectDocxElementContexts(selected.layout, pageIndex, paintResourceRegistryOf(layoutViewServices(services, options.showTrackedChanges)), options);
 }
 
 /** Select the exact layout variant used by paint, then hit-test its drawings. */
@@ -380,7 +380,7 @@ export function hitTestSelectedDocxElementContext(
     selected.layout,
     pageIndex,
     point,
-    paintResourceRegistryOf(services),
+    paintResourceRegistryOf(layoutViewServices(services, options.showTrackedChanges)),
     options,
   );
 }

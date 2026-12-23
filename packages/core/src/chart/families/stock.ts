@@ -1,4 +1,5 @@
 // Classic stock chart family.
+import { categoryTickLabeler } from '../category-tick-label.js';
 import type { ChartExElementStyle, ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
 import { chartStyleEffectOwner, paintChartStyleEffects } from '../style-effects.js';
@@ -71,6 +72,7 @@ export function renderStockChart(
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
+  const categoryLabelAt = categoryTickLabeler(chart, cats, catsNumeric);
   const n = cats.length;
   if (n === 0) return;
   const slots = categorySlots(chart, n);
@@ -230,7 +232,7 @@ export function renderStockChart(
       ? dateAxisPlan.labelTicks.map(tick =>
         formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
       : Array.from({ length: Math.ceil(n / labelInterval) }, (_, index) =>
-        formatCategoryLabel((cats[index * labelInterval] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat));
+        categoryLabelAt(index * labelInterval).text);
     const manualInner = chart.plotAreaManualLayout?.layoutTarget === 'inner' &&
       chart.plotAreaManualLayout.w != null && chart.plotAreaManualLayout.h != null;
     const categoryLabelExtraH = authoredExtraLinesHeight(
@@ -686,7 +688,7 @@ export function renderStockChart(
       : Array.from({ length: Math.ceil(n / labelInterval) }, (_, index) => {
         const ci = index * labelInterval;
         return {
-          label: formatCategoryLabel((cats[ci] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat),
+          label: categoryLabelAt(ci).text,
           x: toX(ci),
           categoryIndex: ci,
         };

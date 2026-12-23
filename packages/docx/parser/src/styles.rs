@@ -1008,6 +1008,35 @@ impl StyleMap {
         self.default_para_style_id.as_deref()
     }
 
+    /// The styles that start a page (§17.3.1.23), for the final view.
+    pub(crate) fn page_break_styles(&self) -> crate::final_view::PageBreakStyles {
+        let breaks =
+            |id: Option<&str>| self.resolve_para(id, None).0.page_break_before == Some(true);
+        crate::final_view::PageBreakStyles {
+            ids: self
+                .styles
+                .keys()
+                .filter(|id| breaks(Some(id)))
+                .cloned()
+                .collect(),
+            default: breaks(self.default_para_style_id()),
+        }
+    }
+
+    /// Add the style of a paragraph that ends a cell in the final view: the
+    /// document defaults' paragraph properties under the run formatting of
+    /// the default paragraph style (`final_view`).
+    pub(crate) fn add_final_view_cell_end_style(&mut self) {
+        let (_, run) = self.resolve_para(None, None);
+        self.styles.insert(
+            crate::final_view::CELL_END_STYLE_ID.to_string(),
+            StyleDef {
+                run,
+                ..StyleDef::default()
+            },
+        );
+    }
+
     /// Style ID of the `w:type="table" w:default="1"` style (typically
     /// "TableNormal" / "Normal Table"). ECMA-376 §17.4.42 + §17.7.4: a
     /// table that omits `<w:tblCellMar>` inherits from its associated table
