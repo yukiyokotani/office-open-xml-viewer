@@ -79,8 +79,8 @@ import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import {
   chartDateAxisPlan,
   axisLabelAscentPx, axisLabelBox, axisTickOutwardExtentPx, axisTitleBandPx, categoryLabelDepth, categoryLabelReachPx, drawAxisTitles, drawCategoryTickLabel,
-  frameBetweenLabels, horizontalTickLabelY, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents,
-  tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx, valueAxisPlacement,
+  fitTurnedLabelInsets, frameBetweenLabels, horizontalTickLabelY, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents,
+  tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx, turnedLabelHangs, turnedLabelRisePx, valueAxisPlacement,
 } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth, chartDataTableSlots,
@@ -549,9 +549,18 @@ export function renderBarChart(
   const classicAxisRight = primaryAxisRight && chart.chartexPrimaryAxisRight !== true;
   const showsValueLabels = !chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none';
   const showsCategoryLabels = !chart.catAxisHidden && catLabelsVisible(chart) && !tableOwnsCategoryLabels;
+  // Horizontal bar categories run from bottom to top by default in the
+  // existing category-slot contract; preserve that orientation while using
+  // the same calendar coordinate plan as every other date-axis family.
+  const planDates = (axisPx = 0) => chartDateAxisPlan(
+    chart,
+    cats,
+    isH ? !catAxisReversed(chart) : catAxisReversed(chart),
+    dateLabelFraction(ctx, chart, cats, catAxFontPx, axisPx, isH),
+  );
   const turnedLabels = !isH && showsCategoryLabels && catLabelBox ? categoryLabelDepth(
     ctx, chart, cats, catsNumeric, catAxFontPx, catLabelBox.height * catAxFontPx,
-    h - titleBand.bandH - legTopH - legBottomH - (axisTitles?.cat ?? 0),
+    h - titleBand.bandH - legTopH - legBottomH - (axisTitles?.cat ?? 0), w, planDates,
   ) : undefined;
   // The labels of the horizontal axis.
   const horizontalLabelBandH = isH
@@ -584,7 +593,7 @@ export function renderBarChart(
     }, topH, bottomH);
   };
   const estimatedPads = verticalPads(isH ? valueAxis.labels : 0, valueLabelsTop);
-  const basePlotHeight = h - estimatedPads.t - estimatedPads.b;
+  const basePlotHeight = h - estimatedPads.t - estimatedPads.b + (turnedLabels?.extraPx ?? 0);
   let horizontalCategoryLabelTextW = 0;
   let automaticHorizontalCategoryLabelBandW = 0;
   let horizontalCategoryLabelBandW = 0;
@@ -968,15 +977,6 @@ export function renderBarChart(
     };
   };
 
-  // Horizontal bar categories run from bottom to top by default in the
-  // existing category-slot contract; preserve that orientation while using
-  // the same calendar coordinate plan as every other date-axis family.
-  const planDates = (axisPx = 0) => chartDateAxisPlan(
-    chart,
-    cats,
-    isH ? !catAxisReversed(chart) : catAxisReversed(chart),
-    dateLabelFraction(ctx, chart, cats, catAxFontPx, axisPx, isH),
-  );
   // Category positions do not depend on the plot size; an automatic interval
   // does, so each layout pass plans its ticks again.
   let dateAxisPlan = planDates();
@@ -998,10 +998,10 @@ export function renderBarChart(
     const categorySides = farAxisSides(
       plan, plan.frac, chart.catAxisCrossesAt, chart.catAxisCrosses, chart.catAxisTickLabelPos,
     );
-    // Rotated labels, multi-level rows and labels beside a visible secondary
-    // category axis keep hanging from their anchor.
+    // Multi-level rows and labels beside a visible secondary category axis keep
+    // hanging from their anchor.
     const categoryLabelsAbove = !isH && categorySides.labels && primaryLabelsVisible
-      && !visibleSecondaryCat && !categoryLevels && catLabelRotationRad(chart) === 0;
+      && !visibleSecondaryCat && !categoryLevels;
     // Labels beside an axis at the right edge of horizontal bars.
     const categoryLabelsRight = isH && categorySides.labels && primaryLabelsVisible;
     // Share of the plot between its bottom or left edge and the rule that the
@@ -1030,6 +1030,9 @@ export function renderBarChart(
         valueLabels[index] == null ? [] : [[plan.frac(plan.majorLines[index]), valueLabels[index]] as const]), w)
       : !isChartExColumn && showsCategoryLabels
         ? categoryLabelReachPx(ctx, chart, cats, catsNumeric, catAxFontPx, w) : undefined;
+    const hangs = turnedLabels && turnedLabelHangs(ctx, chart, cats, catsNumeric, catAxFontPx, {
+      above: categoryLabelsAbove, maxWidthPx: turnedLabels.maxWidthPx, datePlans: turnedLabels.datePlans,
+    });
     // A value-axis tick label with authored breaks (a number format containing a
     // line feed) is a block of lines. On a vertical axis the block is centred on
     // its tick, so the top label rises half the extra lines above the single-line
@@ -1061,7 +1064,7 @@ export function renderBarChart(
         const [left, right] = plotSideSpacePx(w, ptToPx, [
           { ...(far ? {} : primary), title: classicAxisRight ? 0 : primary.title },
           far ? { ...primary, title: classicAxisRight ? primary.title : 0 } : { band: secLabelBandW, title: secSpace.title },
-        ], { reach });
+        ], { reach, hangs, hangSize: w - legLeftW - legRightW });
         pad.l = legLeftW + Math.max(left.labels + left.title, dataTableHeaderW);
         pad.r = legRightW + right.labels + right.title;
       } else {
@@ -1097,7 +1100,7 @@ export function renderBarChart(
             catAxisHidden: chart.catAxisHidden,
             valLabelWidth: valLabelTextW,
             valLabelFontPx: measuredValTickFontPx,
-            catLabelFontPx: catAxFontPx * (catLabelBox?.height ?? 1),
+            catLabelFontPx: turnedLabels?.depth ?? catAxFontPx * (catLabelBox?.height ?? 1),
             valLabelGapPx: isChartExColumn
               ? chart.valAxisFontSizeHpt != null ? valueTickLabelGapPx(measuredValTickFontPx) : 12
               : valLabelGapPx(measuredValTickFontPx),
@@ -1114,6 +1117,7 @@ export function renderBarChart(
         manualOuterInsets.b = 0;
       }
       moveOuterAxisInsets(manualOuterInsets, classicAxisRight, categoryLabelsAbove, catTitleH);
+      if (hangs) fitTurnedLabelInsets(manualOuterInsets, hangs, (chart.plotAreaManualLayout?.w ?? 1) * w);
       // Plot-area placement: honor `<c:plotArea><c:layout><c:manualLayout>` when
       // present (ECMA-376 §21.2.2.32). Templates use this to keep bars from
       // overflowing into side annotations; an explicit inner rectangle keeps the
@@ -2557,7 +2561,7 @@ export function renderBarChart(
         // Rotation elides against a longer diagonal budget. Horizontal labels
         // use the measured word-wrap computed from this category slot.
         const budget = rotRad === 0 ? catSlotMaxPx
-          : (chart.plotAreaManualLayout ? undefined : turnedLabels?.maxWidthPx) ?? ph * 0.4;
+          : (chart.plotAreaManualLayout?.layoutTarget === 'inner' ? undefined : turnedLabels?.maxWidthPx) ?? ph * 0.4;
         if (rotRad === 0) {
           const lines = entry.categoryIndex >= 0
             ? (wrappedColumnCategories[entry.categoryIndex] ?? authoredTextLines(raw))
@@ -2571,8 +2575,8 @@ export function renderBarChart(
           ));
         } else {
           drawRotatedCatLabel(
-            ctx, raw, lx, categoryLabelAxisY + gap, rotRad,
-            axisLabelLineHeightPx(drawnCatTickFontPx), budget,
+            ctx, raw, lx, categoryLabelAxisY + (categoryLabelsAbove ? -1 : 1) * (gap + turnedLabelRisePx(raw, rotRad, drawnCatTickFontPx)), rotRad,
+            axisLabelLineHeightPx(drawnCatTickFontPx), budget, categoryLabelsAbove,
           );
         }
       } else {
