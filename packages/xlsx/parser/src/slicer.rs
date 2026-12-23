@@ -389,7 +389,7 @@ fn load_slicer_styles(
     archive: &mut crate::XlsxZip,
     theme_colors: &[String],
 ) -> HashMap<String, SlicerStyle> {
-    let Ok(xml) = read_zip_string(archive, "xl/styles.xml") else {
+    let Ok(xml) = crate::styles::read_styles_part(archive) else {
         return HashMap::new();
     };
     parse_slicer_styles_xml(&xml, theme_colors)

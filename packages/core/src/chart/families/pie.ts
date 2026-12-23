@@ -376,7 +376,9 @@ export function renderPieChart(
   // clockwise from 12 o'clock. Canvas 0 rad points right (+x) and its angles
   // grow clockwise (y-down), so 12 o'clock is −90°. Default 0 keeps the
   // historical −90° start (byte-stable for files without the element).
-  const startAngle = -Math.PI / 2 + ((chart.firstSliceAngle ?? 0) * Math.PI) / 180;
+  // Slices that run counter-clockwise start a turn later: no angle is less than −90°.
+  const startAngle = -Math.PI / 2 + ((chart.firstSliceAngle ?? 0) * Math.PI) / 180
+    + (chart.counterClockwise ? Math.PI * 2 : 0);
 
   // §21.2.2.60 holeSize (doughnut only): hole diameter as 1–90% of the outer
   // diameter. The ECMA schema default is 10%, but a real doughnut always writes
@@ -459,6 +461,8 @@ export function renderPieChart(
       // before resolving structured paint/effects so empty points cannot force
       // thousands of gradient stops, image tiles, or auxiliary rasters.
       if (!(slice > 0)) continue;
+      // `angle` is the clockwise start of the slice while it is drawn.
+      if (chart.counterClockwise) angle -= slice;
       const styleIndex = piePointStyleIndex(chart, rs, seriesIndex, i);
       const color = pieSliceColor(i, rs, chart.varyColors !== false, seriesIndex);
       const point = pointOverridesBySeries.get(rs)?.get(i);
@@ -515,7 +519,7 @@ export function renderPieChart(
         ctx.fillText(`${pct2}%`, lx2, ly2);
       }
 
-      angle += slice;
+      if (!chart.counterClockwise) angle += slice;
     }
 
     // Rich data labels (`<c:dLbls>`: showVal / showCatName / showSerName /
@@ -634,8 +638,9 @@ function drawPieRichLabels(
   let angle = startAngle;
   for (let i = 0; i < vals.length; i++) {
     const slice = (vals[i] / total) * Math.PI * 2;
-    const midAngle = angle + slice / 2;
-    angle += slice;
+    const sweep = chart.counterClockwise ? -slice : slice;
+    const midAngle = angle + sweep / 2;
+    angle += sweep;
     if (!(slice > 0)) continue;
     if (s.sourceHidden?.[i] === true) continue;
     if (calloutIndices.has(i)) continue;
@@ -804,8 +809,9 @@ function drawPieCalloutLabels(
   let angle = startAngle;
   for (let i = 0; i < vals.length; i++) {
     const slice = (vals[i] / total) * Math.PI * 2;
-    const midAngle = angle + slice / 2;
-    angle += slice;
+    const sweep = chart.counterClockwise ? -slice : slice;
+    const midAngle = angle + sweep / 2;
+    angle += sweep;
     if (slice <= 0) continue;
     if (!indices.has(i)) continue;
 

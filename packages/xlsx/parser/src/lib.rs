@@ -81,6 +81,40 @@ pub(crate) struct XlsxZip {
     /// Set when the policy is configured or when the first operation is
     /// attempted. After that, the policy is immutable.
     worksheet_policy_locked: bool,
+    /// The workbook's Styles part, set when the workbook is read. `None` for a
+    /// workbook without one.
+    styles_part: Option<String>,
+}
+
+const STYLES_PART: &str = "xl/styles.xml";
+const SHARED_STRINGS_PART: &str = "xl/sharedStrings.xml";
+
+/// The part that the workbook's `kind` relationship names (ECMA-376 §12.3). The
+/// usual name serves when no relationship leads to a part, as for files that
+/// omit it. `None`: no relationship and no part. A name without a part: only
+/// declared.
+fn workbook_part(
+    archive: &XlsxZip,
+    rels: &std::collections::BTreeMap<String, ooxml_common::rels::RelTarget>,
+    kind: &str,
+    usual_name: &str,
+) -> Option<String> {
+    let exists = |name: &String| archive.index_for_name(name).is_some();
+    let declared: Vec<String> = rels
+        .values()
+        .filter(|rel| rel.mode == ooxml_common::rels::TargetMode::Internal)
+        .filter(|rel| {
+            rel.relationship_type
+                .as_deref()
+                .is_some_and(|value| is_office_relationship_type(value, kind))
+        })
+        .map(|rel| rel.resolve_part("xl/workbook.xml"))
+        // A target that is no part name still declares the part.
+        .map(|name| name.unwrap_or_else(|| usual_name.to_owned()))
+        .collect();
+    let usual = Some(usual_name.to_owned()).filter(exists);
+    let found = declared.iter().find(|name| exists(name)).cloned();
+    found.or(usual).or_else(|| declared.into_iter().next())
 }
 
 impl FormatPackage for XlsxZip {
@@ -95,6 +129,7 @@ impl FormatPackage for XlsxZip {
             package,
             worksheet_policy: WorksheetResourcePolicy::default(),
             worksheet_policy_locked: false,
+            styles_part: Some(STYLES_PART.to_owned()),
         }
     }
 
@@ -311,10 +346,10 @@ struct WorkbookShared {
     normal_font_color: Option<Option<String>>,
     chart_number_formats: ChartNumberFormatCache,
     shared_strings: Rc<[SharedString]>,
-    /// #773: a part-tagged degradation error set when `xl/sharedStrings.xml` was
-    /// PRESENT but corrupt (a broken shared-string table blanks every string cell
-    /// across all sheets). `None` when the part read cleanly or is legitimately
-    /// absent. Surfaced onto the workbook index's `parse_error` so the loss is
+    /// #773: a part-tagged degradation error set when the shared string table was
+    /// declared but missing, or present but corrupt (either blanks every string
+    /// cell across all sheets). `None` when the part read cleanly or is
+    /// legitimately absent. Surfaced onto the workbook index's `parse_error` so the loss is
     /// visible rather than silent, without taking any sheet down.
     shared_strings_error: Option<String>,
     /// Workbook date system (`<workbookPr date1904>`, ECMA-376 §18.2.28).
@@ -424,6 +459,9 @@ impl WorkbookShared {
             (sheets, defined_columns, parse_workbook_date1904(&wb_doc))
         };
         let rels_xml = read_zip_string(archive, "xl/_rels/workbook.xml.rels").unwrap_or_default();
+        let rels = ooxml_common::rels::parse_rels(&rels_xml);
+        archive.styles_part = workbook_part(archive, &rels, "styles", STYLES_PART);
+        let strings_part = workbook_part(archive, &rels, "sharedStrings", SHARED_STRINGS_PART);
         let theme = XlsxThemeData::load(archive, &rels_xml);
         let theme_colors: Rc<[String]> = theme.colors.into();
         let theme_format_scheme = Rc::new(theme.format_scheme);
@@ -464,7 +502,7 @@ impl WorkbookShared {
                 }
             };
         let (mut shared_strings, shared_strings_error) =
-            read_shared_strings(archive, theme_colors.as_ref());
+            read_shared_strings(archive, strings_part.as_deref(), theme_colors.as_ref());
         for string in &mut shared_strings {
             mark_run_colors(string.runs.as_deref_mut(), normal_font_color.as_ref());
         }
@@ -950,7 +988,7 @@ fn parse_xlsx_inner_with(
         workbook: Workbook {
             sheets,
             date1904: shared.date1904,
-            // #773: a corrupt-but-present `xl/sharedStrings.xml` surfaces here as a
+            // #773: a corrupt or missing shared string table surfaces here as a
             // workbook-level, part-tagged error so the blanked string cells across
             // all sheets are visible rather than silent. Every sheet still opens.
             parse_error: shared.shared_strings_error.clone(),
@@ -1326,36 +1364,31 @@ pub(crate) fn resolve_sheet_path(doc: &roxmltree::Document, r_id: &str) -> Optio
     None
 }
 
-/// Read + parse `xl/sharedStrings.xml` (§18.4.9) into the dedup'd string table.
+/// Read + parse the shared string table (§18.4.9) into the dedup'd table.
 ///
 /// Returns the strings plus an optional **part-tagged degradation error** (#773).
-/// The two failure modes are treated differently, on purpose:
 ///
-///  - **Missing part** (`read_zip_string` fails): NOT an error. A workbook with no
-///    string cells legitimately ships no `sharedStrings.xml`, so an absent part is
-///    the normal empty-table case — `(Vec::new(), None)`.
-///  - **Present but corrupt** (`parse_guarded` fails on a part that IS in the zip):
-///    a real degradation. Before #773 this returned an empty table silently, so
-///    EVERY string cell across ALL sheets rendered blank with no indication why.
-///    Now it returns `(Vec::new(), Some("xl/sharedStrings.xml: <detail>"))` so the
-///    caller can surface a workbook-level `parse_error`. We still return the empty
-///    table (not an `Err`) so the workbook keeps opening and every sheet renders
-///    its non-string content — partial degradation, just no longer silent.
+///  - **No part and no relationship** (`part` is `None`): not an error. A
+///    workbook with no string cells legitimately has no table.
+///  - **Declared but missing, unreadable or malformed**: every string cell of
+///    every sheet is blank. The caller surfaces the error as the workbook's
+///    `parse_error`. The table is empty, not an `Err`, so the workbook opens
+///    and every sheet renders its other content.
 fn read_shared_strings(
     archive: &mut XlsxZip,
+    part: Option<&str>,
     theme_colors: &[String],
 ) -> (Vec<SharedString>, Option<String>) {
-    let Ok(xml) = read_zip_string(archive, "xl/sharedStrings.xml") else {
-        // Absent part ⇒ legitimately empty table, not a degradation.
+    let Some(part) = part else {
         return (Vec::new(), None);
+    };
+    let xml = match read_zip_string(archive, part) {
+        Ok(xml) => xml,
+        Err(e) => return (Vec::new(), Some(format!("{part}: {e}"))),
     };
     let doc = match parse_guarded(&xml) {
         Ok(doc) => doc,
-        Err(e) => {
-            // Present but unparseable ⇒ surface it so the blank string cells aren't
-            // a silent mystery; keep the workbook openable with an empty table.
-            return (Vec::new(), Some(format!("xl/sharedStrings.xml: {e}")));
-        }
+        Err(e) => return (Vec::new(), Some(format!("{part}: {e}"))),
     };
     let mut strings = Vec::new();
     for si in doc.descendants() {
@@ -9492,6 +9525,11 @@ mod rb7_partial_degradation_tests {
     /// given styles part and additional workbook relationships. It has no
     /// theme and no sharedStrings part, though B1 names a shared string.
     fn build_workbook_with_styles_part(styles: Option<&str>, relationships: &str) -> Vec<u8> {
+        let styles = styles.map(|styles| ("xl/styles.xml", styles.to_owned()));
+        build_workbook(relationships, styles.as_slice())
+    }
+
+    fn build_workbook(relationships: &str, parts: &[(&str, String)]) -> Vec<u8> {
         const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
         const OFFICE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         let mut entries = vec![
@@ -9514,9 +9552,7 @@ mod rb7_partial_degradation_tests {
                 ),
             ),
         ];
-        if let Some(styles) = styles {
-            entries.push(("xl/styles.xml", styles.to_owned()));
-        }
+        entries.extend(parts.iter().cloned());
         let mut buf = Vec::new();
         {
             let mut w = zip::ZipWriter::new(Cursor::new(&mut buf));
@@ -9578,6 +9614,168 @@ mod rb7_partial_degradation_tests {
             panic!("an oversized styles part must fail");
         };
         assert!(error.starts_with("OOXML_RESOURCE_LIMIT:"), "{error}");
+    }
+
+    const TRANSITIONAL: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+
+    fn relationship(kind: &str, target: &str) -> String {
+        format!(r#"<Relationship Id="{kind}" Type="{kind}" Target="{target}"/>"#)
+    }
+
+    fn style_sheet(font: &str) -> String {
+        format!(
+            r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts><font><name val="{font}"/></font></fonts></styleSheet>"#
+        )
+    }
+
+    fn string_table(text: &str) -> String {
+        format!(
+            r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>{text}</t></si></sst>"#
+        )
+    }
+
+    /// The font, the shared string and the reported failure of a workbook.
+    type StylesAndStrings = (Option<String>, Option<String>, Option<String>);
+
+    /// Opens a workbook with these parts and additional relationships.
+    fn styles_and_strings(
+        relationships: &str,
+        parts: &[(&str, String)],
+    ) -> Result<StylesAndStrings, String> {
+        let workbook = workbook_json(&build_workbook(relationships, parts))?;
+        let text = |value: &serde_json::Value| value.as_str().map(str::to_owned);
+        Ok((
+            text(&workbook["styles"]["fonts"][0]["name"]),
+            text(&workbook["sharedStrings"][0]["text"]),
+            text(&workbook["workbook"]["parseError"]),
+        ))
+    }
+
+    /// ECMA-376 §12.3.15 and §12.3.20: the parts are the targets of implicit
+    /// relationships of the workbook, whatever their names are.
+    #[test]
+    fn styles_and_shared_strings_are_found_by_their_relationships() {
+        for (base, styles, strings, styles_target, strings_target) in [
+            (
+                TRANSITIONAL,
+                "xl/formats.xml",
+                "xl/texts.xml",
+                "formats.xml",
+                "texts.xml",
+            ),
+            (
+                STRICT,
+                "xl/formats.xml",
+                "xl/texts.xml",
+                "formats.xml",
+                "texts.xml",
+            ),
+            (
+                TRANSITIONAL,
+                "xl/a/styles.xml",
+                "xl/a/sharedStrings.xml",
+                "a/styles.xml",
+                "a/sharedStrings.xml",
+            ),
+            (
+                TRANSITIONAL,
+                "book/s.xml",
+                "book/t.xml",
+                "/book/s.xml",
+                "../book/t.xml",
+            ),
+            (
+                TRANSITIONAL,
+                "xl/Formats.xml",
+                "xl/TEXTS.XML",
+                "formats.xml",
+                "texts.xml",
+            ),
+            (
+                TRANSITIONAL,
+                "xl/Styles.xml",
+                "xl/SharedStrings.xml",
+                "styles.xml",
+                "/XL/sharedstrings.xml",
+            ),
+        ] {
+            let relationships = relationship(&format!("{base}/styles"), styles_target)
+                + &relationship(&format!("{base}/sharedStrings"), strings_target);
+            // Unrelated parts under the usual names are not the workbook's.
+            let mut parts = vec![
+                (styles, style_sheet("Declared")),
+                (strings, string_table("declared")),
+            ];
+            let expected = Ok((Some("Declared".into()), Some("declared".into()), None));
+            assert_eq!(
+                styles_and_strings(&relationships, &parts),
+                expected,
+                "{styles}"
+            );
+            if styles.eq_ignore_ascii_case("xl/styles.xml") {
+                continue;
+            }
+            parts.push(("xl/styles.xml", style_sheet("Other")));
+            parts.push(("xl/sharedStrings.xml", string_table("other")));
+            assert_eq!(
+                styles_and_strings(&relationships, &parts),
+                expected,
+                "{styles}"
+            );
+        }
+    }
+
+    /// Workbooks that opened by the usual names alone still do.
+    #[test]
+    fn usual_names_serve_without_a_usable_relationship() {
+        let parts = [
+            ("xl/styles.xml", style_sheet("Usual")),
+            ("xl/sharedStrings.xml", string_table("usual")),
+        ];
+        let expected = Ok((Some("Usual".into()), Some("usual".into()), None));
+        assert_eq!(styles_and_strings("", &parts), expected);
+        for (styles, strings) in [
+            ("missing.xml", "missing.xml"),
+            ("http://example.com/styles.xml", "//host/texts.xml"),
+        ] {
+            let relationships = relationship(&format!("{TRANSITIONAL}/styles"), styles)
+                + &relationship(&format!("{TRANSITIONAL}/sharedStrings"), strings);
+            assert_eq!(
+                styles_and_strings(&relationships, &parts),
+                expected,
+                "{styles}"
+            );
+            let external = relationships.replace("/>", r#" TargetMode="External"/>"#);
+            assert_eq!(styles_and_strings(&external, &parts), expected, "{styles}");
+        }
+        // Another relationship type does not name the part.
+        let foreign = relationship("http://example.com/styles", "worksheets/sheet1.xml")
+            + &relationship("http://example.com/sharedStrings", "worksheets/sheet1.xml");
+        assert_eq!(styles_and_strings(&foreign, &parts), expected);
+    }
+
+    /// A declared string table that is not there loses text, as a broken one
+    /// does: the workbook opens and reports it.
+    #[test]
+    fn a_missing_declared_shared_string_table_is_reported() {
+        let relationships = relationship(&format!("{TRANSITIONAL}/sharedStrings"), "texts.xml");
+        assert_eq!(
+            styles_and_strings(&relationships, &[]),
+            Ok((
+                None,
+                None,
+                Some("xl/texts.xml: entry not found: xl/texts.xml".into())
+            ))
+        );
+        assert_eq!(styles_and_strings("", &[]), Ok((None, None, None)));
+        // So does a target that is no part name, without a part to fall back to.
+        let invalid = relationship(&format!("{TRANSITIONAL}/sharedStrings"), "//host/texts.xml");
+        let (_, _, reported) = styles_and_strings(&invalid, &[]).unwrap();
+        assert!(reported.is_some_and(|error| error.contains("entry not found")));
+        let invalid = relationship(&format!("{TRANSITIONAL}/styles"), "//host/styles.xml");
+        assert!(styles_and_strings(&invalid, &[]).is_err());
     }
 
     // ── #773: corrupt sharedStrings surfaces (not silent) ────────────────────
