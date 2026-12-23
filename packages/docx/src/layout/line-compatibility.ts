@@ -1987,18 +1987,14 @@ export const WORD_NUMBERING_HANGING_REGION_SUFFIX_BODY = defineCompatibilityRule
     version: 'Microsoft 365',
     platform: 'Windows and Mac (public corpus PDF exports)',
   },
-  description: 'ECMA-376 §17.9.28 places the first-line body directly after the numbering marker for w:suff nothing, and after the marker and one space for w:suff space; only the tab suffix advances to a stop. Public specimen docx-039 section A (w:ind left equal to hanging, so the marker starts at the margin) shows Word on Windows and Mac starting that body inside the hanging region: "1." spans 70.8 to 78.4 pt, the suffix-space body starts at 80.9 pt and the suffix-nothing body follows the number directly, while the suffix-tab body and every continuation line start at the 191.3 pt left indent. Scope: left-to-right paragraphs only, and the body never precedes the paragraph frame edge (the start indent; a negative start indent keeps the clamp at it) so it stays inside a column, table cell, text box or frame. Right-to-left paragraphs are unmeasured and keep the clamp at the start indent.',
+  description: 'ECMA-376 §17.9.28 places the first-line body directly after the numbering marker for w:suff nothing, and after the marker and one space for w:suff space; only the tab suffix advances to a stop. Public specimen docx-039 section A (w:ind left equal to hanging, so the marker starts at the margin) shows Word on Windows and Mac starting that body inside the hanging region: "1." spans 70.8 to 78.4 pt, the suffix-space body starts at 80.9 pt and the suffix-nothing body follows the number directly, while the suffix-tab body and every continuation line start at the 191.3 pt left indent. The body never precedes the paragraph frame edge (the start indent; a negative start indent keeps the clamp at it), so it stays inside a column, table cell, text box or frame. Right-to-left paragraphs do the same from their own start edge (Windows Word 16.0.20625, table cells with Hebrew text in modes 15 and 14, start indent 30pt, hanging 20pt or none): the body follows the number directly for nothing and after one space for space, also where the number starts at the start indent, and a tab suffix advances past the number to the next stop.',
 });
 
 /** Lowest first-line body offset, from the start indent, that
- * WORD_NUMBERING_HANGING_REGION_SUFFIX_BODY admits: the paragraph frame edge
- * for left-to-right paragraphs, the start indent itself otherwise. */
-export function wordNumberingSuffixBodyFloorPt(input: Readonly<{
-  baseRtl: boolean;
-  physicalIndentLeftPt: number;
-}>): number {
+ * WORD_NUMBERING_HANGING_REGION_SUFFIX_BODY admits: the paragraph frame edge. */
+export function wordNumberingSuffixBodyFloorPt(leadingIndentPt: number): number {
   void WORD_NUMBERING_HANGING_REGION_SUFFIX_BODY;
-  return input.baseRtl ? 0 : -Math.max(0, input.physicalIndentLeftPt);
+  return -Math.max(0, leadingIndentPt);
 }
 
 export const WORD_NUMBERING_MARKER_PARAGRAPH_MARK_FALLBACK = defineCompatibilityRule({
