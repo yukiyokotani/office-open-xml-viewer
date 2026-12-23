@@ -3744,11 +3744,10 @@ function retainedNumberingPlan(
     // Marker alignment is authored at the hanging-indent reference. The
     // context's firstIndentPt is already the resolved BODY offset.
     authoredFirstIndentPt: paragraph.indentFirst,
-    physicalIndentLeftPt: context.physicalIndentLeftPt,
+    leadingIndentPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
     tabStops: paragraph.tabStops,
     defaultTabPt: context.defaultTabPt,
     ...(options.environment.compat ? { compat: options.environment.compat } : {}),
-    baseRtl: context.baseRtl,
   }, service);
 }
 
@@ -3783,9 +3782,7 @@ function numberedWindowScopeEligible(options: Pick<ParagraphAcquisitionOptions,
 }
 
 /** Body start for a numbered first line whose marker leading edge a float
- * moved (WrapLayoutCtx.numberingFirstLine; issue #1883). Only paragraphs whose
- * body offset is the resolved marker+suffix geometry take part: the RTL forms
- * that keep the authored first-line indent position their marker otherwise. */
+ * moved (WrapLayoutCtx.numberingFirstLine; issue #1883). */
 function numberingFirstLineWindow(
   paragraph: ParagraphAcquisitionInput,
   context: ParagraphLayoutContext,
@@ -3796,9 +3793,7 @@ function numberingFirstLineWindow(
   const markerInput = paragraph.numberingMarkerShapeInput;
   const service = options.environment.layoutServices?.text;
   // Same admission as applyNumberingBodyOffset (numbering-marker.ts).
-  const usesResolvedBodyOffset = !context.baseRtl
-    || ((numbering?.suff || 'tab') === 'tab' && paragraph.indentFirst < 0);
-  if (!numbering || !markerInput || !service || !usesResolvedBodyOffset
+  if (!numbering || !markerInput || !service
     || (numbering.text === '' && numbering.picBulletImagePath == null)) return undefined;
   // `word-numbered-window-frame` (modes absent/12/14): marker,
   // custom stops and automatic grid follow each actual column float window;
@@ -3832,11 +3827,10 @@ function numberingFirstLineWindow(
       authoredFirstIndentPt: markerLeadingEdgePx,
       ...(numberedWindowFrameApplies ? { suffixFrameOriginPt: markerLeadingEdgePx - paragraph.indentFirst } : {}),
       // Tab stops are measured from the leading margin: the right one in RTL.
-      physicalIndentLeftPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
+      leadingIndentPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
       tabStops: paragraph.tabStops,
       defaultTabPt: context.defaultTabPt,
       ...(options.environment.compat ? { compat: options.environment.compat } : {}),
-      baseRtl: context.baseRtl,
     }, service).bodyOffsetPt,
   };
 }
