@@ -45,9 +45,10 @@ const textOf = (block: Block): string[] => (block.kind === 'table'
 const NO_STORY = { default: null, first: null, even: null };
 const layout = (
   body: readonly object[], compatibilityMode: number, footnotes: readonly object[] = [], options: object = {},
+  section: object = {},
 ) => {
   const model = {
-    body, section: SECTION, headers: NO_STORY, footers: NO_STORY, footnotes, endnotes: [], fontFamilyClasses: {},
+    body, section: { ...SECTION, ...section }, headers: NO_STORY, footers: NO_STORY, footnotes, endnotes: [], fontFamilyClasses: {},
     settings: { compatibilityMode },
   } as unknown as DocxDocumentModel;
   return layoutDocument(model, createLayoutServices(model, { measureContext: canvas(), localMetrics: FACES, ...options }),
@@ -114,6 +115,52 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
     it('is cut at its minimum in compatibility mode 15, and the note goes on below', () => {
       expect(pages(100, 15)).toEqual([[6, 3], [3, 5]]);
       expect(pages(80, 15)).toEqual([[6, 1], [3, 7]]);
+    });
+
+    // A row of three lines and a 60pt minimum, 0 or 2 rows of a line above it.
+    it.each([[0, 4], [2, 3]])('keeps a bordered row whose text ends above its minimum, and the note goes on below (%d rows above)', (above, first) => {
+      const line = { width: 2, color: null, style: 'single' };
+      const borders = { top: line, bottom: line, left: line, right: line, insideH: line, insideV: line };
+      const content = paras('l', 3).map((entry, index) => (index ? entry : { ...entry, runs: [...entry.runs, noteRef] }));
+      const result = (leftPt: number) => {
+        const { pages: laid } = layout([...paras('p', 20 - above - leftPt / 10),
+          { ...table(...paras('q', above).map((entry) => row([[entry]])), row([content], 60)), borders }, para('z')], 15,
+        [{ id: 'n1', text: '', content: paras('n', 8) }], { allowFootnoteContinuation: true });
+        return laid.map((page) => [page.layers.body.flatMap((node) => textOf(node as Block)).filter((value) => value.startsWith('l')).length,
+          Math.max(0, page.layers.notes.reduce((sum, node) => sum + node.flowBounds.heightPt, -6) / 10)]);
+      };
+      expect(result(110)).toEqual([[3, first], [0, 8 - first]]);
+      expect(result(70)).toEqual([[0, 0], [3, 8]]);
+      // Only without the borders of the rows is there room for the whole note.
+      if (above) expect(result(150)).toEqual([[3, 7], [0, 1]]);
+    });
+
+    // Per page, the lines of the rows and the end of the lowest note; the page ends at 220pt.
+    const shape = (body: readonly object[], notes: readonly object[], section = {}) => layout(body, 15, notes,
+      { allowFootnoteContinuation: true }, section).pages.map((page) => [
+      page.layers.body.flatMap((node) => textOf(node as Block)).filter((value) => value.startsWith('l')).length,
+      Math.max(0, ...page.layers.notes.map((node) => node.flowBounds.yPt + node.flowBounds.heightPt))]);
+    const referring = (id: string) => run('', { noteRef: { kind: 'footnote', id }, vertAlign: 'super' });
+
+    it('fills the page with the lines of a row and the note of each', () => {
+      const content = paras('l', 18).map((entry, index) => ({ ...entry, runs: [...entry.runs, referring(`n${index + 1}`)] }));
+      expect(shape([table(row([content], 180))],
+        content.map((_, index) => ({ id: `n${index + 1}`, text: '', content: [para('n')] })))).toEqual([[9, 220], [9, 220]]);
+    });
+
+    it('keeps the notes of two rows on the page', () => {
+      const rows = [1, 2].map((id) => row([[para('l', [referring(`n${id}`)])]], 90));
+      const notes = [1, 2].map((id) => ({ id: `n${id}`, text: '', content: paras('n', 15) }));
+      expect(shape([table(...rows)], notes)).toEqual([[1, 220], [1, 220], [0, 220]]);
+    });
+
+    it.each([0, 3])('cuts a row of a page in two columns where its notes leave less than its minimum (%d lines above)', (above) => {
+      const content = paras('l', 12).map((entry, index) => (
+        index % 6 ? entry : { ...entry, runs: [...entry.runs, referring(`n${index / 6 + 1}`)] }));
+      const notes = [1, 2].map((id) => ({ id: `n${id}`, text: '', content: paras('n', 25) }));
+      const columns = { count: 2, spacePt: 10, equalWidth: true, cols: [] };
+      expect(shape([...paras('p', above), table(row([content], 180))], notes, { columns }))
+        .toEqual([...above ? [[0, 0]] : [], [8, 220], [4, 220]]);
     });
 
     it('leaves the note of a row before it whole', () => {

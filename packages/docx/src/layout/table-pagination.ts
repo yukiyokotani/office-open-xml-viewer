@@ -4344,12 +4344,18 @@ function takeTableFragmentPass(
       // only the explicit compatibility mode clips it.
     }
 
+    // An atLeast row of the height that its minimum gives it needs that
+    // height with the borders and the cell spacing it brings to the page.
+    const minimumHeightPt = canTakeWhole && row.heightRule === 'atLeast' && row.heightPt !== null
+      ? row.heightPt + (admittedRow ? wholeHeightPt - admittedRow.heightPt : sourceRowFootprintsPt(source)[rowIndex] ?? 0)
+      : null;
     if (canTakeWhole && wordRelocatesAuthoredHeightRowAtPageBoundary({
       compatibility: context.compatibility,
       heightRule: row.heightRule,
       nestedBeforeMode15: context.nestedBeforeMode15 === true,
       repeatedHeader: row.repeatedHeader,
-      authoredHeightPt: row.heightPt,
+      authoredHeightPt: minimumHeightPt !== null && context.nestedBeforeMode15 !== true
+        && wholeHeightPt <= minimumHeightPt + EPSILON_PT ? wholeHeightPt : row.heightPt,
       availableHeightPt: availablePt,
       wholeHeightPt,
       freshAvailableHeightPt: freshSourceHeightPt,
@@ -4359,8 +4365,8 @@ function takeTableFragmentPass(
       // holds them and the row.
       const takesHeaderRows = context.repeatedHeaderRowAdmission === 'next-unit'
         && context.availableHeightPt - availablePt + wholeHeightPt <= context.freshPageHeightPt + EPSILON_PT;
-      if (row.heightRule === 'atLeast') {
-        minimumRow = { minimumRowExtentPt: context.availableHeightPt - availablePt + row.heightPt! };
+      if (minimumHeightPt !== null) {
+        minimumRow = { minimumRowExtentPt: context.availableHeightPt - availablePt + minimumHeightPt };
       }
       if (selected.some((item) => item.ownership === 'source'
         && !(takesHeaderRows && item.input.repeatedHeader))) break;

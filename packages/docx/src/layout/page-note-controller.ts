@@ -65,6 +65,19 @@ export class PageNoteController {
   private forcedHeads = false;
   get hasForcedHeads(): boolean { return this.forcedHeads; }
 
+  private rowCut = false;
+  /** The table row that starts the page is cut beside the notes, also within
+   * its minimum height: no trial placed them below that minimum. */
+  get cutsFirstRow(): boolean { return this.rowCut; }
+
+  /** Tries the notes of the page's first row again beside a cut of it. */
+  retryBesideCutRow(ids: readonly string[]): void {
+    if (this.rowCut || !ids.some(id => this.blocked.has(id))) return;
+    this.rowCut = true;
+    ids.forEach(id => this.blocked.delete(id));
+    throw new PageNoteReplay();
+  }
+
   /** Reset only the page's real-reference journal before replay. Incoming
    * fragments own this page without requiring another body reference. */
   resetActual(): readonly string[] {
