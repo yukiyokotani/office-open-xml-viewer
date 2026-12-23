@@ -1022,7 +1022,7 @@ function* paintBarChart(
         categoryTickInwardExtentPx(chart.catAxisMajorTickMark, 'major', catLineW, ptToPx, catLabelAscentPx),
         categoryTickInwardExtentPx(chart.catAxisMinorTickMark, 'minor', catLineW, ptToPx, catLabelAscentPx),
       ) : 0;
-    const primaryTopLabelsH = reversedToTop && categoryLabelsAbove && (secondaryAxisSide === 'top' || secondaryLabelSide === 'top')
+    const primaryTopLabelsH = categoryLabelsAbove && (secondaryAxisSide === 'top' || secondaryLabelSide === 'top')
       ? horizontalLabelBandH - tickLabelBandPx(0, 0, ptToPx) : 0;
     // Both titles stand below both axes, the first one before the second, also
     // with the second labels at the top, a data table or a deleted first axis
@@ -3184,20 +3184,20 @@ function* paintBarChart(
     for (const paint of interiorValueLabels) paint();
   }
 
+  // First labels at the top may have moved the plot down for more lines.
+  const layoutTopY = Math.min(frame.plotRect.py0, py0);
   // The primary bottom labels, table and title keep this band, even for an
   // authored plot. A stacked secondary rule stands `secondaryRuleLiftH` higher.
-  const primaryBottomBandEnd = py0 + Math.max(frame.plotRect.ph, ph)
+  const primaryBottomBandEnd = layoutTopY + Math.max(frame.plotRect.ph, ph)
     + (padB - legBottomH) + attachedBottomBandH + unreservedLabelsH
     + (frame.plotAreaManualLayoutApplied ? interiorCategoryOverflowH : 0);
   if (visibleSecondaryCat && secondaryCategoriesScale) {
     const titleAbove = secondaryAxisSide === 'top';
     // The first title stands inside the second one, as below (inferred).
     const firstTitleInsideH = bands.categoryTitleAbove && axisTitles?.cat ? axisTitleBandPx(axisTitles.cat, ptToPx) : 0;
-    // Above first labels, which may have moved the plot down for more lines.
-    const topY = Math.min(frame.plotRect.py0, py0);
     const axisY = !secondaryStacked ? secondaryCatAxisY
-      : titleAbove ? topY - secondaryRuleOffset : primaryBottomBandEnd - secondaryRuleLiftH + secondaryRuleOffset;
-    const labelY = labelsOnSecondaryRule ? axisY : secondaryLabelSide === 'top' ? topY - bands.primaryTopLabelsH
+      : titleAbove ? layoutTopY - secondaryRuleOffset : primaryBottomBandEnd - secondaryRuleLiftH + secondaryRuleOffset;
+    const labelY = labelsOnSecondaryRule ? axisY : secondaryLabelSide === 'top' ? layoutTopY - bands.primaryTopLabelsH
       : primaryBottomBandEnd + (secondaryStacked && secondaryAxisSide === 'bottom'
         ? secondaryBottomBandH - detachedBottomLabelsH : 0);
     // Excel control, #2368: the title stays outside the rule and its own
@@ -3256,7 +3256,7 @@ function* paintBarChart(
     axisTitles,
     categoryTitleRight ? x + w - legRightW - pairTitle('right')
       : bands.categoryTitleAbove
-        ? Math.min(frame.plotRect.py0, py0) - padT + titleH + legTopH + (secondaryAxisSide === 'top' ? secondaryCatTitleBandH : 0)
+        ? layoutTopY - padT + titleH + legTopH + (secondaryAxisSide === 'top' ? secondaryCatTitleBandH : 0)
         : undefined,
   );
 }

@@ -294,6 +294,37 @@ describe('two category axes at the bottom', () => {
       expect(first - rule).toBeGreaterThan(20);
     });
 
+    it('keep the texts below the plot in place under first labels of more lines', () => {
+      const wrapped = { categories: ['A', 'B\nD\nE', 'C'] };
+      for (const labels of ['nextTo', 'low']) {
+        const one = at({}, {}, labels), more = at(wrapped, {}, labels);
+        expect(more.first).toBeGreaterThan(one.first + 10);
+        expect(more.k).toBeCloseTo(one.k, 6);
+        expect(more.secondTitle).toBeCloseTo(one.secondTitle, 6);
+        expect(more.title).toBeCloseTo(one.title, 6);
+      }
+    });
+
+    it('leave the title of a first one inside the plot at the bottom', () => {
+      const { first, rule, title } = at({ series: [-3, 2].map((value, i) => ({
+        name: 'S', values: [value, 2, 3], color: '0000AA', categories: i ? ['K', 'L', 'M'] : ['A', 'B', 'C'],
+      })), valMin: -5, valMax: 5 });
+      expect(first).toBeLessThan(rule - 20);
+      expect(title).toBeGreaterThan(rule);
+    });
+
+    it('take no room for labels that are off', () => {
+      const untitled = at({ catAxisTitle: null }, { title: null }, 'none');
+      expect(320 - untitled.rule).toBeGreaterThan(10);
+      const top = at({}, { crosses: 'max' }, 'none');
+      expect(top.rule - top.title).toBeLessThan(12);
+      expect(at({ catAxisTickLabelPos: 'none' }).rule).toBeLessThanOrEqual(at().rule);
+    });
+
+    it('leave the title where it is above value labels of two lines', () => {
+      expect(at({ valAxisFormatCode: '0"\nunits"' }).title).toBeCloseTo(at().title, 6);
+    });
+
     it('stack below first labels at the other edge', () => {
       const { first, rule, a, k } = at({ catAxisTickLabelPos: 'high' });
       expect([first, a, rule, k]).toEqual([first, a, rule, k].sort((p, q) => p - q));
