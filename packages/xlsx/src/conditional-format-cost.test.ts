@@ -370,6 +370,8 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
       `MATCH($A2,${a},0)>1`, 'MATCH($A2,$B$2:$B2,0)>1', `MATCH($A2,${a})>1`, 'VLOOKUP($A2,$A:$B,2,FALSE)>1', 'VLOOKUP($A2,$A:$B,2)>1', `HLOOKUP($A2,${a},1,FALSE)>1`,
       `SUMPRODUCT((${a}=$A2)*(${b}<>$B2))>1`, `SUMPRODUCT(--(${a}<=$A2))>1`, `SUMPRODUCT(--ISNUMBER(SEARCH($A2,${b})))>0`, `SUM(IF(${a}=$A2,1,0))>1`,
       `SUMPRODUCT(1/COUNTIF($A$2:$A2,$A$2:$A2&""))>5`, `$A2>LARGE(${a},2)`, 'SUM($A$2:$B2)>5', 'COUNTBLANK($A$2:$A2)>5', `SUM(INDEX($A$2:$B$${LAST},2)*1)>0`,
+      // Areas longer than the data, which keep different numbers of rows.
+      'SUMPRODUCT((MOD(ROW($A$1:$A$5000),2)=0)*($A$1:$A$5000=$A2))>1', 'SUMPRODUCT(--(INDEX($A$2:$D$3000,0,1)<=$A2))>1',
     ]) {
       const cf = sheet(LAST, row, [formula], {}, [BOLD]);
       // Hundreds of patterns for each row.

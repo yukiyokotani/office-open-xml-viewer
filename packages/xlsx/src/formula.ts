@@ -5,10 +5,10 @@ import { DATE_FUNCTIONS } from './formula-dates.js';
 import { areaEquality, candidates, columnIndex, countBlanks, countCandidates, indexPart, type Key, LOOKUP_FUNCTIONS } from './formula-lookup.js';
 import { STATISTICAL_FUNCTIONS } from './formula-statistics.js';
 import {
-  applyCmp, asciiFold, broadcast, cellTextIsNumberLike, CLIPPED_AREA_CELLS, type Column, compilePattern, EvalArray, errorOf, evalArray, type EvalCtx,
+  applyCmp, asciiFold, broadcast, cellTextIsNumberLike, type Column, compilePattern, EvalArray, errorOf, evalArray, type EvalCtx,
   type EvalScalar, type EvalValue, extendedNumber, filled, findPattern, flatten, foldText, formulaError, FormulaErrorValue,
   type FormulaEvaluation, FormulaFailure, type FormulaFunction, isLogicalSpelling, isMulti, isNumberLikeText,
-  MAX_AREA_CELLS, numberOf, numbersOf, operand, orderKey, parseNumericText, singleCellValue, textEquals, textOperandMatch, toBool, toNum,
+  keptRows, MAX_AREA_CELLS, numberOf, numbersOf, operand, orderKey, parseNumericText, singleCellValue, textEquals, textOperandMatch, toBool, toNum,
   toScalar, toStr,
 } from './formula-values.js';
 export type { FormulaEvaluation } from './formula-values.js';
@@ -522,10 +522,10 @@ interface Estimate {
 interface Texts { chars: number; longest: number; special: number; wild: number; long: number }
 
 /** The most work a node can take for the data of the sheet: the largest size of
- * its value, its texts, the units computing it takes apart from kept results,
- * and what it depends on. */
+ * its value (`EvalArray.height` is what `rows` stand for), its texts, the units
+ * computing it takes apart from kept results, and what it depends on. */
 interface Cost extends Texts {
-  rows: number; cols: number; units: number; inputs: Input[];
+  rows: number; cols: number; height: number; units: number; inputs: Input[];
   /** For a reference: all cells it is while the rule moves, and how often. */
   swept?: { rect: CellRect; times: number };
 }
@@ -611,10 +611,11 @@ function operandsOf(n: FormulaNode): FormulaNode[] {
 
 /** What the parts of an expression cost together, and the largest of them. */
 function together(parts: Cost[]): Cost {
-  const all: Cost = { rows: 1, cols: 1, chars: 0, longest: 0, special: 0, wild: 0, long: 0, units: 0, inputs: [] };
+  const all: Cost = { rows: 1, cols: 1, height: 1, chars: 0, longest: 0, special: 0, wild: 0, long: 0, units: 0, inputs: [] };
   for (const part of parts) {
     all.rows = Math.max(all.rows, part.rows);
     all.cols = Math.max(all.cols, part.cols);
+    all.height = Math.max(all.height, part.height);
     all.chars += part.chars;
     all.longest += part.longest;
     all.special = Math.min(1, all.special + part.special);
@@ -636,8 +637,9 @@ function measureReference(n: FormulaNode, estimate: Estimate, named: boolean, co
   const [sheet] = estimate.corners;
   const [first, last] = estimate.corners.map((corner) => {
     const rect = referenceRect(n, named ? { ...corner, anchorRow: 1, anchorCol: 1 } : corner)!;
-    const { rows, cols } = sheetArea(rect, corner);
+    const { rows, cols, height } = sheetArea(rect, corner);
     cost.rows = Math.max(cost.rows, rows);
+    cost.height = Math.max(cost.height, height);
     cost.cols = Math.max(cost.cols, cols);
     return rect;
   }) as [CellRect, CellRect];
@@ -749,8 +751,12 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place = fals
   // These take the place of an area, not its cells.
   if (/^(ROWS?|COLUMNS?|INDEX)$/u.test(name)) {
     const whole = (i: number) => { const e = args[i]; return e ? e.t === 'lit' && !e.v : areas.rows > 1; };
-    all.rows = name === 'ROW' || (name === 'INDEX' && whole(1)) ? areas.rows : 1;
+    all.height = name === 'ROW' || (name === 'INDEX' && whole(1)) ? areas.height : 1;
     all.cols = name === 'COLUMN' || (name === 'INDEX' && whole(2)) ? areas.cols : 1;
+    // The number of each row is another one, so none is left out. A part of an
+    // area may keep more rows than the whole.
+    all.rows = name !== 'INDEX' || all.height === 1 ? all.height
+      : Math.max(areas.rows, keptRows(all.height, all.cols, gridOf(estimate.corners[0]).lastRow));
     return all;
   }
   const by = (axis: 'row' | 'col') => all.inputs.some((input) => dependsOn(input.n, axis));
@@ -776,12 +782,14 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place = fals
     } else {
       // The others read only the cells there are.
       all.units += elements * parts.reduce((sum, a, i) => sum + (!isArea(i) ? 0
-        : /^(SUMPRODUCT|CONCAT)$/u.test(name) ? scan(sizeOf(a), 4, a)
+        // The factors of SUMPRODUCT all keep the rows that one of them keeps.
+        : /^(SUMPRODUCT|CONCAT)$/u.test(name) ? scan((name === 'CONCAT' ? a.rows : areas.rows) * a.cols, 4, a)
         : 6 * Math.min(sizeOf(a), a.swept ? factsOf(a.swept.rect, sheet).filled : Infinity)), 0);
     }
   }
   all.rows = own.rows;
   all.cols = own.cols;
+  all.height = own.height;
   if (!/^(LEFT|RIGHT|MID|UPPER|LOWER|TRIM|IF|IFERROR|IFNA|IFS|CHOOSE|CONCAT|CONCATENATE|T|.?LOOKUP)$/u.test(name)) Object.assign(all, NO_TEXT);
   if ((all.units > 64 || read > 64) && sizeOf(all) === 1) {
     const { results } = estimate.corners[0].store;
@@ -1141,13 +1149,13 @@ function rangeRect(a: CellRef, b: CellRef, ctx: EvalCtx): CellRect {
   };
 }
 
-/** The cached values of `rect`. A large area stops one row below the last value
- *  of the sheet; see `EvalArray.more`. */
+/** The cached values of `rect`. */
 function sheetArea({ r1, c1, r2, c2 }: CellRect, ctx: SheetCtx): EvalArray {
   const { columns, lastRow } = gridOf(ctx);
+  const height = r2 - r1 + 1;
   const cols = c2 - c1 + 1;
-  const end = (r2 - r1 + 1) * cols > CLIPPED_AREA_CELLS ? Math.min(r2, Math.max(r1, lastRow + 1)) : r2;
-  return new EvalArray(end - r1 + 1, cols, r2 - end, undefined, { columns, top: r1, left: c1 });
+  const rows = keptRows(height, cols, lastRow);
+  return new EvalArray(rows, cols, height - rows, undefined, { columns, top: r1, left: c1 });
 }
 
 /** The cell rectangle a reference node denotes at `ctx`, or null for any
@@ -1186,7 +1194,7 @@ function extent(n: FormulaNode, ctx: SheetCtx, vertical: boolean): EvalScalar {
   const value = evaluate(n, ctx);
   if (value instanceof FormulaErrorValue) return value;
   if (!(value instanceof EvalArray)) return 1;
-  return vertical ? value.rows + value.more : value.cols;
+  return vertical ? value.height : value.cols;
 }
 
 /** SUMIF sum_range / AVERAGEIF average_range. Microsoft's SUMIF and
@@ -1393,7 +1401,7 @@ function callBuiltin(name: string, args: EvalValue[], ctx: SheetCtx): EvalValue 
     case 'COUNTA':     return args.flatMap(a => filled(a)).filter(v => v != null).length;
     case 'COUNTBLANK': {
       const [v] = args;
-      const size = v instanceof EvalArray ? (v.rows + v.more) * v.cols : 1;
+      const size = v instanceof EvalArray ? v.height * v.cols : 1;
       return size - filled(v!).filter(x => x !== null && x !== '').length;
     }
     case 'COUNTIF':    return countIf(args[0]!, args[1]!);
@@ -1865,11 +1873,6 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: SheetCtx): Eval
     ? () => formulaError('#VALUE!')
     : () => { throw new FormulaFailure('unsupported'); };
   const criteria: IfsCriterion[] = [];
-  const read = (rect: CellRect): EvalArray => {
-    const area = sheetArea(rect, ctx);
-    if (criteria.length && area.more !== criteria[0]!.values.more) throw new FormulaFailure('unsupported');
-    return area;
-  };
   let shape: CellRect | null = null;
   const sameShape = (a: CellRect, b: CellRect) => a.r2 - a.r1 === b.r2 - b.r1 && a.c2 - a.c1 === b.c2 - b.c1;
   for (let i = first; i < argNodes.length; i += 2) {
@@ -1877,11 +1880,11 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: SheetCtx): Eval
     if (!shape) shape = rect;
     else if (!sameShape(rect, shape)) return shapeError();
     const match = ifsCriterion(compileCriterion(evaluate(argNodes[i + 1]!, ctx), true));
-    criteria.push({ values: read(rect), match });
+    criteria.push({ values: sheetArea(rect, ctx), match });
   }
   if (!first) return selectIfs(name, criteria, null);
   const rect = ifsRect(argNodes[0]!, ctx);
-  return sameShape(rect, shape!) ? selectIfs(name, criteria, read(rect)) : shapeError();
+  return sameShape(rect, shape!) ? selectIfs(name, criteria, sheetArea(rect, ctx)) : shapeError();
 }
 
 interface IfsCriterion { values: EvalArray; match: Criterion }

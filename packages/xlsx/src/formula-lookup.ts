@@ -12,7 +12,7 @@ import {
 interface Vector { area: EvalArray; start: number; step: number; n: number; size: number }
 
 function column(area: EvalArray, c: number): Vector {
-  return { area, start: c, step: area.cols, n: area.rows, size: area.rows + area.more };
+  return { area, start: c, step: area.cols, n: area.rows, size: area.height };
 }
 function row(area: EvalArray, r: number): Vector {
   return { area, start: r * area.cols, step: 1, n: area.cols, size: area.cols };
@@ -98,7 +98,7 @@ const listsOf = (key: Key) => ({ equal, numberLike, unfoldable }: ColumnIndex): 
 ];
 
 export function countBlanks(area: EvalArray): number {
-  let n = area.length + area.more * area.cols;
+  let n = area.height * area.cols;
   area.eachColumn((_, c, from, to) => { n -= to - from; });
   return n;
 }
