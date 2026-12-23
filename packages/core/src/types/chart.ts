@@ -1368,6 +1368,9 @@ export interface ChartModel {
    * historical fixed −90° (canvas up) start.
    */
   firstSliceAngle?: number | null;
+  /** The slices of a pie or ring run counter-clockwise from `firstSliceAngle`.
+   *  Only OpenDocument has this direction. */
+  counterClockwise?: boolean | null;
   /**
    * `<c:chartSpace><c:chart><c:dispBlanksAs val>` (ECMA-376 §21.2.2.42,
    * `ST_DispBlanksAs` §21.2.3.10) — how blank (null) cells are plotted on

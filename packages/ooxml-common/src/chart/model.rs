@@ -802,6 +802,10 @@ pub struct ChartModel {
     /// o'clock. `None` = 0 (byte-stable).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_slice_angle: Option<u32>,
+    /// The slices of a pie or ring run counter-clockwise from the first slice
+    /// angle. Only OpenDocument has this direction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counter_clockwise: Option<bool>,
     // ── Chart text font faces (CH10) ────────────────────────────────────────
     /// `<c:catAx><c:txPr>…<a:latin typeface>` tick-label font.
     #[serde(default, skip_serializing_if = "Option::is_none")]
