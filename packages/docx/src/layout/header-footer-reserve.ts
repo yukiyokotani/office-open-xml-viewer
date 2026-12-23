@@ -17,6 +17,10 @@ export interface HeaderFooterReserve {
   /** The positioned tables of the page's header and footer that reach the
    * body interval; absent when none does. */
   readonly tableExclusions?: readonly PageStoryTableExclusion[];
+  /** How far footer tables that leave no room beside them end the body of a
+   * page with footnotes earlier, and whether `bottom` holds it; absent when
+   * none does. */
+  readonly noteLift?: Readonly<{ extentPt: number; applied: boolean }>;
   /** Previous-pass provenance. A physical index can change section or slot when
    * content moves; that observation cannot reserve a different destination. */
   readonly observedPage?: Readonly<{

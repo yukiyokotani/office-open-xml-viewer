@@ -2183,7 +2183,12 @@ function takeInFlowTableFragment(
     return Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt });
   }
   if (!result.fragment || result.requiresFreshPage) {
-    return Object.freeze({ kind: 'fresh-flow-region' as const });
+    // No room from here on holds a row: go past the last story table first, as
+    // a row that fits the page but no room does.
+    const pastPt = story && placesBeside && !request.pageStoryTables?.fit
+      ? Math.max(...story.exclusions.map((bounds) => bounds.yPt + bounds.heightPt)) : 0;
+    return pastPt > request.location.cursorPt.yPt ? Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt: pastPt })
+      : Object.freeze({ kind: 'fresh-flow-region' as const });
   }
   const initial = request.unwrappedLocation;
   if (initial && initial.flowDomainId === request.location.flowDomainId

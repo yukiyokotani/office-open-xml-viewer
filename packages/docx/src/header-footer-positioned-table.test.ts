@@ -234,6 +234,14 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
       .toEqual([[[40, 100, 7], [40, 240, 2]], [[40, 100, 7], [40, 240, 2]], [[40, 100, 6]]]);
   });
 
+  it.each([14, 15])('lay an undivided row over them that no room holds in mode %i', (mode) => {
+    const stories = {
+      header: [wide(5, 10, { tblpY: 40, rightFromText: 30 }), paragraph('')],
+      footer: [wide(9, 10, { tblpY: 205, rightFromText: 30 }), paragraph('')],
+    };
+    expect(fragments(pages({ ...stories, body: [wide(1, 200)] }, mode)).flat()).toEqual([[40, 40, 1]]);
+  });
+
   it('take the last room of the page in mode 15', () => {
     const stories = {
       header: [wide(3, 10, { tblpY: 70 }), paragraph('')], footer: [wide(10, 10, { tblpY: 160 }), paragraph('')],
@@ -323,6 +331,24 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
     expect(result.map((page) => page.notes.length)).toEqual([1]);
   });
 
+  it('continue a long footnote above the footer table on the next page', () => {
+    const footer = [wide(15, 10, { tblpY: 150, rightFromText: 30 }), paragraph('')];
+    const result = pages({ footer, body: [noted('b'), paragraph('z')] }, 15,
+      [{ id: '1', content: Array.from({ length: 12 }, () => paragraph('note')) }]);
+    const ys = result.map((page) => page.notes.flatMap((note) => note.kind === 'note' ? lines(note.story.blocks) : []).map(([, , y]) => y));
+    expect(ys.flat()).toHaveLength(12);
+    expect(Math.max(...ys.flat())).toBe(140);
+    expect(ys).toHaveLength(2);
+  });
+
+  it('keep a body table off the rest of a long footnote on the next page', () => {
+    // The note continues over the room below the footer table.
+    const footer = [wide(15, 10, { tblpY: 55, rightFromText: 30 }), paragraph('')];
+    const result = pages({ footer, body: [noted('b'), wide(2, 25), paragraph('z')] }, 15,
+      [{ id: '1', content: Array.from({ length: 30 }, () => paragraph('note')) }]);
+    expect(fragments(result).flat().reduce((sum, [, , rows]) => sum + rows!, 0)).toBe(2);
+  });
+
   it('do not shorten a page without footnotes', () => {
     // A row of 130pt has no room above the table of an odd page.
     const result = pages({
@@ -334,10 +360,10 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
 
   it('lift footnotes only where the footer tables together leave no room', () => {
     const top = (...footer: BodyElement[]) => pages({ footer: [...footer, paragraph('')], body: [noted('b')] }, 15, oneNote)
-      .flatMap((page) => page.notes.flatMap((note) => note.kind === 'note' ? lines(note.story.blocks) : []))[0]![2];
-    expect(top(table(8, { tblpX: 50, tblpY: 200 }, { colWidths: [30] }))).toBe(250);
+      .flatMap((page) => page.notes.flatMap((note) => note.kind === 'note' ? lines(note.story.blocks) : []))[0]!.slice(1);
+    expect(top(table(8, { tblpX: 50, tblpY: 200 }, { colWidths: [30] }))).toEqual([80, 250]);
     const half = (tblpX: number) => table(8, { tblpX, tblpY: 200 }, { colWidths: [150] });
-    expect(top(half(45), half(205))).toBe(190);
+    expect(top(half(45), half(205))).toEqual([40, 190]);
   });
 
   it('do not stop a body that has a layout without them', () => {
