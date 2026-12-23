@@ -334,6 +334,7 @@ export function measureBodyTableEntry(
       nextCursor: Object.freeze({ kind: 'table' as const, cursor }),
       requiresFreshFlowRegion: true,
       ...(taken.freshPage ? { requiresFreshPage: true as const } : {}),
+      ...minimumRowExtent(taken),
     });
   }
   const { result, fragment } = taken;
@@ -1867,7 +1868,7 @@ function takeUprightFlowFragment(
 
 type InFlowTableFragment =
   | Readonly<{ kind: 'retry'; retryAtBlockStartPt: number }>
-  | Readonly<{ kind: 'fresh-flow-region'; freshPage?: true }>
+  | Readonly<{ kind: 'fresh-flow-region'; freshPage?: true; minimumRowExtentPt?: number }>
   | Readonly<{
       kind: 'fragment';
       result: ReturnType<typeof takeTableFragment>;
@@ -2020,7 +2021,7 @@ function takeInFlowTableFragment(
     return Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt });
   }
   if (!result.fragment || result.requiresFreshPage) {
-    return Object.freeze({ kind: 'fresh-flow-region' as const });
+    return Object.freeze({ kind: 'fresh-flow-region' as const, ...minimumRowExtent(result) });
   }
   const initial = request.unwrappedLocation;
   if (initial && initial.flowDomainId === request.location.flowDomainId
@@ -2061,6 +2062,10 @@ function deferredCellFootnote(
   return result.defersFootnote ? { deferCellFootnote: 'next-page' } : {};
 }
 
+const minimumRowExtent = ({ minimumRowExtentPt }: Readonly<{ minimumRowExtentPt?: number }>) => (
+  minimumRowExtentPt === undefined ? {} : { minimumRowExtentPt }
+);
+
 function inFlowFragmentCharge(
   result: ReturnType<typeof takeTableFragment>,
   fragment: NonNullable<ReturnType<typeof takeTableFragment>['fragment']>,
@@ -2069,6 +2074,7 @@ function inFlowFragmentCharge(
     blockExtentPt: fragment.advancePt,
     ...(result.placedWholePastBand || result.endsPageWithoutHeaderRows ? { endsPhysicalPage: true as const } : {}),
     ...deferredCellFootnote(result),
+    ...minimumRowExtent(result),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: fragment.unpaintedOverflowPt }
@@ -2350,6 +2356,7 @@ function measureAdjacentGroupAt(
         cursor: groupCursor,
       }),
       requiresFreshFlowRegion: true,
+      ...minimumRowExtent(result),
     });
   }
   const nextGroupCursor = result.nextCursor
@@ -2364,6 +2371,7 @@ function measureAdjacentGroupAt(
       ? { endsPhysicalPage: true as const } : {}),
     // Clipped for an authored track as one table is (inFlowFragmentCharge).
     ...deferredCellFootnote(result),
+    ...minimumRowExtent(result),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }
@@ -3157,6 +3165,7 @@ function measureOwnerSegmentedTable(
       nextCursor: owner.continuation(cursor, movedEntry),
       requiresFreshFlowRegion: true,
       ...(taken.freshPage ? { requiresFreshPage: true as const } : {}),
+      ...minimumRowExtent(taken),
     });
   }
   const { result, fragment } = taken;

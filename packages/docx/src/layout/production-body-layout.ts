@@ -1523,6 +1523,8 @@ function layoutBodyStory(
               : { ...result.layout,
                   noteLineEndBoundaries: result.measured.markOnly ? Object.freeze([]) : paragraphSourceBoundaries(result.measured) }),
             ...(continuation ? { noteSourceStart: continuation } : {}),
+            ...(request.source.story === 'footnote' && paragraph.widowControl === false
+              ? { noteWidowControlOff: true as const } : {}),
           }, result.layout)
         : result.layout;
       previousParagraph = paragraph;
@@ -5004,14 +5006,10 @@ function acquireTableColumnInput(
     contentResolution: decision.contentResolution,
     ...(decision.contentResolution && state.layoutSettings.compat.tableMode15Geometry
       ? { contentResolutionCeilingInsetPt: outerHalfRulesPt(table) } : {}),
-    // A leading left-to-right table of mode 15 keeps an absolute tblW past
-    // its ceiling.
-    ...(decision.contentResolution && state.layoutSettings.compat.tableMode15Geometry && table.bidiVisual !== true
-      && !tableDecisionEnvironment(state).inTableCell && (table.jc == null || table.jc === 'left' || table.jc === 'start')
-      ? { contentResolutionAbsoluteWidthUnbounded: true } : {}),
-    // The one-line share of a span is measured for a top-level table only.
+    // The one-line share of a span and an absolute tblW past the ceiling are
+    // measured for a top-level table only.
     ...(decision.contentResolution && !tableDecisionEnvironment(state).inTableCell
-      ? { contentResolutionSpanOneLine: true } : {}),
+      ? { contentResolutionTopLevel: true } : {}),
     // The ceiling an automatic table is held to is measured for the leading
     // indent band and, in mode 15, for an unindented or nested table.
     contentResolutionCeilingEstablished: decision.usesLeadingIndentBand

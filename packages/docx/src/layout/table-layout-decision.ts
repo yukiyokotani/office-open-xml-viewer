@@ -1,4 +1,4 @@
-import type { TableFormatInput } from './types.js';
+import type { TableFormatInput, TableRowExceptionInput } from './types.js';
 import { projectTableColumnLayoutInput, projectEffectiveTablePreferredWidthPt, absoluteTablePreferredWidthPt,
   type TableLayoutSource, type TableSourceAcquisitionInput } from './table-source-acquisition.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
@@ -377,6 +377,13 @@ export interface LogicalTableDecision {
   readonly members: readonly TableMemberDecision[];
 }
 
+/** WORD_TABLE_REPEATED_ROW_PROPERTIES: an exception that only holds cell
+ * margins, borders or w:tblLook is no override; the cells carry its values. */
+function overridesTableProperties(exception: TableRowExceptionInput | null): boolean {
+  return exception != null
+    && (exception.preferredWidthAuthored || exception.layout !== null || exception.indentAuthored);
+}
+
 /** ECMA-376 §17.4.37 concatenates same-style adjacent table rows. Evaluate
  * WORD_TABLE_ORIGIN_COMPATIBILITY and WORD_FIXED_UNUSED_LEADING_GRID once
  * over that complete sequence. MS-OI29500 §§2.1.156/158/167 give its first row
@@ -420,8 +427,10 @@ export function decideLogicalTable(
   const dropsUnusedLeadingGrid = wordFixedOccupiedGridInput(input, environment.compat, gridScope) !== input;
   const usesLogicalProperties = measuredOrigin || dropsUnusedLeadingGrid;
   const format = source.format;
-  const rowOverrides = format.firstRowException != null
-    || format.rows.some((row) => row.exception != null || row.justification != null);
+  // WORD_TABLE_REPEATED_ROW_PROPERTIES.
+  const rowOverrides = overridesTableProperties(format.firstRowException)
+    || format.rows.some((row) => overridesTableProperties(row.exception)
+      || (row.justification != null && row.justification !== table.jc));
   // Normalization clears conflicting offsets; the authored skip still counts.
   const gridSkips = table.rows.some((row) => (row.gridBefore ?? 0) > 0 || (row.gridAfter ?? 0) > 0)
     || source.lexical.rows.some((row) => row.row?.gridSkipAuthored === true);

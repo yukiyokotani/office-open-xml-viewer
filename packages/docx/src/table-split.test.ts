@@ -267,13 +267,13 @@ describe('retained table pagination across pages', () => {
     ))).toEqual([[0, 0], [0, 1]]);
   });
 
-  it('splits an atLeast row when content grows beyond its authored minimum', () => {
-    const source = acquisition([row(0, Array(9).fill(12), { atLeastHeightPt: 90 })]);
-    const pages = paginate(source, 45, 120, 'word');
-    expect(sourceRows(pages)).toEqual([[0, 0], [0, 1]]);
-    expect(pages[0]?.rows[0]?.cells[0]?.contentRanges).toEqual([
-      { kind: 'paragraph', blockIndex: 0, lineStart: 0, lineEnd: 3 },
-    ]);
+  it('relocates an atLeast row by its minimum when content grows beyond it', () => {
+    const at = (minimumPt: number, availablePt: number) => sourceRows(paginate(
+      acquisition([row(0, Array(9).fill(12), { atLeastHeightPt: minimumPt })]), availablePt, 120, 'word',
+    ));
+    expect(at(90, 45)).toEqual([[0, 0]]);
+    expect(at(60, 58)).toEqual([[0, 0]]);
+    expect(at(50, 58)).toEqual([[0, 0], [0, 1]]);
   });
 
   it('repeats only the consecutive leading tblHeader rows', () => {

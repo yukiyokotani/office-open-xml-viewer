@@ -514,6 +514,12 @@ describe('AutoFit column widths from content and preferred widths', () => {
 
     it('keeps an absolute table width past the text width', () => {
       expectWidths(columns(row(dxa(600), [TWO, 72], [TWO, 108])).outer, [240, 360]);
+      // Not only a leading table of mode 15.
+      for (const jc of ['', '<w:jc w:val="center"/>', '<w:jc w:val="right"/>']) {
+        for (const mode of [14, 15]) {
+          expectWidths(columns(row(dxa(600) + jc, [TWO, 72], [TWO, 108]), mode).outer, [240, 360]);
+        }
+      }
       // A share of the text width is held to it.
       const band = 465.3 - 0.5;
       expectWidths(columns(row(pct(150), [TWO, 72], [TWO, 108])).outer, [band * 0.4, band * 0.6]);

@@ -143,6 +143,13 @@ describe('metafileTarget', () => {
     expect(flat.width).toBeGreaterThan(MAX_RASTER_DIMENSION - 2);
     expect(flat.height).toBe(1);
   });
+
+  it('does not round a size that just fits over the pixel limit', () => {
+    // 4000 x 8388.57 pixels fit, 4000 x 8389 do not.
+    const { width, height } = metafileTarget(emf([0, 0, 17500, 36700]), { targetWidthPx: 4000 });
+    expect({ width, height }).toEqual({ width: 4000, height: 8388 });
+    expect(width * height).toBeLessThanOrEqual(MAX_RASTER_PIXELS);
+  });
 });
 
 describe('renderMetafileToBitmap without a drawing environment', () => {
@@ -194,7 +201,8 @@ describe('renderMetafileToBitmap with a font set', () => {
       constructor() { canvases += 1; }
       getContext() { return null; }
     });
-    for (const file of [placeable([0, 0, 1440, 720], 1440), emf([0, 0, 2540, 1270])]) {
+    const files = [placeable([0, 0, 1440, 720], 1440), emf([0, 0, 2540, 1270])];
+    for (const file of [...files, ...files.map((bytes) => Buffer.from(bytes))]) {
       canvases = 0;
       const drawn = renderMetafileToBitmap(file);
       file.fill(0);

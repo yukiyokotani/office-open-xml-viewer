@@ -1,4 +1,5 @@
 // Classic chart secondary axis helpers.
+import { secondaryCategoryTickLabeler } from '../category-tick-label.js';
 import type { ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
 import { excelSerialToUtcDate } from '../../excel-date.js';
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
@@ -9,7 +10,6 @@ import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
-import { categoryNumericAt } from '../derived-category-labels.js';
 import { OFFSET_AXIS_PADDING, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
@@ -474,6 +474,7 @@ export function drawSecondaryCategoryAxis(
     labelTickClearance: number;
     titleAnchorY: number;
     titleAbove: boolean;
+    titleMaxPx?: number;
   },
   /** Provenance of `categories` (`categoriesNumeric` of that list). */
   categoriesNumeric?: boolean,
@@ -521,12 +522,13 @@ export function drawSecondaryCategoryAxis(
       labelTickClearance,
       categoryLabelOffsetPx(categoryTickLabelGapPx(fontPx), axis.labelOffsetPercent),
     );
+    const labelAt = secondaryCategoryTickLabeler(chart, axis, categories, categoriesNumeric);
     for (let index = 0; index < scale.count; index += labelSkip) {
       const anchor = scale.label(index);
       ctx.textAlign = anchor.textAlign;
       fillAuthoredText(
         ctx,
-        formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index), chart.regionalFormat),
+        labelAt(index).text,
         px0 + anchor.fraction * pw,
         labelY + (labelsBelow ? labelGap : -labelGap),
         axisLabelLineHeightPx(fontPx),
@@ -549,7 +551,7 @@ export function drawSecondaryCategoryAxis(
       axis.titleFontBold ?? true,
       axis.titleFontItalic ?? false,
       axis.titleFontColor ? `#${axis.titleFontColor}` : '#555',
-      pw,
+      Math.min(pw, layout.titleMaxPx ?? Infinity),
       chartFontFamily(chart, axis.titleFontFace, 'major'),
       axis.titleRotation,
       axis.titleVerticalMode,
@@ -579,8 +581,9 @@ export function secondaryCategoryLabelExtraH(
   if (axis.tickLabelPos === 'none') return 0;
   const labelSkip = Math.max(1, Math.floor(axis.tickLabelSkip ?? 1));
   const labels: string[] = [];
+  const labelAt = secondaryCategoryTickLabeler(chart, axis, categories, categoriesNumeric);
   for (let index = 0; index < categories.length; index += labelSkip) {
-    labels.push(formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index), chart.regionalFormat));
+    labels.push(labelAt(index).text);
   }
   return authoredExtraLinesHeight(labels, axisLabelLineHeightPx(fontPx));
 }
