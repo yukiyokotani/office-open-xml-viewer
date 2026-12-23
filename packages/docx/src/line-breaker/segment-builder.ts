@@ -435,12 +435,12 @@ export function appendTextPiece(
   const forceCs = r.rtl === true || r.cs === true;
 
   // Complex-script (cs) formatting sources. SIZE (§17.3.2.39 szCs) and TYPEFACE
-  // (§17.3.2.26 rFonts@cs) fall back to their Latin counterpart when absent —
-  // the parser resolves szCs through the full style chain, mirroring a
-  // directly-set `w:sz` per §17.3.2.18. But BOLD (§17.3.2.3 bCs) and ITALIC
-  // (§17.3.2.17 iCs) are independent toggles: absent `bCs`/`iCs` defaults off
-  // and must not inherit Latin-axis `w:b`/`w:i`, which govern only non-complex
-  // content.
+  // (§17.3.2.26 rFonts@cs) fall back to their Latin counterpart when absent.
+  // A parsed w:rtl or w:cs run always names its szCs size, never the size of
+  // `w:sz`; the size fallback serves hand-built models. But BOLD (§17.3.2.3
+  // bCs) and ITALIC (§17.3.2.17 iCs) are independent toggles: absent
+  // `bCs`/`iCs` defaults off and must not inherit Latin-axis `w:b`/`w:i`,
+  // which govern only non-complex content.
   const csFontSize = r.fontSizeCs ?? base.fontSize;
   const csFontFamily = r.fontFamilyCs ?? base.fontFamily;
   const highAnsiFontFamily = r.fontFamilyHighAnsi ?? base.fontFamily;
