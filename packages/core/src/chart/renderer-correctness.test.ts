@@ -16878,7 +16878,7 @@ describe('classic multi-level category labels', () => {
     expect(bracketGeometry('cross')).toEqual(withoutTicks);
   });
 
-  it('keeps horizontal-bar major ticks when category levels are present', () => {
+  it('joins horizontal-bar major ticks with the lines between category levels', () => {
     const rec = segRecordingCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'clusteredBarH',
@@ -16895,12 +16895,15 @@ describe('classic multi-level category labels', () => {
       series: [series({ name: 'Prevalence', values: [25, 22, 15, 18] })],
     }), RECT, 1);
 
-    const majorTicks = rec.segs.filter(segment =>
-      segment.ss === '#000000'
-      && Math.abs(segment.y1 - segment.y0) < 0.01
-      && Math.abs(segment.x1 - segment.x0) > 2
-      && Math.abs(segment.x1 - segment.x0) < 20);
-    expect(majorTicks).toHaveLength(5);
+    const black = rec.segs.filter(segment => segment.ss === '#000000');
+    const axisX = black.find(segment => segment.x0 === segment.x1)!.x0;
+    const lines = black.filter(segment => segment.y0 === segment.y1);
+    expect(new Set(lines.map(line => line.y0)).size).toBe(5);
+    expect(lines).toHaveLength(5);
+    for (const line of lines) {
+      expect(line.x0).toBeGreaterThan(axisX);
+      expect(line.x1).toBeLessThan(axisX - 20);
+    }
   });
 
   it('honors noMultiLvlLbl by suppressing outer labels', () => {
