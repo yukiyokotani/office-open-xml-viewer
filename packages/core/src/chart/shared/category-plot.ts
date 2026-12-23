@@ -52,6 +52,7 @@ export function categoryPlotSpace(
   const turned = showsCategoryLabels && catBox ? categoryLabelDepth(
     ctx, chart, cats, catsNumeric, catFontPx, catBox.height * catFontPx,
     h - topH - legBottomH - (axisTitles?.cat ?? 0), w,
+    axisPx => chartDateAxisPlan(chart, cats, undefined, dateLabelFraction(ctx, chart, cats, catFontPx, axisPx)),
   ) : undefined;
   const categoryBandH = turned ? tickLabelBandPx(catLabelGapPx, turned.depth, ptToPx) : 0;
   const dataTableGap = chartDataTableGap(chart, catFontPx, categoryBandH);
@@ -109,9 +110,8 @@ export function categoryPlotSpace(
         authoredExtraLinesHeight(labels, axisLabelLineHeightPx(drawnFontPx)), sec.extraLinesH,
       ) / 2;
       const reach = catBox && showsCategoryLabels ? categoryLabelReachPx(ctx, chart, cats, catsNumeric, catFontPx, w) : undefined;
-      const hangs = turned && turnedLabelHangs(ctx, chart, cats, catsNumeric, catFontPx, w, {
-        above: categoryLabelsAbove, maxWidthPx: turned.maxWidthPx,
-        planDates: axisPx => chartDateAxisPlan(chart, cats, undefined, dateLabelFraction(ctx, chart, cats, catFontPx, axisPx)),
+      const hangs = turned && turnedLabelHangs(ctx, chart, cats, catsNumeric, catFontPx, {
+        above: categoryLabelsAbove, maxWidthPx: turned.maxWidthPx, datePlans: turned.datePlans,
       });
       const valGapPx = tickLabelGapPx(valBox, drawnFontPx, 'beside', ptToPx, chartExGaps[0]);
       const side = (width: number): { band: number; inside: number } => ({
@@ -158,7 +158,7 @@ export function categoryPlotSpace(
           if (hangs) fitTurnedLabelInsets(manualOuterInsets, hangs, (chart.plotAreaManualLayout?.w ?? 1) * w);
           return computeChartFrame(chart, x, y, w, h, ptToPx, {
             titleBand, legendReserve: leg, pad, honorPlotAreaManualLayout: true,
-            manualOuterInsets: edges ? undefined : manualOuterInsets,
+            manualOuterInsets: edges && !(hangs && hangs.length > 0) ? undefined : manualOuterInsets,
           });
         },
       );

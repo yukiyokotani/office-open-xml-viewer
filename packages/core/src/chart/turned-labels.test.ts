@@ -163,6 +163,9 @@ describe('category labels with an angle', () => {
       ...over, chartType, ...angle(degrees), valMin: undefined, valMax: undefined, categories: Array(5).fill('n'.repeat(80)), valAxisFontSizeHpt: 1600,
     } as unknown as Partial<ChartModel>).labels.map(entry => entry.text).filter(text => /^\d+$/.test(text));
     expect(steps(90)).toEqual(steps(0));
+    const secondary = { plotGroups: undefined, secondaryValAxis: { min: null, max: null, title: null, hidden: false, majorTickMark: 'out', fontSizeHpt: 1600 },
+      series: [30, 10, 20].map((value, index) => ({ name: 'S', color: '0000AA', values: [value, 45, 60, 25, 70], useSecondaryAxis: index === 2 })) };
+    expect(steps(90, secondary)).toEqual(steps(0, secondary));
     // An authored plot keeps its height.
     for (const h of [0.15, 0.2, 0.3, 0.4]) {
       const inner = { plotAreaManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.1, y: 0.1, w: 0.8, h, layoutTarget: 'inner' } };
@@ -197,13 +200,12 @@ describe('category labels with an angle', () => {
       inside({ ...base, categories: Array.from({ length: 20 }, (_, day) => String(45_000 + day)), categoriesNumeric: true, catAxisIsDate: true,
         catAxisFormatCode: 'yyyy-mm-dd yyyy', series: [1, 2, 3].map(value => ({ name: 'S', color: '0000AA', values: Array(20).fill(value) })) as unknown as ChartSeries[] });
       const layout = { xMode: 'edge', yMode: 'edge', x: 0.02, y: 0.05, w: 0.96, h: 0.92 };
-      // Stock charts take an outer layout for an inner one, also with flat labels.
-      for (const layoutTarget of chartType === 'stock' ? [] : ['outer', undefined]) {
+      for (const layoutTarget of ['outer', undefined]) {
         inside({ ...base, ...names, plotAreaManualLayout: { ...layout, layoutTarget } } as unknown as Partial<ChartModel>);
       }
-      if (chartType !== 'stock') {
-        inside({ ...base, categories: ['Category number 1 with a name', 'B', 'C', 'D', 'E with a longer name too'], plotAreaManualLayout: layout } as unknown as Partial<ChartModel>);
-      }
+      inside({ ...base, categories: ['Category number 1 with a name', 'B', 'C', 'D', 'E with a longer name too'], plotAreaManualLayout: layout } as unknown as Partial<ChartModel>);
+      inside({ ...base, categories: ['45047', '45200'], categoriesNumeric: true, catAxisIsDate: true, catAxisMajorUnit: 1, catAxisMajorTimeUnit: 'months',
+        catAxisFormatCode: 'mmmm yyyy', catAxisFontSizeHpt: 1400, series: [1, 2, 3].map(value => ({ name: 'S', color: '0000AA', values: [value, value] })) as unknown as ChartSeries[] });
       for (const catAxisLabelAlignment of ['l', 'r']) inside({ ...base, ...names, catAxisLabelAlignment } as Partial<ChartModel>);
       const oneLong = { ...base, categories: ['A', 'B', 'C', 'D', 'Category number 5'] };
       inside({ ...oneLong, catAxisOrientation: 'maxMin' });
@@ -238,8 +240,19 @@ describe('category labels with an angle', () => {
       name: 'S0', color: '0000AA', values: [30, 45, 60, 25, 70], trendLines: [{ trendlineType: 'linear', forward }],
     }] as unknown as ChartSeries[] });
     const long = { categories: ['A', 'B', 'C', 'D', 'Category number 5'] };
+    const backward = (angled: number, name: string): number => draw({ ...over(0), ...angle(angled), categories: [name, 'B', 'C', 'D', 'E'], series: [{
+      name: 'S0', color: '0000AA', values: [30, 45, 60, 25, 70], trendLines: [{ trendlineType: 'linear', backward: 3 }],
+    }] as unknown as ChartSeries[] }).plot.left;
+    expect(backward(-45, 'Category number 5')).toBeCloseTo(backward(0, 'A'), 6);
     expect(draw({ ...over(0), ...long }).plot.right).toBeLessThan(draw(over(0)).plot.right - 5);
     expect(draw({ ...over(3), ...long }).plot.right).toBeCloseTo(draw({ ...over(3), ...angle(0) }).plot.right, 6);
+  });
+
+  it('leave an outer layout of a stock chart with flat labels as the plot', () => {
+    const layout = { xMode: 'edge', yMode: 'edge', x: 0.1, y: 0.1, w: 0.8, h: 0.8, layoutTarget: 'outer' };
+    const { plot } = draw({ chartType: 'stock', plotAreaManualLayout: layout } as unknown as Partial<ChartModel>);
+    expect(plot.bottom).toBeCloseTo(H * 0.9, 6);
+    expect(plot.left).toBeCloseTo(W * 0.1, 6);
   });
 
   it('take no room for names that are not drawn, nor on the other side above the plot', () => {

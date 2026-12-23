@@ -549,9 +549,18 @@ export function renderBarChart(
   const classicAxisRight = primaryAxisRight && chart.chartexPrimaryAxisRight !== true;
   const showsValueLabels = !chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none';
   const showsCategoryLabels = !chart.catAxisHidden && catLabelsVisible(chart) && !tableOwnsCategoryLabels;
+  // Horizontal bar categories run from bottom to top by default in the
+  // existing category-slot contract; preserve that orientation while using
+  // the same calendar coordinate plan as every other date-axis family.
+  const planDates = (axisPx = 0) => chartDateAxisPlan(
+    chart,
+    cats,
+    isH ? !catAxisReversed(chart) : catAxisReversed(chart),
+    dateLabelFraction(ctx, chart, cats, catAxFontPx, axisPx, isH),
+  );
   const turnedLabels = !isH && showsCategoryLabels && catLabelBox ? categoryLabelDepth(
     ctx, chart, cats, catsNumeric, catAxFontPx, catLabelBox.height * catAxFontPx,
-    h - titleBand.bandH - legTopH - legBottomH - (axisTitles?.cat ?? 0), w,
+    h - titleBand.bandH - legTopH - legBottomH - (axisTitles?.cat ?? 0), w, planDates,
   ) : undefined;
   // The labels of the horizontal axis.
   const horizontalLabelBandH = isH
@@ -968,15 +977,6 @@ export function renderBarChart(
     };
   };
 
-  // Horizontal bar categories run from bottom to top by default in the
-  // existing category-slot contract; preserve that orientation while using
-  // the same calendar coordinate plan as every other date-axis family.
-  const planDates = (axisPx = 0) => chartDateAxisPlan(
-    chart,
-    cats,
-    isH ? !catAxisReversed(chart) : catAxisReversed(chart),
-    dateLabelFraction(ctx, chart, cats, catAxFontPx, axisPx, isH),
-  );
   // Category positions do not depend on the plot size; an automatic interval
   // does, so each layout pass plans its ticks again.
   let dateAxisPlan = planDates();
@@ -1030,8 +1030,8 @@ export function renderBarChart(
         valueLabels[index] == null ? [] : [[plan.frac(plan.majorLines[index]), valueLabels[index]] as const]), w)
       : !isChartExColumn && showsCategoryLabels
         ? categoryLabelReachPx(ctx, chart, cats, catsNumeric, catAxFontPx, w) : undefined;
-    const hangs = turnedLabels && turnedLabelHangs(ctx, chart, cats, catsNumeric, catAxFontPx, w, {
-      above: categoryLabelsAbove, maxWidthPx: turnedLabels.maxWidthPx, planDates,
+    const hangs = turnedLabels && turnedLabelHangs(ctx, chart, cats, catsNumeric, catAxFontPx, {
+      above: categoryLabelsAbove, maxWidthPx: turnedLabels.maxWidthPx, datePlans: turnedLabels.datePlans,
     });
     // A value-axis tick label with authored breaks (a number format containing a
     // line feed) is a block of lines. On a vertical axis the block is centred on

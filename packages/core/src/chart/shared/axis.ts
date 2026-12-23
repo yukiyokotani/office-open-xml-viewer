@@ -341,6 +341,14 @@ export function categoryLabelReachPx(
   );
 }
 
+type TurnedDateTicks = readonly { serial: number; labelFraction: number }[];
+
+function dateTickText(chart: ChartModel, serial: number): string {
+  return formatCategoryLabel(
+    String(serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), true, chart.regionalFormat,
+  );
+}
+
 function turnedCategoryLabels(
   chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
 ): string[] {
@@ -352,26 +360,19 @@ function turnedCategoryLabels(
 }
 
 /** How far turned labels reach to the left and right of their places on a
- *  horizontal axis (0 to 1) of a chart `w` px wide; see {@link drawRotatedCatLabel}. */
+ *  horizontal axis (0 to 1); see {@link drawRotatedCatLabel}. */
 export function turnedLabelHangs(
   ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
-  fontPx: number, w: number,
-  { above, maxWidthPx, planDates }: {
-    above: boolean; maxWidthPx: number;
-    planDates: (axisPx: number) => { majorTicks: readonly { serial: number; labelFraction: number }[] } | null;
-  },
+  fontPx: number,
+  { above, maxWidthPx, datePlans }: { above: boolean; maxWidthPx: number; datePlans: readonly TurnedDateTicks[] },
 ): TurnedLabelHang[] {
   const angle = catLabelRotationRad(chart);
   if (angle === 0) return [];
-  // Dates have about one length, so the outer ones decide. An automatic interval
-  // follows from the length of the axis, not known yet: these cover the usual ones.
-  const plans = chart.catAxisIsDate === true ? [0.6, 0.7, 0.8, 0.9].map(share => planDates(share * w)?.majorTicks ?? []) : [];
-  const dates = plans.some(ticks => ticks.length > 0)
-    ? plans.flatMap(ticks => ticks.filter((_, index) => index === 0 || index === ticks.length - 1)) : null;
+  // Dates have about one length, so the outer ones decide.
+  const dates = datePlans.length > 0
+    ? datePlans.flatMap(ticks => ticks.filter((_, index) => index === 0 || index === ticks.length - 1)) : null;
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
-  const texts = dates ? dates.map(tick => formatCategoryLabel(
-    String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), true, chart.regionalFormat,
-  )) : turnedCategoryLabels(chart, categories, numeric);
+  const texts = dates ? dates.map(tick => dateTickText(chart, tick.serial)) : turnedCategoryLabels(chart, categories, numeric);
   const slots = categorySlots(chart, categories.length);
   const toRight = turnedLabelStartsAtTick(angle, above);
   return tickLabelWidthsPx(ctx, chart, 'cat', fontPx, texts).map((width, index) => {
@@ -390,23 +391,32 @@ export function turnedLabelHangs(
  *  Word gives labels turned by -90° their whole length, PowerPoint does the same
  *  for either sign (control chart-2332-turned). `heightPx` is the plot and its
  *  labels, `w` the chart width. `extraPx` is the room beyond a flat line:
- *  PowerPoint keeps the value steps of the plot without it (same control). */
+ *  PowerPoint keeps the value steps of the plot without it (same control, except
+ *  below an axis title, where it has finer steps yet). `datePlans` are the ticks
+ *  of a date axis: an automatic interval follows from the length of the axis, not
+ *  known yet, so they cover the usual ones. */
 export function categoryLabelDepth(
   ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
   fontPx: number, lineH: number, heightPx: number, w: number,
-): { depth: number; maxWidthPx: number; extraPx: number } {
+  planDates: (axisPx: number) => { majorTicks: TurnedDateTicks } | null,
+): { depth: number; maxWidthPx: number; extraPx: number; datePlans: TurnedDateTicks[] } {
   const angle = Math.abs(catLabelRotationRad(chart));
-  if (!(angle > 0)) return { depth: lineH, maxWidthPx: Infinity, extraPx: 0 };
+  if (!(angle > 0)) return { depth: lineH, maxWidthPx: Infinity, extraPx: 0, datePlans: [] };
   // PowerPoint shortens a label whose middle line takes more than about 0.4 of
-  // the height (names kept and cut at 45 degrees with 7 and 14 pt leave 0.48 to
-  // 0.63 of a line). Unmeasured library policy: 0.3 of the width at flat angles.
+  // the height. That gives its texts at 45 degrees with 7 pt; with 14 pt it cuts
+  // up to two letters more. Unmeasured library policy: 0.3 of the width at flat
+  // angles.
   const maxWidthPx = Math.max(0, Math.min(
     (heightPx * 0.4 - Math.cos(angle) * lineH / 2) / Math.sin(angle), w * 0.3 / Math.cos(angle),
   ));
-  const labels = turnedCategoryLabels(chart, categories, numeric);
+  const datePlans = chart.catAxisIsDate === true
+    ? [0.6, 0.7, 0.8, 0.9].map(share => planDates(share * w)?.majorTicks ?? []).filter(ticks => ticks.length > 0) : [];
+  const labels = datePlans.length > 0
+    ? [...new Set(datePlans.flatMap(ticks => ticks.map(tick => tick.serial)))].map(serial => dateTickText(chart, serial))
+    : turnedCategoryLabels(chart, categories, numeric);
   const length = tickLabelWidthsPx(ctx, chart, 'cat', fontPx, labels).reduce((a, b) => Math.max(a, b), 0);
   const depth = Math.sin(angle) * Math.min(length, maxWidthPx) + Math.cos(angle) * lineH;
-  return { depth, maxWidthPx, extraPx: Math.max(0, depth - lineH) };
+  return { depth, maxWidthPx, extraPx: Math.max(0, depth - lineH), datePlans };
 }
 
 /** The title of one axis. */
