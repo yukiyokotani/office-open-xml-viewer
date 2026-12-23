@@ -18,7 +18,7 @@ const edges = (names, sz, space) => `<w:pBdr>${names.map((name) =>
   `<w:${name} w:val="single" w:sz="${sz}" w:space="${space}" w:color="C00000"/>`).join('')}</w:pBdr>`;
 const FOUR = ['top', 'left', 'bottom', 'right'];
 const raw = (xml) => ({ kind: 'raw', height: NaN, xml });
-const caption = (text) => raw(p('<w:keepNext/><w:spacing w:before="200" w:after="80"/>', r(text, '<w:b/>')));
+const caption = (text) => raw(p('<w:keepNext/><w:spacing w:before="240" w:after="0"/>', r(text, '<w:b/>')));
 
 const RULES = [...FOUR, 'insideH', 'insideV'].map((side) =>
   `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="808080"/>`).join('');
