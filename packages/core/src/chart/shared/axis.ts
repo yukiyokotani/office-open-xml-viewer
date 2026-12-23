@@ -188,9 +188,13 @@ export function axisLabelAscentPx(
  *    length.
  *  - An axis title takes `title` and its lines, which stand `titleEdge` from the
  *    edge. */
-const OFFICE_AXIS_PT = {
+export const OFFICE_AXIS_PT = {
   edge: 6.1, rule: 0.5, margin: 11, labelRise: 5, title: 9, titleEdge: 12.3, titleMargin: 5,
 } as const;
+
+/** Points between the labels of one axis and the rule of a second axis outside
+ *  them (Word control exports of horizontal bars on two axis pairs). */
+export const AXIS_PAIR_PITCH_PT = 1;
 
 /** Distance from the axis rule to the font box of its tick labels. ChartEx
  *  charts, without a `box`, keep `chartExGapPx`. */
@@ -1568,6 +1572,8 @@ export function drawAxisTitles(
   oppositeValueTitleEdge?: number,
   // Classic 2-D charts; the titles then stand as Office places them.
   extents?: AxisTitleExtents,
+  // The same limit for the category title of horizontal bars at the right.
+  oppositeCategoryTitleEdge?: number,
 ): void {
   const drawPrimaryTitle = (
     text: string,
@@ -1658,6 +1664,7 @@ export function drawAxisTitles(
       chart.catAxisTitleStyle,
       chart.catAxisTitleFontSizeHpt,
       extents?.cat,
+      oppositeCategoryTitleEdge,
     );
   }
 }

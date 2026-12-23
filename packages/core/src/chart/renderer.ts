@@ -54,7 +54,7 @@ import { MAX_CANVAS_MARKER_PAINT_COMPONENTS, MAX_CANVAS_LABEL_PAINT_COMPONENTS }
 import { classicMarkerPaintWorkCount, classicThreeDWorkCount, rejectOversizedCanvasChart } from './shared/resource.js';
 import { chartLabelPaintWorkCount } from './shared/data-labels.js';
 import { drawChartTextBoxes, CHART_SPACE_CORNER_RADIUS_PT, chartSpaceRoundedPath } from './shared/frame.js';
-import { renderBarChart } from './families/bar.js';
+import { renderBarChart, renderHorizontalBarPairs } from './families/bar.js';
 import { renderLineChart } from './families/line.js';
 import { renderStockChart } from './families/stock.js';
 import { renderSurfaceChart } from './families/surface.js';
@@ -97,6 +97,7 @@ const groupedFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
   'bar-combo': barFamily,
   'line-groups': renderLineChart,
   'area-groups': renderAreaChart,
+  'bar-pair': renderHorizontalBarPairs,
   'mixed-bar': (ctx, chart, rect, ptToPx, rotation) =>
     renderBarChart(ctx, chart, rect, ptToPx, { mixed: true }, rotation),
   'mixed-area': (ctx, chart, rect, ptToPx, rotation) =>
