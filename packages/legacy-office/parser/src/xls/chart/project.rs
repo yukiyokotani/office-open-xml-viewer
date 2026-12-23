@@ -6,8 +6,8 @@
 //! ordinary automatic series colors.
 use super::reader::{Cached, Format, GroupKind, NumberFormat, RawChart};
 use ooxml_common::chart::{
-    builtin_number_format_code, ChartAxisNumberFormat, ChartDataLabelOverride, ChartModel,
-    ChartPlotGroup, ChartSeries, ChartThreeD, ChartThreeDSeriesAxis,
+    builtin_number_format_code, vary_pattern_set, ChartAxisNumberFormat, ChartDataLabelOverride,
+    ChartModel, ChartPlotGroup, ChartSeries, ChartThreeD, ChartThreeDSeriesAxis,
 };
 use ooxml_common::color::{parse_color_node, ThemeResolver, TintMode};
 
@@ -162,11 +162,13 @@ impl Palette<'_> {
             .or_else(|| values.filter(|_| !percent).map(str::to_owned))
     }
 
-    /// Theme accentN for an automatic series or varied point (N = i mod 6 + 1).
-    fn accent(&self, index: usize) -> Option<String> {
-        self.theme[4 + index % 6]
-            .as_deref()
-            .map(|hex| hex.trim_start_matches('#').to_uppercase())
+    /// Color of automatic object `index` of `count`: theme accentN (N = i mod 6 + 1),
+    /// darker or lighter in each set of six as in the numeric chart styles.
+    fn accent(&self, index: usize, count: usize) -> Option<String> {
+        self.theme[4 + index % 6].as_deref().map(|hex| {
+            let accent = hex.trim_start_matches('#').to_uppercase();
+            vary_pattern_set(&accent, index, count, TintMode::PowerPointLinear)
+        })
     }
 }
 
@@ -571,6 +573,11 @@ pub(crate) fn project_bounded(
     }
     let mut series_models = Vec::new();
     let mut axis_formats_resolved = false;
+    let automatic_colors = raw
+        .series
+        .iter()
+        .rposition(|series| !series.trend_or_error)
+        .map_or(0, |last| last + 1);
     for (index, series) in raw.series.iter().enumerate() {
         if series.trend_or_error {
             continue;
@@ -787,7 +794,7 @@ pub(crate) fn project_bounded(
         // Automatic series formatting uses the theme accents in series order,
         // matching the XLSX parser's automatic series color.
         if model_series.color.is_none() && !group.varied_colors {
-            model_series.color = palette.accent(index);
+            model_series.color = palette.accent(index, automatic_colors);
         }
         if let Some(marker) = series
             .series_format
@@ -889,7 +896,12 @@ pub(crate) fn project_bounded(
                         .point_formats
                         .get(&(point as u16))
                         .and_then(|format| paint(format, palette).fill)
-                        .or_else(|| group.varied_colors.then(|| palette.accent(point)).flatten())
+                        .or_else(|| {
+                            group
+                                .varied_colors
+                                .then(|| palette.accent(point, points))
+                                .flatten()
+                        })
                 })
                 .collect::<Vec<_>>();
             if colors.iter().any(Option::is_some) {

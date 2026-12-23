@@ -382,6 +382,25 @@ fn shape_xml_is_used_only_when_its_checksum_matches_the_biff_formats() {
 }
 
 #[test]
+fn automatic_series_colors_vary_by_the_number_of_series() {
+    let mut data = checksum::line_properties(&line_format(0, 0, 8))
+        .unwrap()
+        .to_vec();
+    let area = area_format(0, 10);
+    data.extend(checksum::interior_properties(&area, &area).unwrap());
+    let owned = bar_chart(true, Some((checksum::crc(&data), "")));
+    let mut raw = read(&as_records(&owned)).unwrap();
+    let series = raw.series[0].clone();
+    // An Excel export of 8 series: 24 % darker, then 23 % lighter.
+    for (count, first, last) in [(5, "4472C4", None), (7, "3B64AD", Some("8FA2D4"))] {
+        raw.series = vec![series.clone(); count];
+        let model = project(&raw, &palette(), &|_| None).unwrap();
+        assert_eq!(model.series[0].color.as_deref(), Some(first));
+        assert_eq!(model.series[count - 1].color.as_deref(), last);
+    }
+}
+
+#[test]
 fn a_maximal_shape_xml_length_leaves_the_biff_formats() {
     let mut data = checksum::line_properties(&line_format(0, 0, 8))
         .unwrap()
