@@ -916,7 +916,8 @@ function* paintBarChart(
     () => ({ style: chart.scatterStyle ?? 'marker', isBubble: false }),
     scatterLogBases,
   );
-  if (sec) secondaryCurveValues.push(...scatterPoints.y);
+  // One by one: a cache can hold more values than a call takes arguments.
+  if (sec) for (const value of scatterPoints.y) secondaryCurveValues.push(value);
   const scatterOwnsSecondary = chart.series.every(series => !isSecondarySeries(series) || seriesKind(series) === 'scatter');
   const planSecondaryScale = (plotHeight: number) => computeSecondaryAxis(
     sec,
