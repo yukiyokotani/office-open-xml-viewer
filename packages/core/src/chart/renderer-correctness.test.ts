@@ -17264,19 +17264,25 @@ describe('CH8 — pie / doughnut geometry', () => {
     expect(texts).toEqual(expect.arrayContaining(['Alpha', '30%']));
   });
 
-  it('draws the labels of a doughnut that are wider or higher than its ring', () => {
-    // Office centers them on the ring; `c:dLblPos` does not exist here.
+  it.each([[undefined], [91440]])('draws the labels of a doughnut that are wider or higher than its ring, inset %s', (inset) => {
+    // Office centers them on the ring, wrapped at a fifth of the chart's width;
+    // `c:dLblPos` does not exist here.
     const rec = ringRecordingCtx();
+    const rect = { x: 0, y: 0, w: 600, h: 300 };
     renderChart(rec.ctx, pieModel({
       chartType: 'doughnut', holeSize: 90,
       series: [series({
-        name: 'S', categories: ['A long category name', 'Beta'], values: [30, 45],
-        seriesDataLabels: { showVal: false, showCatName: true, showSerName: false, showPercent: true },
+        name: 'S', categories: ['A category with a long name', 'Beta'], values: [30, 45],
+        seriesDataLabels: {
+          showVal: false, showCatName: true, showSerName: false, showPercent: true,
+          ...(inset ? { textBodyAuthored: true, textLInsEmu: inset, textRInsEmu: inset } : {}),
+        },
       })],
-    }), RECT, 1);
-    expect(rec.fontTexts.map(t => t.text)).toEqual(
-      expect.arrayContaining(['A long category name', '40%', 'Beta', '60%']),
-    );
+    }), rect, 1);
+    const lines = rec.fontTexts.map(t => t.text.trim());
+    expect(lines).toEqual(expect.arrayContaining(['40%', 'Beta', '60%']));
+    expect(lines).not.toContain('A category with a long name');
+    expect(lines.join(' ')).toContain('A category with a long name');
   });
 
   it('rich pie dLbls honor the authored separator and value-cache format', () => {

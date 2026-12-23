@@ -715,8 +715,15 @@ function drawPieRichLabels(
       ? outerR - innerR - sizePx
       : outerR - sizePx;
     if (pos !== 'ctr' && (!(tangentialCapacity > 0) || !(radialCapacity > 0))) continue;
+    // Office wraps the text of a doughnut label at a fifth of the chart's width,
+    // less 3 pt on each side, whatever the width of the ring (29 charts of 160 to
+    // 432 pt). The drawing takes the insets off again.
+    const insets = dataLabelInsets(textStyle, ptToPx);
+    const ringLabelW = Math.max(0, chartW / 5 - 6 * ptToPx) + insets.left + insets.right;
     const sliceBounds = pos === 'ctr'
-      ? { x: plotX, y: plotY, w: plotW, h: plotH }
+      ? innerR > 0.01
+        ? { x: lx2 - ringLabelW / 2, y: plotY, w: ringLabelW, h: plotH }
+        : { x: plotX, y: plotY, w: plotW, h: plotH }
       : dataLabelRectIntersection(
         {
           x: lx2 - tangentialCapacity / 2,
