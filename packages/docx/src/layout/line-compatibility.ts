@@ -296,6 +296,20 @@ export const WORD_UNRECORDED_FACE_LINE_CLASS = defineCompatibilityRule({
   description: 'ECMA-376 §17.8.3 describes the font table as information for finding and substituting a font and gives it no part in line height. Word sizes a line from the face it draws, whatever the font table says: 1.3 x usWinAscent + usWinDescent for a face with an OS/2 Far East code page (ulCodePageRange1 bits 17-20), else the hhea ascender, descender and line gap; the largest face of a line counts, and a line grid rounds it up to whole cells. Evidence: 36 synthetic documents, 13392 paragraph pairs at 10.5, 11 and 14 pt in compatibility modes 14 and 15, without a line grid and on 14 and 18 pt grids, with the face named for East Asian text, for Latin text, for both, by a style and through the theme. Each set was written with the full font record, charset only, a record without charset, no record, no font table part, and a record of the opposite class; the line height differs between them by at most 0.2 pt (PDF rounding). MS Mincho, Yu Mincho, Meiryo, Malgun Gothic and SimSun stay at 1.3 x their usWin sum and Arial at its hhea line in all six. SimSun-ExtB, which has the code-page bit and neither kana nor Han, takes 1.3 as well, so Word reads the code pages, not the glyphs. The record only selects the substitute of a missing face. Application here: a record that states a class is used as is (producers write it from the face; in the documents examined it disagreed with the face in five of about 3300, all with an all-Latin record); a record that states none leaves the class to the installed face. No web API shows its code pages, so the class is Far East when the authored family itself draws kana, Han or Hangul (core nativeFamilyDrawsFarEast; 450 of 458 families installed on macOS agree with their code pages). A fallback that paints for a missing authored family does not lend it a class. Not covered: faces a page registers without readable tables, useFELayout, and the missing-face substitutes.',
 });
 
+/** ECMA-376 §17.3.2.26 gives U+3000 the East Asian font of its run and does
+ * not say whether a space takes part in the height of its line. */
+export const WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT = defineCompatibilityRule({
+  id: 'word-ideographic-space-line-height',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'blk-0898-u3000',
+    application: 'Microsoft Word',
+    version: '16.0.20527.20088',
+    platform: 'Windows',
+  },
+  description: 'An ideographic space (U+3000) adds nothing to the height of a line of Latin text, whatever the line of its East Asian face: 12pt Times New Roman words with U+3000 in MS Mincho between them, or at the end of the line, stay 13.8pt apart, where a line of MS Mincho text is 15.6pt. Windows Word controls (blk-0898-u3000 and justify-1934 sets, 12pt throughout, single spacing, no line grid): compatibility modes unset, 11, 12, 14 and 15 agree, on wrapped and on last lines, justified, left, centred and right-aligned, underlined, highlighted and plain. Library scope: the space gives way to text of its own size or larger only, in either order; a space larger than all other text of its line and a line of ideographic spaces and tabs alone keep the line of the space, which was not measured. LibreOffice line boxes keep the portion\'s own box (LIBREOFFICE_FONT_LINE_BOX).',
+});
+
 export const LIBREOFFICE_FONT_LINE_BOX = defineCompatibilityRule({
   id: 'libreoffice-font-line-box',
   evidence: {

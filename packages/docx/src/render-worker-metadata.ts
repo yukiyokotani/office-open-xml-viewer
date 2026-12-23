@@ -3,6 +3,7 @@ import { collectLayoutSourceCommentRangesIfPresent, type CommentAnchorPlacement 
 import { isProvisionalLayout } from './review-projection.js';
 import { textRunsForPage } from './text-run-projection.js';
 import { normalizeLayoutOptions } from './layout/options.js';
+import { layoutViewSource } from './layout/final-view-source.js';
 import { layoutSourceStoreOf } from './layout/runtime-state.js';
 import {
   reviewProjectionIndexForDocument,
@@ -20,10 +21,11 @@ export type RenderWorkerReviewIndexInput = Pick<DocumentMeta, 'comments' | 'revi
  * runtime view switching both delegate here. */
 export function projectRenderWorkerLayoutMeta(
   layout: DeepReadonly<DocumentLayout>,
-  source: LayoutSourceStore,
+  documentSource: LayoutSourceStore,
   review: RenderWorkerReviewIndexInput,
   options: Readonly<{ provisional?: boolean }> = {},
 ): DocumentLayoutMeta {
+  const source = layoutViewSource(layout, documentSource);
   const hasComments = review.comments.length > 0;
   const hasRevisions = review.revisions.length > 0;
   const reviewIndex = hasComments || hasRevisions
