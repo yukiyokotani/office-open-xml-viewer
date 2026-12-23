@@ -154,6 +154,9 @@ export interface BodyTableAcquisitionInput {
   /** Whether the block before the table in source order is a keepNext
    * paragraph (§17.3.1.15), which the paginator keeps with the table. */
   readonly followsKeepWithNext?: boolean;
+  /** The fragment starts a column that is no shorter than the next page's:
+   * rows kept together gain nothing there (WORD_KEEP_NEXT_ROW). */
+  readonly startsFullRegion?: true;
   /** WORD_KEEP_NEXT_ROW: the fragment ends before this row. */
   readonly breakBeforeRowIndex?: number;
   /** Whether no further column of the page follows the current one. */

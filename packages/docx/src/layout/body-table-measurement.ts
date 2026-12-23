@@ -58,6 +58,7 @@ import {
   startTableFragmentCursor,
   takeTableFragment,
   keptRowsStart,
+  rowKeptWithNext,
   withRepeatedHeaderPages,
   type PageDependentTableBlockRequest,
   type TableFragmentContext,
@@ -343,7 +344,7 @@ export function measureBodyTableEntry(
   return Object.freeze({
     layout: fragment,
     ...inFlowFragmentCharge(result, fragment),
-    ...keptTableEnd(retained.input, cursor, result.nextCursor),
+    ...keptTableEnd(retained, cursor, result.nextCursor),
     nextCursor: result.nextCursor
       ? Object.freeze({ kind: 'table' as const, cursor: result.nextCursor })
       : null,
@@ -1915,7 +1916,7 @@ function wordTableRowPolicies(
 function inFlowTableRowRules(
   state: BodyTableMeasurementContext['state'],
   request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage' | 'freshPageBlockExtentPt' | 'pageHasContent'
-    | 'followsKeepWithNext' | 'breakBeforeRowIndex'>,
+    | 'followsKeepWithNext' | 'startsFullRegion' | 'breakBeforeRowIndex'>,
 ): Pick<TableFragmentContext, 'clipsOverBandTrack' | 'clipsNestedOverBandTrack' | 'pageBandBoundPt' | 'keepNextRows' | 'breakBeforeRowIndex'
   | 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
   return {
@@ -1926,7 +1927,7 @@ function inFlowTableRowRules(
     // start (TableFragmentContext.clipsNestedOverBandTrack).
     clipsNestedOverBandTrack: true,
     // The paragraph kept with the table has moved with its rows already.
-    keepNextRows: { movesTable: request.pageHasContent === true && !request.followsKeepWithNext },
+    keepNextRows: { movesTable: request.pageHasContent === true && !request.followsKeepWithNext && !request.startsFullRegion },
     ...(request.breakBeforeRowIndex === undefined ? {} : { breakBeforeRowIndex: request.breakBeforeRowIndex }),
     ...wordTableRowPolicies(state.layoutSettings.compat, request),
     // No page of the section offers a body band taller than its margins
@@ -2245,7 +2246,7 @@ export function keptTableLead(
   return taken.kind === 'fragment'
     ? {
         leadContentExtentPt: taken.fragment.rows[0]?.advancePt ?? 0,
-        ...(!taken.result.nextCursor && retained.input.rows.every((row) => row.keepNext) ? { keptWithNextBlock: true } : {}),
+        ...(!taken.result.nextCursor && retained.input.rows.every((_, index) => rowKeptWithNext(retained, index)) ? { keptWithNextBlock: true } : {}),
       }
     : { leadContentExtentPt: 0, startsFreshRegion: true };
 }
@@ -2259,10 +2260,11 @@ function deferredCellFootnote(
 
 /** WORD_KEEP_NEXT_ROW at the end of a table. */
 function keptTableEnd(
-  { rows }: TableLayoutInput, from: ReturnType<typeof startTableFragmentCursor>, next: unknown,
+  source: RetainedTableAcquisition, from: ReturnType<typeof startTableFragmentCursor>, next: unknown,
 ): Pick<AcquiredTableBlock, 'keptRowsStartIndex'> {
-  if (next || !rows.at(-1)?.keepNext) return {};
-  const start = keptRowsStart(rows, from.rowIndex, rows.length - 1);
+  const last = source.input.rows.length - 1;
+  if (next || !rowKeptWithNext(source, last)) return {};
+  const start = keptRowsStart(source, from.rowIndex, last);
   // Rows that started on an earlier page stay.
   return start > from.rowIndex || (start === 0 && from.rowFragmentIndex === 0) ? { keptRowsStartIndex: start } : {};
 }
@@ -2577,7 +2579,7 @@ function measureAdjacentGroupAt(
     // Clipped for an authored track as one table is (inFlowFragmentCharge).
     ...deferredCellFootnote(result),
     ...minimumRowExtent(result),
-    ...keptTableEnd(combined.input, cursor, result.nextCursor),
+    ...keptTableEnd(combined, cursor, result.nextCursor),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }

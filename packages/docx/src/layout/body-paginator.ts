@@ -5601,6 +5601,8 @@ function* paginateBodyPassSteps(
         const pageStoryTableIds = openedStoryTables.get(state.flow.pageIndex)?.map(({ id }) => id);
         const storyTableKey = `${location.flowDomainId}:${fragmentStartKey}`;
         const fittedToStoryTables = storyTableFit?.key === storyTableKey ? storyTableFit : undefined;
+        const startsFullRegion = state.flow.cursorBlockPt <= state.flow.regionStartBlockPt + 1e-6
+          && activeBlockEndPt(state) - state.flow.cursorBlockPt + 1e-6 >= freshPageExtent(state);
         const nextBlockStartsBelow = (table: AcquiredTableBlock): boolean => {
           let at = entryIndex + 1;
           while (input.sequence[at]?.kind === 'consume-source') at += 1;
@@ -5652,6 +5654,7 @@ function* paginateBodyPassSteps(
               ...(fittedToStoryTables?.fit ? { fit: fittedToStoryTables.fit } : {}),
             } } : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
+            ...(startsFullRegion ? { startsFullRegion } : {}),
             lastColumnOfPage: inLastColumn(state),
             flowRegionStartBlockPt: state.flow.regionStartBlockPt,
             ...(pageHasSeveralColumns(state) ? { multiColumnPage: true as const } : {}),
@@ -5663,7 +5666,7 @@ function* paginateBodyPassSteps(
           const acquired = measureAt(availableBlockExtentPt, freshPageBlockExtentPt);
           const start = acquired.keptRowsStartIndex;
           // WORD_KEEP_NEXT_ROW: the last rows go to the next page with a block that starts there.
-          if (start === undefined || (start === 0 && (!state.flow.pageHasContent || followsKeepWithNext))
+          if (start === undefined || (start === 0 && (!state.flow.pageHasContent || followsKeepWithNext || startsFullRegion))
             || nextBlockStartsBelow(acquired)) return acquired;
           return start > 0 ? measureAt(availableBlockExtentPt, freshPageBlockExtentPt, start)
             : Object.freeze({ layout: acquired.layout, blockExtentPt: 0, nextCursor: null, requiresFreshFlowRegion: true });

@@ -3366,10 +3366,17 @@ export function withRepeatedHeaderPages(
   return Object.freeze({ ...next, headerPages });
 }
 
+/** WORD_KEEP_NEXT_ROW. Rows that refer to a footnote are not measured: their
+ * page is decided with the note. */
+export function rowKeptWithNext(source: RetainedTableAcquisition, index: number): boolean {
+  const row = source.input.rows[index];
+  return row?.keepNext === true && !rowRefersToFootnote(source, row);
+}
+
 /** The first of the rows kept together that end with row `last`. */
-export function keptRowsStart(rows: TableLayoutInput['rows'], from: number, last: number): number {
+export function keptRowsStart(source: RetainedTableAcquisition, from: number, last: number): number {
   let start = last;
-  while (start > from && rows[start - 1]!.keepNext) start -= 1;
+  while (start > from && rowKeptWithNext(source, start - 1)) start -= 1;
   return start;
 }
 
@@ -3382,12 +3389,11 @@ function takeKeptTableFragment(
   context: TableFragmentContext,
 ): TableFragmentResult {
   const result = takeTableFragmentOnPage(source, cursor, context);
-  const { rows } = source.input;
   const next = result.nextCursor;
   if (!context.keepNextRows || !result.fragment || !next) return result;
   const last = next.rowFragmentIndex > 0 ? next.rowIndex : next.rowIndex - 1;
-  if (last < cursor.rowIndex || !rows[last]?.keepNext) return result;
-  const start = keptRowsStart(rows, cursor.rowIndex, last);
+  if (last < cursor.rowIndex || !rowKeptWithNext(source, last)) return result;
+  const start = keptRowsStart(source, cursor.rowIndex, last);
   if (start > cursor.rowIndex) {
     return takeTableFragmentOnPage(source, cursor, Object.freeze({ ...context, breakBeforeRowIndex: start }));
   }

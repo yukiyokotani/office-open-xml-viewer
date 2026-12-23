@@ -141,6 +141,17 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
       expect(rows(40, row([[kept('a1'), ...paras('b', 24)]]), next)).toEqual(['p16', 'a1,b19', 'b5,n2']);
     });
 
+    it('does not move rows from the top of a column for the note of the next row', () => {
+      const noteRef = run('', { noteRef: { kind: 'footnote', id: 'n1' }, vertAlign: 'super' });
+      const notes = [{ id: 'n1', text: '', content: paras('f', 4) }];
+      const rows = table(row([[kept('a')]], 90, true), row([[kept('b'), ...paras('c', 3), para('d', [noteRef])]], 80), row([paras('e', 9)]));
+      const section = { columns: { count: 2, spacePt: 20, equalWidth: true, cols: [] } };
+      const { pages } = layout([...paras('p', 12), rows, para('z')], 12, notes, { allowFootnoteContinuation: true }, section);
+      const texts = pages.flatMap((page) => page.layers.body.flatMap((node) => textOf(node as Block))).filter((text) => text !== 'a');
+      expect(texts).toEqual([...paras('p', 12).map((_, index) => `p${index + 1}`), 'b', 'c1', 'c2', 'c3', 'd1',
+        ...Array.from({ length: 9 }, (_, index) => `e${index + 1}`), 'z']);
+    });
+
     it('moves the last rows, and the heading above them, with the text after the table', () => {
       const last = table(row([[para('o')]]), row([[kept('a'), ...paras('b', 2)]]));
       expect(starts([...paras('p', 16), last, para('z')])).toEqual(['p16,o1', 'a1,b2,z1']);
