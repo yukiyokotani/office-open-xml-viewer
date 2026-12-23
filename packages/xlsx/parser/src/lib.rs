@@ -9664,12 +9664,14 @@ mod rb7_partial_degradation_tests {
         )
     }
 
-    /// The font, the shared string and the reported failure of a workbook with
-    /// these parts and additional relationships.
+    /// The font, the shared string and the reported failure of a workbook.
+    type StylesAndStrings = (Option<String>, Option<String>, Option<String>);
+
+    /// Opens a workbook with these parts and additional relationships.
     fn styles_and_strings(
         relationships: &str,
         parts: &[(&str, String)],
-    ) -> Result<(Option<String>, Option<String>, Option<String>), String> {
+    ) -> Result<StylesAndStrings, String> {
         let workbook = workbook_json(&build_workbook(relationships, parts))?;
         let text = |value: &serde_json::Value| value.as_str().map(str::to_owned);
         Ok((
