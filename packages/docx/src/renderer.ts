@@ -5,7 +5,7 @@ import type { LayoutServices, MathRenderer } from './layout/types.js';
 import type { ChartThreeDRenderer, ChartRegionMapRenderer, ChartExRenderer, ImageResourceOptions, TiffRenderer, SvgBlobDecoder } from '@silurus/ooxml-core';
 export type { DocxTextRunInfo } from './types';
 import { bodyMathOccurrences } from './layout/resources.js';
-import { paintResourceRegistryOf, privateResourceLookupOf, textAdvanceLookupOf, vertAliasSessionOf } from './layout/runtime-state.js';
+import { layoutViewServices, paintResourceRegistryOf, privateResourceLookupOf, textAdvanceLookupOf, vertAliasSessionOf } from './layout/runtime-state.js';
 import { selectDocumentLayoutPage, withErrorPlaceholderPage } from './layout/document-layout-variants.js';
 import type { WireErrorPlaceholder } from './layout/error-page.js';
 import { rasterPaintOccurrencesForPage } from './layout/text-index.js';
@@ -111,7 +111,7 @@ function normalizeRenderOptions(
     throw new DocxCallerInputError('DOCX paint requires a canvas target');
   }
   const validatedTargetContext = acquireDocumentCanvasTargetContext(canvas, options.callerOwnedCanvasTarget !== false);
-  const services = options.layoutServices ?? createLayoutServices(
+  const documentServices = options.layoutServices ?? createLayoutServices(
     source,
     source.fatalParse === null ? {
       measureContext: validatedTargetContext as
@@ -120,21 +120,23 @@ function normalizeRenderOptions(
         | null,
     } : {},
   );
-  const retainedSource = layoutSourceStoreOf(services);
+  const retainedSource = layoutSourceStoreOf(documentServices);
   if (retainedSource && retainedSource !== source) {
     throw new Error('Layout services belong to a different document source');
   }
   const defaultCurrentDateMs = options.defaultCurrentDateMs ?? Date.now();
   ensureDocumentLayoutVariants(
-    services,
+    documentServices,
     defaultCurrentDateMs,
     () => source,
   );
-  const selection = withErrorPlaceholderPage(services, selectDocumentLayoutPage(services, {
+  const selection = withErrorPlaceholderPage(documentServices, selectDocumentLayoutPage(documentServices, {
     currentDate: options.currentDate,
     defaultCurrentDateMs,
     showTrackedChanges: options.showTrackedChanges,
   }, pageIndex), options.errorPlaceholderText, pageIndex);
+  // Resource keys name sources of the view that is painted.
+  const services = layoutViewServices(documentServices, options.showTrackedChanges);
   const scale = canvasPageScale(selection.page, options.width);
   return {
     selection,
