@@ -144,6 +144,7 @@ fn no_decode(_: &[u8]) -> Option<super::super::styles::ChartFont> {
 
 fn palette() -> Palette<'static> {
     Palette {
+        date1904: false,
         format_record: &|ifmt| (ifmt == 164).then(|| "0.0\"x\"".into()),
         source_format: &|_| None,
         point_formats: &|_, _| Vec::new(),
@@ -1433,6 +1434,28 @@ fn category_axis_takes_its_direction_and_the_side_of_the_value_axis() {
     assert_eq!(project_flags(1 | 4, &date), (max_min(), None));
 }
 
+/// The CrtMlFrt that Excel writes after AxcExt: a token for each automatic
+/// unit, in between the format of the labels (tag 0x64).
+fn date_tokens(major: bool, minor: bool, base: bool) -> (u16, Vec<u8>) {
+    let double = |tag: u16| [u16s(&[3, tag, 0, 0]), 1f64.to_le_bytes().to_vec()].concat();
+    let mut chain = u16s(&[0, 4]);
+    for (tag, _) in [(0x53, major), (0x54, minor)].iter().filter(|(_, on)| *on) {
+        chain.extend(double(*tag));
+    }
+    if base {
+        chain.extend(u16s(&[6, 0x5f, 0x60]));
+    }
+    chain.extend(u16s(&[5, 0x64, 2, 0, 0x6d, 0x6d]));
+    if major {
+        chain.extend(u16s(&[6, 0x6a, 0x60]));
+    }
+    chain.extend(u16s(&[0, 0]));
+    let mut data = u16s(&[0x089e, 0, 0, 0, 0, 0]);
+    data.extend((chain.len() as u32).to_le_bytes());
+    data.extend(chain);
+    record(0x089e, data)
+}
+
 #[test]
 fn scatter_x_axis_takes_its_direction_and_the_side_of_the_y_axis() {
     for bubbles in [0, 1] {
@@ -1463,17 +1486,53 @@ fn scatter_x_axis_takes_its_direction_and_the_side_of_the_y_axis() {
 }
 
 #[test]
-fn date_axis_keeps_one_label_per_category() {
+fn a_date_axis_has_the_units_that_are_not_automatic() {
+    // catMin, catMax, catMajor, duMajor, catMinor, duMinor, duBase.
+    let ext = |fields: [u16; 7], flags: u16| {
+        record(0x1062, u16s(&[&fields[..], &[43_851, flags]].concat()))
+    };
     let range = record(0x1020, u16s(&[1, 2, 3, 1]));
-    // The all-automatic date axis Excel writes, then an authored interval.
-    for flags in [0xff, 0x53] {
-        let model = category_axis_model(&[range.clone(), axc_ext(2, flags)]);
+    let units = |records: &[(u16, Vec<u8>)]| {
+        let model = category_axis_model(&[std::slice::from_ref(&range), records].concat());
+        assert_eq!(model.cat_axis_is_date, Some(true));
         assert_eq!(model.cat_axis_tick_label_skip, None);
         assert_eq!(model.cat_axis_tick_mark_skip, None);
-        assert_eq!(model.cat_axis_is_date, None);
-        assert_eq!(model.cat_axis_format_code.as_deref(), Some("m/d/yy"));
         assert_eq!(model.categories, ["45000", "45001"]);
-    }
+        (
+            model
+                .cat_axis_major_unit
+                .zip(model.cat_axis_major_time_unit),
+            model
+                .cat_axis_minor_unit
+                .zip(model.cat_axis_minor_time_unit),
+            model.cat_axis_base_time_unit,
+            (model.cat_axis_min, model.cat_axis_max),
+        )
+    };
+    let step = |count, unit: &str| Some((count, unit.to_string()));
+    let none = (None, None);
+    // Excel writes the same AxcExt for an automatic interval of 7 days and for
+    // a fixed one; the tokens differ.
+    let weekly = [43_851, 43_950, 7, 0, 1, 0, 0];
+    let automatic = units(&[ext(weekly, 0xd3), date_tokens(true, true, true)]);
+    assert_eq!(automatic, (None, None, None, none));
+    let fixed = units(&[ext(weekly, 0xd3), date_tokens(false, true, true)]);
+    assert_eq!(fixed, (step(7.0, "days"), None, None, none));
+    // The flags count where a writer sets them.
+    assert_eq!(units(&[ext(weekly, 0xff)]), (None, None, None, none));
+    let both = units(&[ext([0, 0, 1, 1, 7, 0, 0], 0xd3)]);
+    let days = Some("days".to_string());
+    assert_eq!(both, (step(1.0, "months"), step(7.0, "days"), days, none));
+
+    // Fixed bounds count the base unit, days or months.
+    let tokens = date_tokens(true, true, true);
+    let bounds = (Some(43_862.0), Some(43_921.0));
+    let axis = units(&[ext([43_862, 43_921, 7, 0, 1, 0, 0], 0xd0), tokens]);
+    assert_eq!(axis, (None, None, None, bounds));
+    let tokens = date_tokens(true, true, false);
+    let bounds = (Some(43_831.0), Some(43_922.0));
+    let axis = units(&[ext([1440, 1443, 1, 1, 1, 1, 1], 0xd0), tokens]);
+    assert_eq!(axis, (None, None, Some("months".to_string()), bounds));
 }
 
 /// Office gives every label of a date axis the format of the source, and the

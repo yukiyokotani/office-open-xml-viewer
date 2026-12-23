@@ -341,6 +341,9 @@ fn with_context<R>(
     };
     let hides = |rgce: &[u8], row: bool, index: u16| cells.hides(rgce, row, index);
     let palette = Palette {
+        date1904: records
+            .iter()
+            .any(|r| r.kind == 0x0022 && r.data.starts_with(&[1, 0])),
         hides: &hides,
         format_record: &format_record,
         source_format: &source_format,

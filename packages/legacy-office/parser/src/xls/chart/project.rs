@@ -4,7 +4,9 @@
 //! ignores their rgb fields on load (MS-XLS 2.4.3 footnotes <23>/<24>).
 //! Automatic formatting is left unset so the shared renderer applies its
 //! ordinary automatic series colors.
-use super::reader::{solid_gel_fill, Cached, Format, Group, GroupKind, NumberFormat, RawChart};
+use super::reader::{
+    solid_gel_fill, Cached, DateUnits, Format, Group, GroupKind, NumberFormat, RawChart,
+};
 use ooxml_common::chart::{
     builtin_number_format_code, ChartAxisNumberFormat, ChartDataLabelOverride,
     ChartDecorationLineStyle, ChartLineGroupDecorations, ChartModel, ChartPlotGroup, ChartSeries,
@@ -24,6 +26,8 @@ pub(crate) struct Palette<'a> {
     pub icv: &'a dyn Fn(u16) -> Option<String>,
     /// Theme colors in clrScheme order: dk1, lt1, dk2, lt2, accent1-6, hlink, folHlink.
     pub theme: [Option<String>; 12],
+    /// Date1904 (2.4.77): the workbook counts its dates from 1904.
+    pub date1904: bool,
     /// The workbook's FORMAT record string for an IFmt.
     pub format_record: &'a dyn Fn(u16) -> Option<String>,
     /// IFmt of the first cell a BRAI reference (rgce) names, when the
@@ -424,10 +428,45 @@ fn line_group_decorations(
     })
 }
 
-/// The line of the value axis of a radar chart, which stands on every spoke. The shared renderer takes
-/// a value axis without a color for the automatic one of Office 2007 and later,
-/// which has no line. In BIFF that is an empty ShapePropsStream; an automatic
-/// LineFormat alone is a black line.
+/// A date axis (AxcExt.fDateAxis) as DrawingML has it. The renderer chooses the
+/// automatic units, which have no value here.
+fn date_axis_units(model: &mut ChartModel, dates: &DateUnits, date1904: bool) {
+    let name = |unit: u16| ["days", "months", "years"].get(usize::from(unit)).copied();
+    let step = |unit: Option<(u16, u16)>| {
+        let (count, unit) = unit.filter(|(count, _)| *count > 0)?;
+        Some((f64::from(count), name(unit)?.to_string()))
+    };
+    // The bounds count days or months. Excel stores January 2020 as the month
+    // 1440. No file shows how it counts years, or months of the 1904 system.
+    let bound = |value: Option<u16>| match dates.stored_base {
+        0 => value.map(f64::from),
+        1 if !date1904 => value.map(first_day_of_month),
+        _ => None,
+    };
+    (model.cat_axis_min, model.cat_axis_max) = (bound(dates.min), bound(dates.max));
+    model.cat_axis_is_date = Some(true);
+    model.cat_axis_base_time_unit = dates.base.and_then(name).map(str::to_owned);
+    (model.cat_axis_major_unit, model.cat_axis_major_time_unit) = step(dates.major).unzip();
+    (model.cat_axis_minor_unit, model.cat_axis_minor_time_unit) = step(dates.minor).unzip();
+}
+
+/// The serial of the first day of a month counted from January 1900.
+fn first_day_of_month(month: u16) -> f64 {
+    let (year, month) = (1900 + u32::from(month / 12), usize::from(month % 12));
+    // 1900 counts as a leap year in the serials of Excel.
+    let leap = |year: u32| {
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+            || year == 1900
+    };
+    let days = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334][month];
+    let before: u32 = (1900..year).map(|year| 365 + u32::from(leap(year))).sum();
+    f64::from(1 + before + days + u32::from(leap(year) && month > 1))
+}
+
+/// The line of the value axis of a radar chart, which stands on every spoke. The
+/// shared renderer takes a value axis without a color for the automatic one of
+/// Office 2007 and later, which has no line. In BIFF that is an empty
+/// ShapePropsStream; an automatic LineFormat alone is a black line.
 fn radar_axis(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>) {
     let mut axes = raw.axes.iter();
     if let Some(axis) = axes.find(|a| a.axis_group == 0 && a.kind == 1) {
@@ -912,9 +951,9 @@ pub(crate) fn project_bounded(
                 drop_general(ifmt.and_then(|ifmt| palette.format_code(ifmt)));
             model_series.cat_format_builtin_id = ifmt.map(u32::from);
             // The X values of a scatter chart are no category labels, and every
-            // label of a date axis (AxcExt.fDateAxis, which the model does not
-            // keep) has the format of the whole source. Where that is General no
-            // control shows the labels, and the cells keep their own formats.
+            // label of a date axis (AxcExt.fDateAxis) has the format of the whole
+            // source. Where that is General no control shows the labels, and the
+            // cells keep their own formats.
             let date_axis = model_series.cat_format_code.is_some()
                 && raw.axes.iter().any(|axis| {
                     axis.kind == 0 && axis.axis_group == group.axis_group && axis.date_axis
@@ -1296,13 +1335,8 @@ pub(crate) fn project_bounded(
         model.val_axis_crosses = axis.max_cross.then(|| "max".into());
         model.cat_axis_no_multi_level_labels = axis.no_multi_level.then_some(true);
     }
-    // As in DrawingML, only a category axis has label and tick mark skips. A date
-    // axis (AxcExt.fDateAxis) stays a category axis with one label per category,
-    // evenly spaced, and its AxcExt units and bounds are not projected: the
-    // bar, line and area renderers label a date axis at the ticks of
-    // `date-axis.ts` alone. That plan has none for an automatic interval, and
-    // none before the first date, so dates within one month at a monthly
-    // interval could lose every label.
+    // As in DrawingML, only a category axis has label and tick mark skips, and
+    // only a date axis has units and bounds in dates.
     if let Some(axis) = raw
         .axes
         .iter()
@@ -1310,6 +1344,8 @@ pub(crate) fn project_bounded(
     {
         model.cat_axis_tick_label_skip = axis.tick_label_skip.filter(|_| !axis.auto_label_skip);
         model.cat_axis_tick_mark_skip = axis.tick_mark_skip;
+    } else if let Some(axis) = raw.axes.iter().find(|a| a.kind == 0 && a.axis_group == 0) {
+        date_axis_units(&mut model, &axis.dates, palette.date1904);
     }
     // MS-XLS 2.4.327: authored Tick locations belong to their enclosing axis,
     // not to the chart or the other axis group. Preserve them in the existing
