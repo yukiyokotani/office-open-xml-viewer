@@ -896,7 +896,8 @@ describe('the paint of a piece that holds several runs', () => {
     // of a run that is a piece of its own do: not the lead of the next
     // cell, and every stroke of the rule ends with the ink of the last
     // character (word-snap-to-chars-terminal-underline).
-    const options = { widthPt: 200, eastAsia: 'ja-JP',
+    // The column holds six whole cells of 30 pt.
+    const options = { widthPt: 180, eastAsia: 'ja-JP',
       sectionProperties: '<w:docGrid w:type="snapToChars" w:linePitch="600" w:charSpace="40960"/>' };
     const u = '<w:u w:val="double"/><w:highlight w:val="yellow"/>';
     const first = (xml: string, context: CanvasRenderingContext2D) => {

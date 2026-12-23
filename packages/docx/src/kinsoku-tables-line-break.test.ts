@@ -613,7 +613,8 @@ describe('a mark hanging past the band under the tables', () => {
 
   it('fits text a retraction moves down on a character grid as the line it starts', () => {
     const grid = (docGridType: 'snapToChars' | 'linesAndChars', docGridCharSpace: number): Options => ({
-      settings: { eastAsiaLanguage: 'zh-CN', compatibilityMode: 15 } as DocSettings,
+      // Mode 15 widens the cells of a snapToChars grid; mode 14 keeps them.
+      settings: { eastAsiaLanguage: 'zh-CN', compatibilityMode: docGridType === 'snapToChars' ? 14 : 15 } as DocSettings,
       section: { pageWidth: 125, docGridType, docGridLinePitch: 24, docGridCharSpace },
     });
     // An 85 pt band: neither the spaces after ‘ nor those before ‖ may end
@@ -630,7 +631,7 @@ describe('a mark hanging past the band under the tables', () => {
     // down and leads the group.
     const kana: Options = {
       settings: { compatibilityMode: 15 } as DocSettings, paragraph: { overflowPunct: true, indentLeft: 15 },
-      section: { pageWidth: 200, docGridType: 'snapToChars', docGridLinePitch: 24, docGridCharSpace: -4096 },
+      section: { pageWidth: 202, docGridType: 'snapToChars', docGridLinePitch: 24, docGridCharSpace: -4096 },
     };
     expect(lines(['aaaaaa글글中中中カタカナab12', 'abcdef《xxxx◾xxxx・︹｀｡中abcdef-‰ ab﹞'], kana)).toEqual([
       'aaaaaa글글中中', '中カタカナ', 'ab12abcdef', '《xxxx◾xxxx・︹', '｀｡中abcdef-‰ ', 'ab﹞',
