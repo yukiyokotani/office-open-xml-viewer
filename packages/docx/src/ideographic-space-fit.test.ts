@@ -44,10 +44,12 @@ function textSeg(text: string): LayoutTextSeg {
   } as unknown as LayoutTextSeg;
 }
 
-function lay(segs: LayoutSeg[], width: number): LayoutLine[] {
+function lay(segs: LayoutSeg[], width: number, wordWrap = true): LayoutLine[] {
   return layoutLines(
     makeLinearCtx(), segs, width, 0, 1, [], undefined, {}, 0,
     DEFAULT_KINSOKU_RULES, undefined, 36, width, false,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, wordWrap,
   );
 }
 
@@ -152,6 +154,21 @@ describe('trailing U+3000 line-end allowance', () => {
     expect(lineTexts(lay([latin, textSeg('　')], 5))).toEqual(['A　']);
     const mixed = { ...textSeg('漢A'), sourceRunIndex: 1 };
     expect(lineTexts(lay([mixed, { ...textSeg('　'), sourceRunIndex: 1, joinPrev: true }], 10))).toEqual(['漢A　']);
+  });
+
+  it('charges U+3000 as a cell where w:wordWrap is off (§17.3.1.45)', () => {
+    const off = (segs: LayoutSeg[], width: number): string[] => lineTexts(lay(segs, width, false));
+    const joined = { ...textSeg('　　'), sourceRunIndex: 0, joinPrev: true as const };
+    // One space on a full line, several, and spaces with room for one of them.
+    expect(off([textSeg('見出し　')], 15)).toEqual(['見出し', '　']);
+    expect(off([textSeg('見出し　　　　　')], 15)).toEqual(['見出し', '　　　', '　　']);
+    expect(off([textSeg('見出し　　')], 20)).toEqual(['見出し　', '　']);
+    // The same from a run of its own, joined or not.
+    expect(off([textSeg('見出し'), textSeg('　　')], 15)).toEqual(['見出し', '　　']);
+    expect(off([{ ...textSeg('見出し'), sourceRunIndex: 0 }, joined], 15)).toEqual(['見出し', '　　']);
+    // Inside a paragraph, and after a character that is forced onto its line.
+    expect(off([textSeg('国の字　多発')], 15)).toEqual(['国の字', '　多発']);
+    expect(off([textSeg('申　請')], 4)).toEqual(['申', '　', '請']);
   });
 
   it('does not change ASCII trailing-space behavior', () => {

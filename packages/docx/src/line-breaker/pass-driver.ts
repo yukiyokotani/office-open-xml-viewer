@@ -112,8 +112,9 @@ export interface LineBreakerPassInput {
   readonly justifiedCompression?: boolean;
   /** Acquisition-only capability: no unused positive-expansion gap plan. */
   readonly justifiedCompressionAdmissionOnly?: boolean;
-  /** A line-end U+3000 hangs from the visible fit (WORD_LINE_END_SPACE_HANGS). */
-  readonly lineEndIdeographicSpaceHangs?: boolean;
+  /** The U+3000 that end a line hang past it
+   * (WORD_IDEOGRAPHIC_SPACE_LINE_END); false where w:wordWrap is off. */
+  readonly lineEndIdeographicSpaceHangs: boolean;
   /** WORD_KASHIDA_LINE_FIT: a bounded line's text may fill `fraction` of its
    * available width less its reserve (absent: the whole width; paint still
    * justifies to the full width), and WORD_RTL_LINE_END_SPACE_HANGS. */

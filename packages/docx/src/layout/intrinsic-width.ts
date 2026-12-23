@@ -939,6 +939,8 @@ export function measureParagraphIntrinsicWidths(
     undefined,
     undefined,
     layoutLimitScaleOf(environment.layoutServices),
+    undefined,
+    context.wordWrap !== false,
   );
   const oppositeIndentPt = context.baseRtl
     ? context.physicalIndentLeftPt

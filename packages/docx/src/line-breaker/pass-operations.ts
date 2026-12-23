@@ -2785,7 +2785,7 @@ function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'ch
     }
     // U+3000 is a text cell for gaps; only the advances of those in the
     // trailing U+0020/U+3000 run are needed, where a line-end U+3000 hangs.
-    if (state.lineEndIdeographicSpaceHangs === true && segment.text.includes('\u3000') && !rubyCellOf(segment)) {
+    if (state.lineEndIdeographicSpaceHangs && segment.text.includes('\u3000') && !rubyCellOf(segment)) {
       const characters = [...segment.text];
       let start = segment.text.length;
       for (let off = characters.length - 1; off >= 0 && (characters[off] === ' ' || characters[off] === '\u3000'); off--) {
@@ -2817,7 +2817,7 @@ function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'ch
  * prefix is admitted (0 when it fits naturally), or undefined when refused.
  * The same gap model and factor as a whole unit (fitJustifiedCompression). */
 export function justifiedPrefixCompression(state: Pick<PassOperationState,
-  'justifiedCompression' | 'justifiedCompressionAdmissionOnly' | 'baseRtl' | 'widthPolicy' | 'characterGrid' | 'breakerState'
+  'justifiedCompression' | 'justifiedCompressionAdmissionOnly' | 'lineEndIdeographicSpaceHangs' | 'baseRtl' | 'widthPolicy' | 'characterGrid' | 'breakerState'
   | 'strAdvance' | 'availW' | 'scale'>, s: LayoutTextSeg, prefix: string): number | undefined {
   const { breakerState: breaker } = state;
   if (!justifiedCompressionApplies(state) || s.fitTextRegionIndex !== undefined
@@ -2906,7 +2906,7 @@ function certifiedCapRefusalOverflow(state: Pick<PassOperationState,
 /** Admit the whole unit against the same natural gap model that layout uses
  * for paint. Advances are never shortened here; compression is line-owned. */
 export function fitJustifiedCompression(state: Pick<PassOperationState,
-  'justifiedCompression' | 'justifiedCompressionAdmissionOnly' | 'baseRtl' | 'widthPolicy' | 'characterGrid' | 'breakerState'
+  'justifiedCompression' | 'justifiedCompressionAdmissionOnly' | 'lineEndIdeographicSpaceHangs' | 'baseRtl' | 'widthPolicy' | 'characterGrid' | 'breakerState'
   | 'segAdvance' | 'strAdvance' | 'availW' | 'textSegmentBox' | 'addToLine' | 'scale' | 'measurement' | 'flush'
   | 'reservePrefixWork' | 'lineFit'>, first: LayoutTextSeg,
   rawFirstBox?: ReturnType<PassOperationState['textSegmentBox']>,
@@ -3307,6 +3307,7 @@ export function performAppendQueuedIdeographicSpaceSegment(
   const { breakerState, addToLine, textSegmentBox } = operationState;
 
   if (
+    !operationState.lineEndIdeographicSpaceHangs ||
     /\s$/u.test(source.text) ||
     rubyCellOf(source) !== undefined ||
     source.tateChuYoko === true ||
@@ -3557,6 +3558,7 @@ export function performEmergencyTextSplit(
               operationState.reservePrefixWork(prefix.length);
               return strAdvance(segment, prefix);
             },
+            operationState.lineEndIdeographicSpaceHangs,
           ).length;
           split =
             graphemeOffsets
@@ -3634,7 +3636,7 @@ export function performEmergencyTextSplit(
   let split = result.split;
   // Preserve the existing JLReq/Word line-end hanging rule after switching
   // the emergency splitter from code-point indexes to UTF-16 grapheme offsets.
-  while (segment.text.startsWith('\u3000', split)) split += 1;
+  while (operationState.lineEndIdeographicSpaceHangs && segment.text.startsWith('\u3000', split)) split += 1;
   return split;
 }
 

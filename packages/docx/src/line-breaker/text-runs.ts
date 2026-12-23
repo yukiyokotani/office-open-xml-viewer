@@ -384,10 +384,11 @@ export function rebaseSeaBreaks(offsets: readonly number[] | undefined, cut: num
  *  strand it at the head of the next line — including the FORCE-FIT paths
  *  where the band is narrower than a single glyph (a one-glyph-wide form
  *  label column). A zero split (whole-run move / kinsoku retraction) is left
- *  untouched. */
-export function extendThroughTrailingIdeographicSpaces(chars: string[], split: number): number {
+ *  untouched, and so is every split where the spaces do not hang
+ *  (WORD_IDEOGRAPHIC_SPACE_LINE_END). */
+export function extendThroughTrailingIdeographicSpaces(chars: string[], split: number, hangs: boolean): number {
   let end = split;
-  while (end > 0 && chars[end] === '\u3000') end += 1;
+  while (hangs && end > 0 && chars[end] === '\u3000') end += 1;
   return end;
 }
 

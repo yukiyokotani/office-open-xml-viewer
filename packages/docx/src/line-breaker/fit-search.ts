@@ -40,6 +40,8 @@ export function fitCJKPrefix(
    * same substring measurement used by whole-segment fit so every prefix uses
    * the canonical selected-face and OOXML pitch model. */
   measureAdvance?: (text: string) => number,
+  /** WORD_IDEOGRAPHIC_SPACE_LINE_END: false where w:wordWrap is off. */
+  trailingSpacesHang = true,
 ): string {
   const chars = [...text]; // spread handles surrogate pairs
   const advanceOf = (prefix: string): number => measureAdvance?.(prefix) ?? (() => {
@@ -66,7 +68,7 @@ export function fitCJKPrefix(
   // binary search remains valid.
   const fitsWithHang = (endExclusive: number): boolean => {
     let visibleEnd = endExclusive;
-    while (visibleEnd > 0 && chars[visibleEnd - 1] === '\u3000') visibleEnd--;
+    while (trailingSpacesHang && visibleEnd > 0 && chars[visibleEnd - 1] === '\u3000') visibleEnd--;
     const prefix = chars.slice(0, visibleEnd).join('');
     return fitsLineWidth(advanceOf(prefix), maxWidth);
   };

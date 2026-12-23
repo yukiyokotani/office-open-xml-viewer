@@ -103,6 +103,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'segAdvance'
   | 'strAdvance'
   | 'justifiedCompression'
+  | 'lineEndIdeographicSpaceHangs'
   | 'justifiedCompressionAdmissionOnly'
   | 'lineFit'
   | 'isJustified'
@@ -179,9 +180,8 @@ function placedAdvanceExceeds(
   admittedCompressionPx = 0,
 ): boolean {
   const { breakerState, strAdvance, availW, fitsMeasuredWidth } = context;
-  // A line-end U+3000 run hangs as whitespace (word-ideographic-space hang).
-  const visible = (lineEndSpaceCharged(context) ? placedText : placedText.replace(/ +$/u, ''))
-    .replace(/\u3000+$/u, '');
+  const unspaced = lineEndSpaceCharged(context) ? placedText : placedText.replace(/ +$/u, '');
+  const visible = context.lineEndIdeographicSpaceHangs ? unspaced.replace(/\u3000+$/u, '') : unspaced;
   // A head admitted by WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND is placed
   // at its compressed advance.
   return !fitsMeasuredWidth(
@@ -2512,13 +2512,16 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
           s.verticalRun === true,
           verticalGlyphMeasurement,
           (prefix) => strAdvance(s, prefix),
+          context.lineEndIdeographicSpaceHangs,
         );
       });
     }
   }
   // WORD_IDEOGRAPHIC_SPACE_LINE_END: a line with room for no further
   // character still takes the U+3000 that follow it.
-  if (rawPrefix === '' && breakerState.currentLine.length > 0) rawPrefix = /^\u3000*/u.exec(s.text)![0];
+  if (rawPrefix === '' && context.lineEndIdeographicSpaceHangs && breakerState.currentLine.length > 0) {
+    rawPrefix = /^\u3000*/u.exec(s.text)![0];
+  }
   // WORD_COMPRESSED_SPACE_LINE_FIT: a mixed line's U+0020 may shrink to admit
   // further characters of this run. Extend the natural prefix while the space
   // floors and the East Asian overflow limit admit it; kinsoku below may still
@@ -2587,7 +2590,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
         : null;
     const adjusted = hangingSplit ?? kinsokuSplit(split, minSplit);
     const proposedSplit = extensions
-      ? extendThroughTrailingIdeographicSpaces(allChars, adjusted)
+      ? extendThroughTrailingIdeographicSpaces(allChars, adjusted, context.lineEndIdeographicSpaceHangs)
       : adjusted;
     const proposedPrefix = allChars.slice(0, proposedSplit).join('').length;
     const prefix = s.text.slice(0, legalTextSplitAtOrBefore(s, proposedPrefix, minSplit > 0 ? 1 : 0));
@@ -2904,7 +2907,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const forcedChars = [...s.text];
     const forcedSplit =
       forcedChars.length > 0
-        ? extendThroughTrailingIdeographicSpaces(forcedChars, 1)
+        ? extendThroughTrailingIdeographicSpaces(forcedChars, 1, context.lineEndIdeographicSpaceHangs)
         : 0;
     const forcedUtf16 = forcedChars.slice(0, forcedSplit).join('').length;
     const legalForcedUtf16 =
