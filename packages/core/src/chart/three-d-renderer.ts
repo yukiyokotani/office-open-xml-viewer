@@ -2494,6 +2494,7 @@ function axisPlan(
     logBase: chart.valAxisLogBase,
     reversed: chart.valAxisOrientation === 'maxMin',
     needMinor: chart.valAxisMinorGridlines === true || minorTickMark !== 'none',
+    independentEnds: true,
   } as const;
   return planNumericValueAxis(options);
 }
