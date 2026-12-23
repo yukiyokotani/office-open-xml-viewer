@@ -223,6 +223,77 @@ fn automatic_spacing_native_body_header_footer_and_note_keep_their_own_paragraph
     assert_eq!(text, ["B", "Header", "Footer", "Note"]);
 }
 
+/// The WordDocument and table streams of `source` with a DOP of `size` bytes
+/// whose Copts flag word is `flags`.
+fn with_dop(source: &[u8], size: usize, flags: u32) -> (Vec<u8>, Vec<u8>) {
+    let cfb = CompoundFile::open(source).unwrap();
+    let mut word = cfb.stream("WordDocument").unwrap();
+    let mut table = cfb.stream("0Table").unwrap();
+    let offset = table.len();
+    let mut dop = vec![0; size];
+    dop[10..12].copy_from_slice(&720u16.to_le_bytes());
+    if size >= 544 {
+        dop[512..516].copy_from_slice(&flags.to_le_bytes());
+    }
+    table.extend(dop);
+    word[0x192..0x196].copy_from_slice(&(offset as u32).to_le_bytes());
+    word[0x196..0x19a].copy_from_slice(&(size as u32).to_le_bytes());
+    if size >= 544 {
+        declare_dop2000_owner(&mut word, &table);
+    }
+    (word, table)
+}
+
+/// MS-DOC 2.7.13 fAllowSpaceOfSameStyleInTable: contextual spacing is ignored
+/// in the table and kept outside it.
+#[test]
+fn contextual_spacing_in_a_table_follows_the_dop_flag() {
+    let contextual = [0x6d, 0x24, 1];
+    // sprmPFInTable, sprmPFContextualSpacing, sprmPJc80.
+    let cell = [&[0x16, 0x24, 1][..], &contextual, &[0x03, 0x24, 0]].concat();
+    // sprmPFInTable, sprmPFTtp, sprmTInsert (one cell of 1000 twips).
+    let row = [
+        &[0x16, 0x24, 1, 0x17, 0x24, 1][..],
+        &[0x21, 0x76, 0, 1, 0xe8, 0x03],
+        &[0x16, 0x24, 1],
+    ]
+    .concat();
+    let source = with_papx(
+        &base("a\rb\u{7}\u{7}c\r"),
+        &[
+            (0, 2, cell.clone()),
+            (2, 4, cell),
+            (4, 5, row),
+            (5, 7, contextual.to_vec()),
+        ],
+    );
+    for (size, flags, expected) in [
+        (500, 0, true),
+        (544, 0, true),
+        (544, !(1u32 << 21), true),
+        (544, 1 << 21, false),
+    ] {
+        let (word, table) = with_dop(&source, size, flags);
+        let doc = document(&build_scoped_cfb(&[
+            ("WordDocument", word),
+            ("0Table", table),
+        ]));
+        let [BodyElement::Table(table), BodyElement::Paragraph(after)] = &doc.body[..] else {
+            panic!("a table and a paragraph");
+        };
+        let in_cell: Vec<_> = table.rows[0].cells[0]
+            .content
+            .iter()
+            .map(|element| match element {
+                docx_model::CellElement::Paragraph(paragraph) => paragraph.contextual_spacing,
+                _ => panic!("cell paragraph"),
+            })
+            .collect();
+        assert_eq!(in_cell, [expected; 2], "DOP {size}, flags {flags:#x}");
+        assert!(after.contextual_spacing);
+    }
+}
+
 #[test]
 fn dop_compatibility_settings_reach_canonical_document_without_neighbor_bit_aliasing() {
     for (size, flags, expected, footnote_layout) in [
@@ -234,22 +305,7 @@ fn dop_compatibility_settings_reach_canonical_document_without_neighbor_bit_alia
         (544, 8, Some(false), Some(false)),
         (694, 12, Some(true), Some(false)),
     ] {
-        let bytes = base("settings\r");
-        let cfb = CompoundFile::open(&bytes).unwrap();
-        let mut word = cfb.stream("WordDocument").unwrap();
-        let mut table = cfb.stream("0Table").unwrap();
-        let offset = table.len();
-        let mut dop = vec![0; size];
-        dop[10..12].copy_from_slice(&720u16.to_le_bytes());
-        if size >= 544 {
-            dop[512..516].copy_from_slice(&(flags as u32).to_le_bytes());
-        }
-        table.extend(dop);
-        word[0x192..0x196].copy_from_slice(&(offset as u32).to_le_bytes());
-        word[0x196..0x19a].copy_from_slice(&(size as u32).to_le_bytes());
-        if size >= 544 {
-            declare_dop2000_owner(&mut word, &table);
-        }
+        let (word, mut table) = with_dop(&base("settings\r"), size, flags);
         let doc = document(&build_scoped_cfb(&[
             ("WordDocument", word.clone()),
             ("0Table", table.clone()),

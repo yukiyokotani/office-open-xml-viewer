@@ -109,6 +109,8 @@ pub struct Formatting<'a> {
     /// The default East Asian font of the style sheet (MS-DOC 2.9.274
     /// Stshif ftcFE) states an East Asian character set.
     pub(in crate::doc) east_asian_default_font: bool,
+    /// `settings::Properties::space_of_same_style_in_tables`.
+    pub(in crate::doc) space_of_same_style_in_tables: bool,
     defaults: Properties,
     styles: Vec<Option<Style<'a>>>,
     paragraph_cache: BTreeMap<(usize, Option<TableFormattingKey>), Properties>,
@@ -183,6 +185,7 @@ impl<'a> Formatting<'a> {
             fonts,
             symbol_fonts,
             east_asian_default_font,
+            space_of_same_style_in_tables: false,
             defaults,
             styles,
             paragraph_cache: BTreeMap::new(),
@@ -1368,6 +1371,7 @@ mod tests {
             fonts: vec![],
             symbol_fonts: vec![],
             east_asian_default_font: false,
+            space_of_same_style_in_tables: false,
             defaults: Properties::default(),
             styles: vec![],
             paragraph_cache: BTreeMap::new(),
