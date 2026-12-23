@@ -1762,6 +1762,8 @@ describe('Canvas lang at measure and paint', () => {
     // One wide line of `漢、` runs alternating an explicit and an automatic
     // w:eastAsia of one value: one segment, one adjustment and one applied
     // language stretch per run. Each stretch reads only its own adjustments.
+    // A last ideograph crosses the line end by 2pt, which every mark shares
+    // (WORD_LINE_END_PUNCTUATION_OVERHANG).
     const work = async (count: number) => {
       const { canvas, ctx } = recordingCanvas();
       // Tight ink: the comma's trailing half cell is removable whitespace.
@@ -1771,14 +1773,14 @@ describe('Canvas lang at measure and paint', () => {
         return { ...metrics, actualBoundingBoxLeft: 0,
           actualBoundingBoxRight: text === '\u3001' ? metrics.width / 2 : metrics.width } as TextMetrics;
       };
-      const document = documentOf(Array.from({ length: count }, (_, index) => run('\u6f22\u3001', {
+      const document = documentOf(Array.from({ length: count + 1 }, (_, index) => run(index < count ? '\u6f22\u3001' : '\u6f22', {
         langEastAsia: 'ja-jp', ...(index % 2 ? { langEastAsiaAutomatic: true } : {}),
       })));
       (document as unknown as { settings: unknown }).settings = { characterSpacingControl: 'compressPunctuation' };
-      Object.assign(document.section, { pageWidth: 100000, pageHeight: 1000 });
+      Object.assign(document.section, { pageWidth: (2 * count + 1) * FONT_PX / 2 - 2, pageHeight: 1000 });
       stretchListReads.count = 0;
       stretchListReads.splits = 0;
-      await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 100000 });
+      await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: document.section.pageWidth });
       return { reads: stretchListReads.count, splits: stretchListReads.splits };
     };
     const small = await work(100);

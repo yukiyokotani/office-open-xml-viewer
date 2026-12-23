@@ -7,8 +7,8 @@ import { esc } from '../lib/xml.mjs';
 // Latin tokens inside Japanese text.
 //   A. Pairs of brackets, commas and full stops in a row: ）。 」、「 （「 」）
 //      mid-line, at the end of a line before a manual break, and at the
-//      start of the next line. Each pair closes up; no glyph may overlap
-//      its neighbour.
+//      start of the next line. The runs are not kerned, so each mark keeps
+//      its full cell (docx-152 has the kerned pairs).
 //   B. The same pair in right-aligned and centred lines.
 //   C. Run boundaries: the same sentence in one run, split into two runs
 //      after the comma with Latin following, and split with Japanese
@@ -51,8 +51,8 @@ export default {
       id: 'docx-036',
       title: 'Japanese punctuation and breaks',
       verify: [
-        'Verify: paired marks close up and never overlap, also at line',
-        'ends and starts; split runs set like one run; D and E wrap',
+        'Verify: paired marks keep their full cells, also at line ends',
+        'and starts; split runs set like one run; D and E wrap',
         'naturally and the URL breaks inside the column.',
       ],
     }),

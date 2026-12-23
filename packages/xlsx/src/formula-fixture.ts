@@ -1,0 +1,34 @@
+import { beginFormulaPass, compileRuleFormula, evaluateRule, type SheetCtx, sheetContext } from './formula.js';
+import { EvalArray, type EvalCtx, type EvalScalar, type FormulaEvaluation } from './formula-values.js';
+
+// Test support: one formula at one cell, as a rule of its own.
+
+type SingleCtx = EvalCtx & { depth?: number };
+
+const sheets = new WeakMap<object, SheetCtx>();
+
+function evaluateSingle(formula: string, ctx: SingleCtx): FormulaEvaluation {
+  let sheet = sheets.get(ctx);
+  if (!sheet) sheets.set(ctx, sheet = sheetContext(ctx));
+  beginFormulaPass(sheet);
+  sheet.store.admitted = [0, 0];
+  const { row, col, anchorRow, anchorCol } = ctx;
+  const rule = compileRuleFormula(formula, sheet, [{ top: anchorRow, left: anchorCol, bottom: anchorRow, right: anchorCol }], true);
+  const result = evaluateRule(rule, sheet, row, col);
+  if (result.kind !== 'value' || !(result.value instanceof EvalArray)) return result;
+  const { values, cols, more } = result.value;
+  return { kind: 'value', value: Object.assign([...values], { cols, more }) as never };
+}
+
+/** The result of `formula`; an array is a list of its elements. */
+export function evaluateFormula(formula: string, ctx: SingleCtx): FormulaEvaluation {
+  const result = evaluateSingle(formula, ctx);
+  return result.kind === 'value' ? result : { kind: result.kind };
+}
+
+/** The same with the code of an Excel error. */
+evaluateFormula.withErrorCode = (formula: string, ctx: SingleCtx) => {
+  const result = evaluateSingle(formula, ctx);
+  return result.kind === 'value' ? { kind: 'value', value: result.value as EvalScalar } as const
+    : result.code === undefined ? { kind: result.kind } as const : { kind: result.kind, code: result.code } as const;
+};

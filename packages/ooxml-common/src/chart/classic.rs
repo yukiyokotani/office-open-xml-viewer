@@ -2001,9 +2001,15 @@ pub(super) fn parse_classic_impl(
             // so a bare `<c:marker/>` enables markers (val default true); absent
             // ⇒ false (line series draw no markers unless opted in).
             let chart_marker_default = group.and_then(|g| bool_child(g, "marker")).unwrap_or(false);
-            let chart_smooth_default = group
-                .filter(|owner| owner.tag_name().name() == "lineChart")
-                .and_then(|owner| bool_child(owner, "smooth"));
+            // §21.2.2.194 states no default for an omitted element: Word,
+            // PowerPoint and Excel draw a 2-D line or scatter series without
+            // `<c:smooth>` as a curve, except in files of Office 2007
+            // ([`super::Office2007Omissions`]).
+            let chart_smooth_default = group.and_then(|owner| match owner.tag_name().name() {
+                "lineChart" => Some(bool_child(owner, "smooth").unwrap_or(true)),
+                "scatterChart" => Some(true),
+                _ => None,
+            });
             let marker_node = child(*ser, "marker");
             let (
                 (
@@ -2773,8 +2779,9 @@ pub(super) fn parse_classic_impl(
     // `<c:catAx>`/`<c:valAx>` so the scatter case — two `<c:valAx>`, no
     // `<c:catAx>` — resolves correctly: a `<c:valAx>` whose `<c:axPos val>` is
     // `b`/`t` is the horizontal (X) axis → cat-axis title; `l`/`r` is the
-    // vertical (Y) axis → val-axis title. First title wins among the axes that
-    // feed each primary title.
+    // vertical (Y) axis → val-axis title. The value axis of horizontal bars is
+    // a `<c:valAx>` at `b`/`t` too, beside a `<c:catAx>`. First title wins
+    // among the axes that feed each primary title.
     let mut cat_axis_title: Option<String> = None;
     let mut cat_axis_title_size: Option<i32> = None;
     let mut cat_axis_title_bold: Option<bool> = None;
@@ -2816,8 +2823,19 @@ pub(super) fn parse_classic_impl(
         {
             continue;
         }
+        // A secondary value axis, or the X axis of points over bars, keeps its
+        // title in its own model. The second X axis of a pure scatter chart
+        // still lends its title, as its own is not painted.
+        if ax.tag_name().name() == "valAx"
+            && Some(ax) != val_ax
+            && (Some(ax) == secondary_val_ax || (!is_scatter_axes && Some(ax) == secondary_cat_ax))
+        {
+            continue;
+        }
         let is_cat = if matches!(ax.tag_name().name(), "catAx" | "dateAx") {
             true
+        } else if horizontal_bars {
+            false
         } else {
             // valAx: disambiguate by axPos (b/t → X/cat, l/r → Y/val).
             let ax_pos = ax
@@ -3072,6 +3090,8 @@ pub(super) fn parse_classic_impl(
         .find(|n| n.is_element() && n.tag_name().name() == "legend")
         .and_then(extract_legend_manual_layout);
     let (legend_overlay, legend_entries) = extract_legend_overrides(root, color_resolver);
+
+    let title_overlay = title_node_opt.and_then(|title| bool_child(title, "overlay"));
 
     // Chart-title `<c:title><c:layout><c:manualLayout>` (ECMA-376 §21.2.2.88).
     let title_manual_layout = title_node_opt
@@ -3518,6 +3538,7 @@ pub(super) fn parse_classic_impl(
         legend_manual_layout,
         legend_overlay,
         legend_entries,
+        title_overlay,
         title_manual_layout,
         cat_axis_crosses,
         cat_axis_crosses_at,

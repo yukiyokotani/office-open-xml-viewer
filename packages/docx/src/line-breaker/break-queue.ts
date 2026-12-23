@@ -406,6 +406,8 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     punctuationCompressionPx: 0,
     /** Whether the paragraph has met a segment with on-demand capacities. */
     punctuationMarksSeen: false,
+    /** WORD_LINE_END_PUNCTUATION_OVERHANG governs the paragraph's marks. */
+    punctuationOverhangs: false,
     justifiedUnitEnd: undefined as LayoutSeg | undefined,
     /** Every item so far is Latin text whose spaces may narrow. */
     latinLineEligible: true,
@@ -437,6 +439,9 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** The line's extents are those of floating objects' anchors only
      * (WORD_ANCHOR_LINE_HEIGHT). */
     lineAnchorMetrics: false,
+    /** The line's extents are those of its tabs only
+     * (WORD_TAB_BESIDE_TEXT_LINE_HEIGHT). */
+    lineTabMetrics: false,
     lineAscent: 0,
     lineDescent: 0,
     /** Largest descent of the line's items before the zero floor (a vertical

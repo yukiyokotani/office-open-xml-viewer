@@ -5,7 +5,7 @@ import { beforeAll, expect, it } from 'vitest';
 import { storedZip } from '../../../tests/fixtures/chart-ex-packages.mjs';
 import { initSync, XlsxArchive } from './wasm/xlsx_parser.js';
 import { compileCf, evaluateCf } from './conditional-format.js';
-import { evaluateFormula } from './formula.js';
+import { evaluateFormula } from './formula-fixture.js';
 import type { ParsedWorkbook, Row, Worksheet } from './types.js';
 
 beforeAll(() => {

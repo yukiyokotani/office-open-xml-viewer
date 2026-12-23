@@ -5,6 +5,7 @@ import {
 } from '../float-layout.js';
 import type { LayoutServices } from '../layout/types.js';
 import type { DocxCompatProfile } from '../layout/compat-profile.js';
+import type { WordPunctuationOnDemand } from '../layout/line-compatibility.js';
 import type { VerticalGlyphMeasurementService } from '../layout/measurement-capabilities.js';
 import type { GlyphInkBounds, TextLayoutService, TextShapeRequest, FontScriptSlot } from '../layout/text.js';
 import type { MathLayoutResource } from '../layout/resources.js';
@@ -342,7 +343,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** WORD_EAST_ASIAN_AUTO_SPACE gap (pt) owed before this segment's first
    * character when its partner across a §17.3.1.2-3 boundary precedes it on
    * the same line. Assigned once from the paragraph's text; kept only by a
-   * slice that starts at offset 0. */
+   * slice that starts at offset 0. Negative between two adjoining marks that
+   * close up (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE), 0 between two that are
+   * only shaped apart. */
   autoSpaceBeforePt?: number;
   /** The gap (layout px) this placement applies, resolved by the line breaker:
    * 0 at a line start, otherwise the scaled `autoSpaceBeforePt`, possibly
@@ -524,7 +527,12 @@ export interface LayoutTextSeg extends LayoutSegSource {
      * a mark that gives only after it. It counts only where text precedes the
      * mark on the line. */
     leadingShare?: number;
+    /** What the mark counts beside one of half a cell; absent for 1. */
+    weight?: number;
   }>[];
+  /** WORD_LINE_END_PUNCTUATION_OVERHANG admits what the capacities keep, not
+   * WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND. */
+  punctuationOverhangs?: true;
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */
   eastAsiaLanguage?: string;
@@ -1024,9 +1032,7 @@ export interface DocGridCtx {
  * document-level East Asian flag is used only for content-less paragraph-mark
  * metrics; content lines use ParagraphLayoutContext.hasEastAsianText. */
 export interface LineLayoutEnvironment {
-  /** Dedicated ordinary main-body-root provenance, not a float/native capability. */
-  readonly closingPairRootSource?: true;
-  /** Resolved once from root provenance, paragraph direction and axes. */
+  /** WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE applies to this paragraph's kerned marks. */
   readonly closingPairAdvanceAdmitted?: boolean;
   /** The paragraph's lines share the allocation of its ruby. */
   readonly paragraphHasRuby?: boolean;
@@ -1034,9 +1040,10 @@ export interface LineLayoutEnvironment {
    * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
    * leaves full-width punctuation at its natural cell. Absent means false. */
   readonly characterSpacingKeepsPunctuationCells?: boolean;
-  /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND for this paragraph: marks
-   * keep their natural cell and carry compression capacities instead. */
-  readonly punctuationCompressionOnDemand?: boolean;
+  /** The rule for this paragraph's marks, which keep their natural cell and
+   * carry compression capacities instead: WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND
+   * or WORD_LINE_END_PUNCTUATION_OVERHANG. */
+  readonly punctuationCompressionOnDemand?: WordPunctuationOnDemand;
   /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION is in scope for this paragraph
    * (ParagraphLayoutContext.topLinePunct). */
   readonly topLinePunct?: boolean;

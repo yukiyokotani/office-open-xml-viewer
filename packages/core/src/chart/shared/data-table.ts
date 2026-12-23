@@ -1,7 +1,7 @@
 // Classic chart data table helpers.
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { chartDataTableFamilyIsPainted } from '../marker-style.js';
-import { catAxisLabelBandH, chartTextFontSizePx } from '../layout.js';
+import { chartTextFontSizePx } from '../layout.js';
 import { chartFormatSections, formatCategoryLabelText, formatChartValWithCode, formatLocalizedExcelBuiltinDate } from '../chart-number-format.js';
 import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { legendEntryGlobalIndex, legendEntryRanges } from '../legend-entry-plan.js';
@@ -51,7 +51,7 @@ export function chartDataTableSharesCategoryAxis(chart: ChartModel): boolean {
     || chart.chartType === 'stackedBarHPct';
 }
 
-export function chartDataTableGap(chart: ChartModel, categoryFontPx: number): number {
+export function chartDataTableGap(chart: ChartModel, categoryFontPx: number, labelBandPx: number): number {
   if (!chartHasDataTable(chart) || chartDataTableSharesCategoryAxis(chart)) return 0;
   // Excel also separates the table when date tick labels are hidden. Library
   // spacing policy uses one font-height there; visible labels use our normal axis
@@ -59,8 +59,7 @@ export function chartDataTableGap(chart: ChartModel, categoryFontPx: number): nu
   return chart.catAxisHidden || chart.catAxisTickLabelPos === 'none'
     || chart.catAxisTickLabelPos === 'high'
     ? categoryFontPx
-    : catAxisLabelBandH(categoryFontPx, chart.catAxisLabelOffsetPercent,
-      chart.cartesianAutoLayoutProfile);
+    : labelBandPx;
 }
 
 export function chartDataTableCategoryWidth(

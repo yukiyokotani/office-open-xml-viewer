@@ -1,5 +1,6 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { materializeOnDemandCompression, onDemandHangingMark } from './punctuation-on-demand.js';
+import { settleClosedPairs } from './closing-pair-advance.js';
 import { isTopLineInkless, topLineAllowance, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { holdsUnreadText, inkAdvance, wholeOverlongRest, WINDOW_LINES } from './overlong-window.js';
 import { advanceLineBoundary } from './source-cursor.js';
@@ -56,6 +57,7 @@ import {
   commitMixedLineItem,
   createMixedSpaceState,
   performSettleMixedSpaces,
+  textBeforeWordOverflows,
   type MixedSpaceCandidate,
 } from './mixed-space-fit.js';
 import { applyBidiTabPostPass } from './tabs.js';
@@ -448,6 +450,7 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
 /** The extents a floating object's anchor can give a line. */
 function resetLineExtents({ breakerState }: PassOperationState): void {
   breakerState.lineAnchorMetrics = false;
+  breakerState.lineTabMetrics = false;
   breakerState.lineHeight = 0;
   breakerState.lineAscent = 0;
   breakerState.lineDescent = 0;
@@ -1417,8 +1420,9 @@ export function performFlush(
     const overflow = Math.min(breakerState.punctuationCompressionPx,
       Math.max(0, breakerState.currentWidth - (hanging?.advancePx ?? 0) - operationState.availW()));
     breakerState.currentWidth -= materializeOnDemandCompression(breakerState.currentLine, overflow, scale, operationState.characterGrid,
-      hanging);
+      hanging, breakerState.punctuationOverhangs);
   }
+  settleClosedPairs(breakerState.currentLine, scale);
   // The line's content and widths are decided. A segment holding several
   // applied §17.3.2.20 languages (a language seam is never a segment
   // boundary while lines are broken) becomes one segment per language here,
@@ -2054,16 +2058,6 @@ function positionMovesLineBox(s: LayoutTextSeg): boolean {
     && (rubyCellOf(s) === undefined || rubyUsesVerticalLine(s));
 }
 
-/** WORD_POSITIONED_RUN_LINE_BOX: the w:position of a tab moves its leader, not
- * its line; its box goes with the text before it. */
-function tabBoxPositionPt(line: readonly LayoutSeg[], tab: LayoutTabSeg): number {
-  for (let index = line.length - 1; index >= 0; index -= 1) {
-    const item = line[index]!;
-    if ('text' in item) return positionMovesLineBox(item) ? item.position ?? 0 : 0;
-  }
-  return tab.position ?? 0;
-}
-
 /** Union one item's vertical contribution into the open line. */
 function addLineMetrics(
   operationState: PassOperationState,
@@ -2073,20 +2067,27 @@ function addLineMetrics(
   desc: number,
 ): void {
   const { breakerState, effectiveFontPx, ctx, scale, fontFamilyClasses } = operationState;
-  // What w:position moved the item's box by. A tab's box is measured without it.
-  const movedPx = 'isTab' in s ? tabBoxPositionPt(breakerState.currentLine, s) * scale
-    : 'text' in s && positionMovesLineBox(s) ? (s.position ?? 0) * scale : 0;
-  if ('isTab' in s) {
-    asc += movedPx;
-    desc -= movedPx;
-  }
+  // What w:position moved the item's box by.
+  const movedPx = 'text' in s && positionMovesLineBox(s) ? (s.position ?? 0) * scale : 0;
   // WORD_ANCHOR_LINE_HEIGHT: a floating object's anchor adds nothing beside
   // other content, before or after it.
   if ('text' in s && s.floatingAnchor === true) {
     if (breakerState.lineHeight > 0 && !breakerState.lineAnchorMetrics) return;
     breakerState.lineAnchorMetrics = true;
-  } else if (breakerState.lineAnchorMetrics) {
-    resetLineExtents(operationState);
+  } else {
+    const anchorsOnly = breakerState.lineAnchorMetrics;
+    if (anchorsOnly) resetLineExtents(operationState);
+    // WORD_TAB_BESIDE_TEXT_LINE_HEIGHT: a tab adds nothing beside other
+    // content, before or after it. LibreOffice sizes a line with its tabs.
+    if ('isTab' in s) {
+      if (s.textOwnedLineBox !== true && !breakerState.lineTabMetrics) {
+        if (breakerState.lineHasVisibleMetrics && !anchorsOnly) return;
+        breakerState.lineTabMetrics = breakerState.lineHeight === 0;
+      }
+    } else if (breakerState.lineTabMetrics) {
+      resetLineExtents(operationState);
+      breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = breakerState.lineVisibleIntendedSingle = 0;
+    }
   }
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
   if ('imagePath' in s && s.inlinePicture === true) {
@@ -2224,7 +2225,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   if (tabs.length === 0) return undefined;
   const { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian } = breakerState;
+    lineEastAsian, lineTabMetrics, lineUnmovedAscent, lineUnmovedDescent } = breakerState;
   breakerState.lineHeight = breakerState.lineAscent = breakerState.lineDescent = 0;
   breakerState.lineSignedAscent = breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
   breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = 0;
@@ -2238,7 +2239,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   }
   return { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian };
+    lineEastAsian, lineTabMetrics, lineUnmovedAscent, lineUnmovedDescent };
 }
 
 /** Admit a metric-only picture-bullet marker that takes no width or segment
@@ -2600,7 +2601,7 @@ export function performFitLatinSpaces(
   next: LayoutTextSeg,
   nextFitWidth: number,
 ): boolean {
-  const { breakerState, availW, fitsMeasuredWidth } = operationState;
+  const { breakerState, availW, fitsMeasuredWidth, strNaturalAdvance } = operationState;
   if (!latinSpacesMayNarrow(operationState, next)) return false;
   const lastGap = breakerState.latinLineGaps.at(-1)!;
   const roomPx = breakerState.latinLineRoomPx + (lastGap.piece === breakerState.currentLine.at(-1)
@@ -2610,7 +2611,9 @@ export function performFitLatinSpaces(
   const required = Math.max(0, breakerState.currentWidth + restored + nextFitWidth - availW());
   if (
     required > roomPx ||
-    !fitsMeasuredWidth(breakerState.currentWidth + restored + nextFitWidth - required, availW())
+    !fitsMeasuredWidth(breakerState.currentWidth + restored + nextFitWidth - required, availW()) ||
+    (required > 0 && textBeforeWordOverflows(
+      breakerState.currentLine, breakerState.currentWidth + restored, availW(), strNaturalAdvance))
   ) {
     return false;
   }

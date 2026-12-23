@@ -279,13 +279,9 @@
     "source": "82d8b534bac4e1f2994d0e883904d50417856c3952da15e5cad32a4fdb4df10d",
     "pdf": "f32d0eea2a67c270a9afa26b2af0d47fa9291eb06d315c79038098e99361ed0f"
   },
-  "docx-036-japanese-punctuation.mac.pdf": {
-    "source": "64b1579fcb05b910cc2b6d4562917e027f4dcc86ded3248eeaff082d2b528de2",
-    "pdf": "0b1f8ff756df0d0b6806c4f2e0c815ec3399dc8e2f4405178db0ca1510d28742"
-  },
   "docx-036-japanese-punctuation.win.pdf": {
-    "source": "64b1579fcb05b910cc2b6d4562917e027f4dcc86ded3248eeaff082d2b528de2",
-    "pdf": "ad22664a7ba3704bf99fe59ea9b90ad355b6f07141c4cee9d715624d137ce17a"
+    "source": "35a1b4352f2799c253d9a44a37fe882fc53a7770e7e140e08065923de4aa3590",
+    "pdf": "f7350397e1d8c2fc210ad0c974a76b8cb904d053ca50a2eb5510a8f34d470c43"
   },
   "docx-037-run-decoration.mac.pdf": {
     "source": "56b8f4231607cb2b6c57ea82143e1a7dca582956eb130241ad2d5d072a8d8824",
@@ -1063,6 +1059,10 @@
     "source": "53c1de3ceb482f0f8160dab96e5ebabd876ebe8ddd311f25198fa8a517062fdb",
     "pdf": "96ecbf0e2afd40b366cd84f1208ffee1148a7df965869ce4ef2d4e5d7069a9de"
   },
+  "docx-152-kerned-mark-pairs.win.pdf": {
+    "source": "d6c1e1dea36a492a2fddf700226b7f2aedb191e057474383fbb51333eb692ccb",
+    "pdf": "e66cab06c42563d67f2dc04a5983ba1a089153b72fae0f17d1eebb33a4728e1a"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
@@ -1262,7 +1262,7 @@
   "pptx-026-custom-geometry-text-rect.win.pdf": {
     "source": "e8a60757f0c4b20dfae5cbff29aef947c315f30beaeae947c4a8c0f82b5b9ed4",
     "pdf": "df633e0ca6b65fd0d1047a112b949b70caebb18adebf3f5f8e37e3a7022eceed"
-    },
+  },
   "pptx-027-area-column-line-chart.win.pdf": {
     "source": "c24e05c491cd9621c46c973c2138aefa61085964de27b572fd897790f5d5cd43",
     "pdf": "c6b5272489debce3a6eafd096b6c604c69103de8e07df12c6f6900b2ecc73384"
@@ -1310,5 +1310,13 @@
   "xlsx-027-shared-category-secondary-value.win.pdf": {
     "source": "c89a2908279c966d5e574705cca0fb2327500c444624e91b17a6579920f2f0a1",
     "pdf": "0fff61dfd1a1c4dd55f00a84efdca11cf09ac0fe5ac2b20031df94c390eb9ed7"
+  },
+  "xlsx-028-long-value-axis-labels.win.pdf": {
+    "source": "49d888413d016237cf67a1d40dcc81d572d82388991ebe27fdbf5569d634f7b2",
+    "pdf": "5f4c4792bfdb67428bb43ede02c473aaecd177d85aa4361aa6ad20132016a6bf"
+  },
+  "xlsx-029-small-legend-keys.win.pdf": {
+    "source": "4e970f94ac752c0b2b43bd84eacc6834e3b2668f3d81cd0c80a50425c1656a4d",
+    "pdf": "7cc052a9d9c1c359e4b9c0c3db4418abd4b9c897b710dca52d173e0e6115d62b"
   }
 }

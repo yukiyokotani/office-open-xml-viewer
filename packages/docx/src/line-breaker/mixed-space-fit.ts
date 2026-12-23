@@ -16,6 +16,8 @@
  * tests assert it equals a full recomputation. The reduction is materialized
  * once, when the line is finalized, onto each space-bearing segment.
  */
+import { fitsLineWidth } from './fit-search.js';
+import { materializeOnDemandCompression, onDemandLineFacts, onDemandUnitFacts } from './punctuation-on-demand.js';
 import { calcEffectiveFontPx, EAST_ASIAN_RE } from '../layout/text.js';
 import {
   wordCompressedAutoSpaceFloorPt,
@@ -255,6 +257,33 @@ export function mixedLineMayShrink(breakerState: BreakerState): boolean {
     || (state.autoSpaceCapacity > 0 && state.autoSpaceInvalidItems === 0));
 }
 
+/** WORD_LATIN_INTERWORD_XAVG_FLOOR and WORD_COMPRESSED_SPACE_LINE_FIT: a line
+ * gives way for the word that crosses its end, not for the words before it.
+ * Whether what stands before the last space of `line`, `naturalWidth` wide,
+ * exceeds the band without giving way. */
+export function textBeforeWordOverflows(
+  line: readonly LayoutSeg[],
+  naturalWidth: number,
+  band: number,
+  advance: (segment: LayoutTextSeg, text: string) => number,
+): boolean {
+  let end = naturalWidth;
+  let inSpaces = false;
+  for (let index = line.length - 1; index >= 0 && end > band; index -= 1) {
+    const item = line[index]!;
+    const spaces = 'text' in item ? trailingSpaceCount(item.text) : 0;
+    if (!('text' in item) || (inSpaces && spaces === 0)) return inSpaces && !fitsLineWidth(end, band);
+    if (spaces > 0 && spaces < item.text.length) {
+      // Measured within the item: a space alone can take another face.
+      return !fitsLineWidth(end - advance(item, item.text) + advance(item, item.text.slice(0, -spaces)), band);
+    }
+    // A segment of the last word, or of nothing but spaces before it.
+    end -= item.measuredWidth;
+    inSpaces ||= spaces > 0;
+  }
+  return false;
+}
+
 /** Scope gate for a candidate holding `text`: the line can shrink — through
  * its committed gaps, or through the automatic East Asian gap that the
  * candidate `segment` brings after the line's text — and the candidate or the
@@ -429,8 +458,15 @@ export function performMixedSpaceRequirement(
   if (!(capacity > 0)) return undefined;
   const naturalWidth = breakerState.currentWidth;
   const fitWidth = candidate.fitWidth;
-  const required = Math.max(0, naturalWidth + fitWidth - availW());
-  if (required > capacity || !fitsMeasuredWidth(naturalWidth + fitWidth - required, availW())) {
+  // WORD_LINE_END_PUNCTUATION_OVERHANG: the marks give way before the spaces;
+  // without spaces that rule alone decides with the marks.
+  const overflow = Math.max(0, naturalWidth + fitWidth - availW());
+  // No line gives up more than half of its width.
+  const facts = breakerState.punctuationOverhangs && spaceCapacity > 0 && overflow > 0 && overflow <= availW()
+    ? onDemandUnitFacts(breakerState.currentLine, pieces, scale, characterGrid) : undefined;
+  const marksPx = facts === undefined ? 0 : facts.capacity - facts.gaps;
+  const required = Math.max(0, overflow - marksPx);
+  if (required > capacity || !fitsMeasuredWidth(naturalWidth + fitWidth - required - marksPx, availW())) {
     return undefined;
   }
   // An East Asian final core character may overflow by at most half its font
@@ -452,6 +488,8 @@ export function performMixedSpaceRequirement(
     lastCharacter !== undefined && EAST_ASIAN_RE.test(lastCharacter),
     calcEffectiveFontPx(limitSegment, scale),
   );
+  if (limit === undefined && overflow > 0
+    && textBeforeWordOverflows(breakerState.currentLine, naturalWidth, availW(), strNaturalAdvance)) return undefined;
   if (limit !== undefined) {
     let coreEnd = naturalWidth - (last >= 0 ? 0 : tail.tailPx);
     for (let index = 0; index <= last; index += 1) {
@@ -495,7 +533,15 @@ export function performSettleMixedSpaces(operationState: PassOperationState): vo
       if (gap.segment.text.trim().length > 0) break;
     }
     const count = gaps.reduce((sum, gap) => sum + gap.count, 0);
-    const needed = Math.max(0, breakerState.currentWidth - lineEndSpacePx - availW());
+    let needed = Math.max(0, breakerState.currentWidth - lineEndSpacePx - availW());
+    if (breakerState.punctuationOverhangs) {
+      const facts = onDemandLineFacts(breakerState.currentLine, operationState.scale, characterGrid);
+      const removed = materializeOnDemandCompression(breakerState.currentLine, Math.min(needed, facts.capacity - facts.gaps),
+        operationState.scale, characterGrid, undefined, true);
+      breakerState.currentWidth -= removed;
+      needed -= removed;
+      breakerState.punctuationCompressionPx = 0;
+    }
     const spaceCapacity = line.valid && count > 0 && spacesShrinkOnGrid(characterGrid?.type)
       ? line.perSpaceCapacity * count : 0;
     const autoSpaceGaps = breakerState.mixedSpace.autoSpaceInvalidItems === 0
