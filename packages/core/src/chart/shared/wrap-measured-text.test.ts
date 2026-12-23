@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { wrapMeasuredText } from './axis.js';
+import { labelWords, wrapMeasuredText } from './axis.js';
 import { formatCategoryLabelText } from '../chart-number-format.js';
 
 // One unit per code point keeps widths deterministic.
@@ -97,5 +97,13 @@ describe('wrapMeasuredText', () => {
   it('keeps unbroken text unchanged', () => {
     expect(wrapMeasuredText(ctx, '  North  region ', 1000)).toEqual(['North region']);
     expect(wrapMeasuredText(ctx, '', 1000)).toEqual(['']);
+  });
+});
+
+describe('labelWords', () => {
+  it('counts a number with generated space separators as one word', () => {
+    const grouped = '1\u202f234\u202f567';
+    expect(labelWords({ text: `${grouped} t`, heldBreaks: [1, 5] })).toEqual([grouped, 't']);
+    expect(labelWords({ text: 'North region', heldBreaks: [] })).toEqual(['North', 'region']);
   });
 });
