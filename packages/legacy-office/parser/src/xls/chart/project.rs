@@ -1058,6 +1058,13 @@ pub(crate) fn project_bounded(
         .iter()
         .any(|a| a.kind == 0 && a.axis_group == 0 && a.auto_date && !a.date_axis)
         .then_some(true);
+    // MS-XLS 2.4.39 CatSerRange, also of a date axis. The two belong together: a
+    // reversed axis takes the value axis to the other side unless it stands at
+    // the last category. The axes of the secondary group are not projected.
+    if let Some(axis) = raw.axes.iter().find(|a| a.kind == 0 && a.axis_group == 0) {
+        model.cat_axis_orientation = axis.reversed.then(|| "maxMin".into());
+        model.val_axis_crosses = axis.max_cross.then(|| "max".into());
+    }
     // As in DrawingML, only a category axis has label and tick mark skips. A date
     // axis (AxcExt.fDateAxis) stays a category axis with one label per category,
     // evenly spaced, and its AxcExt units and bounds are not projected: the
