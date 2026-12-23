@@ -2200,7 +2200,20 @@ export const WORD_OVERLONG_TOKEN_EMERGENCY_BREAK = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'Text between two break opportunities that is wider than its line starts a line of its own and is cut at the last character that fits, whatever character then leads the next line, so that no text leaves the content band. Evidence: Windows Word 16.0.20625 PDF exports of self-authored controls (Calibri 11pt, en-US, compatibility mode 15) that sweep the text width in 1pt steps: word|—”, word—|”, word-|”, word—|, then, aaaa—|)bbbb, aaaa—)|bbbb, aaaa|—)bb|bb, “aaaa|”—|bbbb, “bbbb|” and (bbbb|), each at the widths that hold the first piece and not one more character; in fixed cells of 50pt mmmm”)n|nnn and mmmmm|—”. Library policy, unmeasured: a cut falls between grapheme clusters, at a formatting seam as anywhere else; words of other scripts than Latin are cut the same way; and a mark that ends CJK text (also after other such marks) follows WORD_KINSOKU_TABLES instead.',
+  description: 'Text between two break opportunities that is wider than its line starts a line of its own and is cut at the last character that fits, whatever character then leads the next line, so that no text leaves the content band. Evidence: Windows Word 16.0.20625 PDF exports of self-authored controls (Calibri 11pt, en-US, compatibility mode 15) that sweep the text width in 1pt steps: word|—”, word—|”, word-|”, word—|, then, aaaa—|)bbbb, aaaa—)|bbbb, aaaa|—)bb|bb, “aaaa|”—|bbbb, “bbbb|” and (bbbb|), each at the widths that hold the first piece and not one more character; in fixed cells of 50pt mmmm”)n|nnn and mmmmm|—”. Library policy, unmeasured: a cut falls between grapheme clusters, at a formatting seam as anywhere else; words of other scripts than Latin are cut the same way (those of WORD_KOREAN_WORD_BREAKS are measured); and a mark that ends CJK text (also after other such marks) follows WORD_KINSOKU_TABLES instead.',
+});
+
+/** Korean text breaks between words: LayoutTextSeg.wholeWord. */
+export const WORD_KOREAN_WORD_BREAKS = defineCompatibilityRule({
+  id: 'word-korean-word-breaks',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'korean-words-sweep',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.45 (wordWrap) breaks text of languages with spaces at words and, when off, at characters; [MS-OI29500] §2.1.67 limits Word to Korean text without saying what that is. In a run whose East Asian language (w:lang@w:eastAsia, its own or inherited) is Korean, a line ends only at a space, U+3000 included, and after a dash of WORD_DASH_LINE_BREAKS: Hangul, Han, kana, jamo, digits, Latin letters, symbols and full-width marks between two spaces are one word, across formatting seams and also without any Hangul (한글漢字, 2025년3월에, 「한국」를, 漢字漢字). In a run of another language, or of none, only Hangul holds together, as Latin letters do, while Han, kana and full-width marks keep their breaks and kinsoku. The language of the document defaults decides nothing by itself. A word wider than its line starts a line of its own and is cut at the last character that fits, whatever leads the next line (WORD_OVERLONG_TOKEN_EMERGENCY_BREAK): closing marks begin lines there and opening marks end them. The word moves whole in justified and distributed lines too, and it is the least width of an AutoFit cell also where w:wordWrap is off. With w:wordWrap off a line ends between any two characters under the table of WORD_KINSOKU_TABLES. Evidence: Windows Word 16.0.20625 PDF exports of 18 self-authored controls (Batang and Times New Roman 12pt; docDefaults eastAsia ko-KR, ja-JP, zh-CN and none, also with runs of the other language; compatibility mode 15, and 14 with and without compressPunctuation; left-aligned and justified; w:kinsoku off; words, marks, digits, Latin letters, jamo, kana, Han and dashes over sweeps of the text width; bold and language seams; AutoFit tables; 100 marks at both line ends with w:wordWrap off). Unmeasured: earlier modes and distributed lines, which follow the same rule, and, left as before, such a word after a tab (outside the scope of WORD_TAB_GLUED_TO_FOLLOWING_TEXT), Thai, Lao and Khmer text beside one, and text of the OpenDocument reader.',
 });
 
 export const WORD_EXTERNAL_LINK_SYNTAX_BREAKS = defineCompatibilityRule({
@@ -2239,12 +2252,13 @@ export function wordDashBreaksWords(dash: number, breaks: DashLineBreaks): boole
 }
 
 /** {@link WORD_DASH_LINE_BREAKS}: whether a line may break after the dash
- * `dash`, the base of whose preceding cluster is `before`, ahead of `after`.
+ * `dash`, the base of whose preceding cluster is `before`, ahead of `after`,
+ * the start of a word of {@link WORD_KOREAN_WORD_BREAKS} where `wholeWord`.
  * The kinsoku rules are the caller's; CJK text after a dash is left to them. */
 export function wordDashBreaksBefore(
-  before: number | undefined, dash: number, after: number, breaks: DashLineBreaks,
+  before: number | undefined, dash: number, after: number, breaks: DashLineBreaks, wholeWord?: true,
 ): boolean {
-  const cjkAfter = isCjkBreakChar(after) && !/\s/u.test(String.fromCodePoint(after));
+  const cjkAfter = !wholeWord && isCjkBreakChar(after) && !/\s/u.test(String.fromCodePoint(after));
   if (!wordDashBreaksWords(dash, breaks)) return cjkAfter;
   const afterClass = lineBreakClass(after);
   // LB21a (Unicode 17): HL (HY | HH) × [^HL], a following dash included.

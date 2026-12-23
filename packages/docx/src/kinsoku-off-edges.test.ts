@@ -74,7 +74,8 @@ it('keeps the independent legacy Thai iteration, opening and overflow-off prohib
   expect(lines('あい。う', 'thaiDistribute', settings, false)).toEqual(['あ', 'い。', 'う']);
 });
 it('preserves the previous out-of-scope language and present-empty custom-table geometry', () => {
-  expect(lines('あい々う', 'left', { compatibilityMode: 15 }, false, 'ko-KR')).toEqual(['あ', 'い々', 'う']);
+  // A Korean run is one word, cut where its line ends (WORD_KOREAN_WORD_BREAKS).
+  expect(lines('あい々う', 'left', { compatibilityMode: 15 }, false, 'ko-KR')).toEqual(['あい', '々う']);
   expect(lines('あい々う', 'left', { compatibilityMode: 14 }, false, 'zh-CN')).toEqual(['あ', 'い々', 'う']);
   expect(lines('あい。う', 'thaiDistribute', { compatibilityMode: 14, kinsokuCustomTables: { noLineBreaksAfter: [{ lang: 'ja-JP', val: '' }] } }, false))
     .toEqual(['あ', 'い。', 'う']);

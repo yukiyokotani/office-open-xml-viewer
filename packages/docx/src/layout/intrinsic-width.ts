@@ -354,6 +354,7 @@ export function mergeCompatibleTextSegments(
       // spacing, which its advance floor reads (condensedSpacingMayFloor).
       && previous.balancedRunSpacingPt === segment.balancedRunSpacingPt
       && previous.topLinePunct === segment.topLinePunct
+      && previous.wholeWord === segment.wholeWord
       // A kerned seam beside U+0020 keeps the WORD_KERNED_SPACE_PAIRS ownership
       // of bounded lines, where the line breaker acquires it between pieces:
       // slot-by-slot shaping of a merged string would drop a font-slot seam
@@ -937,6 +938,8 @@ export function measureParagraphIntrinsicWidths(
   const builtSegments = buildSegments(paragraph.runs, {
     ...environment,
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context),
+    // The least width of a cell is that of the word with w:wordWrap off too.
+    koreanWords: compatOf(environment).keepsKoreanWords,
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
     punctuationCompressionOnDemand: wordPunctuationOnDemand(

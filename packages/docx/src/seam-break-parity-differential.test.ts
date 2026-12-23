@@ -1104,9 +1104,10 @@ describe('random text cut into runs', () => {
     // hanging mark (WORD_JUSTIFICATION_PUNCTUATION_HANG), no closing mark
     // past the line under the established rules (§17.3.1.16), AutoFit
     // columns wide enough for a word with its marks and breaks beside an
-    // ideograph beyond U+FFFF (WORD_AUTOFIT_LATIN_WORD_WITH_MARK), and a
+    // ideograph beyond U+FFFF (WORD_AUTOFIT_LATIN_WORD_WITH_MARK), a
     // U+3000 that hangs at the end of a line although another run holds it
-    // (WORD_IDEOGRAPHIC_SPACE_LINE_END; two of the lines).
+    // (WORD_IDEOGRAPHIC_SPACE_LINE_END; two of the lines), and the words of
+    // Korean runs and of Hangul (WORD_KOREAN_WORD_BREAKS).
     const lines: string[] = [];
     for (const [, alphabet, rtl] of CORPORA) {
       if (alphabet === KERNING) continue;
@@ -1116,6 +1117,6 @@ describe('random text cut into runs', () => {
         lines.push(laid(parts, options, '<w:b/>').ends.join());
       }
     }
-    expect(digest(lines.join('\n'))).toBe('e5931aa4');
+    expect(digest(lines.join('\n'))).toBe('febc64f1');
   }, 600_000);
 });

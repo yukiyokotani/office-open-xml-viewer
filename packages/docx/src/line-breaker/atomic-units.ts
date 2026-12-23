@@ -4,7 +4,7 @@ import { rubyCellOf } from './ruby-cell.js';
 import { DEFAULT_KINSOKU_RULES, type KinsokuRules } from '@silurus/ooxml-core';
 import type { LayoutSeg, LayoutTextSeg } from './model.js';
 import { hardJoinPrefixEnd } from './advance.js';
-import { hasCJKBreakOpportunity } from './text-runs.js';
+import { breaksBetweenCharacters } from './text-runs.js';
 
 export interface AtomicTextMeasurement {
   readonly baseRtl: boolean;
@@ -159,7 +159,7 @@ export function measureJoinedTextUnit(
     const hardEnd = hardJoinPrefixEnd(f);
     const explicitEnd = f.explicitBreaks ? textBreakOffsetAt(f.explicitBreaks, 0) : undefined;
     let end = fixedCell ? f.text.length : hardEnd ?? explicitEnd ?? f.text.length;
-    if (!fixedCell && hardEnd === undefined && explicitEnd === undefined && hasCJKBreakOpportunity(f.text)) {
+    if (!fixedCell && hardEnd === undefined && explicitEnd === undefined && breaksBetweenCharacters(f)) {
       // A CJK follower glues its leading non-starters, then resumes ordinary
       // inter-character breaks. The Latin leader never owns the whole CJK run.
       end = 0;
