@@ -1367,6 +1367,13 @@ mod tests {
         let object = run.as_object_mut().unwrap();
         object.remove("type");
         object.remove("__typographyAcquisition");
+        // Nor has it undeclared fonts, which the DOCX reader fills in.
+        let undeclared = serde_json::json!("Times New Roman");
+        if object["fontFamily"] == undeclared {
+            object["fontFamily"] = serde_json::Value::Null;
+            object.remove("fontSlots");
+        }
+        object.retain(|_, value| *value != undeclared);
         run
     }
 

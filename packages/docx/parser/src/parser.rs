@@ -40,7 +40,7 @@ use crate::ref_bookmark_flow::{
 use crate::styles::{
     apply_direct_para, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
     merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt,
-    RawTblBorders, RunFmt, StyleMap,
+    RawTblBorders, RunFmt, StyleMap, UNDECLARED_FONT,
 };
 use crate::types::*;
 use crate::xml_util::*;
@@ -2761,13 +2761,20 @@ fn finish_document_in_final_section(
         .unwrap_or_else(|| Some("word/fontTable.xml".to_string()));
     let font_table_xml = read_part_string(zip, font_table_path.as_deref()).unwrap_or_default();
     let (
-        font_family_classes,
+        mut font_family_classes,
         font_family_pitches,
         font_family_charsets,
         mut font_family_panoses,
         font_family_code_pages,
         font_family_alt_names,
     ) = parse_font_table(&font_table_xml);
+    // The font of undeclared slots may be missing from the font table, as the
+    // document does not name it; its fallback is a serif font all the same.
+    if environment.style_map.has_undeclared_font() {
+        font_family_classes
+            .entry(UNDECLARED_FONT.to_string())
+            .or_insert_with(|| "roman".to_string());
+    }
     environment
         .theme
         .fill_missing_panoses(&mut font_family_panoses);
