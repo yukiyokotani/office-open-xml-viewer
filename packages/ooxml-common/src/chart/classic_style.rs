@@ -437,7 +437,8 @@ fn spread(index: usize, steps: usize) -> f64 {
 /// programs spread the sets like the steps of a fade, the first one included, and
 /// start a new set as soon as one is full: 6 objects have two sets, 12 have three.
 /// `count` is the highest formatting index of the chart plus one. Exports of all
-/// three with up to 30 objects agree, whatever colors part the chart carries.
+/// three with up to 30 objects agree, without a colors part and with the usual
+/// one (method `cycle`, id 10). Other colors parts are not measured.
 pub fn vary_pattern_set(
     color: &str,
     index: usize,
