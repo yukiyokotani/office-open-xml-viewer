@@ -921,14 +921,14 @@ pub(crate) fn project_bounded(
         .map(|(index, series)| color_number(index, series) + 1)
         .max()
         .unwrap_or(0);
-    let mut group_sizes = vec![0usize; raw.groups.len()];
-    for series in raw.series.iter().filter(|series| !series.trend_or_error) {
-        if let Some(size) = group_sizes.get_mut(usize::from(series.group)) {
-            *size += 1;
-        }
-    }
+    let only_series = raw
+        .series
+        .iter()
+        .filter(|series| !series.trend_or_error)
+        .count()
+        == 1;
     // ChartFormat.fVaried colors the points of pies and of the only series of
-    // another group, never an area (Excel exports of these cases).
+    // the chart, never an area (Excel exports of these cases).
     let varied = |group: usize| {
         raw.groups.get(group).is_some_and(|format| {
             format.varied_colors
@@ -937,7 +937,7 @@ pub(crate) fn project_bounded(
                     GroupKind::Area { .. }
                     | GroupKind::Surface { .. }
                     | GroupKind::Radar { filled: true } => false,
-                    _ => group_sizes[group] == 1,
+                    _ => only_series,
                 }
         })
     };
