@@ -257,6 +257,18 @@ impl Frame {
             && self.offsets_are_numeric()
     }
 
+    /// The class of the Word control for an inline Y: pcVert margin, pcHorz
+    /// page, position Left, wrap around, a stated width and no height.
+    pub(in crate::doc) fn is_left_of_text(&self) -> bool {
+        self.position_code.is_some_and(|code| code >> 4 == 8)
+            && self.dxa_abs == 0
+            && self.dya_abs == 0
+            && self.wrap == 2
+            && self.width != 0
+            && self.height == 0
+            && self.drop_cap & 7 == 0
+    }
+
     /// A frame SPRM was applied but sprmPPc was not.
     pub(in crate::doc) fn lacks_anchor(&self) -> bool {
         self.applied && self.position_code.is_none()
@@ -292,6 +304,32 @@ pub(in crate::doc) enum FrameGap {
     InlineVerticalPosition,
     /// sprmPFNoAllowOverlap = 1 or sprmPFrameTextFlow: no DOCX model field.
     UnrepresentableProperty,
+}
+
+/// A frame left of the text (`Frame::is_left_of_text`) that would pass the
+/// left page edge stands at it, and the text keeps clear of it there.
+/// `text_start` is the distance from that edge to the text; without one the
+/// section is outside the class of the Word control. Returns false when it
+/// holds such a frame.
+pub(in crate::doc) fn keep_left_frames_on_page(
+    section: &mut [docx_model::BodyElement],
+    text_start: Option<f64>,
+) -> bool {
+    for element in section {
+        let docx_model::BodyElement::Paragraph(paragraph) = element else {
+            continue;
+        };
+        if let Some(frame) = paragraph.frame_pr.as_deref_mut() {
+            // No other projected frame without a drop cap lacks a Y.
+            if frame.drop_cap == "none" && frame.y.is_none() && frame.y_align.is_none() {
+                let Some(text_start) = text_start else {
+                    return false;
+                };
+                frame.x = frame.x.map(|x| x.max(-text_start));
+            }
+        }
+    }
+    true
 }
 
 impl Frame {
@@ -353,6 +391,34 @@ impl Frame {
         } else {
             u32::from((self.drop_cap >> 3) & 31)
         };
+        if self.is_left_of_text() {
+            // Word control (widths 60, 100 and 180 pt, distances 0, 12 and
+            // 30 pt, page margins 144 and 288 pt): pcHorz page with the
+            // position Left and an inline Y does not stand at the page edge.
+            // The frame ends at the text minus sprmPDxaFromText and starts at
+            // the top of the next paragraph. `keep_left_frames_on_page` holds
+            // it on the page. Word lets a border end there and moves the text
+            // left by it (2 pt for a 0.5 pt border), which is not modeled.
+            crate::rejection::approximated("Word frame left of the text", ());
+            return Ok(Some(docx_model::FramePr {
+                anchor_lock: self.locked,
+                drop_cap: "none".into(),
+                lines: 1,
+                wrap: "around".into(),
+                h_anchor: "text".into(),
+                v_anchor: "text".into(),
+                h_rule: "auto".into(),
+                h_space: f64::from(self.dxa_from_text) / 20.0,
+                v_space: f64::from(self.dya_from_text) / 20.0,
+                w: Some(f64::from(self.width) / 20.0),
+                w_automatic: false,
+                h: None,
+                x: Some(-(f64::from(self.width) + f64::from(self.dxa_from_text)) / 20.0),
+                y: None,
+                x_align: None,
+                y_align: None,
+            }));
+        }
         // MS-DOC 2.6.2 sprmPDxaAbs special values mirror ST_XAlign; the
         // documented default (0) is Left.
         let (x, x_align) = match self.dxa_abs {
@@ -596,6 +662,47 @@ mod tests {
             assert!(!frame(&[(0x8418, &operand[..])]).is_anchorless_offset_only());
             assert!(!frame(&[(0x8419, &operand[..])]).is_anchorless_offset_only());
         }
+    }
+
+    #[test]
+    fn a_left_frame_of_the_page_with_an_inline_y_stands_left_of_the_text() {
+        let left = |width: u16, distance: u16| {
+            frame(&[
+                (0x261b, &[0x80]),
+                (0x2423, &[2]),
+                (0x841a, &width.to_le_bytes()),
+                (0x842f, &distance.to_le_bytes()),
+            ])
+        };
+        let placed = |value: Frame, margin: f64| {
+            let mut paragraph = crate::doc::paragraph::Properties::default().direct_paragraph();
+            paragraph.frame_pr = value.direct().unwrap().map(Box::new);
+            let mut section = vec![docx_model::BodyElement::Paragraph(Box::new(paragraph))];
+            assert!(keep_left_frames_on_page(&mut section, Some(margin)));
+            let docx_model::BodyElement::Paragraph(paragraph) = section.remove(0) else {
+                unreachable!()
+            };
+            let frame = paragraph.frame_pr.unwrap();
+            assert_eq!(
+                (frame.h_anchor.as_str(), frame.v_anchor.as_str()),
+                ("text", "text")
+            );
+            frame.x
+        };
+        assert_eq!(placed(left(1200, 0), 144.0), Some(-60.0));
+        assert_eq!(placed(left(2000, 600), 144.0), Some(-130.0));
+        // It would start 48 pt left of the page.
+        assert_eq!(placed(left(3600, 240), 144.0), Some(-144.0));
+        assert_eq!(placed(left(3600, 240), 288.0), Some(-192.0));
+        // Unmeasured: a section without a text start, and an automatic width.
+        let mut paragraph = crate::doc::paragraph::Properties::default().direct_paragraph();
+        paragraph.frame_pr = left(1200, 0).direct().unwrap().map(Box::new);
+        let mut section = vec![docx_model::BodyElement::Paragraph(Box::new(paragraph))];
+        assert!(!keep_left_frames_on_page(&mut section, None));
+        assert_eq!(
+            left(0, 240).direct().unwrap_err(),
+            FrameGap::InlineVerticalPosition
+        );
     }
 
     #[test]

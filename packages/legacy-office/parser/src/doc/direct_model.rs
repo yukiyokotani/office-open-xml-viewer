@@ -183,6 +183,12 @@ pub(super) fn build(
                 == Some(true),
             &mut table_sequence,
         )?;
+        if !super::paragraph::keep_left_frames_on_page(
+            &mut body[section_start..],
+            facts.sections[section_index].single_column_text_start_pt()?,
+        ) {
+            facts.formatting.unsupported_paragraph_properties = true;
+        }
         if super::character::Properties::unrenderable_east_asian_vertical(
             &body[section_start..],
             vertical_flow,

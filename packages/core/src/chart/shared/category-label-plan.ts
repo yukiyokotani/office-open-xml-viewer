@@ -3,7 +3,7 @@ import type { ChartModel } from '../../types/chart';
 import { categoryTickLabeler } from '../category-tick-label.js';
 import type { ChartLabelText } from '../chart-number-format.js';
 import {
-  authoredCatLabelRotation, axisLabelBox, axisLabelFontCss, catLabelRotationRad, catLabelsVisible, tickLabelWidthsPx, wrapMeasuredText,
+  authoredCatLabelRotation, axisLabelBox, axisLabelFontCss, catLabelRotationRad, catLabelsVisible, labelWords, tickLabelWidthsPx, wrapMeasuredText,
 } from './axis.js';
 import { chartDataTableSharesCategoryAxis, chartHasDataTable } from './data-table.js';
 
@@ -50,9 +50,9 @@ export function sideCategoryLabelSkip(
   return Math.max(1, Math.ceil(box.height * fontPx / categoryLabelRoomPx(chart, categories, axisPx, 1) - 1e-6));
 }
 
-function categoryLabels(chart: ChartModel, categories: readonly string[], numeric: boolean | undefined): string[] {
+function categoryLabels(chart: ChartModel, categories: readonly string[], numeric: boolean | undefined): ChartLabelText[] {
   const labelAt = categoryTickLabeler(chart, categories, numeric);
-  return categories.map((_, index) => labelAt(index).text);
+  return categories.map((_, index) => labelAt(index));
 }
 
 /** The labels of a line or area chart, flat ones broken into their lines. */
@@ -60,12 +60,13 @@ export function linedCategoryLabels(
   ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
   fontPx: number, axisPx: number, plotPx: number,
 ): string[] {
-  const labels = categoryLabels(chart, categories, numeric);
+  const texts = categoryLabels(chart, categories, numeric);
+  const labels = texts.map(label => label.text);
   if (!axisLabelBox(ctx, chart, 'cat') || catLabelRotationRad(chart) !== 0 || !labels.some(label => /\s/.test(label))) return labels;
   const roomPx = categoryLabelRoomPx(chart, labels, axisPx);
   const previous = ctx.font;
   ctx.font = axisLabelFontCss(chart, 'cat', fontPx);
-  const lined = labels.map(label => wrapCategoryLabel(ctx, label, roomPx).join('\n'));
+  const lined = texts.map(label => wrapCategoryLabel(ctx, label, roomPx).join('\n'));
   ctx.font = previous;
   return flatLabelsBreak(ctx, chart, Math.max(...lined.map(label => label.split('\n').length)), fontPx, plotPx) ? lined : labels;
 }
@@ -92,12 +93,13 @@ export function planCategoryLabels(
   if (!box || (!autoAngle && !autoSkip) || chart.catAxisIsDate === true || chart.catAxisHidden || !catLabelsVisible(chart)
     || categories.length < 2 || !(axisPx > 0) || (chart.categoryLevels?.length ?? 0) > 1 && chart.catAxisNoMultiLevelLabels !== true
     || chartHasDataTable(chart) && chartDataTableSharesCategoryAxis(chart)) return null;
-  const labels = categoryLabels(chart, categories, numeric);
+  const texts = categoryLabels(chart, categories, numeric);
+  const labels = texts.map(label => label.text);
   const authored = categoryLabelSkip(chart);
   const measured = [...new Set(labels.filter((label, index) => label && (autoSkip || index % authored === 0)))];
   if (measured.length === 0) return null;
   const widest = (texts: string[]): number => tickLabelWidthsPx(ctx, chart, 'cat', fontPx, texts).reduce((a, b) => Math.max(a, b), 0);
-  const word = widest([...new Set(measured.flatMap(label => label.split(/\s+/)))]);
+  const word = widest([...new Set(texts.flatMap((label, index) => autoSkip || index % authored === 0 ? labelWords(label) : []))]);
   const line = box.height * fontPx;
   const resolved = (skip: number, degrees: number): ReturnType<typeof planCategoryLabels> => ({
     catAxisTickLabelSkip: skip, catAxisLabelRotation: autoAngle ? degrees * 60000 : chart.catAxisLabelRotation,
