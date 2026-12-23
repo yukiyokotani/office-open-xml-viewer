@@ -198,7 +198,7 @@ export function layoutLines(
         line.intendedSingle,
         line.eastAsian,
         line.gridCountSingle,
-        line.uniformPositionAuto,
+        line.positionAuto,
         line.inlinePictureTextSingle,
         line.latinGridCountSingle,
       ),
@@ -216,7 +216,7 @@ export function layoutLines(
         topYPt: line.topY!,
         advancePt: advances?.[index] ?? wrapCtx.lineBoxH(
           line.ascent, line.descent, line.hasRuby, line.intendedSingle,
-          line.eastAsian, line.gridCountSingle, line.uniformPositionAuto,
+          line.eastAsian, line.gridCountSingle, line.positionAuto,
           line.inlinePictureTextSingle, line.latinGridCountSingle,
         ),
       }),

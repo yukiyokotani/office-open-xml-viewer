@@ -64,14 +64,14 @@ function picture(offsetPt: number, widthPt: number): string {
     + '</wp:anchor></w:drawing></w:r>';
 }
 
-/** One justified paragraph of `runs`; `bandPt` narrows it with a right indent. */
-function paragraph(runs: string, { bandPt, pPr = '' }: { bandPt?: number; pPr?: string } = {}) {
+/** One paragraph of `runs`, justified unless `jc` says otherwise; `bandPt` narrows it with a right indent. */
+function paragraph(runs: string, { bandPt, pPr = '', jc = 'both' }: { bandPt?: number; pPr?: string; jc?: string } = {}) {
   const indent = bandPt === undefined ? '' : `<w:ind w:right="${(468 - bandPt) * 20}"/>`;
-  return `<w:p><w:pPr>${pPr}${indent}<w:jc w:val="both"/></w:pPr>${runs}</w:p>`;
+  return `<w:p><w:pPr>${pPr}${indent}<w:jc w:val="${jc}"/></w:pPr>${runs}</w:p>`;
 }
 
-const mode15 = '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>';
-const settings = (control = 'compressPunctuation') => `<w:characterSpacingControl w:val="${control}"/>${mode15}`;
+const settings = (control = 'compressPunctuation', mode = 15) => `<w:characterSpacingControl w:val="${control}"/>`
+  + `<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat>`;
 
 function layout(body: string, sectPr = '', settings?: string) {
   const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:m="${M}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
@@ -146,7 +146,7 @@ beforeAll(async () => {
 
 /** Advance (pt) of the first text placement holding 、 on the first page,
  * in body paragraphs or table cells. */
-function markAdvance(body: string, control?: string): number | undefined {
+function markAdvance(body: string, control?: string, mode?: number): number | undefined {
   const find = (value: unknown): number | undefined => {
     if (Array.isArray(value)) {
       for (const item of value) {
@@ -166,7 +166,7 @@ function markAdvance(body: string, control?: string): number | undefined {
     }
     return undefined;
   };
-  return find(layout(body, '', settings(control))[0]!.layers);
+  return find(layout(body, '', settings(control, mode))[0]!.layers);
 }
 
 const cell = (text: string, tcPr = '', width = 4000) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${tcPr}</w:tcPr>${paragraph(run(text))}</w:tc>`;
@@ -177,11 +177,12 @@ const run10 = (text: string, extra = '') =>
   + `<w:t xml:space="preserve">${text}</w:t></w:r>`;
 
 describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and layout', () => {
-  it('keeps the previous compression outside compressPunctuation', () => {
-    // A 140pt line in a 200pt band: under compressPunctuation the mark keeps
-    // its cell; compressPunctuationAndJapaneseKana still trims its blank.
-    expect(markAdvance(paragraph(run('甲甲甲、甲甲甲'), { bandPt: 200 }))).toBe(140);
-    expect(markAdvance(paragraph(run('甲甲甲、甲甲甲'), { bandPt: 200 }), 'compressPunctuationAndJapaneseKana')).toBe(130);
+  it('keeps the cells of a line that fits', () => {
+    for (const control of ['compressPunctuation', 'compressPunctuationAndJapaneseKana']) {
+      for (const mode of [12, 14, 15]) {
+        expect(markAdvance(paragraph(run('甲甲甲、かな甲'), { bandPt: 200 }), control, mode), `${control} ${mode}`).toBe(140);
+      }
+    }
   });
 
   it('sizes an autofit cell with the same gate', () => {
@@ -191,7 +192,7 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
       if (node?.kind !== 'table') throw new Error('no table');
       return node.columnWidthsPt[0]!;
     };
-    expect(columns('compressPunctuation') - columns('compressPunctuationAndJapaneseKana')).toBeCloseTo(10, 6);
+    expect(columns('compressPunctuation')).toBeCloseTo(columns('doNotCompress'), 6);
   });
 
   it('compresses the marks of a rotated table cell only on demand', () => {
@@ -258,11 +259,25 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     expect(texts[0]).toBe(`${'甲'.repeat(19)}1111）`);
   });
 
+  it('hangs the last mark after a number and compresses the marks before it', () => {
+    // Windows controls (mode 14): 甲乙12、」 is 40pt without its 」.
+    const first = (text: string, bandPt: number) => {
+      const node = layout(paragraph(run10(text), { bandPt, jc: 'left', pPr: '<w:autoSpaceDN w:val="0"/>' }), '', settings('compressPunctuation', 14))[0]!
+        .layers.body.find((item) => item.kind === 'paragraph');
+      if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+      return node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join('');
+    };
+    expect(first('甲乙12、」丙', 41)).toBe('甲乙12、」');
+    expect(first('甲乙12、」丙', 39)).toBe('甲乙12、」');
+    expect(first('甲乙12、」丙', 34)).toBe('甲乙');
+  });
+
   it('breaks a joined unit the marks cannot admit at its hyphen', () => {
     // a abc-def）） in an 89pt band: the whole unit overflows by more than
-    // its marks can give, so the line ends at the hyphen.
+    // its marks can give, so the line ends at the hyphen. overflowPunct off:
+    // the last ） hangs otherwise.
     const lead = run('a ').replace('<w:sz w:val="40"/>', '<w:sz w:val="16"/>');
-    const body = paragraph(lead + run('abc-def') + run('）', 'ja-JP', '<w:b/>') + run('）'), { bandPt: 89 });
+    const body = paragraph(lead + run('abc-def') + run('）', 'ja-JP', '<w:b/>') + run('）'), { bandPt: 89, pPr: '<w:overflowPunct w:val="0"/>' });
     const node = layout(body, '', settings())[0]!.layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
@@ -272,9 +287,10 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
   it('admits a joined unit by the pieces it measured, not their whole segments', () => {
     // 1111 and ） (joined across a kerning seam) overflow a 216pt band by
     // more than the room of the one mark inside the unit; the 、 later in
-    // the segment of ） are not on the candidate line.
+    // the segment of ） are not on the candidate line. overflowPunct off: ）
+    // hangs otherwise.
     const node = layout(paragraph(run10(`${'甲'.repeat(19)}1111`)
-      + run10('）乙、乙、乙、乙、乙、乙', '<w:kern w:val="2"/>'), { bandPt: 216 }), '', settings())[0]!
+      + run10('）乙、乙、乙、乙、乙、乙', '<w:kern w:val="2"/>'), { bandPt: 216, pPr: '<w:overflowPunct w:val="0"/>' }), '', settings())[0]!
       .layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
@@ -283,18 +299,20 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
 
   it('admits a closing mark after spaces by the compression of the line\'s marks', () => {
     // Bracketed words with kept spaces in a justified paragraph: 甲甲甲（ 幅
-    // ）甲甲、甲甲（ mm ） is 165pt; its ） and 、 compress to keep it inside
-    // a 146-148pt band, so the bracketed word ends line 1, and the paragraph
-    // keeps the per-language tables: （ ends no line (WORD_KINSOKU_TABLES
-    // across U+0020 spaces) but moves down with 1 ）.
+    // ）甲甲、甲甲（ mm ） is 165pt; its ） and 、 compress to keep the 155pt
+    // before the last ） inside a 146-148pt band, which the ） then hangs past
+    // (WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND). So the bracketed word ends
+    // line 1, and the paragraph keeps the per-language tables: （ ends no line
+    // (WORD_KINSOKU_TABLES across U+0020 spaces) but moves down with 1 ）.
     for (const bandPt of [146, 147, 148]) {
       const node = layout(paragraph(run10(`甲甲甲（ 幅 ）甲甲、甲甲（ mm ）とする。${'甲'.repeat(9)}（ 1 ）で変わらない。`), { bandPt }), '', settings())[0]!
         .layers.body.find((item) => item.kind === 'paragraph');
       if (node?.kind !== 'paragraph') throw new Error('no paragraph');
       const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
       expect(texts).toEqual(['甲甲甲（ 幅 ）甲甲、甲甲（ mm ）', `とする。${'甲'.repeat(9)}`, '（ 1 ）で変わらない。']);
-      const end = Math.max(...node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.origin.xPt + piece.advancePt : 0));
-      expect(end).toBeLessThanOrEqual(72 + bandPt + 1e-6);
+      const mark = node.lines[0]!.placements.at(-1)!;
+      if (mark.kind !== 'text' || mark.text !== '）') throw new Error('no mark of its own');
+      expect(mark.origin.xPt).toBeCloseTo(72 + bandPt, 6);
     }
   });
 
@@ -356,7 +374,7 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
       narrowLatin = false;
       inkEndsEarly = /[、）]$/u;
     }
-  });
+  }, 30_000);
 
   it('sets up prefix facts only where a mark can compress', () => {
     // One 、 opens a paragraph of 2000 ideographs, 20 to a line: the lines
@@ -368,5 +386,62 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     expect(node.lines.length).toBeGreaterThan(10);
     expect(prefixSetups.count).toBeLessThanOrEqual(4);
+  });
+});
+
+describe('WORD_LINE_END_PUNCTUATION_OVERHANG', () => {
+  /** The text of the first line of `cells` and 丁, `overflow` short of the
+   * natural 10pt cells of `cells` (5pt for ASCII), and that line's advance. */
+  const first = (cells: string, overflow: number, { mode = 14, jc = 'both', control = 'compressPunctuation', gapPt = 0 } = {}) => {
+    const natural = [...cells].reduce((sum, cell) => sum + (cell < '\x80' ? 5 : 10), gapPt);
+    const body = paragraph(run10(`${cells}丁丁丁丁丁`), {
+      bandPt: natural - overflow, jc, pPr: gapPt > 0 ? '' : '<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>',
+    });
+    const node = layout(body, '', settings(control, mode))[0]!.layers.body.find((item) => item.kind === 'paragraph');
+    if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+    return node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join('');
+  };
+  /** The line up to its last unit, with `marks` 、 inside. */
+  const line = (marks: number) => `甲甲${'、甲'.repeat(marks)}${'甲'.repeat(16 - 2 * marks)}`;
+
+  it.each([
+    // The cell over the line end passes it by half of the cell before it.
+    ['丙', 1, 5], ['丙', 4, 5], ['1丙', 4, 2.5],
+    // What is bound to it follows, as far as the marks give way.
+    ['1234', 1, 5], ['1234', 2, 10], ['1234', 4, 15], ['12345678', 7, 35],
+    // A closing mark hangs besides.
+    ['丙）', 1, 15], ['丙）', 4, 15],
+  ])('keeps %s behind %i marks up to %f pt', (unit, marks, limit) => {
+    const text = line(marks) + unit;
+    expect(first(text, limit)).toBe(text);
+    expect(first(text, limit + 0.5)).not.toContain(unit);
+  });
+
+  it('is the same in every alignment and mode before 15, and not in 15', () => {
+    const text = `${line(4)}丙`;
+    for (const jc of ['left', 'center', 'right', 'both', 'distribute']) {
+      expect(first(text, 5, { jc }), jc).toBe(text);
+      expect(first(text, 5.5, { jc }), jc).not.toBe(text);
+    }
+    for (const mode of [11, 12]) expect(first(text, 5.5, { mode })).not.toBe(text);
+    expect(first(text, 5.5, { mode: 15 })).toBe(text);
+    expect(first(text, 1, { control: 'doNotCompress' })).not.toBe(text);
+  });
+
+  it('keeps no more of a word behind an automatic gap', () => {
+    // The gap before 1234 is a quarter of the em; the first digit must stand
+    // inside the line whatever the marks and the gap could give.
+    const text = `${line(4)}1234`;
+    expect(first(text, 14, { gapPt: 2.5 })).toContain('1234');
+    expect(first(text, 15.5, { gapPt: 2.5 })).not.toContain('1');
+  });
+
+  it('takes a sixteenth of the em from a kana under its setting', () => {
+    const text = `${'かな'.repeat(4)}甲甲甲甲丙`;
+    const control = 'compressPunctuationAndJapaneseKana';
+    expect(first(text, 5, { control })).toBe(text);
+    expect(first(`かな${text.slice(8)}`, 1.25, { control })).toBe(`かな${text.slice(8)}`);
+    expect(first(`かな${text.slice(8)}`, 1.5, { control })).not.toContain('丙');
+    expect(first(text, 1)).not.toBe(text);
   });
 });

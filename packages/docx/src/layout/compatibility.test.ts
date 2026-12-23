@@ -31,7 +31,7 @@ import {
 import {
   WORD_AUTO_MULTIPLE_BASELINE_PIN,
   WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY,
-  WORD_BALANCED_CONSECUTIVE_SPACE_CELL,
+  WORD_BALANCED_SPACE_CELL,
   WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA,
   WORD_CJK_BOTH_INTER_CHARACTER_EXPANSION,
   WORD_DEGENERATE_LINE_SPACING_SINGLE,
@@ -63,8 +63,8 @@ import {
   WORD_TAB_STOP_PAGE_EDGE_CLAMP,
   WORD_TABLE_CELL_IGNORES_GRID_RIGHT_INDENT_ADJUSTMENT,
   WORD_THAI_DISTRIBUTE_CLUSTER_POLICY,
-  WORD_UNIFORM_RUN_POSITION_LEADING,
-  wordBalancedConsecutiveSpaceCellApplies,
+  WORD_POSITIONED_RUN_LINE_BOX,
+  wordBalancedSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
   wordBalancedSpaceCellAdjustmentApplies,
   wordDegenerateLineSpacingIsSingle,
@@ -80,7 +80,6 @@ import {
   wordSnapToCharsEastAsianCellCount,
   wordSourceRunSpaceContinuesSequence,
   wordContainerAllowsGridRightIndentAdjustment,
-  wordUniformRunPositionPaintPt,
 } from './line-compatibility.js';
 import {
   WORD_AUTO_TEXT_CONTRAST_EFFECTIVE_BACKGROUND,
@@ -364,7 +363,7 @@ describe('layout compatibility inventory', () => {
       WORD_TAB_STOP_PAGE_EDGE_CLAMP,
       WORD_DICTIONARY_SEA_ATOMIC_CHUNK,
       WORD_OVERLONG_TOKEN_EMERGENCY_BREAK,
-      WORD_UNIFORM_RUN_POSITION_LEADING,
+      WORD_POSITIONED_RUN_LINE_BOX,
       WORD_NEUTRAL_SCRIPT_ATTACHMENT,
       WORD_RTL_RUN_AMBIGUOUS_CLASS_OVERRIDE,
       WORD_RTL_COMPLEX_SCRIPT_EUROPEAN_DIGITS_AN,
@@ -404,14 +403,6 @@ describe('layout compatibility inventory', () => {
     expect(new Set(rules.map((rule) => rule.id)).size).toBe(rules.length);
     expect(rules.every(Object.isFrozen)).toBe(true);
     expect(rules.every((rule) => Object.isFrozen(rule.evidence))).toBe(true);
-  });
-
-  it('isolates uniform w:position leading without changing mixed-run displacement', () => {
-    expect(wordUniformRunPositionPaintPt(6, 6)).toBe(3);
-    expect(wordUniformRunPositionPaintPt(-6, -6)).toBe(-3);
-    expect(wordUniformRunPositionPaintPt(6, 0)).toBe(6);
-    expect(WORD_UNIFORM_RUN_POSITION_LEADING.description)
-      .not.toMatch(/sample|private|\.docx|\.pdf/i);
   });
 
   it('records the anonymized Word observation for lower-layer anchor composition', () => {
@@ -507,18 +498,20 @@ describe('layout compatibility inventory', () => {
     });
     expect(wordSourceRunSpaceContinuesSequence('deadline ', ' ')).toBe(true);
     expect(wordSourceRunSpaceContinuesSequence('deadline', ' ')).toBe(false);
-    expect(WORD_BALANCED_CONSECUTIVE_SPACE_CELL.evidence).toEqual({
+    expect(WORD_BALANCED_SPACE_CELL.evidence).toEqual({
       kind: 'office-observation',
-      syntheticFixtureId: 'single-double-byte-width-space-grid-matrix',
+      syntheticFixtureId: 'balanced-space-neighbour-matrix',
       application: 'Microsoft Word',
-      version: '16.111.1',
-      platform: 'macOS 26.5.2',
+      version: '16.0.20625',
+      platform: 'Windows',
     });
-    expect(WORD_BALANCED_CONSECUTIVE_SPACE_CELL.description)
+    expect(WORD_BALANCED_SPACE_CELL.description)
       .not.toMatch(/sample|private|\.docx|\.pdf/i);
-    expect(wordBalancedConsecutiveSpaceCellApplies(1)).toBe(false);
-    expect(wordBalancedConsecutiveSpaceCellApplies(2)).toBe(true);
-    expect(wordBalancedConsecutiveSpaceCellApplies(8)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(0, false, false)).toBe(false);
+    expect(wordBalancedSpaceCellApplies(1, true, true)).toBe(false);
+    expect(wordBalancedSpaceCellApplies(1, true, false)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(1, false, true)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(2, true, true)).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies(undefined)).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies('linesAndChars')).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies('snapToChars')).toBe(false);

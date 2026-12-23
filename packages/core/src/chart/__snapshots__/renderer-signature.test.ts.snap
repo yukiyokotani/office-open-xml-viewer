@@ -3,32 +3,32 @@
 exports[`renderChart draw-call signature (characterization) > is stable for: area+legend 1`] = `
 "save
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 save
 set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set textAlign=center
 set fillStyle=#333
-fillText "Area" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=alphabetic
+fillText "Area" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
 set strokeStyle=#aaa
 beginPath
@@ -554,36 +554,36 @@ restore"
 exports[`renderChart draw-call signature (characterization) > is stable for: clusteredBar+title+legendR+dataLabels+axisTitles 1`] = `
 "save
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 set font=bold 1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set textAlign=center
 set fillStyle=#333
-fillText "Quarterly" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=alphabetic
+fillText "Quarterly" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
 save
 set font=11px sans-serif
@@ -793,22 +793,22 @@ restore"
 exports[`renderChart draw-call signature (characterization) > is stable for: clusteredBarH+dataLabels 1`] = `
 "save
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 save
@@ -818,9 +818,9 @@ set font=1000px sans-serif
 set font=11px sans-serif
 save
 set textAlign=center
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set fillStyle=#333
-fillText "Horizontal" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=alphabetic
+fillText "Horizontal" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
 set textBaseline=middle
 set font=11px sans-serif
@@ -865,7 +865,7 @@ lineTo 580.3,348.77
 stroke ss=#e0e0e0 lw=0.5 dash=
 fillText "30" 580.3,363.595 fs=#555 font=11px sans-serif al=center bl=alphabetic
 set fillStyle=#4472C4
-fillRect 40.38,272.0136,179.9733,27.9114 fs=#4472C4
+fillRect 40.38,299.925,179.9733,27.9114 fs=#4472C4
 set font=bold 11px sans-serif
 save
 beginPath
@@ -874,52 +874,52 @@ clip
 set fillStyle=#333
 set textAlign=left
 set textBaseline=middle
-fillText "10" 225.8533,285.9693 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "10" 225.8533,313.8807 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#ED7D31
-fillRect 40.38,299.925,143.9787,27.9114 fs=#ED7D31
+fillRect 40.38,272.0136,143.9787,27.9114 fs=#ED7D31
 save
 beginPath
 rect 12,20,640,360
 clip
 set fillStyle=#333
-fillText "8" 189.8587,313.8807 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "8" 189.8587,285.9693 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#4472C4
-fillRect 40.38,174.3236,431.936,27.9114 fs=#4472C4
+fillRect 40.38,202.235,431.936,27.9114 fs=#4472C4
 save
 beginPath
 rect 12,20,640,360
 clip
 set fillStyle=#333
-fillText "24" 477.816,188.2793 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "24" 477.816,216.1907 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#ED7D31
-fillRect 40.38,202.235,269.96,27.9114 fs=#ED7D31
+fillRect 40.38,174.3236,269.96,27.9114 fs=#ED7D31
 save
 beginPath
 rect 12,20,640,360
 clip
 set fillStyle=#333
-fillText "15" 315.84,216.1907 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "15" 315.84,188.2793 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#4472C4
-fillRect 40.38,76.6336,305.9547,27.9114 fs=#4472C4
+fillRect 40.38,104.545,305.9547,27.9114 fs=#4472C4
 save
 beginPath
 rect 12,20,640,360
 clip
 set fillStyle=#333
-fillText "17" 351.8347,90.5893 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "17" 351.8347,118.5007 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#ED7D31
-fillRect 40.38,104.545,395.9413,27.9114 fs=#ED7D31
+fillRect 40.38,76.6336,395.9413,27.9114 fs=#ED7D31
 save
 beginPath
 rect 12,20,640,360
 clip
 set fillStyle=#333
-fillText "22" 441.8213,118.5007 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "22" 441.8213,90.5893 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#555
 set font=11px sans-serif
@@ -977,14 +977,8 @@ stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 36.06,55.7
-lineTo 40.38,55.7
-stroke ss=#aaa lw=1 dash=
-setLineDash
-setLineDash
-beginPath
-moveTo 36.06,153.39
-lineTo 40.38,153.39
+moveTo 36.06,348.77
+lineTo 40.38,348.77
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
@@ -995,8 +989,14 @@ stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 36.06,348.77
-lineTo 40.38,348.77
+moveTo 36.06,153.39
+lineTo 40.38,153.39
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo 36.06,55.7
+lineTo 40.38,55.7
 stroke ss=#aaa lw=1 dash=
 setLineDash
 set font=10.5px sans-serif
@@ -1041,40 +1041,40 @@ restore"
 exports[`renderChart draw-call signature (characterization) > is stable for: combo bar+line secondary 1`] = `
 "save
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set textAlign=center
 set fillStyle=#333
-fillText "Combo" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=alphabetic
+fillText "Combo" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
 save
 set font=11px sans-serif
@@ -1428,34 +1428,34 @@ restore"
 exports[`renderChart draw-call signature (characterization) > is stable for: line+markers+legend+axisTitles+12cats 1`] = `
 "save
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 save
 set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=16.2px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set textAlign=center
 set fillStyle=#333
-fillText "Trend" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=alphabetic
+fillText "Trend" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
 set font=16.2px sans-serif
 set textBaseline=middle
@@ -2109,19 +2109,19 @@ set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 save
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 save
 set textAlign=center
 set fillStyle=#333
-fillText "Share" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=alphabetic
+fillText "Share" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
 beginPath
 moveTo 314.675,215.675
@@ -2173,24 +2173,24 @@ set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 save
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 save
 set textAlign=center
 set fillStyle=#333
-fillText "Profile" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=alphabetic
+fillText "Profile" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
 set textAlign=start
 set font=1000px sans-serif
 set textAlign=center
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
 set textAlign=start
 set font=1000px sans-serif
@@ -2516,37 +2516,37 @@ restore"
 exports[`renderChart draw-call signature (characterization) > is stable for: scatter+lineMarker+axisTitles 1`] = `
 "save
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 save
 set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set textAlign=center
 set fillStyle=#333
-fillText "XY" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=alphabetic
+fillText "XY" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
 set font=16.2px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=16.2px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
@@ -3082,32 +3082,32 @@ restore"
 exports[`renderChart draw-call signature (characterization) > is stable for: stackedBar+legendBottom 1`] = `
 "save
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 save
-set font=bold 14.700000000000001px Calibri, sans-serif
-set font=bold 1000px Calibri, sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=bold 1000px Calibri, Arial, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
-set font=bold 14.700000000000001px Calibri, sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set textAlign=center
 set fillStyle=#333
-fillText "Stacked" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=alphabetic
+fillText "Stacked" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
 save
 set font=11px sans-serif

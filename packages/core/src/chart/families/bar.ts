@@ -77,23 +77,25 @@ import { chartColor, indexPointOverrides, pieSliceColor, applyClassicStyleLine, 
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import {
+  chartDateAxisPlan,
   axisLabelAscentPx, axisLabelBox, axisTickOutwardExtentPx, axisTitleBandPx, categoryLabelDepth, categoryLabelReachPx, drawAxisTitles, drawCategoryTickLabel,
   frameBetweenLabels, horizontalTickLabelY, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents,
   tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx, valueAxisPlacement,
 } from '../shared/axis.js';
 import {
-  chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
+  chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth, chartDataTableSlots,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
-import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
-import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisSpace } from '../shared/secondary-axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { categoryTrendlineAxis, drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
+import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, measuredCartesianTitleBand, officeTitleBand } from '../shared/title.js';
 import type { MeasuredTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
+import { categorySlots } from '../category-slots.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
@@ -227,7 +229,7 @@ export function renderBarChart(
     ? categoryOwner.categoriesNumeric
     : sharedCategoriesNumeric(chart.categoriesNumeric, secondaryCategorySeries[0]);
   const secondaryCategoriesScale = secondaryCat && sec
-    ? secondaryCategoryScale(secondaryCategories.length, secondaryCat, sec)
+    ? secondaryCategoryScale(secondaryCategories.length, secondaryCat, sec, chart)
     : null;
 
   // The parser stores the first series' categories on the chart. If the
@@ -282,9 +284,10 @@ export function renderBarChart(
       });
   };
   const n = cats.length;
+  const slots = categorySlots(chart, n);
   const valueAxis = !isH && chart.chartexPrimaryAxisRight === true
-    ? { axis: 1, labels: 1, labelsFar: true } : valueAxisPlacement(chart, n);
-  const primaryAxisRight = !isH && valueAxis.labels === 1;
+    ? { axis: 1, labels: 1, labelsFar: true } : valueAxisPlacement(chart, cats);
+  const primaryAxisRight = !isH && valueAxis.labels === 1 && valueAxis.labelsFar;
   if (n === 0) return;
   if (independentSeries.size > 0 && rejectOversizedCanvasChart(
     ctx, r, n * (barSeries.length + areaSeries.length + lineSeries.length - independentSeries.size)
@@ -591,7 +594,7 @@ export function renderBarChart(
     // do not reserve a gutter for a much larger font than they actually draw.
     const measuredHorizontalCatTickFontPx = chart.catAxisFontSizeHpt != null
       ? catAxFontPx
-      : Math.max(8, Math.min(11, (basePlotHeight / n) * 0.5));
+      : Math.max(8, Math.min(11, (basePlotHeight / slots.count) * 0.5));
     ctx.save();
     ctx.font = chartFontCss(
       measuredHorizontalCatTickFontPx,
@@ -915,11 +918,15 @@ export function renderBarChart(
       : 'inside';
     // Excel control, #2368: coincident category rules stack outward. The lower
     // secondary rule (including its ticks) clears the primary labels and title.
+    // With its labels at the opposite edge the rule stays on the primary one
+    // (PowerPoint control chart-2332-trend2; inferred for a rule at the top).
+    const secondaryNextTo = visibleSecondaryCat?.tickLabelPos !== 'high' && visibleSecondaryCat?.tickLabelPos !== 'low';
+    const labelsOpposite = !secondaryNextTo && (secondaryEdgeLabelSide === 'top') !== (secondaryCrossingSide === 'top');
     const secondaryStacked = visibleSecondaryCat != null && secScale != null && (drawCatLine || primaryLabelsVisible)
+      && !labelsOpposite
       && Math.abs(secScale.makeToY(0, 1)(secondaryCrossing) - (1 - plan.frac(primaryCatCrossValue))) < 1e-9;
     const secondaryAxisSide = secondaryStacked && secondaryCrossingSide !== 'top'
       ? 'bottom' : secondaryCrossingSide;
-    const secondaryNextTo = visibleSecondaryCat?.tickLabelPos !== 'high' && visibleSecondaryCat?.tickLabelPos !== 'low';
     const secondaryLabelSide = secondaryNextTo ? secondaryAxisSide : secondaryEdgeLabelSide;
     const labelsOnSecondaryRule = secondaryNextTo || (secondaryLabelSide === secondaryAxisSide
       && (secondaryAxisSide === 'top' || secondaryStacked));
@@ -1150,7 +1157,7 @@ export function renderBarChart(
     let innerCategoryExtraH = 0;
     let innerAuthoredExtraH = 0;
     if (pw > 0 && ph > 0 && !tableOwnsCategoryLabels && !isH && !dateAxisPlan && !chart.catAxisHidden && catLabelsVisible(chart) && catLabelRotation === 0) {
-      const slotW = pw / n;
+      const slotW = pw / slots.count;
       const wrapFontPx = chart.catAxisFontSizeHpt != null
         ? catAxFontPx
         : Math.max(8, Math.min(11, slotW * 0.5));
@@ -1191,9 +1198,9 @@ export function renderBarChart(
       // authored breaks still stack lines (perpendicular to rotated text).
       const labelFontPx = chart.catAxisFontSizeHpt != null
         ? catAxFontPx
-        : Math.max(8, Math.min(11, (pw / n) * 0.5));
+        : Math.max(8, Math.min(11, (pw / slots.count) * 0.5));
       const labels = dateAxisPlan
-        ? dateAxisPlan.majorTicks.map(tick =>
+        ? dateAxisPlan.labelTicks.map(tick =>
           formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
         : cats.map((category, categoryIndex) =>
           formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat));
@@ -1220,7 +1227,7 @@ export function renderBarChart(
       chart, pw, primaryAxisRight ? 0 : Math.max(0, secLabelBandW + secSpace.titleW - tickLabelBandPx(0, 0, ptToPx)),
     );
     const dataTableLayout = hasDataTable && pw > 0 && ph > 0
-      ? measureChartDataTable(ctx, primaryCategoryChart, dataTableWidth / n, ptToPx)
+      ? measureChartDataTable(ctx, primaryCategoryChart, dataTableWidth / chartDataTableSlots(primaryCategoryChart).count, ptToPx)
       : null;
     if (dataTableLayout && dataTableLayout.totalHeight > dataTableBaseH) {
       ph = Math.max(1, ph - (dataTableLayout.totalHeight - dataTableBaseH));
@@ -1448,7 +1455,7 @@ export function renderBarChart(
     if (cg.dash.length > 0) ctx.setLineDash(cg.dash);
     const gridlineFractions = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => tick.fraction)
-      : catGridlineFractions(chart, n);
+      : catGridlineFractions(chart, slots, isH);
     for (const frac of gridlineFractions) {
       ctx.beginPath();
       if (!isH) {
@@ -1515,6 +1522,7 @@ export function renderBarChart(
   const multiLevelBoundariesOwnMajorTicks = !isH
     && categoryLevels != null
     && dateAxisPlan == null
+    && slots.count === n
     && !chart.catAxisLineHidden
     && isCrossBetween(chart)
     && Math.abs(categoryLabelAxisY - primaryCatAxisY) < 0.01;
@@ -1569,10 +1577,10 @@ export function renderBarChart(
       // twice. Mid-category ticks remain independent of those boundaries.
       const ordinalFractions = multiLevelBoundariesOwnMajorTicks
         ? []
-        : catGridlineFractions(chart, n);
+        : catTickFractions(chart, slots, isH);
       const tickFractions = dateAxisPlan
         ? dateAxisPlan.majorTicks.map(tick => tick.fraction)
-        : ordinalFractions.filter((_, index) => index % catMajorTickSkip === 0);
+        : ordinalFractions;
       for (const frac of tickFractions) {
         if (!isH) {
           drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCatAxisY, px0 + frac * pw, catLineColor, catLineW, categorySides.axis, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, catLabelAscentPx);
@@ -1582,9 +1590,12 @@ export function renderBarChart(
       }
     }
     if (!chart.catAxisHidden && chart.catAxisMinorTickMark && chart.catAxisMinorTickMark !== 'none') {
-      const ordinalFractions = isCrossBetween(chart)
-        ? Array.from({ length: n }, (_, ci) => (ci + 0.5) / n)
-        : Array.from({ length: Math.max(0, n - 1) }, (_, ci) => (ci + 0.5) / (n - 1));
+      const intervals = isCrossBetween(chart) ? slots.count : slots.count - 1;
+      const mirrored = slots.before > 0 && catAxisReversed(chart) !== isH;
+      const ordinalFractions = Array.from({ length: Math.max(0, intervals - slots.before) }, (_, ci) => {
+        const fraction = (slots.before + ci + 0.5) / intervals;
+        return mirrored ? 1 - fraction : fraction;
+      });
       const tickFractions = dateAxisPlan
         ? dateAxisPlan.minorTicks.map(tick => tick.fraction)
         : ordinalFractions;
@@ -1613,9 +1624,9 @@ export function renderBarChart(
   // is their whole category, and the plot edge cuts the outer ones. Columns on
   // the secondary axis are inferred. Horizontal bars do the same in Word and
   // PowerPoint. A date axis keeps its own plan.
-  const pointsOnTicks = !dateAxisPlan && n > 1 && !isCrossBetween(chart);
+  const pointsOnTicks = !dateAxisPlan && slots.count > 1 && !isCrossBetween(chart);
   const categoryGap = (horizontal: boolean): number =>
-    (horizontal ? ph : pw) / (pointsOnTicks ? n - 1 : n);
+    (horizontal ? ph : pw) / (pointsOnTicks ? slots.count - 1 : slots.count);
   const categoryOrigin = (horizontal: boolean): number =>
     (horizontal ? py0 : px0) - (pointsOnTicks ? categoryGap(horizontal) / 2 : 0);
   const catGap = categoryGap(isH);
@@ -1623,9 +1634,9 @@ export function renderBarChart(
     if (pointsOnTicks) paintWithin(ctx, { x: px0, y: py0, w: pw, h: ph }, paint); else paint();
   };
   const catRev = catAxisReversed(chart);
-  const categorySlotIndex = (ci: number, horizontal: boolean): number => horizontal
-    ? (catRev ? ci : n - 1 - ci)
-    : (catRev ? n - 1 - ci : ci);
+  // Horizontal categories run upwards unless the axis is reversed.
+  const categorySlotIndex = (ci: number, horizontal: boolean): number => horizontal === catRev
+    ? slots.before + ci : slots.count - 1 - slots.before - ci;
   const categoryBandSize = (ci: number, horizontal = isH): number => dateAxisPlan
     ? dateAxisPlan.categoryBandFractions[ci]! * (horizontal ? ph : pw)
     : categoryGap(horizontal);
@@ -1657,6 +1668,13 @@ export function renderBarChart(
     const clusterGap = isStackedGroup ? 0 : barW * (1 - overlapPct / 100);
     const clusterWidth = barW + (effective - 1) * clusterGap;
     return { barW, clusterGap, catStart: (categorySize - clusterWidth) / 2 };
+  };
+  // Clustered horizontal bars stand from the first series at the bottom to the
+  // last at the top, as the categories do, and turn with reversed categories.
+  // Word, PowerPoint and Excel exports agree.
+  const clusterIndex = (group: readonly ChartSeries[], series: ChartSeries): number => {
+    const index = Math.max(0, group.indexOf(series));
+    return groupIsHorizontal(series) && !catRev ? group.length - 1 - index : index;
   };
   type BarSeriesLinePoint = {
     categoryStart: number;
@@ -1780,6 +1798,12 @@ export function renderBarChart(
     ? lineGeometry(secondaryCategoriesScale) : primaryLines;
   const overlayGeometry = (series: ChartSeries | undefined) =>
     series && independentSeries.has(series) ? secondaryLines : primaryLines;
+  const overlayTrendlineAxis = (series: ChartSeries) => {
+    const { lineScale, lineCount, lineX } = overlayGeometry(series);
+    return categoryTrendlineAxis(
+      lineCount, lineX, lineScale ? null : dateAxisPlan, fraction => px0 + fraction * pw,
+    );
+  };
 
   // A classic combo chart may place an `<c:areaChart>` group behind a
   // `<c:barChart>` group. Area series are not bars: they share the category
@@ -1893,7 +1917,7 @@ export function renderBarChart(
     if (areaDecorations) {
       paintOverlayErrorBars(series, color, lineX, lineCount);
       drawSeriesTrendlines(
-        ctx, series, color, lineX, yOf, ptToPx, undefined,
+        ctx, series, color, overlayTrendlineAxis(series), yOf, ptToPx,
         { chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg },
       );
     }
@@ -1937,7 +1961,7 @@ export function renderBarChart(
         : 1;
       const posOffset = positiveOffsets.get(groupKey) ?? 0;
       const negOffset = negativeOffsets.get(groupKey) ?? 0;
-      const groupIndex = Math.max(0, group.indexOf(s));
+      const groupIndex = clusterIndex(group, s);
       const { barW, clusterGap, catStart } = clusterGeometry(group, categorySize);
       const valueY = secondary && secScale ? secScale.makeToY(py0, ph) : valY;
       // Clustered bars start where their category axis crosses the value axis.
@@ -2419,29 +2443,13 @@ export function renderBarChart(
   // the bars, so a clustered series' adornments remain centered on its bars.
   const barCategoryCenter = (series: ChartSeries, categoryIndex: number): number => {
     const group = barGroupFor(series);
-    const groupIndex = Math.max(0, group.indexOf(series));
+    const groupIndex = clusterIndex(group, series);
     const horizontal = groupIsHorizontal(series);
     const categorySize = categoryBandSize(categoryIndex, horizontal);
     const geometry = clusterGeometry(group, categorySize);
     const start = categoryStart(categoryIndex, horizontal) + geometry.catStart;
     if (groupIsStacked(series)) return start + geometry.barW / 2;
     return start + groupIndex * geometry.clusterGap + geometry.barW / 2;
-  };
-  const continuousBarCategoryCenter = (series: ChartSeries, index: number): number => {
-    if (Number.isInteger(index) && index >= 0 && index < n) {
-      return barCategoryCenter(series, index);
-    }
-    const group = barGroupFor(series);
-    const groupIndex = Math.max(0, group.indexOf(series));
-    const horizontal = groupIsHorizontal(series);
-    const gap = categoryGap(horizontal);
-    const geometry = clusterGeometry(group, gap);
-    const slot = horizontal
-      ? (catRev ? index : n - 1 - index)
-      : (catRev ? n - 1 - index : index);
-    const start = categoryOrigin(horizontal) + slot * gap + geometry.catStart;
-    const visualIndex = groupIsStacked(series) ? 0 : groupIndex;
-    return start + visualIndex * geometry.clusterGap + geometry.barW / 2;
   };
   for (let seriesIndex = 0; seriesIndex < barSeries.length; seriesIndex++) {
     const series = barSeries[seriesIndex];
@@ -2461,12 +2469,22 @@ export function renderBarChart(
         plotted, color, ptToPx,
       ));
     }
+    // The line keeps the distance of the series' bars from the category centres.
+    const start = seriesIsHorizontal ? py0 : px0;
+    const length = seriesIsHorizontal ? ph : pw;
+    const center = (index: number): number =>
+      categoryStart(index, seriesIsHorizontal) + categoryGap(seriesIsHorizontal) / 2;
+    const offset = barCategoryCenter(series, 0)
+      - (dateAxisPlan ? start + dateAxisPlan.positions[0] * length : center(0));
+    const trendlineAxis = categoryTrendlineAxis(
+      n, index => center(index) + offset,
+      dateAxisPlan, fraction => start + fraction * length + offset,
+    );
     drawSeriesTrendlines(
       ctx, series, color,
-      index => continuousBarCategoryCenter(series, index - 1),
+      trendlineAxis,
       valueAt,
       ptToPx,
-      series.values.map((_value, index) => index + 1),
       {
         chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph },
         shapeRotationDeg,
@@ -2474,10 +2492,10 @@ export function renderBarChart(
       (index, value) => seriesIsHorizontal
         ? ({
           x: valueAt(value),
-          y: continuousBarCategoryCenter(series, index - 1),
+          y: trendlineAxis.toX(index),
         })
         : ({
-          x: continuousBarCategoryCenter(series, index - 1),
+          x: trendlineAxis.toX(index),
           y: valueAt(value),
         }),
     );
@@ -2510,7 +2528,7 @@ export function renderBarChart(
     // `<c:catAx><c:txPr><a:bodyPr rot>` rotates the column labels (0 = flat).
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
-      ? dateAxisPlan.majorTicks.map(tick => ({
+      ? dateAxisPlan.labelTicks.map(tick => ({
         raw: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat),
         fraction: tick.labelFraction,
         categoryIndex: -1,
@@ -2528,8 +2546,8 @@ export function renderBarChart(
         const anchor = entry.fraction != null || entry.categoryIndex < 0
           ? { fraction: entry.fraction ?? 0.5, textAlign: 'center' as CanvasTextAlign }
           : categoryLabelAnchorFraction(
-            entry.categoryIndex,
-            n,
+            slots.before + entry.categoryIndex,
+            slots.count,
             isCrossBetween(chart),
             catRev,
             chart.catAxisLabelAlignment,
@@ -2622,7 +2640,7 @@ export function renderBarChart(
       const firstBandBottom = categoryLabelAxisY + gap + drawnCatTickFontPx + 2 + innerLabelExtraH;
       for (let boundaryIndex = 0; boundaryIndex <= n; boundaryIndex++) {
         if (outerBoundaryIndices.has(boundaryIndex)) continue;
-        const boundary = px0 + boundaryIndex / n * pw;
+        const boundary = px0 + (slots.before + boundaryIndex) / slots.count * pw;
         ctx.beginPath();
         ctx.moveTo(boundary, boundaryStartY(boundaryIndex));
         ctx.lineTo(boundary, firstBandBottom);
@@ -2640,8 +2658,8 @@ export function renderBarChart(
           const start = starts[groupIndex];
           const end = starts[groupIndex + 1] ?? n;
           const label = level[start] ?? '';
-          const left = px0 + start / n * pw;
-          const right = px0 + end / n * pw;
+          const left = px0 + (slots.before + start) / slots.count * pw;
+          const right = px0 + (slots.before + end) / slots.count * pw;
           const rowTop = levelRowTop(levelIndex);
           const alignment = chart.catAxisLabelAlignment;
           const labelX = alignment === 'l'
@@ -2670,7 +2688,7 @@ export function renderBarChart(
       // boundary once to its deepest required extent so coincident strokes do
       // not become darker or wider.
       for (const [boundaryIndex, bracketBottom] of outerBoundaryBottoms) {
-        const boundary = px0 + boundaryIndex / n * pw;
+        const boundary = px0 + (slots.before + boundaryIndex) / slots.count * pw;
         ctx.beginPath();
         ctx.moveTo(boundary, boundaryStartY(boundaryIndex));
         ctx.lineTo(boundary, bracketBottom);
@@ -2714,7 +2732,7 @@ export function renderBarChart(
       // Series bound to the secondary axis map through its scale; others use
       // the primary (bar) value axis.
       const yOf = overlayYMap(s);
-      const { lineScale, lineCount, lineX } = overlayGeometry(s);
+      const { lineCount, lineX } = overlayGeometry(s);
       const plotted = (ci: number): number => overlayValue(s, ci);
       const sourceIndex = sourceSeriesIndices.get(s) ?? si;
       const varyingLinePaint = chartSeriesVariesByPoint(chart, sourceIndex);
@@ -2830,10 +2848,7 @@ export function renderBarChart(
       // Trendlines (`<c:trendline>`, §21.2.2.211) for the combo line series.
       drawSeriesTrendlines(
         ctx, s, color,
-        lineX, yOf, ptToPx,
-        lineScale && s.trendLines?.length
-          ? Array.from({ length: Math.min(lineCount, s.values.length) }, (_, index) => index)
-          : undefined,
+        overlayTrendlineAxis(s), yOf, ptToPx,
         {
           chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph },
           shapeRotationDeg,

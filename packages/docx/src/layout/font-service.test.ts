@@ -10,6 +10,8 @@ import {
   type GlyphMeasureRequest,
   type GlyphMeasurement,
 } from './text.js';
+import { normalizeFontFamilyStack } from '../line-layout.js';
+import type { FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 
 const faces: readonly FontInventoryFace[] = [
   { requestedFamily: 'Embedded Sans', resolvedFamily: 'Embedded Sans', source: 'embedded', weight: 400, style: 'normal' },
@@ -21,6 +23,20 @@ const faces: readonly FontInventoryFace[] = [
 ];
 
 describe('font layout services', () => {
+  it('names the Latin face of the class for Latin text, never for the eastAsia slot', () => {
+    const resolver = createFontResolver([], {
+      nativeFamilyLists: { 'Absent Face': normalizeFontFamilyStack('Absent Face', { 'Absent Face': 'swiss' }) },
+    });
+    const families = (fallbackScripts?: readonly FallbackScript[]) => resolver.resolve({
+      requestedFamily: 'Absent Face', genericFamily: 'sans-serif', ...(fallbackScripts ? { fallbackScripts } : {}),
+    }).route.familyList;
+    expect(families()).toMatch(/^"Absent Face", "Noto Sans", "Arial", sans-serif, /);
+    expect(families(['arabic'])).toMatch(/"Noto Sans Arabic", "Arial", sans-serif, /);
+    // §17.3.2.26: text of the eastAsia slot is East Asian by its own data.
+    expect(families(['cjk'])).toMatch(/^"Absent Face", "Noto Sans", "Noto Sans JP", /);
+    expect(families(['cjk'])).not.toContain('"Arial"');
+  });
+
   it('recomputes an evicted shape with identical geometry and keeps service-scoped font invalidation', () => {
     const measure = vi.fn((request: Readonly<GlyphMeasureRequest>): GlyphMeasurement => ({
       advancePt: request.text.length * 2,

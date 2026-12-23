@@ -162,7 +162,7 @@ import {
   layoutWholeTableOnPage,
   type PageDependentTableBlockRequest,
 } from './table-pagination.js';
-import { paragraphGapAdjustment, paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
+import { paragraphGapAdjustment, paragraphGapFoldOf, paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
 import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, retainedFrameMaximumBaselineLoweringPt, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, wordLoweredDropCapAnchorLeadingPt, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
@@ -225,7 +225,7 @@ export function createProductionBodyLayoutRuntime(
   resolvedLocalFonts: Readonly<Record<string, ResolvedFontMetric>>,
   cjkFallback?: CjkLang,
 ) {
-  prepareBodyFrameMetadata(source.blocks.body, source.documentLayoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange);
+  prepareBodyFrameMetadata(source.blocks.body, source.documentLayoutSettings.compat);
   const model = source.acquisition;
   const bodyAcquisitionInputProjections = model.acquisitionInputs;
   const effectiveTablePositioning = model.effectiveTablePositioning;
@@ -335,6 +335,7 @@ function buildMeasureState(
       // text-box table keep the group.
       splitsChangedBorderBox: (state) => state.storyContext?.mainBodyFlow === true
         && state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
+      paragraphGapFold: (state) => paragraphGapFoldOf(state.layoutSettings.compat),
       rotatedTextSizesTable: (state) => state.layoutSettings.compat.rotatedTextSizesTable,
       nestedTablesRepeatHeaderRows: (state) => state.layoutSettings.compat.nestedTableHeaderRows === 'repeat',
       withFieldPage: (state, fieldPageIndex) => ({ ...state, ...repeatedHeaderFieldPage(state, fieldPageIndex) }),
@@ -1171,10 +1172,13 @@ function layoutBodyStory(
       ...(request.container.verticalFrameLines ? { verticalFrameLines: request.container.verticalFrameLines } : {}),
       ...(textBoxStoryHostedByHeaderFooter(request.source) ? { headerFooterHosted: true as const } : {}),
       // WORD_JUSTIFICATION_PUNCTUATION_HANG: Word matches the main body in a
-      // header and a footnote (blk-0898-cjk-kincell); footers, endnotes, note
-      // separators and text-box stories are unmeasured.
+      // header and a footnote (blk-0898-cjk-kincell); an unturned text box
+      // hangs none; footers, endnotes, note separators and turned text
+      // boxes are unmeasured.
       ...(!separatorRoot && (request.source.story === 'header' || request.source.story === 'footnote')
         ? { closingMarkHangAdmitted: true as const } : {}),
+      ...(request.source.story === 'textbox' && !request.container.quarterTurned
+        && !request.container.withinRotatedFrame ? { closingMarkHangAdmitted: 'none' as const } : {}),
     },
   };
   if (fieldBlockIndex === undefined) preRegisterPageFloats(root, request.sourceStart?.blockIndex ?? 0, candidate);
@@ -1370,7 +1374,8 @@ function layoutBodyStory(
                 acquiredGroup = acquired;
               },
               story: { story: block.source.story, storyInstance: block.source.storyInstance },
-              borderEdgesFor: (member) => storyFrameBorderEdges(frameGroup, member),
+              borderEdgesFor: (member) => storyFrameBorderEdges(
+                frameGroup, member, paragraphGapFoldOf(state.layoutSettings.compat)),
               ...(pagePlacedFrame && band ? { storyBandYPt: band.yPt } : {}),
               ...(pagePlacedFrame && request.source.story === 'footer'
                 ? { pageOverflowClamp: true as const } : {}),
@@ -1443,7 +1448,9 @@ function layoutBodyStory(
       const context = resolveStateParagraphLayoutContext(candidate, paragraph);
       // A detached story (header, footer, note, text box) keeps the
       // §17.3.1.24 group: the changed-box split is main-body policy.
-      const borderEdges = resolveParagraphBorderEdges(previous, paragraph, next);
+      const borderEdges = resolveParagraphBorderEdges(
+        previous, paragraph, next, false, false, paragraphGapFoldOf(state.layoutSettings.compat),
+      );
       const topBorder = paragraphContextWithTopBorder(
         context,
         paragraph,
@@ -5129,6 +5136,7 @@ function frameAnchorLineHeightPx(
 function storyFrameBorderEdges(
   group: BodyFrameGroup<LayoutParagraphBlock>,
   paragraph: LayoutParagraphBlock,
+  fold: ParagraphGapFold,
 ): ReturnType<typeof resolveParagraphBorderEdges> {
   const index = group.members.indexOf(paragraph);
   return resolveParagraphBorderEdges(
@@ -5136,6 +5144,8 @@ function storyFrameBorderEdges(
     paragraph,
     group.members[index + 1] ?? null,
     true,
+    false,
+    fold,
   );
 }
 

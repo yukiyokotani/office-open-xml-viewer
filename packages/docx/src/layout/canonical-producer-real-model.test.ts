@@ -1962,9 +1962,9 @@ describe('reserved note separator consumer', () => {
     const plain = trailingOf(notice({}));
     if (!plain) throw new Error('Expected a reserved continuation notice');
     // Existing library line-box composition for this controlled fixture (not
-    // an ECMA-376 §17.3.2.24 or Office formula): the raise adds to the mark's
-    // own selected-face ascent instead of replacing it.
-    expect(trailingOf(notice({ position: 6 }))?.advancePt).toBeCloseTo(plain.advancePt + 6);
+    // an ECMA-376 §17.3.2.24 or Office formula): the raise of the
+    // whole line adds what the mark's 2pt descent does not hold.
+    expect(trailingOf(notice({ position: 6 }))?.advancePt).toBeCloseTo(plain.advancePt + 4);
     // §17.3.2.42 superscript reaches the mark through the existing
     // effective-size policy; no coefficient is introduced here.
     expect(trailingOf(notice({ vertAlign: 'super' }))?.advancePt).not.toBeCloseTo(plain.advancePt);
@@ -1992,10 +1992,10 @@ describe('reserved note separator consumer', () => {
       return leadingOf(story).leading;
     };
     const plain = raised({}, {});
-    // Existing library composition: the 14pt control owns the line box, so a
-    // 6pt raise on it adds 6pt; the same raise on the 9pt mark adds only its
-    // excess over the control's ascent.
-    expect(raised({ position: 6 }, {}).advancePt).toBeCloseTo(plain.advancePt + 6);
+    // WORD_POSITIONED_RUN_LINE_BOX: a 6pt raise of the 14pt control lifts its
+    // 2.8pt descent off the line, which keeps the 1.8pt of the 9pt mark; the
+    // same raise of the mark adds only its excess over the control's ascent.
+    expect(raised({ position: 6 }, {}).advancePt).toBeCloseTo(plain.advancePt + 5);
     expect(raised({}, { position: 6 }).advancePt).toBeCloseTo(plain.advancePt + 2);
     // One rule ink, no text placements, zero inline extent.
     const leading = raised({ position: 6 }, {});

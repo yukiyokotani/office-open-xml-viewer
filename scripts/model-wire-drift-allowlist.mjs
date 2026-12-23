@@ -45,6 +45,7 @@ const COMMON = {
   // needs a reviewed entry.
   'ChartModel.__catAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
   'ChartModel.__valAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartSeriesDataLabels.__categoryFirst: missing-in-ts': 'internal ODF order of label parts',
   'ChartSeriesDataLabels.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
   'ChartSeriesDataLabels.__percentFormatLocales: missing-in-ts': 'internal ODF separator metadata',
   'SecondaryValueAxis.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
@@ -360,6 +361,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
   xlsx: {
     ...COMMON,
     'NumFmt.__sectionLocales: missing-in-ts': 'internal ODF separator metadata',
+    'Worksheet.__defaultFontScheme: missing-in-ts': 'internal channel',
     // ---- Intentional: parser-private or stripped values ---------------------
     // UnavailableDrawing runs are parser-private (recovered through a sidecar and
     // typed as layout/text.ts UnavailableDrawingAcquisitionRun); Word rendered-page

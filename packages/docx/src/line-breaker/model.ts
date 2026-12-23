@@ -5,6 +5,7 @@ import {
 } from '../float-layout.js';
 import type { LayoutServices } from '../layout/types.js';
 import type { DocxCompatProfile } from '../layout/compat-profile.js';
+import type { WordPunctuationOnDemand } from '../layout/line-compatibility.js';
 import type { VerticalGlyphMeasurementService } from '../layout/measurement-capabilities.js';
 import type { GlyphInkBounds, TextLayoutService, TextShapeRequest, FontScriptSlot } from '../layout/text.js';
 import type { MathLayoutResource } from '../layout/resources.js';
@@ -342,7 +343,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** WORD_EAST_ASIAN_AUTO_SPACE gap (pt) owed before this segment's first
    * character when its partner across a §17.3.1.2-3 boundary precedes it on
    * the same line. Assigned once from the paragraph's text; kept only by a
-   * slice that starts at offset 0. */
+   * slice that starts at offset 0. Negative between two adjoining marks that
+   * close up (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE), 0 between two that are
+   * only shaped apart. */
   autoSpaceBeforePt?: number;
   /** The gap (layout px) this placement applies, resolved by the line breaker:
    * 0 at a line start, otherwise the scaled `autoSpaceBeforePt`, possibly
@@ -524,7 +527,12 @@ export interface LayoutTextSeg extends LayoutSegSource {
      * a mark that gives only after it. It counts only where text precedes the
      * mark on the line. */
     leadingShare?: number;
+    /** What the mark counts beside one of half a cell; absent for 1. */
+    weight?: number;
   }>[];
+  /** WORD_LINE_END_PUNCTUATION_OVERHANG admits what the capacities keep, not
+   * WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND. */
+  punctuationOverhangs?: true;
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */
   eastAsiaLanguage?: string;
@@ -565,11 +573,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  applied as a y-offset to the glyphs and decorations without changing the
    *  font size. Absent ⇒ 0. */
   position?: number;
-  /** Line-relative baseline shift in points, resolved when the line is closed.
-   * When every metric-bearing item has the same `position`, half of the common
-   * displacement is retained so its enlarged line box shares the surplus above
-   * and below the glyphs. The authored, style-resolved value remains in
-   * `position` for the retained model. */
+  /** `position` as placed: all of it, except that a vertical line whose text
+   * shares one position stays on its axis (WORD_VERTICAL_LINE_CENTRED_BOX). */
   lineRelativePosition?: number;
   /** Whether shifted ink contributes to this retained segment's line extent.
    * False only for the fixed-line-count drop-cap compatibility projection. */
@@ -626,6 +631,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
 export interface LayoutTabSeg extends LayoutSegSource {
   isTab: true;
   fontSize: number;  // pt — for line-height purposes
+  /** pt — w:position of the tab's run, which moves its box. */
+  position?: number;
+  /** `position` as placed on a horizontal line; moves leader and underline. */
+  lineRelativePosition?: number;
   /** LIBREOFFICE_FONT_LINE_BOX: the tab takes its own face's sides below
    * instead of the synthetic em box. */
   textOwnedLineBox?: true;
@@ -837,6 +846,10 @@ export interface LayoutLine {
    * natural advances stay intact; layout applies this slack once to paint. */
   justifiedCompressionPx?: number;
   gapPlan?: import('./line-gaps.js').LineGapPlan;
+  /** Justified line whose final mark hangs past the band (§17.3.1.21): the
+   * advance of that mark (px), which justification leaves outside the band
+   * (WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND). */
+  hangingMarkPx?: number;
   /** Pass-local physical identity: gap fragments share it even if vertical
    * rounding makes distinct physical lines have equal numeric tops. */
   physicalLineIndex?: number;
@@ -856,8 +869,12 @@ export interface LayoutLine {
   inlinePictureTextSingle?: number;
   /** Admitted Latin design height; native fallback boxes do not establish grid cells. */
   latinGridCountSingle?: number;
-  /** Registered compatibility allocation for a uniform positioned, visible run. */
-  uniformPositionAuto?: Readonly<{ normalSinglePx: number; positionPx: number; designDescentPx: number }>;
+  /** What the w:position of the line's items adds to its single line: an
+   * automatic multiple applies to the single line alone
+   * (WORD_POSITIONED_RUN_LINE_BOX). */
+  positionAuto?: Readonly<{ normalSinglePx: number; extraPx: number }>;
+  /** Every item of the line has the same non-zero w:position. */
+  sharedPosition?: true;
   /** px — DESIGN grid-count height: the max over segments of each run's
    *  format-policy single-line height (a resolved resource's design height,
    *  or the generic East Asian fallback). Feeds docGrid cell
@@ -973,7 +990,7 @@ export interface WrapLayoutCtx {
   /** Per-line box-height resolver for isolated line-layout callers. Paragraph
    * measurement supplies resolveLineAdvances so origins and probes include its
    * paragraph-wide allocation rather than only this fragment's metrics. */
-  lineBoxH: (ascentPx: number, descentPx: number, hasRuby?: boolean, intendedSinglePx?: number, eastAsian?: boolean, gridCountSinglePx?: number, uniformPositionAuto?: LayoutLine['uniformPositionAuto'], inlinePictureTextSingle?: number, latinGridCountSingle?: number) => number;
+  lineBoxH: (ascentPx: number, descentPx: number, hasRuby?: boolean, intendedSinglePx?: number, eastAsian?: boolean, gridCountSinglePx?: number, positionAuto?: LayoutLine['positionAuto'], inlinePictureTextSingle?: number, latinGridCountSingle?: number) => number;
   /** The usable block end of the region (ParagraphPlacement.clearStopYPt):
    *  a clearing break's line search stops there and a line it places there
    *  ends the region (breakerState.regionExhausted). */
@@ -1019,9 +1036,7 @@ export interface DocGridCtx {
  * document-level East Asian flag is used only for content-less paragraph-mark
  * metrics; content lines use ParagraphLayoutContext.hasEastAsianText. */
 export interface LineLayoutEnvironment {
-  /** Dedicated ordinary main-body-root provenance, not a float/native capability. */
-  readonly closingPairRootSource?: true;
-  /** Resolved once from root provenance, paragraph direction and axes. */
+  /** WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE applies to this paragraph's kerned marks. */
   readonly closingPairAdvanceAdmitted?: boolean;
   /** The paragraph's lines share the allocation of its ruby. */
   readonly paragraphHasRuby?: boolean;
@@ -1029,9 +1044,10 @@ export interface LineLayoutEnvironment {
    * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
    * leaves full-width punctuation at its natural cell. Absent means false. */
   readonly characterSpacingKeepsPunctuationCells?: boolean;
-  /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND for this paragraph: marks
-   * keep their natural cell and carry compression capacities instead. */
-  readonly punctuationCompressionOnDemand?: boolean;
+  /** The rule for this paragraph's marks, which keep their natural cell and
+   * carry compression capacities instead: WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND
+   * or WORD_LINE_END_PUNCTUATION_OVERHANG. */
+  readonly punctuationCompressionOnDemand?: WordPunctuationOnDemand;
   /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION is in scope for this paragraph
    * (ParagraphLayoutContext.topLinePunct). */
   readonly topLinePunct?: boolean;

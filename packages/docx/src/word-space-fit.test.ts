@@ -64,11 +64,11 @@ const MODE_14 = { compatibilityMode: 14, characterSpacingControl: 'compressPunct
 describe('WORD_COMPRESSED_SPACE_LINE_FIT controls', () => {
   it('covers every measured cell exactly once', () => {
     expect(VARIANTS.reduce((sum, variant) => sum + variant.widthsTwips.length, 0)).toBe(1773);
-    expect(inScope.reduce((sum, variant) => sum + variant.widthsTwips.length, 0)).toBe(1559);
+    expect(inScope.reduce((sum, variant) => sum + variant.widthsTwips.length, 0)).toBe(1571);
     // Every excluded class names a measured cause outside this rule.
     expect(new Set(VARIANTS.flatMap((variant) => variant.outOfScope
       ? [variant.outOfScope.split(':')[0]] : []))).toEqual(new Set([
-      'kerning', 'punctuation', 'geometry', 'latin-only', 'unexplained',
+      'kerning', 'geometry', 'latin-only', 'unexplained',
     ]));
   });
 
@@ -126,6 +126,29 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT controls', () => {
       environment: MODE_14, bandPt: 101, justification: 'left',
     }).map((line) => line.map((segment) => segment.text).join(''));
     expect(narrow([text.slice(0, -1), text.slice(-1)])).toEqual(narrow([text]));
+  });
+
+  it('shrinks the spaces for a closing mark before letting it hang', () => {
+    const spaces = (chunks: readonly string[], bandPt: number, justification: 'left' | 'both') => {
+      const [line] = layoutStubParagraph({
+        runs: chunks.map((text) => ({ ...BIZ, text })), environment: MODE_14, bandPt, justification,
+        overflowPunct: true,
+      });
+      expect(line!.map((segment) => segment.text).join('').trimEnd().endsWith('。')).toBe(true);
+      return line!.filter((segment) => segment.text.endsWith(' '))
+        .map((segment) => segment.width - advancePt(FONTS['BIZ UDGothic|700']!, segment.text.trimEnd(), 8.5));
+    };
+    for (const justification of ['left', 'both'] as const) {
+      // Nine ideographs, three spaces and the half-wide mark: 3.5 pt over the
+      // band, of the 6.375 pt the spaces can give up; the same across a seam.
+      for (const chunks of [['甲甲甲 甲甲 甲甲 甲甲。乙乙乙'], ['甲甲甲 甲甲 甲甲 甲甲', '。乙乙乙']]) {
+        const fitted = spaces(chunks, 90, justification);
+        expect(fitted).toHaveLength(3);
+        for (const space of fitted) expect(space).toBeCloseTo(4.25 - 3.5 / 3, 6);
+      }
+      // One space can give up 2.125 of the 4 pt: the mark hangs.
+      expect(spaces(['甲甲甲甲甲 甲甲甲甲。乙乙乙'], 81, justification)).toEqual([4.25]);
+    }
   });
 });
 
@@ -263,6 +286,19 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT properties', () => {
     expect(engaged).toBeGreaterThan(300);
   }, 120_000);
 
+  it('gives way only for the Latin word that crosses the line end, with marks as without', () => {
+    const face = FONTS['BIZ UDGothic|700']!;
+    const lines = (text: string, bandPt: number) => layoutStubParagraph({
+      runs: [{ ...BIZ, text }], environment: MODE_14, bandPt, justification: 'left',
+    }).map((line) => line.map((segment) => segment.text).join('').trimEnd());
+    // The spaces (and marks) have room for both short words.
+    for (const head of ['甲甲 A A A A A A A A', '甲、甲、甲 A A A A A A A A']) {
+      const text = `${head} B`, natural = advancePt(face, head, 8.5);
+      expect(lines(text, natural), head).toEqual([text]);
+      expect(lines(text, natural - 0.1), head).toEqual([head, 'B']);
+    }
+  });
+
   it('keeps the measured Latin-terminal control seam-invariant', () => {
     // Review round 2: `ABCD` split as `A` / `BCD` at the 106.25pt band.
     const variant = mixed.find((item) => item.variant === 'cap-latin-word')!;
@@ -336,8 +372,8 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT properties', () => {
 describe('WORD_COMPRESSED_SPACE_LINE_FIT work', () => {
   it('reads the committed line a bounded number of times per commit', () => {
     // Review round 3 stress shape: `甲 ` + n × `AB ` + `AB` on one line whose
-    // band is the natural advance minus 85% of the quarter-em space capacity,
-    // so every late candidate is admitted by shrinking.
+    // band is less than the last word short of the natural advance, so that
+    // word is admitted by shrinking.
     setMixedSpaceSummaryAssertions(false);
     try {
       const run = { ascii: 'BIZ UDGothic', eastAsia: 'BIZ UDGothic', sizePt: 8.5, bold: true } as const;
@@ -347,10 +383,9 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT work', () => {
         const environment = { compatibilityMode: 14, characterSpacingControl: 'compressPunctuation' };
         const natural = layoutStubParagraph({ runs, environment, bandPt: 1e7, justification: 'left' })[0]!
           .reduce((sum, segment) => sum + segment.width, 0);
-        const capacity = (count + 1) * (4.25 - 8.5 / 4);
         mixedSpaceSummaryWork(true);
         const lines = layoutStubParagraph({
-          runs, environment, bandPt: natural - 0.85 * capacity, justification: 'left',
+          runs, environment, bandPt: natural - 8.5, justification: 'left',
         });
         expect(lines).toHaveLength(1);
         return mixedSpaceSummaryWork(true);
@@ -468,12 +503,14 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT and U+3000', () => {
   // Review round 7: no Word control measured U+3000, so a paragraph holding
   // one keeps compression disabled. Joined expectations were produced by
   // origin/main 4a387ebcb (BIZ UDGothic bold 8.5pt, mode 14,
-  // compressPunctuation); formatting-only seams use that same joined input.
+  // compressPunctuation), their widths since
+  // WORD_LINE_END_PUNCTUATION_OVERHANG with natural cells but for the overflow
+  // of a line; formatting-only seams use that same joined input.
   const MAIN: readonly Readonly<{
     chunks: readonly string[];
     band: number;
     main: readonly (readonly [string, number])[];
-  }>[] = [{"chunks": ["甲甲甲甲  + 乙乙 +  丙丙、）　　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙", 93.5], ["丙、）　　(", 38.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙、）　", "　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙", 93.5], ["丙、）　　(", 38.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 55.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　", "【ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 55.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【", "ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 55.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ー", "ｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 55.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ", "，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 55.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，", "」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 55.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，」", "　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 55.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 114.75], ["ｱ。　丙ゃ　", 42.5]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　", "丙ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 114.75], ["ｱ。　丙ゃ　", 42.5]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙", "ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 114.75], ["ｱ。　丙ゃ　", 42.5]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙ゃ", "　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 114.75], ["ｱ。　丙ゃ　", 42.5]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙】1　　『"], "band": 107.75, "main": [["甲甲甲甲  + 乙乙 +  丙丙】", 106.25], ["1　　『", 29.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙】1　", "　『"], "band": 107.75, "main": [["甲甲甲甲  + 乙乙 +  丙丙】", 106.25], ["1　　『", 29.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙丙　　", 119], ["(", 4.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　", "　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["　(", 12.75]]}];
+  }>[] = [{"chunks": ["甲甲甲甲  + 乙乙 +  丙丙、）　　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙", 93.5], ["丙、）　　(", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙、）　", "　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙", 93.5], ["丙、）　　(", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　", "【ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【", "ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ー", "ｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ", "，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，", "」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，」", "　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 120], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　", "丙ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 120], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙", "ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 120], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙ゃ", "　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 120], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙】1　　『"], "band": 107.75, "main": [["甲甲甲甲  + 乙乙 +  丙丙】", 107.75], ["1　　『", 29.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙】1　", "　『"], "band": 107.75, "main": [["甲甲甲甲  + 乙乙 +  丙丙】", 107.75], ["1　　『", 29.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙丙　　", 119], ["(", 4.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　", "　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["　(", 12.75]]}];
   const run = { ascii: 'BIZ UDGothic', eastAsia: 'BIZ UDGothic', sizePt: 8.5, bold: true } as const;
   const groups = [...new Map(MAIN.map(item => [item.chunks.join(''), item])).keys()];
   it.each(groups)('%s keeps compression disabled with transparent source seams', text => {
@@ -494,12 +531,10 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT and U+3000', () => {
 });
 
 describe('WORD_COMPRESSED_SPACE_LINE_FIT outside its measured inputs', () => {
-  // Targeted VRT: the 25 out-of-scope cells where the rule moved away from
-  // Word. With autospace enabled beside an ideograph, or a closing mark
-  // before U+0020, the paragraph keeps main's line breaker; Word and main
-  // both wrap every one of these cells.
+  // Targeted VRT: the 23 out-of-scope cells where the rule moved away from
+  // Word. With autospace enabled beside an ideograph, the paragraph keeps
+  // main's line breaker; Word and main both wrap every one of these cells.
   const CELLS: readonly (readonly [string, string, string, readonly number[]])[] = [
-    ['coarse', 'controls-1660-c14-coarse.docx', 'punct-medial-close', [2082, 2125]],
     ['coarse', 'controls-1660-c14-coarse.docx', 'latin-adjacent-on', [2082]],
     ['coarse', 'controls-1660-c14-coarse.docx', 'digit-adjacent-on', [2082]],
     ['fine', 'controls-1660-c14-fine-compressPunctuation.docx', 'latin-adjacent-on',

@@ -1043,7 +1043,7 @@ export function renderSurfaceChart(
     // incorrectly draw lines through the 25%/75% data points of a two-column
     // Surface instead of the 0%/50%/100% boundaries authored by the axis.
     strokeAuthoredCategorySurfaceRules(
-      catGridlineFractions(chart, columnCount),
+      catGridlineFractions(chart, { before: 0, count: columnCount }),
       line.color,
       line.width,
       chart.catAxisGridlineDash,

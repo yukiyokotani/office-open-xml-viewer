@@ -68,6 +68,9 @@ function doc(body: BodyElement[], sec: SectionProps): DocxDocumentModel {
   } as unknown as DocxDocumentModel;
 }
 
+/** An alignment WORD_LINE_END_PUNCTUATION_OVERHANG leaves on the unconditional compression. */
+const UNCONDITIONAL = 'lowKashida';
+
 async function render(
   body: BodyElement[],
   sec: SectionProps = section(),
@@ -111,7 +114,7 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
       ...doc([para([
         textRun('甲乙．', { charSpacing: -0.2 }),
         textRun('次'),
-      ])], section()),
+      ], UNCONDITIONAL)], section()),
       settings: { characterSpacingControl: 'compressPunctuation' },
     } as DocxDocumentModel;
 
@@ -133,7 +136,7 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
       ...doc([para([
         textRun('希望しない）'),
         textRun('次'),
-      ])], section()),
+      ], UNCONDITIONAL)], section()),
       settings: {
         characterSpacingControl: 'compressPunctuationAndJapaneseKana',
       },
@@ -149,7 +152,7 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
   it('paints a single internal punctuation compression at its retained cluster offsets', async () => {
     const { canvas, fills } = makeRecordingCanvas();
     const model = {
-      ...doc([para([textRun('甲、乙')])], section()),
+      ...doc([para([textRun('甲、乙')], UNCONDITIONAL)], section()),
       settings: { characterSpacingControl: 'compressPunctuation' },
     } as DocxDocumentModel;
 
@@ -170,7 +173,7 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
       closingPunctuationPairKerningPx: 10,
     });
     const model = {
-      ...doc([para([textRun('本文。）次')])], section()),
+      ...doc([para([textRun('本文。）次')], UNCONDITIONAL)], section()),
       settings: { characterSpacingControl: 'compressPunctuation' },
     } as DocxDocumentModel;
 
@@ -435,10 +438,8 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     if (next.y === fitted.y) expect(next.left - fitted.left).toBeGreaterThanOrEqual(40 - 1e-6);
   });
 
-  it('counts only the blank of a positive run spacing as on-demand capacity', async () => {
-    // Positive spacing suppresses the glyph compression of ） (as on the
-    // unconditional path); half of its 4 px spacing is all an admitted line
-    // may take from it.
+  it('takes at most half of its spaced cell from a mark with positive run spacing', async () => {
+    // Half of the 20 px cell and its 4 px spacing: 丙 stays after the ink of ）.
     const { canvas, fills } = makeRecordingCanvas();
     const model = {
       ...doc([para([textRun('甲甲甲甲'), textRun('）', { charSpacing: 4 }), textRun('丙丁')], 'both')], section({ pageWidth: 119 })),
@@ -450,7 +451,7 @@ describe('run charSpacing/charScale reach the painted glyphs on every branch', (
     const ink = glyphInk(fills, {});
     const mark = ink.findIndex((glyph) => glyph.text === '）');
     const next = ink[mark + 1]!;
-    if (next.y === ink[mark]!.y) expect(next.left - ink[mark]!.left).toBeGreaterThanOrEqual(FONT_PX + 4 - 2 - 1e-6);
+    if (next.y === ink[mark]!.y) expect(next.left - ink[mark]!.left).toBeGreaterThanOrEqual((FONT_PX + 4) / 2 - 1e-6);
   });
 
   it('gives a mark hanging past the line end no share of the admitted compression', async () => {
@@ -731,8 +732,8 @@ describe('character spacing preserves main kerning and joining paint', () => {
     const others = ['"Noto Sans Hebrew"', '"Noto Sans Thai"', '"Noto Sans Devanagari"', '"Noto Sans JP"',
       '"Noto Sans SC"', '"Noto Sans TC"', '"Noto Sans KR"'];
     const family = (/\p{Script=Arabic}/u.test(text)
-      ? ['"NotInMetrics"', '"Noto Sans"', ...arabic, 'sans-serif', 'system-ui', ...others]
-      : ['"NotInMetrics"', '"Noto Sans"', 'sans-serif', 'system-ui', ...others, ...arabic]).join(', ');
+      ? ['"NotInMetrics"', '"Noto Sans"', ...arabic, '"Arial"', 'sans-serif', 'system-ui', ...others]
+      : ['"NotInMetrics"', '"Noto Sans"', '"Arial"', 'sans-serif', 'system-ui', ...others, ...arabic]).join(', ');
     const face = style === 'bold ' ? 'normal 700' : style === 'italic ' ? 'italic 400' : 'normal 400';
     return { text, x, y: 16, font: `${face} 20px ${family}`,
       fontKerning, letterSpacing: `${letterSpacing}px` };

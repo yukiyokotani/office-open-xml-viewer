@@ -81,10 +81,11 @@ describe('layoutParagraph East Asian / complex-script faces', () => {
     const hebrew = segments.find(([text]) => text.includes('עב'))?.[1] ?? '';
     const thai = segments.find(([text]) => text.includes('ไท'))?.[1] ?? '';
     // No application default face is named: the run's Latin face leads, and
-    // the script's library fallback precedes the generic for that text.
-    expect(hebrew).toMatch(/^\d+px "Corbel", "Noto Sans", "Noto Sans Hebrew", sans-serif/u);
-    expect(thai).toMatch(/^\d+px "Corbel", "Noto Sans", "Noto Sans Thai", sans-serif/u);
-    for (const font of [hebrew, thai]) expect(font).not.toMatch(/Arial|Angsana|Mangal|Latha/u);
+    // the script's library fallback precedes the class's Latin face and the
+    // generic for that text.
+    expect(hebrew).toMatch(/^\d+px "Corbel", "Noto Sans", "Noto Sans Hebrew", "Arial", sans-serif/u);
+    expect(thai).toMatch(/^\d+px "Corbel", "Noto Sans", "Noto Sans Thai", "Arial", sans-serif/u);
+    for (const font of [hebrew, thai]) expect(font).not.toMatch(/Angsana|Mangal|Latha/u);
     // An authored cs face leads its own text.
     const authored = fonts([run('עב', { fontFamilyCs: 'David' })])[0][1];
     expect(authored).toMatch(/^\d+px "David", /u);

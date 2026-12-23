@@ -11,7 +11,7 @@ describe('resolveChartExLabel formats', () => {
   const label = (labels: Partial<NonNullable<ChartSeries['seriesDataLabels']>>, value: number, ratio?: number) =>
     resolveChartExLabel(
       chart,
-      { name: 'S', seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, ...labels } } as ChartSeries,
+      { name: 'S', seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, separator: ' ', ...labels } } as ChartSeries,
       0, 'A', value, defaults, new Map(), ratio,
     )?.text;
 
@@ -26,5 +26,19 @@ describe('resolveChartExLabel formats', () => {
     expect(label({ ...both, percentFormatCode: '0.00%', percentFormatDivisors: [1000] }, 1, 0.25)).toBe('1.0 0.03%');
     expect(label(both, 1, 0.25)).toBe('1.0 0.3');
     expect(label({ showPercent: true }, 1, 0.25)).toBe('1 25%');
+  });
+});
+
+describe('resolveChartExLabel parts', () => {
+  const text = (chartType: string, labels: object = {}) => resolveChartExLabel(
+    { chartType } as ChartModel,
+    { name: 'S', seriesDataLabels: { showVal: true, showCatName: true, showSerName: true, showPercent: false, ...labels } } as ChartSeries,
+    0, 'A', 1, { visible: true, showVal: true, showCatName: false }, new Map(),
+  )?.text;
+
+  it('follows Office in classic charts and keeps the ChartEx order and blank', () => {
+    expect(text('clusteredBar')).toBe('S, A, 1');
+    expect(text('clusteredBar', { separator: ' ', __categoryFirst: true })).toBe('A S 1');
+    expect(text('treemap')).toBe('A S 1');
   });
 });

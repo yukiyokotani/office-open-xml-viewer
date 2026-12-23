@@ -260,6 +260,10 @@ impl Properties {
             lang_bidi,
             lang_east_asia,
             kerning: self.direct_kerning_threshold_pt()?,
+            position: self
+                .signed_number("position")?
+                .map(|value| value / 2.0)
+                .filter(|&position| position != 0.0),
         })
     }
 
@@ -1337,6 +1341,24 @@ mod tests {
                 .start_file("word/document.xml", SimpleFileOptions::default())
                 .unwrap();
             archive.write_all(document_xml.as_bytes()).unwrap();
+            // DOC has no run defaults to leave out; a DOCX without
+            // w:rPrDefault would be kerned.
+            archive
+                .start_file("word/_rels/document.xml.rels", SimpleFileOptions::default())
+                .unwrap();
+            archive
+                .write_all(
+                    br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+                )
+                .unwrap();
+            archive
+                .start_file("word/styles.xml", SimpleFileOptions::default())
+                .unwrap();
+            archive
+                .write_all(
+                    br#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault/></w:docDefaults></w:styles>"#,
+                )
+                .unwrap();
             archive.finish().unwrap();
         }
         let parsed: serde_json::Value =

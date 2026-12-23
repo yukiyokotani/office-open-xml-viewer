@@ -655,7 +655,8 @@ describe('fitTrendline', () => {
     const stats = linearTrendlineStats([0, 1, 2, 3], [1, 2, 2, 5], 0);
     expect(stats?.slope).toBeCloseTo(1.5, 9);
     expect(stats?.intercept).toBe(0);
-    expect(stats?.rSquared).toBeLessThan(1);
+    // 2.5 is left of 1 + 4 + 4 + 25.
+    expect(stats?.rSquared).toBeCloseTo(1 - 2.5 / 34, 9);
   });
 
   it('linear least squares recovers a perfect line', () => {

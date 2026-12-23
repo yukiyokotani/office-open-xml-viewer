@@ -406,6 +406,8 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     punctuationCompressionPx: 0,
     /** Whether the paragraph has met a segment with on-demand capacities. */
     punctuationMarksSeen: false,
+    /** WORD_LINE_END_PUNCTUATION_OVERHANG governs the paragraph's marks. */
+    punctuationOverhangs: false,
     justifiedUnitEnd: undefined as LayoutSeg | undefined,
     /** Every item so far is Latin text whose spaces may narrow. */
     latinLineEligible: true,
@@ -428,8 +430,6 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     snapBlock: null as SnapBlockState | null,
     physicalLineIndex: 0,
     positionReferencePt: undefined as number | null | undefined,
-    firstPositioned: undefined as LayoutTextSeg | undefined,
-    uniformPositionEligible: true,
     fragmentCursor: null as { topY: number; left: number; right: number } | null,
     /** Pass-local admission transaction of the line fragment being filled. */
     gapTransaction: null as GapTransaction | null,
@@ -439,12 +439,18 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** The line's extents are those of floating objects' anchors only
      * (WORD_ANCHOR_LINE_HEIGHT). */
     lineAnchorMetrics: false,
+    /** The line's extents are those of its tabs only
+     * (WORD_TAB_BESIDE_TEXT_LINE_HEIGHT). */
+    lineTabMetrics: false,
     lineAscent: 0,
     lineDescent: 0,
     /** Largest descent of the line's items before the zero floor (a vertical
      * run moved by w:position may reach past the axis). */
     lineSignedDescent: Number.NEGATIVE_INFINITY,
     lineSignedAscent: Number.NEGATIVE_INFINITY,
+    /** The box of the line's items without their w:position. */
+    lineUnmovedAscent: 0,
+    lineUnmovedDescent: 0,
     lineIntendedSingle: 0,
     lineHasInlinePicture: false,
     linePictureMarkSingle: 0,

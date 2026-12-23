@@ -1,5 +1,5 @@
 import { compatOf, type DocxCompatSettingsInput } from '../layout/compat-profile.js';
-import { wordCharacterSpacingKeepsPunctuationCells, wordJustifiedPunctuationOnDemandApplies } from '../layout/line-compatibility.js';
+import { wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand } from '../layout/line-compatibility.js';
 import { withCompat } from './compat-environment.test-support.js';
 // Shared stub for WORD_COMPRESSED_SPACE_LINE_FIT tests: the Word-control
 // fixture's embedded-face hmtx advances, glyf ink bounds and OS/2
@@ -175,6 +175,8 @@ export interface StubRun {
 }
 
 export interface StubParagraph {
+  /** §17.3.1.21; off unless a test sets it. */
+  readonly overflowPunct?: boolean;
   readonly runs: readonly StubRun[];
   /** Environment overrides; document settings keys become its `compat`. */
   readonly environment: Partial<LineLayoutEnvironment> & DocxCompatSettingsInput;
@@ -248,13 +250,13 @@ export function layoutStubParagraph(paragraph: StubParagraph) {
     // As paragraph-measure.ts resolves it for the paragraph.
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.justification),
-    punctuationCompressionOnDemand: wordJustifiedPunctuationOnDemandApplies(
+    punctuationCompressionOnDemand: wordPunctuationOnDemand(
       { ...environment, compat: compatOf(environment) }, paragraph.justification, false),
   });
   const justified = paragraph.justification === 'both' || paragraph.justification === 'distribute';
   return layoutLines(canvas, segments, paragraph.bandPt, 0, 1, [], undefined, {}, 0, undefined,
     undefined, 36, 0, false, justified, paragraph.justification === 'distribute', undefined,
-    'bounded', undefined, false).map((line) => line.segments.map((segment) => ({
+    'bounded', undefined, paragraph.overflowPunct === true).map((line) => line.segments.map((segment) => ({
     text: (segment as LayoutTextSeg).text ?? '',
     width: Math.round(segment.measuredWidth * 1e6) / 1e6,
     compression: (segment as LayoutTextSeg).latinSpaceCompressionPx ?? 0,

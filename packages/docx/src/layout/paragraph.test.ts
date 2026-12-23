@@ -806,7 +806,7 @@ describe('layoutParagraph', () => {
     );
 
     expect(node.inkBounds).toEqual({
-      xPt: 10, yPt: 4, widthPt: 100, heightPt: 18,
+      xPt: 10, yPt: 8, widthPt: 100, heightPt: 14,
     });
     expect(node.borders).toEqual([
       expect.objectContaining({ edge: 'between', from: { xPt: 10, yPt: 7 }, to: { xPt: 110, yPt: 7 } }),
@@ -3793,8 +3793,9 @@ describe('native separator metric participants in the line pipeline', () => {
     expect(plain.line.bounds.widthPt).toBe(0);
     expect(plain.advancePt).toBeCloseTo(10);
     // Existing library line-box composition for this controlled fixture (not
-    // an ECMA-376 or Office formula): a 6pt raise adds to the probe's ascent.
-    expect(measure(participant({ position: 6 })).advancePt).toBeCloseTo(16);
+    // an ECMA-376 or Office formula): a 6pt raise of the whole line adds what
+    // the probe's 2pt descent does not hold.
+    expect(measure(participant({ position: 6 })).advancePt).toBeCloseTo(14);
     // Superscript uses the existing effective-size policy for the probe.
     const superscript = measure(participant({ vertAlign: 'super' }));
     expect(superscript.line.placements[0]).toMatchObject({ sourceMetrics: { ascentPt: 5.2, descentPt: 1.3 } });

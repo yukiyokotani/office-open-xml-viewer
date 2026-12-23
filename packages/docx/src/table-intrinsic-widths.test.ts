@@ -919,11 +919,9 @@ describe('table intrinsic content widths', () => {
 
   it('retains every rebased punctuation compression across compatible run seams', () => {
     const ctx = measuringContext();
-    const document = model([]);
-    const services = createLayoutServices(document, { measureContext: ctx });
+    const services = createLayoutServices(model([]), { measureContext: ctx });
     const source = paragraph([textRun('甲、'), textRun('乙。')]);
-
-    const intrinsic = measureParagraphIntrinsicWidths(
+    const widths = (verticalFrameLines?: 'rotated') => measureParagraphIntrinsicWidths(
       source,
       intrinsicContext(),
       200,
@@ -932,16 +930,16 @@ describe('table intrinsic content widths', () => {
         pageIndex: 0,
         totalPages: 1,
         pageWritingMode: 'horizontal-tb',
+        verticalFrameLines,
         documentHasEastAsianText: true,
         characterSpacingControl: 'compressPunctuation',
         layoutServices: services,
       },
     );
 
-    expect(intrinsic).toEqual({
-      minWidthPt: 7.5,
-      maxWidthPt: 15,
-    });
+    expect(widths('rotated')).toEqual({ minWidthPt: 7.5, maxWidthPt: 15 });
+    // A mark keeps its cell in an AutoFit column (WORD_LINE_END_PUNCTUATION_OVERHANG).
+    expect(widths()).toEqual({ minWidthPt: 10, maxWidthPt: 20 });
   });
 
   it('keeps a Latin word whole with the East Asian marks bound to it', () => {
@@ -971,7 +969,8 @@ describe('table intrinsic content widths', () => {
     // Symbols are letters of a word, unless w:hint gives them the East Asian font.
     expect([least('○○○○、丙'), least('AB○○'), least('αβγ')]).toEqual([5, 4, 3]);
     hint = 'eastAsia';
-    expect([least('○○○○、丙'), least('AB○○'), least('αβγ'), least('甲乙1234、丙'), least('①②③④')]).toEqual([2, 2, 1, 5, 1]);
+    // Hinted letters stay a word where no East Asian language is known.
+    expect([least('○○○○、丙'), least('AB○○'), least('αβγ'), least('甲乙1234、丙'), least('①②③④')]).toEqual([2, 2, 3, 5, 1]);
     hint = undefined;
     expect([least('\u{20bb7}\u{20bb7}\u{20bb7}'), least('AB\u{20bb7}')]).toEqual([1, 2]);
     // The part before an optional hyphen shows the hyphen.

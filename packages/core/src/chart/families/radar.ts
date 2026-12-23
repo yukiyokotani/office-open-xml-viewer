@@ -1,5 +1,5 @@
 // Classic radar chart family.
-import type { ChartModel, ChartRect } from '../../types/chart';
+import type { ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
 import { classicDataPointFillDecision } from '../classic-data-point-style.js';
 
@@ -31,7 +31,8 @@ import { hexToRgba } from '../../shape/paint.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
+import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
+import { dataLabelWithinAxis, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, axisLabelPx, axisLabelAscentPx, axisLabelBox, OFFSET_AXIS_PADDING, catLabelsVisible, wrapMeasuredText, drawCatMajorGridlines, catGridStroke } from '../shared/axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
@@ -60,6 +61,11 @@ const RADAR_AUTOMATIC_MARGIN_PT = 4.8;
 const RADAR_HALF_RING_PT = 0.7;
 /** From a vertex to its category label, along the spoke. */
 const RADAR_LABEL_GAP_PT = 3.5;
+/** The center of a data label stands this part of the radius of the ring outside
+ * its point, along the spoke, whatever the size of text, marker and label: a
+ * radar chart has no `<c:dLblPos>` ([MS-OI29500] on §21.2.2.48). Measured in PDFs
+ * of Word, PowerPoint and Excel for Windows. */
+const RADAR_DATA_LABEL_OFFSET = 0.2;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Radar / Spider chart
@@ -519,6 +525,41 @@ export function renderRadarChart(
     }
     if (beyondMaximum) ctx.restore();
   }
+
+  const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
+  chart.series.forEach((s, si) => {
+    const ownLabels = s.seriesDataLabels != null || (s.dataLabelOverrides?.length ?? 0) > 0;
+    if (!ownLabels && !chart.showDataLabels) return;
+    const labelled: ChartSeries = {
+      ...s,
+      seriesDataLabels: {
+        showVal: !ownLabels, showCatName: false, showSerName: false, showPercent: false,
+        ...(ownLabels ? s.seriesDataLabels : {
+          formatCode: chart.dataLabelFormatCode ?? s.valFormatCode ?? undefined,
+          fontSizeHpt: chart.dataLabelFontSizeHpt ?? undefined,
+          fontColor: chart.dataLabelFontColor ?? undefined,
+          fontBold: chart.dataLabelFontBold ?? undefined,
+        }),
+        position: undefined,
+        separator: s.seriesDataLabels?.separator ?? ', ',
+      },
+      dataLabelOverrides: s.dataLabelOverrides?.map(label => ({ ...label, position: undefined })),
+    };
+    const value = (i: number): number => s.values[i] ?? 0;
+    const distance = (i: number): number => (radarAxisPlan.fraction(value(i)) + RADAR_DATA_LABEL_OFFSET) * rd;
+    drawCategoryDataLabels(
+      ctx, labelled, cats, n,
+      i => cx2 + Math.cos(spoke(i)) * distance(i),
+      (_value, i) => cy2 + Math.sin(spoke(i)) * distance(i),
+      value, ph, ptToPx, chart.date1904 ?? false, false,
+      chartFontFamily(chart, chart.dataLabelFontFace, 'minor'), 'ctr', r, r, undefined, undefined,
+      face => chartFontFamily(chart, face, 'minor'),
+      chart.valAxisDisplayUnits,
+      i => dataLabelLegendKey(si, i),
+      plotted => dataLabelWithinAxis(chart, plotted, radarAxisPlan),
+      shapeRotationDeg, catsNumeric, chart.regionalFormat,
+    );
+  });
 
   drawLegendForLayout(
     ctx, chart, leg,

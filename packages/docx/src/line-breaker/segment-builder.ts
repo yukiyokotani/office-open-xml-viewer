@@ -1,5 +1,5 @@
 import { deferPunctuationCompressions } from './punctuation-on-demand.js';
-import { seamLeadForbidden } from './kinsoku.js';
+import { seamLeadForbidden, textBreakForbidden } from './kinsoku.js';
 import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
@@ -13,6 +13,7 @@ import { acquireTextSequences, type SequenceLanguageRange, type SequenceLanguage
 import type { HyperlinkTarget, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
   canvasFontRouteFaces,
+  isCjkBreakChar,
   isUax14NoBreakPair,
   resolveWordKinsokuRules,
   DEFAULT_KINSOKU_RULES,
@@ -43,8 +44,8 @@ import {
   wordJapanesePunctuationRetainedExtentPt,
   wordCompressedSpaceLineFitApplies,
   wordSourceRunSpaceContinuesSequence,
-  wordBalancedConsecutiveSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
+  wordBalancedSpaceCellApplies,
   wordLatinSpaceFloorRatio,
   wordExternalLinkSyntaxBreakOffsets,
   isWordLineBreakDash,
@@ -62,12 +63,14 @@ import {
   balancedRunSpacingDoubles,
   balancedRunSpacingFlows,
   retainBalancedRunSpacing,
+  type BalancedRunSpacingDoubles,
 } from './balanced-run-spacing.js';
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
   characterSpacingControlCompresses,
   nearbyFontSizeLookup,
   formatNoteNumber,
+  dividesLikeIdeograph,
   hasCJKBreakOpportunity,
   isRtlBidiLang,
   resolveFieldText,
@@ -762,6 +765,19 @@ function widthBalanceSpaceAdjustmentPartsOf(
 /** A group that holds a WORD_DASH_LINE_BREAKS dash. */
 const DASH_RE = /[-\u2013\u2014]/u;
 
+/** Whether `segment` holds no ideograph but text that divides like one. */
+function dividesWithoutIdeograph(segment: LayoutTextSeg): boolean {
+  let divides = false;
+  for (let at = 0; at < segment.text.length; at += 1) {
+    if (segment.text.charCodeAt(at) <= 0x7f) continue;
+    const codePoint = segment.text.codePointAt(at)!;
+    if (isCjkBreakChar(codePoint)) return false;
+    divides ||= dividesLikeIdeograph(segment, at);
+    if (codePoint > 0xffff) at += 1;
+  }
+  return divides;
+}
+
 /** Resolve source-level no-break ownership and adjacent UAX14/fitText seams
  * after every display segment has been emitted. */
 /** Linear projection onto immutable offset windows. A real source/font seam
@@ -789,6 +805,7 @@ export function finalizeBuiltSegments(
   runs: readonly ParagraphLayoutRun[],
   environment: LineLayoutEnvironment,
   segs: LayoutSeg[],
+  balancedDoubles: BalancedRunSpacingDoubles | undefined,
 ): void {
   // Project acquisition-owned no-break ranges through the display case
   // transform and onto the single-font layout segments produced above.
@@ -803,6 +820,8 @@ export function finalizeBuiltSegments(
   // splitting or merging shaped segments. Atomic cells and external-link
   // syntax have their own owners below. The kinsoku rules of the pass veto an
   // opportunity, except the one of a U+002D between letters or digits.
+  // WORD_AUTOFIT_LATIN_WORD_WITH_MARK: text without an ideograph that divides
+  // like one gets an opportunity beside each such character.
   const tables = environment.kinsoku?.enabled ? environment.kinsoku : DEFAULT_KINSOKU_RULES;
   const { dashLineBreaks } = compatOf(environment);
   let rubyOwnedRuns: Set<number | undefined> | undefined;
@@ -817,15 +836,21 @@ export function finalizeBuiltSegments(
     let end = start;
     const group: LayoutTextSeg[] = [];
     let hasDash = false;
+    let length = 0;
+    let ideographLike: Set<number> | undefined;
     while (end < segs.length && ordinary(segs[end]!)) {
       const segment = segs[end++] as LayoutTextSeg;
       group.push(segment);
       hasDash ||= DASH_RE.test(segment.text);
+      if (dividesWithoutIdeograph(segment)) for (const at of [0, ...graphemeClusterOffsets(segment.text)]) {
+        if (dividesLikeIdeograph(segment, at)) (ideographLike ??= new Set()).add(length + at);
+      }
+      length += segment.text.length;
     }
-    if (hasDash) {
+    if (hasDash || ideographLike) {
       const text = group.map(segment => segment.text).join('');
       const boundaries = [...graphemeClusterOffsets(text), text.length];
-      let boundaryIndex = 0;
+      let boundaryIndex = 0, clusterStart = 0;
       // Authored noBreakHyphen owns its whole extended grapheme. Its XML
       // range can end at HY before a following mark, so test that original
       // edge as well as the displayed cluster end below.
@@ -861,7 +886,13 @@ export function finalizeBuiltSegments(
             && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
             offsets.push(clusterEnd);
           } else if (codePoint === 0x2d || !wordDashBreaksWords(codePoint, dashLineBreaks)) gluedSeams.add(clusterEnd);
+        } else if (ideographLike && offset === clusterEnd && clusterEnd < text.length
+          && (ideographLike.has(clusterStart) || ideographLike.has(clusterEnd)) && !protectedOffsets.has(clusterEnd)
+          && !/\s/u.test(scalar + text[clusterEnd]!)
+          && !textBreakForbidden(text.slice(clusterStart, clusterEnd), text.codePointAt(clusterEnd), tables, undefined)) {
+          offsets.push(clusterEnd);
         }
+        if (offset === clusterEnd) clusterStart = clusterEnd;
         // LB9: CM/ZWJ inherit a preceding base; the grapheme check above still
         // places any dash opportunity after its complete extended grapheme.
         if (cls !== 'CM' && cls !== 'ZWJ') base = codePoint;
@@ -950,11 +981,8 @@ export function finalizeBuiltSegments(
   }
 
   if (compatOf(environment).balanceSingleByteDoubleByteWidth) {
-    // ECMA-376 §17.15.3.3 normatively requests a 1:2 SBCS/DBCS width balance,
-    // but does not define how a proportional inter-word separator becomes a
-    // fixed-pitch half-width cell. The registered Word observation limits that
-    // projection to two-or-more explicitly authored U+0020 spaces. One normal
-    // separator remains at its natural proportional advance.
+    // WORD_BALANCED_SPACE_CELL: every U+0020 takes half an East Asian cell,
+    // except a single one between two characters set in the Latin font.
     const metricCache = new Map<string, number>();
     const adjustmentFor = (segment: LayoutTextSeg): number | undefined => {
       const service = segment.textLayoutService;
@@ -1015,40 +1043,48 @@ export function finalizeBuiltSegments(
     let naturalSpaceCache: Map<string, number> | undefined;
     let sequence: LayoutTextSeg[] = [];
     let sequenceCount = 0;
-    const flushSequence = () => {
-      if (wordBalancedConsecutiveSpaceCellApplies(sequenceCount)) {
+    // Whether a character set in the Latin font stands before the sequence.
+    let latinBefore = false;
+    const closeSequence = (latinAfter: boolean) => {
+      if (wordBalancedSpaceCellApplies(sequenceCount, latinBefore, latinAfter)) {
         for (const segment of sequence) {
           segment.widthBalanceSpaceSequence = true;
-          const adjustmentPt = adjustmentFor(segment);
-          if (adjustmentPt !== undefined) {
-            segment.widthBalanceSpaceAdjustmentPt = adjustmentPt;
-            if (segment.textShapeRequest?.languageRanges !== undefined) {
-              const parts = widthBalanceSpaceAdjustmentPartsOf(
-                segment, adjustmentPt, naturalSpaceCache ??= new Map());
-              if (parts) segment.widthBalanceSpaceAdjustmentParts = parts;
-            }
+          let adjustmentPt = adjustmentFor(segment);
+          if (adjustmentPt === undefined) continue;
+          // The run spacing is added a second time; like the first one it is
+          // not scaled by w:w, which scales the adjustment.
+          if (segment.balancedRunSpacingPt) adjustmentPt += segment.balancedRunSpacingPt / charScaleFactor(segment);
+          segment.widthBalanceSpaceAdjustmentPt = adjustmentPt;
+          if (segment.textShapeRequest?.languageRanges !== undefined) {
+            const parts = widthBalanceSpaceAdjustmentPartsOf(
+              segment, adjustmentPt, naturalSpaceCache ??= new Map());
+            if (parts) segment.widthBalanceSpaceAdjustmentParts = parts;
           }
         }
       }
       sequence = [];
       sequenceCount = 0;
+      latinBefore = latinAfter;
     };
     for (const candidate of segs) {
+      // The anchor character of a floating picture separates nothing.
+      if ('imagePath' in candidate && candidate.anchor) continue;
       if (!('text' in candidate) || candidate.script === 'complexScript') {
-        flushSequence();
+        closeSequence(false);
         continue;
       }
-      const trailingSpaces = candidate.text.length - candidate.text.replace(/ +$/u, '').length;
-      const spaceOnly = trailingSpaces > 0 && trailingSpaces === candidate.text.length;
-      if (!spaceOnly) flushSequence();
-      if (trailingSpaces > 0) {
+      const visible = candidate.text.replace(/ +$/u, '');
+      if (visible !== '') {
+        const latin = candidate.script === 'ascii' || candidate.script === 'highAnsi';
+        closeSequence(latin && !visible.startsWith('\u00a0'));
+        latinBefore = latin;
+      }
+      if (visible.length < candidate.text.length) {
         sequence.push(candidate);
-        sequenceCount += trailingSpaces;
-      } else {
-        flushSequence();
+        sequenceCount += candidate.text.length - visible.length;
       }
     }
-    flushSequence();
+    closeSequence(false);
   }
 
   // A run's explicit U+0020 advance (set by producers other than DOCX)
@@ -1194,13 +1230,14 @@ export function finalizeBuiltSegments(
   }
 
   retainHorizontalPunctuationInkClearance(segs);
-  retainClosingPairAdvances(runs, environment, segs);
-  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the marks keep their cells;
-  // the settled compressions become the capacities the line breaker draws on.
-  if (environment.punctuationCompressionOnDemand === true) {
+  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND, WORD_LINE_END_PUNCTUATION_OVERHANG:
+  // the marks keep their cells; the settled compressions become the capacities the line breaker draws on.
+  if (environment.punctuationCompressionOnDemand !== undefined) {
     deferPunctuationCompressions(segs, (grapheme) => characterSpacingControlCompresses(
-      grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true));
+      grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true),
+      environment.punctuationCompressionOnDemand === 'overhang');
   }
+  retainClosingPairAdvances(environment, segs, balancedDoubles);
 }
 
 /** Paragraphs LIBREOFFICE_FONT_LINE_BOX leaves on Word's projection, as
@@ -1384,15 +1421,16 @@ export function buildSegments(
 
   appendRunsToSegments(runs, environment, segs, segmentBuildContext, selectedMetric);
 
-  finalizeBuiltSegments(runs, environment, segs);
-  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
-  // finalizeBuiltSegments (deferPunctuationCompressions last): the automatic
-  // gap reads the same per-cluster judgement.
+  // One WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH judgement for the closed mark
+  // pairs, the spacing pass and the automatic gap.
   const balancedDoubles = compatOf(environment).balanceSingleByteDoubleByteWidth
     && balancedRunSpacingFlows(environment) ? balancedRunSpacingDoubles() : undefined;
+  finalizeBuiltSegments(runs, environment, segs, balancedDoubles);
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
+  // finalizeBuiltSegments (deferPunctuationCompressions last).
   if (balancedDoubles) retainBalancedRunSpacing(segs, balancedDoubles);
   assignEastAsianAutoSpace(segs, environment, balancedDoubles);
-  withdrawMixedSpaceEligibilityOutsideScope(segs);
+  if (environment.punctuationCompressionOnDemand !== 'overhang') withdrawMixedSpaceEligibilityOutsideScope(segs);
 
   const nativeSourceText = environment.nativeUnitMinimumBandPt === undefined
     ? undefined : eligibleNativeSourceText(runs);
@@ -1404,10 +1442,10 @@ const GRAPHEME_EXTEND = /[\p{Grapheme_Extend}\u200D]/u;
 
 /**
  * Scope of WORD_COMPRESSED_SPACE_LINE_FIT (see its registered description):
- * the paragraph keeps the unchanged line breaker when a compressible closing
- * mark is directly followed by U+0020, where the registered rule records a
- * full retained cell that WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL does not
- * reproduce. Read on the paragraph's joined text, with extender-transparent
+ * a paragraph whose marks are compressed unconditionally
+ * (WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL) keeps the unchanged line breaker
+ * when a compressible closing mark is directly followed by U+0020, where the
+ * registered rule records a full retained cell. Read on the paragraph's joined text, with extender-transparent
  * base adjacency as well as scalar adjacency. This only withdraws unsupported
  * paragraphs; it cannot re-admit an excluded one. `texts` lists the segments
  * in order; `undefined` marks a non-text segment, which ends the adjacency.
@@ -2843,6 +2881,7 @@ function appendRunsToSegments(
           segs.push({
             isTab: true,
             fontSize: t.fontSize,
+            ...(t.position ? { position: t.position } : {}),
             measuredWidth: 0,
             // LIBREOFFICE_FONT_LINE_BOX: a tab portion takes its own face's
             // box, not the synthetic em box.
