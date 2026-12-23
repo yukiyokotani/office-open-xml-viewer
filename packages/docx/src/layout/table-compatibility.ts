@@ -738,6 +738,36 @@ export const WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY = defineCompatibilityRule({
   description: 'Word relocates an ordinary splittable exact-height or atLeast row when its authored height exceeds the remaining page band and the row fits a fresh page. An atLeast minimum that fits the band permits content fragmentation; an auto row may fragment. Tested with cantSplit on/off, fitting/overflow bands, and keepLines/widow controls. An atLeast row that its content makes higher than the minimum moves too when the minimum does not fit, and is cut between its lines when it does: Windows Word 16.0.20625, modes 14 and 15 with equal results, 70 cases each, a row of six 12.65pt lines as the first or second row, minimum none, 50, 60, 70 and 90pt, 30 to 72pt left. With 58pt left the row with a 60pt minimum moves whole and the one with 50pt keeps four lines. Windows Word also shows, for a row of six lines with a 60pt minimum and 50 or 62pt left: below a repeated header row, mode 15 takes the header row along and modes 12 and 14 leave it alone on the page; as the row of a table nested in an auto row, mode 15 moves the outer row with it, and modes 12 and 14 cut both. A row that refers to a footnote is cut where its minimum fits the band but not beside the whole note, and the note continues (six documents, mode 15). Beside the start of a note: WORD_ROW_FOOTNOTE_START. Library limit: a row longer than a page is cut at once, where Word moves it too when its minimum does not fit.',
 });
 
+/** ECMA-376 §17.4.84 joins the cells of a vertical merge into one, and
+ * §17.4.6 lets a row go on to the next page; neither says which rows a page
+ * takes when the merged cell does not fit it. */
+export const WORD_MERGED_CELL_PAGE_CUT = defineCompatibilityRule({
+  id: 'word-merged-cell-page-cut',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'merged-cell-page-cut-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'The rows of a vertical merge stay on a page as long as their own cells fit it, however long the merged cell is. The merged cell runs on beside them and is cut where the page ends, or where its last row on the page ends when the next row moves whole. The last row of the merge holds what the cell has left below the rows above: it is cut there, goes on over further pages, and moves whole with cantSplit. Windows Word, modes 14 and 15 with equal results, 20 cases each, a merged cell of 6 to 45 lines of 20pt beside two or four rows of one, two or six lines, 1 to 8 lines left on the page: auto and atLeast rows (40 and 60pt), cantSplit on every row and on the last one, a second merge over the first two rows, a repeated header row, vAlign center, one paragraph of ten lines, a row after the merge. Library limits: a merge with an exact row, cell spacing, rotated text, a nested or positioned table or a page field in the merged cell keeps the cut of the row that opens it.',
+});
+
+/** Whether a table context cuts merged cells by WORD_MERGED_CELL_PAGE_CUT:
+ * the flow of a page. A floating table keeps its rows whole, an empty body
+ * interval takes one row a page, and notes admit their own units. */
+export function wordCutsMergedCellsBetweenRows(context: Readonly<{
+  compatibility: 'word' | 'standard';
+  oversizedRowPolicy?: 'split' | 'atomic';
+  oversizedCellPolicy?: 'overflow-first-unit';
+  noteContinuation?: boolean;
+  emptyBodyBand?: true;
+}>): boolean {
+  return context.compatibility === 'word' && context.oversizedRowPolicy !== 'atomic'
+    && context.oversizedCellPolicy === undefined && context.noteContinuation !== true
+    && context.emptyBodyBand !== true;
+}
+
 /** ECMA-376 §17.11 places a footnote on the page of its reference, and
  * §17.4.80 gives the row a least height; neither says what gives way where the
  * row, its minimum and the whole note do not fit the rest of the page. */

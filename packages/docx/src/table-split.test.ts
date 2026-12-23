@@ -395,3 +395,93 @@ describe('retained table pagination across pages', () => {
     expect(source.input.rows[2]?.cells[0]?.verticalMerge).toBe('continue');
   });
 });
+
+// WORD_MERGED_CELL_PAGE_CUT
+describe('a page end in the rows of a vertical merge', () => {
+  type RowOptions = Parameters<typeof row>[2];
+  /** `mergedLines` of 20pt beside rows of `rowLines[i]` lines, then `tail` plain rows. */
+  const mergedRows = (
+    mergedLines: number,
+    rowLines: readonly number[],
+    options: (rowIndex: number) => RowOptions = () => ({}),
+    tail = 0,
+  ): RetainedTableAcquisition => acquisition([...rowLines, ...Array<number>(tail).fill(1)].map((count, rowIndex) => {
+    const merge = rowIndex >= rowLines.length ? 'none' : rowIndex === 0 ? 'restart' : 'continue';
+    const cells = parallelRow(rowIndex, [Array<number>(rowIndex === 0 ? mergedLines : 1).fill(20), Array<number>(count).fill(20)]).cells;
+    return {
+      ...row(rowIndex, [], options(rowIndex)),
+      cells: [{ ...cells[0]!, verticalMerge: merge, blocks: merge === 'continue' ? [] : cells[0]!.blocks }, cells[1]!],
+    };
+  }));
+  /** Per page: the lines of the merged cell, and `row:lines` of its rows. */
+  const shown = (pages: ReturnType<typeof paginate>) => pages.map((page) => {
+    const count = (blocks: readonly { layout: { kind: string } }[]) => blocks.reduce((sum, { layout }) => (
+      sum + (layout.kind === 'paragraph' ? (layout as ParagraphLayout).lines.length : 0)), 0);
+    return {
+      merged: count(page!.rows.flatMap((item) => item.cells[0]!.blocks)),
+      rows: page!.rows.map((item) => `${item.logicalRowIndex}:${count(item.cells[1]!.blocks)}`).join(' '),
+      heightPt: page!.advancePt,
+    };
+  });
+
+  it('keeps every row whose own cells fit and cuts the merged cell at the page end', () => {
+    expect(shown(paginate(mergedRows(12, [1, 1, 1, 1]), 128, 648, 'word'))).toEqual([
+      { merged: 6, rows: '0:1 1:1 2:1 3:1', heightPt: 120 },
+      { merged: 6, rows: '3:0', heightPt: 120 },
+    ]);
+  });
+
+  it('starts the next page with the first row that does not fit', () => {
+    expect(shown(paginate(mergedRows(12, [1, 1, 1, 1], undefined, 1), 68, 648, 'word'))).toEqual([
+      { merged: 3, rows: '0:1 1:1 2:1', heightPt: 60 },
+      { merged: 10, rows: '3:1 4:1', heightPt: 200 },
+    ]);
+  });
+
+  it('cuts a middle row between its lines beside the merged cell', () => {
+    expect(shown(paginate(mergedRows(12, [2, 2, 2, 2]), 108, 648, 'word'))).toEqual([
+      { merged: 5, rows: '0:2 1:2 2:1', heightPt: 100 },
+      { merged: 7, rows: '2:1 3:2', heightPt: 140 },
+    ]);
+  });
+
+  it('cuts the first row of the merge between its lines beside the merged cell', () => {
+    expect(shown(paginate(mergedRows(12, [4, 1]), 48, 648, 'word'))).toEqual([
+      { merged: 2, rows: '0:2', heightPt: 40 },
+      { merged: 10, rows: '0:2 1:1', heightPt: 200 },
+    ]);
+  });
+
+  it('moves a last row with cantSplit whole, with the rest of the merged cell', () => {
+    expect(shown(paginate(mergedRows(12, [1, 1, 1, 1], () => ({ cantSplit: true })), 128, 648, 'word'))).toEqual([
+      { merged: 3, rows: '0:1 1:1 2:1', heightPt: 60 },
+      { merged: 9, rows: '3:1', heightPt: 180 },
+    ]);
+  });
+
+  it('admits atLeast rows by their minimum height', () => {
+    const atLeast = (atLeastHeightPt: number) => () => ({ atLeastHeightPt });
+    expect(shown(paginate(mergedRows(10, [1, 1], atLeast(40)), 128, 648, 'word'))).toEqual([
+      { merged: 6, rows: '0:1 1:1', heightPt: 120 },
+      { merged: 4, rows: '1:0', heightPt: 80 },
+    ]);
+    expect(shown(paginate(mergedRows(10, [1, 1], atLeast(60)), 108, 648, 'word'))).toEqual([
+      { merged: 3, rows: '0:1', heightPt: 60 },
+      { merged: 7, rows: '1:1', heightPt: 140 },
+    ]);
+  });
+
+  it('goes on over several pages, each line once', () => {
+    const pages = shown(paginate(mergedRows(45, [1, 1, 1, 1], undefined, 1), 48, 208, 'word'));
+    expect(pages.map((page) => page.rows)).toEqual(['0:1 1:1', '2:1 3:1', '3:0', '3:0', '3:0', '3:0 4:1']);
+    expect(pages.reduce((sum, page) => sum + page.merged, 0)).toBe(46);
+    for (const page of pages.slice(1)) expect(page.heightPt).toBeLessThanOrEqual(208);
+  });
+
+  it('keeps the earlier cut for a merge with an exact row', () => {
+    const pages = shown(paginate(
+      mergedRows(12, [1, 1, 1], (rowIndex) => (rowIndex === 1 ? { exactHeightPt: 20 } : {})), 128, 648, 'word',
+    ));
+    expect(pages.reduce((sum, page) => sum + page.merged, 0)).toBe(12);
+  });
+});
