@@ -17339,6 +17339,59 @@ describe('CH8 — pie / doughnut geometry', () => {
     expect(startRot).toBeCloseTo(0, 4);
   });
 
+  // Counter-clockwise slices stand where the same points, in reverse order, stand
+  // clockwise. The legend keeps the order of the points.
+  describe('counterClockwise', () => {
+    const names = ['A', 'B', 'C'];
+    const at = <T,>(items: readonly T[], reverse: boolean): T[] => (reverse ? [...items].reverse() : [...items]);
+    const model = (over: Partial<ChartModel>, labelBox: boolean, reverse: boolean): ChartModel => pieModel({
+      firstSliceAngle: 60, categories: at(names, reverse), counterClockwise: !reverse, ...over,
+      series: [series({
+        name: 'S', values: at([30, 45, 25], reverse), categories: at(names, reverse),
+        dataPointColors: at(['FF0000', '00FF00', '0000FF'], reverse), explosion: 20,
+        dataPointOverrides: [{ idx: reverse ? 2 : 0, explosion: 5 }],
+        seriesDataLabels: {
+          showVal: false, showCatName: true, showSerName: false, showPercent: false,
+          position: labelBox ? 'bestFit' : 'outEnd', ...(labelBox ? { labelBox: { fill: 'FFFFFF' } } : {}),
+        },
+      })],
+    });
+    it.each([['pie', false], ['pie', true], ['doughnut', false]] as const)('turns a %s round (boxed labels: %s)', (chartType, box) => {
+      const draw = (reverse: boolean) => {
+        const rec = ringRecordingCtx();
+        renderChart(rec.ctx, model({ chartType }, box, reverse), RECT, 1);
+        const turn = (angle: number) => Math.round((Math.cos(angle) + 2 * Math.sin(angle)) * 1e6);
+        return {
+          arcs: rec.arcs.map(arc => [arc.x.toFixed(4), arc.y.toFixed(4), arc.r.toFixed(4), turn(arc.a0), turn(arc.a1)].join()).sort(),
+          labels: rec.fontTexts.map(text => [text.text, text.x.toFixed(4), text.y.toFixed(4)].join()).sort(),
+        };
+      };
+      const turned = draw(false);
+      expect(turned.labels).toHaveLength(3);
+      expect(turned).toEqual(draw(true));
+    });
+
+    it('turns a 3-D pie round', () => {
+      const draw = (reverse: boolean) => {
+        const rec = recordingCtx();
+        renderChart(rec.ctx, model({ threeD: { rotationX: 30, rotationY: 0 } }, false, reverse), RECT, 1);
+        return new Set(rec.filledPaths.flatMap(path =>
+          path.points.map(point => [path.fillStyle, point.x.toFixed(2), point.y.toFixed(2)].join())));
+      };
+      const turned = draw(false);
+      expect(turned.size).toBeGreaterThan(100);
+      expect(turned).toEqual(draw(true));
+    });
+
+    it('keeps the order of the legend', () => {
+      const rec = ringRecordingCtx();
+      const chart = model({ showLegend: true, legendPos: 'r' }, false, false);
+      chart.series[0].seriesDataLabels = null;
+      renderChart(rec.ctx, chart, RECT, 1);
+      expect(rec.fontTexts.sort((p, q) => p.y - q.y).map(text => text.text)).toEqual(names);
+    });
+  });
+
   it('a transparent hole is NOT overpainted with an opaque fill (doughnut)', () => {
     const rec = ringRecordingCtx();
     renderChart(rec.ctx, pieModel({ chartType: 'doughnut', holeSize: 50 }), RECT, 1);

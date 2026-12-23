@@ -86,7 +86,7 @@ import {
 } from './text-runs.js';
 import {
   indexedFontMetrics,
-  selectResourceAverageWidthRatio,
+  selectResourceAverageWidthMetric,
   selectResourceMetric,
   selectedFontLineMetric,
   fontLineBoxProjection,
@@ -1364,17 +1364,18 @@ export function buildSegments(
     return selectResourceMetric(metricIndex(), selected, probeText);
   };
   // The xAvg of the face that paints: a selected resource's parsed OS/2
-  // value, else the face's measured average width (the same definition,
-  // core weightedAverageCharWidth), for every face alike.
+  // value, else the face's measured average width (core
+  // weightedAverageCharWidth), for every face alike. The measured one is the
+  // definition of OS/2 versions 0 to 2 (lower-case letters by frequency);
+  // from version 3 the field is the mean of all glyphs, which a canvas cannot
+  // tell, so a face like Calibri measures narrower than its field.
   const selectedAverageWidth = (
     selected: FontResolution | undefined,
     probeText: string,
   ): number | undefined => {
     if (!selected) return undefined;
-    if (selected.source !== 'native') {
-      const selectedRatio = selectResourceAverageWidthRatio(metricIndex(), selected, probeText);
-      if (selectedRatio !== undefined) return selectedRatio;
-    }
+    const selectedRatio = selectResourceAverageWidthMetric(metricIndex(), selected, probeText)?.averageCharWidthRatio;
+    if (selectedRatio !== undefined) return selectedRatio;
     return environment.layoutServices?.text.averageCharWidthRatio?.(selected);
   };
   // Group §17.3.2.14 adjacency over SOURCE RUNS before script/font, word, or
@@ -1431,7 +1432,13 @@ export function buildSegments(
   // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
   // finalizeBuiltSegments (deferPunctuationCompressions last).
   if (balancedDoubles) retainBalancedRunSpacing(segs, balancedDoubles, environment.linesAndCharsDeltaPt);
-  assignEastAsianAutoSpace(segs, environment, balancedDoubles);
+  assignEastAsianAutoSpace(segs, environment, balancedDoubles, (segment) => {
+    // Only the field itself decides (WORD_EAST_ASIAN_AUTO_SPACE), and only a
+    // face known to be outside the Far East class takes it.
+    const metric = segment.fontResolution
+      && selectResourceAverageWidthMetric(metricIndex(), segment.fontResolution, segment.text);
+    return metric?.farEastCodePage === false ? metric.averageCharWidthRatio : undefined;
+  });
   if (environment.punctuationCompressionOnDemand !== 'overhang') withdrawMixedSpaceEligibilityOutsideScope(segs);
 
   const nativeSourceText = environment.nativeUnitMinimumBandPt === undefined
@@ -2438,6 +2445,7 @@ function emitResolvedTextSegment(
     fontFamily: resolvedSpan?.font.resolvedFamily ?? localFont?.family ?? fontFamily,
     authoredFontFamily: resolvedSpan?.font.requestedFamily ?? fontFamily,
     fontSource: resolvedSpan?.font.source,
+    fontResolution: resolvedSpan?.font,
     fontRoute: resolvedSpan?.fontRoute,
     resolvedLineHeightRatio: familyLineMetric?.lineHeightRatio,
     resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage !== undefined,

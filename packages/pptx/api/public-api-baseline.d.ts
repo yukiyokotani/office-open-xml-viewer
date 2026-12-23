@@ -709,6 +709,7 @@ export interface ChartModel {
     date1904?: boolean;
     holeSize?: number | null;
     firstSliceAngle?: number | null;
+    counterClockwise?: boolean;
     dispBlanksAs?: string | null;
     showDataLabelsOverMax?: boolean | null;
     valAxisMajorGridlines?: boolean | null;

@@ -73,6 +73,12 @@ describe('fixed-width units and on-demand punctuation compression', () => {
     await renderDocumentToCanvas(doc, canvas, 0, { dpr: 1, width: 121 });
 
     expect(lineOf(fills, '辛')).toBe(lineOf(fills, '甲'));
+
+    // The same where 辛 is not the last character of its run.
+    const longer = parsed(para('<w:r><w:t>甲、</w:t></w:r><w:r><w:rPr><w:fitText w:val="1600" w:id="5"/></w:rPr><w:t>丙丁戊己庚</w:t></w:r><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>辛壬癸</w:t></w:r>'), 2420);
+    const second = makeRecordingCanvas();
+    await renderDocumentToCanvas(longer, second.canvas, 0, { dpr: 1, width: 121 });
+    expect(lineOf(second.fills, '辛')).toBe(lineOf(second.fills, '甲'));
   });
 
   it('keeps an inline equation the marks before it can make room for', async () => {

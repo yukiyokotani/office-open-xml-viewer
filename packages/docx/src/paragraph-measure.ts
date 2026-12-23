@@ -40,6 +40,7 @@ import {
   WORD_TAB_ONLY_LINE_MARK_HEIGHT,
   WORD_TRAILING_BREAK_LINE_HEIGHT,
   wordJustifiedInterwordCompressionApplies,
+  wordJustifiedSharesApply,
   wordJustifiedLineFit,
   wordUnmarkedArabicKashidaChargesSourceSpace,
   wordInlineDrawingRunLeadingApplies,
@@ -941,6 +942,7 @@ export function measureParagraph(
           || (!context.baseRtl && !segmentsHaveRtl(segments)))
         ? {
             admissionOnly: paragraph.alignment === 'distribute' || paragraph.alignment === 'lowKashida',
+            shares: wordJustifiedSharesApply(paragraph.alignment, compat),
           }
         : false,
       chargeArabicSourceSpace && lineFit ? { ...lineFit, rtlVisiblePrefix: false } : lineFit,
