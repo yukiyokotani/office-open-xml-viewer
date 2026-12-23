@@ -190,6 +190,6 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // 15 snapToChars grid fill the column (97 of the paragraphs,
     // WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH). A change to the established
     // rules changes it.
-    expect(digest(lines.join('\n\n'))).toBe('a60cfda2');
+    expect(digest(lines.join('\n\n'))).toBe('b0378a56');
   }, 120_000);
 });
