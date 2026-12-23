@@ -10,7 +10,6 @@ import {
 import { decodeRasterOrMetafile } from './raster-or-metafile.js';
 import { TiffDecodeError } from './tiff-contract.js';
 import { isOptionalImageCodecUnavailableError } from './optional-image-fallback.js';
-import { MAX_METAFILE_CLIP_COMMANDS, getOoxmlDecodedImageLimitDetails } from './pixel-budget.js';
 
 // ── WMF (Windows Metafile) player unit tests ────────────────────────────────
 // The shared player replays WMF records into a recording Canvas context.
@@ -404,62 +403,30 @@ describe('playWmf — clip and raster-state diagnostics', () => {
     expect(mock.calls.filter(c => c.op === 'rect').length).toBeLessThanOrEqual(drawEach ? 4000 : 0);
   });
 
-  describe('clip work limit', () => {
-    const exclude = (l: number, t: number, r: number, b: number) =>
-      record(0x0415, w => w.i16(b).i16(r).i16(t).i16(l));
+  // The limit itself is in wmf-limits.test.ts.
+  it('draws a clip of many separate cuts, and a region selected for each drawing', () => {
     const draw = record(FN.RECTANGLE, w => w.i16(4000).i16(4000).i16(0).i16(0));
-    const filled = (...records: Uint8Array[]) => concat(wmfHeader(),
-      record(FN.SETWINDOWEXT, w => w.i16(4000).i16(4000)),
-      record(FN.CREATEBRUSHINDIRECT, w => w.u16(0).u32(0xff).u16(0)),
-      record(FN.SELECTOBJECT, w => w.u16(0)), ...records, record(FN.EOF, () => {}));
-    /** Every second row and column cut out: (count + 1)² pieces remain. */
-    const grid = (count: number) => [
-      ...Array.from({ length: count }, (_, i) => exclude(0, 2 * i + 1, 4000, 2 * i + 2)),
-      ...Array.from({ length: count }, (_, i) => exclude(2 * i + 1, 0, 2 * i + 2, 4000)),
-    ];
-    const play = (file: Uint8Array) => {
-      const calls = { rect: 0, clip: 0 };
+    const cuts = Array.from({ length: 2500 }, (_, i) => {
+      const x = (i % 50) * 40; const y = Math.floor(i / 50) * 40;
+      return record(0x0415, w => w.i16(y + 20).i16(x + 20).i16(y).i16(x));
+    });
+    // 200 bands of one interval each.
+    const region = record(0x06ff, w => {
+      w.u16(0).i16(6).u32(0).i16(0).i16(200).i16(2).i16(0).i16(0).i16(4000).i16(4000);
+      for (let i = 0; i < 200; i++) w.u16(2).u16(20 * i).u16(20 * i + 10).u16(0).u16(4000).u16(2);
+    });
+    const select = record(0x012c, w => w.u16(1));
+    for (const [records, clips] of [
+      [[...cuts, draw], 1],
+      [[region, ...Array.from({ length: 50 }, () => [select, draw]).flat()], 50],
+    ] as const) {
       const mock = makeRecordingCtx();
-      const ctx = Object.assign(mock.ctx, {
-        rect: () => { calls.rect++; }, clip: () => { calls.clip++; },
-      });
-      try {
-        playWmf(file, ctx, 4000, 4000);
-        return { ...calls, limit: undefined };
-      } catch (error) {
-        return { ...calls, limit: getOoxmlDecodedImageLimitDetails(error)?.metric };
-      }
-    };
-
-    it('ends crossing strips of a small file before their pieces are made', () => {
-      const file = filled(...grid(1000), draw);
-      expect(file.length).toBeLessThan(30_000);
-      expect(play(file)).toEqual({ rect: 0, clip: 0, limit: 'metafile-path-commands' });
-    });
-
-    it('counts every trace of a region, across a saved device context', () => {
-      const again = [record(0x001e, () => {}), record(0x0220, w => w.i16(0).i16(0)), draw,
-        record(0x0127, w => w.i16(-1))];
-      const played = play(filled(...grid(64), ...Array.from({ length: 1000 }, () => again).flat()));
-      expect(played.limit).toBe('metafile-path-commands');
-      expect(played.rect).toBeLessThan(MAX_METAFILE_CLIP_COMMANDS / 5);
-    });
-
-    it('draws a clip of many separate cuts, and a region selected for each drawing', () => {
-      const cuts = Array.from({ length: 10_000 }, (_, i) => {
-        const x = (i % 100) * 40; const y = Math.floor(i / 100) * 40;
-        return exclude(x, y, x + 20, y + 20);
-      });
-      expect(play(filled(...cuts, draw))).toMatchObject({ clip: 1, limit: undefined });
-      // 200 bands of one interval each.
-      const region = record(0x06ff, w => {
-        w.u16(0).i16(6).u32(0).i16(0).i16(200).i16(2).i16(0).i16(0).i16(4000).i16(4000);
-        for (let i = 0; i < 200; i++) w.u16(2).u16(20 * i).u16(20 * i + 10).u16(0).u16(4000).u16(2);
-      });
-      const select = record(0x012c, w => w.u16(1));
-      const drawn = play(filled(region, ...Array.from({ length: 500 }, () => [select, draw]).flat()));
-      expect(drawn).toEqual({ rect: 100_000, clip: 500, limit: undefined });
-    });
+      playWmf(concat(wmfHeader(),
+        record(FN.SETWINDOWEXT, w => w.i16(4000).i16(4000)),
+        record(FN.CREATEBRUSHINDIRECT, w => w.u16(0).u32(0xff).u16(0)),
+        record(FN.SELECTOBJECT, w => w.u16(0)), ...records), mock.ctx, 4000, 4000);
+      expect(mock.calls.filter(c => c.op === 'clip')).toHaveLength(clips);
+    }
   });
 
   it.each([{ params: [] }, { params: [9] }])('diagnoses an invalid or malformed mapping mode $params', ({ params }) => {
