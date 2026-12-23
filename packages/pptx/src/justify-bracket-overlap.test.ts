@@ -78,7 +78,10 @@ function mockCtx(): {
   getLetterSpacing: () => string;
 } {
   let font = `${FONT_PX}px serif`;
+  // Chromium: the spacing of a saved state that never set one reads as '' and
+  // assigning '' changes nothing.
   let letterSpacing = '0px';
+  let saved = false;
   let fillStyle = '';
   let direction: CanvasDirection = 'ltr';
   const px = (): number => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? String(FONT_PX));
@@ -87,7 +90,8 @@ function mockCtx(): {
     get font() { return font; }, set font(v: string) { font = v; },
     get fillStyle() { return fillStyle; }, set fillStyle(v: string) { fillStyle = v; },
     get direction() { return direction; }, set direction(v: CanvasDirection) { direction = v; },
-    get letterSpacing() { return letterSpacing; }, set letterSpacing(v: string) { letterSpacing = v; },
+    get letterSpacing() { return saved && letterSpacing === '0px' ? '' : letterSpacing; },
+    set letterSpacing(v: string) { if (v !== '') { letterSpacing = v; saved = false; } },
     measureText: (s: string) => {
       const p = px();
       return {
@@ -100,7 +104,7 @@ function mockCtx(): {
     },
     fillText: (t: string, x: number, y: number) => texts.push({ text: t, x, y, letterSpacing }),
     strokeText: () => {},
-    fillRect: () => {}, drawImage: () => {}, save: () => {}, restore: () => {},
+    fillRect: () => {}, drawImage: () => {}, save: () => { saved = true; }, restore: () => {},
     translate: () => {}, rotate: () => {}, scale: () => {}, beginPath: () => {},
     moveTo: () => {}, lineTo: () => {}, stroke: () => {}, clip: () => {}, rect: () => {},
     setLineDash: () => {}, closePath: () => {}, arc: () => {},
@@ -301,5 +305,28 @@ describe('pptx justify CJK — 約物連続 brackets are drawn contiguously, nev
     // letterSpacing is restored to its initial value after each render.
     expect(left.finalLetterSpacing).toBe('0px');
     expect(spc.finalLetterSpacing).toBe('0px');
+  });
+});
+
+// A run of one space and one letter in a justified Latin line has a gap at its
+// only internal boundary, so it takes the fully-distributed path too.
+describe('letter spacing after a fully-distributed Latin run', () => {
+  const bold = (text: string): TextRunData => ({ ...run(text), bold: true }) as TextRunData;
+
+  it('does not leave its pitch on the rest of the text box', () => {
+    const { texts, finalLetterSpacing } = render(bodyWith('just', [
+      run('Our results are a'), bold(' g'), run('ood start of the year with solid growth in all the markets'),
+    ]), 500);
+    const at = texts.findIndex((t) => t.text === ' g');
+    expect(parseFloat(texts[at]!.letterSpacing)).toBeGreaterThan(0);
+    expect(texts.length).toBeGreaterThan(at + 1);
+    for (const later of texts.slice(at + 1)) expect(parseFloat(later.letterSpacing) || 0).toBe(0);
+    expect(parseFloat(finalLetterSpacing) || 0).toBe(0);
+  });
+
+  it('does not leave a run\'s own spacing on later measurement or paint', () => {
+    const { texts, finalLetterSpacing } = render(bodyWith('l', [run('spaced', 3), run(' plain', undefined, 'FF0000')]));
+    expect(texts.map((t) => [t.text, parseFloat(t.letterSpacing) || 0])).toEqual([['spaced', 3], [' plain', 0]]);
+    expect(parseFloat(finalLetterSpacing) || 0).toBe(0);
   });
 });

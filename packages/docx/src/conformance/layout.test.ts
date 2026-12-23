@@ -1,5 +1,6 @@
 /// <reference types="node" />
 
+import { textRunsForPage } from '../text-run-projection.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -657,6 +658,9 @@ describe.each(CONFORMANCE_CASES)('$id', (testCase) => {
     expect(first.diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
 
     paragraphRangePartitions(first);
+    // The text that the text layer, find and copy read.
+    expect(first.pages.flatMap((_, page) => textRunsForPage(first, page, { scale: 1 })).map(({ text }) => text).join(''))
+      .toContain(testCase.expected.targetText);
     const target = targetTextPlacements(first, testCase.expected.targetText);
     expect(target.length).toBeGreaterThan(0);
     for (const placement of target) {

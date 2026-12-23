@@ -42,6 +42,26 @@ function node(): ParagraphLayout {
 }
 
 describe('paintParagraphLayout', () => {
+  it('clears its letter spacing where the saved value reads as empty', () => {
+    // Chromium reads '' after save() while no spacing was set, and ignores
+    // the assignment of ''.
+    let spacing = '';
+    const drawn: string[] = [];
+    const ctx = {
+      globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left',
+      textBaseline: 'alphabetic', direction: 'ltr', fontKerning: 'auto', lineJoin: 'miter',
+      get letterSpacing() { return spacing; }, set letterSpacing(value: string) { if (value) spacing = value; },
+      save() {}, restore() {}, translate() {}, scale() {}, rotate() {}, transform() {}, setLineDash() {},
+      fillRect() {}, strokeRect() {}, beginPath() {}, rect() {}, clip() {}, moveTo() {}, lineTo() {},
+      stroke() {}, fill() {}, drawImage() {}, strokeText() {}, fillText() { drawn.push(spacing); },
+    } as unknown as CanvasRenderingContext2D;
+    const spaced = structuredClone(node()) as unknown as { lines: { placements: { paintOps: { letterSpacingPt: number }[] }[] }[] };
+    spaced.lines[0]!.placements[0]!.paintOps[0]!.letterSpacingPt = 3;
+    paintParagraphLayout(spaced as unknown as ParagraphLayout, { ctx, scale: 1, dpr: 1, resources: noPaintResources });
+    expect(drawn).toEqual(['3px']);
+    expect(spacing).toBe('0px');
+  });
+
   it.each([
     { dpr: 1, expectedWidthPt: 1 },
     { dpr: 2, expectedWidthPt: 0.5 },

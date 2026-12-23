@@ -3,13 +3,12 @@ import { fillTextAtReference } from '../text/reference-advances.js';
 import { sentinelFontBytes, SENTINELS } from './route-sentinels.js';
 import {
   bindVertAliasSession,
-  createVertAliasSession,
   enterVertFeatureScope,
   exitVertFeatureScope,
-  fontHasVertFeature,
   vertAliasSessionOf,
   vertFeatureScopedFont,
-} from './vert-feature-aliases.js';
+} from './vert-alias-binding.js';
+import { createVertAliasSession, fontHasVertFeature } from './vert-feature-aliases.js';
 
 class FakeFontFace {
   status: FontFaceLoadStatus = 'unloaded';
