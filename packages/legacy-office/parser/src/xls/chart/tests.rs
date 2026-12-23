@@ -1574,6 +1574,22 @@ fn leveled_chart(
             _ => {}
         }
     }
+    // As in Excel's cache: the texts of a point, the innermost first, joined.
+    // The unit stands for the number format of the cells.
+    let labels = owned.iter_mut().filter(|r| r.0 == 0x0204);
+    for (point, label) in (0u16..).zip(labels) {
+        let texts = (columns.0..=columns.1).rev();
+        let texts = texts.filter_map(|column| {
+            Some(match cell(rows.0 + point, column)? {
+                Cached::Text(text) => text,
+                Cached::Number(number) => format!("{number} kg"),
+            })
+        });
+        let text = texts.collect::<Vec<_>>().join("\n");
+        label.1 = u16s(&[point, 0, 0, text.len() as u16]);
+        label.1.push(0);
+        label.1.extend(text.bytes());
+    }
     insert_axes(&mut owned, [None, None]);
     if let Some(on) = single_level {
         // CrtMlFrt: FrtHeader, cb, xmltkParent 4, XmlTkNoMultiLvlLbl.
@@ -1635,6 +1651,21 @@ fn levels_come_from_the_cells_and_not_from_the_joined_texts_of_the_cache() {
     let model = leveled_chart(true, area, ((0, 1), (2, 2)), leveled_cell, None);
     assert_eq!(model.categories, ["Male", "Female"]);
     assert_eq!(model.category_levels.unwrap()[1], ["Smoker", ""]);
+}
+
+#[test]
+fn a_number_in_a_level_has_the_text_of_the_cache() {
+    let chart = |single| {
+        let area = ((0, 1), (1, 2));
+        leveled_chart(true, area, ((0, 1), (2, 2)), leveled_cell, Some(single))
+    };
+    let model = chart(0);
+    assert_eq!(model.categories, ["25 kg", "24 kg"]);
+    assert_eq!(model.category_levels.unwrap()[1], ["Male", "Female"]);
+    // Without levels Excel writes the joined texts, a line for each.
+    let model = chart(1);
+    assert_eq!(model.categories, ["25 kg\nMale", "24 kg\nFemale"]);
+    assert_eq!(model.category_levels, None);
 }
 
 #[test]
