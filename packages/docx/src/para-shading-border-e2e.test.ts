@@ -212,3 +212,36 @@ describe('paragraph box device-pixel painting', () => {
     }
   });
 });
+
+describe('the gap between two paragraphs of one box (WORD_PARAGRAPH_BOX_GAP)', () => {
+  const paint = async (borders: ParagraphBorders | null) => {
+    const recording = makeRecordingCanvas();
+    const spaced = (over: Partial<DocParagraph>) =>
+      ({ ...borderedShadedPara('Box'), borders, ...over }) as DocParagraph;
+    await renderDocumentToCanvas(
+      docOf(spaced({ spaceAfter: 6 }), spaced({ spaceBefore: 12, shading: '00ccff' })),
+      recording.canvas, 0, { dpr: 1, width: PAGE_WIDTH },
+    );
+    const fill = (color: string) => recording.fillRects.filter((rect) => rect.fillStyle === color);
+    return { recording, upper: fill(`#${SHADING}`), lower: fill('#00ccff') };
+  };
+
+  it('fills the whole gap, changing colour after the space after', async () => {
+    const { upper, lower, recording } = await paint(null);
+    expect(upper).toHaveLength(1);
+    expect(lower).toHaveLength(1);
+    expect(lower[0].y).toBeCloseTo(upper[0].y + upper[0].h, 5);
+    // The colour changes 6pt above the lower text; the texts are one line and 12pt apart.
+    const [first, second] = [...new Set(recording.textBaselines)];
+    expect(lower[0].h - (upper[0].h - 6)).toBeCloseTo(6, 5);
+    expect(second - first).toBeCloseTo(upper[0].h - 6 + 12, 5);
+  });
+
+  it('paints a between rule where the two fills meet', async () => {
+    const { upper, lower, recording } = await paint({ ...allBorders(), between: { ...edge(), color: '0000ff' } });
+    const rule = recording.strokes.filter((stroke) => stroke.horizontal && stroke.strokeStyle === '#0000ff');
+    expect(rule).toHaveLength(1);
+    expect(rule[0].coordinate).toBeGreaterThanOrEqual(upper[0].y + upper[0].h - 0.5);
+    expect(rule[0].coordinate).toBeLessThanOrEqual(lower[0].y + 0.5);
+  });
+});

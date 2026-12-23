@@ -806,7 +806,7 @@ describe('layoutParagraph', () => {
     );
 
     expect(node.inkBounds).toEqual({
-      xPt: 10, yPt: 4, widthPt: 100, heightPt: 18,
+      xPt: 10, yPt: 8, widthPt: 100, heightPt: 14,
     });
     expect(node.borders).toEqual([
       expect.objectContaining({ edge: 'between', from: { xPt: 10, yPt: 7 }, to: { xPt: 110, yPt: 7 } }),
