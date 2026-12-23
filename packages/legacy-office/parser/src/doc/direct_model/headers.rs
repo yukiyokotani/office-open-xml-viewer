@@ -4,7 +4,7 @@
 //! stories. A zero-width slot inherits its prior entry; an authored blank range
 //! is a real replacement and therefore projects to an empty paragraph.
 
-use super::{fields::StoryFields, story, ModelBudget};
+use super::{fields::StoryFields, final_view, story, ModelBudget};
 use crate::doc::{
     floating, formatting, headers, numbering, pictures, tokenize_with_fields, Fields,
 };
@@ -18,7 +18,8 @@ pub(super) struct Resolver<'a, 'h> {
 
 /// The section to project and which page kinds it has besides the default.
 pub(super) struct Section {
-    pub(super) index: usize,
+    /// The sections of the file it is made of, whose stories follow in order.
+    pub(super) source: std::ops::RangeInclusive<usize>,
     pub(super) title_page: bool,
     pub(super) even_and_odd: bool,
 }
@@ -60,9 +61,11 @@ impl<'a, 'h> Resolver<'a, 'h> {
         table_sequence: &mut usize,
     ) -> Result<(HeadersFooters, HeadersFooters), String> {
         if let Some(source) = self.source {
-            for (slot, inherited) in self.inherited.iter_mut().enumerate() {
-                if let Some(entry) = source.entry(section.index * 6 + slot) {
-                    *inherited = Some(entry);
+            for index in section.source {
+                for (slot, inherited) in self.inherited.iter_mut().enumerate() {
+                    if let Some(entry) = source.entry(index * 6 + slot) {
+                        *inherited = Some(entry);
+                    }
                 }
             }
         }
@@ -150,6 +153,7 @@ impl<'a, 'h> Resolver<'a, 'h> {
             None,
             false, // Page-story breaks do not advance body pages.
             table_sequence,
+            final_view::Kind::Page,
         )?;
         if body.iter().any(|element| {
             matches!(element, BodyElement::Paragraph(paragraph)

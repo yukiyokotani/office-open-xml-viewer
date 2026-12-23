@@ -45,9 +45,11 @@ mod id {
     pub const TEXT: u16 = 0x1025;
     pub const OBJECT_LINK: u16 = 0x1027;
     pub const FRAME: u16 = 0x1032;
+    pub const POS: u16 = 0x104f;
     pub const BEGIN: u16 = 0x1033;
     pub const END: u16 = 0x1034;
     pub const PLOT_AREA: u16 = 0x1035;
+    pub const DROP_BAR: u16 = 0x103d;
     pub const CHART3D: u16 = 0x103a;
     pub const CHART3D_BAR_SHAPE: u16 = 0x105f;
     pub const RADAR: u16 = 0x103e;
@@ -68,6 +70,9 @@ mod id {
     pub const LABEL: u16 = 0x0204;
     pub const BOOL_ERR: u16 = 0x0205;
     pub const CAT_LAB: u16 = 0x0856;
+    pub const CRT_LAYOUT12: u16 = 0x089d;
+    pub const CRT_LAYOUT12A: u16 = 0x08a7;
+    pub const CRT_ML_FRT: u16 = 0x089e;
     pub const SHAPE_PROPS_STREAM: u16 = 0x08a4;
     pub const CONTINUE_FRT12: u16 = 0x087f;
 }
@@ -119,6 +124,10 @@ pub(crate) struct Group {
     /// Number formats of the group's default data label texts, by DefaultText
     /// id: 0 for labels without a value or percentage, 1 for labels with one.
     pub label_formats: [Option<NumberFormat>; 2],
+    /// CrtLine.id 1: the high-low lines.
+    pub high_low_lines: Option<Format>,
+    /// DropBar.pcGap and the format of the up bars, then of the down bars.
+    pub drop_bars: Vec<(u16, Format)>,
 }
 
 /// MS-XLS 2.4.46 Chart3d. Keep automatic-height provenance rather than
@@ -160,8 +169,47 @@ fn three_d(data: &[u8]) -> Result<ThreeD, String> {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Legend {
-    /// Legend.wType (2.4.152): 0 bottom, 1 corner, 2 top, 3 right, 4 left, 7 not docked.
+    /// 0 bottom, 1 corner, 2 top, 3 right, 4 left, from CrtLayout12 (2.4.66).
+    /// Without it the byte of Legend (2.4.152) that MS-XLS calls unused: Excel
+    /// writes 7 there for every legend.
     pub position: u8,
+    /// The checksum of CrtLayout12 over the records of the legend read so far.
+    checksum: u32,
+    /// The rectangle of a moved or resized legend.
+    pub layout: Option<Layout>,
+}
+
+/// The rectangle of CrtLayout12 (2.4.66) or CrtLayout12A (2.4.67): x, y, dx and
+/// dy with a CrtLayout12Mode (2.5.62) for each, as in the manual layout of
+/// DrawingML: 0 automatic, 1 a factor, 2 an edge.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Layout {
+    pub modes: [u16; 4],
+    pub values: [f64; 4],
+}
+
+impl Layout {
+    /// `None` where everything is automatic.
+    fn read(data: &[u8]) -> Option<Self> {
+        let modes = [0, 2, 4, 6].map(|at| u16_at(data, at).unwrap_or(0));
+        let mut values = [0.0; 4];
+        for (at, value) in values.iter_mut().enumerate() {
+            *value = f64_at(data, 8 + 8 * at).ok()?;
+        }
+        let valid = modes.iter().all(|mode| *mode <= 2) && values.iter().all(|v| v.is_finite());
+        (valid && modes != [0; 4]).then_some(Self { modes, values })
+    }
+}
+
+impl Format {
+    /// The format of a line that shares its block with others.
+    pub fn of_line(line: [u8; 12], xml: Option<&String>) -> Self {
+        Self {
+            line: Some(line),
+            shape_xml: xml.map(|xml| (0, xml.clone())).into_iter().collect(),
+            ..Self::default()
+        }
+    }
 }
 
 /// One chart element's formatting (FRAME / SS / AXS record sets).
@@ -197,6 +245,11 @@ pub(crate) struct Series {
     pub name: Option<String>,
     pub group: u16,
     pub series_format: Option<Format>,
+    /// DataFormat.iss (2.4.74) of the series, the number of its automatic color.
+    /// The specification calls it the plot order, but Excel plots the series in
+    /// the order of the file: in four workbooks that also exist as XLSX, iss is
+    /// `c:idx` and the place in the file is `c:order`.
+    pub color_index: Option<u16>,
     pub point_formats: BTreeMap<u16, Format>,
     pub trend_or_error: bool,
     /// BRAI (2.4.29) worksheet references by id (0 name, 1 values,
@@ -217,9 +270,12 @@ pub(crate) struct Axis {
     pub minor: Option<f64>,
     pub log: bool,
     pub reversed: bool,
-    /// CatSerRange.fMaxCross: the value axis stands at the last category.
+    /// fMaxCross of CatSerRange or ValueRange: the other axis of the group
+    /// stands at the last category or at the greatest value.
     pub max_cross: bool,
-    pub major_gridlines: bool,
+    /// LineFormat of the major and of the minor gridlines, where the axis has
+    /// them (AxisLine.id 1 and 2). Their shape XML is in `format`, by the same id.
+    pub gridlines: [Option<[u8; 12]>; 2],
     /// FontX.iFont of the axis labels (AXS rule).
     pub font: Option<u16>,
     /// IFmtRecord.ifmt of the axis labels (AXS rule). Excel leaves the record
@@ -234,9 +290,83 @@ pub(crate) struct Axis {
     pub auto_label_skip: bool,
     /// AxcExt.fDateAxis: a date axis, not a category axis.
     pub date_axis: bool,
+    pub dates: DateUnits,
     /// AxcExt.fAutoDate: Excel chooses between the two by the data.
     pub auto_date: bool,
+    /// XmlTkNoMultiLvlLbl: the categories are shown without their levels.
+    pub no_multi_level: bool,
     pub format: Format,
+}
+
+/// What an AxcExt record states for a date axis, `None` for automatic.
+///
+/// The bounds have flags for that, but Excel leaves fAutoMajor, fAutoMinor and
+/// fAutoBase at 0 for automatic units too and stores the value of the moment of
+/// saving. It tells them by a token in the CrtMlFrt of the axis: a control of
+/// the same interval, once automatic and once fixed, differs in nothing else.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DateUnits {
+    /// Dates in units of `base`, automatic or not.
+    pub min: Option<u16>,
+    pub max: Option<u16>,
+    /// Count and DateUnit (2.5.66).
+    pub major: Option<(u16, u16)>,
+    pub minor: Option<(u16, u16)>,
+    pub base: Option<u16>,
+    /// AxcExt.duBase, whether automatic or not.
+    pub stored_base: u16,
+}
+
+impl DateUnits {
+    /// AxcExt (2.4.9).
+    fn read(data: &[u8]) -> Option<Self> {
+        let at = |field: usize| u16_at(data, field * 2).ok();
+        let flags = at(8)?;
+        let fixed = |flag: u16| flags & flag == 0;
+        Some(Self {
+            min: at(0).filter(|_| fixed(1)),
+            max: at(1).filter(|_| fixed(2)),
+            major: at(2).zip(at(3)).filter(|_| fixed(4)),
+            minor: at(4).zip(at(5)).filter(|_| fixed(8)),
+            base: at(6).filter(|_| fixed(0x20)),
+            stored_base: at(6)?,
+        })
+    }
+}
+
+/// The tags of the tokens in the chain of an axis (CrtMlFrt, 2.4.70, with
+/// xmltkParent 0x0004), and the first byte of each value.
+fn axis_tokens(data: &[u8]) -> Vec<(u16, u8)> {
+    let mut tokens = Vec::new();
+    // FrtHeader, cb, recordVersion and unused, xmltkParent.
+    if data.get(18..20) != Some(&[4, 0][..]) {
+        return tokens;
+    }
+    let mut at = 20usize;
+    while let (Some(&[kind, _, low, high]), Some(value)) = (
+        data.get(at..).and_then(|rest| rest.first_chunk::<4>()),
+        data.get(at.saturating_add(4)..),
+    ) {
+        // XmlTkHeader.drType: Boolean, double, DWORD, string or token.
+        let length = match kind {
+            2 | 6 => 2,
+            3 => 12,
+            4 => 4,
+            5 => match value.first_chunk::<4>() {
+                Some(count) => (u32::from_le_bytes(*count) as usize)
+                    .saturating_mul(2)
+                    .saturating_add(4),
+                None => break,
+            },
+            _ => break,
+        };
+        let Some(&first) = value.get(..length).and_then(|value| value.first()) else {
+            break;
+        };
+        tokens.push((u16::from_le_bytes([low, high]), first));
+        at = at.saturating_add(4).saturating_add(length);
+    }
+    tokens
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -283,13 +413,17 @@ pub(crate) struct RawChart {
     pub groups: Vec<Group>,
     pub axes: Vec<Axis>,
     pub title: Option<String>,
-    pub axis_titles: BTreeMap<u16, String>,
+    /// The place of a moved title: CrtLayout12 of its Text.
+    pub title_layout: Option<Layout>,
+    pub axis_titles: BTreeMap<(usize, u16), String>,
     /// Number formats of the data label texts by (series, point), point
     /// 0xffff for the whole series (ObjectLink wLinkObj 4).
     pub label_formats: BTreeMap<(u16, u16), NumberFormat>,
     pub chart_format: Option<Format>,
     pub plot_format: Option<Format>,
     pub plot_visible_only: bool,
+    /// The authored rectangle of the plot area, and whether it is the inner one.
+    pub plot_layout: Option<(bool, Layout)>,
     /// FontX.iFont of the chart title, legend and chart-wide default text.
     pub title_font: Option<u16>,
     pub legend_font: Option<u16>,
@@ -311,6 +445,7 @@ enum Owner {
     AxisParent,
     Axis,
     ChartFormat,
+    DropBar,
     Other,
 }
 
@@ -319,12 +454,16 @@ struct Block {
     format: Format,
     /// Raw records of this block for the checksum (kind, data).
     records: Vec<(u16, Vec<u8>)>,
-    data_format: Option<(u16, u16)>,
+    data_format: Option<(u16, u16, u16)>,
     text_link: Option<u16>,
     /// ObjectLink wLinkVar1 and wLinkVar2.
     link_target: Option<(u16, u16)>,
     number_format: Option<NumberFormat>,
     text: Option<String>,
+    /// The checksum of CrtLayout12 (2.4.66) for a Text. While one opens, its
+    /// parent holds the part of the Text record.
+    text_checksum: u32,
+    layout: Option<Layout>,
     group: Option<Group>,
     axis: Option<Axis>,
     legend: Option<Legend>,
@@ -344,6 +483,8 @@ impl Block {
             link_target: None,
             number_format: None,
             text: None,
+            text_checksum: 0,
+            layout: None,
             group: None,
             axis: None,
             legend: None,
@@ -400,6 +541,26 @@ fn characters(bytes: &[u8], count: usize, high: bool) -> Result<String, String> 
     }
 }
 
+/// CrtLayout12 (2.4.66) of a legend. A program that does not know the record
+/// leaves it behind when it moves the legend; the checksum is wrong then, and
+/// the record has to be ignored. The text of the specification gives the size as
+/// pixels of the chart area. In the files of Excel the sum is right with the
+/// size in Pos.
+fn read_legend_layout(data: &[u8], legend: &mut Legend) {
+    let Some((head, rectangle)) = data.split_at_checked(18) else {
+        return;
+    };
+    if head[12..16] != legend.checksum.to_le_bytes() {
+        return;
+    }
+    legend.position = (head[16] >> 1) & 0xf;
+    legend.layout = Layout::read(rectangle);
+    // Excel does not lower the plot for a legend moved from the corner.
+    if legend.position == 1 && legend.layout.is_some() {
+        legend.position = 3;
+    }
+}
+
 fn f64_at(bytes: &[u8], offset: usize) -> Result<f64, String> {
     Ok(f64::from_le_bytes(
         bytes
@@ -428,6 +589,7 @@ pub(crate) fn read(
     let mut stack: Vec<Block> = Vec::new();
     let mut pending: Option<Owner> = None;
     let mut axis_parent = 0usize;
+    let mut plot_checksum = 1u32;
     let mut axis_parent_seen = false;
     let mut cache_index: Option<u16> = None;
     let mut default_text = None;
@@ -458,6 +620,7 @@ pub(crate) fn read(
                         Owner::ChartFormat => block.group = parent.group.take(),
                         Owner::Axis => block.axis = parent.axis.take(),
                         Owner::Legend => block.legend = parent.legend.take(),
+                        Owner::Text => block.text_checksum = parent.text_checksum,
                         _ => {}
                     }
                 }
@@ -491,7 +654,58 @@ pub(crate) fn read(
         }
         match record.kind {
             id::CHART => pending = Some(Owner::Chart),
-            id::FRAME => pending = Some(Owner::Frame),
+            id::FRAME => {
+                pending = Some(Owner::Frame);
+                // Frame.fAutoSize.
+                if let Some(legend) = stack.last_mut().and_then(|b| b.legend.as_mut()) {
+                    legend.checksum ^= u32::from(u16_at(record.data, 2).unwrap_or(0) & 1);
+                }
+            }
+            id::POS => {
+                let sides = record
+                    .data
+                    .get(4..20)
+                    .unwrap_or_default()
+                    .as_chunks::<4>()
+                    .0;
+                let sum = |sides: &[[u8; 4]]| {
+                    sides
+                        .iter()
+                        .fold(0, |sum, side| sum ^ u32::from_le_bytes(*side))
+                };
+                match stack.last_mut() {
+                    Some(Block {
+                        legend: Some(legend),
+                        ..
+                    }) => legend.checksum ^= sum(sides),
+                    // 2.4.66: of an attached label x1, y1 and whether it was moved.
+                    Some(text) if text.owner == Owner::Text => {
+                        text.text_checksum ^= sum(sides.get(..2).unwrap_or_default());
+                    }
+                    _ => {}
+                }
+            }
+            id::CRT_LAYOUT12 => {
+                if let Some(legend) = stack.last_mut().and_then(|b| b.legend.as_mut()) {
+                    read_legend_layout(record.data, legend);
+                } else if let (Some(text), Some((head, rectangle))) =
+                    (stack.last_mut(), record.data.split_at_checked(18))
+                {
+                    if head[12..16] == text.text_checksum.to_le_bytes() {
+                        text.layout = Layout::read(rectangle);
+                    }
+                }
+            }
+            id::CRT_LAYOUT12A => {
+                // 2.4.67: FrtHeader, dwCheckSum, fLayoutTargetInner, a rectangle
+                // in SPRC for older programs, and the layout.
+                if let Some((head, rectangle)) = record.data.split_at_checked(26) {
+                    if head[12..16] == plot_checksum.to_le_bytes() {
+                        chart.plot_layout =
+                            Layout::read(rectangle).map(|layout| (head[16] & 1 != 0, layout));
+                    }
+                }
+            }
             id::PLOT_AREA => {
                 // The following FRAME belongs to the plot area (2.1.7.20.1 AXES).
                 if let Some(block) = stack.last_mut() {
@@ -512,12 +726,20 @@ pub(crate) fn read(
             id::DATA_FORMAT => {
                 let point = u16_at(record.data, 0)?;
                 let series = u16_at(record.data, 2)?;
+                let color_index = u16_at(record.data, 4)?;
                 if let Some(block) = stack.last_mut() {
-                    block.data_format = Some((point, series));
+                    block.data_format = Some((point, series, color_index));
                 }
                 pending = Some(Owner::DataFormat);
             }
-            id::TEXT => pending = Some(Owner::Text),
+            id::TEXT => {
+                // 2.4.324: dlp, 0xA for a text that was moved.
+                let moved = u16_at(record.data, 28).is_ok_and(|flags| flags & 0xf == 0xa);
+                if let Some(block) = stack.last_mut() {
+                    block.text_checksum = u32::from(moved);
+                }
+                pending = Some(Owner::Text);
+            }
             id::DEFAULT_TEXT => default_text = Some(u16_at(record.data, 0)?),
             id::FONT => {
                 // MS-XLS 2.4.123 FontX indexes chart-local FONT records in
@@ -548,7 +770,13 @@ pub(crate) fn read(
             id::LEGEND => {
                 let position = *record.data.get(16).unwrap_or(&7);
                 if let Some(block) = stack.last_mut() {
-                    block.legend = Some(Legend { position });
+                    // fAutoPosX and fAutoPosY.
+                    let flags = u16_at(record.data, 18).unwrap_or(0);
+                    block.legend = Some(Legend {
+                        position,
+                        checksum: u32::from(((flags >> 2) ^ (flags >> 3)) & 1),
+                        layout: None,
+                    });
                 }
                 pending = Some(Owner::Legend);
             }
@@ -584,9 +812,19 @@ pub(crate) fn read(
                         legend: None,
                         default_format: None,
                         label_formats: [None; 2],
+                        high_low_lines: None,
+                        drop_bars: Vec::new(),
                     });
                 }
                 pending = Some(Owner::ChartFormat);
+            }
+            id::DROP_BAR => {
+                let gap = u16_at(record.data, 0)?;
+                let group = stack.last_mut().and_then(|b| b.group.as_mut());
+                if let Some(group) = group.filter(|group| group.drop_bars.len() < 2) {
+                    group.drop_bars.push((gap, Format::default()));
+                    pending = Some(Owner::DropBar);
+                }
             }
             id::BAR
             | id::LINE
@@ -635,6 +873,9 @@ pub(crate) fn read(
             id::SHT_PROPS => {
                 let flags = u16_at(record.data, 0)?;
                 chart.plot_visible_only = flags & 2 != 0;
+                // The checksum of CrtLayout12A: 1 where fManPlotArea and
+                // fAlwaysAutoPlotArea are equal.
+                plot_checksum = u32::from((flags >> 3) & 1 == (flags >> 4) & 1);
             }
             id::SERIES_TEXT => {
                 let text = short_string(record.data.get(2..).unwrap_or_default())?;
@@ -795,12 +1036,30 @@ pub(crate) fn read(
                     let flags = u16_at(record.data, 16).unwrap_or(0);
                     axis.date_axis = flags & 0x10 != 0;
                     axis.auto_date = flags & 0x80 != 0;
+                    axis.dates = DateUnits::read(record.data).unwrap_or_default();
                 }
             }
             id::CAT_LAB => {
                 // MS-XLS 2.4.38: FrtHeaderOld, wOffset, at, cAutoCatLabelReal.
                 if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
                     axis.auto_label_skip = u16_at(record.data, 8).is_ok_and(|flags| flags & 1 != 0);
+                }
+            }
+            id::CRT_ML_FRT => {
+                // It follows the AxcExt of its axis.
+                if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
+                    for (tag, value) in axis_tokens(record.data) {
+                        match tag {
+                            // XmlTkNoMultiLvlLbl, a Boolean.
+                            0x2e => axis.no_multi_level = value != 0,
+                            // XmlTkMajorUnitFrt, XmlTkMinorUnitFrt and
+                            // XmlTkBaseTimeUnitFrt: see `DateUnits`.
+                            0x53 => axis.dates.major = None,
+                            0x54 => axis.dates.minor = None,
+                            0x5f => axis.dates.base = None,
+                            _ => {}
+                        }
+                    }
                 }
             }
             id::VALUE_RANGE => {
@@ -831,6 +1090,7 @@ pub(crate) fn read(
                     axis.minor = minor;
                     axis.log = flags & 0x20 != 0;
                     axis.reversed = flags & 0x40 != 0;
+                    axis.max_cross = flags & 0x80 != 0;
                 }
             }
             id::IFMT_RECORD => {
@@ -898,7 +1158,7 @@ fn set_fixed<const N: usize>(
         .expect("slice length checked");
     if let Some(block) = stack.last_mut() {
         // AXS records AxisLine+LineFormat pairs; keep the axis line (id 0)
-        // and note major gridlines, never later pairs over the axis line.
+        // apart from the gridlines (1, 2) and the walls (3).
         if block.owner == Owner::Axis && N == 12 {
             let id = block
                 .records
@@ -907,12 +1167,14 @@ fn set_fixed<const N: usize>(
                 .find(|(kind, _)| *kind == id::AXIS_LINE)
                 .and_then(|(_, data)| data.get(..2))
                 .map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
-            if id == 1 {
-                if let Some(axis) = block.axis.as_mut() {
-                    axis.major_gridlines = true;
-                }
-            }
             if id != 0 {
+                let axis = block.axis.as_mut();
+                if let Some(line) = axis.and_then(|a| a.gridlines.get_mut(usize::from(id) - 1)) {
+                    *line = record
+                        .data
+                        .get(..12)
+                        .and_then(|bytes| bytes.try_into().ok());
+                }
                 return Ok(());
             }
         }
@@ -968,7 +1230,7 @@ fn finish_block(
     mut block: Block,
     chart: &mut RawChart,
     stack: &mut [Block],
-    _axis_parent: usize,
+    axis_parent: usize,
 ) -> Result<(), String> {
     verify_shape_xml(&mut block)?;
     match block.owner {
@@ -992,12 +1254,13 @@ fn finish_block(
             chart.series[index].name = block.text.take();
         }
         Owner::DataFormat => {
-            if let Some((point, series)) = block.data_format {
+            if let Some((point, series, color_index)) = block.data_format {
                 match stack.last().map(|b| b.owner) {
                     Some(Owner::Series(index)) => {
                         let target = &mut chart.series[index];
                         if point == 0xffff {
                             target.series_format = Some(block.format);
+                            target.color_index = Some(color_index);
                         } else {
                             target.point_formats.insert(point, block.format);
                         }
@@ -1038,12 +1301,13 @@ fn finish_block(
             }
             if block.text_link == Some(1) {
                 chart.title_font = block.font;
+                chart.title_layout = block.layout;
             }
             if let (Some(link), Some(text)) = (block.text_link, block.text.take()) {
                 match link {
                     1 => chart.title = Some(text),
                     2 | 3 | 7 => {
-                        chart.axis_titles.insert(link, text);
+                        chart.axis_titles.insert((axis_parent, link), text);
                     }
                     _ => {}
                 }
@@ -1060,14 +1324,39 @@ fn finish_block(
                 chart.axes.push(axis);
             }
         }
+        Owner::DropBar => {
+            let group = stack.last_mut().and_then(|parent| parent.group.as_mut());
+            if let Some(bars) = group.and_then(|group| group.drop_bars.last_mut()) {
+                bars.1 = block.format;
+            }
+        }
         Owner::ChartFormat => {
-            if let Some(group) = block.group.take() {
+            if let Some(mut group) = block.group.take() {
+                let mut kinds = block.records.iter();
+                group.high_low_lines = kinds
+                    .by_ref()
+                    .find(|(kind, data)| *kind == id::CRT_LINE && data.starts_with(&[1, 0]))
+                    .and_then(|_| kinds.next())
+                    .filter(|(kind, _)| *kind == id::LINE_FORMAT)
+                    .and_then(|(_, data)| data.get(..12)?.try_into().ok())
+                    .map(|line| Format::of_line(line, block.format.shape_xml.get(&1)));
                 chart.groups.push(group);
             }
         }
         Owner::AxisParent | Owner::Other => {}
     }
     Ok(())
+}
+
+/// The color of a solid GelFrame fill (MS-ODRAW 2.3.7.1 and 2.3.7.2), of which
+/// AreaFormat holds the nearest palette color.
+pub(super) fn solid_gel_fill(gel_frame: &[u8]) -> Option<String> {
+    let properties = gel_properties(gel_frame).ok()?;
+    let value = |opid| properties.get(&opid).map(|p| p.0);
+    let [red, green, blue, flags] = value(0x181)?.to_le_bytes();
+    // fPaletteIndex, fSchemeIndex and fSysIndex: no RGB value.
+    (value(0x180).unwrap_or(0) == 0 && flags & 0x19 == 0)
+        .then(|| format!("{red:02X}{green:02X}{blue:02X}"))
 }
 
 /// Keep ShapePropsStream XML only when its checksum matches the related
@@ -1147,7 +1436,7 @@ fn verify_shape_xml(block: &mut Block) -> Result<(), String> {
         }
         let fill_scope = match owner {
             Owner::Axis => context == 3,
-            Owner::DataFormat | Owner::Frame | Owner::Other => true,
+            Owner::DataFormat | Owner::Frame | Owner::DropBar | Owner::Other => true,
             _ => false,
         };
         if fill_scope && area_auto == Some(false) {
@@ -1179,9 +1468,11 @@ fn verify_shape_xml(block: &mut Block) -> Result<(), String> {
     Ok(())
 }
 
-fn fill_style(gel_frame: &[u8], output: &mut Vec<u8>) -> Result<(), String> {
+type GelProperties = BTreeMap<u16, (u32, Option<Vec<u8>>)>;
+
+fn gel_properties(gel_frame: &[u8]) -> Result<GelProperties, String> {
     let mut work = 1_000_000usize;
-    let mut properties: BTreeMap<u16, (u32, Option<Vec<u8>>)> = BTreeMap::new();
+    let mut properties = GelProperties::new();
     let mut position = 0usize;
     while position < gel_frame.len() {
         let (record, end) =
@@ -1200,6 +1491,11 @@ fn fill_style(gel_frame: &[u8], output: &mut Vec<u8>) -> Result<(), String> {
         }
         position = end;
     }
+    Ok(properties)
+}
+
+fn fill_style(gel_frame: &[u8], output: &mut Vec<u8>) -> Result<(), String> {
+    let properties = gel_properties(gel_frame)?;
     checksum::fill_style_properties(
         |opid| {
             properties

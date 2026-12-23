@@ -46,7 +46,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('chart effect coverage p
             softEdges: [{ radius: 10 * 12700 }], effectAuthored: true } }],
         showLegend: false, showDataLabels: false,
       } as import('../types/chart').ChartModel, { x: 0, y: 0, w: 400, h: 400 }, 1);
-      return [30, 35, 40].map(x => [...ctx.getImageData(x, 200, 1, 1).data]);
+      return [9, 14, 19].map(x => [...ctx.getImageData(x, 200, 1, 1).data]);
     });
     // The previous renderer retains the red outline here. A geometry-only
     // coverage raster turns these outside-the-circle stroke pixels nearly white.

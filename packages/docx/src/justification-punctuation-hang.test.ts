@@ -130,7 +130,7 @@ describe('word-justified-hanging-mark-outside-band', () => {
     }
     // Below mode 15, 32 letters and seven spaces of 5 pt are 5 pt short of the band.
     const words = 'abcde fghij klmno pqrst uvw xyz abc def, ghijk lmnop';
-    const line = first(words, 'both', { compatibilityMode: 14 });
+    const line = first(words, 'both', { compatibilityMode: 14, __eastAsianDefaultFont: true } as DocSettings);
     expect(line.mark.character).toBe(',');
     expect(line.mark.xPt).toBeCloseTo(380, 6);
     expect(line.pitch('ef')).toBeCloseTo(15 + 5 / 7, 6);

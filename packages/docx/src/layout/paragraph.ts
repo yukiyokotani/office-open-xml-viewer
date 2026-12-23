@@ -86,7 +86,7 @@ import {
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { numberTrackChangeMarkup, runRules, trackChangeMarkup, type TrackChangeMarkup } from './track-changes.js';
-import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
+import { WORD_PARAGRAPH_BOX_SIDE_REACH_PT, wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
 import type { BreakRunLayoutFacts, DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -3744,11 +3744,10 @@ function retainedNumberingPlan(
     // Marker alignment is authored at the hanging-indent reference. The
     // context's firstIndentPt is already the resolved BODY offset.
     authoredFirstIndentPt: paragraph.indentFirst,
-    physicalIndentLeftPt: context.physicalIndentLeftPt,
+    leadingIndentPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
     tabStops: paragraph.tabStops,
     defaultTabPt: context.defaultTabPt,
     ...(options.environment.compat ? { compat: options.environment.compat } : {}),
-    baseRtl: context.baseRtl,
   }, service);
 }
 
@@ -3783,9 +3782,7 @@ function numberedWindowScopeEligible(options: Pick<ParagraphAcquisitionOptions,
 }
 
 /** Body start for a numbered first line whose marker leading edge a float
- * moved (WrapLayoutCtx.numberingFirstLine; issue #1883). Only paragraphs whose
- * body offset is the resolved marker+suffix geometry take part: the RTL forms
- * that keep the authored first-line indent position their marker otherwise. */
+ * moved (WrapLayoutCtx.numberingFirstLine; issue #1883). */
 function numberingFirstLineWindow(
   paragraph: ParagraphAcquisitionInput,
   context: ParagraphLayoutContext,
@@ -3796,9 +3793,7 @@ function numberingFirstLineWindow(
   const markerInput = paragraph.numberingMarkerShapeInput;
   const service = options.environment.layoutServices?.text;
   // Same admission as applyNumberingBodyOffset (numbering-marker.ts).
-  const usesResolvedBodyOffset = !context.baseRtl
-    || ((numbering?.suff || 'tab') === 'tab' && paragraph.indentFirst < 0);
-  if (!numbering || !markerInput || !service || !usesResolvedBodyOffset
+  if (!numbering || !markerInput || !service
     || (numbering.text === '' && numbering.picBulletImagePath == null)) return undefined;
   // `word-numbered-window-frame` (modes absent/12/14): marker,
   // custom stops and automatic grid follow each actual column float window;
@@ -3832,11 +3827,10 @@ function numberingFirstLineWindow(
       authoredFirstIndentPt: markerLeadingEdgePx,
       ...(numberedWindowFrameApplies ? { suffixFrameOriginPt: markerLeadingEdgePx - paragraph.indentFirst } : {}),
       // Tab stops are measured from the leading margin: the right one in RTL.
-      physicalIndentLeftPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
+      leadingIndentPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
       tabStops: paragraph.tabStops,
       defaultTabPt: context.defaultTabPt,
       ...(options.environment.compat ? { compat: options.environment.compat } : {}),
-      baseRtl: context.baseRtl,
     }, service).bodyOffsetPt,
   };
 }
@@ -4075,6 +4069,19 @@ function visibleParagraphBorder(
   return edge != null && edge.style !== 'none';
 }
 
+/** `word-paragraph-box-side-reach`: the fill of a line beside a float reaches
+ * past both ends of each gap the line occupies. */
+function withWrapFillReach(lines: readonly LineLayout[], reachPt: number): readonly LineLayout[] {
+  if (!lines.some((line) => line.wrapBounds || line.wrapFragments)) return lines;
+  const reach = (rect: LayoutRect): LayoutRect =>
+    ({ ...rect, xPt: rect.xPt - reachPt, widthPt: rect.widthPt + 2 * reachPt });
+  return lines.map((line) => line.wrapBounds || line.wrapFragments ? sealLineCopy({
+    ...line,
+    ...(line.wrapBounds ? { wrapBounds: reach(line.wrapBounds) } : {}),
+    ...(line.wrapFragments ? { wrapFragments: line.wrapFragments.map(reach) } : {}),
+  }, [line]) : line);
+}
+
 function paragraphDecorationBox(
   paragraph: ParagraphAcquisitionInput,
   lines: readonly LineLayout[],
@@ -4084,6 +4091,7 @@ function paragraphDecorationBox(
   contentHeightPt: number,
   topSpacePt: number,
   bottomSpacePt: number,
+  sideReachPt: number,
 ): LayoutRect {
   let leftPt = paragraphXPt;
   let rightPt = paragraphXPt + availableWidthPt;
@@ -4102,9 +4110,9 @@ function paragraphDecorationBox(
   const leftSpacePt = visibleParagraphBorder(borders?.left ?? null) ? borders!.left!.space ?? 0 : 0;
   const rightSpacePt = visibleParagraphBorder(borders?.right ?? null) ? borders!.right!.space ?? 0 : 0;
   return {
-    xPt: leftPt - leftSpacePt,
+    xPt: leftPt - leftSpacePt - sideReachPt,
     yPt: contentTopPt - topSpacePt,
-    widthPt: rightPt - leftPt + leftSpacePt + rightSpacePt,
+    widthPt: rightPt - leftPt + leftSpacePt + rightSpacePt + 2 * sideReachPt,
     heightPt: contentHeightPt + topSpacePt + bottomSpacePt,
   };
 }
@@ -7822,10 +7830,9 @@ function acquireShapeTextBoxLayoutIn(
   // below then mirrors the block axis without swapping these insets. vert270
   // runs inline start/end from physical bottom to top, block from left.
   // WORD_TEXT_BOX_PHYSICAL_INSETS: a DrawingML text body's insets start at the
-  // inner edge of a painted outline (the visible-outline test of shapeStroke
-  // in shape-drawing-plan.ts); a legacy v:textbox keeps the bare insets.
-  const outlineHalfPt = !shape.vmlTextBox && shape.stroke && shape.strokeWidth && shape.strokeWidth > 0
-    ? shape.strokeWidth / 2 : 0;
+  // inner edge of the outline, painted or not; a legacy v:textbox keeps the
+  // bare insets.
+  const outlineHalfPt = shape.vmlTextBox ? 0 : Math.max(0, shape.strokeWidth ?? 0) / 2;
   const physicalInsets = {
     topPt: (shape.textInsetT ?? 0) + outlineHalfPt, rightPt: (shape.textInsetR ?? 0) + outlineHalfPt,
     bottomPt: (shape.textInsetB ?? 0) + outlineHalfPt, leftPt: (shape.textInsetL ?? 0) + outlineHalfPt,
@@ -10340,6 +10347,12 @@ function projectAcquiredParagraph(
     ? paragraphBorderStrokeOutsetPt(topEdge) : 0;
   const bottomOutsetPt = !options.frameGroupMember && visibleParagraphBorder(bottomEdge)
     ? paragraphBorderStrokeOutsetPt(bottomEdge) : 0;
+  const wordBoxSides = options.environment.layoutServices?.text.libreOfficeLineBoxes !== true;
+  const leftSideVisible = visibleParagraphBorder(paragraph.borders?.left ?? null);
+  const rightSideVisible = visibleParagraphBorder(paragraph.borders?.right ?? null);
+  const sideReachPt = !wordBoxSides || options.frameGroupMember && !leftSideVisible && !rightSideVisible
+    && !(paragraph.framePr?.hSpace) ? 0 : WORD_PARAGRAPH_BOX_SIDE_REACH_PT;
+  if (paragraph.shading && sideReachPt > 0) lines = withWrapFillReach(lines, sideReachPt);
   const borderBounds = paragraphDecorationBox(
     paragraph,
     lines,
@@ -10349,7 +10362,23 @@ function projectAcquiredParagraph(
     contentHeightPt,
     topSpacePt,
     bottomSpacePt,
+    sideReachPt,
   );
+  // `word-paragraph-box-side-reach`: a side stroke grows outward from the box
+  // edge, and the top and bottom rules reach its outer edge. A LibreOffice
+  // producer centres a single stroke on the edge instead.
+  const sideOutsetPt = (edge: NonNullable<ParagraphAcquisitionInput['borders']>['left']): number => {
+    if (!visibleParagraphBorder(edge)) return 0;
+    const outsetPt = options.frameGroupMember ? edge.width : paragraphBorderStrokeOutsetPt(edge);
+    if (wordBoxSides) return outsetPt;
+    const { style } = retainedBorderTreatment(edge.style, edge.width);
+    return (style === 'double' || style === 'compound') && outsetPt > edge.width ? outsetPt : 0;
+  };
+  const leftOutsetPt = sideOutsetPt(paragraph.borders?.left ?? null);
+  const rightOutsetPt = sideOutsetPt(paragraph.borders?.right ?? null);
+  // `word-paragraph-box-side-reach`: with a left border alone the fill leaves
+  // out the left w:space.
+  const unfilledLeftPt = wordBoxSides && leftSideVisible && !rightSideVisible ? paragraph.borders!.left!.space ?? 0 : 0;
   const borderEntries: Array<readonly [
     NonNullable<import('./types.js').BorderSegment['edge']>,
     NonNullable<ParagraphAcquisitionInput['borders']>['top'],
@@ -10366,34 +10395,32 @@ function projectAcquiredParagraph(
         if (!visibleParagraphBorder(edge)) return [];
         const horizontal = side === 'top' || side === 'between' || side === 'bottom';
         const atEnd = side === 'right' || side === 'bottom';
-        // The outer horizontal strokes sit outside the shading box. Side
-        // strokes reach their outer edge so even the farthest rail joins.
+        // The outer strokes sit outside the shading box and reach each
+        // other's outer edge so even the farthest rail joins.
         const wave = options.frameGroupMember ? undefined : wordParagraphWaveBorder(edge.style, edge.width ?? 0);
         const treatment = retainedBorderTreatment(edge.style, edge.width);
         // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a double/compound pattern
         // has its whole thickness (3w for double, summed rails and gaps for
         // compound) on every side. Flow reserves it above and below the
-        // text; a side band grows outward from the box edge, so its inner
-        // edge stays put whatever w:sz is.
+        // text.
         const bandPt = !options.frameGroupMember
           && (treatment.style === 'double' || treatment.style === 'compound')
           ? paragraphBorderStrokeOutsetPt(edge) : undefined;
-        const sideBandOutsetPt = !horizontal && bandPt !== undefined && bandPt > edge.width
-          ? bandPt / 2 : 0;
+        const outer = side === 'top' || side === 'bottom';
         const coordinate = horizontal
           ? atEnd
             ? borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt / 2
             : borderBounds.yPt - topOutsetPt / 2
           : atEnd
-            ? borderBounds.xPt + borderBounds.widthPt + sideBandOutsetPt
-            : borderBounds.xPt - sideBandOutsetPt;
+            ? borderBounds.xPt + borderBounds.widthPt + rightOutsetPt / 2
+            : borderBounds.xPt - leftOutsetPt / 2;
         return [{
           edge: side,
           from: horizontal
-            ? { xPt: borderBounds.xPt, yPt: coordinate }
+            ? { xPt: borderBounds.xPt - (outer ? leftOutsetPt : 0), yPt: coordinate }
             : { xPt: coordinate, yPt: borderBounds.yPt - topOutsetPt },
           to: horizontal
-            ? { xPt: borderBounds.xPt + borderBounds.widthPt, yPt: coordinate }
+            ? { xPt: borderBounds.xPt + borderBounds.widthPt + (outer ? rightOutsetPt : 0), yPt: coordinate }
             : { xPt: coordinate, yPt: borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt },
           color: edge.color ? `#${edge.color}` : '#000000',
           widthPt: edge.width,
@@ -10458,7 +10485,7 @@ function projectAcquiredParagraph(
     },
     inkBounds: {
       ...(paragraph.shading || paragraph.borders
-        ? borderBounds
+        ? { ...borderBounds, xPt: borderBounds.xPt + unfilledLeftPt, widthPt: borderBounds.widthPt - unfilledLeftPt }
         : {
             xPt: paragraphXPt,
             yPt: measured.contentStartYPt,
@@ -10483,7 +10510,10 @@ function projectAcquiredParagraph(
     ),
     ...(anchorResults.length ? { anchorFrames: anchorResults } : {}),
     paragraphMark: measured.markOnly ? {
-      ...(measured.markWrapBounds ? { wrapBounds: measured.markWrapBounds } : {}),
+      ...(measured.markWrapBounds ? { wrapBounds: paragraph.shading && sideReachPt > 0
+        ? { ...measured.markWrapBounds, xPt: measured.markWrapBounds.xPt - sideReachPt,
+            widthPt: measured.markWrapBounds.widthPt + 2 * sideReachPt }
+        : measured.markWrapBounds } : {}),
       ...((measured.markPageEdgeOverhangPt ?? 0) > 0
         ? { pageEdgeOverhangPt: measured.markPageEdgeOverhangPt } : {}),
       hidden: paragraph.markVanish === true,

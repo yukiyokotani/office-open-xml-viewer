@@ -1,10 +1,10 @@
 // Classic chart data labels helpers.
 import type { ChartDataLabelOverride, ChartDisplayUnits, ChartLabelBox, ChartModel, ChartRect, ChartSeries, ChartTextRun } from '../../types/chart';
-import { boundDataLabelText, resolveDataLabelPlacement } from '../data-label-layout.js';
+import { boundDataLabelText, officeLabelRoom, resolveDataLabelPlacement } from '../data-label-layout.js';
 import type { DataLabelAnchor, DataLabelRect } from '../data-label-layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from '../rich-data-label.js';
 import type { RichDataLabelOptions } from '../rich-data-label.js';
-import { anchoredDataLabelPoint, dataLabelCanvasTextAlign, dataLabelInsets, dataLabelIsDeleted, effectiveDataLabelTextStyle, fitStyledDataLabelLines, rotatedDataLabelSize, transformDataLabelText } from '../data-label-style.js';
+import { anchoredDataLabelPoint, dataLabelCanvasTextAlign, dataLabelInsets, dataLabelIsDeleted, dataLabelRotationRadians, effectiveDataLabelTextStyle, fitStyledDataLabelLines, ownLabelWidth, rotatedDataLabelSize, transformDataLabelText } from '../data-label-style.js';
 import type { DataLabelTextStyle } from '../data-label-style.js';
 import { effectiveDataLabelLabel, labelCategoryFirst } from '../data-label-content.js';
 import { chartFormatSections, formatCategoryLabelText, formatChartValLabel, labelSourceText, localizedCategoryText } from '../chart-number-format.js';
@@ -163,9 +163,7 @@ export function drawDataLabelText(
   color: string | undefined,
   bold: boolean,
   fontFamily = 'sans-serif',
-  /** Extra gap (px) added to the text offset in the label's direction so the
-   *  text clears an anchor glyph (e.g. a line-chart marker). The shared base
-   *  inset is one half-em; markerGap is added outside that inset. */
+  /** Radius (px) of the marker or bubble that the label has to clear. */
   markerGap = 0,
   bounds: DataLabelRect = { x: -1e6, y: -1e6, w: 2e6, h: 2e6 },
   manualLayout?: ChartDataLabelOverride['manualLayout'],
@@ -178,13 +176,15 @@ export function drawDataLabelText(
   labelBox?: ChartLabelBox,
   shapeRotationDeg = 0,
   paintLeader?: (labelRect: DataLabelRect) => void,
+  /** Not for ChartEx, whose labels in Office are not measured. */
+  office = true,
 ): void {
   ctx.save();
   ctx.font = `${textStyle?.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSizePx}px ${fontFamily}`;
   drawBoundedDataLabelText(
     ctx,
     text,
-    { kind: 'point', x: cx, y: cy, position, markerGap },
+    { kind: 'point', x: cx, y: cy, position, markerGap, office },
     bounds,
     fontSizePx,
     color ? `#${color}` : '#333',
@@ -276,6 +276,8 @@ export function drawBoundedDataLabelText(
 ): void {
   const text = labelSourceText(source);
   if ((!text && !legendKey) || !Number.isFinite(fontSizePx) || fontSizePx <= 0) return;
+  const office = anchor.kind !== 'box' && anchor.office === true;
+  const ownWidth = ownLabelWidth(textStyle, layoutReferenceRect);
   if (legendKey) {
     drawBoundedDataLabelWithLegendKey(
       ctx, source, anchor, bounds, fontSizePx, color, manualLayout,
@@ -289,7 +291,7 @@ export function drawBoundedDataLabelText(
   if (rich) {
     const block = resolveRichDataLabelBlock(ctx, rich, fontSizePx, color);
     if (!block) return;
-    const insets = dataLabelInsets(textStyle, textPtToPx);
+    const insets = dataLabelInsets(textStyle, textPtToPx, office);
     const rotated = rotatedDataLabelSize(
       block.width + insets.left + insets.right,
       block.height + insets.top + insets.bottom,
@@ -298,7 +300,7 @@ export function drawBoundedDataLabelText(
     );
     const placement = resolveDataLabelPlacement(
       anchor, bounds, { w: rotated.w, h: rotated.h }, fontSizePx, manualLayout,
-      layoutReferenceRect,
+      layoutReferenceRect, textPtToPx, ownWidth,
     );
     if (!placement) return;
 
@@ -327,24 +329,33 @@ export function drawBoundedDataLabelText(
     return;
   }
   const lineHeight = fontSizePx * 1.15;
-  const sourceLines = boundDataLabelText(text).value.split(/\r?\n/);
-  const measuredW = sourceLines.reduce((max, line) => Math.max(max, ctx.measureText(line).width), 0);
-  const measuredH = Math.max(lineHeight, sourceLines.length * lineHeight);
-  const insets = dataLabelInsets(textStyle, textPtToPx);
-  const measuredRotated = rotatedDataLabelSize(
-    measuredW + insets.left + insets.right,
-    measuredH + insets.top + insets.bottom,
-    textStyle?.textRotation,
-    textStyle?.textVerticalMode,
-  );
-  let placement = resolveDataLabelPlacement(
-    anchor, bounds, { w: measuredRotated.w, h: measuredRotated.h }, fontSizePx, manualLayout,
-    layoutReferenceRect,
-  );
-  if (!placement) return;
   const measure = (value: string): number => ctx.measureText(value).width;
+  const insets = dataLabelInsets(textStyle, textPtToPx, office);
+  let room: { maxWidth: number; maxHeight: number } | null;
+  if (office) {
+    room = officeLabelRoom(
+      layoutReferenceRect, insets,
+      dataLabelRotationRadians(textStyle?.textRotation, textStyle?.textVerticalMode), fontSizePx, ownWidth,
+    );
+  } else {
+    const sourceLines = boundDataLabelText(text).value.split(/\r?\n/);
+    const measuredW = sourceLines.reduce((max, line) => Math.max(max, measure(line)), 0);
+    const measuredH = Math.max(lineHeight, sourceLines.length * lineHeight);
+    const measuredRotated = rotatedDataLabelSize(
+      measuredW + insets.left + insets.right,
+      measuredH + insets.top + insets.bottom,
+      textStyle?.textRotation,
+      textStyle?.textVerticalMode,
+    );
+    room = resolveDataLabelPlacement(
+      anchor, bounds, { w: measuredRotated.w, h: measuredRotated.h }, fontSizePx, manualLayout,
+      layoutReferenceRect,
+    );
+  }
+  if (!room) return;
   const lines = fitStyledDataLabelLines(
-    source, placement.maxWidth, placement.maxHeight, lineHeight, measure, textStyle,
+    source, room.maxWidth, room.maxHeight, lineHeight, measure, textStyle,
+    office,
   );
   if (lines.length === 0) return;
   const fittedW = lines.reduce((max, line) => Math.max(max, measure(line)), 0);
@@ -355,9 +366,9 @@ export function drawBoundedDataLabelText(
     textStyle?.textRotation,
     textStyle?.textVerticalMode,
   );
-  placement = resolveDataLabelPlacement(
+  const placement = resolveDataLabelPlacement(
     anchor, bounds, { w: fittedRotated.w, h: fittedRotated.h }, fontSizePx, manualLayout,
-    layoutReferenceRect,
+    layoutReferenceRect, textPtToPx, ownWidth,
   );
   if (!placement) return;
 
@@ -432,7 +443,9 @@ function drawBoundedDataLabelWithLegendKey(
   );
   const sourceTextHeight = richBlock?.height
     ?? (sourceLines.length > 0 ? Math.max(lineHeight, sourceLines.length * lineHeight) : 0);
-  const insets = dataLabelInsets(textStyle, ptToPx);
+  const office = anchor.kind !== 'box' && anchor.office === true;
+  const ownWidth = ownLabelWidth(textStyle, layoutReferenceRect);
+  const insets = dataLabelInsets(textStyle, ptToPx, office);
   const sourceWidth = keyWidth + gap + sourceTextWidth + insets.left + insets.right;
   const sourceHeight = Math.max(keyHeight, sourceTextHeight) + insets.top + insets.bottom;
   const sourceRotated = rotatedDataLabelSize(
@@ -445,21 +458,26 @@ function drawBoundedDataLabelWithLegendKey(
     fontSizePx,
     manualLayout,
     layoutReferenceRect,
+    ptToPx,
+    ownWidth,
   );
   if (!placement) return;
 
   let lines = sourceLines;
   if (text && !richBlock) {
+    // The key takes nothing of the room of the text in Office.
+    const room = office ? officeLabelRoom(layoutReferenceRect, insets, sourceRotated.radians, fontSizePx, ownWidth) : null;
     lines = fitStyledDataLabelLines(
       source,
       // Subtracting the key from the uncut width could round below the text.
-      sourceRotated.w === sourceWidth && placement.maxWidth >= sourceWidth
+      room ? room.maxWidth : sourceRotated.w === sourceWidth && placement.maxWidth >= sourceWidth
         ? sourceTextWidth + insets.left + insets.right
         : Math.max(0, placement.maxWidth - keyWidth - gap),
-      placement.maxHeight,
+      room ? room.maxHeight : placement.maxHeight,
       lineHeight,
       value => ctx.measureText(value).width,
       textStyle,
+      office,
     );
     if (lines.length === 0) return;
   }
@@ -476,7 +494,7 @@ function drawBoundedDataLabelWithLegendKey(
   );
   placement = resolveDataLabelPlacement(
     anchor, bounds, { w: rotated.w, h: rotated.h }, fontSizePx, manualLayout,
-    layoutReferenceRect,
+    layoutReferenceRect, ptToPx, ownWidth,
   );
   if (!placement) return;
 
@@ -607,6 +625,7 @@ export function drawCategoryDataLabels(
   regionalFormat?: string,
   /** The category name of a point, where it is not the text of `cats`. */
   categoryNameAt?: (index: number) => ChartLabelSource,
+  office = true,
 ): boolean {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -673,6 +692,8 @@ export function drawCategoryDataLabels(
       effectiveDataLabelTextStyle(ovr, seriesDef),
       mergeChartLabelBoxes(ovr?.labelBox, seriesDef?.labelBox),
       shapeRotationDeg,
+      undefined,
+      office,
     );
   }
   return true;

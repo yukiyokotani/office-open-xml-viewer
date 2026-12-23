@@ -2124,15 +2124,10 @@ mod tests {
             .classic_surface_band_styles
             .as_ref()
             .expect("filled Surface has a band-domain numeric role");
-        assert!(surface_numeric.by_band_count.is_none());
-        assert_eq!(
-            surface_numeric
-                .fixed
-                .as_ref()
-                .and_then(|style| style.fill_colors.as_ref())
-                .map(Vec::len),
-            Some(48),
-        );
+        assert!(surface_numeric.fixed.is_none());
+        let by_band_count = surface_numeric.by_band_count.as_ref().expect("counts");
+        assert_eq!(by_band_count.len(), 48);
+        assert_eq!(by_band_count[4].fill_colors.as_ref().map(Vec::len), Some(5),);
         let bands = model.surface_band_formats.as_ref().expect("band formats");
         let band = &bands[0];
         assert_eq!(band.idx, 0);
@@ -2179,7 +2174,7 @@ mod tests {
         let wireframe_numeric = wireframe
             .classic_surface_band_styles
             .as_ref()
-            .and_then(|styles| styles.fixed.as_ref())
+            .and_then(|styles| styles.by_band_count.as_ref()?.last())
             .expect("wireframe has a band-domain numeric role");
         assert!(wireframe_numeric.fill_colors.is_none());
         assert_eq!(
@@ -2434,27 +2429,27 @@ mod tests {
             style.fill_colors.as_ref().expect("fill colors")[index].clone()
         };
 
-        // Measured in PowerPoint for accent 1 = 4472C4: the first slice is
-        // shaded and the aggregate is tinted.
+        // Word, PowerPoint and Excel exports, accent 1 = 4472C4: the first slice
+        // is shaded and the aggregate is tinted.
         let six = data_point("ofPieChart", 6);
         assert_eq!(color(&six, 0).as_deref(), Some("3B64AD"));
         assert_eq!(color(&six, 1).as_deref(), Some("D26E2A"));
         assert_eq!(color(&six, 6).as_deref(), Some("8FA2D4"));
-        assert_eq!(six.fill_semantic_fallback_indices, None);
-        // Fewer points leave every slice, the aggregate too, on a plain accent.
-        assert_eq!(
-            color(&data_point("ofPieChart", 1), 0).as_deref(),
-            Some("4472C4")
-        );
-        assert_eq!(
-            color(&data_point("ofPieChart", 1), 1).as_deref(),
-            Some("ED7D31")
-        );
-        // Ordinary pies keep the semantic fallback.
-        assert_eq!(
-            data_point("pieChart", 7).fill_semantic_fallback_indices,
-            Some(vec![6])
-        );
+        // The aggregate itself is not counted: with five points every slice, the
+        // sixth one too, has a plain accent.
+        for (points, index, expected) in [(1, 0, "4472C4"), (1, 1, "ED7D31"), (5, 0, "4472C4")] {
+            assert_eq!(
+                color(&data_point("ofPieChart", points), index).as_deref(),
+                Some(expected)
+            );
+        }
+        // An ordinary pie follows the same rule.
+        for (points, index, expected) in [(5, 0, "4472C4"), (7, 0, "3B64AD"), (7, 6, "8FA2D4")] {
+            assert_eq!(
+                color(&data_point("pieChart", points), index).as_deref(),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

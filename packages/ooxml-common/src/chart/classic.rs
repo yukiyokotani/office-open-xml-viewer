@@ -1511,6 +1511,10 @@ pub(super) fn parse_classic_impl(
                 .unwrap_or(position)
         })
         .collect::<Vec<_>>();
+    let automatic_color_count = source_series_formatting_indices
+        .iter()
+        .max()
+        .map_or(1, |highest| highest.saturating_add(1));
     // Direct marker gradients are replayed for data points by the Canvas
     // renderer. Share one component budget across every series and point in
     // this chart so many individually-valid recipes cannot amplify the wire
@@ -1807,7 +1811,18 @@ pub(super) fn parse_classic_impl(
                             .and_then(|ln| color_resolver.resolve_shape_fill(ln))
                     }
                 })
-                .or_else(|| color_resolver.resolve_series_accent(series_idx));
+                .or_else(|| {
+                    color_resolver
+                        .resolve_series_accent(series_idx)
+                        .map(|accent| {
+                            classic_style::vary_pattern_set(
+                                &accent,
+                                series_idx,
+                                automatic_color_count,
+                                color_resolver.tint_mode(),
+                            )
+                        })
+                });
 
             // §21.2.2.198 series-level `<c:spPr><a:ln>`: an explicit `<a:noFill/>`
             // turns the connecting line OFF, overriding the chart-group
@@ -3258,11 +3273,8 @@ pub(super) fn parse_classic_impl(
     // Surface value bands are neither source series nor source points. Their
     // count becomes final only after the Canvas renderer plans the value axis,
     // so preserve a bounded band-domain numeric role here instead of replaying
-    // a series-domain palette by modulo. Pattern roles are stable by index;
-    // Table 5 Fade roles depend on the final highest band index and therefore
-    // retain the complete evidenced 1..48 count lattice. Unsupported Pattern-2 sets
-    // return to semantic automatic paint at each host's evidence boundary
-    // (after six objects for Word/PowerPoint, or 48 for Excel).
+    // a series-domain palette by modulo. Every palette depends on the count, so
+    // the roles of 1 to 48 bands are retained.
     let effective_classic_style = legacy_chart_style.unwrap_or(2);
     let classic_surface_band_styles = matches!(chart_type.as_str(), "surface" | "surface3D")
         .then(|| {
@@ -3283,20 +3295,13 @@ pub(super) fn parse_classic_impl(
                     )
                 }
             };
-            if classic_style::surface_band_palette_depends_on_count(effective_classic_style) {
-                (1..=48)
-                    .map(resolve)
-                    .collect::<Option<Vec<_>>>()
-                    .map(|by_band_count| ChartClassicSurfaceBandStyles {
-                        fixed: None,
-                        by_band_count: Some(by_band_count),
-                    })
-            } else {
-                resolve(48).map(|fixed| ChartClassicSurfaceBandStyles {
-                    fixed: Some(fixed),
-                    by_band_count: None,
+            (1..=48)
+                .map(resolve)
+                .collect::<Option<Vec<_>>>()
+                .map(|by_band_count| ChartClassicSurfaceBandStyles {
+                    fixed: None,
+                    by_band_count: Some(by_band_count),
                 })
-            }
         })
         .flatten();
     let varying_point_counts = plot_groups
@@ -3351,6 +3356,8 @@ pub(super) fn parse_classic_impl(
             chart_text_font_size_hpt,
             &source_series_formatting_indices,
             &point_indices,
+            // The palette does not count the aggregate: a sixth object starts a
+            // second set of colors only when it is a point.
             (chart_type == "ofPie").then_some(point_count - 1),
         )
         .unwrap_or_default()

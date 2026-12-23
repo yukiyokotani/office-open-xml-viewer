@@ -38,6 +38,12 @@ export interface DocxCompatProfile {
    */
   readonly pageWideFootnoteArea: boolean;
   /**
+   * Compatibility mode 15 leaves an atLeast row on the page where its minimum
+   * height fits beside the start of its footnote.
+   * @compatRule word-row-footnote-start
+   */
+  readonly rowStaysAboveFootnoteStart: boolean;
+  /**
    * Compatibility mode 15 balances the final body columns and flows
    * document-end notes through the section columns.
    * @compatRule word-page-wide-endnote-area
@@ -58,6 +64,14 @@ export interface DocxCompatProfile {
    * reserves every story whole (`whole-story`).
    * @compatRule word-header-footer-displayed-extent */
   readonly headerFooterDisplayedExtent: HeaderFooterDisplayedExtentMode;
+  /** The text of a header or footer flows around a positioned table (§17.4.57)
+   * of that story in compatibility mode 15 (and any later mode); an earlier or
+   * omitted mode lays it out as if the table were not there. A producer that
+   * shows stories whole (`__wholeHeaderFooterStories`) keeps the text clear.
+   * It also selects how flow tables and footnotes of the body avoid it.
+   * @compatRule word-header-footer-positioned-table
+   * @compatRule word-body-table-at-story-table */
+  readonly headerFooterTextWrapsTables: boolean;
   /** An earlier or omitted compatibility mode of a Word source (not a
    * producer that shows stories whole) places a body table row that starts a
    * page whose interval a header or footer narrows whole past the band.
@@ -278,6 +292,7 @@ export interface DocxCompatProfile {
   /**
    * The document's default East Asian font is an East Asian font.
    * @compatRule word-justified-stretch-order
+   * @compatRule word-latin-line-end-room
    */
   readonly eastAsianDefaultFont: boolean;
   /**
@@ -340,8 +355,9 @@ export interface DocxCompatProfile {
   readonly tabDisplacedReadingFrame: boolean;
   /**
    * Document gate of the Latin interword floor: compatibility mode omitted or
-   * below 15.
+   * below 15, with an East Asian default font or w:wpJustification.
    * @compatRule word-latin-interword-xavg-floor
+   * @compatRule word-latin-line-end-room
    */
   readonly latinInterwordXavgFloor: boolean;
   /**
@@ -396,11 +412,13 @@ export interface DocxCompatProfile {
   readonly cjkClosingMarkHangProfile: 'mode15' | 'earlier' | 'unmeasured';
   /**
    * Where a Latin `.` or `,` at the line end takes no extension past the
-   * text limit: everywhere measured (modes 15 and 16), only in table cells
-   * (mode 14), or nowhere.
+   * text limit: everywhere (before mode 15 without an East Asian default font
+   * or w:wpJustification), where measured in modes 15 and 16, only in table
+   * cells (mode 14), or nowhere.
    * @compatRule word-latin-line-end-marks-mode15
+   * @compatRule word-latin-line-end-room
    */
-  readonly latinLineEndMarksInside: 'paragraphs' | 'cells' | 'none';
+  readonly latinLineEndMarksInside: 'everywhere' | 'paragraphs' | 'cells' | 'none';
   /**
    * Compatibility mode omitted or 11, 12, 14 or 15.
    * @compatRule word-paragraph-off-japanese-line-edges
@@ -453,6 +471,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
     readonly __footnoteColumnBands?: boolean;
     readonly __wholeHeaderFooterStories?: boolean;
     readonly __eastAsianDefaultFont?: boolean;
+    readonly __wpJustification?: boolean;
     readonly __plainTableRowPagination?: boolean;
   };
 
@@ -475,6 +494,7 @@ export function buildDocxCompatProfile(
   const compressesPunctuation = settings?.characterSpacingControl === 'compressPunctuation'
     || settings?.characterSpacingControl === 'compressPunctuationAndJapaneseKana';
   const flag = (value: boolean | undefined) => value === true;
+  const latinLineEndRoom = preMode15 && (flag(settings?.__eastAsianDefaultFont) || flag(settings?.__wpJustification));
   const enableOpenTypeFeatures = flag(settings?.enableOpenTypeFeatures);
   const lineWrapLikeWord6 = flag(settings?.lineWrapLikeWord6);
   const doNotSuppressIndentation = flag(settings?.doNotSuppressIndentation);
@@ -483,10 +503,12 @@ export function buildDocxCompatProfile(
   const noTabHangInd = flag(settings?.noTabHangInd);
   return Object.freeze({
     pageWideFootnoteArea: mode15,
+    rowStaysAboveFootnoteStart: mode15 && settings?.__plainTableRowPagination !== true,
     pageWideEndnoteArea: mode15,
     perColumnFootnoteBands: settings?.__footnoteColumnBands === true || authoredPreMode15,
     headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories === true ? 'whole-story'
       : preMode15 ? 'pre-mode15' : 'mode15',
+    headerFooterTextWrapsTables: settings?.__wholeHeaderFooterStories === true || !preMode15,
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
     overBandCantSplitRow: settings?.__plainTableRowPagination === true ? 'clip'
       : preMode15 ? 'whole' : 'continue',
@@ -535,7 +557,7 @@ export function buildDocxCompatProfile(
     squareWrapGap: settings?.__plainTableRowPagination === true ? 'fit' : preMode15 ? 'sole' : 'least',
     paragraphBorderBoxSplitsOnEdgeChange: mode15,
     tabDisplacedReadingFrame: preMode15,
-    latinInterwordXavgFloor: preMode15,
+    latinInterwordXavgFloor: latinLineEndRoom,
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
     closedPairSurvivesLineEnd: preMode15,
@@ -544,7 +566,9 @@ export function buildDocxCompatProfile(
     gridRightIndentPitchAlignment: preMode15,
     snapToCharsCellsFillWidth: mode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',
-    latinLineEndMarksInside: mode15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none',
+    latinLineEndMarksInside: mode15 || mode === 16 ? 'paragraphs'
+      : preMode15 && !latinLineEndRoom && settings?.__plainTableRowPagination !== true ? 'everywhere'
+        : mode === 14 ? 'cells' : 'none',
     paragraphOffJapaneseLineEdges: omitted || measuredMode,
     paragraphOffThaiLineEdges: earlierMeasured,
     adjustLineHeightInTable: flag(settings?.adjustLineHeightInTable),

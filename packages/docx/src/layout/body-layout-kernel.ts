@@ -1,4 +1,5 @@
 import type { LayoutParagraphBlock } from './layout-source-store.js';
+import type { PageStoryTableExclusion } from './header-footer-reserve.js';
 import type { SectionLayoutContext } from '../layout-context.js';
 import type { LayoutOptions } from './options.js';
 import type {
@@ -132,6 +133,12 @@ export interface BodyTableAcquisitionInput {
   /** The current page's reserved body interval has zero extent: a header or
    * footer covers the body area (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP). */
   readonly emptyBodyInterval?: true;
+  /** WORD_BODY_TABLE_AT_STORY_TABLE: the positioned header and footer tables
+   * of the page, by occurrence id. `fit` is absent for the first request. A
+   * fragment that finds no room below them is then asked for `above` (the
+   * rows that end before them) and, on an empty page only, for `below` (one
+   * row that runs past the body below them) and for `over`. */
+  readonly pageStoryTables?: Readonly<{ ids: readonly string[]; fit?: 'above' | 'below' | 'over' }>;
   /** The fragment starts a page, in its first column, whose reserved body
    * interval is positive but narrower than the margins give, because a
    * header or footer story extends past its margin
@@ -241,7 +248,13 @@ export interface AcquiredTableBlock {
   /** With requiresFreshFlowRegion: the fresh region must start a new page,
    * not the next column. */
   readonly requiresFreshPage?: boolean;
+  /** The least extent in which the row that the fragment ends before is cut
+   * (table-pagination.ts TableFragmentResult). */
+  readonly minimumRowExtentPt?: number;
   readonly retryAtBlockStartPt?: number;
+  /** WORD_BODY_TABLE_AT_STORY_TABLE: the rows after this fragment are tried
+   * further down the same region first. */
+  readonly continuesInRegion?: true;
   /** `word-vertical-section-upright-block-table`: what accepting this
    * fragment adds to the page's upright blocks
    * (BodyLayoutSession.commitUprightBlocks). */
@@ -529,6 +542,9 @@ export interface BodyLayoutSession {
   prescanPageAnchors?(request: PageAnchorPrescanInput): BodyFlowRegistryDeltaPt | null;
   measureLineNumberGlyph(text: string): LineNumberGlyphMetrics;
   resetPageAcquisition(location: BodyAcquisitionLocation): void;
+  /** Registers the page's positioned header and footer tables before its body
+   * is laid out (WORD_HEADER_FOOTER_POSITIONED_TABLE). */
+  registerPageStoryTables?(tables: readonly PageStoryTableExclusion[]): void;
   moveAcquisitionCursor(location: BodyAcquisitionLocation): void;
   /** What takes the page's float registries back to their present content
    * (`word-text-table-earlier-line-push`). */

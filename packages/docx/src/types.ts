@@ -851,6 +851,10 @@ export type BreakClear = 'left' | 'right' | 'all';
 export interface BreakRunLayoutFacts {
   /** §17.3.3.1 `w:br@w:clear`. */
   readonly clear?: BreakClear;
+  /** The break's own run font and raise (WORD_TRAILING_BREAK_LINE_HEIGHT). The DOCX
+   *  parser leaves it out where the text directly before the break has the
+   *  same, and other readers may leave it out. */
+  readonly fontFacts?: Partial<DocxTextRun>;
 }
 
 type DocRunContent =
@@ -1056,6 +1060,8 @@ export interface ShapeRun {
   /** Absent when the shape has no fill. */
   fill?: ShapeFill | null;
   stroke: string | null;
+  /** Outline width in pt; also set for an outline that is not painted
+   *  (`stroke` null), which still moves the insets of a text box. */
   strokeWidth?: number;
   strokeFill?: ShapeStrokeFill | null;
   /** `<a:ln><a:prstDash val>` — ECMA-376 §20.1.8.48. Absent = solid. */

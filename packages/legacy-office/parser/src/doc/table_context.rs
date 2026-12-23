@@ -70,6 +70,8 @@ pub(super) struct RowContext {
     pub(super) preceding_body_rows: usize,
     /// Scalar native placement from this row's source TTP; no renderer guess.
     pub(super) position: super::table::Position,
+    /// What a page story uses instead (`table::Row::frame_position`).
+    pub(super) frame_position: Option<super::table::Position>,
     /// The [MS-DOC] 2.4.3 first-cell first paragraph that decided this row's
     /// frame identity. The emitted-table producer replays the same key and
     /// must name the same paragraph, so both share one segmentation.
@@ -305,10 +307,7 @@ impl Index {
         ))
     }
 
-    pub(super) fn outer_row_position(
-        &self,
-        id: usize,
-    ) -> Result<Option<&super::table::Position>, String> {
+    pub(super) fn outer_row(&self, id: usize) -> Result<Option<&RowContext>, String> {
         let Some(ttp_id) = self.outer_row_owner(id)? else {
             return Ok(None);
         };
@@ -318,7 +317,7 @@ impl Index {
         self.tables
             .get(row.table_id)
             .and_then(|table| table.rows.get(row.row_index))
-            .map(|row| Some(&row.position))
+            .map(Some)
             .ok_or_else(|| unsupported("Word source row outside table context"))
     }
 }
@@ -388,7 +387,14 @@ fn index_event<
             }
             // Resolve from the TTP-owned row before assigning the same compact
             // selection to its paragraph contexts.
-            let (table_style, table_style_options, source_cell_count, header, position) = {
+            let (
+                table_style,
+                table_style_options,
+                source_cell_count,
+                header,
+                position,
+                frame_position,
+            ) = {
                 let source = raw_row.source.borrow();
                 (
                     resolver.table_style(source.table_style)?,
@@ -396,6 +402,7 @@ fn index_event<
                     source.cells.len(),
                     source.header,
                     source.position,
+                    source.frame_position(raw_table.depth, first.frame),
                 )
             };
             set_innermost(
@@ -473,6 +480,7 @@ fn index_event<
                 header,
                 preceding_body_rows,
                 position,
+                frame_position,
                 first,
             });
         }
@@ -612,6 +620,7 @@ mod tests {
                     header: true,
                     preceding_body_rows: 0,
                     position: Default::default(),
+                    frame_position: None,
                     first: FirstParagraph {
                         paragraph: Some(0),
                         frame: FrameKey::default()
@@ -625,6 +634,7 @@ mod tests {
                     header: false,
                     preceding_body_rows: 0,
                     position: Default::default(),
+                    frame_position: None,
                     first: FirstParagraph {
                         paragraph: Some(3),
                         frame: FrameKey::default()

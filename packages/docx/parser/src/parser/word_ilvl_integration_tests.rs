@@ -795,3 +795,59 @@ fn oversized_numbering_markers_fail_with_a_typed_resource_error() {
         assert_eq!(violation["format"], "docx");
     }
 }
+
+/// `section_end_mark_alone`: the marker of each paragraph, with `[]` around it
+/// where the paragraph has borders and `*` where it is shaded.
+#[test]
+fn the_empty_mark_of_a_section_end_shows_and_counts_nothing() {
+    let properties = r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:pBdr><w:top w:val="single" w:sz="4"/></w:pBdr><w:shd w:val="clear" w:fill="FFFF00"/>"#;
+    let marks = |mark: &str, section: &str| {
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{NS}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+        );
+        let text = format!(r#"<w:p><w:pPr>{properties}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#);
+        let document = format!(
+            r#"<w:document xmlns:w="{NS}"><w:body>{text}<w:p><w:pPr>{properties}{section}</w:pPr>{mark}</w:p>{text}<w:sectPr/></w:body></w:document>"#
+        );
+        parse_from_bytes(&package_with_parts(&[
+            ("word/document.xml", document),
+            ("word/numbering.xml", numbering),
+        ]))
+        .expect("test package parses")
+        .body
+        .iter()
+        .filter_map(|element| match element {
+            BodyElement::Paragraph(paragraph) => {
+                let marker = paragraph.numbering.as_ref().map_or("", |n| n.text.as_str());
+                let marker = match paragraph.borders {
+                    Some(_) => format!("[{marker}]"),
+                    None => marker.to_string(),
+                };
+                Some(marker + if paragraph.shading.is_some() { "*" } else { "" })
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    for mark in [
+        "",
+        r#"<w:bookmarkStart w:id="1" w:name="b"/><w:r><w:rPr><w:b/></w:rPr></w:r><w:bookmarkEnd w:id="1"/>"#,
+        "<w:r><w:lastRenderedPageBreak/><w:t></w:t></w:r>",
+    ] {
+        assert_eq!(marks(mark, "<w:sectPr/>"), ["[1.]*", "", "[2.]*"], "{mark}");
+    }
+    for (mark, section) in [
+        ("", ""),
+        ("<w:r><w:tab/></w:r>", "<w:sectPr/>"),
+        (
+            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden</w:t></w:r>"#,
+            "<w:sectPr/>",
+        ),
+    ] {
+        assert_eq!(
+            marks(mark, section),
+            ["[1.]*", "[2.]*", "[3.]*"],
+            "{mark}{section}"
+        );
+    }
+}

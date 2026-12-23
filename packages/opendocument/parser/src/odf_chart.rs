@@ -1186,6 +1186,18 @@ impl Reader<'_> {
                 _ => {}
             }
         }
+        // The model takes a hidden value axis for a deleted one, whose group
+        // shares the scale of the other axis. In LibreOffice that holds for an
+        // invisible second axis; beside a visible one the first keeps its scale
+        // and its gridlines, so it is an axis without line, ticks and labels.
+        let second = model.secondary_val_axis.as_ref();
+        if model.val_axis_hidden && second.is_some_and(|axis| !axis.hidden) {
+            model.val_axis_hidden = false;
+            model.val_axis_line_hidden = true;
+            model.val_axis_major_tick_mark = "none".into();
+            model.val_axis_minor_tick_mark = Some("none".into());
+            model.val_axis_tick_label_pos = Some("none".into());
+        }
         Ok(secondary_y)
     }
 
@@ -1454,7 +1466,7 @@ impl Reader<'_> {
                 }
             }
             budget::tick(1)?;
-            if let Some(labels) = self.data_labels(&chain, data, own_values) {
+            if let Some(labels) = self.data_labels(kind, &chain, data, own_values) {
                 series.series_data_labels = Some(labels);
             }
             // Data points (§11.13): per-point styles and repeats.
@@ -1596,6 +1608,7 @@ impl Reader<'_> {
     /// Series data labels (§20.32-§20.36 chart:data-label-*).
     fn data_labels(
         &self,
+        kind: &str,
         chain: &[&Style],
         data: &mut DataStyles,
         values_address: Option<&str>,
@@ -1648,12 +1661,27 @@ impl Reader<'_> {
         } else {
             Default::default()
         };
+        let position = get(chain, "chart:chart:label-position");
+        // ODF states only whether the text wraps (§20.230). The width is that of
+        // LibreOffice, whose default is not to wrap: four fifths of the radius of
+        // a pie for a label inside its slice, a third of the shorter side of any
+        // other chart. Its PDFs of 229 pies with centred labels break as this
+        // says, but for a few numbers with a unit in parts of the word. Outside
+        // the pie it takes a fifth of the chart's width, the limit of Office. An
+        // automatic place can be either, and that fifth fits more of 229 PDFs.
+        let inside = kind == "doughnut" || matches!(position, Some("center" | "inside"));
+        let width_share = match get(chain, "graphic:fo:wrap-option") {
+            Some("wrap") if inside && matches!(kind, "pie" | "doughnut") => Some(0.8),
+            Some("wrap") if kind == "pie" => None,
+            Some("wrap") => Some(1.0 / 3.0),
+            _ => Some(0.0),
+        };
         Some(ChartSeriesDataLabels {
             show_val,
             show_percent,
             show_cat_name,
             show_ser_name,
-            position: get(chain, "chart:chart:label-position").map(|p| {
+            position: position.map(|p| {
                 match p {
                     "outside" => "outEnd",
                     "inside" => "inEnd",
@@ -1674,6 +1702,7 @@ impl Reader<'_> {
             font_face: font.face,
             separator,
             category_first: true,
+            width_share,
             format_code,
             format_divisors,
             format_locales,
@@ -2205,6 +2234,43 @@ mod tests {
     }
 
     #[test]
+    fn wrapped_labels_state_the_width_of_libreoffice() {
+        let share = |class: &str, label: &str, wrap: &str| {
+            let styles = format!(
+                r##"<style:style style:name="s" style:family="chart"><style:chart-properties chart:data-label-number="value" {label}/><style:graphic-properties {wrap}/></style:style>"##
+            );
+            let body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:series chart:style-name="s" chart:values-cell-range-address="S.B1:S.B2"/></chart:plot-area></chart:chart>"##
+            );
+            let model = read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            model.series[0]
+                .series_data_labels
+                .as_ref()
+                .unwrap()
+                .width_share
+        };
+        let [center, inside, outside] = [
+            r#"chart:label-position="center""#,
+            r#"chart:label-position="inside""#,
+            r#"chart:label-position="outside""#,
+        ];
+        let wrap = r#"fo:wrap-option="wrap""#;
+        assert_eq!(share("circle", center, wrap), Some(0.8));
+        assert_eq!(share("circle", inside, wrap), Some(0.8));
+        assert_eq!(share("ring", "", wrap), Some(0.8));
+        assert_eq!(share("bar", outside, wrap), Some(1.0 / 3.0));
+        // The fifth of the chart's width, as in Office.
+        assert_eq!(share("circle", outside, wrap), None);
+        assert_eq!(share("circle", "", wrap), None);
+        for alone in [r#"fo:wrap-option="no-wrap""#, ""] {
+            assert_eq!(share("circle", outside, alone), Some(0.0));
+            assert_eq!(share("bar", center, alone), Some(0.0));
+        }
+    }
+
+    #[test]
     fn hidden_cells_axis_names_and_attribute_strings() {
         // Two y axes with free names: the second is the secondary axis and
         // the series attached to it uses it. The local label cell holds its
@@ -2382,6 +2448,35 @@ mod tests {
                 "{plot}, {series}"
             );
         }
+    }
+
+    #[test]
+    fn a_hidden_first_value_axis_beside_a_visible_one_keeps_its_scale() {
+        // LibreOffice exports of bars with a line on a second axis.
+        let styles = r##"<style:style style:name="hidden" style:family="chart"><style:chart-properties chart:visible="false" chart:display-label="true" chart:tick-marks-major-outer="true"/></style:style>"##;
+        let model = |hidden: [bool; 2]| {
+            let [first, second] = hidden.map(|on| {
+                if on {
+                    " chart:style-name=\"hidden\""
+                } else {
+                    ""
+                }
+            });
+            let body = format!(
+                r##"<chart:chart chart:class="chart:bar"><chart:plot-area><chart:axis chart:dimension="y" chart:name="primary-y"{first}/><chart:axis chart:dimension="y" chart:name="secondary-y"{second}/><chart:series chart:values-cell-range-address="S.C1:S.C2"/><chart:series chart:attached-axis="secondary-y" chart:values-cell-range-address="S.D1:S.D2"/></chart:plot-area></chart:chart>"##
+            );
+            read_chart_document(&chart(&body, styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap()
+        };
+        let first = model([true, false]);
+        assert!(!first.val_axis_hidden && first.val_axis_line_hidden);
+        assert_eq!(first.val_axis_tick_label_pos.as_deref(), Some("none"));
+        assert_eq!(first.val_axis_major_tick_mark, "none");
+        // With the second axis invisible both groups share one scale.
+        assert!(model([true, true]).val_axis_hidden);
+        assert!(!model([false, true]).val_axis_hidden);
+        assert!(model([false, true]).secondary_val_axis.unwrap().hidden);
     }
 
     #[test]

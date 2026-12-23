@@ -179,7 +179,9 @@ export function metafileTarget(
   const height = targetHeight ?? (targetWidth ? (targetWidth * heightPt) / widthPt : heightPt * PX_PER_PT);
   const maxSide = targetWidth || targetHeight ? MAX_RASTER_DIMENSION : MAX_STATED_SIZE_PX;
   const scale = Math.min(1, maxSide / width, maxSide / height, Math.sqrt(MAX_RASTER_PIXELS / width / height));
-  const px = (n: number) => Math.max(1, scale < 1 ? Math.floor(n * scale) : Math.round(n));
+  // Rounding up a size close to a limit would cross it.
+  const down = scale < 1 || Math.round(width) * Math.round(height) > MAX_RASTER_PIXELS;
+  const px = (n: number) => Math.max(1, down ? Math.floor(n * scale) : Math.round(n));
   return { width: px(width), height: px(height) };
 }
 
@@ -207,7 +209,8 @@ export async function renderMetafileToBitmap(
   }
   const { width, height } = metafileTarget(bytes, options);
   // The caller may reuse or transfer its buffer as soon as this call returns.
-  const file = bytes.slice();
+  // `bytes.slice()` is no copy of a Node Buffer: it shares the memory.
+  const file = new Uint8Array(bytes);
   // The players ask through these faces whether an installed symbol font draws
   // a code (`symbolCodeCoverage`), as they do in documents. Without them the
   // question is decided on metrics that a face without the code can pass, and

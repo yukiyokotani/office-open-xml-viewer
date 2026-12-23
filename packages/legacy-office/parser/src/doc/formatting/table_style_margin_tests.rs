@@ -12,6 +12,7 @@ fn empty<'a>() -> Formatting<'a> {
         paragraphs: Default::default(),
         fonts: vec![],
         symbol_fonts: vec![],
+        east_asian_default_font: false,
         defaults: Properties::default(),
         styles: vec![],
         paragraph_cache: BTreeMap::new(),
@@ -28,6 +29,8 @@ fn empty<'a>() -> Formatting<'a> {
         unsupported_piece_properties: false,
         missing_tables: true,
         unsupported_table_properties: false,
+        final_view: false,
+        structural_deletion: false,
         plain_html_blocks: false,
         revision_authors: Some(&[][..]).into(),
     }

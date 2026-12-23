@@ -10,7 +10,7 @@ import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
-import { OFFSET_AXIS_PADDING, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace } from './axis.js';
+import { OFFSET_AXIS_PADDING, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace, type ValueAxisPlan } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -24,6 +24,8 @@ export interface SecondaryAxisScale {
   min: number;
   max: number;
   step: number;
+  /** What the axis has to cover, before rounding; nothing without values. */
+  extent: readonly number[];
   majorLines: number[];
   minorTicks: number[];
   makeToY: (py0: number, ph: number) => (v: number) => number;
@@ -119,6 +121,10 @@ export function secondaryLabelLinePt(
  *  extents on this axis (a smoothed curve's overshoot). `labelLinePt` is the
  *  {@link secondaryLabelLinePt} of the axis.
  *
+ *  `scatter`: only scatter series are on this axis, which then leaves less room
+ *  below its values than beside categories (PowerPoint control export
+ *  chart-review: 98 to 112 for points, 94 to 112 for a line).
+ *
  *  Empty secondary data keeps the neutral 0..1 fallback. */
 export function computeSecondaryAxis(
   sec: SecondaryValueAxis | null,
@@ -133,6 +139,7 @@ export function computeSecondaryAxis(
     () => null,
   extraValues: Iterable<number> = [],
   labelLinePt?: number,
+  scatter = false,
 ): SecondaryAxisScale | null {
   if (!sec) return null;
   let dMin = Infinity;
@@ -171,6 +178,7 @@ export function computeSecondaryAxis(
     include(extraMin);
     include(extraMax);
   }
+  const empty = !Number.isFinite(Math.min(dMin, extraMin));
   if (!Number.isFinite(dMin) || !Number.isFinite(dMax)) {
     dMin = 0;
     dMax = percentStacked && sec.logBase == null ? 100 : 1;
@@ -205,7 +213,7 @@ export function computeSecondaryAxis(
     axisLenPt: plotHeightPt,
     axisOrientation: 'vertical',
     labelLinePt,
-    offsetPadding: OFFSET_AXIS_PADDING,
+    offsetPadding: scatter ? undefined : OFFSET_AXIS_PADDING,
     majorUnit,
     minorUnit: valueAxisUnitInRendererSpace(sec.minorUnit, percentStacked),
     needMinor: sec.minorGridlines === true
@@ -218,6 +226,7 @@ export function computeSecondaryAxis(
     min,
     max,
     step,
+    extent: empty ? [] : [Math.min(dMin, extraMin), Math.max(dMax, extraMax)],
     majorLines: numeric.majorTicks,
     minorTicks: numeric.minorTicks,
     makeToY: (py0: number, ph: number) => (v: number): number =>
@@ -225,6 +234,44 @@ export function computeSecondaryAxis(
   };
 }
 
+
+type ValueRange = readonly [number, number];
+
+/** The scales of the two value axes of a chart. A deleted one (`<c:delete>`,
+ * §21.2.2.40) has no scale of its own: both groups then share one, over the values
+ * of both, with the bounds and units of the axis that is shown or else of the
+ * first one. Each keeps its direction, and an axis that only hides its labels
+ * keeps its scale. Word, PowerPoint and Excel exports of 22 charts agree.
+ * In Word a second group without values adds nothing, a first one its range 0 to 1.
+ *
+ * `data` is what the first axis covers, and `percentExtent` what a percent one draws
+ * beyond its stacks (see planValueAxis). The other group widens the latter there, so
+ * that the bound is a whole unit. `also` is what the second axis covers besides.
+ * Percent groups run in percentage points here, but share a scale as ratios: 80
+ * beside them is 8000%. */
+export function planValueAxisPair(
+  chart: ChartModel, sec: SecondaryValueAxis | null, data: ValueRange, percentExtent: ValueRange,
+  [firstPercent, secondPercent]: readonly [boolean, boolean],
+  planFirst: (chart: ChartModel, data: ValueRange, percentExtent: ValueRange) => ValueAxisPlan,
+  planSecond: (sec: SecondaryValueAxis | null, also: readonly number[]) => SecondaryAxisScale | null,
+): [ValueAxisPlan, SecondaryAxisScale | null] {
+  if (!sec || !(sec.hidden || chart.valAxisHidden) || chartModelIsChartEx(chart)) return [planFirst(chart, data, percentExtent), planSecond(sec, [])];
+  const [first, second] = [firstPercent ? 100 : 1, secondPercent ? 100 : 1];
+  if (sec.hidden) {
+    const other = planSecond({ ...sec, logBase: chart.valAxisLogBase }, [])!;
+    const also = other.extent.map(value => value * first / second);
+    const wider = ([low, high]: ValueRange): ValueRange => [Math.min(low, ...also), Math.max(high, ...also)];
+    const plan = firstPercent && chart.valAxisLogBase == null
+      ? planFirst(chart, data, wider(percentExtent)) : planFirst(chart, wider(data), percentExtent);
+    return [plan, planSecond({
+      ...sec, min: plan.min / first, max: plan.max / first, majorUnit: plan.step / first, logBase: chart.valAxisLogBase,
+    }, [])];
+  }
+  const scale = planSecond(sec, (firstPercent ? [...data, ...percentExtent] : data).map(value => value * second / first))!;
+  return [planFirst({
+    ...chart, valMin: scale.min / second, valMax: scale.max / second, valAxisMajorUnit: scale.step / second, valAxisLogBase: sec.logBase,
+  }, data, percentExtent), scale];
+}
 
 /** Tick text of a secondary value axis, for the painter and for every caller
  * that measures its gutter. Mirrors `formatPrimaryValueAxisTick`: a

@@ -271,7 +271,8 @@ mod tests {
         .expect("chart parses");
 
         assert_eq!(chart.series[0].color.as_deref(), Some("ED7D31"));
-        assert_eq!(chart.series[1].color.as_deref(), Some("ED7D31"));
+        // The same accent, 23 % lighter in the second set of six.
+        assert_eq!(chart.series[1].color.as_deref(), Some("F1A78A"));
     }
 
     #[test]

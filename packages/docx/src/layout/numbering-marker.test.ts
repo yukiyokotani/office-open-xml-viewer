@@ -82,7 +82,7 @@ describe('resolveNumberingMarkerGeometry', () => {
   // `native` lists the authored codes (bare or U+F0xx) the marker font draws
   // as its own symbol glyphs.
   const symbolMarker = (text: string, native: readonly string[], options: Readonly<{
-    complexScriptFace?: string; baseRtl?: boolean;
+    complexScriptFace?: string;
     /** Families whose face paints text in its own colours. */
     colourFamilies?: readonly string[];
   }> = {}) => {
@@ -108,7 +108,7 @@ describe('resolveNumberingMarkerGeometry', () => {
       { fontSizePt: 12, fonts: { ascii: 'Symbol', highAnsi: 'Symbol', eastAsia: 'Symbol',
         complexScript: options.complexScriptFace ?? 'Symbol' },
         weight: 400, style: 'normal', complexScript: options.complexScriptFace !== undefined },
-      { authoredFirstIndentPt: 0, physicalIndentLeftPt: 0, tabStops: [], defaultTabPt: 36, baseRtl: options.baseRtl ?? false },
+      { authoredFirstIndentPt: 0, leadingIndentPt: 0, tabStops: [], defaultTabPt: 36 },
       service,
     );
     return { geometry, requests };
@@ -121,7 +121,7 @@ describe('resolveNumberingMarkerGeometry', () => {
   });
 
   it('shapes a kept bare code that bidi mirroring would replace in its F0-shifted form', () => {
-    const { geometry, requests } = symbolMarker('\u00AB', ['\u00AB'], { baseRtl: true });
+    const { geometry, requests } = symbolMarker('\u00AB', ['\u00AB']);
     expect(geometry.markerText).toBe('\uF0AB');
     expect(requests).toEqual([{ text: '\uF0AB', ascii: 'Symbol', cs: 'Symbol' }]);
   });
@@ -162,7 +162,7 @@ describe('resolveNumberingMarkerGeometry', () => {
       { numId: 1, level: 0, format: 'bullet', text: '«', suff: 'tab', indentLeft: 0, tab: 36, fontFamily: 'Symbol' },
       { fontSizePt: 12, fonts: { ascii: 'Symbol', highAnsi: 'Symbol', eastAsia: 'MS Mincho', complexScript: 'Symbol' },
         weight: 400, style: 'normal', complexScript: false, fontHint: 'eastAsia' },
-      { authoredFirstIndentPt: 0, physicalIndentLeftPt: 0, tabStops: [], defaultTabPt: 36, baseRtl: true }, service,
+      { authoredFirstIndentPt: 0, leadingIndentPt: 0, tabStops: [], defaultTabPt: 36 }, service,
     );
     expect(geometry.markerText).toBe('↔︎');
     expect(requests).toEqual(['↔︎']);
@@ -201,8 +201,8 @@ describe('resolveNumberingMarkerGeometry', () => {
     expect(requests[0]).toEqual({ text: '©︎', ascii: null, cs: null });
   });
 
-  it.each([false, true])('keeps a marker as authored when its font draws only some of its codes (rtl: %s)', (baseRtl) => {
-    const { geometry, requests } = symbolMarker('', [''], { baseRtl });
+  it('keeps a marker as authored when its font draws only some of its codes', () => {
+    const { geometry, requests } = symbolMarker('', ['']);
     expect(geometry.markerText).toBe('');
     expect(requests).toEqual([{ text: '', ascii: 'Symbol', cs: 'Symbol' }]);
     expect(geometry.markerWidthPt).toBe(geometry.shape?.advancePt);
@@ -212,7 +212,7 @@ describe('resolveNumberingMarkerGeometry', () => {
     // The face draws a bare U+00AB but lacks U+F0B7: the marker stays as
     // authored, with the kept code F0-shifted as in body text, so
     // right-to-left shaping cannot mirror it to another glyph.
-    const { geometry, requests } = symbolMarker('«', ['«', ''], { baseRtl: true });
+    const { geometry, requests } = symbolMarker('«', ['«', '']);
     expect(geometry.markerText).toBe('');
     expect(requests).toEqual([{ text: '', ascii: 'Symbol', cs: 'Symbol' }]);
   });
@@ -221,10 +221,10 @@ describe('resolveNumberingMarkerGeometry', () => {
     // The cs slot names a text face; Word still draws the lvlText code in
     // Symbol. A kept code is shaped in that family alone; converted text is
     // ordinary Unicode in the authored slots.
-    const kept = symbolMarker('', [''], { complexScriptFace: 'Times New Roman', baseRtl: true });
+    const kept = symbolMarker('', [''], { complexScriptFace: 'Times New Roman' });
     expect(kept.geometry.markerText).toBe('');
     expect(kept.requests).toEqual([{ text: '', ascii: 'Symbol', cs: 'Symbol' }]);
-    const converted = symbolMarker('', [], { complexScriptFace: 'Times New Roman', baseRtl: true });
+    const converted = symbolMarker('', [], { complexScriptFace: 'Times New Roman' });
     expect(converted.geometry.markerText).toBe('•');
     expect(converted.requests).toEqual([{ text: '•', ascii: 'Symbol', cs: 'Times New Roman' }]);
   });
@@ -233,8 +233,8 @@ describe('resolveNumberingMarkerGeometry', () => {
     'measures the space suffix in the marker\'s own font in mode %s', (compatibilityMode) => {
       // §17.9.28: one U+0020 in the marker's resolved font at the marker
       // size; no compatibility mode substitutes another face.
-      const input = { authoredFirstIndentPt: 0, physicalIndentLeftPt: 0,
-        tabStops: [], defaultTabPt: 36, compat: compatProfile({ compatibilityMode }), baseRtl: false };
+      const input = { authoredFirstIndentPt: 0, leadingIndentPt: 0,
+        tabStops: [], defaultTabPt: 36, compat: compatProfile({ compatibilityMode }) };
       const geometry = resolveNumberingMarkerGeometry(
         { numId: 1, level: 0, format: 'decimal', text: '1.', suff: 'space', indentLeft: 0, tab: 36 },
         { fontSizePt: 12, fonts: { ascii: 'Courier New', eastAsia: 'Courier New', complexScript: 'Courier New' },
@@ -246,20 +246,18 @@ describe('resolveNumberingMarkerGeometry', () => {
     });
 
   it.each([
-    ['a right-to-left paragraph', { baseRtl: true }, {}, {}],
-    ['an unknown paragraph direction', { baseRtl: undefined }, {}, {}],
-    ['a bold marker', {}, { weight: 700 }, {}],
-    ['an italic marker', {}, { style: 'italic' as const }, {}],
-    ['a complex-script marker', {}, { complexScript: true }, {}],
-    ['a Private Use Area symbol marker', {}, {}, { text: '\uF0B7', fontFamily: 'Symbol' }],
-    ['a remapped symbol-font marker', {}, {}, { text: '\u00B7', fontFamily: 'Symbol' }],
-  ])('keeps the marker-face space for %s', (_label, inputPatch, markerPatch, numberingPatch) => {
+    ['a bold marker', { weight: 700 }, {}],
+    ['an italic marker', { style: 'italic' as const }, {}],
+    ['a complex-script marker', { complexScript: true }, {}],
+    ['a Private Use Area symbol marker', {}, { text: '\uF0B7', fontFamily: 'Symbol' }],
+    ['a remapped symbol-font marker', {}, { text: '\u00B7', fontFamily: 'Symbol' }],
+  ])('keeps the marker-face space for %s', (_label, markerPatch, numberingPatch) => {
     const geometry = resolveNumberingMarkerGeometry(
       { numId: 1, level: 0, format: 'decimal', text: '1.', suff: 'space', indentLeft: 0, tab: 36, ...numberingPatch },
       { fontSizePt: 12, fonts: { ascii: 'Courier New', eastAsia: 'Courier New', complexScript: 'Courier New' },
         weight: 400, style: 'normal', complexScript: false, ...markerPatch },
-      { authoredFirstIndentPt: 0, physicalIndentLeftPt: 0, tabStops: [], defaultTabPt: 36,
-        compat: compatProfile({ compatibilityMode: 15 }), baseRtl: false, ...inputPatch },
+      { authoredFirstIndentPt: 0, leadingIndentPt: 0, tabStops: [], defaultTabPt: 36,
+        compat: compatProfile({ compatibilityMode: 15 }) },
       suffixService,
     );
     expect(geometry.bodyOffsetPt - geometry.markerWidthPt).toBe(7.5);
@@ -324,7 +322,7 @@ describe('resolveNumberingMarkerGeometry', () => {
     const acquire = (fontSizePt: number, textService = service) => resolveNumberingMarkerGeometry(
       { numId: 1, level: 0, format: 'decimal', text: '1.', suff: 'nothing', indentLeft: 0, tab: 36 },
       { fontSizePt, fonts: { ascii: 'Fixture Serif' }, weight: 400, style: 'normal', complexScript: false },
-      { authoredFirstIndentPt: 0, physicalIndentLeftPt: 0, tabStops: [], defaultTabPt: 36 }, textService,
+      { authoredFirstIndentPt: 0, leadingIndentPt: 0, tabStops: [], defaultTabPt: 36 }, textService,
     );
     const sameSize = acquire(10);
     expect(sameSize.lineBox).toEqual({ ascentPt: 8, descentPt: 2, intendedSinglePt: 10 });
@@ -359,7 +357,7 @@ describe('resolveNumberingMarkerGeometry', () => {
       },
       {
         authoredFirstIndentPt,
-        physicalIndentLeftPt: 36,
+        leadingIndentPt: 36,
         tabStops: [],
         defaultTabPt: 36,
       },
@@ -390,7 +388,7 @@ describe('resolveNumberingMarkerGeometry', () => {
         // Marker interval relative to the 18pt paragraph indent is [-8, 2].
         // Its absolute end is therefore exactly the authored 20pt list tab.
         authoredFirstIndentPt: -8,
-        physicalIndentLeftPt: 18,
+        leadingIndentPt: 18,
         tabStops: [{ pos: 20, alignment, leader: 'none' }],
         defaultTabPt: 42.55,
       },
@@ -419,18 +417,6 @@ describe('resolveNumberingMarkerGeometry', () => {
     'starts a %s suffix body after its marker inside the hanging region',
     (suffix, expectedBodyOffsetPt) => {
       expect(geometryWithSuffix(suffix, -36).bodyOffsetPt).toBe(expectedBodyOffsetPt);
-    },
-  );
-
-  it.each(['nothing', 'space'] as const)(
-    'keeps the start-indent clamp for a right-to-left %s suffix (no Word control)',
-    (suffix) => {
-      expect(resolveNumberingMarkerGeometry(
-        { numId: 1, level: 0, format: 'decimal', text: '1.', indentLeft: 36, tab: 36, suff: suffix, jc: 'left' },
-        { fontSizePt: 10, fonts: { ascii: 'serif', eastAsia: 'serif' }, weight: 400, style: 'normal', complexScript: false },
-        { authoredFirstIndentPt: -36, physicalIndentLeftPt: 36, tabStops: [], defaultTabPt: 36, baseRtl: true },
-        textService(10),
-      ).bodyOffsetPt).toBe(0);
     },
   );
 

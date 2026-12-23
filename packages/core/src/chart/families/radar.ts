@@ -14,7 +14,7 @@ import {
   markerFillPaintFor,
 } from '../marker-style.js';
 
-import { computeChartFrame } from '../layout.js';
+import { computeChartFrame, plotAreaSizeAuthored } from '../layout.js';
 import { planNumericValueAxis } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine } from '../axis-style.js';
 import {
@@ -33,7 +33,7 @@ import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { dataLabelWithinAxis, drawCategoryDataLabels } from '../shared/data-labels.js';
-import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, axisLabelPx, axisLabelAscentPx, axisLabelBox, OFFSET_AXIS_PADDING, catLabelsVisible, wrapMeasuredText, drawCatMajorGridlines, catGridStroke } from '../shared/axis.js';
+import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, hasPlaceOnAxis, axisLabelPx, axisLabelAscentPx, axisLabelBox, OFFSET_AXIS_PADDING, catLabelsVisible, wrapMeasuredText, drawCatMajorGridlines, catGridStroke } from '../shared/axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { elideToWidth } from '../text-elide.js';
@@ -119,9 +119,7 @@ export function renderRadarChart(
     && Number.isFinite(manualLayout.w)
     && Number.isFinite(manualLayout.h)
     && frame.plotAreaManualLayoutApplied;
-  // A manual layout without a size moves the automatic ring.
-  const authoredSize = frame.plotAreaManualLayoutApplied
-    && (manualLayout?.w ?? 0) > 0 && (manualLayout?.h ?? 0) > 0;
+  const authoredSize = plotAreaSizeAuthored(chart, frame);
   const halfPlot = Math.min(pw, ph) / 2;
   const margin = authoredSize ? 0 : RADAR_AUTOMATIC_MARGIN_PT * ptToPx;
 
@@ -204,8 +202,12 @@ export function renderRadarChart(
 
   let dataMin = Infinity;
   let dataMax = -Infinity;
+  // Zero and less have no place on a logarithmic axis: no point, line or label
+  // (PowerPoint control exports).
+  const placed = (value: number | null | undefined): value is number =>
+    value != null && hasPlaceOnAxis(value, chart.valAxisLogBase, false);
   for (const s of chart.series) for (const v of s.values) {
-    if (v == null) continue;
+    if (!placed(v)) continue;
     dataMin = Math.min(dataMin, v);
     dataMax = Math.max(dataMax, v);
   }
@@ -396,19 +398,23 @@ export function renderRadarChart(
     // no value (`<c:val>` ptCount > pts implies missing indices), so Office draws an open polyline
     // from idx 1 to idx 10 without bridging back through the top spoke).
     const pts: Array<[number, number] | null> = [];
-    let beyondMaximum = false;
+    let beyondRing = false;
     for (let i = 0; i < n; i++) {
       const v = s.values[i];
-      if (v == null) { pts.push(null); continue; }
-      const frac = Math.max(0, radarAxisPlan.fraction(v));
-      if (frac > 1 + 1e-9) beyondMaximum = true;
+      // An area keeps its corner for a value without a place on a logarithmic
+      // axis, at the center (PowerPoint control export chart-review-2).
+      if (!placed(v)) { pts.push(filled && v != null ? [cx2, cy2] : null); continue; }
+      // A value below an authored minimum stands on the opposite side of the
+      // center, as its label does (PowerPoint control export chart-review).
+      const frac = radarAxisPlan.fraction(v);
+      if (Math.abs(frac) > 1 + 1e-9) beyondRing = true;
       const a = spoke(i);
       pts.push([cx2 + Math.cos(a) * rd * frac, cy2 + Math.sin(a) * rd * frac]);
     }
 
-    // Word draws values above the maximum at their distance and cuts the series
-    // at the square around the ring.
-    if (beyondMaximum) {
+    // Word and PowerPoint draw values above the maximum at their distance and cut
+    // the series at the square around the ring.
+    if (beyondRing) {
       ctx.save();
       ctx.beginPath();
       ctx.rect(cx2 - rd, cy2 - rd, 2 * rd, 2 * rd);
@@ -427,17 +433,19 @@ export function renderRadarChart(
       }
     }
     if (indexedRun.length > 0) indexedRuns.push(indexedRun);
+    // The last spoke is beside the first one: a hole elsewhere leaves the line
+    // between them (Word control exports of a gap and of a logarithmic axis).
+    if (indexedRuns.length > 1 && pts[0] != null && pts[pts.length - 1] != null) {
+      indexedRuns[0] = [...indexedRuns.pop()!, ...indexedRuns[0]];
+    }
     const radarBounds = { x: plotLeft, y: plotTop, w: pw, h: ph };
     const paintRadarSeries = (target: CanvasRenderingContext2D): void => {
       const previousDash = target.getLineDash ? target.getLineDash() : [];
       const previousCap = target.lineCap;
       const previousJoin = target.lineJoin;
       target.beginPath();
-      let pen = false;
-      for (const pt of pts) {
-        if (pt == null) { pen = false; continue; }
-        if (!pen) { target.moveTo(pt[0], pt[1]); pen = true; }
-        else { target.lineTo(pt[0], pt[1]); }
+      for (const run of indexedRuns) {
+        run.forEach(({ x, y }, index) => (index === 0 ? target.moveTo(x, y) : target.lineTo(x, y)));
       }
       if (allPresent) target.closePath();
       if (filled && allPresent) {
@@ -524,7 +532,7 @@ export function renderRadarChart(
         );
       }
     }
-    if (beyondMaximum) ctx.restore();
+    if (beyondRing) ctx.restore();
   }
 
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
@@ -533,6 +541,7 @@ export function renderRadarChart(
     if (!ownLabels && !chart.showDataLabels) return;
     const labelled: ChartSeries = {
       ...s,
+      values: s.values.map(value => placed(value) ? value : null),
       seriesDataLabels: {
         showVal: !ownLabels, showCatName: false, showSerName: false, showPercent: false,
         ...(ownLabels ? s.seriesDataLabels : {

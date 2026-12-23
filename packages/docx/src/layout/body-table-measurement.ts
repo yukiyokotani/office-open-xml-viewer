@@ -318,7 +318,7 @@ export function measureBodyTableEntry(
       }),
     });
   }
-  const taken = takeInFlowTableFragment(context, request, operations, retained, cursor);
+  const taken = takeInFlowTableFragment(context, request, operations, retained, cursor, true);
   if (taken.kind === 'retry') {
     return Object.freeze({
       layout: retained.layout,
@@ -334,6 +334,7 @@ export function measureBodyTableEntry(
       nextCursor: Object.freeze({ kind: 'table' as const, cursor }),
       requiresFreshFlowRegion: true,
       ...(taken.freshPage ? { requiresFreshPage: true as const } : {}),
+      ...minimumRowExtent(taken),
     });
   }
   const { result, fragment } = taken;
@@ -343,6 +344,8 @@ export function measureBodyTableEntry(
     nextCursor: result.nextCursor
       ? Object.freeze({ kind: 'table' as const, cursor: result.nextCursor })
       : null,
+    ...(taken.placement ? { placement: taken.placement } : {}),
+    ...(taken.continuesInRegion ? { continuesInRegion: true as const } : {}),
   });
 }
 
@@ -1867,11 +1870,14 @@ function takeUprightFlowFragment(
 
 type InFlowTableFragment =
   | Readonly<{ kind: 'retry'; retryAtBlockStartPt: number }>
-  | Readonly<{ kind: 'fresh-flow-region'; freshPage?: true }>
+  | Readonly<{ kind: 'fresh-flow-region'; freshPage?: true; minimumRowExtentPt?: number }>
   | Readonly<{
       kind: 'fragment';
       result: ReturnType<typeof takeTableFragment>;
       fragment: NonNullable<ReturnType<typeof takeTableFragment>['fragment']>;
+      /** WORD_BODY_TABLE_AT_STORY_TABLE: its place beside a story table. */
+      placement?: TableMeasureResult['placement'];
+      continuesInRegion?: true;
     }>;
 
 /** WORD_OVER_PAGE_CANT_SPLIT_CLIP, WORD_REPEATED_HEADER_ROW_ADMISSION,
@@ -1936,6 +1942,96 @@ function repeatedHeaderRowFieldPolicy(
   return compat.repeatedHeaderRowFields === 'first-occurrence' ? { repeatedHeaderRowFields: 'first-occurrence' } : {};
 }
 
+/** The exclusions of the page's header and footer tables that a flow table
+ * meets inline (WORD_BODY_TABLE_AT_STORY_TABLE). */
+interface StoryTableRoom {
+  readonly exclusions: readonly LayoutRect[];
+  /** Compatibility mode 15: see DocxCompatProfile.headerFooterTextWrapsTables. */
+  readonly wraps: boolean;
+}
+
+function storyTableRoom(
+  context: BodyTableMeasurementContext,
+  request: BodyTableRequest,
+  retained: RetainedTableAcquisition,
+): StoryTableRoom | undefined {
+  const ids = request.pageStoryTables?.ids;
+  if (!ids || context.state.verticalPhys !== undefined) return undefined;
+  const startPt = request.location.availableBounds.xPt + retained.layout.flowBounds.xPt;
+  const endPt = startPt + retained.layout.flowBounds.widthPt;
+  const exclusions = context.sessionState.floatRegistry.entries
+    .filter((entry) => ids.includes(entry.occurrenceId)).map((entry) => entry.exclusionBounds)
+    .filter((bounds) => endPt - bounds.xPt > FLOAT_OVERLAP_EPS
+      && bounds.xPt + bounds.widthPt - startPt > FLOAT_OVERLAP_EPS);
+  return exclusions.length === 0 ? undefined
+    : { exclusions, wraps: context.state.layoutSettings.compat.headerFooterTextWrapsTables };
+}
+
+/** The free block ranges beside no story table from the cursor to the end of
+ * the region, from the top. */
+function storyTableRooms(
+  story: StoryTableRoom, request: BodyTableRequest,
+): readonly Readonly<{ startPt: number; endPt: number }>[] {
+  const regionEndPt = request.location.cursorPt.yPt + request.availableBlockExtentPt;
+  const rooms: { startPt: number; endPt: number }[] = [];
+  let startPt = request.location.cursorPt.yPt;
+  for (const bounds of [...story.exclusions].sort((a, b) => a.yPt - b.yPt)) {
+    const endPt = Math.min(bounds.yPt, regionEndPt);
+    if (endPt - startPt > FLOAT_OVERLAP_EPS) rooms.push({ startPt, endPt });
+    startPt = Math.max(startPt, bounds.yPt + bounds.heightPt);
+  }
+  if (regionEndPt - startPt > FLOAT_OVERLAP_EPS) rooms.push({ startPt, endPt: regionEndPt });
+  return rooms;
+}
+
+/** The rows that end before the first story table below the cursor, or the
+ * place below another float that they meet. */
+function takeAboveStoryTables(
+  retained: RetainedTableAcquisition,
+  cursor: ReturnType<typeof startTableFragmentCursor>,
+  fragmentContext: TableFragmentContext,
+  story: StoryTableRoom,
+  request: BodyTableRequest,
+  /** The first block position at which rows of this extent meet no float but
+   * the story tables. */
+  admittedAt: (blockExtentPt: number) => number,
+): Extract<InFlowTableFragment, { kind: 'fragment' | 'retry' }> | undefined {
+  const { yPt } = request.location.cursorPt;
+  const topPt = Math.min(...story.exclusions
+    .filter((bounds) => bounds.yPt + bounds.heightPt - yPt > FLOAT_OVERLAP_EPS).map((bounds) => bounds.yPt));
+  if (!Number.isFinite(topPt) || topPt - yPt <= FLOAT_OVERLAP_EPS) return undefined;
+  const result = takeTableFragment(retained, cursor, {
+    ...fragmentContext, availableHeightPt: Math.min(fragmentContext.availableHeightPt, topPt - yPt),
+  });
+  if (!result.fragment || result.requiresFreshPage) return undefined;
+  const retryAtBlockStartPt = admittedAt(result.fragment.advancePt);
+  return retryAtBlockStartPt > yPt ? Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt })
+    : Object.freeze({ kind: 'fragment' as const, result, fragment: result.fragment });
+}
+
+/** One row (with the header rows repeated above it) of a table laid over a
+ * story table: Word gives each such row a page. */
+function takeFirstRow(
+  retained: RetainedTableAcquisition,
+  cursor: ReturnType<typeof startTableFragmentCursor>,
+  fragmentContext: TableFragmentContext,
+): ReturnType<typeof takeTableFragment> {
+  const whole = takeTableFragment(retained, cursor, fragmentContext);
+  const rows = whole.fragment?.rows ?? [];
+  const first = rows.findIndex((row) => row.repeatedHeader !== true);
+  if (!whole.fragment || first < 0 || first === rows.length - 1) return whole;
+  const next = rows[first + 1]!.flowBounds;
+  const topPt = whole.fragment.flowBounds.yPt;
+  // The row alone may need more than the start of the next one: it then
+  // closes the fragment with a bottom border. Less than the next row's end
+  // never holds that row whole.
+  for (const endPt of [next.yPt, next.yPt + next.heightPt - 2 * FLOAT_OVERLAP_EPS]) {
+    const limited = takeTableFragment(retained, cursor, { ...fragmentContext, availableHeightPt: endPt - topPt });
+    if (limited.fragment && !limited.requiresFreshPage && limited.fragment.rows.length === first + 1) return limited;
+  }
+  return whole;
+}
+
 /** One ordinary-flow fragment of a retained table at the request cursor,
  * admitted against the committed page registry like any block. */
 function takeInFlowTableFragment(
@@ -1944,6 +2040,8 @@ function takeInFlowTableFragment(
   operations: BodyTableMeasurementOperations,
   retained: RetainedTableAcquisition,
   cursor: ReturnType<typeof startTableFragmentCursor>,
+  /** The caller places the fragment where `placement` says. */
+  placesBeside = false,
 ): InFlowTableFragment {
   if (startsFreshRegionInEmptyBodyBand(request)) return Object.freeze({ kind: 'fresh-flow-region' as const, freshPage: true as const });
   const { dependencies, services, state, sessionState } = context;
@@ -2002,25 +2100,90 @@ function takeInFlowTableFragment(
       yPt: request.location.cursorPt.yPt,
     }),
   };
-  let result = takeTableFragment(retained, cursor, fragmentContext);
+  const story = storyTableRoom(context, request, retained);
   const tableInlineStartPt = request.location.availableBounds.xPt + retained.layout.flowBounds.xPt;
   const tableInlineEndPt = tableInlineStartPt + retained.layout.flowBounds.widthPt;
+  const admittedAt = (blockExtentPt: number, avoidsStoryTables: boolean, inlineStartPt = tableInlineStartPt) =>
+    resolveBlockFlowAdmission({
+      inlineStartPt,
+      inlineEndPt: inlineStartPt + retained.layout.flowBounds.widthPt,
+      flowBandStartPt: request.location.availableBounds.xPt,
+      flowBandEndPt: request.location.availableBounds.xPt + request.location.availableBounds.widthPt,
+      blockStartPt: request.location.cursorPt.yPt,
+      blockExtentPt,
+      blockers: sessionState.floatRegistry.entries
+        .filter((entry) => avoidsStoryTables || !request.pageStoryTables?.ids.includes(entry.occurrenceId))
+        .map(floatRegistryParticipant),
+      overlapEpsilonPt: FLOAT_OVERLAP_EPS,
+    }).blockStartPt;
+  const takeAbove = (room: StoryTableRoom) => takeAboveStoryTables(
+    retained, cursor, fragmentContext, room, request, (extentPt) => admittedAt(extentPt, false));
+  if (story && request.pageStoryTables?.fit === 'above') {
+    return takeAbove(story) ?? Object.freeze({ kind: 'fresh-flow-region' as const });
+  }
+  let result = takeTableFragment(retained, cursor, fragmentContext);
   const remainingTableExtentPt = result.fragment?.advancePt ?? 0;
-  const retryAtBlockStartPt = resolveBlockFlowAdmission({
-    inlineStartPt: tableInlineStartPt,
-    inlineEndPt: tableInlineEndPt,
-    flowBandStartPt: request.location.availableBounds.xPt,
-    flowBandEndPt: request.location.availableBounds.xPt + request.location.availableBounds.widthPt,
-    blockStartPt: request.location.cursorPt.yPt,
-    blockExtentPt: remainingTableExtentPt,
-    blockers: sessionState.floatRegistry.entries.map(floatRegistryParticipant),
-    overlapEpsilonPt: FLOAT_OVERLAP_EPS,
-  }).blockStartPt;
+  const retryAtBlockStartPt = admittedAt(remainingTableExtentPt, request.pageStoryTables?.fit !== 'over');
+  if (story) {
+    const over = request.pageStoryTables?.fit === 'over';
+    const { wraps } = story;
+    const cursorPt = request.location.cursorPt;
+    const met = story.exclusions.filter((bounds) => bounds.yPt + bounds.heightPt - cursorPt.yPt > FLOAT_OVERLAP_EPS
+      && cursorPt.yPt + (over ? 0 : remainingTableExtentPt) - bounds.yPt > (over ? -FLOAT_OVERLAP_EPS : FLOAT_OVERLAP_EPS));
+    const besidePt = Math.max(...met.map((bounds) => bounds.xPt + bounds.widthPt));
+    const bandEndPt = request.location.availableBounds.xPt + request.location.availableBounds.widthPt;
+    // Before mode 15 the rows that end above the story table stay, and only
+    // the rest moves.
+    const above = placesBeside && !wraps && !over && met.length > 0 ? takeAbove(story) : undefined;
+    if (above) return above.kind === 'retry' ? above : Object.freeze({ ...above, continuesInRegion: true as const });
+    if (placesBeside && met.length > 0 && !retained.input.bidiVisual
+      && (over ? besidePt < bandEndPt
+        : besidePt + retained.layout.flowBounds.widthPt - bandEndPt <= FLOAT_OVERLAP_EPS)) {
+      const beside: TableFragmentContext = {
+        ...fragmentContext,
+        finalPlacementTranslationPt: { xPt: besidePt - retained.layout.flowBounds.xPt, yPt: cursorPt.yPt },
+        pagePlacement: nestedPagePlacement(context, operations, bodyPageFrames(state), {
+          xPt: besidePt - retained.layout.flowBounds.xPt, yPt: cursorPt.yPt,
+        }),
+      };
+      const taken = over && !wraps
+        ? takeFirstRow(retained, cursor, beside) : takeTableFragment(retained, cursor, beside);
+      const freePt = admittedAt(taken.fragment?.advancePt ?? 0, !over, besidePt);
+      if (taken.fragment && !taken.requiresFreshPage && freePt > cursorPt.yPt) {
+        // Another float stands there: go on below it, not below the story
+        // table, so that this table keeps to one side wherever that float is.
+        return Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt: freePt });
+      }
+      if (taken.fragment && !taken.requiresFreshPage) {
+        return Object.freeze({
+          kind: 'fragment' as const, result: taken, fragment: taken.fragment,
+          placement: Object.freeze({ coordinateSpace: 'logical-body' as const, xPt: besidePt, yPt: cursorPt.yPt }),
+        });
+      }
+    }
+    if (over) result = takeFirstRow(retained, cursor, fragmentContext);
+  }
   if (retryAtBlockStartPt > request.location.cursorPt.yPt) {
+    const cursorPt = request.location.cursorPt.yPt;
+    if (story && placesBeside && !request.pageStoryTables?.fit
+      && retryAtBlockStartPt + remainingTableExtentPt - cursorPt - request.availableBlockExtentPt > FLOAT_OVERLAP_EPS) {
+      // No room of the page holds the rest of the table. In mode 15 it takes
+      // the last one that holds a row, before that each in turn.
+      const rooms = storyTableRooms(story, request).filter(({ startPt, endPt }) => {
+        const taken = takeTableFragment(retained, cursor, { ...fragmentContext, availableHeightPt: endPt - startPt });
+        return taken.fragment && !taken.requiresFreshPage;
+      });
+      const room = story.wraps ? rooms.at(-1) : rooms.find(({ startPt }) => startPt > cursorPt);
+      const inRoom = room && room.startPt <= cursorPt ? takeAbove(story) : undefined;
+      if (inRoom) return inRoom;
+      if (room && room.startPt > cursorPt) {
+        return Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt: Math.min(retryAtBlockStartPt, room.startPt) });
+      }
+    }
     return Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt });
   }
   if (!result.fragment || result.requiresFreshPage) {
-    return Object.freeze({ kind: 'fresh-flow-region' as const });
+    return Object.freeze({ kind: 'fresh-flow-region' as const, ...minimumRowExtent(result) });
   }
   const initial = request.unwrappedLocation;
   if (initial && initial.flowDomainId === request.location.flowDomainId
@@ -2061,6 +2224,10 @@ function deferredCellFootnote(
   return result.defersFootnote ? { deferCellFootnote: 'next-page' } : {};
 }
 
+const minimumRowExtent = ({ minimumRowExtentPt }: Readonly<{ minimumRowExtentPt?: number }>) => (
+  minimumRowExtentPt === undefined ? {} : { minimumRowExtentPt }
+);
+
 function inFlowFragmentCharge(
   result: ReturnType<typeof takeTableFragment>,
   fragment: NonNullable<ReturnType<typeof takeTableFragment>['fragment']>,
@@ -2069,6 +2236,7 @@ function inFlowFragmentCharge(
     blockExtentPt: fragment.advancePt,
     ...(result.placedWholePastBand || result.endsPageWithoutHeaderRows ? { endsPhysicalPage: true as const } : {}),
     ...deferredCellFootnote(result),
+    ...minimumRowExtent(result),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: fragment.unpaintedOverflowPt }
@@ -2350,6 +2518,7 @@ function measureAdjacentGroupAt(
         cursor: groupCursor,
       }),
       requiresFreshFlowRegion: true,
+      ...minimumRowExtent(result),
     });
   }
   const nextGroupCursor = result.nextCursor
@@ -2364,6 +2533,7 @@ function measureAdjacentGroupAt(
       ? { endsPhysicalPage: true as const } : {}),
     // Clipped for an authored track as one table is (inFlowFragmentCharge).
     ...deferredCellFootnote(result),
+    ...minimumRowExtent(result),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }
@@ -3157,6 +3327,7 @@ function measureOwnerSegmentedTable(
       nextCursor: owner.continuation(cursor, movedEntry),
       requiresFreshFlowRegion: true,
       ...(taken.freshPage ? { requiresFreshPage: true as const } : {}),
+      ...minimumRowExtent(taken),
     });
   }
   const { result, fragment } = taken;

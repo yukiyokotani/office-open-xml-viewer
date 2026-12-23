@@ -1417,7 +1417,7 @@ describe('ordered classic plot groups', () => {
       renderChart(rec.ctx, baseModel({
         chartType: kind === 'bar' ? 'clusteredBar' : kind,
         categories: ['A', 'B'],
-        valAxisHidden: true,
+        valAxisTickLabelPos: 'none',
         secondaryValAxis: {
           min: null, max: null, title: null, hidden: false, lineHidden: false,
           majorTickMark: 'none', formatCode: null,
@@ -7537,7 +7537,7 @@ describe('bar chart authored layout and fills', () => {
       }
     });
 
-    const steps = (h: number, title: string | null, plotH?: number, firstTitle: string | null = null): number[] => {
+    const steps = (h: number, title: string | null, plotH?: number, firstTitle: string | null = null, extra: object = {}): number[] => {
       const rec = recordingCtx();
       const axis = { min: null, max: null, title: null, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000 };
       renderChart(rec.ctx, baseModel({
@@ -7548,7 +7548,7 @@ describe('bar chart authored layout and fills', () => {
         }),
         series: [series({ values: [2, 3, 1] }), series({ values: [40, 80, 20], useSecondaryAxis: true })],
         secondaryValAxis: { ...axis, formatCode: '0" s"' },
-        secondaryCatAxis: { ...axis, title, titleFontSizeHpt: 1000, crosses: 'autoZero' },
+        secondaryCatAxis: { ...axis, title, titleFontSizeHpt: 1000, crosses: 'autoZero' }, ...extra,
       }), { x: 0, y: 0, w: 360, h }, 1);
       return [' p', ' s'].map(suffix => rec.texts.filter(call => call.text.endsWith(suffix)).length);
     };
@@ -7557,6 +7557,56 @@ describe('bar chart authored layout and fills', () => {
     it.each([[130, 5, 3], [142, 5, 6]])('have the steps of the PowerPoint control in a chart %d px high', (h, first, second) => {
       expect(steps(h, 'Second title', undefined, 'First title')).toEqual([first, second]);
     });
+
+    // Word control two-axis-height-review; the lines of this canvas are lower.
+    it.each([
+      ['deleted', { catAxisHidden: true }], ['without labels', { catAxisTickLabelPos: 'none' }],
+    ])('count only the outer margin where the second axis takes the place of a first one %s', (_, extra) => {
+      const heights = [90, 105, 125, 140, 165, 190].map(h => steps(h, 'Second title', undefined, 'First title', extra).join('/'));
+      expect(heights).toEqual(['2/2', '3/3', '5/3', '5/6', '8/6', '8/10']);
+    });
+
+    // PowerPoint control two-axis-titles-r1 has even more steps on the second axis.
+    it.each([
+      ['at the other edge', { crosses: 'max' }], ['with labels there', { tickLabelPos: 'high' }],
+    ])('count the band of a second axis %s from a deleted first one', (_, second) => {
+      const at = (h: number): string => steps(h, null, undefined, null, { catAxisHidden: true, secondaryCatAxis: {
+        min: null, max: null, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000, crosses: 'autoZero', ...second,
+      } }).join('/');
+      expect([90, 100, 110, 120, 130].map(at)).toEqual(['5/6', '5/6', '8/6', '8/6', '8/10']);
+    });
+
+    it('count the band of the second axis below a data table', () => {
+      const dataTable = { showHorzBorder: true, showVertBorder: true, showOutline: true, showKeys: false };
+      expect([190, 200, 210].map(h => steps(h, 'Second title', undefined, 'First title', { dataTable }).join('/'))).toEqual(['8/6', '8/10', '8/10']);
+    });
+
+    it('count no band of first labels at the top for a second axis that is not there', () => {
+      // Too low for a plot; a second band would open one.
+      const texts = Array.from({ length: 61 }, (_, i) => {
+        const rec = recordingCtx();
+        renderChart(rec.ctx, baseModel({
+          chartType: 'clusteredBar', categories: ['A', 'Quarter A2', 'Quarter A3'], valAxisOrientation: 'maxMin',
+          catAxisLabelRotation: -2_700_000, catAxisTitle: 'First title', catAxisTitleFontSizeHpt: 1400, catAxisTitleRotation: -2_700_000,
+          series: [series({ values: [2, 3, 1] }), series({ values: [40, 80, 20], useSecondaryAxis: true })],
+          secondaryValAxis: { min: null, max: null, title: null, hidden: false, lineHidden: false, majorTickMark: 'out', orientation: i % 2 ? 'maxMin' : 'minMax' },
+        }), { x: 0, y: 0, w: 720, h: 60 + (i >> 1) }, 1);
+        return rec.texts.length;
+      });
+      for (let i = 0; i + 1 < texts.length; i += 2) expect(texts[i + 1]).toBe(texts[i]);
+    });
+
+    // Heights at which the bare plot has other steps. The first row follows
+    // control chart-2332-reversed; for the second one it has no titled chart.
+    it.each([['autoZero', 145, 8, 6], ['autoZero', 164, 8, 10], ['max', 107, 3, 3], ['max', 136, 5, 6]])(
+      'count the band of a second axis beside a reversed first value axis (crosses %s, %d px high)',
+      (crosses, h, first, second) => {
+        const axis = { min: null, max: null, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000 };
+        expect(steps(h, null, undefined, 'First title', {
+          valAxisOrientation: 'maxMin', secondaryCatAxis: { ...axis, title: 'Second title', titleFontSizeHpt: 1000, crosses },
+        })).toEqual([first, second]);
+      },
+    );
 
     it('count the second axis with its outer margin as plot, up to the height without that axis', () => {
       expect(steps(132, 'Second title')).toEqual([8, 6]);
@@ -8358,16 +8408,18 @@ describe('CH6 — negative bar data-label placement mirrors the positive convent
           // Positive value edge is the RIGHT edge; negative value edge the LEFT.
           const posValueEdge = posBar.x + posBar.w;
           const negValueEdge = negBar.x;
+          // The centres differ by half of the minus sign.
           const posOff = posLbl.x - posValueEdge;
           const negOff = negLbl.x - negValueEdge;
-          expect(negOff).toBeCloseTo(-posOff, 3);
+          const side = pos === 'outEnd' ? 1 : -1;
+          expect(-negOff - side * (negLbl.width ?? 0) / 2).toBeCloseTo(posOff - side * (posLbl.width ?? 0) / 2, 3);
         } else {
           // inBase: zero-line edge. Positive base is the LEFT edge, negative base
           // the RIGHT edge — mirrored across the zero line.
           const posBaseEdge = posBar.x;                  // left (zero line)
           const negBaseEdge = negBar.x + negBar.w;       // right (zero line)
-          const posOff = posLbl.x - posBaseEdge;
-          const negOff = negLbl.x - negBaseEdge;
+          const posOff = posLbl.x - posBaseEdge - (posLbl.width ?? 0) / 2;
+          const negOff = negLbl.x - negBaseEdge + (negLbl.width ?? 0) / 2;
           expect(negOff).toBeCloseTo(-posOff, 3);
         }
       });
@@ -8376,6 +8428,26 @@ describe('CH6 — negative bar data-label placement mirrors the positive convent
 });
 
 describe('bar point styles, clustered order, and stacked labels', () => {
+  it.each(['stackedBar', 'stackedBarH'] as const)('paints the labels of a %s chart over all of its bars', chartType => {
+    const rec = recordingCtx();
+    const barsBefore = new Map<string, number>();
+    const bars = () => rec.rects.filter(rect => /^#(111111|222222)$/.test(rect.fs)).length;
+    rec.texts.push = (...calls) => {
+      for (const call of calls) barsBefore.set(call.text, bars());
+      return Array.prototype.push.apply(rec.texts, calls);
+    };
+    renderChart(rec.ctx, baseModel({
+      chartType,
+      categories: ['A', 'B'],
+      showDataLabels: true,
+      series: [
+        series({ name: 'S1', color: '111111', values: [31, 32] }),
+        series({ name: 'S2', color: '222222', values: [33, 34] }),
+      ],
+    }), RECT, 1);
+    expect(['31', '32', '33', '34'].map(text => barsBefore.get(text))).toEqual([4, 4, 4, 4]);
+  });
+
   it('keeps a direct structured dPt outline when scalar geometry is also authored', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
@@ -15351,22 +15423,21 @@ describe('CH9 — line/area per-point data labels (§21.2.2.45)', () => {
     expect(label).toMatchObject({ align: 'center', baseline: 'middle', fillStyle: '#FF0000' });
     expect(label?.font).toContain('bold 12px');
     expect(rec.texts.some(text => text.text === 'HIDDEN' || text.text === 'B 7')).toBe(false);
-    expect(rec.clips.some(clip => clip.w > 0 && clip.h > 0 && clip.w < RECT.w / 2)).toBe(true);
+    expect(label?.x).toBeCloseTo(RECT.w * 0.55, 4);
+    expect(label?.y).toBeCloseTo(RECT.h * 0.55, 4);
   });
 });
 
 describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)', () => {
-  // drawDataLabelText encodes each position purely through textAlign/textBaseline
-  // (+ a directional offset), so the recorded align/baseline of a value label is
-  // a faithful witness of the resolved <c:dLblPos>:
-  //   r → left/middle   l → right/middle   t → center/bottom
-  //   b → center/top     ctr → center/middle
-  const expectPos: Record<string, { align: string; baseline: string }> = {
-    r: { align: 'left', baseline: 'middle' },
-    l: { align: 'right', baseline: 'middle' },
-    t: { align: 'center', baseline: 'bottom' },
-    b: { align: 'center', baseline: 'top' },
-    ctr: { align: 'center', baseline: 'middle' },
+  // The text stands centred in its box, so the side of the marker on which its
+  // centre lies tells the resolved <c:dLblPos>.
+  const sideOf = (rec: Recorded, label: TextCall): string => {
+    expect(label).toMatchObject({ align: 'center', baseline: 'middle' });
+    const [marker] = rec.arcs;
+    const dx = Math.round(label.x - marker.x);
+    const dy = Math.round(label.y - marker.y);
+    if (dx !== 0 && dy !== 0) return 'none';
+    return dx > 0 ? 'r' : dx < 0 ? 'l' : dy < 0 ? 't' : dy > 0 ? 'b' : 'ctr';
   };
   // Find the value label for the single data point (text "42").
   const valLabel = (rec: Recorded): TextCall => {
@@ -15383,9 +15454,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
       series: [series({ name: 'S', values: [42], showMarker: true })],
       showDataLabels: true,       // family-level value dump (legacy path)
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('left');    // right-of-point → left-aligned text
-    expect(lbl.baseline).toBe('middle');
+    expect(sideOf(rec, valLabel(rec))).toBe('r');
   });
 
   it('line: seriesDataLabels default position is r when no dLblPos is set', () => {
@@ -15398,9 +15467,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false },
       })],
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('left');
-    expect(lbl.baseline).toBe('middle');
+    expect(sideOf(rec, valLabel(rec))).toBe('r');
   });
 
   for (const pos of ['t', 'b', 'l', 'r', 'ctr'] as const) {
@@ -15417,9 +15484,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
           },
         })],
       }), RECT, 1);
-      const lbl = valLabel(rec);
-      expect(lbl.align).toBe(expectPos[pos].align);
-      expect(lbl.baseline).toBe(expectPos[pos].baseline);
+      expect(sideOf(rec, valLabel(rec))).toBe(pos);
     });
 
     it(`line: a chart-level dataLabelPosition="${pos}" flows to the family value dump`, () => {
@@ -15431,9 +15496,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         showDataLabels: true,
         dataLabelPosition: pos,
       }), RECT, 1);
-      const lbl = valLabel(rec);
-      expect(lbl.align).toBe(expectPos[pos].align);
-      expect(lbl.baseline).toBe(expectPos[pos].baseline);
+      expect(sideOf(rec, valLabel(rec))).toBe(pos);
     });
   }
 
@@ -15451,9 +15514,40 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         dataLabelOverrides: [{ idx: 0, text: '42', position: 't' }],
       })],
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('center');  // 't' wins over series 'r'
-    expect(lbl.baseline).toBe('bottom');
+    expect(sideOf(rec, valLabel(rec))).toBe('t');
+  });
+
+  it.each([
+    ['without a text body', {}, 6],
+    ['with the default insets of a text body', { textBodyAuthored: true }, 6],
+    ['with insets of 12 pt', {
+      textBodyAuthored: true, textLInsEmu: 152400, textRInsEmu: 152400,
+    }, 24],
+  ] as const)('wraps the text at a fifth of the chart less the insets %s', (_, style, insets) => {
+    for (const chartType of ['line', 'clusteredBar', 'pie', 'doughnut'] as const) {
+      for (const showLegendKey of [false, true]) {
+        const rec = recordingCtx();
+        renderChart(rec.ctx, baseModel({
+          chartType,
+          categories: ['aa '.repeat(40).trim()],
+          series: [series({
+            name: 'S', values: [42], showMarker: true,
+            seriesDataLabels: {
+              showVal: false, showCatName: true, showSerName: false, showPercent: false,
+              position: 'ctr', fontSizeHpt: 1000, fontColor: '123456', showLegendKey, ...style,
+            },
+          })],
+        }), RECT, 1);
+        const lines = rec.texts.filter(call => call.fillStyle === '#123456');
+        const widths = lines.map(call => call.width ?? 0);
+        rec.ctx.font = lines[0]?.font ?? '';
+        const room = RECT.w / 5 - insets;
+        expect(widths.length, chartType).toBeGreaterThan(1);
+        expect(Math.max(...widths), chartType).toBeLessThanOrEqual(room);
+        // Another word would not have fitted.
+        expect(Math.max(...widths) + rec.ctx.measureText(' aa').width, chartType).toBeGreaterThan(room);
+      }
+    }
   });
 
   it('line: endpoint labels stay outside the plot and clear authored markers', () => {
@@ -15482,13 +15576,10 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
     const right = rec.texts.find(call => call.text === 'Right endpoint');
     expect(left).toBeDefined();
     expect(right).toBeDefined();
-    // fillText x is the text's right edge for `l`, left edge for `r`.
-    // Office separates each label from the marker center by marker radius +
-    // half an em: 3.5pt + 6pt at the authored 12pt label size.
-    expect(left?.x).toBeCloseTo(markers[0].x - 9.5, 4);
-    expect(right?.x).toBeCloseTo(markers[1].x + 9.5, 4);
-    expect(left?.x).toBeLessThan(RECT.w * 0.2);
-    expect(right?.x).toBeGreaterThan(RECT.w * 0.8);
+    // Office keeps 3 pt between the marker of 3.5 pt radius and the box, whose
+    // text stands another 3 pt inside.
+    expect((left?.x ?? 0) + (left?.width ?? 0) / 2).toBeCloseTo(markers[0].x - 9.5, 4);
+    expect((right?.x ?? 0) - (right?.width ?? 0) / 2).toBeCloseTo(markers[1].x + 9.5, 4);
   });
 
   it('line: custom rich label runs stay inline with per-run size and weight', () => {
@@ -15534,7 +15625,8 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
     delete plainModel.series[0].dataLabelOverrides?.[0].richRuns;
     renderChart(plain.ctx, plainModel, RECT, 1);
     const flattened = plain.texts.find(text => text.text === 'Employer 36.0%');
-    expect((value?.x ?? 0) + (value?.width ?? 0)).toBeCloseTo(flattened?.x ?? 0, 6);
+    expect((value?.x ?? 0) + (value?.width ?? 0))
+      .toBeCloseTo((flattened?.x ?? 0) + (flattened?.width ?? 0) / 2, 6);
   });
 
   it('line: custom rich labels are bounded to 4096 scalars and four lines', () => {
@@ -15688,12 +15780,11 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
     const marker = rec.arcs.find(arc => Math.abs(arc.r - 5) < 1e-6);
     const label = rec.texts.find(text => text.text === '132%');
     expect(marker).toBeDefined();
-    expect(label).toMatchObject({ align: 'left', baseline: 'middle' });
-    expect((label as TextCall).x).toBeGreaterThan((marker?.x ?? 0) + (marker?.r ?? 0));
+    const { x, width = 0 } = label as TextCall;
+    expect(x - width / 2).toBeCloseTo((marker?.x ?? 0) + (marker?.r ?? 0) + 6, 4);
     // The authored inner plot ends at 80% of chart width. Office permits this
     // automatic endpoint label to occupy the surrounding chart-area gutter.
-    expect((label as TextCall).x + ((label as TextCall).width ?? 0))
-      .toBeGreaterThan(RECT.w * 0.8);
+    expect(x + width / 2).toBeGreaterThan(RECT.w * 0.8);
   });
 
   it('bar-scatter combo: an automatic right label retains marker clearance at the chart edge', () => {
@@ -15792,8 +15883,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
       .filter(arc => Math.abs(arc.y - (label?.y ?? Number.POSITIVE_INFINITY)) < 1e-6)
       .sort((a, b) => b.x - a.x)[0];
     expect(marker).toBeDefined();
-    expect(label).toMatchObject({ align: 'left', baseline: 'middle' });
-    expect((label as TextCall).x)
+    expect((label as TextCall).x - ((label as TextCall).width ?? 0) / 2)
       .toBeGreaterThanOrEqual((marker?.x ?? 0) + (marker?.r ?? 0) + 6);
   });
 
@@ -15883,9 +15973,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false },
       })],
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('left');
-    expect(lbl.baseline).toBe('middle');
+    expect(sideOf(rec, valLabel(rec))).toBe('r');
   });
 });
 
@@ -16878,7 +16966,7 @@ describe('classic multi-level category labels', () => {
     expect(bracketGeometry('cross')).toEqual(withoutTicks);
   });
 
-  it('keeps horizontal-bar major ticks when category levels are present', () => {
+  it('joins horizontal-bar major ticks with the lines between category levels', () => {
     const rec = segRecordingCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'clusteredBarH',
@@ -16895,12 +16983,15 @@ describe('classic multi-level category labels', () => {
       series: [series({ name: 'Prevalence', values: [25, 22, 15, 18] })],
     }), RECT, 1);
 
-    const majorTicks = rec.segs.filter(segment =>
-      segment.ss === '#000000'
-      && Math.abs(segment.y1 - segment.y0) < 0.01
-      && Math.abs(segment.x1 - segment.x0) > 2
-      && Math.abs(segment.x1 - segment.x0) < 20);
-    expect(majorTicks).toHaveLength(5);
+    const black = rec.segs.filter(segment => segment.ss === '#000000');
+    const axisX = black.find(segment => segment.x0 === segment.x1)!.x0;
+    const lines = black.filter(segment => segment.y0 === segment.y1);
+    expect(new Set(lines.map(line => line.y0)).size).toBe(5);
+    expect(lines).toHaveLength(5);
+    for (const line of lines) {
+      expect(line.x0).toBeGreaterThan(axisX);
+      expect(line.x1).toBeLessThan(axisX - 20);
+    }
   });
 
   it('honors noMultiLvlLbl by suppressing outer labels', () => {
@@ -17255,7 +17346,7 @@ describe('CH8 — pie / doughnut geometry', () => {
       series: [series({
         name: 'S',
         values: [30, 45, 25],
-        dataPointOverrides: [{ idx: 1, explosion: 40 }],
+        dataPointOverrides: [{ idx: 1, explosion: 5 }],
       })],
     }), RECT, 1);
     // Every wedge shares the pie center EXCEPT the exploded one, whose arc
@@ -17275,7 +17366,7 @@ describe('CH8 — pie / doughnut geometry', () => {
       expect(a.x).toBeCloseTo(trueCenter.x, 6);
       expect(a.y).toBeCloseTo(trueCenter.y, 6);
     }
-    // Slice 1 (idx 1, explosion 40): §21.2.2.61 explosion, interpreted (de facto,
+    // Slice 1 (idx 1, explosion 5): §21.2.2.61 explosion, interpreted (de facto,
     // see ChartDataPointOverride.explosion) as a percentage of the outer radius
     // the slice is displaced outward along its own mid-angle.
     // Values [30, 45, 25] over 2π starting at -π/2 (12 o'clock, clockwise) put
@@ -17285,16 +17376,117 @@ describe('CH8 — pie / doughnut geometry', () => {
     const slice0Frac = 30 / total;
     const slice1Frac = 45 / total;
     const midAngle = startAngle + slice0Frac * 2 * Math.PI + (slice1Frac * 2 * Math.PI) / 2;
-    const expectedOffset = 0.4 * outerR;
+    const expectedOffset = 0.05 * outerR;
     const expectedX = trueCenter.x + Math.cos(midAngle) * expectedOffset;
     const expectedY = trueCenter.y + Math.sin(midAngle) * expectedOffset;
     const slice1Arc = rec.arcs.find(a => Math.abs(a.x - trueCenter.x) > 1 || Math.abs(a.y - trueCenter.y) > 1);
     expect(slice1Arc).toBeDefined();
     expect(slice1Arc?.x).toBeCloseTo(expectedX, 4);
     expect(slice1Arc?.y).toBeCloseTo(expectedY, 4);
-    // Displacement magnitude is exactly 40% of the outer radius.
+    // Displacement magnitude is exactly 5% of the outer radius.
     const dist = Math.hypot((slice1Arc?.x ?? 0) - trueCenter.x, (slice1Arc?.y ?? 0) - trueCenter.y);
     expect(dist).toBeCloseTo(expectedOffset, 4);
+  });
+
+  describe('automatic circle', () => {
+    const circle = (over: Partial<ChartModel>, w: number, h: number, ptToPx = 1): RingArc => {
+      const rec = ringRecordingCtx();
+      renderChart(rec.ctx, pieModel(over), { x: 0, y: 0, w, h }, ptToPx);
+      return rec.arcs.reduce((a, b) => (b.r > a.r ? b : a));
+    };
+    const labelled = (position?: string, over: Partial<ChartSeries> = {}): Partial<ChartModel> => ({
+      series: [series({
+        name: 'S', values: [30, 45, 25],
+        seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, position },
+        ...over,
+      })],
+    });
+
+    // Radii in PDFs of Word.
+    it.each([
+      ['no labels', {}, 360, 216, 97],
+      ['labels at the center', labelled('ctr'), 360, 216, 96.9],
+      ['labels at the inner end', labelled('inEnd'), 216, 144, 60.9],
+      ['labels at the outer end', labelled('outEnd'), 360, 216, 83.4],
+      ['labels at the automatic place', labelled('bestFit'), 600, 360, 146.3],
+      ['labels without a place', labelled(), 160, 120, 41.4],
+      ['a ring with labels', { chartType: 'doughnut', ...labelled() }, 432, 252, 99.1],
+      ['one label outside, the others inside', labelled('inEnd', {
+        dataLabelOverrides: [{ idx: 0, text: '', position: 'outEnd' }],
+      }), 360, 216, 96.9],
+      ['legend keys only', labelled('bestFit', {
+        seriesDataLabels: {
+          showVal: false, showCatName: false, showSerName: false, showPercent: false, showLegendKey: true,
+        },
+      }), 360, 216, 96.9],
+      ['deleted labels', labelled('outEnd', {
+        dataLabelOverrides: [0, 1, 2].map(idx => ({ idx, text: '', deleted: true })),
+      }), 360, 216, 97],
+    ] as Array<[string, Partial<ChartModel>, number, number, number]>)('has the radius of Office: %s', (_, over, w, h, radius) => {
+      const arc = circle(over, w, h);
+      expect(Math.abs(arc.r - radius)).toBeLessThan(0.2);
+      expect([arc.x, arc.y]).toEqual([w / 2, h / 2]);
+      expect(circle(over, w * 2, h * 2, 2).r).toBeCloseTo(arc.r * 2);
+    });
+
+    it('stands 11 pt below the title and inside the legend band', () => {
+      const plain = circle({}, 360, 216);
+      const titled = circle({ title: 'T', titleFontSizeHpt: 1400 }, 360, 216);
+      expect(titled.y + titled.r).toBeCloseTo(plain.y + plain.r);
+      expect(titled.r).toBeLessThan(plain.r);
+      const legend = circle({ showLegend: true, legendPos: 'b' }, 360, 216);
+      expect(legend.y - legend.r).toBeCloseTo(11);
+      expect(legend.r).toBeLessThan(plain.r);
+    });
+
+    it('paints the plot area as the square around the circle', () => {
+      const boxes: number[][] = [];
+      const { ctx } = ringRecordingCtx();
+      renderChart(new Proxy(ctx, {
+        get: (target, key) => key === 'fillRect'
+          ? (...box: number[]) => { boxes.push(box); }
+          : Reflect.get(target, key),
+        set: (target, key, value) => Reflect.set(target, key, value),
+      }), pieModel({ plotAreaBg: 'E2EFDA' }), { x: 0, y: 0, w: 360, h: 216 }, 1);
+      expect(boxes).toContainEqual([83, 11, 194, 194]);
+    });
+
+    it.each(['inner', 'outer'] as const)('fills an authored %s plot size, with and without labels', layoutTarget => {
+      const plotAreaManualLayout = {
+        layoutTarget, xMode: 'edge' as const, yMode: 'edge' as const, x: 0.1, y: 0.1, w: 0.5, h: 0.7,
+      };
+      for (const over of [{}, labelled('outEnd')]) {
+        expect(circle({ ...over, plotAreaManualLayout }, 360, 216).r).toBeCloseTo(75.6);
+      }
+    });
+
+    it('shrinks when the whole series is pulled out, not for one point', () => {
+      // Radii in a PDF of Word for 10, 25, 50 and 100 percent.
+      for (const [explosion, radius] of [[10, 88.2], [25, 77.5], [50, 64.6], [100, 48.4]]) {
+        const { r } = circle({ series: [series({ name: 'S', values: [3, 2, 4], explosion })] }, 360, 216);
+        expect(Math.abs(r - radius)).toBeLessThan(0.2);
+      }
+      const point = labelled('ctr', { dataPointOverrides: [{ idx: 0, explosion: 25 }] });
+      expect(circle(point, 360, 216).r).toBeCloseTo(97);
+    });
+
+    // Slice of the first value, start angle, authored and drawn percentage in a
+    // PDF of PowerPoint.
+    it.each([
+      [5, 0, 25, 10], [5, 90, 25, 25], [5, 90, 75, 43], [5, 225, 75, 58],
+      [90, 0, 25, 14], [90, 225, 75, 43], [240, 0, 25, 20], [240, 90, 75, 11],
+      [240, 225, 25, 14], [350, 0, 75, 10], [350, 225, 75, 43],
+    ])('keeps a slice of %i degrees from %i pulled out by %i percent in the chart', (slice, start, authored, drawn) => {
+      const { arcs, ctx } = ringRecordingCtx();
+      renderChart(ctx, pieModel({
+        firstSliceAngle: start,
+        series: [series({
+          name: 'S', values: [slice, 360 - slice], dataPointOverrides: [{ idx: 0, explosion: authored }],
+        })],
+      }), { x: 0, y: 0, w: 308, h: 236.923 }, 1);
+      const [moved] = arcs;
+      expect(Math.hypot(moved.x - 154, moved.y - 236.923 / 2) / moved.r * 100).toBeCloseTo(drawn);
+    });
   });
 
   it('uses series explosion as the default and lets a point override it', () => {
@@ -17482,18 +17674,18 @@ describe('CH8 — pie / doughnut geometry', () => {
     },
   );
 
-  it('inside-end pie labels retain their tiny-slice capacity bound', () => {
+  it('draws the inside-end label of a tiny slice, as Office does', () => {
     const rec = ringRecordingCtx();
     renderChart(rec.ctx, pieModel({
       series: [series({
-        name: 'S', categories: ['TINY_LABEL_LONG', 'Large'], values: [1, 999],
+        name: 'S', categories: ['Tiny', 'Large'], values: [1, 999],
         seriesDataLabels: {
           showVal: false, showCatName: true, showSerName: false, showPercent: false,
           position: 'inEnd',
         },
       })],
     }), RECT, 1);
-    expect(rec.fontTexts.some(text => text.text === 'TINY_LABEL_LONG')).toBe(false);
+    expect(rec.fontTexts.some(text => text.text === 'Tiny')).toBe(true);
   });
 
   it('outside pie labels are bounded, elided, and clipped to chart space', () => {

@@ -14,7 +14,7 @@ import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fil
 import type { ChartExStyle } from './chartex-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
-import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
+import { automaticPercentMajorUnit, planNumericValueAxis, type HorizontalTickLabels } from '../axis-scale.js';
 import { clamp, dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily, textLineBox } from './fonts.js';
 import type { TextLineBox } from './fonts.js';
@@ -237,6 +237,20 @@ export function tickLabelWidthsPx(
   return widths;
 }
 
+/** The labels of a horizontal axis for the choice of its unit. */
+export function horizontalTickLabels(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, axis: 'cat' | 'val' | AxisLabelFont,
+  fontPx: number, ptToPx: number, roomPx: number, format: (value: number) => string,
+): HorizontalTickLabels {
+  return {
+    fontPt: fontPx / ptToPx,
+    roomPt: roomPx / ptToPx,
+    widthPt: values => Math.max(
+      0, ...tickLabelWidthsPx(ctx, chart, axis, fontPx, values.map(format)),
+    ) / ptToPx,
+  };
+}
+
 /** Tick labels and axis title on one side of an automatic classic 2-D plot. */
 export interface PlotSideAxis {
   /** {@link tickLabelBandPx} of the labels, 0 without labels. */
@@ -297,6 +311,13 @@ export function plotSideSpacePx(
     ) - space.title);
   }
   return spaces;
+}
+
+/** {@link HorizontalTickLabels.roomPt} in px: `size` is the width without legends,
+ *  `titles` the extents of the axis titles at the left and right. */
+export function horizontalLabelRoomPx(size: number, ptToPx: number, titles: readonly [number, number]): number {
+  const [left, right] = plotSideSpacePx(size, ptToPx, [{ title: titles[0] }, { title: titles[1] }]);
+  return size - left.labels - left.title - right.labels - right.title;
 }
 
 /** Top and bottom pad of such a plot, below `topH` of title and legend and above
@@ -1096,7 +1117,7 @@ export function planValueAxis(
   percentStacked = false,
   axisOrientation: 'vertical' | 'horizontal' = 'vertical',
   percentExtent: readonly [number, number] = [0, 0],
-  labelLinePt?: number,
+  labelLinePt?: number | HorizontalTickLabels,
 ): ValueAxisPlan {
   const reversed = valAxisReversed(chart);
   const logBase = chart.valAxisLogBase;
@@ -1342,17 +1363,21 @@ function wrapMeasuredWords(
       line = token;
       return;
     }
-    // Find each largest fitting code-point prefix by binary search. Measuring
-    // every growing prefix makes a single long unbroken label quadratic.
+    // Find each largest fitting code-point prefix by binary search, in twice the
+    // length of the line before. Measuring every growing prefix, or searching the
+    // whole rest for each line, makes a single long unbroken label quadratic.
     const chars = Array.from(token);
+    const fits = (from: number, to: number): boolean => ctx.measureText(chars.slice(from, to).join('')).width <= maxWidth;
     let start = 0;
+    let reach = 32;
     while (start < chars.length) {
+      while (start + reach < chars.length && fits(start, start + reach)) reach *= 2;
       let low = start + 1;
-      let high = chars.length;
+      let high = Math.min(chars.length, start + reach);
       let end = start + 1; // Always make progress, even if one glyph is wider.
       while (low <= high) {
         const mid = Math.floor((low + high) / 2);
-        if (ctx.measureText(chars.slice(start, mid).join('')).width <= maxWidth) {
+        if (fits(start, mid)) {
           end = mid;
           low = mid + 1;
         } else {
@@ -1360,6 +1385,7 @@ function wrapMeasuredWords(
         }
       }
       const chunk = chars.slice(start, end).join('');
+      reach = Math.max(2, 2 * (end - start));
       start = end;
       if (start < chars.length) lines.push(chunk);
       else line = chunk;

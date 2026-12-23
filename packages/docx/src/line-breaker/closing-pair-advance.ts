@@ -4,7 +4,7 @@ import { checkedMetadataUtf16Work, checkedPrefixWorkTotal } from './prefix-work-
 import { segmentsHaveRtl } from '../bidi-line.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
 import { wordKerningApplies } from '../layout/line-compatibility.js';
-import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type TextLayoutService, type TextShapeResult } from '../layout/text.js';
+import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from '../layout/text.js';
 import { fitsLineWidth } from './fit-search.js';
 import type { BalancedRunSpacingDoubles } from './balanced-run-spacing.js';
 import { segmentPiece } from './east-asian-autospace.js';
@@ -83,9 +83,14 @@ const markLanguage = (segment: LayoutTextSeg, offset: number): string | null | u
   segment.languageRanges === undefined ? segment.textShapeRequest!.eastAsiaLanguage
     : segmentPunctuationRange(segment, offset)?.langEastAsia;
 
-function dropCapacity(segment: LayoutTextSeg, end: number): void {
-  const capacities = segment.punctuationCompressionCapacities?.filter((entry) => entry.end !== end);
-  segment.punctuationCompressionCapacities = capacities?.length ? Object.freeze(capacities) : undefined;
+/** Marks that lend nothing on demand, by the offset after them. */
+type SpentMarks = Map<LayoutTextSeg, Set<number>>;
+
+function dropCapacities(spent: SpentMarks): void {
+  for (const [segment, ends] of spent) {
+    const capacities = segment.punctuationCompressionCapacities?.filter((entry) => !ends.has(entry.end));
+    segment.punctuationCompressionCapacities = capacities?.length ? Object.freeze(capacities) : undefined;
+  }
 }
 
 /** Whether the closed half belongs to the seam between the marks, so that a
@@ -129,11 +134,12 @@ export function settleClosedPairs(line: readonly LayoutSeg[], scale: number): vo
 const firstHalves = (first: string): boolean => CLOSING.has(first) || STOPS.has(first);
 
 /** The mark whose half a pair gives lends none of it on demand. */
-function dropPairCapacity(segment: LayoutTextSeg, end: number, next: LayoutTextSeg | undefined): void {
-  const first = segment.text[end - 1]!;
-  if (firstHalves(first)) dropCapacity(segment, end);
-  else if (end < segment.text.length) dropCapacity(segment, end + 1);
-  else dropCapacity(next!, 1);
+function spendPair(spent: SpentMarks, segment: LayoutTextSeg, end: number, next: LayoutTextSeg | undefined): void {
+  const [owner, mark] = firstHalves(segment.text[end - 1]!) ? [segment, end]
+    : end < segment.text.length ? [segment, end + 1] : [next!, 1];
+  const ends = spent.get(owner);
+  if (ends) ends.add(mark);
+  else spent.set(owner, new Set([mark]));
 }
 
 /** Divide segments between two marks where the text service cannot set the
@@ -174,13 +180,15 @@ function divideMarkPairs(environment: LineLayoutEnvironment, segments: LayoutSeg
     if (splits.length === 0) continue;
     const bounds = [0, ...splits.map((split) => split.at), segment.text.length];
     const pieces = bounds.slice(1).map((end, i) => segmentPiece(segment, bounds[i]!, end));
+    const spent: SpentMarks = new Map();
     splits.forEach(({ gapPt, firstPt = 0 }, i) => {
       if (gapPt === undefined) return;
       const piece = pieces[i]!, end = piece.text.length;
       pieces[i + 1]!.autoSpaceBeforePt = gapPt;
       if (firstPt < 0) piece.punctuationCompressions = Object.freeze([...(piece.punctuationCompressions ?? []), { end, adjustmentPt: firstPt }]);
-      if (gapPt + firstPt < 0) dropPairCapacity(piece, end, pieces[i + 1]);
+      if (gapPt + firstPt < 0) spendPair(spent, piece, end, pieces[i + 1]);
     });
+    dropCapacities(spent);
     segments.splice(index, 1, ...pieces);
     index += pieces.length - 1;
   }
@@ -202,6 +210,16 @@ function namedFaceDrawsPair(service: TextLayoutService, pair: string, span: Text
   return [...pair, '一'].every((text) => service.namedFamilyDrawsCluster?.({
     text, fontRoute: span.fontRoute, weight: span.font.weight, style: span.font.style,
   }) === true);
+}
+
+/** Whether the platform closes the pair where it is one string, in a face no
+ * name proves: divideMarkPairs keeps that pair closed within a segment, so a
+ * change of format between the two marks must not open it. */
+function platformClosesPair(service: TextLayoutService, first: TextShapeRequest, pair: string): boolean {
+  const advance = (request: TextShapeRequest): number =>
+    service.shape({ ...request, measure: true, clusterGeometry: false }).advancePt;
+  return equal(advance(independentTextShapeRequest(first, pair)) - advance(first)
+    - advance(independentTextShapeRequest(first, pair[1]!)), -first.fontSizePt / 2);
 }
 
 export function retainClosingPairAdvances(environment: LineLayoutEnvironment, segments: LayoutSeg[],
@@ -298,13 +316,17 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
   // absent face whose fallback paints) cannot become a positive receipt.
   // Reject that whole optional acquisition before spending native prefix
   // work; the drawing proof is repeated on the receipt's own span below.
+  // Without it, two segments keep closed what the platform closes in one.
+  const admitted = ({ segment, ranges, pairs }: (typeof groups)[number], j: number, span: TextShapeResult['spans'][number] | undefined): boolean =>
+    pairFaceIdentified(span) && namedFaceDrawsPair(service, pairs[j]!, span!)
+      || ranges[j]!.end === segment.text.length && platformClosesPair(service,
+        sliceTextShapeRequest(segment.textShapeRequest!, ranges[j]!.start, ranges[j]!.end), pairs[j]!);
   if (!groups.some((group, i) => {
     const plan = plans[i]!;
     let spanIndex = 0;
     return group.ranges.some((range, j) => {
       while (spanIndex < plan.shape!.spans.length && plan.shape!.spans[spanIndex]!.end <= range.start) spanIndex++;
-      const span = plan.shape!.spans[spanIndex];
-      return pairFaceIdentified(span) && namedFaceDrawsPair(service, group.pairs[j]!, span!);
+      return admitted(group, j, plan.shape!.spans[spanIndex]);
     });
   })) return;
   const batch = groups.map((g, i) => ({ request: g.segment.textShapeRequest!, ranges: g.ranges,
@@ -323,6 +345,7 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
         || span.font.weight !== planned.font.weight || span.font.style !== planned.font.style;
     })
     || r.clusters.some((c, j) => !Number.isFinite(c.offsetPt) || !Number.isFinite(c.advancePt) || c.range.start !== groups[i]!.ranges[j]!.start || c.range.end !== groups[i]!.ranges[j]!.end))) return;
+  const spent: SpentMarks = new Map();
   for (let i = 0; i < groups.length; i++) {
     const { segment, next, ranges, pairs } = groups[i]!, receipt = receipts[i]!;
     const request = segment.textShapeRequest!;
@@ -333,12 +356,13 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
       const range = ranges[j]!, pair = pairs[j]!;
       while (spanIndex < receipt.shape.spans.length && receipt.shape.spans[spanIndex]!.end <= range.start) spanIndex++;
       const span = receipt.shape.spans[spanIndex];
-      if (!span || span.start > range.start || span.end < range.end || !pairFaceIdentified(span)) continue;
+      if (!span || span.start > range.start || span.end < range.end) continue;
       // The pair and the ideographic cell must be drawn by a named face of
       // the span's route (core createNamedFamilyOracle), in the language of
       // the route they are measured and painted through: the comparands
-      // below then measure that face, never an unidentified fallback.
-      if (!namedFaceDrawsPair(service, pair, span)) continue;
+      // below then measure that face, never an unidentified fallback, whose
+      // pairs close only where the platform closes them.
+      if (!admitted(groups[i]!, j, span)) continue;
       const acquire = (r: typeof request) => service.shape({ ...r, measure: true, clusterGeometry: false });
       const first = sliceTextShapeRequest(request, range.start, range.end);
       // First owner: the cell, pair and follower probes all stand in for the
@@ -400,10 +424,11 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
       const adjustmentPt = c.advancePt - nativePt - halfPt;
       if (atSeam) next!.autoSpaceBeforePt = adjustmentPt;
       else if (!equal(adjustmentPt, 0)) adjustments.push({ end: range.end, adjustmentPt });
-      dropPairCapacity(segment, range.end, next);
+      spendPair(spent, segment, range.end, next);
     }
     if (adjustments.length) segment.punctuationCompressions = Object.freeze([
       ...(segment.punctuationCompressions ?? []), ...adjustments,
     ].sort((a, b) => a.end - b.end).map(a => Object.freeze(a)));
   }
+  dropCapacities(spent);
 }

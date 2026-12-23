@@ -4,8 +4,10 @@ import {
   setMixedSpaceSummaryAssertions,
 } from './test-support/mixed-space-fit.test-support.js';
 import {
-  BAND_DEFICIT_PT, FONTS, VARIANTS, advancePt, layoutStubParagraph, stubMeasurements, type Variant,
+  BAND_DEFICIT_PT, FONTS, VARIANTS, advancePt, buildStubSegments, layoutStubParagraph, stubMeasurements, type Variant,
 } from './test-support/word-space-fit.test-support.js';
+import type { LayoutTextSeg } from './line-layout.js';
+import type { DocxTextRun } from './types.js';
 
 // WORD_COMPRESSED_SPACE_LINE_FIT. Every case is a synthetic Word control
 // (issue #1660: 576 coarse, 595 fine and 602 round-3 cells) exported by Word
@@ -39,7 +41,7 @@ function lineCount(variant: Variant, widthTwips: number) {
       bold: variant.bold, kerning: kerning(variant),
     })),
     environment: {
-      compatibilityMode: variant.compatibilityMode,
+      __eastAsianDefaultFont: true, compatibilityMode: variant.compatibilityMode,
       ...(variant.characterSpacingControl
         ? { characterSpacingControl: variant.characterSpacingControl } : {}),
       enableOpenTypeFeatures: variant.enableOpenTypeFeatures,
@@ -59,7 +61,7 @@ const inScope = VARIANTS.filter((variant) => variant.outOfScope === null);
 beforeAll(() => setMixedSpaceSummaryAssertions(true));
 afterAll(() => setMixedSpaceSummaryAssertions(false));
 const BIZ = { ascii: 'BIZ UDGothic', eastAsia: 'BIZ UDGothic', sizePt: 8.5, bold: true } as const;
-const MODE_14 = { compatibilityMode: 14, characterSpacingControl: 'compressPunctuation' } as const;
+const MODE_14 = { __eastAsianDefaultFont: true, compatibilityMode: 14, characterSpacingControl: 'compressPunctuation' } as const;
 
 describe('WORD_COMPRESSED_SPACE_LINE_FIT controls', () => {
   it('covers every measured cell exactly once', () => {
@@ -278,6 +280,37 @@ describe('WORD_LINE_END_PUNCTUATION_OVERHANG on mixed lines', () => {
     // The two single spaces give 0.28pt each.
     expect(keeps('o o  o o', 0.5)).toBe(true);
     expect(keeps('o o  o o', 0.6)).toBe(false);
+  });
+
+  // WORD_LATIN_LINE_END_ROOM
+  it('narrows the spaces of a Latin line only with an East Asian default font or w:wpJustification', () => {
+    const line = (environment: object, bandPt: number) => layoutStubParagraph({
+      runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text: 'o o o o o' }],
+      environment: { ...MODE_14, ...environment }, bandPt, justification: 'left',
+    })[0]!.map((segment) => segment.text).join('').trimEnd();
+    const natural = layoutStubParagraph({
+      runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text: 'o o o o o' }],
+      environment: MODE_14, bandPt: 1000, justification: 'left',
+    })[0]!.reduce((sum, segment) => sum + segment.width, 0);
+    expect(line({}, natural - 0.5)).toBe('o o o o o');
+    expect(line({ __eastAsianDefaultFont: false }, natural - 0.5)).toBe('o o o o');
+    expect(line({ __eastAsianDefaultFont: false }, natural)).toBe('o o o o o');
+    expect(line({ __eastAsianDefaultFont: false, __wpJustification: true }, natural - 0.5)).toBe('o o o o o');
+  });
+
+  it('offers the spaces of every horizontal Latin run', () => {
+    const offered = (properties: Partial<DocxTextRun>, environment = {}) => buildStubSegments({
+      runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text: 'o o', properties }],
+      environment: { ...MODE_14, ...environment }, bandPt: 100, justification: 'left',
+    }).filter((segment): segment is LayoutTextSeg => 'text' in segment && segment.text.includes(' '))
+      .map((segment) => segment.latinSpaceCompressionEligible === true && segment.latinSpaceFloorRatio! > 0);
+    for (const properties of [{}, { charSpacing: 1 }, { charSpacing: -0.5 }, { charScale: 0.9 }, { vertAlign: 'super' },
+      { vertAlign: 'sub' }] as const) expect(offered(properties), JSON.stringify(properties)).toEqual([true]);
+    expect(offered({}, { compatibilityMode: 15 })).toEqual([false]);
+    // Upright cells are allocated in another way.
+    for (const environment of [{ verticalCJK: true }, { verticalFrameLines: 'upright' }]) {
+      expect(offered({}, environment), JSON.stringify(environment)).toEqual([false]);
+    }
   });
 
   it('keeps a Latin word directly after an ideograph while its first letter is inside', () => {
