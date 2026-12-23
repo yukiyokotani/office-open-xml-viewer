@@ -10,9 +10,9 @@ const SHEET = 'xlsx-029';
 const N = 5;
 // Sheet widths of sizes 0 to 4 in the three ISO 216 / ISO 269 series.
 const SERIES = [
-  ['C', 'A series (ISO 216), sheet width in mm', A_SERIES],
-  ['D', 'B series (ISO 216), sheet width in mm', B_SERIES],
-  ['E', 'C series (ISO 269), sheet width in mm', C_SERIES],
+  ['C', 'A series (ISO 216), sheet width in millimetres', A_SERIES],
+  ['D', 'B series (ISO 216), sheet width in millimetres', B_SERIES],
+  ['E', 'C series (ISO 269), sheet width in millimetres', C_SERIES],
 ];
 const first = FIRST_ROW + 1;
 const last = first + N - 1;
@@ -20,7 +20,8 @@ const ref = (col) => `'${SHEET}'!$${col}$${first}:$${col}$${last}`;
 
 const ink = `<a:solidFill><a:srgbClr val="${COLOR.ink}"/></a:solidFill>`;
 const SZ = XLSX.TYPE.caption * 100;
-// The feature under test: legend text of 3 pt, under the 7 pt filled key.
+// The feature under test: legend text of 3 pt, whose filled keys Excel draws
+// smaller with the text.
 const LEGEND_SZ = 300;
 const txPr = (sz) => `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${sz}">${ink}<a:latin typeface="${FONT.latin}"/></a:defRPr></a:pPr><a:endParaRPr lang="${LANG.latin}"/></a:p></c:txPr>`;
 const pts = (list) => `<c:ptCount val="${list.length}"/>${list.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}`;
@@ -52,7 +53,8 @@ const CHART = XML_DECL + '<c:chartSpace xmlns:c="http://schemas.openxmlformats.o
   + '<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr></c:chartSpace>';
 
 const cell = (tag, col, row) => `<xdr:${tag}><xdr:col>${col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${tag}>`;
-// Two modules wide (G:H), so each legend entry takes its own row and the
+// Two modules wide (G:H), so each legend entry takes its own row, also in the
+// slightly narrower columns of an Excel printout, and the
 // filled keys of the three rows stand one above another.
 const DRAWING = XML_DECL + '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
   + 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
@@ -89,8 +91,8 @@ export default {
     }
     const notes = [
       'Sheet widths in mm, sizes 0 to 4.',
-      'The legend text is 3 pt, below the',
-      'height of a 7 pt filled legend key.',
+      'The legend text is 3 pt. Its filled',
+      'keys are about half a line high.',
     ];
     notes.forEach((text, i) => s.set(`B${last + 3 + i}`, text, { font: 'caption' }));
     s.after('<drawing r:id="rId1"/>');

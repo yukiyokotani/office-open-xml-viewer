@@ -46,7 +46,7 @@ import {
   wordExactLineBaselineOffsetPt,
   wholeGridExtent,
   wordCharacterSpacingKeepsPunctuationCells,
-  wordJustifiedPunctuationOnDemandApplies,
+  wordPunctuationOnDemand,
 } from './layout/line-compatibility.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import { FLOAT_OVERLAP_EPS } from './layout/floats.js';
@@ -491,11 +491,11 @@ export function measureParagraph(
 
   const segments = buildSegments(paragraph.runs, {
     ...environment,
-    closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
+    closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context),
     paragraphHasRuby: context.hasRuby,
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
-    punctuationCompressionOnDemand: wordJustifiedPunctuationOnDemandApplies(
+    punctuationCompressionOnDemand: wordPunctuationOnDemand(
       { ...environment, compat: compatOf(environment) },
       paragraph.alignment,
       context.characterGrid.active && context.characterGrid.kind === 'snapToChars',

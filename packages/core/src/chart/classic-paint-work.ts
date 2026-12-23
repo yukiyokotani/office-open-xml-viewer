@@ -36,6 +36,7 @@ import { chartTextFontSizePx } from './layout.js';
 import { axisLineWidthPx } from './axis-style.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
 import { chartStockBarFillDecision } from './style-paint.js';
+import { OFFICE_LEGEND_PT } from './office-legend.js';
 
 const FILLED_LEGEND_KEY_PT = 7;
 
@@ -146,6 +147,10 @@ function classicDataMarkPaintWorkCountImpl(
       : chartTextFontSizePx(chart.legendFontSizeHpt, ptToPx) ?? 10 * ptToPx;
     if (kind === 'table') {
       return { width: Math.max(12 * ptToPx, font * 1.7), height: font };
+    }
+    if (kind === 'legend') {
+      // The widest key of office-legend.ts; its height stays below the text's.
+      return { width: Math.max(OFFICE_LEGEND_PT.dashKey * ptToPx, font), height: font };
     }
     if (role !== 'dataPointLine') {
       const side = FILLED_LEGEND_KEY_PT * ptToPx;

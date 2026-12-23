@@ -406,6 +406,8 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     punctuationCompressionPx: 0,
     /** Whether the paragraph has met a segment with on-demand capacities. */
     punctuationMarksSeen: false,
+    /** WORD_LINE_END_PUNCTUATION_OVERHANG governs the paragraph's marks. */
+    punctuationOverhangs: false,
     justifiedUnitEnd: undefined as LayoutSeg | undefined,
     /** Every item so far is Latin text whose spaces may narrow. */
     latinLineEligible: true,

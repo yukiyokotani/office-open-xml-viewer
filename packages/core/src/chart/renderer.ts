@@ -47,6 +47,7 @@ import { resolveNativeFill as resolveFill, withPatternPointScale } from '../shap
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 
 import { drawChartDisplayUnitLabels } from './shared/axis.js';
+import { drawChartTitleForLayout, officeTitleBand } from './shared/title.js';
 import { applyLinkedChartStyleRoles } from './shared/style-roles.js';
 import { dashPatternForLine } from './shared/geometry.js';
 import { MAX_CANVAS_MARKER_PAINT_COMPONENTS, MAX_CANVAS_LABEL_PAINT_COMPONENTS } from './shared/paint-limits.js';
@@ -128,6 +129,23 @@ const classicFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
   surface: renderSurfaceChart,
   surface3D: renderSurfaceChart,
 };
+
+/** Paint a classic family. A title with `<c:overlay val="1"/>` (§21.2.2.132)
+ *  takes no room and is painted last, as in PDF exports from Word. The surface
+ *  family, whose title band is unmeasured, keeps the band. */
+function paintClassicFamily(
+  family: ClassicFamilyRenderer, ctx: CanvasRenderingContext2D, chart: ChartModel, rect: ChartRect,
+  ptToPx: number, rotation: number,
+): void {
+  if (chart.titleOverlay !== true || family === renderSurfaceChart) {
+    family(ctx, chart, rect, ptToPx, rotation);
+    return;
+  }
+  family(ctx, { ...chart, title: null, titlePresent: false, titleRichRuns: null }, rect, ptToPx, rotation);
+  const { x, y, w, h } = rect;
+  const { topPad, fontPx, lines } = officeTitleBand(ctx, chart, w, h, ptToPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + topPad, fontPx, lines);
+}
 
 /** Office's default chart outline (`w="9525"`). */
 const DEFAULT_CHART_OUTLINE_WIDTH_PT = 0.75;
@@ -374,7 +392,8 @@ function renderChartImpl(
     }
 
     if (plotDispatch !== 'legacy') {
-      groupedFamilyRenderers[plotDispatch]?.(ctx, chart, rect, ptToPx, shapeRotationDeg);
+      const groupedFamily = groupedFamilyRenderers[plotDispatch];
+      if (groupedFamily) paintClassicFamily(groupedFamily, ctx, chart, rect, ptToPx, shapeRotationDeg);
       drawChartDisplayUnitLabels(ctx, chart, rect, ptToPx);
       drawChartTextBoxes(ctx, chart, rect, ptToPx);
       return;
@@ -402,7 +421,7 @@ function renderChartImpl(
     const familyRenderer = Object.hasOwn(classicFamilyRenderers, chart.chartType)
       ? classicFamilyRenderers[chart.chartType] : undefined;
     if (familyRenderer) {
-      familyRenderer(ctx, chart, rect, ptToPx, shapeRotationDeg);
+      paintClassicFamily(familyRenderer, ctx, chart, rect, ptToPx, shapeRotationDeg);
     } else {
       ctx.fillStyle = '#888';
       ctx.font = '11px sans-serif';

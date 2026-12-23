@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn series_smooth_present_and_absent() {
-        // No `<c:smooth>` → None (straight-polyline default).
+        // No `<c:smooth>` → None.
         let none =
             root_of(r#"<c:ser xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/>"#);
         assert_eq!(extract_series_smooth(none.root_element()), None);
@@ -508,6 +508,40 @@ mod tests {
         .expect("line chart parses");
         assert_eq!(model.series[0].smooth, Some(true));
         assert_eq!(model.series[1].smooth, Some(false));
+    }
+
+    #[test]
+    fn line_and_scatter_series_without_smooth_are_curves() {
+        let smooth_of = |group: &str, series: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea><c:{group}>
+                  <c:ser><c:idx val="0"/><c:order val="0"/>
+                    <c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val>{series}
+                  </c:ser>
+                </c:{group}></c:plotArea></c:chart></c:chartSpace>"#
+            );
+            parse_chart_part(
+                chart_space_of(&xml).root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses")
+            .series[0]
+                .smooth
+        };
+        for group in ["lineChart", "scatterChart"] {
+            assert_eq!(smooth_of(group, ""), Some(true), "{group}");
+            assert_eq!(
+                smooth_of(group, r#"<c:smooth val="0"/>"#),
+                Some(false),
+                "{group}"
+            );
+        }
+        for group in ["areaChart", "barChart", "line3DChart", "radarChart"] {
+            assert_eq!(smooth_of(group, ""), None, "{group}");
+        }
     }
 
     /// (a) Bar chart with the full decoration set: title (size/bold/color),
