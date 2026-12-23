@@ -622,6 +622,25 @@ export function wordGridRightIndentAdjustmentPt(
   return remainder <= epsilon || pitchPt - remainder <= epsilon ? 0 : remainder;
 }
 
+export const WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH = defineCompatibilityRule({
+  id: 'word-snap-to-chars-cells-fill-width',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'snap-to-chars-cell-width-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.6.5 gives the cell of a snapToChars grid as the Normal font size plus w:charSpace and does not say what becomes of the width that is left beside the last whole cell. In compatibility mode 15 Word shares it out: a cell is the width of the text over the number of whole cells that fit in it. That width is the one of the text column or of the content of the table cell, without the paragraph indents: with 10pt cells 468pt hold 46 of 10.17pt, also in a paragraph indented by 13 and 7.5pt or on its first line only, three columns of 146.5pt hold 14 of 10.46pt each and a 207.3pt table cell 20 of 10.37pt. In mode 14 the cell keeps its nominal width. Windows controls (162 sections, one width each from 200 to 612.35pt; Normal 10 and 10.5pt, text of 9, 10 and 10.5pt, charSpace -1024, 0, 21, 2048, 4096 and 7000; left and justified; one to three columns, indents and table cells; modes 14 and 15) follow this within 0.02pt per cell. Modes 11, 12 and an omitted one are taken with mode 14; text boxes, headers, notes and vertical text are not measured apart from one text box 300pt wide, which agrees, and follow the same rule.',
+});
+
+/** The cell of a snapToChars grid of `pitchPt` in text `widthPt` wide
+ * ({@link WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH}). */
+export function wordSnapToCharsCellPt(widthPt: number, pitchPt: number): number {
+  const cells = Math.floor(widthPt / pitchPt + 1e-9);
+  return cells >= 1 && Number.isFinite(cells) ? widthPt / cells : pitchPt;
+}
+
 export const WORD_HANGING_TAB_SAME_POSITION_PRECEDENCE = defineCompatibilityRule({
   id: 'word-hanging-tab-same-position-precedence',
   evidence: {

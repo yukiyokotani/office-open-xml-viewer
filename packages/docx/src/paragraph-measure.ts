@@ -47,6 +47,7 @@ import {
   wholeGridExtent,
   wordCharacterSpacingKeepsPunctuationCells,
   wordPunctuationOnDemand,
+  wordSnapToCharsCellPt,
 } from './layout/line-compatibility.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import { FLOAT_OVERLAP_EPS } from './layout/floats.js';
@@ -251,8 +252,11 @@ export function measureParagraph(
     readonly uniformRubyAdvancePt?: number;
   },
 ): MeasuredParagraph {
-  const grid = paragraphGrid(context);
   const compat = compatOf(environment);
+  const grid = paragraphGrid(context);
+  if (compat.snapToCharsCellsFillWidth && grid.type === 'snapToChars' && grid.characterPitchPt) {
+    grid.characterPitchPt = wordSnapToCharsCellPt(placement.availableWidthPt, grid.characterPitchPt);
+  }
   const rightGridAdjustmentPt = paragraphGridRightAdjustmentPt(
     context,
     placement.availableWidthPt,
