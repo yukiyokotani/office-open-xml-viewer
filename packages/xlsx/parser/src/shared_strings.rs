@@ -8,6 +8,7 @@ use crate::types::*;
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::is_x_ns;
 use ooxml_common::retained_package::read_zip_string;
+use ooxml_common::xstring::{decode_xstring, xstring_attr};
 
 /// Read + parse the shared string table (§18.4.9) into the dedup'd table.
 ///
@@ -63,7 +64,7 @@ pub(crate) fn parse_si_node(node: &roxmltree::Node, theme_colors: &[String]) -> 
         match child.tag_name().name() {
             "t" if is_x_ns(child.tag_name().namespace()) => {
                 if let Some(s) = child.text() {
-                    text.push_str(s);
+                    text.push_str(&decode_xstring(s));
                 }
             }
             "rPh" if is_x_ns(child.tag_name().namespace()) => {
@@ -81,7 +82,7 @@ pub(crate) fn parse_si_node(node: &roxmltree::Node, theme_colors: &[String]) -> 
                 for rc in child.children() {
                     if rc.tag_name().name() == "t" {
                         if let Some(s) = rc.text() {
-                            rph_text.push_str(s);
+                            rph_text.push_str(&decode_xstring(s));
                         }
                     }
                 }
@@ -113,7 +114,7 @@ pub(crate) fn parse_si_node(node: &roxmltree::Node, theme_colors: &[String]) -> 
                     match rc.tag_name().name() {
                         "t" => {
                             if let Some(s) = rc.text() {
-                                run_text.push_str(s);
+                                run_text.push_str(&decode_xstring(s));
                             }
                         }
                         "rPr" => {
@@ -151,7 +152,7 @@ pub(crate) fn parse_si_node(node: &roxmltree::Node, theme_colors: &[String]) -> 
                                         f.authored_color = Some(styles::authored_color_key(&rp));
                                     }
                                     "rFont" | "name" => {
-                                        f.name = rp.attribute("val").map(|s| s.to_string());
+                                        f.name = xstring_attr(rp, "val");
                                     }
                                     // Parsed as on a style font (styles.rs).
                                     "charset" => {

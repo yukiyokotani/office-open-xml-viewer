@@ -4,6 +4,7 @@ use crate::types::*;
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::is_x_ns;
 use ooxml_common::retained_package::FormatPackage;
+use ooxml_common::xstring::xstring_attr;
 
 /// Resolve the workbook's default font (family, point size, and style): the
 /// first `<fonts>` entry. Returns `(None, None)` if `xl/styles.xml` is missing
@@ -41,7 +42,7 @@ fn parse_default_font(doc: &roxmltree::Document) -> DefaultFont {
             let mut data = DefaultFontData::default();
             for child in font_node.children() {
                 match child.tag_name().name() {
-                    "name" => name = child.attribute("val").map(|s| s.to_string()),
+                    "name" => name = xstring_attr(child, "val"),
                     "sz" => sz = child.attribute("val").and_then(|s| s.parse().ok()),
                     "b" => bold = parse_st_on_off(&child),
                     "i" => italic = parse_st_on_off(&child),
@@ -238,7 +239,7 @@ pub(crate) fn parse_dxf(dxf_node: roxmltree::Node, theme_colors: &[String]) -> D
                             }
                         }
                         "name" => {
-                            f.name = fc.attribute("val").map(|s| s.to_string());
+                            f.name = xstring_attr(fc, "val");
                         }
                         "scheme" => {
                             f.scheme = fc
@@ -322,7 +323,7 @@ pub(crate) fn parse_dxf(dxf_node: roxmltree::Node, theme_colors: &[String]) -> D
                     .attribute("numFmtId")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
-                let format_code = child.attribute("formatCode").unwrap_or("").to_string();
+                let format_code = xstring_attr(child, "formatCode").unwrap_or_default();
                 d.num_fmt = Some(NumFmt {
                     num_fmt_id,
                     format_code,
@@ -348,7 +349,7 @@ pub(crate) fn parse_num_fmts(doc: &roxmltree::Document) -> Vec<NumFmt> {
                     .attribute("numFmtId")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
-                let format_code = child.attribute("formatCode").unwrap_or("").to_string();
+                let format_code = xstring_attr(child, "formatCode").unwrap_or_default();
                 fmts.push(NumFmt {
                     num_fmt_id,
                     format_code,
@@ -413,7 +414,7 @@ pub(crate) fn parse_fonts(doc: &roxmltree::Document, theme_colors: &[String]) ->
                             }
                         }
                         "name" => {
-                            f.name = child.attribute("val").map(|s| s.to_string());
+                            f.name = xstring_attr(child, "val");
                         }
                         "scheme" => {
                             f.scheme = child
