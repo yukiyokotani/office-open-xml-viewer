@@ -192,6 +192,7 @@ import {
   wordTextBoxVisibleAnchorExtentPt,
   wordGridPictureLineOriginPt,
   wordFrameAuthoredWidthPt,
+  wordWrappingFloatPageRisePt,
 } from './anchor-compatibility.js';
 import {
   wordRunVerticalAlignRaisePt,
@@ -6943,6 +6944,11 @@ function acquireAnchorOccurrence(
     const liftPt = options.hostAnchorLiftsPt?.get(occurrenceId);
     if (liftPt !== undefined && liftPt !== 0) translateAnchor({ xPt: 0, yPt: -liftPt });
     const page = anchorFrames?.page;
+    if (page && !coordinateSpace && options.anchorCellBounds === undefined && options.source.story === 'body'
+      && compatOf(options.environment).wrappingFloatsStayOnPage) {
+      const risePt = wordWrappingFloatPageRisePt(placedResult.geometry, page);
+      if (risePt > 0) translateAnchor({ xPt: 0, yPt: -risePt });
+    }
     const wrapped = placedResult.geometry.wrapBounds !== null && placedResult.geometry.wrap.kind !== 'none';
     const moves = wrapped ? options.anchorReflowMoves : undefined;
     const held = moves?.held.get(occurrenceId);

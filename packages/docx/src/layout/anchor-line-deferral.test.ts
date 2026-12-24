@@ -18,6 +18,7 @@ import {
   serializeAnchorInput,
   type PageAnchorInputEvent,
 } from './anchor-line-deferral.js';
+import { wordWrappingFloatPageRisePt } from './anchor-compatibility.js';
 import type { DocumentLayout, LayoutPage } from './types.js';
 
 // Every anchor-solver pass, counted at the solver's convergence boundary.
@@ -775,6 +776,57 @@ describe('WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL', () => {
     }, 2, 15, 24));
     expect(pictures(result).get(0)).toEqual([{ page: 1, xPt: 72, yPt: 73 }]);
     expect(lines(result).get('P001')).toMatchObject({ page: 2, xPt: 72 });
+  });
+});
+
+describe('WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE', () => {
+  // Word mode 14 controls on a 792pt page with 72pt margins; the pictures here
+  // are 200pt wide at the left margin and the anchor line tops at 648pt.
+  const anchored = (anchor: Anchor, mode = 14) =>
+    layout(docx(27, { 24: { anchors: [anchor] } }, 1, mode));
+  const topOf = (result: DocumentLayout) => pictures(result).get(24)!.map(({ page, yPt }) => [page, yPt]);
+
+  it('ends a drawing that would cross the page bottom at the page bottom', () => {
+    for (const wrap of ['square', 'tight'] as const) {
+      expect(topOf(anchored({ wrap, relativeFrom: 'paragraph' })), wrap).toEqual([[1, 492]]);
+    }
+    expect(topOf(anchored({ wrap: 'square', relativeFrom: 'margin', yPt: 500 }))).toEqual([[1, 492]]);
+    expect(topOf(anchored({ wrap: 'square', relativeFrom: 'page', yPt: 600 }))).toEqual([[1, 492]]);
+    expect(topOf(anchored({ wrap: 'topAndBottom', relativeFrom: 'paragraph', yPt: 200, heightPt: 60 })))
+      .toEqual([[1, 732]]);
+  });
+
+  it('wraps the earlier lines around the raised drawing and keeps the anchor line on the page', () => {
+    for (const relativeFrom of ['paragraph', 'margin'] as const) {
+      const placed = lines(anchored({ wrap: 'square', relativeFrom, yPt: relativeFrom === 'margin' ? 500 : 0 }));
+      expect(placed.get('P017'), relativeFrom).toMatchObject({ page: 1, yPt: 480 });
+      expect(placed.get('P024'), relativeFrom).toMatchObject({ page: 1, yPt: 648 });
+    }
+  });
+
+  it('does not raise a drawing above the page top', () => {
+    expect(topOf(anchored({ wrap: 'square', relativeFrom: 'paragraph', heightPt: 850 }))).toEqual([[1, 0]]);
+  });
+
+  it('keeps a drawing that crosses the bottom margin only', () => {
+    expect(topOf(anchored({ wrap: 'square', relativeFrom: 'paragraph', heightPt: 100 }))).toEqual([[1, 648]]);
+  });
+
+  it('leaves page- and margin-relative drawings where they are in mode 15', () => {
+    expect(topOf(anchored({ wrap: 'square', relativeFrom: 'page', yPt: 600 }, 15))).toEqual([[1, 600]]);
+  });
+
+  it('never moves a drawing without wrapping', () => {
+    const geometry = {
+      objectFrame: { xPt: 72, yPt: 648, widthPt: 200, heightPt: 300 },
+      parentEffectExtent: { topPt: 0, rightPt: 0, bottomPt: 0, leftPt: 0 },
+    };
+    const page = { yPt: 0, heightPt: 792 };
+    const rise = (kind: 'none' | 'square') => wordWrappingFloatPageRisePt(
+      { ...geometry, wrap: { kind } } as Parameters<typeof wordWrappingFloatPageRisePt>[0], page,
+    );
+    expect(rise('none')).toBe(0);
+    expect(rise('square')).toBe(156);
   });
 });
 

@@ -1,5 +1,5 @@
 import { noteNumberingSource } from './final-view-source.js';
-import { wordParagraphFrameGeometry } from './anchor-compatibility.js';
+import { wordParagraphFrameGeometry, wordWrappingFloatPageRisePt } from './anchor-compatibility.js';
 import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
   attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
@@ -3760,7 +3760,12 @@ function prescanBodyPageAnchors(
       : result;
     const resolvedWrapBounds = retainedResult.geometry.wrapBounds;
     const wrapped = resolvedWrapBounds !== null && retainedResult.geometry.wrap.kind !== 'none';
-    const { move, pin } = verticalSpace === undefined ? { move: null } : placeAmongObstacles(anchor, {
+    const { move, pin } = verticalSpace === undefined ? {
+      move: state.layoutSettings.compat.wrappingFloatsStayOnPage
+        && anchor.paragraphSource.story === 'body' && !isPageObjectSource(anchor.paragraphSource)
+        ? { xPt: 0, yPt: -wordWrappingFloatPageRisePt(retainedResult.geometry, frames.page) }
+        : null,
+    } : placeAmongObstacles(anchor, {
       rect: retainedResult.geometry.objectFrame,
       exclusionBounds: resolvedWrapBounds ?? retainedResult.geometry.objectFrame,
       horizontalOwnership: anchorAxisOwnership(retainedResult, 'horizontal'),
