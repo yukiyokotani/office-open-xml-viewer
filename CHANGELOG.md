@@ -248,11 +248,11 @@ upgrading.
   faster: in a test workbook with 120 charts it takes about 0.5 instead of
   2.2 seconds (#2138, #2509, #2729).
 - **Excel cells:** painting a sheet builds each cell font once, measures fewer
-  numbers and skips the right-to-left pass for texts that do not need it. In a
-  generated sheet with 120,000 cells, painting takes about 15% less time, and
-  opening takes as long as before. Over nine workbooks, opening uses about a
-  third less processor time on average. Some sheets with charts take about 10%
-  longer to repaint after a zoom (#2987).
+  numbers and skips the right-to-left pass for texts that do not need it
+  (#2987). In a generated sheet with 120,000 cells, painting takes about 15%
+  less time, and opening takes as long as before. Over nine workbooks, opening
+  uses about a third less processor time on average. Some sheets with charts
+  take about 10% longer to repaint after a zoom.
 - **Measuring with the drawn fonts:** without the built-in font metrics (see
   Changed), documents need more text measurements. To limit them, the text of
   slides, charts and Word documents is measured in whole runs instead of single
