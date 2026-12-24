@@ -479,6 +479,37 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(refused(wide(20_000))).toEqual([true]);
   });
 
+  it('holds the numbers of one block at a time', () => {
+    // 30 blocks of overlapping ranges, each below the one before, their priorities mixed.
+    const value = (r: number) => (r * 7919) % 1009;
+    const { worksheet } = sheet(300, (r) => [value(r)], []);
+    const range = (b: number) => [{ top: b + 1, left: 1, bottom: 300, right: 1 }];
+    const rules = (b: number): CfRule[] => [
+      { type: 'top10', top: true, percent: false, rank: 3, dxfId: 0, priority: (b * 13) % 30 },
+      { type: 'colorScale', stops: ['min', 'max', 'num'].map((kind) => ({ kind, value: kind === 'num' ? 'SUM($A$1:$A$9)' : null, color: '#111111' })), priority: 30 + (b * 7) % 30 },
+      { type: 'aboveAverage', aboveAverage: true, dxfId: 0, priority: 60 + (b * 11) % 30 },
+    ];
+    let reads = 0;
+    const order: number[] = [];
+    worksheet.conditionalFormats = Array.from({ length: 30 }, (_, b) => ({ sqref: range(b), rules: rules(b) }));
+    // The rows are gone through once for each block, and its rules follow before the next time.
+    const { sort } = Array.prototype;
+    const rows = worksheet.rows;
+    Object.defineProperty(worksheet, 'rows', { get() { reads++; return rows; } });
+    Array.prototype.sort = function (compare) { if (this.length > 200) order.push(reads); return sort.call(this, compare); };
+    let compiled;
+    try { compiled = compileCf(worksheet, new Map(rows.map((row) => [`${row.index}:1`, row.cells[0]!])), DXFS).compiled; } finally { Array.prototype.sort = sort; }
+    expect(order).toEqual(Array.from({ length: 30 }, (_, b) => order[0]! + b));
+    expect(reads).toBe(order.at(-1));
+    for (const { rule, sqref, top10Threshold, scaleStops, avgValue } of compiled) {
+      const own = Array.from({ length: 301 - sqref[0]!.top }, (_, i) => value(sqref[0]!.top + i)).sort((a, b) => b - a);
+      const first = Array.from({ length: 9 }, (_, i) => value(i + 1)).reduce((a, b) => a + b);
+      if (rule.type === 'top10') expect(top10Threshold).toBe(own[2]);
+      else if (rule.type === 'colorScale') expect(scaleStops).toEqual([own.at(-1), own[0], first]);
+      else expect(avgValue).toBeCloseTo(own.reduce((a, b) => a + b) / own.length, 9);
+    }
+  });
+
   it('charges the numbers that ROW writes out', () => {
     const node = (formula: string) => refused(sheet(5000, orders, [formula], {}, [BOLD]))[0];
     expect(node('INDEX(ROW($A$1:$A$500000),$D2+1)=0')).toBe(true);
