@@ -679,7 +679,9 @@ function activeBlockEndPt(state: BodyPaginationState): number {
   const isLastColumn = populationOrder.at(-1) === state.flow.columnIndex;
   return state.balanceTargetPt === null || isLastColumn
     ? region.blockEndPt
-    : Math.min(region.blockEndPt, region.blockStartPt + state.balanceTargetPt);
+    // WORD_BALANCE_BESIDE_NOTES: the target measures the section's own content.
+    // Every reader takes the note area off this end, so it is added here.
+    : Math.min(region.blockEndPt, region.blockStartPt + state.balanceTargetPt + state.footnoteReservePt);
 }
 
 function acquisitionLocation(state: BodyPaginationState): BodyAcquisitionLocation {
@@ -757,8 +759,15 @@ function transitionFactory(
         blockStartPt: page.accumulator.sectionRegions[0]!.blockStartPt,
         blockEndPt: prior.blockEndPt,
       });
-      const constrainedPrior = event.placement === 'same-page-block'
-        ? Object.freeze({ ...prior, blockEndPt: flow.regionStartBlockPt })
+      // The section starts below every column of the page (§17.18.77): below
+      // the sections before a nextColumn one too, whose columns stand beside it.
+      const endAtStart = (region: PageSectionRegionInput): PageSectionRegionInput => (
+        region.blockEndPt > flow.regionStartBlockPt
+          ? Object.freeze({ ...region, blockEndPt: flow.regionStartBlockPt }) : region
+      );
+      const startsBelow = event.placement === 'same-page-block';
+      const constrainedPrior = startsBelow
+        ? endAtStart(prior)
         : (() => {
             const outgoingColumnIndexes = event.outgoingColumnSubset;
             if (!outgoingColumnIndexes || outgoingColumnIndexes.length === 0) {
@@ -778,7 +787,7 @@ function transitionFactory(
             });
           })();
       const constrainedRegions = Object.freeze([
-        ...priorRegions.slice(0, -1),
+        ...(startsBelow ? priorRegions.slice(0, -1).map(endAtStart) : priorRegions.slice(0, -1)),
         constrainedPrior,
       ]);
       return Object.freeze({
@@ -9102,8 +9111,7 @@ function* paginateBodyWithColumnBalancingSteps(
     if (terminal && region && region.flowDomainIds.length > 1) {
       const nextPlan = new Map(plan);
       nextPlan.set(region.sectionOccurrenceId, Object.freeze({ pageIndex: terminal.pageIndex,
-        targetPt: exactRetainedColumnBalanceTarget(input, pass.allocations,
-          pass.footnoteReserveByPage, terminal, region),
+        targetPt: exactRetainedColumnBalanceTarget(input, pass.allocations, terminal, region),
       }));
       const anchorPlan = pageAnchorDestinationPlan(pass.layout);
       const scoped = pageScopedFloorProofPasses.has(pass);
@@ -9128,11 +9136,13 @@ function continuousBalanceTarget(
     boundary.incomingSectionOccurrenceId,
   );
   if (baseline === null || baseline.outgoing.flowDomainIds.length < 2) return null;
+  // WORD_NEXT_COLUMN_SECTION_UNBALANCED: a nextColumn section that holds only
+  // the columns left beside the section before it.
+  if (baseline.outgoing.flowDomainIds.length < baseline.outgoing.section.columns.length) return null;
   const pageIndex = baseline.page.pageIndex;
   const targetPt = exactRetainedColumnBalanceTarget(
     input,
     pass.allocations,
-    pass.footnoteReserveByPage,
     baseline.page,
     baseline.outgoing,
   );

@@ -50,11 +50,13 @@ export type NativeRoutePrimaryAdmission = (
  * size (Firefox, near 2000 px) halves it through the linear-scale check. */
 const STRUT_EM = 2 * PROBE_EM;
 
-function newProbeContext(owner?: Document | null): CanvasFontBoxProbeContext | null {
+/** A generic keyword resolves by content language (CSS Fonts 4 §5.1), and an
+ * OffscreenCanvas of a document takes the language of its root element. A
+ * detached canvas and a worker have none: the realm that lays out measures
+ * text with one of these, so every probe here does. */
+function newProbeContext(owner = typeof document === 'undefined' ? null : document): CanvasFontBoxProbeContext | null {
   if (owner) return owner.createElement('canvas').getContext('2d');
-  return typeof OffscreenCanvas !== 'undefined'
-    ? new OffscreenCanvas(1, 1).getContext('2d')
-    : typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null;
+  return typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(1, 1).getContext('2d') : null;
 }
 
 /** The sentinel geometry is a design contract: verify that this realm loaded
@@ -88,7 +90,7 @@ function primaryIndex(
 ): number | undefined {
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]!;
-    // A generic keyword always resolves; callers decline it unprobed.
+    // A generic keyword always resolves.
     if (entry.generic) return index;
     const key = entry.text;
     let available = memo.get(key);
@@ -107,9 +109,11 @@ function primaryIndex(
 }
 
 /** First available family of a route in this realm, or undefined when the
- * route cannot be judged: a generic keyword (an unnamed face), or a registered
- * FontFace at or before it (an application or web resource whose unicode-range
- * coverage, not installation, decides which clusters it draws). */
+ * route cannot be judged: a registered FontFace at or before it (an
+ * application or web resource whose unicode-range coverage, not installation,
+ * decides which clusters it draws). A generic keyword is judged as a family:
+ * its face depends on the language, and text it draws never takes a Canvas
+ * language (see {@link newProbeContext} and the named-family oracle below). */
 function identifiedPrimary(
   context: CanvasFontBoxProbeContext,
   entries: readonly FamilyEntry[],
@@ -117,7 +121,7 @@ function identifiedPrimary(
   memo: Map<string, boolean>,
 ): number | undefined {
   const index = primaryIndex(context, entries, memo);
-  if (index === undefined || entries[index]!.generic) return undefined;
+  if (index === undefined) return undefined;
   for (let entry = 0; entry <= index; entry += 1) {
     if (registered.has(entries[entry]!.name.toLowerCase())) return undefined;
   }
@@ -194,6 +198,8 @@ export function measureNativeRouteNormalLines(
   for (let attempt = 0; attempt < LINEAR_PROBE_ATTEMPTS && pending.length > 0; attempt += 1) {
     const host = owner.createElement('div');
     host.style.cssText = 'all:initial;position:fixed;visibility:hidden;contain:strict;';
+    // No language, as the probe contexts have (generic keywords).
+    host.lang = '';
     if (typeof host.attachShadow !== 'function') return results;
     const root = host.attachShadow({ mode: 'closed' });
     const struts = pending.map((item) => [item.em, item.em / 2].map((em) => {
