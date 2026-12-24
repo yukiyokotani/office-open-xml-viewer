@@ -4,7 +4,7 @@ import {
   type SpreadsheetCellRichLine,
 } from '../spreadsheet-cell.js';
 import {
-  type CjkLang, crispOffset, PT_TO_PX, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable,
+  type CjkLang, crispOffset, PT_TO_PX, hexToRgba,
   isSymbolFontFamily,
 } from '@silurus/ooxml-core';
 import type {
@@ -19,7 +19,6 @@ import {
 import { fitGeneralNumber, type FormattedCell } from '../number-format.js';
 import { symbolPaint, type SymbolPaint } from '../symbol-paint.js';
 import { computeLineVisualOrder, resolveCellBidi } from '../bidi-line.js';
-import { drawStackedVerticalChar } from '../vertical-text.js';
 import { COLUMN_PADDING_PX } from '../internal/grid-metrics.js';
 import type { RenderContext } from './context.js';
 import {
@@ -165,6 +164,14 @@ export function paintedSlots(runs: readonly Run[], baseFont: CellFont): { text: 
     const font = applyRunFont(baseFont, run);
     return ((run as SymbolRun).slots ?? [...run.text]).map((text) => ({ text, font }));
   });
+}
+
+/** {@link paintedSlots} of a plain value, in its painted font and colour. */
+export function plainSlots(
+  text: string, painted: CellPaint, color: string | null | undefined,
+): { text: string; font: CellFont }[] {
+  const font = { ...painted.font, color: color ?? null };
+  return [...text].map((ch) => ({ text: painted.paint(ch), font }));
 }
 
 /** Width of the authored code points `start .. start + [...text].length` of
@@ -1122,45 +1129,4 @@ export function drawWrappedRichText(
     drawResolvedRichLine(ctx, line.segments, xx, yy, 'top', cs, dpr, { fontColor: opts.fontColor, needBidi, baseRtl }, cjkFallback);
     yy += vMetricPx(line.maxFontSize, cs, 1.2);
   }
-}
-
-/**
- * Stacked text (`textRotation="255"`, §18.8.1) of a value painted as runs
- * (symbolRichRuns): one slot per authored code point, each painted in its
- * run's font and colour, its height the compact 1.1 em slot of that font
- * (as the plain stacked path and stackedRunsHeight), with the same UAX #50
- * orientation as the plain stacked path.
- */
-export function drawStackedRichRuns(
-  ctx: CanvasRenderingContext2D, runs: readonly Run[], baseFont: CellFont,
-  centerX: number, cy: number, cellH: number, alignV: string, paddingY: number,
-  cs: number, fontColor: string | null | undefined, cjkFallback?: CjkLang,
-): void {
-  const slots = paintedSlots(runs, baseFont);
-  const totalH = stackedRunsHeight(slots, cs);
-  let charY = alignV === 'top' ? cy + paddingY
-    : alignV === 'center' ? cy + (cellH - totalH) / 2
-    : cy + cellH - totalH - paddingY;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  let current: CellFont | undefined;
-  for (const { text: ch, font } of slots) {
-    if (font !== current) {
-      current = font;
-      ctx.font = buildFont(ctx, font, cs, cjkFallback, ch);
-      const color = fontColor ?? font.color;
-      ctx.fillStyle = color ? hexToRgba(color) : '#000000';
-    }
-    const charH = vMetricPx(font.size, cs, 1.1);
-    const cp = ch.codePointAt(0) ?? 0;
-    const vertCapable = verticalTrLongMark(cp) && verticalVertGlyphReachable(ctx, cp);
-    drawStackedVerticalChar(ctx, ch, centerX, charY, charH, vertCapable,
-      (value, x, y) => ctx.fillText(value, x, y));
-    charY += charH;
-  }
-}
-
-/** Total height of stacked slots, each the 1.1 em slot of its own font. */
-export function stackedRunsHeight(slots: readonly { font: CellFont }[], cs: number): number {
-  return slots.reduce((sum, slot) => sum + vMetricPx(slot.font.size, cs, 1.1), 0);
 }
