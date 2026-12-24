@@ -385,11 +385,10 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** The line's extents are those of its tabs only
      * (WORD_TAB_BESIDE_TEXT_LINE_HEIGHT). */
     lineTabMetrics: false,
-    /** Largest size (px) of the spaces that alone make the line's
-     * extents, else 0 (WORD_SPACE_LINE_HEIGHT). */
-    lineSpacePx: 0,
-    /** Largest size (px) of the line's other text. */
-    lineTextPx: 0,
+    /** The line's extents are those of its spaces only (WORD_SPACE_LINE_HEIGHT). */
+    lineSpaceMetrics: false,
+    /** The line holds text other than spaces. */
+    lineHasText: false,
     lineAscent: 0,
     lineDescent: 0,
     /** Largest descent of the line's items before the zero floor (a vertical

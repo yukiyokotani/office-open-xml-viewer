@@ -51,12 +51,6 @@ describe('an ideographic space on a line', () => {
     expect(heightPt([text(words)])).toBeCloseTo(heightPt([text(words.replace('\u3000', ' '))]), 6);
   });
 
-  it('keeps its own line height without other text of its size', () => {
-    expect(heightPt([text('\u3000')])).toBeCloseTo(15.6, 6);
-    expect(heightPt([text('ab', 8), text('\u3000')])).toBeCloseTo(15.6, 6);
-    expect(heightPt([text('\u3000'), text('ab', 8)])).toBeCloseTo(15.6, 6);
-  });
-
   it('leaves the line of East Asian text as it is', () => {
     expect(heightPt([text('\u6f22\u3000ab')])).toBeCloseTo(15.6, 6);
     expect(heightPt([text('ab\u3000'), text('\u6f22')])).toBeCloseTo(15.6, 6);
@@ -64,8 +58,8 @@ describe('an ideographic space on a line', () => {
 });
 
 describe.each([['U+0020', ' '], ['U+2002', '\u2002'], ['U+3000', '\u3000']])('a run of %s beside text', (_name, space) => {
-  it('adds nothing', () => {
-    const gap = text(space);
+  it.each([12, 24])('adds nothing at %spt', (size) => {
+    const gap = text(space, size);
     for (const runs of [[gap, text('ab')], [text('ab'), gap, text('cd')], [text('ab'), gap]]) {
       expect(heightPt(runs)).toBeCloseTo(13.8, 6);
     }
@@ -76,7 +70,7 @@ describe.each([['U+0020', ' '], ['U+2002', '\u2002'], ['U+3000', '\u3000']])('a 
       const moved = (value: string) => text(value, 12, position);
       const alone = heightPt([moved('ab')]);
       expect(heightPt([moved('ab'), text(space), moved('cd')])).toBeCloseTo(alone, 6);
-      expect(heightPt([moved('ab'), text(space)])).toBeCloseTo(alone, 6);
+      expect(heightPt([moved('ab'), text(space, 24)])).toBeCloseTo(alone, 6);
       expect(heightPt([moved('ab'), text('x'), moved('cd')])).toBeGreaterThan(alone + 1);
     }
   });
@@ -89,6 +83,19 @@ describe.each([['U+0020', ' '], ['U+2002', '\u2002'], ['U+3000', '\u3000']])('a 
   });
 });
 
+describe('a line of spaces alone', () => {
+  it.each([' ', '\u2002', '\u3000', ' \u3000', ' \t'])('has the height of its paragraph mark: %j', (value) => {
+    for (const size of [8, 24]) expect(heightPt([text(value, size)])).toBeCloseTo(13.8, 6);
+    expect(heightPt([text(value, 24, 6)])).toBeCloseTo(13.8, 6);
+  });
+
+  it('has the height of the manual break that ends it', () => {
+    const lineBreak = { type: 'break', breakType: 'line', fontFacts: { fontSize: 12, fontFamily: 'Latin Face' } } as unknown as Run;
+    expect(heightPt([text('ab'), lineBreak, text(' ', 24), lineBreak, text('cd')])).toBeCloseTo(3 * 13.8, 6);
+  });
+});
+
 it('counts a no-break space as a letter', () => {
+  expect(heightPt([text('\u00a0', 24)])).toBeCloseTo(27.6, 6);
   expect(heightPt([text('ab'), text('\u00a0', 24), text('cd')])).toBeCloseTo(27.6, 6);
 });

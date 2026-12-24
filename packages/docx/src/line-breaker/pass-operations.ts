@@ -498,8 +498,8 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
 function resetLineExtents({ breakerState }: PassOperationState): void {
   breakerState.lineAnchorMetrics = false;
   breakerState.lineTabMetrics = false;
-  breakerState.lineSpacePx = 0;
-  breakerState.lineTextPx = 0;
+  breakerState.lineSpaceMetrics = false;
+  breakerState.lineHasText = false;
   breakerState.lineHeight = 0;
   breakerState.lineAscent = 0;
   breakerState.lineDescent = 0;
@@ -2212,7 +2212,7 @@ function positionMovesLineBox(s: LayoutTextSeg): boolean {
 }
 const LINE_SPACES_RE = /^[ \u2002\u3000]+$/u;
 /** Spaces alone (WORD_SPACE_LINE_HEIGHT). */
-function isLineSpace(s: LayoutTextSeg): boolean {
+export function isLineSpace(s: LayoutTextSeg): boolean {
   return LINE_SPACES_RE.test(s.text) && !rubyCellOf(s) && s.textLayoutService?.libreOfficeLineBoxes !== true;
 }
 /** Tabs and spaces take no part in the position that the items of a line share. */
@@ -2250,25 +2250,20 @@ function addLineMetrics(
       discardLineBoxes(operationState);
     }
   }
-  // WORD_SPACE_LINE_HEIGHT: beside other text of its size or larger, before
-  // or after it, a space adds nothing.
+  // WORD_SPACE_LINE_HEIGHT: beside other text, before or after it, a space
+  // adds nothing.
   if ('isTab' in s) {
     // A tab makes the line alone or not at all (above).
   } else if (!('text' in s) || rubyCellOf(s)) {
-    breakerState.lineSpacePx = 0;
+    breakerState.lineSpaceMetrics = false;
   } else if (s.text !== '' && s.textLayoutService?.libreOfficeLineBoxes !== true) {
-    const sizePx = effectiveFontPx(s);
     if (isLineSpace(s)) {
-      if (sizePx <= breakerState.lineTextPx) return;
-      if (breakerState.lineHeight === 0 || breakerState.lineSpacePx > 0) {
-        breakerState.lineSpacePx = Math.max(breakerState.lineSpacePx, sizePx);
-      }
+      if (breakerState.lineHasText) return;
+      if (breakerState.lineHeight === 0) breakerState.lineSpaceMetrics = true;
     } else {
-      if (breakerState.lineSpacePx > 0 && breakerState.lineSpacePx <= sizePx) {
-        discardLineBoxes(operationState);
-      }
-      breakerState.lineSpacePx = 0;
-      breakerState.lineTextPx = Math.max(breakerState.lineTextPx, sizePx);
+      if (breakerState.lineSpaceMetrics) discardLineBoxes(operationState);
+      breakerState.lineSpaceMetrics = false;
+      breakerState.lineHasText = true;
     }
   }
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
@@ -2377,7 +2372,8 @@ function addLineMetrics(
     breakerState.lineGridCountSingle = segGridCount;
 }
 
-/** A tab sizes a line with other content by its em box only (the content's
+/** WORD_SPACE_LINE_HEIGHT, too: spaces before a manual break.
+ * A tab sizes a line with other content by its em box only (the content's
  * face decides the line). A line of tabs alone has no other content: replace
  * the em boxes with the box of a character of each run (§17.3.1.33), which
  * WORD_TAB_ONLY_LINE_MARK_HEIGHT gives a wrapped line, or of the run of the
@@ -2394,20 +2390,26 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   const { breakerState } = operationState;
   const { currentLine, lines, physicalLineIndex } = breakerState;
   const tabs: LayoutTabSeg[] = [];
+  let spaces = false;
   let fragment: readonly LayoutSeg[] | undefined = currentLine;
   for (let index = lines.length; fragment !== undefined;) {
     for (const s of fragment) {
       if ('text' in s && s.floatingAnchor === true) continue;
+      // A manual break sizes a line of spaces too (WORD_SPACE_LINE_HEIGHT).
+      if (breakerState.breakCharacter && 'text' in s && s.listLabel === undefined && isLineSpace(s)) {
+        spaces = true;
+        continue;
+      }
       if (!('isTab' in s) || !(s.runCharacter || breakerState.breakCharacter) || s.listLabel !== undefined) return undefined;
       tabs.push(s);
     }
     index -= 1;
     fragment = lines[index]?.physicalLineIndex === physicalLineIndex ? lines[index]!.segments : undefined;
   }
-  if (tabs.length === 0) return undefined;
+  if (tabs.length === 0 && !spaces) return undefined;
   const { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian, lineTabMetrics, lineUnmovedAscent, lineUnmovedDescent } = breakerState;
+    lineEastAsian, lineTabMetrics, lineSpaceMetrics, lineHasText, lineUnmovedAscent, lineUnmovedDescent } = breakerState;
   breakerState.lineHeight = breakerState.lineAscent = breakerState.lineDescent = 0;
   breakerState.lineSignedAscent = breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
   breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = 0;
@@ -2422,7 +2424,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   }
   return { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian, lineTabMetrics, lineUnmovedAscent, lineUnmovedDescent };
+    lineEastAsian, lineTabMetrics, lineSpaceMetrics, lineHasText, lineUnmovedAscent, lineUnmovedDescent };
 }
 
 /** Admit a metric-only picture-bullet marker that takes no width or segment
