@@ -681,6 +681,22 @@ describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
     }
   });
 
+  it('narrows no cell of an aligned tab that reaches past the right indent', () => {
+    // The line ends at the text margin there, so a last line stays as it is.
+    const text = '甲乙 丙丁戊己 庚辛壬癸子丑寅卯辰巳）';
+    for (const alignment of ['right', 'center', 'decimal']) {
+      for (const overPt of [1, 3, 9]) {
+        const node = layout(paragraph(run12('一') + '<w:r><w:tab/></w:r>' + run12(text), {
+          bandPt: 12 + naturalPt(text) - overPt, pPr: `<w:tabs><w:tab w:val="${alignment}" w:pos="1200"/></w:tabs>`,
+        }), '', settings())[0]!.layers.body.find((item) => item.kind === 'paragraph');
+        if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+        expect(node.lines).toHaveLength(1);
+        const pieces = node.lines[0]!.placements.flatMap((piece) => piece.kind === 'text' ? [[piece.text, piece.origin.xPt]] : []);
+        expect(pieces, `${alignment} ${overPt}`).toEqual([['一', 72], ['甲乙', 84], [' ', 108], ['丙丁戊己', 114], [' ', 162], ['庚辛壬癸子丑寅卯辰巳）', 168]]);
+      }
+    }
+  });
+
   // Hanging or not, the overflow, and Word's x of 丙, of the second U+0020 and
   // of 己.
   it.each([

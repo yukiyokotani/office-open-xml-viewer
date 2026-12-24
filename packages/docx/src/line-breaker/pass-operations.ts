@@ -571,6 +571,8 @@ function openPhysicalLine(operationState: PassOperationState): void {
   if (breakerState.lines.length > 0) breakerState.physicalLineIndex += 1;
 }
 
+const isMarginAllocatedTab = (segment: LayoutSeg): boolean => 'isTab' in segment && segment.marginAllocation === true;
+
 /** Width between the paragraph's trailing indent and the text margin (zero
  * when a negative indent already reaches past the margin). */
 function marginExtensionWidth({ marginRightPx, maxWidth }: PassOperationState): number {
@@ -1460,7 +1462,9 @@ function settleJustifiedShares(operationState: PassOperationState): boolean {
   const model = lineGapModel(currentLine.map((item) => gapSegment(operationState, item)), undefined, false);
   const { capacity, gaps } = onDemandLineFacts(currentLine, scale, characterGrid);
   const spaces = model.S - gaps;
-  const overflow = model.visibleWidthPx - availW();
+  // The band of a margin-allocated tab cell ends at the margin.
+  const overflow = model.visibleWidthPx - availW()
+    - (currentLine.some(isMarginAllocatedTab) ? breakerState.lineMarginExtension : 0);
   const admittedPx = Math.max(breakerState.justifiedCompressionPx, breakerState.punctuationCompressionPx);
   breakerState.justifiedCompressionPx = 0;
   if (!(overflow > 0)) return true;
@@ -1776,7 +1780,7 @@ export function performFlush(
     ...(breakerState.lineTabExtension > 0
       ? { marginExtension: Math.max(0, breakerState.currentWidth + (breakerState.isFirst ? firstIndent : 0)
         - trailingSpaceSuffixWidth(breakerState.currentLine, operationState) - breakerState.lineMaxWidth) }
-      : breakerState.currentLine.some((segment) => 'isTab' in segment && segment.marginAllocation)
+      : breakerState.currentLine.some(isMarginAllocatedTab)
         ? { marginExtension: breakerState.lineMarginExtension } : {}),
     topY: wrapCtx ? breakerState.currentLineTopY : undefined,
     ...(breakerState.lineWrapAffected ? { wrapAffected: true as const } : {}),
