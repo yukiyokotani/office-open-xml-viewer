@@ -33,6 +33,11 @@ function measureContext(): CanvasRenderingContext2D {
 function largeSourceNote(paragraphs: number) {
   const model = noteContinuationModel();
   model.section.pageHeight = 60;
+  // The 40pt page must hold the reference line and one note line: a note that
+  // does not fit takes the overflow recovery, which shares one acquisition.
+  const reference = (model.body[0] as DocParagraph).runs[0]!;
+  if (reference.type !== 'text') throw new Error('Expected text fixture');
+  reference.fontSize *= 0.65;
   const content = model.footnotes![0]!.content;
   model.footnotes![0]!.content = Array.from({ length: paragraphs }, (_, index) => {
     const original = content[index % content.length] as DocParagraph;
