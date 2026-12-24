@@ -1,5 +1,5 @@
 import { defineCompatibilityRule } from './compatibility.js';
-import type { AnchorReferenceFramesInput } from './anchor-frame.js';
+import type { AnchorFrameGeometry, AnchorReferenceFramesInput } from './anchor-frame.js';
 import type {
   LayoutRect, ParagraphLayout, PointPt, SectionRegionCoordinateSpace, StoryLayout, UprightResourceOrientation,
 } from './types.js';
@@ -38,6 +38,40 @@ export const WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL = defineCompatibilityRule({
   },
   description: 'In compatibility mode 15 a square, topAndBottom, tight or through float positioned relative to its paragraph or line, whose box would end below the bottom of the text area, either rises to end at that bottom or moves its anchor line on; the box is the drawing extent (§20.4.2.7) widened by its effect extent (§20.4.2.6), not its wrap distances (§20.4.2.3). Windows Word 16.0.20625 controls, a float anchored in the 32nd line (top 740.2pt) of a page whose text area ends at 776.7pt: line2 L2b (20pt lines grid, 20pt float ending -0.5, +0.5, +3.5 and +20pt from the bottom): at -0.5pt the line stays; at +0.5, +3.5 and +20pt it starts the next page with its float, for square and topAndBottom wrap and paragraph- or line-relative positions alike; wrapNone, margin- and page-relative floats and every mode-14 control stay and overhang. line3 L3b: tight and through floats move their line in mode 15 and overhang in mode 14. line3 L3c: the moved line meets its own float with its content box (WORD_GRID_LINE_CONTENT_FIT_ADMISSION): a topAndBottom float starting 1pt or 3pt above the cell bottom, below the 9pt line\'s content box, leaves the line at the top of its new page and pushes the next line below it, one starting 4pt above pushes the line itself, and a square float below the content box does not narrow the line; mode 14 pushes or narrows the line for any overlap with its cell. line4 L4a: a box ending 0.5pt inside the body with distB 10pt keeps its line in modes 15 and 14; the same box with effectExtent b 10pt moves the line in mode 15. line4 L4b: without a lines grid, exact 20pt lines behave the same (+3.5pt moves, -0.5pt stays, mode 14 overhangs), and so does an exact line on a grid; when the anchor line is an automatic single 9pt Noto Sans line (about 12.3pt tall), the +3.5pt square float instead rises by 3.5pt to 756.7-776.7pt and the line stays, while mode 14 overhangs. line4 L4c (two columns, column-relative float, square or topAndBottom): the crossing float in column 1 moves its line to the top of column 2 with the float 20pt below it; in column 2 the line starts the next page; mode 14 overhangs. line4 L4d: a keepNext predecessor goes with the moved line. line4 L4e (a page-top paragraph with 730pt floats, ending 11pt below the bottom, anchored in its first and second lines): the first line stays and is not wrapped by its float, the second line starts page 2 with its float and stays there as that page\'s first line, and the third line, with no float, starts page 3. line4 L4f (a two-line paragraph, a 60pt float at offset 0 anchored in its second line): the first line stays on the page without wrapping, the second line moves, and the float is placed at offset 0 from the moved line\'s top; mode 14 wraps both lines and overhangs. line5 L5a (no grid, the automatic 9pt anchor line ending near 752.5pt, square floats at +20pt): a 23.7pt float rises to 753.0-776.7pt and the line stays; 24.7, 30 and 36pt floats, which would rise to start at 752.0, 746.7 and 740.7pt, move the line. line5 L5b (20pt grid, the float anchored in line 31, cell 720.2-740.2pt, at +40pt): 20 and 36.5pt floats rise to 756.7 and 740.2pt and the line stays; a 37pt float, which would start at 739.7pt, moves line 31 to the next page with its float 40pt below. line5 L5c: a topAndBottom float rises the same way (756.7-776.7pt) and pushes the next line to the next page. line5 L5d: with effectExtent t 10pt a 20pt float, which would rise to start its widened box at 746.7pt, moves the line; a 10pt float with effectExtent b 10pt rises to 756.7-766.7pt, its effect extent ending at the bottom. line5 L5e (a one-line page-top paragraph with a 730pt float): mode 15 keeps the line at x=72pt unwrapped and starts the next paragraph on page 2; mode 14 wraps the line and both following paragraphs beside the overhanging float on page 1; a two-line page-top paragraph with the float only in line 1 starts line 2 and the next paragraph on page 2. line5 L5f: in two columns, a mid-column line of column 2 with a 730pt float moves to page 2, stays there as its first line, and the next paragraph starts page 3, not column 2. Rule: a crossing float rises to end at the bottom when its risen box, widened by its effect extent, still starts at or below its anchor line\'s bottom (the whole cell of a grid line; equality rises); otherwise its anchor line moves to the next column or page as for an overflow, the lines left behind are laid out without the moved float, and the float follows the line. A line that already starts its region stays: its crossing floats take no part in text wrap, and the page ends after that line, also in a multi-column section. Library choices, unmeasured: a line at the top of a later column on a page with content moves like any other line; balanced columns and footnote areas keep the overhang. Other compatibility modes keep the overhang.',
 });
+
+export const WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE = defineCompatibilityRule({
+  id: 'word-wrapping-float-page-bottom-rise',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'anchor-page-foot',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §20.4.3 positions a drawing and does not say what happens where its box leaves the page. In compatibility modes 11, 12, 14 and an omitted mode Word raises a square, tight, through or topAndBottom drawing whose box, widened by its effect extent (not by its text distances), would end below the page to end at the page bottom (not the margin), and never above the page top; its anchor line stays. The vertical reference does not matter (paragraph, line, margin, page), and drawings of headers and footers rise too. In a vertical (tbRl) section mode 15 does the same along the physical vertical. A box that ends between the bottom margin and the page bottom keeps its place. A drawing without wrapping (wrapNone, also behind the text) is never moved in any mode: it stays at its position, and what lies outside the page is not seen. In a horizontal section of mode 15 word-host-float-bottom-margin-deferral places the paragraph- and line-relative drawings, and page- and margin-relative ones stay where they are. Evidence: Word PDF exports on a 792pt page of 89 cases in modes 14 and 15 (text boxes, pictures, groups and VML shapes; heights 60 to 1200pt; anchors at the head, middle and foot of the page; one and two columns) and of 47 cases in modes 11, 12, omitted, 14 and 15 (body, effect extents, text distances, headers, footers, a tbRl section, table cells). Measured but not applied: before mode 15 a layoutInCell drawing in a table cell rises to end at the bottom of the text area, not above its cell, and one with layoutInCell off as in the body; a cell is laid out before its place on the page is known. A paragraph-relative footer drawing of mode 11 ends 20pt higher.',
+});
+
+/** {@link WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE}: whether the rule holds in a
+ * section of this direction. */
+export function wordWrappingFloatsStayOnPage(
+  compat: Readonly<{ wrappingFloatsStayOnPage: 'every-section' | 'vertical-section' | 'none' }>,
+  verticalSection: boolean,
+): boolean {
+  return compat.wrappingFloatsStayOnPage === 'every-section'
+    || (verticalSection && compat.wrappingFloatsStayOnPage === 'vertical-section');
+}
+
+/** {@link WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE}: how far a wrapping drawing
+ * rises to end at the bottom of `page`, all in the page's upright axes. */
+export function wordWrappingFloatPageRisePt(
+  geometry: Pick<AnchorFrameGeometry, 'objectFrame' | 'parentEffectExtent' | 'wrap'>,
+  page: Readonly<{ yPt: number; heightPt: number }>,
+): number {
+  if (geometry.wrap.kind === 'none') return 0;
+  const topPt = geometry.objectFrame.yPt - geometry.parentEffectExtent.topPt;
+  const bottomPt = geometry.objectFrame.yPt + geometry.objectFrame.heightPt + geometry.parentEffectExtent.bottomPt;
+  return Math.max(0, Math.min(bottomPt - page.yPt - page.heightPt, topPt - page.yPt));
+}
 
 export const LIBRARY_ANCHOR_LINE_CYCLE_RECOVERY = defineCompatibilityRule({
   id: 'library-anchor-line-cycle-recovery',

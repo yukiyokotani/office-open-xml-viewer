@@ -50,6 +50,8 @@ function previousGates(s: DocxCompatSettingsInput) {
     inlinePictureAutoLeading: mode === 15,
     gridEdgeBesideFloatKeepsRelief: mode === 15,
     hostFloatBottomMarginDeferral: mode === 15,
+    wrappingFloatsStayOnPage: s.__plainTableRowPagination === true ? 'none'
+      : mode === undefined || mode < 15 ? 'every-section' : 'vertical-section',
     neverTableSearch: mode === 15 ? 'text-area' : mode === 12 || mode === 14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
     spaceBeforeFollowsFloatPush: mode === 14 || mode === 15,

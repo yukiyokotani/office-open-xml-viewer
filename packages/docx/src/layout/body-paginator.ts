@@ -7343,7 +7343,7 @@ function composePageStories(
       // extent of the document's compatibility mode; a footer is placed by
       // those lines.
       const displayedExtentPt = headerFooterDisplayedExtentPt(geometry.pageHeight, headerFooterDisplayedExtent);
-      const { story, translation } = layoutBandStory((band, pagePlacedFrameWrap) => truncateStoryToDisplayedExtent(session.layoutStory!({
+      const layoutStory = (band?: BandTranslation, pagePlacedFrameWrap?: false) => truncateStoryToDisplayedExtent(session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
@@ -7363,8 +7363,15 @@ function composePageStories(
         },
         ...(band ? { bandTranslationPt: band } : {}),
         ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
-      }), displayedExtentPt), kind, geometry);
-      return translateStoryLayout(story, translation);
+      }), displayedExtentPt);
+      const { story, translation } = layoutBandStory(layoutStory, kind, geometry);
+      // `word-wrapping-float-page-bottom-rise`: only a story laid out with its
+      // band knows that a drawing following its text crosses the page bottom.
+      // It keeps that band, so this is one more layout and not a fixed point.
+      const crosses = !story.bandDependent && story.blocks.some((block) => block.kind === 'paragraph'
+        && block.drawings.some(({ anchorLayer, flowBounds }) => anchorLayer?.verticalOwnership === 'host'
+          && flowBounds.yPt + flowBounds.heightPt + translation.yPt > geometry.pageHeight));
+      return translateStoryLayout(crosses ? layoutStory(translation) : story, translation);
     };
     const header = page.parityBlank ? null : acquire('header');
     const footer = page.parityBlank ? null : acquire('footer');
