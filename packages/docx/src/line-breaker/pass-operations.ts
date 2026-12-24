@@ -1537,9 +1537,11 @@ export function performFlush(
   materializeLatinSpaceCompression();
   const settledShares = settleJustifiedShares(operationState);
   if (!settledShares && !performSettleMixedSpaces(operationState)) settleLineMarks(operationState);
-  const emBoxMetrics = sizeTabOnlyLine(operationState);
+  // Only widths are read of an intrinsic pass, not the box of its lines.
+  const sizesLines = operationState.widthPolicy !== 'intrinsic';
+  const emBoxMetrics = sizesLines ? sizeTabOnlyLine(operationState) : undefined;
   // WORD_TRAILING_BREAK_LINE_HEIGHT: a line that holds only its break.
-  if (breakerState.breakCharacter && breakerState.currentLine.length === 0 && breakerState.lineHeight === 0) {
+  if (sizesLines && breakerState.breakCharacter && breakerState.currentLine.length === 0 && breakerState.lineHeight === 0) {
     const character = breakerState.breakCharacter();
     const box = performTextSegmentBox(operationState, character);
     addLineMetrics(operationState, character, box.height, box.ascent, box.descent);
