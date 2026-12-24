@@ -3055,6 +3055,10 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     if (breaker.justifiedUnitEnd === first) breaker.justifiedUnitEnd = undefined;
     return false;
   }
+  // East Asian text may end a line at any seam its marks allow. Every piece
+  // asks for its own unit, so the lines past the seam are not read for it.
+  const endsAtSeam = justifiedSharesApply(state)
+    ? (member: LayoutSeg, follower: LayoutSeg) => mayBreakBetween(state, member, follower) : undefined;
   // A word joined from many runs is collected up to WINDOW_LINES of ink: the
   // refusal below holds for the whole word (linear in a word broken over
   // many lines).
@@ -3062,10 +3066,7 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     bound: WINDOW_LINES * state.availW(),
     ink: (segment) => inkAdvance(segment.text, state.segAdvance(segment),
       (end) => state.strAdvance(segment, segment.text.slice(0, end))),
-  });
-  // East Asian text may end a line at any seam its marks allow.
-  const seam = !justifiedSharesApply(state) ? -1 : members.findIndex((member, index) => index > 0 && mayBreakBetween(state, members[index - 1]!, member));
-  if (seam > 0) members.length = seam;
+  }, endsAtSeam);
   // Opaque successors stay with their own placement path. Ruby is itself an
   // opaque, measured text unit and participates without opening adjacent gaps.
   if (members.some(member => !('text' in member))) return false;

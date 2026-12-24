@@ -174,6 +174,9 @@ export function candidateUnit(
    * once a follower joins: most units are one word, whose ink bounds
    * nothing. */
   stopPastInk?: Readonly<{ bound: number; ink: (segment: LayoutTextSeg) => number }>,
+  /** Whether the unit may end at the seam between a member and its follower.
+   * It then ends at the first such seam, and nothing past it is read. */
+  endsAtSeam?: (member: LayoutSeg, follower: LayoutSeg) => boolean,
 ): LayoutSeg[] {
   const segments = [first];
   if (!('text' in first) || rubyCellOf(first) || first.fitTextRegionIndex !== undefined) return segments;
@@ -182,7 +185,8 @@ export function candidateUnit(
   for (const next of queue) {
     // Unread text of an overlong source follows the last member
     // (overlong-window.ts); the queue's next segment follows that text.
-    if (holdsUnreadText(segments.at(-1)!) || candidateUnitStopsBefore(next, hasSeparator)) break;
+    if (holdsUnreadText(segments.at(-1)!) || candidateUnitStopsBefore(next, hasSeparator)
+      || endsAtSeam?.(segments.at(-1)!, next)) break;
     if (stopPastInk) {
       ink += stopPastInk.ink(segments.at(-1) as LayoutTextSeg);
       if (ink > stopPastInk.bound) break;
