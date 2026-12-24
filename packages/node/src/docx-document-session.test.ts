@@ -172,7 +172,7 @@ describe('Node bounded DOCX document session', () => {
       // @ts-expect-error so do dates
       await openDocxDocument(bytes, { currentDate: 0 });
       // @ts-expect-error font fallback
-      await openDocxDocument(bytes, { cjkFallback: 'ja' });
+      await openDocxDocument(bytes, { cjkFallback: 'jp' });
       // @ts-expect-error and pagination
       await openDocxDocument(bytes, { allowFootnoteContinuation: false });
       expectTypeOf((await openDocxDocument(bytes, { factory })).getOutline()).toEqualTypeOf<Promise<readonly DocxOutlineEntry[]>>();

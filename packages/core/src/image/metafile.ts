@@ -27,8 +27,8 @@ export interface MetafileRenderer {
    * so read the result's `width` and `height`. In Node the result is a canvas
    * of the package behind the shims, and its `close()` frees nothing.
    *
-   * Resolves to `null` when the bytes are not an EMF or WMF, or when the
-   * picture draws nothing. Rejects where the environment cannot draw: it needs
+   * Resolves to `null` when the bytes are not an EMF or WMF, whatever the
+   * target size, or when the picture draws nothing. Rejects where the environment cannot draw: it needs
    * `createImageBitmap` and a canvas (`OffscreenCanvas` or a DOM), which Node
    * gets from the shims in `@silurus/ooxml/node`. Rejects with a `RangeError`
    * when a target size is not a positive finite number, and with an

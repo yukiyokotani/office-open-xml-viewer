@@ -397,7 +397,8 @@ With one of `targetWidthPx` and `targetHeightPx` the bitmap keeps the aspect
 ratio of the size the file states, and without either it has that size at 96
 pixels per inch. A target size that is not a positive finite number rejects with a
 `RangeError`. Very large sizes are reduced in proportion. The result is `null`
-when the bytes are not an EMF or WMF or the picture draws nothing. `render()`
+when the bytes are not an EMF or WMF, whatever the target size, or when the picture
+draws nothing. `render()`
 rejects where there is no canvas; in Node, call `installOffscreenCanvasShim` and
 `installImageBitmapShim` from `@silurus/ooxml/node` first. In Node the result is a
 canvas of the package behind the shims, and its `close()` frees nothing.
