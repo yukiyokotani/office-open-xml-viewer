@@ -72,6 +72,38 @@ export function isSymbolFontFamily(fontFamily: string | null | undefined): boole
   return symbolFontKey(fontFamily) !== undefined;
 }
 
+/** Ascent and descent in 1/2048 em of the five symbol fonts, from the fonts'
+ * own metric tables (the `hhea` ascender and descender of the Windows and
+ * Office files; OS/2 usWinAscent and usWinDescent are the same).
+ *
+ * This is a deliberate exception to the rule that no font is treated by name
+ * and that a line is as high as the face that paints it. Office sets these
+ * fonts on every machine, and bullets are written in them. Where the host has
+ * no such font its codes are converted by the tables of this module and
+ * painted in a face the document never names, so there is no face to measure
+ * whose height the document means. Apple's Symbol is Unicode-encoded and has
+ * other sides (1436 and 612), so it is such a host for Symbol. */
+const SYMBOL_FONT_SIDES: Readonly<Record<SymbolFontKey, readonly [ascent: number, descent: number]>> = {
+  symbol: [2059, 450],
+  wingdings: [1841, 432],
+  'wingdings 2': [1727, 432],
+  'wingdings 3': [1900, 432],
+  webdings: [1638, 410],
+};
+
+/** The line box, as a font metric in em, of text converted from a symbol font
+ * (see {@link SYMBOL_FONT_SIDES}). Only for converted text: a symbol-encoded
+ * face of the host is measured itself. */
+export function convertedSymbolLineBox(
+  fontFamily: string | null | undefined,
+): Readonly<{ designAscentRatio: number; designDescentRatio: number; lineHeightRatio: number }> | undefined {
+  const key = symbolFontKey(fontFamily);
+  const sides = key && SYMBOL_FONT_SIDES[key];
+  return sides && {
+    designAscentRatio: sides[0] / 2048, designDescentRatio: sides[1] / 2048, lineHeightRatio: (sides[0] + sides[1]) / 2048,
+  };
+}
+
 /** Symbol encoding → Unicode: every assigned code 0x20..0xFE with a standard
  * Unicode target (symbol-encoding.ts). */
 export const SYMBOL_MAP: Readonly<Record<number, string>> = Object.freeze(Object.fromEntries(

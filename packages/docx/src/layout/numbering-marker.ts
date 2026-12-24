@@ -11,6 +11,7 @@ import { nextTabStop, type TextLayoutService, type TextShapeRequest, type TextSh
 import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
 import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
 import { symbolTextTurns } from '../line-breaker/vertical-text.js';
+import type { ResolvedFontMetric } from './text.js';
 import { indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
 
 export interface NumberingMarkerTextLayout {
@@ -125,6 +126,8 @@ export function shapeNumberingMarkerText(
   scale: number,
   service: TextLayoutService | undefined,
   clusterGeometry = true,
+  /** Text converted from a symbol font takes that font's sides. */
+  symbolBox?: Partial<ResolvedFontMetric>,
 ): NumberingMarkerTextLayout | null {
   if (!service) return null;
   const request: { -readonly [K in keyof TextShapeRequest]: TextShapeRequest[K] } = {
@@ -155,7 +158,7 @@ export function shapeNumberingMarkerText(
   let intendedSinglePt = 0;
   let verticalAscentPt = 0;
   for (const span of shape.spans) {
-    const { resourceMetric, lineMetric } = selectedFontLineMetric(
+    const { resourceMetric, lineMetric } = symbolBox ? { resourceMetric: symbolBox, lineMetric: symbolBox } : selectedFontLineMetric(
       selectResourceMetric(metrics, span.font, span.text), true, 'word',
     );
     const design = resourceMetric?.lineHeightRatio != null ? resourceMetric : undefined;
@@ -287,6 +290,7 @@ export function resolveNumberingMarkerGeometry(
   }).join('');
   const markerText = numbering.picBulletImagePath ? ''
     : converted || !anyConverted ? judgedText : authoredKept();
+  const symbolBox = converted ? service.symbolLineBox?.({ ...keptSlots, text: numbering.text }) : undefined;
   const markerLayout = markerText
     ? shapeNumberingMarkerText(
         !converted ? keptInput
@@ -298,12 +302,14 @@ export function resolveNumberingMarkerGeometry(
         1,
         service,
         clusterGeometry,
+        symbolBox,
       ) ?? null
     : null;
   const markerShape = markerLayout?.shape ?? null;
   const turned = symbolTextTurns(symbolMarker && (slotted || isSymbolFontFamily(markerFamily)), markerText);
   const verticalCells = input.verticalGlyphs && markerShape?.spans.map((span) => input.verticalGlyphs!.planRun({
     turned,
+    ...(symbolBox ? { turnedCenterPt: (symbolBox.designAscentRatio - symbolBox.designDescentRatio) / 2 * markerInput.fontSizePt } : {}),
     text: span.text,
     font: canvasFontString(span.fontRoute, markerInput.fontSizePt, span.font.weight, span.font.style),
     fontKerning: numberingMarkerKerning(markerInput, span.text),

@@ -11,6 +11,7 @@ import {
   graphemeClusterOffsets,
   normalizeFontMetricFamily,
   isSymbolFontFamily,
+  convertedSymbolLineBox,
   symbolTextToUnicodeSegments,
   type SymbolTextSegment,
   type CjkLang,
@@ -1084,6 +1085,10 @@ export interface TextLayoutService {
    * under `request`'s slots paint them in the text colour: false when one
    * is painted in its own colours, undefined when one is inconclusive. */
   symbolMonochrome?(request: Readonly<Omit<SymbolTextRequest, 'text'>>, text: string): boolean | undefined;
+  /** The line box of text converted from the symbol font that `text`'s slots
+   * name (core convertedSymbolLineBox). None where the selected face is
+   * symbol-encoded, or could not be judged: it is then measured itself. */
+  symbolLineBox?(request: Readonly<SymbolTextRequest>): ReturnType<typeof convertedSymbolLineBox>;
   /** The authored family of the §17.3.2.26 slot that {@link shape} selects
    * for `character` under `request`'s slots. */
   scalarFamily?(request: Readonly<Omit<SymbolTextRequest, 'text'>>, character: string): string | null | undefined;
@@ -1934,6 +1939,18 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       const slot = scalarSlot(request, character);
       if (!isSymbolFontFamily(requestedFamily(request, slot))) return false;
       return input.symbolDraws?.(character, resolve({ ...request, text: character, slot }));
+    },
+    symbolLineBox(request: Readonly<SymbolTextRequest>) {
+      for (const character of request.text) {
+        const slot = scalarSlot(request, character);
+        const family = requestedFamily(request, slot);
+        // U+F06C has a glyph in each of the five fonts.
+        if (isSymbolFontFamily(family)) {
+          return input.symbolDraws?.('\uF06C', resolve({ ...request, text: '\uF06C', slot })) === false
+            ? convertedSymbolLineBox(family) : undefined;
+        }
+      }
+      return undefined;
     },
     symbolMonochrome(request: Readonly<Omit<SymbolTextRequest, 'text'>>, text: string) {
       let proven: boolean | undefined = true;
