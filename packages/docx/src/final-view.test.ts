@@ -283,6 +283,19 @@ describe('final view of deleted paragraph marks and rows', () => {
     });
   });
 
+  it('names the header of the section before a deleted one', async () => {
+    const section = `<w:sectPr><w:headerReference xmlns:r="${REL}" w:type="default" r:id="header"/></w:sectPr>`;
+    const id = (number: number, paragraph: string) =>
+      paragraph.replace('<w:p>', `<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:paraId="0000000${number}">`);
+    const { source } = await load(id(1, p(run('one'), section)) + id(2, p(deleted('gone'), MARK + section)) + id(3, p(run('end'))));
+    const services = createLayoutServices(source, { measureContext: measureContext() });
+    retainRenderWorkerDocumentLayout(source, services, 0);
+    for (const showTrackedChanges of [false, true]) {
+      const [head] = textRunsForSelectedPage(services, 0, { currentDate: 0, defaultCurrentDateMs: 0, showTrackedChanges });
+      expect(head).toMatchObject({ text: 'Head', source: { storyInstance: 'section:1:default', path: [0] } });
+    }
+  });
+
   it('resolves the anchors of a page published before the end against its view', async () => {
     const { source, document } = await load(p(deleted('first'), MARK)
       + p('<w:commentRangeStart w:id="7"/>' + run('commented')

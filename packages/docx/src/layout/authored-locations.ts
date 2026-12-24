@@ -51,6 +51,7 @@ const rootKey = ({ story, storyInstance }: Root) => `${story}\u0000${storyInstan
 /** The items of one story in document order, without its deletions. */
 function storyItems(store: LayoutSourceStore, root: Root): Item[] {
   const items: Item[] = [];
+  let paragraphId = '';
   const visit = (blocks: readonly LayoutStoryBlock[], prefix: readonly number[]): void => blocks.forEach((block, at) => {
     const source: SourceRef = { ...root, path: [...prefix, at] };
     if (block.type === 'paragraph') {
@@ -61,13 +62,15 @@ function storyItems(store: LayoutSourceStore, root: Root): Item[] {
         if (kind === 'deletion' || kind === 'moveFrom') return;
         items.push({ content: `${run.type}\u0000${run.type === 'text' ? run.text : ''}`, source, key, index });
       });
-      items.push({ content: `${PARAGRAPH_END}${block.paragraphId ?? ''}`, source, key, index: runs.length });
+      paragraphId = block.paragraphId ?? '';
+      items.push({ content: `${PARAGRAPH_END}${paragraphId}`, source, key, index: runs.length });
     } else if (block.type === 'table') {
       block.rows.forEach((row, rowIndex) => row.cells.forEach((cell, cellIndex) => {
         visit(cell.content as readonly LayoutStoryBlock[], [...source.path, rowIndex, cellIndex]);
       }));
     } else if (block.type === 'sectionBreak') {
-      items.push({ content: 'section', source, key: '', index: SECTION_BREAK });
+      // Its paragraph tells it from the break of a section deleted as a whole.
+      items.push({ content: `section\u0000${paragraphId}`, source, key: '', index: SECTION_BREAK });
     }
   });
   visit(store.blocks.storyRoot({ ...root, path: [] }), []);
@@ -78,8 +81,12 @@ function storyItems(store: LayoutSourceStore, root: Root): Item[] {
 function pairItems(shown: readonly Item[], written: readonly Item[]): (Item | undefined)[] {
   const places = new Map<string, number[]>();
   const ends: number[] = [];
-  written.forEach(({ content }, index) => {
-    if (content.startsWith(PARAGRAPH_END)) ends.push(index);
+  const breaks: number[] = [];
+  const alike = ({ content, index }: Item) => (index === SECTION_BREAK ? breaks
+    : content.startsWith(PARAGRAPH_END) ? ends : undefined);
+  written.forEach((item, index) => {
+    const { content } = item;
+    alike(item)?.push(index);
     const known = places.get(content);
     if (known) known.push(index);
     else places.set(content, [index]);
@@ -96,11 +103,12 @@ function pairItems(shown: readonly Item[], written: readonly Item[]): (Item | un
   // The final view has other paragraphs than the document (joined ones, and
   // one kept for a deletion that stood alone), so the end of a paragraph
   // without an id pairs nothing else: it takes the last one before the pair
-  // that follows it.
+  // that follows it. So does what else has no pair of its own id.
   for (let index = shown.length - 1, before = written.length; index >= 0; index -= 1) {
-    if (pairs[index] === undefined && shown[index]!.content.startsWith(PARAGRAPH_END)) {
-      while (ends.length > 0 && ends.at(-1)! >= before) ends.pop();
-      pairs[index] = ends.at(-1);
+    const left = pairs[index] === undefined ? alike(shown[index]!) : undefined;
+    if (left) {
+      while (left.length > 0 && left.at(-1)! >= before) left.pop();
+      pairs[index] = left.at(-1);
     }
     before = pairs[index] ?? before;
   }
