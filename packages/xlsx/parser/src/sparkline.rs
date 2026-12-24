@@ -10,6 +10,7 @@ use crate::worksheet_reference::{
     resolve_worksheet_reference, ReferencedCellValue, WorksheetReferenceSession,
 };
 use ooxml_common::depth::parse_guarded;
+use ooxml_common::xstring::decode_xstring;
 
 /// Read a worksheet XML and extract numeric `<v>` values for the cells in
 /// `range`. Returns one value per cell in row-major order across the range.
@@ -112,7 +113,8 @@ pub(crate) fn load_sheet_sparklines(
                     .children()
                     .find(|n| n.is_element() && n.tag_name().name() == "f")
                     .and_then(|n| n.text())
-                    .unwrap_or("");
+                    .map(decode_xstring)
+                    .unwrap_or_default();
                 let sqref_text = sl
                     .children()
                     .find(|n| n.is_element() && n.tag_name().name() == "sqref")
@@ -124,7 +126,7 @@ pub(crate) fn load_sheet_sparklines(
                 let (col, row) = parse_cell_ref(sqref_text.trim());
                 let values = resolve_worksheet_reference(
                     archive,
-                    f_text,
+                    &f_text,
                     materialized_rows,
                     current_sheet_name,
                     sheets,

@@ -867,11 +867,8 @@ pub(super) fn collect_dlbl_range_cache(ser_node: Node) -> std::collections::Hash
                     let Some(idx) = pt.attribute("idx").and_then(|v| v.parse::<u32>().ok()) else {
                         continue;
                     };
-                    let v = child(pt, "v")
-                        .and_then(|n| n.text())
-                        .unwrap_or("")
-                        .to_string();
-                    map.insert(idx, v);
+                    let v = child(pt, "v").and_then(|n| n.text()).unwrap_or("");
+                    map.insert(idx, xstring(v));
                 }
             }
         }
@@ -1378,9 +1375,7 @@ pub(super) fn parse_data_labels_node_with_paint_policy(
     let position = child(d_lbls, "dLblPos")
         .and_then(|n| n.attribute("val"))
         .map(|s| s.to_string());
-    let format_code = child(d_lbls, "numFmt")
-        .and_then(|n| n.attribute("formatCode"))
-        .map(|s| s.to_string());
+    let format_code = child(d_lbls, "numFmt").and_then(|n| xstring_attr(n, "formatCode"));
     let separator = child(d_lbls, "separator").map(|n| n.text().unwrap_or("").to_string());
     // defRPr fill / bold / size come from the dLbls-level `<c:txPr>`.
     let txpr = child(d_lbls, "txPr");
@@ -1570,7 +1565,7 @@ pub(super) fn parse_data_labels_node_with_paint_policy(
             text_b_ins_emu: label_body.bottom_inset,
             text_body_authored: label_body.authored.then_some(true),
             text_align,
-            format_code: child(dl, "numFmt").and_then(|node| attr(&node, "formatCode")),
+            format_code: child(dl, "numFmt").and_then(|node| xstring_attr(node, "formatCode")),
             separator: child(dl, "separator").map(|node| node.text().unwrap_or("").to_owned()),
             manual_layout: child(dl, "layout").and_then(extract_manual_layout),
             label_box,
@@ -2026,11 +2021,8 @@ pub(super) fn collect_str_cache_positional(ser_node: Node, child_tag: &str) -> V
                     .attribute("idx")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
-                let val = child(pt, "v")
-                    .and_then(|n| n.text())
-                    .unwrap_or("")
-                    .to_string();
-                pts.push((idx, val));
+                let val = child(pt, "v").and_then(|n| n.text()).unwrap_or("");
+                pts.push((idx, xstring(val)));
             }
             let len = pt_count.max(pts.iter().map(|(i, _)| i + 1).max().unwrap_or(0));
             let mut result = vec![String::new(); len];
@@ -2059,11 +2051,8 @@ pub(super) fn collect_str_cache_positional(ser_node: Node, child_tag: &str) -> V
                     .attribute("idx")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
-                let val = child(desc, "v")
-                    .and_then(|n| n.text())
-                    .unwrap_or("")
-                    .to_string();
-                pts.push((idx, val));
+                let val = child(desc, "v").and_then(|n| n.text()).unwrap_or("");
+                pts.push((idx, xstring(val)));
             }
             _ => {}
         }
@@ -2139,10 +2128,8 @@ pub(super) fn collect_multi_level_str_cache(
                     else {
                         continue;
                     };
-                    values[index] = child(point, "v")
-                        .and_then(|node| node.text())
-                        .unwrap_or("")
-                        .to_string();
+                    let value = child(point, "v").and_then(|node| node.text());
+                    values[index] = xstring(value.unwrap_or(""));
                 }
                 values
             })

@@ -17,6 +17,7 @@ use std::io::{BufRead, Read};
 
 use ooxml_common::bounded_xml::MCE_NS;
 use ooxml_common::ns::is_x_ns;
+use ooxml_common::xstring::xstring;
 
 use crate::{
     cached_cell_value, parse_cell_ref_checked, resolve_implicit_ordinal, xml_bool_value, Cell,
@@ -400,7 +401,7 @@ impl<'a> Scan<'a> {
             .map_err(|_| Stop::Unplain)?;
         let value = if cell_type == "inlineStr" {
             inline.map_or(CellValue::Empty, |text| CellValue::Text {
-                text: text.into_owned(),
+                text: xstring(&text),
                 runs: None,
                 phonetic_runs: Vec::new(),
                 phonetic_pr: None,

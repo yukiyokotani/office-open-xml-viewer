@@ -420,12 +420,24 @@ export function cellBreaksLines(cell: Cell, xf: CellXf): boolean {
  * it, keeps its line feeds.
  */
 export function unwrappedLineText(text: string): string {
-  return text.includes('\n') ? text.replace(/\n/g, '') : text;
+  return withoutControls(text).replaceAll('\n', '');
 }
 
-/** {@link unwrappedLineText} for rich runs; a run of line feeds alone goes. */
+/**
+ * The text less its control characters, line feeds excepted. In plain text
+ * Excel gives a carriage return and a tab neither a glyph nor room, and none of
+ * these characters starts a line (control workbook, issue #2985). For a few
+ * others, such as U+0007, Excel leaves a gap that is not reproduced. They reach
+ * a cell as `_x000D_` and the like (ST_Xstring, §22.9.2.19) and stay in its
+ * value.
+ */
+function withoutControls(text: string): string {
+  return text.replace(/[\0-\x09\x0b-\x1f]/g, '');
+}
+
+/** {@link unwrappedLineText} for rich runs; a run left empty goes. */
 function unwrappedLineRuns(runs: Run[]): Run[] {
-  if (!runs.some((run) => run.text.includes('\n'))) return runs;
+  if (!runs.some((run) => unwrappedLineText(run.text) !== run.text)) return runs;
   return runs.map((run) => ({ ...run, text: unwrappedLineText(run.text) })).filter((run) => run.text !== '');
 }
 
@@ -442,6 +454,7 @@ export function wrapTextLines(
   ctx: CanvasRenderingContext2D, text: string, maxWidth: number,
   measureWidth?: (value: string) => number,
 ): string[] {
+  text = withoutControls(text);
   // No width to break at: the lines are those the line feeds make. Fitting
   // them to an unbounded width would measure every prefix of every line.
   if (maxWidth === Infinity) return text.split('\n');
@@ -475,7 +488,7 @@ export function layoutRichTextLines(
   cjkFallback?: CjkLang,
 ): RichLine[] {
   return layoutSpreadsheetCellRichLines(
-    ctx, runs, baseFont, maxWidth, applyRunFont,
+    ctx, runs.map((run) => ({ ...run, text: withoutControls(run.text) })), baseFont, maxWidth, applyRunFont,
     (font, text) => {
       ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text);
     },
