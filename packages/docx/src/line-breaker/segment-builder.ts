@@ -934,7 +934,7 @@ export function finalizeBuiltSegments(
         const offset = cursor + scalar.length;
         while (boundaries[boundaryIndex]! <= cursor) boundaryIndex++;
         const clusterEnd = boundaries[boundaryIndex]!;
-        const dash = isWordLineBreakDash(codePoint);
+        const dash = isWordLineBreakDash(codePoint) && !(codePoint === 0x2014 && dashLineBreaks === 'uax14');
         if (dash && base !== undefined && wordDashJoinsAfter(base)) gluedSeams.add(cursor);
         if (dash && clusterEnd < text.length) {
           const after = text.codePointAt(clusterEnd)!;
