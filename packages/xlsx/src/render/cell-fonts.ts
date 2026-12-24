@@ -7,7 +7,7 @@ import {
   type CjkLang, activeFontSet, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript,
   PT_TO_PX, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain,
   NON_CJK_SANS_FALLBACKS, createSymbolFaceOracle, type SymbolFaceOracle,
-  type SymbolFaceOracleCache, canvasFontFaceBox,
+  type SymbolFaceOracleCache, canvasFontFaceBox, fontDrawsText,
 } from '@silurus/ooxml-core';
 import {
   quoteCssFontFamily, scopeServedFontFamilies,
@@ -682,17 +682,27 @@ export function cellFontFamilies(ctx: CanvasRenderingContext2D, font: CellFont, 
  *  paints in {@link SYMBOL_UNICODE_FAMILIES}. Renderer-internal. */
 export type SymbolCellFont = CellFont & { readonly symbolUnicode?: true };
 
-/** Ascent and descent together, in em, of the face that `font` paints Latin
- *  text with on this host (core `canvasFontFaceBox`), of the authored face for
- *  converted symbol text; undefined when the engine reports none. */
-export function cellFontBoxEm(
-  ctx: CanvasRenderingContext2D, font: CellFont, cjkFallback?: CjkLang,
-): number | undefined {
-  const authored = (font as SymbolCellFont).symbolUnicode ? { ...font, symbolUnicode: undefined } : font;
-  const css = buildFont(ctx, authored, 1, cjkFallback, '', 1);
+/** Ascent and descent together, in em, of the authored face of `font`, converted
+ *  symbol text included; undefined where that face does not paint. The route
+ *  sentinels (core `fontDrawsText`) tell whether it does, being installed, a
+ *  loaded web font or served by a font source under its own name, and
+ *  `canvasFontFaceBox` measures it. The sentinels are loaded with the workbook's
+ *  fonts; without them (or a reported box) the answer is undefined too.
+ *
+ *  A fallback face says nothing about the authored one: Noto Sans JP, a usual
+ *  fallback for MS PGothic, has a box 1.45 times as high. Nor does a substitute
+ *  a font source loads for it: substitutes are chosen by advance widths or by
+ *  looks, and their vertical metrics need not match (core substitutions.ts). */
+export function cellFontBoxEm(ctx: CanvasRenderingContext2D, font: CellFont): number | undefined {
+  const { family, weight } = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
+  const name = family?.trim();
+  if (!name) return undefined;
+  const alias = contextRegularAlias(ctx, name);
+  const list = contextScoped(ctx, (alias ? [name, alias] : [name]).map(quoteCssFontFamily).join(', '));
+  const css = `${font.italic ? 'italic ' : ''}${weight} 1px ${list}`;
   const boxes = cellFontMemoByContext.get(ctx)?.boxes;
   if (boxes?.has(css)) return boxes.get(css);
-  const box = canvasFontFaceBox(ctx, css, ' ');
+  const box = fontDrawsText(ctx, css, ' ') ? canvasFontFaceBox(ctx, css, ' ') : undefined;
   const em = box && box.ascent + box.descent;
   boxes?.set(css, em);
   return em;

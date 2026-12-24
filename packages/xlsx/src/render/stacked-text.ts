@@ -36,18 +36,23 @@ export type StackedBreaks = 'none' | 'lineFeeds' | 'wrap';
  * The height of a slot over the box (ascent and descent) of its font. In Excel
  * a slot is as high as a line of horizontal text in that font: in ten fonts of
  * 11 pt eight letters take the height of eight lines. That line is taller than
- * the box, mostly by 7 to 14 %, in no relation found to the metrics of the font
- * (Arial 14 % at 8 pt, 11 % at 11 pt, 7 % at 20 pt; Courier New 3 %, MS Gothic
- * 11 %, Meiryo 10 % at 11 pt). One factor for every font puts as many letters
- * in a column as Excel, or one more, in 108 of 112 cells of set height painted
- * with the eight of these fonts at hand, and one fewer in the others.
- * A Canvas font box has no line gap, so a font with a wide one (Yu Gothic) is
- * stacked closer than in Excel.
+ * the box, in no relation found to the metrics of the font: by 7 to 14 % in most
+ * fonts and sizes measured (Arial 14 % at 8 pt, 11 % at 11 pt, 7 % at 20 pt;
+ * MS Gothic 11 %, Meiryo 10 % at 11 pt), by 3 % in Courier New, by 28 % in
+ * Noto Sans at 9 pt and by more in Yu Gothic, whose line gap no Canvas font box
+ * has. One factor for every font puts as many letters in a column as Excel, or
+ * one more, in 108 of 112 cells of set height painted with the eight of the ten
+ * fonts at hand, and one fewer in the others.
  */
 const SLOT_OF_FONT_BOX = 1.1;
 
-/** Where the engine reports no font box: the line height of horizontal text. */
-const SLOT_EM_WITHOUT_BOX = 1.2;
+/**
+ * The slot in em where the authored face does not paint ({@link cellFontBoxEm}).
+ * Its box is then unknown. This is the slot of a box of one em, as MS Gothic
+ * and MS PGothic have, and lower than Excel's in every font measured: a row or
+ * a merged cell that holds a value there holds it here.
+ */
+const SLOT_EM_OF_OTHER_FACE = 1.1;
 
 /** Highest row Excel has, 409.5 pt. */
 const MAX_ROW_PX = 546;
@@ -85,9 +90,10 @@ function breaksBetween(before: StackedSlot, after: StackedSlot): boolean {
     && !DEFAULT_KINSOKU_RULES.lineStartForbidden.has(first);
 }
 
-/** The columns of a stacked value, first (rightmost) to last. */
+/** The columns of a stacked value, first (rightmost) to last. `height`, what a
+ *  column has room in, is that at 100 %: a zoom level never changes the columns. */
 export function layoutStackedText(
-  slots: readonly StackedSlot[], breaks: StackedBreaks, cellH: number, cs: number,
+  slots: readonly StackedSlot[], breaks: StackedBreaks, height: number, cs: number,
 ): StackedColumn[] {
   const columns: StackedColumn[] = [];
   let width = slots.length > 0 ? slotHeight(slots[0]!, cs) : 0;
@@ -108,10 +114,9 @@ export function layoutStackedText(
     push(0, slots.length, lineFeed < 0 ? undefined : lineFeed);
     return columns;
   }
-  // Unrounded, so that a zoom level never changes the columns; half a
-  // pixel of slack for the rounded height of the cell.
-  const limit = breaks === 'wrap' ? cellH + 0.5 : Infinity;
-  const exact = (slot: StackedSlot) => slot.font.size * PT_TO_PX * slot.em * cs;
+  // Half a pixel of slack for the rounded height of the cell.
+  const limit = breaks === 'wrap' ? height + 0.5 : Infinity;
+  const exact = (slot: StackedSlot) => slot.font.size * PT_TO_PX * slot.em;
   let start = 0;
   while (start <= slots.length) {
     let end = start;
@@ -120,9 +125,9 @@ export function layoutStackedText(
     // taller than the cell, and drops the spaces a column ends at.
     do {
       let next = start;
-      let height = 0;
-      while (next < end && (next === start || height + exact(slots[next]!) <= limit)) {
-        height += exact(slots[next++]!);
+      let filled = 0;
+      while (next < end && (next === start || filled + exact(slots[next]!) <= limit)) {
+        filled += exact(slots[next++]!);
       }
       if (next < end && !isSpace(slots[next])) {
         let legal = next;
@@ -151,7 +156,7 @@ function slotHeight(slot: StackedSlot, cs: number): number {
  * Excel; a variation selector stays with its character.
  */
 export function stackedSlots(
-  ctx: CanvasRenderingContext2D, chars: readonly StackedChar[], cjkFallback?: CjkLang,
+  ctx: CanvasRenderingContext2D, chars: readonly StackedChar[],
 ): StackedSlot[] {
   const out: StackedSlot[] = [];
   // One font object per run.
@@ -164,8 +169,8 @@ export function stackedSlots(
     }
     let em = ems.get(font);
     if (em === undefined) {
-      const box = cellFontBoxEm(ctx, font, cjkFallback);
-      em = box === undefined ? SLOT_EM_WITHOUT_BOX : box * SLOT_OF_FONT_BOX;
+      const box = cellFontBoxEm(ctx, font);
+      em = box === undefined ? SLOT_EM_OF_OTHER_FACE : box * SLOT_OF_FONT_BOX;
       ems.set(font, em);
     }
     out.push({ text, font, em });
@@ -180,6 +185,8 @@ interface StackedGeom {
   leftPad: number; paddingX: number; paddingY: number;
   /** {@link stackedIndentPx}. */
   indent: number;
+  /** The height less the indent at 100 %, in px. */
+  unzoomedHeight: number;
 }
 
 export function drawStackedText(
@@ -187,7 +194,7 @@ export function drawStackedText(
   geom: StackedGeom, cs: number, fontColor: string | null | undefined, cjkFallback?: CjkLang,
 ): void {
   const { x, y, width, height, alignH, alignV, paddingX, paddingY, indent } = geom;
-  const columns = layoutStackedText(slots, breaks, height - indent, cs);
+  const columns = layoutStackedText(slots, breaks, geom.unzoomedHeight, cs);
   const total = columns.reduce((sum, column) => sum + column.width, 0);
   // Justified columns are spread from edge to edge; one alone is at the right.
   // Distributed ones are spread alike, one alone centred. (Excel starts them at

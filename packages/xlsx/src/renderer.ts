@@ -947,11 +947,11 @@ function renderQuadrant(
 
     if (isStacked) {
       drawStackedText(
-        ctx, stackedSlots(ctx, hasRichText ? paintedSlots(runs, runBase) : plainSlots(text, painted, textColor), cjkFallback),
+        ctx, stackedSlots(ctx, hasRichText ? paintedSlots(runs, runBase) : plainSlots(text, painted, textColor)),
         stackedBreaks(cell, xf),
         { x: aCx, y: aCy, width: cW, height: cH, alignH: xf.alignH ?? 'general', alignV,
           leftPad: paddingX + iconW, paddingX, paddingY,
-          indent: stackedIndentPx(xf, cellIndentPx(ctx, rc.worksheet, xf, cs)) },
+          ...stackedRoom(ctx, rc.worksheet, xf, cs, aRow, mc.bottom) },
         cs, hasRichText ? cf.fontColor : undefined, cjkFallback,
       );
       ctx.restore();
@@ -1556,12 +1556,12 @@ function renderQuadrant(
         const stackedRuns = symbolRuns ?? colouredRuns;
         const rich = stackedRuns !== undefined && stackedRuns.length > 0;
         drawStackedText(
-          ctx, stackedSlots(ctx, rich ? paintedSlots(stackedRuns, runBase) : plainSlots(text, painted, textColor), cjkFallback),
+          ctx, stackedSlots(ctx, rich ? paintedSlots(stackedRuns, runBase) : plainSlots(text, painted, textColor)),
           stackedBreaks(cell, xf),
           { x: alignH === 'centerContinuous' ? centerContinuousX : cx, y: cy,
             width: alignH === 'centerContinuous' ? centerContinuousW : cellW, height: cellH,
             alignH: xf.alignH ?? 'general', alignV, leftPad: paddingX + iconPad, paddingX, paddingY,
-            indent: stackedIndentPx(xf, cellIndentPx(ctx, rc.worksheet, xf, cs)) },
+            ...stackedRoom(ctx, rc.worksheet, xf, cs, rowIndex, mergeInfo?.bottom ?? rowIndex) },
           cs, rich ? cf.fontColor : undefined, cjkFallback,
         );
         ctx.restore();
@@ -1945,6 +1945,16 @@ export function getSheetRenderCache(worksheet: Worksheet, styles?: Styles): Shee
   return entry;
 }
 
+/** The indent of a stacked value in rows `top` to `bottom`, and the height its
+ *  columns have room in (drawStackedText). */
+function stackedRoom(
+  ctx: CanvasRenderingContext2D, worksheet: Worksheet, xf: CellXf, cs: number, top: number, bottom: number,
+): { indent: number; unzoomedHeight: number } {
+  const indent = stackedIndentPx(xf, cellIndentPx(ctx, worksheet, xf, 1));
+  const { row } = getGridGeometryForWorksheet(worksheet);
+  return { indent: indent * cs, unzoomedHeight: row.offsetOf(bottom + 1) - row.offsetOf(top) - indent };
+}
+
 /** Worksheets whose absent row heights have already been resolved against the
  * loaded document fonts and effective column widths. Kept outside the public
  * model: parsed `row.height` / `rowHeights` continue to mean authored OOXML,
@@ -1988,7 +1998,7 @@ function requiredAutoCellHeightPx(
 
   ctx.font = buildFont(ctx, painted.font, 1, cjkFallback, painted.text);
   if (rotation === 255) {
-    const slots = stackedSlots(ctx, runs?.length ? paintedSlots(runs, font) : plainSlots(text, painted, font.color), cjkFallback);
+    const slots = stackedSlots(ctx, runs?.length ? paintedSlots(runs, font) : plainSlots(text, painted, font.color));
     return stackedAutoHeightPx(slots, stackedBreaks(cell, xf), cellWidthPx)
       + paddingY * 2 + stackedIndentPx(xf, indentPx);
   }

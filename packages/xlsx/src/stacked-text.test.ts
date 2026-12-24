@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { applyAutoRowHeights, HEADER_H, HEADER_W, renderViewport } from './renderer.js';
-import type { CellValue, CellXf, Styles, Worksheet } from './types.js';
+import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/internal/font-sources';
+import { applyAutoRowHeights, bindXlsxCanvasFonts, HEADER_H, HEADER_W, renderViewport } from './renderer.js';
+import type { CellValue, CellXf, Styles, Worksheet, XlsxLoadedFontSources } from './types.js';
 
 // Stacked text (ECMA-376 §18.8.1 `textRotation="255"`) as Excel for Windows
 // prints it: control workbooks of issue #2984 exported to PDF, one cell per
@@ -15,19 +16,31 @@ type Case = {
   merges?: Worksheet['mergeCells']; firstCol?: number; cellScale?: number;
   /** Font box in em by family; null: the engine reports none. */
   boxes?: Record<string, number> | null;
+  /** Families the host lacks: the next one of the list paints. */
+  absent?: string[]; fontSources?: XlsxLoadedFontSources; rows?: number;
 };
 
 const font = { name: 'Arial', size: 11, bold: false, italic: false, underline: false, strike: false, color: null };
 
-function paint({ value, xf, rowHeight, charWidth, merges = [], firstCol = 1, cellScale, boxes = {} }: Case) {
+function paint({ value, xf, rowHeight, charWidth, merges = [], firstCol = 1, cellScale, boxes = {}, absent = [], fontSources, rows = 1 }: Case) {
   const drawn: Drawn[] = [];
   const noop = () => {};
   const ctx = new Proxy({
-    canvas: { width: 600, height: 600 },
+    canvas: { width: 600, height: 2000 },
     measureText(this: { font: string }, text: string) {
-      const [, px, family] = /([\d.]+)px "?([^",]*)/u.exec(this.font) ?? [];
-      const box = boxes && (boxes[family!] ?? 1.117) * Number(px);
-      return { width: [...text].length * 7,
+      const [, size, list] = /([\d.]+)px (.+)$/u.exec(this.font)!;
+      const px = Number(size);
+      const family = parseFamilyList(list!)!.find(({ name }) => !absent.includes(name))!.name;
+      const sentinel = SENTINELS.find((s) => s.family === family);
+      if (sentinel) {
+        const em = (units: number) => units * px / SENTINEL_UPM;
+        return { width: em(sentinel.advance) * [...text].length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: em(sentinel.advance),
+          actualBoundingBoxAscent: em(sentinel.inkUp), actualBoundingBoxDescent: em(sentinel.inkDown),
+          ...boxes && { fontBoundingBoxAscent: em(sentinel.ascent), fontBoundingBoxDescent: em(sentinel.descent) } };
+      }
+      const box = boxes && (boxes[family] ?? 1.117) * px;
+      return { width: [...text].length * 7, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 7,
+        actualBoundingBoxAscent: 5, actualBoundingBoxDescent: 0,
         ...box && { fontBoundingBoxAscent: box * 0.8, fontBoundingBoxDescent: box * 0.2 } };
     },
     fillText(this: { font: string }, text: string, x: number, y: number) {
@@ -48,13 +61,14 @@ function paint({ value, xf, rowHeight, charWidth, merges = [], firstCol = 1, cel
   const ws = {
     name: 'Sheet1',
     rows: [{ index: 1, height: rowHeight ?? null, cells: [{ row: 1, col: 1, styleIndex: 0, value: cell }] }],
-    colWidths: { 1: charWidth ?? 12 }, rowHeights: rowHeight ? { 1: rowHeight } : {},
+    colWidths: { 1: charWidth ?? 12 }, rowHeights: rowHeight ? Object.fromEntries(Array.from({ length: rows }, (_, i) => [i + 1, rowHeight])) : {},
     defaultColWidth: 8.43, defaultRowHeight: 14.25, mergeCells: merges,
     freezeRows: 0, freezeCols: 0, images: [], charts: [], conditionalFormats: [],
   } as unknown as Worksheet;
+  bindXlsxCanvasFonts(ctx, ws, undefined, fontSources);
   if (!rowHeight) applyAutoRowHeights(ctx, ws, styles);
-  renderViewport(ctx, ws, styles, { row: 1, col: firstCol, rows: 1, cols: 1 }, { cellScale });
-  return { drawn: drawn.slice(0, -2), rowHeight: ws.rowHeights[1] };
+  renderViewport(ctx, ws, styles, { row: 1, col: firstCol, rows, cols: 1 }, { cellScale, fontSources });
+  return { drawn: drawn.slice(0, -1 - rows), rowHeight: ws.rowHeights[1] };
 }
 
 /** The painted columns, left to right, each with its letters top to bottom
@@ -144,6 +158,19 @@ describe('a stacked column taller than the cell', () => {
     const letters = paint({ value: 'ABCDEFGHIJ', rowHeight: at(5) + 1, cellScale }).drawn;
     expect(new Set(letters.slice(0, 5).map((letter) => letter.x)).size).toBe(1);
     expect(letters[5]!.x).toBeLessThan(letters[4]!.x);
+  });
+});
+
+describe('stacked columns at a zoom level', () => {
+  // Slots of 18 px in rows of 18 px, which a zoom level rounds one by one.
+  it.each([0.5, 0.65, 0.8, 1, 1.15, 1.3, 1.7, 2.5, 4])('fill the cell exactly at %d', (cellScale) => {
+    const of = (letters: number, rows: number): Case => ({
+      value: 'ABCDEFGHIJKLMNOPQRST'.slice(0, letters), rowHeight: 13.5, rows, cellScale,
+      merges: [{ top: 1, left: 1, bottom: rows, right: 1 }],
+    });
+    const xs = (drawn: Drawn[]) => new Set(drawn.map((letter) => letter.x)).size;
+    expect(xs(paint(of(20, 20)).drawn)).toBe(1);
+    expect(xs(paint(of(20, 19)).drawn)).toBe(2);
   });
 });
 
@@ -247,8 +274,56 @@ describe('the slot of a stacked letter', () => {
       expect(rowHeight).toBeCloseTo((12 * pitch + 4) * 3 / 4, 1);
     });
 
-  it('is a line of horizontal text where the engine reports no box', () => {
-    expect(inFont('Meiryo', null).pitch).toBe(18);
+  it('is 1.1 em where the engine reports no box', () => {
+    expect(inFont('Meiryo', null).pitch).toBe(16);
+  });
+
+  // Excel's own sizes for a value in MS PGothic, painted in a fallback of a
+  // box 1.45 times as high.
+  describe('of a face the host lacks', () => {
+    const name = 'MS PGothic';
+    // Every other face of the list has the box of Noto Sans JP.
+    const boxes: Record<string, number> = new Proxy({}, { get: () => 1.448 });
+    const lacking: Partial<Case> = { boxes, absent: [name, 'Calibri'] };
+    const inRuns = (text: string, family = name) =>
+      ({ type: 'text', text, runs: [{ text, font: { ...font, name: family } }] }) as CellValue;
+    const pitch = (of: Case) => { const { drawn } = paint({ rowHeight: 90, ...lacking, ...of }); return drawn[1]!.y - drawn[0]!.y; };
+
+    it.each([4, 10, 20])('keeps %d letters in one column over as many rows', (rows) => {
+      const value = inRuns('日'.repeat(rows));
+      const merges = [{ top: 1, left: 1, bottom: rows, right: 1 }];
+      expect(texts({ value, rowHeight: 13.5, rows, merges, ...lacking })).toHaveLength(1);
+    });
+
+    it('keeps eight letters in one column in the automatic height of Excel', () => {
+      const value = inRuns('ABCDEFGH');
+      expect(texts({ value, rowHeight: 99.6, ...lacking })).toEqual(['ABCDEFGH']);
+      const { drawn } = paint({ value, rowHeight: 99.6, xf: { wrapText: false, alignV: 'center' }, ...lacking });
+      expect(drawn[0]!.y).toBeGreaterThanOrEqual(HEADER_H);
+      expect(drawn[7]!.y + 15).toBeLessThanOrEqual(HEADER_H + 133);
+      expect(paint({ value, xf: { wrapText: false }, ...lacking }).rowHeight! * 4 / 3).toBeCloseTo(8 * 16 + 4, 1);
+    });
+
+    it('follows the box once the face is there', () => {
+      const value = inRuns('AB');
+      expect(pitch({ value })).toBe(16);
+      expect(pitch({ value, absent: [], boxes: { [name]: 1.3 } })).toBe(21);
+    });
+
+    it('does not take the box of a substitute', () => {
+      const fontSources = {
+        substitutions: new Map([['calibri', { family: 'Carlito' }]]), regularAliases: new Map(), families: new Map(),
+      };
+      expect(pitch({ value: inRuns('AB', 'Calibri'), fontSources })).toBe(16);
+    });
+
+    it('takes the box of the face a font source serves for it', () => {
+      const served = { substitutions: new Map(), regularAliases: new Map() };
+      const boxes = { __private: 1.3, Lato: 1.2 };
+      expect(pitch({ value: inRuns('AB'), boxes, fontSources: { ...served, families: new Map([['ms pgothic', '__private']]) } })).toBe(21);
+      expect(pitch({ value: inRuns('AB', 'Lato Regular'), boxes, absent: ['Lato Regular'],
+        fontSources: { ...served, regularAliases: new Map([['lato regular', 'Lato']]), families: new Map() } })).toBe(19);
+    });
   });
 
   it('is as wide as high, a column taking the widest', () => {

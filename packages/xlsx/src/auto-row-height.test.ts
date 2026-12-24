@@ -349,7 +349,7 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
     expect(ws.rowHeights).toEqual({});
   });
 
-  it('uses the same glyph slots as paint for stacked text', () => {
+  it('uses the same compact glyph slots as paint for stacked text', () => {
     const ws = worksheet();
     ws.rows = [{
       index: 1,
@@ -360,7 +360,7 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
     ws.mergeCells = [];
 
     expect(applyAutoRowHeights(measurementContext(), ws, styles)).toBe(true);
-    expect(ws.rowHeights[1]).toBe(30);
+    expect(ws.rowHeights[1]).toBe(27);
   });
 
   // Row heights Excel for Windows gives rows without `ht` on load (control
