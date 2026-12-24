@@ -1570,6 +1570,12 @@ impl StyleMap {
             .as_deref()
             .map(|id| self.apply_style_chain(id, &mut merged_para, &mut merged_run))
             .unwrap_or_default();
+        // WORD_UNSTYLED_PARAGRAPH_WIDOW_CONTROL: without a paragraph style,
+        // widow control is off whatever the document defaults say; only the
+        // paragraph's own w:widowControl turns it on.
+        if !self.has_paragraph_style(effective_id.as_deref()) {
+            merged_para.widow_control = Some(false);
+        }
 
         // §17.7.3: the run effects combine across the table level (whole-table
         // style and its conditional formatting) and the paragraph level as
@@ -1584,6 +1590,13 @@ impl StyleMap {
         merged_run.effects = effects;
 
         (merged_para, merged_run)
+    }
+
+    /// Whether a paragraph that names `style_id` has a style: that one, or the
+    /// default paragraph style where the id names none.
+    fn has_paragraph_style(&self, style_id: Option<&str>) -> bool {
+        self.default_para_style_id.is_some()
+            || style_id.is_some_and(|id| self.styles.contains_key(id))
     }
 
     /// The style `id` and its `basedOn` ancestors, nearest first.
@@ -4812,6 +4825,54 @@ mod tests {
             );
             assert_eq!(StyleMap::parse(&xml).default_para_style_id(), None);
         }
+    }
+
+    #[test]
+    fn widow_control_is_off_without_a_paragraph_style() {
+        // WORD_UNSTYLED_PARAGRAPH_WIDOW_CONTROL.
+        let own = r#"<w:style w:type="paragraph" w:styleId="Own"><w:name w:val="Own"/></w:style>"#;
+        let defaults = |ppr: &str| {
+            format!(
+                "<w:docDefaults><w:pPrDefault><w:pPr>{ppr}</w:pPr></w:pPrDefault></w:docDefaults>"
+            )
+        };
+        let normal = |default: &str, ppr: &str| {
+            format!(
+                r#"<w:style w:type="paragraph"{default} w:styleId="N"><w:name w:val="Normal"/><w:pPr>{ppr}</w:pPr></w:style>"#
+            )
+        };
+        let on = "<w:widowControl/>";
+        let off = r#"<w:widowControl w:val="0"/>"#;
+        let flag = r#" w:default="1""#;
+        // `None`: no style says anything, which the parser reads as on.
+        for (styles, style_id, expected) in [
+            (String::new(), None, Some(false)),
+            (defaults(""), None, Some(false)),
+            (defaults(on), None, Some(false)),
+            (own.to_string(), None, Some(false)),
+            (own.to_string(), Some("Missing"), Some(false)),
+            (
+                r#"<w:style w:type="character" w:default="1" w:styleId="C"/>"#.to_string(),
+                None,
+                Some(false),
+            ),
+            (own.to_string(), Some("Own"), None),
+            (normal(flag, ""), None, None),
+            (normal("", ""), None, None),
+            (normal(flag, ""), Some("Missing"), None),
+            (normal(flag, off), None, Some(false)),
+            (defaults(off) + &normal(flag, on), None, Some(true)),
+            (defaults(on) + &normal(flag, off), None, Some(false)),
+        ] {
+            let map = StyleMap::parse(&format!(
+                r#"<w:styles xmlns:w="{W_NS}">{styles}</w:styles>"#
+            ));
+            let (paragraph, _) = map.resolve_para(style_id, None);
+            assert_eq!(paragraph.widow_control, expected, "{styles} {style_id:?}");
+        }
+        // No styles part.
+        let (paragraph, _) = StyleMap::parse("").resolve_para(None, None);
+        assert_eq!(paragraph.widow_control, Some(false));
     }
 
     #[test]

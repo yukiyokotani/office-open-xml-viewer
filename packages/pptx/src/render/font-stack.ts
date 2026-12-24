@@ -6,7 +6,7 @@ import {
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import {
   type CjkLang, type FontGenericClass, normalizeLocalFontMetricFamily, farEastFaceClass,
-  fontFamilyOwningAscii, fontFamilyOwningText,
+  fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork,
   type CanvasFontBoxProbeContext, type OwningFamily, cjkFallbackChain, cjkLangFromCharset,
   cssGenericFamily, genericClassFromFontData, isArabicCharset, symbolTextToUnicodeSegments,
   type SymbolTextSegment, substituteEntryCoversText,
@@ -320,35 +320,69 @@ function fontOwners(caches: RenderLineFaces, font: string): FontOwners {
   return owners;
 }
 
+/** Characters that are a grapheme cluster of their own beside each other and
+ *  always have ink: kana, ideographs and Hangul syllables. */
+const LONE_CJK_RE = /[\u3041-\u3096\u30a1-\u30fa\u30fc\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3]/u;
+/** How far ahead of an asked character its run is read for others. */
+const OWNER_LOOKAHEAD = 256;
+
+/** The run that holds an asked text, at offset `at`. */
+export interface TextInRun { readonly run: string; readonly at: number }
+
 /** Texts are asked cluster by cluster, so the printable-ASCII ones, most of
- *  a Latin deck, share one proof per list. */
+ *  a Latin deck, share one proof per list, and the East Asian letters of a
+ *  run share theirs (`within`). */
 function owningFace(
   ctx: CanvasFontBoxProbeContext,
   render: RenderLineFaces,
   kept: RenderLineFaces,
   font: string,
   text: string,
+  within?: TextInRun,
 ): OwningFamily | null | undefined {
+  // Sentinels that load later are another state of the realm's faces, and so
+  // another `kept`. A realm without them (a Node canvas) is asked once.
+  if (!(kept.judgeable ??= sentinelsWork(ctx))) return undefined;
   const [here, across] = [fontOwners(render, font), fontOwners(kept, font)];
   const store = (owner: OwningFamily | null | 'mixed') =>
     owner && owner !== 'mixed' && !owner.pastGeneric ? across : here;
-  // An unjudged realm (sentinels not loaded yet) is asked again next time.
   if (PRINTABLE_ASCII_RE.test(text)) {
     let owner = across.ascii ?? here.ascii;
     if (owner === undefined) {
-      owner = fontFamilyOwningAscii(ctx, here.font);
+      owner = fontFamilyOwningAscii(ctx, here.font, true);
       if (owner === undefined) return undefined;
       store(owner).ascii = owner;
     }
     if (owner !== 'mixed') return owner;
   }
-  const cached = across.texts.get(text) ?? here.texts.get(text);
+  const known = (asked: string) => across.texts.get(asked) ?? here.texts.get(asked);
+  const cached = known(text);
   if (cached !== undefined) return cached;
-  const owner = fontFamilyOwningText(ctx, here.font, text);
-  if (owner !== undefined) {
+  const keep = (asked: string, owner: OwningFamily | null) => {
     countOwner(store(owner) === here ? render : kept);
-    store(owner).texts.set(text, owner);
+    store(owner).texts.set(asked, owner);
+  };
+  if (within && text.length === 1 && LONE_CJK_RE.test(text)) {
+    const letters = new Set(text);
+    for (const letter of within.run.slice(within.at, within.at + OWNER_LOOKAHEAD)) {
+      if (LONE_CJK_RE.test(letter) && known(letter) === undefined) letters.add(letter);
+    }
+    const settle = (asked: readonly string[]): void => {
+      const owner = fontFamilyOwningEach(ctx, here.font, asked.join(''), true);
+      if (owner === 'mixed' && asked.length > 1) {
+        const half = asked.length >> 1;
+        settle(asked.slice(0, half));
+        settle(asked.slice(half));
+      } else if (owner !== 'mixed' && owner !== undefined) {
+        for (const letter of asked) keep(letter, owner);
+      }
+    };
+    settle([...letters]);
+    const settled = known(text);
+    if (settled !== undefined) return settled;
   }
+  const owner = fontFamilyOwningText(ctx, here.font, text, true);
+  if (owner !== undefined) keep(text, owner);
   return owner;
 }
 
@@ -370,6 +404,9 @@ function atProbeSize(font: string): string {
  * only a face proven to paint the authored family itself (a deck-embedded
  * face, or an authored family installed on this host).
  *
+ * `within` is the run `text` is one cluster of, whose other clusters are asked
+ * next with the same arguments.
+ *
  * `fontData` is the slot's DrawingML record of the AUTHORED face
  * (run-font-data.ts); its charset gives the #1604 Far East class (core
  * far-east-class.ts), only when that face paints.
@@ -383,12 +420,13 @@ export function lineMetricFor(
   fontData?: PptxTextFontData,
   text = '',
   paintFont?: string,
+  within?: TextInRun,
 ): PowerPointFaceMetrics | undefined {
   if (!ctx) return undefined;
   const farEast = farEastFaceClass({ charset: parseFontDataByte(fontData?.charset) });
   const font = paintFont ?? buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, text, fontData);
   const [render, kept] = [renderLineFaces(rc), keptLineFaces(rc)];
-  const owner = owningFace(ctx, render, kept, font, text || ' ');
+  const owner = owningFace(ctx, render, kept, font, text || ' ', within);
   if (owner !== undefined) {
     if (!owner) return undefined;
     // A served or embedded alias identifies the same face. A generic or

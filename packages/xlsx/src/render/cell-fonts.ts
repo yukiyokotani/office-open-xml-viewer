@@ -146,7 +146,7 @@ function bindNormalFontState(
   // A default font naming no face (a stylesheet that names none) still
   // paints cells with its stack: MDW measures that stack too.
   const canvasMdw = measureCtx && worksheet.defaultFontSize
-    ? wholeDigitWidth(defaultFontAdvance('0123456789', worksheet, sources, measureCtx))
+    ? wholeDigitWidth(defaultFontAdvance(DIGITS, worksheet, sources, measureCtx))
     : undefined;
   const next = { family, hasDeclaredFace, canvasMdw };
   const old = normalFontBindingByWorksheet.get(worksheet);
@@ -158,6 +158,16 @@ function bindNormalFontState(
   normalFontBindingByWorksheet.set(worksheet, next);
 }
 
+/** What the cells painted under one bind share: the family list per face and
+ *  script coverage ({@link cellFontFamilies}) and the widest digit of the
+ *  workbook's default font ({@link exactDigitAdvance}). They follow from the
+ *  bound font sources and the faces loaded at the bind, so each bind starts anew. */
+interface CellFontMemo {
+  readonly families: Map<string, string>;
+  defaultDigit?: { readonly css: string; readonly advance: number };
+}
+const cellFontMemoByContext = new WeakMap<object, CellFontMemo>();
+
 /** Bind a canvas's font state for a worksheet: its realm's font sources,
  * symbol oracle and shape-face presence are scoped to the canvas, not the
  * process: popups and workers have distinct FontFaceSets. */
@@ -168,6 +178,7 @@ export function bindXlsxCanvasFonts(
   fontSources?: XlsxLoadedFontSources,
   symbolFaces?: SymbolFaceOracleCache,
 ): void {
+  cellFontMemoByContext.set(ctx, { families: new Map() });
   bindThemeCellFontState(ctx, worksheet);
   // Symbol-font codes are judged in this context's realm: by the workbook's
   // oracle, kept while the realm's faces are unchanged, or by one of this
@@ -240,6 +251,11 @@ export interface XlsxFontData {
   readonly charset?: number;
 }
 
+const LATIN_TEXT = /^[\0-\u024F]*$/;
+/** Every character that can prove a text for the one scoped substitute script
+ *  (core substitute-script.ts). */
+const ARABIC_SCRIPT_EXTENSIONS = /\p{Script_Extensions=Arabic}/u;
+
 /**
  * The script coverage of a text that chooses its font stack: which fallback
  * scripts it holds and whether a script-scoped substitute may paint it. It
@@ -248,6 +264,15 @@ export interface XlsxFontData {
  * Each answer is computed on first use.
  */
 export class XlsxTextCoverage {
+  /** The answers below as a key: texts of one key take the same stack under
+   *  one face. Text up to Latin Extended-B, the common cell, has none of the
+   *  scripts and is told by one test. Undefined for text holding Arabic, whose
+   *  scoped substitute is judged by the text itself. */
+  get key(): string | undefined {
+    if (LATIN_TEXT.test(this.text)) return '';
+    if (this.arabic || ARABIC_SCRIPT_EXTENSIONS.test(this.text)) return undefined;
+    return `${this.greekCyrillic ? 'greek-cyrillic ' : ''}${this.scripts.join(' ')}`;
+  }
   #cjk?: boolean;
   #arabic?: boolean;
   #greekCyrillic?: boolean;
@@ -380,11 +405,40 @@ export function computeMdw(
   servedFamilies?: ReadonlyMap<string, string>,
   fontData?: XlsxFontData,
 ): number {
-  return wholeDigitWidth(maxFontAdvance('0123456789', family, sizePt, substitutions, weight, style,
+  return wholeDigitWidth(maxFontAdvance(DIGITS, family, sizePt, substitutions, weight, style,
     ownerCtx, regularAlias, servedFamilies, fontData));
 }
 
 const wholeDigitWidth = (advance: number | undefined): number => Math.round(advance ?? 0) || MDW_FALLBACK;
+
+const DIGITS = '0123456789';
+
+/** The widest advance of the characters of `chars` in the context's font. */
+function widestAdvance(ctx: Pick<CanvasRenderingContext2D, 'measureText'>, chars: string): number {
+  let widest = 0;
+  for (const char of chars) widest = Math.max(widest, ctx.measureText(char).width);
+  return widest;
+}
+
+/** The widest digit advance in the context's font. */
+export const maxDigitAdvance = (ctx: CanvasRenderingContext2D): number => widestAdvance(ctx, DIGITS);
+
+/** The widest digit advance of `font` at its exact size, the size the column
+ *  grid measures the default font at. `painted` is that of the context's font,
+ *  which is `font` at the size it paints and stays set. */
+export function exactDigitAdvance(
+  ctx: CanvasRenderingContext2D, font: CellFont, cjkFallback: CjkLang | undefined, painted: number,
+): number {
+  const css = buildFont(ctx, font, 1, cjkFallback, '0', font.size * PT_TO_PX);
+  const bound = cellFontMemoByContext.get(ctx)?.defaultDigit;
+  if (bound?.css === css) return bound.advance;
+  const previous = ctx.font;
+  ctx.font = css;
+  // Often the painted size is the exact one.
+  const advance = ctx.font === previous ? painted : maxDigitAdvance(ctx);
+  ctx.font = previous;
+  return advance;
+}
 
 /** The widest advance of `chars` in a font, in CSS px at its exact size;
  *  undefined without a measuring context. */
@@ -411,12 +465,14 @@ function maxFontAdvance(
   const stylePrefix = weight !== 400 || style !== 'normal' ? `${style} ${weight} ` : '';
   if (ownerCtx) ctx.save();
   try {
-    ctx.font = `${stylePrefix}${sizePx}px ${scopeServedFontFamilies(
+    const css = `${stylePrefix}${sizePx}px ${scopeServedFontFamilies(
       fontStackFor(family, undefined, '', substitutions, regularAlias, fontData),
       servedFamilies)}`;
-    let widest = 0;
-    for (const char of chars) widest = Math.max(widest, ctx.measureText(char).width);
-    return widest;
+    ctx.font = css;
+    const advance = widestAdvance(ctx, chars);
+    const memo = ownerCtx && chars === DIGITS ? cellFontMemoByContext.get(ownerCtx) : undefined;
+    if (memo) memo.defaultDigit = { css, advance };
+    return advance;
   } finally {
     // The caller may continue measuring or painting with this same context.
     if (ownerCtx) ctx.restore();
@@ -472,7 +528,7 @@ function defaultFontAdvance(
 export function getMdwForWorksheet(ws: DefaultFontFacts): number {
   if (!ws.defaultFontSize) return MDW_FALLBACK;
   return normalFontBindingByWorksheet.get(ws as Worksheet)?.canvasMdw
-    ?? wholeDigitWidth(defaultFontAdvance('0123456789', ws, fontSourcesByWorksheet.get(ws as Worksheet)));
+    ?? wholeDigitWidth(defaultFontAdvance(DIGITS, ws, fontSourcesByWorksheet.get(ws as Worksheet)));
 }
 
 /** The advance of a space in the workbook's default font, in whole CSS px at
@@ -597,14 +653,26 @@ export function buildFont(
  *  font naming no face the workbook default font (cachedThemeCellFont). */
 export function cellFontFamilies(ctx: CanvasRenderingContext2D, font: CellFont, cjkFallback?: CjkLang, text = ''): string {
   const selected = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
-  return contextScoped(ctx, fontStackFor(
-    selected.family, cjkFallback, text,
-    contextSubstitutions(ctx),
-    contextRegularAlias(ctx, selected.family),
-    // The style font's records describe its own face only.
-    selected.fontData
-      ?? (selected.family?.trim() === font.name?.trim() ? { family: font.family, charset: font.charset } : undefined),
-  ));
+  // The style font's records describe its own face only.
+  const fontData = selected.fontData
+    ?? (selected.family?.trim() === font.name?.trim() ? { family: font.family, charset: font.charset } : undefined);
+  // A page of cells asks for the same few lists over and over.
+  const coverage = new XlsxTextCoverage(text);
+  const memo = cellFontMemoByContext.get(ctx)?.families;
+  const coverageKey = memo && coverage.key;
+  const key = coverageKey === undefined ? undefined
+    : `${coverageKey}|${cjkFallback}|${fontData?.family}|${fontData?.charset}|${selected.family ?? ''}`;
+  let families = key === undefined ? undefined : memo!.get(key);
+  if (families === undefined) {
+    families = contextScoped(ctx, fontStackFor(
+      selected.family, cjkFallback, coverage,
+      contextSubstitutions(ctx),
+      contextRegularAlias(ctx, selected.family),
+      fontData,
+    ));
+    if (key !== undefined) memo!.set(key, families);
+  }
+  return families;
 }
 
 /** A cell or run font whose text converted from a symbol encoding

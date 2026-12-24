@@ -195,7 +195,7 @@ export { bindVertAliasSession, type VertAliasSession } from './fonts/vert-alias-
 export { createVertAliasSession, vertAliasRouteApplies } from './fonts/vert-feature-aliases';
 export { farEastClassFromCharset, farEastClassFromCodePages, farEastFaceClass } from './fonts/far-east-class';
 export { measureWeightedAverageCharWidth, weightedAverageCharWidth } from './fonts/measured-face';
-export { fontDrawsText, fontFamilyOwningAscii, fontFamilyOwningText, type OwningFamily } from './fonts/route-sentinels';
+export { fontDrawsText, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork, type OwningFamily } from './fonts/route-sentinels';
 export { canvasFontFaceBox, fontBoxAmbiguous, fontBoxCoverage } from './fonts/face-box';
 export { canvasFontRouteFaces, canvasFontRouteWithLanguage, canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
 // Size-proportional Canvas advances: a shorthand the host grid-fits at its own
