@@ -679,7 +679,9 @@ function activeBlockEndPt(state: BodyPaginationState): number {
   const isLastColumn = populationOrder.at(-1) === state.flow.columnIndex;
   return state.balanceTargetPt === null || isLastColumn
     ? region.blockEndPt
-    : Math.min(region.blockEndPt, region.blockStartPt + state.balanceTargetPt);
+    // WORD_BALANCE_BESIDE_NOTES: the target measures the section's own content.
+    // Every reader takes the note area off this end, so it is added here.
+    : Math.min(region.blockEndPt, region.blockStartPt + state.balanceTargetPt + state.footnoteReservePt);
 }
 
 function acquisitionLocation(state: BodyPaginationState): BodyAcquisitionLocation {
@@ -9109,8 +9111,7 @@ function* paginateBodyWithColumnBalancingSteps(
     if (terminal && region && region.flowDomainIds.length > 1) {
       const nextPlan = new Map(plan);
       nextPlan.set(region.sectionOccurrenceId, Object.freeze({ pageIndex: terminal.pageIndex,
-        targetPt: exactRetainedColumnBalanceTarget(input, pass.allocations,
-          pass.footnoteReserveByPage, terminal, region),
+        targetPt: exactRetainedColumnBalanceTarget(input, pass.allocations, terminal, region),
       }));
       const anchorPlan = pageAnchorDestinationPlan(pass.layout);
       const scoped = pageScopedFloorProofPasses.has(pass);
@@ -9142,7 +9143,6 @@ function continuousBalanceTarget(
   const targetPt = exactRetainedColumnBalanceTarget(
     input,
     pass.allocations,
-    pass.footnoteReserveByPage,
     baseline.page,
     baseline.outgoing,
   );

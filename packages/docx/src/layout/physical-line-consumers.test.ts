@@ -106,7 +106,7 @@ describe('physical lines are the retained consumer boundary', () => {
     const input = { initialSection: { sectionOccurrenceId: 'section' }, sequence: [{ kind: 'body-block', block: { kind: 'paragraph', source: paragraph.source,
       keepLines: false, keepNext: false, widowControl: true } }] } as unknown as BodyLayoutInput;
     expect(exactRetainedColumnBalanceTarget(input, [{ nodeId: paragraph.id, flowDomainId: 'body',
-      blockStartPt: 0, blockEndPt: 20 }], new Map(), page, region)).toBe(20);
+      blockStartPt: 0, blockEndPt: 20 }], page, region)).toBe(20);
   });
 
   it('projects selection and accessibility runs in source order without spanning the obstacle', () => {
