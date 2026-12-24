@@ -104,6 +104,8 @@ interface SequenceItem { readonly required: number; readonly optional: number }
  * the required and the optional union each grow at most once per script, and
  * a union has at most 2^5 subsets, so the scan is linear in the items. */
 function sequenceProbes(items: readonly SequenceItem[], into: Set<string>): void {
+  // Every probe holds a complex script.
+  if (!items.some(({ required, optional }) => ((required | optional) & (HAN_BIT - 1)) !== 0)) return;
   const scripts = COMPLEX_SCRIPT_PROBES.length + 1;
   // Index b < scripts: next item from `start` requiring script b; index
   // scripts + b: next item that may show it.
