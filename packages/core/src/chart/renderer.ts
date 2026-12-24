@@ -57,6 +57,7 @@ import { drawChartTextBoxes, CHART_SPACE_CORNER_RADIUS_PT, chartSpaceRoundedPath
 import { renderBarChart, renderHorizontalBarPairs } from './families/bar.js';
 import { renderLineChart } from './families/line.js';
 import { renderStockChart } from './families/stock.js';
+import { withTextLineBoxes } from './shared/fonts.js';
 import { renderSurfaceChart } from './families/surface.js';
 import { renderAreaChart } from './families/area.js';
 import { renderPieChart, renderOfPieChart } from './families/pie.js';
@@ -528,7 +529,7 @@ export function renderChart(
   regionalFormat?: string,
 ): void {
   withPatternPointScale(ctx, ptToPx, () => withChartStyleIndexCache(() => {
-    withSparseStyleIndexCache(() => {
+    withSparseStyleIndexCache(() => withTextLineBoxes(() => {
       withChartImageLookup(imageLookup, () => {
         // Standalone callers can hand the original model to an injected
         // renderer. Document loads attach their concrete tag to the paint view.
@@ -552,6 +553,6 @@ export function renderChart(
           );
         }, undefined, effectConsumers);
       });
-    });
+    }));
   }));
 }
