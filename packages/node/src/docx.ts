@@ -162,12 +162,14 @@ export interface DocxDocumentSession
  * document is parsed through the same cursor and archive budgets (which
  * validates it and lets a `legacyDoc` / `odt` source build its picture store),
  * no layout state is created, and the result is a {@link DocxPictureSession}
- * for `getImage`. Pair it with {@link materializeDocxDocument} for the
+ * for `getImage`. Options that only layout and rendering read (`math`,
+ * `currentDate`, `cjkFallback`, `allowFootnoteContinuation`) do not belong to
+ * this form. Pair it with {@link materializeDocxDocument} for the
  * `imagePath`s to read.
  */
 export function openDocxDocument(
   buffer: ArrayBuffer | Uint8Array,
-  options?: Omit<OpenDocxDocumentOptions, 'factory'> & { factory?: undefined },
+  options?: OoxmlNodeSessionOptions & Pick<OpenDocxDocumentOptions, 'legacyDoc' | 'odt'> & { factory?: undefined },
 ): Promise<DocxPictureSession>;
 // The rendering signature stays last, so `Parameters` and `ReturnType` of
 // openDocxDocument keep describing it for existing wrappers.
