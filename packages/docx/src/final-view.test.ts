@@ -136,6 +136,14 @@ describe('final view of deleted paragraph marks and rows', () => {
     expect(read(source)(false).text).toMatch(/^Kept2/);
   });
 
+  it('numbers the notes of a section whose break is deleted by one rule', async () => {
+    const eachPage = '<w:sectPr><w:footnotePr><w:numFmt w:val="upperRoman"/><w:numRestart w:val="eachPage"/></w:footnotePr></w:sectPr>';
+    const { source } = await load(p(run('A') + note(1) + '<w:r><w:br w:type="page"/></w:r>')
+      + p(run('B') + note(2), MARK + eachPage) + p(run('C') + note(3)));
+    expect(read(source)(false).text.split('\f').map((page) => page.replace(/note.*/, '')))
+      .toEqual(['AI', 'BIC3']);
+  });
+
   it('places equations under the source keys of the final view', async () => {
     const { source, document } = await load(p(math('a'), MARK) + p(math('b') + run(' t'))
       + '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr><w:del w:id="9" w:author="A"/></w:trPr><w:tc>'

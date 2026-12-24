@@ -1,4 +1,5 @@
 import { finalViewLayout } from './authored-locations.js';
+import { noteNumberingSource } from './final-view-source.js';
 import { translateTableLayout } from './retained-geometry-translation.js';
 import { bodiesAtStoryTables } from './story-table-attempts.js';
 import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
@@ -9318,7 +9319,9 @@ export function* paginateBodySteps(
           },
         }
       : undefined;
-    const numbering = input.noteLayoutSettings;
+    // Decided on the sections that number the notes (final-view-source.ts
+    // noteNumberingSource), so none restarts by page without its page map.
+    const numbering = (finalView ? noteNumberingSource(finalView).bodyLayoutInput : input).noteLayoutSettings;
     const footnoteEachPage = numbering?.footnoteNumbering?.restart === 'eachPage'
       || (numbering?.sectionNoteNumbering ?? []).some((section) => section.footnote.restart === 'eachPage');
     const footnoteNumbering = footnoteEachPage ? createFootnoteNumberingPagination() : undefined;
