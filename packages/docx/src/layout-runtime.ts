@@ -47,7 +47,7 @@ import {
 import { layoutSourceStore } from './layout-source-model-adapter.js';
 import {
   planVerticalRunWithCapability,
-  verticalRunInkExtraPx,
+  verticalRunInkExtraPx, type VerticalMeasureMemo,
   verticalVertGlyphReachable,
 } from './vertical-text.js';
 import { attachReloadParagraphSession, type ReloadParagraphSession } from './layout/reload-paragraph-cache.js';
@@ -301,6 +301,25 @@ export function createLayoutServices(
         && canvasElement instanceof HTMLCanvasElement
       )
     );
+  // One memo per text state. These services measure with the faces settled
+  // before layout, as the shaping caches do. The state is read from the
+  // context as it is about to measure, never from what these services last
+  // set: line breaking measures through the same context and sets its font.
+  // (The measuring view's font and spacing are named too: it may measure at a
+  // reference em.) A caller's own context may carry a language no one here
+  // selected, and untagged text never reads one, so it is not kept there.
+  const verticalMemos = new Map<string, VerticalMeasureMemo>();
+  const verticalMemo = (lang: string | undefined): VerticalMeasureMemo | undefined => {
+    if (lang === undefined && !deferLang) return undefined;
+    const { font, fontKerning, letterSpacing } = canvasContext!;
+    const key = [font, measured!.font, fontKerning, letterSpacing, measured!.letterSpacing, lang ?? selectedLang].join('|');
+    let memo = verticalMemos.get(key);
+    if (!memo) {
+      if (verticalMemos.size >= 256) verticalMemos.clear();
+      verticalMemos.set(key, memo = new Map());
+    }
+    return memo;
+  };
   const verticalGlyphMeasurement: VerticalGlyphMeasurementService = Object.freeze({
     fingerprint: canvasContext === null
       ? 'vertical-glyph-measurement:deterministic-v1'
@@ -314,7 +333,9 @@ export function createLayoutServices(
       applyLang();
       return withVertFeatureCanvasScope(
         canvasContext,
-        () => verticalRunInkExtraPx(verticalContext, text, lang),
+        () => verticalRunInkExtraPx(
+          verticalContext, text, lang, verticalMemo(lang),
+        ),
       );
     },
     planRun(input: Parameters<VerticalGlyphMeasurementService['planRun']>[0]) {
@@ -348,6 +369,7 @@ export function createLayoutServices(
             input.characterAdjustmentPt,
             input.turned,
             input.turnedCenterPt,
+            verticalMemo(input.lang),
           );
         } finally {
           if (previousLang !== undefined) restoreCanvasLanguage(canvasContext, previousLang);
