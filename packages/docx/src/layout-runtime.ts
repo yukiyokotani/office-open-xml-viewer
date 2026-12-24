@@ -307,10 +307,11 @@ export function createLayoutServices(
   // set: line breaking measures through the same context and sets its font.
   // (The measuring view's font and spacing are named too: it may measure at a
   // reference em.) A caller's own context may carry a language no one here
-  // selected, and untagged text never reads one, so it is not kept there.
+  // selected, and untagged text never reads one, so it is not kept there,
+  // unless the engine has no canvas language (Node).
   const verticalMemos = new Map<string, VerticalMeasureMemo>();
   const verticalMemo = (lang: string | undefined): VerticalMeasureMemo | undefined => {
-    if (lang === undefined && !deferLang) return undefined;
+    if (lang === undefined && !deferLang && engineHasLang()) return undefined;
     const { font, fontKerning, letterSpacing } = canvasContext!;
     const key = [font, measured!.font, fontKerning, letterSpacing, measured!.letterSpacing, lang ?? selectedLang].join('|');
     let memo = verticalMemos.get(key);
