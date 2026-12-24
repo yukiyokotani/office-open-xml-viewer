@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { resolveBaseDirection } from '@silurus/ooxml-core';
 import { segmentsHaveRtl, computeLineVisualOrder, cellBaseRtl } from './bidi-line.js';
 
 describe('cellBaseRtl', () => {
@@ -11,6 +12,15 @@ describe('cellBaseRtl', () => {
     expect(cellBaseRtl(0, 'Hello')).toBe(false);
     expect(cellBaseRtl(undefined, 'منتج alpha')).toBe(true);
     expect(cellBaseRtl(undefined, '1234')).toBe(false);
+  });
+  it('tells every strong RTL character without the bidi pass', () => {
+    for (let start = 0; start < 0x20000; start += 0x100) {
+      // The first strong character decides, so each one leads its own text.
+      const block = Array.from({ length: 0x100 }, (_, index) => String.fromCodePoint(start + index));
+      const wrong = block.filter((char) => !cellBaseRtl(0, char)
+        && resolveBaseDirection(undefined, char) === 'rtl');
+      expect(wrong).toEqual([]);
+    }
   });
 });
 

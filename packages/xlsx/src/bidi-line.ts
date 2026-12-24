@@ -18,7 +18,8 @@ import {
  */
 export function cellBaseRtl(readingOrder: number | undefined, text: string): boolean {
   if (readingOrder === 2) return true;
-  if (readingOrder === 1) return false;
+  // Without a strong RTL character the first strong one cannot be RTL.
+  if (readingOrder === 1 || !hasStrongRtl(text)) return false;
   return resolveBaseDirection(undefined, text) === 'rtl';
 }
 
