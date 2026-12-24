@@ -255,7 +255,45 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     });
   });
 
-  it('applies a code-page record only to the native family that actually paints', () => {
+  it('gives an absent Far East face one line height, whichever face paints', () => {
+    // The metrics of a CJK sans with a tall box and no leading.
+    const tall = Object.freeze({ ...MEASURED, lineHeightRatio: 1.448, designAscentRatio: 1.16, designDescentRatio: 0.288,
+      lineGapRatio: 0, normalAscentRatio: 1.16, normalDescentRatio: 0.288, normalLineGapRatio: 0 });
+    const request = { requestedFamily: 'Missing Face' };
+    const list = createFontResolver([]).resolve(request).route.familyList;
+    const line = (metric: ResolvedFontMetric, text: string, options: Parameters<typeof createFontResolver>[1] = {}) => {
+      const resolver = createFontResolver([], { ...options,
+        nativeRouteMetrics: { [nativeRouteMetricKey(list, 400, 'normal')]: metric } });
+      return selectResourceMetric(new Map(), resolver.resolve(request), text, text !== '');
+    };
+    const recorded = { farEastFamilies: ['Missing Face'] };
+    for (const metric of [MEASURED, tall]) {
+      const { normalAscentRatio: ascent, normalDescentRatio: descent } = metric;
+      // Also for the mark, Latin text and characters the painting face lacks.
+      for (const text of ['', '\u6f22', 'Hxg', '\u6f22\u{1f600}', '\u{1f600}']) {
+        const box = line(metric, text, recorded)!;
+        expect(box.lineHeightRatio, text).toBe(1.3);
+        expect(box.farEastCodePage).toBe(true);
+        expect(box.designAscentRatio! + box.designDescentRatio!).toBeCloseTo(1.3, 12);
+        // The same room above and below the painting face's box.
+        expect(box.designAscentRatio! - ascent!).toBeCloseTo(box.designDescentRatio! - descent!, 12);
+        // A producer that lays out every face by its own box keeps that box.
+        expect(projectedResourceMetric(box, 'plain')?.lineHeightRatio).toBeCloseTo(metric.lineHeightRatio!, 12);
+      }
+      // Without a record, East Asian text alone shows the class.
+      expect(line(metric, '\u6f22')?.lineHeightRatio).toBe(1.3);
+      expect(line(metric, '')?.lineHeightRatio).toBeCloseTo(metric.lineHeightRatio!, 12);
+    }
+    // An alternate name is the same font: it is installed, not absent. Its own
+    // record gives the class; the parser hands it that of the font it names
+    // where it has none.
+    const alternateNames = { 'missing face': ['Painting Face'] };
+    expect(line(tall, '', { farEastFamilies: ['Missing Face', 'Painting Face'], alternateNames })?.lineHeightRatio)
+      .toBeCloseTo(1.3 * 1.448, 12);
+    expect(line(tall, '', { ...recorded, alternateNames })?.lineHeightRatio).toBeCloseTo(1.448, 12);
+  });
+
+  it('applies the multiplier of a code-page record only to the native family that actually paints', () => {
     const request = { requestedFamily: 'Missing Face' };
     const list = createFontResolver([]).resolve(request).route.familyList;
     const line = (farEastFamilies: string[]) => {
@@ -264,7 +302,7 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
       } });
       return selectResourceMetric(new Map(), resolver.resolve(request), '', false);
     };
-    expect(line(['Missing Face'])?.lineHeightRatio).toBeCloseTo(1.1);
+    expect(line([])?.lineHeightRatio).toBeCloseTo(1.1);
     expect(line(['Painting Face'])?.lineHeightRatio).toBeCloseTo(1.3);
   });
 

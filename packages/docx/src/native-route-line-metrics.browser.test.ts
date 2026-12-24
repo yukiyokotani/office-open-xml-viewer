@@ -19,7 +19,7 @@ const paragraph = (body: string) => `<w:p><w:pPr><w:spacing w:after="0" w:line="
 
 /** A one-section document; `farEastFamily` is recorded in its font table with
  * the Japanese code page. */
-function documentParts(body: string, farEastFamily?: string): Map<string, Uint8Array> {
+function documentParts(body: string, farEastFamily?: string, familyClass = ''): Map<string, Uint8Array> {
   const encoder = new TextEncoder();
   const part = (name: string, type: string) => `<Override PartName="/word/${name}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${type}+xml"/>`;
   const relationship = (id: string, type: string, target: string) => `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/></Relationships>`;
@@ -30,7 +30,7 @@ function documentParts(body: string, farEastFamily?: string): Map<string, Uint8A
     'word/document.xml': `<w:document ${w}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`,
     ...(farEastFamily ? {
       'word/_rels/document.xml.rels': relationship('rId1', 'fontTable', 'fontTable.xml'),
-      'word/fontTable.xml': `<w:fonts ${w}><w:font w:name="${farEastFamily}"><w:sig w:usb0="00000000" w:usb1="00000000" w:usb2="00000000" w:usb3="00000000" w:csb0="00020000" w:csb1="00000000"/></w:font></w:fonts>`,
+      'word/fontTable.xml': `<w:fonts ${w}><w:font w:name="${farEastFamily}">${familyClass}<w:sig w:usb0="00000000" w:usb1="00000000" w:usb2="00000000" w:usb3="00000000" w:csb0="00020000" w:csb1="00000000"/></w:font></w:fonts>`,
     } : {}),
   }).map(([name, xml]) => [name, encoder.encode(xml)]));
 }
@@ -201,6 +201,90 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
       }
     }, 60_000);
   }
+
+  // A list whose named families are all absent ends at its generic keyword.
+  // An engine resolves that keyword by content language, so the page's own
+  // language must not change what is measured, verified and laid out.
+  for (const engine of [chromium, firefox, webkit]) {
+    it(`measures the face of a generic keyword whatever the page language in ${engine.name()}`, async (test) => {
+      if (!existsSync(engine.executablePath())) test.skip();
+      const other = await engine.launch();
+      try {
+        const results = [];
+        for (const lang of ['', 'en', 'ko', 'ja']) {
+          const enginePage = await other.newPage();
+          await enginePage.route('**/native-route.html', route => route.fulfill({
+            contentType: 'text/html', body: `<!doctype html><html${lang && ` lang="${lang}"`}><body></body></html>`,
+          }));
+          await enginePage.goto('http://127.0.0.1:6685/native-route.html');
+          await enginePage.addScriptTag({ type: 'module', content: `
+            import * as oracle from ${JSON.stringify('/@fs' + new URL('../../core/src/fonts/native-route-line-metrics.ts', import.meta.url).pathname)};
+            window.oracle = oracle;
+          ` });
+          await enginePage.waitForFunction(() => 'oracle' in window, undefined, { timeout: 30_000 });
+          results.push(await enginePage.evaluate(async (absent) => {
+            const oracle = (window as unknown as { oracle: Pick<typeof import('@silurus/ooxml-core'),
+              'loadNativeRouteSentinels' | 'measureNativeRouteNormalLines' | 'verifyNativeRouteNormalLines'> }).oracle;
+            const faces = await oracle.loadNativeRouteSentinels(document.fonts);
+            if (!faces) return null;
+            const lines = oracle.measureNativeRouteNormalLines(['serif', 'sans-serif', 'monospace'].map(generic =>
+              ({ familyList: `"${absent}", ${generic}, "Arial"`, weight: 400, style: 'normal' as const })), document, () => true);
+            const context = document.createElement('canvas').getContext('2d')!;
+            return {
+              lines,
+              verified: oracle.verifyNativeRouteNormalLines(lines.map(line => line!), document.fonts),
+              boxes: lines.map(line => {
+                context.font = `${line!.emPx}px ${line!.primaryFamilyText}`;
+                const box = context.measureText('');
+                return [box.fontBoundingBoxAscent / line!.emPx, box.fontBoundingBoxDescent / line!.emPx];
+              }),
+            };
+          }, ABSENT));
+          await enginePage.close();
+        }
+        if (results.some(result => !result)) test.skip();
+        for (const result of results) {
+          expect(result!.lines.map(line => line!.primaryFamily)).toEqual(['serif', 'sans-serif', 'monospace']);
+          expect(result!.verified).toEqual([true, true, true]);
+          expect(result!.lines.map(line => [line!.ascentRatio, line!.descentRatio])).toEqual(result!.boxes);
+          expect(result).toEqual(results[0]);
+        }
+      } finally {
+        await other.close();
+      }
+    }, 60_000);
+  }
+
+  it('sizes every line of an absent Far East face alike, with and without a line grid', async () => {
+    const mark = `<w:rPr><w:rFonts w:ascii="${ABSENT}" w:hAnsi="${ABSENT}" w:eastAsia="${ABSENT}"/><w:sz w:val="22"/></w:rPr>`;
+    const empty = `<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/>${mark}</w:pPr></w:p>`;
+    const body = [run('\u3042\u6f22'), run('Hxg'), run('\u3042\u{1f600}\u6f22'), run('\u3042')].map(paragraph).join('')
+      + empty.repeat(4) + paragraph(run('\u3042'));
+    // Both generic classes: whichever face of its list the host paints with.
+    for (const family of ['roman', 'swiss']) {
+      const parts = (grid: string) => {
+        const result = documentParts(body, ABSENT, `<w:charset w:val="80"/><w:family w:val="${family}"/>`);
+        const name = 'word/document.xml';
+        return Array.from(storeZip(result.set(name, new TextEncoder().encode(
+          new TextDecoder().decode(result.get(name)).replace('</w:sectPr>', `${grid}</w:sectPr>`)))));
+      };
+      // 11 pt: 1.3 em is 14.3 pt, one cell of a 14.6 pt grid.
+      for (const [grid, linePt] of [['', 14.3], ['<w:docGrid w:type="lines" w:linePitch="292"/>', 14.6]] as const) {
+        const tops = await page.evaluate(async (bytes) => {
+          const api = (window as unknown as { nativeRouteTest: Api }).nativeRouteTest;
+          const results = [];
+          for (const mode of ['main', 'worker'] as const) {
+            const doc = await api.DocxDocument.load(new Uint8Array(bytes).buffer, { mode });
+            try { results.push([...new Set((await doc.collectPageRuns(0)).map(run => run.y))]); } finally { doc.destroy(); }
+          }
+          return results;
+        }, parts(grid));
+        expect(tops[1]).toEqual(tops[0]);
+        const steps = tops[0]!.slice(1).map((top, index) => (top - tops[0]![index]!) * 3 / 4);
+        [1, 1, 1, 5].forEach((lines, index) => expect(steps[index], `${family} ${grid} ${index}`).toBeCloseTo(lines * linePt, 3));
+      }
+    }
+  }, 60_000);
 
   // The class of an unrecorded family, in every engine. Which families a host
   // has decides what each check can show: an absent one is judged everywhere.

@@ -100,7 +100,9 @@ it for removal.
   font that is actually used.
 - Lay out with the metrics of the face that actually paints on the viewing
   host; if the authored face is absent, use the fallback face's metrics and
-  accept pagination differences. Never branch on the viewer's OS. When the
+  accept pagination differences. Only the line height of an absent East Asian
+  face is Office's 1.3 em, whichever face paints
+  (`LIBRARY_ABSENT_FAR_EAST_FACE_LINE`). Never branch on the viewer's OS. When the
   font data is identical but Mac and Windows Office still differ, follow
   Windows.
 
