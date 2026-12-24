@@ -10310,9 +10310,10 @@ function projectAcquiredParagraph(
     }
     // An inline shape belongs to the fragment whose kept line owns it; a
     // shape that is not inline stays with the fragment that starts the
-    // paragraph.
+    // paragraph. A deleted shape is on no line of the final view.
     if (run.type === 'shape' && run.inline === true && !run.anchorAcquisitionInput
-      && !options.continuesFromPrevious && !ownedPlacement) {
+      && !options.continuesFromPrevious && !ownedPlacement
+      && !revisionIsOmitted(run.revision?.kind, options.environment.showTrackedChanges)) {
       throw new Error(`Inline shape ${options.id}:drawing:${runIndex} has no retained line placement`);
     }
     if (run.type === 'shape' && !run.anchorAcquisitionInput

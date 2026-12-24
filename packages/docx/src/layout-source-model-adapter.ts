@@ -19,6 +19,7 @@ import {
   documentPageObjects,
   producerDocumentSettings,
   runsProjectWithoutSource,
+  type InternalDocParagraph,
   type InternalShapeRun,
   type RetainedParagraphInput,
   type NormalizedDocumentInput,
@@ -279,10 +280,8 @@ function traverseParagraphSources(
         // the public run union. Advance public identity only for retained runs so
         // text-box story identities remain aligned with parser acquisition.
         let publicRunIndex = 0;
-        retained.runs.forEach((run, authoredRunIndex) => {
-          if (run.type === 'unavailableDrawing') return;
-          const publicRun = element.runs[publicRunIndex++] as DocRun | undefined;
-          if (run.type !== 'shape' || publicRun?.type !== 'shape') return;
+        const visitTextBox = (publicRun: DocRun | undefined, authoredRunIndex: number): void => {
+          if (publicRun?.type !== 'shape') return;
           const content = (publicRun as InternalShapeRun).textBoxContent;
           if (!content) return;
           const textBoxRoot: SourceRef = {
@@ -292,6 +291,15 @@ function traverseParagraphSources(
           };
           retainStory(content as BodyElement[], textBoxRoot);
           visitBody(content as BodyElement[], textBoxRoot);
+        };
+        retained.runs.forEach((run, authoredRunIndex) => {
+          if (run.type === 'unavailableDrawing') return;
+          const publicRun = element.runs[publicRunIndex++] as DocRun | undefined;
+          if (run.type === 'shape') visitTextBox(publicRun, authoredRunIndex);
+        });
+        // Note shapes the paragraph carries, numbered after its runs.
+        (element as InternalDocParagraph).__carriedAnchorRuns?.forEach((run, index) => {
+          visitTextBox(run, retained.runs.length + index);
         });
       } else if (element.type === 'table') {
         retainTable(element, { ...root, path });

@@ -243,6 +243,9 @@ export interface InternalDocParagraph extends DocParagraph {
    *  which the topLinePunct layout scope leaves out. A parser fact, not
    *  part of the public paragraph. */
   readonly __topLinePunctSourceExcluded?: boolean;
+  /** Note shapes the paragraph carries (withNoteShapeHostParagraph), numbered
+   * after its runs. */
+  __carriedAnchorRuns?: readonly DocRun[];
 }
 
 type UnavailableDrawingRunWire = Omit<
@@ -2938,10 +2941,11 @@ function normalizeInternalDocumentModelWithOwnership(
       let runsChanged = internalParagraph.__runRevisions !== undefined;
       const runs: DocRun[] = [];
       const unavailableDrawings: UnavailableDrawingSidecarEntry[] = [];
+      const authoredRuns = paragraphRunsWithUnavailableDrawings(element);
       const hasEmbeddedUnavailableDrawing = (
         element.runs as unknown as readonly Readonly<{ type: string }>[]
       ).some((run) => run.type === 'unavailableDrawing');
-      paragraphRunsWithUnavailableDrawings(element).forEach((wireRun, runIndex) => {
+      authoredRuns.forEach((wireRun, runIndex) => {
         // Parser-private object position: keep it off the public run and in
         // the run-identity side table (inlineObjectPositionPt).
         // An unavailable drawing stays in the parser-private sidecar, which
@@ -2966,6 +2970,12 @@ function normalizeInternalDocumentModelWithOwnership(
           inlineObjectPositions.set(runs[firstRunIndex]!, position);
         }
       });
+      let carriedRuns = internalParagraph.__carriedAnchorRuns;
+      if (carriedRuns) {
+        const ownRunCount = runs.length;
+        carriedRuns.forEach((run, index) => normalizeParagraphRun(run, authoredRuns.length + index));
+        carriedRuns = runs.splice(ownRunCount);
+      }
       function normalizeParagraphRun(rawRun: Readonly<DocRun | UnavailableDrawingRunWire>, runIndex: number): void {
         const revision = runRevisions[runIndex] ?? undefined;
         const rawRevision = (rawRun as Readonly<{ revision?: DocRun['revision'] }>).revision;
@@ -3079,7 +3089,7 @@ function normalizeInternalDocumentModelWithOwnership(
       const measuredText = internalParagraph.__measuredText === true;
       let paragraph: Extract<BodyElement, { type: 'paragraph' }>;
       if (consumeOwned) {
-        if (runsChanged) Object.assign(element, { runs });
+        if (runsChanged) Object.assign(element, { runs, ...(carriedRuns ? { __carriedAnchorRuns: carriedRuns } : {}) });
         if (spacingChanged) Object.assign(element, spacing);
         delete (element as InternalDocParagraph).__runRevisions;
         delete (element as { __measuredText?: true }).__measuredText;
@@ -3090,7 +3100,9 @@ function normalizeInternalDocumentModelWithOwnership(
           __measuredText: _privateMeasuredText,
           ...publicParagraph
         } = internalParagraph;
-        paragraph = { ...publicParagraph, ...spacing, runs } as Extract<BodyElement, { type: 'paragraph' }>;
+        paragraph = {
+          ...publicParagraph, ...spacing, runs, ...(carriedRuns ? { __carriedAnchorRuns: carriedRuns } : {}),
+        } as Extract<BodyElement, { type: 'paragraph' }>;
       } else {
         paragraph = element;
       }
