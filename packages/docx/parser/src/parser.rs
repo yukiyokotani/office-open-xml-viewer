@@ -44,7 +44,7 @@ use crate::styles::{
 };
 use crate::types::*;
 use crate::xml_util::*;
-use docx_model::origins::{FinalViewPlaces, OriginIndex, ParagraphOrigin, RunOrigin};
+use docx_model::origins::{FinalViewPlaces, OriginIndex, ParagraphOrigin, RunOrigin, SourcePart};
 use docx_model::paragraph_breaks::{
     remove_rendered_page_hints, split_para_on_page_breaks, ParaPiece,
 };
@@ -3409,7 +3409,11 @@ fn parse_notes(
         let mut taken = Vec::new();
         take_note_vml_shapes(&mut content, element_name, &mut taken);
         if !taken.is_empty() {
-            let (runs, revisions): (Vec<_>, Vec<_>) = taken.into_iter().unzip();
+            let origins = taken.iter().map(|(_, _, own)| *own).collect();
+            let (runs, revisions): (Vec<_>, Vec<_>) = taken
+                .into_iter()
+                .map(|(run, revision, _)| (run, revision))
+                .unzip();
             let run_revisions = if revisions.iter().any(Option::is_some) {
                 revisions
             } else {
@@ -3422,6 +3426,7 @@ fn parse_notes(
                     id: id.clone(),
                     runs,
                     run_revisions,
+                    origins,
                 });
         }
         out.push(crate::types::DocxNote { id, content });
@@ -3558,16 +3563,16 @@ fn is_absolute_vml_drawing(run: &DocRun) -> bool {
     acquisition.is_some_and(|facts| facts.occurrence_id.starts_with("vml-anchor-"))
 }
 
+/// A run moved out of a note, its revision and where it was authored, in a
+/// part that names its sources.
+type TakenRun = (DocRun, Option<RunRevision>, Option<Option<SourcePart>>);
+
 /// word-note-vml-host-paragraph: move every absolutely positioned VML
 /// drawing of a note (with the anchor host character emitted before it) out
 /// of the note's paragraphs, table cells included. The moved occurrence ids
 /// name the note part, so shapes at the same offset of the footnote and
 /// endnote parts stay distinct in their one host paragraph.
-fn take_note_vml_shapes(
-    content: &mut [BodyElement],
-    part: &str,
-    taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-) {
+fn take_note_vml_shapes(content: &mut [BodyElement], part: &str, taken: &mut Vec<TakenRun>) {
     fn part_id(id: &str, part: &str) -> String {
         match id.strip_prefix("vml-anchor-") {
             Some(rest) => format!("vml-anchor-{part}-{rest}"),
@@ -3598,11 +3603,7 @@ fn take_note_vml_shapes(
     /// character right before each) into `taken`, with their run revisions,
     /// and re-indexes the run-indexed ranges left behind (comment marks,
     /// complex-field boundaries, run revisions) onto the remaining runs.
-    fn take_runs(
-        paragraph: &mut DocParagraph,
-        part: &str,
-        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-    ) {
+    fn take_runs(paragraph: &mut DocParagraph, part: &str, taken: &mut Vec<TakenRun>) {
         if !paragraph.runs.iter().any(is_absolute_vml_drawing) {
             return;
         }
@@ -3639,7 +3640,11 @@ fn take_note_vml_shapes(
                     host.font_family_east_asia = None;
                 }
                 rename(&mut run, part);
-                taken.push((run, revision));
+                let own = paragraph.origin.as_ref().map(|origin| {
+                    let mut own = origin.runs.iter().filter(|own| own.run as usize == index);
+                    own.next().and_then(|own| own.source)
+                });
+                taken.push((run, revision, own));
             } else {
                 paragraph.runs.push(run);
                 kept_revisions.push(revision);
@@ -3659,11 +3664,7 @@ fn take_note_vml_shapes(
             boundary.run_index = remap(boundary.run_index);
         }
     }
-    fn take_cells(
-        table: &mut DocTable,
-        part: &str,
-        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-    ) {
+    fn take_cells(table: &mut DocTable, part: &str, taken: &mut Vec<TakenRun>) {
         for row in &mut table.rows {
             for cell in &mut row.cells {
                 for element in &mut cell.content {

@@ -1066,6 +1066,50 @@ function pageGeometryIndex(
   return context;
 }
 
+type JoinedTextPage = Pick<ProjectionContext, 'joinedText' | 'completedParagraphSources'>;
+
+interface JoinedPages {
+  readonly pages: Map<number, JoinedTextPage>;
+  readonly starts: Map<number, ReadonlyMap<string, number>>;
+}
+
+const joinedPagesByLayout = new WeakMap<DocumentLayout, JoinedPages>();
+
+/** Where the text of each joined run on a page starts, by joinedTextKey: there
+ * or on an earlier page that its paragraph comes from. Each page is read
+ * once, whatever the pages asked for. */
+function joinedStarts(layout: DocumentLayout, pageIndex: number, own: JoinedTextPage): ReadonlyMap<string, number> {
+  const known = joinedPagesByLayout.get(layout) ?? { pages: new Map(), starts: new Map() };
+  joinedPagesByLayout.set(layout, known);
+  known.pages.set(pageIndex, { joinedText: own.joinedText, completedParagraphSources: own.completedParagraphSources });
+  const pageAt = (index: number): JoinedTextPage => {
+    let page = known.pages.get(index);
+    if (!page) {
+      const { joinedText, completedParagraphSources } = pageGeometryIndex(layout, index, {
+        collectTextRuns: false,
+        collectTextRunSources: true,
+        collectCompletedParagraphSources: true,
+        collectDrawings: false,
+      });
+      known.pages.set(index, page = { joinedText, completedParagraphSources });
+    }
+    return page;
+  };
+  const comesFrom = (run: string, earlier: JoinedTextPage): boolean => earlier.joinedText.has(run)
+    && !earlier.completedParagraphSources.has(run.slice(0, run.lastIndexOf(' ')));
+  let first = pageIndex;
+  while (first > 0 && !known.starts.has(first)
+    && [...pageAt(first).joinedText.keys()].some((run) => comesFrom(run, pageAt(first - 1)))) first -= 1;
+  for (let index = first; index <= pageIndex; index += 1) {
+    if (known.starts.has(index)) continue;
+    const before = known.starts.get(index - 1);
+    known.starts.set(index, new Map([...pageAt(index).joinedText].map(([run, { start }]) => [
+      run, before && comesFrom(run, pageAt(index - 1)) ? before.get(run)! : start,
+    ])));
+  }
+  return known.starts.get(pageIndex)!;
+}
+
 /** The text runs of a page; with `'line-content'`, also the tabs and inline
  * objects between them, in the order their lines hold them. */
 export function textRunGeometryForPage(layout: DocumentLayout, pageIndex: number): readonly Authored<TextRunGeometry>[];
@@ -1079,39 +1123,23 @@ export function textRunGeometryForPage(
   pageIndex: number,
   content?: 'line-content',
 ): readonly (Authored<TextRunGeometry> | Authored<InlineContentGeometry>)[] {
-  const { runs, locations, joinedText } = pageGeometryIndex(layout, pageIndex, {
+  const page = pageGeometryIndex(layout, pageIndex, {
     collectTextRuns: true,
     collectTextRunSources: false,
+    collectCompletedParagraphSources: true,
     collectDrawings: false,
   });
+  const { runs, locations, joinedText } = page;
   const wanted = content === 'line-content' ? runs : runs.filter((geometry) => 'placement' in geometry);
   if (!locations) return Object.freeze(wanted);
-  const starts = new Map<string, number>();
-  /** Where run `run` (a joinedTextKey) of paragraph `key` starts, on this
-   * page or on an earlier one that the paragraph comes from. */
-  const startOf = (key: string, run: string): number => {
-    let start = starts.get(run) ?? joinedText.get(run)!.start;
-    for (let earlier = pageIndex - 1; earlier >= 0 && !starts.has(run); earlier -= 1) {
-      const page = pageGeometryIndex(layout, earlier, {
-        collectTextRuns: false,
-        collectTextRunSources: true,
-        collectCompletedParagraphSources: true,
-        collectDrawings: false,
-      });
-      const own = page.joinedText.get(run);
-      if (!own || page.completedParagraphSources.has(key)) break;
-      start = own.start;
-    }
-    starts.set(run, start);
-    return start;
-  };
+  const starts = joinedText.size > 0 ? joinedStarts(layout, pageIndex, page) : undefined;
   return Object.freeze(wanted.map((geometry) => {
     const placed = 'placement' in geometry ? geometry.placement : geometry;
     let offset = 0;
     if ('range' in placed && placed.sourceRunIndex !== undefined) {
       const key = sourceKey(geometry.source);
       const run = joinedTextKey(key, placed.sourceRunIndex);
-      if (joinedText.has(run)) offset = placed.range.start - startOf(key, run);
+      if (joinedText.has(run)) offset = placed.range.start - starts!.get(run)!;
     }
     const place = locations.locate(geometry.source, placed.sourceRunIndex, offset);
     const paragraph = { source: place?.source, paragraphId: place?.paragraphId };
@@ -1214,7 +1242,7 @@ export function reviewProjectionIndexForDocument(
   // page that holds a fragment of them.
   const continuing = new Map<string, Map<string, number>>();
   const locations = authoredLocationsOfLayout(layout);
-  const joinedStarts = new Map<string, number>();
+  const runStarts = new Map<string, number>();
   // The unit of completion in the body is the top-level block. A paragraph
   // inside a table has ended in a prefix only when its whole table has: the
   // paragraph of one cell ends while the row goes on in another, and the
@@ -1243,8 +1271,8 @@ export function reviewProjectionIndexForDocument(
       const run = joinedTextKey(key, runIndex);
       const range = page.joinedText.get(run);
       if (!range) return parts;
-      const start = joinedStarts.get(run) ?? range.start;
-      joinedStarts.set(run, start);
+      const start = runStarts.get(run) ?? range.start;
+      runStarts.set(run, start);
       return parts.filter(({ from, to }) => from < range.end - start && to > range.start - start);
     };
     for (const [key, pageIndices] of page.sourceRuns) {

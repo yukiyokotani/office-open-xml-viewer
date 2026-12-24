@@ -16,9 +16,9 @@ import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.
 import { docxRenderedTextUsages } from './document-content.js';
 import { layoutSourceModelAdapterFromOwnedModel } from './layout-source-model-adapter.js';
 import { authoredLocationsOf } from './layout/authored-locations.js';
-import { finalViewPlacesOf, finalViewSourceOf } from './layout/final-view-source.js';
+import { finalViewPlacesOf, finalViewSourceOf, markFinalViewLayout } from './layout/final-view-source.js';
 import type { LayoutSourceStore } from './layout/layout-source-store.js';
-import { reviewProjectionIndexForDocument } from './layout/text-index.js';
+import { reviewProjectionIndexForDocument, textRunGeometryForPage } from './layout/text-index.js';
 import { normalizeLayoutOptions } from './layout/options.js';
 import { layoutVariantStoreOf } from './layout/runtime-state.js';
 import { collectSelectedDocxElementContexts } from './element-context.js';
@@ -50,11 +50,11 @@ const math = (text: string) => `<m:oMath xmlns:m="${M}"><m:r><m:t>${text}</m:t><
 const note = (id: number) => `<w:r><w:footnoteReference w:id="${id}"/></w:r>`;
 
 /** `section`: the properties of the last section before its page size. */
-function docx(body: string, section = ''): Uint8Array {
+function docx(body: string, section = '', footnotes?: readonly string[]): Uint8Array {
   const parts = {
     styles: `<w:styles xmlns:w="${W}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"/><w:style w:type="paragraph" w:styleId="H1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>${['Body', 'Head'].map((id) => `<w:style w:type="paragraph" w:styleId="${id}"><w:rPr><w:rFonts w:ascii="${id}Font" w:hAnsi="${id}Font"/></w:rPr></w:style>`).join('')}</w:styles>`,
     numbering: `<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
-    footnotes: `<w:footnotes xmlns:w="${W}">${[1, 2, 3, 4, 5, 6].map((id) => `<w:footnote w:id="${id}">${p(run(`note ${id}`))}</w:footnote>`).join('')}</w:footnotes>`,
+    footnotes: `<w:footnotes xmlns:w="${W}">${(footnotes ?? [1, 2, 3, 4, 5, 6].map((id) => p(run(`note ${id}`)))).map((content, at) => `<w:footnote w:id="${at + 1}">${content}</w:footnote>`).join('')}</w:footnotes>`,
     endnotes: `<w:endnotes xmlns:w="${W}">${[1, 2, 3].map((id) => `<w:endnote w:id="${id}">${p(run(`endnote ${id}`))}</w:endnote>`).join('')}</w:endnotes>`,
     comments: `<w:comments xmlns:w="${W}"><w:comment w:id="7" w:author="A">${p(run('remark'))}</w:comment></w:comments>`,
     header: `<w:hdr xmlns:w="${W}">${p(run('Head'), MARK)}${p(run('line'))}</w:hdr>`,
@@ -89,8 +89,8 @@ function session(archive: DocxDocumentCursorArchive) {
   worker.open(IDENTITY);
   return createLocalDocumentPullTransport(worker);
 }
-const load = (body: string, section?: string) =>
-  materializeDocumentPullAdapterSession(session(new DocxArchive(docx(body, section))), IDENTITY);
+const load = (body: string, section?: string, footnotes?: readonly string[]) =>
+  materializeDocumentPullAdapterSession(session(new DocxArchive(docx(body, section, footnotes))), IDENTITY);
 
 type Extra = Parameters<typeof createLayoutServices>[1];
 /** What each consumer reads of the two views, from one set of services. */
@@ -411,6 +411,60 @@ describe('final view of deleted paragraph marks and rows', () => {
     expect(large.reads).toBeLessThan(small.reads * 8 * 2);
     // Each joined paragraph is on the page of its own text, not on all.
     expect(large.pages).toBeLessThan(801 * 1.1);
+  });
+
+  it('reads each page once for the start of the runs that go on to later pages', async () => {
+    const reads = async (words: number) => {
+      const { source } = await load(p(run('A'), MARK) + p(`<w:r><w:noBreakHyphen/><w:t xml:space="preserve">${'word '.repeat(words)}</w:t></w:r>`));
+      const services = createLayoutServices(source, { measureContext: measureContext() });
+      retainRenderWorkerDocumentLayout(source, services, 0);
+      const layout = layoutVariantStoreOf(services)!.layoutFor(normalizeLayoutOptions(0, 0, false));
+      let count = 0;
+      const counted = { ...layout, pages: new Proxy(layout.pages, {
+        get: (target, name) => {
+          if (typeof name === 'string' && /^\d+$/.test(name)) count += 1;
+          return Reflect.get(target, name);
+        },
+      }) };
+      markFinalViewLayout(counted, finalViewSourceOf(source)!);
+      for (let page = layout.pages.length - 1; page >= 0; page -= 1) textRunGeometryForPage(counted, page);
+      return { count, pages: layout.pages.length };
+    };
+    const [small, large] = [await reads(1500), await reads(4000)];
+    expect(small.pages).toBeGreaterThan(2);
+    expect(large.count / large.pages).toBeLessThanOrEqual((small.count / small.pages) * 1.5);
+  }, 20_000);
+
+  it('names the shapes that notes give up to the body', async () => {
+    const box = (...texts: string[]) => `<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="position:absolute;margin-left:20pt;margin-top:0;width:90pt;height:60pt;mso-position-horizontal-relative:text;mso-position-vertical-relative:text"><v:textbox><w:txbxContent>${texts.map((text) => p(run(text))).join('')}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+    const row = (content: string, properties = '') => `<w:tr><w:trPr>${properties}</w:trPr><w:tc>${content}</w:tc></w:tr>`;
+    const table = (...rows: string[]) => `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>${rows.join('')}</w:tbl>`;
+    const removed = '<w:del w:id="9" w:author="A"/>';
+    const two = box('two', 'more');
+    for (const [body, footnotes] of [
+      // A note whose reference goes with its row.
+      [table(row(p(note(1)), removed), row(p(note(2)))) + p(run('end')), [p(box('one')), p(two)]],
+      // A shape that goes with a row of its note.
+      [p(note(1)) + p(run('end')), [table(row(p(box('one')), removed), row(p(two))) + p(run('note'))]],
+      // Neither: only a mark is deleted, before the shape and elsewhere.
+      [p(run('a'), MARK) + p(note(1) + note(2)), [p(run('b'), MARK) + p(box('one')), p(two)]],
+    ] as const) {
+      const { source, document } = await load(body, '', footnotes);
+      const final = finalViewSourceOf(source)!;
+      const locations = authoredLocationsOf(final)!;
+      // The runs of the paragraph that the public model has after its body.
+      const host = (document as unknown as { body: { runs: { textBoxContent?: { runs: { text: string }[] }[] }[] }[] }).body.at(-1)!;
+      const texts = final.blocks.sources.filter(({ story }) => story === 'textbox').map((at) => {
+        const block = final.blocks.resolve(at) as unknown as { runs: { text: string }[] };
+        const place = locations.locate(at, 0)!;
+        const own = /^body:body:(\d+)\.(\d+)$/.exec(place.source.storyInstance)!;
+        expect(Number(own[1])).toBe(document.body.length - 1);
+        expect(host.runs[Number(own[2])]!.textBoxContent![place.source.path[0]!]!.runs[place.runIndex!]!.text).toBe(block.runs[0]!.text);
+        return block.runs[0]!.text;
+      });
+      expect(texts.slice(-2)).toEqual(['two', 'more']);
+      expect(read(source)(false).text).toContain('two');
+    }
   });
 
   it.each([['a text of its own', true], ['the same text', false]])(
