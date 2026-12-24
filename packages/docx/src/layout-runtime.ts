@@ -302,12 +302,22 @@ export function createLayoutServices(
       )
     );
   // One memo per text state. These services measure with the faces settled
-  // before layout, as the shaping caches do.
+  // before layout, as the shaping caches do. The state is read from the
+  // context as it is about to measure, never from what these services last
+  // set: line breaking measures through the same context and sets its font.
+  // (The measuring view's font and spacing are named too: it may measure at a
+  // reference em.) A caller's own context may carry a language no one here
+  // selected, and untagged text never reads one, so it is not kept there.
   const verticalMemos = new Map<string, VerticalMeasureMemo>();
-  const verticalMemo = (font: string, kerning: string, lang: string | undefined): VerticalMeasureMemo => {
-    const key = `${font}|${kerning}|${lang ?? selectedLang ?? ''}|${measured!.letterSpacing}`;
+  const verticalMemo = (lang: string | undefined): VerticalMeasureMemo | undefined => {
+    if (lang === undefined && !deferLang) return undefined;
+    const { font, fontKerning, letterSpacing } = canvasContext!;
+    const key = [font, measured!.font, fontKerning, letterSpacing, measured!.letterSpacing, lang ?? selectedLang].join('|');
     let memo = verticalMemos.get(key);
-    if (!memo) verticalMemos.set(key, memo = new Map());
+    if (!memo) {
+      if (verticalMemos.size >= 256) verticalMemos.clear();
+      verticalMemos.set(key, memo = new Map());
+    }
     return memo;
   };
   const verticalGlyphMeasurement: VerticalGlyphMeasurementService = Object.freeze({
@@ -324,7 +334,7 @@ export function createLayoutServices(
       return withVertFeatureCanvasScope(
         canvasContext,
         () => verticalRunInkExtraPx(
-          verticalContext, text, lang, verticalMemo(verticalContext.font, canvasContext.fontKerning, lang),
+          verticalContext, text, lang, verticalMemo(lang),
         ),
       );
     },
@@ -359,7 +369,7 @@ export function createLayoutServices(
             input.characterAdjustmentPt,
             input.turned,
             input.turnedCenterPt,
-            verticalMemo(input.font, input.fontKerning, input.lang),
+            verticalMemo(input.lang),
           );
         } finally {
           if (previousLang !== undefined) restoreCanvasLanguage(canvasContext, previousLang);

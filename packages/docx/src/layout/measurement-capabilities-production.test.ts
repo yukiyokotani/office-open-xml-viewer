@@ -86,7 +86,7 @@ describe('production measurement capability composition', () => {
   it('measures each vertical character once per text state', () => {
     const calls: MeasureCall[] = [];
     const service = verticalGlyphMeasurementServiceOf(
-      createLayoutServices(model, { measureContext: measurementContext({}, calls) }),
+      createLayoutServices(model, { measureContext: measurementContext({}, calls), exclusiveMeasureContext: true }),
     )!;
     const plan = (text: string, font = '20px serif', fontKerning: CanvasFontKerning = 'normal') => service.planRun({
       text, font, fontKerning, fontSizePt: 20, letterSpacingPt: 1, charScale: 1, growTrRotateInk: true,
@@ -102,6 +102,23 @@ describe('production measurement capability composition', () => {
     expect(other).toBeGreaterThan(measured);
     plan('\u7E26\u66F8\u30FCab', '20px serif', 'none');
     expect(calls.length).toBeGreaterThan(other);
+  });
+
+  it('measures vertical text again once its context has another font', () => {
+    for (const exclusiveMeasureContext of [true, false]) {
+      const calls: MeasureCall[] = [];
+      const context = measurementContext({}, calls);
+      const service = verticalGlyphMeasurementServiceOf(
+        createLayoutServices(model, { measureContext: context, exclusiveMeasureContext }),
+      )!;
+      // Set on the context itself, past the measuring view of the services.
+      context.font = '10px serif';
+      service.measureRunInkExtra('\u7E26');
+      context.font = '20px serif';
+      calls.length = 0;
+      service.measureRunInkExtra('\u7E26');
+      expect(calls.map(({ font }) => font)).toContain('20px serif');
+    }
   });
 
   it('fingerprints DOM vertical probing separately from worker-safe measurement', () => {

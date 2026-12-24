@@ -299,13 +299,16 @@ function plannedVerticalBlockAxisInkBounds(
   memo?: VerticalMeasureMemo,
 ): PlannedVerticalGlyphCell['blockAxisInkBounds'] {
   const kind = verticalFeature ? 'v' : orientation === 'sideways' ? 's' : 'm';
-  const metrics = memoized(memo, kind, text, (): TextMetrics => {
+  const metrics = memoized(memo, kind, text, () => {
     const previousAlign = ctx.textAlign;
     const previousBaseline = ctx.textBaseline;
-    const measure = (): TextMetrics => {
+    const measure = () => {
       ctx.textAlign = orientation === 'sideways' ? 'left' : 'center';
       ctx.textBaseline = orientation === 'sideways' ? 'alphabetic' : 'middle';
-      return ctx.measureText(text);
+      // Its numbers only: a retained TextMetrics holds native memory.
+      const { actualBoundingBoxLeft, actualBoundingBoxRight, actualBoundingBoxAscent, actualBoundingBoxDescent } =
+        ctx.measureText(text);
+      return { actualBoundingBoxLeft, actualBoundingBoxRight, actualBoundingBoxAscent, actualBoundingBoxDescent };
     };
     try {
       return verticalFeature
