@@ -464,11 +464,11 @@ describe('area, column and line groups', () => {
     expect(spread({ catAxisCrossBetween: 'midCat' })).toBeCloseTo(spread({}) * 3 / 2, 6);
   });
 
-  it('keeps a trendline entry behind its series in the reordered legend', () => {
+  it('keeps a trendline entry behind all series in the reordered legend', () => {
     const trend = { trendLines: [{ trendlineType: 'linear', name: 'S9' }] } as unknown as Partial<ChartSeries>;
     expect(legendOrder([
       bar(), { kind: 'area', series: [{ values: [70, 60, 80], ...trend }] }, line('secondary'),
-    ])).toEqual(['S2', 'S9', 'S1', 'S3']);
+    ])).toEqual(['S2', 'S1', 'S3', 'S9']);
   });
 
   it('filters hidden rows from the area but not from the line\'s own categories', () => {
@@ -920,6 +920,50 @@ describe('percent stacks', () => {
     const chart = [percent('bar', undefined, -1)];
     chart[0].series = chart[0].series.map(member => ({ ...member, barGroupIndex: 0, barGroupGrouping: 'percentStacked' }));
     expect(ticks(chart, { chartType: 'stackedBarPct' })).toEqual(TENS.map(text => text === '0%' ? text : `-${text}`).reverse());
+  });
+});
+
+// Excel control export of final-charts-r1: an area rests on the sum of all
+// members before it, negative ones too, alone and beside other groups.
+describe('stacked areas with negative values', () => {
+  const categories = ['a', 'b', 'c', 'd', 'e'];
+  const members = [[40, -20, 30, -10, 20], [20, 30, -20, -30, 20], [-10, 10, 20, 30, -50]];
+  const flat = { values: [25, 25, 25, 25, 25] };
+  const others: [string, Group[]][] = [
+    ['alone', []], ['beside a line', [{ kind: 'line', series: [flat] }]], ['beside columns', [{ kind: 'bar', series: [flat] }]],
+    ['beside a line and columns', [{ kind: 'line', series: [flat] }, { kind: 'bar', series: [flat] }]],
+  ];
+  const stack = (grouping: string, values = members): Group => ({ kind: 'area', grouping, series: values.map(list => ({ values: list })) });
+  /** The heights at the upper edge of the band, then those back along the lower one. */
+  const heights = (chart: ChartModel, index: number): number[] =>
+    ys(marksOf(render(chart).marks, index).find(({ op }) => op === 'fill')!).slice(-10);
+  const ends = (chart: ChartModel): number[] => {
+    const numbers = render(chart).texts.map(({ text }) => parseFloat(text)).filter(Number.isFinite);
+    return [Math.min(...numbers), Math.max(...numbers)];
+  };
+
+  it.each(others)('rest on one sum %s', (_, more) => {
+    const chart = model([stack('stacked'), ...more], { categories, valMin: -60, valMax: 80 });
+    const sums = [members[0], [60, 10, 10, -40, 40], [50, 20, 30, -10, -10]];
+    for (const index of [1, 2]) {
+      const drawn = heights(chart, index);
+      const values = [...sums[index], ...[...sums[index - 1]].reverse()];
+      const [first, fourth] = [drawn[0], drawn[3]];
+      const pxPerUnit = (first - fourth) / (values[0] - values[3]);
+      expect(pxPerUnit).toBeLessThan(0);
+      values.forEach((value, at) => expect(drawn[at]).toBeCloseTo(first + (value - values[0]) * pxPerUnit, 6));
+    }
+  });
+
+  it.each(others)('plan the automatic axis over that sum %s', (_, more) => {
+    const automatic = { categories, valMin: null, valMax: null };
+    expect(ends(model([stack('stacked', [[10, 10, 10, 10, 10], [-8, -8, -8, -8, -8]])], automatic))).toEqual([0, 12]);
+    expect(ends(model([stack('stacked'), ...more], automatic))).toEqual([-60, 80]);
+  });
+
+  it('keep a percent axis from -100 % to 100 %', () => {
+    const automatic = { categories, valMin: null, valMax: null, chartType: 'stackedAreaPct' };
+    expect(ends(model([stack('percentStacked', members.slice(0, 2))], automatic))).toEqual([-100, 100]);
   });
 });
 

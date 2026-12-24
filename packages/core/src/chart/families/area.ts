@@ -151,18 +151,18 @@ export function renderAreaChart(
       percentTotalsByArea[areaIndex] = totals;
     }
     for (let categoryIndex = 0; categoryIndex < n; categoryIndex++) {
-      let positive = 0;
-      let negative = 0;
+      // One sum over positive and negative values, as in the stacked line and
+      // unlike stacked columns (Excel control export of final-charts-r1).
+      let running = 0;
       // Raw sums, divided as a whole, so a full percent stack is exactly 100.
       const scaled = (sum: number): number =>
         pct && totals ? sum / totals[categoryIndex] * multiplier : sum;
       for (const areaIndex of areaIndices) {
         const raw = areaSeries[areaIndex].series.values[categoryIndex] ?? 0;
-        const base = !stacked ? 0 : raw >= 0 ? positive : negative;
+        const base = stacked ? running : 0;
         areaBaseValues[areaIndex][categoryIndex] = scaled(base);
-        areaTopValues[areaIndex][categoryIndex] = scaled(base + raw);
-        if (raw >= 0) positive += raw;
-        else negative += raw;
+        running = base + raw;
+        areaTopValues[areaIndex][categoryIndex] = scaled(running);
       }
     }
   }
