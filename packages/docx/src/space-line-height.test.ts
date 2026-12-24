@@ -92,6 +92,14 @@ it.each(['super', 'sub'] as const)('counts %sscript with the size of its run', (
   }
 });
 
+it('adds nothing beside a picture either, whatever the order', () => {
+  const picture = { type: 'image', imagePath: 'p.png', mimeType: 'image/png', widthPt: 5, heightPt: 5 } as unknown as Run;
+  const [ab, space] = [text('ab'), text(' ', 24)];
+  for (const runs of [[space, picture, ab], [picture, space, ab], [ab, picture, space], [ab, space, picture],
+    [space, ab, picture], [picture, ab, space]]) expect(heightPt(runs)).toBeCloseTo(13.8, 6);
+  for (const runs of [[picture, space], [space, picture]]) expect(heightPt(runs)).toBeCloseTo(heightPt([picture]), 6);
+});
+
 describe('a line of spaces alone', () => {
   it.each([' ', '\u2002', '\u3000', ' \u3000', ' \t'])('has the height of its paragraph mark: %j', (value) => {
     for (const size of [8, 24]) expect(heightPt([text(value, size)])).toBeCloseTo(13.8, 6);

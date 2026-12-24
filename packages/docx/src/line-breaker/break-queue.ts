@@ -387,8 +387,8 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     lineTabMetrics: false,
     /** The line's extents are those of its spaces only (WORD_SPACE_LINE_HEIGHT). */
     lineSpaceMetrics: false,
-    /** The line holds text other than spaces. */
-    lineHasText: false,
+    /** The line holds text or an object, not only spaces and tabs. */
+    lineHasContent: false,
     lineAscent: 0,
     lineDescent: 0,
     /** Largest descent of the line's items before the zero floor (a vertical

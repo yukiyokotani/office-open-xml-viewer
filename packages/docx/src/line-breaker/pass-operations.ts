@@ -499,7 +499,7 @@ function resetLineExtents({ breakerState }: PassOperationState): void {
   breakerState.lineAnchorMetrics = false;
   breakerState.lineTabMetrics = false;
   breakerState.lineSpaceMetrics = false;
-  breakerState.lineHasText = false;
+  breakerState.lineHasContent = false;
   breakerState.lineHeight = 0;
   breakerState.lineAscent = 0;
   breakerState.lineDescent = 0;
@@ -2255,21 +2255,17 @@ function addLineMetrics(
       discardLineBoxes(operationState);
     }
   }
-  // WORD_SPACE_LINE_HEIGHT: beside other text, before or after it, a space
+  // WORD_SPACE_LINE_HEIGHT: beside other content, before or after it, a space
   // adds nothing.
   if ('isTab' in s) {
     // A tab makes the line alone or not at all (above).
-  } else if (!('text' in s) || rubyCellOf(s)) {
+  } else if ('text' in s && isLineSpace(s)) {
+    if (breakerState.lineHasContent) return;
+    if (breakerState.lineHeight === 0) breakerState.lineSpaceMetrics = true;
+  } else if (!('text' in s) || s.text !== '') {
+    if (breakerState.lineSpaceMetrics) discardLineBoxes(operationState);
     breakerState.lineSpaceMetrics = false;
-  } else if (s.text !== '' && s.textLayoutService?.libreOfficeLineBoxes !== true) {
-    if (isLineSpace(s)) {
-      if (breakerState.lineHasText) return;
-      if (breakerState.lineHeight === 0) breakerState.lineSpaceMetrics = true;
-    } else {
-      if (breakerState.lineSpaceMetrics) discardLineBoxes(operationState);
-      breakerState.lineSpaceMetrics = false;
-      breakerState.lineHasText = true;
-    }
+    breakerState.lineHasContent = true;
   }
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
   if ('imagePath' in s && s.inlinePicture === true) {
@@ -2414,7 +2410,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   if (tabs.length === 0 && !spaces) return undefined;
   const { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian, lineTabMetrics, lineSpaceMetrics, lineHasText, lineUnmovedAscent, lineUnmovedDescent } = breakerState;
+    lineEastAsian, lineTabMetrics, lineSpaceMetrics, lineHasContent, lineUnmovedAscent, lineUnmovedDescent } = breakerState;
   breakerState.lineHeight = breakerState.lineAscent = breakerState.lineDescent = 0;
   breakerState.lineSignedAscent = breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
   breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = 0;
@@ -2429,7 +2425,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   }
   return { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian, lineTabMetrics, lineSpaceMetrics, lineHasText, lineUnmovedAscent, lineUnmovedDescent };
+    lineEastAsian, lineTabMetrics, lineSpaceMetrics, lineHasContent, lineUnmovedAscent, lineUnmovedDescent };
 }
 
 /** Admit a metric-only picture-bullet marker that takes no width or segment
