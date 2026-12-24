@@ -42,20 +42,21 @@ import type { DocxDocumentModel } from './types.js';
  * normal line shows no OS/2 code pages, so the Office line class comes from
  * the document's record of the measured family at selection
  * (line-breaker/font-metrics.ts measuredMetricForAuthoredClass). An authored
- * family the document has no record for takes the class of the installed face
- * itself, by what it draws (WORD_UNRECORDED_FACE_LINE_CLASS); a fallback that
+ * family the document has no record for, and an alternate name that finds an
+ * installed face, takes the class of that face itself, by what it draws
+ * (WORD_UNRECORDED_FACE_LINE_CLASS); a fallback that
  * paints in its place does not. A generic keyword is measured as a family of
  * its own: a list of absent families ends there, and its face has leading too.
  */
 
-/** A native list to measure. `unrecordedFamily`: the document displays text
- * in this authored family and records no line class for it. */
+/** A native list to measure. `judgedFamilies`: names of a displayed font whose
+ * installed face gives the line class itself (layout-runtime.ts). */
 export interface DocxNativeRouteRequest extends NativeRouteLineRequest {
-  readonly unrecordedFamily?: string;
+  readonly judgedFamilies?: readonly string[];
 }
 
-/** A measured native line. `farEast`: its request names an unrecorded family,
- * that family itself paints, and it draws Far East characters. */
+/** A measured native line. `farEast`: a judged family of its request itself
+ * paints, and it draws Far East characters. */
 export interface DocxNativeRouteLine extends NativeRouteNormalLine {
   readonly farEast?: true;
 }
@@ -208,8 +209,8 @@ export function docxNativeRouteRequests(
   // by an outcome enumeration cannot know (layout-runtime.ts
   // nativeRouteLineRequests): both lists are requested in this one walk.
   variant?: { readonly text: Pick<TextLayoutService, 'resolve'>; readonly applies: (family: string) => boolean },
-  // Whether the document lacks a line-class record for a family.
-  unrecorded: (family: string) => boolean = () => false,
+  // The names of a family whose installed face is judged for its line class.
+  judged: (family: string) => readonly string[] = () => [],
 ): DocxNativeRouteRequest[] {
   const requests = new Map<string, DocxNativeRouteRequest>();
   const visited = new Set<string>();
@@ -221,9 +222,10 @@ export function docxNativeRouteRequests(
       const resolved = service.resolve({ text: probe, eastAsiaLanguage, fonts, slot, weight, style });
       if (resolved.source !== 'native') continue;
       // A theme face no text displays has no line to class.
+      const judgedFamilies = displayed ? judged(name) : [];
       const entry = {
         familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style,
-        ...(displayed && unrecorded(name) ? { unrecordedFamily: name } : {}),
+        ...(judgedFamilies.length > 0 ? { judgedFamilies } : {}),
       };
       requests.set(nativeRouteMetricKey(entry.familyList, entry.weight, entry.style), entry);
     }
@@ -314,11 +316,11 @@ export function docxNativeRouteRequests(
   return [...requests.values()];
 }
 
-/** The measured line with the class of an unrecorded authored family, judged
+/** The measured line with the class of a judged family, read
  * here in the document realm so that every layout realm reads one answer. */
 function classedLine(line: NativeRouteNormalLine | null, request: DocxNativeRouteRequest): DocxNativeRouteLine | null {
-  return line && request.unrecordedFamily !== undefined
-    && line.primaryFamily.toLowerCase() === request.unrecordedFamily.toLowerCase()
+  const painting = line?.primaryFamily.toLowerCase();
+  return line && request.judgedFamilies?.some((family) => family.toLowerCase() === painting)
     && nativeFamilyDrawsFarEast(line.primaryFamilyText)
     ? { ...line, farEast: true } : line;
 }
