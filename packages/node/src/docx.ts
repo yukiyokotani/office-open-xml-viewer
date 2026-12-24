@@ -1,5 +1,6 @@
 import { resolveRegionalFormat, resolveCjkFallback, type CjkFallback, type MathRenderer, type ModelSource } from '@silurus/ooxml-core';
-import type { DocxDocumentModel, DocxTextRunInfo } from '@silurus/ooxml-docx';
+import type { DocxDocumentModel, DocxOutlineEntry, DocxTextRunInfo } from '@silurus/ooxml-docx';
+export type { DocxOutlineEntry } from '@silurus/ooxml-docx';
 import type {
   OoxmlResourceUsageSnapshot,
 } from '@silurus/ooxml-core';
@@ -17,6 +18,7 @@ import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-pa
 import {
   acquireDocxNodeDocument,
   discardDocumentPullSession,
+  documentOutlineForView,
   normalizeDocxDocumentModel,
   materializeDocumentPullLayoutSession,
   materializeDocumentPullSession,
@@ -106,7 +108,8 @@ export interface DocxRenderedPage {
  * content need not load a canvas backend. This is the same shape the XLSX and
  * PPTX sessions already have without a factory (`getImage`, `resourceUsage`,
  * `close`); only DOCX needs a factory to paginate, so only its factory-less
- * session drops the page members.
+ * session drops the page members. It has no `getOutline()` either: without
+ * layout there is no page for a heading.
  */
 export interface DocxPictureSession {
   readonly resourceUsage: OoxmlResourceUsageSnapshot | undefined;
@@ -138,6 +141,16 @@ export interface DocxDocumentSession
   pageSize(pageIndex: number): Readonly<{ widthPt: number; heightPt: number }>;
   renderPage(pageIndex: number, options?: DocxPageRenderOptions): Promise<NodeCanvasLike>;
   pages(options?: DocxPageRenderOptions): AsyncGenerator<DocxRenderedPage, void, void>;
+  /**
+   * The document's heading outline, with the same entries as
+   * `DocxDocument.getOutline()` in the browser: every body paragraph with an
+   * outline level (its own or from its style, as Heading 1–9 have), tables
+   * included and headings without text left out, in document order. `level` is
+   * 1–9 and `pageIndex` is the page of this session the heading begins on, as
+   * {@link renderPage} takes it. Tracked changes are read as the pages show
+   * them. Rejects after `close()` and once the session's signal aborted.
+   */
+  getOutline(): Promise<readonly DocxOutlineEntry[]>;
 }
 
 /**
@@ -484,6 +497,8 @@ export class DocxDocumentSessionImpl extends DocxPictureSessionImpl implements D
   private readonly sizes: ReadonlyArray<Readonly<{ widthPt: number; heightPt: number }>>;
   private state: SessionState | null;
   private renderTail: Promise<void> = Promise.resolve();
+  /** Whether the pages show the markup view (a model source's view default). */
+  protected readonly showsTrackedChanges: boolean = false;
   private pagesStarted = false;
 
   constructor(
@@ -513,6 +528,20 @@ export class DocxDocumentSessionImpl extends DocxPictureSessionImpl implements D
     const size = this.sizes[pageIndex];
     if (!size) throw new RangeError(`DOCX page index ${pageIndex} out of range`);
     return size;
+  }
+
+  async getOutline(): Promise<readonly DocxOutlineEntry[]> {
+    this.assertOpen();
+    try {
+      throwIfAborted(this.signal, ABORT_MESSAGE);
+      return documentOutlineForView(this.requireState().services, {
+        currentDate: this.defaultCurrentDateMs,
+        defaultCurrentDateMs: this.defaultCurrentDateMs,
+        showTrackedChanges: this.showsTrackedChanges,
+      });
+    } catch (error) {
+      return this.failOperation(error);
+    }
   }
 
   [Symbol.asyncIterator](): AsyncGenerator<DocxRenderedPage, void, void> {

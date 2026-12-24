@@ -9,6 +9,7 @@ import {
   materializeDocxDocument,
   openDocxDocument,
   type DocxDocumentSession,
+  type DocxOutlineEntry,
   type DocxPictureSession,
   type OpenDocxDocumentOptions,
 } from './docx.ts';
@@ -160,6 +161,9 @@ describe('Node bounded DOCX document session', () => {
       expectTypeOf(await openDocxDocument(bytes)).toEqualTypeOf<DocxPictureSession>();
       expectTypeOf(await openDocxDocument(bytes, { factory: undefined })).toEqualTypeOf<DocxPictureSession>();
       expectTypeOf(await openDocxDocument(bytes, { factory })).toEqualTypeOf<DocxDocumentSession>();
+      expectTypeOf((await openDocxDocument(bytes, { factory })).getOutline()).toEqualTypeOf<Promise<readonly DocxOutlineEntry[]>>();
+      // @ts-expect-error a factory-less session has no layout to take pages from
+      (await openDocxDocument(bytes)).getOutline();
       // @ts-expect-error a factory-less session has no pages
       (await openDocxDocument(bytes)).renderPage(0);
     };

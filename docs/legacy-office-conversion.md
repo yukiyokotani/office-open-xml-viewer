@@ -236,8 +236,8 @@ try {
 }
 ```
 
-Rendering pages (`renderPage`, `pages()`) needs the `factory`, because
-pagination measures text.
+Rendering pages (`renderPage`, `pages()`) and listing the headings with their
+pages (`getOutline()`) need the `factory`, because pagination measures text.
 
 Both browser rendering modes and progressive layout use the same retained
 layout pipeline. The native source remains alive for image reads until the

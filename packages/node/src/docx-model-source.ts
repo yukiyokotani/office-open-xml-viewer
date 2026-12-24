@@ -35,6 +35,8 @@ import {
 } from './docx.ts';
 
 class SourceDocxDocumentSession extends DocxDocumentSessionImpl {
+  protected override readonly showsTrackedChanges = true;
+
   constructor(
     ...args: ConstructorParameters<typeof DocxDocumentSessionImpl>
   ) {
