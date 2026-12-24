@@ -5,7 +5,7 @@ import { createFontResolver, nativeRouteMetricKey, type NativeRouteLineMetric } 
 import { documentFarEastFamilies } from './layout/production-services.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE } from './layout/compat-profile.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
-import { measuredMetricForAuthoredClass, selectResourceMetric, projectedResourceMetric } from './line-breaker/font-metrics.js';
+import { indexedFontMetrics, measuredMetricForAuthoredClass, selectResourceMetric, projectedResourceMetric } from './line-breaker/font-metrics.js';
 import { formatOrdinalNumber, type ResolvedFontMetric } from '@silurus/ooxml-core';
 import { containsHanScript, fallbackScriptsOf } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { DocRun, DocxDocumentModel } from './types.js';
@@ -291,6 +291,39 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     expect(line(tall, '', { farEastFamilies: ['Missing Face', 'Painting Face'], alternateNames })?.lineHeightRatio)
       .toBeCloseTo(1.3 * 1.448, 12);
     expect(line(tall, '', { ...recorded, alternateNames })?.lineHeightRatio).toBeCloseTo(1.448, 12);
+  });
+
+  it('gives an absent Far East face the same line when a declared substitute paints', () => {
+    const request = { requestedFamily: 'Missing Face' };
+    const identity = 'font-source:served face';
+    const face = { family: 'Served Face', weight: 400, style: 'normal' as const, sourceIdentity: identity };
+    // A subset the CSS line measured, and one whose tables were read: the Far
+    // East factor is on the sides of its own line, not of the other class.
+    const measured = { ...face, ...MEASURED, ...face, lineHeightRatio: 1.448, designAscentRatio: 1.16, designDescentRatio: 0.288,
+      normalAscentRatio: 1.16, normalDescentRatio: 0.288, normalLineGapRatio: 0, unicodeRanges: [[0x3000, 0x9fff]] as const };
+    const parsed = { ...face, farEastCodePage: true, lineHeightRatio: 1.8824, eastAsianLineHeightRatio: 1.8824, designAscentRatio: 1.3772, designDescentRatio: 0.5052,
+      otherClassLine: { farEastCodePage: false, lineHeightRatio: 1.448, designAscentRatio: 1.16, designDescentRatio: 0.288 },
+      unicodeRanges: [[0x3000, 0x9fff]] as const };
+    const tuple = { weight: 400, style: 'normal' as const, resolvedFamily: 'Served Face', resourceIdentity: identity };
+    const substitute = (farEastFamilies: string[]) =>
+      createFontResolver([{ ...tuple, requestedFamily: 'Missing Face', source: 'substitute' }], { farEastFamilies }).resolve(request);
+    for (const metric of [measured, parsed]) {
+      const index = indexedFontMetrics({ metric: metric as ResolvedFontMetric });
+      // Text of other subsets, or that the served face does not draw, included.
+      for (const text of ['', '\u6f22', 'Hxg', '\u6f22\u{1f600}']) {
+        const box = selectResourceMetric(index, substitute(['Missing Face']), text, text !== '')!;
+        expect(box?.lineHeightRatio, text).toBe(1.3);
+        expect(box.eastAsianLineHeightRatio ?? 1.3).toBe(1.3);
+        expect(box.designAscentRatio! - 1.16).toBeCloseTo(box.designDescentRatio! - 0.288, 12);
+      }
+      // Without a record, the East Asian text the substitute draws shows the class.
+      expect(selectResourceMetric(index, substitute([]), '\u6f22', false)?.lineHeightRatio).toBe(1.3);
+      expect(selectResourceMetric(index, substitute([]), 'Hxg')).toBeUndefined();
+    }
+    // A face served under the authored name is that face.
+    const own = createFontResolver([{ ...tuple, requestedFamily: 'Served Face', source: 'source' }], { farEastFamilies: ['Served Face'] });
+    expect(selectResourceMetric(indexedFontMetrics({ metric: parsed as ResolvedFontMetric }), own.resolve({ requestedFamily: 'Served Face' }), '\u6f22')
+      ?.lineHeightRatio).toBe(1.8824);
   });
 
   it('applies the multiplier of a code-page record only to the native family that actually paints', () => {
