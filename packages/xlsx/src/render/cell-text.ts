@@ -24,6 +24,7 @@ import { COLUMN_PADDING_PX } from '../internal/grid-metrics.js';
 import type { RenderContext } from './context.js';
 import {
   themeCellFontByContext, symbolOracle, DEFAULT_FONT_SIZE, cachedThemeCellFont, buildFont,
+  exactDigitAdvance, maxDigitAdvance,
   type SymbolCellFont,
 } from './cell-fonts.js';
 
@@ -716,48 +717,51 @@ interface NumberCellFit {
   /** The `#` a hash fill paints, when the cell was tested: none leaves the
    *  cell empty. */
   hashCount?: number;
-  /** The measured one-line advance of a text the test accepted. It can be
+  /** The measured one-line advance of a text the test accepted, when it can be
    *  wider than the cell paints ({@link condenseToCell}). */
   shownAdvance?: number;
 }
 
-/** The metric of the font a number cell is measured in, which is the
- *  context's current font. Measured once per font of a render: the digits at
- *  the painted size and at the exact size the column grid measures the normal
- *  font at ({@link computeMdw}). A symbol-encoded face, measured through
- *  `measure`, scales its painted digits to the exact size instead. */
-function numberCellFontMetric(
-  ctx: CanvasRenderingContext2D, metrics: Map<string, NumberCellMetric>,
+/** What a render measures of a font number cells paint in. */
+export interface NumberCellFont {
+  readonly metric: NumberCellMetric;
+  /** The widest digit as it paints. */
+  readonly paintedDigit: number;
+  /** Painted advances of the texts beside the digits, which few differ in a
+   *  sheet: separators, signs, currency and unit literals, the `#`. */
+  readonly rests: Map<string, number>;
+}
+
+/** The font a number cell is measured in, which is the context's current
+ *  font. Its metric is measured once per render: the digits at the painted
+ *  size and at the exact size the column grid measures the normal font at
+ *  ({@link computeMdw}). A symbol-encoded face, measured through `measure`,
+ *  scales its painted digits to the exact size instead. */
+function numberCellFont(
+  ctx: CanvasRenderingContext2D, fonts: Map<string, NumberCellFont>,
   font: CellFont, cs: number, cjkFallback: CjkLang | undefined, normalDigitWidth: number,
   measure?: (text: string) => number,
-): NumberCellMetric {
+): NumberCellFont {
   const key = `${font.size}|${ctx.font}`;
-  let metric = metrics.get(key);
-  if (!metric) {
-    const maxDigit = (width: (digit: string) => number): number => {
-      let max = 0;
-      for (const digit of '0123456789') max = Math.max(max, width(digit));
-      return max;
-    };
-    const painted = maxDigit(measure ?? ((digit) => ctx.measureText(digit).width));
+  let entry = fonts.get(key);
+  if (!entry) {
+    const paintedDigit = measure ? Math.max(...[...'0123456789'].map(measure)) : maxDigitAdvance(ctx);
     const exactPx = font.size * PT_TO_PX;
     const exactOverPaintedSize = exactPx * cs / Math.max(1, Math.round(exactPx * cs));
-    let exact: number;
-    if (measure) {
-      exact = painted * exactOverPaintedSize / cs;
-    } else {
-      const previous = ctx.font;
-      ctx.font = buildFont(ctx, font, 1, cjkFallback, '0', exactPx);
-      exact = maxDigit((digit) => ctx.measureText(digit).width);
-      ctx.font = previous;
-    }
-    metric = numberCellMetric({
-      exactDigitAdvance: exact, paintedDigitAdvance: painted, exactOverPaintedSize, normalDigitWidth, cs,
+    const metric = numberCellMetric({
+      exactDigitAdvance: measure ? paintedDigit * exactOverPaintedSize / cs
+        : exactDigitAdvance(ctx, font, cjkFallback, paintedDigit),
+      paintedDigitAdvance: paintedDigit, exactOverPaintedSize, normalDigitWidth, cs,
     });
-    metrics.set(key, metric);
+    entry = { metric, paintedDigit, rests: new Map() };
+    fonts.set(key, entry);
   }
-  return metric;
+  return entry;
 }
+
+/** No font kerns or joins digits to a quarter more than the widest of them
+ *  each, so digits that fit at this allowance fit. */
+const DIGIT_ALLOWANCE = 1.25;
 
 /**
  * Tests a number against its cell (`internal/number-cell-width.ts`; issues
@@ -774,7 +778,7 @@ function numberCellFontMetric(
  */
 export function fitNumberToCell(
   ctx: CanvasRenderingContext2D,
-  rc: Pick<RenderContext, 'numberMetrics' | 'cs' | 'regionalFormat' | 'mdw'>,
+  rc: Pick<RenderContext, 'numberFonts' | 'cs' | 'regionalFormat' | 'mdw'>,
   cell: Cell,
   formatted: FormattedCell,
   xf: CellXf,
@@ -796,31 +800,48 @@ export function fitNumberToCell(
   if (fitFont !== font) ctx.font = buildFont(ctx, fitFont, rc.cs, cjkFallback, formatted.text);
   const symbolMeasure = cellTextMeasure(ctx, fitFont, rc.cs, cjkFallback);
   const measure = symbolMeasure ?? ((text: string) => ctx.measureText(text).width);
-  const metric = numberCellFontMetric(ctx, rc.numberMetrics, fitFont, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
+  const { metric, paintedDigit, rests } =
+    numberCellFont(ctx, rc.numberFonts, fitFont, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
+  const measureRest = (text: string): number => {
+    let width = rests.get(text);
+    if (width === undefined) rests.set(text, width = measure(text));
+    return width;
+  };
   const availableW = cellW - iconW - indentW - metric.padding;
   // The fill does not keep the indent: Excel paints the same marks at the
   // same place under every indent (control workbook of issue #2592).
-  const hashCount = () => hashFillCount(measure('#'), metric, availableW + indentW);
+  const hashCount = () => hashFillCount(measureRest('#'), metric, availableW + indentW);
   let fit: NumberCellFit;
   if (formatted.fill) {
     fit = { formatted, hashCount: hashCount() };
   } else {
-    let advance = 0;
+    let advance: number | undefined;
     // The digits of a text and the rest of it are measured apart: Excel
     // gives them different widths (excelAdvance).
+    const measureDigits = (line: string, rest: string): number =>
+      rest.length === line.length ? 0 : measure(rest ? line.replace(NON_DIGITS, '') : line);
     const advanceOf = (line: string): NumberTextAdvance => {
       const rest = line.replace(DIGITS, '');
-      return {
-        digits: rest.length === line.length ? 0 : measure(rest ? line.replace(NON_DIGITS, '') : line),
-        rest: rest ? measure(rest) : 0,
-      };
+      return { digits: measureDigits(line, rest), rest: rest ? measureRest(rest) : 0 };
     };
     const fits = (text: string): boolean => {
       // One line, as it paints; its line feeds still take room in the test.
       const line = unwrappedLineText(text);
-      const measured = advanceOf(line);
+      const rest = line.replace(DIGITS, '');
+      const measured: NumberTextAdvance = {
+        digits: (line.length - rest.length) * paintedDigit * DIGIT_ALLOWANCE,
+        rest: rest ? measureRest(rest) : 0,
+        lineFeeds: text.length - line.length,
+      };
+      // Most numbers have room to spare: theirs need not be measured. They also
+      // paint inside the insets of numberPaintRoom, so nothing is narrowed.
+      if (paintedDigit > 0 && measured.digits + measured.rest <= availableW - PAINT_INSETS_PX
+          && numberTextFits(measured, metric, availableW)) {
+        advance = undefined;
+        return true;
+      }
+      measured.digits = measureDigits(line, rest);
       advance = measured.digits + measured.rest;
-      measured.lineFeeds = text.length - line.length;
       return numberTextFits(measured, metric, availableW);
     };
     let shown: boolean;
@@ -904,6 +925,10 @@ export function shrinkToCell(
 export function shrinksToFit(cell: Cell, xf: CellXf): boolean {
   return !!xf.shrinkToFit && (!xf.wrapText || cell.value.type === 'number');
 }
+
+/** The widest insets {@link numberPaintRoom} takes from a cell: the padding
+ *  of a cell and one pixel. */
+const PAINT_INSETS_PX = 4;
 
 /** The width a one-line number may paint in a cell `cellW` wide: to one
  *  pixel from the edge it runs toward (both edges when centred). */

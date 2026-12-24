@@ -2681,7 +2681,7 @@ export function renderViewport(
     selectionLastCol: Number.POSITIVE_INFINITY,
     textRuns: opts.onTextRun ? { owned: new Map(), foreign: new Map() } : undefined,
     mdw,
-    numberMetrics: new Map(),
+    numberFonts: new Map(),
     rtl: worksheet.rightToLeft === true,
     canvasW,
     threeD: opts.threeD,
