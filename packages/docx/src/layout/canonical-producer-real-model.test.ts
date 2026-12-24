@@ -1965,9 +1965,12 @@ describe('reserved note separator consumer', () => {
     // an ECMA-376 §17.3.2.24 or Office formula): the raise of the
     // whole line adds what the mark's 2pt descent does not hold.
     expect(trailingOf(notice({ position: 6 }))?.advancePt).toBeCloseTo(plain.advancePt + 4);
-    // §17.3.2.42 superscript reaches the mark through the existing
-    // effective-size policy; no coefficient is introduced here.
-    expect(trailingOf(notice({ vertAlign: 'super' }))?.advancePt).not.toBeCloseTo(plain.advancePt);
+    // WORD_SUPERSCRIPT_LINE_BOX: a raised or lowered mark (§17.3.2.42) keeps
+    // the line of its own size, and w:position moves it as it moves any mark.
+    for (const vertAlign of ['super', 'sub']) {
+      expect(trailingOf(notice({ vertAlign }))?.advancePt).toBeCloseTo(plain.advancePt, 6);
+      expect(trailingOf(notice({ vertAlign, position: 6 }))?.advancePt).toBeCloseTo(plain.advancePt + 4);
+    }
     // The retained participant carries its selected-face sides, not zeros.
     expect(plain.paragraph!.lines[0]!.placements[0]).toMatchObject({
       sourceMetrics: { ascentPt: 8, descentPt: 2 },

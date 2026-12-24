@@ -368,7 +368,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
           const measure = async (unrecorded: boolean) => {
             // Released after every measurement, as a worker's document does.
             const { lines } = await measureDocxNativeRouteLines(requests.map(({ family, ...request }) =>
-              ({ ...request, ...(unrecorded ? { unrecordedFamily: family } : {}) })), false);
+              ({ ...request, ...(unrecorded ? { judgedFamilies: [family] } : {}) })), false);
             const counted = probes;
             probes = 0;
             return { probes: counted, lines: lines.map(line => line && { family: line.primaryFamily, farEast: line.farEast }) };
@@ -403,7 +403,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
       const api = (window as unknown as { nativeRouteTest: Api }).nativeRouteTest;
       const names = ['Hiragino Mincho ProN', 'MS Mincho', 'Noto Sans CJK JP'];
       const { lines } = await api.measureDocxNativeRouteLines(names.map(name =>
-        ({ familyList: `"${name}"`, weight: 400, style: 'normal' as const, unrecordedFamily: name })), false);
+        ({ familyList: `"${name}"`, weight: 400, style: 'normal' as const, judgedFamilies: [name] })), false);
       return lines.find(line => line?.farEast)?.primaryFamily;
     });
     if (!family) test.skip();

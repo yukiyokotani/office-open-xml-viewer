@@ -3828,10 +3828,11 @@ describe('native separator metric participants in the line pipeline', () => {
     // an ECMA-376 or Office formula): a 6pt raise of the whole line adds what
     // the probe's 2pt descent does not hold.
     expect(measure(participant({ position: 6 })).advancePt).toBeCloseTo(14);
-    // Superscript uses the existing effective-size policy for the probe.
+    // The probe is measured at the reduced size of superscript; its line keeps
+    // the box of the full size (WORD_SUPERSCRIPT_LINE_BOX).
     const superscript = measure(participant({ vertAlign: 'super' }));
     expect(superscript.line.placements[0]).toMatchObject({ sourceMetrics: { ascentPt: 5.2, descentPt: 1.3 } });
-    expect(superscript.advancePt).not.toBeCloseTo(plain.advancePt);
+    expect(superscript.advancePt).toBeCloseTo(plain.advancePt);
     // Small caps keep the existing full-size metric policy.
     expect(measure(participant({ smallCaps: true })).advancePt).toBeCloseTo(plain.advancePt);
   });
