@@ -424,10 +424,12 @@ export function unwrappedLineText(text: string): string {
 }
 
 /**
- * The text less its control characters, line feeds excepted: Excel paints
- * neither a carriage return nor a tab nor any other of them, and none starts a
- * line (control workbook, issue #2985). They reach a cell as `_x000D_` and the
- * like (ST_Xstring, §22.9.2.19) and stay in its value.
+ * The text less its control characters, line feeds excepted. In plain text
+ * Excel gives a carriage return and a tab neither a glyph nor room, and none of
+ * these characters starts a line (control workbook, issue #2985). For a few
+ * others, such as U+0007, Excel leaves a gap that is not reproduced. They reach
+ * a cell as `_x000D_` and the like (ST_Xstring, §22.9.2.19) and stay in its
+ * value.
  */
 function withoutControls(text: string): string {
   return text.replace(/[\0-\x09\x0b-\x1f]/g, '');
