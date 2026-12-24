@@ -8,25 +8,32 @@ the corresponding minor release.
 ## 0.92.0 — unreleased
 
 <!-- DRAFT. Covers main up to and including
-232ea730348fd3919592d132c74277705d50ae4f (#2942). To extend it, add the PRs of
-`git log --first-parent 232ea7303..main`. Before tagging, set the date in the
-heading and remove this comment. -->
+7e6538d2d8499beea9ffb9154024033d31aff78c (#2978), and these PRs, which were
+not merged at that commit: #2976, #2977, #2979, #2980, #2981 (batch #2982). If
+one of them is left out, remove its number and its text. To extend the section,
+add the PRs of `git log --first-parent 7e6538d2d..main`. Before tagging, set
+the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
 `load()` with an `AbortSignal`, equations and picture reads in Node,
 stand-alone rendering of EMF and WMF pictures, Word run effects, vertical text
 in Excel shapes, more conditional-format formulas, and chart types that used to
 show "Unsupported chart". Fallbacks for missing fonts are chosen from the font
-data in the document. Word line breaking, line height and pagination, and the
-axes, legends and labels of charts, follow Office in more cases. More DOC, XLS
-and PPT files open. It also contains the fixes of 0.91.1 and 0.91.2. Most
-applications need no code change; read the next section before upgrading.
+data in the document. Word line breaking, line height, page ends and vertical
+text, and the axes, legends and labels of charts, follow Office in more cases.
+More DOC, XLS and PPT files open. It also contains the fixes of 0.91.1 and
+0.91.2. Most applications need no code change; read the next section before
+upgrading.
 
 ### Changes to check when upgrading
 
 - **Pagination and line breaks:** Word documents can break lines and pages at
-  other places than in 0.91, because of the font, line-breaking, line-height
-  and table changes below. Update stored page numbers and image baselines.
+  other places than in 0.91, because of the font, line-breaking, line-height,
+  page-end and table changes below. Update stored page numbers and image
+  baselines.
+- **Korean documents:** Word text whose East Asian language is Korean breaks
+  its lines between words, at spaces and after dashes, and no longer between
+  any two syllables, unless `w:wordWrap` is off (#2943).
 - **Chart images:** most charts change in some detail, such as axis ranges and
   steps, legend and label positions, automatic colours or title places. Update
   image baselines that contain charts.
@@ -159,12 +166,22 @@ applications need no code change; read the next section before upgrading.
 ### Changed
 
 - **Font fallbacks and metrics:** the fallback for a missing font is chosen
-  from the family, pitch, character set and PANOSE data that the document
-  gives for it. The built-in table of metrics for certain families is
-  removed: line heights, widths and decorations come from the face that is
-  drawn and from the document. The table of substitute fonts, such as Carlito
-  for Calibri, is unchanged. Pages set in a font that is neither installed nor
-  served can paginate differently (#2496, #2502, #2512, #2590).
+  from the family, pitch, character set and PANOSE data that the document gives
+  for it. The built-in table of metrics for certain families is removed: line
+  heights, widths and decorations come from the face that is drawn and from the
+  document, with the two exceptions below. The table of substitute fonts, such
+  as Carlito for Calibri, is unchanged. Pages set in a font that is neither
+  installed nor served can paginate differently (#2496, #2502, #2512, #2590).
+- **Missing East Asian fonts in Word:** when a Chinese, Japanese or Korean font
+  of the document is neither installed nor served, its single line is 1.3 times
+  the font size, as for most such fonts in Word, whichever font draws the text.
+  This also holds for a font served as a declared substitute. An installed
+  alternate font keeps the line of its own face (#2960, #2971, #2976).
+- **Symbol fonts in Word:** where the host has no symbol-encoded Symbol,
+  Wingdings, Wingdings 2, Wingdings 3 or Webdings, text and bullets in these
+  fonts are drawn with Unicode characters of another font. Their lines now take
+  the height of the symbol font. The library holds the ascent and descent of
+  these five fonts for this (#2974).
 - **Latin fallback face:** Latin text of a missing font names Arial, Times New
   Roman or Courier New, by the class of the font, before the browser's generic
   font. In a browser set to Japanese it is no longer drawn in a Japanese face
@@ -189,17 +206,21 @@ applications need no code change; read the next section before upgrading.
 ### Performance
 
 - **Reloading:** a load can reuse the worker of a destroyed document, which
-  saves starting a worker and compiling WebAssembly (#2529, #2556). When a
-  Word document is loaded again after an edit, unchanged paragraphs reuse
-  their measurements for up to 30 seconds after the last document is destroyed
-  (#2725, #2755, #2888). A Word reload in main mode with `progressiveLayout` no
-  longer waits for the previous document to finish its layout (#2544, #2597).
+  saves starting a worker and compiling WebAssembly (#2529, #2556). When a Word
+  document is loaded again after an edit, unchanged paragraphs reuse their
+  measurements for up to 30 seconds after the last document is destroyed
+  (#2725, #2755, #2888, #2969). A Word reload in main mode with
+  `progressiveLayout` no longer waits for the previous document to finish its
+  layout (#2544, #2597).
 - **Word layout:** tables without fields, notes or anchors are laid out once
   when the pages of a document need several passes, table layouts are copied
   less often, and European and Cyrillic text is segmented faster. Thanks to
   @azarenkovg for these contributions (#2670, #2671, #2672, #2703, #2704).
   Very long words and unbroken chains of text no longer take time that grows
   with the square of their length (#2665, #2681, #2738).
+- **Vertical text in Word:** the characters of vertical text are measured once
+  per font and format instead of for every line and table that is tried, in
+  browsers and in Node (#2973, #2979).
 - **Excel charts:** switching to a sheet whose charts read other sheets is
   faster: in a test workbook with 120 charts it takes about 0.5 instead of
   2.2 seconds (#2138, #2509, #2729).
@@ -208,12 +229,15 @@ applications need no code change; read the next section before upgrading.
 - **PowerPoint:** the answer which font draws a text is kept between slides and
   repaints (#2736).
 - **Download size:** the Excel and PowerPoint entries are smaller, because the
-  built-in font metrics are gone (#2496). The compressed Word entry, the Word
-  parser and the chart renderer, which loads on demand, are larger. The
+  built-in font metrics are gone (#2496, #2951). The compressed Word entry, the
+  Word parser and the chart renderer, which loads on demand, are larger. The
   bundle-size page of the site has the numbers.
 
 ### Fixed: Word
 
+- **Documents that did not open:** a document with a "next column" section
+  followed by a continuous section on the same page opens; it used to fail with
+  a `RangeError` (#2967).
 - **Line breaking:** the characters that cannot start or end a line follow
   tables per East Asian language and also apply across spaces (#2669). No line
   breaks beside a no-break space or another no-break character (#2663, #2681).
@@ -229,7 +253,8 @@ applications need no code change; read the next section before upgrading.
   #2747, #2773, #2775, #2778, #2787, #2793, #2821, #2831, #2869, #2903, #2907).
   Justified lines widen their spaces before other gaps (#2836, #2874, #2913,
   #2940). Closing marks can hang past the line end (#2791, #2814, #2832), and
-  lines end inside symbols of an East Asian font (#2812).
+  lines end inside symbols of an East Asian font (#2812). The full stop, comma
+  and middle dot of Korean text keep their width in justified lines (#2943).
 - **Spaces between scripts:** the automatic gap between East Asian and Latin
   text takes the width of the character before it (#2873, #2916), and a single
   space beside East Asian text is half a cell wide (#2808). With
@@ -238,26 +263,34 @@ applications need no code change; read the next section before upgrading.
 - **Line height:** lines on a document grid, lines with `atLeast` or
   proportional spacing, with raised or lowered text, with tabs, with floating
   anchors or with only a break take Word's height (#2684, #2707, #2741, #2782,
-  #2800, #2816, #2843, #2844, #2850, #2924). Web fonts split into Unicode
-  ranges and East Asian fonts that the document does not describe are measured
-  (#2776, #2788). Text with ideographic spaces keeps its line height in
-  Chrome 159 (#2858).
+  #2800, #2816, #2843, #2844, #2850, #2924). Spaces no longer make a line
+  higher than its text, and superscript and subscript count with the full size
+  of their run (#2981). One character that a font lacks no longer changes the
+  height of the other lines of its run (#2956). A list label that is taller
+  than its text raises its line on a document grid too (#2962). Web fonts split
+  into Unicode ranges and East Asian fonts that the document does not describe
+  are measured (#2776, #2788). Text with ideographic spaces keeps its line
+  height in Chrome 159 (#2858).
 - **Character grid:** the cells of `snapToChars` and balanced `linesAndChars`
-  grids take Word's widths, also in text boxes (#2830, #2845, #2915).
+  grids take Word's widths, also in text boxes (#2830, #2845, #2915) and with
+  web fonts that are loaded in parts (#2980).
 - **Tabs, borders and decoration:** tabs whose stop lies at or past the end of
   the line are placed as in Word (#2887). Paragraph borders and fills end where
   Word ends them, and the space between two paragraphs of one box is painted
   (#2823, #2867). Backgrounds, strikes, thick underlines, raised text and
   change bars are corrected (#2689, #2710).
-- **Pagination:** the last line of a page is kept when only its extra line
-  spacing does not fit (#2656). Blank pages before odd-page and even-page
-  sections follow the displayed page numbers (#2658). A paragraph with only a
-  page break, or with spaces before one, takes the line it needs (#2617,
-  #2661), and a paragraph continues correctly after a page or column break
-  inside it (#2824). A section mark no longer opens an extra page or fails on a
-  full page (#2564, #2566, #2572, #2683, #2885). A next-column section with
-  another column count starts on the next page instead of dropping the rest of
-  the document (#2620, #2641).
+- **Page ends:** the last line of a page or column is kept when only its extra
+  line spacing or the free space of its grid cell does not fit, also above a
+  tall footer and in vertical sections (#2656, #2952, #2958, #2964). A
+  paragraph with "keep with next" that does not fit is divided between the
+  pages instead of moving whole with the paragraphs before it (#2949).
+- **Pagination:** blank pages before odd-page and even-page sections follow the
+  displayed page numbers (#2658). A paragraph with only a page break, or with
+  spaces before one, takes the line it needs (#2617, #2661), and a paragraph
+  continues correctly after a page or column break inside it (#2824). A section
+  mark no longer opens an extra page or fails on a full page (#2564, #2566,
+  #2572, #2683, #2885). A next-column section with another column count starts
+  on the next page instead of dropping the rest of the document (#2620, #2641).
 - **Tables across pages:** rows, header rows, merged cells and nested tables
   are split, moved, kept whole or cut according to the compatibility mode, and
   no longer fail to lay out (#2500, #2504, #2605, #2608, #2614, #2615, #2640,
@@ -268,27 +301,36 @@ applications need no code change; read the next section before upgrading.
   table leaves (#2559), a table wider than the text keeps its width (#2863),
   and AutoFit columns measure tabs, indents, lists and marks beside words
   (#2779, #2895). Rows that repeat the properties of the table lay out (#2861).
-  `w:contextualSpacing` applies across cell edges (#2795). Rotated cells take
-  Word's row and column sizes and keep their pictures upright (#2685, #2746,
-  #2770, #2772).
+  `w:contextualSpacing` applies across cell edges (#2795), and documents that
+  ask for it with `w:allowSpaceOfSameStyleInTable` keep the space between
+  paragraphs of one style in cells (#2948). Rotated cells take Word's row and
+  column sizes and keep their pictures upright (#2685, #2746, #2770, #2772).
 - **Pictures and floating objects:** lines beside square-wrapped pictures and
   below floating tables, floating tables that must not overlap, and body text
   beside positioned tables in headers and footers are placed as in Word (#2687,
-  #2688, #2690, #2761, #2780, #2857).
+  #2688, #2690, #2761, #2780, #2857). In documents of the compatibility modes
+  before 15, and in vertical sections, a picture or text box with text wrapping
+  that would cross the bottom of the page is raised onto the page instead of
+  being cut (#2977).
 - **Footnotes:** footnotes in rows and lines below tall headers paginate
   without failing (#2651, #2652, #2723), and a `w:keepLines` paragraph with
-  several footnotes in columns lays out (#2654).
-- **Vertical sections:** upright tables no longer push the following text
-  away, and footnotes and endnotes are placed around them (#2361, #2409,
-  #2465, #2510, #2515). Embedded fonts use their vertical glyphs in Firefox
-  (#2517).
+  several footnotes in columns lays out (#2654). Columns above a continuous
+  section are balanced by their own text on pages with footnotes, so they no
+  longer come out uneven (#2968).
+- **Vertical sections:** upright tables no longer push the following text away,
+  and footnotes and endnotes are placed around them (#2361, #2409, #2465,
+  #2510, #2515). List labels are drawn like the text of their line: East Asian
+  labels stand upright, other labels and symbol-font text are turned and
+  centred, and a larger label widens its line (#2965, #2970). Embedded fonts
+  use their vertical glyphs in Firefox (#2517).
 - **Text boxes and ruby:** text boxes with `wrap="none"` are not wrapped at
   the box (#2599), and insets start inside an outline that is not painted
   (#2856). `rightVertical` ruby is set as a column to the right of the base,
   with Word's width (#2452, #2508, #2514, #2745).
 - **Right-to-left text:** the digits and symbols of `w:rtl` runs are ordered as
-  in Word (#2866), and `w:rtl` and `w:cs` runs take their size from `w:szCs`
-  (#2860). Arabic, Syriac and N'Ko text with character spacing is painted at the
+  in Word (#2866), a space at the end of a line stands where Word puts it
+  (#2939), and `w:rtl` and `w:cs` runs take their size from `w:szCs` (#2860).
+  Arabic, Syriac and N'Ko text with character spacing is painted at the
   positions it was laid out with (#1981, #2698).
 - **Styles, lists and frames:** the style named Normal applies when no style
   is marked as default (#2567). List levels are found by their declared level
@@ -322,7 +364,9 @@ applications need no code change; read the next section before upgrading.
 - **PowerPoint text:** a shape filled with a picture keeps its text, also in
   the MCP server's slide structure and search (#2619, #2624). Text in a custom
   shape is laid out in the shape's text rectangle, and the text rectangle
-  follows a flipped shape (#2634, #2645).
+  follows a flipped shape (#2634, #2645). Lines in web fonts that are split
+  into Unicode ranges take their position from the font, and the character
+  spacing of one run no longer spreads to the text after it (#2945).
 - **PowerPoint equations:** rendering one slide with different `math` options
   no longer mixes their results (#2882).
 - **Combining characters:** in PowerPoint and Excel shapes, a combining mark or
@@ -349,7 +393,9 @@ applications need no code change; read the next section before upgrading.
 - **Chart dates:** dates follow the date system of the workbook, or 1904 where
   a document or presentation does not state one (#2732, #2743).
 - **Legends:** legends at the top or bottom keep all their rows, and the keys
-  of small legends no longer overlap (#2631, #2632, #2643).
+  of small legends no longer overlap (#2631, #2632, #2643). Charts whose series
+  share one category axis list them in the order of the file, also with a
+  second value axis (#2947).
 - **Titles:** a title over a filled frame keeps its text colour, and frames
   stay clear of their text (#2691, #2711). The value axis title of horizontal
   bars is placed on the right axis (#2790).
@@ -378,6 +424,11 @@ applications need no code change; read the next section before upgrading.
   pictures and groups, inline drawing groups, text boxes without wrapping and
   paragraph frames without an anchor (#2549, #2575, #2577, #2578, #2580,
   #2581, #2588, #2565, #2628).
+- **DOC and PPT fonts:** the family, pitch and character set that the file
+  gives for a font, and in DOC also its PANOSE data and alternate name, select
+  the fallback of a missing font, as in DOCX and PPTX files (#2946, #2954).
+- **DOC tables:** paragraphs of one style keep their spacing in table cells
+  when the file asks for it (#2948).
 - **XLS charts:** stock charts draw their lines and boxes (#2870), date axes
   are read (#2871), and bubbles are painted (#2928). Number formats, the date
   system, axis direction, category levels, gridlines, series colours, the

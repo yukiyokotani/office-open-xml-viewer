@@ -44,6 +44,124 @@ export interface Announcement {
 
 export const announcements: readonly Announcement[] = [
   {
+    slug: 'v092-word-line-and-page-layout-and-charts',
+    date: '2026-12-24',
+    label: 'Release note',
+    version: 'v0.92.0',
+    title: 'Word line and page layout, heading outline and more chart types in v0.92.0',
+    summary: 'v0.92.0 adds a heading outline for Word documents, cancellation of load() with an AbortSignal, equations and picture reads in Node, and stand-alone rendering of EMF and WMF pictures. More chart combinations, Excel conditional-format formulas and DOC, XLS and PPT files are rendered. Line breaks, line heights, page ends and vertical text in Word documents, and the layout of charts, follow Office in more cases.',
+    audience: 'All Viewer and Node integrations. No public option or method is removed. Applications that store Word page numbers, applications with pixel baselines, and applications that rely on the fallback for missing fonts should read Upgrading.',
+    sections: [
+      {
+        title: 'In short',
+        kind: 'summary',
+        paragraphs: [
+          'Most applications need no code change. Word documents can break lines and pages at other places than in v0.91, and most charts change in some detail.',
+        ],
+        bullets: [
+          '`DocxDocument.getOutline()` lists the headings of a Word document with their level, text and page.',
+          'The `load()` methods of all three formats accept an `AbortSignal`.',
+          'In Node, documents can render equations, and the pictures of a Word document can be read without a canvas. The new entry `@silurus/ooxml/metafile` renders single EMF and WMF pictures.',
+          'Charts that mix areas, columns and lines, horizontal bars on a secondary axis and columns on two category axes are drawn instead of showing "Unsupported chart".',
+          'Word documents: fallbacks for missing fonts come from the font data of the document, and line breaking, line heights, page ends, tables and vertical text follow Word in more cases. Korean text breaks between words.',
+          'More DOC, XLS and PPT files open in the experimental legacy readers, among them DOC files with tracked deletions.',
+        ],
+      },
+      {
+        title: 'Heading outline and cancelling a load',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        paragraphs: [
+          '`getOutline()` returns the body headings as `DocxOutlineEntry` items, in main and worker mode.',
+          '`DocxDocument.load`, `PptxPresentation.load` and `XlsxWorkbook.load` accept `signal`. An abort before `load()` settles releases the fetch and the worker and rejects with an `AbortError`. With `progressiveLayout` the signal applies until the first pages are published; call `destroy()` after that.',
+        ],
+        examples: [
+          {
+            title: 'Cancel a load and list the headings',
+            code: `import { DocxDocument } from '@silurus/ooxml/docx';
+
+const controller = new AbortController();
+cancelButton.onclick = () => controller.abort();
+
+const doc = await DocxDocument.load('/report.docx', { signal: controller.signal });
+for (const { level, text, pageIndex } of await doc.getOutline()) {
+  console.log(level, text, pageIndex);
+}`,
+          },
+        ],
+      },
+      {
+        title: 'Equations and pictures in Node',
+        modules: ['Node', 'Metafile'],
+        paragraphs: [
+          '`openDocxDocument`, `openPptxPresentation` and `renderSlideNode` take the `math` engine of `@silurus/ooxml/math`. It needs a global `Path2D` from the canvas package.',
+          '`openDocxDocument` without a canvas factory returns a session that reads pictures, for DOCX, DOC and ODT files.',
+          '`@silurus/ooxml/metafile` renders the bytes of an EMF or WMF picture to a bitmap, in browsers and in Node. Documents draw such pictures without it.',
+        ],
+      },
+      {
+        title: 'Fonts in Word documents',
+        modules: ['DOCX', '@silurus/ooxml-legacy-office'],
+        rationale: 'The library cannot ship the fonts of Office. When a font is missing, line heights must not depend on whichever font the browser draws instead, because that moves the ends of pages.',
+        paragraphs: [
+          'The fallback for a missing font is chosen from the family, pitch, character set and PANOSE data that the document gives for it. DOC and PPT files now pass on the same data. Alternate font names are looked up too.',
+          'When a Chinese, Japanese or Korean font is neither installed nor served, its single line is 1.3 times the font size. A font served as a declared substitute takes the same height.',
+          'Symbol, Wingdings and Webdings bullets that are drawn with Unicode characters of another font take the line height of the symbol font. On macOS this applies to Symbol.',
+        ],
+        links: [{ label: 'Font sources guide', href: '/fonts' }],
+      },
+      {
+        title: 'Line and page layout in Word documents',
+        modules: ['DOCX'],
+        paragraphs: [
+          'The characters that cannot start or end a line follow tables per East Asian language, also across spaces. Korean text breaks at spaces and after dashes instead of between any two syllables. Which spaces and full-width marks give way for the last word of a line follows the compatibility mode of the document.',
+          'Spaces do not make a line higher than its text, superscript and subscript count with the full size of their run, and one character that a font lacks does not change the height of the other lines.',
+          'The last line of a page or column stays when only its extra spacing does not fit, also above a tall footer, on a document grid and in vertical sections. A paragraph kept with the next is divided between two pages where Word divides it. Columns on pages with footnotes are balanced by their own text.',
+          'A document with a "next column" section followed by a continuous section on the same page now opens. In documents of the compatibility modes before 15, a wrapped picture or text box that would cross the bottom of the page is raised onto the page instead of being cut.',
+          'Outline, shadow, emboss and imprint effects, horizontal rules and clearing breaks are rendered. Tracked insertions and deletions take the colour of their author.',
+        ],
+      },
+      {
+        title: 'Vertical text',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        paragraphs: [
+          'In vertical Word sections, East Asian list labels stand upright, and other labels are turned and centred like the text of their line. Footnotes and endnotes are placed around upright tables.',
+          'Vertical text is measured fewer times during layout, in browsers and in Node.',
+          'Excel shapes render vertical text, and PowerPoint renders the `mongolianVert` direction.',
+        ],
+      },
+      {
+        title: 'Charts and Excel conditional formats',
+        modules: ['Charts', 'XLSX'],
+        paragraphs: [
+          'Areas, columns and lines combine in any order on the primary or secondary value axis. Radar charts draw data labels, more trendline types show their equation, and an automatic category axis over dates becomes a date axis.',
+          'Automatic axis ranges and steps, category labels, legends, titles, data labels and automatic colours follow Office in more cases.',
+          'Conditional formats evaluate many more formulas from the cached cell values, among them lookup, statistical and date functions. A rule that cannot be evaluated does not apply its format.',
+        ],
+      },
+      {
+        title: 'Legacy and OpenDocument readers',
+        modules: ['@silurus/ooxml-legacy-office', '@silurus/ooxml-opendocument'],
+        paragraphs: [
+          'The experimental DOC, XLS and PPT readers skip or approximate a structure they do not support in more cases instead of rejecting the file. DOC files with tracked deletions open. XLS files keep more of their stored chart layout, and their stock and bubble charts are drawn.',
+          'OpenDocument charts that mix columns, lines and areas draw every series.',
+        ],
+      },
+      {
+        title: 'Upgrading',
+        paragraphs: [
+          'Update stored page numbers and image baselines: Word documents can paginate differently, and most charts change in some detail. Compare the differences with the document in Office.',
+          'Korean documents change most of their line breaks. Word documents whose East Asian fonts are missing on the host can get other page counts than in v0.91. Pass `fonts` or install the fonts if a document must keep a certain face.',
+          'Without `showTrackedChanges`, a deleted paragraph mark in a Word document joins its paragraph with the next one, and deleted table rows and section breaks are gone. Page numbers, search, the outline and Markdown follow this.',
+          'A Word picture that cannot be decoded leaves its box empty instead of making `renderPage` reject. When the parser worker is lost, a render that needs its pictures rejects in all three formats.',
+          'The worker of a destroyed document can stay idle for up to 30 seconds for the next load. Tests that expect it to be gone directly after `destroy()` need to allow for this.',
+          '`DocSettings.noLineBreaksBefore` and `noLineBreaksAfter` are deprecated. Use `DocSettings.kinsokuCustomTables`.',
+          'Upgrade `@silurus/ooxml-legacy-office` and `@silurus/ooxml-opendocument` together with `@silurus/ooxml`; their versions must match exactly. The changelog lists every change.',
+        ],
+        links: [{ label: 'Bundle size', href: '/bundle-size' }],
+      },
+    ],
+  },
+  {
     slug: 'v091-regional-formats-and-word-layout',
     date: '2026-12-02',
     label: 'Release note',
