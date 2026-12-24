@@ -1192,6 +1192,7 @@ impl<'a> Reader<'a> {
         }
         let placement = SectionPlacementWire {
             section_id: format!("section:{ordinal}"),
+            origin: 0,
             section_bidi: false,
             v_align: None,
             line_numbering: section.line_numbering.clone(),

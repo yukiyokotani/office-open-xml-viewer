@@ -138,6 +138,9 @@ pub struct Formatting<'a> {
     pub(in crate::doc) final_view: bool,
     /// Whether the projection met such a deletion.
     pub(in crate::doc) structural_deletion: bool,
+    /// The model names the character positions of its content
+    /// (`docx_model::origins`), as both models of such a document do.
+    pub(in crate::doc) names_sources: bool,
     /// No HTML block has margins or borders of its own (see `html_blocks`).
     plain_html_blocks: bool,
     /// MS-DOC 2.5.6 fcSttbfRMark/lcbSttbfRMark: raw SttbfRMark (revision
@@ -213,6 +216,7 @@ impl<'a> Formatting<'a> {
             unsupported_table_properties: false,
             final_view: false,
             structural_deletion: false,
+            names_sources: false,
             plain_html_blocks: super::html_blocks::are_plain(word, table),
             // FibRgFcLcb97 entry 51 (0x9A + 51 * 8).
             revision_authors: fkp::table_part(word, table, 0x232).ok().into(),
@@ -1419,6 +1423,7 @@ mod tests {
             unsupported_table_properties: false,
             final_view: false,
             structural_deletion: false,
+            names_sources: false,
             plain_html_blocks: false,
             revision_authors: Some(&[][..]).into(),
         }
