@@ -299,20 +299,15 @@ export async function loadDocxFontSources(
   });
   try {
     // The scalars are collected while the families' stylesheets download.
-    let scalars: ReturnType<typeof docxFontDemandScalars> = [];
-    let loaded = await session.ensureWithScalars({
-      families: plan.families,
-      fallbackFamilies: plan.fallbackFamilies,
-      substituteScripts: plan.substituteScripts,
-    }, () => (scalars = docxFontDemandScalars(doc)));
-    // §17.8.3.1 alternate names are authored families demanded last, so the
+    // §17.8.3.1 alternate names are authored families admitted last, so the
     // session's family and declaration ceilings admit every authored family
     // and script fallback first (font-demand-plan.ts docxFontFamilyPlan).
-    if (plan.alternateFamilies.length > 0) {
-      loaded = await session.ensure({
-        families: plan.alternateFamilies, fallbackFamilies: [], scalars, substituteScripts: plan.substituteScripts,
-      });
-    }
+    const loaded = await session.ensureWithScalars({
+      families: plan.families,
+      fallbackFamilies: plan.fallbackFamilies,
+      alternateFamilies: plan.alternateFamilies,
+      substituteScripts: plan.substituteScripts,
+    }, () => docxFontDemandScalars(doc));
     return {
       session,
       names: Object.freeze([...plan.families, ...plan.fallbackFamilies, ...plan.alternateFamilies]),
