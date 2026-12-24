@@ -2358,7 +2358,7 @@ export const WORD_SUPERSCRIPT_LINE_BOX = defineCompatibilityRule({
     version: '16.0',
     platform: 'Windows',
   },
-  description: 'Superscript and subscript count in the line with the box of the run\'s own size, where the run would stand without w:vertAlign. Windows Word controls, 10pt Arial, mode 15, off the grid and on an 18pt lines grid: one 16pt superscript or subscript letter makes a line as high as a 16pt letter on the baseline does (17.2 and 12.7pt from the lines before and after, 29.3 and 24.7pt on the grid), a 10pt one adds nothing, and paragraphs that hold only a 16pt superscript letter take 18.4pt each, as with a 16pt letter. Library scope: vertical sections follow the same rule and were not measured. LibreOffice line boxes keep the reduced size.',
+  description: 'Superscript and subscript count in the line with the box of the run\'s own size, where the run would stand without w:vertAlign. Windows Word controls, 10pt Arial, mode 15, off the grid and on an 18pt lines grid: one 16pt superscript or subscript letter makes a line as high as a 16pt letter on the baseline does (17.2 and 12.7pt from the lines before and after, 29.3 and 24.7pt on the grid), a 10pt one adds nothing, and paragraphs that hold only a 16pt superscript letter take 18.4pt each, as with a 16pt letter. An empty paragraph whose mark is superscript is as high as with a plain mark, and a superscript or subscript mark raised by 6pt as high as a plain mark raised by 6pt (11pt Arial, modes 14 and 15, off the grid and on an 18pt lines grid). Library scope: vertical sections follow the same rule and were not measured. LibreOffice line boxes keep the reduced size.',
 });
 
 export const WORD_POSITIONED_RUN_LINE_BOX = defineCompatibilityRule({
