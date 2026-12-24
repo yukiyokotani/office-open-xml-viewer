@@ -104,6 +104,19 @@ describe('production measurement capability composition', () => {
     expect(calls.length).toBeGreaterThan(other);
   });
 
+  it('keeps untagged vertical text on a caller\'s context only without a canvas language', () => {
+    for (const lang of [undefined, '']) {
+      const calls: MeasureCall[] = [];
+      const context = measurementContext({}, calls);
+      if (lang !== undefined) Object.assign(context, { lang });
+      const service = verticalGlyphMeasurementServiceOf(createLayoutServices(model, { measureContext: context }))!;
+      service.measureRunInkExtra('\u7E26');
+      calls.length = 0;
+      service.measureRunInkExtra('\u7E26');
+      expect(calls.length > 0).toBe(lang !== undefined);
+    }
+  });
+
   it('measures vertical text again once its context has another font', () => {
     for (const exclusiveMeasureContext of [true, false]) {
       const calls: MeasureCall[] = [];

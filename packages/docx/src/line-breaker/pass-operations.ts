@@ -498,8 +498,8 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
 function resetLineExtents({ breakerState }: PassOperationState): void {
   breakerState.lineAnchorMetrics = false;
   breakerState.lineTabMetrics = false;
-  breakerState.lineIdeographicSpacePx = 0;
-  breakerState.lineTextPx = 0;
+  breakerState.lineSpaceMetrics = false;
+  breakerState.lineHasContent = false;
   breakerState.lineHeight = 0;
   breakerState.lineAscent = 0;
   breakerState.lineDescent = 0;
@@ -1592,12 +1592,12 @@ export function performFlush(
   });
   // A vertical line whose every item shares one w:position stays on its axis,
   // and the first line's numbering marker shares the position of such a line.
-  // Images and math provide a zero-position reference; tabs do not contribute
-  // vertical metrics. The fixed drop-cap path keeps its paint-only lowering
-  // and therefore opts out.
+  // Images and math provide a zero-position reference; tabs and spaces do not
+  // contribute vertical metrics. The fixed drop-cap path keeps its paint-only
+  // lowering and therefore opts out.
   let verticalPositioned = false;
   for (const segment of breakerState.currentLine) {
-    if ('isTab' in segment) continue;
+    if (sharesNoPosition(segment)) continue;
     const position = 'text' in segment && segment.positionExtendsLineBox !== false
       ? (segment.position ?? 0) : 0;
     if (breakerState.positionReferencePt === undefined) breakerState.positionReferencePt = position;
@@ -2210,7 +2210,20 @@ function positionMovesLineBox(s: LayoutTextSeg): boolean {
   return s.positionExtendsLineBox !== false
     && (rubyCellOf(s) === undefined || rubyUsesVerticalLine(s));
 }
-const IDEOGRAPHIC_SPACES_RE = /^\u3000+$/u;
+/** WORD_SUPERSCRIPT_LINE_BOX, and small capitals (§17.3.2.33): the reduced
+ * glyphs take the line of the run's own size. */
+function lineCountsFullSize(s: LayoutTextSeg): boolean {
+  return s.vertAlign ? s.textLayoutService?.libreOfficeLineBoxes !== true : s.smallCaps === true;
+}
+const LINE_SPACES_RE = /^[ \u2002\u3000]+$/u;
+/** Spaces alone (WORD_SPACE_LINE_HEIGHT). */
+export function isLineSpace(s: LayoutTextSeg): boolean {
+  return LINE_SPACES_RE.test(s.text) && !rubyCellOf(s) && s.textLayoutService?.libreOfficeLineBoxes !== true;
+}
+/** Tabs and spaces take no part in the position that the items of a line share. */
+export function sharesNoPosition(s: LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg): boolean {
+  return 'isTab' in s || ('text' in s && isLineSpace(s));
+}
 
 /** Union one item's vertical contribution into the open line. */
 function addLineMetrics(
@@ -2242,26 +2255,17 @@ function addLineMetrics(
       discardLineBoxes(operationState);
     }
   }
-  // WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT: beside other text of its size or
-  // larger, before or after it, an ideographic space adds nothing.
+  // WORD_SPACE_LINE_HEIGHT: beside other content, before or after it, a space
+  // adds nothing.
   if ('isTab' in s) {
     // A tab makes the line alone or not at all (above).
-  } else if (!('text' in s) || rubyCellOf(s)) {
-    breakerState.lineIdeographicSpacePx = 0;
-  } else if (s.text !== '' && s.textLayoutService?.libreOfficeLineBoxes !== true) {
-    const sizePx = effectiveFontPx(s);
-    if (IDEOGRAPHIC_SPACES_RE.test(s.text)) {
-      if (sizePx <= breakerState.lineTextPx) return;
-      if (breakerState.lineHeight === 0 || breakerState.lineIdeographicSpacePx > 0) {
-        breakerState.lineIdeographicSpacePx = Math.max(breakerState.lineIdeographicSpacePx, sizePx);
-      }
-    } else {
-      if (breakerState.lineIdeographicSpacePx > 0 && breakerState.lineIdeographicSpacePx <= sizePx) {
-        discardLineBoxes(operationState);
-      }
-      breakerState.lineIdeographicSpacePx = 0;
-      breakerState.lineTextPx = Math.max(breakerState.lineTextPx, sizePx);
-    }
+  } else if ('text' in s && isLineSpace(s)) {
+    if (breakerState.lineHasContent) return;
+    if (breakerState.lineHeight === 0) breakerState.lineSpaceMetrics = true;
+  } else if (!('text' in s) || s.text !== '') {
+    if (breakerState.lineSpaceMetrics) discardLineBoxes(operationState);
+    breakerState.lineSpaceMetrics = false;
+    breakerState.lineHasContent = true;
   }
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
   if ('imagePath' in s && s.inlinePicture === true) {
@@ -2305,7 +2309,7 @@ function addLineMetrics(
     // geometry, the generic East Asian grid fallback remains authoritative.
     // Small caps (non-super/sub) keep the FULL run size here so the line box
     // follows the run size, not the 2pt-reduced glyphs (§17.3.2.33).
-    const intendedEm = ts.smallCaps && !ts.vertAlign ? ts.fontSize * scale : effectiveFontPx(ts);
+    const intendedEm = lineCountsFullSize(ts) ? ts.fontSize * scale : effectiveFontPx(ts);
     // The OpenType code-page class selects the general line ratio even for
     // Latin text. This script hint selects an optional East-Asian-specific
     // floor and grid-cell counting; ruby keeps its measured annotation box.
@@ -2369,7 +2373,8 @@ function addLineMetrics(
     breakerState.lineGridCountSingle = segGridCount;
 }
 
-/** A tab sizes a line with other content by its em box only (the content's
+/** WORD_SPACE_LINE_HEIGHT, too: spaces before a manual break.
+ * A tab sizes a line with other content by its em box only (the content's
  * face decides the line). A line of tabs alone has no other content: replace
  * the em boxes with the box of a character of each run (§17.3.1.33), which
  * WORD_TAB_ONLY_LINE_MARK_HEIGHT gives a wrapped line, or of the run of the
@@ -2386,20 +2391,26 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   const { breakerState } = operationState;
   const { currentLine, lines, physicalLineIndex } = breakerState;
   const tabs: LayoutTabSeg[] = [];
+  let spaces = false;
   let fragment: readonly LayoutSeg[] | undefined = currentLine;
   for (let index = lines.length; fragment !== undefined;) {
     for (const s of fragment) {
       if ('text' in s && s.floatingAnchor === true) continue;
+      // A manual break sizes a line of spaces too (WORD_SPACE_LINE_HEIGHT).
+      if (breakerState.breakCharacter && 'text' in s && s.listLabel === undefined && isLineSpace(s)) {
+        spaces = true;
+        continue;
+      }
       if (!('isTab' in s) || !(s.runCharacter || breakerState.breakCharacter) || s.listLabel !== undefined) return undefined;
       tabs.push(s);
     }
     index -= 1;
     fragment = lines[index]?.physicalLineIndex === physicalLineIndex ? lines[index]!.segments : undefined;
   }
-  if (tabs.length === 0) return undefined;
+  if (tabs.length === 0 && !spaces) return undefined;
   const { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian, lineTabMetrics, lineUnmovedAscent, lineUnmovedDescent } = breakerState;
+    lineEastAsian, lineTabMetrics, lineSpaceMetrics, lineHasContent, lineUnmovedAscent, lineUnmovedDescent } = breakerState;
   breakerState.lineHeight = breakerState.lineAscent = breakerState.lineDescent = 0;
   breakerState.lineSignedAscent = breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
   breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = 0;
@@ -2414,7 +2425,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   }
   return { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian, lineTabMetrics, lineUnmovedAscent, lineUnmovedDescent };
+    lineEastAsian, lineTabMetrics, lineSpaceMetrics, lineHasContent, lineUnmovedAscent, lineUnmovedDescent };
 }
 
 /** Admit a metric-only picture-bullet marker that takes no width or segment
@@ -3248,7 +3259,7 @@ export function performTextSegmentBox(
     // caller's scale (super/sub scaling; small caps keep the full-size policy
     // of the branch below). Width stays the empty measurement above; probe
     // clusters, ink and advance are never retained. Position applies once below.
-    const probeEmPx = s.smallCaps && !s.vertAlign ? fullPx : metricEmPx;
+    const probeEmPx = lineCountsFullSize(s) ? fullPx : metricEmPx;
     const probe = s.textLayoutService && s.textShapeRequest
       ? s.textLayoutService.shape({
           ...independentTextShapeRequest(s.textShapeRequest, s.metricProbeText),
@@ -3269,7 +3280,7 @@ export function performTextSegmentBox(
       fontBoundingBoxDescent: probe ? probe.descentPt : fallback!.fontBoundingBoxDescent,
     } as TextMetrics;
     metricEmPx = probeEmPx;
-  } else if (s.smallCaps && !s.vertAlign && metricEmPx !== fullPx) {
+  } else if (lineCountsFullSize(s) && metricEmPx !== fullPx) {
     if (s.textLayoutService && s.textShapeRequest) {
       const shaped = s.textLayoutService.shape({
         ...(s.text ? s.textShapeRequest : independentTextShapeRequest(s.textShapeRequest, 'X')),
