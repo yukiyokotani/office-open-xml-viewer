@@ -182,6 +182,8 @@ describe('DocxCompatProfile', () => {
       for (const characterSpacingControl of ['compressPunctuation', 'compressPunctuationAndJapaneseKana', 'doNotCompress']) {
         expect(buildDocxCompatProfile({ ...settings, characterSpacingControl }).dashLineBreaks, JSON.stringify(settings))
           .toBe(characterSpacingControl === 'doNotCompress' || (mode ?? 0) >= 15 ? 'all' : mode === 14 ? 'en-dash' : 'none');
+        expect(buildDocxCompatProfile({ ...settings, characterSpacingControl, __plainTableRowPagination: true }).dashLineBreaks)
+          .toBe('uax14');
       }
       expect(booleans, JSON.stringify(settings)).toEqual(previousGates(settings));
       expect(Object.isFrozen(profile)).toBe(true);

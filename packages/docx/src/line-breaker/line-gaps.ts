@@ -26,6 +26,9 @@ export interface GapSegment {
   /** WORD_EAST_ASIAN_AUTO_SPACE gap included in `widthPx` before the first
    * character; a gap of the same family as U+0020. */
   leadingGapPx?: number;
+  /** A tab. The text after it stands on its stop, so nothing before the last
+   * tab of a line gives it width or takes any. */
+  tab?: true;
 }
 
 export const textCellGapOptions: DistributeOptions = {
@@ -56,7 +59,8 @@ export interface LineGapModel {
 
 /** WORD_JUSTIFIED_INTERWORD_COMPRESSION: the same enumerator owns fit and
  * positive/negative justification. Consecutive U+0020 all participate only
- * between text cells; NBSP, tab/object/ruby adjacency and line edges stay fixed.
+ * between text cells after the last tab; NBSP, tab/object/ruby adjacency and
+ * line edges stay fixed.
  * Prefix accumulation retains constant-size state, so candidate lookahead and
  * committed appends are linear even with long fragmented words/space runs. */
 export function lineGapModel(
@@ -66,10 +70,12 @@ export function lineGapModel(
 ): LineGapModel {
   const offset = prefix?.segmentCount ?? 0;
   const spaceWidth = (segment: GapSegment, off: number): number => segment.spaceWidths?.get(off) ?? segment.spacePx;
+  let lastTab = segments.length - 1;
+  while (lastTab >= 0 && !segments[lastTab]!.tab) lastTab -= 1;
   const enumerate = (input: readonly GapSegment[], collectGaps: boolean) => enumerateGaps(input, {
     ...textCellGapOptions,
     segmentOffset: offset,
-    prefix: prefix?.scan,
+    ...(lastTab < 0 ? { prefix: prefix?.scan } : { firstContentSi: lastTab }),
     collect: collectGaps,
     gapWidth: (si, cpOffset) => input[si - offset].balancedSpacePx === undefined ? spaceWidth(input[si - offset], cpOffset) : 0,
     leadingGapWidth: (si) => input[si - offset]?.leadingGapPx ?? 0,
@@ -174,6 +180,9 @@ export function candidateUnit(
    * once a follower joins: most units are one word, whose ink bounds
    * nothing. */
   stopPastInk?: Readonly<{ bound: number; ink: (segment: LayoutTextSeg) => number }>,
+  /** Whether the unit may end at the seam between a member and its follower.
+   * It then ends at the first such seam, and nothing past it is read. */
+  endsAtSeam?: (member: LayoutSeg, follower: LayoutSeg) => boolean,
 ): LayoutSeg[] {
   const segments = [first];
   if (!('text' in first) || rubyCellOf(first) || first.fitTextRegionIndex !== undefined) return segments;
@@ -182,7 +191,8 @@ export function candidateUnit(
   for (const next of queue) {
     // Unread text of an overlong source follows the last member
     // (overlong-window.ts); the queue's next segment follows that text.
-    if (holdsUnreadText(segments.at(-1)!) || candidateUnitStopsBefore(next, hasSeparator)) break;
+    if (holdsUnreadText(segments.at(-1)!) || candidateUnitStopsBefore(next, hasSeparator)
+      || endsAtSeam?.(segments.at(-1)!, next)) break;
     if (stopPastInk) {
       ink += stopPastInk.ink(segments.at(-1) as LayoutTextSeg);
       if (ink > stopPastInk.bound) break;

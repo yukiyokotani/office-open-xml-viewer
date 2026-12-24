@@ -166,6 +166,12 @@ export function needsNestedPageOrigins(source: RetainedTableAcquisition, chargeW
   return result;
 }
 
+/** Record that `table` holds nothing but content of a table that needs no page
+ * origins, so its rows are not asked again. */
+export function markWithoutNestedPageOrigins(table: RetainedTableAcquisition): void {
+  nestedPageOriginTables.set(table, false);
+}
+
 /** A cell paragraph whose text boxes hold page-placed content: their stories'
  * page frames need the paragraph's page position (paragraph.ts
  * hostFlowPageTranslationPt), which only the table's pagination knows in a

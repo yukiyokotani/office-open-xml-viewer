@@ -1,3 +1,4 @@
+import { authoredLocationsOfLayout } from './authored-locations.js';
 import { sourceOwnedTextPlacements, type SourceOwnedTextGeometry } from './text-source-ownership.js';
 import { storyPagePositionedAnchors } from './story-page-anchors.js';
 import {
@@ -1051,7 +1052,17 @@ export function textRunGeometryForPage(
     collectTextRunSources: false,
     collectDrawings: false,
   }).runs;
-  return Object.freeze(content === 'line-content' ? runs : runs.filter((geometry) => 'placement' in geometry));
+  const wanted = content === 'line-content' ? runs : runs.filter((geometry) => 'placement' in geometry);
+  const locations = authoredLocationsOfLayout(layout);
+  return Object.freeze(locations ? wanted.map((geometry) => {
+    const placed = 'placement' in geometry ? geometry.placement : geometry;
+    const { source, runIndex: sourceRunIndex, paragraphId } = locations.locate(geometry.source, placed.sourceRunIndex);
+    const authored = { ...geometry, source, paragraphId };
+    if (sourceRunIndex === undefined) return authored;
+    return 'placement' in authored
+      ? { ...authored, placement: { ...authored.placement, sourceRunIndex } }
+      : { ...authored, sourceRunIndex };
+  }) : wanted);
 }
 
 /** The lines of a page as they are painted, those of tables, notes and text
@@ -1208,7 +1219,8 @@ export function reviewProjectionIndexForDocument(
     const block = bodyBlock(key);
     if (block?.nested && block.index >= lastBodyBlock) completedSourceKeys.delete(key);
   }
-  return Object.freeze({ renderedRunIndex, textRunIndex, completedSourceKeys, sourcePages, splitRuns });
+  const index = Object.freeze({ renderedRunIndex, textRunIndex, completedSourceKeys, sourcePages, splitRuns });
+  return authoredLocationsOfLayout(layout)?.locateReview(index) ?? index;
 }
 
 /** Index selectable drawings and inline image/chart placements in page paint order. */

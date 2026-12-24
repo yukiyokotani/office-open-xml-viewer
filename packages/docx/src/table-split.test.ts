@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { describe, expect, it, vi } from 'vitest';
 import type { RetainedTableAcquisition } from './layout/table-acquisition.js';
 import {
   startTableFragmentCursor,
@@ -16,6 +18,22 @@ import type {
   TableLayoutInput,
   TableRowLayoutInput,
 } from './layout/types.js';
+
+// The row each continuation of a merged cell starts with, as its table keeps it
+// (table-pagination.ts carriedMergeSource): the rest of the merge is laid out.
+const carriedRows = vi.hoisted((): WeakRef<object>[] => []);
+vi.mock('./layout/table.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/table.js')>();
+  return {
+    ...actual,
+    layoutTable: (...args: Parameters<typeof actual.layoutTable>) => {
+      if (args[0].id.includes(':carried-merge:')) carriedRows.push(new WeakRef(args[0].rows[0]!));
+      return actual.layoutTable(...args);
+    },
+  };
+});
+setFlagsFromString('--expose-gc');
+const collectGarbage = runInNewContext('gc') as () => void;
 
 const noBorders: TableEdgeInputs = {
   top: null,
@@ -524,6 +542,37 @@ describe('a page end in the rows of a vertical merge', () => {
         }),
     }))), 30, 50, 'word'));
     expect(pages.reduce((sum, page) => sum + page.merged, 0)).toBe(7);
+  });
+
+  it('keeps one continuation of a table, not one for every page', async () => {
+    // Ten rows a page, each page beside ten more lines of the merged cell.
+    const source = mergedRows(100, Array<number>(100).fill(1));
+    carriedRows.length = 0;
+    expect(paginate(source, 200, 200, 'word')).toHaveLength(10);
+    expect(carriedRows).toHaveLength(9);
+    // A WeakRef keeps its target until the job that made it ends.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    collectGarbage();
+    expect(carriedRows.filter((row) => row.deref() !== undefined).length).toBeLessThanOrEqual(1);
+    expect(source.input.rows).toHaveLength(100);
+  });
+
+  it('does not read the rows of later pages again on every page', () => {
+    const readsOfLastRow = (merges: number) => {
+      const rows = Array.from({ length: merges }, () => mergedRows(10, Array<number>(10).fill(1)).input.rows).flat()
+        .map((item, index) => ({ ...item, logicalRowIndex: index }));
+      const { cells, ...last } = rows.pop()!;
+      let reads = 0;
+      const source = acquisition([...rows, Object.defineProperty(last, 'cells', {
+        enumerable: true,
+        get: () => { reads += 1; return cells; },
+      }) as TableRowLayoutInput]);
+      reads = 0;
+      // Three merges fill two pages, the one in the middle on both.
+      expect(paginate(source, 300, 300, 'word')).toHaveLength(merges / 3 * 2);
+      return reads;
+    };
+    expect(readsOfLastRow(24)).toBe(readsOfLastRow(6));
   });
 
   it('keeps the earlier cut for a merge with an exact row', () => {

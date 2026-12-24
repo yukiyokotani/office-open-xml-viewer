@@ -6,7 +6,7 @@ import type { DocSettings } from '../types.js';
 export type HeaderFooterDisplayedExtentMode = 'whole-story' | 'mode15' | 'pre-mode15';
 
 /** Dashes that break words (word-dash-line-breaks). */
-export type DashLineBreaks = 'all' | 'en-dash' | 'none';
+export type DashLineBreaks = 'all' | 'en-dash' | 'none' | 'uax14';
 
 /**
  * Document-level compatibility profile.
@@ -406,7 +406,10 @@ export interface DocxCompatProfile {
   /**
    * Dashes a line may break after inside a word: every one, U+2013 alone
    * (compatibility mode 14 with a compressing characterSpacingControl) or none
-   * (an omitted or other mode below 15 with it).
+   * (an omitted or other mode below 15 with it). A model under the producer
+   * setting `__plainTableRowPagination` (the OpenDocument reader) keeps the
+   * breaks of UAX #14 around U+2014, before it too, and none between two
+   * dashes it holds together (LibreOffice 24.2 PDF exports).
    * @compatRule word-dash-line-breaks
    */
   readonly dashLineBreaks: DashLineBreaks;
@@ -585,7 +588,8 @@ export function buildDocxCompatProfile(
     firstOwnerClosingPairAdvance: omitted || measuredMode,
     closedPairSurvivesLineEnd: preMode15,
     characterSpacingKeepsPunctuationCells: mode15,
-    dashLineBreaks: !preMode15 || !compressesPunctuation ? 'all' : mode14 ? 'en-dash' : 'none',
+    dashLineBreaks: settings?.__plainTableRowPagination === true ? 'uax14'
+      : !preMode15 || !compressesPunctuation ? 'all' : mode14 ? 'en-dash' : 'none',
     gridRightIndentPitchAlignment: preMode15,
     snapToCharsCellsFillWidth: mode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',
