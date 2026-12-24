@@ -261,7 +261,7 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
       lineGapRatio: 0, normalAscentRatio: 1.16, normalDescentRatio: 0.288, normalLineGapRatio: 0 });
     const request = { requestedFamily: 'Missing Face' };
     const list = createFontResolver([]).resolve(request).route.familyList;
-    const line = (metric: ResolvedFontMetric, text: string, options: Parameters<typeof createFontResolver>[1] = {}) => {
+    const line = (metric: ResolvedFontMetric & { drawnFarEast?: true }, text: string, options: Parameters<typeof createFontResolver>[1] = {}) => {
       const resolver = createFontResolver([], { ...options,
         nativeRouteMetrics: { [nativeRouteMetricKey(list, 400, 'normal')]: metric } });
       return selectResourceMetric(new Map(), resolver.resolve(request), text, text !== '');
@@ -284,13 +284,15 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
       expect(line(metric, '\u6f22')?.lineHeightRatio).toBe(1.3);
       expect(line(metric, '')?.lineHeightRatio).toBeCloseTo(metric.lineHeightRatio!, 12);
     }
-    // An alternate name is the same font: it is installed, not absent. Its own
-    // record gives the class; the parser hands it that of the font it names
-    // where it has none.
+    // An alternate name is the same font: it is installed, not absent. Its
+    // record may be only that of the font that names it (the parsers), so its
+    // face gives the class.
     const alternateNames = { 'missing face': ['Painting Face'] };
-    expect(line(tall, '', { farEastFamilies: ['Missing Face', 'Painting Face'], alternateNames })?.lineHeightRatio)
-      .toBeCloseTo(1.3 * 1.448, 12);
-    expect(line(tall, '', { ...recorded, alternateNames })?.lineHeightRatio).toBeCloseTo(1.448, 12);
+    for (const farEastFamilies of [['Missing Face'], ['Missing Face', 'Painting Face']]) {
+      const options = { farEastFamilies, alternateNames };
+      expect(line(tall, '', options)?.lineHeightRatio).toBeCloseTo(1.448, 12);
+      expect(line({ ...tall, drawnFarEast: true }, '', options)?.lineHeightRatio).toBeCloseTo(1.3 * 1.448, 12);
+    }
   });
 
   it('gives an absent Far East face the same line when a declared substitute paints', () => {
@@ -355,13 +357,17 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
       minorFont: 'Displayed Theme 1843',
     } as DocxDocumentModel;
     const unrecorded = (source: Parameters<typeof nativeRouteLineRequests>[0]) => [...new Set(
-      nativeRouteLineRequests(source, model).map((request) => request.unrecordedFamily).filter(Boolean))].sort();
+      nativeRouteLineRequests(source, model).flatMap((request) => request.judgedFamilies ?? []))].sort();
     // Neither a recorded class, Far East or not, nor a theme face that no
     // text displays asks for the installed face. A theme face that text
     // displays does, and so do a record of the default charset alone and the
     // ANSI charset beside a zero signature.
     expect(unrecorded(model)).toEqual(['Default Charset 1843', 'Displayed Theme 1843',
       'Unknown To Producer 1843', 'Unrecorded Mincho 1843', 'Zero Sig 1843']);
+    // An alternate name asks for its own face, whatever record the parser
+    // handed it; the font that names it keeps its record.
+    const named = { ...model, fontFamilyAltNames: { 'Recorded Mincho 1843': ['Alternate 1843'] } } as DocxDocumentModel;
+    expect(unrecorded(named)).toEqual(['Alternate 1843', ...unrecorded(model)]);
     // Another producer's line boxes never ask.
     for (const setting of ['__plainFontLineBoxes', '__libreOfficeLineBoxes']) {
       expect(unrecorded({ ...model, settings: { [setting]: true } } as unknown as DocxDocumentModel), setting).toEqual([]);
