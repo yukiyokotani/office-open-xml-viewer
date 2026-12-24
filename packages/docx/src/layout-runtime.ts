@@ -124,7 +124,12 @@ export function nativeRouteLineRequests(
   return docxNativeRouteRequests(model, text, altNames && {
     text: service(true),
     applies: (family) => fontFamilyAlternates(altNames, family).length > 0,
-  }, (family) => classes !== undefined && !classes.has(family.toLowerCase()));
+  // The parsers hand an alternate name without a record that of the font that
+  // names it, which may be of the other class: its installed face decides.
+  }, (family) => !classes ? [] : [
+    ...(classes.has(family.toLowerCase()) ? [] : [family]),
+    ...(altNames ? fontFamilyAlternates(altNames, family) : []),
+  ]);
 }
 
 /** Main-thread preparation: enumerate, measure and admit in this realm. The
