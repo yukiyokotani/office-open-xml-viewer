@@ -82,7 +82,7 @@ function classicDataMarkPaintWorkCountImpl(
   if (renderedByThreeD || chart.series.length === 0) return null;
   const groupBySeries = indexChartPlotGroups(chart);
   const deletedLegendEntries = deletedLegendEntryIndices(chart);
-  const legendRanges = legendEntryRanges(chart, true);
+  const legendRanges = legendEntryRanges(chart);
   const scatterHasNumericX = chart.series.some((series, index) => {
     const family = markerChartTypeForPlotGroup(chart.chartType, groupBySeries[index]);
     return family === 'scatter' && (series.categories ?? chart.categories)
