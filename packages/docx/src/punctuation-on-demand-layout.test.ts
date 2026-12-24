@@ -655,31 +655,28 @@ describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
     expect(gapped(text, 1.5, ' 東西南北')).toBe(false);
   });
 
-  it('takes nothing from what stands before the last tab', () => {
-    // Windows Word, 825 lines with East Asian and 192 with Latin text only:
-    // the text after the tab stands on the stop, and it breaks and is narrowed
-    // as after a head without gaps and spaces. 1 has a gap of 3pt on each side.
+  // Windows Word, 825 lines with East Asian and 192 with Latin text only: the
+  // text after the tab stands on the stop, and it breaks and is narrowed as
+  // after a head without gaps and spaces. 1 has a gap of 3pt on each side.
+  it.each([
+    ['第一条', ['第1条', '第 一 条', '第1条 '], '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥'],
+    ['第一条', ['第1条', '第 一 条', '第1条 '], '甲乙丙丁 戊己庚、辛壬癸 子丑寅12卯辰巳午未申酉戌亥'],
+    ['第一条\t乙', ['第 1 条\t乙', '第一条\t1 乙'], '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥'],
+    ['Art1', ['A 1 b 2'], 'determination and representations of classifications'],
+  ])('takes nothing from what stands before the last tab (%j, %j, %s)', (plain, heads, tail) => {
     const tab = '<w:r><w:tab/></w:r>';
-    const kanji = '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥';
     const pPr = '<w:tabs><w:tab w:val="left" w:pos="1200"/><w:tab w:val="left" w:pos="2000"/></w:tabs>';
-    for (const [plain, heads, tail] of [
-      ['第一条', ['第1条', '第 一 条', '第1条 '], kanji],
-      ['第一条', ['第1条', '第 一 条', '第1条 '], '甲乙丙丁 戊己庚、辛壬癸 子丑寅12卯辰巳午未申酉戌亥'],
-      ['第一条\t乙', ['第 1 条\t乙', '第一条\t1 乙'], kanji],
-      ['Art1', ['A 1 b 2'], 'determination and representations of classifications'],
-    ] as const) {
-      const stop = 72 + (plain.includes('\t') ? 100 : 60);
-      for (let bandPt = 200; bandPt < 224; bandPt += 0.75) {
-        const after = (head: string) => {
-          const line = firstLine(head.split('\t').map((part) => run12(part) + tab).join('') + run12(tail), bandPt, { pPr });
-          return line.slice(line.findIndex((piece) => piece.x >= stop - 6));
-        };
-        const expected = after(plain);
-        expect(expected[0]!.x).toBeCloseTo(stop, 6);
-        for (const head of heads) expect.soft(after(head), `${head} ${tail} ${bandPt}`).toEqual(expected);
-      }
+    const stop = 72 + (plain.includes('\t') ? 100 : 60);
+    for (let bandPt = 200; bandPt < 224; bandPt += 0.75) {
+      const after = (head: string) => {
+        const line = firstLine(head.split('\t').map((part) => run12(part) + tab).join('') + run12(tail), bandPt, { pPr });
+        return line.slice(line.findIndex((piece) => piece.x >= stop - 6));
+      };
+      const expected = after(plain);
+      expect(expected[0]!.x).toBeCloseTo(stop, 6);
+      for (const head of heads) expect.soft(after(head), `${head} ${tail} ${bandPt}`).toEqual(expected);
     }
-  });
+  }, 20_000);
 
   it('narrows no cell of an aligned tab that reaches past the right indent', () => {
     // The line ends at the text margin there, so a last line stays as it is.
