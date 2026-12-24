@@ -246,6 +246,9 @@ export async function prepareNodeMath(
   if (occurrences.length === 0) return undefined;
   const { records, drawables } = await withNodeCanvasRuntime(factory, () =>
     prepareMathResources(occurrences, math, () => throwIfAborted(signal, ABORT_MESSAGE)));
+  // Nothing below awaits up to the open session: an abort during the last
+  // conversion is seen here or not at all.
+  throwIfAborted(signal, ABORT_MESSAGE);
   return { mathResources: records, mathDrawables: drawables };
 }
 
