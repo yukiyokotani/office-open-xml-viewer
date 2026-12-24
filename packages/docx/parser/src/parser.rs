@@ -9946,6 +9946,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         mark_vanish: mark_run.vanish.unwrap_or(false),
         mark_spec_vanish: mark_run.spec_vanish.unwrap_or(false),
         // ECMA-376 §17.3.1.44: widowControl defaults to true when absent.
+        // `resolve_para_cond` has set it for a paragraph without a style.
         widow_control: base_para.widow_control.unwrap_or(true),
         // ECMA-376 §17.3.1.21: omission is explicitly equivalent to true.
         overflow_punct: base_para.overflow_punct.unwrap_or(true),
