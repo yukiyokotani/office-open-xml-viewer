@@ -239,6 +239,12 @@ placeholder. `renderSlideNode`
 also takes `math`. The XLSX session reads rows and pictures and draws nothing, so it has
 no such option.
 
+Of the opt-in modules, Node sessions take only `math` and the companion sources for
+legacy and OpenDocument files. They have no `threeD`, `regionMap`, `chartEx`, `tiff` or
+`fonts` option: 3-D charts are drawn as their 2-D family, ChartEx charts, Region Maps and
+TIFF pictures show their placeholder, and text uses the fonts that your canvas package
+knows.
+
 ### Experimental legacy DOC, XLS, and PPT sources
 
 Legacy binary Office files can be read directly into the ordinary document,
@@ -389,11 +395,13 @@ const bitmap = await metafile.render(bytes, { targetWidthPx: 800 });
 
 With one of `targetWidthPx` and `targetHeightPx` the bitmap keeps the aspect
 ratio of the size the file states, and without either it has that size at 96
-pixels per inch. Very large sizes are reduced in proportion. The result is `null`
-when the bytes are not an EMF or WMF or the picture draws nothing. `render()`
+pixels per inch. A target size that is not a positive finite number rejects with a
+`RangeError`. Very large sizes are reduced in proportion. The result is `null`
+when the bytes are not an EMF or WMF, whatever the target size, or when the picture
+draws nothing. `render()`
 rejects where there is no canvas; in Node, call `installOffscreenCanvasShim` and
-`installImageBitmapShim` from `@silurus/ooxml/node` first. The bitmap is then a
-canvas of the package behind the shims.
+`installImageBitmapShim` from `@silurus/ooxml/node` first. In Node the result is a
+canvas of the package behind the shims, and its `close()` frees nothing.
 
 ### Off-main-thread rendering
 
@@ -1024,7 +1032,7 @@ file without uploading it.
 | | `w:snapToGrid` opt-out of the document grid (§17.3.1.32) | ✅ |
 | | Track changes (§17.13.5 `w:ins` / `w:del` / `w:moveFrom` / `w:moveTo`) — the default render is the FINAL state (deletions and moved-away text hidden); the opt-in markup view (`showTrackedChanges`) draws insertions underlined and deletions struck through, text and line in the author's colour, and moves (a source and destination paired by their named move ranges) with double lines in one fixed green, plus margin change bars, and body-story revision records are available as data | ✅ |
 | | Comments (§17.13.4) — opt-in margin balloons (`DocxScrollViewer` with `comments: true`): commented ranges tinted, threaded replies via `commentsExtended.xml`, resolved threads hidden, click-to-select stacking; also available as data (`doc.comments`, `doc.commentAnchorRanges()`) | ✅ |
-| | Heading outline (`DocxDocument.getOutline()` — body headings with their level and page, main and worker mode) | ✅ |
+| | Heading outline (`DocxDocument.getOutline()` — body headings with their level and page, main and worker mode; also on the Node session of `openDocxDocument`) | ✅ |
 | | Markdown export (`DocxDocument.toMarkdown()` — headings, lists, tables, footnotes / comments) | ✅ |
 | | Mail merge fields | ❌ Not planned |
 | **Interaction** | Text selection, including table-cell text (transparent overlay, native copy) | ✅ |
@@ -1214,7 +1222,7 @@ file without uploading it.
 ## Companion packages
 
 - **[`packages/markdown/`](packages/markdown/)** — internal workspace adapter and `ooxml-md` development CLI for the same GitHub-flavoured Markdown projection exposed by each format model's `toMarkdown()` method.
-- **[`packages/node/`](packages/node/)** — the implementation behind the public Node-only `@silurus/ooxml/node` subpath. Its canonical APIs are the explicitly owned, bounded `openPptxPresentation`, `openDocxDocument`, and `openXlsxWorkbook` sessions. Async `materializePptxPresentation`, `materializeDocxDocument`, `materializeXlsxWorkbookIndex`, `materializeXlsxWorksheet`, and `materializeXlsxWorkbook` are provided when a complete caller-owned graph is actually needed. Each `open*` call returns an explicit, idempotent `close()`-able session; PPTX streams `slides()`, DOCX completes format-required sequential pagination before streaming `pages()`, and XLSX parses its workbook index once before sequential `worksheetRows(sheetIndex)` streams reuse the retained archive. All three sessions read the bytes of a picture named by the model through `getImage(path, mimeType)`, including the reader-owned paths of the opt-in DOC, XLS, PPT and OpenDocument sources; this charges the session's resource limits and rejects after `close()`. Opened without a canvas `factory`, every session still serves `getImage`; a DOCX session then has no pages and serves only `getImage`, for pipelines that only extract content. Useful for CI checks and headless rendering pipelines; canvas rendering accepts a user-supplied backend such as `skia-canvas` without making it a runtime dependency.
+- **[`packages/node/`](packages/node/)** — the implementation behind the public Node-only `@silurus/ooxml/node` subpath. Its canonical APIs are the explicitly owned, bounded `openPptxPresentation`, `openDocxDocument`, and `openXlsxWorkbook` sessions. Async `materializePptxPresentation`, `materializeDocxDocument`, `materializeXlsxWorkbookIndex`, `materializeXlsxWorksheet`, and `materializeXlsxWorkbook` are provided when a complete caller-owned graph is actually needed. Each `open*` call returns an explicit, idempotent `close()`-able session; PPTX streams `slides()`, DOCX completes format-required sequential pagination before streaming `pages()`, and XLSX parses its workbook index once before sequential `worksheetRows(sheetIndex)` streams reuse the retained archive. All three sessions read the bytes of a picture named by the model through `getImage(path, mimeType)`, including the reader-owned paths of the opt-in DOC, XLS, PPT and OpenDocument sources; this charges the session's resource limits and rejects after `close()`. A DOCX session also lists the headings with their pages through `getOutline()`. Opened without a canvas `factory`, every session still serves `getImage`; a DOCX session then has no pages and no outline and serves only `getImage`, for pipelines that only extract content. Useful for CI checks and headless rendering pipelines; canvas rendering accepts a user-supplied backend such as `skia-canvas` without making it a runtime dependency.
   See the [0.75 to 0.76 migration guide](https://ooxml.silurus.dev/announcements/v076-migration-guide/) for every removed synchronous helper and its replacement.
 - **[`packages/vscode-extension/`](packages/vscode-extension/)** — VS Code extension (`ooxml-viewer`) that registers `CustomEditorProvider`s for `.docx`, `.xlsx`, and `.pptx`, and (opt-in) auto-installs and registers the `ooxml-mcp-server` for GitHub Copilot Chat in Agent mode, including active Viewer selection. Claude Code and Codex can configure the same binary separately for path-based file tools, but do not receive the active selection bridge. The preview is offline by default; an opt-in `ooxmlViewer.useGoogleFonts` setting (off, and force-disabled in untrusted workspaces) loads optional webfont substitutes and script fallbacks, widening the webview CSP to the Google Fonts CDN only while enabled.
 - **[`packages/mcp-server/`](packages/mcp-server/)** — Rust MCP server (`ooxml-mcp-server`) exposing the parsers as tools for AI agents (Claude, Copilot, Codex, etc.). Provides structured queries (`docx_get_structure`, `xlsx_get_cell_range`, `pptx_get_slide_structure`, …) so agents can inspect OOXML files without shelling out to `unzip`. Prebuilt binaries are attached to each [GitHub Release](https://github.com/yukiyokotani/office-open-xml-viewer/releases) for macOS / Linux / Windows; the VS Code extension downloads them on demand.

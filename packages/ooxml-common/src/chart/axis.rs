@@ -6,8 +6,7 @@ use super::*;
 #[cfg(test)]
 pub(super) fn extract_axis_format_code(axis_node: Node) -> Option<String> {
     child(axis_node, "numFmt")
-        .and_then(|n| n.attribute("formatCode"))
-        .map(|s| s.to_string())
+        .and_then(|n| xstring_attr(n, "formatCode"))
         .filter(|s| !s.is_empty() && s != "General")
 }
 
@@ -25,7 +24,7 @@ pub struct ChartAxisNumberFormat {
 
 pub(super) fn axis_number_format(axis: Node) -> Option<ChartAxisNumberFormat> {
     let number_format = child(axis, "numFmt")?;
-    let authored_code = number_format.attribute("formatCode")?.to_string();
+    let authored_code = xstring_attr(number_format, "formatCode")?;
     let source_linked = number_format
         .attribute("sourceLinked")
         .and_then(|value| match value {
@@ -308,11 +307,8 @@ pub(super) fn extract_chart_title_text(node: Node) -> Option<String> {
     let mut rich_paragraphs = 0usize;
     for d in title.descendants().filter(|n| n.is_element()) {
         match d.tag_name().name() {
-            "t" | "v" => {
-                if let Some(t) = d.text() {
-                    text.push_str(t);
-                }
-            }
+            "t" => text.push_str(d.text().unwrap_or("")),
+            "v" => text.push_str(&decode_xstring(d.text().unwrap_or(""))),
             // DrawingML authored line breaks (ECMA-376 §21.1.2.2.1 `<a:br>`
             // and §21.1.2.2.6 paragraph boundaries of the title's own
             // `<c:tx><c:rich>`) start a new line, as in the rich title runs.

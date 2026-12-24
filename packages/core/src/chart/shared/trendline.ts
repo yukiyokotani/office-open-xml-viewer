@@ -468,6 +468,8 @@ export function trendlineLegendSeries(series: readonly ChartSeries[]): ChartSeri
 }
 
 
+/** The entries of a legend in the order of `<c:legendEntry idx>`: the series,
+ * then the trendlines of all of them (Excel control export of final-charts-r2). */
 export function legendSeriesWithTrendlines(chart: ChartModel): ChartSeries[] {
   if (legendIsCategoryDriven(
     chart.chartType,
@@ -476,5 +478,5 @@ export function legendSeriesWithTrendlines(chart: ChartModel): ChartSeries[] {
   ) || chartVariesColorsByPoint(chart)) {
     return chart.series;
   }
-  return chart.series.flatMap(series => [series, ...trendlineLegendSeries([series])]);
+  return [...chart.series, ...trendlineLegendSeries(chart.series)];
 }

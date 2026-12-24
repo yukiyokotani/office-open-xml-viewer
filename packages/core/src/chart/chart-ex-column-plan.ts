@@ -175,7 +175,7 @@ export function visitChartExColumnLegendSites(
     ...plan.delegateChart,
     series: plan.series.map(series => emptyChartExLegendSeries(series.name, series)),
   };
-  const ranges = legendEntryRanges(legendChart, true);
+  const ranges = legendEntryRanges(legendChart);
   const deleted = deletedLegendEntryIndices(legendChart);
   for (let seriesIndex = 0; seriesIndex < plan.series.length; seriesIndex++) {
     if (!legendEntryIsVisible(ranges, deleted, seriesIndex)) continue;

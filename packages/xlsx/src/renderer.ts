@@ -30,7 +30,7 @@ import {
   resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape,
   createAuxCanvas, PT_TO_PX, EMU_PER_INCH, EMU_PER_PX, mathToMathML, rasterizeMathSvg,
   cachedTintedMathRaster, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexRgb,
-  hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, drawEaVertRun, eaVertRunAdvance,
+  hexToRgba, drawEaVertRun, eaVertRunAdvance,
   applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent,
   lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader,
   drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd,
@@ -48,7 +48,6 @@ import { isSymbolFontFamily } from '@silurus/ooxml-core';
 import { beginCfPass, type CfContext, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import { cellBaseRtl, resolveCellBidi } from './bidi-line.js';
 import { formatA1, parseA1 } from './a1.js';
-import { drawStackedVerticalChar } from './vertical-text.js';
 import {
   addCoordinateIndexEntry,
   assertCoordinateRangeArea,
@@ -78,14 +77,17 @@ import {
   SYMBOL_UNICODE_FAMILIES, cellIndentPx, indentSides,
 } from './render/cell-fonts.js';
 import {
-  vMetricPx, cellSymbolPaint, symbolRichRuns, richRunSegments, paintedSlots, phoneticSlotMeasure,
+  vMetricPx, cellSymbolPaint, symbolRichRuns, richRunSegments, paintedSlots, plainSlots, phoneticSlotMeasure,
   drawPhoneticBand, measureInFont, drawTextDecoLine, applyRunFont, cellBreaksLines,
   unwrappedLineText, paintedCellRuns, wrapTextLines, layoutRichTextLines,
   generalHorizontalAlignment, type RichCellGeom, breaksAtLineFeedsOnly, singleLineVerticalAnchor,
   drawResolvedRichLine, fitNumberToCell, condenseToCell, numberPaintRoom, drawHashFill,
-  drawNonWrapRichText, drawWrappedPlainText, drawWrappedRichText, drawStackedRichRuns,
-  stackedRunsHeight, cellHorizontalAlignment, shrinksToFit, shrinkToCell,
+  drawNonWrapRichText, drawWrappedPlainText, drawWrappedRichText,
+  cellHorizontalAlignment, shrinksToFit, shrinkToCell,
 } from './render/cell-text.js';
+import {
+  drawStackedText, stackedAutoHeightPx, stackedBreaks, stackedIndentPx, stackedSlots,
+} from './render/stacked-text.js';
 import {
   tableRunFontColor, styleFontColor, richRunsWithTableColor, layeredCellFont,
 } from './render/table-style.js';
@@ -897,7 +899,9 @@ function renderQuadrant(
     // The value as it paints: one line unless it breaks lines, in its painted
     // form (symbol-encoded faces, symbol-paint.ts).
     const breaksLines = cellBreaksLines(cell, xf);
-    const text = breaksLines ? formatted.text : unwrappedLineText(formatted.text);
+    const isStacked = xf.textRotation === 255;
+    const keepsLineFeeds = breaksLines || isStacked;
+    const text = keepsLineFeeds ? formatted.text : unwrappedLineText(formatted.text);
     const painted = cellSymbolPaint(ctx, fontForDraw, text, cs, cjkFallback);
     if (painted.font !== fontForDraw) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
 
@@ -917,7 +921,7 @@ function renderQuadrant(
     if (alignH === 'right') { textX = aCx + textCellW - paddingX; ctx.textAlign = 'right'; }
     else if (alignH === 'center') { textX = aCx + cW / 2; ctx.textAlign = 'center'; }
     else { textX = aCx + leftPad; ctx.textAlign = 'left'; }
-    if (!text.includes('\n')) {
+    if (!isStacked && !text.includes('\n')) {
       condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, textCellW, leftPad - paddingX, paddingX), textX);
     }
 
@@ -930,7 +934,7 @@ function renderQuadrant(
     // Rich runs take the table style's font color by the measured run rule
     // (richRunsWithTableColor); runs without <rPr> through the base font.
     const tableRunColor = tableRunFontColor(styleFormat, xf);
-    const rawRuns = paintedCellRuns(cell, breaksLines);
+    const rawRuns = paintedCellRuns(cell, keepsLineFeeds);
     const richBaseFont = tableRunColor != null ? { ...fontForDraw, color: tableRunColor } : fontForDraw;
     const colouredRuns = rawRuns && richRunsWithTableColor(rawRuns, tableRunColor);
     // A plain value in two faces paints as runs (symbolRichRuns), as in the
@@ -940,6 +944,19 @@ function renderQuadrant(
       ? { ...fontForDraw, color: textColor, underline: fontForDraw.underline || !!hyperlinkUrl } : richBaseFont;
     const runs = symbolRuns ?? colouredRuns;
     const hasRichText = runs && runs.length > 0;
+
+    if (isStacked) {
+      drawStackedText(
+        ctx, stackedSlots(ctx, hasRichText ? paintedSlots(runs, runBase) : plainSlots(text, painted, textColor)),
+        stackedBreaks(cell, xf),
+        { x: aCx, y: aCy, width: cW, height: cH, alignH: xf.alignH ?? 'general', alignV,
+          leftPad: paddingX + iconW, paddingX, paddingY,
+          ...stackedRoom(ctx, rc.worksheet, xf, cs, aRow, mc.bottom) },
+        cs, hasRichText ? cf.fontColor : undefined, cjkFallback,
+      );
+      ctx.restore();
+      continue;
+    }
 
     const geom: RichCellGeom = {
       alignH, alignV, cx: aCx, cy: aCy, cellW: textCellW, cellH: cH, leftPad, paddingX, paddingY,
@@ -1337,7 +1354,9 @@ function renderQuadrant(
       // measurement below and every paint use this one form and font
       // (symbol-encoded faces, symbol-paint.ts).
       const breaksLines = cellBreaksLines(cell, xf);
-      const text = breaksLines ? formatted.text : unwrappedLineText(formatted.text);
+      const isStacked = xf.textRotation === 255;
+      const keepsLineFeeds = breaksLines || isStacked;
+      const text = keepsLineFeeds ? formatted.text : unwrappedLineText(formatted.text);
       const painted = cellSymbolPaint(ctx, fontForDraw, text, cs, cjkFallback);
       const paintFont = painted.font;
       const paintText = painted.text;
@@ -1346,7 +1365,7 @@ function renderQuadrant(
       // (richRunsWithTableColor), in their painted form; runs in a
       // symbol-encoded face are measured run by run (symbolRichRuns).
       const tableRunColor = tableRunFontColor(styleFormat, xf);
-      const rawRuns = paintedCellRuns(cell, breaksLines);
+      const rawRuns = paintedCellRuns(cell, keepsLineFeeds);
       const richBaseFont = tableRunColor != null ? { ...fontForDraw, color: tableRunColor } : fontForDraw;
       const colouredRuns = rawRuns && richRunsWithTableColor(rawRuns, tableRunColor);
       // A plain value in two faces paints as runs of the cell font, in the
@@ -1492,8 +1511,7 @@ function renderQuadrant(
       }
 
       const rotation = xf.textRotation ?? 0;
-      const isStacked = rotation === 255;
-      const isRotated = rotation > 0 && rotation !== 255;
+      const isRotated = rotation > 0 && !isStacked;
 
       const reportTextRun = (): void => {
         if (formatted.text && rc.textRuns) {
@@ -1533,39 +1551,19 @@ function renderQuadrant(
         return;
       }
 
-      // Stacked text (textRotation=255): draw each character on its own line
+      // Stacked text (textRotation=255), stacked-text.ts
       if (isStacked) {
-        const charH = vMetricPx(font.size, cs, 1.1);
-        // One stacked slot per CODE POINT (the draw loop iterates code points), so
-        // an astral character reserves one slot, keeping center/bottom anchoring
-        // correct (issue #790 codex review, finding 3).
-        const stackedCount = [...text].length;
-        if (symbolRuns) {
-          drawStackedRichRuns(ctx, symbolRuns, runBase, cx + cellW / 2, cy, cellH, alignV,
-            paddingY, cs, cf.fontColor, cjkFallback);
-          ctx.restore();
-          return;
-        }
-        const totalH = stackedCount * charH;
-        let charY = alignV === 'top' ? cy + paddingY
-          : alignV === 'center' ? cy + (cellH - totalH) / 2
-          : cy + cellH - totalH - paddingY;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        const paintStacked = (value: string, x: number, y: number) =>
-          ctx.fillText(value, x, y);
-        for (const authored of text) {
-          // UAX#50 per-glyph orientation (issue #790): CJK/Latin stay upright,
-          // 、。 substitute their vertical form, fullwidth brackets substitute
-          // their U+FE3x form, and ー rotates 90° to a vertical bar. One slot
-          // per authored code point, painted in its painted form.
-          const ch = painted.paint(authored);
-          const cp = ch.codePointAt(0) ?? 0;
-          const vertCapable =
-            verticalTrLongMark(cp) && verticalVertGlyphReachable(ctx, cp);
-          drawStackedVerticalChar(ctx, ch, cx + cellW / 2, charY, charH, vertCapable, paintStacked);
-          charY += charH;
-        }
+        const stackedRuns = symbolRuns ?? colouredRuns;
+        const rich = stackedRuns !== undefined && stackedRuns.length > 0;
+        drawStackedText(
+          ctx, stackedSlots(ctx, rich ? paintedSlots(stackedRuns, runBase) : plainSlots(text, painted, textColor)),
+          stackedBreaks(cell, xf),
+          { x: alignH === 'centerContinuous' ? centerContinuousX : cx, y: cy,
+            width: alignH === 'centerContinuous' ? centerContinuousW : cellW, height: cellH,
+            alignH: xf.alignH ?? 'general', alignV, leftPad: paddingX + iconPad, paddingX, paddingY,
+            ...stackedRoom(ctx, rc.worksheet, xf, cs, rowIndex, mergeInfo?.bottom ?? rowIndex) },
+          cs, rich ? cf.fontColor : undefined, cjkFallback,
+        );
         ctx.restore();
         return;
       }
@@ -1947,6 +1945,16 @@ export function getSheetRenderCache(worksheet: Worksheet, styles?: Styles): Shee
   return entry;
 }
 
+/** The indent of a stacked value in rows `top` to `bottom`, and the height its
+ *  columns have room in (drawStackedText). */
+function stackedRoom(
+  ctx: CanvasRenderingContext2D, worksheet: Worksheet, xf: CellXf, cs: number, top: number, bottom: number,
+): { indent: number; unzoomedHeight: number } {
+  const indent = stackedIndentPx(xf, cellIndentPx(ctx, worksheet, xf, 1));
+  const { row } = getGridGeometryForWorksheet(worksheet);
+  return { indent: indent * cs, unzoomedHeight: row.offsetOf(bottom + 1) - row.offsetOf(top) - indent };
+}
+
 /** Worksheets whose absent row heights have already been resolved against the
  * loaded document fonts and effective column widths. Kept outside the public
  * model: parsed `row.height` / `rowHeights` continue to mean authored OOXML,
@@ -1977,23 +1985,21 @@ function requiredAutoCellHeightPx(
   // The wrapping width of paint. An icon-set icon narrows only a number's
   // text area, and a number is one line (below).
   const availableWidth = Math.max(1, cellWidthPx - indent.left - indent.right - paddingX * 2);
-  const rawRuns = paintedCellRuns(cell, breaksLines);
   const rotation = xf.textRotation ?? 0;
+  const keepsLineFeeds = breaksLines || rotation === 255;
+  const rawRuns = paintedCellRuns(cell, keepsLineFeeds);
   // Measured exactly as paint measures: the painted form and font of the
   // value and of each rich run (symbol-paint.ts), on one line unless the
-  // value breaks lines (cellBreaksLines).
-  if (!breaksLines) text = unwrappedLineText(text);
+  // value breaks lines (cellBreaksLines) or is stacked.
+  if (!keepsLineFeeds) text = unwrappedLineText(text);
   const painted = cellSymbolPaint(ctx, font, text, 1, cjkFallback);
   const symbolRuns = symbolRichRuns(ctx, rawRuns, font, 1, cjkFallback, painted);
   const runs = symbolRuns ?? rawRuns;
 
   ctx.font = buildFont(ctx, painted.font, 1, cjkFallback, painted.text);
   if (rotation === 255) {
-    // Paint deliberately uses the compact 1.1 slot without a document-family
-    // design-line floor for stacked glyphs; auto-fit must use the same metric
-    // (per run for a value painted as runs, drawStackedRichRuns).
-    if (symbolRuns) return stackedRunsHeight(paintedSlots(symbolRuns, font), 1) + paddingY * 2;
-    return [...text].length * vMetricPx(font.size, 1, 1.1) + paddingY * 2;
+    const slots = stackedSlots(ctx, runs?.length ? paintedSlots(runs, font) : plainSlots(text, painted, font.color));
+    return stackedAutoHeightPx(slots, stackedBreaks(cell, xf), cellWidthPx, paddingY) + stackedIndentPx(xf, indentPx);
   }
   if (rotation > 0) {
     const angle = rotation <= 90

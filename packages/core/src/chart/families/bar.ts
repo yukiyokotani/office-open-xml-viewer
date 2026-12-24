@@ -1552,12 +1552,12 @@ function* paintBarChart(
         pointIndex,
       ))
       : isChartExColumn
-        ? barSeries.flatMap((series, index) => [
-          chartExDataPointPaint(
+        ? [
+          ...barSeries.map((series, index) => chartExDataPointPaint(
             chart, barStyleIndices[index], barSeries.length, series.chartexStyle, series.color,
-          ),
-          ...trendlineLegendSeries([series]).map(() => undefined),
-        ])
+          )),
+          ...trendlineLegendSeries(barSeries).map(() => undefined),
+        ]
         : [];
     drawLegendForLayout(
       ctx, legendChart, leg, x, y, w, h, px0, py0, pw, ph,

@@ -39,4 +39,5 @@ pub mod theme;
 pub mod units;
 pub mod vml;
 pub mod xml_node;
+pub mod xstring;
 pub mod zip;

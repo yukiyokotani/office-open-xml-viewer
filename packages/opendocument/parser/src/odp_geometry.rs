@@ -1736,7 +1736,7 @@ pub fn end_tangent(segs: &[Seg]) -> Option<((f64, f64), (f64, f64))> {
     };
     let (dx, dy) = (end.0 - toward.0, end.1 - toward.1);
     let len = dx.hypot(dy);
-    (len > 1e-6).then(|| (end, (dx / len, dy / len)))
+    (len > 1e-6).then_some((end, (dx / len, dy / len)))
 }
 
 #[cfg(test)]

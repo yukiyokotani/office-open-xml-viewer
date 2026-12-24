@@ -570,7 +570,7 @@ export class PptxPresentation {
         (await import('./render-worker-host')).createRenderWorker,
       )
       : workerRecyclingPool(`pptx:parse:${wasmUrl}`, createParseWorker);
-    const worker = await workerPool.acquire();
+    const worker = await workerPool.acquire(() => throwIfAborted(signal, PPTX_LOAD_ABORTED));
     let pres: PptxPresentation | undefined;
     try {
       const loading = new PptxPresentation(worker, mode, wasmUrl, resourceOptions.policy.internalLimitScale);

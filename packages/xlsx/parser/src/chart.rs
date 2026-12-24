@@ -11,6 +11,7 @@ use ooxml_common::ns::{is_c_ns, is_r_ns, is_x_ns, is_xdr_ns};
 use ooxml_common::package_session::PackageLimitReporter;
 use ooxml_common::resource::HardResourceLimitKind;
 use ooxml_common::retained_package::FormatPackage;
+use ooxml_common::xstring::xstring;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const CHARTEX_NS: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
@@ -122,7 +123,7 @@ impl ChartNumberFormatCache {
                     )?;
                 }
                 remaining_bytes -= code.len() as u64;
-                custom_num_formats.insert(id, code.to_string());
+                custom_num_formats.insert(id, xstring(code));
             }
         }
 

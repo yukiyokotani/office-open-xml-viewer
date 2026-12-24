@@ -48,25 +48,15 @@ export interface LegendEntryRange {
   readonly pointDriven: boolean;
 }
 
-function visibleTrendlineCount(chart: ChartModel, sourceIndex: number): number {
-  let count = 0;
-  for (const trendline of chart.series[sourceIndex]?.trendLines ?? []) {
-    if (trendline.lineHidden === true
-      || (trendline.linePaintAuthored === true && trendline.lineColor == null)) continue;
-    count++;
-  }
-  return count;
-}
-
 /**
  * Map source series/points to the global flattened `<c:legendEntry idx>`
- * domain. Combo legends insert every point of a varying group and each
- * paintable trendline before the next source series, so raw source or point
- * indexes are not interchangeable with legend indexes.
+ * domain. Combo legends insert every point of a varying group before the next
+ * source series, so raw source or point indexes are not interchangeable with
+ * legend indexes. The trendlines follow all of them, see
+ * `legendSeriesWithTrendlines`.
  */
 export function legendEntryRanges(
   chart: ChartModel,
-  includeTrendlines = false,
 ): readonly LegendEntryRange[] {
   const ranges: LegendEntryRange[] = chart.series.map(() => ({
     firstIndex: -1, count: 0, pointDriven: false,
@@ -93,7 +83,7 @@ export function legendEntryRanges(
       && chartSeriesVariesByPoint(chart, sourceIndex);
     const count = pointDriven ? chart.series[sourceIndex]!.values.length : 1;
     ranges[sourceIndex] = { firstIndex: offset, count, pointDriven };
-    offset += count + (includeTrendlines ? visibleTrendlineCount(chart, sourceIndex) : 0);
+    offset += count;
   }
   return ranges;
 }

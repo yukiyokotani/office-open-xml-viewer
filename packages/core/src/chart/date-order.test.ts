@@ -44,7 +44,7 @@ const sorted = (values: (number | null)[], extra: object = {}, more: ChartSeries
   chart([series(IN_ORDER.map(at => values[at])), ...more], { categories: IN_ORDER.map(at => DATES[at]), ...extra });
 
 describe('dates in no order', () => {
-  it('sorts by day and keeps the order of the file within one', () => {
+  it('sorts by serial and keeps the order of the file within one', () => {
     expect(dateOrder(DATES)).toEqual(IN_ORDER);
     expect(dateOrder(['14', '4', '14', '0', '4', '14'])).toEqual([3, 1, 4, 0, 2, 5]);
     expect(dateOrder(['1', '2', '2', '5'])).toBeUndefined();
@@ -103,6 +103,22 @@ describe('dates in no order', () => {
       [series(IN_ORDER.map(at => VALUES[at]), { trendLines })],
       { categories: IN_ORDER.map(at => DATES[at]) },
     ), '#CC0000'));
+  });
+
+  // Excel control export of final-charts-r1: the average at the second day is
+  // 20 with the times 18:00 and 06:00 in the file, 25 without times.
+  it.each([
+    [['45300.75', '45300.25', '45301', '45302'], [1, 0, 2, 3]],
+    [['45300', '45300', '45301', '45302'], [0, 1, 2, 3]],
+    [['45300.25', '45300.75', '45301', '45302'], [0, 1, 2, 3]],
+  ])('takes the points of one day in the order of their times: %s', (categories, order) => {
+    const trendLines = [{ trendlineType: 'movingAvg', period: 2, lineColor: 'CC0000' }];
+    const values = [10, 20, 30, 10];
+    const average = (list: string[], points: number[]) =>
+      paths(chart([series(points, { trendLines })], { categories: list }), '#CC0000');
+    const drawn = average(categories, values);
+    expect(drawn).toHaveLength(1);
+    expect(drawn).toEqual(average(['45300', '45300', '45301', '45302'], order.map(at => values[at])));
   });
 
   it.each(['linear', 'movingAvg'])('fits a series with fewer values than dates: %s', trendlineType => {

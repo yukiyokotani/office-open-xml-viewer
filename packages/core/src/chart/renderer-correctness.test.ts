@@ -18938,7 +18938,9 @@ describe('automatic linear-axis bounds reach the shared planner', () => {
     )).toBe(true);
   });
 
-  it('stacked area extent accumulates positive and negative values separately', () => {
+  // One sum, not one of the positive and one of the negative values as in stacked
+  // columns: Excel control export of final-charts-r1.
+  it('stacked area extent follows the cumulative sum over negative values', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'stackedArea', categories: ['A'],
@@ -18946,8 +18948,8 @@ describe('automatic linear-axis bounds reach the shared planner', () => {
       valAxisMajorGridlines: false,
     }), RECT, 1);
     const numeric = rec.texts.map(item => Number(item.text)).filter(Number.isFinite);
-    expect(Math.min(...numeric)).toBeLessThanOrEqual(-8);
-    expect(Math.max(...numeric)).toBeGreaterThanOrEqual(10);
+    expect(Math.min(...numeric)).toBe(0);
+    expect(Math.max(...numeric)).toBe(12);
   });
 });
 
