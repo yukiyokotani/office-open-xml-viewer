@@ -253,6 +253,35 @@ describe('automatic height of a stacked cell', () => {
   it('keeps one letter where the lines alone are too many', () => {
     expect(letters({ value: 'ABC\nDE\nF\nG\nH\nIJ' })).toBe(1);
   });
+
+  // Slots are painted in whole pixels and break by their real height, so a long
+  // column rounded down needs more than it paints.
+  const sizes = Array.from({ length: 133 }, (_, i) => 6 + i / 2);
+  it.each([['1.1 em', null], ['a box of 1.117 em', { Arial: 1.117 }], ['a box of 1.55 em', { Arial: 1.55 }]] as const)(
+    'is one that paint lays out in the same columns, 6 to 72 pt, slots of %s', (_, boxes) => {
+      for (const size of sizes) {
+        const slot = size * 4 / 3 * 1.1 * (boxes?.Arial ?? 1);
+        // One column in a row lower than the highest, in a cell with no room for two.
+        for (const count of [15, 40]) {
+          const n = Math.min(count, Math.floor(530 / slot));
+          const text = '日'.repeat(n);
+          const value = { type: 'text', text, runs: [{ text, font: { ...font, size } }] } as CellValue;
+          const of: Case = { value, charWidth: slot * 1.3 / 8, xf: { alignH: 'right', indent: size % 3 }, boxes };
+          for (const cellScale of size % 6 ? [1] : [0.5, 0.9, 1, 1.25, 2]) {
+            expect([size, n, cellScale, new Set(paint({ ...of, cellScale }).drawn.map(({ x }) => x)).size]).toEqual([size, n, cellScale, 1]);
+          }
+        }
+      }
+    });
+
+  it('grows only where the padding does not hold the difference', () => {
+    // 15.4 px a slot: 231 px against 15 painted ones of 15 px and 4 px of padding.
+    const tall = (n: number) => {
+      const text = '日'.repeat(n);
+      return paint({ value: { type: 'text', text, runs: [{ text, font: { ...font, size: 10.5 } }] } as CellValue, charWidth: 2.25, boxes: null }).rowHeight! * 4 / 3;
+    };
+    expect([10, 11, 12, 15].map((n) => Math.round(tall(n)))).toEqual([154, 169, 185, 231]);
+  });
 });
 
 describe('the slot of a stacked letter', () => {

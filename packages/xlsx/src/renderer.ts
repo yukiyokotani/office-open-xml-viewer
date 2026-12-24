@@ -1999,8 +1999,7 @@ function requiredAutoCellHeightPx(
   ctx.font = buildFont(ctx, painted.font, 1, cjkFallback, painted.text);
   if (rotation === 255) {
     const slots = stackedSlots(ctx, runs?.length ? paintedSlots(runs, font) : plainSlots(text, painted, font.color));
-    return stackedAutoHeightPx(slots, stackedBreaks(cell, xf), cellWidthPx)
-      + paddingY * 2 + stackedIndentPx(xf, indentPx);
+    return stackedAutoHeightPx(slots, stackedBreaks(cell, xf), cellWidthPx, paddingY) + stackedIndentPx(xf, indentPx);
   }
   if (rotation > 0) {
     const angle = rotation <= 90
