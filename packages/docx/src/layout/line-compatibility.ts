@@ -2271,7 +2271,7 @@ export function isWordLineBreakDash(codePoint: number): boolean {
 /** {@link WORD_DASH_LINE_BREAKS}: whether the document breaks words after
  * `dash`. */
 export function wordDashBreaksWords(dash: number, breaks: DashLineBreaks): boolean {
-  return breaks === 'all' || breaks === 'en-dash' && dash === 0x2013;
+  return breaks === 'all' || breaks === 'uax14' || breaks === 'en-dash' && dash === 0x2013;
 }
 
 /** {@link WORD_DASH_LINE_BREAKS}: whether a line may break after the dash
@@ -2286,7 +2286,7 @@ export function wordDashBreaksBefore(
   const afterClass = lineBreakClass(after);
   // LB21a (Unicode 17): HL (HY | HH) × [^HL], a following dash included.
   if (dash === 0x2d && before !== undefined && lineBreakClass(before) === 'HL') return afterClass === 'HL';
-  return isWordLineBreakDash(after) || !DASH_FOLLOWER_NO_BREAK_CLASSES.has(afterClass)
+  return breaks !== 'uax14' && isWordLineBreakDash(after) || !DASH_FOLLOWER_NO_BREAK_CLASSES.has(afterClass)
     || after === 0x201c || after === 0x2018 || cjkAfter;
 }
 
