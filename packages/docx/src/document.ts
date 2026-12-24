@@ -1253,14 +1253,15 @@ export class DocxDocument {
     sourceFonts?: import('./source-font-metrics.js').DocxSourceFonts;
   }> {
     if (this._mode !== 'main' || !fonts?.length || !this._document) return { installedSubstituteFamilies: [] };
-    const { completeDocxFontPresence, docxFontFamilyPlan, loadDocxFontSources, metafileFontDemand } = await import('./font-source-load.js');
+    const { completeDocxFontPresence, docxFontDemandCandidates, docxFontFamilyPlan, loadDocxFontSources, metafileFontDemand } = await import('./font-source-load.js');
     if (signal?.aborted || !this._document) throw new PaginationAbortError();
     // An installed authored face is never displaced by a source face
     // (docxFontFamilyPlan): every demanded authored family is probed first
     // (completeDocxFontPresence).
-    const presence = await completeDocxFontPresence(this._document, fonts, cjkFallback, hostPresence);
+    const candidates = docxFontDemandCandidates(this._document, declaredFontSubstitutions(fonts), cjkFallback);
+    const presence = await completeDocxFontPresence(this._document, fonts, cjkFallback, hostPresence, undefined, candidates);
     if (signal?.aborted || !this._document) throw new PaginationAbortError();
-    const plan = docxFontFamilyPlan(this._document, fonts, cjkFallback, presence);
+    const plan = docxFontFamilyPlan(this._document, fonts, cjkFallback, presence, candidates);
     const controller = new AbortController();
     this._fontSourceLoad = controller;
     let loaded: Awaited<ReturnType<typeof loadDocxFontSources>>;

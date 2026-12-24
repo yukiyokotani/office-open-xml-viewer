@@ -471,6 +471,27 @@ describe('table intrinsic content widths', () => {
     expect(widths([textRun('前'), textRun('漢'), textRun('字'), textRun('後')])).toEqual({ minWidthPt: 5, maxWidthPt: 20 });
   });
 
+  it('works out no line box for the lines a manual break ends', () => {
+    // Widths alone are read of these lines, however high their break is.
+    const lineBreak = { type: 'break', breakType: 'line' };
+    const texts: string[] = [];
+    const context = measuringContext((text) => { texts.push(text); return [...text].length * 5; });
+    const widths = measureParagraphIntrinsicWidths(
+      paragraph([lineBreak, textRun('AB'), lineBreak, lineBreak, textRun('CDE')] as unknown as DocParagraph['runs']),
+      intrinsicContext({}),
+      200,
+      { context, fontFamilyClasses: {} },
+      {
+        pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb', documentHasEastAsianText: false,
+        layoutServices: createLayoutServices(model([]), { measureContext: context }),
+      },
+    );
+    expect(widths).toEqual({ minWidthPt: 15, maxWidthPt: 15 });
+    // The character that stands for the break ('x') is never measured.
+    expect(texts).toContain('AB');
+    expect(texts).not.toContain('x');
+  });
+
   it('does not merge runs with different character-grid participation', () => {
     const source = paragraph([
       { ...textRun('漢'), snapToGrid: true },

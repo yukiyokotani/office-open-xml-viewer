@@ -521,8 +521,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     && context.fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW())
     && candidateUnitIsSingleton(s, breakerState.queue.peek());
   if (!rubyCell && !ordinaryAdmissionCertified
-    && fitJustifiedCompression(context, s,
-      context.justifiedCompressionAdmissionOnly === true ? segmentBox : undefined,
+    && fitJustifiedCompression(context, s, segmentBox,
       // §17.3.1.16 under the tables: a line ended before a refused unit
       // moves its line-end-forbidden end down with it, as endLineBefore does
       // for every other unit.

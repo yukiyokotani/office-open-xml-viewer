@@ -27,7 +27,8 @@ ooxml-common = { workspace = true, features = ["gfm-check"] }
 [package.metadata.wasm-pack.profile.release]
 # Repeat the same size pass until it stops shrinking; keep LLVM opt-level="s"
 # to avoid the parse-time cost of compiling all Rust code with opt-level="z".
-wasm-opt = ["-Oz", "--converge"]
+# The inlining limit keeps functions small to compile: see packages/xlsx/parser/Cargo.toml.
+wasm-opt = ["-Oz", "--converge", "--one-caller-inline-max-function-size=20"]
 
 [package.metadata.wasm-pack.profile.release.wasm-bindgen]
 omit-default-module-path = true
