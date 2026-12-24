@@ -222,6 +222,31 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     })).toEqual([['\u3042\u2014', 1]]);
   });
 
+  it('judges a face by the kana it draws, when only part of it is loaded', () => {
+    // A served face is loaded in parts: "Em Face" lacks two rare kana here,
+    // which a later family or a fallback face outside the route draws.
+    const rare = /[\u30ee\u30f5]/u;
+    const partly = (faces: RegExp) => ({
+      layoutServices: coveredServices(measureContext(), (list, text) => faces.test(list) && !rare.test(text)),
+    });
+    expect(spacing([textRun('\u3042\u2014', 1)], true, partly(/Em Face/u))).toEqual([['\u3042\u2014', 2]]);
+    expect(spacing([textRun('\u3042', 1, 'Proportional Face')], true, partly(/Proportional Face/u)))
+      .toEqual([['\u3042', 1]]);
+    // The kana it lacks says nothing about it.
+    expect(spacing([textRun('\u30ee', 1)], true, partly(/Em Face/u))).toEqual([['\u30ee', 1]]);
+  });
+
+  it('does not take a proportional face for an em-wide one by a kana of one em', () => {
+    // The first kana of this face is one em wide, the others are narrower.
+    const context = measureContext();
+    const measureText = context.measureText.bind(context);
+    context.measureText = (text: string) => ({ ...measureText(text),
+      width: measureText(text).width + 3 * [...text].filter((character) => character === '\u3042').length });
+    const services = { layoutServices: coveredServices(context) };
+    expect(spacing([textRun('\u3042\u3044\u2014', 1, 'Proportional Face')], true, services))
+      .toEqual([['\u3042\u3044\u2014', 1]]);
+  });
+
   it('judges each face once per service, not once per paragraph', () => {
     const base = coveredServices();
     let measured = 0;
