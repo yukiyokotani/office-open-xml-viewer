@@ -28,6 +28,8 @@ function paint(opts: {
   dpr?: number;
   /** B1 is an empty cell of the same style, for center across selection. */
   across?: boolean;
+  /** Receives every text the render measures. */
+  measured?: string[];
 }): Painted {
   const out: Painted = { texts: [], scaleX: [], x: [], reported: [] };
   const noop = () => {};
@@ -37,6 +39,7 @@ function paint(opts: {
     canvas: { width: (opts.canvasWidth ?? 2000) * (opts.dpr ?? 1), height: 600 * (opts.dpr ?? 1) },
     font: '10px sans-serif',
     measureText(this: { font: string }, text: string) {
+      opts.measured?.push(text);
       return { width: advance(text, Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10)) };
     },
     save: () => { saved.push(scale); },
@@ -376,5 +379,34 @@ describe('what the "#" fill leaves alone', () => {
 
   it('tests a wrapped number as one line', () => {
     expect(shown({ value: number(12345), formatCode: '00" "000', px: 30, wrap: true })).toEqual(['###']);
+  });
+});
+
+describe('the measuring of number cells', () => {
+  /** The texts one render measures, less the digits and headers it always does. */
+  const measured = (opts: Parameters<typeof paint>[0]) => {
+    const texts: string[] = [];
+    paint({ ...opts, measured: texts });
+    return texts.filter((text) => /12|USD/.test(text));
+  };
+
+  it('measures no digits that have room to spare', () => {
+    expect(measured({ value: number(12345), px: 200 })).toEqual([]);
+    expect(measured({ value: number(12345), formatCode: '"USD "0', px: 200 })).toEqual(['USD ']);
+  });
+
+  it('measures the digits of a number near the width of its cell', () => {
+    expect(measured({ value: number(12345), formatCode: '0', px: 45 })).toEqual(['12345']);
+  });
+
+  it('measures the default font once for the grid and its cells', () => {
+    const count = (size: number) => {
+      const texts: string[] = [];
+      paint({ value: number(12345), px: 200, size, measured: texts });
+      return texts.filter((text) => text === '7').length;
+    };
+    // The grid's exact size and the painted one; another font adds its own.
+    expect(count(11)).toBe(2);
+    expect(count(20)).toBe(3);
   });
 });

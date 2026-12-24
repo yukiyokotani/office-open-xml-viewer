@@ -546,6 +546,7 @@ export function paragraphInputRuns(
     while (clusterStart < rawText.length) {
       const clusterEnd = Math.min(boundaryFrom(runOffset + clusterStart + 1), runEnd) - runOffset;
       const cluster = rawText.slice(clusterStart, clusterEnd);
+      const within = { run: rawText, at: clusterStart };
       clusterStart = clusterEnd;
       emitted = true;
       const ch = String.fromCodePoint(cluster.codePointAt(0) ?? 0);
@@ -562,7 +563,7 @@ export function paragraphInputRuns(
       let face = eaGlyph ? familyEa : csFace;
       // Measured in the stack that paints the cluster (`font` above).
       let share = lineMetricFor(face, bold, italic, eaGlyph ? eaRc : rc, measureCtx,
-        fontDataFor(eaGlyph ? eaSlot : csGlyph ? csSlot : 'latin', face), cluster, font);
+        fontDataFor(eaGlyph ? eaSlot : csGlyph ? csSlot : 'latin', face), cluster, font, within);
       // ECMA-376 §21.1.2.3.10: a:sym draws the F0-shifted symbol codes; a
       // symbol Latin face (§21.1.2.3.7) draws them and its bare codes. Each
       // is judged against the face this render selects (symbolFaceSegments).

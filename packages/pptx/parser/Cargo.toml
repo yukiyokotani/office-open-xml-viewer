@@ -33,7 +33,13 @@ ooxml-common = { workspace = true, features = ["gfm-check"] }
 [package.metadata.wasm-pack.profile.release]
 # Repeat the same size pass until it stops shrinking; keep LLVM opt-level="s"
 # to avoid the parse-time cost of compiling all Rust code with opt-level="z".
-wasm-opt = ["-Oz", "--converge"]
+# Unlimited, wasm-opt merges every function with one caller into that caller,
+# up to 257 KB in one function. An engine compiles a function whole on its first
+# call and again when a loop in it runs hot, so opening a small deck compiled
+# the readers of features it does not hold. LLVM has already inlined the calls
+# worth it; the limit (in instructions) keeps the rest apart, which also
+# compresses 6 % smaller.
+wasm-opt = ["-Oz", "--converge", "--one-caller-inline-max-function-size=20"]
 
 [package.metadata.wasm-pack.profile.release.wasm-bindgen]
 omit-default-module-path = true

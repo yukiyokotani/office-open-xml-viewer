@@ -195,6 +195,9 @@ export interface RenderLineFaces {
   readonly fonts: Map<string, FontOwners>;
   readonly lists: Map<string, FontOwners>;
   readonly metrics: PowerPointFaceMetricsCache;
+  /** Whether these faces can judge ownership at all (core sentinelsWork),
+   *  once asked. */
+  judgeable?: boolean;
   /** Entries of `fonts` and of every list's `texts`. */
   size: number;
 }
