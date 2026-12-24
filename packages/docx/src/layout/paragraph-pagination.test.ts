@@ -141,7 +141,8 @@ describe('paragraph page-local reserve selection', () => {
     expect(selected.fragment?.lines).toHaveLength(expectedLines);
   });
 
-  it.each([false, true])('admits a continuing grid line while retaining preceding cells and shading=%s', shaded => {
+  // Word's page-fit control r24: shading does not count.
+  it.each([false, true])('admits a continuing grid line while retaining preceding cells, shading=%s', shaded => {
     const retained = paragraph();
     const selected = selectParagraphFragment(
       { ...retained,
@@ -156,11 +157,10 @@ describe('paragraph page-local reserve selection', () => {
       18, 40, true,
       { keepLines: false, widowControl: false, unreservedBodyBottomPt: 18 },
     );
-    // Shading paints the complete retained cell, even across a continuation.
-    expect(selected.fragment?.lines).toHaveLength(shaded ? 1 : 2);
-    expect(selected.fragment?.advancePt).toBe(shaded ? 10 : 20);
-    expect(selected.admissionExtentPt).toBe(shaded ? 10 : 18);
-    expect(selected.nextCursor?.boundary).toEqual({ segIndex: 0, charOffset: shaded ? 1 : 2 });
+    expect(selected.fragment?.lines).toHaveLength(2);
+    expect(selected.fragment?.advancePt).toBe(20);
+    expect(selected.admissionExtentPt).toBe(18);
+    expect(selected.nextCursor?.boundary).toEqual({ segIndex: 0, charOffset: 2 });
   });
 
   it('admits a visible grid prefix even when the following break line is blank', () => {

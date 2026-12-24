@@ -5,7 +5,7 @@ import { createFontResolver, nativeRouteMetricKey, type NativeRouteLineMetric } 
 import { documentFarEastFamilies } from './layout/production-services.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE } from './layout/compat-profile.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
-import { measuredMetricForAuthoredClass, selectResourceMetric, projectedResourceMetric } from './line-breaker/font-metrics.js';
+import { indexedFontMetrics, measuredMetricForAuthoredClass, selectResourceMetric, projectedResourceMetric } from './line-breaker/font-metrics.js';
 import { formatOrdinalNumber, type ResolvedFontMetric } from '@silurus/ooxml-core';
 import { containsHanScript, fallbackScriptsOf } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import type { DocRun, DocxDocumentModel } from './types.js';
@@ -255,7 +255,78 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     });
   });
 
-  it('applies a code-page record only to the native family that actually paints', () => {
+  it('gives an absent Far East face one line height, whichever face paints', () => {
+    // The metrics of a CJK sans with a tall box and no leading.
+    const tall = Object.freeze({ ...MEASURED, lineHeightRatio: 1.448, designAscentRatio: 1.16, designDescentRatio: 0.288,
+      lineGapRatio: 0, normalAscentRatio: 1.16, normalDescentRatio: 0.288, normalLineGapRatio: 0 });
+    const request = { requestedFamily: 'Missing Face' };
+    const list = createFontResolver([]).resolve(request).route.familyList;
+    const line = (metric: ResolvedFontMetric, text: string, options: Parameters<typeof createFontResolver>[1] = {}) => {
+      const resolver = createFontResolver([], { ...options,
+        nativeRouteMetrics: { [nativeRouteMetricKey(list, 400, 'normal')]: metric } });
+      return selectResourceMetric(new Map(), resolver.resolve(request), text, text !== '');
+    };
+    const recorded = { farEastFamilies: ['Missing Face'] };
+    for (const metric of [MEASURED, tall]) {
+      const { normalAscentRatio: ascent, normalDescentRatio: descent } = metric;
+      // Also for the mark, Latin text and characters the painting face lacks.
+      for (const text of ['', '\u6f22', 'Hxg', '\u6f22\u{1f600}', '\u{1f600}']) {
+        const box = line(metric, text, recorded)!;
+        expect(box.lineHeightRatio, text).toBe(1.3);
+        expect(box.farEastCodePage).toBe(true);
+        expect(box.designAscentRatio! + box.designDescentRatio!).toBeCloseTo(1.3, 12);
+        // The same room above and below the painting face's box.
+        expect(box.designAscentRatio! - ascent!).toBeCloseTo(box.designDescentRatio! - descent!, 12);
+        // A producer that lays out every face by its own box keeps that box.
+        expect(projectedResourceMetric(box, 'plain')?.lineHeightRatio).toBeCloseTo(metric.lineHeightRatio!, 12);
+      }
+      // Without a record, East Asian text alone shows the class.
+      expect(line(metric, '\u6f22')?.lineHeightRatio).toBe(1.3);
+      expect(line(metric, '')?.lineHeightRatio).toBeCloseTo(metric.lineHeightRatio!, 12);
+    }
+    // An alternate name is the same font: it is installed, not absent. Its own
+    // record gives the class; the parser hands it that of the font it names
+    // where it has none.
+    const alternateNames = { 'missing face': ['Painting Face'] };
+    expect(line(tall, '', { farEastFamilies: ['Missing Face', 'Painting Face'], alternateNames })?.lineHeightRatio)
+      .toBeCloseTo(1.3 * 1.448, 12);
+    expect(line(tall, '', { ...recorded, alternateNames })?.lineHeightRatio).toBeCloseTo(1.448, 12);
+  });
+
+  it('gives an absent Far East face the same line when a declared substitute paints', () => {
+    const request = { requestedFamily: 'Missing Face' };
+    const identity = 'font-source:served face';
+    const face = { family: 'Served Face', weight: 400, style: 'normal' as const, sourceIdentity: identity };
+    // A subset the CSS line measured, and one whose tables were read: the Far
+    // East factor is on the sides of its own line, not of the other class.
+    const measured = { ...face, ...MEASURED, ...face, lineHeightRatio: 1.448, designAscentRatio: 1.16, designDescentRatio: 0.288,
+      normalAscentRatio: 1.16, normalDescentRatio: 0.288, normalLineGapRatio: 0, unicodeRanges: [[0x3000, 0x9fff]] as const };
+    const parsed = { ...face, farEastCodePage: true, lineHeightRatio: 1.8824, eastAsianLineHeightRatio: 1.8824, designAscentRatio: 1.3772, designDescentRatio: 0.5052,
+      otherClassLine: { farEastCodePage: false, lineHeightRatio: 1.448, designAscentRatio: 1.16, designDescentRatio: 0.288 },
+      unicodeRanges: [[0x3000, 0x9fff]] as const };
+    const tuple = { weight: 400, style: 'normal' as const, resolvedFamily: 'Served Face', resourceIdentity: identity };
+    const substitute = (farEastFamilies: string[]) =>
+      createFontResolver([{ ...tuple, requestedFamily: 'Missing Face', source: 'substitute' }], { farEastFamilies }).resolve(request);
+    for (const metric of [measured, parsed]) {
+      const index = indexedFontMetrics({ metric: metric as ResolvedFontMetric });
+      // Text of other subsets, or that the served face does not draw, included.
+      for (const text of ['', '\u6f22', 'Hxg', '\u6f22\u{1f600}']) {
+        const box = selectResourceMetric(index, substitute(['Missing Face']), text, text !== '')!;
+        expect(box?.lineHeightRatio, text).toBe(1.3);
+        expect(box.eastAsianLineHeightRatio ?? 1.3).toBe(1.3);
+        expect(box.designAscentRatio! - 1.16).toBeCloseTo(box.designDescentRatio! - 0.288, 12);
+      }
+      // Without a record, the East Asian text the substitute draws shows the class.
+      expect(selectResourceMetric(index, substitute([]), '\u6f22', false)?.lineHeightRatio).toBe(1.3);
+      expect(selectResourceMetric(index, substitute([]), 'Hxg')).toBeUndefined();
+    }
+    // A face served under the authored name is that face.
+    const own = createFontResolver([{ ...tuple, requestedFamily: 'Served Face', source: 'source' }], { farEastFamilies: ['Served Face'] });
+    expect(selectResourceMetric(indexedFontMetrics({ metric: parsed as ResolvedFontMetric }), own.resolve({ requestedFamily: 'Served Face' }), '\u6f22')
+      ?.lineHeightRatio).toBe(1.8824);
+  });
+
+  it('applies the multiplier of a code-page record only to the native family that actually paints', () => {
     const request = { requestedFamily: 'Missing Face' };
     const list = createFontResolver([]).resolve(request).route.familyList;
     const line = (farEastFamilies: string[]) => {
@@ -264,7 +335,7 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
       } });
       return selectResourceMetric(new Map(), resolver.resolve(request), '', false);
     };
-    expect(line(['Missing Face'])?.lineHeightRatio).toBeCloseTo(1.1);
+    expect(line([])?.lineHeightRatio).toBeCloseTo(1.1);
     expect(line(['Painting Face'])?.lineHeightRatio).toBeCloseTo(1.3);
   });
 
@@ -274,11 +345,11 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
         run('x', { fontFamily: 'Unrecorded Mincho 1843', fontFamilyEastAsia: 'Zero Sig 1843' }),
         run('x', { fontFamily: 'Recorded Serif 1843', fontFamilyEastAsia: 'Recorded Mincho 1843' }),
         run('x', { fontFamily: 'Latin Charset 1843', fontFamilyEastAsia: 'Default Charset 1843' }),
-        run('x', { fontFamily: 'Displayed Theme 1843' }),
+        run('x', { fontFamily: 'Displayed Theme 1843', fontFamilyEastAsia: 'Unknown To Producer 1843' }),
       ], {
         codePages: { 'recorded mincho 1843': '00020000', 'Recorded Serif 1843': '00000001',
-          'Absent Serif 1843': '00000001', 'Zero Sig 1843': '00000000' },
-        charsets: { 'Latin Charset 1843': '00', 'Default Charset 1843': '01' },
+          'Absent Serif 1843': '00000001', 'Zero Sig 1843': '00000000', 'Unknown To Producer 1843': '00000000' },
+        charsets: { 'Latin Charset 1843': '00', 'Default Charset 1843': '01', 'Unknown To Producer 1843': '00' },
       }),
       majorFont: 'Undisplayed Theme 1843',
       minorFont: 'Displayed Theme 1843',
@@ -287,9 +358,10 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
       nativeRouteLineRequests(source, model).map((request) => request.unrecordedFamily).filter(Boolean))].sort();
     // Neither a recorded class, Far East or not, nor a theme face that no
     // text displays asks for the installed face. A theme face that text
-    // displays does, and so does a record of the default charset alone.
+    // displays does, and so do a record of the default charset alone and the
+    // ANSI charset beside a zero signature.
     expect(unrecorded(model)).toEqual(['Default Charset 1843', 'Displayed Theme 1843',
-      'Unrecorded Mincho 1843', 'Zero Sig 1843']);
+      'Unknown To Producer 1843', 'Unrecorded Mincho 1843', 'Zero Sig 1843']);
     // Another producer's line boxes never ask.
     for (const setting of ['__plainFontLineBoxes', '__libreOfficeLineBoxes']) {
       expect(unrecorded({ ...model, settings: { [setting]: true } } as unknown as DocxDocumentModel), setting).toEqual([]);

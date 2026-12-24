@@ -1,3 +1,4 @@
+import { symbolTextCenterPt } from './line-breaker/vertical-text.js';
 import { describe, expect, it } from 'vitest';
 import { tableFaceMetric } from './test-support/present-face.test-support.js';
 import { createLayoutServices } from './layout-runtime.js';
@@ -304,6 +305,34 @@ describe('vertical line box (WORD_VERTICAL_LINE_CENTRED_BOX)', () => {
     expect(tbRl.bounds.yPt + tbRl.advancePt - tbRl.baselinePt).toBeCloseTo(single / 2, 6);
     const tbLrV = layoutParagraph([{ text: 'あ' }], 'tbLrV', atLeast).lines[0]!;
     expect(tbLrV.baselinePt - tbLrV.bounds.yPt).toBeCloseTo(single / 2, 6);
+  });
+
+  it.each(['tbRl', 'tbLrV'])('keeps half a Far East single line after an atLeast %s axis, with or without a label', (direction) => {
+    // The stub measures a 1 em font box; the face's tables make its Office
+    // single line 1.3 times that, whose leading lies on both sides.
+    const localMetrics = { face: tableFaceMetric('Face',
+      { unitsPerEm: 1000, hhea: [800, -200, 0], win: [800, 200], farEast: true }, 'local:face') };
+    const lineOf = (label: string | null): LineLayout => {
+      const run = { text: '\u3042', fontFamily: 'Face' };
+      const document = {
+        section: { pageWidth: 600, pageHeight: 800, marginTop: 60, marginRight: 90, marginBottom: 80, marginLeft: 40,
+          headerDistance: 36, footerDistance: 36, titlePage: false, evenAndOddHeaders: false, textDirection: direction } as SectionProps,
+        body: [{ ...paragraphOf([run], { rule: 'atLeast', value: 30, explicit: true }, 'Face'), indentLeft: 60, indentFirst: -60,
+          ...(label ? { numbering: { numId: 1, level: 0, format: 'bullet', text: label, indentLeft: 60, tab: 60, suff: 'tab', fontSize: 15 } } : {}) }],
+        settings: { compatibilityMode: 15 },
+        headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null },
+        fontFamilyClasses: {},
+      } as unknown as DocxDocumentModel;
+      return (layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx(), localMetrics }),
+        { currentDateMs: 0 }).pages[0]!.layers.body
+        .find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!).lines[0]!;
+    };
+    const plain = lineOf(null);
+    const tailPt = (line: LineLayout) => direction === 'tbRl'
+      ? line.bounds.yPt + line.advancePt - line.baselinePt : line.baselinePt - line.bounds.yPt;
+    expect(plain.advancePt).toBeCloseTo(30, 6);
+    expect(tailPt(plain)).toBeCloseTo(twips((10 + 10 / 30) * 1.3) / 2, 6);
+    if (direction === 'tbRl') expect(tailPt(lineOf('\u2022'))).toBeCloseTo(tailPt(plain), 6);
   });
 });
 
@@ -2089,6 +2118,119 @@ describe('snapToChars cells of a vertical run (\u00a717.6.5)', () => {
       // Successive advance boxes are disjoint.
       if (index > 0) expect(cell.cell[0], `overlap before ${index}`).toBeGreaterThanOrEqual(cells[index - 1]!.cell[1] - 1e-6);
     });
+  });
+});
+
+describe('numbering labels of vertical text (WORD_VERTICAL_LINE_CENTRED_BOX)', () => {
+  const lineOf = (label: string, direction?: string, suff = 'tab', fontFamily?: string): LineLayout => {
+    const paragraph = {
+      ...paragraphOf([{ text: '\u6587ab' }]), indentLeft: 60, indentFirst: -60,
+      numbering: { numId: 1, level: 0, format: 'decimal', text: label, indentLeft: 60, tab: 60, suff,
+        ...(fontFamily ? { fontFamily } : {}) },
+    } as unknown as DocParagraph & BodyElement;
+    const node = layoutBody([paragraph], direction).layers.body
+      .find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!;
+    return node.lines[0]!;
+  };
+  const labelOf = (line: LineLayout) => textPlacements(line).filter((entry) => entry.role === 'numbering-marker');
+  const cellsOf = (placements: readonly TextPlacement[]) => placements.flatMap((placement) =>
+    placement.paintOps.map((op) => ({
+      text: op.text, orientation: op.glyphOrientation, vertical: op.writingMode,
+      xPt: placement.origin.xPt + op.offset.xPt,
+      yPt: placement.origin.yPt + op.offset.yPt, offset: op.glyphOffsetPt,
+    })));
+
+  it.each(['tbRl', 'tbLrV'])('stands East Asian characters upright on the axis and turns the others (%s)', (direction) => {
+    const line = lineOf('\uFF08\u4E001\uFF09', direction);
+    const cells = cellsOf(labelOf(line));
+    const start = labelOf(line)[0]!.origin.xPt;
+    expect(cells.map((cell) => [cell.orientation, cell.xPt - start])).toEqual([
+      ['upright', 5], ['upright', 15], ['sideways', 20], ['upright', 35],
+    ]);
+    // The planner's vertical forms of the brackets.
+    expect(cells[0]!.text).toBe('\uFE35');
+    expect(cells[3]!.text).toBe('\uFE36');
+    for (const cell of cells) expect(cell.yPt).toBeCloseTo(line.baselinePt, 6);
+    // (0.8 - 0.2) / 2 em tailward of the axis, as the text's own turned run.
+    expect(cells[2]!.offset!.yPt).toBeCloseTo(3, 6);
+    const text = textPlacements(line).filter((entry) => entry.role !== 'numbering-marker');
+    expect(cellsOf(text).find((cell) => cell.orientation === 'sideways')!.offset!.yPt)
+      .toBeCloseTo(cells[2]!.offset!.yPt, 6);
+  });
+
+  it('puts the selection boxes on the painted characters', () => {
+    const line = lineOf('\u4E001.', 'tbRl');
+    const boxes = labelOf(line).flatMap((placement) => clusterBoxes(
+      placement, 0, placement.clusters.length, placement.range.start, placement.range.end, placement.bounds.xPt,
+    ).map((box) => ({
+      xPt: box.xPt + placement.bounds.xPt, widthPt: box.widthPt,
+      crossPt: placement.bounds.yPt + (box.glyphCrossPt ?? placement.highlightBounds!.yPt - placement.bounds.yPt),
+    })));
+    const start = labelOf(line)[0]!.origin.xPt;
+    expect(boxes.map((box) => box.xPt - start)).toEqual([0, 10, 20]);
+    expect(boxes.map((box) => box.widthPt)).toEqual([10, 10, 10]);
+    // Every glyph's 10pt box is centred on the axis.
+    for (const box of boxes) expect(box.crossPt).toBeCloseTo(line.baselinePt - 5, 6);
+  });
+
+  it.each([
+    // Private-use codes and the characters they convert to are upright in UAX #50.
+    ['Wingdings', '\uF0D8'], ['Wingdings', '\uF0FC'], ['Wingdings', '\uF06C'], ['Symbol', '\uF0B7'],
+  ])('turns a %s bullet with the line, centred on its axis', (family, code) => {
+    for (const direction of ['tbRl', 'tbLrV']) {
+      const line = lineOf(code, direction, 'space', family);
+      const [cell, ...rest] = cellsOf(labelOf(line));
+      expect(rest).toEqual([]);
+      expect(cell!.orientation).toBe('sideways');
+      expect(cell!.xPt).toBeCloseTo(labelOf(line)[0]!.origin.xPt, 6);
+      expect(cell!.yPt).toBeCloseTo(line.baselinePt, 6);
+      expect(cell!.offset!.yPt).toBeCloseTo(3, 6);
+    }
+    // The same shape typed in a text face stands upright.
+    expect(cellsOf(labelOf(lineOf('\u25CF', 'tbRl')))[0]!.orientation).toBe('upright');
+  });
+
+  it.each(['\uF0D8', '\uF0FC', '\uF06C'])('turns the same Wingdings code %j in the text', (code) => {
+    const lineWith = (text: string) => layoutParagraph([
+      { text: '\u6587' }, { text, fontFamily: 'Wingdings' }, { text: '\u6587\u25CF' },
+    ], 'tbRl').lines[0]!;
+    const cells = cellsOf(textPlacements(lineWith(code)));
+    expect(cells.map((cell) => cell.orientation)).toEqual(['upright', 'sideways', 'upright', 'upright']);
+    expect(cells[1]!.offset!.yPt).toBeCloseTo(3, 6);
+    // An East Asian letter is not a symbol glyph, though its slot names the font.
+    expect(cellsOf(textPlacements(lineWith('\u8A9E'))).every((cell) => cell.orientation === 'upright')).toBe(true);
+  });
+
+  it('centres converted symbol text by the box of its symbol font', () => {
+    expect(symbolTextCenterPt({ symbolFontText: true, resolvedDesignAscentRatio: 2059 / 2048,
+      resolvedDesignDescentRatio: 450 / 2048 }, 10)).toBeCloseTo(10 * 1609 / 4096, 6);
+    expect(symbolTextCenterPt({ symbolFontText: true }, 10)).toBeUndefined();
+    // Drawn by the host's own symbol face: its measured centre stays.
+    expect(symbolTextCenterPt({ symbolFontText: true, authoredFontFamily: 'Symbol', resolvedDesignAscentRatio: 1,
+      resolvedDesignDescentRatio: 0 }, 10)).toBeUndefined();
+    expect(symbolTextCenterPt({ resolvedDesignAscentRatio: 1, resolvedDesignDescentRatio: 0 }, 10)).toBeUndefined();
+  });
+
+  it('starts the text after the label\'s vertical cells', () => {
+    // The planner advances the rotated mark by its 21pt ink.
+    longVowelInkHalfEm = 1.05;
+    try {
+      const line = lineOf('\u4E00\u30FC', 'tbRl', 'nothing');
+      const [label, text] = [labelOf(line)[0]!, textPlacements(line).find((entry) => entry.role !== 'numbering-marker')!];
+      expect(label.advancePt).toBeCloseTo(31, 6);
+      expect(text.origin.xPt - label.origin.xPt).toBeCloseTo(31, 6);
+    } finally {
+      longVowelInkHalfEm = null;
+    }
+  });
+
+  it('keeps a horizontal label one operation on the baseline', () => {
+    const line = lineOf('\uFF08\u4E00\uFF09');
+    const cells = cellsOf(labelOf(line));
+    expect(cells).toEqual([expect.objectContaining({
+      text: '\uFF08\u4E00\uFF09', orientation: undefined, vertical: 'horizontal-tb', yPt: line.baselinePt,
+    })]);
+    expect(labelOf(line)[0]!.highlightBounds).toBeUndefined();
   });
 });
 

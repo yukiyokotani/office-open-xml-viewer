@@ -5,9 +5,43 @@ mod bullet;
 pub(super) mod direct_model;
 pub(super) mod master_chain;
 
+/// One font of the document's font collection (MS-PPT 2.9.10 FontEntityAtom).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Font {
+    pub name: String,
+    /// The CT_TextFont attributes (ECMA-376 §21.1.2.3.7) that hold its
+    /// `lfCharSet` and `lfPitchAndFamily`, the facts a missing font is
+    /// substituted by. A default value records nothing.
+    pub attributes: Vec<(&'static str, String)>,
+}
+
+impl Font {
+    fn new(name: String, charset: u8, pitch_family: u8) -> Self {
+        const DEFAULT_CHARSET: u8 = 1;
+        let mut attributes = Vec::new();
+        // Both are xsd:byte, so signed.
+        for (key, value, default) in [
+            ("charset", charset, DEFAULT_CHARSET),
+            ("pitchFamily", pitch_family, 0),
+        ] {
+            if value != default {
+                attributes.push((key, i8::from_ne_bytes([value]).to_string()));
+            }
+        }
+        Self { name, attributes }
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for Font {
+    fn from(name: &str) -> Self {
+        Self::new(name.to_owned(), 1, 0)
+    }
+}
+
 #[derive(Default, Clone, Copy)]
 pub(super) struct Context<'a> {
-    pub fonts: &'a [String],
+    pub fonts: &'a [Font],
     pub scheme: Option<&'a scheme::Scheme>,
     pub levels: Option<&'a [Level]>,
     pub slide_numbers: &'a [u32],
@@ -611,7 +645,7 @@ pub(super) fn default_style(text: &str) -> Vec<u8> {
     .concat()
 }
 
-pub(super) fn fonts(children: &[Record<'_>], budget: &mut usize) -> Result<Vec<String>, String> {
+pub(super) fn fonts(children: &[Record<'_>], budget: &mut usize) -> Result<Vec<Font>, String> {
     let mut fonts = Vec::new();
     for env in children
         .iter()
@@ -645,7 +679,11 @@ pub(super) fn fonts(children: &[Record<'_>], budget: &mut usize) -> Result<Vec<S
                 if units.len() >= 32 {
                     return Err(unsupported("unterminated PowerPoint font name"));
                 }
-                fonts.push(String::from_utf16_lossy(&units));
+                fonts.push(Font::new(
+                    String::from_utf16_lossy(&units),
+                    entity.payload[64],
+                    entity.payload[67],
+                ));
             }
         }
     }
@@ -656,6 +694,7 @@ pub(super) fn fonts(children: &[Record<'_>], budget: &mut usize) -> Result<Vec<S
 mod tests {
     use super::*;
     use pptx_model::{Bullet as ModelBullet, Paragraph as ModelParagraph, TextRun};
+    use std::collections::BTreeMap;
 
     /// Project through the direct text model. Paragraph origins the tested
     /// level does not supply come from zero document axes, which only fill
@@ -1213,7 +1252,7 @@ mod tests {
     fn style(count: u32, cf: Vec<u8>) -> Vec<u8> {
         [u32s(count), u16s(0), u32s(0), u32s(count), cf].concat()
     }
-    fn model(text: &str, data: &[u8], fonts: &[String]) -> Result<Vec<ModelParagraph>, String> {
+    fn model(text: &str, data: &[u8], fonts: &[Font]) -> Result<Vec<ModelParagraph>, String> {
         project(
             text,
             data,
@@ -1465,6 +1504,8 @@ mod tests {
     fn font_collection_indexes_entities_without_embedding_font_data() {
         use super::super::persist::tests::record;
         let mut font = vec![0; 68];
+        font[64] = 128;
+        font[67] = 0x12;
         font[..8].copy_from_slice(&[b'N', 0, b'a', 0, b'm', 0, b'e', 0]);
         let env = record(
             15,
@@ -1480,11 +1521,56 @@ mod tests {
             ),
         );
         let children = parse_records(&env, &mut 100).unwrap();
-        assert_eq!(fonts(&children, &mut 100).unwrap(), ["Name"]);
+        let fonts = fonts(&children, &mut 100).unwrap();
+        assert_eq!(fonts, [Font::new("Name".into(), 128, 0x12)]);
         let data = style(2, [u32s(0x10000), u16s(1)].concat());
-        let paragraphs = model("x", &data, &["Name".into()]).unwrap();
+        let paragraphs = model("x", &data, &fonts).unwrap();
         let run = first_run(&paragraphs);
         assert_eq!(run.text, "x");
         assert_eq!(run.font_family, None); // Omit invalid references; never guess an index.
+        assert!(run.character_child_attributes.is_empty());
+    }
+
+    #[test]
+    fn a_run_carries_the_character_set_and_pitch_family_of_its_fonts() {
+        let fonts = [
+            Font::new("Serif".into(), 0, 0x12),
+            Font::new("Gothic".into(), 128, 0x32),
+            Font::new("Plain".into(), 1, 0),
+        ];
+        let data = |latin, ea| style(2, [u32s(0x210000), u16s(latin), u16s(ea)].concat());
+        let paragraphs = model("x", &data(0, 1), &fonts).unwrap();
+        let slot = |values: &[(&str, &str)]| {
+            values
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let expected = BTreeMap::from([
+            (
+                "latin".to_string(),
+                slot(&[
+                    ("typeface", "Serif"),
+                    ("charset", "0"),
+                    ("pitchFamily", "18"),
+                ]),
+            ),
+            (
+                "ea".to_string(),
+                slot(&[
+                    ("typeface", "Gothic"),
+                    ("charset", "-128"),
+                    ("pitchFamily", "50"),
+                ]),
+            ),
+        ]);
+        assert_eq!(first_run(&paragraphs).character_child_attributes, expected);
+        let end = paragraphs[0].end_run_properties.as_ref().unwrap();
+        assert_eq!(end.character_child_attributes, expected);
+        // Defaults record nothing about the font.
+        let paragraphs = model("x", &data(2, 2), &fonts).unwrap();
+        let run = first_run(&paragraphs);
+        assert_eq!(run.font_family_ea.as_deref(), Some("Plain"));
+        assert!(run.character_child_attributes.is_empty());
     }
 }

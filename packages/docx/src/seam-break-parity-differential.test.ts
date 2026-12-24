@@ -1106,16 +1106,21 @@ describe('random text cut into runs', () => {
     // columns wide enough for a word with its marks and breaks beside an
     // ideograph beyond U+FFFF (WORD_AUTOFIT_LATIN_WORD_WITH_MARK), and a
     // U+3000 that hangs at the end of a line although another run holds it
-    // (WORD_IDEOGRAPHIC_SPACE_LINE_END; two of the lines).
+    // (WORD_IDEOGRAPHIC_SPACE_LINE_END; two of the lines). The texts in
+    // Korean or with Hangul have a digest of their own, with the breaks of
+    // WORD_KOREAN_WORD_BREAKS and of the Korean table of WORD_KINSOKU_TABLES.
     const lines: string[] = [];
+    const korean: string[] = [];
     for (const [, alphabet, rtl] of CORPORA) {
       if (alphabet === KERNING) continue;
       const next = random(2545);
       for (let index = 0; index < 150; index += 1) {
         const { parts, options } = generate(next, alphabet, rtl);
-        lines.push(laid(parts, options, '<w:b/>').ends.join());
+        const target = options.eastAsia === 'ko-KR' || /\p{Script=Hangul}/u.test(parts.join('')) ? korean : lines;
+        target.push(laid(parts, options, '<w:b/>').ends.join());
       }
     }
-    expect(digest(lines.join('\n'))).toBe('e5931aa4');
+    expect(digest(lines.join('\n'))).toBe('f9537c87');
+    expect(digest(korean.join('\n'))).toBe('48efcb53');
   }, 600_000);
 });

@@ -10,6 +10,7 @@ import type { AnchorReferenceFramesInput } from './anchor-frame.js';
 import type { TableCellVerticalMode } from './types.js';
 import { wordRotatedCellInlinePictureTurn } from './table-compatibility.js';
 import { applyNumberingBodyOffset } from './numbering-marker.js';
+import { verticalGlyphFlow } from '../line-breaker/segment-builder.js';
 
 export const BODY_STORY_CONTEXT: StoryContext = Object.freeze({
   story: 'body',
@@ -31,7 +32,8 @@ export const MAIN_BODY_STORY_CONTEXT: StoryContext = Object.freeze({
 type ParagraphContextState = Pick<
   BodyAcquisitionState,
   'layoutSettings' | 'sectionLayout' | 'acquisitionInputs'
-> & Partial<Pick<BodyAcquisitionState, 'layoutServices' | 'defaultTabPt'>>;
+> & Partial<Pick<BodyAcquisitionState, 'layoutServices' | 'defaultTabPt'
+  | 'storyContext' | 'verticalCJK' | 'verticalAllRotated' | 'verticalGlyphMeasurement'>>;
 
 type BodyAnchorFrameState = Pick<
   BodyAcquisitionState,
@@ -86,6 +88,18 @@ export function bodyAnchorReferenceFrames(
   };
 }
 
+/** The planner of the state's upright vertical lines, by the same facts as
+ * paragraphMeasurementEnvironment; undefined where lines are horizontal or
+ * turned whole. */
+export function uprightLineGlyphs(
+  state: Pick<ParagraphContextState, 'storyContext' | 'verticalCJK' | 'verticalAllRotated' | 'verticalGlyphMeasurement'>,
+): BodyAcquisitionState['verticalGlyphMeasurement'] | undefined {
+  return verticalGlyphFlow({
+    verticalCJK: state.verticalCJK && !state.verticalAllRotated,
+    verticalFrameLines: state.storyContext?.verticalCell ?? state.storyContext?.verticalFrameLines,
+  }) ? state.verticalGlyphMeasurement : undefined;
+}
+
 function applyNumberingContext(
   state: ParagraphContextState,
   paragraph: ParagraphLayoutSource,
@@ -104,6 +118,7 @@ function applyNumberingContext(
     defaultTabPt: state.defaultTabPt,
     compat: state.layoutSettings.compat,
     service: state.layoutServices?.text,
+    verticalGlyphs: uprightLineGlyphs(state),
   });
 }
 
@@ -126,7 +141,7 @@ function bodyLevelStoryContext(storyContext: StoryContext | undefined): StoryCon
 }
 
 export function resolveBodyParagraphLayoutContext(
-  state: ParagraphContextState & Partial<Pick<BodyAcquisitionState, 'storyContext'>>,
+  state: ParagraphContextState,
   paragraph: ParagraphLayoutSource,
 ): ParagraphLayoutContext {
   return applyNumberingContext(
@@ -145,7 +160,7 @@ export function resolveBodyParagraphLayoutContext(
 }
 
 export function resolveStateParagraphLayoutContext(
-  state: ParagraphContextState & Partial<Pick<BodyAcquisitionState, 'storyContext'>>,
+  state: ParagraphContextState,
   paragraph: ParagraphLayoutSource,
 ): ParagraphLayoutContext {
   return applyNumberingContext(

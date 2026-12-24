@@ -666,6 +666,12 @@ describe('layout compatibility inventory', () => {
     })).toBe(0);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
       ...trailingMark, markMultipleLeadingPt: 3, pageBottomIsUnreserved: false,
+    })).toBe(3);
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt({
+      ...trailingMark, markMultipleLeadingPt: 3, pageBottomIsUnreserved: false, pageBottomIsFootnoteFree: false,
+    })).toBe(0);
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt({
+      ...trailingMark, markOnLineGrid: true, markGridAfterLeadingPt: 3, pageBottomIsUnreserved: false,
     })).toBe(0);
     expect(WORD_SECTION_MARK_BLANK_PAGE_SUPPRESSION.evidence).toEqual({
       kind: 'office-observation',

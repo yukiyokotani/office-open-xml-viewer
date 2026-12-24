@@ -22,6 +22,7 @@ import type {
   PagePaintDrawingEntry,
   PaintNode,
   ParagraphLayout,
+  ParagraphPlacement,
   PointPt,
   RasterPaintOccurrence,
   ResourcePlacement,
@@ -594,6 +595,26 @@ function cutToRect(polygon: readonly PointPt[], rect: LayoutRect): PointPt[] {
   return points;
 }
 
+/** A line's placements as text is read, found and copied: in their order from
+ * the left, but a placement of spaces alone after the text that it follows in
+ * the source. A right-to-left line draws such a space left of that text, or
+ * hangs it at its other end (WORD_RTL_LINE_END_SPACE_HANGS). */
+function readingPlacements(placements: readonly ParagraphPlacement[]): readonly ParagraphPlacement[] {
+  const follows = (previous: ParagraphPlacement | undefined, space: ParagraphPlacement): boolean =>
+    previous?.kind === 'text' && previous.text.length > 0 && previous.range.end === space.range.start;
+  const moved = placements.filter((placement, index) =>
+    placement.kind === 'text' && /^ +$/u.test(placement.text) && !follows(placements[index - 1], placement));
+  if (moved.length === 0) return placements;
+  const result = [...placements];
+  for (const space of moved.sort((left, right) => left.range.start - right.range.start)) {
+    const owner = result.find((candidate) => follows(candidate, space));
+    if (!owner) continue;
+    result.splice(result.indexOf(space), 1);
+    result.splice(result.indexOf(owner) + 1, 0, space);
+  }
+  return result;
+}
+
 function visitParagraph(
   paragraph: ParagraphLayout,
   projection: NodeProjection,
@@ -661,7 +682,7 @@ function visitParagraph(
     }));
     for (const line of paragraph.lines) {
       const linePointToPage = lineProjectionPointToPage(paragraph, line, projection);
-      for (const retained of line.placements) {
+      for (const retained of readingPlacements(line.placements)) {
         // ECMA-376 §20.4.2.8: an inline drawing occupies its run's place in
         // paragraph flow. Library selection policy includes nested text there
         // for copy; floating stories keep their separate reading-order policy.

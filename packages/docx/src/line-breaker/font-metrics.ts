@@ -1,9 +1,9 @@
 import type { CanvasFontRoute, ResolvedFontMetric } from '@silurus/ooxml-core';
-import { localFontMetricCoversText, normalizeFontMetricFamily } from '@silurus/ooxml-core';
+import { localFontMetricShare, normalizeFontMetricFamily } from '@silurus/ooxml-core';
 import { officeFarEastMeasuredBox } from '@silurus/ooxml-core/internal/office-auto-line';
 import type { FontResolution } from '../layout/font-service.js';
-import type { TextLayoutService } from '../layout/text.js';
-import { libreOfficeLineBox, type LibreOfficeLineBoxOptions } from '../layout/line-compatibility.js';
+import { EAST_ASIAN_RE, type TextLayoutService } from '../layout/text.js';
+import { libreOfficeLineBox, LIBRARY_ABSENT_FAR_EAST_FACE_LINE, WORD_FAR_EAST_SINGLE_LINE_FACTOR, WORD_MISSING_GLYPH_LINE, type LibreOfficeLineBoxOptions } from '../layout/line-compatibility.js';
 
 /** How a face's tables become a line box: Word's projection (OOXML), the
  * plain hhea box of a producer's grid-snapped lines (`plainLineBoxes`), or
@@ -188,6 +188,33 @@ export function measuredMetricForAuthoredClass<T extends Readonly<Pick<ResolvedF
   return projected;
 }
 
+const absentFarEastLines = new WeakMap<object, ResolvedFontMetric>();
+
+/** LIBRARY_ABSENT_FAR_EAST_FACE_LINE: 1.3 em, placed on the box of the face that
+ * paints instead (`metric`) with the same room above and below it. The line
+ * is the absent face's, so it does not depend on which characters of a span
+ * the painting face draws. The box of a parsed face is its line without the
+ * Far East factor, which is on its sides already. */
+function absentFarEastLine(metric: ResolvedFontMetric): ResolvedFontMetric {
+  void LIBRARY_ABSENT_FAR_EAST_FACE_LINE;
+  const retained = absentFarEastLines.get(metric);
+  if (retained) return retained;
+  const box = metric.farEastCodePage && metric.otherClassLine ? metric.otherClassLine : metric;
+  const ascent = metric.normalAscentRatio ?? box.designAscentRatio ?? 0;
+  const descent = metric.normalDescentRatio ?? box.designDescentRatio ?? 0;
+  const room = (WORD_FAR_EAST_SINGLE_LINE_FACTOR - ascent - descent) / 2;
+  const line = Object.freeze({
+    ...metric,
+    farEastCodePage: true,
+    lineHeightRatio: WORD_FAR_EAST_SINGLE_LINE_FACTOR,
+    ...(metric.eastAsianLineHeightRatio === undefined ? {} : { eastAsianLineHeightRatio: WORD_FAR_EAST_SINGLE_LINE_FACTOR }),
+    designAscentRatio: ascent + room,
+    designDescentRatio: descent + room,
+  });
+  if (Object.isFrozen(metric)) absentFarEastLines.set(metric, line);
+  return line;
+}
+
 /** Vertical admission shared by ordinary text and numbering markers. Resource
  * identity, tuple ambiguity and glyph coverage are resolved before this gate.
  * Canvas sides remain the fallback; exact spacing suppresses design geometry. */
@@ -202,9 +229,18 @@ export function selectedFontLineMetric(
   return { resourceMetric, lineMetric: resourceMetric };
 }
 
-/** A subset face lends design metrics only to spans whose every scalar it owns.
- * A FontFace tuple can win CSS selection while Canvas silently paints missing
+/** Whether a face lends its geometry to a span. A subset face
+ * (`unicodeRanges`) lends it only to spans whose every scalar it owns: a
+ * FontFace tuple can win CSS selection while Canvas silently paints missing
  * glyphs from another face. Ranges are normalized once at the service boundary.
+ *
+ * A measured face lends its line to a span it draws in part: a character it
+ * lacks adds the face that draws it to that line and takes nothing from the
+ * text beside it, and a span is often a whole paragraph
+ * (WORD_MISSING_GLYPH_LINE). The exception is a face outside the Far East
+ * class in a span with East Asian text it lacks: that text's own Far East
+ * face, unmeasured here, decides the line, so the East Asian fallback line
+ * stays.
  *
  * `paintsGlyphs` is false only for a probe that selects a face without painting
  * it: the paragraph mark (§17.3.1.29). Painted-glyph ownership exists to keep a
@@ -215,9 +251,13 @@ export function selectedFontLineMetric(
  * gate the match, because they decide which registered resource is selected. */
 export function metricCoversText(
   metric: ResolvedFontMetric, text: string, route?: CanvasFontRoute, paintsGlyphs = true,
+  farEast = false,
 ): boolean {
-  if (paintsGlyphs && metric.requiresGlyphCoverage
-    && !localFontMetricCoversText(metric, text, route)) return false;
+  if (paintsGlyphs && metric.requiresGlyphCoverage) {
+    void WORD_MISSING_GLYPH_LINE;
+    const share = localFontMetricShare(metric, text, route);
+    if (share === 'none' || (share === 'part' && !farEast && EAST_ASIAN_RE.test(text))) return false;
+  }
   const ranges = metric.unicodeRanges;
   if (ranges === undefined || text.length === 0) return true;
   for (const scalar of text) {
@@ -245,7 +285,7 @@ export function metricMatchesSelectedFont(
   paintsGlyphs = true,
 ): boolean {
   if (resourceMetricKey(metric) !== resolutionMetricKey(selected)
-    || !metricCoversText(metric, text, selected.route, paintsGlyphs)) return false;
+    || !metricCoversText(metric, text, selected.route, paintsGlyphs, selected.authoredFarEast === true)) return false;
   const identity = metric.sourceIdentity;
   if (selected.source === 'embedded') {
     // The production loader routes Canvas to a resource-derived private family.
@@ -362,7 +402,10 @@ export function selectResourceMetric(
     // absent authored one; it lends geometry only to clusters that face draws
     // (or, for a paragraph mark that draws nothing, to the face it selects).
     const metric = selected.routeLineMetric;
-    return metric && metricCoversText(metric, probeText, selected.route, paintsGlyphs)
+    if (metric && (selected.absentFarEast || (selected.absentFarEast === false && EAST_ASIAN_RE.test(probeText)))) {
+      return absentFarEastLine(metric);
+    }
+    return metric && metricCoversText(metric, probeText, selected.route, paintsGlyphs, selected.authoredFarEast === true)
       ? measuredMetricForAuthoredClass(metric, selected.authoredFarEast === true) : undefined;
   }
   // A served face (`source`, or a `substitute` claimed through a font
@@ -373,6 +416,12 @@ export function selectResourceMetric(
     && selected.source !== 'substitute' && selected.source !== 'source'
     && selected.source !== 'css') return undefined;
   const candidates = index.get(resolutionMetricKey(selected)) ?? [];
+  // A substitute stands in for an absent face, as a native fallback does. Any
+  // subset of the served family gives the box.
+  if (selected.source === 'substitute' && selected.authoredFarEast && selected.resourceIdentity !== undefined) {
+    const served = candidates.find((metric) => metric.sourceIdentity === selected.resourceIdentity);
+    if (served) return absentFarEastLine(served);
+  }
   let first: ResolvedFontMetric | undefined;
   for (const metric of candidates) {
     if (!metricMatchesSelectedFont(metric, selected, probeText, paintsGlyphs)) continue;
@@ -385,14 +434,16 @@ export function selectResourceMetric(
   let normalLineAgrees = true;
   let wordBoxAgrees = true;
   for (const metric of candidates) {
-    if (!metricCoversText(metric, probeText, selected.route, paintsGlyphs)) continue;
+    if (!metricCoversText(metric, probeText, selected.route, paintsGlyphs, selected.authoredFarEast === true)) continue;
     if (!sameResourceGeometry(first, metric)) return undefined;
     normalLineAgrees &&= sameNormalLine(first, metric);
     wordBoxAgrees &&= sameWordBox(first, metric);
   }
   const metric = measuredMetricForAuthoredClass(withoutProjectionInputs(first, !normalLineAgrees, !wordBoxAgrees),
     selected.authoredFarEast === true);
-  return selected.source === 'substitute' ? metricInAuthoredClass(metric, selected.authoredFarEast === true) : metric;
+  if (selected.source !== 'substitute') return metric;
+  return EAST_ASIAN_RE.test(probeText) ? absentFarEastLine(metric)
+    : metricInAuthoredClass(metric, selected.authoredFarEast === true);
 }
 
 const authoredClassLines = [new WeakMap<object, ResolvedFontMetric>(), new WeakMap<object, ResolvedFontMetric>()];
@@ -489,6 +540,6 @@ export function selectResourceAverageWidthMetric(
   const first = candidates.find((metric) => metricMatchesSelectedFont(metric, selected, withSpace));
   const ratio = first?.averageCharWidthRatio;
   if (ratio == null || ratio <= 0) return undefined;
-  return candidates.every((metric) => !metricCoversText(metric, withSpace, selected.route)
+  return candidates.every((metric) => !metricCoversText(metric, withSpace, selected.route, true, selected.authoredFarEast === true)
     || metric.averageCharWidthRatio === ratio) ? first : undefined;
 }

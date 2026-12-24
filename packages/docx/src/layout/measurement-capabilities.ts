@@ -50,6 +50,13 @@ export interface VerticalGlyphMeasurementService {
      * with the cell (WORD_CONDENSED_SPACING_ADVANCE_FLOOR); when supplied,
      * reported advances include it. */
     characterAdjustmentPt?: (start: number, end: number) => number;
+    /** Turn every character: symbol-font text, whose private-use codes and
+     * converted characters are not East Asian text although UAX #50 stands
+     * them upright (WORD_VERTICAL_LINE_CENTRED_BOX). */
+    turned?: boolean;
+    /** The middle of the turned text's line box above its baseline, where
+     * another face than the one that paints it sets that box. */
+    turnedCenterPt?: number;
   }>): readonly Readonly<{
     range: Readonly<{ start: number; end: number }>;
     text: string;

@@ -112,7 +112,7 @@ import {
 import { isAllRotatedVerticalTextDirection, isVerticalTextDirection, physicalLayoutSection, verticalLayoutSection } from './section-orientation.js';
 import { gridForParagraphContext, nativeUnitMinimumBodyBand, paragraphMeasurementEnvironment, storyHoldsHorizontalLines } from './measurement-environment.js';
 import { createRevisionAuthorColorResolver } from './track-changes.js';
-import { BODY_STORY_CONTEXT, MAIN_BODY_STORY_CONTEXT, bodyAnchorReferenceFrames, retainedTableRecord, resolveBodyParagraphLayoutContext, resolveStateParagraphLayoutContext, withTableCellStory } from './acquisition-state.js';
+import { BODY_STORY_CONTEXT, MAIN_BODY_STORY_CONTEXT, bodyAnchorReferenceFrames, retainedTableRecord, resolveBodyParagraphLayoutContext, uprightLineGlyphs, resolveStateParagraphLayoutContext, withTableCellStory } from './acquisition-state.js';
 import { applyNumberingBodyOffset, resolveNumberingMarkerGeometry } from './numbering-marker.js';
 import { projectTableColumnLayoutInput, type TableSourceAcquisitionInput } from './table-source-acquisition.js';
 import {
@@ -3272,8 +3272,7 @@ function measureFollowingBodyBlock(
       sessionState.drawingCollisionRegistry.entries,
     );
     const firstLine = layout.lines[0];
-    // Use the same retained first-line slice as fragment selection. Acquisition
-    // keeps decorated paragraphs ineligible even if slicing removes an edge.
+    // Use the same retained first-line slice as fragment selection.
     const leadFragment = !firstLine?.gridAfterLeadingPt ? undefined
       : layout.lines.length === 1 ? layout : sliceParagraphLayout(layout, engineContinuation({
       lineStart: 0, lineEnd: 1,
@@ -3288,8 +3287,8 @@ function measureFollowingBodyBlock(
     // overhang) are kept beside them when they differ.
     const firstLineEndPt = firstLine
       ? firstLine.bounds.yPt + firstLine.advancePt - layout.flowBounds.yPt : layout.advancePt;
-    const leadExtentAt = (pageBottomIsUnreserved: boolean): number => {
-      const overhangPt = pageEdgeOverhangOf(firstLine ?? layout.paragraphMark, pageBottomIsUnreserved);
+    const leadExtentAt = (pageBottomIsNoteFree: boolean): number => {
+      const overhangPt = pageEdgeOverhangOf(firstLine ?? layout.paragraphMark, pageBottomIsNoteFree);
       return !(overhangPt > 0) ? firstLineEndPt
         : firstLine && layout.lines.length > 1 ? firstLineEndPt - overhangPt
         // A single-line successor: the selector's own completing extent
@@ -3299,7 +3298,7 @@ function measureFollowingBodyBlock(
           advancePt: layout.advancePt,
           retainedSpaceAfterPt: layout.spacing.afterPt,
           authoredSpaceAfterPt: element.spaceAfter ?? 0,
-        }), pageBottomIsUnreserved);
+        }), pageBottomIsNoteFree);
     };
     const leadLineBoxExtentPt = leadExtentAt(true);
     const reservedLeadLineBoxExtentPt = leadExtentAt(false);
@@ -3319,6 +3318,7 @@ function measureFollowingBodyBlock(
       fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
       leadFootnoteReferenceIds: firstLine ? footnoteIdsInRetainedLines([firstLine]) : [],
       ...keptLeadFacts(layout, element, leadLineBoxExtentPt, reservedLeadLineBoxExtentPt),
+      lineCount: layout.lines.length,
       pageOwnedAnchorKeysByLine: pageOwnedAnchorKeysByLine(layout),
       ...hostFloatDeferralFacts(candidate.layoutSettings.compat, layout),
       ...(() => {
@@ -5173,6 +5173,7 @@ function acquireTableColumnInput(
               service: state.layoutServices?.text,
               clusterGeometry: false,
               compat: state.layoutSettings.compat,
+              verticalGlyphs: uprightLineGlyphs(state),
             });
             const numbering = context.numberingMarkerGeometry
               ?? (paragraph.numbering && markerInput && state.layoutServices?.text
@@ -5182,6 +5183,7 @@ function acquireTableColumnInput(
                     tabStops: paragraph.tabStops,
                     defaultTabPt: state.defaultTabPt,
                     compat: state.layoutSettings.compat,
+                    verticalGlyphs: uprightLineGlyphs(state),
                   }, state.layoutServices.text, false)
                 : undefined);
             const intrinsic = measureParagraphIntrinsicWidths(

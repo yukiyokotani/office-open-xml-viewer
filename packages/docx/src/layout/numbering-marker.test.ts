@@ -114,6 +114,17 @@ describe('resolveNumberingMarkerGeometry', () => {
     return { geometry, requests };
   };
 
+  it('gives a converted marker the line box of its symbol font', () => {
+    const box = symbolMarker('\uF0B7', []).geometry.lineBox!;
+    expect(box.ascentPt).toBeCloseTo(12 * 2059 / 2048, 6);
+    expect(box.descentPt).toBeCloseTo(12 * 450 / 2048, 6);
+    expect(box.intendedSinglePt).toBeCloseTo(12 * 2509 / 2048, 6);
+    // A code the host's symbol-encoded face draws is measured in that face,
+    // and so is one that converts although the face draws others.
+    expect(symbolMarker('\uF0B7', ['\uF0B7']).geometry.lineBox).toMatchObject({ ascentPt: 8, descentPt: 2 });
+    expect(symbolMarker('\uF0B7', ['\uF06C']).geometry.lineBox).toMatchObject({ ascentPt: 8, descentPt: 2 });
+  });
+
   it('keeps a marker code its font draws, in the symbol slots', () => {
     const { geometry, requests } = symbolMarker('', ['']);
     expect(geometry.markerText).toBe('');
@@ -325,8 +336,9 @@ describe('resolveNumberingMarkerGeometry', () => {
       { authoredFirstIndentPt: 0, leadingIndentPt: 0, tabStops: [], defaultTabPt: 36 }, textService,
     );
     const sameSize = acquire(10);
-    expect(sameSize.lineBox).toEqual({ ascentPt: 8, descentPt: 2, intendedSinglePt: 10 });
-    expect(acquire(20).lineBox).toEqual({ ascentPt: 16, descentPt: 4, intendedSinglePt: 20 });
+    // The vertical half: (single + 1/30 em) / 2 of whole twips.
+    expect(sameSize.lineBox).toEqual({ ascentPt: 8, descentPt: 2, intendedSinglePt: 10, verticalAscentPt: 5.175 });
+    expect(acquire(20).lineBox).toEqual({ ascentPt: 16, descentPt: 4, intendedSinglePt: 20, verticalAscentPt: 10.325 });
     // Geometry for painting and horizontal fitting still belongs to Canvas.
     expect(sameSize.markerWidthPt).toBe(10);
     expect(sameSize.shape?.ascentPt).toBe(9);
@@ -334,7 +346,7 @@ describe('resolveNumberingMarkerGeometry', () => {
     // A selected subset lacking marker digits cannot lend its design geometry
     // to Canvas fallback glyphs, even when it covers the following body text.
     expect(acquire(10, serviceWithCoverage([[65, 90]])).lineBox)
-      .toEqual({ ascentPt: 9, descentPt: 3, intendedSinglePt: 0 });
+      .toEqual({ ascentPt: 9, descentPt: 3, intendedSinglePt: 0, verticalAscentPt: 6.175 });
   });
   function geometryWithSuffix(suff: 'nothing' | 'space', authoredFirstIndentPt: number) {
     return resolveNumberingMarkerGeometry(

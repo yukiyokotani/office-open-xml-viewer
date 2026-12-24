@@ -23,6 +23,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageWideFootnoteArea: mode === 15,
     rowStaysAboveFootnoteStart: mode === 15 && s.__plainTableRowPagination !== true,
     keptRowsLeaveHeading: mode === 15 && s.__plainTableRowPagination !== true,
+    keepNextSplit: s.__plainTableRowPagination === true ? 'none' : mode === 15 ? 'last-lines' : 'overflow',
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
     headerFooterDisplayedExtent: s.__wholeHeaderFooterStories === true ? 'whole-story'
@@ -55,6 +56,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     gridLineWrapBandExcludesTrailingLeading: mode === 15,
     lineEndJustificationBeforeMode15: mode !== 15,
     justifiesWordSpacesOnly: false,
+    keepsKoreanWords: s.__plainTableRowPagination !== true,
     eastAsianDefaultFont: s.__eastAsianDefaultFont === true,
     thaiDistributeProportionalSpread: (mode ?? 0) < 15,
     kashidaLineFitMode15: mode === 15,
@@ -172,6 +174,7 @@ describe('DocxCompatProfile', () => {
         plain.repeatedHeaderRowFields, plain.overBandExactRow, plain.overBandCellUnit, plain.squareWrapGap,
         plain.rotatedTextSizesTable,
       ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true]);
+      expect(plain.keepsKoreanWords).toBe(false);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
         .toBe(mode === 15 || mode === 16 ? 'paragraphs'
           : (mode ?? 0) < 15 && settings.__eastAsianDefaultFont !== true ? 'everywhere' : mode === 14 ? 'cells' : 'none');

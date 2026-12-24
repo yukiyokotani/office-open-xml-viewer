@@ -149,6 +149,22 @@ describe('production layout service integration', () => {
     expect(text.every((segment) => segment.fontFamily !== 'Symbol')).toBe(true);
   });
 
+  it('sets the line of converted symbol text by its symbol font, not by the face that paints it', () => {
+    const lineOf = (installed: boolean, rule?: 'exact') => {
+      const ctx = symbolHostContext(installed);
+      const services = createLayoutServices(model(), { measureContext: ctx });
+      const segments = buildSegments([textRun('x', { fontSize: 10 }), textRun('\uF0B7', { ...symbol, fontSize: 10 })], {
+        pageIndex: 0, totalPages: 1, layoutServices: services, ...(rule ? { lineSpacing: { rule, value: 10 } } : {}),
+      });
+      return layoutLines(ctx, segments, 500, 0, 1)[0]!;
+    };
+    expect(lineOf(false).ascent).toBeCloseTo(10 * 2059 / 2048, 6);
+    expect(lineOf(false).descent).toBeCloseTo(10 * 450 / 2048, 6);
+    // The host's symbol-encoded face is measured, and exact spacing takes no box.
+    expect(lineOf(true).ascent).toBeCloseTo(8, 6);
+    expect(lineOf(false, 'exact').ascent).toBeCloseTo(8, 6);
+  });
+
   it('judges each scalar against the face its rFonts slot selects', () => {
     // §17.3.2.26: PUA scalars take the hAnsi slot. A Unicode-encoded Symbol on
     // ascii does not decide them; the installed Wingdings on hAnsi keeps them.

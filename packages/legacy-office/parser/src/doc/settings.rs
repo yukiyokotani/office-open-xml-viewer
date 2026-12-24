@@ -18,6 +18,12 @@ pub(super) struct Properties {
     /// MS-DOC 2.7.13 Copts.fDontUseHTMLParagraphAutoSpacing, mapped to
     /// ECMA-376 Part 4 14.8.3.15. None when the DOP predates Dop2000.
     pub do_not_use_html_paragraph_auto_spacing: Option<bool>,
+    /// MS-DOC 2.7.13 Copts.fAllowSpaceOfSameStyleInTable (bit V, bit21),
+    /// ECMA-376 Part 4 14.8.3.2: sprmPFContextualSpacing is ignored for the
+    /// paragraphs of a table. False when the DOP predates Dop2000. Word
+    /// exports a DOC with the flag with every space between the paragraphs of
+    /// a cell and its DOCX counterpart without the setting with none.
+    pub space_of_same_style_in_tables: bool,
     /// ECMA-376 Part 1 17.15.3.3 balanceSingleByteDoubleByteWidth, the
     /// inverse of MS-DOC 2.7.11 Copts60.fDntBlnSbDbWid.
     pub balance_single_byte_double_byte_width: bool,
@@ -157,6 +163,7 @@ pub(super) fn read(
     } else {
         None
     };
+    let space_of_same_style_in_tables = owns_copts && u32_at(dop, 512)? & (1 << 21) != 0;
     // MS-DOC 2.7.2 DopBase.copts60 (offset 8), 2.7.11 bit P.
     let balance_single_byte_double_byte_width = u16_at(dop, 8)? & (1 << 15) == 0;
     // 2.7.11 bit N, two bits before P.
@@ -191,6 +198,7 @@ pub(super) fn read(
         split_pg_break_and_para_mark,
         footnote_layout_like_ww8,
         do_not_use_html_paragraph_auto_spacing,
+        space_of_same_style_in_tables,
         balance_single_byte_double_byte_width,
         do_not_expand_shift_return,
         character_spacing_control,

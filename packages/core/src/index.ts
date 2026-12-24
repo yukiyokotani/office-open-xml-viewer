@@ -191,16 +191,12 @@ export {
 // Release faces a loader retained (route sentinels, font sources) once their
 // document closes.
 export { releaseFaces as releaseFontFaces } from './fonts/font-registry';
-export {
-  bindVertAliasSession,
-  createVertAliasSession,
-  vertAliasRouteApplies,
-  type VertAliasSession,
-} from './fonts/vert-feature-aliases';
+export { bindVertAliasSession, type VertAliasSession } from './fonts/vert-alias-binding';
+export { createVertAliasSession, vertAliasRouteApplies } from './fonts/vert-feature-aliases';
 export { farEastClassFromCharset, farEastClassFromCodePages, farEastFaceClass } from './fonts/far-east-class';
 export { measureWeightedAverageCharWidth, weightedAverageCharWidth } from './fonts/measured-face';
 export { fontDrawsText, fontFamilyOwningAscii, fontFamilyOwningText, type OwningFamily } from './fonts/route-sentinels';
-export { canvasFontFaceBox, fontBoxAmbiguous } from './fonts/face-box';
+export { canvasFontFaceBox, fontBoxAmbiguous, fontBoxCoverage } from './fonts/face-box';
 export { canvasFontRouteFaces, canvasFontRouteWithLanguage, canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
 // Size-proportional Canvas advances: a shorthand the host grid-fits at its own
 // size is measured and painted at a reference em under a linear scale.
@@ -264,6 +260,7 @@ export {
   WINGDINGS_MAP,
   symbolFontToUnicode,
   isSymbolFontFamily,
+  convertedSymbolLineBox,
   symbolTextToUnicodeSegments,
   symbolFontKey,
   type SymbolFontKey,
@@ -881,7 +878,7 @@ export {
 } from './fonts/resource-metrics';
 export {
   measureFontFaceNormalLines,
-  localFontMetricCoversText,
+  localFontMetricShare,
   type FontFaceNormalLineRequest,
   type LocalFontNormalLine,
 } from './fonts/local-line-metrics';

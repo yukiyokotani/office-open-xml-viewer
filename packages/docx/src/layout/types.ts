@@ -799,9 +799,8 @@ export interface LineLayout {
   readonly bounds: LayoutRect;
   readonly baselinePt: number;
   readonly advancePt: number;
-  /** Trailing grid leading eligible for plain-paragraph page-edge admission.
-   * Authored paragraph decorations disable it before continuation slicing;
-   * only whitelisted plain text paint can use it at unreserved body boundaries.
+  /** Trailing grid leading eligible for page-edge admission. Only whitelisted
+   * line content can use it, at unreserved body boundaries.
    * Placement and paint always retain the full advance. */
   readonly gridAfterLeadingPt?: number;
   /** Trailing part of the advance that a page or column bottom may cut
@@ -811,9 +810,9 @@ export interface LineLayout {
    * paint keep the full advance. */
   readonly pageEdgeOverhangPt?: number;
   /** WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: `pageEdgeOverhangPt` applies only at
-   * the unreserved physical body bottom of a single-column region (no
-   * footnote area, existing or brought by the fragment). */
-  readonly pageEdgeOverhangUnreservedBottomOnly?: true;
+   * the body bottom, physical or raised by the footer, without a footnote
+   * area, existing or brought by the fragment. */
+  readonly pageEdgeOverhangNoteFreeBottomOnly?: true;
   /** Width that justification (ECMA-376 §17.18.44 both/distribute, the
    * kashida types, thaiDistribute) added to the line beyond its natural
    * advances and seams; the natural automatic East Asian gaps stay natural.

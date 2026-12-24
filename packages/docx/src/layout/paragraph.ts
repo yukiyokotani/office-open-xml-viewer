@@ -5,6 +5,8 @@ import { hasNativeUnitReceipt, hasNativeVisiblePrefix } from '../line-breaker/na
 import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-cells.js';
 import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
 import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx, rubyUsesVerticalLine } from '../line-breaker/ruby-cell.js';
+import { verticalGlyphFlow } from '../line-breaker/segment-builder.js';
+import { symbolTextCenterPt, symbolTextTurns } from '../line-breaker/vertical-text.js';
 import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
 import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import {
@@ -120,6 +122,7 @@ import {
 } from './textbox-input.js';
 import {
   numberingMarkerPhysicalLeft,
+  numberingMarkerKerning,
   resolveNumberingMarkerGeometry,
   shapeNumberingMarkerText,
 } from './numbering-marker.js';
@@ -870,6 +873,20 @@ interface RtlInteriorSpace {
   /** Segment whose trailing gap moves the next drawn segment over the space. */
   readonly owner: number;
   readonly widthPt: number;
+}
+
+const isLineEndSpaces = (segment: MeasuredLinePlanSegment | undefined): boolean =>
+  segment?.kind === 'text' && /^ +$/u.test(segment.text);
+
+/** Whether the spaces that end a soft-wrapped line are part of it rather than
+ * hang: spaces of a run against the paragraph's direction that follow a run of
+ * the other direction or, before mode 15, the right-to-left text of their own
+ * run on a right-to-left line (lineLevelParts). */
+function endSpacesStayInLine(segments: readonly MeasuredLinePlanSegment[], baseRtl: boolean, beforeMode15: boolean): boolean {
+  const runRtl = (segment: MeasuredLinePlanSegment | undefined) => segment?.kind === 'text' && segment.rtl === true;
+  const last = segments.at(-1);
+  if (runRtl(last) === baseRtl) return false;
+  return isLineEndSpaces(last) ? runRtl(segments.at(-2)) === baseRtl : baseRtl && beforeMode15;
 }
 
 /** WORD_RTL_LINE_END_SPACE_HANGS: where a right-to-left line's line-end
@@ -1978,9 +1995,16 @@ function inStretchOrder(
  * Bidi order, alignment, compression, justification, and tab advances are
  * resolved here; paint consumes the resulting placements without source access. */
 export function planLine(input: PlanLineInput): LineLayout {
-  const { line } = input;
+  let { line } = input;
   let segments = line.segments;
   const bidi = input.baseRtl || segmentsHaveRtl(segments);
+  // An uncompressed line that holds right-to-left text and ends in a space is
+  // planned without its fit plan, which counts that space nowhere.
+  const lastSegment = segments.at(-1);
+  if (bidi && line.gapPlan && !(line.justifiedCompressionPt! > 0)
+    && lastSegment?.kind === 'text' && lastSegment.text.endsWith(' ')) {
+    line = { ...line, gapPlan: undefined, justifiedCompressionPt: undefined };
+  }
   // The existing character-spread gap model cannot place source space cells.
   const characterSpreadBidi = bidi && input.displayMathJustification === undefined
     && resolveAlignEdge(input.alignment, input.baseRtl) === 'justify'
@@ -2028,6 +2052,11 @@ export function planLine(input: PlanLineInput): LineLayout {
   // complete validation walk.
   const rtlVisibleFit = input.displayMathJustification === undefined
     && wordRtlLineEndSpaceHangs(input.baseRtl === true, input.wordWrap !== false);
+  const softWrapped = !line.endsWithBreak && !input.isLastLine;
+  // A left-to-right line hangs the space that lineLevelParts divided from its
+  // right-to-left text; any other stays beside that text.
+  const endSpacesHang = softWrapped && wordLineEndSpaceHangs(input.baseRtl, input.wordWrap !== false)
+    && isLineEndSpaces(lastSegment);
   const chargedNativeUnits = segments[0]?.kind === 'text'
     && segments[0].nativeBaseDirection !== undefined
     && segments.every(segment => segment.kind === 'text' && segment.nativeBaseDirection !== undefined);
@@ -2037,14 +2066,13 @@ export function planLine(input: PlanLineInput): LineLayout {
     && kashidaLevel(input.alignment) === null
     // WORD_RTL_LINE_END_SPACE_HANGS admits a line by its visible prefix, so
     // only the hanging line-end space may take the slack below zero.
-    && lineSlackPt + (rtlVisibleFit ? trailingAdvancePt(segments, (text) => text.replace(/ +$/u, '').length) : 0) >= -1e-6
+    && lineSlackPt + (rtlVisibleFit || endSpacesHang ? trailingAdvancePt(segments, (text) => text.replace(/ +$/u, '').length) : 0) >= -1e-6
     && line.gapPlan === undefined && line.justifiedCompressionPt === undefined) {
     // A source-tail SPACE needs an established terminal budget before this
-    // representation can own its gaps: WORD_RTL_LINE_END_SPACE_HANGS gives
-    // every right-to-left alignment one, and certified fixed-band native units
-    // retain their charged tail SPACE.
-    const terminalBudgetKnown = chargedNativeUnits || wordLineEndSpaceHangs(bidi, input.wordWrap !== false)
-      || rtlVisibleFit;
+    // representation can own its gaps: WORD_LINE_END_SPACE_HANGS and
+    // WORD_RTL_LINE_END_SPACE_HANGS give every alignment one, and certified
+    // fixed-band native units retain their charged tail SPACE.
+    const terminalBudgetKnown = chargedNativeUnits || rtlVisibleFit || endSpacesHang;
     const hasTerminalSpace = hasLogicalTailSpace(segments);
     if (!hasTerminalSpace || terminalBudgetKnown) preparedSourceCells = prepareSourceSpaceCells(segments);
   }
@@ -2067,8 +2095,14 @@ export function planLine(input: PlanLineInput): LineLayout {
     throw new TypeError('Selected native source bundle lost projectable SPACE geometry');
   }
   const orderModel = paragraphLineOrderModel(input);
+  // lineLevelParts divides no native unit. Before mode 15 the spaces that end
+  // right-to-left text stay with it all the same.
+  const nativeEndSpacesLeave = chargedNativeUnits && !(input.lineEndJustificationBeforeMode15 === true
+    && lastSegment?.kind === 'text' && lastSegment.nativeBaseDirection === 'rtl');
   const resolved = preparedSourceCells
-    ? computeLineSourceCellOrder(descriptors, preparedSourceCells.projection, input.baseRtl, orderModel) : undefined;
+    ? computeLineSourceCellOrder(descriptors, preparedSourceCells.projection, input.baseRtl, orderModel,
+      softWrapped && !isLineEndSpaces(lastSegment) && !nativeEndSpacesLeave)
+    : undefined;
   if (hasChargedNativeSpace && resolved?.view !== 'cells') {
     throw new TypeError('Selected native source bundle lost its authored host projection');
   }
@@ -2084,7 +2118,6 @@ export function planLine(input: PlanLineInput): LineLayout {
     rtl: sourceCells ? resolved.rtl.map((rtl, index) => sourceCells!.spaceOnly[index]
       ? (resolved.anchorLevels[index]! & 1) === 1 : rtl) : resolved.rtl,
   } : computeLineVisualOrder(descriptors, input.baseRtl, orderModel);
-  const softWrapped = !line.endsWithBreak && !input.isLastLine;
   // WORD_KASHIDA_LINE_FIT: soft-wrapped kashida and thaiDistribute lines
   // open no inter-CJK gaps.
   const softLineSpacesOnly = softWrapped && wordSoftLineJustifiesAtSpacesOnly(input.alignment);
@@ -2099,7 +2132,12 @@ export function planLine(input: PlanLineInput): LineLayout {
   const rtlVisibleEdge = rtlVisibleFit;
   // The line-end spaces hang on the side where they are drawn; spaces drawn
   // between other segments cannot hang and stay in the line.
-  const rtlLineEnd = rtlVisibleEdge
+  // Those of a soft-wrapped left-to-right line that holds right-to-left text
+  // hang at its right alone; none stands at its left (lineLevelParts).
+  const endSpacesStay = softWrapped && !input.runDirectionUnauthored
+    && endSpacesStayInLine(parentSegments, input.baseRtl, input.lineEndJustificationBeforeMode15 === true && !nativeEndSpacesLeave);
+  const mixedLineEnd = bidi && softWrapped && !endSpacesStay && wordLineEndSpaceHangs(input.baseRtl, input.wordWrap !== false);
+  const rtlLineEnd = rtlVisibleEdge || mixedLineEnd
     ? resolveRtlLineEndSpaces(segments, visual)
     : { rightPt: 0, leftPt: 0, interior: [] as RtlInteriorSpace[] };
   const rtlHangingSpacePt = rtlLineEnd.rightPt + rtlLineEnd.leftPt;
@@ -2111,10 +2149,13 @@ export function planLine(input: PlanLineInput): LineLayout {
   const rtlInteriorAbsorbPt = applyJustify
     ? Math.min(rtlInteriorPt, Math.max(0, -(lineSlackPt + rtlHangingSpacePt))) : 0;
   // A lowKashida line keeps its line-end space inside the band while it fits
-  // there, as an unjustified line does: Word spreads lowKashida lines only in
+  // there, as a last line does: Word spreads lowKashida lines only in
   // part, and spreading the hanging space too moves them farther from it
   // (blk-0898-bidi-fit lowKashida rows). Only an overflow hangs.
-  const rtlHangsWhole = applyJustify && input.alignment !== 'lowKashida';
+  // So does a line whose spaces belong to it; other soft line ends hang theirs
+  // whole under every alignment.
+  const rtlHangsWhole = mixedLineEnd ? applyJustify
+    : input.alignment !== 'lowKashida' && (softWrapped ? !endSpacesStay : applyJustify);
   const rtlHangCreditPt = rtlHangsWhole
     ? rtlHangingSpacePt : Math.min(rtlHangingSpacePt, Math.max(0, -lineSlackPt));
   const rtlJustifySlackBonusPt = rtlHangCreditPt + rtlInteriorAbsorbPt;
@@ -2182,11 +2223,17 @@ export function planLine(input: PlanLineInput): LineLayout {
     }
   }
   // WORD_LINE_END_SPACE_HANGS: the spaces ending a line stand outside
-  // justification and centre/right alignment.
+  // justification and centre/right alignment. On a left-to-right line that
+  // holds right-to-left text those drawn at the right of a soft line end do; a
+  // space between a label and the right-to-left text it ends stays in the line.
   const hangingLineEndSpacePt = wordLineEndSpaceHangs(bidi, input.wordWrap !== false)
     ? trailingAdvancePt(segments, hangingSpaceVisibleLength)
-    : 0;
-  const lastDrawnIndex = visual.order.at(-1) ?? -1;
+    : mixedLineEnd ? rtlLineEnd.rightPt : 0;
+  let lastDrawn = visual.order.length - 1;
+  // Right-to-left text on a left-to-right line: the space that hangs at the
+  // right follows the last gap.
+  while (bidi && !input.baseRtl && lastDrawn > 0 && isLineEndSpaces(segments[visual.order[lastDrawn]!])) lastDrawn -= 1;
+  const lastDrawnIndex = visual.order[lastDrawn] ?? -1;
   // `word-justification-leading-indent-exclusion`
   let firstContentIndex = 0;
   if (!bidi) {
@@ -2197,7 +2244,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   let stretchByIndex: ReadonlyMap<number, SegStretch> | null = null;
   let perGapPt = 0;
   let distributedWidthPt = 0;
-  const distSegments = distributionSegments(segments, bidi, input.wordWrap !== false);
+  const distSegments = distributionSegments(segments, bidi && !mixedLineEnd, input.wordWrap !== false);
   // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND: the text before the mark fills
   // the band. Right-to-left lines are unmeasured.
   const hangingMarkPt = bidi ? 0 : line.hangingMarkPt ?? 0;
@@ -2276,9 +2323,13 @@ export function planLine(input: PlanLineInput): LineLayout {
         throw new Error(`Justified fit and retained paint disagree: delta=${distributedWidthPt}, C=${line.justifiedCompressionPt}, slack=${lineSlackPt}, visible=${plan.visibleWidthPx}, end=${plan.lineEndSeparatorPx}`);
       }
     }
+    if (mixedLineEnd) {
+      naturalWidthPt += rtlInteriorPt;
+      lineSlackPt -= rtlInteriorPt;
+    }
   } else if (applyJustify) {
     const justifySlackPt = plan ? visibleSlackPt
-      : lineSlackPt + hangingLineEndSpacePt + rtlJustifySlackBonusPt + hangingMarkPt;
+      : lineSlackPt + (bidi ? rtlJustifySlackBonusPt : hangingLineEndSpacePt) + hangingMarkPt;
     const stretches = justifySlackPt > 0;
     const inOrder = stretches && stretchesInOrder;
     // A line ended by a manual break, or a final distribute line, is justified
@@ -2323,19 +2374,22 @@ export function planLine(input: PlanLineInput): LineLayout {
   }
 
   // WORD_RTL_LINE_END_SPACE_HANGS admitted this line by its visible width.
-  // A justified line (lowKashida excepted, see rtlHangsWhole) hangs its
-  // line-end spaces outside the band in full; an unjustified or lowKashida
-  // one keeps them inside while they fit and hangs only the
-  // overflow, right side first. Overflow left after hanging is absorbed into
+  // Where rtlHangsWhole, the line-end spaces hang outside the band in full;
+  // elsewhere they stay inside while they fit and only the overflow hangs,
+  // right side first. Overflow left after hanging is absorbed into
   // the spaces drawn between segments: the next segment on each one's drawn
   // side moves over it, so the visible text stays inside the band.
   let rtlRightHangPt = 0;
-  if (rtlVisibleEdge) {
+  // What an unjustified line hangs past its edges beyond any overflow.
+  let looseLeftPt = 0;
+  let looseRightPt = 0;
+  if (rtlVisibleEdge || mixedLineEnd) {
     const overflowPt = distributedWidthPt - lineSlackPt;
     rtlRightHangPt = rtlHangsWhole ? rtlLineEnd.rightPt : Math.min(Math.max(0, overflowPt), rtlLineEnd.rightPt);
     const leftHangPt = rtlHangsWhole
       ? rtlLineEnd.leftPt
       : Math.min(Math.max(0, overflowPt - rtlRightHangPt), rtlLineEnd.leftPt);
+    if (rtlVisibleEdge && rtlHangsWhole && !applyJustify) [looseLeftPt, looseRightPt] = [leftHangPt, rtlRightHangPt];
     let residualPt = overflowPt - rtlRightHangPt - leftHangPt;
     for (const { owner, widthPt } of rtlLineEnd.interior) {
       if (!(residualPt > 1e-9)) break;
@@ -2387,9 +2441,9 @@ export function planLine(input: PlanLineInput): LineLayout {
   const drawnWidthPt = naturalWidthPt + distributedWidthPt;
   const alignmentSlackPt = lineSlackPt - distributedWidthPt + trailingSeparatorPt;
   const naturalAlignmentOffsetPt = edge === 'right'
-    ? alignmentSlackPt
+    ? alignmentSlackPt + looseRightPt
     : edge === 'center' || centreUnjustified
-      ? alignmentSlackPt / 2
+      ? (alignmentSlackPt + looseRightPt - looseLeftPt) / 2
       // A right-to-left justified line that distributes nothing (a single word,
       // or a label alone before a tab moved by WORD_TAB_GLUED_TO_FOLLOWING_TEXT,
       // soft-wrapped or not) stays at its start edge (blk-0898-tabs-move R rows).
@@ -2397,7 +2451,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         // Right-hanging line-end spaces pass the start edge; the visible text
         // keeps it (blk-0898-kfit6 final lines keep their space inside).
         ? alignmentSlackPt + rtlRightHangPt
-        : 0;
+        : -looseLeftPt;
   const lineStartPt = lineLeftPt + physicalStartOffsetPt;
   const alignmentOffsetPt = input.decimalAutoTabPt === undefined
     ? naturalAlignmentOffsetPt
@@ -3727,6 +3781,7 @@ interface RetainedNumberingPlan {
   readonly markerShiftPt: number;
   readonly shape: NonNullable<ReturnType<typeof shapeNumberingMarkerText>>['shape'] | null;
   readonly lineBox?: import('./numbering-marker.js').NumberingMarkerLineBox;
+  readonly verticalCells?: import('./numbering-marker.js').NumberingMarkerGeometry['verticalCells'];
 }
 
 function retainedNumberingPlan(
@@ -3748,6 +3803,7 @@ function retainedNumberingPlan(
     tabStops: paragraph.tabStops,
     defaultTabPt: context.defaultTabPt,
     ...(options.environment.compat ? { compat: options.environment.compat } : {}),
+    verticalGlyphs: verticalGlyphFlow(options.environment) ? options.environment.verticalGlyphMeasurement : undefined,
   }, service);
 }
 
@@ -3831,6 +3887,7 @@ function numberingFirstLineWindow(
       tabStops: paragraph.tabStops,
       defaultTabPt: context.defaultTabPt,
       ...(options.environment.compat ? { compat: options.environment.compat } : {}),
+      verticalGlyphs: verticalGlyphFlow(options.environment) ? options.environment.verticalGlyphMeasurement : undefined,
     }, service).bodyOffsetPt,
   };
 }
@@ -3918,43 +3975,75 @@ function numberingMarkerPlacements(
         ? { kind: 'explicit', color: `#${paragraph.paragraphMarkColor}` }
         : { kind: 'default' };
   let spanOffsetPt = 0;
-  return shape.spans.map((span) => {
+  return shape.spans.map((span, spanIndex) => {
     const offsetPt = spanOffsetPt;
-    spanOffsetPt += span.advancePt;
-    const clusters = shape.clusters
-      ? shape.clusters
-          .filter((cluster) => cluster.range.start >= span.start && cluster.range.end <= span.end)
-          .map((cluster) => ({
-            range: { start: rangeBase + cluster.range.start, end: rangeBase + cluster.range.end },
-            offset: { xPt: cluster.offsetPt - offsetPt, yPt: 0 },
-            advancePt: cluster.advancePt,
-          }))
-      : [{
+    const fontSizePt = paragraph.numberingMarkerShapeInput?.fontSizePt ?? span.ascentPt + span.descentPt;
+    const kerning = numberingMarkerKerning(paragraph.numberingMarkerShapeInput, span.text);
+    // WORD_VERTICAL_LINE_CENTRED_BOX: the label of an upright vertical line
+    // paints the cells its text would: East Asian characters stand upright in
+    // their vertical forms, others are turned, all centred on the axis.
+    const cells = plan.verticalCells?.[spanIndex];
+    const advancePt = cells ? cells.reduce((sum, cell) => sum + cell.advancePt, 0) : span.advancePt;
+    spanOffsetPt += advancePt;
+    const shaped = shape.clusters
+      ?.filter((cluster) => cluster.range.start >= span.start && cluster.range.end <= span.end)
+      .map((cluster) => ({
+        range: { start: rangeBase + cluster.range.start, end: rangeBase + cluster.range.end },
+        offset: { xPt: cluster.offsetPt - offsetPt, yPt: 0 },
+        advancePt: cluster.advancePt,
+      }));
+    let penPt = 0;
+    const clusters = cells
+      ? cells.flatMap((cell) => {
+          const startPt = penPt;
+          penPt += cell.advancePt;
+          const range = {
+            start: rangeBase + span.start + cell.range.start, end: rangeBase + span.start + cell.range.end,
+          };
+          // A turned cell keeps its shaped graphemes, from the cell's pen.
+          const turned = cell.orientation === 'sideways'
+            ? shaped?.filter((cluster) => cluster.range.start >= range.start && cluster.range.end <= range.end) ?? []
+            : [];
+          return turned.length > 0
+            ? turned.map((cluster) => ({
+                ...cluster, offset: { xPt: startPt + cluster.offset.xPt - turned[0]!.offset.xPt, yPt: 0 },
+              }))
+            : [{ range, offset: { xPt: startPt, yPt: 0 }, advancePt: cell.advancePt }];
+        })
+      : shaped ?? [{
           range: { start: rangeBase + span.start, end: rangeBase + span.end },
           offset: { xPt: 0, yPt: 0 }, advancePt: span.advancePt,
         }];
     const xPt = markerLeftPt + offsetPt;
+    const fontBox = {
+      xPt, yPt: baselinePt - span.ascentPt,
+      widthPt: advancePt, heightPt: span.ascentPt + span.descentPt,
+    };
     return {
       kind: 'text', role: 'numbering-marker', text: span.text,
       ...(hidden ? { hidden: true as const } : {}),
       range: { start: rangeBase + span.start, end: rangeBase + span.end },
       origin: { xPt, yPt: baselinePt },
-      bounds: {
-        xPt, yPt: baselinePt - span.ascentPt,
-        widthPt: span.advancePt, heightPt: span.ascentPt + span.descentPt,
-      },
-      advancePt: span.advancePt, clusters,
-      paintOps: [{
+      bounds: cells ? { ...fontBox, yPt: baselinePt - fontBox.heightPt / 2 } : fontBox,
+      ...(cells ? { highlightBounds: fontBox } : {}),
+      advancePt, clusters,
+      paintOps: cells ? cells.map((cell) => ({
+        text: cell.text,
+        range: { start: rangeBase + span.start + cell.range.start, end: rangeBase + span.start + cell.range.end },
+        offset: { xPt: cell.originPt, yPt: 0 }, letterSpacingPt: 0, scaleX: 1,
+        direction: context.baseRtl ? 'rtl' as const : 'ltr' as const, kerning,
+        writingMode: 'vertical-rl' as const,
+        glyphOrientation: cell.orientation,
+        ...(cell.verticalFeature ? { verticalFeature: true as const } : {}),
+        glyphOffsetPt: cell.drawOffsetPt,
+      })) : [{
         text: span.text,
         range: { start: rangeBase + span.start, end: rangeBase + span.end },
         offset: { xPt: 0, yPt: 0 }, letterSpacingPt: 0, scaleX: 1,
-        direction: context.baseRtl ? 'rtl' : 'ltr',
-        kerning: paragraph.numberingMarkerShapeInput?.kerning || wordArabicTextKerned(span.text)
-          ? 'normal' : 'none',
+        direction: context.baseRtl ? 'rtl' : 'ltr', kerning,
         writingMode: 'horizontal-tb',
       }],
-      color, fontRoute: span.fontRoute,
-      fontSizePt: paragraph.numberingMarkerShapeInput?.fontSizePt ?? span.ascentPt + span.descentPt,
+      color, fontRoute: span.fontRoute, fontSizePt,
       fontWeight: span.font.weight, fontStyle: span.font.style,
       direction: context.baseRtl ? 'rtl' : 'ltr', decorations: [],
     } satisfies TextPlacement;
@@ -4452,6 +4541,8 @@ function textPlanSegment(
   // those cells. A compression on a floored cell cannot pull later cells back.
   const verticalCells = segment.verticalRun && verticalGlyphMeasurement
     ? verticalGlyphMeasurement.planRun({
+        turned: symbolTextTurns(segment.symbolFontText, segment.text),
+        turnedCenterPt: symbolTextCenterPt(segment, projected.fontSizePt),
         text: segment.text,
         font: canvasFontString(
           projected.fontRoute,
@@ -4476,6 +4567,8 @@ function textPlanSegment(
   if (verticalCells && verticalGlyphMeasurement
     && condensedSpacingMayFloor(segment, characterGrid, 1)) {
     const planned = verticalGlyphMeasurement.planRun({
+      turned: symbolTextTurns(segment.symbolFontText, segment.text),
+      turnedCenterPt: symbolTextCenterPt(segment, projected.fontSizePt),
       text: segment.text,
       font: canvasFontString(
         projected.fontRoute,
@@ -5194,8 +5287,8 @@ function planMeasuredLines(
   numberingPlan?: RetainedNumberingPlan,
   textService?: import('./text.js').TextLayoutService,
   verticalGlyphMeasurement?: VerticalGlyphMeasurementService,
-  flow: Pick<ParagraphMeasurementEnvironment, 'verticalPageFrame' | 'verticalCJK' | 'nonHorizontalContainerFlow'
-    | 'showTrackedChanges' | 'revisionAuthorColor'> = {},
+  flow: Partial<Pick<ParagraphMeasurementEnvironment, 'verticalPageFrame' | 'verticalCJK' | 'pageWritingMode'
+    | 'nonHorizontalContainerFlow' | 'showTrackedChanges' | 'revisionAuthorColor'>> = {},
   compat: DocxCompatProfile = DEFAULT_DOCX_COMPAT_PROFILE,
   paragraphMarkShapeInput?: NumberingMarkerShapeInput,
   /** Owner section's counter-turn for upright inline graphics. */
@@ -5235,20 +5328,13 @@ function planMeasuredLines(
     return true;
   };
   const { verticalPageFrame = false, nonHorizontalContainerFlow = false } = flow;
-  // WORD_GRID_LINE_CONTENT_FIT_ADMISSION covers plain captions only. Decide
-  // authored paragraph eligibility before continuation/keep-next slicing removes
-  // border edges. Include CT_PBdr's between/bar rules even when no edge is painted in
-  // this slice. The shared admission predicate separately whitelists retained
-  // plain text paint, including run-level formatting, on each terminal line.
+  // WORD_GRID_LINE_CONTENT_FIT_ADMISSION. The admission predicate decides which
+  // terminal lines may use the leading.
   // A model source whose grid lines take whole cells (`plainLineBoxes`,
   // LibreOffice: a snapped line's real height is its cell count times the
   // pitch, and the page admits it only when the whole height fits) never
   // lends the grid leading.
-  const allowsGridLeadingOverhang = textService?.plainLineBoxes !== true
-    && !paragraph.shading
-    && !Object.values(paragraph.borders ?? {}).some(Boolean)
-    && !Object.values(paragraph.typographyInput?.borders ?? {}).some(Boolean)
-    && !paragraph.tabStops?.some(stop => stop.alignment === 'bar');
+  const allowsGridLeadingOverhang = textService?.plainLineBoxes !== true;
   let sourceOffset = 0;
   const consumedByRun = new Map<number, number>();
   const sequenceOwners = new Map<NonNullable<LayoutTextSeg['sourceTextSequence']>, number>();
@@ -5276,10 +5362,12 @@ function planMeasuredLines(
   // per paragraph, outside the line loop.
   const exactLineBaselinePt = wordExactLineBaselineOffsetPt(context.lineSpacing);
   // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT scope, per paragraph: an unsnapped
-  // automatic multiple above 1 on a horizontal root-body Word line box.
+  // automatic multiple above 1 on a root-body Word line box of a horizontal
+  // or tbRl section.
   const wordAutoMultipleOverhang = wordOverhangScope
     && textService?.libreOfficeLineBoxes !== true
-    && !verticalPageFrame && !nonHorizontalContainerFlow && flow.verticalCJK !== true
+    && !nonHorizontalContainerFlow
+    && (flow.pageWritingMode === 'vertical-rl' || (!verticalPageFrame && flow.verticalCJK !== true))
     && !context.lineGrid.active && context.sectionDocumentGrid !== true && !context.hasRuby
     && context.lineSpacing?.rule === 'auto' && context.lineSpacing.value > 1;
   const exactWordLineBoxes = exactLineBaselinePt !== undefined
@@ -5722,14 +5810,17 @@ function planMeasuredLines(
         segments,
       },
     });
-    // §17.3.1.33 / §17.18.48: authored line spacing belongs to the line's
-    // own box. Only the extra leading supplied by §17.6.5 grid allocation
-    // may overhang at admission; atLeast minima and auto multiples stay charged.
-    // Reuse the allocator without a grid (no shaping or text remeasurement).
-    // Centering splits grid-only excess equally; the visible-content bottom
+    // WORD_GRID_LINE_CONTENT_FIT_ADMISSION: the line's own box is centred in
+    // its §17.6.5 grid allocation, and only that box must fit at a page
+    // bottom. An automatic multiple (§17.3.1.33) is part of the allocation,
+    // not of the box; an atLeast minimum stays charged, and so do the
+    // unmeasured multiples of a positioned line. Reuse the allocator without
+    // a grid (no shaping or text remeasurement). The visible-content bottom
     // also bounds the allowance when a separate baseline policy applies.
+    const ownSpacing = context.lineSpacing?.rule === 'auto' && !raw.positionAuto && !raw.sharedPosition
+      ? null : context.lineSpacing;
     const ownHeightPt = context.lineGrid.active ? lineBoxHeight(
-      context.lineSpacing, raw.ascent, raw.descent, 1, undefined, context.hasRuby,
+      ownSpacing, raw.ascent, raw.descent, 1, undefined, context.hasRuby,
       raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined,
       raw.positionAuto, raw.inlinePictureTextSingle, raw.latinGridCountSingle,
     ) : measuredLine.advancePt;
@@ -5767,7 +5858,7 @@ function planMeasuredLines(
       ? sealLineCopy({ ...planned, pageEdgeOverhangPt }, [planned])
       : wordOverhangPt > 0
       ? sealLineCopy({
-        ...planned, pageEdgeOverhangPt: wordOverhangPt, pageEdgeOverhangUnreservedBottomOnly: true,
+        ...planned, pageEdgeOverhangPt: wordOverhangPt, pageEdgeOverhangNoteFreeBottomOnly: true,
       }, [planned])
       : planned;
     return raw.availWidth !== undefined && (raw.availWidth < availableWidthPt || (raw.xOffset ?? 0) !== 0)

@@ -8,7 +8,7 @@ import type { TextBreakWindow } from './text-break-window.js';
 import { type LayoutImageSeg, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
 import { gluedMemberMayRetract, isInklessLineItem, type createLineBreakerState } from './break-queue.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, protectedNoBreakOffsets, slicedTextMetadata } from './advance.js';
-import { hasCJKBreakOpportunity, rebaseSeaBreaks } from './text-runs.js';
+import { breaksBetweenCharacters, rebaseSeaBreaks } from './text-runs.js';
 
 
 export type CrossRunKinsokuRetraction =
@@ -461,8 +461,8 @@ export function gluedDash(item: LayoutTextSeg): boolean {
 /** Whether the per-character table keeps `lead` from beginning a line after
  * `line`: a CJK mark, or a mark that ends CJK text, itself or after other such
  * marks and dashes (WORD_DASH_LINE_BREAKS). A mark of a word of another script
- * is not: a unit wider than its line is cut before it as before any character
- * (WORD_OVERLONG_TOKEN_EMERGENCY_BREAK). */
+ * or of WORD_KOREAN_WORD_BREAKS is not: a unit wider than its line is cut
+ * before it as before any character (WORD_OVERLONG_TOKEN_EMERGENCY_BREAK). */
 export function markOfCjkText(
   line: readonly LineItem[], lead: number, kinsoku: Pick<KinsokuRules, 'lineStartForbidden'>,
 ): boolean {
@@ -473,7 +473,8 @@ export function markOfCjkText(
     if (isCjkBreakChar(base)) return true;
     const before = clusterBaseEndingAt(line, point);
     const previous = previousPoint(line, point);
-    if (before === undefined || previous === undefined) return false;
+    if (before === undefined || previous === undefined
+      || (line[previous.index] as LayoutTextSeg).wholeWord) return false;
     base = before;
     point = previous;
   }
@@ -515,7 +516,7 @@ function itemBreaksAt(item: LayoutTextSeg, offset: number): boolean {
   if (!breaksAt) {
     const protectedOffsets = protectedNoBreakOffsets(item);
     const sea = item.seaBreaks ? new Set(item.seaBreaks) : undefined;
-    const cjk = sea === undefined && hasCJKBreakOpportunity(item.text);
+    const cjk = sea === undefined && breaksBetweenCharacters(item);
     const explicit = item.explicitBreaks;
     breaksAt = (at) => !protectedOffsets.has(at)
       && (sea ? sea.has(at) : cjk || windowHolds(explicit, at));
@@ -972,6 +973,10 @@ export function retractLineEndForbidden(
 ): CrossRunKinsokuRetraction {
   const { kinsoku } = context;
   const line = context.breakerState.currentLine;
+  // The rest of a word of WORD_KOREAN_WORD_BREAKS leads the next line where
+  // the word was cut, whatever stands there.
+  const last = line.at(-1);
+  if (next.wholeWord && isText(last) && last.src !== undefined && last.src.segIndex === next.src?.segIndex) return { kind: 'none' };
   const end = { index: line.length, offset: 0 };
   // A mark is never parted from its base, whatever fits and whether or not
   // kinsoku applies; an opener stays when the move does not fit.

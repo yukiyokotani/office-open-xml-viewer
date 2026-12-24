@@ -65,7 +65,7 @@ function completingParagraphAdmissionExtentPt(
   unreservedBodyBottomPt: number | undefined,
   reservePt: number,
   besideFloatKeepsGridRelief: boolean,
-  pageBottomIsUnreserved: boolean,
+  pageBottomIsNoteFree: boolean,
 ): number {
   const withoutSpaceAfterPt = wordFinalParagraphAdmissionExtentPt({
     advancePt: fragment.advancePt,
@@ -75,7 +75,7 @@ function completingParagraphAdmissionExtentPt(
   const logicalLineBoxExtentPt = libreOfficeProportionalLineAdmissionExtentPt(fragment, wordGridLineAdmissionExtentPt(
     fragment, wholeParagraphHasPlacements, withoutSpaceAfterPt, unreservedBodyBottomPt, reservePt,
     besideFloatKeepsGridRelief,
-  ), pageBottomIsUnreserved);
+  ), pageBottomIsNoteFree);
   return wordVerticalRlFinalLineAdmissionExtentPt({
     paragraph: fragment,
     writingMode,
@@ -115,11 +115,10 @@ export function selectParagraphFragment(
     lineEndLimit?: number;
     /** DocxCompatProfile.gridEdgeBesideFloatKeepsRelief. */
     besideFloatKeepsGridRelief?: boolean;
-    /** The region is a single-column section's flow ending at the
-     * unreserved physical body bottom (`unreservedBodyBottomPt` given), where
-     * WORD_AUTO_MULTIPLE_LINE_PAGE_FIT admits a line overhang unless the
+    /** The region's flow ends at the body bottom, physical or raised by
+     * the footer, without a footnote area, where WORD_AUTO_MULTIPLE_LINE_PAGE_FIT admits a line overhang unless the
      * candidate fragment brings its own reserve. */
-    unreservedSingleColumnBottom?: boolean;
+    noteFreeBodyBottom?: boolean;
   }>,
   additionalReserveFor?: (fragment: ParagraphLayout) => number,
   uniformRubyAdvancePt?: number,
@@ -176,12 +175,12 @@ export function selectParagraphFragment(
         fragment, wholeParagraphHasPlacements, authoredSpaceAfterPt,
         policy.writingMode ?? 'horizontal-tb', availableBlockExtentPt,
         policy.unreservedBodyBottomPt, reservePt, policy.besideFloatKeepsGridRelief === true,
-        !fresh && policy.unreservedSingleColumnBottom === true && reservePt === 0,
+        !fresh && policy.noteFreeBodyBottom === true && reservePt === 0,
       )
       : libreOfficeProportionalLineAdmissionExtentPt(fragment, wordGridLineAdmissionExtentPt(
         fragment, wholeParagraphHasPlacements, fragment.advancePt, policy.unreservedBodyBottomPt, reservePt,
         policy.besideFloatKeepsGridRelief === true,
-      ), !fresh && policy.unreservedSingleColumnBottom === true && reservePt === 0)
+      ), !fresh && policy.noteFreeBodyBottom === true && reservePt === 0)
   );
   if (fragmentation.kind === 'indivisible') {
     const completeReserve = reserveFor(acquired);

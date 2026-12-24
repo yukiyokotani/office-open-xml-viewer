@@ -1,12 +1,17 @@
 import { DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
-import { isSymbolFontFamily, symbolTextToUnicodeSegments } from '@silurus/ooxml-core';
+import { canvasFontString, isSymbolFontFamily, symbolTextToUnicodeSegments } from '@silurus/ooxml-core';
 import type { NumberingInfo, TabStop } from '../types.js';
 import {
+  wordArabicTextKerned,
   wordNumberingSuffixAcceptsCoincidentListTab,
   wordNumberingSuffixBodyFloorPt,
+  wordVerticalSingleLinePx,
 } from './line-compatibility.js';
 import { nextTabStop, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from './text.js';
 import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
+import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
+import { symbolTextTurns } from '../line-breaker/vertical-text.js';
+import type { ResolvedFontMetric } from './text.js';
 import { indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
 
 export interface NumberingMarkerTextLayout {
@@ -19,6 +24,9 @@ export interface NumberingMarkerLineBox {
   readonly ascentPt: number;
   readonly descentPt: number;
   readonly intendedSinglePt: number;
+  /** The head side of the marker in an upright vertical line: half its
+   * vertical single line (WORD_VERTICAL_LINE_CENTRED_BOX). */
+  readonly verticalAscentPt: number;
 }
 
 export interface NumberingMarkerGeometry {
@@ -28,6 +36,13 @@ export interface NumberingMarkerGeometry {
   readonly markerShiftPt: number;
   readonly shape: TextShapeResult | null;
   readonly lineBox?: NumberingMarkerLineBox;
+  /** The planned cells of each span of `shape` in an upright vertical line. */
+  readonly verticalCells?: readonly ReturnType<VerticalGlyphMeasurementService['planRun']>[];
+}
+
+/** The marker's Canvas kerning (§17.3.2.19). */
+export function numberingMarkerKerning(input: NumberingMarkerShapeInput | undefined, text: string): 'normal' | 'none' {
+  return input?.kerning || wordArabicTextKerned(text) ? 'normal' : 'none';
 }
 
 /** Marker interval in the paragraph's logical-leading coordinate system. */
@@ -77,6 +92,7 @@ export function applyNumberingBodyOffset<Context extends Readonly<{
     compat?: DocxCompatProfile;
     service?: TextLayoutService;
     clusterGeometry?: boolean;
+    verticalGlyphs?: VerticalGlyphMeasurementService;
   }>,
 ): Context {
   const { numbering, markerInput, service } = input;
@@ -89,6 +105,7 @@ export function applyNumberingBodyOffset<Context extends Readonly<{
     tabStops: input.tabStops,
     defaultTabPt: input.defaultTabPt ?? context.defaultTabPt,
     ...(input.compat ? { compat: input.compat } : {}),
+    ...(input.verticalGlyphs ? { verticalGlyphs: input.verticalGlyphs } : {}),
   }, service, input.clusterGeometry ?? true);
   return {
     ...context,
@@ -109,6 +126,8 @@ export function shapeNumberingMarkerText(
   scale: number,
   service: TextLayoutService | undefined,
   clusterGeometry = true,
+  /** Text converted from a symbol font takes that font's sides. */
+  symbolBox?: Partial<ResolvedFontMetric>,
 ): NumberingMarkerTextLayout | null {
   if (!service) return null;
   const request: { -readonly [K in keyof TextShapeRequest]: TextShapeRequest[K] } = {
@@ -137,8 +156,9 @@ export function shapeNumberingMarkerText(
   let ascentPt = 0;
   let descentPt = 0;
   let intendedSinglePt = 0;
+  let verticalAscentPt = 0;
   for (const span of shape.spans) {
-    const { resourceMetric, lineMetric } = selectedFontLineMetric(
+    const { resourceMetric, lineMetric } = symbolBox ? { resourceMetric: symbolBox, lineMetric: symbolBox } : selectedFontLineMetric(
       selectResourceMetric(metrics, span.font, span.text), true, 'word',
     );
     const design = resourceMetric?.lineHeightRatio != null ? resourceMetric : undefined;
@@ -146,17 +166,22 @@ export function shapeNumberingMarkerText(
     // only for markers adds device-pixel rounding to otherwise precise lines,
     // including same-face/same-size numbered headings near a keepNext boundary.
     const ownsSides = design?.designAscentRatio != null && design.designDescentRatio != null;
-    ascentPt = Math.max(ascentPt, ownsSides
-      ? design.designAscentRatio! * input.fontSizePt * scale : span.ascentPt);
-    descentPt = Math.max(descentPt, ownsSides
-      ? design.designDescentRatio! * input.fontSizePt * scale : span.descentPt);
+    const spanAscentPt = ownsSides ? design.designAscentRatio! * input.fontSizePt * scale : span.ascentPt;
+    const spanDescentPt = ownsSides ? design.designDescentRatio! * input.fontSizePt * scale : span.descentPt;
+    ascentPt = Math.max(ascentPt, spanAscentPt);
+    descentPt = Math.max(descentPt, spanDescentPt);
     const ratio = span.script === 'eastAsia'
       ? lineMetric?.eastAsianLineHeightRatio ?? lineMetric?.lineHeightRatio
       : lineMetric?.lineHeightRatio;
-    intendedSinglePt = Math.max(intendedSinglePt, (ratio ?? 0) * input.fontSizePt * scale);
+    const singlePt = (ratio ?? 0) * input.fontSizePt * scale;
+    intendedSinglePt = Math.max(intendedSinglePt, singlePt);
+    verticalAscentPt = Math.max(verticalAscentPt, wordVerticalSingleLinePx(
+      singlePt > 0 ? singlePt : spanAscentPt + spanDescentPt, input.fontSizePt * scale,
+      design ? design.farEastCodePage === true : span.script === 'eastAsia', scale) / 2);
   }
-  const lineBox = Object.freeze(shape.spans.length > 0 ? { ascentPt, descentPt, intendedSinglePt }
-    : { ascentPt: shape.ascentPt, descentPt: shape.descentPt, intendedSinglePt: 0 });
+  const lineBox = Object.freeze(shape.spans.length > 0 ? { ascentPt, descentPt, intendedSinglePt, verticalAscentPt }
+    : { ascentPt: shape.ascentPt, descentPt: shape.descentPt, intendedSinglePt: 0,
+        verticalAscentPt: (shape.ascentPt + shape.descentPt) / 2 });
   return { shape, fontSizePx: input.fontSizePt * scale, lineBox };
 }
 
@@ -193,6 +218,9 @@ export function resolveNumberingMarkerGeometry(
     defaultTabPt: number;
     /** Document profile; absent means DEFAULT_DOCX_COMPAT_PROFILE. */
     compat?: DocxCompatProfile;
+    /** The planner of an upright vertical line, whose label paints and takes
+     * the cells its text would (WORD_VERTICAL_LINE_CENTRED_BOX). */
+    verticalGlyphs?: VerticalGlyphMeasurementService;
   }>,
   service: TextLayoutService,
   clusterGeometry = true,
@@ -262,6 +290,7 @@ export function resolveNumberingMarkerGeometry(
   }).join('');
   const markerText = numbering.picBulletImagePath ? ''
     : converted || !anyConverted ? judgedText : authoredKept();
+  const symbolBox = converted ? service.symbolLineBox?.({ ...keptSlots, text: numbering.text }) : undefined;
   const markerLayout = markerText
     ? shapeNumberingMarkerText(
         !converted ? keptInput
@@ -273,11 +302,27 @@ export function resolveNumberingMarkerGeometry(
         1,
         service,
         clusterGeometry,
+        symbolBox,
       ) ?? null
     : null;
   const markerShape = markerLayout?.shape ?? null;
+  const turned = symbolTextTurns(symbolMarker && (slotted || isSymbolFontFamily(markerFamily)), markerText);
+  const verticalCells = input.verticalGlyphs && markerShape?.spans.map((span) => input.verticalGlyphs!.planRun({
+    turned,
+    ...(symbolBox ? { turnedCenterPt: (symbolBox.designAscentRatio - symbolBox.designDescentRatio) / 2 * markerInput.fontSizePt } : {}),
+    text: span.text,
+    font: canvasFontString(span.fontRoute, markerInput.fontSizePt, span.font.weight, span.font.style),
+    fontKerning: numberingMarkerKerning(markerInput, span.text),
+    lang: span.fontRoute.lang,
+    fontSizePt: markerInput.fontSizePt,
+    letterSpacingPt: 0,
+    charScale: 1,
+    growTrRotateInk: true,
+    writingMode: 'vertical-rl',
+  }));
   const markerWidthPt = numbering.picBulletImagePath
     ? numbering.picBulletWidthPt ?? markerInput.fontSizePt
+    : verticalCells ? verticalCells.flat().reduce((sum, cell) => sum + cell.advancePt, 0)
     : markerShape?.advancePt ?? 0;
   const markerShiftPt = numbering.jc === 'right'
     ? -markerWidthPt
@@ -320,5 +365,6 @@ export function resolveNumberingMarkerGeometry(
     markerShiftPt,
     shape: markerShape,
     ...(markerLayout ? { lineBox: markerLayout.lineBox } : {}),
+    ...(verticalCells ? { verticalCells } : {}),
   };
 }
