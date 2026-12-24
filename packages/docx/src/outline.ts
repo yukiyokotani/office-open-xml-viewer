@@ -32,7 +32,9 @@ function paragraphText(runs: Extract<LayoutStoryBlock, { type: 'paragraph' }>['r
     const kind = 'revision' in run ? run.revision?.kind : undefined;
     if (kind === 'deletion' || kind === 'moveFrom') continue;
     if (run.type === 'text') {
-      if (!('noteRef' in run && run.noteRef)) text += run.text;
+      // The label of an OpenDocument list is a run of its paragraph; a Word
+      // list's is not. Neither belongs to the heading's text.
+      if (!('noteRef' in run && run.noteRef) && !('listLabel' in run && run.listLabel)) text += run.text;
     } else if (run.type === 'field') {
       text += run.fallbackText;
     } else if (run.type === 'break' || run.type === 'ptab') {
