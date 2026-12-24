@@ -947,7 +947,7 @@ function renderQuadrant(
 
     if (isStacked) {
       drawStackedText(
-        ctx, stackedSlots(hasRichText ? paintedSlots(runs, runBase) : plainSlots(text, painted, textColor)),
+        ctx, stackedSlots(ctx, hasRichText ? paintedSlots(runs, runBase) : plainSlots(text, painted, textColor), cjkFallback),
         stackedBreaks(cell, xf),
         { x: aCx, y: aCy, width: cW, height: cH, alignH: xf.alignH ?? 'general', alignV,
           leftPad: paddingX + iconW, paddingX, paddingY,
@@ -1556,7 +1556,7 @@ function renderQuadrant(
         const stackedRuns = symbolRuns ?? colouredRuns;
         const rich = stackedRuns !== undefined && stackedRuns.length > 0;
         drawStackedText(
-          ctx, stackedSlots(rich ? paintedSlots(stackedRuns, runBase) : plainSlots(text, painted, textColor)),
+          ctx, stackedSlots(ctx, rich ? paintedSlots(stackedRuns, runBase) : plainSlots(text, painted, textColor), cjkFallback),
           stackedBreaks(cell, xf),
           { x: alignH === 'centerContinuous' ? centerContinuousX : cx, y: cy,
             width: alignH === 'centerContinuous' ? centerContinuousW : cellW, height: cellH,
@@ -1988,7 +1988,7 @@ function requiredAutoCellHeightPx(
 
   ctx.font = buildFont(ctx, painted.font, 1, cjkFallback, painted.text);
   if (rotation === 255) {
-    const slots = stackedSlots(runs?.length ? paintedSlots(runs, font) : plainSlots(text, painted, font.color));
+    const slots = stackedSlots(ctx, runs?.length ? paintedSlots(runs, font) : plainSlots(text, painted, font.color), cjkFallback);
     return stackedAutoHeightPx(slots, stackedBreaks(cell, xf), cellWidthPx)
       + paddingY * 2 + stackedIndentPx(xf, indentPx);
   }

@@ -2,7 +2,7 @@
  * Stacked text (`textRotation="255"`, ECMA-376 Part 1 §18.8.1): letters upright,
  * one below the other. The specification says no more, so columns, alignment and
  * automatic height are those Excel for Windows prints (control workbooks of
- * issue #2984: fonts, alignments, Wrap Text, line feeds and stored heights).
+ * issue #2984: fonts and sizes, alignments, Wrap Text, line feeds, set and automatic heights).
  *
  * One layout serves every value: plain, rich, and in symbol-encoded faces.
  */
@@ -12,15 +12,18 @@ import {
 import { DEFAULT_KINSOKU_RULES, isCjkBreakChar } from '@silurus/ooxml-core/internal/text-breaks';
 import type { Cell, CellFont, CellXf } from '../types.js';
 import { drawStackedVerticalChar } from '../vertical-text.js';
-import { buildFont } from './cell-fonts.js';
+import { buildFont, cellFontBoxEm } from './cell-fonts.js';
 import { vMetricPx } from './cell-text.js';
 
 /** One authored code point in its painted form and font. */
-export interface StackedSlot { text: string; font: CellFont }
+export interface StackedChar { text: string; font: CellFont }
+
+/** A place of a column and its height as an em ratio ({@link slotEm}). */
+interface StackedSlot extends StackedChar { em: number }
 
 interface StackedColumn {
   slots: StackedSlot[];
-  /** The line height of the largest font: columns are lines turned upright. */
+  /** The tallest line height of its fonts: a column is a line turned upright. */
   width: number;
   /** What vertical alignment places. */
   height: number;
@@ -30,12 +33,21 @@ interface StackedColumn {
 export type StackedBreaks = 'none' | 'lineFeeds' | 'wrap';
 
 /**
- * The height of a slot. Excel's is the line height of the font (1.1 em in MS
- * Gothic, 1.25 em in Arial, 1.7 em in Meiryo), which this renderer does not
- * know (vMetricPx). The compact end of that range never breaks a column that
- * Excel sized the row for.
+ * The height of a slot over the box (ascent and descent) of its font. In Excel
+ * a slot is as high as a line of horizontal text in that font: in ten fonts of
+ * 11 pt eight letters take the height of eight lines. That line is taller than
+ * the box, mostly by 7 to 14 %, in no relation found to the metrics of the font
+ * (Arial 14 % at 8 pt, 11 % at 11 pt, 7 % at 20 pt; Courier New 3 %, MS Gothic
+ * 11 %, Meiryo 10 % at 11 pt). One factor for every font puts as many letters
+ * in a column as Excel, or one more, in 108 of 112 cells of set height painted
+ * with the eight of these fonts at hand, and one fewer in the others.
+ * A Canvas font box has no line gap, so a font with a wide one (Yu Gothic) is
+ * stacked closer than in Excel.
  */
-const SLOT_EM = 1.1;
+const SLOT_OF_FONT_BOX = 1.1;
+
+/** Where the engine reports no font box: the line height of horizontal text. */
+const SLOT_EM_WITHOUT_BOX = 1.2;
 
 /** Highest row Excel has, 409.5 pt. */
 const MAX_ROW_PX = 546;
@@ -78,14 +90,14 @@ export function layoutStackedText(
   slots: readonly StackedSlot[], breaks: StackedBreaks, cellH: number, cs: number,
 ): StackedColumn[] {
   const columns: StackedColumn[] = [];
-  let size = slots[0]?.font.size ?? 0;
+  let width = slots.length > 0 ? slotHeight(slots[0]!, cs) : 0;
   const push = (from: number, to: number, placedTo = to) => {
     const own = slots.slice(from, to);
     // An empty column is as wide as the text before it.
-    if (own.length > 0) size = own.reduce((max, slot) => Math.max(max, slot.font.size), 0);
+    if (own.length > 0) width = own.reduce((max, slot) => Math.max(max, slotHeight(slot, cs)), 0);
     columns.push({
       slots: own,
-      width: vMetricPx(size, cs, 1.2),
+      width,
       height: slots.slice(from, placedTo).reduce((sum, slot) => sum + slotHeight(slot, cs), 0),
     });
   };
@@ -96,10 +108,10 @@ export function layoutStackedText(
     push(0, slots.length, lineFeed < 0 ? undefined : lineFeed);
     return columns;
   }
-  // Unrounded, so that a zoom level never changes the columns; a pixel of
-  // slack for the rounded height of the cell.
-  const limit = breaks === 'wrap' ? cellH + Math.max(1, cs) : Infinity;
-  const exact = (slot: StackedSlot) => slot.font.size * PT_TO_PX * SLOT_EM * cs;
+  // Unrounded, so that a zoom level never changes the columns; half a
+  // pixel of slack for the rounded height of the cell.
+  const limit = breaks === 'wrap' ? cellH + 0.5 : Infinity;
+  const exact = (slot: StackedSlot) => slot.font.size * PT_TO_PX * slot.em * cs;
   let start = 0;
   while (start <= slots.length) {
     let end = start;
@@ -131,20 +143,32 @@ export function layoutStackedText(
 }
 
 function slotHeight(slot: StackedSlot, cs: number): number {
-  return vMetricPx(slot.font.size, cs, SLOT_EM);
+  return vMetricPx(slot.font.size, cs, slot.em);
 }
 
 /**
  * The slots of a value: one per code point, a combining mark included, as in
  * Excel; a variation selector stays with its character.
  */
-export function stackedSlots(slots: readonly StackedSlot[]): StackedSlot[] {
+export function stackedSlots(
+  ctx: CanvasRenderingContext2D, chars: readonly StackedChar[], cjkFallback?: CjkLang,
+): StackedSlot[] {
   const out: StackedSlot[] = [];
-  for (const slot of slots) {
+  // One font object per run.
+  const ems = new Map<CellFont, number>();
+  for (const { text, font } of chars) {
     const base = out.at(-1);
-    if (base && /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u.test(slot.text)) {
-      out[out.length - 1] = { text: base.text + slot.text, font: base.font };
-    } else out.push(slot);
+    if (base && /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u.test(text)) {
+      base.text += text;
+      continue;
+    }
+    let em = ems.get(font);
+    if (em === undefined) {
+      const box = cellFontBoxEm(ctx, font, cjkFallback);
+      em = box === undefined ? SLOT_EM_WITHOUT_BOX : box * SLOT_OF_FONT_BOX;
+      ems.set(font, em);
+    }
+    out.push({ text, font, em });
   }
   return out;
 }
@@ -202,7 +226,9 @@ export function drawStackedText(
           ctx.fillStyle = color ? hexToRgba(color) : '#000000';
         }
         const vertCapable = verticalTrLongMark(cp) && verticalVertGlyphReachable(ctx, cp);
-        drawStackedVerticalChar(ctx, slot.text, centerX, slotY, charH, vertCapable);
+        // The em box (the `top` baseline) in the middle of the slot.
+        const lead = Math.round((charH - vMetricPx(slot.font.size, cs)) / 2);
+        drawStackedVerticalChar(ctx, slot.text, centerX, slotY + lead, charH - lead * 2, vertCapable);
       }
       slotY += charH;
     }

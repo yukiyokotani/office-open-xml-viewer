@@ -16,7 +16,7 @@ const STACKED = [
   ['Left, middle', TEXT, { horizontal: 'left', vertical: 'center', wrapText: 1 }],
   ['Right, bottom', TEXT, { horizontal: 'right', vertical: 'bottom', wrapText: 1 }],
   ['Justified', TEXT, { horizontal: 'justify', vertical: 'top' }],
-  ['Tall', 'KILOWATT HOUR', { vertical: 'top', wrapText: 1 }],
+  ['Tall', 'KILOWATT AMPEREHOUR', { vertical: 'top', wrapText: 1 }],
   ['Rich text', { rich: [['KILO\n', { b: 1 }], ['WATT\nh']] }, { vertical: 'top', wrapText: 1 }],
 ];
 const ESCAPES = [
@@ -54,7 +54,7 @@ export default {
         border: { left: 'thin', right: 'thin', top: 'thin', bottom: 'thin' },
       });
     });
-    s.height(head + 1, 8 * ROW_PT);
+    s.height(head + 1, 14 * ROW_PT);
     const top = head + 3;
     s.set(`B${top}`, 'Escape', { font: 'captionBold' });
     s.set(`D${top}`, 'In the file', { font: 'captionBold' });
@@ -65,7 +65,7 @@ export default {
       s.set(`D${r}`, stored, { align: { vertical: 'top' } });
       s.set(`F${r}`, value, style ?? { align: { vertical: 'top' } });
     });
-    s.height(top + 1, 2 * ROW_PT);
+    s.height(top + 1, 3 * ROW_PT);
     return s.build();
   },
 };

@@ -7,7 +7,7 @@ import {
   type CjkLang, activeFontSet, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript,
   PT_TO_PX, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain,
   NON_CJK_SANS_FALLBACKS, createSymbolFaceOracle, type SymbolFaceOracle,
-  type SymbolFaceOracleCache,
+  type SymbolFaceOracleCache, canvasFontFaceBox,
 } from '@silurus/ooxml-core';
 import {
   quoteCssFontFamily, scopeServedFontFamilies,
@@ -165,6 +165,8 @@ function bindNormalFontState(
 interface CellFontMemo {
   readonly families: Map<string, string>;
   defaultDigit?: { readonly css: string; readonly advance: number };
+  /** {@link cellFontBoxEm} by CSS font. */
+  readonly boxes: Map<string, number | undefined>;
 }
 const cellFontMemoByContext = new WeakMap<object, CellFontMemo>();
 
@@ -178,7 +180,7 @@ export function bindXlsxCanvasFonts(
   fontSources?: XlsxLoadedFontSources,
   symbolFaces?: SymbolFaceOracleCache,
 ): void {
-  cellFontMemoByContext.set(ctx, { families: new Map() });
+  cellFontMemoByContext.set(ctx, { families: new Map(), boxes: new Map() });
   bindThemeCellFontState(ctx, worksheet);
   // Symbol-font codes are judged in this context's realm: by the workbook's
   // oracle, kept while the realm's faces are unchanged, or by one of this
@@ -679,6 +681,22 @@ export function cellFontFamilies(ctx: CanvasRenderingContext2D, font: CellFont, 
  *  (symbol-paint.ts): it keeps the authored face's size and line metrics but
  *  paints in {@link SYMBOL_UNICODE_FAMILIES}. Renderer-internal. */
 export type SymbolCellFont = CellFont & { readonly symbolUnicode?: true };
+
+/** Ascent and descent together, in em, of the face that `font` paints Latin
+ *  text with on this host (core `canvasFontFaceBox`), of the authored face for
+ *  converted symbol text; undefined when the engine reports none. */
+export function cellFontBoxEm(
+  ctx: CanvasRenderingContext2D, font: CellFont, cjkFallback?: CjkLang,
+): number | undefined {
+  const authored = (font as SymbolCellFont).symbolUnicode ? { ...font, symbolUnicode: undefined } : font;
+  const css = buildFont(ctx, authored, 1, cjkFallback, '', 1);
+  const boxes = cellFontMemoByContext.get(ctx)?.boxes;
+  if (boxes?.has(css)) return boxes.get(css);
+  const box = canvasFontFaceBox(ctx, css, ' ');
+  const em = box && box.ascent + box.descent;
+  boxes?.set(css, em);
+  return em;
+}
 
 /** The Unicode fallback face of converted symbol text: the sans class tail
  *  without the authored symbol family or its substitute (a symbol cmap would

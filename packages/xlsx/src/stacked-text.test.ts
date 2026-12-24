@@ -4,7 +4,8 @@ import type { CellValue, CellXf, Styles, Worksheet } from './types.js';
 
 // Stacked text (ECMA-376 §18.8.1 `textRotation="255"`) as Excel for Windows
 // prints it: control workbooks of issue #2984 exported to PDF, one cell per
-// case below. Letters are 15 px (11 pt), a slot 16 px and a column 18 px.
+// case below. Letters are 15 px (11 pt); a slot is 18 px high and a column 18 px
+// wide, 1.1 times the box of Arial, which the canvas below reports.
 
 interface Drawn { text: string; x: number; y: number; font: string }
 type Case = {
@@ -12,16 +13,23 @@ type Case = {
   /** Row height in points; absent: automatic. The column is 8 px a letter wide. */
   rowHeight?: number; charWidth?: number;
   merges?: Worksheet['mergeCells']; firstCol?: number; cellScale?: number;
+  /** Font box in em by family; null: the engine reports none. */
+  boxes?: Record<string, number> | null;
 };
 
 const font = { name: 'Arial', size: 11, bold: false, italic: false, underline: false, strike: false, color: null };
 
-function paint({ value, xf, rowHeight, charWidth, merges = [], firstCol = 1, cellScale }: Case) {
+function paint({ value, xf, rowHeight, charWidth, merges = [], firstCol = 1, cellScale, boxes = {} }: Case) {
   const drawn: Drawn[] = [];
   const noop = () => {};
   const ctx = new Proxy({
     canvas: { width: 600, height: 600 },
-    measureText: (text: string) => ({ width: [...text].length * 7 }),
+    measureText(this: { font: string }, text: string) {
+      const [, px, family] = /([\d.]+)px "?([^",]*)/u.exec(this.font) ?? [];
+      const box = boxes && (boxes[family!] ?? 1.117) * Number(px);
+      return { width: [...text].length * 7,
+        ...box && { fontBoundingBoxAscent: box * 0.8, fontBoundingBoxDescent: box * 0.2 } };
+    },
     fillText(this: { font: string }, text: string, x: number, y: number) {
       drawn.push({ text, x, y, font: this.font });
     },
@@ -56,7 +64,7 @@ function columns(of: Case): { text: string; x: number; y: number }[] {
   for (const letter of paint(of).drawn) byX.set(letter.x, [...byX.get(letter.x) ?? [], letter]);
   return [...byX].sort(([a], [b]) => a - b).map(([x, letters]) => ({
     text: letters.map((letter, i) => (i === 0 ? '' : '_'.repeat(
-      Math.round((letter.y - letters[i - 1]!.y) / 16) - 1)) + letter.text).join(''),
+      Math.round((letter.y - letters[i - 1]!.y) / 18) - 1)) + letter.text).join(''),
     x: x - HEADER_W, y: letters[0]!.y - HEADER_H,
   }));
 }
@@ -116,7 +124,7 @@ describe('columns of stacked text', () => {
 });
 
 describe('a stacked column taller than the cell', () => {
-  const at = (letters: number) => letters * 12; // 16 px a letter
+  const at = (letters: number) => letters * 13.5; // 18 px a letter
   it('breaks at spaces, dropping them, and splits a longer word or a number', () => {
     expect(texts({ value: 'ABC DEF GHI', rowHeight: at(4) })).toEqual(['GHI', 'DEF', 'ABC']);
     expect(texts({ value: 'AB CDEFGHIJ', rowHeight: at(4) })).toEqual(['GHIJ', 'CDEF', 'AB']);
@@ -133,14 +141,15 @@ describe('a stacked column taller than the cell', () => {
   });
 
   it.each([0.75, 0.9, 1.1, 1.25, 1.5, 2])('keeps its columns at zoom %d', (cellScale) => {
-    const letters = paint({ value: 'ABCDEFGHIJ', rowHeight: at(5), cellScale }).drawn;
+    const letters = paint({ value: 'ABCDEFGHIJ', rowHeight: at(5) + 1, cellScale }).drawn;
     expect(new Set(letters.slice(0, 5).map((letter) => letter.x)).size).toBe(1);
     expect(letters[5]!.x).toBeLessThan(letters[4]!.x);
   });
 });
 
 describe('alignment of stacked columns', () => {
-  // The column is 96 px wide and the row 112 px high.
+  // The column is 96 px wide and the row 112 px high. A letter is 2 px below the
+  // top of its slot, the em box in its middle.
   it.each([
     [null, [30, 48, 66]], ['left', [12, 30, 48]], ['center', [30, 48, 66]], ['right', [48, 66, 84]],
     ['justify', [12, 48, 84]], ['distributed', [12, 48, 84]], ['centerContinuous', [30, 48, 66]],
@@ -154,15 +163,15 @@ describe('alignment of stacked columns', () => {
   });
 
   it.each([
-    ['top', [2, 2, 2]], ['center', [32, 40, 24]], ['bottom', [62, 78, 46]],
-    ['justify', [2, 2, 2]], ['distributed', [32, 40, 24]],
+    ['top', [4, 4, 4]], ['center', [31, 40, 22]], ['bottom', [58, 76, 40]],
+    ['justify', [4, 4, 4]], ['distributed', [31, 40, 22]],
   ])('places each by its own height: %s', (alignV, expected) => {
     expect(columns({ value: T, rowHeight: TALL, xf: { alignV } as Partial<CellXf> }).map((c) => c.y)).toEqual(expected);
   });
 
   it('places an unwrapped value by its first line', () => {
     const y = (alignV: string) => columns({ value: 'ABCD\nE', rowHeight: TALL, xf: { alignV, wrapText: false } as Partial<CellXf> })[0]!.y;
-    expect(['top', 'center', 'bottom'].map(y)).toEqual([2, 24, 46]);
+    expect(['top', 'center', 'bottom'].map(y)).toEqual([4, 22, 40]);
   });
 
   it('takes the indent from the top or bottom edge', () => {
@@ -171,9 +180,9 @@ describe('alignment of stacked columns', () => {
       return [x, y];
     };
     // Three spaces of 7 px.
-    expect(at('left', 'top')).toEqual([12, 2 + 21]);
-    expect(at('right', 'top')).toEqual([84, 2 + 21]);
-    expect(at('left', 'bottom')).toEqual([12, 112 - 32 - 2 - 21]);
+    expect(at('left', 'top')).toEqual([12, 4 + 21]);
+    expect(at('right', 'top')).toEqual([84, 4 + 21]);
+    expect(at('left', 'bottom')).toEqual([12, 112 - 36 - 2 - 21 + 2]);
     expect(at('left', 'center')).toEqual([12, 40]);
   });
 
@@ -192,14 +201,15 @@ describe('stacked rich text', () => {
     const value = { type: 'text', text: 'AB\nC', runs: [run('A', 11), run('B\n', 22, name), run('C', 11)] } as CellValue;
     const { drawn } = paint({ value, rowHeight: TALL });
     expect(drawn.map((letter) => /(\d+)px/u.exec(letter.font)![1])).toEqual(['15', '29', '15']);
-    expect(drawn[1]!.y - drawn[0]!.y).toBe(16);
-    // Half of a 22 pt column of 35 px and half of an 11 pt one of 18 px.
-    expect(drawn[0]!.x - drawn[2]!.x).toBe(26.5);
+    // Slots of 18 and 36 px, their letters 2 and 4 px below the top.
+    expect(drawn[1]!.y - drawn[0]!.y).toBe(18 + 4 - 2);
+    // Half of a 22 pt column of 36 px and half of an 11 pt one of 18 px.
+    expect(drawn[0]!.x - drawn[2]!.x).toBe(27);
   });
 });
 
 describe('automatic height of a stacked cell', () => {
-  const letters = (of: Case) => (paint(of).rowHeight! * 4 / 3 - 4) / 16;
+  const letters = (of: Case) => (paint(of).rowHeight! * 4 / 3 - 4) / 18;
   it('stacks an unwrapped value in one column, its line feeds included', () => {
     expect(letters({ value: 'ABCD\nEFGH', xf: { wrapText: false } })).toBe(9);
   });
@@ -215,5 +225,36 @@ describe('automatic height of a stacked cell', () => {
 
   it('keeps one letter where the lines alone are too many', () => {
     expect(letters({ value: 'ABC\nDE\nF\nG\nH\nIJ' })).toBe(1);
+  });
+});
+
+describe('the slot of a stacked letter', () => {
+  const inFont = (name: string, boxes: Case['boxes'], text = 'ABCDEFGHIJKL') => {
+    const value = { type: 'text', text, runs: [{ text, font: { ...font, name } }] } as CellValue;
+    const pitch = (of: Case) => { const { drawn } = paint(of); return drawn[1]!.y - drawn[0]!.y; };
+    return {
+      letters: texts({ value, rowHeight: 90, boxes }).at(-1)!.length,
+      pitch: pitch({ value, rowHeight: 90, boxes }),
+      rowHeight: paint({ value, xf: { wrapText: false }, boxes }).rowHeight,
+    };
+  };
+  // Letters a column has in a row of 90 pt in Excel.
+  it.each([['Arial', 1.117, 6], ['Calibri', 1.221, 6], ['MS Gothic', 1, 7], ['Meiryo', 1.5, 4]])(
+    'follows the box of the font: %s', (name, box, letters) => {
+      const { pitch, rowHeight, ...of } = inFont(name, { [name]: box });
+      expect(of.letters).toBe(letters);
+      expect(pitch).toBe(Math.round(11 * 4 / 3 * 1.1 * box));
+      expect(rowHeight).toBeCloseTo((12 * pitch + 4) * 3 / 4, 1);
+    });
+
+  it('is a line of horizontal text where the engine reports no box', () => {
+    expect(inFont('Meiryo', null).pitch).toBe(18);
+  });
+
+  it('is as wide as high, a column taking the widest', () => {
+    const value = { type: 'text', text: 'AB\nCD', runs: [
+      { text: 'AB\n', font: { ...font, name: 'Meiryo' } }, { text: 'CD', font }] } as CellValue;
+    const { drawn } = paint({ value, rowHeight: TALL, boxes: { Meiryo: 1.5 } });
+    expect(drawn[0]!.x - drawn[2]!.x).toBe((24 + 18) / 2);
   });
 });
