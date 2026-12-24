@@ -5,7 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { OoxmlError } from '@silurus/ooxml-core';
 import { buildOdtFixture } from '../odt-fixture.js';
 import { testOdtSource } from '../test-sources.js';
-import { materializeDocxDocument } from './node-facade.js';
+import { materializeDocxDocument, openDocxDocument } from './node-facade.js';
+import type { NodeCanvasFactory } from '../../../node/src/render.ts';
+import { loadSkiaForTests } from '../../../node/src/test-imports.ts';
+
+const skia = await loadSkiaForTests();
 
 type Run = { type: string; text?: string; fontSize?: number; bold?: boolean; fontFamily?: string };
 type Paragraph = { type: string; runs: Run[]; spaceBefore: number; spaceAfter: number; lineSpacing?: { value: number; rule: string } };
@@ -15,6 +19,23 @@ const open = async (bytes: Uint8Array) =>
   (await materializeDocxDocument(bytes, { odt: testOdtSource() })) as unknown as Model;
 
 describe('ODT through the DOCX Node session', () => {
+  it.skipIf(!skia)('lists the headings with the pages of the session', async () => {
+    const { Canvas, loadImage } = skia!;
+    const factory: NodeCanvasFactory = {
+      createCanvas: (w, h) => new Canvas(w, h) as unknown as ReturnType<NodeCanvasFactory['createCanvas']>,
+      loadImage: (async (data: Uint8Array) => loadImage(Buffer.from(data))) as unknown as NodeCanvasFactory['loadImage'],
+    };
+    const session = await openDocxDocument(buildOdtFixture({
+      automaticStyles: '<style:style style:name="P" style:family="paragraph"><style:paragraph-properties fo:break-before="page"/></style:style>',
+      body: '<text:h text:outline-level="1">First</text:h><text:p>text</text:p>'
+        + '<text:h text:style-name="P" text:outline-level="3">Second</text:h>',
+    }), { odt: testOdtSource(), factory });
+    expect((await session.getOutline()).map(({ level, text, pageIndex }) => [level, text, pageIndex]))
+      .toEqual([[1, 'First', 0], [3, 'Second', 1]]);
+    await session.close();
+    await expect(session.getOutline()).rejects.toThrow('closed');
+  });
+
   it('maps paragraphs, spans, collapsed white space and page geometry', async () => {
     const model = await open(buildOdtFixture({
       styles: '<style:style style:name="Body" style:family="paragraph"><style:paragraph-properties fo:margin-top="6pt" fo:margin-bottom="10pt"/></style:style>'

@@ -117,11 +117,23 @@ describe('metafileTarget', () => {
     expect(metafileTarget(wide, { targetHeightPx: 300 })).toEqual({ width: 600, height: 300 });
   });
 
-  it('uses the stated size at 96 pixels per inch without a usable request', () => {
+  it('uses the stated size at 96 pixels per inch without a request', () => {
     expect(metafileTarget(wide)).toEqual({ width: 96, height: 48 });
+    expect(metafileTarget(wide, { targetWidthPx: undefined, targetHeightPx: undefined })).toEqual({ width: 96, height: 48 });
+  });
+
+  it('rejects a target size that is not a positive finite number', async () => {
     for (const value of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(metafileTarget(wide, { targetWidthPx: value, targetHeightPx: value })).toEqual({ width: 96, height: 48 });
-      expect(metafileTarget(wide, { targetWidthPx: value, targetHeightPx: 24 })).toEqual({ width: 48, height: 24 });
+      for (const [name, options] of [
+        ['targetWidthPx', { targetWidthPx: value, targetHeightPx: 24 }],
+        ['targetHeightPx', { targetHeightPx: value }],
+      ] as const) {
+        const error = new RangeError(`Invalid metafile ${name}: expected a positive finite number`);
+        expect(() => metafileTarget(wide, options)).toThrow(error);
+        await expect(renderMetafileToBitmap(wide, options)).rejects.toThrow(error);
+        // Other bytes stay null, as with the TIFF codec.
+        await expect(renderMetafileToBitmap(new Uint8Array(64), options)).resolves.toBeNull();
+      }
     }
   });
 

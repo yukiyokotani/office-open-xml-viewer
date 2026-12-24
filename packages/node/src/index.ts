@@ -13,6 +13,7 @@ export {
   materializeDocxDocument,
   openDocxDocument,
   type DocxDocumentSession,
+  type DocxOutlineEntry,
   type DocxPageRenderOptions,
   type DocxPictureSession,
   type DocxRenderedPage,

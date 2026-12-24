@@ -397,9 +397,10 @@ export function workerRecyclingPool<W extends WorkerLike>(key: string, create: (
 
 /**
  * Terminate every idle worker and forget every pool, so the next load starts
- * a worker and waits for no reset in flight. For tests, whose fake workers
- * outlive one case, and for hosts that want the memory back. A reset still in
- * flight completes into a forgotten pool and ends with its idle timeout.
+ * a worker and waits for no reset in flight. For the library's own tests,
+ * whose fake workers outlive one case; no public entry exports it. A reset
+ * still in flight completes into a forgotten pool and ends with its idle
+ * timeout.
  */
 export function resetWorkerRecycling(): void {
   for (const entry of [...idleWorkers]) entry.evict();

@@ -324,7 +324,7 @@ impl DocxTools {
     }
 
     #[tool(
-        description = "Return the heading outline of the document. Each entry has the body index, outlineLevel (0-8), styleId, and visible text. Levels come from the parser's resolved `outlineLevel` (style chain + direct pPr) — useful for building TOCs without parsing styleId strings"
+        description = "Return the heading outline of the document. Each entry has the body index, outlineLevel (0-8), styleId, and visible text. Levels come from the parser's resolved `outlineLevel` (style chain + direct pPr) — useful for building TOCs without parsing styleId strings. `getOutline()` of the npm package counts the same levels 1-9"
     )]
     pub fn docx_get_outline(Parameters(p): Parameters<DocxPathParam>) -> String {
         let doc = match document(&p.path) {
