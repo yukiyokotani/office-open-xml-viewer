@@ -174,10 +174,14 @@ export interface DocxDocumentSession
  */
 export function openDocxDocument(
   buffer: ArrayBuffer | Uint8Array,
+  options: OpenDocxDocumentOptions,
+): Promise<DocxDocumentSession>;
+export function openDocxDocument(
+  buffer: ArrayBuffer | Uint8Array,
   options?: OoxmlNodeSessionOptions & Pick<OpenDocxDocumentOptions, 'legacyDoc' | 'odt'> & { factory?: undefined },
 ): Promise<DocxPictureSession>;
-// The rendering signature stays last, so `Parameters` and `ReturnType` of
-// openDocxDocument keep describing it for existing wrappers.
+// The rendering signature stands first, so a `factory` or options typed `any`
+// choose it, and again last, where `Parameters` and `ReturnType` read it.
 export function openDocxDocument(
   buffer: ArrayBuffer | Uint8Array,
   options: OpenDocxDocumentOptions,

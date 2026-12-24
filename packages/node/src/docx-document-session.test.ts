@@ -157,12 +157,18 @@ describe('Node bounded DOCX document session', () => {
     expectTypeOf<Parameters<typeof openDocxDocument>[1]>().toEqualTypeOf<OpenDocxDocumentOptions>();
     expectTypeOf<ReturnType<typeof openDocxDocument>>().toEqualTypeOf<Promise<DocxDocumentSession>>();
     const math = {} as MathRenderer;
+    const any = undefined as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const withAnyFactory = { factory: any };
     // Never called: the checks are on the overloads chosen per call shape.
     const shapes = async () => {
       expectTypeOf(await openDocxDocument(bytes)).toEqualTypeOf<DocxPictureSession>();
       expectTypeOf(await openDocxDocument(bytes, { factory: undefined })).toEqualTypeOf<DocxPictureSession>();
       expectTypeOf(await openDocxDocument(bytes, { factory })).toEqualTypeOf<DocxDocumentSession>();
       expectTypeOf(await openDocxDocument(bytes, { factory, math, currentDate: 0 })).toEqualTypeOf<DocxDocumentSession>();
+      // Untyped canvas backends and options keep the rendering session.
+      expectTypeOf(await openDocxDocument(bytes, { factory: any })).toEqualTypeOf<DocxDocumentSession>();
+      expectTypeOf(await openDocxDocument(bytes, withAnyFactory)).toEqualTypeOf<DocxDocumentSession>();
+      expectTypeOf(await openDocxDocument(bytes, any)).toEqualTypeOf<DocxDocumentSession>();
       // Options that a session without pages reads.
       expectTypeOf(await openDocxDocument(bytes, {
         password: '', regionalFormat: 'en-US', signal: undefined, legacyDoc: undefined, odt: undefined,
