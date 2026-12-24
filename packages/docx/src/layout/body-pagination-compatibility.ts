@@ -1122,3 +1122,27 @@ export const WORD_SECTION_START_DISPLAYED_PARITY = defineCompatibilityRule({
   },
   description: 'ECMA-376 §17.18.77 (oddPage, evenPage) and §17.6.12 (pgNumType start) do not say whether page parity is physical or displayed, nor what happens to a restart number of the wrong parity. Word decides from displayed numbers. Let prev be the displayed number of the last page before the section and N its first displayed number (the start attribute, else prev + 1). For oddPage and evenPage a wrong-parity N is raised by one (start 2 under oddPage shows 3; start 1 under evenPage shows 2), with or without facing pages. With evenAndOddHeaders or mirrorMargins, a nextPage, oddPage or evenPage section whose N has the parity of prev gets an empty page before it (no header, footer, body or notes) that takes no displayed number: 1 then start 1 or 3 pads, start 2 or none does not; after 1, 2 the outcomes reverse; first page 0 then 1 never pads; titlePg and missing header stories change nothing; mirrorMargins alone pads like evenAndOddHeaders. Without facing pages an explicit restart under oddPage or evenPage only renumbers (1 then oddPage start 2 shows 1 / 3 4), and nextPage never pads. When the section continues numbering and prev + 1 has the wrong parity, an empty page takes the skipped number whether or not facing pages are on: the docx-023-breaks public specimen, Windows and Mac Word PDFs, leaves page 5 empty before an evenPage section after page 4, then an oddPage section after page 6 starts on 7. continuous and nextColumn sections never pad, even on a forced page advance. Mirror margins themselves keep following physical pages. Evidence: 31 Windows Word 16.0.20625 PDF controls for #2545 varying one parameter at a time (section type, start number, first-section start, evenAndOddHeaders, mirrorMargins, titlePg, header stories), and the docx-023-breaks specimen. Library choices, unverified: NUMPAGES keeps counting the empty pages (physical count) and SECTIONPAGES keeps its cached result.',
 });
+
+export const WORD_NEXT_COLUMN_SECTION_UNBALANCED = defineCompatibilityRule({
+  id: 'word-next-column-section-unbalanced',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'next-column-then-continuous',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §17.18.77 balances the columns of the section above a continuous section start; it does not say how a nextColumn section is balanced that starts beside the section before it and so holds only the columns left on the page. Word does not balance it there: it fills those columns in turn. Evidence: Word PDF exports in compatibility modes 14 and 15, three columns, a four-line section in the first and a nine-line nextColumn section after it, then a one-column continuous section: nine lines in the second column, none in the third. A nextColumn section that runs over to a later page holds all its columns there and is balanced as any other. Only equal column widths were measured.',
+});
+
+export const WORD_BALANCE_BESIDE_NOTES = defineCompatibilityRule({
+  id: 'word-balance-beside-notes',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'columns-balanced-beside-notes',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §17.18.77 balances the columns of the section above a continuous section start; it does not say what the footnotes of the page do to the balance. Word balances each section on its own body content: notes of the section itself, of another section of the page or of a later one do not change the height it aims at, and only bound the bottom of a column. Evidence: Word PDF exports of 8 documents with 22 cases each (compatibility modes 14 and 15, two and three columns, one-line and longer paragraphs; notes in the first or the last column, one or several, long ones, in the section itself or a later one, several such sections on a page).',
+});

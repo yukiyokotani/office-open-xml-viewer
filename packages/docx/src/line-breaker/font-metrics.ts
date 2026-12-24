@@ -3,7 +3,7 @@ import { localFontMetricShare, normalizeFontMetricFamily } from '@silurus/ooxml-
 import { officeFarEastMeasuredBox } from '@silurus/ooxml-core/internal/office-auto-line';
 import type { FontResolution } from '../layout/font-service.js';
 import { EAST_ASIAN_RE, type TextLayoutService } from '../layout/text.js';
-import { libreOfficeLineBox, WORD_MISSING_GLYPH_LINE, type LibreOfficeLineBoxOptions } from '../layout/line-compatibility.js';
+import { libreOfficeLineBox, LIBRARY_ABSENT_FAR_EAST_FACE_LINE, WORD_FAR_EAST_SINGLE_LINE_FACTOR, WORD_MISSING_GLYPH_LINE, type LibreOfficeLineBoxOptions } from '../layout/line-compatibility.js';
 
 /** How a face's tables become a line box: Word's projection (OOXML), the
  * plain hhea box of a producer's grid-snapped lines (`plainLineBoxes`), or
@@ -186,6 +186,33 @@ export function measuredMetricForAuthoredClass<T extends Readonly<Pick<ResolvedF
   } : { ...metric, farEastCodePage: false }) as T;
   if (Object.isFrozen(metric)) cache.set(metric, projected);
   return projected;
+}
+
+const absentFarEastLines = new WeakMap<object, ResolvedFontMetric>();
+
+/** LIBRARY_ABSENT_FAR_EAST_FACE_LINE: 1.3 em, placed on the box of the face that
+ * paints instead (`metric`) with the same room above and below it. The line
+ * is the absent face's, so it does not depend on which characters of a span
+ * the painting face draws. The box of a parsed face is its line without the
+ * Far East factor, which is on its sides already. */
+function absentFarEastLine(metric: ResolvedFontMetric): ResolvedFontMetric {
+  void LIBRARY_ABSENT_FAR_EAST_FACE_LINE;
+  const retained = absentFarEastLines.get(metric);
+  if (retained) return retained;
+  const box = metric.farEastCodePage && metric.otherClassLine ? metric.otherClassLine : metric;
+  const ascent = metric.normalAscentRatio ?? box.designAscentRatio ?? 0;
+  const descent = metric.normalDescentRatio ?? box.designDescentRatio ?? 0;
+  const room = (WORD_FAR_EAST_SINGLE_LINE_FACTOR - ascent - descent) / 2;
+  const line = Object.freeze({
+    ...metric,
+    farEastCodePage: true,
+    lineHeightRatio: WORD_FAR_EAST_SINGLE_LINE_FACTOR,
+    ...(metric.eastAsianLineHeightRatio === undefined ? {} : { eastAsianLineHeightRatio: WORD_FAR_EAST_SINGLE_LINE_FACTOR }),
+    designAscentRatio: ascent + room,
+    designDescentRatio: descent + room,
+  });
+  if (Object.isFrozen(metric)) absentFarEastLines.set(metric, line);
+  return line;
 }
 
 /** Vertical admission shared by ordinary text and numbering markers. Resource
@@ -375,6 +402,9 @@ export function selectResourceMetric(
     // absent authored one; it lends geometry only to clusters that face draws
     // (or, for a paragraph mark that draws nothing, to the face it selects).
     const metric = selected.routeLineMetric;
+    if (metric && (selected.absentFarEast || (selected.absentFarEast === false && EAST_ASIAN_RE.test(probeText)))) {
+      return absentFarEastLine(metric);
+    }
     return metric && metricCoversText(metric, probeText, selected.route, paintsGlyphs, selected.authoredFarEast === true)
       ? measuredMetricForAuthoredClass(metric, selected.authoredFarEast === true) : undefined;
   }
@@ -386,6 +416,12 @@ export function selectResourceMetric(
     && selected.source !== 'substitute' && selected.source !== 'source'
     && selected.source !== 'css') return undefined;
   const candidates = index.get(resolutionMetricKey(selected)) ?? [];
+  // A substitute stands in for an absent face, as a native fallback does. Any
+  // subset of the served family gives the box.
+  if (selected.source === 'substitute' && selected.authoredFarEast && selected.resourceIdentity !== undefined) {
+    const served = candidates.find((metric) => metric.sourceIdentity === selected.resourceIdentity);
+    if (served) return absentFarEastLine(served);
+  }
   let first: ResolvedFontMetric | undefined;
   for (const metric of candidates) {
     if (!metricMatchesSelectedFont(metric, selected, probeText, paintsGlyphs)) continue;
@@ -405,7 +441,9 @@ export function selectResourceMetric(
   }
   const metric = measuredMetricForAuthoredClass(withoutProjectionInputs(first, !normalLineAgrees, !wordBoxAgrees),
     selected.authoredFarEast === true);
-  return selected.source === 'substitute' ? metricInAuthoredClass(metric, selected.authoredFarEast === true) : metric;
+  if (selected.source !== 'substitute') return metric;
+  return EAST_ASIAN_RE.test(probeText) ? absentFarEastLine(metric)
+    : metricInAuthoredClass(metric, selected.authoredFarEast === true);
 }
 
 const authoredClassLines = [new WeakMap<object, ResolvedFontMetric>(), new WeakMap<object, ResolvedFontMetric>()];

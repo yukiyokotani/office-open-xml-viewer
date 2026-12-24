@@ -38,14 +38,14 @@ import type { DocxDocumentModel } from './types.js';
  *    first available face with the same Canvas box ({@link admitDocxNativeRouteLines}),
  *    so main-thread and worker layout resolve one table and paginate alike.
  *
- * Every identified named face is measured alike, whatever its name. A CSS
+ * Every identified face is measured alike, whatever its name. A CSS
  * normal line shows no OS/2 code pages, so the Office line class comes from
  * the document's record of the measured family at selection
  * (line-breaker/font-metrics.ts measuredMetricForAuthoredClass). An authored
  * family the document has no record for takes the class of the installed face
  * itself, by what it draws (WORD_UNRECORDED_FACE_LINE_CLASS); a fallback that
- * paints in its place does not. A generic keyword (an unnamed face) cannot be
- * identified and keeps its Canvas box.
+ * paints in its place does not. A generic keyword is measured as a family of
+ * its own: a list of absent families ends there, and its face has leading too.
  */
 
 /** A native list to measure. `unrecordedFamily`: the document displays text
@@ -60,7 +60,7 @@ export interface DocxNativeRouteLine extends NativeRouteNormalLine {
   readonly farEast?: true;
 }
 
-const admitEveryNamedPrimary = (): boolean => true;
+const admitEveryPrimary = (): boolean => true;
 
 const ENUMERATION_HAN_PROBE = '漢';
 /** One text per route variant a resolution can select: Latin, Han (regional
@@ -338,7 +338,7 @@ export async function measureDocxNativeRouteLines(
   let lines: (DocxNativeRouteLine | null)[] = requests.map(() => null);
   try {
     if (requests.length > 0 && owner.body) {
-      lines = measureNativeRouteNormalLines(requests, owner, admitEveryNamedPrimary)
+      lines = measureNativeRouteNormalLines(requests, owner, admitEveryPrimary)
         .map((line, index) => classedLine(line, requests[index]!));
     }
   } catch { /* Declined: Canvas boxes remain. */ }

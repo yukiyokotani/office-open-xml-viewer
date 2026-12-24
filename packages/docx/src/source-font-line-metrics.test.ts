@@ -139,8 +139,6 @@ describe('served font line metrics', () => {
       faces: [{ family: 'Ooxml Fixture Gap', url: 'https://app.example/gap.ttf' }],
       substitutions: [{ for: 'Authored Missing', use: 'Ooxml Fixture Gap' }],
     })];
-    const farEast = wordOpenTypeAutoLineRatios({ ...tables, farEastCodePage: true })!;
-    expect(farEast.lineHeightRatio).not.toBeCloseTo(word.lineHeightRatio, 3);
     // The parser keeps the font table records on the internal model.
     const lineFor = (record: { fontFamilyCharsets?: Record<string, string>; fontFamilyCodePages?: Record<string, string> }) => {
       const doc = { ...model('Authored Missing'), ...record } as DocxDocumentModel;
@@ -150,12 +148,13 @@ describe('served font line metrics', () => {
       const [line] = layoutLines(ctx, segments, 400, 0, 1);
       return (line!.ascent + line!.descent) / 10;
     };
-    // SHIFTJIS_CHARSET (w:charset 80): the authored face is Far East, so the
-    // substitute's own non-Far-East tables are read in the Far East class.
-    expect(lineFor({ fontFamilyCharsets: { 'Authored Missing': '80' } })).toBeCloseTo(farEast.lineHeightRatio, 6);
+    // SHIFTJIS_CHARSET (w:charset 80): the authored face is Far East and
+    // absent, so its line is 1.3 em whatever the substitute's tables
+    // (LIBRARY_ABSENT_FAR_EAST_FACE_LINE).
+    expect(lineFor({ fontFamilyCharsets: { 'Authored Missing': '80' } })).toBeCloseTo(1.3, 6);
     // w:sig@csb0 bit 17 says the same; the substitute's own class is kept
     // when the document records the authored face outside the class.
-    expect(lineFor({ fontFamilyCodePages: { 'Authored Missing': '00020000' } })).toBeCloseTo(farEast.lineHeightRatio, 6);
+    expect(lineFor({ fontFamilyCodePages: { 'Authored Missing': '00020000' } })).toBeCloseTo(1.3, 6);
     expect(lineFor({ fontFamilyCharsets: { 'Authored Missing': '00' } })).toBeCloseTo(word.lineHeightRatio, 6);
   });
 
