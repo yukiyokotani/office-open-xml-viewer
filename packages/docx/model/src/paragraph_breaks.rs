@@ -1,6 +1,6 @@
 //! Shared paragraph hard-break normalization policy. Authoritative page and
 //! column breaks become body-level pieces; rendered-page cache hints are
-//! removed. Whitespace and line-break-only chunks are not visible paragraphs.
+//! removed. A chunk in which nothing is drawn is not a visible paragraph.
 //! Leading empty chunks are omitted, while trailing hard breaks are retained
 //! and marked as belonging to the source paragraph. splitPgBreakAndParaMark
 //! additionally retains the final paragraph mark after a terminal page break;
@@ -226,13 +226,25 @@ pub fn visit_para_on_page_breaks<E>(
         }
     }
 
+    // Of blank text, a line to fill in (an underlined tab or no-break space, a
+    // tab with a leader) and a ruby are drawn.
+    let tab_leader = para.tab_stops.iter().any(|stop| stop.leader != "none");
     let has_visible = |runs: &[DocRun]| {
-        runs.iter().any(|run| {
-            matches!(run, DocRun::Text(text) if !text.text.trim().is_empty())
-                || matches!(
-                    run,
-                    DocRun::Field(_) | DocRun::Image(_) | DocRun::Chart(_) | DocRun::Shape(_)
-                )
+        runs.iter().any(|run| match run {
+            DocRun::Text(text) => {
+                !text.text.trim().is_empty()
+                    || text.ruby.is_some()
+                    || (text.underline && text.text.contains(['\t', '\u{a0}']))
+                    || (tab_leader && text.text.contains('\t'))
+            }
+            DocRun::PTab { leader, .. } => leader != "none",
+            DocRun::Field(_)
+            | DocRun::Image(_)
+            | DocRun::UnavailableDrawing(_)
+            | DocRun::Chart(_)
+            | DocRun::Shape(_)
+            | DocRun::Math { .. } => true,
+            DocRun::AnchorHost(_) | DocRun::Break { .. } => false,
         })
     };
     let mut retained_chunks = chunks.len();

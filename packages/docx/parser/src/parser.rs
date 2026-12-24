@@ -32219,6 +32219,95 @@ mod column_tests {
         assert!(matches!(body[2], BodyElement::Paragraph(_)));
     }
 
+    /// What is drawn beside a page or column break (§17.3.3.1) stays, also
+    /// where no letter stands with it, and blank runs alone still do not make
+    /// a paragraph.
+    #[test]
+    fn a_chunk_beside_a_break_stays_where_something_is_drawn_in_it() {
+        const MATH: &str = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
+        const DRAWING: &str = r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="900000" cy="400000"/><wp:docPr id="1" name="c"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="missing"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#;
+        let run = |properties: &str, content: &str| {
+            format!("<w:r><w:rPr>{properties}</w:rPr>{content}</w:r>")
+        };
+        let ptab = |leader: &str| {
+            run(
+                "",
+                &format!(
+                    r#"<w:ptab w:alignment="right" w:relativeTo="margin" w:leader="{leader}"/>"#
+                ),
+            )
+        };
+        let underline = r#"<w:u w:val="single"/>"#;
+        let leader = r#"<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="4000"/></w:tabs>"#;
+        let cases = [
+            ("inline equation", "", MATH.to_string(), true),
+            (
+                "display equation",
+                "",
+                format!(
+                    r#"<m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{MATH}</m:oMathPara>"#
+                ),
+                true,
+            ),
+            ("chart without its part", "", DRAWING.to_string(), true),
+            ("underlined tab", "", run(underline, "<w:tab/>"), true),
+            (
+                "underlined no-break space",
+                "",
+                run(underline, "<w:t>\u{a0}</w:t>"),
+                true,
+            ),
+            ("tab with a leader", leader, run("", "<w:tab/>"), true),
+            ("absolute tab with a leader", "", ptab("dot"), true),
+            (
+                "ruby on a space",
+                "",
+                run(
+                    "",
+                    r#"<w:ruby><w:rubyPr><w:hps w:val="10"/></w:rubyPr><w:rt><w:r><w:t>r</w:t></w:r></w:rt><w:rubyBase><w:r><w:t xml:space="preserve"> </w:t></w:r></w:rubyBase></w:ruby>"#,
+                ),
+                true,
+            ),
+            ("tab", "", run("", "<w:tab/>"), false),
+            ("absolute tab", "", ptab("none"), false),
+            (
+                "space",
+                "",
+                run(underline, r#"<w:t xml:space="preserve"> </w:t>"#),
+                false,
+            ),
+            ("line break", "", run("", "<w:br/>"), false),
+        ];
+        for (name, properties, content, stays) in cases {
+            for kind in ["page", "column"] {
+                let hard_break = format!(r#"<w:r><w:br w:type="{kind}"/></w:r>"#);
+                let shape = |inner: String| -> String {
+                    body_from(&format!("<w:p><w:pPr>{properties}</w:pPr>{inner}</w:p>"))
+                        .iter()
+                        .map(|element| match element {
+                            BodyElement::Paragraph(paragraph) if paragraph.runs.is_empty() => '-',
+                            BodyElement::Paragraph(_) => 'P',
+                            _ => '|',
+                        })
+                        .collect()
+                };
+                let text = "<w:r><w:t>text</w:t></w:r>";
+                let before = shape(format!("{content}{hard_break}{text}"));
+                assert_eq!(
+                    before,
+                    if stays { "P|P" } else { "|P" },
+                    "{name} before a {kind} break"
+                );
+                let after = shape(format!("{text}{hard_break}{content}"));
+                assert_eq!(
+                    after,
+                    if stays { "P|P" } else { "P|" },
+                    "{name} after a {kind} break"
+                );
+            }
+        }
+    }
+
     /// A plain leading column break preserves its own font for the depth
     /// of the outgoing column and keeps the following text in its own piece.
     #[test]

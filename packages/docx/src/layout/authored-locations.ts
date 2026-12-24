@@ -31,7 +31,7 @@ import type { DeepReadonly, DocumentLayout, SourceRef } from './types.js';
 interface Item {
   readonly content: string;
   /** Whether both views have it if the final view has. The parser drops the
-   * others where only they stand before or after a break
+   * others where nothing is drawn before or after a break
    * (`visit_para_on_page_breaks`), and joined paragraphs have one end. */
   readonly inBoth: boolean;
   readonly source: SourceRef;
