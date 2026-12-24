@@ -54,6 +54,9 @@ export interface VerticalGlyphMeasurementService {
      * converted characters are not East Asian text although UAX #50 stands
      * them upright (WORD_VERTICAL_LINE_CENTRED_BOX). */
     turned?: boolean;
+    /** The middle of the turned text's line box above its baseline, where
+     * another face than the one that paints it sets that box. */
+    turnedCenterPt?: number;
   }>): readonly Readonly<{
     range: Readonly<{ start: number; end: number }>;
     text: string;

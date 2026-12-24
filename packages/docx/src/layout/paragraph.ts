@@ -6,7 +6,7 @@ import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-c
 import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
 import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx, rubyUsesVerticalLine } from '../line-breaker/ruby-cell.js';
 import { verticalGlyphFlow } from '../line-breaker/segment-builder.js';
-import { symbolTextTurns } from '../line-breaker/vertical-text.js';
+import { symbolTextCenterPt, symbolTextTurns } from '../line-breaker/vertical-text.js';
 import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
 import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import {
@@ -4542,6 +4542,7 @@ function textPlanSegment(
   const verticalCells = segment.verticalRun && verticalGlyphMeasurement
     ? verticalGlyphMeasurement.planRun({
         turned: symbolTextTurns(segment.symbolFontText, segment.text),
+        turnedCenterPt: symbolTextCenterPt(segment, projected.fontSizePt),
         text: segment.text,
         font: canvasFontString(
           projected.fontRoute,
@@ -4567,6 +4568,7 @@ function textPlanSegment(
     && condensedSpacingMayFloor(segment, characterGrid, 1)) {
     const planned = verticalGlyphMeasurement.planRun({
       turned: symbolTextTurns(segment.symbolFontText, segment.text),
+      turnedCenterPt: symbolTextCenterPt(segment, projected.fontSizePt),
       text: segment.text,
       font: canvasFontString(
         projected.fontRoute,

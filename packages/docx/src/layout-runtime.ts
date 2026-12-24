@@ -347,6 +347,7 @@ export function createLayoutServices(
             input.characterGridDeltaPt,
             input.characterAdjustmentPt,
             input.turned,
+            input.turnedCenterPt,
           );
         } finally {
           if (previousLang !== undefined) restoreCanvasLanguage(canvasContext, previousLang);

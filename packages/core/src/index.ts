@@ -260,6 +260,7 @@ export {
   WINGDINGS_MAP,
   symbolFontToUnicode,
   isSymbolFontFamily,
+  convertedSymbolLineBox,
   symbolTextToUnicodeSegments,
   symbolFontKey,
   type SymbolFontKey,

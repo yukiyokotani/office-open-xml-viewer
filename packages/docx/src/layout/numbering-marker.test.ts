@@ -114,6 +114,17 @@ describe('resolveNumberingMarkerGeometry', () => {
     return { geometry, requests };
   };
 
+  it('gives a converted marker the line box of its symbol font', () => {
+    const box = symbolMarker('\uF0B7', []).geometry.lineBox!;
+    expect(box.ascentPt).toBeCloseTo(12 * 2059 / 2048, 6);
+    expect(box.descentPt).toBeCloseTo(12 * 450 / 2048, 6);
+    expect(box.intendedSinglePt).toBeCloseTo(12 * 2509 / 2048, 6);
+    // A code the host's symbol-encoded face draws is measured in that face,
+    // and so is one that converts although the face draws others.
+    expect(symbolMarker('\uF0B7', ['\uF0B7']).geometry.lineBox).toMatchObject({ ascentPt: 8, descentPt: 2 });
+    expect(symbolMarker('\uF0B7', ['\uF06C']).geometry.lineBox).toMatchObject({ ascentPt: 8, descentPt: 2 });
+  });
+
   it('keeps a marker code its font draws, in the symbol slots', () => {
     const { geometry, requests } = symbolMarker('', ['']);
     expect(geometry.markerText).toBe('');
