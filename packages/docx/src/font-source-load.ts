@@ -35,7 +35,7 @@ import type { DocxSourceFonts } from './source-font-metrics.js';
 
 // The demand plan travels with the session: the main thread imports both
 // together, and only when sources are configured.
-export { completeDocxFontPresence, docxFontFamilyPlan } from './font-demand-plan.js';
+export { completeDocxFontPresence, docxFontDemandCandidates, docxFontFamilyPlan } from './font-demand-plan.js';
 import { emphasisGlyph } from './layout/paragraph.js';
 import { isNoteSeparatorMarkerRun } from './layout/selected-note-separators.js';
 import { LAYOUT_SYNTHESIZED_SCALARS } from './line-layout.js';
