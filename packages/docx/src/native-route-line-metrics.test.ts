@@ -284,9 +284,13 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
       expect(line(metric, '\u6f22')?.lineHeightRatio).toBe(1.3);
       expect(line(metric, '')?.lineHeightRatio).toBeCloseTo(metric.lineHeightRatio!, 12);
     }
-    // An alternate name is the same font: it is installed, not absent.
-    expect(line(tall, '', { ...recorded, alternateNames: { 'missing face': ['Painting Face'] } })?.lineHeightRatio)
+    // An alternate name is the same font: it is installed, not absent. Its own
+    // record gives the class; the parser hands it that of the font it names
+    // where it has none.
+    const alternateNames = { 'missing face': ['Painting Face'] };
+    expect(line(tall, '', { farEastFamilies: ['Missing Face', 'Painting Face'], alternateNames })?.lineHeightRatio)
       .toBeCloseTo(1.3 * 1.448, 12);
+    expect(line(tall, '', { ...recorded, alternateNames })?.lineHeightRatio).toBeCloseTo(1.448, 12);
   });
 
   it('applies the multiplier of a code-page record only to the native family that actually paints', () => {

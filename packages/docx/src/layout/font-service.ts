@@ -379,7 +379,9 @@ export function createFontResolver(
       // The route's first available face paints (the installed authored face
       // itself, or a fallback); its measured normal line, when one was
       // admitted for this exact list, describes it.
-      // w:sig and w:charset describe one face. A native fallback may
+      // w:sig and w:charset describe one face, so the record of the face that
+      // paints decides. An alternate name without one carries that of the font
+      // that names it (the parsers). A native fallback may
       // have its own record or none. The missing face's 1.3 multiplier is
       // never applied to its replacement's box, which can cost an entire grid
       // cell; the line of an absent Far East face is its own rule.
@@ -392,7 +394,7 @@ export function createFontResolver(
         ...(installedFamily ? { installedFamily: true as const } : {}),
         ...(routeLineMetric ? { routeLineMetric } : {}),
         ...(routeLineMetric?.drawnFarEast
-          || farEastFamilySet.has(standsIn ? painting : normalizeFamily(authored)) ? { authoredFarEast: true as const } : {}),
+          || farEastFamilySet.has(painting) ? { authoredFarEast: true as const } : {}),
         requestedFamily,
         resolvedFamily: authored,
         route,
