@@ -251,20 +251,23 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
     this.onEmpty();
   }
 
-  async acquire(): Promise<WorkerLease<W>> {
+  /** `checkpoint` throws once the load was cancelled. It runs right before a
+   *  worker is taken or started, so a cancelled load costs neither. */
+  async acquire(checkpoint?: () => void): Promise<WorkerLease<W>> {
     // While an acquisition is pending the pool stays registered, so a reset
     // finishing meanwhile cannot drop it and strand the worker it then keeps
     // idle; a worker constructor that throws still lets the pool be forgotten.
     this.acquiring += 1;
     try {
-      return await this.acquireNow();
+      return await this.acquireNow(checkpoint);
     } finally {
       this.acquiring -= 1;
       this.checkEmpty();
     }
   }
 
-  private async acquireNow(): Promise<WorkerLease<W>> {
+  private async acquireNow(checkpoint: (() => void) | undefined): Promise<WorkerLease<W>> {
+    checkpoint?.();
     let idle = this.takeIdle();
     if (!idle && this.recycling.size > 0) {
       // A reset takes milliseconds; starting a worker takes far longer.
@@ -274,6 +277,7 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
         new Promise<void>((resolve) => { timer = setTimeout(resolve, ACQUIRE_RECYCLE_WAIT_MS); }),
       ]);
       clearTimeout(timer);
+      checkpoint?.();
       idle = this.takeIdle();
     }
     return idle
@@ -393,9 +397,10 @@ export function workerRecyclingPool<W extends WorkerLike>(key: string, create: (
 
 /**
  * Terminate every idle worker and forget every pool, so the next load starts
- * a worker and waits for no reset in flight. For tests, whose fake workers
- * outlive one case, and for hosts that want the memory back. A reset still in
- * flight completes into a forgotten pool and ends with its idle timeout.
+ * a worker and waits for no reset in flight. For the library's own tests,
+ * whose fake workers outlive one case; no public entry exports it. A reset
+ * still in flight completes into a forgotten pool and ends with its idle
+ * timeout.
  */
 export function resetWorkerRecycling(): void {
   for (const entry of [...idleWorkers]) entry.evict();

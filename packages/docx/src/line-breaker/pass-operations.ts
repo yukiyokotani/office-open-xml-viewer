@@ -571,6 +571,8 @@ function openPhysicalLine(operationState: PassOperationState): void {
   if (breakerState.lines.length > 0) breakerState.physicalLineIndex += 1;
 }
 
+const isMarginAllocatedTab = (segment: LayoutSeg): boolean => 'isTab' in segment && segment.marginAllocation === true;
+
 /** Width between the paragraph's trailing indent and the text margin (zero
  * when a negative indent already reaches past the margin). */
 function marginExtensionWidth({ marginRightPx, maxWidth }: PassOperationState): number {
@@ -1444,7 +1446,7 @@ function settleLineMarks(operationState: PassOperationState): void {
   if (!(overflow > 0) || !(admittedPx > 0 || hangable)) return;
   const facts = onDemandLineFacts(currentLine, scale, characterGrid);
   const hanging = hangable && overflow > facts.capacity - (punctuationOverhangs ? facts.gaps / 2 : 0) + 1e-6 ? mark : undefined;
-  const takenPx = hanging ? overflow + spacePx - hanging.advancePx : hangable ? overflow : Math.min(admittedPx, overflow);
+  const takenPx = hanging ? overflow + spacePx - hanging.advancePx() : hangable ? overflow : Math.min(admittedPx, overflow);
   breakerState.currentWidth -= materializeOnDemandCompression(currentLine, takenPx, scale, characterGrid,
     hanging, punctuationOverhangs, 0, !mayHang).removedPx;
 }
@@ -1460,7 +1462,9 @@ function settleJustifiedShares(operationState: PassOperationState): boolean {
   const model = lineGapModel(currentLine.map((item) => gapSegment(operationState, item)), undefined, false);
   const { capacity, gaps } = onDemandLineFacts(currentLine, scale, characterGrid);
   const spaces = model.S - gaps;
-  const overflow = model.visibleWidthPx - availW();
+  // The band of a margin-allocated tab cell ends at the margin.
+  const overflow = model.visibleWidthPx - availW()
+    - (currentLine.some(isMarginAllocatedTab) ? breakerState.lineMarginExtension : 0);
   const admittedPx = Math.max(breakerState.justifiedCompressionPx, breakerState.punctuationCompressionPx);
   breakerState.justifiedCompressionPx = 0;
   if (!(overflow > 0)) return true;
@@ -1468,7 +1472,7 @@ function settleJustifiedShares(operationState: PassOperationState): boolean {
   const hangable = mark !== undefined && markMayHang(operationState, mark.segment,
     String.fromCodePoint(mark.segment.text.codePointAt(mark.end)!), () => mark.end, lastCharacterOf(mark.segment.text.slice(0, mark.end)), () => undefined);
   const hanging = hangable && overflow > wordJustifiedLineShrink({ spaces, marks: capacity - gaps, gaps }) + 1e-6 ? mark : undefined;
-  const taken = hanging ? overflow + spacePx - hanging.advancePx : hangable ? overflow : Math.min(admittedPx, overflow);
+  const taken = hanging ? overflow + spacePx - hanging.advancePx() : hangable ? overflow : Math.min(admittedPx, overflow);
   const { removedPx, spacesPx } = materializeOnDemandCompression(currentLine, taken, scale, characterGrid,
     hanging, true, wordJustifiedLineShrink({ spaces, marks: 0, gaps: 0 }), !hangable);
   breakerState.currentWidth -= removedPx;
@@ -1537,9 +1541,11 @@ export function performFlush(
   materializeLatinSpaceCompression();
   const settledShares = settleJustifiedShares(operationState);
   if (!settledShares && !performSettleMixedSpaces(operationState)) settleLineMarks(operationState);
-  const emBoxMetrics = sizeTabOnlyLine(operationState);
+  // Only widths are read of an intrinsic pass, not the box of its lines.
+  const sizesLines = operationState.widthPolicy !== 'intrinsic';
+  const emBoxMetrics = sizesLines ? sizeTabOnlyLine(operationState) : undefined;
   // WORD_TRAILING_BREAK_LINE_HEIGHT: a line that holds only its break.
-  if (breakerState.breakCharacter && breakerState.currentLine.length === 0 && breakerState.lineHeight === 0) {
+  if (sizesLines && breakerState.breakCharacter && breakerState.currentLine.length === 0 && breakerState.lineHeight === 0) {
     const character = breakerState.breakCharacter();
     const box = performTextSegmentBox(operationState, character);
     addLineMetrics(operationState, character, box.height, box.ascent, box.descent);
@@ -1774,7 +1780,7 @@ export function performFlush(
     ...(breakerState.lineTabExtension > 0
       ? { marginExtension: Math.max(0, breakerState.currentWidth + (breakerState.isFirst ? firstIndent : 0)
         - trailingSpaceSuffixWidth(breakerState.currentLine, operationState) - breakerState.lineMaxWidth) }
-      : breakerState.currentLine.some((segment) => 'isTab' in segment && segment.marginAllocation)
+      : breakerState.currentLine.some(isMarginAllocatedTab)
         ? { marginExtension: breakerState.lineMarginExtension } : {}),
     topY: wrapCtx ? breakerState.currentLineTopY : undefined,
     ...(breakerState.lineWrapAffected ? { wrapAffected: true as const } : {}),
@@ -2598,16 +2604,51 @@ export function performSegAdvance(operationState: PassOperationState, s: LayoutT
   return standaloneSnapAdvance(s, segNaturalAdvance(s));
 }
 
+/** The natural advances of the prefixes of one segment, which fitting, the
+ * punctuation rules and the split each ask for again. A line is fitted segment
+ * by segment, so one is remembered at a time; a pass owns it. */
+export interface PrefixAdvances {
+  segment: LayoutTextSeg | undefined;
+  /** The only input of a prefix's advance that a pass changes on a segment
+   * (its automatic gap is added to what is remembered). */
+  compressions: LayoutTextSeg['punctuationCompressions'];
+  readonly widths: Map<string, number>;
+}
+
+/** Resource bound: the prefixes of one segment remembered at a time. */
+const PREFIX_ADVANCE_LIMIT = 256;
+
 export function performStrNaturalAdvance(
   operationState: PassOperationState,
+  prefixes: PrefixAdvances,
   s: LayoutTextSeg,
   text: string,
   retainTrailingPunctuationCompression = false,
 ): number {
+  if (retainTrailingPunctuationCompression && text.length < s.text.length) {
+    return sliceNaturalAdvance(operationState, s, text, s.text.length - text.length);
+  }
+  if (prefixes.segment !== s || prefixes.compressions !== s.punctuationCompressions
+    || prefixes.widths.size >= PREFIX_ADVANCE_LIMIT) {
+    prefixes.segment = s;
+    prefixes.compressions = s.punctuationCompressions;
+    prefixes.widths.clear();
+  }
+  let width = prefixes.widths.get(text);
+  if (width === undefined) prefixes.widths.set(text, width = sliceNaturalAdvance(operationState, s, text, 0));
+  return width + (text.length > 0 ? leadingAutoSpacePx(operationState, s) : 0);
+}
+
+/** The natural advance of `text`, which starts at `from` in `s`, without the
+ * automatic gap before it. */
+function sliceNaturalAdvance(
+  operationState: PassOperationState,
+  s: LayoutTextSeg,
+  text: string,
+  from: number,
+): number {
   const { measurement, effectiveFontPx, verticalInkExtra, scale, characterGrid } = operationState;
 
-  const start = retainTrailingPunctuationCompression ? s.text.length - text.length : 0;
-  const from = Math.max(0, start);
   const measuredSegment = {
     ...s,
     text,
@@ -2624,10 +2665,9 @@ export function performStrNaturalAdvance(
   // crossing language ranges) reads them at its own run-context offset, so
   // its request is rebased to the slice. (Other segments, all text without
   // languages, measure as before languages.)
-  if (s.widthBalanceSpaceAdjustmentParts && start > 0 && s.textShapeRequest) {
-    measuredSegment.textShapeRequest = sliceTextShapeRequest(s.textShapeRequest, start, start + text.length);
+  if (s.widthBalanceSpaceAdjustmentParts && from > 0 && s.textShapeRequest) {
+    measuredSegment.textShapeRequest = sliceTextShapeRequest(s.textShapeRequest, from, from + text.length);
   }
-  const leading = start <= 0 && text.length > 0 ? leadingAutoSpacePx(operationState, s) : 0;
   if (s.textLayoutService && s.textShapeRequest) {
     const shaped = shapeNativeSourceRequest(s.textLayoutService, {
       ...sliceTextShapeRequest(s.textShapeRequest, from, from + text.length),
@@ -2641,7 +2681,7 @@ export function performStrNaturalAdvance(
       characterGrid,
       scale,
       condensedNaturalClusters(operationState, s, text, from),
-    ) + leading;
+    );
   }
   const natural = measurement.measureRunText(s, text).width;
   return segAdvanceWidth(
@@ -2650,7 +2690,7 @@ export function performStrNaturalAdvance(
     characterGrid,
     scale,
     condensedNaturalClusters(operationState, s, text, from),
-  ) + leading;
+  );
 }
 
 export function performEastAsianSnapCellCount(
@@ -2737,11 +2777,11 @@ export function performStrAdvance(
   text: string,
   retainTrailingPunctuationCompression = false,
 ): number {
-  const { standaloneSnapAdvance, strNaturalAdvance } = operationState;
-  return standaloneSnapAdvance(
-    measurementProbe(s, text, retainTrailingPunctuationCompression),
-    strNaturalAdvance(s, text, retainTrailingPunctuationCompression),
-  );
+  const { standaloneSnapAdvance, strNaturalAdvance, snapPitchPx, characterGrid } = operationState;
+  const natural = strNaturalAdvance(s, text, retainTrailingPunctuationCompression);
+  // Off the character grid the natural advance is the allocation.
+  if (snapPitchPx == null || snapToCharsClass(s, characterGrid) === null) return natural;
+  return standaloneSnapAdvance(measurementProbe(s, text, retainTrailingPunctuationCompression), natural);
 }
 
 /** `text` of `s` as a segment of its own for snap-cell acquisition
@@ -2902,7 +2942,7 @@ export function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale
       ...(segmentsHaveRtl([segment]) ? { rtl: true } : {}),
     };
   }
-  return { widthPx: segment.measuredWidth, spacePx: 0 };
+  return { widthPx: segment.measuredWidth, spacePx: 0, ...('isTab' in segment ? { tab: true } : {}) };
 }
 
 /** The first `text` of `s` as a segment of its own, measured. */
@@ -3019,6 +3059,10 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     if (breaker.justifiedUnitEnd === first) breaker.justifiedUnitEnd = undefined;
     return false;
   }
+  // East Asian text may end a line at any seam its marks allow. Every piece
+  // asks for its own unit, so the lines past the seam are not read for it.
+  const endsAtSeam = justifiedSharesApply(state)
+    ? (member: LayoutSeg, follower: LayoutSeg) => mayBreakBetween(state, member, follower) : undefined;
   // A word joined from many runs is collected up to WINDOW_LINES of ink: the
   // refusal below holds for the whole word (linear in a word broken over
   // many lines).
@@ -3026,10 +3070,7 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     bound: WINDOW_LINES * state.availW(),
     ink: (segment) => inkAdvance(segment.text, state.segAdvance(segment),
       (end) => state.strAdvance(segment, segment.text.slice(0, end))),
-  });
-  // East Asian text may end a line at any seam its marks allow.
-  const seam = !justifiedSharesApply(state) ? -1 : members.findIndex((member, index) => index > 0 && mayBreakBetween(state, members[index - 1]!, member));
-  if (seam > 0) members.length = seam;
+  }, endsAtSeam);
   // Opaque successors stay with their own placement path. Ruby is itself an
   // opaque, measured text unit and participates without opening adjacent gaps.
   if (members.some(member => !('text' in member))) return false;
@@ -3050,10 +3091,9 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
   const boundaries: number[] = [];
   const boxes = members.map((member, index) => {
     if (!('text' in member)) throw new Error('A text candidate lost its placement unit');
-    // Admission-only callers have just acquired this raw box in the same
-    // synchronous attempt. Reuse neither a paired width nor a follower's box;
-    // the legacy full-plan path keeps its existing acquisition policy.
-    const reuseFirst = index === 0 && state.justifiedCompressionAdmissionOnly === true && rawFirstBox;
+    // The caller has just acquired this raw box in the same synchronous
+    // attempt. Reuse neither a paired width nor a follower's box.
+    const reuseFirst = index === 0 && rawFirstBox;
     const box = reuseFirst || state.textSegmentBox(member);
     if (reuseFirst) {
       member.leadingWordBoundaryPx = undefined;

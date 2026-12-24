@@ -26,6 +26,7 @@ use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::{is_r_ns, is_x_ns};
 use ooxml_common::resource::HardResourceLimitKind;
 use ooxml_common::retained_package::{read_zip_string, FormatPackage};
+use ooxml_common::xstring::{xstring, xstring_attr};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Pending cell-hyperlink descriptors, awaiting rels resolution of the external
@@ -267,7 +268,7 @@ pub(crate) fn parse_projected_worksheet(
         {
             activity_count += 1;
             if activity_count == 1 {
-                facts.activity_formula = Some(formula.text().unwrap_or("").to_string());
+                facts.activity_formula = Some(xstring(formula.text().unwrap_or("")));
             }
         }
         let mut bar_count = 0;
@@ -297,7 +298,7 @@ pub(crate) fn parse_projected_worksheet(
                 let value = if kind == "formula" {
                     None
                 } else {
-                    first_formula.map(|f| f.text().unwrap_or("").to_string())
+                    first_formula.map(|f| xstring(f.text().unwrap_or("")))
                 };
                 if formulas.next().is_some() {
                     facts.malformed = true;
@@ -410,8 +411,8 @@ pub(crate) fn parse_projected_worksheet(
                             .children()
                             .find(|n| cf_ns_element(*n, XM_CF_NS, "f"))
                             .and_then(|n| n.text())
-                            .map(|s| s.to_string())
-                            .or_else(|| ch.attribute("val").map(|s| s.to_string()));
+                            .map(xstring)
+                            .or_else(|| xstring_attr(ch, "val"));
                         cfvos.push(CfValue { kind, value });
                     }
                     "cfIcon" => {
@@ -440,7 +441,7 @@ pub(crate) fn parse_projected_worksheet(
                     .children()
                     .find(|n| cf_ns_element(*n, XM_CF_NS, "f"))
                     .and_then(|n| n.text())
-                    .map(|s| s.to_string()),
+                    .map(xstring),
                 // [MS-XLSX] x14:cfRule carries the same `stopIfTrue`.
                 stop_if_true,
             });
@@ -655,8 +656,8 @@ pub(crate) fn parse_projected_worksheet(
                         .attributes()
                         .find(|a| a.name() == "id" && is_r_ns(a.namespace()))
                         .map(|a| a.value().to_string());
-                    let location = hl.attribute("location").map(|s| s.to_string());
-                    let display = hl.attribute("display").map(|s| s.to_string());
+                    let location = xstring_attr(hl, "location");
+                    let display = xstring_attr(hl, "display");
                     if rid.is_some() || location.is_some() {
                         hyperlink_rids.push((col, row, rid, location, display));
                     }
@@ -731,7 +732,7 @@ pub(crate) fn parse_projected_worksheet(
                                 && n.tag_name().name() == "formula"
                         })
                         .and_then(|n| n.text())
-                        .map(|s| s.to_string());
+                        .map(xstring);
                     match kind.as_str() {
                         "cellIs" => {
                             let operator = cf.attribute("operator").unwrap_or("equal").to_string();
@@ -742,7 +743,7 @@ pub(crate) fn parse_projected_worksheet(
                                         && is_x_ns(n.tag_name().namespace())
                                         && n.tag_name().name() == "formula"
                                 })
-                                .filter_map(|n| n.text().map(|s| s.to_string()))
+                                .filter_map(|n| n.text().map(xstring))
                                 .collect();
                             rules.push(CfRule::CellIs {
                                 operator,
@@ -771,8 +772,8 @@ pub(crate) fn parse_projected_worksheet(
                                             && n.tag_name().name() == "formula"
                                     })
                                     .and_then(|n| n.text())
-                                    .unwrap_or("")
-                                    .to_string()
+                                    .map(xstring)
+                                    .unwrap_or_default()
                             });
                             rules.push(CfRule::Expression {
                                 formula,
@@ -801,7 +802,7 @@ pub(crate) fn parse_projected_worksheet(
                                                     .attribute("type")
                                                     .unwrap_or("num")
                                                     .to_string(),
-                                                child.attribute("val").map(|s| s.to_string()),
+                                                xstring_attr(child, "val"),
                                             ));
                                         }
                                         "color" => {
@@ -853,7 +854,7 @@ pub(crate) fn parse_projected_worksheet(
                                                     .attribute("type")
                                                     .unwrap_or("min")
                                                     .to_string(),
-                                                child.attribute("val").map(|s| s.to_string()),
+                                                xstring_attr(child, "val"),
                                             ));
                                         }
                                         "color" => {
@@ -1003,7 +1004,7 @@ pub(crate) fn parse_projected_worksheet(
                                                 .attribute("type")
                                                 .unwrap_or("percent")
                                                 .to_string(),
-                                            value: c.attribute("val").map(|s| s.to_string()),
+                                            value: xstring_attr(c, "val"),
                                         })
                                         .collect()
                                 })
@@ -1266,29 +1267,17 @@ fn parse_data_validations(ws_root: roxmltree::Node<'_, '_>) -> Vec<DataValidatio
             .attribute("allowBlank")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
-        let prompt_title = dv
-            .attribute("promptTitle")
-            .map(String::from)
-            .filter(|s| !s.is_empty());
-        let prompt = dv
-            .attribute("prompt")
-            .map(String::from)
-            .filter(|s| !s.is_empty());
-        let error_title = dv
-            .attribute("errorTitle")
-            .map(String::from)
-            .filter(|s| !s.is_empty());
-        let error_message = dv
-            .attribute("error")
-            .map(String::from)
-            .filter(|s| !s.is_empty());
+        let prompt_title = xstring_attr(dv, "promptTitle").filter(|s| !s.is_empty());
+        let prompt = xstring_attr(dv, "prompt").filter(|s| !s.is_empty());
+        let error_title = xstring_attr(dv, "errorTitle").filter(|s| !s.is_empty());
+        let error_message = xstring_attr(dv, "error").filter(|s| !s.is_empty());
 
         let mut formula1: Option<String> = None;
         let mut formula2: Option<String> = None;
         for child in dv.children().filter(|n| n.is_element()) {
             match child.tag_name().name() {
-                "formula1" => formula1 = child.text().map(String::from).filter(|s| !s.is_empty()),
-                "formula2" => formula2 = child.text().map(String::from).filter(|s| !s.is_empty()),
+                "formula1" => formula1 = child.text().map(xstring).filter(|s| !s.is_empty()),
+                "formula2" => formula2 = child.text().map(xstring).filter(|s| !s.is_empty()),
                 _ => {}
             }
         }
@@ -1422,7 +1411,7 @@ pub(crate) fn parse_row_cells(
         }
         let formula = formula_node
             .and_then(|n| n.text())
-            .map(|s| s.trim().to_string())
+            .map(|s| xstring(s.trim()))
             .filter(|s| !s.is_empty());
 
         let v_node = c_node.children().find(|n| n.tag_name().name() == "v");
@@ -1470,11 +1459,12 @@ pub(crate) fn parse_row_cells(
 }
 
 /// The cached value of a cell that is not an inline string. `value` is the
-/// `<v>` text, `None` without a `<v>`.
+/// `<v>` text, `None` without a `<v>`. `<v>` is `ST_Xstring` whatever the cell
+/// type; only text is searched for escapes, since no other value holds one.
 pub(crate) fn cached_cell_value(cell_type: &str, value: Option<&str>) -> CellValue {
     let text = value.unwrap_or("");
     let plain_text = || CellValue::Text {
-        text: text.to_string(),
+        text: xstring(text),
         runs: None,
         phonetic_runs: Vec::new(),
         phonetic_pr: None,

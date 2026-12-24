@@ -79,7 +79,7 @@ export function classicMarkerPaintWorkCount(
     && chartCategories(chart).length > 0
     && chart.dataTable?.showKeys === true;
   const deletedLegendEntries = deletedLegendEntryIndices(chart);
-  const legendRanges = legendEntryRanges(chart, true);
+  const legendRanges = legendEntryRanges(chart);
   const legacyBubbleScale = chart.chartType === 'bubble' && chartRect
     ? bubbleSizeToDiameterScale(
         chart,

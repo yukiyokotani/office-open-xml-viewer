@@ -7,7 +7,7 @@ import {
   type CjkLang, activeFontSet, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript,
   PT_TO_PX, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain,
   NON_CJK_SANS_FALLBACKS, createSymbolFaceOracle, type SymbolFaceOracle,
-  type SymbolFaceOracleCache,
+  type SymbolFaceOracleCache, canvasFontFaceBox, fontDrawsText,
 } from '@silurus/ooxml-core';
 import {
   quoteCssFontFamily, scopeServedFontFamilies,
@@ -165,6 +165,8 @@ function bindNormalFontState(
 interface CellFontMemo {
   readonly families: Map<string, string>;
   defaultDigit?: { readonly css: string; readonly advance: number };
+  /** {@link cellFontBoxEm} by CSS font. */
+  readonly boxes: Map<string, number | undefined>;
 }
 const cellFontMemoByContext = new WeakMap<object, CellFontMemo>();
 
@@ -178,7 +180,7 @@ export function bindXlsxCanvasFonts(
   fontSources?: XlsxLoadedFontSources,
   symbolFaces?: SymbolFaceOracleCache,
 ): void {
-  cellFontMemoByContext.set(ctx, { families: new Map() });
+  cellFontMemoByContext.set(ctx, { families: new Map(), boxes: new Map() });
   bindThemeCellFontState(ctx, worksheet);
   // Symbol-font codes are judged in this context's realm: by the workbook's
   // oracle, kept while the realm's faces are unchanged, or by one of this
@@ -679,6 +681,32 @@ export function cellFontFamilies(ctx: CanvasRenderingContext2D, font: CellFont, 
  *  (symbol-paint.ts): it keeps the authored face's size and line metrics but
  *  paints in {@link SYMBOL_UNICODE_FAMILIES}. Renderer-internal. */
 export type SymbolCellFont = CellFont & { readonly symbolUnicode?: true };
+
+/** Ascent and descent together, in em, of the authored face of `font`, converted
+ *  symbol text included; undefined where that face does not paint. The route
+ *  sentinels (core `fontDrawsText`) tell whether it does, being installed, a
+ *  loaded web font or served by a font source under its own name, and
+ *  `canvasFontFaceBox` measures it. The sentinels are loaded with the workbook's
+ *  fonts; without them (or a reported box) the answer is undefined too.
+ *
+ *  A fallback face says nothing about the authored one: Noto Sans JP, a usual
+ *  fallback for MS PGothic, has a box 1.45 times as high. Nor does a substitute
+ *  a font source loads for it: substitutes are chosen by advance widths or by
+ *  looks, and their vertical metrics need not match (core substitutions.ts). */
+export function cellFontBoxEm(ctx: CanvasRenderingContext2D, font: CellFont): number | undefined {
+  const { family, weight } = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
+  const name = family?.trim();
+  if (!name) return undefined;
+  const alias = contextRegularAlias(ctx, name);
+  const list = contextScoped(ctx, (alias ? [name, alias] : [name]).map(quoteCssFontFamily).join(', '));
+  const css = `${font.italic ? 'italic ' : ''}${weight} 1px ${list}`;
+  const boxes = cellFontMemoByContext.get(ctx)?.boxes;
+  if (boxes?.has(css)) return boxes.get(css);
+  const box = fontDrawsText(ctx, css, ' ') ? canvasFontFaceBox(ctx, css, ' ') : undefined;
+  const em = box && box.ascent + box.descent;
+  boxes?.set(css, em);
+  return em;
+}
 
 /** The Unicode fallback face of converted symbol text: the sans class tail
  *  without the authored symbol family or its substitute (a symbol cmap would

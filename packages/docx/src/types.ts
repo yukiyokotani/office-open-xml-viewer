@@ -1912,7 +1912,10 @@ export type WorkerResponse =
 
 // ===== Public API types =====
 
-/** Canonical structural identity shared by parsed anchors and rendered text runs. */
+/** Canonical structural identity shared by parsed anchors and rendered text runs.
+ * It names the document as written ({@link DocxDocument.document}) in both
+ * tracked-change views, also where the view without markup joins paragraphs
+ * or leaves some out. */
 export interface DocxStorySource {
   story: 'body' | 'header' | 'footer' | 'footnote' | 'endnote' | 'textbox';
   storyInstance: string;

@@ -30,7 +30,7 @@ import { SegmentQueue } from './segment-queue.js';
 import { buildFont } from './font-routes.js';
 import { type CrossRunKinsokuRetraction, type FollowingUnit, type MovedAdvance } from './kinsoku.js';
 import { iterateBreakOpportunities } from './break-opportunities.js';
-import { finalizeRetainedLineShapes } from './line-finalize.js';
+import { finalizeRetainedLineShapes, sharedLineFields } from './line-finalize.js';
 import {
   performMarkMixedSpacesCompressed,
   performMixedSpaceRequirement,
@@ -55,6 +55,7 @@ import {
   performStandaloneSnapAdvance,
   performSegAdvance,
   performStrNaturalAdvance,
+  type PrefixAdvances,
   performEastAsianSnapCellCount,
   performStrAdvance,
   performFitLatinSpaces,
@@ -317,12 +318,13 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
   // the same width model as a whole segment BUT with the substring's own
   // text/length so char-spacing scales with the piece — the split-prefix vs
   // whole-segment advances must agree.
+  const prefixAdvances: PrefixAdvances = { segment: undefined, compressions: undefined, widths: new Map() };
   const strNaturalAdvance = (
     s: LayoutTextSeg,
     text: string,
     retainTrailingPunctuationCompression = false,
   ): number =>
-    performStrNaturalAdvance(operationState, s, text, retainTrailingPunctuationCompression);
+    performStrNaturalAdvance(operationState, prefixAdvances, s, text, retainTrailingPunctuationCompression);
   const eastAsianSnapCellCount = (s: LayoutTextSeg): number =>
     performEastAsianSnapCellCount(operationState, s);
   const strAdvance = (
@@ -532,8 +534,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     // Metrics accumulate until horizontal continuation ends. Publish the final
     // physical union, including object leading and position ownership, to all
     // fragments; each segment is visited once, independent of gap count.
-    const { segments: _segments, xOffset: _x, availWidth: _width,
-      marginExtension: _extension, consumedEnd: _end, endsWithBreak: _break, ...metrics } = last;
+    const shared = end - start > 1 ? sharedLineFields(last) : undefined;
     let positionReference: number | undefined;
     for (let index = start; index < end; index += 1) {
       for (const segment of breakerState.lines[index].segments) {
@@ -546,8 +547,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     }
     for (let index = start; index < end; index += 1) {
       const line = breakerState.lines[index];
-      Object.assign(line, metrics);
-      line.endsWithBreak = last.endsWithBreak;
+      if (shared) Object.assign(line, shared);
       for (const segment of line.segments) {
         // A vertical line positioned uniformly stays on its axis
         // (WORD_VERTICAL_LINE_CENTRED_BOX); its runs paint relative to it.

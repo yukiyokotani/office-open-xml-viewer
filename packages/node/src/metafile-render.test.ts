@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { metafile } from '../../../src/metafile';
 import { installImageBitmapShim, installOffscreenCanvasShim, type NodeCanvasFactory } from './render.ts';
 import { loadSkiaForTests } from './test-imports';
@@ -125,6 +125,24 @@ describe.skipIf(!skia)('@silurus/ooxml/metafile in Node', () => {
     // Neither the failure nor the EMF+ clear reached the first picture.
     expect(pixel(first, 15, 10)).toEqual([255, 0, 0, 255]);
     expect(pixel(cleared, 15, 10)).toEqual([0, 0, 0, 0]);
+  });
+
+  it('gives the canvas a close() that frees nothing', async () => {
+    const bitmap = await metafile.render(wmf(wmfRectangle(100, 100)), { targetWidthPx: 20 });
+    bitmap!.close();
+    expect([bitmap!.width, bitmap!.height]).toEqual([20, 20]);
+    expect(pixel(asCanvas(bitmap), 10, 10)).toEqual([255, 0, 0, 255]);
+  });
+
+  it('keeps the close() of a real bitmap', async () => {
+    const close = vi.fn();
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close }));
+    try {
+      (await metafile.render(wmf(wmfRectangle(100, 100))))!.close();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it('returns null for other bytes and for a picture that draws nothing', async () => {

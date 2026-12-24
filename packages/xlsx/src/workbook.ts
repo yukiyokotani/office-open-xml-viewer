@@ -561,7 +561,7 @@ export class XlsxWorkbook {
         (await import('./render-worker-host')).createRenderWorker,
       )
       : workerRecyclingPool(`xlsx:parse:${wasmUrl}`, createParseWorker);
-    const worker = await workerPool.acquire();
+    const worker = await workerPool.acquire(() => throwIfAborted(signal, XLSX_LOAD_ABORTED));
     let wb: XlsxWorkbook | undefined;
     try {
       const loading = new XlsxWorkbook(worker, mode, wasmUrl, true, resourceOptions.policy.internalLimitScale);

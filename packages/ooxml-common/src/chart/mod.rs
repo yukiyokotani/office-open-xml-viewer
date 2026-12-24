@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::text::{parse_body_pr, BodyPrDefaults};
 use crate::units::coordinate32_to_emu;
+use crate::xstring::{decode_xstring, xstring, xstring_attr};
 
 mod classic_style;
 

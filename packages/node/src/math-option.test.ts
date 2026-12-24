@@ -43,6 +43,22 @@ function boxEngine() {
   } satisfies MathRenderer;
 }
 
+/** A source that claims every input and opens it with the real parser archive. */
+const modelSource = <T extends 'docx' | 'pptx'>(name: T): ModelSource<T> => ({
+  target: name,
+  claim: () => true,
+  beginLoad: () => ({
+    module: {
+      protocol: 'ooxml-model-source-module/v2',
+      target: name,
+      moduleUrl: new URL(`./test-fixtures/${name}-model-source.mjs`, import.meta.url).href,
+      config: {},
+    },
+    transfer: [new ArrayBuffer(24)],
+    release: () => {},
+  }),
+});
+
 describe.skipIf(!skia)('Node math option', () => {
   const { Canvas, loadImage, Path2D } = skia!;
   const factory: NodeCanvasFactory = {
@@ -128,23 +144,9 @@ describe.skipIf(!skia)('Node math option', () => {
 
   it.each(['docx', 'pptx'] as const)('draws the equations of a %s model source', async (target) => {
     vi.stubGlobal('Path2D', Path2D);
-    const source = <T extends 'docx' | 'pptx'>(name: T): ModelSource<T> => ({
-      target: name,
-      claim: () => true,
-      beginLoad: () => ({
-        module: {
-          protocol: 'ooxml-model-source-module/v2',
-          target: name,
-          moduleUrl: new URL(`./test-fixtures/${name}-model-source.mjs`, import.meta.url).href,
-          config: {},
-        },
-        transfer: [new ArrayBuffer(24)],
-        release: () => {},
-      }),
-    });
     expect(target === 'docx'
-      ? (await docxInk(inlineAndDisplay, boxEngine(), source('docx'))).ink
-      : await pptxInk(boxEngine(), 127, source('pptx'))).toBeGreaterThan(0);
+      ? (await docxInk(inlineAndDisplay, boxEngine(), modelSource('docx'))).ink
+      : await pptxInk(boxEngine(), 127, modelSource('pptx'))).toBeGreaterThan(0);
   });
 
   it('stops before the conversion when the caller aborts', async () => {
@@ -154,5 +156,43 @@ describe.skipIf(!skia)('Node math option', () => {
     await expect(openDocxDocument(inlineAndDisplay, { factory, math: engine, signal: abort.signal }))
       .rejects.toMatchObject({ name: 'AbortError' });
     expect(engine.mathMLToSvg).not.toHaveBeenCalled();
+  });
+
+  // The conversion runs in the application's engine, so an abort can land in
+  // the last one, after which layout is synchronous up to the open session.
+  it.each(['a package', 'a model source'])('opens no document from %s when the caller aborts in the last conversion', async (from) => {
+    vi.stubGlobal('Path2D', Path2D);
+    const abort = new AbortController();
+    const engine = boxEngine();
+    const convert = engine.mathMLToSvg.getMockImplementation()!;
+    engine.mathMLToSvg.mockImplementation(async () => {
+      if (engine.mathMLToSvg.mock.calls.length === 2) abort.abort();
+      return convert();
+    });
+    const statuses: string[] = [];
+    await expect(openDocxDocument(inlineAndDisplay, {
+      factory, math: engine, signal: abort.signal,
+      ...(from === 'a model source' ? { legacyDoc: modelSource('docx') } : {}),
+      onResourceMetrics: ({ status }) => { statuses.push(status); },
+    })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(engine.mathMLToSvg).toHaveBeenCalledTimes(2);
+    expect(statuses).toEqual(['error']);
+  });
+
+  it.each(['a package', 'a model source'])('rejects a slide from %s when the caller aborts in its last conversion', async (from) => {
+    vi.stubGlobal('Path2D', Path2D);
+    const abort = new AbortController();
+    const engine = boxEngine();
+    const convert = engine.mathMLToSvg.getMockImplementation()!;
+    engine.mathMLToSvg.mockImplementation(async () => { abort.abort(); return convert(); });
+    const session = await openPptxPresentation(pptx, {
+      math: engine, signal: abort.signal,
+      ...(from === 'a model source' ? { legacyPpt: modelSource('pptx') } : {}),
+    });
+    const slide = (await session.slides().next()).value!;
+    await expect(session.renderSlide(new Canvas(200, 200) as never, slide, { width: 200, dpr: 1, factory }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(engine.mathMLToSvg).toHaveBeenCalledOnce();
+    await session.close();
   });
 });

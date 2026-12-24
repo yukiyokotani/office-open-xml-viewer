@@ -1,4 +1,3 @@
-import { layoutViewSource } from './layout/final-view-source.js';
 import { measureServedFaceLines, prepareServedFaceLines } from './served-face-lines.js';
 import { documentFontFaceFamilies } from './layout/production-services.js';
 import { recordResourceDiagnostics, resourceDiagnosticsOf } from './resource-diagnostics.js';
@@ -744,7 +743,7 @@ export class DocxDocument {
         (await import('./render-worker-host')).createRenderWorker,
       )
       : workerRecyclingPool(`docx:parse:${wasmUrl}`, createParseWorker);
-    const worker = await workerPool.acquire();
+    const worker = await workerPool.acquire(checkAbort);
     const workerProgressive = mode === 'worker' && !!opts.progressiveLayout;
     let doc: DocxDocument | undefined;
     let disposed = false;
@@ -1253,14 +1252,15 @@ export class DocxDocument {
     sourceFonts?: import('./source-font-metrics.js').DocxSourceFonts;
   }> {
     if (this._mode !== 'main' || !fonts?.length || !this._document) return { installedSubstituteFamilies: [] };
-    const { completeDocxFontPresence, docxFontFamilyPlan, loadDocxFontSources, metafileFontDemand } = await import('./font-source-load.js');
+    const { completeDocxFontPresence, docxFontDemandCandidates, docxFontFamilyPlan, loadDocxFontSources, metafileFontDemand } = await import('./font-source-load.js');
     if (signal?.aborted || !this._document) throw new PaginationAbortError();
     // An installed authored face is never displaced by a source face
     // (docxFontFamilyPlan): every demanded authored family is probed first
     // (completeDocxFontPresence).
-    const presence = await completeDocxFontPresence(this._document, fonts, cjkFallback, hostPresence);
+    const candidates = docxFontDemandCandidates(this._document, declaredFontSubstitutions(fonts), cjkFallback);
+    const presence = await completeDocxFontPresence(this._document, fonts, cjkFallback, hostPresence, undefined, candidates);
     if (signal?.aborted || !this._document) throw new PaginationAbortError();
-    const plan = docxFontFamilyPlan(this._document, fonts, cjkFallback, presence);
+    const plan = docxFontFamilyPlan(this._document, fonts, cjkFallback, presence, candidates);
     const controller = new AbortController();
     this._fontSourceLoad = controller;
     let loaded: Awaited<ReturnType<typeof loadDocxFontSources>>;
@@ -2049,7 +2049,7 @@ export class DocxDocument {
       : undefined;
     this._commentAnchorRanges ??= collectLayoutSourceCommentRangesIfPresent(
       comments,
-      layoutViewSource(layout, this._source),
+      this._source,
       this._reviewProjectionIndex.renderedRunIndex,
       {
         ...projectionOptions,
@@ -2100,7 +2100,7 @@ export class DocxDocument {
     if (!ranges) {
       const index = reviewProjectionIndexForDocument(layout);
       ranges = collectLayoutSourceCommentRangesIfPresent(
-        comments, layoutViewSource(layout, this._source), index.renderedRunIndex, {
+        comments, this._source, index.renderedRunIndex, {
         ...(isProvisionalLayout(layout) ? { completedSourceKeys: index.completedSourceKeys } : {}),
         cardOwners: {
           sourcePages: index.sourcePages,
@@ -2143,7 +2143,7 @@ export class DocxDocument {
       : undefined;
     this._revisionAnchorRanges ??= collectLayoutSourceRevisionRangesIfPresent(
       revisions,
-      layoutViewSource(layout, this._source),
+      this._source,
       this._reviewProjectionIndex.renderedRunIndex,
       // A deletion's stand-in is text, as in the worker's projection.
       { ...projectionOptions, textRunIndex: this._reviewProjectionIndex.textRunIndex },

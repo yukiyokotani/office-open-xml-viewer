@@ -276,7 +276,7 @@ impl OoxmlServer {
     }
 
     #[tool(
-        description = "Return the heading outline of the document built from each paragraph's resolved `outlineLevel`",
+        description = "Return the heading outline of the document built from each paragraph's resolved `outlineLevel`. Levels are 0-8; `getOutline()` of the npm package counts the same levels 1-9",
         annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
     async fn docx_get_outline(&self, Parameters(p): Parameters<DocxPathParam>) -> String {

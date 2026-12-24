@@ -495,7 +495,13 @@ describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
     const node = layout(paragraph(runs, { bandPt, ...options }), '', settings(options.control), options.styles)[0]!
       .layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
-    return node.lines[0]!.placements.flatMap((piece) => piece.kind === 'text' ? [{ text: piece.text, x: piece.origin.xPt }] : []);
+    const pieces = node.lines[0]!.placements.flatMap((piece) => piece.kind === 'text' ? [piece] : []);
+    // What the fit took is given: only a mark that ends the line passes the band.
+    const last = pieces.filter((piece) => piece.text.trim() !== '').at(-1)!;
+    const cell = last.clusters.filter((cluster) => last.text.slice(cluster.range.start - last.range.start, cluster.range.end - last.range.start) !== ' ').at(-1)!;
+    const markPt = /[、）]\s*$/u.test(last.text) ? 12 : 0;
+    expect(last.origin.xPt + cell.offset.xPt + cell.advancePt - markPt, `${last.text} ${bandPt}`).toBeLessThanOrEqual(72 + bandPt + 1e-6);
+    return pieces.map((piece) => ({ text: piece.text, x: piece.origin.xPt }));
   };
   const keeps = (text: string, overPt: number, options?: Parameters<typeof firstLine>[2], runs = run12(`${text}\u5348\u672a\u7533\u9149`)) =>
     firstLine(runs, naturalPt(text) - overPt, options).map((piece) => piece.text).join('').trimEnd() === text;
@@ -647,6 +653,48 @@ describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
     expect(gapped(text, 2.75)).toBe(false);
     expect(gapped(text, 1.25, ' 東西南北')).toBe(true);
     expect(gapped(text, 1.5, ' 東西南北')).toBe(false);
+  });
+
+  it('takes nothing from what stands before the last tab', () => {
+    // Windows Word, 825 lines with East Asian and 192 with Latin text only:
+    // the text after the tab stands on the stop, and it breaks and is narrowed
+    // as after a head without gaps and spaces. 1 has a gap of 3pt on each side.
+    const tab = '<w:r><w:tab/></w:r>';
+    const kanji = '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥';
+    const pPr = '<w:tabs><w:tab w:val="left" w:pos="1200"/><w:tab w:val="left" w:pos="2000"/></w:tabs>';
+    for (const [plain, heads, tail] of [
+      ['第一条', ['第1条', '第 一 条', '第1条 '], kanji],
+      ['第一条', ['第1条', '第 一 条', '第1条 '], '甲乙丙丁 戊己庚、辛壬癸 子丑寅12卯辰巳午未申酉戌亥'],
+      ['第一条\t乙', ['第 1 条\t乙', '第一条\t1 乙'], kanji],
+      ['Art1', ['A 1 b 2'], 'determination and representations of classifications'],
+    ] as const) {
+      const stop = 72 + (plain.includes('\t') ? 100 : 60);
+      for (let bandPt = 200; bandPt < 224; bandPt += 0.75) {
+        const after = (head: string) => {
+          const line = firstLine(head.split('\t').map((part) => run12(part) + tab).join('') + run12(tail), bandPt, { pPr });
+          return line.slice(line.findIndex((piece) => piece.x >= stop - 6));
+        };
+        const expected = after(plain);
+        expect(expected[0]!.x).toBeCloseTo(stop, 6);
+        for (const head of heads) expect.soft(after(head), `${head} ${tail} ${bandPt}`).toEqual(expected);
+      }
+    }
+  });
+
+  it('narrows no cell of an aligned tab that reaches past the right indent', () => {
+    // The line ends at the text margin there, so a last line stays as it is.
+    const text = '甲乙 丙丁戊己 庚辛壬癸子丑寅卯辰巳）';
+    for (const alignment of ['right', 'center', 'decimal']) {
+      for (const overPt of [1, 3, 9]) {
+        const node = layout(paragraph(run12('一') + '<w:r><w:tab/></w:r>' + run12(text), {
+          bandPt: 12 + naturalPt(text) - overPt, pPr: `<w:tabs><w:tab w:val="${alignment}" w:pos="1200"/></w:tabs>`,
+        }), '', settings())[0]!.layers.body.find((item) => item.kind === 'paragraph');
+        if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+        expect(node.lines).toHaveLength(1);
+        const pieces = node.lines[0]!.placements.flatMap((piece) => piece.kind === 'text' ? [[piece.text, piece.origin.xPt]] : []);
+        expect(pieces, `${alignment} ${overPt}`).toEqual([['一', 72], ['甲乙', 84], [' ', 108], ['丙丁戊己', 114], [' ', 162], ['庚辛壬癸子丑寅卯辰巳）', 168]]);
+      }
+    }
   });
 
   // Hanging or not, the overflow, and Word's x of 丙, of the second U+0020 and

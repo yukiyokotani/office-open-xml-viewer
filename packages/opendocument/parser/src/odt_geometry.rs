@@ -508,7 +508,7 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
                     builder.stroke = false;
                     continue;
                 }
-                'H' | 'I' | 'J' | 'K' => continue,
+                'H'..='K' => continue,
                 'X' => quadrant_x = true,
                 'Y' => quadrant_x = false,
                 _ => {}

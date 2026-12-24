@@ -147,7 +147,18 @@ function cfvoParameter(cfv: CfValue | CfStop, evaluate: EvaluateThreshold): numb
   return typeof literal === 'number' ? literal : evaluate(text) ?? null;
 }
 
-function resolveCfvoValue(cfv: CfValue | CfStop, samples: number[], evaluate: EvaluateThreshold): number | null {
+/** The value of a cfvo for the samples of its range, or null. Its formula is
+ *  evaluated here, before there are any. */
+function resolveCfvo(cfv: CfValue | CfStop, evaluate: EvaluateThreshold): (samples: number[]) => number | null {
+  const extreme = cfv.kind === 'min' || cfv.kind === 'max';
+  // Unsupported x14 autoMin/autoMax need a zero clamp, not the standard
+  // extrema; unknown types must not acquire the former default numeric 0.
+  if (!extreme && !['num', 'formula', 'percent', 'percentile'].includes(cfv.kind)) return () => null;
+  const n = extreme ? undefined : cfvoParameter(cfv, evaluate);
+  return n === null ? () => null : (samples) => cfvoValue(cfv.kind, n, samples);
+}
+
+function cfvoValue(kind: string, n: number | undefined, samples: number[]): number {
   // A full-column CF range can exceed the JS argument stack. Scan in place;
   // this keeps the same extrema without spreading the whole range.
   let minv = samples.length ? Infinity : 0;
@@ -156,14 +167,9 @@ function resolveCfvoValue(cfv: CfValue | CfStop, samples: number[], evaluate: Ev
     if (sample < minv) minv = sample;
     if (sample > maxv) maxv = sample;
   }
-  if (cfv.kind === 'min') return minv;
-  if (cfv.kind === 'max') return maxv;
-  // Unsupported x14 autoMin/autoMax need a zero clamp, not the standard
-  // extrema; unknown types must not acquire the former default numeric 0.
-  if (!['num', 'formula', 'percent', 'percentile'].includes(cfv.kind)) return null;
-  const n = cfvoParameter(cfv, evaluate);
-  if (n === null) return n;
-  switch (cfv.kind) {
+  switch (kind) {
+    case 'min': return minv;
+    case 'max': return maxv;
     case 'percent': {
       const p = n ?? 50;
       return minv + (maxv - minv) * (p / 100);
@@ -211,11 +217,7 @@ export function compileCf(
     cellIndex, definedNames, date1904: worksheet.date1904, sheetName: worksheet.name,
   });
   const rules = blocks.flatMap((cf, block) => {
-    // New provenance-only blocks must not trigger cached-cell scans. Only
-    // existing statistical/scale rules need range samples; reuse their work.
-    const needsSamples = cf.rules.some(rule => rule.type !== 'expression' && rule.type !== 'cellIs' && rule.type !== 'other' && !(rule.type === 'dataBar' && rule.extThresholdFormula));
-    const samples = needsSamples ? collectNumericValuesInRanges(worksheet, cf.sqref) : [];
-    const threshold = (cfv: CfValue | CfStop) => resolveCfvoValue(cfv, samples, (formula) => {
+    const threshold = (cfv: CfValue | CfStop) => resolveCfvo(cfv, (formula) => {
       // Excel admits no relative reference in a threshold, so the anchor
       // cell stands for every cell of the rule.
       const { top, left } = cf.sqref[0] ?? { top: 1, left: 1 };
@@ -224,7 +226,7 @@ export function compileCf(
       // A blank cell is 0 (observed in a PDF export).
       return value === null ? 0 : typeof value === 'number' && Number.isFinite(value) ? value : undefined;
     });
-    return cf.rules.map((rule) => ({ rule, cf, block, samples, threshold }));
+    return cf.rules.map((rule) => ({ rule, cf, block, threshold }));
   });
   // Excel evaluates CF rules in ascending priority (lowest number = highest
   // priority first). For each property (fill/fontColor/border/…) the first
@@ -234,8 +236,17 @@ export function compileCf(
   // formulas are compiled in this order too, which decides what they may cost.
   rules.sort((a, b) => (a.rule.priority ?? 0) - (b.rule.priority ?? 0));
   const last = rules.map(({ rule }) => changesText(rule, dxfs)).lastIndexOf(true);
-  for (const [i, { rule, cf, block, samples, threshold }] of rules.entries()) {
+  // What the scale and statistical rules of each block compute from the numbers
+  // of its range. That is done last, for one block at a time: together the
+  // samples of overlapping ranges can be many times the cells of the sheet.
+  const statistics = blocks.map((): ((samples: number[]) => void)[] => []);
+  for (const [i, { rule, cf, block, threshold }] of rules.entries()) {
     const entry: CompiledCfRule = { rule, sqref: cf.sqref };
+    const fromSamples = (compute: (samples: number[]) => void) => { statistics[block]!.push(compute); };
+    const thresholds = (cfvos: (CfValue | CfStop)[], set: (values: number[] | undefined) => void) => {
+      const values = cfvos.map(threshold);
+      fromSamples((samples) => set(admitThresholds(entry, values.map((value) => value(samples)))));
+    };
     // Whether `textRules` names the rule.
     const everywhere = i <= last && (rule.stopIfTrue || !!cf.firstMatch || changesText(rule, dxfs));
     const compile = (formula: string) => compileRuleFormula(formula, sheet, cf.sqref, everywhere);
@@ -245,7 +256,7 @@ export function compileCf(
       entry.firstMatchBlock = block;
     }
     if (rule.type === 'colorScale') {
-      entry.scaleStops = admitThresholds(entry, rule.stops.map(threshold));
+      thresholds(rule.stops, (stops) => { entry.scaleStops = stops; });
     } else if (rule.type === 'dataBar') {
       if (rule.extThresholdFormula) {
         // This marker represents a refused x14 threshold, including a
@@ -253,49 +264,55 @@ export function compileCf(
         // that omitted body as a malformed standard formula or evaluate it.
         entry.thresholdUnsupported = true;
       } else {
-        const bounds = admitThresholds(entry, [
-          threshold(rule.min),
-          threshold(rule.max),
-        ]);
-        if (bounds) {
+        thresholds([rule.min, rule.max], (bounds) => {
+          if (!bounds) return;
           entry.barMin = bounds[0];
           entry.barMax = bounds[1];
-        }
+        });
       }
     } else if (rule.type === 'top10') {
-      const sorted = [...samples].sort((a, b) => a - b);
-      const n = sorted.length;
-      if (n > 0) {
-        const rank = Math.min(rule.rank, n);
-        if (rule.percent) {
-          const p = rule.top ? (1 - rank / 100) : (rank / 100);
-          const idx = Math.max(0, Math.min(n - 1, Math.round(p * (n - 1))));
-          entry.top10Threshold = sorted[idx];
-        } else {
-          entry.top10Threshold = rule.top ? sorted[Math.max(0, n - rank)] : sorted[Math.min(n - 1, rank - 1)];
+      fromSamples((samples) => {
+        const sorted = [...samples].sort((a, b) => a - b);
+        const n = sorted.length;
+        if (n > 0) {
+          const rank = Math.min(rule.rank, n);
+          if (rule.percent) {
+            const p = rule.top ? (1 - rank / 100) : (rank / 100);
+            const idx = Math.max(0, Math.min(n - 1, Math.round(p * (n - 1))));
+            entry.top10Threshold = sorted[idx];
+          } else {
+            entry.top10Threshold = rule.top ? sorted[Math.max(0, n - rank)] : sorted[Math.min(n - 1, rank - 1)];
+          }
+          entry.top10IsTop = rule.top;
         }
-        entry.top10IsTop = rule.top;
-      }
+      });
     } else if (rule.type === 'aboveAverage') {
-      if (samples.length > 0) {
-        const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
-        entry.avgValue = mean;
-        entry.avgIsAbove = rule.aboveAverage;
-        if (rule.stdDev && rule.stdDev > 0) {
-          // ECMA-376 §18.3.1.10: Excel uses the population standard
-          // deviation (divide by N, not N-1) for stdDev bands.
-          const variance =
-            samples.reduce((a, b) => a + (b - mean) * (b - mean), 0) / samples.length;
-          entry.avgStdDev = Math.sqrt(variance);
+      fromSamples((samples) => {
+        if (samples.length > 0) {
+          const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
+          entry.avgValue = mean;
+          entry.avgIsAbove = rule.aboveAverage;
+          if (rule.stdDev && rule.stdDev > 0) {
+            // ECMA-376 §18.3.1.10: Excel uses the population standard
+            // deviation (divide by N, not N-1) for stdDev bands.
+            const variance =
+              samples.reduce((a, b) => a + (b - mean) * (b - mean), 0) / samples.length;
+            entry.avgStdDev = Math.sqrt(variance);
+          }
         }
-      }
+      });
     } else if (rule.type === 'iconSet') {
-      entry.iconThresholds = admitThresholds(entry, rule.cfvos.map(threshold));
+      thresholds(rule.cfvos, (values) => { entry.iconThresholds = values; });
     } else if (rule.type === 'cellIs') {
       entry.cellIsOperands = rule.formulas.map((f) => cellIsOperand(f, compile));
       entry.formulas = entry.cellIsOperands.flatMap((operand) => ('formula' in operand ? [operand.formula] : []));
     }
     compiled.push(entry);
+  }
+  for (const [block, computes] of statistics.entries()) {
+    if (!computes.length) continue;
+    const samples = collectNumericValuesInRanges(worksheet, blocks[block]!.sqref);
+    for (const compute of computes) compute(samples);
   }
   return context;
 }

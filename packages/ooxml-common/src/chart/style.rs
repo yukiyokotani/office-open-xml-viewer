@@ -444,7 +444,7 @@ pub(super) fn extract_series_trendlines_with_paint_policy(
                                         node.is_element() && node.tag_name().name() == "pt"
                                     })
                                     .filter_map(|point| child(point, "v"))
-                                    .filter_map(|value| value.text())
+                                    .filter_map(|value| value.text().map(decode_xstring))
                                     .collect::<Vec<_>>()
                                     .join("\n")
                             })
@@ -457,9 +457,7 @@ pub(super) fn extract_series_trendlines_with_paint_policy(
             .and_then(|node| child(node, "layout"))
             .and_then(extract_manual_layout);
         let label_num_fmt = label.and_then(|node| child(node, "numFmt"));
-        let label_format_code = label_num_fmt
-            .and_then(|node| node.attribute("formatCode"))
-            .map(str::to_string);
+        let label_format_code = label_num_fmt.and_then(|node| xstring_attr(node, "formatCode"));
         let label_format_source_linked = label_num_fmt
             .and_then(|node| node.attribute("sourceLinked"))
             .map(|value| value == "1" || value.eq_ignore_ascii_case("true"));

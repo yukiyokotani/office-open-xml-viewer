@@ -1,6 +1,7 @@
 import { firstPagesOfSources } from './layout/text-index.js';
 import { sourceKey } from './layout/source-key.js';
-import { layoutViewSource } from './layout/final-view-source.js';
+import { authoredLocationsOf } from './layout/authored-locations.js';
+import { finalViewSourceOfLayout } from './layout/final-view-source.js';
 import type { LayoutSourceStore, LayoutStoryBlock } from './layout/layout-source-store.js';
 import type { DeepReadonly, DocumentLayout, LayoutServices, SourceRef } from './layout/types.js';
 import { layoutOptionsForRender, type LayoutRenderSelectionInput } from './layout/options.js';
@@ -31,7 +32,9 @@ function paragraphText(runs: Extract<LayoutStoryBlock, { type: 'paragraph' }>['r
     const kind = 'revision' in run ? run.revision?.kind : undefined;
     if (kind === 'deletion' || kind === 'moveFrom') continue;
     if (run.type === 'text') {
-      if (!('noteRef' in run && run.noteRef)) text += run.text;
+      // The label of an OpenDocument list is a run of its paragraph; a Word
+      // list's is not. Neither belongs to the heading's text.
+      if (!('noteRef' in run && run.noteRef) && !('listLabel' in run && run.listLabel)) text += run.text;
     } else if (run.type === 'field') {
       text += run.fallbackText;
     } else if (run.type === 'break' || run.type === 'ptab') {
@@ -115,15 +118,20 @@ export function documentOutline(
   const pages = headings.length === 0
     ? new Map<string, number>()
     : firstPagesOfSources(layout as DocumentLayout, new Set(keys.flat()));
-  const outline = Object.freeze(headings.map(({ pieces: _pieces, ...heading }, index) => {
+  const locations = authoredLocationsOf(source);
+  const outline = Object.freeze(headings.map((heading, index) => {
     // The page the heading begins on: the first page holding any of its pieces.
     let pageIndex: number | undefined;
     for (const key of keys[index]!) {
       const page = pages.get(key);
       if (page !== undefined && (pageIndex === undefined || page < pageIndex)) pageIndex = page;
     }
+    const { source: place, paragraphId } = locations?.locate(heading.pieces[0]!) ?? heading;
     return Object.freeze({
-      ...heading,
+      level: heading.level,
+      text: heading.text,
+      ...(paragraphId !== undefined ? { paragraphId } : {}),
+      source: place,
       ...(pageIndex !== undefined ? { pageIndex } : {}),
     }) as DocxOutlineEntry;
   }));
@@ -141,5 +149,5 @@ export function documentOutlineForView(
   const store = layoutVariantStoreOf(services);
   if (!source || !store) throw new Error('Document layout services are not initialized');
   const layout = store.layoutFor(layoutOptionsForRender(input));
-  return documentOutline(layoutViewSource(layout, source), layout);
+  return documentOutline(finalViewSourceOfLayout(layout) ?? source, layout);
 }

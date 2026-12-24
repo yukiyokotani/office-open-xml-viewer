@@ -137,6 +137,16 @@ describe('documentOutline (#2355)', () => {
     ]);
   });
 
+  it('leaves out a list label that is a run of the heading, as in OpenDocument text', () => {
+    const label = (text: string) => textRun(text, { __listLabel: 'start' } as object);
+    const { layout, source } = layOut([
+      para([label('1.'), label('\t'), textRun('Results')], { outlineLevel: 0 }),
+      para([label('2.'), label('\t')], { outlineLevel: 0 }),
+      para([textRun('3. Typed')], { outlineLevel: 0 }),
+    ]);
+    expect(documentOutline(source, layout).map((entry) => entry.text)).toEqual(['Results', '3. Typed']);
+  });
+
   it('returns an empty outline for a document without headings', () => {
     const { layout, source } = layOut([para([textRun('plain')])]);
     expect(documentOutline(source, layout)).toEqual([]);
