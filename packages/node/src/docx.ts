@@ -47,7 +47,12 @@ const getDocxWasmModule = createLazyWasmModule(() => resolveWasm(
     '@silurus/ooxml-docx/wasm-binary',
   ));
 
-/** Options for the bounded Node DOCX page session. */
+/**
+ * Options for the bounded Node DOCX page session. It takes no `threeD`,
+ * `regionMap`, `chartEx` or `tiff` module and no `fonts`: 3-D charts are drawn
+ * as their 2-D family, the other three show their placeholder, and text uses
+ * the fonts of the canvas package.
+ */
 export interface OpenDocxDocumentOptions extends OoxmlNodeSessionOptions {
   /**
    * Opt-in model source for document input that is not an OOXML package (a

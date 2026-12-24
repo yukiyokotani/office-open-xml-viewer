@@ -239,6 +239,12 @@ placeholder. `renderSlideNode`
 also takes `math`. The XLSX session reads rows and pictures and draws nothing, so it has
 no such option.
 
+Of the opt-in modules, Node sessions take only `math` and the companion sources for
+legacy and OpenDocument files. They have no `threeD`, `regionMap`, `chartEx`, `tiff` or
+`fonts` option: 3-D charts are drawn as their 2-D family, ChartEx charts, Region Maps and
+TIFF pictures show their placeholder, and text uses the fonts that your canvas package
+knows.
+
 ### Experimental legacy DOC, XLS, and PPT sources
 
 Legacy binary Office files can be read directly into the ordinary document,
