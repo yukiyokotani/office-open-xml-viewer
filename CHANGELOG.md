@@ -8,11 +8,10 @@ the corresponding minor release.
 ## 0.92.0 — unreleased
 
 <!-- DRAFT. Covers main up to and including
-7e6538d2d8499beea9ffb9154024033d31aff78c (#2978), and these PRs, which were
-not merged at that commit: #2976, #2979, #2980, #2981 (batch #2982). If
-one of them is left out, remove its number and its text. To extend the section,
-add the PRs of `git log --first-parent 7e6538d2d..main`. Before tagging, set
-the date in the heading and remove this comment. -->
+05a57b8c3680f06e94d6d7c406232809b21461b4 (#2982), and #2983, which was not
+merged at that commit; if it is left out, remove its number and its text. To
+extend the section, add the PRs of `git log --first-parent 05a57b8c3..main`.
+Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
 `load()` with an `AbortSignal`, equations and picture reads in Node,
@@ -227,7 +226,7 @@ upgrading.
 - **Excel conditional formats:** formulas over long columns of text are up to
   about ten times as fast (#2804).
 - **PowerPoint:** the answer which font draws a text is kept between slides and
-  repaints (#2736).
+  repaints (#2569, #2736).
 - **Download size:** the Excel and PowerPoint entries are smaller, because the
   built-in font metrics are gone (#2496, #2951). The compressed Word entry, the
   Word parser and the chart renderer, which loads on demand, are larger. The
@@ -262,15 +261,17 @@ upgrading.
   double-width character (#2623).
 - **Line height:** lines on a document grid, lines with `atLeast` or
   proportional spacing, with raised or lowered text, with tabs, with floating
-  anchors or with only a break take Word's height (#2684, #2707, #2741, #2782,
-  #2800, #2816, #2843, #2844, #2850, #2924). Spaces no longer make a line
-  higher than its text or its inline pictures, and superscript and subscript
-  count with the full size of their run (#2981). One character that a font
-  lacks no longer changes the height of the other lines of its run (#2956). A
-  list label that is taller than its text raises its line on a document grid
-  too (#2962). Web fonts split into Unicode ranges and East Asian fonts that
-  the document does not describe are measured (#2776, #2788). Text with
-  ideographic spaces keeps its line height in Chrome 159 (#2858).
+  anchors or with only a break take Word's height (#2684, #2707, #2782, #2800,
+  #2816, #2843, #2844, #2850, #2924). Spaces no longer make a line higher than
+  its text or its inline pictures, and superscript and subscript count with the
+  full size of their run (#2981). One character that a font lacks no longer
+  changes the height of the other lines of its run (#2956). A list label that
+  is taller than its text raises its line on a document grid too (#2962). Web
+  fonts split into Unicode ranges and East Asian fonts that the document does
+  not describe are measured (#2776, #2788). Lines that mix Arabic, Hebrew, Thai
+  or Devanagari with other scripts are measured with the fonts that draw them
+  (#2523, #2526). Text with ideographic spaces keeps its line height in Chrome
+  159 (#2858).
 - **Character grid:** the cells of `snapToChars` and balanced `linesAndChars`
   grids take Word's widths, also in text boxes (#2830, #2845, #2915) and with
   web fonts that are loaded in parts (#2980).
@@ -283,7 +284,10 @@ upgrading.
   line spacing or the free space of its grid cell does not fit, also above a
   tall footer and in vertical sections (#2656, #2952, #2958, #2964). A
   paragraph with "keep with next" that does not fit is divided between the
-  pages instead of moving whole with the paragraphs before it (#2949).
+  pages instead of moving whole with the paragraphs before it (#2949). In a
+  document without a default paragraph style, as some programs generate them, a
+  single line of a paragraph can stand alone at the end or start of a page, as
+  in Word (#2983).
 - **Pagination:** blank pages before odd-page and even-page sections follow the
   displayed page numbers (#2658). A paragraph with only a page break, or with
   spaces before one, takes the line it needs (#2617, #2661), and a paragraph
@@ -411,9 +415,10 @@ upgrading.
 
 - **DOC, XLS and PPT files that used to be rejected:** many more files open
   (#2263). The readers skip or approximate a structure they do not support in
-  more cases, and accept more files written by other programs. Thanks to
-  @azarenkovg and @wadimk for contributions (#2519, #2520, #2521, #2628,
-  #2715, #2740, #2751).
+  more cases, and accept more files written by other programs (#2538, #2547,
+  #2553, #2558, #2560, #2561, #2568, #2571, #2573, #2574, #2584, #2585, #2628,
+  #2715, #2740, #2751). Thanks to @azarenkovg (#2519, #2520, #2521) and @wadimk
+  (#2628) for contributions.
 - **DOC tracked deletions:** files with tracked deletions open. The default
   view leaves deleted content out and joins the paragraphs around a deleted
   mark; `showTrackedChanges` shows it (#2735, #2877, #2905).
