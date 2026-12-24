@@ -375,6 +375,7 @@ export function planVerticalRunWithCapability(
   writingMode: WritingMode = 'vertical-rl',
   characterGridDeltaPt = 0,
   characterAdjustmentPt?: (start: number, end: number) => number,
+  turned = false,
 ): readonly PlannedVerticalGlyphCell[] {
   const cells: PlannedVerticalGlyphCell[] = [];
   const emBoxCenterPt = emBoxCenterAboveBaseline(ctx, text, fontPt);
@@ -402,7 +403,7 @@ export function planVerticalRunWithCapability(
     if (rawPt < 0) return { advancePt: 0, cellPt: 0, floored: true };
     return { advancePt: rawPt, cellPt: spacedPt, floored: false };
   };
-  for (const piece of splitVerticalOrientationRuns(text)) {
+  for (const piece of turned ? [{ mode: 'sideways' as const, text }] : splitVerticalOrientationRuns(text)) {
     if (piece.mode === 'sideways') {
       const drawOffsetPt = { xPt: 0, yPt: emBoxCenterPt };
       const offsets = [...new Set([0, ...graphemeClusterOffsets(piece.text), piece.text.length])]
