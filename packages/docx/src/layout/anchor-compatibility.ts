@@ -48,11 +48,21 @@ export const WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE = defineCompatibilityRule({
     version: 'Microsoft 365',
     platform: 'Windows (PDF export)',
   },
-  description: 'ECMA-376 §20.4.3 positions a drawing and does not say what happens where its box leaves the page. In compatibility mode 14 Word raises a square, tight, through or topAndBottom drawing whose box would end below the page to end at the page bottom (not the margin), and never above the page top; its anchor line stays. A box that ends between the bottom margin and the page bottom keeps its place. The vertical reference does not matter (paragraph, line, margin, page). Evidence: Word PDF exports of 89 cases in each of modes 14 and 15 on a 792pt page (text boxes, pictures, groups and VML shapes; heights 60 to 1200pt; anchors at the head, middle and foot of the page; one and two columns). A drawing without wrapping (wrapNone, also behind the text) is never moved in either mode: it stays at its position, and what lies outside the page is not seen. In mode 15 word-host-float-bottom-margin-deferral places the paragraph- and line-relative drawings, and page- and margin-relative ones stay where they are. Unmeasured: the box is widened by its effect extent, as in mode 15; modes 11 and 12, an omitted mode, and a drawing in a table cell, in a vertical section or outside the body keep the place without this rule.',
+  description: 'ECMA-376 §20.4.3 positions a drawing and does not say what happens where its box leaves the page. In compatibility modes 11, 12, 14 and an omitted mode Word raises a square, tight, through or topAndBottom drawing whose box, widened by its effect extent (not by its text distances), would end below the page to end at the page bottom (not the margin), and never above the page top; its anchor line stays. The vertical reference does not matter (paragraph, line, margin, page), and drawings of headers and footers rise too. In a vertical (tbRl) section mode 15 does the same along the physical vertical. A box that ends between the bottom margin and the page bottom keeps its place. A drawing without wrapping (wrapNone, also behind the text) is never moved in any mode: it stays at its position, and what lies outside the page is not seen. In a horizontal section of mode 15 word-host-float-bottom-margin-deferral places the paragraph- and line-relative drawings, and page- and margin-relative ones stay where they are. Evidence: Word PDF exports on a 792pt page of 89 cases in modes 14 and 15 (text boxes, pictures, groups and VML shapes; heights 60 to 1200pt; anchors at the head, middle and foot of the page; one and two columns) and of 47 cases in modes 11, 12, omitted, 14 and 15 (body, effect extents, text distances, headers, footers, a tbRl section, table cells). Measured but not applied: before mode 15 a layoutInCell drawing in a table cell rises to end at the bottom of the text area, not above its cell, and one with layoutInCell off as in the body; a cell is laid out before its place on the page is known. A paragraph-relative footer drawing of mode 11 ends 20pt higher.',
 });
 
+/** {@link WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE}: whether the rule holds in a
+ * section of this direction. */
+export function wordWrappingFloatsStayOnPage(
+  compat: Readonly<{ wrappingFloatsStayOnPage: 'every-section' | 'vertical-section' | 'none' }>,
+  verticalSection: boolean,
+): boolean {
+  return compat.wrappingFloatsStayOnPage === 'every-section'
+    || (verticalSection && compat.wrappingFloatsStayOnPage === 'vertical-section');
+}
+
 /** {@link WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE}: how far a wrapping drawing
- * rises to end at the bottom of `page`. */
+ * rises to end at the bottom of `page`, all in the page's upright axes. */
 export function wordWrappingFloatPageRisePt(
   geometry: Pick<AnchorFrameGeometry, 'objectFrame' | 'parentEffectExtent' | 'wrap'>,
   page: Readonly<{ yPt: number; heightPt: number }>,

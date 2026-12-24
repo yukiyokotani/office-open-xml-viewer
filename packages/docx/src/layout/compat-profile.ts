@@ -269,11 +269,12 @@ export interface DocxCompatProfile {
    */
   readonly hostFloatBottomMarginDeferral: boolean;
   /**
-   * Compatibility mode 14: a wrapping drawing that would cross the
-   * page bottom rises to end there.
+   * Where a wrapping drawing that would cross the page bottom rises to end
+   * there: in every section before compatibility mode 15, in vertical
+   * sections only from mode 15 on.
    * @compatRule word-wrapping-float-page-bottom-rise
    */
-  readonly wrappingFloatsStayOnPage: boolean;
+  readonly wrappingFloatsStayOnPage: 'every-section' | 'vertical-section' | 'none';
   /**
    * How a floating table of the body that must not overlap finds a place:
    * inside the text area, clear of text frames and wrapped drawings too
@@ -569,7 +570,8 @@ export function buildDocxCompatProfile(
     inlinePictureAutoLeading: mode15,
     gridEdgeBesideFloatKeepsRelief: mode15,
     hostFloatBottomMarginDeferral: mode15,
-    wrappingFloatsStayOnPage: mode14,
+    wrappingFloatsStayOnPage: settings?.__plainTableRowPagination === true ? 'none'
+      : preMode15 ? 'every-section' : 'vertical-section',
     neverTableSearch: mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
     spaceBeforeFollowsFloatPush: mode14 || mode15,

@@ -193,6 +193,7 @@ import {
   wordGridPictureLineOriginPt,
   wordFrameAuthoredWidthPt,
   wordWrappingFloatPageRisePt,
+  wordWrappingFloatsStayOnPage,
 } from './anchor-compatibility.js';
 import {
   wordRunVerticalAlignRaisePt,
@@ -6378,7 +6379,10 @@ export function projectPhysicalAnchorResult(
   };
 }
 
-function resizeResolvedAnchorGeometry(
+/** The stories whose drawings `word-wrapping-float-page-bottom-rise` measures. */
+const PAGE_FLOW_STORIES: ReadonlySet<SourceRef['story']> = new Set(['body', 'header', 'footer']);
+
+export function resizeResolvedAnchorGeometry(
   result: Extract<AnchorFrameResult, { status: 'resolved' }>,
   effectiveObjectFrame: LayoutRect,
 ): Extract<AnchorFrameResult, { status: 'resolved' }> {
@@ -6944,10 +6948,22 @@ function acquireAnchorOccurrence(
     const liftPt = options.hostAnchorLiftsPt?.get(occurrenceId);
     if (liftPt !== undefined && liftPt !== 0) translateAnchor({ xPt: 0, yPt: -liftPt });
     const page = anchorFrames?.page;
-    if (page && !coordinateSpace && options.anchorCellBounds === undefined && options.source.story === 'body'
-      && compatOf(options.environment).wrappingFloatsStayOnPage) {
-      const risePt = wordWrappingFloatPageRisePt(placedResult.geometry, page);
-      if (risePt > 0) translateAnchor({ xPt: 0, yPt: -risePt });
+    // A host-following drawing of a header or footer lies on the page through
+    // its story's band, unknown until the story is placed (body-paginator.ts
+    // composePageStories); a page-owned one never receives it.
+    const bandPt = anchorAxisOwnership(placedResult, 'vertical') === 'page' ? 0
+      : options.hostFlowPageTranslationPt?.yPt;
+    if (page && bandPt !== undefined && options.anchorCellBounds === undefined
+      && PAGE_FLOW_STORIES.has(options.source.story)
+      && wordWrappingFloatsStayOnPage(compatOf(options.environment), physicalPage !== undefined)) {
+      // Along the page's upright vertical; `acquiredResult` keeps those axes.
+      const risePt = wordWrappingFloatPageRisePt({
+        ...acquiredResult.geometry,
+        objectFrame: coordinateSpace ? transformRect(coordinateSpace.logicalToPhysical, placedRect) : placedRect,
+      }, physicalPage ? { yPt: 0, heightPt: physicalPage.heightPt }
+        : { yPt: page.yPt - bandPt, heightPt: page.heightPt });
+      const axes = coordinateSpace?.physicalToLogical;
+      if (risePt > 0) translateAnchor(axes ? { xPt: -axes.c * risePt, yPt: -axes.d * risePt } : { xPt: 0, yPt: -risePt });
     }
     const wrapped = placedResult.geometry.wrapBounds !== null && placedResult.geometry.wrap.kind !== 'none';
     const moves = wrapped ? options.anchorReflowMoves : undefined;
@@ -9108,7 +9124,7 @@ function paragraphAcquisitionKey(
     lineOnly || options.anchorCellBounds === undefined ? null : options.anchorCellSplitRow === true,
     lineOnly || !hasCompleteTextBox || !options.acquireCompleteStory
       ? null : cache.objectIdentity(options.acquireCompleteStory),
-    lineOnly || !hasCompleteTextBox || !options.hostFlowPageTranslationPt
+    lineOnly || !hasAnchoredPayload || !options.hostFlowPageTranslationPt
       ? null
       : [options.hostFlowPageTranslationPt.xPt, options.hostFlowPageTranslationPt.yPt,
         options.hostFlowPageTranslationPt.cellContentTopPt ?? null],

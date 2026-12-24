@@ -125,13 +125,17 @@ function docx(
   compatibilityMode?: number,
   /** A §17.6.5 lines grid with this pitch (pt). */
   gridPitchPt?: number,
+  more: Readonly<{ vertical?: boolean; header?: Anchor; footer?: Anchor }> = {},
 ): Uint8Array {
+  const stories = (['header', 'footer'] as const).filter((story) => more[story] !== undefined);
   const sectionProperties = (startType: Paragraph['sectionAfter']) => '<w:sectPr>'
+    + stories.map((story) => `<w:${story}Reference w:type="default" r:id="rId-${story}"/>`).join('')
     + (startType ? `<w:type w:val="${startType}"/>` : '')
     + '<w:pgSz w:w="12240" w:h="15840"/>'
     + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
     + (columns > 1 ? `<w:cols w:num="${columns}" w:space="480"/>` : '<w:cols w:space="720"/>')
     + (gridPitchPt === undefined ? '' : `<w:docGrid w:type="lines" w:linePitch="${Math.round(gridPitchPt * 20)}"/>`)
+    + (more.vertical ? '<w:textDirection w:val="tbRl"/>' : '')
     + '</w:sectPr>';
   let nextId = 1;
   let sectionStartType: Paragraph['sectionAfter'];
@@ -164,12 +168,12 @@ function docx(
         : `<w:p><w:pPr>${spec.pageBreakParagraphStartsPage ? '<w:pageBreakBefore/>' : ''}<w:spacing w:before="0" w:after="0" w:line="${spec.pageBreakParagraphAfterPt * 20}" w:lineRule="exact"/></w:pPr>`
           + '<w:r><w:br w:type="page"/></w:r></w:p>');
   }).join('');
-  const document = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-    + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+  const namespaces = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
     + 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
     + 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
     + 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
-    + 'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>'
+    + 'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+  const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${namespaces}><w:body>`
     + body
     + sectionProperties(sectionStartType) + '</w:body></w:document>';
   return storeZip(new Map([
@@ -180,6 +184,7 @@ function docx(
       + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
       + (compatibilityMode === undefined ? ''
         : '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>')
+      + stories.map((story) => `<Override PartName="/word/${story}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${story}+xml"/>`).join('')
       + '</Types>')],
     ['_rels/.rels', encoder.encode('<?xml version="1.0" encoding="UTF-8"?>'
       + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
@@ -190,7 +195,18 @@ function docx(
       + '<Relationship Id="rIdImage" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/a.png"/>'
       + (compatibilityMode === undefined ? ''
         : '<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>')
+      + stories.map((story) => `<Relationship Id="rId-${story}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${story}" Target="${story}.xml"/>`).join('')
       + '</Relationships>')],
+    ...stories.flatMap((story) => {
+      const root = story === 'header' ? 'w:hdr' : 'w:ftr';
+      return [[`word/${story}.xml`, encoder.encode(`<?xml version="1.0" encoding="UTF-8"?><${root} ${namespaces}>`
+        + '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/></w:pPr>'
+        + `${anchorXml(900, more[story]!)}<w:r><w:t>H</w:t></w:r></w:p></${root}>`)] as const,
+      [`word/_rels/${story}.xml.rels`, encoder.encode('<?xml version="1.0" encoding="UTF-8"?>'
+        + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + '<Relationship Id="rIdImage" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/a.png"/>'
+        + '</Relationships>')] as const];
+    }),
     ['word/document.xml', encoder.encode(document)],
     ...(compatibilityMode === undefined ? [] : [['word/settings.xml', encoder.encode('<?xml version="1.0" encoding="UTF-8"?>'
       + '<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:compat>'
@@ -810,6 +826,48 @@ describe('WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE', () => {
 
   it('keeps a drawing that crosses the bottom margin only', () => {
     expect(topOf(anchored({ wrap: 'square', relativeFrom: 'paragraph', heightPt: 100 }))).toEqual([[1, 648]]);
+  });
+
+  it('raises alike in modes 11, 12 and an omitted mode', () => {
+    for (const mode of [11, 12, undefined]) {
+      const result = layout(docx(27, { 24: { anchors: [{ wrap: 'square', relativeFrom: 'paragraph' }] } }, 1, mode));
+      expect(topOf(result), String(mode)).toEqual([[1, 492]]);
+    }
+  });
+
+  it('counts the effect extent and not the text distance', () => {
+    // 100pt from 682pt ends at 782pt, 10pt above the page bottom.
+    const at = (extra: Anchor) => topOf(anchored({ wrap: 'square', relativeFrom: 'page', yPt: 682, heightPt: 100, ...extra }));
+    expect(at({ effectBPt: 20 })).toEqual([[1, 672]]);
+    expect(at({ distBPt: 20 })).toEqual([[1, 682]]);
+  });
+
+  it('raises along the physical vertical in a vertical section, in mode 15 too', () => {
+    for (const mode of [14, 15]) {
+      const result = layout(docx(20, { 9: { anchors: [{ wrap: 'square', relativeFrom: 'page', yPt: 600, xPt: 200 }] } },
+        1, mode, undefined, { vertical: true }));
+      // The logical inline axis is the physical vertical.
+      expect(pictures(result).get(9)!.map(({ xPt }) => xPt), String(mode)).toEqual([492]);
+    }
+  });
+
+  it('raises a drawing of a header and of a footer, and not in mode 15', () => {
+    // Header and footer distance 36pt, one 24pt line each: the footer line tops at 732pt.
+    const storyTop = (story: 'header' | 'footer', anchor: Anchor, mode: number) => {
+      const page = layout(docx(3, {}, 1, mode, undefined, { [story]: { wrap: 'square', ...anchor } })).pages[0]!;
+      return page.layers[story].flatMap((node) =>
+        node.kind === 'paragraph' ? node.drawings.map((drawing) => drawing.flowBounds.yPt) : []);
+    };
+    const cases = [
+      ['header', { relativeFrom: 'paragraph', yPt: 500, heightPt: 400 }, 392, 536],
+      ['header', { relativeFrom: 'page', yPt: 600, heightPt: 300 }, 492, 600],
+      ['footer', { relativeFrom: 'paragraph', heightPt: 100 }, 692, 732],
+      ['footer', { relativeFrom: 'page', yPt: 600, heightPt: 300 }, 492, 600],
+    ] as const;
+    for (const [story, anchor, raised, authored] of cases) {
+      expect(storyTop(story, anchor, 14), `${story} ${anchor.relativeFrom}`).toEqual([raised]);
+      expect(storyTop(story, anchor, 15), `${story} ${anchor.relativeFrom}`).toEqual([authored]);
+    }
   });
 
   it('leaves page- and margin-relative drawings where they are in mode 15', () => {

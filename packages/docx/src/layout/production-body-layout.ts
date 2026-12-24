@@ -1,5 +1,5 @@
 import { noteNumberingSource } from './final-view-source.js';
-import { wordParagraphFrameGeometry, wordWrappingFloatPageRisePt } from './anchor-compatibility.js';
+import { wordParagraphFrameGeometry, wordWrappingFloatPageRisePt, wordWrappingFloatsStayOnPage } from './anchor-compatibility.js';
 import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
   attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
@@ -171,7 +171,7 @@ import {
 } from './table-pagination.js';
 import { paragraphGapAdjustment, paragraphGapFoldOf, paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
 import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
-import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, retainedFrameMaximumBaselineLoweringPt, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
+import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, resizeResolvedAnchorGeometry, retainedFrameMaximumBaselineLoweringPt, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, wordLoweredDropCapAnchorLeadingPt, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
 import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph.js';
@@ -3746,26 +3746,29 @@ function prescanBodyPageAnchors(
           ),
         )
       : undefined;
-    const result = resolveAnchorFrame({
+    const uprightFrames = verticalSpace
+      ? uprightPhysicalPageFrames(frames, sectionWritingMode(request.location.section))
+      : frames;
+    const authored = resolveAnchorFrame({
       acquisition: payloads[0]!.run.anchorAcquisitionInput,
-      frames: verticalSpace
-        ? uprightPhysicalPageFrames(frames, sectionWritingMode(request.location.section))
-        : frames,
+      frames: uprightFrames,
     });
-    if (result.status !== 'resolved') {
+    if (authored.status !== 'resolved') {
       throw new Error(`Page-anchor prescan could not resolve occurrence: ${anchor.occurrenceId}`);
     }
+    const authoredFrame = authored.geometry.objectFrame;
+    const result = wordWrappingFloatsStayOnPage(state.layoutSettings.compat, verticalSpace !== undefined)
+      ? resizeResolvedAnchorGeometry(authored, {
+          ...authoredFrame,
+          yPt: authoredFrame.yPt - wordWrappingFloatPageRisePt(authored.geometry, uprightFrames.page),
+        })
+      : authored;
     const retainedResult = verticalSpace
       ? projectPhysicalAnchorResult(result, verticalSpace.physicalToLogical)
       : result;
     const resolvedWrapBounds = retainedResult.geometry.wrapBounds;
     const wrapped = resolvedWrapBounds !== null && retainedResult.geometry.wrap.kind !== 'none';
-    const { move, pin } = verticalSpace === undefined ? {
-      move: state.layoutSettings.compat.wrappingFloatsStayOnPage
-        && anchor.paragraphSource.story === 'body' && !isPageObjectSource(anchor.paragraphSource)
-        ? { xPt: 0, yPt: -wordWrappingFloatPageRisePt(retainedResult.geometry, frames.page) }
-        : null,
-    } : placeAmongObstacles(anchor, {
+    const { move, pin } = verticalSpace === undefined ? { move: null } : placeAmongObstacles(anchor, {
       rect: retainedResult.geometry.objectFrame,
       exclusionBounds: resolvedWrapBounds ?? retainedResult.geometry.objectFrame,
       horizontalOwnership: anchorAxisOwnership(retainedResult, 'horizontal'),
