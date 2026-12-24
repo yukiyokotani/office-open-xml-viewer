@@ -603,8 +603,7 @@ pub(super) fn extract_data_label_format_code(root: Node) -> Option<String> {
         .filter(|n| is_chart_group_data_labels(*n))
         .find_map(|dlbls| {
             child(dlbls, "numFmt")
-                .and_then(|n| n.attribute("formatCode"))
-                .map(|s| s.to_string())
+                .and_then(|n| xstring_attr(n, "formatCode"))
                 .filter(|s| !s.is_empty() && s != "General")
         })
 }

@@ -1606,7 +1606,7 @@ pub(super) fn parse_classic_impl(
                         .and_then(|tx| {
                             tx.children()
                                 .find(|n| n.is_element() && n.tag_name().name() == "v")
-                                .and_then(|v| v.text().map(|t| t.to_string()))
+                                .and_then(|v| v.text().map(xstring))
                         })
                 })
                 .unwrap_or_default();
@@ -1937,7 +1937,7 @@ pub(super) fn parse_classic_impl(
                     cache
                         .children()
                         .find(|n| n.is_element() && n.tag_name().name() == "formatCode")
-                        .and_then(|fc| fc.text().map(|t| t.to_string()))
+                        .and_then(|fc| fc.text().map(xstring))
                 })
                 .filter(|s| !s.is_empty() && s != "General");
             let cat_format_code = ser
@@ -1949,7 +1949,7 @@ pub(super) fn parse_classic_impl(
                     })
                 })
                 .and_then(|cache| child(cache, "formatCode"))
-                .and_then(|format| format.text().map(str::to_string))
+                .and_then(|format| format.text().map(xstring))
                 .filter(|format| !format.is_empty() && format != "General");
             let cat_format_builtin_id = ser
                 .children()
@@ -1998,7 +1998,7 @@ pub(super) fn parse_classic_impl(
                             formats.resize(idx + 1, None);
                         }
                         formats[idx] =
-                            attr(&point, "formatCode").filter(|format| !format.is_empty());
+                            xstring_attr(point, "formatCode").filter(|format| !format.is_empty());
                     }
                     formats
                         .iter()
@@ -2613,7 +2613,7 @@ pub(super) fn parse_classic_impl(
             Some(source) if child(source, "numLit").is_some() => child(source, "numLit")
                 .and_then(|literal| child(literal, "formatCode"))
                 .and_then(|code| code.text())
-                .map(|code| AxisNumberFormatSource::Literal(code.to_string()))
+                .map(|code| AxisNumberFormatSource::Literal(xstring(code)))
                 .unwrap_or_else(|| AxisNumberFormatSource::Literal("General".to_string())),
             Some(source) => reference_formula(source)
                 .map(AxisNumberFormatSource::Formula)
@@ -2640,7 +2640,7 @@ pub(super) fn parse_classic_impl(
                 let numbers = reference
                     .and_then(|reference| child(reference, "numCache"))
                     .or_else(|| child(source, "numLit"))?;
-                child(numbers, "formatCode")?.text().map(str::to_string)
+                child(numbers, "formatCode")?.text().map(xstring)
             })
             .filter(|code| !code.is_empty() && code != "General")
     };

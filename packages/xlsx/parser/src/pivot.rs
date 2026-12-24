@@ -3,6 +3,7 @@ use ooxml_common::{
     depth::parse_guarded,
     ns::{is_x_ns, relationships},
     retained_package::FormatPackage,
+    xstring::{xstring, xstring_attr},
 };
 
 const PACKAGE_REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -178,8 +179,8 @@ fn parse_pivot_table(
     let name = root
         .attribute("name")
         .filter(|v| !v.trim().is_empty())
-        .ok_or(PivotDiagnosticReason::MissingIdentity)?
-        .to_string();
+        .map(xstring)
+        .ok_or(PivotDiagnosticReason::MissingIdentity)?;
     let cache_id = root
         .attribute("cacheId")
         .and_then(|v| v.parse().ok())
@@ -216,7 +217,7 @@ fn parse_pivot_table(
                             },
                             None => None,
                         },
-                        name: n.attribute("name").map(str::to_string),
+                        name: xstring_attr(n, "name"),
                     }),
                     None => {
                         malformed_pages = true;
@@ -261,7 +262,7 @@ fn parse_pivot_table(
                             field,
                             subtotal: subtotal_valid.then(|| subtotal.to_string()),
                             raw_subtotal: (!subtotal_valid).then(|| subtotal.to_string()),
-                            name: n.attribute("name").map(str::to_string),
+                            name: xstring_attr(n, "name"),
                         })
                     }
                     None => {
@@ -375,9 +376,7 @@ fn parse_pivot_table(
                                                     node.attribute((relationships::STRICT, "id"))
                                                 })
                                         });
-                                        let sheet = ws
-                                            .and_then(|node| node.attribute("sheet"))
-                                            .map(str::to_string);
+                                        let sheet = ws.and_then(|node| xstring_attr(node, "sheet"));
                                         let raw_reference =
                                             ws.and_then(|node| node.attribute("ref"));
                                         let reference = raw_reference
@@ -388,9 +387,7 @@ fn parse_pivot_table(
                                                 field: "cacheSource.worksheetSource.ref".into(),
                                             });
                                         }
-                                        let name = ws
-                                            .and_then(|node| node.attribute("name"))
-                                            .map(str::to_string);
+                                        let name = ws.and_then(|node| xstring_attr(node, "name"));
                                         if sheet.is_none()
                                             && reference.is_none()
                                             && name.is_none()

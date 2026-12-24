@@ -4,7 +4,7 @@ import {
   type SpreadsheetCellRichLine,
 } from '../spreadsheet-cell.js';
 import {
-  type CjkLang, crispOffset, PT_TO_PX, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable,
+  type CjkLang, crispOffset, PT_TO_PX, hexToRgba,
   isSymbolFontFamily,
 } from '@silurus/ooxml-core';
 import type {
@@ -19,7 +19,6 @@ import {
 import { fitGeneralNumber, type FormattedCell } from '../number-format.js';
 import { symbolPaint, type SymbolPaint } from '../symbol-paint.js';
 import { computeLineVisualOrder, resolveCellBidi } from '../bidi-line.js';
-import { drawStackedVerticalChar } from '../vertical-text.js';
 import { COLUMN_PADDING_PX } from '../internal/grid-metrics.js';
 import type { RenderContext } from './context.js';
 import {
@@ -165,6 +164,14 @@ export function paintedSlots(runs: readonly Run[], baseFont: CellFont): { text: 
     const font = applyRunFont(baseFont, run);
     return ((run as SymbolRun).slots ?? [...run.text]).map((text) => ({ text, font }));
   });
+}
+
+/** {@link paintedSlots} of a plain value, in its painted font and colour. */
+export function plainSlots(
+  text: string, painted: CellPaint, color: string | null | undefined,
+): { text: string; font: CellFont }[] {
+  const font = { ...painted.font, color: color ?? null };
+  return [...text].map((ch) => ({ text: painted.paint(ch), font }));
 }
 
 /** Width of the authored code points `start .. start + [...text].length` of
@@ -420,12 +427,24 @@ export function cellBreaksLines(cell: Cell, xf: CellXf): boolean {
  * it, keeps its line feeds.
  */
 export function unwrappedLineText(text: string): string {
-  return text.includes('\n') ? text.replace(/\n/g, '') : text;
+  return withoutControls(text).replaceAll('\n', '');
 }
 
-/** {@link unwrappedLineText} for rich runs; a run of line feeds alone goes. */
+/**
+ * The text less its control characters, line feeds excepted. In plain text
+ * Excel gives a carriage return and a tab neither a glyph nor room, and none of
+ * these characters starts a line (control workbook, issue #2985). For a few
+ * others, such as U+0007, Excel leaves a gap that is not reproduced. They reach
+ * a cell as `_x000D_` and the like (ST_Xstring, §22.9.2.19) and stay in its
+ * value.
+ */
+function withoutControls(text: string): string {
+  return text.replace(/[\0-\x09\x0b-\x1f]/g, '');
+}
+
+/** {@link unwrappedLineText} for rich runs; a run left empty goes. */
 function unwrappedLineRuns(runs: Run[]): Run[] {
-  if (!runs.some((run) => run.text.includes('\n'))) return runs;
+  if (!runs.some((run) => unwrappedLineText(run.text) !== run.text)) return runs;
   return runs.map((run) => ({ ...run, text: unwrappedLineText(run.text) })).filter((run) => run.text !== '');
 }
 
@@ -442,6 +461,7 @@ export function wrapTextLines(
   ctx: CanvasRenderingContext2D, text: string, maxWidth: number,
   measureWidth?: (value: string) => number,
 ): string[] {
+  text = withoutControls(text);
   // No width to break at: the lines are those the line feeds make. Fitting
   // them to an unbounded width would measure every prefix of every line.
   if (maxWidth === Infinity) return text.split('\n');
@@ -475,7 +495,7 @@ export function layoutRichTextLines(
   cjkFallback?: CjkLang,
 ): RichLine[] {
   return layoutSpreadsheetCellRichLines(
-    ctx, runs, baseFont, maxWidth, applyRunFont,
+    ctx, runs.map((run) => ({ ...run, text: withoutControls(run.text) })), baseFont, maxWidth, applyRunFont,
     (font, text) => {
       ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text);
     },
@@ -1122,45 +1142,4 @@ export function drawWrappedRichText(
     drawResolvedRichLine(ctx, line.segments, xx, yy, 'top', cs, dpr, { fontColor: opts.fontColor, needBidi, baseRtl }, cjkFallback);
     yy += vMetricPx(line.maxFontSize, cs, 1.2);
   }
-}
-
-/**
- * Stacked text (`textRotation="255"`, §18.8.1) of a value painted as runs
- * (symbolRichRuns): one slot per authored code point, each painted in its
- * run's font and colour, its height the compact 1.1 em slot of that font
- * (as the plain stacked path and stackedRunsHeight), with the same UAX #50
- * orientation as the plain stacked path.
- */
-export function drawStackedRichRuns(
-  ctx: CanvasRenderingContext2D, runs: readonly Run[], baseFont: CellFont,
-  centerX: number, cy: number, cellH: number, alignV: string, paddingY: number,
-  cs: number, fontColor: string | null | undefined, cjkFallback?: CjkLang,
-): void {
-  const slots = paintedSlots(runs, baseFont);
-  const totalH = stackedRunsHeight(slots, cs);
-  let charY = alignV === 'top' ? cy + paddingY
-    : alignV === 'center' ? cy + (cellH - totalH) / 2
-    : cy + cellH - totalH - paddingY;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  let current: CellFont | undefined;
-  for (const { text: ch, font } of slots) {
-    if (font !== current) {
-      current = font;
-      ctx.font = buildFont(ctx, font, cs, cjkFallback, ch);
-      const color = fontColor ?? font.color;
-      ctx.fillStyle = color ? hexToRgba(color) : '#000000';
-    }
-    const charH = vMetricPx(font.size, cs, 1.1);
-    const cp = ch.codePointAt(0) ?? 0;
-    const vertCapable = verticalTrLongMark(cp) && verticalVertGlyphReachable(ctx, cp);
-    drawStackedVerticalChar(ctx, ch, centerX, charY, charH, vertCapable,
-      (value, x, y) => ctx.fillText(value, x, y));
-    charY += charH;
-  }
-}
-
-/** Total height of stacked slots, each the 1.1 em slot of its own font. */
-export function stackedRunsHeight(slots: readonly { font: CellFont }[], cs: number): number {
-  return slots.reduce((sum, slot) => sum + vMetricPx(slot.font.size, cs, 1.1), 0);
 }
