@@ -17,8 +17,9 @@
  *   it by the SHA-256 of its bytes, which is its family name
  *   (embedded-fonts.ts).
  *
- * A value the walk cannot write down (a function, a class instance, a cycle)
- * makes the paragraph ineligible, as does anything {@link eligible} declines.
+ * A value the walk cannot write down (a function, a class instance, a cycle, a
+ * property it does not see) makes the paragraph ineligible, as does anything
+ * {@link eligible} declines.
  *
  * **What the realm adds** (above all `@font-face` rules and script-registered
  * faces of the page) is identified by {@link RealmState}. It is read when the
@@ -45,7 +46,7 @@
  * taken the thread (see {@link ReloadParagraphSession.settleAfter}).
  */
 import { getBidiEngineLifecycleToken } from '@silurus/ooxml-core/internal/bidi-line';
-import type { ParagraphLayoutContext } from '../layout-context.js';
+import type { EstablishedKinsokuFields, ParagraphLayoutContext } from '../layout-context.js';
 import type { TextLayoutService } from './text.js';
 import type { MeasuredParagraph } from '../paragraph-measure.js';
 import type { ParagraphAcquisitionInput } from './text.js';
@@ -180,12 +181,20 @@ function spell(value: unknown, parents: object[] = []): string {
   parents.push(value);
   let text: string;
   if (Array.isArray(value)) text = `[${value.map((item) => spell(item, parents)).join()}]`;
-  else if (value instanceof Set) text = `S${spell([...value], parents)}`;
+  // By its tag, which the read-only views of a set have too: the kinsoku tables
+  // of a document's sealed settings (layout-source-store.ts).
+  else if ((value as Partial<Set<unknown>>)[Symbol.toStringTag] === 'Set') {
+    text = `S${spell([...value as Set<unknown>], parents)}`;
+  }
   else if (value instanceof Map) text = `M${spell([...value], parents)}`;
   else if (!plainPrototypes.includes(Object.getPrototypeOf(value))) throw new UnkeyableValue();
   else {
+    const keys = Object.keys(value);
+    // Never two values as one because the walk does not see where they differ.
+    // A symbol only brands what the engine made (text.ts snapshotFontMetrics).
+    if (Object.getOwnPropertyNames(value).length !== keys.length) throw new UnkeyableValue();
     text = '{';
-    for (const key of Object.keys(value)) {
+    for (const key of keys) {
       const item = (value as Record<string, unknown>)[key];
       if (item !== undefined) text += `${JSON.stringify(key)}:${spell(item, parents)},`;
     }
@@ -641,10 +650,13 @@ export class ReloadParagraphSession {
     return number;
   }
 
-  private contextKey(context: ParagraphLayoutContext): string {
+  private contextKey(context: ParagraphLayoutContext | EstablishedKinsokuFields): string {
     let text = '{';
     for (const [key, value] of Object.entries(context)) {
-      if (value !== undefined) text += `${key}:${SHARED_FACTS.has(key) ? this.fact(value) : spell(value)},`;
+      if (value === undefined) continue;
+      // Made for every paragraph, of rules the document shares.
+      text += `${key}:${key === 'established' ? this.contextKey(value as EstablishedKinsokuFields)
+        : SHARED_FACTS.has(key) ? this.fact(value) : spell(value)},`;
     }
     return `${text}}`;
   }
@@ -722,7 +734,7 @@ const PAGE_FACTS = new Set(['pageIndex', 'totalPages', 'displayPageNumber', 'pag
 const NOTE_FACTS = new Set(['noteNumbers', 'noteNumbering', 'noteReferenceNumber']);
 /** Large values the paragraphs of a document share, kept as numbers. */
 const SHARED_FACTS = new Set(['noteNumbers', 'compat', 'resolvedLocalFonts',
-  'kinsoku', 'lineEdgeRules', 'documentKinsoku', 'established']);
+  'kinsoku', 'lineEdgeRules', 'documentKinsoku']);
 /** Read apart from the walk over the options. */
 const KEYED_APART = new Set(['environment', 'context', 'measurer']);
 /** Live objects and functions handed over for the paragraph's own drawings and

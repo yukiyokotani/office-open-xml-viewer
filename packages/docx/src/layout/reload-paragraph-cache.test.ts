@@ -2,6 +2,7 @@ import { DEFAULT_KINSOKU_RULES, resetBidiEngine } from '@silurus/ooxml-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ParagraphLayoutContext } from '../layout-context.js';
 import { createLayoutServices } from '../layout-runtime.js';
+import { layoutSourceStore } from '../layout-source-model-adapter.js';
 import { paragraphAcquisitionInput } from '../parser-model.js';
 import { compatProfile } from '../test-support/compat-environment.test-support.js';
 import type { DocParagraph, DocRun, DocxDocumentModel } from '../types.js';
@@ -14,6 +15,7 @@ import {
   RETENTION_MS,
 } from './reload-paragraph-cache.js';
 import { createParagraphAcquisitionCacheServicesView } from './runtime-state.js';
+import { snapshotFontMetrics } from './text.js';
 import type { LayoutServices, SourceRef } from './types.js';
 
 const source: SourceRef = { story: 'body', storyInstance: 'body', path: [0] };
@@ -214,6 +216,53 @@ describe('reuse of paragraph measurements by the next document', () => {
       expect(measuredWords(next)).toBe(true);
     });
   }
+
+  it("keys the line break tables of a document's sealed settings, not that it has some", () => {
+    const tables = (noLineBreaksBefore?: string): Partial<ParagraphLayoutContext> => {
+      const { kinsoku, establishedKinsoku } = layoutSourceStore({
+        ...model,
+        settings: { noLineBreaksBefore },
+      } as unknown as DocxDocumentModel).documentLayoutSettings;
+      return { kinsoku, established: { kinsoku: establishedKinsoku!.kinsoku } };
+    };
+    acquire(load(), paragraphOf(), { context: tables() });
+    const same = load();
+    acquire(same, paragraphOf(), { context: tables() });
+    expect(measuredWords(same)).toBe(false);
+    // No line may begin with "a": "that" goes to the next line with "are".
+    const custom = load();
+    const result = acquire(custom, paragraphOf(), { context: tables('a') });
+    expect(measuredWords(custom)).toBe(true);
+    expect(JSON.stringify(result.layout)).toBe(uncached(paragraphOf(), { context: tables('a') }));
+    expect(JSON.stringify(result.layout)).not.toBe(uncached(paragraphOf(), { context: tables() }));
+    // The rules a document falls back to are a part of the context's own.
+    const fallback = load();
+    acquire(fallback, paragraphOf(), { context: { ...tables(), established: tables('a').established } });
+    expect(measuredWords(fallback)).toBe(true);
+  });
+
+  it('reuses a paragraph under the font metrics of a document, which carry a brand', () => {
+    const metrics = (lineHeightRatio: number): Variation => ({
+      environment: { resolvedLocalFonts: snapshotFontMetrics({ 'other sans': { family: 'Other Sans', lineHeightRatio } }) },
+    });
+    acquire(load(), paragraphOf(), metrics(1.2));
+    const same = load();
+    acquire(same, paragraphOf(), metrics(1.2));
+    expect(measuredWords(same)).toBe(false);
+    const other = load();
+    acquire(other, paragraphOf(), metrics(1.3));
+    expect(measuredWords(other)).toBe(true);
+  });
+
+  it('measures a paragraph whose context hides a property from the walk', () => {
+    const hidden = (value: number) => ({
+      context: { laterAddition: Object.defineProperty({}, 'value', { value }) } as never,
+    });
+    acquire(load(), paragraphOf(), hidden(1));
+    const next = load();
+    acquire(next, paragraphOf(), hidden(2));
+    expect(measuredWords(next)).toBe(true);
+  });
 
   it('does not reuse it when its own content or formatting changed', () => {
     acquire(load(), paragraphOf());
