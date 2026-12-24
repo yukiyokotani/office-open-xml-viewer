@@ -744,7 +744,7 @@ export class DocxDocument {
         (await import('./render-worker-host')).createRenderWorker,
       )
       : workerRecyclingPool(`docx:parse:${wasmUrl}`, createParseWorker);
-    const worker = await workerPool.acquire();
+    const worker = await workerPool.acquire(checkAbort);
     const workerProgressive = mode === 'worker' && !!opts.progressiveLayout;
     let doc: DocxDocument | undefined;
     let disposed = false;

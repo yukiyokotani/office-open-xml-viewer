@@ -1,6 +1,7 @@
 import {
   acquireDocxNodeDocument,
   createLayoutServices,
+  discardDocumentPullSession,
   errorPageLayoutReady,
   materializeDocumentPullLayoutSession,
   materializeDocumentPullSession,
@@ -145,7 +146,7 @@ export async function openDocxPicturesSource(
   wasmModule: () => WebAssembly.Module,
 ): Promise<DocxPictureSession> {
   const { acquired } = await acquireDocxInput(
-    buffer, options, wasmModule, materializeDocumentPullSession,
+    buffer, options, wasmModule, discardDocumentPullSession,
   );
   return admitDocxPictureSession(acquired, options.signal);
 }

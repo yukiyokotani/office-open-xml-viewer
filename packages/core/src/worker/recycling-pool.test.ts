@@ -281,6 +281,23 @@ describe('WorkerRecyclingPool', () => {
     expect((await pool.acquire()).worker).toBe(first.worker);
   });
 
+  it('neither takes nor starts a worker for a load cancelled before or while it waits', async () => {
+    const { pool, created } = newRawPool();
+    const cancelled = () => { throw new Error('cancelled'); };
+    const first = await pool.acquire();
+    first.markLoaded();
+    first.release(9);
+    let aborted = false;
+    const pending = pool.acquire(() => { if (aborted) cancelled(); });
+    aborted = true;
+    first.worker.answerRecycle(true);
+    await expect(pending).rejects.toThrow('cancelled');
+    await expect(pool.acquire(cancelled)).rejects.toThrow('cancelled');
+    // The idle worker is still there for the next load.
+    expect((await pool.acquire()).worker).toBe(first.worker);
+    expect(created).toHaveLength(1);
+  });
+
   it('hands an idle worker to one acquirer only', async () => {
     const { pool, created } = newPool();
     const first = await pool.acquire();

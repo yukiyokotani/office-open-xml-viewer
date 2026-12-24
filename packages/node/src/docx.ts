@@ -16,6 +16,7 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import {
   acquireDocxNodeDocument,
+  discardDocumentPullSession,
   normalizeDocxDocumentModel,
   materializeDocumentPullLayoutSession,
   materializeDocumentPullSession,
@@ -246,6 +247,9 @@ export async function prepareNodeMath(
   if (occurrences.length === 0) return undefined;
   const { records, drawables } = await withNodeCanvasRuntime(factory, () =>
     prepareMathResources(occurrences, math, () => throwIfAborted(signal, ABORT_MESSAGE)));
+  // Nothing below awaits up to the open session: an abort during the last
+  // conversion is seen here or not at all.
+  throwIfAborted(signal, ABORT_MESSAGE);
   return { mathResources: records, mathDrawables: drawables };
 }
 
@@ -299,7 +303,8 @@ export async function materializeDocxDocument(
 }
 
 /** Factory-less OOXML branch of {@link openDocxDocument}: parse through the
- * same body cursor and archive budgets, create no layout state. */
+ * same body cursor and archive budgets, keep no model and create no layout
+ * state. */
 async function openDocxPictureSession(
   buffer: ArrayBuffer | Uint8Array,
   options: Omit<OpenDocxDocumentOptions, 'factory'>,
@@ -309,7 +314,7 @@ async function openDocxPictureSession(
     getDocxWasmModule(),
     options,
     (transport, identity, pullOptions) =>
-      materializeDocumentPullSession(transport, identity, pullOptions),
+      discardDocumentPullSession(transport, identity, pullOptions),
   );
   return admitDocxPictureSession(acquired, options.signal);
 }
