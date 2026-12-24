@@ -211,8 +211,10 @@ if (bitmap) {
           <code>@silurus/ooxml/metafile</code> is not a viewer option. As a small by-product, it
           renders a stand-alone EMF or WMF file to a bitmap. The result is <code>null</code> when
           the bytes are not an EMF or WMF or the picture draws nothing. <code>render()</code> rejects
-          where there is no canvas; Node needs the canvas shims from
-          <code>@silurus/ooxml/node</code> first.
+          a target size that is not a positive finite number with a <code>RangeError</code>, and
+          rejects where there is no canvas; Node needs the canvas shims from
+          <code>@silurus/ooxml/node</code> first. In Node the result is a canvas of the package
+          behind the shims, and its <code>close()</code> frees nothing.
         </p>
         <div class="code-card">
           <Code code={standaloneMetafileExample} lang="ts" themes={codeThemes} defaultColor={false} />

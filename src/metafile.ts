@@ -9,7 +9,15 @@ import {
 } from '../packages/core/src/image/metafile.js';
 
 /** Renderer for stand-alone EMF/EMF+ and WMF pictures. */
-export const metafile: MetafileRenderer = { render: renderMetafileToBitmap };
+export const metafile: MetafileRenderer = {
+  async render(bytes, options) {
+    const bitmap = await renderMetafileToBitmap(bytes, options);
+    // The Node shims hand out the canvas itself, which has no close(). It
+    // stays usable: the canvas package frees it with its last reference.
+    if (bitmap) bitmap.close ??= () => {};
+    return bitmap;
+  },
+};
 
 export type {
   MetafileRenderer,
