@@ -46,6 +46,18 @@ describe('structural line gaps', () => {
     expect(after.S).toBe(5);
   });
 
+  it('counts nothing before the last tab', () => {
+    const tab = { widthPx: 9, spacePx: 0, tab: true } as const;
+    const parts = [{ text: 'a b', widthPx: 8, spacePx: 2 }, { text: 'c', widthPx: 6, spacePx: 2, leadingGapPx: 3 }, tab,
+      { text: 'd e', widthPx: 8, spacePx: 2 }, tab, { text: ' f  g ', widthPx: 14, spacePx: 2 }, { text: 'h', widthPx: 6, spacePx: 2 }];
+    const model = lineGapModel(parts);
+    expect(model.gaps.map(gap => [gap.segIndex, gap.cpOffset])).toEqual([[5, 2], [5, 3], [5, 5]]);
+    expect([model.S, model.visibleWidthPx]).toEqual([6, 60]);
+    let prefix = lineGapModel([], undefined, false);
+    for (const part of parts) prefix = lineGapModel([part], prefix, false);
+    expect([prefix.S, prefix.visibleWidthPx]).toEqual([6, 60]);
+  });
+
   it('handles a long space run without argument fan-out or prefix rescanning', () => {
     const spaces = ' '.repeat(50_000);
     const model = lineGapModel([{ text: `a${spaces}b`, widthPx: 100_002, spacePx: 2 }]);
