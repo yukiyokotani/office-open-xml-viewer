@@ -1,4 +1,4 @@
-import { authoredLocationsOfLayout } from './authored-locations.js';
+import { authoredLocationsOfLayout, type AuthoredLocations, type AuthoredRunPart } from './authored-locations.js';
 import { sourceOwnedTextPlacements, type SourceOwnedTextGeometry } from './text-source-ownership.js';
 import { storyPagePositionedAnchors } from './story-page-anchors.js';
 import {
@@ -39,7 +39,7 @@ import type {
 export interface InlineContentGeometry {
   readonly inlineContent: 'tab' | 'object';
   readonly bounds: LayoutRect;
-  readonly sourceRunIndex: number;
+  readonly sourceRunIndex?: number;
   readonly pointToPage: Matrix2DData;
   readonly clips: readonly ElementClipGeometry[];
   readonly source: ParagraphLayout['source'];
@@ -60,6 +60,10 @@ export interface TextRunGeometry {
   /** Source `w14:paraId` of the owning paragraph, when authored. */
   readonly paragraphId?: string;
 }
+
+/** `Geometry` with its place in the document as written, which may have no
+ * such paragraph or run (authored-locations.ts). */
+type Authored<Geometry> = Omit<Geometry, 'source'> & Readonly<{ source?: ParagraphLayout['source'] }>;
 
 /** A painted line of any story, in physical page points. */
 export interface LineGeometry {
@@ -128,6 +132,12 @@ interface ProjectionContext {
   /** The runs of `sourceRuns` that hold text (no tab or inline object). */
   readonly sourceTextRuns: Map<string, Set<number>>;
   readonly completedParagraphSources: Set<string>;
+  /** Of a layout whose locations are translated (authored-locations.ts). */
+  readonly locations?: AuthoredLocations;
+  /** The source range that the page holds of each run which is made of
+   * several runs of the document, by joinedTextKey. A paragraph's ranges go
+   * on from page to page. */
+  readonly joinedText: Map<string, { start: number; end: number }>;
   readonly drawings: DrawingGeometry[];
   readonly lines: LineGeometry[];
   readonly inlineResources: InlineResourceGeometry[];
@@ -616,6 +626,24 @@ function readingPlacements(placements: readonly ParagraphPlacement[]): readonly 
   return result;
 }
 
+const joinedTextKey = (key: string, runIndex: number): string => `${key} ${runIndex}`;
+
+const isJoined = (parts: readonly AuthoredRunPart[]): boolean =>
+  parts.some(({ from, to }) => from > 0 || to < Infinity);
+
+function recordJoinedText(
+  paragraph: ParagraphLayout,
+  { sourceRunIndex, range }: SourceOwnedTextGeometry,
+  { locations, joinedText }: ProjectionContext,
+): void {
+  if (!locations || sourceRunIndex === undefined) return;
+  const key = sourceKey(paragraph.source);
+  if (!isJoined(locations.partsOf(key, sourceRunIndex))) return;
+  const run = joinedTextKey(key, sourceRunIndex);
+  const known = joinedText.get(run) ?? range;
+  joinedText.set(run, { start: Math.min(known.start, range.start), end: Math.max(known.end, range.end) });
+}
+
 function visitParagraph(
   paragraph: ParagraphLayout,
   projection: NodeProjection,
@@ -720,6 +748,7 @@ function visitParagraph(
           }
         }
         if (retained.kind === 'text' && retained.hidden !== true) for (const placement of sourceOwnedTextPlacements(retained)) {
+          recordJoinedText(paragraph, placement, context);
           if (context.collectTextRuns) {
             context.runs.push(Object.freeze({
               placement,
@@ -993,6 +1022,9 @@ function pageGeometryIndex(
     sourceRuns: new Map(),
     sourceTextRuns: new Map(),
     completedParagraphSources: new Set(),
+    locations: options.collectTextRuns || options.collectTextRunSources
+      ? authoredLocationsOfLayout(layout) : undefined,
+    joinedText: new Map(),
     drawings: [],
     lines: [],
     inlineResources: [],
@@ -1036,33 +1068,57 @@ function pageGeometryIndex(
 
 /** The text runs of a page; with `'line-content'`, also the tabs and inline
  * objects between them, in the order their lines hold them. */
-export function textRunGeometryForPage(layout: DocumentLayout, pageIndex: number): readonly TextRunGeometry[];
+export function textRunGeometryForPage(layout: DocumentLayout, pageIndex: number): readonly Authored<TextRunGeometry>[];
 export function textRunGeometryForPage(
   layout: DocumentLayout,
   pageIndex: number,
   content: 'line-content',
-): readonly (TextRunGeometry | InlineContentGeometry)[];
+): readonly (Authored<TextRunGeometry> | Authored<InlineContentGeometry>)[];
 export function textRunGeometryForPage(
   layout: DocumentLayout,
   pageIndex: number,
   content?: 'line-content',
-): readonly (TextRunGeometry | InlineContentGeometry)[] {
-  const runs = pageGeometryIndex(layout, pageIndex, {
+): readonly (Authored<TextRunGeometry> | Authored<InlineContentGeometry>)[] {
+  const { runs, locations, joinedText } = pageGeometryIndex(layout, pageIndex, {
     collectTextRuns: true,
     collectTextRunSources: false,
     collectDrawings: false,
-  }).runs;
+  });
   const wanted = content === 'line-content' ? runs : runs.filter((geometry) => 'placement' in geometry);
-  const locations = authoredLocationsOfLayout(layout);
-  return Object.freeze(locations ? wanted.map((geometry) => {
+  if (!locations) return Object.freeze(wanted);
+  const starts = new Map<string, number>();
+  /** Where run `run` (a joinedTextKey) of paragraph `key` starts, on this
+   * page or on an earlier one that the paragraph comes from. */
+  const startOf = (key: string, run: string): number => {
+    let start = starts.get(run) ?? joinedText.get(run)!.start;
+    for (let earlier = pageIndex - 1; earlier >= 0 && !starts.has(run); earlier -= 1) {
+      const page = pageGeometryIndex(layout, earlier, {
+        collectTextRuns: false,
+        collectTextRunSources: true,
+        collectCompletedParagraphSources: true,
+        collectDrawings: false,
+      });
+      const own = page.joinedText.get(run);
+      if (!own || page.completedParagraphSources.has(key)) break;
+      start = own.start;
+    }
+    starts.set(run, start);
+    return start;
+  };
+  return Object.freeze(wanted.map((geometry) => {
     const placed = 'placement' in geometry ? geometry.placement : geometry;
-    const { source, runIndex: sourceRunIndex, paragraphId } = locations.locate(geometry.source, placed.sourceRunIndex);
-    const authored = { ...geometry, source, paragraphId };
-    if (sourceRunIndex === undefined) return authored;
-    return 'placement' in authored
-      ? { ...authored, placement: { ...authored.placement, sourceRunIndex } }
-      : { ...authored, sourceRunIndex };
-  }) : wanted);
+    let offset = 0;
+    if ('range' in placed && placed.sourceRunIndex !== undefined) {
+      const key = sourceKey(geometry.source);
+      const run = joinedTextKey(key, placed.sourceRunIndex);
+      if (joinedText.has(run)) offset = placed.range.start - startOf(key, run);
+    }
+    const place = locations.locate(geometry.source, placed.sourceRunIndex, offset);
+    const paragraph = { source: place?.source, paragraphId: place?.paragraphId };
+    return 'placement' in geometry
+      ? { ...geometry, ...paragraph, placement: { ...geometry.placement, sourceRunIndex: place?.runIndex } }
+      : { ...geometry, ...paragraph, sourceRunIndex: place?.runIndex };
+  }));
 }
 
 /** The lines of a page as they are painted, those of tables, notes and text
@@ -1154,52 +1210,11 @@ export function reviewProjectionIndexForDocument(
   const completedSourceKeys = new Set<string>();
   const sourcePages = new Map<string, number[]>();
   const splitRuns = new Map<string, Map<number, { continued: number[]; continues: number[] }>>();
-  // Paragraphs whose last fragment so far continues: run index -> the last
-  // page that holds a fragment of it.
-  const continuing = new Map<string, Map<number, number>>();
-  for (let pageIndex = 0; pageIndex < layout.pages.length; pageIndex += 1) {
-    const page = pageGeometryIndex(layout, pageIndex, {
-      collectTextRuns: false,
-      collectTextRunSources: true,
-      collectCompletedParagraphSources: true,
-      collectDrawings: false,
-    });
-    for (const [key, pageIndices] of page.sourceRuns) {
-      const indices = renderedRunIndex.get(key) ?? new Set<number>();
-      if (!renderedRunIndex.has(key)) renderedRunIndex.set(key, indices);
-      for (const index of pageIndices) indices.add(index);
-      const pages = sourcePages.get(key);
-      if (pages) pages.push(pageIndex);
-      else sourcePages.set(key, [pageIndex]);
-      const earlier = continuing.get(key);
-      if (earlier) {
-        for (const index of pageIndices) {
-          const previousPage = earlier.get(index);
-          if (previousPage === undefined) continue;
-          const bySource = splitRuns.get(key) ?? new Map<number, { continued: number[]; continues: number[] }>();
-          if (!splitRuns.has(key)) splitRuns.set(key, bySource);
-          const split = bySource.get(index) ?? { continued: [], continues: [] };
-          if (!bySource.has(index)) bySource.set(index, split);
-          split.continued.push(pageIndex);
-          split.continues.push(previousPage);
-        }
-      }
-      if (!page.completedParagraphSources.has(key)) {
-        const held = earlier ?? new Map<number, number>();
-        if (!earlier) continuing.set(key, held);
-        for (const index of pageIndices) held.set(index, pageIndex);
-      }
-    }
-    for (const [key, pageIndices] of page.sourceTextRuns) {
-      const indices = textRunIndex.get(key) ?? new Set<number>();
-      if (!textRunIndex.has(key)) textRunIndex.set(key, indices);
-      for (const index of pageIndices) indices.add(index);
-    }
-    for (const key of page.completedParagraphSources) {
-      completedSourceKeys.add(key);
-      continuing.delete(key);
-    }
-  }
+  // Runs of the paragraphs whose last fragment so far continues, by the last
+  // page that holds a fragment of them.
+  const continuing = new Map<string, Map<string, number>>();
+  const locations = authoredLocationsOfLayout(layout);
+  const joinedStarts = new Map<string, number>();
   // The unit of completion in the body is the top-level block. A paragraph
   // inside a table has ended in a prefix only when its whole table has: the
   // paragraph of one cell ends while the row goes on in another, and the
@@ -1211,16 +1226,76 @@ export function reviewProjectionIndexForDocument(
     const path = key.slice(key.lastIndexOf(':') + 1).split('.');
     return { nested: path.length > 1, index: Number(path[0]) };
   };
-  for (const key of [...sourcePages.keys(), ...completedSourceKeys]) {
-    const block = bodyBlock(key);
-    if (block && block.index > lastBodyBlock) lastBodyBlock = block.index;
+  const reachedBlock = (key: string): void => {
+    lastBodyBlock = Math.max(lastBodyBlock, bodyBlock(key)?.index ?? -1);
+  };
+  for (let pageIndex = 0; pageIndex < layout.pages.length; pageIndex += 1) {
+    const page = pageGeometryIndex(layout, pageIndex, {
+      collectTextRuns: false,
+      collectTextRunSources: true,
+      collectCompletedParagraphSources: true,
+      collectDrawings: false,
+    });
+    /** The runs of the document that the page holds of a laid-out run. */
+    const authoredRuns = (key: string, runIndex: number): readonly Pick<AuthoredRunPart, 'key' | 'runIndex'>[] => {
+      if (!locations) return [{ key, runIndex }];
+      const parts = locations.partsOf(key, runIndex);
+      const run = joinedTextKey(key, runIndex);
+      const range = page.joinedText.get(run);
+      if (!range) return parts;
+      const start = joinedStarts.get(run) ?? range.start;
+      joinedStarts.set(run, start);
+      return parts.filter(({ from, to }) => from < range.end - start && to > range.start - start);
+    };
+    for (const [key, pageIndices] of page.sourceRuns) {
+      reachedBlock(key);
+      const earlier = continuing.get(key);
+      const held = page.completedParagraphSources.has(key) ? undefined : earlier ?? new Map<string, number>();
+      if (held) continuing.set(key, held);
+      for (const runIndex of pageIndices) for (const place of authoredRuns(key, runIndex)) {
+        const indices = renderedRunIndex.get(place.key) ?? new Set<number>();
+        if (!renderedRunIndex.has(place.key)) renderedRunIndex.set(place.key, indices);
+        indices.add(place.runIndex);
+        const pages = sourcePages.get(place.key);
+        if (!pages) sourcePages.set(place.key, [pageIndex]);
+        else if (pages.at(-1) !== pageIndex) pages.push(pageIndex);
+        const run = joinedTextKey(place.key, place.runIndex);
+        const previousPage = earlier?.get(run);
+        if (previousPage !== undefined) {
+          const bySource = splitRuns.get(place.key) ?? new Map<number, { continued: number[]; continues: number[] }>();
+          if (!splitRuns.has(place.key)) splitRuns.set(place.key, bySource);
+          const split = bySource.get(place.runIndex) ?? { continued: [], continues: [] };
+          if (!bySource.has(place.runIndex)) bySource.set(place.runIndex, split);
+          split.continued.push(pageIndex);
+          split.continues.push(previousPage);
+        }
+        held?.set(run, pageIndex);
+      }
+    }
+    for (const [key, pageIndices] of page.sourceTextRuns) {
+      for (const runIndex of pageIndices) for (const place of authoredRuns(key, runIndex)) {
+        const indices = textRunIndex.get(place.key) ?? new Set<number>();
+        if (!textRunIndex.has(place.key)) textRunIndex.set(place.key, indices);
+        indices.add(place.runIndex);
+      }
+    }
+    for (const key of page.completedParagraphSources) {
+      reachedBlock(key);
+      completedSourceKeys.add(key);
+      continuing.delete(key);
+    }
   }
   for (const key of [...completedSourceKeys]) {
     const block = bodyBlock(key);
     if (block?.nested && block.index >= lastBodyBlock) completedSourceKeys.delete(key);
   }
-  const index = Object.freeze({ renderedRunIndex, textRunIndex, completedSourceKeys, sourcePages, splitRuns });
-  return authoredLocationsOfLayout(layout)?.locateReview(index) ?? index;
+  return Object.freeze({
+    renderedRunIndex,
+    textRunIndex,
+    completedSourceKeys: locations?.endedParagraphs(completedSourceKeys) ?? completedSourceKeys,
+    sourcePages,
+    splitRuns,
+  });
 }
 
 /** Index selectable drawings and inline image/chart placements in page paint order. */

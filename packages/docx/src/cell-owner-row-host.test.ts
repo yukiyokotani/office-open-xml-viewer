@@ -181,7 +181,7 @@ function runs(result: DocumentLayout, pageIndex = 0): readonly Box[] {
     text: run.placement.text,
     x: run.placement.bounds.xPt + run.pointToPage.e,
     y: run.placement.bounds.yPt + run.pointToPage.f,
-    path: run.source.path,
+    path: run.source!.path,
   }));
 }
 
@@ -2040,7 +2040,7 @@ describe('page placement of positioned tables below table cells and in stories',
     const painted = (result: DocumentLayout): readonly Box[] => textRunGeometryForPage(result, 0).map((run) => {
       const { a, b, c, d, e, f } = run.pointToPage;
       const { xPt, yPt } = run.placement.bounds;
-      return { text: run.placement.text, x: a * xPt + c * yPt + e, y: b * xPt + d * yPt + f, path: run.source.path };
+      return { text: run.placement.text, x: a * xPt + c * yPt + e, y: b * xPt + d * yPt + f, path: run.source!.path };
     });
     const storyContent = () => [nestedIn(positionedParent('page'), [280]), paragraph('tp') as BodyElement];
     const expectAtPageFrame = (result: DocumentLayout, label: string) => {

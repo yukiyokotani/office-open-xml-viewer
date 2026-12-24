@@ -6,6 +6,7 @@
 //! additionally retains the final paragraph mark after a terminal page break;
 //! a terminal column break always retains it.
 
+use crate::origins::{ParagraphOrigin, RunOrigin};
 use crate::{
     BreakType, ComplexFieldBoundaryWire, DocParagraph, DocRun, DocxCommentMark, RunRevision,
 };
@@ -96,6 +97,22 @@ pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
         });
         clear_absent_revisions(&mut para.run_revisions);
     }
+    if let Some(origin) = &mut para.origin {
+        let mut retained = 0;
+        let index = para.runs.iter().map(|run| {
+            let hint = matches!(
+                run,
+                DocRun::Break {
+                    break_type: BreakType::RenderedPage,
+                    ..
+                }
+            );
+            retained += usize::from(!hint);
+            (!hint).then(|| retained - 1)
+        });
+        let index = index.collect::<Vec<_>>();
+        origin.renumber(|run| index[run]);
+    }
     para.runs.retain(|run| {
         !matches!(
             run,
@@ -162,6 +179,10 @@ pub fn visit_para_on_page_breaks<E>(
     // entries of its own runs; a break's entry goes with the break.
     let mut revisions = std::mem::take(&mut para.run_revisions).into_iter();
     let has_revisions = revisions.len() != 0;
+    // The origins of the runs, with the index of each run in its chunk.
+    let origin = para.origin.take();
+    let mut origins = origin.iter().flat_map(|origin| &origin.runs).peekable();
+    let mut origin_chunks: Vec<Vec<RunOrigin>> = vec![Vec::new()];
     let run_count = runs.len();
     let mut boundaries_at =
         (!boundaries.is_empty()).then(|| (0..=run_count).map(|_| Vec::new()).collect::<Vec<_>>());
@@ -204,6 +225,21 @@ pub fn visit_para_on_page_breaks<E>(
             }
         }
         let revision = revisions.next().flatten();
+        let has_place = !matches!(
+            run,
+            DocRun::Break {
+                break_type: BreakType::RenderedPage,
+                ..
+            }
+        ) && !is_hard_break(&run);
+        while let Some(origin) = origins.next_if(|origin| origin.run as usize == index) {
+            if has_place {
+                origin_chunks.last_mut().expect("seeded").push(RunOrigin {
+                    run: local_index as u32,
+                    ..*origin
+                });
+            }
+        }
         match run {
             DocRun::Break {
                 break_type: BreakType::Page,
@@ -212,6 +248,7 @@ pub fn visit_para_on_page_breaks<E>(
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
                 revision_chunks.push(Vec::new());
+                origin_chunks.push(Vec::new());
                 seps.push(ParaPiece::PageBreak {
                     same_paragraph_as_previous: false,
                 });
@@ -223,6 +260,7 @@ pub fn visit_para_on_page_breaks<E>(
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
                 revision_chunks.push(Vec::new());
+                origin_chunks.push(Vec::new());
                 seps.push(ParaPiece::ColumnBreak);
             }
             DocRun::Break {
@@ -336,6 +374,12 @@ pub fn visit_para_on_page_breaks<E>(
         chunk.runs = runs;
         chunk.run_revisions = std::mem::take(&mut revision_chunks[index]);
         clear_absent_revisions(&mut chunk.run_revisions);
+        chunk.origin = origin.as_ref().map(|origin| {
+            Box::new(ParagraphOrigin {
+                element: origin.element,
+                runs: std::mem::take(&mut origin_chunks[index]),
+            })
+        });
         if emitted_paragraph {
             chunk.continues_paragraph = Some(true);
         }
@@ -386,6 +430,12 @@ pub fn visit_para_on_page_breaks<E>(
         // The comment marks that no emitted piece took stay with the mark, at
         // the start of its empty paragraph.
         para.comment_marks = placed_marks.map(|(_, mark)| mark).collect();
+        para.origin = origin.as_ref().map(|origin| {
+            Box::new(ParagraphOrigin {
+                element: origin.element,
+                runs: Vec::new(),
+            })
+        });
         if emitted_paragraph {
             para.continues_paragraph = Some(true);
         }

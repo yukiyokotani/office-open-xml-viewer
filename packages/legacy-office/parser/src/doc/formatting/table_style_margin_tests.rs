@@ -32,6 +32,7 @@ fn empty<'a>() -> Formatting<'a> {
         missing_tables: true,
         unsupported_table_properties: false,
         final_view: false,
+        names_sources: false,
         structural_deletion: false,
         plain_html_blocks: false,
         revision_authors: Some(&[][..]).into(),

@@ -1,5 +1,5 @@
 import { recordFinalViewUsages } from './document-content.js';
-import { attachFinalViewSource } from './layout/final-view-source.js';
+import { attachFinalViewSource, type FinalViewPlaces } from './layout/final-view-source.js';
 import type { DocParagraph, DocRun, DocxDocumentModel, HeadersFooters } from './types.js';
 import { docxRenderedFontFamilies } from './document-content.js';
 import { docxScriptCjkLanguage } from './font-plan.js';
@@ -80,6 +80,8 @@ export interface LayoutSourceModelAdapter {
 export interface FinalViewModel {
   readonly document: DocxDocumentModel;
   readonly blocks: readonly FinalViewBlocks[];
+  /** Absent where every paragraph is at the same path in the markup view. */
+  readonly places?: FinalViewPlaces;
 }
 
 export type FinalViewBlocks =
@@ -110,6 +112,9 @@ interface OwnedFinalView {
   readonly document: DocxDocumentModel;
   /** Index in the markup view's body of each block taken from there. */
   readonly markupIndices: ReadonlyMap<number, number>;
+  readonly places?: FinalViewPlaces;
+  /** Length of the markup view's body as sent. */
+  readonly markupLength: number;
 }
 
 /** Give the final view its body. `markupBody` is still as parsed. */
@@ -126,21 +131,33 @@ function ownedFinalView(finalView: FinalViewModel, markupBody: readonly BodyElem
       body.push(detachedBlock(markupBody[index]!));
     }
   }
-  return { document: { ...finalView.document, body }, markupIndices };
+  return {
+    document: { ...finalView.document, body },
+    markupIndices,
+    markupLength: markupBody.length,
+    ...(finalView.places ? { places: finalView.places } : {}),
+  };
 }
 
 /** Pair the store of the final view with the markup view's. */
 function attachOwnedFinalView(
   markup: LayoutSourceStore,
-  { document, markupIndices }: OwnedFinalView,
+  { document, markupIndices, places, markupLength }: OwnedFinalView,
 ): void {
+  const bodyLength = document.body.length;
   const retainedInput: RetainedParagraphInput = ({ story, storyInstance, path }) => {
     const index = story === 'body' ? markupIndices.get(path[0]!) : undefined;
     if (index === undefined) return undefined;
     const block = markup.blocks.resolve({ story, storyInstance, path: [index, ...path.slice(1)] });
     return block.type === 'paragraph' ? block as unknown as ReturnType<RetainedParagraphInput> : undefined;
   };
-  attachFinalViewSource(markup, sealedOwnedModel(document, retainedInput));
+  attachFinalViewSource(markup, sealedOwnedModel(document, retainedInput), {
+    sections: places?.sections ?? [],
+    stories: places?.stories ?? [],
+    // The paragraph that may follow the blocks as sent, for the shapes of the
+    // notes, follows them in both views (parser-model.ts).
+    blocks: new Map([...markupIndices, [bodyLength, markupLength]]),
+  });
 }
 
 const adapters = new WeakMap<object, LayoutSourceModelAdapter>();
