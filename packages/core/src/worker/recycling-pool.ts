@@ -251,20 +251,23 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
     this.onEmpty();
   }
 
-  async acquire(): Promise<WorkerLease<W>> {
+  /** `checkpoint` throws once the load was cancelled. It runs right before a
+   *  worker is taken or started, so a cancelled load costs neither. */
+  async acquire(checkpoint?: () => void): Promise<WorkerLease<W>> {
     // While an acquisition is pending the pool stays registered, so a reset
     // finishing meanwhile cannot drop it and strand the worker it then keeps
     // idle; a worker constructor that throws still lets the pool be forgotten.
     this.acquiring += 1;
     try {
-      return await this.acquireNow();
+      return await this.acquireNow(checkpoint);
     } finally {
       this.acquiring -= 1;
       this.checkEmpty();
     }
   }
 
-  private async acquireNow(): Promise<WorkerLease<W>> {
+  private async acquireNow(checkpoint: (() => void) | undefined): Promise<WorkerLease<W>> {
+    checkpoint?.();
     let idle = this.takeIdle();
     if (!idle && this.recycling.size > 0) {
       // A reset takes milliseconds; starting a worker takes far longer.
@@ -274,6 +277,7 @@ export class WorkerRecyclingPool<W extends WorkerLike> {
         new Promise<void>((resolve) => { timer = setTimeout(resolve, ACQUIRE_RECYCLE_WAIT_MS); }),
       ]);
       clearTimeout(timer);
+      checkpoint?.();
       idle = this.takeIdle();
     }
     return idle
