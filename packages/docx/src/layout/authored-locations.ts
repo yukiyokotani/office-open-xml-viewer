@@ -15,16 +15,25 @@ import type { DeepReadonly, DocumentLayout, SourceRef } from './types.js';
  * one place that translates.
  *
  * The two models hold the same content in the same order. A deleted paragraph
- * mark moves runs to the next paragraph, a deleted row takes its runs away,
- * and of a deletion only a placeholder may be left; so the runs that are no
- * deletion pair up in order, from the end of each story, past the runs of the
- * removed rows.
+ * mark moves runs to the next paragraph, a deleted row takes its deletions
+ * away, and of a deletion only a placeholder may be left. Beside a page or
+ * column break that only one view has, the parser also drops blank runs in
+ * one view and not in the other. So what shows something and is no deletion
+ * is in both views, one for one, and nothing else moves it: it pairs up
+ * first, in order, and the rest between it.
+ *
+ * The parser cannot send the places: the document's blocks have left it
+ * before it meets the deletion that makes a second model necessary.
  */
 
 /** A run of a story, the end of a paragraph (its runs' number) or a section
  * break. */
 interface Item {
   readonly content: string;
+  /** Whether both views have it if the final view has. The parser drops the
+   * others where only they stand before or after a break
+   * (`visit_para_on_page_breaks`), and joined paragraphs have one end. */
+  readonly inBoth: boolean;
   readonly source: SourceRef;
   /** sourceKey(source), made once for the runs of a paragraph. */
   readonly key: string;
@@ -45,7 +54,7 @@ type Stretches = ReadonlyMap<string, readonly Stretch[]>;
 type Root = Pick<SourceRef, 'story' | 'storyInstance'>;
 
 const SECTION_BREAK = -1;
-const PARAGRAPH_END = '\u0000end';
+const PARAGRAPH_END = 'end\u0000';
 const rootKey = ({ story, storyInstance }: Root) => `${story}\u0000${storyInstance}`;
 
 /** The items of one story in document order, without its deletions. */
@@ -60,57 +69,71 @@ function storyItems(store: LayoutSourceStore, root: Root): Item[] {
       runs.forEach((run, index) => {
         const kind = 'revision' in run ? run.revision?.kind : undefined;
         if (kind === 'deletion' || kind === 'moveFrom') return;
-        items.push({ content: `${run.type}\u0000${run.type === 'text' ? run.text : ''}`, source, key, index });
+        const inBoth = run.type === 'text' ? /\S/.test(run.text) : !['break', 'math', 'ptab'].includes(run.type);
+        items.push({ content: `${run.type}\u0000${run.type === 'text' ? run.text : ''}`, inBoth, source, key, index });
       });
       paragraphId = block.paragraphId ?? '';
-      items.push({ content: `${PARAGRAPH_END}${paragraphId}`, source, key, index: runs.length });
+      items.push({ content: `${PARAGRAPH_END}${paragraphId}`, inBoth: paragraphId !== '', source, key, index: runs.length });
     } else if (block.type === 'table') {
       block.rows.forEach((row, rowIndex) => row.cells.forEach((cell, cellIndex) => {
         visit(cell.content as readonly LayoutStoryBlock[], [...source.path, rowIndex, cellIndex]);
       }));
     } else if (block.type === 'sectionBreak') {
       // Its paragraph tells it from the break of a section deleted as a whole.
-      items.push({ content: `section\u0000${paragraphId}`, source, key: '', index: SECTION_BREAK });
+      items.push({ content: `section\u0000${paragraphId}`, inBoth: true, source, key: '', index: SECTION_BREAK });
     }
   });
   visit(store.blocks.storyRoot({ ...root, path: [] }), []);
   return items;
 }
 
-/** The item of `written` that each of `shown` is, or undefined. */
+/** The item of `written` that each of `shown` is or, of a run or an end that
+ * the document has not, the nearest one. */
 function pairItems(shown: readonly Item[], written: readonly Item[]): (Item | undefined)[] {
-  const places = new Map<string, number[]>();
-  const ends: number[] = [];
-  const breaks: number[] = [];
-  const alike = ({ content, index }: Item) => (index === SECTION_BREAK ? breaks
-    : content.startsWith(PARAGRAPH_END) ? ends : undefined);
-  written.forEach((item, index) => {
-    const { content } = item;
-    alike(item)?.push(index);
-    const known = places.get(content);
-    if (known) known.push(index);
-    else places.set(content, [index]);
-  });
   const pairs: (number | undefined)[] = new Array(shown.length);
-  for (let index = shown.length - 1, before = written.length; index >= 0; index -= 1) {
-    const { content } = shown[index]!;
-    if (content === PARAGRAPH_END) continue;
-    const known = places.get(content);
-    while (known?.length && known.at(-1)! >= before) known.pop();
-    const place = known?.pop();
-    if (place !== undefined) pairs[index] = before = place;
-  }
-  // The final view has other paragraphs than the document (joined ones, and
-  // one kept for a deletion that stood alone), so the end of a paragraph
-  // without an id pairs nothing else: it takes the last one before the pair
-  // that follows it. So does what else has no pair of its own id.
-  for (let index = shown.length - 1, before = written.length; index >= 0; index -= 1) {
-    const left = pairs[index] === undefined ? alike(shown[index]!) : undefined;
-    if (left) {
-      while (left.length > 0 && left.at(-1)! >= before) left.pop();
-      pairs[index] = left.at(-1);
+  /** Pair the items of one name in order, each between the pairs around it;
+   * where `written` has more of them, the last ones. */
+  const pairBy = (nameOf: (item: Item) => string | undefined): void => {
+    const places = new Map<string, number[]>();
+    written.forEach((item, at) => {
+      const name = nameOf(item);
+      const known = name === undefined ? undefined : places.get(name);
+      if (known) known.push(at);
+      else if (name !== undefined) places.set(name, [at]);
+    });
+    let last = -1;
+    const after = shown.map((_, at) => {
+      const before = last;
+      last = pairs[at] ?? last;
+      return before;
+    });
+    for (let at = shown.length - 1, before = written.length; at >= 0; at -= 1) {
+      const name = pairs[at] === undefined ? nameOf(shown[at]!) : undefined;
+      const known = name === undefined ? undefined : places.get(name);
+      while (known?.length && known.at(-1)! >= before) known.pop();
+      if (known?.length && known.at(-1)! > after[at]!) pairs[at] = known.pop();
+      before = pairs[at] ?? before;
     }
-    before = pairs[index] ?? before;
+  };
+  const isEnd = ({ content }: Item) => content.startsWith(PARAGRAPH_END);
+  pairBy(({ content, inBoth }) => (inBoth ? content : undefined));
+  pairBy((item) => (isEnd(item) ? undefined : item.content));
+  // Joined paragraphs, and one kept for a deletion that stood alone, can end
+  // without the id of a paragraph of the document.
+  pairBy((item) => (isEnd(item) ? PARAGRAPH_END : undefined));
+  // What is still left takes the place of the next run of its paragraph, of
+  // the one before, or of what is next in the story.
+  const forward = [...shown.keys()].filter((at) => shown[at]!.index !== SECTION_BREAK);
+  const backward = [...forward].reverse();
+  const takeNearest = (order: readonly number[], inParagraph: boolean): void => order.forEach((at, step) => {
+    const near = order[step - 1];
+    if (pairs[at] !== undefined || near === undefined) return;
+    if (inParagraph && (shown[near]!.key !== shown[at]!.key || isEnd(shown[near]!))) return;
+    pairs[at] = pairs[near];
+  });
+  for (const inParagraph of [true, false]) {
+    takeNearest(backward, inParagraph);
+    takeNearest(forward, inParagraph);
   }
   return pairs.map((place) => (place === undefined ? undefined : written[place]));
 }

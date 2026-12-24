@@ -15,6 +15,7 @@ import {
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { docxRenderedTextUsages } from './document-content.js';
 import { layoutSourceModelAdapterFromOwnedModel } from './layout-source-model-adapter.js';
+import { authoredLocationsOf } from './layout/authored-locations.js';
 import { finalViewSourceOf } from './layout/final-view-source.js';
 import type { LayoutSourceStore } from './layout/layout-source-store.js';
 import { normalizeLayoutOptions } from './layout/options.js';
@@ -282,6 +283,80 @@ describe('final view of deleted paragraph marks and rows', () => {
       diagnostics: [{ source: { path: [10] } }],
     });
   });
+
+  it('keeps every other place beside a run that only one view has', async () => {
+    const { source, document } = await load(p('', MARK) + Array.from({ length: 12 }, (_, index) => p(`<w:r><w:tab/><w:t>H${index}</w:t></w:r>`, '<w:pStyle w:val="H1"/>')
+        + p(index === 7 ? `<w:commentRangeStart w:id="7"/>${run('target')}<w:commentRangeEnd w:id="7"/><w:r><w:commentReference w:id="7"/></w:r>` : run(`body ${index}`))).join('')
+      // Before the deleted break the markup view drops the tab, the final view does not.
+      + p('<w:r><w:tab/></w:r><w:del w:id="1" w:author="A"><w:r><w:br w:type="page"/></w:r></w:del>', '<w:pStyle w:val="H1"/>'));
+    const services = createLayoutServices(source, { measureContext: measureContext() });
+    const retained = retainRenderWorkerDocumentLayout(source, services, 0);
+    const view = { currentDate: 0, defaultCurrentDateMs: 0, showTrackedChanges: false };
+    const { pageCount, commentAnchorRanges } = renderWorkerLayoutMeta(
+      retained, { comments: document.comments!, revisions: document.revisions! }, 0, false);
+    const runs = Array.from({ length: pageCount }, (_, page) => page)
+      .flatMap((page) => textRunsForSelectedPage(services, page, view));
+    const textAt = (path: readonly number[]) => {
+      const block = document.body[path[0]!]!;
+      return block.type === 'paragraph' ? block.runs.map((item) => (item.type === 'text' ? item.text : '')).join('').trim() : '';
+    };
+    expect(commentAnchorRanges!.map((range) => resolveCommentAnchorRuns(range, runs).map(({ text }) => text))).toEqual([['target']]);
+    expect(documentOutlineForView(services, view).map(({ text, source: { path } }) => [text.trim(), textAt(path)]))
+      .toEqual(Array.from({ length: 12 }, (_, index) => [`H${index}`, `H${index}`]));
+  });
+
+  it.each([['different', (name: string) => name], ['equal', () => 'x']])(
+    'locates what every run of %s texts shows, whatever stands beside it', async (_name, textOf) => {
+      // Generated documents: every run has a colour of its own, which the
+      // locations do not read, and the two views differ in blank runs, breaks,
+      // paragraphs and rows.
+      let seed = 7;
+      const below = (limit: number) => {
+        seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+        return Math.floor((seed / 2 ** 32) * limit);
+      };
+      let name = 0;
+      const colored = (content: string) => `<w:r><w:rPr><w:color w:val="${(name += 1).toString(16).padStart(6, '0').toUpperCase()}"/></w:rPr>${content}</w:r>`;
+      const removed = (content: string) => `<w:del w:id="5" w:author="A">${colored(content)}</w:del>`;
+      const text = () => `<w:t>${textOf(`t${name}`)}</w:t>`;
+      const kinds = [
+        () => colored(text()), () => colored(`<w:tab/>${text()}`), () => `<w:ins w:id="6" w:author="B">${colored(text())}</w:ins>`,
+        () => colored('<w:tab/>'), () => colored('<w:br/>'), () => math('m'),
+        () => colored('<w:ptab w:alignment="center" w:relativeTo="margin" w:leader="none"/>'),
+        () => colored('<w:br w:type="page"/>'), () => colored('<w:br w:type="column"/>'),
+        () => removed('<w:br w:type="page"/>'), () => removed('<w:br w:type="column"/>'),
+        () => removed('<w:delText>gone</w:delText>'), () => removed('<w:tab/>'),
+      ];
+      const paragraph = (inCell = false) => p(
+        Array.from({ length: below(5) }, () => kinds[below(kinds.length)]!()).join(''),
+        ['', '', LIST, '<w:pageBreakBefore/>'][below(4)]! + ['', '', MARK][below(3)]!
+          + (!inCell && below(12) === 0 ? '<w:sectPr><w:pgSz w:w="8000" w:h="8000"/></w:sectPr>' : ''));
+      const row = () => (below(3) === 0
+        ? `<w:tr><w:trPr><w:del w:id="9" w:author="A"/></w:trPr><w:tc>${p(removed('<w:delText>gone</w:delText>'), MARK)}</w:tc></w:tr>`
+        : `<w:tr><w:tc>${paragraph(true)}${paragraph(true)}</w:tc><w:tc>${paragraph(true)}</w:tc></w:tr>`);
+      const block = () => (below(8) === 0
+        ? `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${row()}${row()}${row()}</w:tbl>` : paragraph());
+      let located = 0;
+      for (let document = 0; document < 80; document += 1) {
+        const { source } = await load(Array.from({ length: 1 + below(12) }, block).join('') + p(colored(text())));
+        const final = finalViewSourceOf(source);
+        if (!final) continue;
+        const runsOf = (store: LayoutSourceStore, at: LayoutSourceStore['blocks']['sources'][number]) => {
+          const found = store.blocks.resolve(at);
+          return found.type === 'paragraph' ? found.runs : [];
+        };
+        for (const at of final.blocks.sources) {
+          runsOf(final, at).forEach((shown, index) => {
+            const kind = 'revision' in shown ? shown.revision?.kind : undefined;
+            if (shown.type !== 'text' || shown.color === undefined || kind === 'deletion' || !shown.text.trim()) return;
+            const place = authoredLocationsOf(final)!.locate(at, index);
+            expect(runsOf(source, place.source)[place.runIndex!]).toMatchObject({ text: shown.text, color: shown.color });
+            located += 1;
+          });
+        }
+      }
+      expect(located).toBeGreaterThan(400);
+    });
 
   it('names the header of the section before a deleted one', async () => {
     const section = `<w:sectPr><w:headerReference xmlns:r="${REL}" w:type="default" r:id="header"/></w:sectPr>`;
