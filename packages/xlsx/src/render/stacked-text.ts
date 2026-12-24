@@ -57,6 +57,9 @@ const SLOT_EM_OF_OTHER_FACE = 1.1;
 /** Highest row Excel has, 409.5 pt. */
 const MAX_ROW_PX = 546;
 
+/** What a column may exceed the height of its cell by, which is rounded, in px. */
+const ROUNDED_HEIGHT_SLACK = 0.5;
+
 /**
  * Wrap Text breaks a stacked value into columns, at its line feeds and at the
  * height of the cell. So does justified or distributed alignment of either
@@ -114,9 +117,7 @@ export function layoutStackedText(
     push(0, slots.length, lineFeed < 0 ? undefined : lineFeed);
     return columns;
   }
-  // Half a pixel of slack for the rounded height of the cell.
-  const limit = breaks === 'wrap' ? height + 0.5 : Infinity;
-  const exact = (slot: StackedSlot) => slot.font.size * PT_TO_PX * slot.em;
+  const limit = breaks === 'wrap' ? height + ROUNDED_HEIGHT_SLACK : Infinity;
   let start = 0;
   while (start <= slots.length) {
     let end = start;
@@ -126,8 +127,8 @@ export function layoutStackedText(
     do {
       let next = start;
       let filled = 0;
-      while (next < end && (next === start || filled + exact(slots[next]!) <= limit)) {
-        filled += exact(slots[next++]!);
+      while (next < end && (next === start || filled + exactSlotHeight(slots[next]!) <= limit)) {
+        filled += exactSlotHeight(slots[next++]!);
       }
       if (next < end && !isSpace(slots[next])) {
         let legal = next;
@@ -147,9 +148,13 @@ export function layoutStackedText(
   return columns;
 }
 
+/** The height of a slot as painted, in whole px. */
 function slotHeight(slot: StackedSlot, cs: number): number {
   return vMetricPx(slot.font.size, cs, slot.em);
 }
+
+/** The same at 100 % before rounding, by which columns are filled. */
+const exactSlotHeight = (slot: StackedSlot) => slot.font.size * PT_TO_PX * slot.em;
 
 /**
  * The slots of a value: one per code point, a combining mark included, as in
@@ -243,23 +248,28 @@ export function drawStackedText(
 }
 
 /**
- * The text height an automatic row gives a stacked value. A wrapped one takes
- * the fewest letters in a column whose columns fit the width; Excel keeps one
- * where the lines alone are too many for it.
+ * The height an automatic row gives a stacked value, without its indent. A
+ * wrapped one takes the fewest letters in a column whose columns fit the width;
+ * Excel keeps one where the lines alone are too many for it.
  */
 export function stackedAutoHeightPx(
-  slots: readonly StackedSlot[], breaks: StackedBreaks, cellWidth: number,
+  slots: readonly StackedSlot[], breaks: StackedBreaks, cellWidth: number, paddingY: number,
 ): number {
-  const tallest = (columns: StackedColumn[]) =>
-    columns.reduce((max, column) => Math.max(max, column.slots.reduce((sum, slot) => sum + slotHeight(slot, 1), 0)), 0);
-  if (breaks !== 'wrap') return tallest(layoutStackedText(slots, breaks, 0, 1));
+  const tallest = (columns: StackedColumn[], height = (slot: StackedSlot) => slotHeight(slot, 1)) =>
+    columns.reduce((max, column) => Math.max(max, column.slots.reduce((sum, slot) => sum + height(slot), 0)), 0);
+  if (breaks !== 'wrap') return tallest(layoutStackedText(slots, breaks, 0, 1)) + paddingY * 2;
   const one = slots.reduce((max, slot) => Math.max(max, slotHeight(slot, 1)), 0);
   const fits = (columns: StackedColumn[]) =>
     columns.reduce((sum, column) => sum + column.width, 0) <= cellWidth;
-  if (!fits(layoutStackedText(slots, 'lineFeeds', 0, 1))) return one;
+  if (!fits(layoutStackedText(slots, 'lineFeeds', 0, 1))) return one + paddingY * 2;
   for (let height = one; height < MAX_ROW_PX; height += one) {
     const columns = layoutStackedText(slots, breaks, height, 1);
-    if (fits(columns)) return tallest(columns);
+    // Paint breaks the value again by the height of the row, padding included,
+    // and by unrounded slots: many of them can need more than the painted ones.
+    // A thousandth is more than adding the indent to a height can lose.
+    if (fits(columns)) {
+      return Math.max(tallest(columns) + paddingY * 2, tallest(columns, exactSlotHeight) - ROUNDED_HEIGHT_SLACK + 0.001);
+    }
   }
-  return MAX_ROW_PX;
+  return MAX_ROW_PX + paddingY * 2;
 }
