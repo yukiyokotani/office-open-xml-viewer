@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import { compileRuleFormula, evaluateRule, type SheetCtx, sheetContext } from './formula.js';
 import { evaluateFormula } from './formula-fixture.js';
-import { EvalArray, FormulaFailure } from './formula-values.js';
+import { EvalArray, filled, FormulaFailure } from './formula-values.js';
 import type { Cell, CellValue, CfRule, Dxf, Worksheet } from './types.js';
 
 // The cost of conditional-formatting formulas (#1547): a rule is drawn for all
@@ -433,6 +433,58 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
       const estimated = Math.max(cf.sheet!.store.admitted[1], 64 * (cf.cellIndex.size + LAST));
       if (read > estimated) expect([formula, read]).toEqual([formula, `at most ${estimated}`]);
     }
+  });
+
+  // Ten values far apart in columns E to G, wherever the rule has got to.
+  const SPARSE = (r: number): Raw[] => [44000 + r, 44400 + 2 * r, `x${r}`, null, ...(r % 390 === 8 ? [44100 + r, 7, 44300 + r] : [])];
+  it.each(['$E:$E', '$E$1:$E$3900', '$E$1:$G$1300', '$E:$G'])('reads the filled cells of %s for every function that ignores blanks', (area) => {
+    const calls = ['NETWORKDAYS($A2,$B2,@)', 'WORKDAY($A2,9,@)', 'SUM(@,$A2)', 'AVERAGE(@,$A2)', 'MIN(@,$A2)', 'MAX(@,$A2)', 'COUNT(@,$A2)', 'COUNTA(@,$A2)',
+      'COUNTBLANK(@)+$A2', 'RANK(7,@,$A2)', 'LARGE(@,$A2-$A2+1)', 'SMALL(@,$A2-$A2+1)', 'MEDIAN(@,$A2)', 'PERCENTILE(@,1/$A2)', 'QUARTILE(@,$A2-$A2)', 'STDEV(@,$A2)', 'VAR(@,$A2)',
+      'AND(@,$A2>0)', 'OR(@,$A2>0)'];
+    for (const call of calls) {
+      const cf = sheet(3900, SPARSE, [`${call.replace('@', area)}>0`], {}, [BOLD]);
+      expect([call, refused(cf)]).toEqual([call, [false]]);
+      const { sheet: at, compiled: [{ formulas: [rule] }] } = cf as never as { sheet: SheetCtx; compiled: [{ formulas: [Parameters<typeof evaluateRule>[0]] }] };
+      evaluateRule(rule, at, 2, 1);
+      const read = readsOf(() => { for (let row = 3; row < 103; row++) evaluateRule(rule, at, row, 1); });
+      expect([call, read < 100 * 64]).toEqual([call, true]);
+    }
+  });
+
+  it('formats every row by holidays in a whole column', () => {
+    // 2024-01-01 is a Monday, and the only holiday in E that falls between A and B is the one two days on.
+    const cf = sheet(2000, (r) => [45292 + 7 * r, 45296 + 7 * r, null, null, r % 200 ? null : 45294 + 7 * r],
+      ['NETWORKDAYS($A2,$B2,$E:$E)=4', 'WORKDAY($A2,4,$E:$E)>$B2'], {}, [BOLD, BOLD]);
+    for (const rules of cf.compiled) {
+      const bold = [];
+      for (let row = 2; row <= 2000; row++) if (evaluateCf(undefined, row, 1, cf, [BOLD, BOLD], [rules]).fontBold) bold.push(row);
+      expect(bold).toEqual(Array.from({ length: 10 }, (_, i) => 200 * (i + 1)));
+    }
+  });
+
+  it('reads an area row by row, however few of its cells are filled', () => {
+    for (const step of [1, 7, 90, 700]) {
+      const cells = new Map<string, Cell>();
+      for (let i = step; i < 3000; i += step) cells.set(`${1 + Math.floor(i / 3)}:${1 + i % 3}`, { row: 1 + Math.floor(i / 3), col: 1 + i % 3, styleIndex: 0, value: cellValue(i % 2 ? i : `t${i}`) });
+      const { value } = evaluateRule(compileRuleFormula('$A$1:$C$1000', sheetContext({ cellIndex: cells, definedNames: new Map() }), [{ top: 1, left: 1, bottom: 1, right: 1 }], true),
+        sheetContext({ cellIndex: cells, definedNames: new Map() }), 1, 1) as { value: EvalArray };
+      expect(filled(value).filter((v) => v !== null)).toEqual(value.values.filter((v) => v !== null));
+    }
+  });
+
+  it('charges a row of many columns for looking at each of them', () => {
+    // A header of 4,000 columns over rows that fill one.
+    const wide = (rows: number) => sheet(rows, (r) => (r === 1 ? Array.from({ length: 4000 }, (_, c) => c) : [r]), ['COUNTA($B2:$EWV2)=0'], {}, [BOLD]);
+    expect(wide(5000).sheet!.store.admitted[1]).toBeGreaterThanOrEqual(4 * 3999 * 4999);
+    expect(refused(wide(20_000))).toEqual([true]);
+  });
+
+  it('charges the numbers that ROW writes out', () => {
+    const node = (formula: string) => refused(sheet(5000, orders, [formula], {}, [BOLD]))[0];
+    expect(node('INDEX(ROW($A$1:$A$500000),$D2+1)=0')).toBe(true);
+    expect(node('INDEX(ROW($A$1:$A$500),$D2+1)=0')).toBe(false);
+    // The whole column is unsupported where it is evaluated, not where it is not.
+    expect(node('IF($D2<0,INDEX(ROW($A:$A),1),TRUE)')).toBe(false);
   });
 
   it('admits rules in the order of their priorities until the sheet has its share', () => {

@@ -772,6 +772,8 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place = fals
     // area may keep more rows than the whole.
     all.rows = name !== 'INDEX' || all.height === 1 ? all.height
       : Math.max(areas.rows, keptRows(all.height, all.cols, gridOf(estimate.corners[0]).lastRow));
+    // The numbers are written out, whatever takes them. More are unsupported.
+    if (/^(ROW|COLUMN)$/u.test(name) && sizeOf(all) > 1 && sizeOf(all) <= MAX_AREA_CELLS) all.units += scan(sizeOf(all), 1 / 4, NO_TEXT);
     return all;
   }
   const by = (axis: 'row' | 'col') => all.inputs.some((input) => dependsOn(input.n, axis));
@@ -799,7 +801,9 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place = fals
       all.units += elements * parts.reduce((sum, a, i) => sum + (!isArea(i) ? 0
         // The factors of SUMPRODUCT all keep the rows that one of them keeps.
         : /^(SUMPRODUCT|CONCAT)$/u.test(name) ? scan((name === 'CONCAT' ? a.rows : areas.rows) * a.cols, 4, a)
-        : 6 * Math.min(sizeOf(a), a.swept ? factsOf(a.swept.rect, sheet).filled : Infinity)), 0);
+        : 6 * Math.min(sizeOf(a), a.swept ? factsOf(a.swept.rect, sheet).filled : Infinity)
+          // Finding them takes a look at each column.
+          + (a.swept && sizeOf(a) > 1 ? 4 * Math.min(a.cols, gridOf(sheet).columns.size) : 0)), 0);
     }
   }
   all.rows = own.rows;
@@ -1306,7 +1310,9 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalVal
       const n = to - from + 1;
       if (n === 1) return from;
       if (n > MAX_AREA_CELLS) throw new FormulaFailure('unsupported');
-      return evalArray(Array.from({ length: n }, (_, i) => from + i), name === 'ROW' ? 1 : n);
+      const numbers = new Array<number>(n);
+      for (let i = 0; i < n; i++) numbers[i] = from + i;
+      return evalArray(numbers, name === 'ROW' ? 1 : n);
     }
     case 'INDEX': {
       const rect = referenceRect({ t: 'call', name, args: argNodes }, ctx);

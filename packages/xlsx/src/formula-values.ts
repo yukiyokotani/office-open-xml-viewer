@@ -227,13 +227,21 @@ const CLIPPED_AREA_CELLS = 4096;
 export const keptRows = (height: number, cols: number, lastRow: number): number => (
   height * cols > CLIPPED_AREA_CELLS ? Math.min(height, Math.max(lastRow, 1) + 1) : height);
 
-/** The elements of a value for a function that ignores blanks: all of them, or
- *  for a larger area of the sheet its cells column by column. */
+/** The elements of a value for a function that ignores blanks. Of an area of
+ *  the sheet only the cells that hold a value are read, which is what `measure`
+ *  charges for, unless it is small or mostly filled: row by row, or for a larger
+ *  one column by column. */
 export function filled(v: EvalValue, zeros = false): EvalScalar[] {
-  if (!(v instanceof EvalArray && v.sheet) || v.length <= CLIPPED_AREA_CELLS) return flatten(v, zeros);
+  if (!(v instanceof EvalArray && v.sheet) || v.length <= 64) return flatten(v, zeros);
+  const { cols, sheet: { top } } = v;
+  const byRow = cols > 1 && v.length <= CLIPPED_AREA_CELLS;
   const out: EvalScalar[] = [];
-  v.eachColumn(({ values }, _, from, to) => { for (let i = from; i < to; i++) out.push(values[i]!); });
-  return out;
+  const places: number[] = [];
+  v.eachColumn(({ rows, values }, c, from, to) => {
+    for (let i = from; i < to; i++) if (byRow) places.push((rows[i]! - top) * cols + c); else out.push(values[i]!);
+  });
+  if (!byRow) return out;
+  return places.length * 16 > v.length ? flatten(v, zeros) : places.sort((a, b) => a - b).map((i) => v.at(i));
 }
 
 /** The value of a scalar position. An array there takes its first element, as
