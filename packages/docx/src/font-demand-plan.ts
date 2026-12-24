@@ -246,9 +246,11 @@ export function docxFontFamilyPlan(
   sources: readonly FontSourceDescriptor[],
   cjkFallback: CjkLang | undefined,
   presence: DocxFontPresence,
+  /** {@link docxFontDemandCandidates} of the same document and sources: one
+   * walk over its text serves the plan and {@link completeDocxFontPresence}. */
+  candidates = docxFontDemandCandidates(doc, declaredFontSubstitutions(sources), cjkFallback),
 ): DocxFontFamilyPlan {
   const substitutions = declaredFontSubstitutions(sources);
-  const candidates = docxFontDemandCandidates(doc, substitutions, cjkFallback);
   const probed = new Set(presence.installed ?? []);
   const checked = presence.presenceChecked === undefined ? undefined : new Set(presence.presenceChecked);
   const installed = (family: string) => probed.has(family.trim().toLowerCase());
@@ -263,9 +265,9 @@ export function docxFontFamilyPlan(
   // family that is not installed, up to its first installed alternate. They
   // are document-authored names, so a `fontResolver` sees them as authored
   // families, not as library script fallbacks. A session admits families
-  // and their declarations in demand order, so the alternates are a second
-  // demand (font-source-load.ts) after every authored family and script
-  // fallback of this plan, and only as many as leave those room under
+  // and their declarations in demand order, so the alternates are the last
+  // list of the demand (font-source-load.ts), after every authored family and
+  // script fallback of this plan, and only as many as leave those room under
   // HARD_MAX_FONT_SOURCE_FAMILIES.
   const demanded = new Set([...families, ...candidates.fallback].map((family) => fontFamilyKey(family)));
   const alternateFamilies: string[] = [];
@@ -316,10 +318,10 @@ export async function completeDocxFontPresence<T extends DocxFontPresence>(
   cjkFallback: CjkLang | undefined,
   presence: T,
   probe: (families: readonly string[]) => Promise<FontFamilyPresence> = (families) => probeFontFamilyPresence(families),
+  candidates = docxFontDemandCandidates(doc, declaredFontSubstitutions(sources), cjkFallback),
 ): Promise<T> {
   const installed = new Set(presence.installed ?? []);
   const checked = new Set(presence.presenceChecked ?? []);
-  const candidates = docxFontDemandCandidates(doc, declaredFontSubstitutions(sources), cjkFallback);
   const unproven = [...candidates.authored, ...candidates.alternates.flatMap((entry) => entry.alternates)]
     .filter((family) => {
       const key = family.trim().toLowerCase();

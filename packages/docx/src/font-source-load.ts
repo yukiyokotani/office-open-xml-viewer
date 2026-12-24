@@ -35,7 +35,7 @@ import type { DocxSourceFonts } from './source-font-metrics.js';
 
 // The demand plan travels with the session: the main thread imports both
 // together, and only when sources are configured.
-export { completeDocxFontPresence, docxFontFamilyPlan } from './font-demand-plan.js';
+export { completeDocxFontPresence, docxFontDemandCandidates, docxFontFamilyPlan } from './font-demand-plan.js';
 import { emphasisGlyph } from './layout/paragraph.js';
 import { isNoteSeparatorMarkerRun } from './layout/selected-note-separators.js';
 import { LAYOUT_SYNTHESIZED_SCALARS } from './line-layout.js';
@@ -299,20 +299,15 @@ export async function loadDocxFontSources(
   });
   try {
     // The scalars are collected while the families' stylesheets download.
-    let scalars: ReturnType<typeof docxFontDemandScalars> = [];
-    let loaded = await session.ensureWithScalars({
-      families: plan.families,
-      fallbackFamilies: plan.fallbackFamilies,
-      substituteScripts: plan.substituteScripts,
-    }, () => (scalars = docxFontDemandScalars(doc)));
-    // §17.8.3.1 alternate names are authored families demanded last, so the
+    // §17.8.3.1 alternate names are authored families admitted last, so the
     // session's family and declaration ceilings admit every authored family
     // and script fallback first (font-demand-plan.ts docxFontFamilyPlan).
-    if (plan.alternateFamilies.length > 0) {
-      loaded = await session.ensure({
-        families: plan.alternateFamilies, fallbackFamilies: [], scalars, substituteScripts: plan.substituteScripts,
-      });
-    }
+    const loaded = await session.ensureWithScalars({
+      families: plan.families,
+      fallbackFamilies: plan.fallbackFamilies,
+      alternateFamilies: plan.alternateFamilies,
+      substituteScripts: plan.substituteScripts,
+    }, () => docxFontDemandScalars(doc));
     return {
       session,
       names: Object.freeze([...plan.families, ...plan.fallbackFamilies, ...plan.alternateFamilies]),

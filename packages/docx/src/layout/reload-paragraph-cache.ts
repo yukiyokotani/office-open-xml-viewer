@@ -37,9 +37,10 @@
  * kept when the realm is idle after it, or when the next document starts. A
  * lookup writes a paragraph's key only when that content is kept.
  *
- * **Lifetime.** Entries live while a document that uses the cache lives, and
- * {@link RETENTION_MS} longer. Documents of one realm share the cache. It holds
- * at most {@link MAX_RETAINED_BYTES} (estimated); see {@link makeRoom}. A
+ * **Lifetime.** Entries live while the document that used them last lives, and
+ * {@link RETENTION_MS} longer, whatever other documents are open. Documents of
+ * one realm share the cache. It holds at most {@link MAX_RETAINED_BYTES}
+ * (estimated), half of it from one document; see {@link makeRoom}. A
  * worker realm has its own, which ends with the worker. What a document noted
  * and has not kept yet comes on top: no more than its own paragraph cache holds
  * while it lives, and nothing once it is destroyed and another document has
@@ -55,10 +56,12 @@ import { isEngineOwnedServiceComponent } from './plain-data.js';
 
 /** Estimated bytes kept in one realm. */
 export const MAX_RETAINED_BYTES = 32 * 1024 * 1024;
-/** Complete results are kept beside the lines they repeat only while this much
- * room is used: lines alone save most of the work in half the memory. */
-const SPARE_BYTES = MAX_RETAINED_BYTES / 2;
-/** How long entries outlive the last document that used the cache: the time an
+/** The most one document adds. Of a long document it is the first pages: they
+ * are what its next load paints first, and more would save a small part of the
+ * rest. Also the room up to which complete results are kept beside the lines
+ * they repeat: lines alone save most of the work in half the memory. */
+const MAX_DOCUMENT_BYTES = MAX_RETAINED_BYTES / 2;
+/** How long entries outlive the document that used them last: the time an
  * idle worker waits for the next document (core recycling-pool.ts). */
 export const RETENTION_MS = 30_000;
 /** Part of it that long shared facts (service fingerprints, metric tables),
@@ -91,8 +94,8 @@ let retainedBytes = 0;
 let factBytes = 0;
 let factSerial = 0;
 let sessionSerial = 0;
-const holders = new Set<object>();
-let expiry: ReturnType<typeof setTimeout> | undefined;
+/** Sessions not released: any of them may know facts by their numbers. */
+let live = 0;
 
 function clear(): void {
   records.clear();
@@ -102,18 +105,20 @@ function clear(): void {
   factBytes = 0;
 }
 
-function release(holder: object): void {
-  if (!holders.delete(holder) || holders.size > 0) return;
-  clearTimeout(expiry);
-  expiry = later(() => {
-    // Nothing may be kept after this: no timer would drop it again.
-    for (const session of openSessions) session.discardNoted();
-    clear();
+/** A document ended, `destroy()`ed or dropped without it. Its entries wait for
+ * the next load, but no longer because another document stays open. Takes the
+ * number, so that no timer keeps the session. */
+function retire(serial: number): void {
+  live--;
+  later(() => {
+    // Nothing of it may be kept after this: no timer would drop it again.
+    for (const session of openSessions) if (session.serial === serial) session.discardNoted();
+    for (const [content, record] of records) if (record.session === serial) drop(content, record);
+    if (live === 0 && records.size === 0) clear();
   }, RETENTION_MS);
 }
 
-/** Ends the hold of a document that was dropped without `destroy()`. */
-const abandoned = new FinalizationRegistry<object>(release);
+const abandoned = new FinalizationRegistry<number>(retire);
 
 /** Numbers are never used twice, so one made before a {@link clear} cannot
  * stand for another fact after it. */
@@ -359,7 +364,9 @@ export interface ReloadParagraphSessionOptions {
 let activity = 0;
 
 export class ReloadParagraphSession {
-  private readonly serial = ++sessionSerial;
+  readonly serial = ++sessionSerial;
+  /** Estimated bytes it added to the cache. */
+  private added = 0;
   private readonly realm: RealmState;
   private readonly realmText: string;
   /** Nothing was measured since the state of the realm was compared in full. */
@@ -367,15 +374,15 @@ export class ReloadParagraphSession {
   /** The same, for lookups: good for one turn. */
   private readableNow = false;
   private servicesFact: number | undefined;
-  /** The cache once had no room left for this document. It adds nothing more:
-   * what is in use fills the cache, and trying on would evict in turn. */
+  /** The cache once had no room left for this document, or the document has
+   * added its share. It adds nothing more: what is in use fills the cache, and
+   * trying on would evict in turn. */
   private full = false;
   private readonly factNumbers = new WeakMap<object, number>();
   private contents = new WeakMap<object, string>();
   private usable = true;
   private released = false;
   private checked = false;
-  private readonly holder = {};
   private readonly notedLines = new Map<ParagraphAcquisitionInput, Note[]>();
   private readonly notedPlacements = new Map<ParagraphAcquisitionInput, Note[]>();
   private settling: ReturnType<typeof setTimeout> | undefined;
@@ -390,9 +397,8 @@ export class ReloadParagraphSession {
     }
     this.realm = new RealmState(options.fonts, options.ambient);
     this.realmText = this.realm.text();
-    clearTimeout(expiry);
-    holders.add(this.holder);
-    abandoned.register(this, this.holder);
+    live++;
+    abandoned.register(this, this.serial, this);
   }
 
   private services(): number {
@@ -419,10 +425,12 @@ export class ReloadParagraphSession {
     return true;
   }
 
-  /** The document is destroyed; {@link RETENTION_MS} starts with the last. */
+  /** The document is destroyed; {@link RETENTION_MS} starts. */
   release(): void {
+    if (this.released) return;
     this.released = true;
-    release(this.holder);
+    abandoned.unregister(this);
+    retire(this.serial);
   }
 
   discardNoted(): void {
@@ -504,7 +512,7 @@ export class ReloadParagraphSession {
       const handle = note.handle ?? this.handle(note.paragraph, note.options, note.dependsOnPosition);
       if (!handle) return;
       if (note.lines && handle.lines) this.set(handle, handle.lines, withTextService(note.lines, undefined));
-      if (note.placed && !(handle.lines && retainedBytes > SPARE_BYTES)) this.set(handle, handle.placed, withoutSegments(note.placed));
+      if (note.placed && !(handle.lines && retainedBytes > MAX_DOCUMENT_BYTES)) this.set(handle, handle.placed, withoutSegments(note.placed));
     };
     try {
       for (const noted of [this.notedLines, this.notedPlacements]) {
@@ -590,10 +598,11 @@ export class ReloadParagraphSession {
       throw error;
     }
     if (record) this.touch(handle.content, record);
-    if (!makeRoom(bytes, this.serial)) {
+    if (this.added + bytes > MAX_DOCUMENT_BYTES || !makeRoom(bytes, this.serial)) {
       this.full = true;
       return;
     }
+    this.added += bytes;
     if (!record) records.set(handle.content, record = { session: this.serial, bytes: 0, variants: new Map() });
     record.variants.set(key, { bytes, value });
     record.bytes += bytes;
@@ -605,6 +614,7 @@ export class ReloadParagraphSession {
       record.variants.delete(dropped);
       record.bytes -= freed;
       retainedBytes -= freed;
+      this.added -= freed;
     }
   }
 
