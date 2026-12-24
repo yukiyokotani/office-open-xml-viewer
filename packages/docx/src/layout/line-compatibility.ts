@@ -343,10 +343,10 @@ export const WORD_MISSING_GLYPH_LINE = defineCompatibilityRule({
   description: 'A character that the font of its run lacks changes only the line it stands on: Word draws it with another face, whose line counts there, and every other line of the run keeps the line of the run\'s own face. Windows Word controls, 11 pt MS Mincho paragraphs of kana in one run with one mark each, 187 marks in four document languages: the lines without the mark stay 14.3 pt apart (1.3 x the MS Mincho box) whether MS Mincho has the mark or not, and a line with a mark drawn from Yu Gothic is 16.1 to 16.6 pt high. Application here: a measured face lends its line to every span it draws in part, since a span is often a whole paragraph; the face that draws the missing character is not measured, so its extra height is left out. Not covered: a face outside the Far East class in a span with East Asian text it lacks keeps the East Asian fallback line, and a span the face draws nothing of keeps the Canvas box.',
 });
 
-/** ECMA-376 §17.3.2.26 gives U+3000 the East Asian font of its run and does
- * not say whether a space takes part in the height of its line. */
-export const WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT = defineCompatibilityRule({
-  id: 'word-ideographic-space-line-height',
+/** ECMA-376 §17.3.1.33 sizes a line by its text and does not say whether a
+ * space takes part. */
+export const WORD_SPACE_LINE_HEIGHT = defineCompatibilityRule({
+  id: 'word-space-line-height',
   evidence: {
     kind: 'office-observation',
     syntheticFixtureId: 'blk-0898-u3000',
@@ -354,7 +354,7 @@ export const WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT = defineCompatibilityRule({
     version: '16.0.20527.20088',
     platform: 'Windows',
   },
-  description: 'An ideographic space (U+3000) adds nothing to the height of a line of Latin text, whatever the line of its East Asian face: 12pt Times New Roman words with U+3000 in MS Mincho between them, or at the end of the line, stay 13.8pt apart, where a line of MS Mincho text is 15.6pt. Windows Word controls (blk-0898-u3000 and justify-1934 sets, 12pt throughout, single spacing, no line grid): compatibility modes unset, 11, 12, 14 and 15 agree, on wrapped and on last lines, justified, left, centred and right-aligned, underlined, highlighted and plain. Library scope: the space gives way to text of its own size or larger only, in either order; a space larger than all other text of its line and a line of ideographic spaces and tabs alone keep the line of the space, which was not measured. LibreOffice line boxes keep the portion\'s own box (LIBREOFFICE_FONT_LINE_BOX).',
+  description: 'A run of spaces (U+0020, U+2002, U+3000) adds nothing to the height of a line of text, whatever its face and its w:position. An ideographic space adds nothing to the height of a line of Latin text, whatever the line of its East Asian face: 12pt Times New Roman words with U+3000 in MS Mincho between them, or at the end of the line, stay 13.8pt apart, where a line of MS Mincho text is 15.6pt. Windows Word controls (blk-0898-u3000 and justify-1934 sets, 12pt throughout, single spacing, no line grid): compatibility modes unset, 11, 12, 14 and 15 agree, on wrapped and on last lines, justified, left, centred and right-aligned, underlined, highlighted and plain. Windows Word controls of 10pt Arial, single and 1.15 spacing: beside text raised or lowered by 6pt an unmoved space or tab adds nothing, in the middle of a line, at its end and at the end of the paragraph, modes 14 and 15 with equal results, where an unmoved letter makes the line 2.1 to 6pt higher; the same holds for a space in Segoe UI Symbol between unmoved words, off the grid and on an 18pt lines grid, and in a vertical section, where text raised between unmoved spaces stays on the axis of its line as if all of it were raised. A no-break space counts as a letter. Library scope: the space gives way to text of its own size or larger only, in either order; a space larger than all other text of its line and a line of spaces and tabs alone keep the line of the space, which was not measured. LibreOffice line boxes keep the portion\'s own box (LIBREOFFICE_FONT_LINE_BOX).',
 });
 
 export const LIBREOFFICE_FONT_LINE_BOX = defineCompatibilityRule({

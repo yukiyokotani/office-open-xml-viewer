@@ -5,7 +5,7 @@ import { layoutBodyModel } from './test-support/document-layout.test-support.js'
 import { canvas } from './test-support/one-paragraph-layout.test-support.js';
 import type { BodyElement, DocParagraph, SectionProps } from './types';
 
-// WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT
+// WORD_SPACE_LINE_HEIGHT
 
 const face = (family: string, lineHeightRatio: number, farEastCodePage: boolean): ResolvedFontMetric => ({
   family, requestedFamily: family, sourceIdentity: `test-resource:${family}`, farEastCodePage,
@@ -21,10 +21,10 @@ const SECTION = {
 } as SectionProps;
 
 type Run = DocParagraph['runs'][number];
-const text = (value: string, fontSize = 12): Run => ({
+const text = (value: string, fontSize = 12, position?: number): Run => ({
   type: 'text', text: value, bold: false, italic: false, underline: false, strikethrough: false,
   fontSize, color: null, fontFamily: 'Latin Face', fontFamilyEastAsia: 'East Asian Face', isLink: false,
-  background: null, vertAlign: null, hyperlink: null,
+  background: null, vertAlign: null, hyperlink: null, ...(position ? { position } : {}),
 } as Run);
 const para = (runs: Run[]): BodyElement => ({
   type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
@@ -61,4 +61,34 @@ describe('an ideographic space on a line', () => {
     expect(heightPt([text('\u6f22\u3000ab')])).toBeCloseTo(15.6, 6);
     expect(heightPt([text('ab\u3000'), text('\u6f22')])).toBeCloseTo(15.6, 6);
   });
+});
+
+describe.each([['U+0020', ' '], ['U+2002', '\u2002'], ['U+3000', '\u3000']])('a run of %s beside text', (_name, space) => {
+  it('adds nothing', () => {
+    const gap = text(space);
+    for (const runs of [[gap, text('ab')], [text('ab'), gap, text('cd')], [text('ab'), gap]]) {
+      expect(heightPt(runs)).toBeCloseTo(13.8, 6);
+    }
+  });
+
+  it('adds nothing beside raised or lowered text', () => {
+    for (const position of [6, -6]) {
+      const moved = (value: string) => text(value, 12, position);
+      const alone = heightPt([moved('ab')]);
+      expect(heightPt([moved('ab'), text(space), moved('cd')])).toBeCloseTo(alone, 6);
+      expect(heightPt([moved('ab'), text(space)])).toBeCloseTo(alone, 6);
+      expect(heightPt([moved('ab'), text('x'), moved('cd')])).toBeGreaterThan(alone + 1);
+    }
+  });
+
+  it('leaves raised vertical text on the axis of its line', () => {
+    const tops = (runs: Run[]) => (layoutBodyModel([para(runs)], { ...SECTION, textDirection: 'tbRl' } as SectionProps,
+      canvas(), {}, { compatibilityMode: 15 }, FACES).pages[0]!.layers.body[0] as ParagraphLayout).lines[0]!.placements
+      .flatMap((placement) => placement.kind === 'text' ? placement.paintOps.map(({ offset }) => offset.yPt) : [])[0];
+    expect(tops([text('ab', 12, 4), text(space), text('cd', 12, 4)])).toBeCloseTo(tops([text('ab', 12, 4)])!, 6);
+  });
+});
+
+it('counts a no-break space as a letter', () => {
+  expect(heightPt([text('ab'), text('\u00a0', 24), text('cd')])).toBeCloseTo(27.6, 6);
 });

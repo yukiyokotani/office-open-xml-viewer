@@ -498,7 +498,7 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
 function resetLineExtents({ breakerState }: PassOperationState): void {
   breakerState.lineAnchorMetrics = false;
   breakerState.lineTabMetrics = false;
-  breakerState.lineIdeographicSpacePx = 0;
+  breakerState.lineSpacePx = 0;
   breakerState.lineTextPx = 0;
   breakerState.lineHeight = 0;
   breakerState.lineAscent = 0;
@@ -1592,12 +1592,12 @@ export function performFlush(
   });
   // A vertical line whose every item shares one w:position stays on its axis,
   // and the first line's numbering marker shares the position of such a line.
-  // Images and math provide a zero-position reference; tabs do not contribute
-  // vertical metrics. The fixed drop-cap path keeps its paint-only lowering
-  // and therefore opts out.
+  // Images and math provide a zero-position reference; tabs and spaces do not
+  // contribute vertical metrics. The fixed drop-cap path keeps its paint-only
+  // lowering and therefore opts out.
   let verticalPositioned = false;
   for (const segment of breakerState.currentLine) {
-    if ('isTab' in segment) continue;
+    if (sharesNoPosition(segment)) continue;
     const position = 'text' in segment && segment.positionExtendsLineBox !== false
       ? (segment.position ?? 0) : 0;
     if (breakerState.positionReferencePt === undefined) breakerState.positionReferencePt = position;
@@ -2210,7 +2210,15 @@ function positionMovesLineBox(s: LayoutTextSeg): boolean {
   return s.positionExtendsLineBox !== false
     && (rubyCellOf(s) === undefined || rubyUsesVerticalLine(s));
 }
-const IDEOGRAPHIC_SPACES_RE = /^\u3000+$/u;
+const LINE_SPACES_RE = /^[ \u2002\u3000]+$/u;
+/** Spaces alone (WORD_SPACE_LINE_HEIGHT). */
+function isLineSpace(s: LayoutTextSeg): boolean {
+  return LINE_SPACES_RE.test(s.text) && !rubyCellOf(s) && s.textLayoutService?.libreOfficeLineBoxes !== true;
+}
+/** Tabs and spaces take no part in the position that the items of a line share. */
+export function sharesNoPosition(s: LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg): boolean {
+  return 'isTab' in s || ('text' in s && isLineSpace(s));
+}
 
 /** Union one item's vertical contribution into the open line. */
 function addLineMetrics(
@@ -2242,24 +2250,24 @@ function addLineMetrics(
       discardLineBoxes(operationState);
     }
   }
-  // WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT: beside other text of its size or
-  // larger, before or after it, an ideographic space adds nothing.
+  // WORD_SPACE_LINE_HEIGHT: beside other text of its size or larger, before
+  // or after it, a space adds nothing.
   if ('isTab' in s) {
     // A tab makes the line alone or not at all (above).
   } else if (!('text' in s) || rubyCellOf(s)) {
-    breakerState.lineIdeographicSpacePx = 0;
+    breakerState.lineSpacePx = 0;
   } else if (s.text !== '' && s.textLayoutService?.libreOfficeLineBoxes !== true) {
     const sizePx = effectiveFontPx(s);
-    if (IDEOGRAPHIC_SPACES_RE.test(s.text)) {
+    if (isLineSpace(s)) {
       if (sizePx <= breakerState.lineTextPx) return;
-      if (breakerState.lineHeight === 0 || breakerState.lineIdeographicSpacePx > 0) {
-        breakerState.lineIdeographicSpacePx = Math.max(breakerState.lineIdeographicSpacePx, sizePx);
+      if (breakerState.lineHeight === 0 || breakerState.lineSpacePx > 0) {
+        breakerState.lineSpacePx = Math.max(breakerState.lineSpacePx, sizePx);
       }
     } else {
-      if (breakerState.lineIdeographicSpacePx > 0 && breakerState.lineIdeographicSpacePx <= sizePx) {
+      if (breakerState.lineSpacePx > 0 && breakerState.lineSpacePx <= sizePx) {
         discardLineBoxes(operationState);
       }
-      breakerState.lineIdeographicSpacePx = 0;
+      breakerState.lineSpacePx = 0;
       breakerState.lineTextPx = Math.max(breakerState.lineTextPx, sizePx);
     }
   }
