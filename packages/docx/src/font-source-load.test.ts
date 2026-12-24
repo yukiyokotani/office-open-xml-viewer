@@ -269,6 +269,39 @@ describe('loadDocxFontSources', () => {
     loaded.session.release();
   });
 
+  it('waits for one stylesheet and one font round trip, alternate names included', async () => {
+    const { set } = install();
+    // Requests answered together, a round trip at a time.
+    const answer = G.fetch as (url: string) => Promise<unknown>;
+    let waiting: (() => void)[] = [];
+    const trips: string[][] = [[]];
+    G.fetch = (async (url: string) => {
+      trips.at(-1)!.push(url.replace('https://fonts.example/', ''));
+      await new Promise<void>((resolve) => { waiting.push(resolve); });
+      return answer(url);
+    }) as unknown as typeof fetch;
+    const doc = docWith([text('Hello')]);
+    const plan = {
+      ...docxFontFamilyPlan(doc, [SOURCE], undefined, {}),
+      families: ['Brand'], fallbackFamilies: ['Noto Sans JP'], alternateFamilies: ['Calibri'],
+    };
+    let loaded: Awaited<ReturnType<typeof loadDocxFontSources>> | undefined;
+    const loading = loadDocxFontSources(doc, plan, [SOURCE], { fontSet: set }).then((result) => { loaded = result; });
+    while (!loaded) {
+      await new Promise((resolve) => { setTimeout(resolve, 5); });
+      if (!waiting.length) continue;
+      trips.push([]);
+      for (const resolve of waiting.splice(0)) resolve();
+    }
+    await loading;
+    expect(trips.filter((trip) => trip.length).map((trip) => trip.sort())).toEqual([
+      ['css?family=Carlito', 'css?family=Noto+Sans+JP'],
+      ['carlito.woff2', 'jp-kana.woff2', 'jp-latin.woff2'],
+    ]);
+    expect(loaded.names).toEqual(['Brand', 'Noto Sans JP', 'Calibri']);
+    loaded.session.release();
+  });
+
   it('keeps a Symbol-bullet document lazy: only the subsets of its painted scalars load', async () => {
     const { faces, set } = install();
     const doc = docWith([text('Hello')]);
