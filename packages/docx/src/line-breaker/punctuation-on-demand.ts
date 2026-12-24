@@ -459,7 +459,7 @@ const HANGING_LINE_END_SPACE = /[ \u3000]+$/u;
 export function onDemandLineEnd(
   line: readonly LineItem[],
   advance: (seg: LayoutTextSeg, text: string) => number,
-): Readonly<{ spacePx: number; mark?: OnDemandVisibleEnd & Readonly<{ advancePx: number; compressible: boolean }> }> {
+): Readonly<{ spacePx: number; mark?: OnDemandVisibleEnd & Readonly<{ advancePx: () => number; compressible: boolean }> }> {
   let spacePx = 0;
   for (let index = line.length - 1; index >= 0; index -= 1) {
     const item = line[index]!;
@@ -469,12 +469,12 @@ export function onDemandLineEnd(
       spacePx += advance(item, item.text);
       continue;
     }
-    const visiblePx = advance(item, visible);
-    spacePx += advance(item, item.text) - visiblePx;
+    if (visible !== item.text) spacePx += advance(item, item.text) - advance(item, visible);
     const end = graphemeClusterOffsets(visible).at(-1) ?? 0;
     const compressible = item.punctuationCompressionCapacities?.some((entry) => entry.end === visible.length) === true;
     if (!compressible && !/^\p{P}/u.test(visible.slice(end))) break;
-    const advancePx = spacePx + visiblePx - advance(item, visible.slice(0, end));
+    const hangingSpacePx = spacePx;
+    const advancePx = (): number => hangingSpacePx + advance(item, visible) - advance(item, visible.slice(0, end));
     return { spacePx, mark: { segment: item, end, advancePx, compressible } };
   }
   return { spacePx };

@@ -55,6 +55,7 @@ import {
   performStandaloneSnapAdvance,
   performSegAdvance,
   performStrNaturalAdvance,
+  type PrefixAdvances,
   performEastAsianSnapCellCount,
   performStrAdvance,
   performFitLatinSpaces,
@@ -317,12 +318,13 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
   // the same width model as a whole segment BUT with the substring's own
   // text/length so char-spacing scales with the piece — the split-prefix vs
   // whole-segment advances must agree.
+  const prefixAdvances: PrefixAdvances = { segment: undefined, compressions: undefined, widths: new Map() };
   const strNaturalAdvance = (
     s: LayoutTextSeg,
     text: string,
     retainTrailingPunctuationCompression = false,
   ): number =>
-    performStrNaturalAdvance(operationState, s, text, retainTrailingPunctuationCompression);
+    performStrNaturalAdvance(operationState, prefixAdvances, s, text, retainTrailingPunctuationCompression);
   const eastAsianSnapCellCount = (s: LayoutTextSeg): number =>
     performEastAsianSnapCellCount(operationState, s);
   const strAdvance = (
