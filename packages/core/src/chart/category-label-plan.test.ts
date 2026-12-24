@@ -1,6 +1,6 @@
 // Interval, angle and lines of category labels, as in the Word, PowerPoint and
 // Excel control exports dense-categories-r1 to -r3, label-height, label-share and hbar-skip.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChartModel } from '../types/chart';
 import { renderChart } from './renderer.js';
 import { flatLabelsBreak, planCategoryLabels, wrapCategoryLabel } from './shared/category-label-plan.js';
@@ -61,6 +61,19 @@ describe('dense category labels', () => {
     expect(plan(names(30), 9, { catAxisLabelRotation: 0 })).toEqual([3, 0]);
     expect(plan(names(30), 17, { catAxisLabelRotation: -60_000_000 })).toEqual([1, -45]);
     expect(plan(names(30), 5, { catAxisTickLabelSkip: 1, catAxisLabelRotation: 0 })).toEqual([1, 0]);
+  });
+
+  it('are counted once for all the intervals', () => {
+    const passes = (axisPx: number): number => {
+      const categories = names(400);
+      const filter = vi.spyOn(Array.prototype, 'filter');
+      const skip = planCategoryLabels(context(), model(categories), categories, undefined, FONT, axisPx)?.catAxisTickLabelSkip;
+      const count = filter.mock.contexts.filter(list => (list as unknown[]).length === categories.length).length;
+      filter.mockRestore();
+      expect(skip).toBeGreaterThan(1);
+      return count;
+    };
+    expect(passes(24)).toBe(passes(2400));
   });
 
   it('leave date axes, levels and hidden labels alone', () => {

@@ -935,7 +935,7 @@ function collectChartMarkerImageFillResult(
     );
   });
   const deletedLegendEntries = deletedLegendEntryIndices(chart);
-  const legendRanges = legendEntryRanges(chart, true);
+  const legendRanges = legendEntryRanges(chart);
   const chartHasCategories = chart.categories.length > 0
     || (chart.series[0]?.categories?.length ?? 0) > 0
     || chart.series.some(series => series.values.length > 0);

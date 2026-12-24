@@ -546,6 +546,7 @@ export interface LegendEntry {
   textOverride: ChartLegendEntryOverride | null;
   /** The owning chart group; absent for a trendline entry. */
   group?: ChartPlotGroup;
+  trendline?: boolean;
 }
 
 
@@ -573,19 +574,20 @@ export function legendReversesGroup(chart: ChartModel, group: ChartPlotGroup | u
 
 
 /** Entries in the order the legend box lists them. `<c:legendEntry idx>` is
- * resolved before, against the file order. A trendline follows its series. */
+ * resolved before, against the file order. The trendlines stay behind all series
+ * in the order of the file, also where the series are reversed (Excel control
+ * export of final-charts-r2). */
 function legendDisplayOrder(
   chart: ChartModel | undefined,
   entries: LegendEntry[],
 ): LegendEntry[] {
   if (!chart) return entries;
-  // Each series with its trendlines, by group.
-  const groups: Array<{ group?: ChartPlotGroup; series: LegendEntry[][] }> = [];
+  const groups: Array<{ group?: ChartPlotGroup; series: LegendEntry[] }> = [];
   for (const entry of entries) {
+    if (entry.trendline) continue;
     const last = groups.at(-1);
-    if (last && !entry.group && chart.plotGroups?.length) last.series.at(-1)!.push(entry);
-    else if (last && last.group === entry.group) last.series.push([entry]);
-    else groups.push({ group: entry.group, series: [[entry]] });
+    if (last && last.group === entry.group) last.series.push(entry);
+    else groups.push({ group: entry.group, series: [entry] });
   }
   if (legendFollowsFamilyOrder(chart)) {
     const family = ({ group }: { group?: ChartPlotGroup }): number =>
@@ -595,8 +597,12 @@ function legendDisplayOrder(
         && (group.barDirection === 'bar' || usesVisibleSecondaryCategories(chart, group)) ? 1 : 0;
     groups.sort((a, b) => family(a) - family(b) || pair(a) - pair(b));
   }
-  return groups.flatMap(({ group, series }) =>
-    (legendReversesGroup(chart, group) ? series.reverse() : series).flat());
+  return [
+    // The points of a series coloured by point have no group.
+    ...groups.flatMap(({ group, series }) =>
+      (group || !chart.plotGroups?.length) && legendReversesGroup(chart, group) ? series.reverse() : series),
+    ...entries.filter(entry => entry.trendline),
+  ];
 }
 
 
@@ -768,6 +774,7 @@ export function buildLegendEntries(
     // A combo chart has multiple chart groups under one plotArea. The legend
     // key describes the individual series' group, not the first/primary group.
     const sourceSeriesIndex = chart ? chartSeriesSourceIndex(chart, s, i) : i;
+    const trendline = chart != null && chartSeriesSourceIndex(chart, s) < 0;
     const group = chart ? chartPlotGroupForSeries(chart, sourceSeriesIndex) : undefined;
     const family = group?.kind === 'bubble' ? 'bubble' : s.seriesType ?? chartType;
     const lineVisible = s.lineHidden !== true;
@@ -825,7 +832,8 @@ export function buildLegendEntries(
       directEffectIndex: styleIndex,
       fallbackEffectIndex: styleIndex,
       textOverride: null,
-      group: chart && chartSeriesSourceIndex(chart, s) >= 0 ? group : undefined,
+      group: trendline ? undefined : group,
+      trendline,
     };
   });
   return applyLegendEntryOverrides(entries, entryOverrides);

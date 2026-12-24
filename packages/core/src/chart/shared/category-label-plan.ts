@@ -20,7 +20,11 @@ export function categoryLabelSkip(chart: ChartModel): number {
 export function categoryLabelRoomPx(
   chart: ChartModel, labels: readonly string[], axisPx: number, skip = categoryLabelSkip(chart),
 ): number {
-  return skip * axisPx / Math.max(1, labels.filter(label => label).length);
+  return skip * axisPx / namedLabels(labels);
+}
+
+function namedLabels(labels: readonly string[]): number {
+  return Math.max(1, labels.filter(label => label).length);
 }
 
 /** The lines of a flat label, in any script broken at spaces only. A word wider
@@ -139,8 +143,10 @@ export function planCategoryLabels(
     catAxisTickLabelSkip: skip, catAxisLabelRotation: autoAngle ? degrees * 60000 : chart.catAxisLabelRotation,
   });
   const authoredSin = Math.abs(Math.sin(catLabelRotationRad(chart)));
+  // Counted once: thousands of categories try as many intervals.
+  const named = namedLabels(labels);
   for (let skip = authored; ; skip++) {
-    const room = categoryLabelRoomPx(chart, labels, axisPx, skip);
+    const room = skip * axisPx / named;
     if (autoAngle ? word <= room : authoredSin > 0 ? line <= room * authoredSin : word <= room) {
       return skip === 1 ? null : resolved(skip, 0);
     }
