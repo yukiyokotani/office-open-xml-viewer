@@ -80,3 +80,46 @@ describe.each([['no compatibility mode', undefined], ['mode 15', 15 as const]])(
     expect(diagnostics).not.toContainEqual(expect.objectContaining({ code: 'UNSUPPORTED_FEATURE' }));
   });
 });
+
+// The sections before a nextColumn one stand in the columns beside it, on the
+// same page. A continuous section after it starts below all of them.
+describe('a continuous section below a nextColumn section', () => {
+  const lines = (label: string, count: number, last = '') => Array.from({ length: count }, (_, i) =>
+    `<w:p><w:pPr>${i === count - 1 ? last : ''}</w:pPr><w:r><w:t>${label}${i + 1}</w:t></w:r></w:p>`).join('');
+  type Part = readonly [label: string, start: string, columns: number, count: number];
+  const place = (parts: readonly Part[]) => {
+    const body = parts.map(([label, start, columns, count], index) => {
+      const section = `<w:sectPr><w:type w:val="${start}"/>${PAGE}${cols(columns)}</w:sectPr>`;
+      return index === parts.length - 1 ? lines(label, count) + section : lines(label, count, section);
+    }).join('');
+    const { pages } = layout(body, 15);
+    return Object.fromEntries(pages.flatMap((page) => page.layers.body.flatMap((node) => (
+      node.kind === 'paragraph' && node.lines[0]
+        ? [[node.lines[0].placements.map((item) => item.kind === 'text' ? item.text : '').join(''),
+          [page.pageIndex + 1, node.flowBounds.xPt, node.flowBounds.yPt]]] : []
+    ))));
+  };
+
+  it.each([
+    ['the shorter first column', 2, 4],
+    ['the longer first column', 4, 2],
+  ])('starts below %s', (_name, first, second) => {
+    const at = place([['A', 'continuous', 2, first], ['B', 'nextColumn', 2, second], ['C', 'continuous', 2, 2]]);
+    expect(at).toMatchObject({ A1: [1, 20, 20], B1: [1, 180, 20], C1: [1, 20, 60] });
+  });
+
+  it('starts below three sections side by side, and below a heading over them', () => {
+    const at = place([
+      ['H', 'continuous', 1, 1], ['A', 'continuous', 3, 4], ['B', 'nextColumn', 3, 2], ['C', 'nextColumn', 3, 3],
+      ['D', 'continuous', 1, 1],
+    ]);
+    expect(at).toMatchObject({ H1: [1, 20, 20], A1: [1, 20, 30], B1: [1, expect.any(Number), 30], C1: [1, expect.any(Number), 30], D1: [1, 20, 70] });
+  });
+
+  it('does not balance the nextColumn section over the columns left to it', () => {
+    // Compatibility rule WORD_NEXT_COLUMN_SECTION_UNBALANCED.
+    const at = place([['A', 'continuous', 3, 2], ['B', 'nextColumn', 3, 4], ['C', 'continuous', 1, 1]]);
+    expect(new Set(['B1', 'B2', 'B3', 'B4'].map((line) => at[line]![1])).size).toBe(1);
+    expect(at).toMatchObject({ B4: [1, expect.any(Number), 50], C1: [1, 20, 60] });
+  });
+});

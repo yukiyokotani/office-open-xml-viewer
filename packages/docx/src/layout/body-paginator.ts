@@ -757,8 +757,15 @@ function transitionFactory(
         blockStartPt: page.accumulator.sectionRegions[0]!.blockStartPt,
         blockEndPt: prior.blockEndPt,
       });
-      const constrainedPrior = event.placement === 'same-page-block'
-        ? Object.freeze({ ...prior, blockEndPt: flow.regionStartBlockPt })
+      // The section starts below every column of the page (§17.18.77): below
+      // the sections before a nextColumn one too, whose columns stand beside it.
+      const endAtStart = (region: PageSectionRegionInput): PageSectionRegionInput => (
+        region.blockEndPt > flow.regionStartBlockPt
+          ? Object.freeze({ ...region, blockEndPt: flow.regionStartBlockPt }) : region
+      );
+      const startsBelow = event.placement === 'same-page-block';
+      const constrainedPrior = startsBelow
+        ? endAtStart(prior)
         : (() => {
             const outgoingColumnIndexes = event.outgoingColumnSubset;
             if (!outgoingColumnIndexes || outgoingColumnIndexes.length === 0) {
@@ -778,7 +785,7 @@ function transitionFactory(
             });
           })();
       const constrainedRegions = Object.freeze([
-        ...priorRegions.slice(0, -1),
+        ...(startsBelow ? priorRegions.slice(0, -1).map(endAtStart) : priorRegions.slice(0, -1)),
         constrainedPrior,
       ]);
       return Object.freeze({
@@ -9128,6 +9135,9 @@ function continuousBalanceTarget(
     boundary.incomingSectionOccurrenceId,
   );
   if (baseline === null || baseline.outgoing.flowDomainIds.length < 2) return null;
+  // WORD_NEXT_COLUMN_SECTION_UNBALANCED: a nextColumn section that holds only
+  // the columns left beside the section before it.
+  if (baseline.outgoing.flowDomainIds.length < baseline.outgoing.section.columns.length) return null;
   const pageIndex = baseline.page.pageIndex;
   const targetPt = exactRetainedColumnBalanceTarget(
     input,
