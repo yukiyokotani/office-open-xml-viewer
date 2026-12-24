@@ -5,6 +5,8 @@ import { hasNativeUnitReceipt, hasNativeVisiblePrefix } from '../line-breaker/na
 import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-cells.js';
 import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
 import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx, rubyUsesVerticalLine } from '../line-breaker/ruby-cell.js';
+import { verticalGlyphFlow } from '../line-breaker/segment-builder.js';
+import { symbolTextTurns } from '../line-breaker/vertical-text.js';
 import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
 import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import {
@@ -120,6 +122,7 @@ import {
 } from './textbox-input.js';
 import {
   numberingMarkerPhysicalLeft,
+  numberingMarkerKerning,
   resolveNumberingMarkerGeometry,
   shapeNumberingMarkerText,
 } from './numbering-marker.js';
@@ -3778,6 +3781,7 @@ interface RetainedNumberingPlan {
   readonly markerShiftPt: number;
   readonly shape: NonNullable<ReturnType<typeof shapeNumberingMarkerText>>['shape'] | null;
   readonly lineBox?: import('./numbering-marker.js').NumberingMarkerLineBox;
+  readonly verticalCells?: import('./numbering-marker.js').NumberingMarkerGeometry['verticalCells'];
 }
 
 function retainedNumberingPlan(
@@ -3799,6 +3803,7 @@ function retainedNumberingPlan(
     tabStops: paragraph.tabStops,
     defaultTabPt: context.defaultTabPt,
     ...(options.environment.compat ? { compat: options.environment.compat } : {}),
+    verticalGlyphs: verticalGlyphFlow(options.environment) ? options.environment.verticalGlyphMeasurement : undefined,
   }, service);
 }
 
@@ -3882,6 +3887,7 @@ function numberingFirstLineWindow(
       tabStops: paragraph.tabStops,
       defaultTabPt: context.defaultTabPt,
       ...(options.environment.compat ? { compat: options.environment.compat } : {}),
+      verticalGlyphs: verticalGlyphFlow(options.environment) ? options.environment.verticalGlyphMeasurement : undefined,
     }, service).bodyOffsetPt,
   };
 }
@@ -3969,43 +3975,75 @@ function numberingMarkerPlacements(
         ? { kind: 'explicit', color: `#${paragraph.paragraphMarkColor}` }
         : { kind: 'default' };
   let spanOffsetPt = 0;
-  return shape.spans.map((span) => {
+  return shape.spans.map((span, spanIndex) => {
     const offsetPt = spanOffsetPt;
-    spanOffsetPt += span.advancePt;
-    const clusters = shape.clusters
-      ? shape.clusters
-          .filter((cluster) => cluster.range.start >= span.start && cluster.range.end <= span.end)
-          .map((cluster) => ({
-            range: { start: rangeBase + cluster.range.start, end: rangeBase + cluster.range.end },
-            offset: { xPt: cluster.offsetPt - offsetPt, yPt: 0 },
-            advancePt: cluster.advancePt,
-          }))
-      : [{
+    const fontSizePt = paragraph.numberingMarkerShapeInput?.fontSizePt ?? span.ascentPt + span.descentPt;
+    const kerning = numberingMarkerKerning(paragraph.numberingMarkerShapeInput, span.text);
+    // WORD_VERTICAL_LINE_CENTRED_BOX: the label of an upright vertical line
+    // paints the cells its text would: East Asian characters stand upright in
+    // their vertical forms, others are turned, all centred on the axis.
+    const cells = plan.verticalCells?.[spanIndex];
+    const advancePt = cells ? cells.reduce((sum, cell) => sum + cell.advancePt, 0) : span.advancePt;
+    spanOffsetPt += advancePt;
+    const shaped = shape.clusters
+      ?.filter((cluster) => cluster.range.start >= span.start && cluster.range.end <= span.end)
+      .map((cluster) => ({
+        range: { start: rangeBase + cluster.range.start, end: rangeBase + cluster.range.end },
+        offset: { xPt: cluster.offsetPt - offsetPt, yPt: 0 },
+        advancePt: cluster.advancePt,
+      }));
+    let penPt = 0;
+    const clusters = cells
+      ? cells.flatMap((cell) => {
+          const startPt = penPt;
+          penPt += cell.advancePt;
+          const range = {
+            start: rangeBase + span.start + cell.range.start, end: rangeBase + span.start + cell.range.end,
+          };
+          // A turned cell keeps its shaped graphemes, from the cell's pen.
+          const turned = cell.orientation === 'sideways'
+            ? shaped?.filter((cluster) => cluster.range.start >= range.start && cluster.range.end <= range.end) ?? []
+            : [];
+          return turned.length > 0
+            ? turned.map((cluster) => ({
+                ...cluster, offset: { xPt: startPt + cluster.offset.xPt - turned[0]!.offset.xPt, yPt: 0 },
+              }))
+            : [{ range, offset: { xPt: startPt, yPt: 0 }, advancePt: cell.advancePt }];
+        })
+      : shaped ?? [{
           range: { start: rangeBase + span.start, end: rangeBase + span.end },
           offset: { xPt: 0, yPt: 0 }, advancePt: span.advancePt,
         }];
     const xPt = markerLeftPt + offsetPt;
+    const fontBox = {
+      xPt, yPt: baselinePt - span.ascentPt,
+      widthPt: advancePt, heightPt: span.ascentPt + span.descentPt,
+    };
     return {
       kind: 'text', role: 'numbering-marker', text: span.text,
       ...(hidden ? { hidden: true as const } : {}),
       range: { start: rangeBase + span.start, end: rangeBase + span.end },
       origin: { xPt, yPt: baselinePt },
-      bounds: {
-        xPt, yPt: baselinePt - span.ascentPt,
-        widthPt: span.advancePt, heightPt: span.ascentPt + span.descentPt,
-      },
-      advancePt: span.advancePt, clusters,
-      paintOps: [{
+      bounds: cells ? { ...fontBox, yPt: baselinePt - fontBox.heightPt / 2 } : fontBox,
+      ...(cells ? { highlightBounds: fontBox } : {}),
+      advancePt, clusters,
+      paintOps: cells ? cells.map((cell) => ({
+        text: cell.text,
+        range: { start: rangeBase + span.start + cell.range.start, end: rangeBase + span.start + cell.range.end },
+        offset: { xPt: cell.originPt, yPt: 0 }, letterSpacingPt: 0, scaleX: 1,
+        direction: context.baseRtl ? 'rtl' as const : 'ltr' as const, kerning,
+        writingMode: 'vertical-rl' as const,
+        glyphOrientation: cell.orientation,
+        ...(cell.verticalFeature ? { verticalFeature: true as const } : {}),
+        glyphOffsetPt: cell.drawOffsetPt,
+      })) : [{
         text: span.text,
         range: { start: rangeBase + span.start, end: rangeBase + span.end },
         offset: { xPt: 0, yPt: 0 }, letterSpacingPt: 0, scaleX: 1,
-        direction: context.baseRtl ? 'rtl' : 'ltr',
-        kerning: paragraph.numberingMarkerShapeInput?.kerning || wordArabicTextKerned(span.text)
-          ? 'normal' : 'none',
+        direction: context.baseRtl ? 'rtl' : 'ltr', kerning,
         writingMode: 'horizontal-tb',
       }],
-      color, fontRoute: span.fontRoute,
-      fontSizePt: paragraph.numberingMarkerShapeInput?.fontSizePt ?? span.ascentPt + span.descentPt,
+      color, fontRoute: span.fontRoute, fontSizePt,
       fontWeight: span.font.weight, fontStyle: span.font.style,
       direction: context.baseRtl ? 'rtl' : 'ltr', decorations: [],
     } satisfies TextPlacement;
@@ -4503,6 +4541,7 @@ function textPlanSegment(
   // those cells. A compression on a floored cell cannot pull later cells back.
   const verticalCells = segment.verticalRun && verticalGlyphMeasurement
     ? verticalGlyphMeasurement.planRun({
+        turned: symbolTextTurns(segment.symbolFontText, segment.text),
         text: segment.text,
         font: canvasFontString(
           projected.fontRoute,
@@ -4527,6 +4566,7 @@ function textPlanSegment(
   if (verticalCells && verticalGlyphMeasurement
     && condensedSpacingMayFloor(segment, characterGrid, 1)) {
     const planned = verticalGlyphMeasurement.planRun({
+      turned: symbolTextTurns(segment.symbolFontText, segment.text),
       text: segment.text,
       font: canvasFontString(
         projected.fontRoute,

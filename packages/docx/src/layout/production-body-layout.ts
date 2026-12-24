@@ -112,7 +112,7 @@ import {
 import { isAllRotatedVerticalTextDirection, isVerticalTextDirection, physicalLayoutSection, verticalLayoutSection } from './section-orientation.js';
 import { gridForParagraphContext, nativeUnitMinimumBodyBand, paragraphMeasurementEnvironment, storyHoldsHorizontalLines } from './measurement-environment.js';
 import { createRevisionAuthorColorResolver } from './track-changes.js';
-import { BODY_STORY_CONTEXT, MAIN_BODY_STORY_CONTEXT, bodyAnchorReferenceFrames, retainedTableRecord, resolveBodyParagraphLayoutContext, resolveStateParagraphLayoutContext, withTableCellStory } from './acquisition-state.js';
+import { BODY_STORY_CONTEXT, MAIN_BODY_STORY_CONTEXT, bodyAnchorReferenceFrames, retainedTableRecord, resolveBodyParagraphLayoutContext, uprightLineGlyphs, resolveStateParagraphLayoutContext, withTableCellStory } from './acquisition-state.js';
 import { applyNumberingBodyOffset, resolveNumberingMarkerGeometry } from './numbering-marker.js';
 import { projectTableColumnLayoutInput, type TableSourceAcquisitionInput } from './table-source-acquisition.js';
 import {
@@ -5173,6 +5173,7 @@ function acquireTableColumnInput(
               service: state.layoutServices?.text,
               clusterGeometry: false,
               compat: state.layoutSettings.compat,
+              verticalGlyphs: uprightLineGlyphs(state),
             });
             const numbering = context.numberingMarkerGeometry
               ?? (paragraph.numbering && markerInput && state.layoutServices?.text
@@ -5182,6 +5183,7 @@ function acquireTableColumnInput(
                     tabStops: paragraph.tabStops,
                     defaultTabPt: state.defaultTabPt,
                     compat: state.layoutSettings.compat,
+                    verticalGlyphs: uprightLineGlyphs(state),
                   }, state.layoutServices.text, false)
                 : undefined);
             const intrinsic = measureParagraphIntrinsicWidths(
