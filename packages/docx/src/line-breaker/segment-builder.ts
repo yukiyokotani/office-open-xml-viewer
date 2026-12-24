@@ -24,6 +24,7 @@ import {
   hasStrongRtl,
   isSymbolFontFamily,
   symbolTextToUnicodeSegments,
+  type convertedSymbolLineBox,
   type SymbolTextSegment,
 } from '@silurus/ooxml-core';
 import type { SymbolTextRequest } from '../layout/text.js';
@@ -229,16 +230,16 @@ function symbolSegments(
 /** The line metrics of a segment converted from a symbol font, as a measured
  * face of those sides would give them; exact spacing takes no face's box. */
 function symbolLineBoxMetrics(
-  { ascentRatio, descentRatio }: Readonly<{ ascentRatio: number; descentRatio: number }>,
+  box: NonNullable<ReturnType<typeof convertedSymbolLineBox>>,
   environment: LineLayoutEnvironment,
 ): Partial<LayoutTextSeg> {
   return environment.lineSpacing?.rule === 'exact' ? {} : {
-    resolvedLineHeightRatio: ascentRatio + descentRatio,
+    resolvedLineHeightRatio: box.lineHeightRatio,
     resolvedLatinGridCellAllocation: true,
     resolvedFarEastLineClass: undefined,
     resolvedResourceVerticalMetric: true,
-    resolvedDesignAscentRatio: ascentRatio,
-    resolvedDesignDescentRatio: descentRatio,
+    resolvedDesignAscentRatio: box.designAscentRatio,
+    resolvedDesignDescentRatio: box.designDescentRatio,
     resolvedEastAsianLineHeightRatio: undefined,
   };
 }

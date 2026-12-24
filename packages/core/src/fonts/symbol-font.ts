@@ -91,15 +91,17 @@ const SYMBOL_FONT_SIDES: Readonly<Record<SymbolFontKey, readonly [ascent: number
   webdings: [1638, 410],
 };
 
-/** The sides, in em, of the line box of text converted from a symbol font
+/** The line box, as a font metric in em, of text converted from a symbol font
  * (see {@link SYMBOL_FONT_SIDES}). Only for converted text: a symbol-encoded
  * face of the host is measured itself. */
 export function convertedSymbolLineBox(
   fontFamily: string | null | undefined,
-): Readonly<{ ascentRatio: number; descentRatio: number }> | undefined {
+): Readonly<{ designAscentRatio: number; designDescentRatio: number; lineHeightRatio: number }> | undefined {
   const key = symbolFontKey(fontFamily);
   const sides = key && SYMBOL_FONT_SIDES[key];
-  return sides && { ascentRatio: sides[0] / 2048, descentRatio: sides[1] / 2048 };
+  return sides && {
+    designAscentRatio: sides[0] / 2048, designDescentRatio: sides[1] / 2048, lineHeightRatio: (sides[0] + sides[1]) / 2048,
+  };
 }
 
 /** Symbol encoding → Unicode: every assigned code 0x20..0xFE with a standard

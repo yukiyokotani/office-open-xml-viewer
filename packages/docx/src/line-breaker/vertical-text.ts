@@ -1,3 +1,4 @@
+import { isSymbolFontFamily } from '@silurus/ooxml-core';
 import type { LayoutTextSeg } from './model.js';
 import type { VerticalGlyphMeasurementService } from '../layout/measurement-capabilities.js';
 
@@ -27,12 +28,14 @@ export function symbolTextTurns(symbolFontText: boolean | undefined, text: strin
   return symbolFontText === true && !EAST_ASIAN_LETTER.test(text);
 }
 
-/** The middle of a symbol segment's own line box above the baseline, where
- * the box is known (core convertedSymbolLineBox). */
+/** The middle, above the baseline, of the line box of a segment converted
+ * from a symbol font (core convertedSymbolLineBox). Text a symbol face of the
+ * host draws keeps that face's name and its measured centre. */
 export function symbolTextCenterPt(
-  { symbolFontText, resolvedDesignAscentRatio: ascent, resolvedDesignDescentRatio: descent }:
-    Pick<LayoutTextSeg, 'symbolFontText' | 'resolvedDesignAscentRatio' | 'resolvedDesignDescentRatio'>,
+  { symbolFontText, authoredFontFamily, resolvedDesignAscentRatio: ascent, resolvedDesignDescentRatio: descent }:
+    Pick<LayoutTextSeg, 'symbolFontText' | 'authoredFontFamily' | 'resolvedDesignAscentRatio' | 'resolvedDesignDescentRatio'>,
   fontSizePt: number,
 ): number | undefined {
-  return symbolFontText && ascent !== undefined && descent !== undefined ? (ascent - descent) / 2 * fontSizePt : undefined;
+  return symbolFontText && !isSymbolFontFamily(authoredFontFamily) && ascent !== undefined && descent !== undefined
+    ? (ascent - descent) / 2 * fontSizePt : undefined;
 }

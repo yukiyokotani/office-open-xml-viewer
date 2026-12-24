@@ -2202,11 +2202,12 @@ describe('numbering labels of vertical text (WORD_VERTICAL_LINE_CENTRED_BOX)', (
   });
 
   it('centres converted symbol text by the box of its symbol font', () => {
-    // This text service converts Symbol F0B7 and judges no face: it stays on
-    // the painting face's box. With a judged missing face it takes Symbol's.
     expect(symbolTextCenterPt({ symbolFontText: true, resolvedDesignAscentRatio: 2059 / 2048,
       resolvedDesignDescentRatio: 450 / 2048 }, 10)).toBeCloseTo(10 * 1609 / 4096, 6);
     expect(symbolTextCenterPt({ symbolFontText: true }, 10)).toBeUndefined();
+    // Drawn by the host's own symbol face: its measured centre stays.
+    expect(symbolTextCenterPt({ symbolFontText: true, authoredFontFamily: 'Symbol', resolvedDesignAscentRatio: 1,
+      resolvedDesignDescentRatio: 0 }, 10)).toBeUndefined();
     expect(symbolTextCenterPt({ resolvedDesignAscentRatio: 1, resolvedDesignDescentRatio: 0 }, 10)).toBeUndefined();
   });
 
