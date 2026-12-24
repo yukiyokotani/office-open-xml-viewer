@@ -600,7 +600,7 @@ export function performSettleMixedSpaces(operationState: PassOperationState): bo
     const mayHang = lineEndMarkMayHang(operationState);
     const markHangs = mayHang && facts !== undefined && needed > spaceCapacity + autoSpaceCapacity + facts.capacity - facts.gaps + 1e-6
       ? onDemandLineEnd(breakerState.currentLine, operationState.strAdvance).mark : undefined;
-    if (markHangs) needed = Math.max(0, needed + lineEndSpacePx - markHangs.advancePx);
+    if (markHangs) needed = Math.max(0, needed + lineEndSpacePx - markHangs.advancePx());
     if (facts !== undefined && facts.marks > 0) {
       // WORD_LINE_END_PUNCTUATION_OVERHANG.
       const { removedPx, spacesPx } = materializeOnDemandCompression(breakerState.currentLine, needed, scale, characterGrid,
