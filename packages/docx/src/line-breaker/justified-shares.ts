@@ -129,7 +129,7 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAft
   const facts = onDemandUnitFacts(breaker.currentLine, unit.slice(0, lastInUnit + 1).map((segment, index) => ({
     segment, text: index < lastInUnit ? (segment as LayoutTextSeg).text : lastItem.text.slice(0, hangs ? last.start : last.end),
   })), scale, state.characterGrid);
-  const spacesPx = model.S - facts.gaps;
+  const spacesPx = model.S - facts.gaps - (facts.gapsBeforeTab ?? 0);
   const shrinkPx = wordJustifiedLineShrink({ spaces: spacesPx, marks: facts.capacity - facts.gaps, gaps: facts.gaps + gapAfterPx })
     + (hangs ? widthPx(cells.length - 1, cells.length) : 0);
   if (overflowPx > shrinkPx + 1e-6) return { overflowPx, shrinkPx, admitted: false, model };

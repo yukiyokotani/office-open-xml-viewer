@@ -324,11 +324,14 @@ export interface OnDemandFacts {
   readonly cells: number;
   /** The part of `capacity` that automatic gaps give. */
   readonly gaps: number;
+  /** The automatic gaps before the last tab, if any: they give nothing
+   * ({@link isTabBoundary}), but the gap model of the line counts them. */
+  readonly gapsBeforeTab?: number;
 }
 
 /** Facts of the line placed so far. */
 export function onDemandLineFacts(line: readonly LineItem[], scale: number, grid: DocGridCtx | undefined): OnDemandFacts {
-  let capacity = 0, marks = 0, cells = 0, gaps = 0;
+  let capacity = 0, marks = 0, cells = 0, gaps = 0, gapsBeforeTab = 0;
   let earlierText = false;
   let endsLatinWord = false;
   let previous: LineItem | undefined;
@@ -339,6 +342,7 @@ export function onDemandLineFacts(line: readonly LineItem[], scale: number, grid
       if (isTabBoundary(item)) {
         capacity = 0;
         marks = 0;
+        gapsBeforeTab += gaps;
         gaps = 0;
       }
       cells += 1;
@@ -373,7 +377,7 @@ export function onDemandLineFacts(line: readonly LineItem[], scale: number, grid
     cells += graphemeClusterOffsets(item.text).length + 1 - latinWordContinuations(item.text);
     earlierText = true;
   }
-  return { capacity, marks, cells, gaps };
+  return { capacity, marks, cells, gaps, ...(gapsBeforeTab > 0 ? { gapsBeforeTab } : {}) };
 }
 
 /** Facts of each prefix of `seg` placed after a line whose last item is text
@@ -421,12 +425,15 @@ export function onDemandUnitFacts(
   scale: number,
   grid: DocGridCtx | undefined,
 ): OnDemandFacts {
-  let { capacity, marks, cells, gaps } = onDemandLineFacts(line, scale, grid);
+  let { capacity, marks, cells, gaps, gapsBeforeTab = 0 } = onDemandLineFacts(line, scale, grid);
   let last: LayoutSeg | undefined = line.at(-1);
   let lastText = last !== undefined && 'text' in last ? last.text : '';
   for (const piece of pieces) {
     if (!('text' in piece.segment)) {
-      if (isTabBoundary(piece.segment)) capacity = marks = gaps = 0;
+      if (isTabBoundary(piece.segment)) {
+        gapsBeforeTab += gaps;
+        capacity = marks = gaps = 0;
+      }
       cells += 1;
       last = piece.segment;
       lastText = '';
@@ -442,7 +449,7 @@ export function onDemandUnitFacts(
     last = piece.segment;
     lastText = piece.text;
   }
-  return { capacity, marks, cells, gaps };
+  return { capacity, marks, cells, gaps, ...(gapsBeforeTab > 0 ? { gapsBeforeTab } : {}) };
 }
 
 /** The part of a segment inside the line, when its last mark hangs past

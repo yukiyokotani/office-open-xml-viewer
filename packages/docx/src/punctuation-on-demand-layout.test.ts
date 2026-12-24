@@ -649,6 +649,21 @@ describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
     expect(gapped(text, 1.5, ' 東西南北')).toBe(false);
   });
 
+  it('takes nothing from an automatic gap before a tab', () => {
+    // The text after the tab stands on the stop, so it breaks and is narrowed
+    // as after a head without a number. 1 has a gap of 3pt on each side.
+    const tab = '<w:r><w:tab/></w:r>';
+    for (const tail of ['甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥', '甲乙丙丁 戊己庚、辛壬癸 子丑寅12卯辰巳午未申酉戌亥']) {
+      for (let bandPt = 200; bandPt < 224; bandPt += 0.75) {
+        const after = (head: string) => {
+          const line = firstLine(run12(head) + tab + run12(tail), bandPt, { pPr: '<w:tabs><w:tab w:val="left" w:pos="1200"/></w:tabs>' });
+          return line.slice(line.findIndex((piece) => piece.x >= 60 + 72));
+        };
+        expect.soft(after('第1条'), `${tail} ${bandPt}`).toEqual(after('第一条'));
+      }
+    }
+  });
+
   // Hanging or not, the overflow, and Word's x of 丙, of the second U+0020 and
   // of 己.
   it.each([

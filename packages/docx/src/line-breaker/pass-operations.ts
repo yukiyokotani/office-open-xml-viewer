@@ -1458,8 +1458,8 @@ function settleJustifiedShares(operationState: PassOperationState): boolean {
   if (!(breakerState.currentWidth > availW()) || !justifiedSharesApply(operationState)
     || !holdsEastAsianText(currentLine)) return false;
   const model = lineGapModel(currentLine.map((item) => gapSegment(operationState, item)), undefined, false);
-  const { capacity, gaps } = onDemandLineFacts(currentLine, scale, characterGrid);
-  const spaces = model.S - gaps;
+  const { capacity, gaps, gapsBeforeTab = 0 } = onDemandLineFacts(currentLine, scale, characterGrid);
+  const spaces = model.S - gaps - gapsBeforeTab;
   const overflow = model.visibleWidthPx - availW();
   const admittedPx = Math.max(breakerState.justifiedCompressionPx, breakerState.punctuationCompressionPx);
   breakerState.justifiedCompressionPx = 0;
