@@ -571,6 +571,8 @@ function openPhysicalLine(operationState: PassOperationState): void {
   if (breakerState.lines.length > 0) breakerState.physicalLineIndex += 1;
 }
 
+const isMarginAllocatedTab = (segment: LayoutSeg): boolean => 'isTab' in segment && segment.marginAllocation === true;
+
 /** Width between the paragraph's trailing indent and the text margin (zero
  * when a negative indent already reaches past the margin). */
 function marginExtensionWidth({ marginRightPx, maxWidth }: PassOperationState): number {
@@ -1460,7 +1462,9 @@ function settleJustifiedShares(operationState: PassOperationState): boolean {
   const model = lineGapModel(currentLine.map((item) => gapSegment(operationState, item)), undefined, false);
   const { capacity, gaps } = onDemandLineFacts(currentLine, scale, characterGrid);
   const spaces = model.S - gaps;
-  const overflow = model.visibleWidthPx - availW();
+  // The band of a margin-allocated tab cell ends at the margin.
+  const overflow = model.visibleWidthPx - availW()
+    - (currentLine.some(isMarginAllocatedTab) ? breakerState.lineMarginExtension : 0);
   const admittedPx = Math.max(breakerState.justifiedCompressionPx, breakerState.punctuationCompressionPx);
   breakerState.justifiedCompressionPx = 0;
   if (!(overflow > 0)) return true;
@@ -1776,7 +1780,7 @@ export function performFlush(
     ...(breakerState.lineTabExtension > 0
       ? { marginExtension: Math.max(0, breakerState.currentWidth + (breakerState.isFirst ? firstIndent : 0)
         - trailingSpaceSuffixWidth(breakerState.currentLine, operationState) - breakerState.lineMaxWidth) }
-      : breakerState.currentLine.some((segment) => 'isTab' in segment && segment.marginAllocation)
+      : breakerState.currentLine.some(isMarginAllocatedTab)
         ? { marginExtension: breakerState.lineMarginExtension } : {}),
     topY: wrapCtx ? breakerState.currentLineTopY : undefined,
     ...(breakerState.lineWrapAffected ? { wrapAffected: true as const } : {}),
@@ -2938,7 +2942,7 @@ export function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale
       ...(segmentsHaveRtl([segment]) ? { rtl: true } : {}),
     };
   }
-  return { widthPx: segment.measuredWidth, spacePx: 0 };
+  return { widthPx: segment.measuredWidth, spacePx: 0, ...('isTab' in segment ? { tab: true } : {}) };
 }
 
 /** The first `text` of `s` as a segment of its own, measured. */
@@ -3055,6 +3059,10 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     if (breaker.justifiedUnitEnd === first) breaker.justifiedUnitEnd = undefined;
     return false;
   }
+  // East Asian text may end a line at any seam its marks allow. Every piece
+  // asks for its own unit, so the lines past the seam are not read for it.
+  const endsAtSeam = justifiedSharesApply(state)
+    ? (member: LayoutSeg, follower: LayoutSeg) => mayBreakBetween(state, member, follower) : undefined;
   // A word joined from many runs is collected up to WINDOW_LINES of ink: the
   // refusal below holds for the whole word (linear in a word broken over
   // many lines).
@@ -3062,10 +3070,7 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     bound: WINDOW_LINES * state.availW(),
     ink: (segment) => inkAdvance(segment.text, state.segAdvance(segment),
       (end) => state.strAdvance(segment, segment.text.slice(0, end))),
-  });
-  // East Asian text may end a line at any seam its marks allow.
-  const seam = !justifiedSharesApply(state) ? -1 : members.findIndex((member, index) => index > 0 && mayBreakBetween(state, members[index - 1]!, member));
-  if (seam > 0) members.length = seam;
+  }, endsAtSeam);
   // Opaque successors stay with their own placement path. Ruby is itself an
   // opaque, measured text unit and participates without opening adjacent gaps.
   if (members.some(member => !('text' in member))) return false;

@@ -2987,6 +2987,22 @@ describe('planLine visual geometry', () => {
     },
   );
 
+  it('paints a line whose gaps give less than its fit took', () => {
+    const segment = measuredText('abcd', 0, 40);
+    const line = planLine({
+      paragraphXPt: 0, availableWidthPt: 38,
+      alignment: 'both', baseRtl: false,
+      isFirstLine: true, isLastLine: false, stretchLastLine: false,
+      line: {
+        range: segment.range, topPt: 0, baselinePt: 10, advancePt: 12,
+        xOffsetPt: 0, availableWidthPt: 38, endsWithBreak: false,
+        justifiedCompressionPt: 2, gapPlan: lineGapModel([{ text: 'abcd', widthPx: 40, spacePx: 0 }]),
+        segments: [segment],
+      },
+    });
+    expect(line.placements.map(placement => placement.kind === 'text' && [placement.origin.xPt, placement.advancePt])).toEqual([[0, 40]]);
+  });
+
   it.each([
     ['left', false, [10, 30]],
     ['center', false, [40, 60]],
