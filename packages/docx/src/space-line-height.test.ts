@@ -83,6 +83,15 @@ describe.each([['U+0020', ' '], ['U+2002', '\u2002'], ['U+3000', '\u3000']])('a 
   });
 });
 
+// WORD_SUPERSCRIPT_LINE_BOX
+it.each(['super', 'sub'] as const)('counts %sscript with the size of its run', (vertAlign) => {
+  const script = (value: string, size: number) => ({ ...text(value, size), vertAlign } as Run);
+  for (const size of [12, 24]) {
+    expect(heightPt([text('ab'), script('x', size)])).toBeCloseTo(heightPt([text('ab'), text('x', size)]), 6);
+    expect(heightPt([script('x', size), text(' ', 24)])).toBeCloseTo(heightPt([text('x', size)]), 6);
+  }
+});
+
 describe('a line of spaces alone', () => {
   it.each([' ', '\u2002', '\u3000', ' \u3000', ' \t'])('has the height of its paragraph mark: %j', (value) => {
     for (const size of [8, 24]) expect(heightPt([text(value, size)])).toBeCloseTo(13.8, 6);

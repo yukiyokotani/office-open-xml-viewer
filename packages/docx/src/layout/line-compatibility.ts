@@ -2347,6 +2347,20 @@ export const WORD_RUN_VERTICAL_ALIGN_BASELINE_SHIFT = defineCompatibilityRule({
   description: 'Retain the established run-level baseline displacement for vertically aligned text: superscript rises by 0.35 of its authored font size and subscript falls by 0.15, while the separately authored w:position remains additive. Library policy, no Office measurement: super/subscript shift of 0.35/0.15 em with the 0.65 size (PR #8); ECMA-376 §17.3.2.42 gives no amount, and the font rule (OS/2 ySuperscriptYOffset / ySubscriptYOffset) is not in the reference metrics table.',
 });
 
+/** ECMA-376 §17.3.2.42 draws superscript and subscript in a smaller size and
+ * does not say which size counts for the line (§17.3.1.33). */
+export const WORD_SUPERSCRIPT_LINE_BOX = defineCompatibilityRule({
+  id: 'word-superscript-line-box',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'superscript-line-box',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'Superscript and subscript count in the line with the box of the run\'s own size, where the run would stand without w:vertAlign. Windows Word controls, 10pt Arial, mode 15, off the grid and on an 18pt lines grid: one 16pt superscript or subscript letter makes a line as high as a 16pt letter on the baseline does (17.2 and 12.7pt from the lines before and after, 29.3 and 24.7pt on the grid), a 10pt one adds nothing, and paragraphs that hold only a 16pt superscript letter take 18.4pt each, as with a 16pt letter. Library scope: vertical sections follow the same rule and were not measured. LibreOffice line boxes keep the reduced size.',
+});
+
 export const WORD_POSITIONED_RUN_LINE_BOX = defineCompatibilityRule({
   id: 'word-positioned-run-line-box',
   evidence: {

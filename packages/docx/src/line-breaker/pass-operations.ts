@@ -2210,6 +2210,11 @@ function positionMovesLineBox(s: LayoutTextSeg): boolean {
   return s.positionExtendsLineBox !== false
     && (rubyCellOf(s) === undefined || rubyUsesVerticalLine(s));
 }
+/** WORD_SUPERSCRIPT_LINE_BOX, and small capitals (§17.3.2.33): the reduced
+ * glyphs take the line of the run's own size. */
+function lineCountsFullSize(s: LayoutTextSeg): boolean {
+  return s.vertAlign ? s.textLayoutService?.libreOfficeLineBoxes !== true : s.smallCaps === true;
+}
 const LINE_SPACES_RE = /^[ \u2002\u3000]+$/u;
 /** Spaces alone (WORD_SPACE_LINE_HEIGHT). */
 export function isLineSpace(s: LayoutTextSeg): boolean {
@@ -2308,7 +2313,7 @@ function addLineMetrics(
     // geometry, the generic East Asian grid fallback remains authoritative.
     // Small caps (non-super/sub) keep the FULL run size here so the line box
     // follows the run size, not the 2pt-reduced glyphs (§17.3.2.33).
-    const intendedEm = ts.smallCaps && !ts.vertAlign ? ts.fontSize * scale : effectiveFontPx(ts);
+    const intendedEm = lineCountsFullSize(ts) ? ts.fontSize * scale : effectiveFontPx(ts);
     // The OpenType code-page class selects the general line ratio even for
     // Latin text. This script hint selects an optional East-Asian-specific
     // floor and grid-cell counting; ruby keeps its measured annotation box.
@@ -3258,7 +3263,7 @@ export function performTextSegmentBox(
     // caller's scale (super/sub scaling; small caps keep the full-size policy
     // of the branch below). Width stays the empty measurement above; probe
     // clusters, ink and advance are never retained. Position applies once below.
-    const probeEmPx = s.smallCaps && !s.vertAlign ? fullPx : metricEmPx;
+    const probeEmPx = lineCountsFullSize(s) ? fullPx : metricEmPx;
     const probe = s.textLayoutService && s.textShapeRequest
       ? s.textLayoutService.shape({
           ...independentTextShapeRequest(s.textShapeRequest, s.metricProbeText),
@@ -3279,7 +3284,7 @@ export function performTextSegmentBox(
       fontBoundingBoxDescent: probe ? probe.descentPt : fallback!.fontBoundingBoxDescent,
     } as TextMetrics;
     metricEmPx = probeEmPx;
-  } else if (s.smallCaps && !s.vertAlign && metricEmPx !== fullPx) {
+  } else if (lineCountsFullSize(s) && metricEmPx !== fullPx) {
     if (s.textLayoutService && s.textShapeRequest) {
       const shaped = s.textLayoutService.shape({
         ...(s.text ? s.textShapeRequest : independentTextShapeRequest(s.textShapeRequest, 'X')),
