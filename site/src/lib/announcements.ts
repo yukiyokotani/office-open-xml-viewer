@@ -104,6 +104,7 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         rationale: 'The library cannot ship the fonts of Office. When a font is missing, line heights must not depend on whichever font the browser draws instead, because that moves the ends of pages.',
         paragraphs: [
           'The fallback for a missing font is chosen from the family, pitch, character set and PANOSE data that the document gives for it. DOC and PPT files now pass on the same data. Alternate font names are looked up too. A font that is not installed, and for which the document records no such data, falls back to a sans-serif face, also when it is a serif or monospaced font; the `fonts` option supplies the real one.',
+          'With a font source, a document whose missing font names an alternate can load one more web font than before, so its first page can appear a little later.',
           'When a Chinese, Japanese or Korean font is neither installed nor served, its single line is 1.3 times the font size. A font served as a declared substitute takes the same height.',
           'Symbol, Wingdings and Webdings bullets that are drawn with Unicode characters of another font take the line height of the symbol font. On macOS this applies to Symbol.',
         ],
@@ -125,7 +126,7 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         modules: ['DOCX', 'XLSX', 'PPTX'],
         paragraphs: [
           'In vertical Word sections, East Asian list labels stand upright, and other labels are turned and centred like the text of their line. Footnotes and endnotes are placed around upright tables.',
-          'Vertical text is measured fewer times during layout, in browsers and in Node.',
+          'Vertical text is measured fewer times during layout, in browsers and in Node. A generated document of about 100 vertical Japanese pages is laid out in less than half the time of v0.91.2.',
           'Excel shapes render vertical text, and PowerPoint renders the `mongolianVert` direction.',
         ],
       },
@@ -143,8 +144,9 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         title: 'Reopening documents and painting sheets',
         modules: ['DOCX', 'XLSX'],
         paragraphs: [
-          'When a Word document is loaded again after an edit, unchanged paragraphs reuse their measurements for up to 30 seconds after the previous document is destroyed, and the load can reuse its worker.',
-          'Painting Excel cells and switching to sheets whose charts read other sheets take less time.',
+          'When a Word document is loaded again after an edit, unchanged paragraphs reuse their measurements for up to 30 seconds after the previous document is destroyed, and the load can reuse its worker. When the same file is opened again directly after its document was destroyed, the first page appears on average in about half the time of v0.91.2 for Word documents, a third for presentations and a quarter for workbooks.',
+          'The first opening of a file shows its first page about 10% earlier on average when no font source is used. Painting sheets with many cells and switching to sheets whose charts read other sheets take less time. Some sheets with charts take about 10% longer to repaint after a zoom.',
+          'Peak memory in Node is about 40% lower on average. Word documents in the browser take about 10% more memory on average.',
         ],
       },
       {

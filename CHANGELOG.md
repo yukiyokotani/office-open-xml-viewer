@@ -8,10 +8,11 @@ the corresponding minor release.
 ## 0.92.0 — unreleased
 
 <!-- DRAFT. Covers main up to and including
-c02e639206565ee9c6025e9c3f9b62e9792885da (#2994), and the batches #3003 and
-#3004 (#2992, #2993 and #2996 to #3002), which were not merged at that commit.
-To extend the section, add the PRs of `git log --first-parent` after them.
-Before tagging, set the date in the heading and remove this comment. -->
+d928c2f3efa2adb099a405e3404b1787736c3b72 (#3004). To extend the section, add
+the PRs of `git log --first-parent d928c2f3e..main`. The times and memory under
+Performance were measured at that commit against v0.91.2. The sizes under
+"Download size" must be checked again at the final commit. Before tagging, set
+the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
 `load()` with an `AbortSignal`, equations and picture reads in Node,
@@ -223,12 +224,15 @@ upgrading.
 ### Performance
 
 - **Reloading:** a load can reuse the worker of a destroyed document, which
-  saves starting a worker and compiling WebAssembly (#2529, #2556). When a Word
-  document is loaded again after an edit, unchanged paragraphs reuse their
-  measurements for up to 30 seconds after the previous document is destroyed
-  (#2725, #2755, #2888, #2969, #2989). A Word reload in main mode with
-  `progressiveLayout` no longer waits for the previous document to finish its
-  layout (#2544, #2597).
+  saves starting a worker and compiling WebAssembly (#2529, #2556). When the
+  same file is opened again directly after its document was destroyed, the
+  first page appears on average in about half the time of 0.91.2 for Word
+  documents, a third for presentations and a quarter for workbooks. DOC, XLS,
+  PPT and OpenDocument files gain less or nothing. When a Word document is
+  loaded again after an edit, unchanged paragraphs reuse their measurements for
+  up to 30 seconds after the previous document is destroyed (#2725, #2755,
+  #2888, #2969, #2989). A Word reload in main mode with `progressiveLayout` no
+  longer waits for the previous document to finish its layout (#2544, #2597).
 - **Word layout:** tables without fields, notes or anchors are laid out once
   when the pages of a document need several passes, table layouts are copied
   less often, and European and Cyrillic text is segmented faster. Thanks to
@@ -237,24 +241,39 @@ upgrading.
   with the square of their length (#2665, #2681, #2738).
 - **Vertical text in Word:** the characters of vertical text are measured once
   per font and format instead of for every line and table that is tried, in
-  browsers and in Node (#2973, #2979).
+  browsers and in Node (#2973, #2979). A generated document of about 100
+  vertical Japanese pages shows its first page after 1.5 instead of 3.1 seconds
+  and is laid out completely after 2.7 instead of 6.0 seconds.
 - **Excel charts:** switching to a sheet whose charts read other sheets is
   faster: in a test workbook with 120 charts it takes about 0.5 instead of
   2.2 seconds (#2138, #2509, #2729).
 - **Excel cells:** painting a sheet builds each cell font once, measures fewer
-  numbers and skips the right-to-left pass for texts that do not need it.
-  Opening a workbook uses less processor time (#2987).
+  numbers and skips the right-to-left pass for texts that do not need it. In a
+  generated sheet with 120,000 cells, painting takes about 15% less time, and
+  opening takes as long as before. Over nine workbooks, opening uses about a
+  third less processor time on average. Some sheets with charts take about 10%
+  longer to repaint after a zoom (#2987).
 - **Measuring with the drawn fonts:** without the built-in font metrics (see
   Changed), documents need more text measurements. To limit them, the text of
   slides, charts and Word documents is measured in whole runs instead of single
-  characters, and the results are kept. The alternate font names of a Word
-  document are requested together with its other fonts (#2569, #2736, #2986,
-  #2989, #2991).
-- **Download size:** the Excel and PowerPoint entries are smaller, because the
-  built-in font metrics are gone (#2496, #2951). The PowerPoint parser is
-  smaller too (#2988). The compressed Word entry and the chart renderer, which
-  loads on demand, are larger; the Word parser has about the same size (#2991).
-  The bundle-size page of the site has the numbers.
+  characters, and the results are kept. Without font sources, the first opening
+  of a file shows its first page about 10% earlier than in 0.91.2 and uses
+  about 23% less processor time, on average over 63 files of all formats. The
+  alternate font names of a Word document are requested together with its other
+  fonts. With a font source, a document whose missing font names an alternate
+  can load one more web font than before, so its first page can appear a little
+  later (#2546, #2569, #2736, #2986, #2989, #2991).
+- **Memory:** in Node, peak memory is about 40% lower on average over nine
+  files. In the browser, Word documents in the scroll viewer take about 10%
+  more memory on average, and their kept measurements stay in memory for a
+  while after `destroy()` (see Reloading).
+- **Download size:** with gzip, the Excel entry goes from 338 to 330 KiB and
+  the PowerPoint entry from 333 to 305 KiB, because the built-in font metrics
+  are gone (#2496, #2951). The Word entry grows from 652 to 725 KiB, the Node
+  entry from 672 to 739 KiB, and the chart renderer, which loads on demand,
+  from 121 to 146 KiB. The Excel and PowerPoint parsers are about 5% smaller,
+  and the Word parser has the same size (#2988, #2991). The bundle-size page of
+  the site has all numbers.
 
 ### Fixed: Word
 
