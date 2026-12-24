@@ -3,6 +3,7 @@ import {
   blockNeedsPageOrigin,
   hasPagePlacedContent,
   layoutTableFragment,
+  markWithoutNestedPageOrigins,
   needsNestedPageOrigins,
   rowNeedsPageOrigins,
   type RetainedTableAcquisition,
@@ -4084,7 +4085,13 @@ function cellAtColumns(
     cell.columnStart === place.columnStart && cell.columnSpan === place.columnSpan));
 }
 
-const carriedMergeSources = new WeakMap<RetainedTableAcquisition, Map<string, RetainedTableAcquisition>>();
+/** The latest continuation of a table (carriedMergeSource): a page may ask for
+ * its own again, the next page does not. Only one is kept, because each has
+ * row lists as long as the table's. */
+const carriedMergeSources = new WeakMap<RetainedTableAcquisition, Readonly<{
+  key: string;
+  source: RetainedTableAcquisition;
+}>>();
 
 /**
  * The table as it goes on after a page cut a vertically merged cell
@@ -4098,12 +4105,10 @@ function carriedMergeSource(
   cursor: TableFragmentCursor,
   context: TableFragmentContext,
 ): RetainedTableAcquisition {
-  let known = carriedMergeSources.get(acquired);
-  if (!known) carriedMergeSources.set(acquired, known = new Map());
   const { headerPages: _pagesOnly, ...position } = cursor;
   const key = JSON.stringify(position);
-  const cached = known.get(key);
-  if (cached) return cached;
+  const latest = carriedMergeSources.get(acquired);
+  if (latest?.key === key) return latest.source;
   const { rowIndex } = cursor;
   const row = acquired.input.rows[rowIndex]!;
   const cells = [...row.cells];
@@ -4148,8 +4153,12 @@ function carriedMergeSource(
   const result: RetainedTableAcquisition = Object.freeze({
     ...source, layout: { ...acquired.layout, rows: layoutRows },
   });
+  // What the rows of the whole table answer is not read from them again for
+  // every page: the row of the cursor holds a part of what they hold.
   floatingTableIndexes.set(result, floatingTableIndexOf(acquired));
-  known.set(key, result);
+  mergeOpenersBySource.set(result, mergeOpeners(acquired));
+  if (!needsNestedPageOrigins(acquired, context.chargeSourceScan)) markWithoutNestedPageOrigins(result);
+  carriedMergeSources.set(acquired, { key, source: result });
   return result;
 }
 
