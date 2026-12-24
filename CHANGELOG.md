@@ -8,10 +8,11 @@ the corresponding minor release.
 ## 0.92.0 — unreleased
 
 <!-- DRAFT. Covers main up to and including
-05a57b8c3680f06e94d6d7c406232809b21461b4 (#2982), and #2983, which was not
-merged at that commit; if it is left out, remove its number and its text. To
-extend the section, add the PRs of `git log --first-parent 05a57b8c3..main`.
-Before tagging, set the date in the heading and remove this comment. -->
+58ef0d5f15b45f051ded3e1d4b07b6f7f7be4540 (#2990), and #2989, #2991, #2992 and
+#2993 (batches #2994 and #2995), which were not merged at that commit. If one
+of them is left out, remove its number and its text. To extend the section, add
+the PRs of `git log --first-parent 58ef0d5f1..main`. Before tagging, set the
+date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
 `load()` with an `AbortSignal`, equations and picture reads in Node,
@@ -150,7 +151,7 @@ upgrading.
   columns, `^`, `%` and element-wise arrays; and formulas as thresholds and as
   operands of "cell value" rules. Dates follow the workbook's 1900 or 1904 date
   system. A rule that cannot be evaluated does not apply its format; the README
-  lists what is not covered (#1547, #2516, #2528, #2695, #2880).
+  lists what is not covered (#1547, #2516, #2528, #2695, #2804, #2880).
 - **Model fields:** all are optional.
   - Word: `DocParagraph.topLinePunct` and `continuesParagraph`;
     `DocSettings.kinsokuCustomTables` and `eastAsiaLanguage`.
@@ -207,8 +208,8 @@ upgrading.
 - **Reloading:** a load can reuse the worker of a destroyed document, which
   saves starting a worker and compiling WebAssembly (#2529, #2556). When a Word
   document is loaded again after an edit, unchanged paragraphs reuse their
-  measurements for up to 30 seconds after the last document is destroyed
-  (#2725, #2755, #2888, #2969). A Word reload in main mode with
+  measurements for up to 30 seconds after the previous document is destroyed
+  (#2725, #2755, #2888, #2969, #2989). A Word reload in main mode with
   `progressiveLayout` no longer waits for the previous document to finish its
   layout (#2544, #2597).
 - **Word layout:** tables without fields, notes or anchors are laid out once
@@ -223,14 +224,20 @@ upgrading.
 - **Excel charts:** switching to a sheet whose charts read other sheets is
   faster: in a test workbook with 120 charts it takes about 0.5 instead of
   2.2 seconds (#2138, #2509, #2729).
-- **Excel conditional formats:** formulas over long columns of text are up to
-  about ten times as fast (#2804).
-- **PowerPoint:** the answer which font draws a text is kept between slides and
-  repaints (#2569, #2736).
+- **Excel cells:** painting a sheet builds each cell font once, measures fewer
+  numbers and skips the right-to-left pass for texts that do not need it.
+  Opening a workbook uses less processor time (#2987).
+- **Measuring with the drawn fonts:** without the built-in font metrics (see
+  Changed), documents need more text measurements. To limit them, the text of
+  slides, charts and Word documents is measured in whole runs instead of single
+  characters, and the results are kept. The alternate font names of a Word
+  document are requested together with its other fonts (#2569, #2736, #2986,
+  #2989, #2991).
 - **Download size:** the Excel and PowerPoint entries are smaller, because the
-  built-in font metrics are gone (#2496, #2951). The compressed Word entry, the
-  Word parser and the chart renderer, which loads on demand, are larger. The
-  bundle-size page of the site has the numbers.
+  built-in font metrics are gone (#2496, #2951). The PowerPoint parser is
+  smaller too (#2988). The compressed Word entry and the chart renderer, which
+  loads on demand, are larger; the Word parser has about the same size (#2991).
+  The bundle-size page of the site has the numbers.
 
 ### Fixed: Word
 
@@ -357,6 +364,14 @@ upgrading.
   to right-aligned cells, "Shrink to fit" is corrected, percentile thresholds
   interpolate, and data bars take Excel's gradient (#2742). A merged cell keeps
   its icon when its first cell is scrolled out of view (#2604).
+- **Excel character escapes:** `_xHHHH_` escapes such as `_x000D_`, which some
+  programs write into cell texts, are read as the characters they stand for
+  instead of being shown. This also applies to comments, names, number formats
+  and the texts of charts (#2985, #2992).
+- **Excel stacked text:** in a cell with stacked text and Wrap Text, a line
+  feed starts a new column, from right to left. It used to take a place in the
+  single column, so that the first and last characters were cut off (#2984,
+  #2993).
 - **Excel files:** workbooks without a styles part open (#2931), and styles and
   shared strings are found under any part name (#2934).
 - **Excel shapes and slicers:** text in flipped shapes is no longer mirrored

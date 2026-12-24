@@ -136,6 +136,15 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
           'Areas, columns and lines combine in any order on the primary or secondary value axis. Radar charts draw data labels, more trendline types show their equation, and an automatic category axis over dates becomes a date axis.',
           'Automatic axis ranges and steps, category labels, legends, titles, data labels and automatic colours follow Office in more cases.',
           'Conditional formats evaluate many more formulas from the cached cell values, among them lookup, statistical and date functions. A rule that cannot be evaluated does not apply its format.',
+          'Excel texts with `_xHHHH_` escapes such as `_x000D_` show the character instead of the escape, and a line feed in stacked cell text starts a new column.',
+        ],
+      },
+      {
+        title: 'Reopening documents and painting sheets',
+        modules: ['DOCX', 'XLSX'],
+        paragraphs: [
+          'When a Word document is loaded again after an edit, unchanged paragraphs reuse their measurements for up to 30 seconds after the previous document is destroyed, and the load can reuse its worker.',
+          'Painting Excel cells and switching to sheets whose charts read other sheets take less time.',
         ],
       },
       {
