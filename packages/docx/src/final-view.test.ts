@@ -18,6 +18,8 @@ import { layoutSourceModelAdapterFromOwnedModel } from './layout-source-model-ad
 import { finalViewSourceOf } from './layout/final-view-source.js';
 import type { LayoutSourceStore } from './layout/layout-source-store.js';
 import { normalizeLayoutOptions } from './layout/options.js';
+import { collectSelectedDocxElementContexts } from './element-context.js';
+import { resolveCommentAnchorRuns } from './comments.js';
 import { documentOutlineForView } from './outline.js';
 import { prepareMathRuns } from './renderer.js';
 import { renderWorkerLayoutMeta } from './render-worker-metadata.js';
@@ -50,6 +52,7 @@ function docx(body: string): Uint8Array {
     numbering: `<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
     footnotes: `<w:footnotes xmlns:w="${W}">${[1, 2, 3].map((id) => `<w:footnote w:id="${id}">${p(run(`note ${id}`))}</w:footnote>`).join('')}</w:footnotes>`,
     comments: `<w:comments xmlns:w="${W}"><w:comment w:id="7" w:author="A">${p(run('remark'))}</w:comment></w:comments>`,
+    header: `<w:hdr xmlns:w="${W}">${p(run('Head'), MARK)}${p(run('line'))}</w:hdr>`,
   };
   return new Uint8Array(storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
@@ -164,8 +167,70 @@ describe('final view of deleted paragraph marks and rows', () => {
         new Set(revisionAnchorRanges!.map((range) => JSON.stringify(range).match(/"path":\[(\d+)/)![1])),
       ];
     };
-    expect(paths(false)).toEqual([['0'], new Set(['0'])]);
-    expect(paths(true)).toEqual([['1'], new Set(['0', '2'])]);
+    for (const tracked of [false, true]) expect(paths(tracked)).toEqual([['1'], new Set(['0', '2'])]);
+  });
+
+  it('names every location by the document as written', async () => {
+    const cell = (content: string) => `<w:tc>${content}</w:tc>`;
+    const row = (content: string, properties = '') => `<w:tr><w:trPr>${properties}</w:trPr>${content}</w:tr>`;
+    const DELETED_ROW = '<w:del w:id="9" w:author="A"/>';
+    const box = (content: string) => `<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="900000" cy="400000"/><wp:docPr id="1" name="b"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="900000" cy="400000"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>${content}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+    const { source, document } = await load(
+      p(deleted('gone') + run('Alpha '), MARK)
+      + p(deleted('out') + run('Beta ') + deleted('cut') + '<w:commentRangeStart w:id="7"/>' + run('Gamma')
+        + '<w:commentRangeEnd w:id="7"/><w:r><w:commentReference w:id="7"/></w:r>')
+      + `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${
+        row(cell(p(run('same')) + p(run('one'))) + cell(p(run('two'))))
+        + row(cell(p(run('dropped'))) + cell(p(deleted('same'), MARK)), DELETED_ROW)
+        + row(cell(p(run('in '), MARK) + p(run('cell'))) + cell(p(run('last'))))}</w:tbl>`
+      + p(run('Sec'), MARK) + p(run('tion'), `<w:sectPr><w:headerReference xmlns:r="${REL}" w:type="default" r:id="header"/><w:type w:val="continuous"/></w:sectPr>`)
+      + p(run('Chapter '), MARK) + p(run('One'), '<w:pStyle w:val="H1"/>')
+      + p(run('Host '), MARK) + p(box(p(run('In '), MARK) + p(run('box'))))
+      + p('<w:r><w:rPr><w:effect w:val="shimmer"/></w:rPr><w:t>end</w:t></w:r>'),
+    );
+    const services = createLayoutServices(source, { measureContext: measureContext() });
+    const retained = retainRenderWorkerDocumentLayout(source, services, 0);
+    const [final, markup] = [false, true].map((showTrackedChanges) => {
+      const view = { showTrackedChanges, defaultCurrentDateMs: 0, currentDate: 0 };
+      const { pageCount, commentAnchorRanges, revisionAnchorRanges, diagnostics } = renderWorkerLayoutMeta(
+        retained, { comments: document.comments!, revisions: document.revisions! }, 0, showTrackedChanges);
+      const pages = Array.from({ length: pageCount }, (_, page) => page);
+      const runs = pages.flatMap((page) => textRunsForSelectedPage(services, page, view));
+      return {
+        runs,
+        locations: {
+          commented: commentAnchorRanges!.map((range) => resolveCommentAnchorRuns(range, runs).map((item) => item.text)),
+          // The run that stands in for a deletion is the view's own.
+          revisions: revisionAnchorRanges!.map(({ geometryFallback: _, ...range }) => range),
+          outline: documentOutlineForView(services, view).map(({ text: _, ...entry }) => entry),
+          elements: pages.flatMap((page) => collectSelectedDocxElementContexts(services, page, view).map((element) => element.source)),
+          diagnostics,
+        },
+      };
+    });
+    type Block = { runs: { text?: string }[]; rows: { cells: { content: Block[] }[] }[] };
+    const texts = final!.runs.map(({ source: at, sourceRunIndex, text }) => {
+      let paragraph = source.blocks.resolve(at!) as unknown as Block;
+      if (at!.story === 'body') {
+        // The body's paths address the public model.
+        const [first, ...cells] = at!.path;
+        paragraph = document.body[first!] as unknown as Block;
+        for (let step = 0; step < cells.length; step += 3) {
+          paragraph = paragraph.rows[cells[step]!]!.cells[cells[step + 1]!]!.content[cells[step + 2]!]!;
+        }
+      }
+      expect(paragraph.runs[sourceRunIndex!]!.text ?? '').toContain(text);
+      return text;
+    });
+    expect(texts.join('|')).toBe(
+      'Head|line|Alpha |Beta |Gamma|same|one|two|in |cell|last|Sec|tion|Head|line|Chapter |One|Host |In |box||end');
+    expect(final!.locations).toEqual(markup!.locations);
+    expect(final!.locations).toMatchObject({
+      commented: [['Gamma']],
+      outline: [{ source: { path: [7] } }],
+      elements: [{ path: [9, 0] }],
+      diagnostics: [{ source: { path: [10] } }],
+    });
   });
 
   it('resolves the anchors of a page published before the end against its view', async () => {
@@ -181,7 +246,7 @@ describe('final view of deleted paragraph marks and rows', () => {
       publish: ({ commentAnchorRanges }) => { published.push(JSON.stringify(commentAnchorRanges)); },
     }, normalizeLayoutOptions(0, 0, false), undefined, { comments: document.comments!, revisions: [] });
     expect(published.length).toBeGreaterThan(0);
-    for (const ranges of published) expect(ranges).toContain('"path":[0');
+    for (const ranges of published) expect(ranges).toContain('"path":[1');
   });
 
   it('prepares the face that a joined run takes from the next paragraph', async () => {

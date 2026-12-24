@@ -1,4 +1,4 @@
-import { markFinalViewLayout } from './final-view-source.js';
+import { finalViewLayout } from './authored-locations.js';
 import { translateTableLayout } from './retained-geometry-translation.js';
 import { bodiesAtStoryTables } from './story-table-attempts.js';
 import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
@@ -9308,8 +9308,7 @@ export function* paginateBodySteps(
                 ...composed,
                 pages: Object.freeze(composed.pages.slice(0, count)),
               }) as DocumentLayout;
-              if (finalView) markFinalViewLayout(publishable, finalView);
-              observer.onPages(publishable, processedEntries);
+              observer.onPages(finalView ? finalViewLayout(publishable, finalView) : publishable, processedEntries);
               publishedPages = count;
             } catch {
               // A provisional snapshot is best-effort. The same live pagination
@@ -9405,8 +9404,7 @@ export function* paginateBodySteps(
     seed = null;
     const converged = (yield* convergence).result;
     const layout = composeBodyPaginationResult(converged, input, owners, options, true);
-    if (finalView) markFinalViewLayout(layout, finalView);
-    return layout;
+    return finalView ? finalViewLayout(layout, finalView) : layout;
   };
   // Moving placed lines for a float feeds the placement of the floats that
   // follow them, so a body can cycle that has a layout without those rules.

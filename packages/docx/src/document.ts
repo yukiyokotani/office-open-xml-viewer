@@ -1,4 +1,3 @@
-import { layoutViewSource } from './layout/final-view-source.js';
 import { measureServedFaceLines, prepareServedFaceLines } from './served-face-lines.js';
 import { documentFontFaceFamilies } from './layout/production-services.js';
 import { recordResourceDiagnostics, resourceDiagnosticsOf } from './resource-diagnostics.js';
@@ -2050,7 +2049,7 @@ export class DocxDocument {
       : undefined;
     this._commentAnchorRanges ??= collectLayoutSourceCommentRangesIfPresent(
       comments,
-      layoutViewSource(layout, this._source),
+      this._source,
       this._reviewProjectionIndex.renderedRunIndex,
       {
         ...projectionOptions,
@@ -2101,7 +2100,7 @@ export class DocxDocument {
     if (!ranges) {
       const index = reviewProjectionIndexForDocument(layout);
       ranges = collectLayoutSourceCommentRangesIfPresent(
-        comments, layoutViewSource(layout, this._source), index.renderedRunIndex, {
+        comments, this._source, index.renderedRunIndex, {
         ...(isProvisionalLayout(layout) ? { completedSourceKeys: index.completedSourceKeys } : {}),
         cardOwners: {
           sourcePages: index.sourcePages,
@@ -2144,7 +2143,7 @@ export class DocxDocument {
       : undefined;
     this._revisionAnchorRanges ??= collectLayoutSourceRevisionRangesIfPresent(
       revisions,
-      layoutViewSource(layout, this._source),
+      this._source,
       this._reviewProjectionIndex.renderedRunIndex,
       // A deletion's stand-in is text, as in the worker's projection.
       { ...projectionOptions, textRunIndex: this._reviewProjectionIndex.textRunIndex },

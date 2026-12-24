@@ -13,8 +13,8 @@ import type { DeepReadonly, DocumentLayout, MathLayoutResource } from './types.j
  * preparation, the public model and the revision list read it, because it holds
  * everything the final view shows. The one exception is the face of a run that
  * joins another paragraph (document-content.ts recordFinalViewUsages). The paginator
- * takes a view's store and records it with the layout; whatever resolves the
- * coordinates of a layout asks here for its store.
+ * takes a view's store and records it with the layout; what leaves the layout
+ * names its locations in the markup view's model (authored-locations.ts).
  */
 const finalViewSources = new WeakMap<LayoutSourceStore, LayoutSourceStore>();
 const markupViewSources = new WeakMap<LayoutSourceStore, LayoutSourceStore>();
@@ -29,6 +29,11 @@ export function finalViewSourceOf(source: LayoutSourceStore): LayoutSourceStore 
   return finalViewSources.get(source);
 }
 
+/** The document's store, where `source` is its final view's own. */
+export function markupViewSourceOf(source: LayoutSourceStore): LayoutSourceStore | undefined {
+  return markupViewSources.get(source);
+}
+
 const finalViewLayouts = new WeakMap<object, LayoutSourceStore>();
 
 /** Record that `layout`, whole or a published prefix, was laid out from the
@@ -37,14 +42,13 @@ export function markFinalViewLayout(layout: object, final: LayoutSourceStore): v
   finalViewLayouts.set(layout, final);
 }
 
-/** The store `layout` was laid out from. `source` is its document's store.
- * The layout answers, not the caller's view option, so its anchors cannot be
+/** The final view's own store, where `layout` was laid out from one. The
+ * layout answers, not the caller's view option, so its locations cannot be
  * resolved against the blocks of the other view. */
-export function layoutViewSource(
+export function finalViewSourceOfLayout(
   layout: DocumentLayout | DeepReadonly<DocumentLayout>,
-  source: LayoutSourceStore,
-): LayoutSourceStore {
-  return finalViewLayouts.get(layout) ?? source;
+): LayoutSourceStore | undefined {
+  return finalViewLayouts.get(layout);
 }
 
 /** The store whose body counts the note references. Word numbers a note whose
