@@ -1,4 +1,3 @@
-import { noteNumberingSource } from './final-view-source.js';
 import { wordParagraphFrameGeometry } from './anchor-compatibility.js';
 import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
@@ -4605,18 +4604,19 @@ function openConcreteBodyLayoutSession(
   // §17.11.4/.5/.11/.12 numbering: each reference takes its section's rule
   // (format, numStart, numRestart); the map holds display values, and every
   // automatic note's format is kept beside it.
+  // The body of the final view keeps its deleted references (final_view.rs),
+  // which count in both views (WORD_SECTION_NOTE_NUMBERING).
   const documentNumbering = {
     footnote: noteSettings?.footnoteNumbering ?? { format: wordNoteNumberFormat('footnote', undefined), start: 1 },
     endnote: noteSettings?.endnoteNumbering ?? { format: wordNoteNumberFormat('endnote', undefined), start: 1 },
   };
-  const { blocks: numberedBlocks, bodyLayoutInput: { noteLayoutSettings: numberedSettings } } = noteNumberingSource(source);
-  const sectionNumbering = numberedSettings?.sectionNoteNumbering;
+  const sectionNumbering = noteSettings?.sectionNoteNumbering;
   // §17.11.19 eachPage uses the reference-page map chosen by pagination
   // convergence, shared by the body marks and the acquired note stories.
   const footnoteNumbering = fieldAcquisitionContextOf(services).footnoteNumbering;
   const numbered = (kind: 'footnote' | 'endnote', notes: typeof sourceFootnotes) => buildSectionedNoteNumbers(
     notes,
-    numberedBlocks.body,
+    source.blocks.body,
     kind,
     // A section without its own sectPr entry (an omitted final body sectPr)
     // takes the defaults, never the previous section's numbering.

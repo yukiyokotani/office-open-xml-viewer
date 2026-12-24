@@ -18,6 +18,7 @@ import { layoutSourceModelAdapterFromOwnedModel } from './layout-source-model-ad
 import { finalViewSourceOf } from './layout/final-view-source.js';
 import type { LayoutSourceStore } from './layout/layout-source-store.js';
 import { normalizeLayoutOptions } from './layout/options.js';
+import { layoutVariantStoreOf } from './layout/runtime-state.js';
 import { collectSelectedDocxElementContexts } from './element-context.js';
 import { resolveCommentAnchorRuns } from './comments.js';
 import { documentOutlineForView } from './outline.js';
@@ -46,18 +47,20 @@ const LIST = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
 const math = (text: string) => `<m:oMath xmlns:m="${M}"><m:r><m:t>${text}</m:t></m:r></m:oMath>`;
 const note = (id: number) => `<w:r><w:footnoteReference w:id="${id}"/></w:r>`;
 
-function docx(body: string): Uint8Array {
+/** `section`: the properties of the last section before its page size. */
+function docx(body: string, section = ''): Uint8Array {
   const parts = {
     styles: `<w:styles xmlns:w="${W}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"/><w:style w:type="paragraph" w:styleId="H1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>${['Body', 'Head'].map((id) => `<w:style w:type="paragraph" w:styleId="${id}"><w:rPr><w:rFonts w:ascii="${id}Font" w:hAnsi="${id}Font"/></w:rPr></w:style>`).join('')}</w:styles>`,
     numbering: `<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
-    footnotes: `<w:footnotes xmlns:w="${W}">${[1, 2, 3].map((id) => `<w:footnote w:id="${id}">${p(run(`note ${id}`))}</w:footnote>`).join('')}</w:footnotes>`,
+    footnotes: `<w:footnotes xmlns:w="${W}">${[1, 2, 3, 4, 5, 6].map((id) => `<w:footnote w:id="${id}">${p(run(`note ${id}`))}</w:footnote>`).join('')}</w:footnotes>`,
+    endnotes: `<w:endnotes xmlns:w="${W}">${[1, 2, 3].map((id) => `<w:endnote w:id="${id}">${p(run(`endnote ${id}`))}</w:endnote>`).join('')}</w:endnotes>`,
     comments: `<w:comments xmlns:w="${W}"><w:comment w:id="7" w:author="A">${p(run('remark'))}</w:comment></w:comments>`,
     header: `<w:hdr xmlns:w="${W}">${p(run('Head'), MARK)}${p(run('line'))}</w:hdr>`,
   };
   return new Uint8Array(storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${Object.keys(parts).map((name) => `<Relationship Id="${name}" Type="${REL}/${name}" Target="${name}.xml"/>`).join('')}</Relationships>`],
-    ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}<w:sectPr><w:pgSz w:w="8000" w:h="8000"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400"/></w:sectPr></w:body></w:document>`],
+    ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}<w:sectPr>${section}<w:pgSz w:w="8000" w:h="8000"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400"/></w:sectPr></w:body></w:document>`],
     ...Object.entries(parts).map(([name, xml]): [string, string] => [`word/${name}.xml`, xml]),
   ]));
 }
@@ -84,8 +87,8 @@ function session(archive: DocxDocumentCursorArchive) {
   worker.open(IDENTITY);
   return createLocalDocumentPullTransport(worker);
 }
-const load = (body: string) =>
-  materializeDocumentPullAdapterSession(session(new DocxArchive(docx(body))), IDENTITY);
+const load = (body: string, section?: string) =>
+  materializeDocumentPullAdapterSession(session(new DocxArchive(docx(body, section))), IDENTITY);
 
 type Extra = Parameters<typeof createLayoutServices>[1];
 /** What each consumer reads of the two views, from one set of services. */
@@ -131,17 +134,56 @@ describe('final view of deleted paragraph marks and rows', () => {
   });
 
   it('counts the note references of removed blocks, as Word does', async () => {
-    const { source } = await load(p(`<w:del w:id="1" w:author="A">${note(1)}</w:del>`, MARK)
-      + p(run('Kept') + note(2)));
-    expect(read(source)(false).text).toMatch(/^Kept2/);
+    const gone = (id: number) => p(`<w:del w:id="1" w:author="A">${note(id)}</w:del>`, MARK);
+    const { source } = await load(gone(1)
+      + '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr><w:del w:id="9" w:author="A"/></w:trPr><w:tc>'
+      + gone(3) + '</w:tc></w:tr></w:tbl>' + p(run('Kept') + note(2)));
+    expect(read(source)(false).text).toMatch(/^Kept3/);
   });
 
-  it('numbers the notes of a section whose break is deleted by one rule', async () => {
-    const eachPage = '<w:sectPr><w:footnotePr><w:numFmt w:val="upperRoman"/><w:numRestart w:val="eachPage"/></w:footnotePr></w:sectPr>';
-    const { source } = await load(p(run('A') + note(1) + '<w:r><w:br w:type="page"/></w:r>')
-      + p(run('B') + note(2), MARK + eachPage) + p(run('C') + note(3)));
-    expect(read(source)(false).text.split('\f').map((page) => page.replace(/note.*/, '')))
-      .toEqual(['AI', 'BIC3']);
+  // Windows Word PDF exports of these documents (word-section-note-numbering).
+  const EACH_PAGE = '<w:footnotePr><w:numFmt w:val="upperRoman"/><w:numRestart w:val="eachPage"/></w:footnotePr>';
+  const CONTINUOUS = '<w:footnotePr><w:numFmt w:val="decimal"/><w:numRestart w:val="continuous"/></w:footnotePr>';
+  it.each([
+    ['a deleted break after a section numbered by page', EACH_PAGE, CONTINUOUS, MARK,
+      ['1', '2,3,4', '5,6'], ['I', 'I,II', '4', '5,6']],
+    ['a deleted break before a section numbered by page', CONTINUOUS, EACH_PAGE, MARK,
+      ['I', 'I,II,III', 'I,II'], ['1', '2,3', 'I', 'I,II']],
+    ['no deleted break', EACH_PAGE, CONTINUOUS, '',
+      ['I', 'I,II', '4', '5,6'], ['I', 'I,II', '4', '5,6']],
+  ])('numbers footnotes by the sections of its view: %s', async (_name, first, second, mark, final, markup) => {
+    const ref = (id: number) => run(':') + note(id) + run(';');
+    const { source } = await load(p(ref(1)) + p(ref(2) + ref(3), '<w:pageBreakBefore/>')
+      + p(run('last'), `${mark}<w:sectPr>${first}<w:pgSz w:w="8000" w:h="8000"/></w:sectPr>`)
+      + p(ref(4)) + p(ref(5) + ref(6), '<w:pageBreakBefore/>'), second);
+    const labels = (showTrackedChanges: boolean) => read(source)(showTrackedChanges).text.split('\f')
+      .map((page) => [...page.matchAll(/:(\w+);/g)].map(([, label]) => label).join(','));
+    expect(labels(false)).toEqual(final);
+    expect(labels(true)).toEqual(markup);
+  });
+
+  it('lays out a section whose break is deleted as if the break had not been written', async () => {
+    const properties = (width: number, fmt: string, position: string, header = '') => header
+      + `<w:footnotePr><w:pos w:val="${position}"/><w:numFmt w:val="${fmt}"/><w:numStart w:val="${width / 1000}"/><w:numRestart w:val="eachSect"/></w:footnotePr>`
+      + `<w:endnotePr><w:numFmt w:val="${fmt}"/><w:numRestart w:val="eachSect"/></w:endnotePr>`
+      + `<w:pgSz w:w="${width}" w:h="6000"/><w:pgMar w:top="${width / 10}" w:right="400" w:bottom="400" w:left="400" w:header="200" w:footer="200"/>`
+      + `<w:lnNumType w:countBy="${width / 1000}"/><w:pgNumType w:fmt="${fmt}" w:start="${width / 1000}"/><w:cols w:num="${width / 2000}"/>`;
+    const head = `<w:headerReference xmlns:r="${REL}" w:type="default" r:id="header"/>`;
+    const endnote = (id: number) => `<w:r><w:endnoteReference w:id="${id}"/></w:r>`;
+    const page = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>';
+    const lines = (from: number) => Array.from({ length: 30 }, (_, index) => p(run(`line ${from + index}`))).join('');
+    const body = (join: string) => p(run('zero') + note(1) + endnote(1), `<w:sectPr>${properties(6000, 'upperRoman', 'pageBottom')}</w:sectPr>`)
+      + lines(0) + p(run('one') + note(2) + endnote(2)) + join + run('two') + page + note(3) + endnote(3) + '</w:p>' + lines(30)
+      + p(run('three') + note(4));
+    const layoutOf = async (join: string) => {
+      const { source } = await load(body(join), properties(8000, 'lowerLetter', 'beneathText', head));
+      const services = createLayoutServices(source, { measureContext: measureContext() });
+      retainRenderWorkerDocumentLayout(source, services, 0);
+      return JSON.stringify(layoutVariantStoreOf(services)!.layoutFor(normalizeLayoutOptions(0, 0, false)).pages);
+    };
+    const deletedBreak = `<w:p><w:pPr>${MARK}<w:sectPr>${properties(4000, 'decimal', 'sectEnd')}</w:sectPr></w:pPr></w:p><w:p>`;
+    const [final, written] = [await layoutOf(deletedBreak), await layoutOf('<w:p>')];
+    expect(final).toBe(written);
   });
 
   it('places equations under the source keys of the final view', async () => {

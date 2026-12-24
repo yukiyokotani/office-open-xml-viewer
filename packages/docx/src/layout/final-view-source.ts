@@ -51,14 +51,6 @@ export function finalViewSourceOfLayout(
   return finalViewLayouts.get(layout);
 }
 
-/** The store whose body counts the note references. Word numbers a note whose
- * reference is deleted along with the others in both views (Word for Windows
- * PDF exports: the first reference kept after a deleted one prints 2), so
- * the references of removed rows and paragraphs count too. */
-export function noteNumberingSource(source: LayoutSourceStore): LayoutSourceStore {
-  return markupViewSources.get(source) ?? source;
-}
-
 /** The equations prepared for the markup view, under the source keys of the
  * final view. Its equations are the markup view's in the same order, less the
  * ones removed with their block. */
