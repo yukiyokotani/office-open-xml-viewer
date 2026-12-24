@@ -343,10 +343,10 @@ export const WORD_MISSING_GLYPH_LINE = defineCompatibilityRule({
   description: 'A character that the font of its run lacks changes only the line it stands on: Word draws it with another face, whose line counts there, and every other line of the run keeps the line of the run\'s own face. Windows Word controls, 11 pt MS Mincho paragraphs of kana in one run with one mark each, 187 marks in four document languages: the lines without the mark stay 14.3 pt apart (1.3 x the MS Mincho box) whether MS Mincho has the mark or not, and a line with a mark drawn from Yu Gothic is 16.1 to 16.6 pt high. Application here: a measured face lends its line to every span it draws in part, since a span is often a whole paragraph; the face that draws the missing character is not measured, so its extra height is left out. Not covered: a face outside the Far East class in a span with East Asian text it lacks keeps the East Asian fallback line, and a span the face draws nothing of keeps the Canvas box.',
 });
 
-/** ECMA-376 §17.3.2.26 gives U+3000 the East Asian font of its run and does
- * not say whether a space takes part in the height of its line. */
-export const WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT = defineCompatibilityRule({
-  id: 'word-ideographic-space-line-height',
+/** ECMA-376 §17.3.1.33 sizes a line by its text and does not say whether a
+ * space takes part. */
+export const WORD_SPACE_LINE_HEIGHT = defineCompatibilityRule({
+  id: 'word-space-line-height',
   evidence: {
     kind: 'office-observation',
     syntheticFixtureId: 'blk-0898-u3000',
@@ -354,7 +354,7 @@ export const WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT = defineCompatibilityRule({
     version: '16.0.20527.20088',
     platform: 'Windows',
   },
-  description: 'An ideographic space (U+3000) adds nothing to the height of a line of Latin text, whatever the line of its East Asian face: 12pt Times New Roman words with U+3000 in MS Mincho between them, or at the end of the line, stay 13.8pt apart, where a line of MS Mincho text is 15.6pt. Windows Word controls (blk-0898-u3000 and justify-1934 sets, 12pt throughout, single spacing, no line grid): compatibility modes unset, 11, 12, 14 and 15 agree, on wrapped and on last lines, justified, left, centred and right-aligned, underlined, highlighted and plain. Library scope: the space gives way to text of its own size or larger only, in either order; a space larger than all other text of its line and a line of ideographic spaces and tabs alone keep the line of the space, which was not measured. LibreOffice line boxes keep the portion\'s own box (LIBREOFFICE_FONT_LINE_BOX).',
+  description: 'A run of spaces (U+0020, U+2002, U+3000) adds nothing to the height of a line, whatever its size, its face, its w:position and its place in the line; a no-break space counts as a letter. A line that holds nothing else has the height of the character that ends it, the paragraph mark or a manual break. Windows Word controls of 10pt Arial, modes 14 and 15 with equal results, off the grid and on an 18pt lines grid: spaces of 16pt, in Segoe UI Symbol or MS Mincho, at the start, in the middle and at the end of a line and at the end of the paragraph leave lines of 11.5pt, where a no-break space of 16pt takes 17.2pt; beside text raised or lowered by 6pt an unmoved space or tab adds nothing, at 1.15 spacing too, where a letter makes the line 2.1 to 6pt higher. Paragraphs of a 16pt space alone, alone with an 8pt space or a tab, or raised by 6pt take the 11.5pt of their 10pt mark, those of an 8pt space the 18.4pt of a 16pt mark, and a 16pt space before a 10pt break takes 11.5pt. In a vertical section the same spaces add nothing across the line, and text raised between unmoved spaces stays on the axis as if all of it were raised. 12pt Times New Roman words with U+3000 in MS Mincho between them stay 13.8pt apart, where a line of MS Mincho text is 15.6pt (blk-0898-u3000 and justify-1934 sets; compatibility modes unset, 11, 12, 14 and 15 agree). The same documents without compatibilityMode, with 11 and 12, and two of them saved as DOC put every line in the same place. Beside a 5pt inline picture, before or after it, with text on the line or without, a 16pt space adds nothing either (9 orders in each mode); only a space before a picture with no text makes 18.4pt before mode 15, which is not reproduced. Library scope: a line of spaces that a wrap ends keeps the line of the space, which was not measured. LibreOffice line boxes keep the portion\'s own box (LIBREOFFICE_FONT_LINE_BOX).',
 });
 
 export const LIBREOFFICE_FONT_LINE_BOX = defineCompatibilityRule({
@@ -2345,6 +2345,20 @@ export const WORD_RUN_VERTICAL_ALIGN_BASELINE_SHIFT = defineCompatibilityRule({
     reference: 'packages/docx/src/run-char-metrics-render.test.ts#w:vertAlign raises superscript, lowers subscript, and leaves ordinary baselines unchanged',
   },
   description: 'Retain the established run-level baseline displacement for vertically aligned text: superscript rises by 0.35 of its authored font size and subscript falls by 0.15, while the separately authored w:position remains additive. Library policy, no Office measurement: super/subscript shift of 0.35/0.15 em with the 0.65 size (PR #8); ECMA-376 §17.3.2.42 gives no amount, and the font rule (OS/2 ySuperscriptYOffset / ySubscriptYOffset) is not in the reference metrics table.',
+});
+
+/** ECMA-376 §17.3.2.42 draws superscript and subscript in a smaller size and
+ * does not say which size counts for the line (§17.3.1.33). */
+export const WORD_SUPERSCRIPT_LINE_BOX = defineCompatibilityRule({
+  id: 'word-superscript-line-box',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'superscript-line-box',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'Superscript and subscript count in the line with the box of the run\'s own size, where the run would stand without w:vertAlign. Windows Word controls, 10pt Arial, mode 15, off the grid and on an 18pt lines grid: one 16pt superscript or subscript letter makes a line as high as a 16pt letter on the baseline does (17.2 and 12.7pt from the lines before and after, 29.3 and 24.7pt on the grid), a 10pt one adds nothing, and paragraphs that hold only a 16pt superscript letter take 18.4pt each, as with a 16pt letter. Library scope: vertical sections follow the same rule and were not measured. LibreOffice line boxes keep the reduced size.',
 });
 
 export const WORD_POSITIONED_RUN_LINE_BOX = defineCompatibilityRule({

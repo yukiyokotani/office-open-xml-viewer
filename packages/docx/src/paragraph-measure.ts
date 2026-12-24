@@ -37,6 +37,7 @@ import {
   WORD_ANCHOR_LINE_HEIGHT,
   WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION,
   WORD_PICTURE_BULLET_LINE_PARTICIPATION,
+  WORD_SPACE_LINE_HEIGHT,
   WORD_TAB_ONLY_LINE_MARK_HEIGHT,
   WORD_TRAILING_BREAK_LINE_HEIGHT,
   wordJustifiedInterwordCompressionApplies,
@@ -52,6 +53,7 @@ import {
   wordPunctuationOnDemand,
   wordSnapToCharsCellPt,
 } from './layout/line-compatibility.js';
+import { isLineSpace } from './line-breaker/pass-operations.js';
 import { justifiedGapCharacters } from './text-distribute.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import { FLOAT_OVERLAP_EPS } from './layout/floats.js';
@@ -659,8 +661,8 @@ export function measureParagraph(
   // reserve cannot determine either a probe band or the next physical origin.
   const specifiedParagraph = specifiedTextParagraphIsHomogeneous(paragraph,
     context.lineGrid.active || !compat.specifiedTextLineBoxMode15);
-  /** WORD_TAB_ONLY_LINE_MARK_HEIGHT, WORD_ANCHOR_LINE_HEIGHT: the
-   * paragraph's last line, holding only tabs and floating objects' anchors in
+  /** WORD_TAB_ONLY_LINE_MARK_HEIGHT, WORD_SPACE_LINE_HEIGHT, WORD_ANCHOR_LINE_HEIGHT: the
+   * paragraph's last line, holding only tabs, spaces and floating objects' anchors in
    * every fragment a float splits it into, is as high as an empty paragraph's
    * mark line, and so is the empty line after a final manual break
    * (WORD_TRAILING_BREAK_LINE_HEIGHT). Resolved on the lines of each breaker pass, so that float
@@ -679,11 +681,12 @@ export function measureParagraph(
       : continuation?.boundary?.trailingEmptyLine === true;
     if ((!openedByBreak && fragments.every((line) => line.segments.length === 0))
       || !fragments.every((line) => line.segments.every((segment) => segment.listLabel === undefined
-        && ('isTab' in segment || isFloatingAnchor(segment))))
+        && ('isTab' in segment || isFloatingAnchor(segment) || ('text' in segment && isLineSpace(segment)))))
       || (environment.layoutServices?.text.libreOfficeLineBoxes === true && !keepsWordLineBoxes(paragraph.runs))) {
       return lines;
     }
     void WORD_TAB_ONLY_LINE_MARK_HEIGHT;
+    void WORD_SPACE_LINE_HEIGHT;
     void WORD_ANCHOR_LINE_HEIGHT;
     void WORD_TRAILING_BREAK_LINE_HEIGHT;
     const mark = markLineMetrics(true, start === 0 ? markPictureAscentPt ?? 0 : 0);

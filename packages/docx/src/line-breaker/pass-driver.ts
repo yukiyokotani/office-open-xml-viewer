@@ -72,6 +72,7 @@ import {
   performRetractLineEndForbidden,
   performProspectiveCellAdvance,
   performKeepLeadingKinsokuWithCurrentLine,
+  sharesNoPosition,
 } from './pass-operations.js';
 import type { PassOperationState } from './pass-operations.js';
 
@@ -536,7 +537,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     let positionReference: number | undefined;
     for (let index = start; index < end; index += 1) {
       for (const segment of breakerState.lines[index].segments) {
-        if ('isTab' in segment) continue;
+        if (sharesNoPosition(segment)) continue;
         const position = 'text' in segment && segment.positionExtendsLineBox !== false
           ? segment.position ?? 0 : 0;
         positionReference = positionReference === undefined ? position
