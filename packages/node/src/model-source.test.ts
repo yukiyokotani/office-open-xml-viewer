@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { queryObjects } from 'node:v8';
 import { Canvas, loadImage } from 'skia-canvas';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ModelSource, ModelSourceConfig, ModelSourceTarget } from '@silurus/ooxml-core';
@@ -141,6 +142,36 @@ describe('Node sessions with a model source', () => {
     await session.close();
     expect(minimal.closes()).toBe(1);
   }, 30_000);
+
+  it.each(['a package', 'a model source'])('keeps no body block of %s for a session without a factory', async (from) => {
+    // A deleted paragraph per pair: the final view has blocks of its own too.
+    const pair = (id: number) => `<w:p><w:pPr><w:rPr><w:del w:id="${id}" w:author="A"/></w:rPr></w:pPr><w:del w:id="${id}" w:author="A"><w:r><w:delText>Gone</w:delText></w:r></w:del></w:p><w:p><w:r><w:t>Kept</w:t></w:r></w:p>`;
+    const bytes = minimalDocx(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${
+      Array.from({ length: 20 }, (_, id) => pair(id)).join('')}<w:sectPr/></w:body></w:document>`);
+    class Block {}
+    const seen = { body: 0, finalViewBody: 0 };
+    let live: unknown;
+    // Not a spy: its recorded results would keep every block alive.
+    const parse = JSON.parse;
+    JSON.parse = ((text: string) => {
+      const unit = parse(text) as { kind?: string; body?: object[] };
+      if (unit?.kind === 'body' || unit?.kind === 'finalViewBody') {
+        for (const block of unit.body!) Object.setPrototypeOf(block, Block.prototype);
+        seen[unit.kind] += unit.body!.length;
+      }
+      if (unit?.kind === 'complete') live = queryObjects(Block, { format: 'count' });
+      return unit;
+    }) as typeof JSON.parse;
+    try {
+      const session = await openDocxDocument(bytes, from === 'a package' ? {} : { legacyDoc: fakeSource('docx').source });
+      await session.close();
+    } finally {
+      JSON.parse = parse;
+    }
+    expect(seen).toEqual({ body: 40, finalViewBody: 20 });
+    // At most the unit just acknowledged.
+    expect(live).toBeLessThanOrEqual(1);
+  }, 60_000);
 
   it('configures XLSX host layout with the renderer measurement through the factory canvas', async () => {
     const measured = fakeSource('xlsx', { hostLayoutFamily: 'Calibri', hostLayoutSizePt: 11 });

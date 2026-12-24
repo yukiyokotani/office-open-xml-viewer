@@ -16,6 +16,7 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import {
   acquireDocxNodeDocument,
+  discardDocumentPullSession,
   normalizeDocxDocumentModel,
   materializeDocumentPullLayoutSession,
   materializeDocumentPullSession,
@@ -302,7 +303,8 @@ export async function materializeDocxDocument(
 }
 
 /** Factory-less OOXML branch of {@link openDocxDocument}: parse through the
- * same body cursor and archive budgets, create no layout state. */
+ * same body cursor and archive budgets, keep no model and create no layout
+ * state. */
 async function openDocxPictureSession(
   buffer: ArrayBuffer | Uint8Array,
   options: Omit<OpenDocxDocumentOptions, 'factory'>,
@@ -312,7 +314,7 @@ async function openDocxPictureSession(
     getDocxWasmModule(),
     options,
     (transport, identity, pullOptions) =>
-      materializeDocumentPullSession(transport, identity, pullOptions),
+      discardDocumentPullSession(transport, identity, pullOptions),
   );
   return admitDocxPictureSession(acquired, options.signal);
 }

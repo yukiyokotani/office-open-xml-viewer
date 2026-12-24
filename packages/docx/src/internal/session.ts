@@ -6,6 +6,7 @@
  */
 export { normalizeDocxDocumentModel } from '../parser-model.js';
 export {
+  discardDocumentPullSession,
   materializeDocumentPullAdapterSession,
   materializeDocumentPullLayoutSession,
   materializeDocumentPullSession,
