@@ -71,7 +71,7 @@ export const announcements: readonly Announcement[] = [
         title: 'Heading outline and cancelling a load',
         modules: ['DOCX', 'XLSX', 'PPTX'],
         paragraphs: [
-          '`getOutline()` returns the body headings as `DocxOutlineEntry` items, in main and worker mode.',
+          '`getOutline()` returns the body headings as `DocxOutlineEntry` items, in main and worker mode. The Node session that `openDocxDocument` returns with a canvas factory has the same method.',
           '`DocxDocument.load`, `PptxPresentation.load` and `XlsxWorkbook.load` accept `signal`. An abort before `load()` settles releases the fetch and the worker and rejects with an `AbortError`. With `progressiveLayout` the signal applies until the first pages are published; call `destroy()` after that.',
         ],
         examples: [
@@ -94,8 +94,8 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         modules: ['Node', 'Metafile'],
         paragraphs: [
           '`openDocxDocument`, `openPptxPresentation` and `renderSlideNode` take the `math` engine of `@silurus/ooxml/math`. It needs a global `Path2D` from the canvas package.',
-          '`openDocxDocument` without a canvas factory returns a session that reads pictures, for DOCX, DOC and ODT files.',
-          '`@silurus/ooxml/metafile` renders the bytes of an EMF or WMF picture to a bitmap, in browsers and in Node. Documents draw such pictures without it.',
+          '`openDocxDocument` without a canvas factory returns a session that reads pictures, for DOCX, DOC and ODT files. This form takes the session options, `legacyDoc` and `odt`; options that only layout and rendering read are a type error there.',
+          '`@silurus/ooxml/metafile` renders the bytes of an EMF or WMF picture to a bitmap, in browsers and in Node. A target size that is not a positive finite number rejects with a `RangeError`. Documents draw such pictures without it.',
         ],
       },
       {
@@ -103,7 +103,7 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         modules: ['DOCX', '@silurus/ooxml-legacy-office'],
         rationale: 'The library cannot ship the fonts of Office. When a font is missing, line heights must not depend on whichever font the browser draws instead, because that moves the ends of pages.',
         paragraphs: [
-          'The fallback for a missing font is chosen from the family, pitch, character set and PANOSE data that the document gives for it. DOC and PPT files now pass on the same data. Alternate font names are looked up too.',
+          'The fallback for a missing font is chosen from the family, pitch, character set and PANOSE data that the document gives for it. DOC and PPT files now pass on the same data. Alternate font names are looked up too. A font that is not installed, and for which the document records no such data, falls back to a sans-serif face, also when it is a serif or monospaced font; the `fonts` option supplies the real one.',
           'When a Chinese, Japanese or Korean font is neither installed nor served, its single line is 1.3 times the font size. A font served as a declared substitute takes the same height.',
           'Symbol, Wingdings and Webdings bullets that are drawn with Unicode characters of another font take the line height of the symbol font. On macOS this applies to Symbol.',
         ],

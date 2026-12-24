@@ -8,11 +8,10 @@ the corresponding minor release.
 ## 0.92.0 — unreleased
 
 <!-- DRAFT. Covers main up to and including
-58ef0d5f15b45f051ded3e1d4b07b6f7f7be4540 (#2990), and #2989, #2991, #2992 and
-#2993 (batches #2994 and #2995), which were not merged at that commit. If one
-of them is left out, remove its number and its text. To extend the section, add
-the PRs of `git log --first-parent 58ef0d5f1..main`. Before tagging, set the
-date in the heading and remove this comment. -->
+c02e639206565ee9c6025e9c3f9b62e9792885da (#2994), and the batches #3003 and
+#3004 (#2992, #2993 and #2996 to #3002), which were not merged at that commit.
+To extend the section, add the PRs of `git log --first-parent` after them.
+Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
 `load()` with an `AbortSignal`, equations and picture reads in Node,
@@ -40,8 +39,11 @@ upgrading.
 - **Word final view:** without `showTrackedChanges`, a deleted paragraph mark
   now joins its paragraph with the next one, and deleted table rows and section
   breaks are gone. They used to leave empty lines, list numbers and blank rows.
-  Pages, search, copied text, the outline and Markdown all follow this
-  (#2827).
+  Pages, search, copied text, the outline and Markdown all follow this (#2827).
+  Footnotes and endnotes take the number format, start and restart of the
+  section that remains, and locations that the library reports, such as those
+  of text runs, headings, comments and changes, still refer to the paragraphs
+  of `document` (#3000).
 - **Lines without `c:smooth`:** a line or scatter series that leaves the
   element out is drawn as a curve, as in Office, and has `smooth: true` in the
   model. Files saved by Office 2007 and series with `c:smooth val="0"` keep
@@ -58,9 +60,12 @@ upgrading.
   previews use the generic sans-serif fallback instead of Calibri. Excel cells
   that name no font use the workbook's default font. PowerPoint text that no
   font slot or theme resolves uses the generic sans-serif fallback. Word text
-  whose Latin or complex-script font the document defaults leave out uses
-  Times New Roman. Pass `fonts` or install the fonts if a document must keep a
-  certain face (#2496, #2502, #2853).
+  whose Latin or complex-script font the document defaults leave out uses Times
+  New Roman. A font that is not installed, and for which the document records
+  no family, pitch or PANOSE data, falls back to a sans-serif face, also when
+  it is a serif or monospaced font; the `fonts` option supplies the real one.
+  Pass `fonts` or install the fonts if a document must keep a certain face
+  (#2496, #2502, #2853).
 - **Line feeds in Excel cells:** a line feed breaks the line only when the cell
   has Wrap Text. Without it the value is painted on one line; `onTextRun`
   still reports the line feeds (#2607).
@@ -77,16 +82,23 @@ upgrading.
   stay idle for up to 30 seconds for the next load, with at most two idle
   workers in all. Code or tests that expect the worker to be gone directly
   after `destroy()` need to allow for this (#2556).
-- **Node, TypeScript:** `openDocxDocument` has a second overload and no longer
-  throws a `TypeError` when `factory` is missing. A wrapper typed as
+- **Node, TypeScript:** `openDocxDocument` can now also be called without a
+  canvas factory and no longer throws a `TypeError` then. A wrapper typed as
   `typeof openDocxDocument` must accept both call forms (#2507).
 - **Custom line-breaking characters:** `DocSettings.noLineBreaksBefore` and
   `noLineBreaksAfter` are deprecated. Use `DocSettings.kinsokuCustomTables`,
   which keeps each set with its language (#2669).
-- **Chart models:** for code that reads or builds a `ChartModel`,
-  `chartexColorPalette` now holds the final colours of a linear Chart Colors
-  method (#2731), and an absent `c:date1904` or `c:showDLblsOverMax` is read as
-  Office reads it (#2732, #2743, #2764).
+- **Chart models:** for code that reads or builds a `ChartModel`, the parser
+  now applies the linear Chart Colors methods (`withinLinear`, `acrossLinear`
+  and their reversed forms). `chartexColorPalette` holds the resulting colour
+  of each object, and the renderer no longer reads `chartexColorStyleMethod`.
+  Parse stored or self-built models again, or give them the resolved colours
+  (#2731). An absent `c:date1904` or `c:showDLblsOverMax` is read as Office
+  reads it (#2732, #2743, #2764).
+- **Comment marks in the Word model:** where a paragraph is split at a page or
+  column break, `commentMarks` of each piece holds only the marks of that
+  piece, with run indices of that piece. Every piece used to hold all marks
+  with the indices of the whole paragraph (#3000).
 - **Legacy file detection:** DOC, XLS and PPT files are recognised by the
   streams directly under the root of the file, without regard to case. An
   embedded object of another type no longer hides the type of the file. An
@@ -97,8 +109,9 @@ upgrading.
 
 - **Word heading outline:** `DocxDocument.getOutline()` lists the body headings
   with level, text and page as `DocxOutlineEntry` items, in main and worker
-  mode. Thanks to @samli-jolli for the contribution this builds on (#2355,
-  #2506).
+  mode. The Node session that `openDocxDocument` returns with a canvas factory
+  has the same method. Thanks to @samli-jolli for the contribution this builds
+  on (#2355, #2506, #2999).
 - **Cancelling a load:** `DocxDocument.load`, `PptxPresentation.load` and
   `XlsxWorkbook.load` accept `signal`. An abort before `load()` settles
   releases the fetch and the worker and rejects with an `AbortError`; with
@@ -109,14 +122,18 @@ upgrading.
   It needs a global `Path2D` from the canvas package (#2733).
 - **Pictures in Node without a canvas:** `openDocxDocument` without a canvas
   factory returns a `DocxPictureSession` with `getImage`, `resourceUsage` and
-  `close`, for DOCX, DOC and ODT. XLS sessions without a factory now keep
-  pictures anchored to cells. Thanks to @samli-jolli for the contribution this
-  builds on (#2356, #2507).
-- **Stand-alone EMF and WMF pictures:** the new entry
-  `@silurus/ooxml/metafile` renders the bytes of an EMF or WMF picture to a
-  bitmap, in browsers and, with the canvas shims of `@silurus/ooxml/node`, in
-  Node. Documents draw such pictures without it. Thanks to @samli-jolli
-  (#2676, #2677, #2876).
+  `close`, for DOCX, DOC and ODT. This form takes the session options,
+  `legacyDoc` and `odt`; options that only layout and rendering read, such as
+  `math` and `currentDate`, are a type error there. XLS sessions without a
+  factory now keep pictures anchored to cells. Thanks to @samli-jolli for the
+  contribution this builds on (#2356, #2507, #2999).
+- **Stand-alone EMF and WMF pictures:** the new entry `@silurus/ooxml/metafile`
+  renders the bytes of an EMF or WMF picture to a bitmap, in browsers and, with
+  the canvas shims of `@silurus/ooxml/node`, in Node. A target size that is not
+  a positive finite number rejects with a `RangeError`. In Node the result is a
+  canvas of the package behind the shims, and its `close()` frees nothing.
+  Documents draw such pictures without it. Thanks to @samli-jolli (#2676,
+  #2677, #2876, #2999).
 - **Mixed area, column and line charts:** the groups combine in any order, on
   the primary or secondary value axis, clustered, stacked or percent-stacked
   (#2739).
@@ -260,7 +277,10 @@ upgrading.
   Justified lines widen their spaces before other gaps (#2836, #2874, #2913,
   #2940). Closing marks can hang past the line end (#2791, #2814, #2832), and
   lines end inside symbols of an East Asian font (#2812). The full stop, comma
-  and middle dot of Korean text keep their width in justified lines (#2943).
+  and middle dot of Korean text keep their width in justified lines (#2943). In
+  a justified line with a tab, spaces before the last tab are no longer
+  narrowed to fit another word, so the line ends as in Word and the text after
+  the tab stays at its stop (#3001).
 - **Spaces between scripts:** the automatic gap between East Asian and Latin
   text takes the width of the character before it (#2873, #2916), and a single
   space beside East Asian text is half a cell wide (#2808). With
@@ -298,10 +318,12 @@ upgrading.
 - **Pagination:** blank pages before odd-page and even-page sections follow the
   displayed page numbers (#2658). A paragraph with only a page break, or with
   spaces before one, takes the line it needs (#2617, #2661), and a paragraph
-  continues correctly after a page or column break inside it (#2824). A section
-  mark no longer opens an extra page or fails on a full page (#2564, #2566,
-  #2572, #2683, #2885). A next-column section with another column count starts
-  on the next page instead of dropping the rest of the document (#2620, #2641).
+  continues correctly after a page or column break inside it (#2824). An
+  equation, an underlined tab or a tab with a leader that stands alone before
+  or after such a break no longer disappears (#3000). A section mark no longer
+  opens an extra page or fails on a full page (#2564, #2566, #2572, #2683,
+  #2885). A next-column section with another column count starts on the next
+  page instead of dropping the rest of the document (#2620, #2641).
 - **Tables across pages:** rows, header rows, merged cells and nested tables
   are split, moved, kept whole or cut according to the compatibility mode, and
   no longer fail to lay out (#2500, #2504, #2605, #2608, #2614, #2615, #2640,
@@ -319,7 +341,9 @@ upgrading.
 - **Pictures and floating objects:** lines beside square-wrapped pictures and
   below floating tables, floating tables that must not overlap, and body text
   beside positioned tables in headers and footers are placed as in Word (#2687,
-  #2688, #2690, #2761, #2780, #2857).
+  #2688, #2690, #2761, #2780, #2857). Where a picture has text on both sides,
+  the left part of a justified line stays in its own space; it could run under
+  the picture (#3002).
 - **Footnotes:** footnotes in rows and lines below tall headers paginate
   without failing (#2651, #2652, #2723), and a `w:keepLines` paragraph with
   several footnotes in columns lays out (#2654). Columns above a continuous
@@ -348,8 +372,10 @@ upgrading.
 - **Paragraph ids:** `paragraphId` is present again for documents saved by
   Word; it was missing since 0.75.0. Thanks to @jamestkelly (#2697, #2699).
 - **Comments and search:** `goToComment` waits for the layout while a document
-  is still loading, and search finds letters inside a glyph that is partly cut
-  off (#2360, #2700).
+  is still loading. A comment in a paragraph with a page or column break, or
+  after a page-break hint that Word saved, is placed at its own text; it used
+  to have no place or a wrong one (#3000). Search finds letters inside a glyph
+  that is partly cut off (#2360, #2700).
 - **Progressive loading in a worker:** `load()` rejects instead of waiting
   forever when the fallback to the main thread fails. Thanks to @azarenkovg
   for the contribution (#2673).
@@ -370,8 +396,8 @@ upgrading.
   and the texts of charts (#2985, #2992).
 - **Excel stacked text:** in a cell with stacked text and Wrap Text, a line
   feed starts a new column, from right to left. It used to take a place in the
-  single column, so that the first and last characters were cut off (#2984,
-  #2993).
+  single column, so that the first and last characters were cut off. Automatic
+  row heights follow the columns (#2984, #2993, #2998).
 - **Excel files:** workbooks without a styles part open (#2931), and styles and
   shared strings are found under any part name (#2934).
 - **Excel shapes and slicers:** text in flipped shapes is no longer mirrored
@@ -411,7 +437,8 @@ upgrading.
 - **Legends:** legends at the top or bottom keep all their rows, and the keys
   of small legends no longer overlap (#2631, #2632, #2643). Charts whose series
   share one category axis list them in the order of the file, also with a
-  second value axis (#2947).
+  second value axis (#2947). Trendlines are listed after all series, and a
+  deleted legend entry removes the right one (#2996).
 - **Titles:** a title over a filled frame keeps its text colour, and frames
   stay clear of their text (#2691, #2711). The value axis title of horizontal
   bars is placed on the right axis (#2790).
@@ -425,6 +452,9 @@ upgrading.
   and gridlines, and ticks, error bars, up/down bars, the chart outline and
   data-table columns are corrected (#2693, #2712, #2713, #2714, #2716, #2717,
   #2718, #2721).
+- **Stacked areas:** where values are negative, each area starts at the sum of
+  all areas before it, as in Office. Positive and negative values used to be
+  stacked separately (#2996).
 
 ### Legacy and OpenDocument companions (experimental)
 
