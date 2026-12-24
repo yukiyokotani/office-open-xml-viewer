@@ -90,7 +90,7 @@ function layout(body: string, { mode, narrow = false, plain = false, footnote, c
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults>
       <w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault>
       <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
-    </w:docDefaults></w:styles>`],
+    </w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>`],
     ...(footnote ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">${separator('separator', -1)}${separator('continuationSeparator', 0)}${(footnote === true ? [para('NOTE')] : footnote)
       .map((body, index) => `<w:footnote w:id="${index + 1}">${body}</w:footnote>`).join('')}</w:footnotes>`] as [string, string]] : []),
     ...(mode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
