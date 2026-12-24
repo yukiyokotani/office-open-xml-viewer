@@ -9,7 +9,7 @@ the corresponding minor release.
 
 <!-- DRAFT. Covers main up to and including
 7e6538d2d8499beea9ffb9154024033d31aff78c (#2978), and these PRs, which were
-not merged at that commit: #2976, #2977, #2979, #2980, #2981 (batch #2982). If
+not merged at that commit: #2976, #2979, #2980, #2981 (batch #2982). If
 one of them is left out, remove its number and its text. To extend the section,
 add the PRs of `git log --first-parent 7e6538d2d..main`. Before tagging, set
 the date in the heading and remove this comment. -->
@@ -264,13 +264,13 @@ upgrading.
   proportional spacing, with raised or lowered text, with tabs, with floating
   anchors or with only a break take Word's height (#2684, #2707, #2741, #2782,
   #2800, #2816, #2843, #2844, #2850, #2924). Spaces no longer make a line
-  higher than its text, and superscript and subscript count with the full size
-  of their run (#2981). One character that a font lacks no longer changes the
-  height of the other lines of its run (#2956). A list label that is taller
-  than its text raises its line on a document grid too (#2962). Web fonts split
-  into Unicode ranges and East Asian fonts that the document does not describe
-  are measured (#2776, #2788). Text with ideographic spaces keeps its line
-  height in Chrome 159 (#2858).
+  higher than its text or its inline pictures, and superscript and subscript
+  count with the full size of their run (#2981). One character that a font
+  lacks no longer changes the height of the other lines of its run (#2956). A
+  list label that is taller than its text raises its line on a document grid
+  too (#2962). Web fonts split into Unicode ranges and East Asian fonts that
+  the document does not describe are measured (#2776, #2788). Text with
+  ideographic spaces keeps its line height in Chrome 159 (#2858).
 - **Character grid:** the cells of `snapToChars` and balanced `linesAndChars`
   grids take Word's widths, also in text boxes (#2830, #2845, #2915) and with
   web fonts that are loaded in parts (#2980).
@@ -308,10 +308,7 @@ upgrading.
 - **Pictures and floating objects:** lines beside square-wrapped pictures and
   below floating tables, floating tables that must not overlap, and body text
   beside positioned tables in headers and footers are placed as in Word (#2687,
-  #2688, #2690, #2761, #2780, #2857). In documents of the compatibility modes
-  before 15, and in vertical sections, a picture or text box with text wrapping
-  that would cross the bottom of the page is raised onto the page instead of
-  being cut (#2977).
+  #2688, #2690, #2761, #2780, #2857).
 - **Footnotes:** footnotes in rows and lines below tall headers paginate
   without failing (#2651, #2652, #2723), and a `w:keepLines` paragraph with
   several footnotes in columns lays out (#2654). Columns above a continuous

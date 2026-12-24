@@ -114,9 +114,9 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         modules: ['DOCX'],
         paragraphs: [
           'The characters that cannot start or end a line follow tables per East Asian language, also across spaces. Korean text breaks at spaces and after dashes instead of between any two syllables. Which spaces and full-width marks give way for the last word of a line follows the compatibility mode of the document.',
-          'Spaces do not make a line higher than its text, superscript and subscript count with the full size of their run, and one character that a font lacks does not change the height of the other lines.',
+          'Spaces do not make a line higher than its text or its inline pictures, superscript and subscript count with the full size of their run, and one character that a font lacks does not change the height of the other lines.',
           'The last line of a page or column stays when only its extra spacing does not fit, also above a tall footer, on a document grid and in vertical sections. A paragraph kept with the next is divided between two pages where Word divides it. Columns on pages with footnotes are balanced by their own text.',
-          'A document with a "next column" section followed by a continuous section on the same page now opens. In documents of the compatibility modes before 15, a wrapped picture or text box that would cross the bottom of the page is raised onto the page instead of being cut.',
+          'A document with a "next column" section followed by a continuous section on the same page now opens.',
           'Outline, shadow, emboss and imprint effects, horizontal rules and clearing breaks are rendered. Tracked insertions and deletions take the colour of their author.',
         ],
       },
