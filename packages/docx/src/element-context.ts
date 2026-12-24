@@ -3,6 +3,7 @@ import {
   MAX_CHART_CONTEXT_TEXT_CHARACTERS,
 } from '@silurus/ooxml-core/internal/chart-context';
 import { inverseMapAffinePoint, mapAffinePoint } from './layout/affine.js';
+import { authoredLocationsOfLayout } from './layout/authored-locations.js';
 import { selectDocumentLayoutPage } from './layout/document-layout-variants.js';
 import {
   elementGeometryForPage,
@@ -236,6 +237,7 @@ function drawingType(drawing: DrawingLayout): DocxElementContext['elementType'] 
 }
 
 function contextForElement(
+  layout: Parameters<typeof elementGeometryForPage>[0],
   geometry: ElementGeometry,
   pageIndex: number,
   elementIndex: number,
@@ -275,6 +277,7 @@ function contextForElement(
     text = bounded.text;
     truncated = bounded.truncated;
   }
+  const source = 'drawing' in geometry ? geometry.drawing.source : geometry.source;
   return {
     format: 'docx',
     kind: 'element',
@@ -283,7 +286,7 @@ function contextForElement(
     elementType,
     point: { ...point },
     bounds,
-    source: sourceLocator('drawing' in geometry ? geometry.drawing.source : geometry.source),
+    source: sourceLocator(authoredLocationsOfLayout(layout)?.locatePath(source) ?? source),
     ...(text === undefined ? {} : { text }),
     ...(mimeType === undefined ? {} : { mimeType }),
     ...(seriesCount === undefined ? {} : { seriesCount }),
@@ -311,7 +314,7 @@ export function hitTestDocxElementContext(
     const local = inverseMapAffinePoint(geometry.pointToPage, point);
     if (!local || !containsElement(geometry, point, local)) continue;
     const context = contextForElement(
-      geometry, pageIndex, index, point, registry, maxTextCharacters,
+      layout, geometry, pageIndex, index, point, registry, maxTextCharacters,
     );
     if (context) return context;
   }
@@ -344,7 +347,7 @@ export function collectDocxElementContexts(
       yPt: bounds.yPt + bounds.heightPt / 2,
     };
     const context = contextForElement(
-      geometry, pageIndex, index, point, registry, maxTextCharacters, bounds,
+      layout, geometry, pageIndex, index, point, registry, maxTextCharacters, bounds,
     );
     return context ? [context] : [];
   });
