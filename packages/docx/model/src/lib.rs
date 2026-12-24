@@ -274,112 +274,6 @@ pub enum StreamedDocumentUnit {
     },
 }
 
-#[cfg(test)]
-mod serialization_tests {
-    use super::*;
-
-    #[test]
-    fn streamed_body_unit_preserves_tag_and_payload() {
-        let json = serde_json::to_string(&StreamedDocumentUnit::Body { body: vec![] }).unwrap();
-        assert_eq!(json, r#"{"kind":"body","body":[]}"#);
-    }
-
-    #[test]
-    fn streamed_complete_unit_keeps_section_before_body_and_private_facts() {
-        let document = Document {
-            document_typography_settings: Some(DocumentTypographySettingsWire {
-                normal_style_font_size_pt: 11.0,
-                default_paragraph_style_id: None,
-            }),
-            ..Document::default()
-        };
-        let json = serde_json::to_string(&StreamedDocumentUnit::Complete {
-            document: Box::new(document),
-        })
-        .unwrap();
-
-        assert!(json.starts_with(r#"{"kind":"complete","document":{"section":"#));
-        assert!(json.find(r#""section""#).unwrap() < json.find(r#""body""#).unwrap());
-        assert!(json.contains(r#""__documentTypographySettings":{"normalStyleFontSizePt":11.0}"#));
-    }
-
-    #[test]
-    fn default_document_omits_optional_private_sidecars() {
-        let json = serde_json::to_string(&Document::default()).unwrap();
-        assert!(!json.contains("__documentTypographySettings"));
-        assert!(!json.contains("__pageLayoutSettings"));
-        assert!(!json.contains("__noteLayoutSettings"));
-        assert!(!json.contains("diagnostics"));
-        let settings = serde_json::to_string(&NoteLayoutSettingsWire {
-            footnote_separator: Some(NoteSeparatorMark::Short),
-            ..NoteLayoutSettingsWire::default()
-        })
-        .unwrap();
-        assert_eq!(settings, r#"{"footnoteSeparator":"short"}"#);
-        let story = serde_json::to_value(NoteLayoutSettingsWire {
-            footnote_separator: Some(NoteSeparatorMark::Short),
-            footnote_separator_story: Some(vec![DocParagraph::default()]),
-            ..NoteLayoutSettingsWire::default()
-        })
-        .unwrap();
-        assert!(story["footnoteSeparatorStory"].is_array());
-        assert!(story.get("footnoteContinuationSeparatorStory").is_none());
-    }
-
-    #[test]
-    fn reserved_separator_wire_keeps_story_and_mark_distinctions() {
-        let paragraph = ReservedNoteSeparatorParagraphWire {
-            paragraph: DocParagraph::default(),
-            content_mark: None,
-            numbered: false,
-            framed: false,
-        };
-        let hidden = ReservedNoteSeparatorParagraphWire {
-            content_mark: Some(ReservedNoteSeparatorCharacterWire {
-                run: None,
-                insertion: false,
-            }),
-            framed: true,
-            ..paragraph.clone()
-        };
-        let json = |value: &ReservedNoteSeparatorStoryWire| serde_json::to_value(value).unwrap();
-        let empty = json(&ReservedNoteSeparatorStoryWire::default());
-        assert_eq!(empty, serde_json::json!({}));
-        let partial = json(&ReservedNoteSeparatorStoryWire {
-            rule: None,
-            paragraph: Some(paragraph),
-        });
-        assert!(partial["paragraph"].get("contentMark").is_none());
-        assert!(partial["paragraph"].get("framed").is_none());
-        let hidden = json(&ReservedNoteSeparatorStoryWire {
-            rule: Some(ReservedNoteSeparatorRuleWire {
-                mark: Some(NoteSeparatorMark::Short),
-                control: ReservedNoteSeparatorCharacterWire {
-                    run: None,
-                    insertion: true,
-                },
-            }),
-            paragraph: Some(hidden),
-        });
-        assert_eq!(hidden["paragraph"]["contentMark"], serde_json::json!({}));
-        assert_eq!(hidden["paragraph"]["framed"], true);
-        assert_eq!(hidden["rule"]["mark"], "short");
-        assert_eq!(hidden["rule"]["control"]["insertion"], true);
-    }
-
-    #[test]
-    fn closed_acquisition_enums_preserve_wire_tags() {
-        assert_eq!(
-            serde_json::to_string(&AnchorAxisChoiceWire::Offset { value_pt: 3.5 }).unwrap(),
-            r#"{"kind":"offset","valuePt":3.5}"#
-        );
-        assert_eq!(
-            serde_json::to_string(&AnchorValueStatusWire::Invalid).unwrap(),
-            r#""invalid""#
-        );
-    }
-}
-
 #[derive(Serialize, Debug, Clone)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -4949,4 +4843,110 @@ pub struct CellBorders {
     pub tl2br: Option<BorderSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tr2bl: Option<BorderSpec>,
+}
+
+#[cfg(test)]
+mod serialization_tests {
+    use super::*;
+
+    #[test]
+    fn streamed_body_unit_preserves_tag_and_payload() {
+        let json = serde_json::to_string(&StreamedDocumentUnit::Body { body: vec![] }).unwrap();
+        assert_eq!(json, r#"{"kind":"body","body":[]}"#);
+    }
+
+    #[test]
+    fn streamed_complete_unit_keeps_section_before_body_and_private_facts() {
+        let document = Document {
+            document_typography_settings: Some(DocumentTypographySettingsWire {
+                normal_style_font_size_pt: 11.0,
+                default_paragraph_style_id: None,
+            }),
+            ..Document::default()
+        };
+        let json = serde_json::to_string(&StreamedDocumentUnit::Complete {
+            document: Box::new(document),
+        })
+        .unwrap();
+
+        assert!(json.starts_with(r#"{"kind":"complete","document":{"section":"#));
+        assert!(json.find(r#""section""#).unwrap() < json.find(r#""body""#).unwrap());
+        assert!(json.contains(r#""__documentTypographySettings":{"normalStyleFontSizePt":11.0}"#));
+    }
+
+    #[test]
+    fn default_document_omits_optional_private_sidecars() {
+        let json = serde_json::to_string(&Document::default()).unwrap();
+        assert!(!json.contains("__documentTypographySettings"));
+        assert!(!json.contains("__pageLayoutSettings"));
+        assert!(!json.contains("__noteLayoutSettings"));
+        assert!(!json.contains("diagnostics"));
+        let settings = serde_json::to_string(&NoteLayoutSettingsWire {
+            footnote_separator: Some(NoteSeparatorMark::Short),
+            ..NoteLayoutSettingsWire::default()
+        })
+        .unwrap();
+        assert_eq!(settings, r#"{"footnoteSeparator":"short"}"#);
+        let story = serde_json::to_value(NoteLayoutSettingsWire {
+            footnote_separator: Some(NoteSeparatorMark::Short),
+            footnote_separator_story: Some(vec![DocParagraph::default()]),
+            ..NoteLayoutSettingsWire::default()
+        })
+        .unwrap();
+        assert!(story["footnoteSeparatorStory"].is_array());
+        assert!(story.get("footnoteContinuationSeparatorStory").is_none());
+    }
+
+    #[test]
+    fn reserved_separator_wire_keeps_story_and_mark_distinctions() {
+        let paragraph = ReservedNoteSeparatorParagraphWire {
+            paragraph: DocParagraph::default(),
+            content_mark: None,
+            numbered: false,
+            framed: false,
+        };
+        let hidden = ReservedNoteSeparatorParagraphWire {
+            content_mark: Some(ReservedNoteSeparatorCharacterWire {
+                run: None,
+                insertion: false,
+            }),
+            framed: true,
+            ..paragraph.clone()
+        };
+        let json = |value: &ReservedNoteSeparatorStoryWire| serde_json::to_value(value).unwrap();
+        let empty = json(&ReservedNoteSeparatorStoryWire::default());
+        assert_eq!(empty, serde_json::json!({}));
+        let partial = json(&ReservedNoteSeparatorStoryWire {
+            rule: None,
+            paragraph: Some(paragraph),
+        });
+        assert!(partial["paragraph"].get("contentMark").is_none());
+        assert!(partial["paragraph"].get("framed").is_none());
+        let hidden = json(&ReservedNoteSeparatorStoryWire {
+            rule: Some(ReservedNoteSeparatorRuleWire {
+                mark: Some(NoteSeparatorMark::Short),
+                control: ReservedNoteSeparatorCharacterWire {
+                    run: None,
+                    insertion: true,
+                },
+            }),
+            paragraph: Some(hidden),
+        });
+        assert_eq!(hidden["paragraph"]["contentMark"], serde_json::json!({}));
+        assert_eq!(hidden["paragraph"]["framed"], true);
+        assert_eq!(hidden["rule"]["mark"], "short");
+        assert_eq!(hidden["rule"]["control"]["insertion"], true);
+    }
+
+    #[test]
+    fn closed_acquisition_enums_preserve_wire_tags() {
+        assert_eq!(
+            serde_json::to_string(&AnchorAxisChoiceWire::Offset { value_pt: 3.5 }).unwrap(),
+            r#"{"kind":"offset","valuePt":3.5}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&AnchorValueStatusWire::Invalid).unwrap(),
+            r#""invalid""#
+        );
+    }
 }
