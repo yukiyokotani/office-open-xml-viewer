@@ -221,6 +221,29 @@ describe('final view of deleted paragraph marks and rows', () => {
     for (const tracked of [false, true]) expect(paths(tracked)).toEqual([['1'], new Set(['0', '2'])]);
   });
 
+  it('keeps a comment on its text around a break, deleted or not', async () => {
+    const page = '<w:r><w:br w:type="page"/></w:r>';
+    const [start, end] = ['<w:commentRangeStart w:id="7"/>', '<w:commentRangeEnd w:id="7"/><w:r><w:commentReference w:id="7"/></w:r>'];
+    for (const stop of [page, `<w:del w:id="1" w:author="A">${page}</w:del>`, '<w:r><w:br w:type="column"/></w:r>', '<w:r><w:lastRenderedPageBreak/></w:r>']) {
+      for (const [content, expected] of [
+        [run('a') + start + run('x') + end + stop + run('z'), 'x'],
+        [run('a') + stop + run('b') + start + run('x') + end + run('z'), 'x'],
+        [run('a') + start + run('x') + stop + run('y') + end + run('z'), 'xy'],
+      ] as const) {
+        const { source, document } = await load(p(content));
+        const services = createLayoutServices(source, { measureContext: measureContext() });
+        const retained = retainRenderWorkerDocumentLayout(source, services, 0);
+        for (const showTrackedChanges of [false, true]) {
+          const { pageCount, commentAnchorRanges } = renderWorkerLayoutMeta(
+            retained, { comments: document.comments!, revisions: document.revisions ?? [] }, 0, showTrackedChanges);
+          const runs = Array.from({ length: pageCount }, (_, at) => textRunsForSelectedPage(
+            services, at, { currentDate: 0, defaultCurrentDateMs: 0, showTrackedChanges })).flat();
+          expect(commentAnchorRanges!.flatMap((range) => resolveCommentAnchorRuns(range, runs)).map(({ text }) => text).join('')).toBe(expected);
+        }
+      }
+    }
+  });
+
   it('names every location by the document as written', async () => {
     const cell = (content: string) => `<w:tc>${content}</w:tc>`;
     const row = (content: string, properties = '') => `<w:tr><w:trPr>${properties}</w:trPr>${content}</w:tr>`;
