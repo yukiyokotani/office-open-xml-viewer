@@ -320,31 +320,40 @@ export function createFontDrawsTextProbe(
   const split = /^(.*?)\d*\.?\d+px\s+(.+)$/su.exec(font);
   if (!split) return (text) => text ? undefined : true;
   const prefix = `${split[1]}${DRAWN_PROBE_PX}px `;
-  const [a, b] = SENTINEL_FAMILIES.map(quoteCssFontFamily) as [string, string];
   let available: boolean | undefined;
   return (text) => {
     if (!text) return true;
     available ??= sentinelsWork(context);
     if (!available) return undefined;
-    const share = drawnShare(context, `${prefix}${a}`, `${prefix}${b}`,
-      `${prefix}${split[2]}, ${a}`, `${prefix}${split[2]}, ${b}`, text);
+    const share = withProbeTextState(context, () => drawnShares(context, prefix, text, true)(split[2]!));
     return share === undefined ? undefined : share === 'all';
   };
 }
 
-/** How much of `text` the list before the sentinels draws, given the fonts
- * of each sentinel alone and of the list before each. Undefined: not judged.
+/** How much of `text` a family list draws by itself, asked list by list under
+ * the probe text state (withProbeTextState), with the sentinels' own drawing
+ * of `text` measured once for all lists. Undefined: not judged.
  * `none`: with either sentinel the text measures as that sentinel alone. A
  * character the list drew would add one advance to both measurements, and
- * the two sentinels' advances differ, so it cannot match both. */
-function drawnShare(
-  context: CanvasFontBoxProbeContext, a: string, b: string, listA: string, listB: string, text: string,
-): 'all' | 'some' | 'none' | undefined {
-  return withProbeTextState(context, () => {
+ * the two sentinels' advances differ, so it cannot match both.
+ * `whole` asks only for 'all': a first measurement that equals sentinel A
+ * alone has a sentinel's ink, so the list did not draw all of `text`, and the
+ * second one is left out. It does not tell 'some' from 'none' (a character of
+ * the list may have sentinel A's advance), so the answer is then 'some'. */
+function drawnShares(
+  context: CanvasFontBoxProbeContext, prefix: string, text: string, whole: boolean,
+): (list: string) => 'all' | 'some' | 'none' | undefined {
+  const [a, b] = SENTINEL_FAMILIES.map(quoteCssFontFamily) as [string, string];
+  let control: { readonly a: readonly number[]; readonly b: readonly number[]; readonly alike: boolean | undefined } | undefined;
+  return (list) => {
     try {
-      const [aloneA, aloneB] = [drawnGeometry(context, a, text), drawnGeometry(context, b, text)];
-      const alike = sameDrawn(aloneA, aloneB);
-      if (alike === undefined || (alike && !paintsNoGlyph(aloneA))) return undefined;
+      if (!control) {
+        const [aloneA, aloneB] = [drawnGeometry(context, `${prefix}${a}`, text), drawnGeometry(context, `${prefix}${b}`, text)];
+        control = { a: aloneA, b: aloneB, alike: sameDrawn(aloneA, aloneB) };
+      }
+      const { alike } = control;
+      if (alike === undefined || (alike && !paintsNoGlyph(control.a))) return undefined;
+      const [listA, listB] = [`${prefix}${list}, ${a}`, `${prefix}${list}, ${b}`];
       if (alike) {
         // A blank is the first available family's: whether the list has one.
         context.font = listA;
@@ -353,15 +362,17 @@ function drawnShare(
         const available = sameDrawn(box, fontBox(context));
         return available === undefined ? undefined : available ? 'all' : 'none';
       }
-      const [drawnA, drawnB] = [drawnGeometry(context, listA, text), drawnGeometry(context, listB, text)];
+      const drawnA = drawnGeometry(context, listA, text);
+      if (whole && sameDrawn(drawnA, control.a)) return 'some';
+      const drawnB = drawnGeometry(context, listB, text);
       const same = sameDrawn(drawnA, drawnB);
       if (same === undefined) return undefined;
       if (same) return 'all';
-      return sameDrawn(drawnA, aloneA) && sameDrawn(drawnB, aloneB) ? 'none' : 'some';
+      return sameDrawn(drawnA, control.a) && sameDrawn(drawnB, control.b) ? 'none' : 'some';
     } catch {
       return undefined;
     }
-  });
+  };
 }
 
 /** The face of a family list that draws a text, as one family. */
@@ -389,28 +400,31 @@ const PRINTABLE_ASCII = String.fromCharCode(...Array.from({ length: 95 }, (_, in
 
 /**
  * {@link fontFamilyOwningText} for every nonempty printable-ASCII text at
- * once: the first family of `font`'s list that draws all of those characters,
- * when each family before it draws none of them. 'mixed' when an earlier
- * family draws only some: ownership then depends on the text. Null when no
- * family draws any of them; undefined when the realm cannot judge.
+ * once (see {@link fontFamilyOwningEach}).
  */
 export function fontFamilyOwningAscii(
   context: CanvasFontBoxProbeContext,
   font: string,
+  judgeable?: boolean,
 ): OwningFamily | null | 'mixed' | undefined {
-  const split = /^((.*?)\d*\.?\d+px\s+)(.+)$/su.exec(font);
-  const entries = split && parseFamilyList(split[3]!);
-  if (!split || !entries || entries.length === 0 || !sentinelsWork(context)) return undefined;
-  const prefix = `${split[2]}${DRAWN_PROBE_PX}px `;
-  const [a, b] = SENTINEL_FAMILIES.map(quoteCssFontFamily) as [string, string];
-  for (const [index, entry] of entries.entries()) {
-    const share = drawnShare(context, `${prefix}${a}`, `${prefix}${b}`,
-      `${prefix}${entry.text}, ${a}`, `${prefix}${entry.text}, ${b}`, PRINTABLE_ASCII);
-    if (share === undefined) return undefined;
-    if (share === 'some') return 'mixed';
-    if (share === 'all') return owningEntry(entries, index, split[1]!);
-  }
-  return null;
+  return fontFamilyOwningEach(context, font, PRINTABLE_ASCII, judgeable);
+}
+
+/**
+ * {@link fontFamilyOwningText} for each character of `characters` at once: the
+ * first family of `font`'s list that draws all of them, when each family
+ * before it draws none of them. 'mixed' when an earlier family draws only
+ * some: ownership then depends on the character. Null when no family draws any
+ * of them; undefined when the realm cannot judge. The characters must be
+ * clusters of their own in this order, none of them a blank.
+ */
+export function fontFamilyOwningEach(
+  context: CanvasFontBoxProbeContext,
+  font: string,
+  characters: string,
+  judgeable?: boolean,
+): OwningFamily | null | 'mixed' | undefined {
+  return owningFamily(context, font, characters, 'mixed', judgeable);
 }
 
 /**
@@ -421,20 +435,38 @@ export function fontFamilyOwningAscii(
  * system fallback paints it, or the text needs several faces); undefined when
  * the realm cannot judge (sentinels not working, a malformed list). The same
  * proof is used for every family; no face is singled out.
+ *
+ * `judgeable` is a {@link sentinelsWork} the caller already asked for the
+ * faces the realm has now; absent, it is asked here.
  */
 export function fontFamilyOwningText(
   context: CanvasFontBoxProbeContext,
   font: string,
   text: string,
+  judgeable?: boolean,
 ): OwningFamily | null | undefined {
-  const split = /^(.*?\d*\.?\d+px\s+)(.+)$/su.exec(font);
-  if (!split) return undefined;
-  const entries = parseFamilyList(split[2]!);
-  if (!entries || entries.length === 0) return undefined;
-  for (const [index, entry] of entries.entries()) {
-    const draws = fontDrawsText(context, `${split[1]}${entry.text}`, text);
-    if (draws === undefined) return undefined;
-    if (draws) return owningEntry(entries, index, split[1]!);
-  }
-  return null;
+  return owningFamily(context, font, text, null, judgeable);
+}
+
+/** The first entry of `font`'s list that draws `text` whole. An entry that
+ * draws part of it ends the walk with `partial`, or is passed over for null. */
+function owningFamily<P extends 'mixed' | null>(
+  context: CanvasFontBoxProbeContext, font: string, text: string, partial: P, judgeable?: boolean,
+): OwningFamily | null | P | undefined {
+  const split = /^((.*?)\d*\.?\d+px\s+)(.+)$/su.exec(font);
+  const entries = split && parseFamilyList(split[3]!);
+  if (!split || !entries || entries.length === 0) return undefined;
+  if (!text) return owningEntry(entries, 0, split[1]!);
+  if (!(judgeable ?? sentinelsWork(context))) return undefined;
+  const prefix = `${split[2]}${DRAWN_PROBE_PX}px `;
+  return withProbeTextState(context, () => {
+    const share = drawnShares(context, prefix, text, partial === null);
+    for (const [index, entry] of entries.entries()) {
+      const drawn = share(entry.text);
+      if (drawn === undefined) return undefined;
+      if (drawn === 'some' && partial) return partial;
+      if (drawn === 'all') return owningEntry(entries, index, split[1]!);
+    }
+    return null;
+  });
 }

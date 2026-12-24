@@ -12,8 +12,10 @@ import type { Presentation } from './types';
 // sentinel. A presentation's renders ask once while the realm's font faces are
 // unchanged; the count, not the time, is checked here.
 
-function realm(faces: { status: string }[]) {
-  const count = { sentinel: 0 };
+/** `lacks`: whether an installed family has no glyph for a character.
+ *  `sentinels` false: a realm where they never load, such as a Node canvas. */
+function realm(faces: { status: string }[], lacks = (_family: string, _character: string) => false, sentinels = true) {
+  const count = { sentinel: 0, checks: 0 };
   const canvas = (): unknown => {
     let font = '10px serif';
     const measureText = (text: string) => {
@@ -21,9 +23,12 @@ function realm(faces: { status: string }[]) {
       const families = (parseFamilyList(font.slice(font.indexOf('px ') + 3)) ?? []).map((entry) => entry.name);
       const last = SENTINELS.find((sentinel) => sentinel.family === families.at(-1));
       if (last && families.length > 1) count.sentinel += 1;
-      // Every family but a sentinel is installed and draws everything.
-      const lead = families.length === 1 ? last : undefined;
-      const width = [...text].length * (lead ? lead.advance / SENTINEL_UPM : 0.5) * size;
+      if (last && families.length === 1 && text === 'A') count.checks += 1;
+      // Every family but a sentinel is installed.
+      const missing = [...text].filter((character) =>
+        families.every((family) => family === last?.family || lacks(family, character))).length;
+      const lead = sentinels && missing > 0 ? last : undefined;
+      const width = (missing * (lead ? lead.advance / SENTINEL_UPM : 0.5) + ([...text].length - missing) * 0.5) * size;
       return {
         width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
         actualBoundingBoxAscent: (lead ? lead.inkUp / SENTINEL_UPM : 0.7) * size,
@@ -53,15 +58,25 @@ function realm(faces: { status: string }[]) {
   return { canvas, count };
 }
 
-let pres: Presentation;
-beforeAll(() => {
-  initSync({ module: readFileSync(new URL('./wasm/pptx_parser_bg.wasm', import.meta.url)) });
-  const archive = new PptxArchive(deck(textBox(para(run('Several words of Latin text')))));
+function parse(text: string): Presentation {
+  const archive = new PptxArchive(deck(textBox(para(run(text)))));
   try {
-    pres = JSON.parse(new TextDecoder().decode(archive.parse())) as Presentation;
+    return JSON.parse(new TextDecoder().decode(archive.parse())) as Presentation;
   } finally {
     archive.free();
   }
+}
+
+function renderOnce(canvas: () => unknown, pres: Presentation, symbolFaces?: ReturnType<typeof createSymbolFaceOracleCache>) {
+  return renderSlideWithEmbeddedFonts(canvas() as HTMLCanvasElement, pres.slides[0]!, pres.slideWidth, pres.slideHeight, {
+    width: 320, dpr: 1, majorFont: pres.majorFont, minorFont: pres.minorFont, ...(symbolFaces ? { symbolFaces } : {}),
+  } as never);
+}
+
+let pres: Presentation;
+beforeAll(() => {
+  initSync({ module: readFileSync(new URL('./wasm/pptx_parser_bg.wasm', import.meta.url)) });
+  pres = parse('Several words of Latin text');
 });
 
 describe('line faces across slide renders', () => {
@@ -70,9 +85,7 @@ describe('line faces across slide renders', () => {
     const { canvas, count } = realm(faces);
     const render = async (symbolFaces?: ReturnType<typeof createSymbolFaceOracleCache>) => {
       const before = count.sentinel;
-      await renderSlideWithEmbeddedFonts(canvas() as HTMLCanvasElement, pres.slides[0]!, pres.slideWidth, pres.slideHeight, {
-        width: 320, dpr: 1, majorFont: pres.majorFont, minorFont: pres.minorFont, ...(symbolFaces ? { symbolFaces } : {}),
-      } as never);
+      await renderOnce(canvas, pres, symbolFaces);
       return count.sentinel - before;
     };
     const once = await render();
@@ -87,5 +100,37 @@ describe('line faces across slide renders', () => {
     expect(await render(createSymbolFaceOracleCache())).toBe(once);
     cache.dispose();
     expect(await render(cache)).toBe(once);
+  });
+
+  it('are proven for the East Asian letters of a run together', async () => {
+    const letters = (count: number) => String.fromCodePoint(...Array.from({ length: count }, (_, index) => 0x4e00 + 7 * index));
+    const asked = async (text: string, lacks?: (family: string, character: string) => boolean) => {
+      const { canvas, count } = realm([], lacks);
+      await renderOnce(canvas, parse(text), createSymbolFaceOracleCache());
+      return count.sentinel;
+    };
+    const few = await asked(letters(3));
+    expect(few).toBeGreaterThan(0);
+    expect(await asked(letters(200))).toBe(few);
+    // A face that lacks one of them is asked about parts of the run, not
+    // about every letter.
+    const rare = letters(200)[137]!;
+    let first: string | undefined;
+    const lacking = await asked(letters(200), (family, character) => character === rare && family === (first ??= family));
+    expect(lacking).toBeGreaterThan(few);
+    expect(lacking).toBeLessThan(200);
+  });
+
+  it('are not asked again where the sentinels do not load', async () => {
+    const { canvas, count } = realm([], undefined, false);
+    const cache = createSymbolFaceOracleCache();
+    const deckOf = parse('Several words of Latin text \u4e00\u4e8c\u4e09');
+    await renderOnce(canvas, deckOf, cache);
+    // The symbol verdicts ask for themselves.
+    expect(count.checks).toBeLessThanOrEqual(2);
+    const before = count.checks;
+    await renderOnce(canvas, deckOf, cache);
+    expect(count.checks).toBe(before);
+    expect(count.sentinel).toBe(0);
   });
 });
