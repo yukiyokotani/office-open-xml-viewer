@@ -514,6 +514,7 @@ fn emu(pt: f64) -> u32 {
 }
 
 /// Text properties of a chart element style.
+#[derive(Default)]
 struct TextFont {
     size: Option<i32>,
     bold: Option<bool>,
@@ -591,6 +592,7 @@ impl Reader<'_> {
                 // LibreOffice leaves out the colour of a black line.
                 get(chain, "graphic:svg:stroke-color")
                     .and_then(hex_color)
+                    .or_else(|| stroke.map(|_| "000000".to_string()))
                     .map(|colour| with_opacity(colour, get(chain, "graphic:svg:stroke-opacity")))
             },
             line_hidden: stroke == Some("none"),
@@ -1629,6 +1631,8 @@ impl Reader<'_> {
             let trendlines: Vec<ooxml_common::chart::ChartTrendline> = node
                 .children()
                 .filter(|n| xml::is(*n, NS_CHART, "regression-curve"))
+                // LibreOffice draws none for bubbles, though it keeps them.
+                .filter(|_| kind != "bubble")
                 .filter_map(|curve| {
                     let chain = self.chain(curve);
                     let kind = match get(&chain, "chart:chart:regression-type")? {
@@ -1641,7 +1645,33 @@ impl Reader<'_> {
                         _ => return None,
                     };
                     let paint = self.paint(&chain);
-                    let mut value = serde_json::json!({ "trendlineType": kind });
+                    let label = curve.children().find(|n| xml::is(*n, NS_CHART, "equation"));
+                    let equation = |name: &str| {
+                        label.and_then(|n| n.attribute((NS_CHART, name))) == Some("true")
+                    };
+                    let font = label.map(|n| self.font(&self.chain(n))).unwrap_or_default();
+                    let extended = |side: &str| {
+                        get(
+                            &chain,
+                            &format!("chart:loext:regression-extrapolate-{side}"),
+                        )
+                        .and_then(|v| v.parse::<f64>().ok())
+                    };
+                    let mut value = serde_json::json!({
+                        "trendlineType": kind,
+                        "forward": extended("forward"),
+                        "backward": extended("backward"),
+                        "dispEq": equation("display-equation").then_some(true),
+                        "dispRSqr": equation("display-r-square").then_some(true),
+                        "labelFontSizeHpt": font.size,
+                        "labelFontBold": font.bold,
+                        "labelFontColor": font.color,
+                        "labelFontFace": font.face,
+                        "lineColor": paint.line,
+                        "lineWidthEmu": paint.line_width,
+                        "lineDash": paint.dash,
+                        "lineHidden": paint.line_hidden.then_some(true),
+                    });
                     if let Some(order) = get(&chain, "chart:chart:regression-max-degree")
                         .or_else(|| get(&chain, "chart:loext:regression-max-degree"))
                         .and_then(|v| v.trim().parse::<u32>().ok())
@@ -1654,11 +1684,7 @@ impl Reader<'_> {
                     {
                         value["period"] = period.into();
                     }
-                    let mut trend: ooxml_common::chart::ChartTrendline =
-                        serde_json::from_value(value).ok()?;
-                    let _ = paint;
-                    trend.name = None;
-                    Some(trend)
+                    serde_json::from_value(value).ok()
                 })
                 .collect();
             if !trendlines.is_empty() {
@@ -2332,7 +2358,6 @@ mod tests {
 
     const SALES: &str = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3"/>"##;
 
-
     #[test]
     fn categories_stand_between_the_ticks_from_half_a_category() {
         let between = |origin: &str| {
@@ -2353,14 +2378,12 @@ mod tests {
         assert_eq!(between(""), "midCat");
     }
 
-
     #[test]
     fn a_series_name_without_a_cell_is_read() {
         let series = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3" loext:label-string="&quot;Monthly Revenue&quot;"/>"##;
         let model = plotted(r##"chart:class="chart:bar""##, "", series, "");
         assert_eq!(model.series[0].name, "Monthly Revenue");
     }
-
 
     /// What LibreOffice leaves out: a white chart area, a black line, a
     /// regular title.
@@ -2387,7 +2410,6 @@ mod tests {
         assert_eq!(model.title_font_bold, Some(true));
     }
 
-
     #[test]
     fn axis_labels_stand_outside_the_plot_where_asked() {
         let styles = r##"<style:style style:name="s" style:family="chart"><style:chart-properties chart:axis-label-position="outside-start"/></style:style><style:style style:name="e" style:family="chart"><style:chart-properties chart:axis-label-position="outside-end"/></style:style>"##;
@@ -2403,7 +2425,6 @@ mod tests {
         let second = model.secondary_val_axis.unwrap();
         assert_eq!(second.tick_label_pos.as_deref(), Some("low"));
     }
-
 
     #[test]
     fn a_placed_plot_area_keeps_its_position() {
@@ -2433,7 +2454,6 @@ mod tests {
         assert_eq!(read("", "", ""), None);
     }
 
-
     #[test]
     fn categories_of_several_levels_are_read_from_their_list() {
         let row = |outer: &str, inner: &str| {
@@ -2459,7 +2479,6 @@ mod tests {
             [vec!["x", "y", "x"], vec!["A", "", "B"]]
         );
     }
-
 
     #[test]
     fn error_indicators_become_error_bars() {
@@ -2514,6 +2533,24 @@ mod tests {
         assert_eq!(about.plus, [Some(2.0), Some(0.0)]);
         assert_eq!(about.minus, [Some(0.0), Some(2.0)]);
         assert!(read(r##"chart:error-category="percentage""##).is_none());
+    }
+
+    #[test]
+    fn regression_curves_keep_their_line_and_equation() {
+        let read = |class: &str| {
+            let styles = r##"<style:style style:name="r" style:family="chart"><style:chart-properties chart:regression-type="linear" loext:regression-extrapolate-forward="1"/><style:graphic-properties svg:stroke-width="1pt" svg:stroke-color="#ff0000"/></style:style>"##;
+            let series = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3"><chart:regression-curve chart:style-name="r"><chart:equation chart:display-equation="true" chart:display-r-square="false"/></chart:regression-curve></chart:series>"##;
+            plotted(&format!(r##"chart:class="{class}""##), "", series, styles)
+                .series
+                .remove(0)
+                .trend_lines
+        };
+        let line = read("chart:bar").unwrap().remove(0);
+        assert_eq!(line.line_color.as_deref(), Some("FF0000"));
+        assert_eq!(line.line_width_emu, Some(12_700));
+        assert_eq!((line.disp_eq, line.disp_r_sqr), (Some(true), None));
+        assert_eq!(line.forward, Some(1.0));
+        assert!(read("chart:bubble").is_none());
     }
 
     fn line_series(values: &str, local: &str) -> String {
