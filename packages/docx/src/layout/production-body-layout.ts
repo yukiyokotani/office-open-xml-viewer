@@ -342,6 +342,7 @@ function buildMeasureState(
       splitsChangedBorderBox: (state) => state.storyContext?.mainBodyFlow === true
         && state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
       paragraphGapFold: (state) => paragraphGapFoldOf(state.layoutSettings.compat),
+      cellWidowControl: (state) => state.layoutSettings.compat.tableMode15Geometry,
       rotatedTextSizesTable: (state) => state.layoutSettings.compat.rotatedTextSizesTable,
       nestedTablesRepeatHeaderRows: (state) => state.layoutSettings.compat.nestedTableHeaderRows === 'repeat',
       withFieldPage: (state, fieldPageIndex) => ({ ...state, ...repeatedHeaderFieldPage(state, fieldPageIndex) }),

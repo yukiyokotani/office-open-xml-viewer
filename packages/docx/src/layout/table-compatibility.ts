@@ -1383,6 +1383,18 @@ export function wordTableOriginTranslationPt(input: Readonly<{
     - (!input.compat.tableMode15Geometry && input.indentAuthored ? input.firstLeftMarginPt : 0);
 }
 
+export const WORD_CELL_WIDOW_CONTROL = defineCompatibilityRule({
+  id: 'word-cell-widow-control',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'cell-widow-control',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.3.1.44 makes no exception for table cells. Word applies widow control in them from mode 15 on. Before mode 15, and without a compatibility mode, a row that breaks across pages leaves the first line of a cell paragraph alone at the bottom of a page or its last line alone at the top of the next one. Evidence: the Word for Windows PDFs of six documents in mode 14 break rows there; with widow control their pages end one line short. A header row (§17.4.78) keeps the control: in one of 102 documents with tables it would break inside a two-line heading, where Word moves the row as a whole.',
+});
+
 export const WORD_POSITIONED_TABLE_MARGIN_HANG = defineCompatibilityRule({
   id: 'word-positioned-table-margin-hang',
   evidence: {
