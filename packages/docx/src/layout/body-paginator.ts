@@ -4857,13 +4857,14 @@ function* paginateBodyPassSteps(
           && state.footnoteReservePt === 0;
         // WORD_GRID_LINE_CONTENT_FIT_ADMISSION is measured at these edges too.
         const gridLineBodyBottomPt = noteFreeBodyBottom ? activeBlockEndPt(state) : undefined;
-        // WORD_SPACE_AFTER_ABOVE_FOOTNOTES: the space the paragraph keeps
+        // WORD_SPACE_AFTER_ABOVE_FOOTNOTES: the space a paragraph keeps
         // below it, §17.3.1.9 contextualSpacing with the next one applied.
-        const following = input.sequence[entryIndex + 1];
-        const spaceAfterAboveNotesPt = Math.min(block.spaceAfterPt, following?.kind === 'body-block'
-          && following.block.kind === 'paragraph'
-          ? paragraphGapPt(block, following.block, block.spaceAfterPt, 0, paragraphGapFoldOf(compat))
-          : block.spaceAfterPt);
+        const spaceAfterAboveNotesPt = (paragraph: typeof block, atIndex: number): number => {
+          const next = input.sequence[atIndex + 1];
+          return Math.min(paragraph.spaceAfterPt, next?.kind === 'body-block' && next.block.kind === 'paragraph'
+            ? paragraphGapPt(paragraph, next.block, paragraph.spaceAfterPt, 0, paragraphGapFoldOf(compat))
+            : paragraph.spaceAfterPt);
+        };
         // WORD_KEEP_NEXT_SPLIT: the keep set does not fit here, and moves
         // unless this paragraph, its last member that can be cut, is.
         let keepNextCut = false;
@@ -4898,6 +4899,7 @@ function* paginateBodyPassSteps(
           // judged here.
           let terminalFreshExtraPt = 0;
           let terminalCompletes = false;
+          let terminalNoteSpacePt = 0;
           let hasTerminalBlock = false;
           let terminalStartsFreshRegion = false;
           // The box of an upright table the keep set ends with, and the
@@ -5059,6 +5061,9 @@ function* paginateBodyPassSteps(
               // The fragment the selector charges with the grid allowance.
               terminalGridParagraph = keptLead ? following.keptLeadParagraph : following.leadGridParagraph;
               terminalCompletes = keptLead && following.keptLeadCompletes === true;
+              terminalNoteSpacePt = nextBlock.kind === 'paragraph'
+                && (terminalCompletes || following.lineCount === 1)
+                ? spaceAfterAboveNotesPt(nextBlock, nextIndex) : 0;
               terminalWholeParagraphHasPlacements = following.wholeParagraphHasPlacements ?? true;
               terminalLeadExtentPt = keptLead ? followingKeptLeadExtentPt! : followingLeadContentExtentPt;
               terminalFreshExtraPt = (keptLead ? freshKeptLeadExtentPt!
@@ -5086,6 +5091,7 @@ function* paginateBodyPassSteps(
             terminalStartsFreshRegion = endingWithTable.startsFreshRegion;
             terminalFreshExtraPt = 0;
             terminalCompletes = false;
+            terminalNoteSpacePt = 0;
             terminalGridParagraph = undefined;
             terminalUprightEndPt = undefined;
             keepSetReferenceIds.clear();
@@ -5126,12 +5132,16 @@ function* paginateBodyPassSteps(
           if (laterCutEntryIndex !== undefined) awaitCut(entryIndex, laterCutEntryIndex);
           if (
             hasTerminalBlock && !partsPageStart && laterCutEntryIndex === undefined
-            && (!atMostWithinLayoutPrecision(keepSetAdmissionPt, location.availableBounds.heightPt)
+            && (!atMostWithinLayoutPrecision(keepSetAdmissionPt
+              // Below the last line the set holds: footnotes here, or its own.
+              + (state.footnoteReservePt > 0 || keepSetReservePt > 0 ? terminalNoteSpacePt : 0),
+            location.availableBounds.heightPt)
               || keepSetBlockedByDeferral
               // `word-vertical-section-upright-block-table`: the table the
               // keep set ends with starts a fresh region from here.
               || terminalStartsFreshRegion)
-            && atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt, freshPageExtent(state))
+            && atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt
+              + (keepSetReservePt > 0 ? terminalNoteSpacePt : 0), freshPageExtent(state))
           ) {
             keepNextCut = cutsKeptParagraphs && !startsFreshPage
               && !block.keepLines && acquired.fragmentation.kind === 'splittable' && acquired.layout.lines.length > 1;
@@ -5368,7 +5378,7 @@ function* paginateBodyPassSteps(
               keepLines: block.keepLines,
                 widowControl: block.widowControl,
                 authoredSpaceAfterPt: block.spaceAfterPt,
-                noteSpaceAfterPt: spaceAfterAboveNotesPt,
+                noteSpaceAfterPt: spaceAfterAboveNotesPt(block, entryIndex),
                 besideNoteArea: state.footnoteReservePt > 0,
                 ...(gridLineBodyBottomPt === undefined ? {} : { unreservedBodyBottomPt: gridLineBodyBottomPt }),
                 ...(noteFreeBodyBottom ? { noteFreeBodyBottom } : {}),

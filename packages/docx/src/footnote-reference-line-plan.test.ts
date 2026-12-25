@@ -447,6 +447,29 @@ it('moves the closing line with a one-line note that fits only over the space af
   ]);
 });
 
+// 100pt region, a note (separator 10 + one line) on the page: 80pt of body.
+// 'F' (5 lines with the reference) and the kept line take 60, the last
+// paragraph `lines` lines, its space after what is left and 5pt more.
+it.each([
+  { lines: 1, after: 15, contextual: false, moves: true },
+  { lines: 2, after: 5, contextual: false, moves: true },
+  { lines: 1, after: 10, contextual: false, moves: false },
+  { lines: 1, after: 15, contextual: true, moves: false },
+])('moves a kept paragraph with the one whose space after misses above a note ($lines lines, $after pt, contextual $contextual)', ({
+  lines: count, after, contextual, moves,
+}) => {
+  const kept = { ...paragraph(['K']), keepNext: true } as DocParagraph;
+  const same = contextual ? { styleId: 'S', contextualSpacing: true } : {};
+  const last = { ...paragraph(lines('P', count), [], { widowControl: true }), spaceAfter: after, ...same } as DocParagraph;
+  const document = withExactSeparator(model(
+    [paragraph(lines('F', 5), [['1']]), kept, last, { ...paragraph(['Q']), ...same } as DocParagraph],
+    [[paragraph(['N'])]]), 10);
+  document.section.pageHeight = 120;
+  const [first] = pages(render(document));
+  expect(first!.notes).toEqual(['N']);
+  expect(first!.body.slice(1)).toEqual(moves ? [] : ['K', lines('P', count).join(''), ...(contextual ? ['Q'] : [])]);
+});
+
 it('continues a later completing reference of a widow unit under one reserved notice', () => {
   // Reserved separator wire with exact 10pt stories: separator,
   // continuation separator and a 10pt continuation notice. 144pt region:
