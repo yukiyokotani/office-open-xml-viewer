@@ -383,10 +383,11 @@ change; read the next section before upgrading.
   line of a full page. Paragraphs kept together that are longer than a page
   start on a new page and then fill the pages (#3029). The space after the last
   paragraph of a page must fit above the footnotes: in compatibility mode 15
-  above all footnotes of the page, before that only above a footnote of the
-  paragraph itself (#3032). An empty last paragraph of a section stays on the
-  full page and no longer opens a page of its own, also with "keep with next",
-  on a page with a footnote and before odd-page and even-page sections (#3034).
+  above all footnotes of the page, before that only where the last lines of the
+  paragraph, which stay together, refer to a footnote (#3032). An empty last
+  paragraph of a section stays on the full page and no longer opens a page of
+  its own, also with "keep with next", on a page with a footnote and before
+  odd-page and even-page sections (#3034).
 - **Spacing at the top of pages and sections:** a paragraph with inline
   pictures that moves to a new page starts at the top of the page, as text
   does. The space before the first paragraph of a continuous or next-page
@@ -449,9 +450,13 @@ change; read the next section before upgrading.
   on a new page, in all compatibility modes and column layouts (#3029). A
   footnote that continues on the next page ends the text of its page, and a
   page break alone in its paragraph, or a new-page section after a continuous
-  one, starts after the rest of the footnote. Pages with long footnotes that
-  hold pictures or equations no longer exceed the work limit, which kept some
-  documents from opening (#3032).
+  one, starts after the rest of the footnote. Several footnotes of one line or
+  table row that do not fit on the page continue on the next pages instead of
+  running past the page end. They are printed in the order of their references,
+  and a later one waits until the one before it ends. Long footnotes with a
+  page number field no longer keep a document from opening. Pages with long
+  footnotes that hold pictures or equations no longer exceed the work limit,
+  which kept some documents from opening (#3032).
 - **Vertical sections:** upright tables no longer push the following text away,
   and footnotes and endnotes are placed around them (#2361, #2409, #2465,
   #2510, #2515). List labels are drawn like the text of their line: East Asian
