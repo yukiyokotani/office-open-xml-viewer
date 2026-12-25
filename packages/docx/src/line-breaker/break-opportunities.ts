@@ -1258,22 +1258,26 @@ function processTabSegment(
   return;
 }
 
-/** Whether `text`, of `segment`, fits the line once the East Asian mark it ends
- * with hangs. `before` are the pieces of the unit that are not placed yet,
- * `beforePx` wide, `previous` the character before `text` and `rest` the text
- * after it. */
+/** Whether `text`, of `segment`, fits the line once the East Asian mark or the
+ * Latin `.` or `,` it ends with hangs. `before` are the pieces of the unit
+ * that are not placed yet, `beforePx` wide, `previous` the character before
+ * `text` and `rest` the text after it. */
 function fitsWithHangingMark(
   context: BreakOpportunityIteratorContext, segment: LayoutTextSeg, text: string,
   before: ReturnType<typeof measureJoinedTextUnit>['pieces'], beforePx: number, previous: string | undefined, rest: string,
 ): boolean {
   const mark = lastCharacterOf(text);
-  if (!context.overflowPunct || mark === undefined || !isCjkBreakChar(mark.codePointAt(0)!)) return false;
+  const latin = mark === '.' || mark === ',';
+  if (!context.overflowPunct || mark === undefined || !(latin || isCjkBreakChar(mark.codePointAt(0)!))) return false;
   const head = text.slice(0, -mark.length);
   const widthPx = beforePx + (head ? context.strAdvance(segment, head) : 0);
   return markMayHang(context, segment, mark, () => head.length, head ? lastCharacterOf(head) : previous,
     () => rest ? String.fromCodePoint(rest.codePointAt(0)!) : undefined)
     && (fitsLineWidth(context.breakerState.currentWidth + widthPx, context.availW())
-      || recordOnDemandUnit(context, [...before, ...(head ? [{ segment, text: head }] : [])], widthPx));
+      || recordOnDemandUnit(context, [...before, ...(head ? [{ segment, text: head }] : [])], widthPx)
+      // WORD_LATIN_INTERWORD_XAVG_FLOOR: the spaces take what is left.
+      || (latin && before.every((piece) => latinSpacePieceEligible(piece.segment, context.characterGrid))
+        && context.fitLatinSpaces(segment, widthPx)));
 }
 
 /** fitsWithHangingMark for a joined unit (measureJoinedTextUnit), `fitWidth`
@@ -1289,6 +1293,10 @@ function joinedUnitFitsWithHangingMark(
   const text = last.text.replace(/ +$/, '');
   const rest = last.text.length < last.segment.text.length ? last.segment.text.slice(text.length)
     : unit.next !== undefined && 'text' in unit.next ? unit.next.text : '';
+  // WORD_LATIN_INTERWORD_XAVG_FLOOR: not at the paragraph end beside spaces
+  // the rule may narrow, as for a word of one piece.
+  if (unit.next === undefined && !rest && !isCjkBreakChar(text.codePointAt(text.length - 1) ?? 0)
+    && latinSpacesMayNarrow(context, last.segment)) return false;
   return fitsWithHangingMark(context, last.segment, text, unit.pieces.slice(0, -1),
     fitWidth - context.strAdvance(last.segment, text), lastCharacterOf(unit.pieces.at(-2)!.text), rest);
 }
