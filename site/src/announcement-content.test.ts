@@ -486,6 +486,7 @@ describe('v0.92.0 release note', () => {
   it('states the pagination change and keeps measurements on the bundle-size page', () => {
     const text = JSON.stringify(announcement);
     expect(text).toContain('Update stored page numbers and image baselines');
+    expect(text).toContain('a shape with a tiled picture fill is now a `ShapeElement`');
     expect(text).not.toMatch(/\b(?:KB|KiB|MiB)\b|\bgzip\b/);
     expect(text).not.toMatch(/private\/|sample-\d+/i);
     expect(announcement?.sections.flatMap((section) => section.links ?? []).map(({ href }) => href)).toContain('/bundle-size');

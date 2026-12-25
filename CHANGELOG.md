@@ -8,9 +8,9 @@ the corresponding minor release.
 ## 0.92.0 — unreleased
 
 <!-- DRAFT. Covers main up to and including
-d928c2f3efa2adb099a405e3404b1787736c3b72 (#3004). To extend the section, add
-the PRs of `git log --first-parent d928c2f3e..main`. The times and memory under
-Performance were measured at that commit against v0.91.2. The sizes under
+cc8e614 (#3021). To extend the section, add the PRs of
+`git log --first-parent cc8e614..main`. The times and memory under Performance
+were measured at d928c2f3e (#3004) against v0.91.2. The sizes under
 "Download size" must be checked again at the final commit. Before tagging, set
 the date in the heading and remove this comment. -->
 
@@ -20,7 +20,8 @@ stand-alone rendering of EMF and WMF pictures, Word run effects, vertical text
 in Excel shapes, more conditional-format formulas, and chart types that used to
 show "Unsupported chart". Fallbacks for missing fonts are chosen from the font
 data in the document. Word line breaking, line height, page ends and vertical
-text, and the axes, legends and labels of charts, follow Office in more cases.
+text, equations, the text and fills of slides, and the axes, legends and labels
+of charts follow Office in more cases.
 More DOC, XLS and PPT files open. It also contains the fixes of 0.91.1 and
 0.91.2. Most applications need no code change; read the next section before
 upgrading.
@@ -35,8 +36,15 @@ upgrading.
   its lines between words, at spaces and after dashes, and no longer between
   any two syllables, unless `w:wordWrap` is off (#2943).
 - **Chart images:** most charts change in some detail, such as axis ranges and
-  steps, legend and label positions, automatic colours or title places. Update
+  steps, legend and label positions, automatic colours or title places, and
+  some charts without a title text now show an automatic title (#3018). Update
   image baselines that contain charts.
+- **Slides:** text in preset shapes, text shrunk by autofit, two-colour
+  gradients, tiled pictures and links change in many presentations. Update
+  image baselines that contain slides. In the model, a shape whose picture fill
+  is tiled or states no fill mode is now a `ShapeElement` with an image fill,
+  and no longer a `PictureElement`. A slide that hides the background graphics
+  no longer lists the shapes of its layout (#3010).
 - **Word final view:** without `showTrackedChanges`, a deleted paragraph mark
   now joins its paragraph with the next one, and deleted table rows and section
   breaks are gone. They used to leave empty lines, list numbers and blank rows.
@@ -44,7 +52,11 @@ upgrading.
   Footnotes and endnotes take the number format, start and restart of the
   section that remains, and locations that the library reports, such as those
   of text runs, headings, comments and changes, still refer to the paragraphs
-  of `document` (#3000).
+  of `document` (#3000, #3006).
+- **Style separators in Word:** in the body text, a paragraph that ends in a
+  style separator and the paragraph after it are now one paragraph, also in
+  `document`, so later paragraphs have a lower index. `getOutline()` and
+  Markdown still keep each heading (#3020).
 - **Lines without `c:smooth`:** a line or scatter series that leaves the
   element out is drawn as a curve, as in Office, and has `smooth: true` in the
   model. Files saved by Office 2007 and series with `c:smooth val="0"` keep
@@ -236,9 +248,13 @@ upgrading.
 - **Word layout:** tables without fields, notes or anchors are laid out once
   when the pages of a document need several passes, table layouts are copied
   less often, and European and Cyrillic text is segmented faster. Thanks to
-  @azarenkovg for these contributions (#2670, #2671, #2672, #2703, #2704).
-  Very long words and unbroken chains of text no longer take time that grows
-  with the square of their length (#2665, #2681, #2738).
+  @azarenkovg for these contributions (#2670, #2671, #2672, #2703, #2704). Very
+  long words and unbroken chains of text no longer take time that grows with
+  the square of their length (#2665, #2681, #2738). Equal equations of a
+  document are converted and drawn once, so a document that repeats its
+  equations opens faster. A document with hundreds of different equations can
+  open later than before, because the pictures of its equations are larger
+  (#3017).
 - **Vertical text in Word:** the characters of vertical text are measured once
   per font and format instead of for every line and table that is tried, in
   browsers and in Node (#2973, #2979). A generated document of about 100
@@ -279,16 +295,22 @@ upgrading.
 
 - **Documents that did not open:** a document with a "next column" section
   followed by a continuous section on the same page opens; it used to fail with
-  a `RangeError` (#2967).
+  a `RangeError` (#2967). A tracked deletion that holds an inline drawing, or a
+  text box in a footnote or endnote, no longer stops a document from opening
+  (#3006). The same is true of a table that lies over the footnotes of the next
+  column, and of a table row whose footnotes fit on no page (#3013).
 - **Line breaking:** the characters that cannot start or end a line follow
   tables per East Asian language and also apply across spaces (#2669). No line
   breaks beside a no-break space or another no-break character (#2663, #2681).
-  Breaks at hyphens and dashes depend on the compatibility settings (#2675).
-  A change of colour, highlight or underline inside a word no longer affects
+  Breaks at hyphens and dashes depend on the compatibility settings (#2675). A
+  change of colour, highlight or underline inside a word no longer affects
   breaks, kerning or justification (#2679), and no break is taken beside a
   curly quotation mark or before an ellipsis inside a word (#2570). A word of
   several runs that is wider than the line is broken instead of running past
   the margin (#2664), and very long condensed words no longer fail (#2662).
+  Long URLs break only after hyphens, as other text does, and no longer after
+  `/`, `?` or `&` (#3015). A `w:br` that stands directly in a paragraph, as
+  some programs write it, breaks the line (#3015, #3020).
 - **Fitting text to the line:** which spaces and full-width marks give way for
   the last word of a line, and in which order, follows the compatibility mode,
   the alignment, `w:kern` and the default East Asian font (#2557, #2629, #2724,
@@ -317,7 +339,12 @@ upgrading.
   not describe are measured (#2776, #2788). Lines that mix Arabic, Hebrew, Thai
   or Devanagari with other scripts are measured with the fonts that draw them
   (#2523, #2526). Text with ideographic spaces keeps its line height in Chrome
-  159 (#2858).
+  159 (#2858). Lines in fonts that the page or a font source loads are measured
+  more exactly, so that a full page does not lose its last line to rounding
+  (#3014). A `w:line` value with decimals is read. A line multiple such as 1.5
+  no longer multiplies the height of an inline chart, and lines that hold only
+  a thin drawing group keep their height (#3015). The line of an equation takes
+  its height from the equation and its math font, as in Word (#3008).
 - **Character grid:** the cells of `snapToChars` and balanced `linesAndChars`
   grids take Word's widths, also in text boxes (#2830, #2845, #2915) and with
   web fonts that are loaded in parts (#2980).
@@ -333,7 +360,10 @@ upgrading.
   pages instead of moving whole with the paragraphs before it (#2949). In a
   document without a default paragraph style, as some programs generate them, a
   single line of a paragraph can stand alone at the end or start of a page, as
-  in Word (#2983).
+  in Word (#2983). An outline level alone no longer keeps a paragraph with the
+  next one (#3015). An empty paragraph at the end of a document no longer opens
+  an extra page where Word has none, and a floating object after the last page
+  break of a paragraph stays on the page before the break (#3020).
 - **Pagination:** blank pages before odd-page and even-page sections follow the
   displayed page numbers (#2658). A paragraph with only a page break, or with
   spaces before one, takes the line it needs (#2617, #2661), and a paragraph
@@ -348,7 +378,9 @@ upgrading.
   no longer fail to lay out (#2500, #2504, #2605, #2608, #2614, #2615, #2640,
   #2644, #2723, #2802, #2820, #2838, #2847, #2852, #2894, #2914, #2920). Header
   rows of a nested table are not repeated (#2611), and a repeated header row
-  keeps the page number of its first page (#2606).
+  keeps the page number of its first page (#2606). Before compatibility mode
+  15, a single line of a paragraph can stand alone where a table row is
+  divided, except in header rows (#3020).
 - **Table widths and cells:** grid columns without a width take the width the
   table leaves (#2559), a table wider than the text keeps its width (#2863),
   and AutoFit columns measure tabs, indents, lists and marks beside words
@@ -357,37 +389,55 @@ upgrading.
   ask for it with `w:allowSpaceOfSameStyleInTable` keep the space between
   paragraphs of one style in cells (#2948). Rotated cells take Word's row and
   column sizes and keep their pictures upright (#2685, #2746, #2770, #2772).
+  The minimum height of a row applies inside its cell margins, so rows with
+  such margins are higher. Before compatibility mode 15, a table whose cells
+  state a start margin hangs into the page margin as it does with a left margin
+  (#3013).
 - **Pictures and floating objects:** lines beside square-wrapped pictures and
   below floating tables, floating tables that must not overlap, and body text
   beside positioned tables in headers and footers are placed as in Word (#2687,
   #2688, #2690, #2761, #2780, #2857). Where a picture has text on both sides,
   the left part of a justified line stays in its own space; it could run under
-  the picture (#3002).
+  the picture (#3002). Before compatibility mode 15, positioned tables hang
+  into the margin by one cell margin, and empty paragraphs beside them stand
+  where Word puts them (#3020, #3021). A VML shape whose `w10:wrap` names no
+  type no longer pushes the text aside (#3015).
 - **Footnotes:** footnotes in rows and lines below tall headers paginate
   without failing (#2651, #2652, #2723), and a `w:keepLines` paragraph with
   several footnotes in columns lays out (#2654). Columns above a continuous
   section are balanced by their own text on pages with footnotes, so they no
-  longer come out uneven (#2968).
+  longer come out uneven (#2968). A footnote paragraph that continues on the
+  next page leaves at least two lines on each page unless its widow control is
+  off (#3013).
 - **Vertical sections:** upright tables no longer push the following text away,
   and footnotes and endnotes are placed around them (#2361, #2409, #2465,
   #2510, #2515). List labels are drawn like the text of their line: East Asian
   labels stand upright, other labels and symbol-font text are turned and
   centred, and a larger label widens its line (#2965, #2970). Embedded fonts
   use their vertical glyphs in Firefox (#2517).
-- **Text boxes and ruby:** text boxes with `wrap="none"` are not wrapped at
-  the box (#2599), and insets start inside an outline that is not painted
-  (#2856). `rightVertical` ruby is set as a column to the right of the base,
-  with Word's width (#2452, #2508, #2514, #2745).
+- **Text boxes and ruby:** text boxes with `wrap="none"` are not wrapped at the
+  box (#2599), and insets start inside an outline that is not painted (#2856).
+  `rightVertical` ruby is set as a column to the right of the base, with Word's
+  width (#2452, #2508, #2514, #2745). The total number of pages in a text box
+  of a header or footer is shown; it used to be 1 (#3015).
 - **Right-to-left text:** the digits and symbols of `w:rtl` runs are ordered as
   in Word (#2866), a space at the end of a line stands where Word puts it
   (#2939), and `w:rtl` and `w:cs` runs take their size from `w:szCs` (#2860).
   Arabic, Syriac and N'Ko text with character spacing is painted at the
   positions it was laid out with (#1981, #2698).
-- **Styles, lists and frames:** the style named Normal applies when no style
-  is marked as default (#2567). List levels are found by their declared level
+- **Styles, lists and frames:** the style named Normal applies when no style is
+  marked as default (#2567). List levels are found by their declared level
   (#2633, #2638), a level's frame applies (#2637) and a hidden list number is
   not drawn (#2647, #2648). A style that resets a frame removes it (#2618,
-  #2626). The space of a paragraph border set to `none` is kept (#2655).
+  #2626). The space of a paragraph border set to `none` is kept (#2655). A list
+  level without indents no longer gets an invented one (#3015). Lists that
+  refer to a numbering style (`w:numStyleLink`) show their numbers. Where both
+  a style and its list level state indents, the indents of the style that
+  selects the list, and of styles based on it, apply, but those of the styles
+  it is based on do not (#3020). A style that switches numbering off keeps its
+  own indents (#3021).
+- **Style separators:** a heading and the text behind its style separator stand
+  on one line, as in Word. They used to be two paragraphs (#3020, #3021).
 - **Paragraph ids:** `paragraphId` is present again for documents saved by
   Word; it was missing since 0.75.0. Thanks to @jamestkelly (#2697, #2699).
 - **Comments and search:** `goToComment` waits for the layout while a document
@@ -403,12 +453,21 @@ upgrading.
 
 - **Excel numbers:** General sections with literal text are shortened to the
   column, and numbers under the text format show as General (#2604), aligned to
-  the left (#2742). `#` marks are centred in the cell and no longer disappear
-  when the page is zoomed out (#2613, #2639, #2742).
+  the left (#2742). The space that a number format reserves with `_`, as
+  accounting formats do, is as wide as the character it names, also for text
+  (#3012). `#` marks are centred in the cell and no longer disappear when the
+  page is zoomed out (#2613, #2639, #2742).
 - **Excel cells:** indents take three spaces of the default font and also apply
   to right-aligned cells, "Shrink to fit" is corrected, percentile thresholds
   interpolate, and data bars take Excel's gradient (#2742). A merged cell keeps
-  its icon when its first cell is scrolled out of view (#2604).
+  its icon when its first cell is scrolled out of view (#2604). Double borders
+  are sharp, underlines and strikes are at least one device pixel wide, and
+  superscripts and subscripts stand at the height Excel gives them (#3012).
+- **Excel conditional formats:** each icon set is drawn with its own shapes,
+  such as flags, symbols, ratings and quarters; most sets used to be discs or
+  triangles. Data bars and icon sets that hide the value of the cell do so,
+  also in XLS and ODS files. A conditional format can remove a border of the
+  cell (#3012).
 - **Excel character escapes:** `_xHHHH_` escapes such as `_x000D_`, which some
   programs write into cell texts, are read as the characters they stand for
   instead of being shown. This also applies to comments, names, number formats
@@ -423,13 +482,35 @@ upgrading.
   (#2646), and symbol characters in a slicer header use the header's size and
   weight (#2522).
 - **PowerPoint text:** a shape filled with a picture keeps its text, also in
-  the MCP server's slide structure and search (#2619, #2624). Text in a custom
-  shape is laid out in the shape's text rectangle, and the text rectangle
-  follows a flipped shape (#2634, #2645). Lines in web fonts that are split
-  into Unicode ranges take their position from the font, and the character
-  spacing of one run no longer spreads to the text after it (#2945).
+  the MCP server's slide structure and search (#2619, #2624). Text in custom
+  and preset shapes is laid out in the text rectangle of the shape, which
+  follows a flipped shape (#2634, #2645, #3010). Lines in web fonts that are
+  split into Unicode ranges take their position from the font, and the
+  character spacing of one run no longer spreads to the text after it (#2945).
+  Text shrunk by autofit takes whole point sizes and the reduced line spacing
+  of PowerPoint. Titles and subtitles of title slides inherit their anchor and
+  insets from the master, the insets of vertical text stay on the sides of the
+  shape, and a tab in a hanging paragraph first stops at the left margin
+  (#3010).
+- **PowerPoint fills, pictures and links:** tiled picture fills repeat instead
+  of being stretched. Gradients of two opaque colours blend as in PowerPoint,
+  and strongly saturated theme colours, such as those of the Office 2007 theme,
+  are corrected. A picture in a placeholder keeps the shape, outline and
+  effects of the layout. Links take the link colour of the theme unless the
+  file asks for the colour of the text. A slide that hides the background
+  graphics also hides the shapes of its layout (#3010).
+- **Equations in Word, PowerPoint and Excel:** tall brackets, braces, long bars
+  and arrows are drawn without gaps or excess length. Each part takes its own
+  size and colour; the whole equation used to have one size and the colour of
+  its first coloured part. Skewed and linear fractions, separators, accents,
+  limits, matrices and equation arrays follow the properties in the file and
+  the spacing of the math font, and text inside an equation keeps its spaces
+  and hyphens (#3008).
 - **PowerPoint equations:** rendering one slide with different `math` options
-  no longer mixes their results (#2882).
+  no longer mixes their results (#2882). A display equation is no longer
+  followed by an empty line, also in Excel shapes, and a tall equation no
+  longer crosses the next line. An equation breaks at its manual breaks
+  (#3008).
 - **Combining characters:** in PowerPoint and Excel shapes, a combining mark or
   emoji sequence split over several runs is no longer broken apart (#2534,
   #2598).
@@ -457,16 +538,37 @@ upgrading.
   of small legends no longer overlap (#2631, #2632, #2643). Charts whose series
   share one category axis list them in the order of the file, also with a
   second value axis (#2947). Trendlines are listed after all series, and a
-  deleted legend entry removes the right one (#2996).
+  deleted legend entry removes the right one (#2996). The legend shows the
+  marker symbol that the chart gives a series automatically (#3012).
 - **Titles:** a title over a filled frame keeps its text colour, and frames
   stay clear of their text (#2691, #2711). The value axis title of horizontal
-  bars is placed on the right axis (#2790).
+  bars is placed on the right axis (#2790). Titles of surface charts, 3-D
+  charts and chart extensions stand where Office puts them, and long titles of
+  chart extensions wrap. A title of a chart without a chart style shows its
+  frame (#3012).
+- **Automatic titles:** a title that the file leaves without a text used to be
+  blank. It now shows the name of the only series, or "Chart Title" where there
+  are several series and in chart extensions. A chart without a title element
+  shows the name of its only series if the file sets `c:autoTitleDeleted` to 0.
+  A pie chart counts as a chart of one series, its first. The words "Chart
+  Title" are always English, because the file does not record a language
+  (#3018).
 - **Data labels:** the order and separators of their parts, moved labels,
   percentage formats and scaling commas follow Office (#2758, #2765, #2837,
-  #2890).
+  #2890). Optional digits of a number format (`#` and `?`) are left out in
+  charts where they are not needed: `0.##` shows 1 as "1" and not as "1.00"
+  (#3012, #3018).
 - **Pies, doughnuts and radar charts:** circles, rings, pie-of-pie and
   bar-of-pie plots and radar rings take Office's sizes, and radar charts with
   one or two categories are drawn (#2722, #2798, #2815, #2878).
+- **Chart extensions (`@silurus/ooxml/chart-ex`):** the boxes of a box plot
+  take Office's width, and boxes without categories share one category labelled
+  1. Sunburst rings start with the largest part and have Office's size and
+  hole, and treemap banners have room for their text. Waterfall and funnel
+  points without a category are numbered (#3012). The category labels of a
+  funnel keep their own font (#3008).
+- **Text boxes in charts:** italic text is drawn in italics, and lines wrap as
+  in shapes (#3012).
 - **Lines, ticks and error bars:** gradient and pattern lines are drawn on axes
   and gridlines, and ticks, error bars, up/down bars, the chart outline and
   data-table columns are corrected (#2693, #2712, #2713, #2714, #2716, #2717,
@@ -488,30 +590,53 @@ upgrading.
   mark; `showTrackedChanges` shows it (#2735, #2877, #2905).
 - **DOC:** run effects, floating tables in headers, contour wrapping around
   pictures and groups, inline drawing groups, text boxes without wrapping and
-  paragraph frames without an anchor (#2549, #2575, #2577, #2578, #2580,
-  #2581, #2588, #2565, #2628).
+  paragraph frames without an anchor are drawn (#2549, #2575, #2577, #2578,
+  #2580, #2581, #2588, #2565, #2628). Even pages use mirrored margins where the
+  file asks for them. List paragraphs and numbered headings keep their own
+  spacing, a style that selects a list keeps its indents, and note marks take
+  the size and position that the file gives them (#3009).
 - **DOC and PPT fonts:** the family, pitch and character set that the file
   gives for a font, and in DOC also its PANOSE data and alternate name, select
   the fallback of a missing font, as in DOCX and PPTX files (#2946, #2954).
 - **DOC tables:** paragraphs of one style keep their spacing in table cells
-  when the file asks for it (#2948).
+  when the file asks for it (#2948). Left-aligned tables start where Word puts
+  them; many stood up to a cell margin beside that place (#3009).
 - **XLS charts:** stock charts draw their lines and boxes (#2870), date axes
   are read (#2871), and bubbles are painted (#2928). Number formats, the date
   system, axis direction, category levels, gridlines, series colours, the
   second pair of axes and the stored places of the plot area, legend, title and
   data labels come from the file (#2737, #2752, #2842, #2865, #2868, #2883,
-  #2891, #2899, #2900, #2911).
-- **XLS:** vertical shape text, text linked to a cell, stored pictures of
-  embedded objects, and formulas that refer to several sheets, other workbooks
-  or missing sheets (#2530, #2531, #2541, #2542, #2552, #2555, #2582).
-- **PPT:** background pictures and gradients with their own rectangle,
-  one-bit patterns, and connectors and freeforms written by LibreOffice
-  (#2548, #2554, #2583, #2586, #2587, #2589, #2650).
+  #2891, #2899, #2900, #2911). Titles, labels and the legend show their frames,
+  titles take the font of their text, text boxes are drawn, and an area without
+  a fill stays empty (#3012).
+- **XLS:** vertical shape text, text linked to a cell and the stored pictures
+  of embedded objects are drawn. Workbooks with formulas that refer to several
+  sheets, other workbooks or missing sheets open (#2530, #2531, #2541, #2542,
+  #2552, #2555, #2582).
+- **PPT:** background pictures and gradients with their own rectangle, one-bit
+  patterns, and connectors and freeforms written by LibreOffice are drawn
+  (#2548, #2554, #2583, #2586, #2587, #2589, #2650). Text in shapes linked to
+  the master takes its paragraph levels, subtitles are centred where the master
+  says so, and links take the link colour of the colour scheme (#3010).
 - **OpenDocument charts:** charts that mix columns, lines and areas draw every
   series (#2936, #2937). Pies and rings take LibreOffice's direction, hole size
   and pulled-out slices (#2921, #2930, #2935). Smooth lines set for the whole
   chart are curves, and stepped lines are drawn straight (#2810, #2817). Data
-  labels wrap at LibreOffice's width (#2898).
+  labels wrap at LibreOffice's width (#2898). Error bars and category labels of
+  several levels are drawn, trend lines have their own line, equation and
+  length, and the stored places of the plot area and the axis labels are used.
+  Default fills, outlines and title weight are those of LibreOffice, and
+  literal series names appear in the legend (#3011).
+- **ODT:** whether adjoining paragraph margins add up or the larger one
+  applies, and whether the last margin in a cell, header or footer counts,
+  follows the settings of the file. The gutter is no longer added to the page
+  margin, which already contains it, a page break before a first table leaves
+  no empty page, and embedded bold and italic fonts are used (#3011).
+- **ODP and ODS:** objects that are hidden, or visible on the printer only, are
+  left out. Table rows on slides are as high as their content and fill the
+  frame of the table. Straight lines stored as paths keep their length.
+  Conditional formats whose style has a display name apply, and the members of
+  a group on a sheet are stacked in their order (#3011).
 - **DOC and ODT fonts:** in main mode, served fonts keep their own line height,
   as they do for DOCX files (#2503).
 

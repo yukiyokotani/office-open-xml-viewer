@@ -56,7 +56,7 @@ export const announcements: readonly Announcement[] = [
         title: 'In short',
         kind: 'summary',
         paragraphs: [
-          'Most applications need no code change. Word documents can break lines and pages at other places than in v0.91, and most charts change in some detail.',
+          'Most applications need no code change. Word documents can break lines and pages at other places than in v0.91, and most charts and many slides change in some detail.',
         ],
         bullets: [
           '`DocxDocument.getOutline()` lists the headings of a Word document with their level, text and page.',
@@ -141,6 +141,13 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         ],
       },
       {
+        title: 'Slides and equations',
+        modules: ['PPTX', 'DOCX', 'XLSX'],
+        paragraphs: [
+          'On PowerPoint slides, text stands in the text area of its shape and follows the stored autofit sizes, tiled pictures repeat, two-colour gradients blend as in PowerPoint, and links take the colour of the theme. In all three formats, tall brackets, braces and bars of equations are drawn without gaps, and each part of an equation has its own size and colour.',
+        ],
+      },
+      {
         title: 'Reopening documents and painting sheets',
         modules: ['DOCX', 'XLSX'],
         paragraphs: [
@@ -160,9 +167,10 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
       {
         title: 'Upgrading',
         paragraphs: [
-          'Update stored page numbers and image baselines: Word documents can paginate differently, and most charts change in some detail. Compare the differences with the document in Office.',
+          'Update stored page numbers and image baselines: Word documents can paginate differently, and most charts and many slides change in some detail. Compare the differences with the document in Office.',
           'Korean documents change most of their line breaks. Word documents whose East Asian fonts are missing on the host can get other page counts than in v0.91. Pass `fonts` or install the fonts if a document must keep a certain face.',
           'Without `showTrackedChanges`, a deleted paragraph mark in a Word document joins its paragraph with the next one, and deleted table rows and section breaks are gone. Page numbers, search, the outline and Markdown follow this.',
+          'For code that reads the slide model: a shape with a tiled picture fill is now a `ShapeElement` with an image fill instead of a `PictureElement`.',
           'A Word picture that cannot be decoded leaves its box empty instead of making `renderPage` reject. When the parser worker is lost, a render that needs its pictures rejects in all three formats.',
           'The worker of a destroyed document can stay idle for up to 30 seconds for the next load. Tests that expect it to be gone directly after `destroy()` need to allow for this.',
           '`DocSettings.noLineBreaksBefore` and `noLineBreaksAfter` are deprecated. Use `DocSettings.kinsokuCustomTables`.',
