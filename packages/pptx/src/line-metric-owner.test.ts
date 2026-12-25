@@ -360,3 +360,34 @@ it('keeps the lines of a body with an equation, but for the height of a tall one
   // 1.5 em and the leading of .15 em stand above the baseline instead of .96 em.
   expect(await baselines(1.5)).toEqual([23, 68.4, 97.2]);
 });
+
+it('gives a line the height of its larger equation wherever that stands', () => {
+  const equation = (fontSize: number) => ({ type: 'math', nodes: [], display: false, fontSize }) as never;
+  const baselines = (size: number, arrange: (runs: Paragraph['runs']) => void) => {
+    const paragraphs = [0, 1].map(() => {
+      const para = paragraph('Hg', 'Latin Face');
+      (para.runs[0] as TextRunData).fontSize = size;
+      arrange(para.runs);
+      return para;
+    });
+    const body = {
+      verticalAnchor: 't', paragraphs, defaultFontSize: size, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none', numCol: 1, spcCol: 0,
+    } as unknown as TextBody;
+    const ys: number[] = [];
+    const ctx = new Proxy(realm('Latin Face', '__served', true, [0.75, 0.25]), {
+      get: (target, key) => (key === 'fillText'
+        ? (text: string, _x: number, y: number) => { if (text === 'Hg') ys.push(Math.round(y * 10) / 10); }
+        : target[key as keyof typeof target]),
+    });
+    renderTextBody(ctx, body, 0, 0, 300, 300, 1 / 12700, null, 0, false, false, '#000000', undefined,
+      { themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'] } as never);
+    return ys;
+  };
+  const text = baselines(32, () => {});
+  expect(text).toEqual([28.8, 67.2]);
+  expect(baselines(12, (runs) => runs.push(equation(32)))).toEqual(text);
+  expect(baselines(12, (runs) => runs.unshift(equation(32)))).toEqual(text);
+  // A smaller equation leaves the line to the text.
+  expect(baselines(32, (runs) => runs.unshift(equation(12)))).toEqual(text);
+});

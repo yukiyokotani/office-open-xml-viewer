@@ -420,6 +420,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
   },
   pptx: {
     ...COMMON,
+    'TextRun<type=math>.__continues: missing-in-ts': 'internal channel',
     'TextRun<type=math>.__jc: missing-in-ts': 'internal channel',
     // ---- Intentional: DrawingML line paints ---------------------------------
     // A DrawingML line (`a:ln`, ECMA-376 §20.1.2.2.24) cannot hold a blipFill, so

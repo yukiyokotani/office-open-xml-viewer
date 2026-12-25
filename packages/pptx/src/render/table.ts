@@ -202,18 +202,14 @@ export function renderTableWithLayoutMemo(
   //   §20.1.9.19, `hasTextWarp`): measureOnly lays it out as wrapped flat
   //   text, while paint (renderWarpedText) fits the unwrapped lines into the
   //   warp envelope, so the flat measure is not its extent either. How
-  //   PowerPoint sizes a row for warped cell text is not measured;
-  // - a body holding an equation object (any a14:m run): no PowerPoint
-  //   control covers equations, so such a cell keeps the earlier rule's
-  //   sizing inputs and paint entirely.
+  //   PowerPoint sizes a row for warped cell text is not measured.
   const authoredRowsTotalEmu = el.rows.reduce((sum, row) => sum + row.height, 0);
   const frameHasSlack = el.height > authoredRowsTotalEmu;
   const keepsEarlierRule = (body: TextBody): boolean =>
     producerFixedRows
     || !isHorizontalCellVert(body.vert)
     || ((body.numCol ?? 1) > 1 && rc.tableCellTextColumns !== 'single')
-    || (body.textWarp != null && hasTextWarp(body.textWarp.preset))
-    || body.paragraphs.some((para) => para.runs.some((run) => run.type === 'math'));
+    || (body.textWarp != null && hasTextWarp(body.textWarp.preset));
 
   // Row sizing records the layouts of growth-rule cells for the paint below
   // (tableParagraphLayout).

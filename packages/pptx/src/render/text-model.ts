@@ -93,6 +93,8 @@ export type LayoutSegment = {
     display: boolean;
     /** `m:jc` of the display equation. */
     jc?: string;
+    /** Not the first equation of its `m:oMathPara`. */
+    continues?: boolean;
     width: number;
     ascent: number;
     descent: number;

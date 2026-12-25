@@ -366,9 +366,10 @@ const halves = new WeakMap<object, CanvasImageSource & Size>();
  * picture for each device pixel and axis, whatever it skips between them, so
  * beyond 3x it can miss a whole overline or fraction rule (3 pixels of 64 per
  * em): at 11 px/em the rule came out anywhere from full to absent with its
- * position. Such a picture is halved until 2x at most is left, as a rule then
- * always keeps its share of ink. Engines differ in whether
- * `imageSmoothingQuality` does this (Chromium does, skia-canvas does not).
+ * position. Such a picture is halved until 2x at most is left; from 4 px per em
+ * on, a rule then keeps 49 to 152 % of its share of ink (measured in Node).
+ * Engines differ in whether `imageSmoothingQuality` does this (Chromium does,
+ * skia-canvas does not).
  */
 export function drawMathRaster(
   context: Pick<CanvasRenderingContext2D, 'drawImage'> & {
