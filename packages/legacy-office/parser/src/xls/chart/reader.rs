@@ -1,6 +1,7 @@
 //! Bounded reader for one BIFF8 chart substream (MS-XLS 2.1.7.20.1). It keeps
 //! the records the projection needs in typed form and never interprets
 //! formulas: series content comes from the chart data cache (2.2.3.2).
+use super::super::shapes::txo_content;
 use super::super::{u16_at, u32_at, unsupported, Record};
 use super::checksum;
 use std::collections::BTreeMap;
@@ -16,6 +17,8 @@ mod id {
     pub const BOF: u16 = 0x0809;
     pub const EOF: u16 = 0x000a;
     pub const CONTINUE: u16 = 0x003c;
+    pub const MSO_DRAWING: u16 = 0x00ec;
+    pub const TXO: u16 = 0x01b6;
     pub const CHART: u16 = 0x1002;
     pub const SERIES: u16 = 0x1003;
     pub const DATA_FORMAT: u16 = 0x1006;
@@ -430,6 +433,57 @@ pub(crate) struct LabelText {
     pub position: Option<&'static str>,
     /// DataLabExtContents.rgchSep, `None` for the automatic separator.
     pub separator: Option<String>,
+    pub frame: Option<Format>,
+}
+
+/// A text shape on a chart: its corners in 1/4000 of the chart area
+/// (OfficeArtClientAnchorChart, 2.5.194; Excel writes negative ones for a
+/// shape that begins outside) and its TxO (2.4.329).
+#[derive(Debug, Clone)]
+pub(crate) struct TextBox {
+    pub corners: [i32; 4],
+    /// dxTextLeft, dyTextTop, dxTextRight, dyTextBottom and WrapText of the
+    /// shape (MS-ODRAW 2.3.21), where stated.
+    pub text_properties: [Option<u32>; 5],
+    /// TxO.grbit: hAlignment and vAlignment.
+    pub alignment: u16,
+    pub text: Vec<u16>,
+    /// FormatRun (2.5.132): the first character of a run and its FontIndex.
+    pub runs: Vec<(u16, u16)>,
+}
+
+type ChartShape = ([i32; 4], [Option<u32>; 5]);
+
+/// The place and the text properties of the last shape of an MsoDrawing
+/// record in a chart. Shapes in a group have no client anchor.
+fn chart_shape(mut bytes: &[u8]) -> Option<ChartShape> {
+    let mut corners = None;
+    let mut properties = [None; 5];
+    while bytes.len() >= 8 {
+        let options = u16_at(bytes, 0).ok()?;
+        let kind = u16_at(bytes, 2).ok()?;
+        let length = u32_at(bytes, 4).ok()? as usize;
+        bytes = &bytes[8..];
+        if options & 0xf == 0xf {
+            if kind == 0xf004 {
+                (corners, properties) = (None, [None; 5]);
+            }
+            continue;
+        }
+        let (data, rest) = bytes.split_at(length.min(bytes.len()));
+        if kind == 0xf00b {
+            for property in data.as_chunks::<6>().0.iter().take(options as usize >> 4) {
+                let slot = usize::from(u16_at(property, 0).ok()?).wrapping_sub(0x81);
+                if let Some(slot) = properties.get_mut(slot) {
+                    *slot = u32_at(property, 2).ok();
+                }
+            }
+        } else if kind == 0xf010 && data.len() == 18 {
+            corners = Some([2, 6, 10, 14].map(|at| u32_at(data, at).unwrap_or(0) as i32));
+        }
+        bytes = rest;
+    }
+    Some((corners?, properties))
 }
 
 /// Text.dlp (MS-XLS 2.4.324). 0 is the default of the chart type. 0xA is a
@@ -458,6 +512,14 @@ pub(crate) struct RawChart {
     /// The place of a moved title: CrtLayout12 of its Text.
     pub title_layout: Option<Layout>,
     pub axis_titles: BTreeMap<(usize, u16), String>,
+    /// FontX.iFont of the axis titles, by axis group and ObjectLink like them.
+    pub axis_title_fonts: BTreeMap<(usize, u16), u16>,
+    /// The frames of the chart title, of the axis titles and of the legend.
+    pub title_frame: Option<Format>,
+    pub axis_title_frames: BTreeMap<(usize, u16), Format>,
+    pub legend_frame: Option<Format>,
+    /// The text shapes drawn on the chart.
+    pub text_boxes: Vec<TextBox>,
     /// Data label texts by (series, point), point 0xffff for the whole series
     /// (ObjectLink wLinkObj 4).
     pub label_texts: BTreeMap<(u16, u16), LabelText>,
@@ -512,6 +574,8 @@ struct Block {
     axis: Option<Axis>,
     legend: Option<Legend>,
     font: Option<u16>,
+    /// The Frame of a Text or Legend.
+    frame: Option<Format>,
     /// DefaultText.id when the record precedes this Text.
     default_text: Option<u16>,
 }
@@ -535,6 +599,7 @@ impl Block {
             axis: None,
             legend: None,
             font: None,
+            frame: None,
             default_text: None,
         }
     }
@@ -641,6 +706,7 @@ pub(crate) fn read(
     let mut default_text = None;
     let mut text_position = None;
     let mut text_bytes = 0usize;
+    let mut shape = None;
     let mut index = 1usize;
     while index < records.len() {
         let record = records[index];
@@ -648,6 +714,34 @@ pub(crate) fn read(
         match record.kind {
             id::EOF => return Ok(chart),
             id::BOF => return Err(unsupported("nested BIFF substream inside a chart")),
+            // The client textbox of a shape is a record of its own, without
+            // an anchor, and the TxO follows it.
+            id::MSO_DRAWING => shape = chart_shape(record.data).or(shape),
+            id::TXO => {
+                // A shape that cannot be read does not take the chart along.
+                let content = shape
+                    .take()
+                    .and_then(|shape| Some((shape, txo_content(records, index - 1).ok()?)));
+                if let Some(((corners, text_properties), (text, runs))) = content {
+                    text_bytes = text_bytes.saturating_add(text.len() * 2 + runs.len());
+                    if text_bytes > MAX_TEXT_BYTES {
+                        return Err(crate::rejection::resource("chart text budget exceeded"));
+                    }
+                    // Without the TxOLastRun, which ends the text.
+                    let runs = runs.as_chunks::<8>().0.iter().rev().skip(1).rev();
+                    if !text.is_empty() {
+                        chart.text_boxes.push(TextBox {
+                            corners,
+                            text_properties,
+                            alignment: u16_at(record.data, 0)?,
+                            text,
+                            runs: runs
+                                .map(|run| Ok((u16_at(run, 0)?, u16_at(run, 2)?)))
+                                .collect::<Result<_, String>>()?,
+                        });
+                    }
+                }
+            }
             id::BEGIN => {
                 if stack.len() >= MAX_DEPTH {
                     return Err(crate::rejection::resource(
@@ -1317,6 +1411,9 @@ fn finish_block(
                 Some(parent) if parent.owner == Owner::Chart && chart.chart_format.is_none() => {
                     chart.chart_format = Some(block.format);
                 }
+                Some(parent) if matches!(parent.owner, Owner::Text | Owner::Legend) => {
+                    parent.frame = Some(block.format);
+                }
                 _ => {}
             }
         }
@@ -1374,17 +1471,25 @@ fn finish_block(
                         font: block.font,
                         position: block.label_position,
                         separator: block.label_separator.take(),
+                        frame: block.frame.take(),
                     },
                 );
             }
             if block.text_link == Some(1) {
                 chart.title_font = block.font;
                 chart.title_layout = block.layout;
+                chart.title_frame = block.frame.take();
             }
             if let (Some(link), Some(text)) = (block.text_link, block.text.take()) {
                 match link {
                     1 => chart.title = Some(text),
                     2 | 3 | 7 => {
+                        if let Some(font) = block.font {
+                            chart.axis_title_fonts.insert((axis_parent, link), font);
+                        }
+                        if let Some(frame) = block.frame.take() {
+                            chart.axis_title_frames.insert((axis_parent, link), frame);
+                        }
                         chart.axis_titles.insert((axis_parent, link), text);
                     }
                     _ => {}
@@ -1394,6 +1499,7 @@ fn finish_block(
         Owner::Legend => {
             if let Some(group) = stack.last_mut().and_then(|parent| parent.group.as_mut()) {
                 group.legend = block.legend;
+                chart.legend_frame = block.frame;
             }
         }
         Owner::Axis => {

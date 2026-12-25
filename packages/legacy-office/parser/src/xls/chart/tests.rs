@@ -2499,3 +2499,152 @@ fn a_moved_title_takes_the_place_of_crt_layout12() {
     assert_eq!(title(2, 0, 1), None);
     assert!(title(2, 0, 0).is_some());
 }
+
+/// Two workbook fonts: the first bold and red, the second italic.
+fn two_fonts(index: u16) -> Option<super::super::styles::ChartFont> {
+    Some(super::super::styles::ChartFont {
+        name: format!("Face {index}"),
+        size_twips: 200 + 20 * index,
+        bold: index == 1,
+        italic: index == 2,
+        color: (index == 1).then(|| "#ff0000".into()),
+    })
+}
+
+/// Excel draws the title of an axis in the FontX of its Text, and a title in
+/// the Frame of its Text.
+#[test]
+fn titles_take_the_font_and_the_frame_of_their_text() {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+    let text = |link: u16, font: u16, area: Option<Vec<u8>>| {
+        let mut records = vec![
+            record(0x1025, vec![0; 32]),
+            record(0x1033, vec![]),
+            record(0x1026, u16s(&[font])),
+            record(0x1027, u16s(&[link, 0, 0])),
+            record(0x100d, short_text("Text")),
+        ];
+        if let Some(area) = area {
+            records.extend([
+                record(0x1032, u16s(&[0, 0])),
+                record(0x1033, vec![]),
+                record(0x1007, line_format(0, 0, 10)),
+                record(0x100a, area),
+                record(0x1034, vec![]),
+            ]);
+        }
+        records.push(record(0x1034, vec![]));
+        records
+    };
+    let mut automatic = area_format(1, 10);
+    automatic[8..10].copy_from_slice(&u16s(&[1]));
+    owned.splice(
+        at..at,
+        [
+            text(1, 2, Some(area_format(0, 10))),
+            text(2, 1, None),
+            text(3, 2, Some(automatic)),
+        ]
+        .concat(),
+    );
+    let resources = Palette {
+        global_font: &two_fonts,
+        global_font_count: 2,
+        ..palette()
+    };
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &resources, &|_| None).unwrap();
+    assert_eq!(model.title_font_italic, Some(true));
+    let frame = model.title_style.unwrap();
+    assert_eq!(frame.fill_colors, Some(vec![Some("FF0000".into())]));
+    assert_eq!(frame.line_colors, Some(vec![Some("FF0000".into())]));
+    assert_eq!(model.val_axis_title_font_face.as_deref(), Some("Face 1"));
+    assert_eq!(model.val_axis_title_font_bold, Some(true));
+    assert_eq!(model.val_axis_title_font_size_hpt, Some(1100));
+    assert_eq!(model.val_axis_title_font_color.as_deref(), Some("FF0000"));
+    assert_eq!(model.val_axis_title_style, None);
+    assert_eq!(model.cat_axis_title_font_italic, Some(true));
+    assert_eq!(model.cat_axis_title_font_size_hpt, Some(1200));
+}
+
+/// A series area without a pattern is not painted in the automatic colour.
+#[test]
+fn a_series_without_a_fill_pattern_is_not_filled() {
+    let mut owned = bar_chart(true, None);
+    let at = owned.iter().position(|r| r.0 == 0x100a).unwrap();
+    owned[at].1[8..10].copy_from_slice(&u16s(&[0]));
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &palette(), &|_| None).unwrap();
+    let style = model.series[0].chartex_style.as_ref().unwrap();
+    assert_eq!(style.fill_hidden, Some(true));
+}
+
+/// The text shapes on a chart: an anchor in 1/4000 of the chart area, the text
+/// and its runs, a paragraph for each line.
+#[test]
+fn text_shapes_on_a_chart_are_its_text_boxes() {
+    let mut owned = bar_chart(true, None);
+    let mut anchor = u16s(&[0]);
+    // The left edge is outside of the chart.
+    for value in [-400i32, 1000, 1600, 2000] {
+        anchor.extend(value.to_le_bytes());
+    }
+    // dxTextLeft 0 and WrapText none.
+    let mut properties = u16s(&[0x81, 0, 0, 0x85, 2, 0]);
+    let shape = [
+        art(0xf00a, 0x0ca2, &[0; 8]),
+        art(0xf00b, 0x0023, &std::mem::take(&mut properties)),
+        art(0xf010, 0, &anchor),
+        art(0xf011, 0, &[]),
+    ]
+    .concat();
+    // Centred, at the bottom; nine characters and three runs.
+    let text = u16s(&[2 << 1 | 3 << 4, 0, 0, 0, 0, 9, 24, 0, 0]);
+    let runs = u16s(&[0, 1, 0, 0, 2, 2, 0, 0, 9, 0, 0, 0]);
+    owned.splice(
+        2..2,
+        [
+            record(0x00ec, art(0xf004, 0x000f, &shape)),
+            record(0x005d, vec![0; 26]),
+            record(0x00ec, art(0xf00d, 0, &[])),
+            record(0x01b6, text),
+            record(0x003c, b"\0Ab cd\nefg"[..10].to_vec()),
+            record(0x003c, runs),
+        ],
+    );
+    let resources = Palette {
+        global_font: &two_fonts,
+        global_font_count: 2,
+        ..palette()
+    };
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &resources, &|_| None).unwrap();
+    let boxes = model.chart_text_boxes.unwrap();
+    assert_eq!(boxes.len(), 1);
+    let shape = &boxes[0];
+    assert_eq!(
+        (shape.x, shape.y, shape.w, shape.h),
+        (-0.1, 0.25, 0.5, 0.25)
+    );
+    assert_eq!((shape.l_ins, shape.t_ins), (0, 45_720));
+    assert_eq!(shape.wrap.as_deref(), Some("none"));
+    assert_eq!(shape.vertical_anchor.as_deref(), Some("b"));
+    let lines: Vec<Vec<_>> = shape
+        .paragraphs
+        .iter()
+        .map(|line| {
+            let runs = line.runs.iter();
+            runs.map(|run| (run.text.as_str(), run.italic)).collect()
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            vec![("Ab", Some(false)), (" cd", Some(true))],
+            vec![("efg", Some(true))]
+        ]
+    );
+    assert_eq!(shape.paragraphs[0].align.as_deref(), Some("ctr"));
+    assert_eq!(shape.paragraphs[0].runs[0].color.as_deref(), Some("FF0000"));
+}
