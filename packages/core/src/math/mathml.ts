@@ -15,7 +15,14 @@ type MathLook = Readonly<{ __size?: number; __color?: string }>;
 // parity gate is lifted; they are consumed only at the MathML resource boundary.
 type InternalMathRun = Extract<MathNode, { kind: 'run' }>
   & Readonly<{ __script?: MathScriptVariant; __nor?: boolean }> & MathLook;
-type InternalFraction = Extract<MathNode, { kind: 'fraction' }> & Readonly<{ __skewed?: boolean }>;
+type InternalFraction = Extract<MathNode, { kind: 'fraction' }>
+  & Readonly<{ __skewed?: boolean; __full?: boolean }>;
+/** `__break`: a manual line break before the node (`m:brk`); its value is the
+ *  1-based operator of the first line to align with, 0 for the line's start. */
+type InternalBreak = Readonly<{ __break?: number }>;
+type InternalBox = Extract<MathNode, { kind: 'box' }> & Readonly<{ __operator?: boolean }>;
+type InternalArray = Extract<MathNode, { kind: 'array' }>
+  & Readonly<{ __format?: Readonly<{ columns?: string; gap?: number; line?: number }> }>;
 type InternalDelimiter = Extract<MathNode, { kind: 'delimiter' }>
   & Readonly<{ __sep?: string; __fixed?: boolean }>;
 
@@ -132,8 +139,14 @@ function nodeToMathML(node: MathNode): string {
       const look = lookAttributes(node as MathLook);
       return look ? `<mstyle${look}>${seq(node.items)}</mstyle>` : row(node.items);
     }
-    case 'fraction':
-      return `<mfrac${node.bar === false ? ' linethickness="0"' : ''}${(node as InternalFraction).__skewed ? ' bevelled="true"' : ''}>${row(node.num)}${row(node.den)}</mfrac>`;
+    case 'fraction': {
+      const { __skewed, __full } = node as InternalFraction;
+      // Word keeps the glyphs of a nested display fraction at text size but
+      // stacks them as tightly as in a line of text (docx-024 in its PDF).
+      const part = (nodes: MathNode[]): string =>
+        __full ? `<mstyle scriptlevel="0">${seq(nodes)}</mstyle>` : row(nodes);
+      return `<mfrac${node.bar === false ? ' linethickness="0"' : ''}${__skewed ? ' bevelled="true"' : ''}>${part(node.num)}${part(node.den)}</mfrac>`;
+    }
     case 'sup':
       return `<msup>${row(node.base)}${row(node.sup ?? [])}</msup>`;
     case 'sub':
@@ -178,7 +191,9 @@ function nodeToMathML(node: MathNode): string {
       return `<mmultiscripts>${row(node.base)}<mprescripts/>${row(node.sub)}${row(node.sup)}</mmultiscripts>`;
     case 'box':
       // §22.1.2.13 box: a logical grouping with NO border — a transparent mrow.
-      return row(node.base);
+      // An operator emulator is a binary operator ([MS-OI29500] §22.1.2.80).
+      return (node as InternalBox).__operator
+        ? `<mrow data-mjx-texclass="BIN">${seq(node.base)}</mrow>` : row(node.base);
     case 'borderBox':
       return borderBoxToMathML(node);
   }
@@ -249,21 +264,22 @@ function limitToMathML(node: Extract<MathNode, { kind: 'limit' }>): string {
   return base;
 }
 
-function arrayToMathML(node: Extract<MathNode, { kind: 'array' }>): string {
+function arrayToMathML(node: InternalArray): string {
+  const { columns, gap = 0.3, line } = node.__format ?? {};
   const cols = Math.max(1, ...node.rows.map((r) => r.length));
-  let colalign: string;
-  if (node.align === 'eq') {
-    // alternating right/left so cells align at the relation (& marker)
-    colalign = Array.from({ length: cols }, (_, i) => (i % 2 === 0 ? 'right' : 'left')).join(' ');
-  } else if (node.align === 'left') {
-    colalign = 'left';
-  } else {
-    colalign = 'center';
-  }
+  const eq = node.align === 'eq';
+  // An equation array aligns its rows at every odd `&`: cells alternate
+  // right/left without a gap, and the empty <mi> opening a left cell gives a
+  // relation there its usual space.
+  const colalign = eq
+    ? Array.from({ length: cols }, (_, i) => (i % 2 === 0 ? 'right' : 'left')).join(' ')
+    : columns ?? node.align;
   const rows = node.rows
-    .map((cells) => `<mtr>${cells.map((c) => `<mtd>${seq(c)}</mtd>`).join('')}</mtr>`)
+    .map((cells) => `<mtr>${cells.map((c, i) => `<mtd>${eq && i % 2 ? '<mi></mi>' : ''}${seq(c)}</mtd>`).join('')}</mtr>`)
     .join('');
-  return `<mtable columnalign="${colalign}" rowspacing="0.2em" columnspacing="0.3em">${rows}</mtable>`;
+  // m:baseJc: the row whose baseline continues the equation's (-1 the last).
+  const align = line ? ` align="baseline ${line}"` : '';
+  return `<mtable columnalign="${colalign}"${align} rowspacing="0.2em" columnspacing="${eq ? 0 : gap}em">${rows}</mtable>`;
 }
 
 // Integrals place limits beside the operator; sums/products/etc. place them above/below.
@@ -309,8 +325,48 @@ function delimiterToMathML(node: InternalDelimiter): string {
   return `<mrow>${fence(node.begChar)}${inner}${fence(node.endChar)}</mrow>`;
 }
 
+/** The line break before a node. Word ignores one that does not stand before an
+ *  operator ([MS-OI29500] §22.1.2.15). */
+function breakBefore(node: MathNode): number | undefined {
+  const operator = node.kind === 'run' ? OPERATOR.test(node.text[0] ?? '')
+    : node.kind === 'box' && (node as InternalBox).__operator;
+  return operator ? (node as InternalBreak).__break : undefined;
+}
+
+/** The part of a line before its nth operator, or nothing without one. */
+function beforeOperator(line: MathNode[], n: number): MathNode[] {
+  let count = 0;
+  for (const [index, node] of line.entries()) {
+    if (node.kind === 'box' && (node as InternalBox).__operator && ++count === n) return line.slice(0, index);
+    if (node.kind !== 'run') continue;
+    for (let i = 0; i < node.text.length; i++) {
+      if (OPERATOR.test(node.text[i]) && ++count === n) {
+        return [...line.slice(0, index), { ...node, text: node.text.slice(0, i) }];
+      }
+    }
+  }
+  return [];
+}
+
+/** A display equation with its manual line breaks, one table row per line. */
+function linesToMathML(nodes: MathNode[]): string {
+  const [only] = nodes;
+  if (nodes.length === 1 && only.kind === 'group') {
+    return `<mstyle${lookAttributes(only as MathLook)}>${linesToMathML(only.items)}</mstyle>`;
+  }
+  const starts = nodes.flatMap((node, i) => (i > 0 && breakBefore(node) !== undefined ? [i] : []));
+  if (starts.length === 0) return seq(nodes);
+  const first = nodes.slice(0, starts[0]);
+  const lines = starts.map((start, i) => {
+    const indent = beforeOperator(first, breakBefore(nodes[start])!);
+    return (indent.length ? `<mphantom>${seq(indent)}</mphantom>` : '') + seq(nodes.slice(start, starts[i + 1]));
+  });
+  return `<mtable columnalign="left" displaystyle="true" rowspacing="0.2em">${[seq(first), ...lines]
+    .map((line) => `<mtr><mtd>${line}</mtd></mtr>`).join('')}</mtable>`;
+}
+
 /** Full MathML document string for a formula. `display` selects block vs inline. */
 export function mathToMathML(nodes: MathNode[], display: boolean): string {
   const mode = display ? 'block' : 'inline';
-  return `<math xmlns="http://www.w3.org/1998/Math/MathML" display="${mode}">${seq(nodes)}</math>`;
+  return `<math xmlns="http://www.w3.org/1998/Math/MathML" display="${mode}">${display ? linesToMathML(nodes) : seq(nodes)}</math>`;
 }

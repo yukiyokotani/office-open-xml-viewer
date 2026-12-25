@@ -295,6 +295,44 @@ describe('mathToMathML', () => {
       .toContain('<mrow data-mjx-texclass="OP"><mi>f</mi></mrow><mo>&#x2061;</mo>');
   });
 
+  it('keeps a nested display fraction at text size', () => {
+    const f = (extra: object) => wire({ kind: 'fraction', num: [italic('a')], den: [italic('b')], ...extra });
+    expect(f({ __full: true })).toContain('<mfrac><mstyle scriptlevel="0"><mi>a</mi></mstyle>');
+    expect(f({})).not.toContain('mstyle');
+  });
+
+  it('aligns and spaces matrix columns and places the matrix on a row', () => {
+    const rows = [[[italic('a')], [italic('b')]]];
+    const array = (extra: object) => wire({ kind: 'array', align: 'center', rows, ...extra });
+    expect(array({ __format: { gap: 1.5, columns: 'left right', line: -1 } }))
+      .toContain('<mtable columnalign="left right" align="baseline -1" rowspacing="0.2em" columnspacing="1.5em">');
+    // Alignment points leave no gap; the relation keeps its own space.
+    expect(array({ align: 'eq' })).toContain('columnspacing="0em"><mtr><mtd><mi>a</mi></mtd><mtd><mi></mi><mi>b</mi></mtd>');
+  });
+
+  it('spaces an operator emulator as a binary operator', () => {
+    const box = (extra: object) => wire({ kind: 'box', base: [italic('==')], ...extra });
+    expect(box({ __operator: true })).toContain('<mrow data-mjx-texclass="BIN"><mo>=</mo>');
+    expect(box({})).not.toContain('texclass');
+  });
+
+  it('breaks a display equation before an operator', () => {
+    const lines = (nodes: object[], display = true) => mathToMathML(nodes as MathNode[], display);
+    const first = italic('a+b+c');
+    const split = (ml: string) => ml.split('<mtr>').slice(1);
+    const plain = split(lines([first, italic('+d', { __break: 0 }), italic('=e', { __break: 0 })]));
+    expect(plain).toHaveLength(3);
+    expect(plain[1]).toContain('<mtd><mo>+</mo><mi>d</mi></mtd>');
+    // m:alnAt counts the operators of the first line.
+    expect(split(lines([first, italic('+d', { __break: 2 })]))[1])
+      .toContain('<mtd><mphantom><mi>a</mi><mo>+</mo><mi>b</mi></mphantom><mo>+</mo>');
+    // The equation's own look is one group around it.
+    expect(split(lines([{ kind: 'group', items: [first, italic('+d', { __break: 0 })], __color: 'FF0000' }]))).toHaveLength(2);
+    // Word ignores a break before anything else; text lines hold one line.
+    expect(lines([first, italic('d', { __break: 0 })])).not.toContain('mtable');
+    expect(lines([first, italic('+d', { __break: 0 })], false)).not.toContain('mtable');
+  });
+
   it('states the size and colour of single runs and controls', () => {
     const ml = wire({
       kind: 'group', __size: 0.75, __color: 'currentColor',

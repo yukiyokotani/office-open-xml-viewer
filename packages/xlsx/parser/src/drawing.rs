@@ -12,7 +12,7 @@ use ooxml_common::blip::{
 };
 use ooxml_common::depth::{parse_guarded, DepthGuard};
 use ooxml_common::drawing::{DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
-use ooxml_common::math::{parse_styled_omath, MathLook};
+use ooxml_common::math::{parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::ns::{attr_ns, is_a_ns, is_xdr_ns, relationships};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::theme::ThemeFormatScheme;
@@ -897,13 +897,17 @@ fn math_run_shape(
     display: bool,
     theme_colors: &[String],
 ) -> Option<ShapeTextRun> {
+    let settings = MathSettings {
+        display,
+        ..Default::default()
+    };
     // The `a:rPr` in `m:ctrlPr` is not read: whether Excel draws an object's
     // characters with it has not been compared with Excel. They take the look
     // of the first run.
     let first = om
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "r");
-    let math = parse_styled_omath(om, &|node| {
+    let math = parse_styled_omath(om, settings, &|node| {
         let run = Some(node).filter(|n| n.tag_name().name() == "r");
         run.or(first)
             .map_or_else(MathLook::default, |run| math_look_shape(run, theme_colors))

@@ -103,6 +103,7 @@ fn run(text: String) -> MathNode {
         style: "roman".into(),
         script: None,
         nor: true,
+        line_break: None,
         look: Default::default(),
     }
 }
@@ -420,6 +421,7 @@ impl Reader<'_> {
                 den: next(),
                 bar: None,
                 skewed: false,
+                full: false,
             }),
             'r' => {
                 let first = next();
@@ -494,6 +496,7 @@ impl Reader<'_> {
                 nodes.push(MathNode::Array {
                     rows,
                     align: if has("al") { "left" } else { "center" }.into(),
+                    format: Default::default(),
                 });
             }
             'l' => {
@@ -526,6 +529,7 @@ impl Reader<'_> {
                     nodes.push(MathNode::Array {
                         rows: cells.into_iter().map(|cell| vec![cell]).collect(),
                         align: "center".into(),
+                        format: Default::default(),
                     });
                 }
             }
@@ -590,7 +594,7 @@ pub(super) fn payload(nodes: &[MathNode]) -> usize {
                     + items.iter().map(|item| payload(item)).sum::<usize>()
             }
             MathNode::Radical { index, radicand } => payload(index) + payload(radicand),
-            MathNode::Array { rows, align } => {
+            MathNode::Array { rows, align, .. } => {
                 align.capacity()
                     + rows.capacity() * std::mem::size_of::<Vec<Vec<MathNode>>>()
                     + rows
