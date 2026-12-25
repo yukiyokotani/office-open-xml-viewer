@@ -853,7 +853,7 @@ fn direct_shape(
         matches!(facts.wrapping, 1 | 2) && placed.rotation == 0.0,
     ) {
         for (edge, outline) in clear.iter_mut().zip(outline_clearance(line.width_emu)) {
-            *edge += outline;
+            *edge = edge.saturating_add(outline);
         }
         acquisition.wrap.effect_extent = Some(valid_edges(clear));
     }
