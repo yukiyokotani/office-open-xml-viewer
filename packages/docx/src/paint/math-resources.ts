@@ -22,29 +22,35 @@ export async function prepareMathResources(
   const records: MathLayoutResource[] = [];
   const drawables = new Map<string, CanvasImageSource>();
   const seen = new Set<string>();
+  // Not inside the loop: a closure for each equation doubled the time of a load
+  // on a canvas without a GPU.
+  const draw = async (
+    { nodes, resourceKey, broken }: Pick<MathOccurrence, 'nodes' | 'resourceKey' | 'broken'>,
+    display: boolean,
+  ): Promise<MathLayoutResource> => {
+    const output = await math.mathMLToSvg(mathToMathML(nodes, display));
+    const image = await rasterizeMathSvg(output, '#000000');
+    drawables.set(resourceKey, image.source);
+    const { widthEm, ascentEm, descentEm } = output;
+    const record = { resourceKey, widthEm, ascentEm, descentEm, diagnostics: [] };
+    if (!broken) return record;
+    checkpoint?.();
+    return { ...record, broken: await draw(broken, display) };
+  };
   for (const occurrence of occurrences) {
     if (seen.has(occurrence.resourceKey)) {
       throw new Error(`Duplicate math occurrence: ${occurrence.resourceKey}`);
     }
     seen.add(occurrence.resourceKey);
     checkpoint?.();
-    const draw = async (
-      { nodes, resourceKey }: Pick<MathOccurrence, 'nodes' | 'resourceKey'>,
-    ): Promise<MathLayoutResource> => {
-      const output = await math.mathMLToSvg(mathToMathML(nodes, occurrence.display));
-      const image = await rasterizeMathSvg(output, '#000000');
-      drawables.set(resourceKey, image.source);
-      const { widthEm, ascentEm, descentEm } = output;
-      return { resourceKey, widthEm, ascentEm, descentEm, diagnostics: [] };
-    };
     try {
-      const record = await draw(occurrence);
-      if (occurrence.broken) checkpoint?.();
-      records.push(occurrence.broken ? { ...record, broken: await draw(occurrence.broken) } : record);
+      records.push(await draw(occurrence, occurrence.display));
     } catch {
-      // A cancelled load stops between the two drawings as well.
+      // A cancelled load stops between the drawings as well.
       checkpoint?.();
-      drawables.delete(occurrence.resourceKey);
+      for (let drawing: MathOccurrence['broken'] = occurrence; drawing; drawing = drawing.broken) {
+        drawables.delete(drawing.resourceKey);
+      }
       records.push({
         resourceKey: occurrence.resourceKey,
         widthEm: 0,

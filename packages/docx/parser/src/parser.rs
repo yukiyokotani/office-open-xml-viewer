@@ -10421,6 +10421,8 @@ fn math_run(
 ) -> Option<DocRun> {
     let settings = crate::math::MathSettings {
         display,
+        box_breaks: true,
+        wrap_indent: style_map.math_settings.wrap_indent.or(Some(1440)),
         ..style_map.math_settings
     };
     let look = |node: roxmltree::Node| {

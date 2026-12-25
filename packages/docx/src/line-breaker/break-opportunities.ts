@@ -642,7 +642,8 @@ function processMathSegment(context: BreakOpportunityIteratorContext, seg: Layou
     return;
   }
   const emPx = seg.fontSize * scale;
-  const drawn = render.broken && !fitsLineWidth(render.widthEm * emPx, availW()) ? render.broken : render;
+  let drawn = render;
+  while (drawn.broken && !fitsLineWidth(drawn.widthEm * emPx, availW())) drawn = drawn.broken;
   seg.mathResourceKey = drawn.resourceKey;
   const w = drawn.widthEm * emPx;
   const asc = drawn.ascentEm * emPx;

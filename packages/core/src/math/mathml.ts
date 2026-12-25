@@ -14,9 +14,10 @@ type MathLook = Readonly<{ __size?: number; __color?: string }>;
 // The parser therefore carries ECMA-376 m:scr and the other `__` fields as an internal wire until that API
 // parity gate is lifted; they are consumed only at the MathML resource boundary.
 /** `__break`: a manual line break before the run (`m:brk`); its value is the
- *  1-based operator of the first line to align with, 0 for the line's start. */
+ *  1-based operator of the first line to align with, 0 for the line's start.
+ *  `__indent`: the indent of that line in em, instead. */
 type InternalMathRun = Extract<MathNode, { kind: 'run' }>
-  & Readonly<{ __script?: MathScriptVariant; __nor?: boolean; __break?: number }> & MathLook;
+  & Readonly<{ __script?: MathScriptVariant; __nor?: boolean; __break?: number; __indent?: number }> & MathLook;
 type InternalFraction = Extract<MathNode, { kind: 'fraction' }>
   & Readonly<{ __skewed?: boolean; __full?: boolean }>;
 type InternalBox = Extract<MathNode, { kind: 'box' }> & Readonly<{ __operator?: boolean }>;
@@ -378,7 +379,8 @@ function linesToMathML(nodes: MathNode[]): string {
   const first = nodes.slice(0, starts[0]);
   const lines = starts.map((start, i) => {
     const indent = beforeOperator(first, breakBefore(nodes[start])!);
-    return (indent.length ? `<mphantom>${seq(indent)}</mphantom>` : '') + seq(nodes.slice(start, starts[i + 1]));
+    const { __indent } = nodes[start] as InternalMathRun;
+    return (__indent ? `<mspace width="${__indent}em"/>` : indent.length ? `<mphantom>${seq(indent)}</mphantom>` : '') + seq(nodes.slice(start, starts[i + 1]));
   });
   return `<mtable columnalign="left" displaystyle="true" rowspacing="0.2em">${[seq(first), ...lines]
     .map((line) => `<mtr><mtd>${line}</mtd></mtr>`).join('')}</mtable>`;
