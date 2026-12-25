@@ -179,7 +179,8 @@ and sufficient, no decoration.
   placeholder words, no quoted or copyrighted material.
 - **Minimal XML.** No rsids, no unused styles, no document properties; only
   the parts a consumer needs to open the file without repair. A specimen whose
-  subject depends on the writer's version states it in `docProps/app.xml`.
+  subject depends on the writer states its name and version in
+  `docProps/app.xml`.
 
 ## Where specimens leave the grid on purpose
 

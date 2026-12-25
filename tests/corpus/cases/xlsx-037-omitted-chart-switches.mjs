@@ -14,9 +14,9 @@ const line = (w, rgb) => `<a:ln w="${w}">${rgb ? fill(rgb) : ''}</a:ln>`;
 const HAIR = 3175;
 const BOLD_RULE = 38100;
 
-// The writer's version decides what an omitted CT_Boolean of a chart means: from
-// 14 on, and in a file without a version, Office takes it as on (the default of
-// its `val`); below 14 it is off. Below 14 the same charts would keep their axes,
+// The writer decides what an omitted CT_Boolean of a chart means: Office takes it
+// as on (the default of its `val`), except in a file that names an application of
+// Office and a version below 13. There the same charts would keep their axes,
 // their black negative bar and labels of the value alone.
 const APP = `${XML_DECL}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">`
   + '<Application>Microsoft Excel</Application><AppVersion>16.0300</AppVersion></Properties>';
