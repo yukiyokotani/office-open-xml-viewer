@@ -30,6 +30,7 @@ mod id {
     pub const SERIES_TEXT: u16 = 0x100d;
     pub const FONT: u16 = 0x0031;
     pub const FONT_X: u16 = 0x1026;
+    pub const AL_RUNS: u16 = 0x1050;
     pub const DEFAULT_TEXT: u16 = 0x1024;
     pub const CHART_FORMAT: u16 = 0x1014;
     pub const LEGEND: u16 = 0x1015;
@@ -907,6 +908,17 @@ pub(crate) fn read(
                     if let Some(axis) = block.axis.as_mut() {
                         axis.font = Some(font);
                     }
+                }
+            }
+            // AlRuns: cRuns, then each FormatRun with the character it starts at
+            // and its font. The first one stands for the text in place of FontX.
+            id::AL_RUNS => {
+                if let (Some(block), Some(1..), Some(font)) = (
+                    stack.last_mut(),
+                    u16_at(record.data, 0).ok(),
+                    u16_at(record.data, 4).ok(),
+                ) {
+                    block.font = Some(font);
                 }
             }
             id::LEGEND => {

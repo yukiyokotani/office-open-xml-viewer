@@ -2648,3 +2648,30 @@ fn text_shapes_on_a_chart_are_its_text_boxes() {
     assert_eq!(shape.paragraphs[0].align.as_deref(), Some("ctr"));
     assert_eq!(shape.paragraphs[0].runs[0].color.as_deref(), Some("FF0000"));
 }
+
+/// A title of several formats has the font of its first run, not of FontX.
+#[test]
+fn a_title_with_formatting_runs_takes_the_font_of_the_first() {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+    owned.splice(
+        at..at,
+        [
+            record(0x1025, vec![0; 32]),
+            record(0x1033, vec![]),
+            record(0x1026, u16s(&[2])),
+            record(0x1050, u16s(&[2, 0, 1, 2, 2])),
+            record(0x1027, u16s(&[2, 0, 0])),
+            record(0x100d, short_text("Text")),
+            record(0x1034, vec![]),
+        ],
+    );
+    let resources = Palette {
+        global_font: &two_fonts,
+        global_font_count: 2,
+        ..palette()
+    };
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &resources, &|_| None).unwrap();
+    assert_eq!(model.val_axis_title_font_face.as_deref(), Some("Face 1"));
+}
