@@ -234,4 +234,62 @@ describe('mathToMathML', () => {
     expect(tokens).not.toContain('box');
     expect(tokens).toContain('downdiagonalstrike');
   });
+
+  // Private parser wire (`__…`), so the literals are typed as plain nodes.
+  const wire = (node: object) => mathToMathML([node as MathNode], true);
+  const italic = (text: string, extra: object = {}) => ({ kind: 'run', text, style: 'italic', ...extra });
+
+  it('maps an ASCII hyphen in math to an operator and keeps it in normal text', () => {
+    expect(wire(italic('a-b'))).toContain('<mi>a</mi><mo>-</mo><mi>b</mi>');
+    expect(wire({ kind: 'run', text: 'real-x = 1', style: 'roman', __nor: true }))
+      .toContain('<mtext mathvariant="normal">real-x\u00A0=\u00A01</mtext>');
+  });
+
+  it('keeps the spaces of a math run', () => {
+    expect(wire(italic('if x'))).toContain('<mi>f</mi><mtext>\u00A0</mtext><mi>x</mi>');
+  });
+
+  it('gives binary operators and relations an operator token, and symbols none', () => {
+    for (const ch of '∪∩∧∨⇔≡:∴⊕⟹⪯−→') expect(wire(italic(ch)), ch).toContain('</mo>');
+    for (const ch of '∀∂∇∞∅∠⊤⋯') expect(wire(italic(ch)), ch).toContain(`<mi>${ch}</mi>`);
+    // A vertical arrow or bar in a row must not grow with its neighbours.
+    for (const ch of '⇕∣∥') expect(wire(italic(ch)), ch).toContain('<mo stretchy="false">');
+  });
+
+  it('spaces a colon like punctuation, as Office does', () => {
+    expect(wire(italic('f:X'))).toContain('<mo data-mjx-texclass="PUNCT">:</mo>');
+  });
+
+  it('sets a skewed fraction beside its bar', () => {
+    expect(wire({ kind: 'fraction', num: [italic('a')], den: [italic('b')], __skewed: true }))
+      .toContain('<mfrac bevelled="true">');
+  });
+
+  it('uses the authored separator and growth of a delimiter', () => {
+    const items = [[italic('a')], [italic('b')]];
+    const d = (extra: object) => wire({ kind: 'delimiter', begChar: '(', endChar: ')', items, ...extra });
+    expect(d({ __sep: '|' })).toContain('<mo separator="true" stretchy="true">|</mo>');
+    expect(d({ __sep: '' })).not.toContain('separator');
+    expect(d({ __sep: '|', __fixed: true })).not.toContain('stretchy="true"');
+  });
+
+  it('stretches a group arrow along its base', () => {
+    expect(wire({ kind: 'groupChr', char: '→', pos: 'top', base: [italic('x+y')] }))
+      .toContain('<mo stretchy="true">→</mo></mover>');
+  });
+
+  it('separates a function name from its argument like an operator', () => {
+    expect(wire({ kind: 'func', name: [italic('f')], arg: [italic('x')] }))
+      .toContain('<mrow data-mjx-texclass="OP"><mi>f</mi></mrow><mo>&#x2061;</mo>');
+  });
+
+  it('states the size and colour of single runs and controls', () => {
+    const ml = wire({
+      kind: 'group', __size: 0.75, __color: 'currentColor',
+      items: [italic('x', { __size: 1, __color: '#00ff00' }), italic('1', { __color: 'FF0000' })],
+    });
+    expect(ml).toContain('<mstyle mathsize="0.75em" mathcolor="currentColor">');
+    expect(ml).toContain('<mi mathsize="1em" mathcolor="#00ff00">x</mi>');
+    expect(ml).toContain('<mn mathcolor="#FF0000">1</mn>');
+  });
 });

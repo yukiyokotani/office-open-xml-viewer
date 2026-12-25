@@ -8,10 +8,23 @@ const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ESC[c]);
 
 type MathScriptVariant = 'double-struck' | 'fraktur' | 'monospace' | 'roman' | 'sans-serif' | 'script';
+/** Size as a ratio to the equation's, colour as hex or `currentColor`; present
+ *  only when the runs and control characters of one equation differ. */
+type MathLook = Readonly<{ __size?: number; __color?: string }>;
 // Issue #1037 keeps the published MathNode declaration byte-for-byte compatible.
-// The parser therefore carries ECMA-376 m:scr as an internal wire until that API
-// parity gate is lifted; it is consumed only at the MathML resource boundary.
-type InternalMathRun = Extract<MathNode, { kind: 'run' }> & Readonly<{ __script?: MathScriptVariant }>;
+// The parser therefore carries ECMA-376 m:scr and the other `__` fields as an internal wire until that API
+// parity gate is lifted; they are consumed only at the MathML resource boundary.
+type InternalMathRun = Extract<MathNode, { kind: 'run' }>
+  & Readonly<{ __script?: MathScriptVariant; __nor?: boolean }> & MathLook;
+type InternalFraction = Extract<MathNode, { kind: 'fraction' }> & Readonly<{ __skewed?: boolean }>;
+type InternalDelimiter = Extract<MathNode, { kind: 'delimiter' }>
+  & Readonly<{ __sep?: string; __fixed?: boolean }>;
+
+function lookAttributes({ __size, __color }: MathLook): string {
+  const color = __color && /^[\da-f]{6}/i.test(__color) ? `#${__color}` : __color;
+  return (__size === undefined ? '' : ` mathsize="${__size}em"`)
+    + (color ? ` mathcolor="${esc(color)}"` : '');
+}
 
 function variant(style: MathStyle, script: MathScriptVariant = 'roman'): string | null {
   if (script === 'double-struck' || script === 'monospace') return script;
@@ -41,20 +54,35 @@ function variant(style: MathStyle, script: MathScriptVariant = 'roman'): string 
   }
 }
 
-// Group characters that stretch to span their base (braces, over/under brackets).
-// Other group chars (arrows, etc.) are drawn at a fixed accent size.
+// Brace-like group characters: MathJax sets them against the base. The others
+// (arrows) are accents, which keeps their text size instead of script size.
 const GROUP_BRACES = new Set([...'⏞⏟⎴⎵︷︸⏜⏝{}[]()¯_‾']);
 
-const BIN = '+−±∓×÷·∗⋅∘∙*/';
-const REL = '=≠<>≤≥≈≡∼≅≃→←↔⇒∈∉⊂⊆⊃⊇∝≪≫⊥≔';
+// Characters that Unicode classes as binary operators, relations or
+// punctuation (UTR #25, MathClass B, R and P). MathJax spaces a <mo> by its own
+// operator dictionary; a character left out here becomes an <mi> and gets no
+// spacing. The operator blocks contain ordinary symbols too (∀ ∂ ∞ ∠ ⊤ ⋯),
+// large operators and integrals, which stay out.
+const OPERATOR = new RegExp(
+  '[-+*/=<>:,;±·×÷'
+  + '\\u2190-\\u21FF\\u27F0-\\u27FF\\u2900-\\u297F' // arrows
+  + '\\u2208-\\u220D\\u2212-\\u2219\\u221D\\u2223-\\u222A\\u2234-\\u22A3\\u22A5-\\u22BD'
+  + '\\u22C4-\\u22ED\\u22F2-\\u22FF\\u2A1D-\\u2AFF]',
+);
+// Of these, the ones a row would stretch to the height of its tallest part.
+const VERTICAL = /[\u2191\u2193\u2195\u21D1\u21D3\u21D5\u2223\u2225]/;
 const OPEN = '([{⟨⌈⌊';
 const CLOSE = ')]}⟩⌉⌋';
-const PUNCT = ',;';
 
 /** Tokenize a run's text into MathML token elements (mi/mn/mo) by character class. */
-function runToMathML(text: string, style: MathStyle, script?: MathScriptVariant): string {
-  const mv = variant(style, script);
-  const mvAttr = mv ? ` mathvariant="${mv}"` : '';
+function runToMathML(node: InternalMathRun): string {
+  const { text } = node;
+  const mv = variant(node.style, node.__script);
+  const look = lookAttributes(node);
+  const mvAttr = (mv ? ` mathvariant="${mv}"` : '') + look;
+  // MathML collapses spaces; Word keeps every space in m:t whatever xml:space
+  // says ([MS-OI29500] §22.1.2.116).
+  if (node.__nor) return `<mtext${mvAttr}>${esc(text.replaceAll(' ', '\u00A0'))}</mtext>`;
   let out = '';
   let numBuf = '';
   const flushNum = () => {
@@ -66,6 +94,7 @@ function runToMathML(text: string, style: MathStyle, script?: MathScriptVariant)
   for (const ch of text) {
     if (ch === ' ') {
       flushNum();
+      out += `<mtext${look}>\u00A0</mtext>`;
       continue;
     }
     if (ch >= '0' && ch <= '9') {
@@ -73,12 +102,12 @@ function runToMathML(text: string, style: MathStyle, script?: MathScriptVariant)
       continue;
     }
     flushNum();
-    if (BIN.includes(ch) || REL.includes(ch) || PUNCT.includes(ch)) {
-      out += `<mo>${esc(ch)}</mo>`;
-    } else if (OPEN.includes(ch)) {
-      out += `<mo fence="true" stretchy="false">${esc(ch)}</mo>`;
-    } else if (CLOSE.includes(ch)) {
-      out += `<mo fence="true" stretchy="false">${esc(ch)}</mo>`;
+    if (OPERATOR.test(ch)) {
+      // Office sets a colon as punctuation: a space after it, none before it.
+      const attrs = ch === ':' ? ' data-mjx-texclass="PUNCT"' : VERTICAL.test(ch) ? ' stretchy="false"' : '';
+      out += `<mo${attrs}${look}>${esc(ch)}</mo>`;
+    } else if (OPEN.includes(ch) || CLOSE.includes(ch)) {
+      out += `<mo fence="true" stretchy="false"${look}>${esc(ch)}</mo>`;
     } else {
       out += `<mi${mvAttr}>${esc(ch)}</mi>`;
     }
@@ -99,11 +128,13 @@ function row(nodes: MathNode[]): string {
 function nodeToMathML(node: MathNode): string {
   switch (node.kind) {
     case 'run':
-      return runToMathML(node.text, node.style, (node as InternalMathRun).__script);
-    case 'group':
-      return row(node.items);
+      return runToMathML(node);
+    case 'group': {
+      const look = lookAttributes(node as MathLook);
+      return look ? `<mstyle${look}>${seq(node.items)}</mstyle>` : row(node.items);
+    }
     case 'fraction':
-      return `<mfrac${node.bar === false ? ' linethickness="0"' : ''}>${row(node.num)}${row(node.den)}</mfrac>`;
+      return `<mfrac${node.bar === false ? ' linethickness="0"' : ''}${(node as InternalFraction).__skewed ? ' bevelled="true"' : ''}>${row(node.num)}${row(node.den)}</mfrac>`;
     case 'sup':
       return `<msup>${row(node.base)}${row(node.sup ?? [])}</msup>`;
     case 'sub':
@@ -124,14 +155,9 @@ function nodeToMathML(node: MathNode): string {
       return arrayToMathML(node);
     case 'groupChr': {
       const b = row(node.base);
-      // Brace-like group chars stretch to span the base (overbrace / underbrace).
-      // Arrows and other marks render at a fixed size as an accent — Word does not
-      // shrink them to a narrow base (a stretchy arrow over a single letter looks
-      // cramped / clipped).
-      const stretchy = GROUP_BRACES.has(node.char);
       const tag = node.pos === 'top' ? 'mover' : 'munder';
-      const mo = `<mo stretchy="${stretchy}">${esc(node.char)}</mo>`;
-      return stretchy ? `<${tag}>${b}${mo}</${tag}>` : `<${tag} accent="true">${b}${mo}</${tag}>`;
+      const accent = node.pos === 'top' ? ' accent="true"' : ' accentunder="true"';
+      return `<${tag}${GROUP_BRACES.has(node.char) ? '' : accent}>${b}<mo stretchy="true">${esc(node.char)}</mo></${tag}>`;
     }
     case 'bar': {
       // Tight stretchy overline/underline (like \overline). NOTE: accent="true" adds a
@@ -143,7 +169,8 @@ function nodeToMathML(node: MathNode): string {
     case 'accent':
       return accentToMathML(node);
     case 'func':
-      return `<mrow>${row(node.name)}<mo>&#x2061;</mo>${row(node.arg)}</mrow>`;
+      // The name is an operator, so a thin space separates it from the argument.
+      return `<mrow><mrow data-mjx-texclass="OP">${seq(node.name)}</mrow><mo>&#x2061;</mo>${row(node.arg)}</mrow>`;
     case 'phant':
       return phantToMathML(node);
     case 'sPre':
@@ -287,13 +314,16 @@ function naryToMathML(node: Extract<MathNode, { kind: 'nary' }>): string {
   return `<mrow>${operator}${seq(node.body)}</mrow>`;
 }
 
-function delimiterToMathML(node: Extract<MathNode, { kind: 'delimiter' }>): string {
+function delimiterToMathML(node: InternalDelimiter): string {
   // An EMPTY begChr/endChr ("") means "no delimiter on that side" (e.g. cases use
   // '{' on the left and nothing on the right). The parser already defaults an
   // *absent* dPr to '(' / ')', so an empty string here is intentional → emit an
   // invisible stretchy fence rather than falling back to a paren.
-  const fence = (ch: string) => `<mo fence="true" stretchy="true">${esc(ch)}</mo>`;
-  const inner = node.items.map((g) => row(g)).join('<mo separator="true">,</mo>');
+  const stretchy = !node.__fixed;
+  const fence = (ch: string) => `<mo fence="true" stretchy="${stretchy}">${esc(ch)}</mo>`;
+  const separator = node.__sep ?? ',';
+  const inner = node.items.map((g) => row(g))
+    .join(separator && `<mo separator="true" stretchy="${stretchy}">${esc(separator)}</mo>`);
   return `<mrow>${fence(node.begChar)}${inner}${fence(node.endChar)}</mrow>`;
 }
 

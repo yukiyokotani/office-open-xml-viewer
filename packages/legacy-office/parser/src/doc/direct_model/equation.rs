@@ -99,9 +99,11 @@ pub(super) fn parse(chars: &[(char, usize)]) -> Equation {
 fn run(text: String) -> MathNode {
     MathNode::Run {
         text,
-        // Word draws EQ text upright in the field's own font.
+        // Word draws EQ text upright in the field's own font, as typed.
         style: "roman".into(),
         script: None,
+        nor: true,
+        look: Default::default(),
     }
 }
 
@@ -417,6 +419,7 @@ impl Reader<'_> {
                 num: next(),
                 den: next(),
                 bar: None,
+                skewed: false,
             }),
             'r' => {
                 let first = next();
@@ -475,6 +478,8 @@ impl Reader<'_> {
                     beg_char: begin.map(String::from).unwrap_or_default(),
                     end_char: end.map(String::from).unwrap_or_default(),
                     items: vec![next()],
+                    sep: None,
+                    fixed: false,
                 });
             }
             'a' => {
@@ -499,7 +504,10 @@ impl Reader<'_> {
                     }
                     append(&mut items, argument);
                 }
-                nodes.push(MathNode::Group { items });
+                nodes.push(MathNode::Group {
+                    items,
+                    look: Default::default(),
+                });
             }
             's' => {
                 let cells: Vec<Vec<MathNode>> = arguments.collect();
@@ -574,6 +582,7 @@ pub(super) fn payload(nodes: &[MathNode]) -> usize {
                 beg_char,
                 end_char,
                 items,
+                ..
             } => {
                 beg_char.capacity()
                     + end_char.capacity()
@@ -592,7 +601,7 @@ pub(super) fn payload(nodes: &[MathNode]) -> usize {
                         })
                         .sum::<usize>()
             }
-            MathNode::Group { items } => payload(items),
+            MathNode::Group { items, .. } => payload(items),
             MathNode::BorderBox { base, .. } => payload(base),
             // The reader above builds no other object.
             _ => 0,
@@ -618,7 +627,7 @@ mod tests {
     }
 
     fn text(value: &str) -> serde_json::Value {
-        serde_json::json!([{ "kind": "run", "text": value, "style": "roman" }])
+        serde_json::json!([{ "kind": "run", "text": value, "style": "roman", "__nor": true }])
     }
 
     #[test]
@@ -639,7 +648,7 @@ mod tests {
         assert_eq!(
             math("EQ a\\f(\\r(x);\\(y\\))"),
             serde_json::json!([
-                { "kind": "run", "text": "a", "style": "roman" },
+                { "kind": "run", "text": "a", "style": "roman", "__nor": true },
                 { "kind": "fraction",
                   "num": [{ "kind": "radical", "radicand": text("x") }],
                   "den": text("(y)") }

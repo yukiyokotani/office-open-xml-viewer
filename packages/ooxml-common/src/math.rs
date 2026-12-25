@@ -15,6 +15,21 @@ use serde::{Deserialize, Serialize};
 use crate::depth::DepthGuard;
 use crate::xml_node::child as mchild;
 
+/// Font size and colour of one math run (`m:r`) or control character
+/// (`m:ctrlPr`), as the host document's run properties resolve them. Private
+/// parser-to-renderer wire like `__script`: the published `MathNode` types stay
+/// as they are, and the fields are present only when the equation mixes them.
+#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MathLook {
+    /// From a host reader: points. In a node: ratio to the equation's size.
+    #[serde(rename = "__size", default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    /// Hex RGB as the host reader writes it. In a node, `currentColor` is the equation's colour.
+    #[serde(rename = "__color", default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
 // `Deserialize` is derived for symmetry with the pptx/xlsx parser type trees
 // (every node there derives both); the math AST is only ever serialized in
 // practice. `default` on the skip-serialized fields keeps a round-trip valid.
@@ -30,12 +45,20 @@ pub enum MathNode {
         /// migration does not expand the published `MathNode` API.
         #[serde(rename = "__script", default, skip_serializing_if = "Option::is_none")]
         script: Option<String>,
+        /// ECMA-376 §22.1.2.74 `m:nor`: plain text without math spacing.
+        #[serde(rename = "__nor", default, skip_serializing_if = "is_false")]
+        nor: bool,
+        #[serde(flatten)]
+        look: MathLook,
     },
     Fraction {
         num: Vec<MathNode>,
         den: Vec<MathNode>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bar: Option<bool>,
+        /// `m:type` `skw`: numerator and denominator beside a slanted bar.
+        #[serde(rename = "__skewed", default, skip_serializing_if = "is_false")]
+        skewed: bool,
     },
     Sup {
         base: Vec<MathNode>,
@@ -66,6 +89,12 @@ pub enum MathNode {
         beg_char: String,
         end_char: String,
         items: Vec<Vec<MathNode>>,
+        /// ECMA-376 §22.1.2.95 `m:sepChr`, present with two or more items.
+        #[serde(rename = "__sep", default, skip_serializing_if = "Option::is_none")]
+        sep: Option<String>,
+        /// §22.1.2.43 `m:grow` off: the delimiters keep their text size.
+        #[serde(rename = "__fixed", default, skip_serializing_if = "is_false")]
+        fixed: bool,
     },
     Radical {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -106,6 +135,8 @@ pub enum MathNode {
     },
     Group {
         items: Vec<MathNode>,
+        #[serde(flatten)]
+        look: MathLook,
     },
     /// ECMA-376 §22.1.2.81 `m:phant` — a phantom object: it contributes the
     /// SPACING of its base `e` while optionally hiding the base and/or zeroing
@@ -215,17 +246,115 @@ fn on_off(parent: Node, child: &str, default: bool) -> bool {
 /// trapping the whole parse. A depth crossing latches a typed resource failure;
 /// the package operation rejects the provisional model before publishing it.
 pub fn parse_omath_nodes(el: Node) -> Vec<MathNode> {
-    parse_omath_nodes_d(el, DepthGuard::root())
+    parse_omath_nodes_d(
+        el,
+        Context {
+            depth: DepthGuard::root(),
+            looks: None,
+        },
+    )
 }
 
-fn parse_omath_nodes_d(el: Node, depth: DepthGuard) -> Vec<MathNode> {
+/// One equation with the font size (pt) and colour the host gives it.
+pub struct StyledMath {
+    pub nodes: Vec<MathNode>,
+    pub size: Option<f64>,
+    pub color: Option<String>,
+}
+
+/// Reads the run properties below one `m:r` or `m:ctrlPr`.
+pub type LookReader<'a> = &'a dyn Fn(Node) -> MathLook;
+
+/// Parse one `m:oMath` with its font sizes and colours. Office draws each run
+/// with its own properties and the characters an object adds (fraction bar,
+/// radical, delimiters, n-ary operator, group character) with the object's
+/// `m:ctrlPr`; verified in a Word PDF with 12 pt runs and 9 pt controls. The
+/// equation takes the size of its first run. When everything has one size and
+/// one colour the nodes carry nothing; otherwise every run and control states
+/// its own, so that a run never inherits from the object around it.
+pub fn parse_styled_omath(el: Node, read: LookReader) -> StyledMath {
+    let looks: Vec<(bool, MathLook)> = el
+        .descendants()
+        .filter(|n| crate::ns::is_m_ns(n.tag_name().namespace()))
+        .filter_map(|n| match n.tag_name().name() {
+            "r" => Some((true, read(n))),
+            "ctrlPr" => Some((false, read(n))),
+            _ => None,
+        })
+        .collect();
+    let first_size = |run: bool| {
+        looks
+            .iter()
+            .filter(|(is_run, _)| *is_run == run)
+            .find_map(|(_, look)| look.size.filter(|size| *size > 0.0))
+    };
+    let size = first_size(true).or_else(|| first_size(false));
+    let color = looks.first().and_then(|(_, look)| look.color.clone());
+    let mixed_color = looks.iter().any(|(_, look)| look.color != color);
+    let context = Looks {
+        read,
+        base_size: size.filter(|base| {
+            looks
+                .iter()
+                .any(|(_, look)| look.size.is_some_and(|size| size != *base))
+        }),
+        mixed_color,
+    };
+    StyledMath {
+        nodes: parse_omath_nodes_d(
+            el,
+            Context {
+                depth: DepthGuard::root(),
+                looks: Some(&context),
+            },
+        ),
+        size,
+        color: color.filter(|_| !mixed_color),
+    }
+}
+
+/// How the nodes of one equation state their size and colour.
+struct Looks<'a> {
+    read: LookReader<'a>,
+    /// The equation's size, when its parts differ in size.
+    base_size: Option<f64>,
+    mixed_color: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    depth: DepthGuard,
+    looks: Option<&'a Looks<'a>>,
+}
+
+impl Context<'_> {
+    fn look(&self, node: Node) -> MathLook {
+        let Some(looks) = self
+            .looks
+            .filter(|looks| looks.base_size.is_some() || looks.mixed_color)
+        else {
+            return MathLook::default();
+        };
+        let own = (looks.read)(node);
+        MathLook {
+            size: looks.base_size.map(|base| own.size.unwrap_or(base) / base),
+            color: looks
+                .mixed_color
+                .then(|| own.color.unwrap_or_else(|| "currentColor".to_string())),
+        }
+    }
+}
+
+fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
     // descend() records the hard failure before this bounded return. Container
     // helpers share this guard; the package boundary rejects their projection.
-    let Some(depth) = depth.descend() else {
+    let Some(depth) = context.depth.descend() else {
         return Vec::new();
     };
+    let context = Context { depth, ..context };
     let mut out = Vec::new();
     for child in el.children().filter(|n| n.is_element()) {
+        let start = out.len();
         match child.tag_name().name() {
             "r" => {
                 let text = run_text(child);
@@ -234,29 +363,39 @@ fn parse_omath_nodes_d(el: Node, depth: DepthGuard) -> Vec<MathNode> {
                         text,
                         style: run_style(child),
                         script: run_script(child),
+                        nor: mchild(child, "rPr").is_some_and(|pr| on_off(pr, "nor", false)),
+                        look: context.look(child),
                     });
                 }
             }
-            "f" => out.push(MathNode::Fraction {
-                num: nodes_in(child, "num", depth),
-                den: nodes_in(child, "den", depth),
-                bar: match mval(mchild(child, "fPr").unwrap_or(child), "type").as_deref() {
-                    Some("noBar") => Some(false),
-                    _ => None,
-                },
-            }),
+            "f" => {
+                let kind = mchild(child, "fPr").and_then(|pr| mval(pr, "type"));
+                let num = nodes_in(child, "num", context);
+                let den = nodes_in(child, "den", context);
+                if kind.as_deref() == Some("lin") {
+                    // §22.1.2.36: numerator, slash and denominator on one line.
+                    out.push(group(vec![group(num), symbol("/"), group(den)]));
+                } else {
+                    out.push(MathNode::Fraction {
+                        num,
+                        den,
+                        bar: (kind.as_deref() == Some("noBar")).then_some(false),
+                        skewed: kind.as_deref() == Some("skw"),
+                    });
+                }
+            }
             "sSup" => out.push(MathNode::Sup {
-                base: nodes_in(child, "e", depth),
-                sup: nodes_in(child, "sup", depth),
+                base: nodes_in(child, "e", context),
+                sup: nodes_in(child, "sup", context),
             }),
             "sSub" => out.push(MathNode::Sub {
-                base: nodes_in(child, "e", depth),
-                sub: nodes_in(child, "sub", depth),
+                base: nodes_in(child, "e", context),
+                sub: nodes_in(child, "sub", context),
             }),
             "sSubSup" => out.push(MathNode::SubSup {
-                base: nodes_in(child, "e", depth),
-                sub: nodes_in(child, "sub", depth),
-                sup: nodes_in(child, "sup", depth),
+                base: nodes_in(child, "e", context),
+                sub: nodes_in(child, "sub", context),
+                sup: nodes_in(child, "sup", context),
             }),
             "nary" => {
                 let pr = mchild(child, "naryPr");
@@ -267,9 +406,9 @@ fn parse_omath_nodes_d(el: Node, depth: DepthGuard) -> Vec<MathNode> {
                 out.push(MathNode::Nary {
                     op,
                     lim_loc,
-                    sub: nodes_in(child, "sub", depth),
-                    sup: nodes_in(child, "sup", depth),
-                    body: nodes_in(child, "e", depth),
+                    sub: nodes_in(child, "sub", context),
+                    sup: nodes_in(child, "sup", context),
+                    body: nodes_in(child, "e", context),
                 });
             }
             "d" => {
@@ -283,30 +422,36 @@ fn parse_omath_nodes_d(el: Node, depth: DepthGuard) -> Vec<MathNode> {
                 let items: Vec<Vec<MathNode>> = child
                     .children()
                     .filter(|n| n.is_element() && n.tag_name().name() == "e")
-                    .map(|e| parse_omath_nodes_d(e, depth))
+                    .map(|e| parse_omath_nodes_d(e, context))
                     .collect();
                 out.push(MathNode::Delimiter {
                     beg_char,
                     end_char,
+                    // §22.1.2.95: an absent sepChr is a vertical line.
+                    sep: (items.len() > 1).then(|| {
+                        pr.filter(|p| mchild(*p, "sepChr").is_some())
+                            .map_or("|".to_string(), |p| mval(p, "sepChr").unwrap_or_default())
+                    }),
+                    fixed: pr.is_some_and(|p| !on_off(p, "grow", true)),
                     items,
                 });
             }
             "rad" => out.push(MathNode::Radical {
-                index: nodes_in(child, "deg", depth),
-                radicand: nodes_in(child, "e", depth),
+                index: nodes_in(child, "deg", context),
+                radicand: nodes_in(child, "e", context),
             }),
             "limLow" => out.push(MathNode::Limit {
-                base: nodes_in(child, "e", depth),
-                lower: nodes_in(child, "lim", depth),
+                base: nodes_in(child, "e", context),
+                lower: nodes_in(child, "lim", context),
                 upper: Vec::new(),
             }),
             "limUpp" => out.push(MathNode::Limit {
-                base: nodes_in(child, "e", depth),
+                base: nodes_in(child, "e", context),
                 lower: Vec::new(),
-                upper: nodes_in(child, "lim", depth),
+                upper: nodes_in(child, "lim", context),
             }),
-            "m" => out.push(parse_matrix(child, depth)),
-            "eqArr" => out.push(parse_eqarr(child, depth)),
+            "m" => out.push(parse_matrix(child, context)),
+            "eqArr" => out.push(parse_eqarr(child, context)),
             "groupChr" => {
                 let pr = mchild(child, "groupChrPr");
                 let pos = pr
@@ -319,20 +464,41 @@ fn parse_omath_nodes_d(el: Node, depth: DepthGuard) -> Vec<MathNode> {
                         "\u{23DF}".to_string()
                     }
                 });
-                out.push(MathNode::GroupChr {
-                    chr,
-                    pos,
-                    base: nodes_in(child, "e", depth),
-                });
+                let vert_jc = pr.and_then(|p| mchild(p, "vertJc").map(|_| mval(p, "vertJc")));
+                // §22.1.2.119: absent vertJc is top, a bare one bot.
+                let on_top = match &vert_jc {
+                    None => true,
+                    Some(value) => value.as_deref() == Some("top"),
+                };
+                let base = nodes_in(child, "e", context);
+                // The same table: when the character's own side stands on the
+                // baseline, the character is the base and the argument a label
+                // in script size ("yields" over an arrow). Braces and brackets
+                // keep the argument at text size below or above them.
+                if (pos == "top") == on_top && is_arrow(&chr) {
+                    let (lower, upper) = if on_top {
+                        (base, Vec::new())
+                    } else {
+                        (Vec::new(), base)
+                    };
+                    out.push(MathNode::Limit {
+                        base: vec![symbol(&chr)],
+                        lower,
+                        upper,
+                    });
+                } else {
+                    out.push(MathNode::GroupChr { chr, pos, base });
+                }
             }
             "bar" => {
                 let pr = mchild(child, "barPr");
                 let pos = pr
                     .and_then(|p| mval(p, "pos"))
-                    .unwrap_or_else(|| "top".to_string());
+                    // [MS-OI29500] §22.1.2.84: Office's default is an underbar.
+                    .unwrap_or_else(|| "bot".to_string());
                 out.push(MathNode::Bar {
                     pos,
-                    base: nodes_in(child, "e", depth),
+                    base: nodes_in(child, "e", context),
                 });
             }
             "acc" => {
@@ -342,12 +508,12 @@ fn parse_omath_nodes_d(el: Node, depth: DepthGuard) -> Vec<MathNode> {
                     .unwrap_or_else(|| "\u{0302}".to_string());
                 out.push(MathNode::Accent {
                     chr,
-                    base: nodes_in(child, "e", depth),
+                    base: nodes_in(child, "e", context),
                 });
             }
             "func" => out.push(MathNode::Func {
-                name: nodes_in(child, "fName", depth),
-                arg: nodes_in(child, "e", depth),
+                name: nodes_in(child, "fName", context),
+                arg: nodes_in(child, "e", context),
             }),
             "phant" => {
                 // §22.1.2.81/.82 — read the phantPr on/off children. `show` defaults
@@ -362,16 +528,16 @@ fn parse_omath_nodes_d(el: Node, depth: DepthGuard) -> Vec<MathNode> {
                     zero_wid: pr.map(|p| on_off(p, "zeroWid", false)).unwrap_or(false),
                     zero_asc: pr.map(|p| on_off(p, "zeroAsc", false)).unwrap_or(false),
                     zero_desc: pr.map(|p| on_off(p, "zeroDesc", false)).unwrap_or(false),
-                    base: nodes_in(child, "e", depth),
+                    base: nodes_in(child, "e", context),
                 });
             }
             "sPre" => out.push(MathNode::SPre {
-                sub: nodes_in(child, "sub", depth),
-                sup: nodes_in(child, "sup", depth),
-                base: nodes_in(child, "e", depth),
+                sub: nodes_in(child, "sub", context),
+                sup: nodes_in(child, "sup", context),
+                base: nodes_in(child, "e", context),
             }),
             "box" => out.push(MathNode::Box {
-                base: nodes_in(child, "e", depth),
+                base: nodes_in(child, "e", context),
             }),
             "borderBox" => {
                 // §22.1.2.11/.12 — the borderBoxPr on/off children select edges and
@@ -388,14 +554,50 @@ fn parse_omath_nodes_d(el: Node, depth: DepthGuard) -> Vec<MathNode> {
                     strike_v: f("strikeV"),
                     strike_bltr: f("strikeBLTR"),
                     strike_tlbr: f("strikeTLBR"),
-                    base: nodes_in(child, "e", depth),
+                    base: nodes_in(child, "e", context),
                 });
             }
             // Containers / unknowns: descend so inner runs survive (degrade gracefully).
-            _ => out.extend(parse_omath_nodes_d(child, depth)),
+            _ => out.extend(parse_omath_nodes_d(child, context)),
+        }
+        // The object's own characters take the look of its control properties.
+        let control = child
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name().ends_with("Pr"))
+            .find_map(|pr| mchild(pr, "ctrlPr"));
+        if let Some(look) = control.map(|control| context.look(control)) {
+            if look != MathLook::default() {
+                let items = out.split_off(start);
+                out.push(MathNode::Group { items, look });
+            }
         }
     }
     out
+}
+
+fn group(items: Vec<MathNode>) -> MathNode {
+    MathNode::Group {
+        items,
+        look: MathLook::default(),
+    }
+}
+
+/// A character the object itself supplies.
+fn symbol(text: &str) -> MathNode {
+    MathNode::Run {
+        text: text.to_string(),
+        style: "roman".to_string(),
+        script: None,
+        nor: false,
+        look: MathLook::default(),
+    }
+}
+
+/// Unicode arrow blocks: Arrows, Supplemental Arrows-A and -B.
+fn is_arrow(chr: &str) -> bool {
+    chr.chars().next().is_some_and(|c| {
+        matches!(c, '\u{2190}'..='\u{21FF}' | '\u{27F0}'..='\u{27FF}' | '\u{2900}'..='\u{297F}')
+    })
 }
 
 /// Flatten a math node list to its literal characters (for plain-text / markdown export).
@@ -438,11 +640,13 @@ pub fn nodes_to_text(nodes: &[MathNode]) -> String {
                 beg_char,
                 end_char,
                 items,
+                sep,
+                ..
             } => {
                 s.push_str(beg_char);
                 for (i, it) in items.iter().enumerate() {
                     if i > 0 {
-                        s.push(',');
+                        s.push_str(sep.as_deref().unwrap_or(","));
                     }
                     s.push_str(&nodes_to_text(it));
                 }
@@ -464,7 +668,7 @@ pub fn nodes_to_text(nodes: &[MathNode]) -> String {
                 s.push(' ');
                 s.push_str(&nodes_to_text(arg));
             }
-            MathNode::Group { items } => s.push_str(&nodes_to_text(items)),
+            MathNode::Group { items, .. } => s.push_str(&nodes_to_text(items)),
             MathNode::Limit { base, lower, upper } => {
                 s.push_str(&nodes_to_text(base));
                 if !lower.is_empty() {
@@ -514,10 +718,10 @@ pub fn nodes_to_text(nodes: &[MathNode]) -> String {
 
 /// `m:m` matrix -> array of rows (m:mr) of cells (m:e), centered.
 ///
-/// `depth` is the guard from the enclosing `parse_omath_nodes_d`; each cell body
+/// `context` holds the guard from the enclosing `parse_omath_nodes_d`; each cell body
 /// recurses under it so a matrix nested deep in a math tree still honours the
 /// shared depth limit.
-fn parse_matrix(el: Node, depth: DepthGuard) -> MathNode {
+fn parse_matrix(el: Node, context: Context) -> MathNode {
     let mut rows = Vec::new();
     for mr in el
         .children()
@@ -526,7 +730,7 @@ fn parse_matrix(el: Node, depth: DepthGuard) -> MathNode {
         let cells: Vec<Vec<MathNode>> = mr
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "e")
-            .map(|e| parse_omath_nodes_d(e, depth))
+            .map(|e| parse_omath_nodes_d(e, context))
             .collect();
         rows.push(cells);
     }
@@ -538,15 +742,15 @@ fn parse_matrix(el: Node, depth: DepthGuard) -> MathNode {
 
 /// `m:eqArr` -> array where each `m:e` is a row, split into cells at `&` alignment marks.
 ///
-/// `depth` is threaded from the caller so each row body respects the shared
+/// `context` is threaded from the caller so each row body respects the shared
 /// recursion-depth limit (see [`parse_matrix`]).
-fn parse_eqarr(el: Node, depth: DepthGuard) -> MathNode {
+fn parse_eqarr(el: Node, context: Context) -> MathNode {
     let mut rows = Vec::new();
     for e in el
         .children()
         .filter(|n| n.is_element() && n.tag_name().name() == "e")
     {
-        rows.push(split_align_cells(parse_omath_nodes_d(e, depth)));
+        rows.push(split_align_cells(parse_omath_nodes_d(e, context)));
     }
     MathNode::Array {
         rows,
@@ -562,6 +766,8 @@ fn split_align_cells(nodes: Vec<MathNode>) -> Vec<Vec<MathNode>> {
             text,
             style,
             script,
+            nor,
+            look,
         } = &node
         {
             if text.contains('&') {
@@ -577,6 +783,8 @@ fn split_align_cells(nodes: Vec<MathNode>) -> Vec<Vec<MathNode>> {
                             text: part.to_string(),
                             style: style.clone(),
                             script: script.clone(),
+                            nor: *nor,
+                            look: look.clone(),
                         });
                     }
                 }
@@ -591,9 +799,9 @@ fn split_align_cells(nodes: Vec<MathNode>) -> Vec<Vec<MathNode>> {
 }
 
 /// Parse the math content of the named child element (`m:<name>`).
-fn nodes_in(parent: Node, name: &str, depth: DepthGuard) -> Vec<MathNode> {
+fn nodes_in(parent: Node, name: &str, context: Context) -> Vec<MathNode> {
     match mchild(parent, name) {
-        Some(n) => parse_omath_nodes_d(n, depth),
+        Some(n) => parse_omath_nodes_d(n, context),
         None => Vec::new(),
     }
 }
@@ -664,12 +872,149 @@ mod tests {
         let governor = ResourceGovernor::from_wasm(OoxmlFormat::Docx, None, None, None);
         let _scope = governor.scope("math-test");
         let document = roxmltree::Document::parse("<oMath><f><num><r/></num></f></oMath>").unwrap();
-        let _provisional = parse_omath_nodes_d(document.root_element(), DepthGuard::with_limit(1));
+        let _provisional = parse_omath_nodes_d(
+            document.root_element(),
+            Context {
+                depth: DepthGuard::with_limit(1),
+                looks: None,
+            },
+        );
         let error = governor
             .first_error()
             .expect("depth crossing must poison the operation");
         assert!(error.starts_with("OOXML_RESOURCE_LIMIT:"), "{error}");
         assert!(error.contains("\"metric\":\"depth\""), "{error}");
+    }
+
+    fn run(text: &str) -> String {
+        format!("<m:r><m:t>{text}</m:t></m:r>")
+    }
+
+    fn json(body: &str) -> String {
+        serde_json::to_string(&parse(&format!(
+            r#"<m:oMath xmlns:m="{M}">{body}</m:oMath>"#
+        )))
+        .unwrap()
+    }
+
+    #[test]
+    fn fraction_types_keep_their_layout() {
+        let f = |kind: &str| {
+            json(&format!(
+                r#"<m:f><m:fPr><m:type m:val="{kind}"/></m:fPr><m:num>{}</m:num><m:den>{}</m:den></m:f>"#,
+                run("a"),
+                run("b")
+            ))
+        };
+        assert!(f("bar").contains(r#""kind":"fraction""#) && !f("bar").contains("__skewed"));
+        assert!(f("skw").contains(r#""__skewed":true"#));
+        assert!(f("noBar").contains(r#""bar":false"#));
+        let lin = f("lin");
+        assert!(!lin.contains("fraction"), "{lin}");
+        assert!(lin.contains(r#""text":"/""#), "{lin}");
+    }
+
+    #[test]
+    fn delimiter_separator_and_growth_reach_the_wire() {
+        let d = |pr: &str, items: usize| {
+            json(&format!(
+                "<m:d><m:dPr>{pr}</m:dPr>{}</m:d>",
+                format!("<m:e>{}</m:e>", run("a")).repeat(items)
+            ))
+        };
+        assert!(!d("", 1).contains("__"));
+        assert!(d("", 2).contains(r#""__sep":"|""#));
+        assert!(d(r#"<m:sepChr m:val=";"/>"#, 2).contains(r#""__sep":";""#));
+        assert!(d("<m:sepChr/>", 2).contains(r#""__sep":"""#));
+        assert!(d(r#"<m:grow m:val="0"/>"#, 1).contains(r#""__fixed":true"#));
+        assert!(!d("<m:grow/>", 1).contains("__fixed"));
+    }
+
+    #[test]
+    fn group_character_on_the_baseline_takes_the_argument_as_a_label() {
+        let g = |pr: &str| {
+            json(&format!(
+                r#"<m:groupChr><m:groupChrPr>{pr}</m:groupChrPr><m:e>{}</m:e></m:groupChr>"#,
+                run("x")
+            ))
+        };
+        let arrow = |pr: &str| g(&format!(r#"<m:chr m:val="→"/>{pr}"#));
+        // §22.1.2.119 table: the arrow stands on the baseline in two of the
+        // four combinations.
+        let above = arrow(r#"<m:vertJc m:val="bot"/>"#);
+        assert!(
+            above.contains(r#""kind":"limit""#) && above.contains(r#""upper""#),
+            "{above}"
+        );
+        let below = arrow(r#"<m:pos m:val="top"/>"#);
+        assert!(
+            below.contains(r#""kind":"limit""#) && below.contains(r#""lower""#),
+            "{below}"
+        );
+        assert!(arrow(r#"<m:pos m:val="top"/><m:vertJc m:val="bot"/>"#).contains("groupChr"));
+        assert!(arrow("").contains("groupChr"));
+        // A brace keeps its argument at text size.
+        assert!(g(r#"<m:vertJc m:val="bot"/>"#).contains("groupChr"));
+    }
+
+    #[test]
+    fn bar_without_a_position_is_an_underbar() {
+        assert!(json(&format!("<m:bar><m:e>{}</m:e></m:bar>", run("x"))).contains(r#""pos":"bot""#));
+    }
+
+    #[test]
+    fn normal_text_is_marked_and_keeps_its_spaces() {
+        let nor = json(r#"<m:r><m:rPr><m:nor/></m:rPr><m:t> if x-y </m:t></m:r>"#);
+        assert!(
+            nor.contains(r#""__nor":true"#) && nor.contains(r#"" if x-y ""#),
+            "{nor}"
+        );
+        assert!(
+            !json(r#"<m:r><m:rPr><m:nor m:val="0"/></m:rPr><m:t>x</m:t></m:r>"#).contains("__nor")
+        );
+    }
+
+    /// Reads `size` and `color` attributes written on the run or control.
+    fn styled(body: &str) -> StyledMath {
+        let xml = format!(r#"<m:oMath xmlns:m="{M}">{body}</m:oMath>"#);
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        parse_styled_omath(doc.root_element(), &|n| MathLook {
+            size: n.attribute("size").and_then(|v| v.parse().ok()),
+            color: n.attribute("color").map(str::to_string),
+        })
+    }
+
+    #[test]
+    fn one_look_belongs_to_the_equation() {
+        let math = styled(
+            r#"<m:f><m:fPr><m:ctrlPr size="12" color="FF0000"/></m:fPr><m:num><m:r size="12" color="FF0000"><m:t>a</m:t></m:r></m:num><m:den/></m:f>"#,
+        );
+        assert_eq!(
+            (math.size, math.color.as_deref()),
+            (Some(12.0), Some("FF0000"))
+        );
+        assert!(!serde_json::to_string(&math.nodes).unwrap().contains("__"));
+    }
+
+    #[test]
+    fn mixed_looks_are_stated_by_every_run_and_control() {
+        let math = styled(
+            r#"<m:r size="12"><m:t>x</m:t></m:r><m:d><m:dPr><m:ctrlPr size="9"/></m:dPr><m:e><m:r size="12" color="FF0000"><m:t>y</m:t></m:r></m:e></m:d>"#,
+        );
+        assert_eq!((math.size, math.color), (Some(12.0), None));
+        let json = serde_json::to_string(&math.nodes).unwrap();
+        assert!(
+            json.contains(r#""text":"x","style":"italic","__size":1.0,"__color":"currentColor""#),
+            "{json}"
+        );
+        assert!(
+            json.contains(r#""text":"y","style":"italic","__size":1.0,"__color":"FF0000""#),
+            "{json}"
+        );
+        assert!(
+            json.ends_with(r#"],"__size":0.75,"__color":"currentColor"}]"#),
+            "{json}"
+        );
     }
 
     #[test]

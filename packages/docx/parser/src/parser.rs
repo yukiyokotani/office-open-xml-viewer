@@ -10367,17 +10367,7 @@ fn parse_para_content(
                     &instr, &fmt, &fallback, theme, revision, link,
                 ));
             }
-            "oMath" => {
-                let nodes = crate::math::parse_omath_nodes(child);
-                if !nodes.is_empty() {
-                    runs.push(DocRun::Math {
-                        nodes,
-                        display: false,
-                        font_size: base_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
-                        jc: None,
-                    });
-                }
-            }
+            "oMath" => runs.extend(math_run(child, base_run, style_map, false, None)),
             "oMathPara" => {
                 // A block math paragraph wraps one or more m:oMath children.
                 // ECMA-376 §22.1.2.88 — `m:oMathParaPr/m:jc@m:val` (math namespace,
@@ -10398,15 +10388,7 @@ fn parse_para_content(
                     .children()
                     .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
                 {
-                    let nodes = crate::math::parse_omath_nodes(om);
-                    if !nodes.is_empty() {
-                        runs.push(DocRun::Math {
-                            nodes,
-                            display: true,
-                            font_size: base_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
-                            jc: para_jc.clone(),
-                        });
-                    }
+                    runs.extend(math_run(om, base_run, style_map, true, para_jc.clone()));
                 }
             }
             _ => {}
@@ -10415,6 +10397,47 @@ fn parse_para_content(
             run_revisions.push(revision.cloned());
         }
     }
+}
+
+/// One `m:oMath`. Its `m:r` and `m:ctrlPr` carry `w:rPr` (ECMA-376 §22.1.2.87,
+/// §22.1.2.23), so their size and colour resolve like those of a text run. The
+/// colour goes into the nodes because the model's Math run has none.
+fn math_run(
+    om: roxmltree::Node,
+    base_run: &RunFmt,
+    style_map: &StyleMap,
+    display: bool,
+    jc: Option<String>,
+) -> Option<DocRun> {
+    let math = crate::math::parse_styled_omath(om, &|node| {
+        let fmt = run_formatting(child_w(node, "rPr"), base_run, style_map);
+        crate::math::MathLook {
+            size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
+            color: fmt.color,
+        }
+    });
+    if math.nodes.is_empty() {
+        return None;
+    }
+    let nodes = match math.color {
+        Some(color) => vec![crate::math::MathNode::Group {
+            items: math.nodes,
+            look: crate::math::MathLook {
+                size: None,
+                color: Some(color),
+            },
+        }],
+        None => math.nodes,
+    };
+    Some(DocRun::Math {
+        nodes,
+        display,
+        font_size: math
+            .size
+            .or(base_run.font_size)
+            .unwrap_or(DEFAULT_FONT_SIZE),
+        jc,
+    })
 }
 
 /// Record one ECMA-376 §17.13.4 comment-anchor boundary at the CURRENT run
@@ -24638,6 +24661,46 @@ mod math_jc_tests {
     fn inline_omath_jc_is_none() {
         let p = parse_p(r#"<m:oMath><m:r><m:t>α</m:t></m:r></m:oMath>"#);
         assert_eq!(first_math_jc(&p), Some(&None));
+    }
+
+    fn first_math(inner: &str) -> (f64, String) {
+        parse_p(inner)
+            .runs
+            .iter()
+            .find_map(|r| match r {
+                DocRun::Math {
+                    nodes, font_size, ..
+                } => Some((*font_size, serde_json::to_string(nodes).unwrap())),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    // ECMA-376 §22.1.2.87 — a math run carries the w:rPr of a text run.
+    #[test]
+    fn omath_takes_the_size_and_colour_of_its_runs() {
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:r><w:rPr><w:sz w:val="36"/><w:color w:val="808080"/></w:rPr><m:t>x</m:t></m:r></m:oMath>"#,
+        );
+        assert_eq!(size, 18.0);
+        assert!(nodes.starts_with(r#"[{"kind":"group""#), "{nodes}");
+        assert!(nodes.ends_with(r#"],"__color":"808080"}]"#), "{nodes}");
+
+        // Plain equations keep their node list.
+        let (size, nodes) = first_math(r#"<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"#);
+        assert_eq!(size, DEFAULT_FONT_SIZE);
+        assert_eq!(nodes, r#"[{"kind":"run","text":"x","style":"italic"}]"#);
+    }
+
+    // §22.1.2.23 — a control without a size has the paragraph's, not the runs'.
+    #[test]
+    fn omath_control_characters_keep_their_own_size() {
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:d><m:dPr><m:ctrlPr/></m:dPr><m:e><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x</m:t></m:r></m:e></m:d></m:oMath>"#,
+        );
+        assert_eq!(size, 20.0);
+        assert!(nodes.contains(r#""__size":1.0"#), "{nodes}");
+        assert!(nodes.ends_with(r#""__size":0.5}]"#), "{nodes}");
     }
 
     // ECMA-376 §17.13.6.2 — a `<w:bookmarkStart w:name>` at the head of a
