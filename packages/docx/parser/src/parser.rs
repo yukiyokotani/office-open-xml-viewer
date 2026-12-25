@@ -10109,6 +10109,10 @@ fn join_separated_paragraph(mut head: DocParagraph, rest: DocParagraph) -> DocPa
         head.run_revisions.extend(rest.run_revisions);
         head.run_revisions.resize(runs + rest.runs.len(), None);
     }
+    if let (Some(origin), Some(mut added)) = (&mut head.origin, rest.origin) {
+        added.renumber(|run| Some(run + runs));
+        origin.runs.append(&mut added.runs);
+    }
     head.runs.extend(rest.runs);
     head.complex_field_boundaries
         .extend(rest.complex_field_boundaries.into_iter().map(|boundary| {

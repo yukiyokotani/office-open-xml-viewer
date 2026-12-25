@@ -298,6 +298,12 @@ pub fn visit_para_on_page_breaks<E>(
         })
     {
         let before = chunks.len() - 2;
+        let first = chunks[before].len() as u32;
+        let objects = std::mem::take(&mut origin_chunks[before + 1]);
+        origin_chunks[before].extend(objects.into_iter().map(|origin| RunOrigin {
+            run: first + origin.run,
+            ..origin
+        }));
         let objects = std::mem::take(&mut chunks[before + 1]);
         chunks[before].extend(objects);
         let objects = std::mem::take(&mut revision_chunks[before + 1]);

@@ -1453,12 +1453,15 @@ mod tests {
         without_offsets(serde_json::to_value(document).unwrap())
     }
 
-    /// A nested table's sequence is named by its offset in the text it was
-    /// read from, which is longer where the source elements have numbers.
+    /// A nested table's sequence and an anchor are named by their offsets in the
+    /// text they were read from, which is longer where the source elements have
+    /// numbers.
     fn without_offsets(mut value: Value) -> Value {
         match &mut value {
             Value::Object(fields) => {
-                fields.remove("logicalSequenceId");
+                for name in ["logicalSequenceId", "__anchorOccurrenceId", "occurrenceId"] {
+                    fields.remove(name);
+                }
                 for field in fields.values_mut() {
                     *field = without_offsets(field.take());
                 }
@@ -2117,6 +2120,41 @@ mod tests {
         assert_eq!(
             body_places(&p(100, "", &leading)),
             ["[[0],[1],[[0,0,null],[1,0,[[1],0]]]]"]
+        );
+    }
+
+    const PAGE_BREAK: &str = r#"<w:r><w:br w:type="page"/></w:r>"#;
+
+    #[test]
+    fn the_places_of_a_line_with_a_style_separator_are_those_of_its_paragraphs() {
+        let head = |content: &str| {
+            format!(r#"<w:p><w:pPr><w:rPr><w:specVanish/></w:rPr></w:pPr>{content}</w:p>"#)
+        };
+        // The part behind the page break is a block of its own, in both views.
+        let gone_break = format!(r#"<w:del w:id="4" w:author="A">{PAGE_BREAK}</w:del>"#);
+        let broken = run("b") + &gone_break + &run("c");
+        assert_eq!(
+            body_places(&(p(0, DEL, &run("x")) + &head(&run("a")) + &p(0, "", &broken))),
+            ["[[0],[3],[[0,0,[[0],0]],[1,0,[[1],0]],[3,0,[[3],0]]]]"]
+        );
+        assert_eq!(
+            body_places(&(p(0, DEL, &run("x")) + &head("") + &p(0, "", &run("b")))),
+            ["[[0],[1],[[0,0,[[0],0]],[1,0,[[1],0]]]]"]
+        );
+    }
+
+    #[test]
+    fn a_text_box_that_stays_before_the_last_page_break_keeps_its_place() {
+        let text_box = format!(
+            r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="9" cy="9"/><wp:wrapNone/><wp:docPr id="1" name="b"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9" cy="9"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>{}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
+            p(0, DEL, &run("in")) + &p(0, "", &run("box"))
+        );
+        let views = views(&p(0, "", &(run("a") + PAGE_BREAK + &text_box)));
+        let stories = views.places["stories"].as_array().unwrap();
+        let of_box = stories.iter().find(|story| story["story"] == "textbox");
+        assert_eq!(
+            of_box.unwrap()["paragraphs"].to_string(),
+            "[[[0],[1],[[0,0,[[0],0]],[1,0,[[1],0]]]]]"
         );
     }
 

@@ -336,17 +336,41 @@ describe('final view of deleted paragraph marks and rows', () => {
     const retained = retainRenderWorkerDocumentLayout(source, services, 0);
     const { pageCount, commentAnchorRanges } = renderWorkerLayoutMeta(
       retained, { comments: document.comments ?? [], revisions: document.revisions ?? [] }, 0, false);
-    const runs = Array.from({ length: pageCount }, (_, at) => textRunsForSelectedPage(
-      services, at, { currentDate: 0, defaultCurrentDateMs: 0, showTrackedChanges: false })).flat();
+    const pages = Array.from({ length: pageCount }, (_, at) => textRunsForSelectedPage(
+      services, at, { currentDate: 0, defaultCurrentDateMs: 0, showTrackedChanges: false }));
+    const runs = pages.flat();
     return {
       document,
       runs,
+      commentPages: commentAnchorRanges!.flatMap((range) => pages.flatMap((page, at) => (resolveCommentAnchorRuns(range, page).length > 0 ? [at] : []))),
       places: runs.map(({ text, source: at, sourceRunIndex }) => `${text}@${at?.storyInstance}:${at?.path.join('.')}/${sourceRunIndex}`),
       commented: commentAnchorRanges!.map((range) => resolveCommentAnchorRuns(range, runs).map(({ text }) => text).join('')),
     };
   }
   const commented = (content: string) =>
     `<w:commentRangeStart w:id="7"/>${content}<w:commentRangeEnd w:id="7"/><w:r><w:commentReference w:id="7"/></w:r>`;
+
+  const SEPARATOR = '<w:rPr><w:specVanish/></w:rPr>';
+  const PAGE_BREAK = '<w:r><w:br w:type="page"/></w:r>';
+  const anchored = (text: string) => `<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1" distT="0" distB="0" distL="0" distR="0"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="margin"><wp:posOffset>900000</wp:posOffset></wp:positionV><wp:extent cx="900000" cy="400000"/><wp:wrapNone/><wp:docPr id="1" name="b"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="900000" cy="400000"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>${p(run(text))}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+
+  it('locates the text behind a style separator, a break after it and a box in it', async () => {
+    const line = (rest: string) => placesOf(p(run('Pre '), MARK) + p(run('Head'), SEPARATOR) + p(run('text') + rest));
+    for (const [stop, page] of [[PAGE_BREAK, 1], [`<w:del w:id="1" w:author="A">${PAGE_BREAK}</w:del>`, 0]] as const) {
+      const { places, commented: text, commentPages } = await line(stop + commented(run('Name')));
+      expect([text, commentPages]).toEqual([['Name'], [page]]);
+      expect(places).toEqual(['Pre @body:0/0', 'Head@body:1/0', 'text@body:1/1', 'Name@body:3/0']);
+    }
+    expect((await line(anchored('box'))).places).toEqual(['Pre @body:0/0', 'Head@body:1/0', 'text@body:1/1', 'box@body:body:1.3:0/0']);
+    // A heading without runs of its own after a deleted mark.
+    const { places } = await placesOf(p(run('Head'), MARK) + p('', SEPARATOR) + p(run('text')));
+    expect(places).toEqual(['Head@body:0/0', 'text@body:1/0']);
+  });
+
+  it('locates a box that stays on the page of the last break of its paragraph', async () => {
+    const { places } = await placesOf(p(deleted('gone'), MARK) + p(run('first')) + p(run('text') + PAGE_BREAK + anchored('box')));
+    expect(places).toEqual(['first@body:1/0', 'text@body:2/0', 'box@body:body:2.2:0/0']);
+  });
 
   it('locates the text that a deleted mark joins into one run by the part that is shown', async () => {
     const { places } = await placesOf(p(run('ABC'), MARK)
