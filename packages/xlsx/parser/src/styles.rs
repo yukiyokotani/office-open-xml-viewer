@@ -297,10 +297,13 @@ pub(crate) fn parse_dxf(dxf_node: roxmltree::Node, theme_colors: &[String]) -> D
             "border" => {
                 let mut b = Border::default();
                 for edge_node in child.children() {
-                    let style = edge_node.attribute("style").unwrap_or("").to_string();
-                    if style.is_empty() {
-                        continue;
-                    }
+                    // An edge element without a style (`<left/>`) is an
+                    // explicitly cleared edge: CT_BorderPr's style defaults to
+                    // `none` (§18.8.6). In a differential format it removes the
+                    // border below it: a conditional format the cell's own
+                    // (Excel PDF), a table style element that of an earlier
+                    // element (§18.8.41). An absent element changes nothing.
+                    let style = edge_node.attribute("style").unwrap_or("none").to_string();
                     let color = edge_node
                         .children()
                         .find(|c| c.is_element())

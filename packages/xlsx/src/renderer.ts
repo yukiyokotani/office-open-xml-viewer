@@ -1201,6 +1201,16 @@ function renderQuadrant(
           right: mergedBorder.right?.style ? mergedBorder.right : (styleFormat.right ?? mergedBorder.right),
         };
       }
+      // An edge that a conditional format clears (`none`) has now hidden the
+      // cell's and the table style's edge; from here on it is simply absent.
+      if (cf.border) {
+        const drawn = (edge: BorderEdge | null | undefined) => (edge?.style === 'none' ? null : edge ?? null);
+        mergedBorder = {
+          ...mergedBorder,
+          left: drawn(mergedBorder.left), right: drawn(mergedBorder.right),
+          top: drawn(mergedBorder.top), bottom: drawn(mergedBorder.bottom),
+        };
+      }
       // centerContinuous: hide internal vertical borders so the run reads as
       // one visual span (matches Excel — see precompute block above).
       if (suppressRightGridCol.has(ci) || suppressLeftGridCol.has(ci)) {
