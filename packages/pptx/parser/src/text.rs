@@ -1930,7 +1930,6 @@ fn math_run(
 ) -> Option<TextRun> {
     let settings = MathSettings {
         display,
-        manual_breaks: true,
         ..Default::default()
     };
     let math = parse_styled_omath(om, settings, &|node| math_look(node, theme));

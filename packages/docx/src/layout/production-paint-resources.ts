@@ -10,6 +10,7 @@ import type {
 } from '../types.js';
 import type { ImageMetadataRecord, MathOccurrence, PictureBulletSizeResolver } from './resources.js';
 import type { BodyAcquisitionInputProjections } from './acquisition-input-projections.js';
+import { mathDrawingKeys } from './math-drawings.js';
 import { chartResourceKey, imageResourceKey, vmlPictureResourceKey, vmlStrokeResourceKey, vmlEdgeResourceKey } from './source-key.js';
 import { documentPageBackgroundStory, documentPageObjects } from '../page-object-wire.js';
 import { pageObjectStorySource } from './body-layout-input.js';
@@ -330,7 +331,7 @@ function collectDescriptorCandidates(
     });
   }
   for (const occurrence of mathOccurrences) {
-    descriptors.push({ kind: 'math', resourceKey: occurrence.resourceKey });
+    for (const resourceKey of mathDrawingKeys(occurrence)) descriptors.push({ kind: 'math', resourceKey });
   }
   return { imageMetadata, descriptors };
 }

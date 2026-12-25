@@ -347,7 +347,9 @@ function delimiterToMathML(node: InternalDelimiter): string {
 /** The line break before a node. Office ignores one that does not stand before
  *  an operator ([MS-OI29500] §22.1.2.15). */
 function breakBefore(node: MathNode): number | undefined {
-  return node.kind === 'run' && OPERATOR.test(node.text[0] ?? '') ? (node as InternalMathRun).__break : undefined;
+  const operator = node.kind === 'run' ? OPERATOR.test(node.text[0] ?? '')
+    : node.kind === 'box' && (node as InternalBox).__operator;
+  return operator ? (node as InternalMathRun).__break : undefined;
 }
 
 /** The part of a line before its nth operator, or nothing without one. */

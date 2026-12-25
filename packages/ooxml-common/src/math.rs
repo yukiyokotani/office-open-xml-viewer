@@ -205,6 +205,9 @@ pub enum MathNode {
         /// §22.1.2.80 `m:opEmu`: the box is spaced as a binary operator.
         #[serde(rename = "__operator", default, skip_serializing_if = "is_false")]
         operator: bool,
+        /// As on `Run`; only where `MathSettings::box_breaks` reads it.
+        #[serde(rename = "__break", default, skip_serializing_if = "Option::is_none")]
+        line_break: Option<u8>,
     },
     /// ECMA-376 §22.1.2.11 `m:borderBox` — a border drawn around mathematical
     /// text. `borderBoxPr` (§22.1.2.12) selects which edges/strikes appear;
@@ -298,11 +301,10 @@ pub struct MathSettings {
     pub integral_limits_over: bool,
     /// §22.1.2.71 `m:naryLim` is `subSup`.
     pub nary_limits_beside: bool,
-    /// Whether `m:brk` (§22.1.2.15) starts a new line. In PowerPoint it does. In
-    /// Word an equation that fits on one line stays on it, whatever run,
-    /// operator or `m:alnAt` the break has (Windows PDFs of both); an operator
-    /// emulator box never breaks.
-    pub manual_breaks: bool,
+    /// Whether `m:brk` (§22.1.2.15) of an operator emulator box starts a new
+    /// line. In Word and PowerPoint it does not (Windows PDFs of both); Excel is
+    /// not measured.
+    pub box_breaks: bool,
 }
 
 impl MathSettings {
@@ -316,7 +318,7 @@ impl MathSettings {
             small_fractions: on_off(pr, "smallFrac", false),
             integral_limits_over: mval(pr, "intLim").as_deref() == Some("undOvr"),
             nary_limits_beside: mval(pr, "naryLim").as_deref() == Some("subSup"),
-            manual_breaks: false,
+            box_breaks: false,
         }
     }
 
@@ -472,9 +474,7 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                         style: run_style(child),
                         script: run_script(child),
                         nor: mchild(child, "rPr").is_some_and(|pr| on_off(pr, "nor", false)),
-                        line_break: mchild(child, "rPr")
-                            .filter(|_| context.settings.manual_breaks)
-                            .and_then(line_break),
+                        line_break: mchild(child, "rPr").and_then(line_break),
                         look: context.look(child),
                     });
                 }
@@ -661,6 +661,9 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 out.push(MathNode::Box {
                     base: nodes_in(child, "e", context),
                     operator,
+                    line_break: pr
+                        .filter(|_| operator && context.settings.box_breaks)
+                        .and_then(line_break),
                 });
             }
             "borderBox" => {
@@ -1362,24 +1365,26 @@ mod tests {
     }
 
     #[test]
-    fn manual_breaks_reach_the_wire_where_the_host_follows_them() {
-        let r = |brk: &str, manual_breaks: bool| {
-            let xml = format!(
-                r#"<m:oMath xmlns:m="{M}"><m:r><m:rPr>{brk}</m:rPr><m:t>+b</m:t></m:r></m:oMath>"#
-            );
+    fn manual_breaks_reach_the_wire() {
+        let wire = |math: &str, box_breaks: bool| {
+            let xml = format!(r#"<m:oMath xmlns:m="{M}">{math}</m:oMath>"#);
             let doc = roxmltree::Document::parse(&xml).unwrap();
             let settings = MathSettings {
-                display: true,
-                manual_breaks,
+                box_breaks,
                 ..Default::default()
             };
             let math = parse_styled_omath(doc.root_element(), settings, &|_| MathLook::default());
             serde_json::to_string(&math.nodes).unwrap()
         };
-        assert!(r("<m:brk/>", true).contains(r#""__break":0"#));
-        assert!(r(r#"<m:brk m:alnAt="2"/>"#, true).contains(r#""__break":2"#));
-        // Word keeps an equation that fits on one line.
-        assert!(!r(r#"<m:brk m:alnAt="2"/>"#, false).contains("__break"));
+        let r = |brk: &str| {
+            let run = format!("<m:r><m:rPr>{brk}</m:rPr><m:t>+b</m:t></m:r>");
+            wire(&run, false)
+        };
+        assert!(r("<m:brk/>").contains(r#""__break":0"#));
+        assert!(r(r#"<m:brk m:alnAt="2"/>"#).contains(r#""__break":2"#));
+        let boxed = "<m:box><m:boxPr><m:opEmu/><m:brk/></m:boxPr><m:e/></m:box>";
+        assert!(wire(boxed, true).contains(r#""__break":0"#));
+        assert!(!wire(boxed, false).contains("__break"));
     }
 
     #[test]

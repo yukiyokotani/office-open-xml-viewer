@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { prepareMathResources } from './math-resources.js';
 import type { MathOccurrence } from '../layout/types.js';
+import { normalizeInternalDocumentModel } from '../parser-model.js';
+import { layoutDocument } from '../document-layout.js';
+import { createLayoutServices } from '../layout-runtime.js';
+import type { DocxDocumentModel } from '../types.js';
 
 vi.mock('@silurus/ooxml-core', async (load) => ({
   ...await load<typeof import('@silurus/ooxml-core')>(),
@@ -51,4 +55,37 @@ describe('prepareMathResources cancellation', () => {
     expect(prepared.records).toHaveLength(2);
   });
 
+});
+
+describe('an equation with a manual break (m:brk)', () => {
+  const nodes = [{ kind: 'run', text: 'a', style: 'italic' }, { kind: 'run', text: '+b', style: 'italic', __break: 0 }];
+  const layoutAt = async (pageWidth: number, display = true) => {
+    const paragraph = { type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+      runs: [{ type: 'math', nodes, display, fontSize: 10 }] };
+    const none = { default: null, first: null, even: null };
+    const { document, mathOccurrences } = normalizeInternalDocumentModel({
+      section: { pageWidth, pageHeight: 200, marginTop: 0, marginRight: 0, marginBottom: 0, marginLeft: 0,
+        headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+      body: [paragraph], headers: none, footers: none, fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel);
+    const { records, drawables } = await prepareMathResources(mathOccurrences, {
+      loadMathJax: async () => {},
+      mathMLToSvg: async (mathml) => ({ ...SVG, ...(mathml.includes('<mtable') ? { widthEm: 6, ascentEm: 2 } : { widthEm: 10 }) }),
+    });
+    const measureContext = { font: '', measureText: () => ({ width: 5 }) } as unknown as CanvasRenderingContext2D;
+    const services = createLayoutServices(document, { measureContext, mathResources: records, mathDrawables: drawables });
+    const [node] = layoutDocument(document, services, { currentDateMs: 0 }).pages[0].layers.body;
+    const placement = node.kind === 'paragraph' ? node.lines[0].placements[0] : undefined;
+    return placement?.kind === 'resource' ? [placement.bounds.widthPt, placement.bounds.heightPt] : undefined;
+  };
+
+  it('stays on one line where it fits, and breaks where it does not', async () => {
+    expect(await layoutAt(100)).toEqual([100, 10]);
+    expect(await layoutAt(99)).toEqual([60, 20]);
+  });
+
+  it('is not broken in a line of text', async () => {
+    expect(await layoutAt(99, false)).toEqual([100, 10]);
+  });
 });

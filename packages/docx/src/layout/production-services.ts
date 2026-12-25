@@ -696,7 +696,7 @@ export function createProductionLayoutServices(
     services,
     options.mathDrawables ?? new Map(),
     mathResources.filter((resource) => resource.available !== false)
-      .map((resource) => resource.resourceKey),
+      .flatMap(({ resourceKey, broken }) => (broken ? [resourceKey, broken.resourceKey] : [resourceKey])),
   );
   attachPaintResourceRegistry(
     services,

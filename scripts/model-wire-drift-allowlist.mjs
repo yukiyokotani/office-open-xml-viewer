@@ -51,6 +51,7 @@ const COMMON = {
   'ChartSeriesDataLabels.__widthShare: missing-in-ts': 'internal ODF width of label text',
   'SecondaryValueAxis.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
   'MathNode<kind=array>.__format: missing-in-ts': 'internal channel',
+  'MathNode<kind=box>.__break: missing-in-ts': 'internal channel',
   'MathNode<kind=box>.__operator: missing-in-ts': 'internal channel',
   'MathNode<kind=delimiter>.__fixed: missing-in-ts': 'internal channel',
   'MathNode<kind=delimiter>.__sep: missing-in-ts': 'internal channel',

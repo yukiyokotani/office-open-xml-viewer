@@ -45,7 +45,7 @@ const deleted = (text: string) =>
 const MARK = '<w:rPr><w:del w:id="1" w:author="A"/></w:rPr>';
 const p = (content: string, properties = '') => `<w:p><w:pPr>${properties}</w:pPr>${content}</w:p>`;
 const LIST = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
-const math = (text: string) => `<m:oMath xmlns:m="${M}"><m:r><m:t>${text}</m:t></m:r></m:oMath>`;
+const math = (text: string, more = '') => `<m:oMath xmlns:m="${M}"><m:r><m:t>${text}</m:t></m:r>${more}</m:oMath>`;
 const note = (id: number) => `<w:r><w:footnoteReference w:id="${id}"/></w:r>`;
 
 /** `section`: the properties of the last section before its page size. */
@@ -190,7 +190,9 @@ describe('final view of deleted paragraph marks and rows', () => {
   it('places equations under the source keys of the final view', async () => {
     const { source, document } = await load(p(math('a'), MARK) + p(math('b') + run(' t'))
       + '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr><w:del w:id="9" w:author="A"/></w:trPr><w:tc>'
-      + p(math('c')) + '</w:tc></w:tr></w:tbl>' + p(math('d')));
+      + p(math('c')) + '</w:tc></w:tr></w:tbl>'
+      // A display equation with a manual break has two drawings.
+      + p(`<m:oMathPara xmlns:m="${M}">${math('d', '<m:r><m:rPr><m:brk/></m:rPr><m:t>+1</m:t></m:r>')}</m:oMathPara>`));
     const prepared = await prepareMathRuns(document, {
       loadMathJax: async () => {},
       mathMLToSvg: async (mathml: string) => ({
