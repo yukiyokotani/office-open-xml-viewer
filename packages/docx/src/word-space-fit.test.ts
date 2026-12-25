@@ -100,6 +100,27 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT controls', () => {
     for (const space of spaces) expect(space).toBeCloseTo(3.5, 6);
   });
 
+  it('narrows the spaces on a linesAndChars grid, each keeping the pitch', () => {
+    // The cell above; each of its 16 characters takes the pitch.
+    const spaces = (charSpacePt: number, overflow: number) => {
+      const lines = layoutStubParagraph({
+        runs: [{ ...BIZ, text: '甲甲甲甲 + 乙乙 + 丙丙丙丙' }], environment: MODE_14, justification: 'left',
+        bandPt: 110.5 + 16 * charSpacePt - overflow,
+        characterGrid: { type: 'linesAndChars', linePitchPt: 18, charSpacePt },
+      });
+      return lines.length > 1 ? undefined : lines[0]!.filter((segment) => segment.text.endsWith(' '))
+        .map((segment) => segment.width - segment.text.length * charSpacePt
+          - advancePt(FONTS['BIZ UDGothic|700']!, segment.text.trimEnd(), 8.5));
+    };
+    for (const pitch of [0, 0.5, -0.25]) {
+      const fitted = spaces(pitch, 3);
+      expect(fitted, String(pitch)).toHaveLength(4);
+      for (const space of fitted!) expect(space).toBeCloseTo(3.5, 6);
+      // Half the size of the last ideograph.
+      expect(spaces(pitch, 4.5 + Math.abs(pitch))).toBeUndefined();
+    }
+  });
+
   it('fits identically when a source run starts inside the terminal cluster', () => {
     // Review probe: round-3 kana + closing-parenthesis class at its first fit
     // (102pt band). Splitting the run before the parenthesis, or before the

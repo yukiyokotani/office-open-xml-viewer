@@ -101,7 +101,7 @@ export function placeOptionalHyphenPrefix(
   if (context.fitsMeasuredWidth(width, context.availW())) return false;
   // An unselected owner cannot bypass the existing registered-face space
   // fit. Its conditional glyph is absent from this complete-word request.
-  if (members.every(member => member.optionalHyphen || latinSpacePieceEligible(member, context.characterGrid))
+  if (members.every(member => member.optionalHyphen || latinSpacePieceEligible(member))
     && context.fitLatinSpaces(first, width - context.breakerState.currentWidth)) return false;
   if (!candidate) {
     // Move the complete word to the next band before resorting to the
