@@ -2682,6 +2682,50 @@ fn a_title_with_formatting_runs_takes_the_font_of_the_first() {
     assert_eq!(model.val_axis_title_font_face.as_deref(), Some("Face 1"));
 }
 
+/// The model of a title in the given formatting runs.
+fn titled(text: &str, runs: &[u16]) -> ooxml_common::chart::ChartModel {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+    let count = (runs.len() / 2) as u16;
+    owned.splice(
+        at..at,
+        [
+            record(0x1025, vec![0; 32]),
+            record(0x1033, vec![]),
+            record(0x1026, u16s(&[2])),
+            record(0x1050, u16s(&[&[count], runs].concat())),
+            record(0x1027, u16s(&[1, 0, 0])),
+            record(0x100d, short_text(text)),
+            record(0x1034, vec![]),
+        ],
+    );
+    let resources = Palette {
+        global_font: &two_fonts,
+        global_font_count: 2,
+        ..palette()
+    };
+    let raw = read(&as_records(&owned)).unwrap();
+    project(&raw, &resources, &|_| None).unwrap()
+}
+
+/// Excel draws a chart title in the font of each of its runs.
+#[test]
+fn a_chart_title_keeps_the_fonts_of_its_runs() {
+    // The last run stands at the end of the text.
+    let model = titled("One\nTwo", &[0, 1, 4, 2, 7, 0]);
+    assert_eq!(model.title.as_deref(), Some("One\nTwo"));
+    let runs = model.title_rich_runs.unwrap();
+    let texts: Vec<_> = runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(texts, ["One", "\n", "Two"]);
+    assert_eq!((runs[0].bold, runs[2].bold), (Some(true), Some(false)));
+    assert_eq!(
+        (runs[0].font_size_hpt, runs[2].font_size_hpt),
+        (Some(1100), Some(1200))
+    );
+    // One font needs no runs.
+    assert_eq!(titled("One", &[0, 1, 3, 0]).title_rich_runs, None);
+}
+
 /// A point whose area has no pattern shows its outline alone.
 #[test]
 fn a_point_without_a_fill_pattern_is_not_filled() {

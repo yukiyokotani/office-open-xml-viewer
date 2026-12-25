@@ -510,6 +510,8 @@ pub(crate) struct RawChart {
     pub groups: Vec<Group>,
     pub axes: Vec<Axis>,
     pub title: Option<String>,
+    /// The formatting runs of the title: first UTF-16 unit and font index.
+    pub title_runs: Vec<(u16, u16)>,
     /// The place of a moved title: CrtLayout12 of its Text.
     pub title_layout: Option<Layout>,
     pub axis_titles: BTreeMap<(usize, u16), String>,
@@ -561,6 +563,7 @@ struct Block {
     records: Vec<(u16, Vec<u8>)>,
     data_format: Option<(u16, u16, u16)>,
     text_link: Option<u16>,
+    runs: Vec<(u16, u16)>,
     /// ObjectLink wLinkVar1 and wLinkVar2.
     link_target: Option<(u16, u16)>,
     number_format: Option<NumberFormat>,
@@ -589,6 +592,7 @@ impl Block {
             records: Vec::new(),
             data_format: None,
             text_link: None,
+            runs: Vec::new(),
             link_target: None,
             number_format: None,
             label_position: None,
@@ -913,12 +917,22 @@ pub(crate) fn read(
             // AlRuns: cRuns, then each FormatRun with the character it starts at
             // and its font. The first one stands for the text in place of FontX.
             id::AL_RUNS => {
-                if let (Some(block), Some(1..), Some(font)) = (
-                    stack.last_mut(),
-                    u16_at(record.data, 0).ok(),
-                    u16_at(record.data, 4).ok(),
-                ) {
-                    block.font = Some(font);
+                if let Some(block) = stack.last_mut() {
+                    block.runs = record
+                        .data
+                        .get(2..)
+                        .unwrap_or_default()
+                        .chunks_exact(4)
+                        .map(|run| {
+                            (
+                                u16::from_le_bytes([run[0], run[1]]),
+                                u16::from_le_bytes([run[2], run[3]]),
+                            )
+                        })
+                        .collect();
+                    if let Some(&(_, font)) = block.runs.first() {
+                        block.font = Some(font);
+                    }
                 }
             }
             id::LEGEND => {
@@ -1489,6 +1503,7 @@ fn finish_block(
             }
             if block.text_link == Some(1) {
                 chart.title_font = block.font;
+                chart.title_runs = std::mem::take(&mut block.runs);
                 chart.title_layout = block.layout;
                 chart.title_frame = block.frame.take();
             }

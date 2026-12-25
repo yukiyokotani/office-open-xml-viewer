@@ -302,6 +302,98 @@ fn biff_paint(format: &Format, palette: &Palette<'_>) -> Paint {
     }
 }
 
+/// The lines of a text with their formatted runs. A run is its first UTF-16
+/// unit and its font.
+fn text_lines(
+    text: &[u16],
+    runs: &[(u16, u16)],
+    raw: &RawChart,
+    palette: &Palette<'_>,
+    budget: &std::cell::Cell<usize>,
+) -> Result<Vec<Vec<ChartTextRun>>, String> {
+    let mut lines = Vec::new();
+    let mut open = Vec::new();
+    let starts = runs.iter().map(|run| usize::from(run.0));
+    let ends = starts.skip(1).chain([text.len()]);
+    for (&(start, font), end) in runs.iter().zip(ends) {
+        let Some(text) = text.get(usize::from(start)..end) else {
+            continue;
+        };
+        let font = palette.font(raw, font);
+        let text = String::from_utf16_lossy(text);
+        for (line, text) in text.split(['\n', '\r']).enumerate() {
+            if line > 0 {
+                lines.push(std::mem::take(&mut open));
+            }
+            let name = font.as_ref().map(|font| font.name.clone());
+            charge(
+                budget,
+                std::mem::size_of::<ChartTextRun>()
+                    + text.len()
+                    + name.as_ref().map_or(0, String::len),
+            )?;
+            open.push(ChartTextRun {
+                text: text.to_owned(),
+                font_size_hpt: font.as_ref().map(|font| i32::from(font.size_twips) * 5),
+                bold: font.as_ref().map(|font| font.bold),
+                italic: font.as_ref().map(|font| font.italic),
+                color: font.as_ref().and_then(|font| font.color.clone()).map(hex),
+                color_paint_authored: None,
+                color_hidden: None,
+                font_face: name,
+                language: None,
+                baseline: None,
+                paragraph_align: None,
+            });
+        }
+    }
+    lines.push(open);
+    Ok(lines)
+}
+
+/// The runs of a chart title in more than one font.
+fn title_runs(
+    raw: &RawChart,
+    palette: &Palette<'_>,
+    budget: &std::cell::Cell<usize>,
+) -> Result<Option<Vec<ChartTextRun>>, String> {
+    let Some(title) = raw.title.as_ref() else {
+        return Ok(None);
+    };
+    let text: Vec<u16> = title.encode_utf16().collect();
+    // Excel ends the list with a run at the end of the text.
+    let mut runs = raw.title_runs.clone();
+    runs.retain(|run| usize::from(run.0) < text.len());
+    let starts = runs.first().is_some_and(|run| run.0 == 0);
+    if !starts || runs.iter().all(|run| run.1 == runs[0].1) {
+        return Ok(None);
+    }
+    let line_break = || ChartTextRun {
+        text: "\n".into(),
+        font_size_hpt: None,
+        bold: None,
+        italic: None,
+        color: None,
+        color_paint_authored: None,
+        color_hidden: None,
+        font_face: None,
+        language: None,
+        baseline: None,
+        paragraph_align: None,
+    };
+    let mut joined = Vec::new();
+    for (index, line) in text_lines(&text, &runs, raw, palette, budget)?
+        .into_iter()
+        .enumerate()
+    {
+        if index > 0 {
+            joined.push(line_break());
+        }
+        joined.extend(line.into_iter().filter(|run| !run.text.is_empty()));
+    }
+    Ok(Some(joined))
+}
+
 /// A text shape drawn on the chart. Its lines are paragraphs, as in the shapes
 /// of a sheet.
 fn text_box(
@@ -318,47 +410,13 @@ fn text_box(
         7 => "dist",
         _ => "l",
     };
-    let paragraph = || ChartTextParagraph {
-        runs: Vec::new(),
-        align: Some(align.into()),
-    };
-    let mut paragraphs = Vec::new();
-    let mut open = paragraph();
-    let starts = shape.runs.iter().map(|run| usize::from(run.0));
-    let ends = starts.skip(1).chain([shape.text.len()]);
-    for (&(start, font), end) in shape.runs.iter().zip(ends) {
-        let Some(text) = shape.text.get(usize::from(start)..end) else {
-            continue;
-        };
-        let font = palette.font(raw, font);
-        let text = String::from_utf16_lossy(text);
-        for (line, text) in text.split(['\n', '\r']).enumerate() {
-            if line > 0 {
-                paragraphs.push(std::mem::replace(&mut open, paragraph()));
-            }
-            let name = font.as_ref().map(|font| font.name.clone());
-            charge(
-                budget,
-                std::mem::size_of::<ChartTextRun>()
-                    + text.len()
-                    + name.as_ref().map_or(0, String::len),
-            )?;
-            open.runs.push(ChartTextRun {
-                text: text.to_owned(),
-                font_size_hpt: font.as_ref().map(|font| i32::from(font.size_twips) * 5),
-                bold: font.as_ref().map(|font| font.bold),
-                italic: font.as_ref().map(|font| font.italic),
-                color: font.as_ref().and_then(|font| font.color.clone()).map(hex),
-                color_paint_authored: None,
-                color_hidden: None,
-                font_face: name,
-                language: None,
-                baseline: None,
-                paragraph_align: None,
-            });
-        }
-    }
-    paragraphs.push(open);
+    let paragraphs = text_lines(&shape.text, &shape.runs, raw, palette, budget)?
+        .into_iter()
+        .map(|runs| ChartTextParagraph {
+            runs,
+            align: Some(align.into()),
+        })
+        .collect();
     // The defaults of MS-ODRAW 2.3.21: 0.1 and 0.05 inches.
     let inset = |index: usize, default| {
         shape.text_properties[index].map_or(default, |value| i64::from(value as i32))
@@ -1864,6 +1922,7 @@ pub(crate) fn project_bounded(
         model.title_font_color = color(&font);
         model.title_font_face = Some(font.name.clone());
     }
+    model.title_rich_runs = title_runs(raw, palette, budget)?;
     if let Some(font) = raw.legend_font.and_then(|i| palette.font(raw, i)) {
         model.legend_font_size_hpt = Some(hpt(font.size_twips));
         model.legend_font_bold = Some(font.bold);
