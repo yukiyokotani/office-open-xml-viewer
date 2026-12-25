@@ -9929,13 +9929,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         shading: base_para.shading.clone(),
         page_break_before: base_para.page_break_before.unwrap_or(false),
         contextual_spacing: base_para.contextual_spacing.unwrap_or(false),
-        // Word's built-in "Heading 1–9" styles carry an implicit keepNext even
-        // when styles.xml doesn't spell it out — demoted heading paragraphs
-        // (outlineLvl 0..8) are pinned to the next paragraph so the heading
-        // never orphans at page bottom. Honor an explicit false to opt out.
-        keep_next: base_para
-            .keep_next
-            .unwrap_or_else(|| base_para.outline_level.is_some()),
+        // ECMA-376 §17.3.1.15: off unless a style or the paragraph turns it on.
+        // An outline level (§17.3.1.20) does not affect the layout.
+        keep_next: base_para.keep_next.unwrap_or(false),
         keep_lines: base_para.keep_lines.unwrap_or(false),
         // ECMA-376 §17.3.1.29 + §17.3.2.41 — the paragraph mark's resolved
         // `w:vanish`. `mark_run` is the mark-glyph run formatting (style chain +
@@ -27502,6 +27498,34 @@ mod footnote_tests {
             "a direct hanging (240 twips → −12 pt) overrides the level's −18, got {}",
             direct_hang.indent_first
         );
+    }
+
+    /// §17.3.1.15, §17.3.1.20: an outline level, of a style or of the
+    /// paragraph, does not keep the paragraph with the next one.
+    #[test]
+    fn outline_level_does_not_imply_keep_next() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{ns}">
+              <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr></w:style>
+            </w:styles>"#,
+            ns = W_NS
+        );
+        let keep_next = |ppr: &str| {
+            let para = first_para_with(
+                &format!(r#"<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#),
+                &styles,
+                "",
+            );
+            (para.outline_level.is_some(), para.keep_next)
+        };
+        assert_eq!(
+            keep_next(r#"<w:pStyle w:val="Heading1"/>"#),
+            (true, false)
+        );
+        assert_eq!(keep_next(r#"<w:outlineLvl w:val="2"/>"#), (true, false));
+        assert_eq!(keep_next(r#"<w:pStyle w:val="Heading2"/>"#), (true, true));
     }
 
     /// §17.3.1.12: a numbering level without `w:ind` gives its paragraphs no
