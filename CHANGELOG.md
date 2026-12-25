@@ -8,8 +8,9 @@ the corresponding minor release.
 ## 0.92.0 — unreleased
 
 <!-- DRAFT. Covers main up to and including 5dcfe90 (#3037). To extend the
-section, add the PRs of `git log --first-parent 5dcfe90..main`. The times and
-memory under Performance were measured at d928c2f3e (#3004) against v0.91.2.
+section, add the PRs of `git log --first-parent 5dcfe90..main`; #3038 and
+#3039 (batch #3040) already have entries. The times and memory under
+Performance were measured at d928c2f3e (#3004) against v0.91.2.
 The sizes under "Download size" must be checked again at the final commit.
 Before tagging, set the date in the heading and remove this comment. -->
 
@@ -104,8 +105,9 @@ change; read the next section before upgrading.
   canvas factory and no longer throws a `TypeError` then. A wrapper typed as
   `typeof openDocxDocument` must accept both call forms (#2507).
 - **Custom line-breaking characters:** `DocSettings.noLineBreaksBefore` and
-  `noLineBreaksAfter` are deprecated. Use `DocSettings.kinsokuCustomTables`,
-  which keeps each set with its language (#2669).
+  `noLineBreaksAfter` are deprecated. Use `DocSettings.kinsokuCustomTables`
+  (type `DocKinsokuCustomTables`), which keeps each set with its language as a
+  `DocKinsokuCustomTable` (#2669).
 - **Chart models:** for code that reads or builds a `ChartModel`, the parser
   now applies the linear Chart Colors methods (`withinLinear`, `acrossLinear`
   and their reversed forms). `chartexColorPalette` holds the resulting colour
@@ -131,10 +133,10 @@ change; read the next section before upgrading.
   has the same method. Thanks to @samli-jolli for the contribution this builds
   on (#2355, #2506, #2999).
 - **Cancelling a load:** `DocxDocument.load`, `PptxPresentation.load` and
-  `XlsxWorkbook.load` accept `signal`. An abort before `load()` settles
-  releases the fetch and the worker and rejects with an `AbortError`; with
-  `progressiveLayout` the signal applies until the first pages are published.
-  Use `destroy()` afterwards (#2674, #2678).
+  `XlsxWorkbook.load` accept `signal` (type `LoadSignalOptions`). An abort
+  before `load()` settles releases the fetch and the worker and rejects with an
+  `AbortError`; with `progressiveLayout` the signal applies until the first
+  pages are published. Use `destroy()` afterwards (#2674, #2678).
 - **Equations in Node:** `openDocxDocument`, `openPptxPresentation` and
   `renderSlideNode` take the optional `math` engine of `@silurus/ooxml/math`.
   It needs a global `Path2D` from the canvas package (#2733).
@@ -325,12 +327,14 @@ change; read the next section before upgrading.
   the alignment, `w:kern` and the default East Asian font (#2557, #2629, #2724,
   #2747, #2773, #2775, #2778, #2787, #2793, #2821, #2831, #2869, #2903, #2907).
   Justified lines widen their spaces before other gaps (#2836, #2874, #2913,
-  #2940). Closing marks can hang past the line end (#2791, #2814, #2832), and
-  lines end inside symbols of an East Asian font (#2812). The full stop, comma
-  and middle dot of Korean text keep their width in justified lines (#2943). In
-  a justified line with a tab, spaces before the last tab are no longer
-  narrowed to fit another word, so the line ends as in Word and the text after
-  the tab stays at its stop (#3001).
+  #2940). Closing marks can hang past the line end (#2791, #2814, #2832), also
+  the full stop or comma of a word with an accented letter or a curly
+  apostrophe, which used to move to the next line (#3039). Lines end inside
+  symbols of an East Asian font (#2812). The full stop, comma and middle dot of
+  Korean text keep their width in justified lines (#2943). In a justified line
+  with a tab, spaces before the last tab are no longer narrowed to fit another
+  word, so the line ends as in Word and the text after the tab stays at its
+  stop (#3001).
 - **Spaces between scripts:** the automatic gap between East Asian and Latin
   text takes the width of the character before it (#2873, #2916), and a single
   space beside East Asian text is half a cell wide (#2808). With
@@ -601,12 +605,18 @@ change; read the next section before upgrading.
   no longer mixes their results (#2882). A display equation is no longer
   followed by an empty line, also in Excel shapes, and a tall equation no
   longer crosses the next line. An equation breaks at its manual breaks
-  (#3008). An equation alone in its paragraph is a display equation. Display
-  equations follow their own alignment and are centred without one, whatever
-  the alignment of the paragraph. The text of a box that contains an equation
-  keeps the line heights of PowerPoint; one equation used to change the lines
-  of the whole box. In Excel, fractions, roots and other parts take the size
-  and colour that the file gives them (#3030).
+  (#3008). An equation is a display equation only when it stands alone on its
+  line, also when the file does not mark it as one; beside text it stays in the
+  line of the text. Display equations follow their own alignment and are
+  centred without one, whatever the alignment of the paragraph. Several
+  equations in one `m:oMathPara` start at the same place unless `m:jc` says
+  otherwise, and the Markdown export puts them on separate lines. A line with
+  an equation larger than its text takes the height of text of that size, and
+  table rows grow for their equations, which used to run into the next row
+  (#3038). The text of a box that contains an equation keeps the line heights
+  of PowerPoint; one equation used to change the lines of the whole box. In
+  Excel, fractions, roots and other parts take the size and colour that the
+  file gives them (#3030).
 - **Combining characters:** in PowerPoint and Excel shapes, a combining mark or
   emoji sequence split over several runs is no longer broken apart (#2534,
   #2598).
