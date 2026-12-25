@@ -95,6 +95,15 @@ describe('titles without a size', () => {
     expect(titled({ chartType: 'waterfall', titleFontSizeHpt: 1200 })).toEqual(['12', '18']);
     expect(titled({ chartType: 'clusteredBar' })).toEqual(['14', '10']);
   });
+
+  it('leave the model that the ChartEx module gets the one of the caller', () => {
+    const chart = model({ chartType: 'waterfall', title: 'Top', categories: ['a'], series: [series({ values: [1] })] });
+    let got: ChartModel | undefined;
+    renderChartCore(record().ctx, chart, RECT, 1, 0, undefined, undefined, undefined, {
+      render: (_ctx, passed) => { got = passed; return true; },
+    });
+    expect(got).toBe(chart);
+  });
 });
 
 describe('treemap banner', () => {

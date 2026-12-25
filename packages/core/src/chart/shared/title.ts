@@ -1,6 +1,6 @@
 // Classic chart title helpers.
 import type { ChartModel, ChartTextRun } from '../../types/chart';
-import { cartesianTitleBand, chartTextFontSizePx, chartTitleFontPx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
+import { cartesianTitleBand, chartTextFontSizePx, chartTitleFontPx, chartTitleSizeHpt, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
 import { fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import type { ChartTitleBand } from '../layout.js';
 import { rawLinkedChartStyleRole } from '../effective-style.js';
@@ -36,11 +36,7 @@ function chartTitleRunFont(
   run: ChartTextRun,
   fallbackFontSize: number,
 ): { font: string; fontSize: number; color: string } {
-  const titleSizePt = chart.titleFontSizeHpt != null
-    && chart.titleFontSizeHpt >= 100
-    && chart.titleFontSizeHpt <= 400_000
-    ? chart.titleFontSizeHpt / 100
-    : 14;
+  const titleSizePt = chartTextFontSizePx(chartTitleSizeHpt(chart, 'title'), 1) ?? 14;
   const effectivePtToPx = fallbackFontSize / titleSizePt;
   const fontSize = chartTextFontSizePx(run.fontSizeHpt, effectivePtToPx) ?? fallbackFontSize;
   const titleFace = resolveThemeFontRef(chart, run.fontFace ?? chart.titleFontFace);
@@ -196,7 +192,7 @@ function drawChartTitle(
     rawLinkedChartStyleRole(chart, 'title'),
     true,
   );
-  const titlePtToPx = fontSize / Math.max(1, (chart.titleFontSizeHpt ?? 1_400) / 100);
+  const titlePtToPx = fontSize / Math.max(1, (chartTitleSizeHpt(chart, 'title') ?? 1_400) / 100);
   // Preserve the established single-fillText path for callers/models without
   // formatted DrawingML runs. Besides avoiding unnecessary tokenization, this
   // keeps the public Canvas contract (center-aligned title anchor) unchanged.

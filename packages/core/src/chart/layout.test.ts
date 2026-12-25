@@ -124,9 +124,9 @@ describe('chartTitleFontPx', () => {
     expect(chartTitleFontPx(model({ titleFontSizeHpt: 100 }), H, PTPX)).toBe(PTPX);
     expect(chartTitleFontPx(model({ titleFontSizeHpt: 400_000 }), H, 1)).toBe(4000);
   });
-  it('shares the fallback across classic and ChartEx chart families', () => {
+  it('falls back to 14 pt in classic charts and to DrawingML 18 pt in ChartEx charts', () => {
     expect(chartTitleFontPx(model({ chartType: 'line' }), H, PTPX)).toBe(14 * PTPX);
-    expect(chartTitleFontPx(model({ chartType: 'boxWhisker' }), H, PTPX)).toBe(14 * PTPX);
+    expect(chartTitleFontPx(model({ chartType: 'boxWhisker' }), H, PTPX)).toBe(18 * PTPX);
   });
 });
 

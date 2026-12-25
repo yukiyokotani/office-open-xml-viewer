@@ -23,6 +23,7 @@
 
 import type { ChartManualLayout, ChartModel } from '../types/chart';
 import { EMU_PER_PT } from '../units.js';
+import { chartModelIsChartEx } from './effective-style.js';
 import { categoryLabelOffsetPx } from './category-spacing';
 import { authoredExtraLinesHeight } from './chart-text-lines.js';
 
@@ -208,11 +209,21 @@ export function chartTextFontSizePx(
     : null;
 }
 
+/** Size of a title in 1/100 pt, where its text, the linked style or the chart
+ *  kind gives one. A ChartEx title without a size has DrawingML's 18 pt (Excel
+ *  and PowerPoint PDFs); classic charts have smaller automatic sizes, which are
+ *  the fallbacks of the callers. Read here and not written into the model, so
+ *  that a renderer module gets the caller's model and not a copy. */
+export function chartTitleSizeHpt(
+  chart: ChartModel, title: 'title' | 'catAxisTitle' | 'valAxisTitle',
+): number | null | undefined {
+  return chart[`${title}FontSizeHpt`] ?? (chartModelIsChartEx(chart) ? 1800 : undefined);
+}
+
 /** Chart title font size (px). Honor the parser-resolved size first (authored
- *  rich text, then linked Chart Style); otherwise use one deterministic 14pt
- *  fallback across classic and ChartEx chart families. */
+ *  rich text, then linked Chart Style), then the default of its chart kind. */
 export function chartTitleFontPx(chart: ChartModel, _h: number, ptToPx: number): number {
-  return chartTextFontSizePx(chart.titleFontSizeHpt, ptToPx)
+  return chartTextFontSizePx(chartTitleSizeHpt(chart, 'title'), ptToPx)
     ?? DEFAULT_CHART_TITLE_SIZE_PT * ptToPx;
 }
 
@@ -478,8 +489,8 @@ export function chartAxisTitleBands(
   h: number,
   ptToPx: number,
 ): ChartAxisTitleBands {
-  const catFontPx = axisTitleFontPx(chart.catAxisTitleFontSizeHpt, ptToPx);
-  const valFontPx = axisTitleFontPx(chart.valAxisTitleFontSizeHpt, ptToPx);
+  const catFontPx = axisTitleFontPx(chartTitleSizeHpt(chart, 'catAxisTitle'), ptToPx);
+  const valFontPx = axisTitleFontPx(chartTitleSizeHpt(chart, 'valAxisTitle'), ptToPx);
   const catTextInsetPx = axisTitleVerticalInsetPx(
     chart.catAxisTitleTextVerticalInsetEmu, ptToPx,
   );

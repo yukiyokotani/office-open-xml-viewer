@@ -2,7 +2,7 @@
 import type { ChartDataLabelOverride, ChartDecorationLineStyle, ChartExElementStyle, ChartLabelBox, ChartModel, ChartRect, ChartSeries, ChartSeriesDataLabels, ChartStockUpDownBarStyle, ChartStyleRole, ChartTrendline, SecondaryValueAxis } from '../../types/chart';
 import { resolveNativeFill as resolveFill } from '../../shape/paint.js';
 import { axisLineWidthPx } from '../axis-style.js';
-import { chartModelIsChartEx, chartSeriesVariesByPoint, chartStyleDashChoice, effectiveChartStyleRole, rawLinkedChartStyleRole } from '../effective-style.js';
+import { chartSeriesVariesByPoint, chartStyleDashChoice, effectiveChartStyleRole, rawLinkedChartStyleRole } from '../effective-style.js';
 import { chartStyleDirectFillDecision, chartStyleDirectLineDecision, chartStyleDirectNoFillDecision, chartStyleDirectNoLineDecision, chartStyleFillCascade, chartStyleFontColor, chartStyleLineCascade, chartStyleLineDecision } from '../style-paint.js';
 import { chartStyleEffectOwner } from '../style-effects.js';
 import { hasVisiblePointMarkerOverride, pointHasMarkerDetail } from '../marker-style.js';
@@ -1493,8 +1493,7 @@ function withOfficeStyleRasterLineFloor(chart: ChartModel, ptToPx: number): Char
 
 export function applyLinkedChartStyleRoles(chart: ChartModel, ptToPx: number): ChartModel {
   chart = withOfficeStyleRasterLineFloor(chart, ptToPx);
-  if (!chartModelIsChartEx(chart)
-    && !chart.chartStyleRoles?.errorBar
+  if (!chart.chartStyleRoles?.errorBar
     && !chart.chartStyleRoles?.leaderLine
     && !chart.chartStyleRoles?.trendline
     && !chart.chartStyleRoles?.trendlineLabel
@@ -1693,12 +1692,8 @@ export function applyLinkedChartStyleRoles(chart: ChartModel, ptToPx: number): C
   const valAxisFontColor = valAxisTextPaint.color;
   const valAxisFontFace = chart.valAxisFontFace ?? chart.chartTextStyle?.fontFace
     ?? valAxisStyle?.fontFace;
-  // A ChartEx title without a size anywhere, in its text or the linked style,
-  // has DrawingML's 18 pt (Excel and PowerPoint PDFs); classic charts have
-  // smaller automatic sizes of their own.
-  const chartExTitleSizeHpt = chartModelIsChartEx(chart) ? 1800 : undefined;
   const titleFontSizeHpt = chart.titleFontSizeHpt ?? chart.chartTextStyle?.fontSizeHpt
-    ?? titleStyle?.fontSizeHpt ?? chartExTitleSizeHpt ?? null;
+    ?? titleStyle?.fontSizeHpt ?? null;
   const titleFontBold = chart.titleFontBold ?? chart.chartTextStyle?.fontBold
     ?? titleStyle?.fontBold;
   const titleFontItalic = chart.titleFontItalic ?? chart.chartTextStyle?.fontItalic
@@ -1715,7 +1710,7 @@ export function applyLinkedChartStyleRoles(chart: ChartModel, ptToPx: number): C
   const titleFontFace = chart.titleFontFace ?? chart.chartTextStyle?.fontFace
     ?? titleStyle?.fontFace ?? null;
   const catAxisTitleFontSizeHpt = chart.catAxisTitleFontSizeHpt
-    ?? chart.chartTextStyle?.fontSizeHpt ?? axisTitleStyle?.fontSizeHpt ?? chartExTitleSizeHpt;
+    ?? chart.chartTextStyle?.fontSizeHpt ?? axisTitleStyle?.fontSizeHpt;
   const catAxisTitleFontBold = chart.catAxisTitleFontBold ?? chart.chartTextStyle?.fontBold
     ?? axisTitleStyle?.fontBold;
   const catAxisTitleFontItalic = chart.catAxisTitleFontItalic ?? chart.chartTextStyle?.fontItalic
@@ -1728,7 +1723,7 @@ export function applyLinkedChartStyleRoles(chart: ChartModel, ptToPx: number): C
   const catAxisTitleFontFace = chart.catAxisTitleFontFace ?? chart.chartTextStyle?.fontFace
     ?? axisTitleStyle?.fontFace;
   const valAxisTitleFontSizeHpt = chart.valAxisTitleFontSizeHpt
-    ?? chart.chartTextStyle?.fontSizeHpt ?? axisTitleStyle?.fontSizeHpt ?? chartExTitleSizeHpt;
+    ?? chart.chartTextStyle?.fontSizeHpt ?? axisTitleStyle?.fontSizeHpt;
   const valAxisTitleFontBold = chart.valAxisTitleFontBold ?? chart.chartTextStyle?.fontBold
     ?? axisTitleStyle?.fontBold;
   const valAxisTitleFontItalic = chart.valAxisTitleFontItalic ?? chart.chartTextStyle?.fontItalic
