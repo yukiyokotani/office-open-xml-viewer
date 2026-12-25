@@ -17,6 +17,10 @@ interface PresetDef {
   adj: [string, string][];
   gd: [string, string][];
   paths: PresetPath[];
+  /** `<rect l t r b>` guide names; absent where the definition has none or
+   *  names the whole box. `uparrow`, which the published definitions lack,
+   *  mirrors `downarrow`. */
+  rect?: [string, string, string, string];
 }
 
 const PRESETS = presetsJson as unknown as Record<string, PresetDef>;
@@ -76,6 +80,24 @@ function evaluatorForDef(
 
 export function hasPreset(geom: string): boolean {
   return hasOwnKey(PRESETS, geom.toLowerCase());
+}
+
+/**
+ * Text rectangle of a preset (ECMA-376 §20.1.9.22 `rect`) for a `w` x `h`
+ * shape: left, top, right and bottom from the shape's own origin. `null` when
+ * it is the whole box or the preset is unknown.
+ */
+export function getPresetTextRect(
+  geom: string,
+  w: number,
+  h: number,
+  adj: (number | null | undefined)[] = [],
+): [number, number, number, number] | null {
+  const def = ownValue(PRESETS, geom.toLowerCase());
+  if (!def?.rect || !(w > 0 && h > 0)) return null;
+  const { resolve } = evaluatorForDef(def, w, h, adj);
+  const rect = def.rect.map(resolve) as [number, number, number, number];
+  return rect.every(Number.isFinite) ? rect : null;
 }
 
 /**

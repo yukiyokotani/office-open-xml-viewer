@@ -546,6 +546,7 @@ export {
   buildPresetGeometryPath,
   buildPresetGeometryFillPath,
   getPresetGeometryBounds,
+  getPresetTextRect,
   getConnectorAnchors,
   pathFillModeOverlay,
 } from './shape/preset-geometry';
