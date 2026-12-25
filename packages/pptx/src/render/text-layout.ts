@@ -149,6 +149,7 @@ export function naturalWidthExceedsBbox(
       '', scale, body.defaultBold ?? false, body.defaultItalic ?? false, 1, slideNumber, rc, false, ctx,
     );
     let lineW = 0;
+    const withinRun = rc.tableRowHeightRule === 'fixedUnlessSlack';
     let previous: LayoutSegment | undefined;
     for (const item of input) {
       if (item.type !== 'text') {
@@ -158,8 +159,8 @@ export function naturalWidthExceedsBbox(
       ctx.font = item.style.font;
       const letterSpacingPx = item.style.letterSpacingPx ?? 0;
       lineW += measureTextAdvance(ctx, item.text, letterSpacingPx);
-      // A run split at a font-slot seam keeps the spacing between its parts.
-      if (previous?.sourceRunId === item.style.sourceRunId) lineW += letterSpacingPx;
+      // As in layoutParagraph's fit.
+      if (!withinRun || previous?.sourceRunId === item.style.sourceRunId) lineW += letterSpacingPx;
       previous = item.style;
       if (lineW > textMaxW) return true;
     }
@@ -731,16 +732,24 @@ export function layoutParagraph(
   const { input, sameStyle, breakMarks } = paragraphInputRuns(
     para, defaultFontSizePx, defaultColor, scale, defaultBold, defaultItalic, fontScale, slideNumber, rc, true, ctx,
   );
+  // rPr@spc follows every glyph with its own run's value, at the end of a run
+  // and of a line as well, and the line must fit with it: between the widths
+  // without and with it, a positive one wraps and a negative one does not
+  // (PowerPoint's PDFs).
+  // The application whose table rows follow their own rule spaces only between
+  // the characters of one run.
+  const withinRun = rc.tableRowHeightRule === 'fixedUnlessSlack';
   const broken = breakDrawingMlText(input, {
     maxWidth: maxWidthPx,
     firstLineIndent: firstLineIndentPx,
     measureText(text, style) {
       ctx.font = style.font;
-      return measureDrawingMlAdvance(ctx, text, style.letterSpacingPx ?? 0);
+      const spacing = style.letterSpacingPx ?? 0;
+      return measureDrawingMlAdvance(ctx, text, spacing) + (withinRun || !text ? 0 : spacing);
     },
     sameStyle,
-    boundaryAdvance: (left, right) => left.sourceRunId === right.sourceRunId
-      ? right.letterSpacingPx ?? 0 : 0,
+    boundaryAdvance: withinRun ? (left, right) => left.sourceRunId === right.sourceRunId
+      ? right.letterSpacingPx ?? 0 : 0 : undefined,
     tabStops: paragraphTabStops(para, scale, rc),
     defaultTabSize: emuToPx(para.defTabSz ?? EMU_PER_INCH, scale),
     zeroAdvanceForUnstoppedTab: para.defTabSz === 0,
@@ -811,8 +820,8 @@ export function layoutParagraph(
       if (part.type === 'text') {
         const previous = line.segments[index - 1];
         const leadingLetterSpacingPx = previous?.type === 'text'
-          && previous.style.sourceRunId === part.style.sourceRunId
-          ? part.style.letterSpacingPx : undefined;
+          && (!withinRun || previous.style.sourceRunId === part.style.sourceRunId)
+          ? previous.style.letterSpacingPx : undefined;
         return { ...part.style, text: part.text, leadingLetterSpacingPx };
       }
       if (part.type === 'tab') return { ...part.style, text: '', isTab: true, tabWidthPx: part.width };

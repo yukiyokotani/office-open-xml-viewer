@@ -1556,9 +1556,10 @@ export function renderTextBody(
     // rPr@spc also follows the last glyph of a line, which moves a centred or
     // right-aligned line off its edge (PowerPoint's PDFs). The application
     // whose table rows follow their own rule does so at a wrap only.
-    const endSpacing = alignment !== 'l' && !hasTab && !paraNeedsBidi
-      && !(sourceLineEnds && (isLastLine || hangingSpace === 0))
-      ? [...line.segments].reverse().find((seg) => seg.text.trim())?.letterSpacingPx ?? 0 : 0;
+    // A right-to-left line has it at the right edge too, beside its first glyph.
+    const endSpacing = alignment !== 'l' && !hasTab
+      && !(sourceLineEnds && (paraNeedsBidi || isLastLine || hangingSpace === 0))
+      ? (baseRtl ? line.segments : [...line.segments].reverse()).find((seg) => seg.text.trim())?.letterSpacingPx ?? 0 : 0;
     // An rtl line that is not stretched stays at its leading, right edge.
     const alignedRight = alignment === 'r' || (baseRtl && alignment !== 'l' && alignment !== 'ctr');
     // Tab stops are absolute from the leading text-inset edge; paragraph
@@ -1611,8 +1612,6 @@ export function renderTextBody(
       const after = line.segments[Math.max(previousLi, currentLi)];
       if (
         before.isTab || before.math || after.isTab || after.math
-        || before.sourceRunId == null
-        || before.sourceRunId !== after.sourceRunId
       ) return 0;
       // `after` owns the logical boundary metadata. Place that advance between
       // the two segments in VISUAL order, even when bidi reverses them.
