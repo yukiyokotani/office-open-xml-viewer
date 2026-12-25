@@ -13,13 +13,12 @@ type MathLook = Readonly<{ __size?: number; __color?: string }>;
 // Issue #1037 keeps the published MathNode declaration byte-for-byte compatible.
 // The parser therefore carries ECMA-376 m:scr and the other `__` fields as an internal wire until that API
 // parity gate is lifted; they are consumed only at the MathML resource boundary.
+/** `__break`: a manual line break before the run (`m:brk`); its value is the
+ *  1-based operator of the first line to align with, 0 for the line's start. */
 type InternalMathRun = Extract<MathNode, { kind: 'run' }>
-  & Readonly<{ __script?: MathScriptVariant; __nor?: boolean }> & MathLook;
+  & Readonly<{ __script?: MathScriptVariant; __nor?: boolean; __break?: number }> & MathLook;
 type InternalFraction = Extract<MathNode, { kind: 'fraction' }>
   & Readonly<{ __skewed?: boolean; __full?: boolean }>;
-/** `__break`: a manual line break before the node (`m:brk`); its value is the
- *  1-based operator of the first line to align with, 0 for the line's start. */
-type InternalBreak = Readonly<{ __break?: number }>;
 type InternalBox = Extract<MathNode, { kind: 'box' }> & Readonly<{ __operator?: boolean }>;
 type InternalArray = Extract<MathNode, { kind: 'array' }>
   & Readonly<{ __format?: Readonly<{ columns?: string; gap?: number; line?: number }> }>;
@@ -345,12 +344,10 @@ function delimiterToMathML(node: InternalDelimiter): string {
   return `<mrow>${fence(node.begChar)}${inner}${fence(node.endChar)}</mrow>`;
 }
 
-/** The line break before a node. Word ignores one that does not stand before an
- *  operator ([MS-OI29500] §22.1.2.15). */
+/** The line break before a node. Office ignores one that does not stand before
+ *  an operator ([MS-OI29500] §22.1.2.15). */
 function breakBefore(node: MathNode): number | undefined {
-  const operator = node.kind === 'run' ? OPERATOR.test(node.text[0] ?? '')
-    : node.kind === 'box' && (node as InternalBox).__operator;
-  return operator ? (node as InternalBreak).__break : undefined;
+  return node.kind === 'run' && OPERATOR.test(node.text[0] ?? '') ? (node as InternalMathRun).__break : undefined;
 }
 
 /** The part of a line before its nth operator, or nothing without one. */

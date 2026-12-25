@@ -205,10 +205,6 @@ pub enum MathNode {
         /// §22.1.2.80 `m:opEmu`: the box is spaced as a binary operator.
         #[serde(rename = "__operator", default, skip_serializing_if = "is_false")]
         operator: bool,
-        /// As on `Run`; it needs `operator`, because Word breaks a line only
-        /// before an operator ([MS-OI29500] §22.1.2.15).
-        #[serde(rename = "__break", default, skip_serializing_if = "Option::is_none")]
-        line_break: Option<u8>,
     },
     /// ECMA-376 §22.1.2.11 `m:borderBox` — a border drawn around mathematical
     /// text. `borderBoxPr` (§22.1.2.12) selects which edges/strikes appear;
@@ -302,6 +298,11 @@ pub struct MathSettings {
     pub integral_limits_over: bool,
     /// §22.1.2.71 `m:naryLim` is `subSup`.
     pub nary_limits_beside: bool,
+    /// Whether `m:brk` (§22.1.2.15) starts a new line. In PowerPoint it does. In
+    /// Word an equation that fits on one line stays on it, whatever run,
+    /// operator or `m:alnAt` the break has (Windows PDFs of both); an operator
+    /// emulator box never breaks.
+    pub manual_breaks: bool,
 }
 
 impl MathSettings {
@@ -315,6 +316,7 @@ impl MathSettings {
             small_fractions: on_off(pr, "smallFrac", false),
             integral_limits_over: mval(pr, "intLim").as_deref() == Some("undOvr"),
             nary_limits_beside: mval(pr, "naryLim").as_deref() == Some("subSup"),
+            manual_breaks: false,
         }
     }
 
@@ -347,7 +349,8 @@ pub type LookReader<'a> = &'a dyn Fn(Node) -> MathLook;
 /// Parse one `m:oMath` with its font sizes and colours. Office draws each run
 /// with its own properties and the characters an object adds (fraction bar,
 /// radical, delimiters, n-ary operator, group character) with the object's
-/// `m:ctrlPr`; verified in a Word PDF with 12 pt runs and 9 pt controls. The
+/// `m:ctrlPr`; verified in a Word PDF with 20 pt runs and controls of 8, 14, 20
+/// and 36 pt, in displays and in text, with and without a font or a colour. The
 /// equation takes the size of its first run. When everything has one size and
 /// one colour the nodes carry nothing; otherwise every run and control states
 /// its own, so that a run never inherits from the object around it.
@@ -469,7 +472,9 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                         style: run_style(child),
                         script: run_script(child),
                         nor: mchild(child, "rPr").is_some_and(|pr| on_off(pr, "nor", false)),
-                        line_break: mchild(child, "rPr").and_then(line_break),
+                        line_break: mchild(child, "rPr")
+                            .filter(|_| context.settings.manual_breaks)
+                            .and_then(line_break),
                         look: context.look(child),
                     });
                 }
@@ -656,7 +661,6 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 out.push(MathNode::Box {
                     base: nodes_in(child, "e", context),
                     operator,
-                    line_break: pr.filter(|_| operator).and_then(line_break),
                 });
             }
             "borderBox" => {
@@ -718,6 +722,13 @@ fn is_object(n: Node) -> bool {
                 | "sSubSup"
                 | "sSup"
         )
+}
+
+/// What states the look of the first object of an equation: its `m:ctrlPr`, or
+/// the object itself without one.
+pub fn first_control<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    let object = equation.descendants().find(|n| is_object(*n))?;
+    Some(control(object).unwrap_or(object))
 }
 
 /// The control character properties of an object (§22.1.2.23).
@@ -1365,17 +1376,35 @@ mod tests {
     }
 
     #[test]
-    fn manual_breaks_and_operator_emulators_reach_the_wire() {
-        let r = |brk: &str| format!("<m:r><m:rPr>{brk}</m:rPr><m:t>+b</m:t></m:r>");
-        assert!(json(&r("<m:brk/>")).contains(r#""__break":0"#));
-        assert!(json(&r(r#"<m:brk m:alnAt="2"/>"#)).contains(r#""__break":2"#));
+    fn manual_breaks_reach_the_wire_where_the_host_follows_them() {
+        let r = |brk: &str, manual_breaks: bool| {
+            let xml = format!(
+                r#"<m:oMath xmlns:m="{M}"><m:r><m:rPr>{brk}</m:rPr><m:t>+b</m:t></m:r></m:oMath>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let settings = MathSettings {
+                display: true,
+                manual_breaks,
+                ..Default::default()
+            };
+            let math = parse_styled_omath(doc.root_element(), settings, &|_| MathLook::default());
+            serde_json::to_string(&math.nodes).unwrap()
+        };
+        assert!(r("<m:brk/>", true).contains(r#""__break":0"#));
+        assert!(r(r#"<m:brk m:alnAt="2"/>"#, true).contains(r#""__break":2"#));
+        // Word keeps an equation that fits on one line.
+        assert!(!r(r#"<m:brk m:alnAt="2"/>"#, false).contains("__break"));
+    }
+
+    #[test]
+    fn operator_emulators_reach_the_wire() {
         let boxed = |pr: &str| {
             json(&format!(
                 "<m:box><m:boxPr>{pr}</m:boxPr><m:e>{}</m:e></m:box>",
                 run("==")
             ))
         };
-        assert!(boxed("<m:opEmu/><m:brk/>").ends_with(r#""__operator":true,"__break":0}]"#));
+        assert!(boxed("<m:opEmu/><m:brk/>").ends_with(r#""__operator":true}]"#));
         assert!(!boxed("<m:brk/>").contains("__"));
     }
 
