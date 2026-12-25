@@ -34,17 +34,17 @@ function classicChart(
     ? '<a:solidFill><a:srgbClr val="4472C4"/></a:solidFill>'
     : '<a:ln><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></a:ln>';
   return `<c:chartSpace xmlns:c="${ns}chart" xmlns:a="${ns}main"><c:chart><c:plotArea>
-    <c:${chartType}>${column ? '<c:barDir val="col"/>' : ''}<c:grouping val="${column ? 'clustered' : 'standard'}"/>
+    <c:${chartType}>${column ? '<c:barDir val="col"/>' : ''}<c:grouping val="${column ? 'clustered' : 'standard'}"/><c:varyColors val="0"/>
     <c:ser><c:idx val="0"/><c:order val="0"/>
       <c:spPr>${seriesStyle}</c:spPr>
       ${column ? '' : '<c:marker><c:symbol val="none"/></c:marker>'}${trendline}
       <c:cat>${numLit(categories)}</c:cat><c:val>${numLit(values)}</c:val>${column ? '' : '<c:smooth val="0"/>'}
     </c:ser>${column ? '<c:gapWidth val="0"/>' : ''}<c:axId val="1"/><c:axId val="2"/></c:${chartType}>
-    <c:${categoryAxis}><c:axId val="1"/><c:scaling/><c:axPos val="b"/>
+    <c:${categoryAxis}><c:axId val="1"/><c:scaling/><c:delete val="0"/><c:axPos val="b"/>
       <c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:tickLblPos val="nextTo"/>
       <c:spPr><a:ln><a:solidFill><a:srgbClr val="123456"/></a:solidFill></a:ln></c:spPr>
       <c:crossAx val="2"/>${dateUnits}</c:${categoryAxis}>
-    <c:valAx><c:axId val="2"/><c:scaling/><c:axPos val="l"/><c:tickLblPos val="none"/>
+    <c:valAx><c:axId val="2"/><c:scaling/><c:delete val="0"/><c:axPos val="l"/><c:tickLblPos val="none"/>
       <c:crossAx val="1"/><c:crossBetween val="${crossBetween}"/></c:valAx>
   </c:plotArea></c:chart></c:chartSpace>`;
 }

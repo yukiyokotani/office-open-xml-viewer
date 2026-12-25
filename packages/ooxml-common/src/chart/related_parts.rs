@@ -124,87 +124,42 @@ pub fn load_chart_user_shapes_xml(
     read_part(&user_shapes_path)
 }
 
-/// What a chart that omits an element means in a file that Office 2007 saved,
-/// which wrote neither. PowerPoint and Word control exports count its dates
-/// from 1900, and PowerPoint hides its data labels above the axis maximum.
-/// Word, PowerPoint and Excel draw its line and scatter series without
-/// `<c:smooth>`, or with one that has no `val`, straight.
+/// Whether a switch (`CT_Boolean` element) that a classic chart omits is on.
 ///
-/// Other files read an absent `<c:date1904>` as 1904 and an absent
-/// `<c:showDLblsOverMax>` as true, and such a series as a curve: the parser's
-/// and the renderer's reading. The
-/// file names its writer in `<AppVersion>` 12 of the extended properties part
-/// (ECMA-376 Part 1 §22.2). The dates are measured with version 16, without a
-/// version and without the part, the labels only without the part. Versions 14
-/// and 15 are inferred, so are 16 and none for the labels, and the labels of
-/// files of Office 2007 in Word and Excel. Whether Office also looks at the
-/// application name is not measured.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Office2007Omissions {
-    dates_from_1900: bool,
-    hides_labels_over_max: bool,
-    /// `<c:idx>` of the series.
-    straight_series: Vec<u32>,
-}
-
-impl Office2007Omissions {
-    /// Reads the properties part only for a chart that omits an element.
-    pub fn load(
-        read_part: impl FnOnce(&str) -> Option<String>,
-        chart_doc: &roxmltree::Document<'_>,
-    ) -> Self {
-        let root = chart_doc.root_element();
-        let omitted = Self {
-            dates_from_1900: crate::xml_node::child(root, "date1904").is_none(),
-            hides_labels_over_max: crate::xml_node::child(root, "chart")
-                .is_some_and(|chart| crate::xml_node::child(chart, "showDLblsOverMax").is_none()),
-            straight_series: root
-                .descendants()
-                .filter(|node| matches!(node.tag_name().name(), "lineChart" | "scatterChart"))
-                .filter(|group| crate::xml_node::child(*group, "smooth").is_none())
-                .flat_map(|group| group.children())
-                .filter(|node| node.tag_name().name() == "ser")
-                .filter(|series| {
-                    crate::xml_node::child(*series, "smooth")
-                        .is_none_or(|smooth| smooth.attribute("val").is_none())
-                })
-                .filter_map(|series| {
-                    crate::xml_node::child(series, "idx")?
-                        .attribute("val")?
-                        .parse()
-                        .ok()
-                })
-                .collect(),
-        };
-        if omitted != Self::default() && read_part("docProps/app.xml").is_some_and(is_version_12) {
-            omitted
-        } else {
-            Self::default()
-        }
-    }
-
-    pub fn apply(self, chart: &mut super::ChartModel) {
-        chart.date1904 &= !self.dates_from_1900;
-        if self.hides_labels_over_max {
-            chart.show_data_labels_over_max = Some(false);
-        }
-        for series in &mut chart.series {
-            if series
-                .chartex_format_idx
-                .is_some_and(|idx| self.straight_series.contains(&idx))
-            {
-                series.smooth = Some(false);
-            }
-        }
-    }
-}
-
-fn is_version_12(app_xml: String) -> bool {
-    crate::depth::parse_guarded(&app_xml).is_ok_and(|doc| {
-        crate::xml_node::child(doc.root_element(), "AppVersion")
-            .and_then(|version| version.text())
-            .is_some_and(|text| text.trim().split('.').next() == Some("12"))
-    })
+/// ECMA-376 gives the omitted element no default, only the omitted `val` (on).
+/// Office takes the element as on, too, except in a file that states one of its
+/// own applications and a version below 13 (`<Application>`, `<AppVersion>`,
+/// ECMA-376 Part 1 §22.2): Office 2007 left out what was off. The same decides
+/// the automatic axis lines and title sizes.
+///
+/// Evidence: PDFs of Excel, Word and PowerPoint for one set of charts under 46
+/// texts of docProps/app.xml. All pages of a host are one of two pictures. Off
+/// are "Microsoft Excel" 3.1 and 12, and at 12 "Microsoft Macintosh Excel",
+/// "Microsoft Office Word", "Microsoft Macintosh Word" and the two of
+/// PowerPoint, also in a file of another host. On are the same names from 13,
+/// 14, 15 and 16 on or without a version, and at any version, 3.1 and 12
+/// included, "Microsoft Excel Compatible / Openpyxl 3.1.5", LibreOffice, a free
+/// text, "microsoft excel", an empty or no name, and a file without the part.
+pub fn omitted_chart_switches(read_part: impl FnOnce(&str) -> Option<String>) -> bool {
+    let Some(app_xml) = read_part("docProps/app.xml") else {
+        return true;
+    };
+    let Ok(doc) = crate::depth::parse_guarded(&app_xml) else {
+        return true;
+    };
+    let text = |name| crate::xml_node::child(doc.root_element(), name)?.text();
+    let of_office = text("Application")
+        .and_then(|name| name.trim().strip_prefix("Microsoft "))
+        .is_some_and(|name| {
+            let name = name
+                .strip_prefix("Office ")
+                .or_else(|| name.strip_prefix("Macintosh "))
+                .unwrap_or(name);
+            matches!(name, "Excel" | "Word" | "PowerPoint")
+        });
+    let version = text("AppVersion")
+        .and_then(|version| version.trim().split('.').next()?.parse::<u32>().ok());
+    !of_office || version.is_none_or(|version| version >= 13)
 }
 
 #[cfg(test)]
@@ -350,62 +305,49 @@ mod tests {
     }
 
     #[test]
-    fn omissions_have_their_own_meaning_only_in_files_of_office_2007() {
-        let chart = |inner: &str| {
+    fn omitted_switches_are_off_only_in_files_of_office_2007() {
+        let read = |app_xml: Option<&str>| {
+            omitted_chart_switches(|part| {
+                assert_eq!(part, "docProps/app.xml");
+                app_xml.map(str::to_owned)
+            })
+        };
+        let app = |inner: &str| {
             format!(
-                r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">{inner}</c:chartSpace>"#
+                r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">{inner}</Properties>"#
             )
         };
-        let app = |version: &str| {
-            format!(
-                r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>{version}</AppVersion></Properties>"#
-            )
-        };
-        let read = |inner: &str, app_xml: Option<String>| {
-            let xml = chart(inner);
-            let doc = roxmltree::Document::parse(&xml).unwrap();
-            let omissions = Office2007Omissions::load(
-                |part| app_xml.filter(|_| part == "docProps/app.xml"),
-                &doc,
-            );
-            (omissions.dates_from_1900, omissions.hides_labels_over_max)
-        };
-        let office_2007 = || Some(app("12.0000"));
-        assert_eq!(read("<c:chart/>", office_2007()), (true, true));
-        assert_eq!(
-            read("<c:date1904/><c:chart/>", office_2007()),
-            (false, true)
-        );
-        let authored = r#"<c:chart><c:showDLblsOverMax val="1"/></c:chart>"#;
-        assert_eq!(read(authored, office_2007()), (true, false));
-        for version in ["16.0000", "120.0", "1.2", ""] {
-            assert_eq!(
-                read("<c:chart/>", Some(app(version))),
-                (false, false),
-                "{version:?}"
-            );
-        }
-        assert_eq!(read("<c:chart/>", None), (false, false));
-        assert_eq!(
-            read("<c:chart/>", Some("<broken".to_owned())),
-            (false, false)
-        );
-        let series = |smooth: &str| {
-            let xml = chart(&format!(
-                r#"<c:chart><c:lineChart><c:ser><c:idx val="4"/>{smooth}</c:ser></c:lineChart></c:chart>"#
+        let lo = "LibreOffice/24.8.4.2$MacOSX_X86_64 LibreOffice_project/bb3cfa12";
+        let openpyxl = "Microsoft Excel Compatible / Openpyxl 3.1.5";
+        for (application, version, on) in [
+            ("Microsoft Excel", "3.1", false),
+            ("Microsoft Excel", "12.0000", false),
+            ("Microsoft Macintosh Excel", "12.0000", false),
+            ("Microsoft Office Word", "12.0000", false),
+            ("Microsoft Macintosh PowerPoint", "12.0000", false),
+            ("Microsoft Excel", "13.0000", true),
+            ("Microsoft Excel", "14.0300", true),
+            ("Microsoft Excel", "16.0300", true),
+            ("Microsoft Excel", "", true),
+            ("Microsoft Office Word", "14.0000", true),
+            (openpyxl, "3.1", true),
+            (openpyxl, "12.0000", true),
+            (openpyxl, "16.0300", true),
+            (lo, "15.0000", true),
+            (lo, "12.0000", true),
+            ("Report Writer", "3.1", true),
+            ("Report Writer", "12.0000", true),
+            ("microsoft excel", "12.0000", true),
+            ("", "12.0000", true),
+        ] {
+            let app = app(&format!(
+                "<Application>{application}</Application><AppVersion>{version}</AppVersion>"
             ));
-            let doc = roxmltree::Document::parse(&xml).unwrap();
-            Office2007Omissions::load(|_| office_2007(), &doc).straight_series
-        };
-        assert_eq!(series(""), [4]);
-        assert_eq!(series("<c:smooth/>"), [4]);
-        assert!(series(r#"<c:smooth val="1"/>"#).is_empty());
-        // Authored elements decide alone, and app.xml is not read for them.
-        let xml = chart(&format!("<c:date1904/>{authored}"));
-        let doc = roxmltree::Document::parse(&xml).unwrap();
-        assert_eq!(
-            Office2007Omissions::load(|_| unreachable!(), &doc),
-            Office2007Omissions::default()
-        );
+            assert_eq!(read(Some(&app)), on, "{application:?} {version:?}");
+        }
+        assert!(read(Some(&app("<Application>Apache POI</Application>"))));
+        assert!(read(Some(&app("<AppVersion>12.0000</AppVersion>"))));
+        assert!(read(Some("<broken")));
+        assert!(read(None));
     }
 }

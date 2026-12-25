@@ -252,9 +252,13 @@ pub(super) const MAX_CHART_TITLE_RICH_PARAGRAPHS: usize = 64;
 /// ECMA-376 §21.2.2.214 permits independently formatted runs; flattening them
 /// loses subtitles and authored line breaks. The bounded wire representation
 /// is shared by DOCX/XLSX/PPTX chart hosts.
+///
+/// `linked` is the title of the linked chart style, whose values stand behind
+/// the runs; without one see [`rich_title_text_defaults`].
 pub(super) fn parse_chart_title_rich_runs(
     title: Node,
     resolver: &dyn ColorResolver,
+    linked: Option<&ChartExElementStyle>,
 ) -> Option<Vec<ChartTextRun>> {
     let rich = child(title, "tx").and_then(|tx| child(tx, "rich"))?;
     let text_body_default = child(rich, "lstStyle").and_then(|style| {
@@ -303,6 +307,18 @@ pub(super) fn parse_chart_title_rich_runs(
             else {
                 continue;
             };
+            if linked.is_none_or(|style| style.font_bold.is_none()) {
+                run.bold = [child(run_node, "rPr"), paragraph_default, text_body_default]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|props| chart_text_bool_attr(props, "b"))
+                    .or(paragraph_default.is_none().then_some(false));
+            }
+            if paragraph_default.is_none()
+                && linked.is_none_or(|style| style.font_size_hpt.is_none())
+            {
+                run.font_size_hpt = run.font_size_hpt.or(Some(1800));
+            }
             let remaining = MAX_CHART_TITLE_RICH_SCALARS - scalar_count;
             run.text = run.text.chars().take(remaining).collect();
             scalar_count += run.text.chars().count();
@@ -316,6 +332,56 @@ pub(super) fn parse_chart_title_rich_runs(
     runs.iter()
         .any(|run| chart_text_has_content(&run.text))
         .then_some(runs)
+}
+
+/// Size and weight of a chart or axis title with rich text where its text names
+/// none, as `(size, bold)`.
+///
+/// A paragraph with an `<a:defRPr>`, even an empty one, takes the defaults of a
+/// title: bold, and the size that the caller derives from the chart's text. One
+/// without it is plain DrawingML text, 18 pt and regular, whatever the chart's
+/// text says. That holds for every `c:style` and version (Excel PDFs of 16
+/// combinations each from 8 writers). `None` leaves the value to the caller's
+/// fallback, as where a linked chart style names it.
+pub(super) fn rich_title_text_defaults(
+    title: Node,
+    chart_props: Option<Node>,
+    linked: Option<&ChartExElementStyle>,
+) -> (Option<i32>, Option<bool>) {
+    let Some(rich) = child(title, "tx").and_then(|tx| child(tx, "rich")) else {
+        return (None, None);
+    };
+    let paragraphs = || {
+        rich.children()
+            .filter(|node| node.is_element() && node.tag_name().name() == "p")
+    };
+    let has_text = |paragraph: &Node| {
+        paragraph
+            .children()
+            .filter_map(|run| child(run, "t")?.text())
+            .any(|text| !text.is_empty())
+    };
+    let title_text = paragraphs()
+        .find(has_text)
+        .or_else(|| paragraphs().next())
+        .is_some_and(|paragraph| {
+            child(paragraph, "pPr").is_some_and(|props| child(props, "defRPr").is_some())
+        });
+    let size =
+        (!title_text && linked.is_none_or(|style| style.font_size_hpt.is_none())).then_some(1800);
+    let bold = title_text_property_nodes(title)
+        .into_iter()
+        .find_map(|props| chart_text_bool_attr(props, "b"))
+        .unwrap_or_else(|| {
+            title_text
+                && chart_props
+                    .and_then(|props| chart_text_bool_attr(props, "b"))
+                    .unwrap_or(true)
+        });
+    let bold = linked
+        .is_none_or(|style| style.font_bold.is_none())
+        .then_some(bold);
+    (size, bold)
 }
 
 /// Detect the source-shape boundary observed for Office's automatic light
@@ -516,6 +582,7 @@ pub(super) fn extract_legend(root: Node) -> (bool, Option<String>) {
 pub(super) fn extract_legend_overrides(
     root: Node,
     resolver: &dyn ColorResolver,
+    omitted_switches: Option<bool>,
 ) -> (Option<bool>, Option<Vec<ChartLegendEntryOverride>>) {
     let Some(legend) = root
         .descendants()
@@ -523,7 +590,7 @@ pub(super) fn extract_legend_overrides(
     else {
         return (None, None);
     };
-    let overlay = bool_child(legend, "overlay");
+    let overlay = bool_child(legend, "overlay").or(omitted_switches);
     let entries = legend
         .children()
         .filter(|node| node.is_element() && node.tag_name().name() == "legendEntry")

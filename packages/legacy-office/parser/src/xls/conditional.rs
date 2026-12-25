@@ -940,14 +940,12 @@ fn databar(
         *data.get(4).ok_or_else(truncated)?,
         *data.get(5).ok_or_else(truncated)?,
     );
-    // The model's data bar is drawn from the left across the full cell
-    // width. Excel's PDF of a workbook whose CFDatabar stores flags 0 and
+    // The model's data bar is drawn from the left. Excel's PDF of a workbook whose CFDatabar stores flags 0 and
     // lengths 0..100 shows left-to-right gradient bars with the cell values,
     // and Excel stores flags 2 for a bar whose value is hidden ("show bar
-    // only"; its PDF prints the bars alone). The model states neither the
-    // direction (bit 0) nor other bar lengths, so such a rule is drawn as the
-    // model's bar.
-    if flags & 0x01 != 0 || minimum != 0 || maximum != 100 {
+    // only"; its PDF prints the bars alone). The model does not state
+    // the direction (bit 0), so such a rule is drawn as the model's bar.
+    if flags & 0x01 != 0 {
         crate::rejection::approximated("unsupported XLS data bar display", ());
     }
     let color = color(data, 6, context)?;
@@ -958,6 +956,7 @@ fn databar(
             color,
             min,
             max,
+            lengths: ((minimum, maximum) != (0, 100)).then_some((minimum, maximum)),
             priority,
             // CF12 data bars have no fill-type field; Excel draws them with
             // its 2007 gradient (observed in the same PDF).
@@ -1592,8 +1591,8 @@ mod tests {
             xlsx_model::CfRule::IconSet { reverse: true, hide_value: true, icon_set, .. }
                 if icon_set == "3Signs"
         ));
-        // A data bar that runs from the right (flags 1) or has other lengths
-        // is the model's bar.
+        // A data bar that runs from the right (flags 1) is the
+        // model's bar; other lengths than 0 and 100 are kept.
         let bar = |flags: u8, minimum: u8, maximum: u8| {
             let mut bar = vec![0, 0, 0, flags, minimum, maximum];
             bar.extend(rgb(1, 2, 3));
@@ -1609,16 +1608,15 @@ mod tests {
         bar_only[0]["rules"][0]["hideValue"] = true.into();
         assert_eq!(serde_json::to_value(bar(2, 0, 100)).unwrap(), bar_only);
         assert!(take_best_effort().is_empty());
-        for (flags, minimum, maximum) in [(1, 0, 100), (0, 10, 90)] {
-            assert_eq!(
-                serde_json::to_value(bar(flags, minimum, maximum)).unwrap(),
-                plain
-            );
-            assert_eq!(
-                take_best_effort(),
-                [(BestEffort::Approximated, "unsupported XLS data bar display")]
-            );
-        }
+        let mut shorter = plain.clone();
+        shorter[0]["rules"][0]["lengths"] = serde_json::json!([10, 90]);
+        assert_eq!(serde_json::to_value(bar(0, 10, 90)).unwrap(), shorter);
+        assert!(take_best_effort().is_empty());
+        assert_eq!(serde_json::to_value(bar(1, 0, 100)).unwrap(), plain);
+        assert_eq!(
+            take_best_effort(),
+            [(BestEffort::Approximated, "unsupported XLS data bar display")]
+        );
     }
 
     /// DXFN12 body: a DXFN that changes nothing, then an XFExtNoFRT with

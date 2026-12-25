@@ -1614,5 +1614,13 @@
   "xlsx-035-three-d-charts.win.pdf": {
     "source": "d8c95dc38f761acd6d280608f7d356df2c3d27921b5c7f984ea407b3faa10cb7",
     "pdf": "4af1ecdd88aa149e9ddbd51b1e664d96f8c51593df80d0600f0a262987a78194"
+  },
+  "xlsx-037-omitted-chart-switches.mac.pdf": {
+    "source": "abe8b6da761a4b3a1b9771310cc1aab8eb8b5c1d547af446ef571ec80c79aebc",
+    "pdf": "d77b5e7deb3db6f91992c7f663bad660b993e698c1cac20da13bc24cd00897e7"
+  },
+  "xlsx-037-omitted-chart-switches.win.pdf": {
+    "source": "abe8b6da761a4b3a1b9771310cc1aab8eb8b5c1d547af446ef571ec80c79aebc",
+    "pdf": "3bfc9d7d60e6eb8268f51771747b235f254fdb2bf4e02e6eea4e13ae02fbabdf"
   }
 }

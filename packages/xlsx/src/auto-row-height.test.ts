@@ -327,16 +327,37 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
     expect(ws.rowHeights[1]).toBeGreaterThan(15);
   });
 
-  it('preserves a manually authored sheet-wide default row height', () => {
+  // Windows Excel PDF: defaults of 12 and 24 pt with customHeight.
+  it('fits a row element under a manually authored default, and leaves absent rows to it', () => {
+    for (const [height, manual] of [[12, true], [30, true], [12, false]] as const) {
+      const ws = worksheet();
+      ws.defaultRowHeight = height;
+      ws.defaultRowHeightCustom = manual;
+      ws.rows = [
+        { index: 1, height: null, cells: [{ row: 1, col: 1, styleIndex: 0, value: { type: 'text', text: 'one line' } }] },
+        { index: 2, height: null, cells: [] },
+      ];
+      ws.rowHeights = {};
+      ws.mergeCells = [];
+
+      expect(applyAutoRowHeights(measurementContext(), ws, styles)).toBe(true);
+      const { row } = getGridGeometryForWorksheet(ws);
+      expect([1, 2, 3].map((index) => row.sizeOf(index))).toEqual([20, 20, rowHeightToPx(height)]);
+    }
+  });
+
+  it('fits a row to the font of a cell without a value', () => {
     const ws = worksheet();
-    ws.defaultRowHeight = 30;
-    ws.defaultRowHeightCustom = true;
+    ws.rows = [
+      { index: 1, height: null, cells: [{ row: 1, col: 1, styleIndex: 0, value: { type: 'empty' } }] },
+      { index: 2, height: null, cells: [{ row: 2, col: 1, styleIndex: 2, value: { type: 'empty' } }] },
+    ];
     ws.rowHeights = {};
     ws.mergeCells = [];
 
-    expect(applyAutoRowHeights(measurementContext(), ws, styles)).toBe(false);
-    expect(ws.rowHeights).toEqual({});
-    expect(getGridGeometryForWorksheet(ws).row.sizeOf(1)).toBe(rowHeightToPx(30));
+    expect(applyAutoRowHeights(measurementContext(), ws, styles)).toBe(true);
+    expect(ws.rowHeights[1]).toBeUndefined();
+    expect(ws.rowHeights[2]).toBeGreaterThan(15);
   });
 
   it('preserves a row marked customHeight even when ht is absent', () => {

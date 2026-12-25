@@ -300,7 +300,9 @@ export function drawMarker(
   fill: string,
   line: string | null,
   ptToPx: number,
-  lineWidthPx: number = 1,
+  /** Unknown for a format that states none: a thin outline, and arms of `x`,
+   *  `star` and `plus` in proportion to the marker. */
+  lineWidthPx: number | undefined = undefined,
   /** undefined uses `fill`; null is authored noFill. */
   fillPaint: Fill | null | undefined = undefined,
   shapeRotationDeg = 0,
@@ -370,8 +372,8 @@ export function drawMarker(
   const hasLine = resolvedLineStyle != null;
   if (resolvedLineStyle) {
     ctx.strokeStyle = resolvedLineStyle;
-    ctx.lineWidth = lineWidthPx;
-    ctx.setLineDash(dashPatternForLine(lineCustomDash, lineDash, lineWidthPx));
+    ctx.lineWidth = lineWidthPx ?? 1;
+    ctx.setLineDash(dashPatternForLine(lineCustomDash, lineDash, lineWidthPx ?? 1));
     ctx.lineCap = lineCap === 'rnd' ? 'round' : lineCap === 'sq' ? 'square' : 'butt';
     ctx.lineJoin = lineJoin === 'round' || lineJoin === 'bevel' ? lineJoin : 'miter';
   }
@@ -427,26 +429,29 @@ export function drawMarker(
       if (hasLine) ctx.stroke();
       break;
     }
-    case 'x': {
+    // Office draws `star` as an x with an upright.
+    case 'x':
+    case 'star': {
       ctx.strokeStyle = resolvedLineStyle ?? ctx.fillStyle;
-      ctx.lineWidth = Math.max(1, sizePx * 0.18);
+      ctx.lineWidth = lineWidthPx ?? Math.max(1, sizePx * 0.18);
       ctx.beginPath();
       ctx.moveTo(cx - half, cy - half); ctx.lineTo(cx + half, cy + half);
       ctx.moveTo(cx - half, cy + half); ctx.lineTo(cx + half, cy - half);
+      if (symbol === 'star') { ctx.moveTo(cx, cy - half); ctx.lineTo(cx, cy + half); }
       ctx.stroke();
       break;
     }
     case 'plus': {
       ctx.strokeStyle = resolvedLineStyle ?? ctx.fillStyle;
-      ctx.lineWidth = Math.max(1, sizePx * 0.18);
+      ctx.lineWidth = lineWidthPx ?? Math.max(1, sizePx * 0.18);
       ctx.beginPath();
       ctx.moveTo(cx - half, cy); ctx.lineTo(cx + half, cy);
       ctx.moveTo(cx, cy - half); ctx.lineTo(cx, cy + half);
       ctx.stroke();
       break;
     }
-    case 'star': {
-      // 5-point star inscribed in a circle of radius `half`.
+    case 'star5': {
+      // The star of ODF, five points in a circle of radius `half`.
       ctx.beginPath();
       for (let i = 0; i < 10; i++) {
         const r = i % 2 === 0 ? half : half * 0.45;

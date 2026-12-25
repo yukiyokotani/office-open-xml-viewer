@@ -66,6 +66,10 @@ table('placeholders 0 / # / . (§18.8.30 p.1786 table)', [
   [0.5, '0.##', '0.5', 'XL'],
   // # drops insignificant zeros; 8.9 under #.## shows 8.9. (§18.8.30 p.1776)
   [8.9, '#.##', '8.9', 'S'],
+  // The point of the format stays without a decimal (Windows Excel PDF).
+  [1, '0.##', '1.', 'XL'],
+  [0, '#.##', '.', 'XL'],
+  [1234, '#,##0.##', '1,234.', 'XL'],
   // 0 shows insignificant zeros: 8.9 under #.00 → 8.90. (§18.8.30 p.1776)
   [8.9, '#.00', '8.90', 'S'],
   // extra integer digits are always shown even with a single placeholder.

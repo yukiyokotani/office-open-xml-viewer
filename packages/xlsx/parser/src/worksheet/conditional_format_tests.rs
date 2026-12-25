@@ -193,6 +193,38 @@ fn linked_data_bar(x14_rule_body: &str) -> serde_json::Value {
     extension_rules(&body)[0]["rules"][0].clone()
 }
 
+/// Windows Excel PDF: bars run between 10 % and 90 % of the cell without
+/// lengths, and an extension without them keeps those of the rule.
+#[test]
+fn data_bar_lengths_are_of_the_extension_else_of_the_rule() {
+    let lengths = |classic: &str, x14: Option<&str>| {
+        let link = x14.map_or(String::new(), |_| {
+            format!(r#"<extLst><ext uri="link"><x14:id>{LINK_GUID}</x14:id></ext></extLst>"#)
+        });
+        let facts = x14.map_or(String::new(), |x14| {
+            format!(
+                r#"<extLst><ext uri="x14"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type="dataBar" id="{LINK_GUID}"><x14:dataBar{x14}><x14:cfvo type="min"/><x14:cfvo type="max"/></x14:dataBar></x14:cfRule><xm:sqref>A1</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#
+            )
+        });
+        let body = format!(
+            r#"<conditionalFormatting sqref="A1"><cfRule type="dataBar" priority="1"><dataBar{classic}><cfvo type="min"/><cfvo type="max"/></dataBar>{link}</cfRule></conditionalFormatting>{facts}"#
+        );
+        extension_rules(&body)[0]["rules"][0]
+            .get("lengths")
+            .map(serde_json::Value::to_string)
+    };
+    let full = r#" minLength="0" maxLength="100""#;
+    assert_eq!(lengths("", None).as_deref(), Some("[10,90]"));
+    assert_eq!(lengths(full, None), None);
+    assert_eq!(
+        lengths(r#" minLength="20" maxLength="50""#, None).as_deref(),
+        Some("[20,50]")
+    );
+    assert_eq!(lengths("", Some("")).as_deref(), Some("[10,90]"));
+    assert_eq!(lengths("", Some(full)), None);
+    assert_eq!(lengths(full, Some("")), None);
+}
+
 #[test]
 fn linked_x14_thresholds_are_effective_not_string_comparisons() {
     let control = linked_data_bar(

@@ -230,7 +230,7 @@ describe('colorScale — gradient interpolation (ECMA-376 §18.3.1.16)', () => {
 
 // ─── dataBar ─────────────────────────────────────────────────────
 describe('dataBar — bar ratio (ECMA-376 §18.3.1.28)', () => {
-  function ratioAt(value: number, values: number[]): number | undefined {
+  function ratioAt(value: number, values: number[], lengths?: [number, number]): number | undefined {
     const rule: CfRule = {
       type: 'dataBar',
       color: '#638EC6',
@@ -239,6 +239,7 @@ describe('dataBar — bar ratio (ECMA-376 §18.3.1.28)', () => {
       priority: 1,
       gradient: true,
     };
+    Object.assign(rule, { lengths });
     const ws = sheetFromColumn(values, [{ sqref: [fullColumnSqref(values.length)], rules: [rule] }]);
     const ctx = compileCf(ws);
     const res = evaluateCf(numCell(0, 0, value), 0, 0, ctx, []);
@@ -249,6 +250,10 @@ describe('dataBar — bar ratio (ECMA-376 §18.3.1.28)', () => {
     expect(ratioAt(0, [0, 10])).toBe(0);
     expect(ratioAt(10, [0, 10])).toBe(1);
     expect(ratioAt(5, [0, 10])).toBe(0.5);
+  });
+
+  it('runs between the lengths of the rule', () => {
+    expect([0, 5, 10].map((value) => ratioAt(value, [0, 10], [10, 90]))).toEqual([0.1, 0.5, 0.9]);
   });
 
   it('clamps below-min and above-max into [0,1]', () => {

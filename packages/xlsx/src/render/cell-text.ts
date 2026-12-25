@@ -849,7 +849,9 @@ export function fitNumberToCell(
   const availableW = cellW - iconW - indentW - metric.padding;
   // The fill does not keep the indent: Excel paints the same marks at the
   // same place under every indent (control workbook of issue #2592).
-  const hashCount = () => hashFillCount(measureRest('#'), metric, availableW + indentW);
+  // Beside an icon at least one character stays, over the icon if need be
+  // (Windows Excel PDF of icon sets in columns of width 2 to 6).
+  const hashCount = () => Math.max(iconW ? 1 : 0, hashFillCount(measureRest('#'), metric, availableW + indentW));
   let fit: NumberCellFit;
   if (formatted.fill) {
     fit = { formatted, hashCount: hashCount() };
@@ -898,6 +900,11 @@ export function fitNumberToCell(
       if (!shown && formatted.required !== undefined && (shown = fits(formatted.required))) {
         fitted = { ...formatted, text: formatted.required };
       }
+    }
+    if (!shown && iconW && formatted.text.length === 1) {
+      shown = true;
+      fitted = formatted;
+      advance = undefined;
     }
     if (shown) fit = { formatted: fitted, shownAdvance: advance };
     // The value stays the cell's text (`onTextRun` reports it); paint fills
@@ -1017,7 +1024,8 @@ export function drawHashFill(
   let step = hashWidth;
   if (counted) {
     count = counted.count;
-    const span = counted.width - counted.iconW;
+    const beside = counted.width - counted.iconW;
+    const span = beside < hashWidth ? counted.width : beside;
     if (!(span > 0)) return;
     // The inset the span has room for, and one pixel from its right edge.
     const inset = Math.min(padding, span / 4);

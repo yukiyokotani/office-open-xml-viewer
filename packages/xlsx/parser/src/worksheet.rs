@@ -6,8 +6,8 @@ use crate::cell_ref::{
 };
 use crate::color::parse_color;
 use crate::conditional_format::{
-    cf_guid, cf_ns_element, standard_cf_link, time_period_formula, x14_cf_containers,
-    x14_formula_phases, X14DataBarFacts, X14_CF_NS, XM_CF_NS,
+    cf_guid, cf_ns_element, data_bar_lengths, standard_cf_link, time_period_formula,
+    x14_cf_containers, x14_formula_phases, X14DataBarFacts, X14_CF_NS, XM_CF_NS,
 };
 use crate::package::XlsxZip;
 use crate::rels::parse_rels_map;
@@ -257,6 +257,7 @@ pub(crate) fn parse_projected_worksheet(
         };
         let mut facts = X14DataBarFacts {
             gradient: None,
+            lengths: (None, None),
             activity_formula: None,
             cfvos: Vec::new(),
             malformed: false,
@@ -280,6 +281,7 @@ pub(crate) fn parse_projected_worksheet(
             facts.gradient = bar
                 .attribute("gradient")
                 .map(|g| !(g == "0" || g == "false"));
+            facts.lengths = data_bar_lengths(bar);
             for cfvo in bar
                 .children()
                 .filter(|n| cf_ns_element(*n, X14_CF_NS, "cfvo"))
@@ -868,6 +870,10 @@ pub(crate) fn parse_projected_worksheet(
                                 }
                             }
                             let mut gradient = true;
+                            // Excel takes the lengths of the extension, else
+                            // those of the rule, else 10 and 90 (Windows PDF
+                            // of bars with each written and absent).
+                            let mut lengths = bar.map(data_bar_lengths).unwrap_or_default();
                             let (link, multiple_ids) = standard_cf_link(cf);
                             let ambiguous_link = multiple_ids
                                 || link.as_ref().is_some_and(|id| {
@@ -879,6 +885,8 @@ pub(crate) fn parse_projected_worksheet(
                                 ambiguous_link || matches!(linked_facts, Some(None));
                             if let Some(Some(facts)) = linked_facts.filter(|_| !ambiguous_link) {
                                 gradient = facts.gradient.unwrap_or(true);
+                                lengths =
+                                    (facts.lengths.0.or(lengths.0), facts.lengths.1.or(lengths.1));
                                 // Effective extension facts, MS-XLSX 2.6.30;
                                 // never fall back to a stale standard threshold.
                                 cfvos.clone_from(&facts.cfvos);
@@ -924,10 +932,12 @@ pub(crate) fn parse_projected_worksheet(
                                     kind: "max".into(),
                                     value: None,
                                 });
+                            let lengths = (lengths.0.unwrap_or(10), lengths.1.unwrap_or(90));
                             rules.push(CfRule::DataBar {
                                 color,
                                 min,
                                 max,
+                                lengths: (lengths != (0, 100)).then_some(lengths),
                                 priority,
                                 gradient,
                                 hide_value: bar

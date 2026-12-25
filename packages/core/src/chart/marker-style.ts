@@ -6,6 +6,7 @@ export { deletedLegendEntryIndices } from './legend-entry-plan.js';
 /** True when a series has authored marker geometry/paint or point overrides. */
 export function seriesHasMarkerDetail(series: ChartSeries): boolean {
   return series.markerSymbol != null
+    || series.automaticMarkerSymbol != null
     || series.markerSize != null
     || series.markerFill != null
     || series.markerFillPaint !== undefined
@@ -57,7 +58,7 @@ export function bubblePointIsThreeD(
 
 /** Open stroke-only symbols do not consume a fill recipe. */
 export function markerSymbolConsumesFill(symbol: string | null | undefined): boolean {
-  return symbol !== 'none' && symbol !== 'x' && symbol !== 'plus';
+  return symbol !== 'none' && symbol !== 'x' && symbol !== 'star' && symbol !== 'plus';
 }
 
 /** Whether one classic-series point can reach the marker painter. Shared with
@@ -234,7 +235,7 @@ export function effectiveMarkerSymbol(
 ): string {
   if (point?.markerSymbol != null) return point.markerSymbol;
   if (!seriesVisible || series.markerSymbol === 'none') return 'none';
-  return series.markerSymbol ?? fallback;
+  return series.markerSymbol ?? series.automaticMarkerSymbol ?? fallback;
 }
 
 /** Structured marker paint with direct point/series precedence. Authored but

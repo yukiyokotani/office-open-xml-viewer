@@ -145,9 +145,10 @@ export interface Worksheet {
    *  §18.3.1.13) rather than a stored width. Omitted when false. */
   defaultColWidthIsUi?: boolean;
   defaultRowHeight: number;
-  /** `<sheetFormatPr customHeight>` (ECMA-376 §18.3.1.81). When true, rows
-   *  without their own `ht` use the manually authored sheet default instead of
-   *  display-time auto-fit. Omitted when false. */
+  /** `<sheetFormatPr customHeight>` (ECMA-376 §18.3.1.81). When true, the
+   *  manually authored default is the height of the rows without a `<row>`
+   *  element; `<row>` elements without `ht` are fitted to their cells either
+   *  way. Omitted when false. */
   defaultRowHeightCustom?: boolean;
   mergeCells: MergeCell[];
   freezeRows: number;
