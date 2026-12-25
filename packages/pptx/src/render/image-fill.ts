@@ -1,12 +1,12 @@
 /** Blip fills: cache keys, decode options, tiling and the prepared fill of a shape. */
 import type { PictureElement, TileInfo, ImageFill } from '../types';
 import {
-  EMU_PER_INCH, EMU_PER_PX, createAuxCanvas, MAX_CANVAS_DIMENSION, MAX_CANVAS_AREA,
+  EMU_PER_INCH, createAuxCanvas, MAX_CANVAS_DIMENSION, MAX_CANVAS_AREA,
   imageEffectError, imageEffectOutsetPeriods, imageEffectFrame, stretchedSourceFrame,
   duotoneCacheKey, type BlipPixelEffects, drawImageCropped, sourceRasterTargetSize,
   OoxmlDecodedImageLimitError, MAX_IMAGE_EFFECT_PASSES, MAX_IMAGE_EFFECT_PIXEL_WORK, OoxmlError,
   inspectCachedRasterSource,
-  type SvgImageSource, type DecodedImageTargetPlan,
+  type SvgImageSource, type DecodedImageTargetPlan, type RasterBlobInspection,
 } from '@silurus/ooxml-core';
 import { emuToPx, type PreparedShapeFill } from './context.js';
 
@@ -53,11 +53,10 @@ export function pixelTransform(blip: BlipHostOrientation & {
 }, host: BlipHostOrientation = blip): import('@silurus/ooxml-core').Duotone | BlipPixelEffects | undefined {
   if (!blip.blipEffects?.length) return blip.duotone ?? undefined;
   // §20.1.8.58: a tile's physical size is set by the fill DPI, not by the
-  // containing shape, so a tiled chain samples the source at that DPI (hosts
-  // then pass no shape extent, see tiledEffectExtent).
-  const tiledEmuPerPixel = blip.tile
-    ? EMU_PER_INCH / (blip.dpi != null && blip.dpi > 0 ? blip.dpi : 96)
-    : undefined;
+  // containing shape, so a tiled chain samples the source at that DPI, without
+  // one at the picture's own (hosts then pass no shape extent, see
+  // tiledEffectExtent).
+  const tiledEmuPerPixel = blip.tile && blip.dpi ? EMU_PER_INCH / blip.dpi : undefined;
   return { effects: blip.blipEffects, duotone: blip.duotone ?? null,
     // §20.1.8.14: effects belong to the image-fill brush. If its
     // painter counter-rotates the brush, its net host rotation is zero;
@@ -150,17 +149,19 @@ export function tileSourceExtent(
   };
 }
 
-/** Native pixel extent of a tiled blip; `dpi` replaces the fill's. */
-export type TileNaturalSize = Readonly<{ width: number; height: number; dpi?: number }>;
+/** The size §20.1.8.58 repeats: a raster's pixel grid and the DPI in the blip,
+ * or the frame a metafile states, which is physical (`frame`). */
+export type TileNaturalSize = Readonly<{
+  width: number; height: number; resolution?: RasterBlobInspection['resolution']; frame?: true;
+}>;
 
-/** The size §20.1.8.58 repeats: a raster's pixel grid, or the frame a metafile
- * states, which is physical, so the fill's DPI does not scale it. */
 export async function tileNaturalSize(
   fill: Pick<ImageFill, 'imagePath' | 'mimeType'>, fetchImage: Parameters<typeof inspectCachedRasterSource>[2],
 ): Promise<TileNaturalSize | undefined> {
-  const { dimensions, metafileSize } = await inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage);
-  if (dimensions || !metafileSize) return dimensions ?? undefined;
-  return { width: metafileSize.widthPt * 96 / 72, height: metafileSize.heightPt * 96 / 72, dpi: 96 };
+  const { dimensions, metafileSize, resolution } = await inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage);
+  if (dimensions) return { ...dimensions, resolution };
+  if (!metafileSize) return undefined;
+  return { width: metafileSize.widthPt * 96 / 72, height: metafileSize.heightPt * 96 / 72, frame: true };
 }
 
 /**
@@ -173,10 +174,12 @@ export async function tileNaturalSize(
  * tx/ty add a further EMU offset. The whole pattern is phase-shifted via a
  * `DOMMatrix` translate on the pattern transform.
  *
- * The caller has already clipped to the fill box and set globalAlpha. Background
- * callers omit `dpi` and preserve their prior 96-DPI behavior. `coverage` can
- * extend beyond this alignment box when the caller counter-rotates the brush;
- * expanding coverage must not shift the tile registration or phase.
+ * The caller has already clipped to the fill box and set globalAlpha. `dpi` is
+ * `blipFill@dpi`: absent or zero uses the DPI in the blip (§20.1.8.14;
+ * PowerPoint's PDF repeats a 128 px picture of 75 DPI every 122.88 pt), and a
+ * picture that states none is taken at 96. `coverage` can extend beyond this
+ * alignment box when the caller counter-rotates the brush; expanding coverage
+ * must not shift the tile registration or phase.
  */
 export function paintTiledBackground(
   ctx: CanvasRenderingContext2D,
@@ -187,10 +190,10 @@ export function paintTiledBackground(
   scale: number,
   srcRect?: PictureElement['srcRect'],
   intrinsicSize?: TileNaturalSize,
-  dpi = 96,
+  dpi?: number,
   coverage = { x: 0, y: 0, w: canvasW, h: canvasH },
 ): boolean {
-  // Native tile size in slide px: image px → EMU @96dpi → × sx/sy → × scale.
+  // Native tile size in slide px: image px → EMU at its DPI → × sx/sy → × scale.
   // §20.1.8.55 applies before the fill mode: for tile mode the cropped source
   // rectangle is the content duplicated (Annex L.4.8.4.3), so its logical
   // width/height determine the native tile extent. Negative edges retain their
@@ -205,14 +208,13 @@ export function paintTiledBackground(
     intrinsicSize?.height ?? effectFrame?.height ?? bitmap.height,
     srcRect,
   );
-  // A blip without an authored DPI uses the 96-DPI EMU-per-px basis.
-  const pixelToEmu = EMU_PER_PX * 96 / (intrinsicSize?.dpi ?? dpi);
   // ST_Percentage admits a zero or negative sx/sy, which gives a tile no
   // extent: the picture then repeats at its natural size. A source rectangle
   // without extent has nothing to repeat.
   const tileScale = (value: number | undefined | null) => value != null && value > 0 ? value : 1;
-  const tileW = source.width * pixelToEmu * tileScale(tile.sx) * scale;
-  const tileH = source.height * pixelToEmu * tileScale(tile.sy) * scale;
+  const authored = intrinsicSize?.frame ? 96 : dpi;
+  const tileW = source.width * EMU_PER_INCH / (authored || intrinsicSize?.resolution?.dpiX || 96) * tileScale(tile.sx) * scale;
+  const tileH = source.height * EMU_PER_INCH / (authored || intrinsicSize?.resolution?.dpiY || 96) * tileScale(tile.sy) * scale;
   if (![tileW, tileH].every(Number.isFinite)) {
     throw new OoxmlError('unsupported-image-effect', 'Unrepresentable picture tile size');
   }
@@ -412,7 +414,7 @@ export function paintPreparedShapeImageFill(
       try {
         return paintTiledBackground(
           ctx, prepared.image, fill.tile, w, h, scale, fill.srcRect, prepared.intrinsicSize,
-          fill.dpi && fill.dpi > 0 ? fill.dpi : 96,
+          fill.dpi,
           { x: (w - coverW) / 2, y: (h - coverH) / 2, w: coverW, h: coverH },
         );
       } catch (error) {

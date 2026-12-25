@@ -57,6 +57,7 @@ import {
 } from './adaptive-image-budget.js';
 import type { TiffRenderer } from './tiff-contract.js';
 import { wmfRasterTarget } from './wmf.js';
+import { recordRasterResolution } from './raster-resolution.js';
 import { assertSvgRasterCoverage, type SvgBlobDecoder } from './svg-raster.js';
 
 type FetchImage = (path: string, mime: string) => Promise<Blob>;
@@ -1096,11 +1097,12 @@ export function getCachedBitmapByPath(
   }
   const decode = (
     cacheKey: string,
-    initial?: RasterSourceProfile,
+    initial: RasterSourceProfile | undefined,
     resizeToTarget = true,
     options = normalized,
   ) => {
     const initialBlob = initial?.initialBlob;
+    const resolution = initial?.inspection.resolution;
     if (initial) initial.initialBlob = undefined;
     return getCachedDecodedBitmap(
       BASE_CACHE_NAMESPACE,
@@ -1121,6 +1123,7 @@ export function getCachedBitmapByPath(
         const bitmap = initial
           ? await decodeRasterOrMetafileWithInspection(blob, decodeOpts, initial.inspection)
           : await decodeRasterOrMetafile(blob, decodeOpts);
+        recordRasterResolution(bitmap, resolution);
         return { bitmap, owned: true };
       },
     ).then((bitmap) => enforceCachedRetainedBudget(bitmap, options));

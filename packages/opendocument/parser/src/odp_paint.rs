@@ -704,10 +704,8 @@ fn image_fill(
                     *dpi = Some(96);
                     (w / (pw as f64 * 9525.0), h / (ph as f64 * 9525.0))
                 }
-                _ => {
-                    *dpi = resource.dpi.map(|d| d.0.round().max(1.0) as u32);
-                    (1.0, 1.0)
-                }
+                // The renderer reads the resolution of the picture itself.
+                _ => (1.0, 1.0),
             };
             let offset = |name: &str| props.get(NS_DRAW, name).and_then(percent).unwrap_or(0.0);
             let (ox, oy) = (
@@ -1064,5 +1062,23 @@ mod tests {
         assert_eq!(stops[0].color, "0000FF");
         assert_eq!(stops.last().unwrap().color, "FF0000");
         assert_eq!(fill_to_rect.unwrap().l, 0.25);
+    }
+
+    /// A stated resolution would replace the picture's own, which the header
+    /// read here does not always give (JPEG) and which can differ by axis.
+    #[test]
+    fn a_bitmap_tile_of_natural_size_leaves_the_resolution_to_the_picture() {
+        let resource = crate::odp_media::Resource {
+            mime: "image/png",
+            pixels: Some((64, 64)),
+            dpi: Some((72.0, 144.0)),
+            frame: None,
+        };
+        let fill = image_fill("p".into(), &resource, &Props::new(), 1.0, (9525.0, 9525.0));
+        let Fill::Image { dpi, tile, .. } = fill else {
+            panic!()
+        };
+        assert_eq!(dpi, None);
+        assert_eq!(tile.unwrap().sx, Some(1.0));
     }
 }

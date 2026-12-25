@@ -533,9 +533,7 @@ async function prepareBackground(
       bitmap = await getCachedDuotoneBitmapByPath(
         fill.imagePath,
         fill.mimeType,
-        // A tiled background paints at 96 DPI (paintTiledBackground), so its
-        // chain samples at that same DPI.
-        pixelTransform(fill.tile ? { ...fill, dpi: undefined } : fill),
+        pixelTransform(fill),
         fetchImage,
         {
           ...(fill.blipEffects?.length && !fill.tile
@@ -578,8 +576,7 @@ async function prepareBackground(
             if (fill.alpha != null) ctx.globalAlpha = fill.alpha;
             if (fill.tile) {
               // §20.1.8.58 — tiled placement: repeat the blip at its native
-              // size. Backgrounds keep their established 96-DPI tile size; the
-              // effect chain samples at that same DPI (backgroundPixelTransform).
+              // size.
               paintTiledBackground(
                 ctx,
                 source,
@@ -589,6 +586,7 @@ async function prepareBackground(
                 scale,
                 fill.srcRect,
                 naturalSize,
+                fill.dpi,
               );
             } else {
               // §20.1.8.56 stretch into the destination rect from the §20.1.8.30
