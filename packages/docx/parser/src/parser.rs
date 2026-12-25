@@ -17967,16 +17967,13 @@ fn vml_word_anchor_wrap(
     let wrap = shape
         .children()
         .find(|child| child.is_element() && child.tag_name().name() == "wrap");
-    let authored = wrap.and_then(|node| {
-        node.attribute("type")
-            .or_else(|| vml_css_str(style, "mso-wrap-style"))
-    });
-    // Part 4 §19.3.2.6 is explicit: omitting `<w10:wrap>` means that no text
-    // wrapping is performed. When the element exists but omits `type`, Word's
-    // persisted `mso-wrap-style` supplies the value; otherwise its established
-    // VML default is square.
-    let effective = wrap.map(|_| authored.unwrap_or("square"));
-    let kind = match effective {
+    // Part 4 §19.3.2.6: without `<w10:wrap>` no text wrapping is performed.
+    // With the element but without `type`, which the specification leaves
+    // open, neither (`word-vml-untyped-wrap-none` in the renderer
+    // compatibility inventory). The style `mso-wrap-style` (§19.1.2.19) is
+    // about the text inside the shape.
+    let authored = wrap.and_then(|node| node.attribute("type"));
+    let kind = match authored {
         None => AnchorWrapKindWire::None,
         Some("none") => AnchorWrapKindWire::None,
         Some("square") => AnchorWrapKindWire::Square,
@@ -18018,7 +18015,7 @@ fn vml_word_anchor_wrap(
             .map(|value| vec![format!("vml:{value}")])
             .unwrap_or_else(|| {
                 vec![if wrap.is_some() {
-                    "vml:square-default".to_string()
+                    "vml:type-omitted".to_string()
                 } else {
                     "vml:wrap-omitted".to_string()
                 }]
@@ -40169,8 +40166,7 @@ mod vml_pict_tests {
             AnchorAxisChoiceWire::Offset { value_pt: 0.0 }
         ));
         assert_eq!(acquisition.behavior.behind_doc, Some(false));
-        assert_eq!(acquisition.wrap.kind, AnchorWrapKindWire::Square);
-        assert_eq!(acquisition.wrap.side.as_deref(), Some("bothSides"));
+        assert_eq!(acquisition.wrap.kind, AnchorWrapKindWire::None);
         assert_eq!(acquisition.wrap.distances.left_pt, Some(9.0));
         assert_eq!(acquisition.wrap.distances.right_pt, Some(9.0));
         assert_eq!(acquisition.wrap.distances.top_pt, Some(0.0));
@@ -40183,6 +40179,30 @@ mod vml_pict_tests {
         assert_eq!(
             host.anchor_occurrence_id.as_deref(),
             Some(acquisition.occurrence_id.as_str()),
+        );
+    }
+
+    /// A `<w10:wrap>` that only names the position frames does not wrap, also
+    /// where `mso-wrap-style` says how the text inside the shape wraps.
+    #[test]
+    fn vml_wrap_without_type_wraps_no_text() {
+        let kind_for = |style: &str, wrap: &str| {
+            let xml = format!(
+                r##"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word" style="position:absolute{style}">{wrap}</v:shape>"##
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let shape = doc.root_element();
+            vml_word_anchor_wrap(shape, None, shape.attribute("style").unwrap()).kind
+        };
+        let untyped = r#"<w10:wrap anchorx="page" anchory="page"/>"#;
+        assert_eq!(kind_for("", untyped), AnchorWrapKindWire::None);
+        assert_eq!(
+            kind_for(";mso-wrap-style:square", untyped),
+            AnchorWrapKindWire::None
+        );
+        assert_eq!(
+            kind_for("", r#"<w10:wrap type="square" anchorx="page"/>"#),
+            AnchorWrapKindWire::Square
         );
     }
 
