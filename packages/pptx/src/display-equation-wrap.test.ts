@@ -33,7 +33,10 @@ it('keeps a display equation in the line of the text beside it', () => {
 });
 
 it('adds no empty line after a display equation that ends its paragraph or its line', () => {
+  const lineBreak = { type: 'break' } as Paragraph['runs'][number];
   expect(lineTexts([equation])).toEqual(['[equation]']);
-  expect(lineTexts([equation, { type: 'break' } as Paragraph['runs'][number], textRun('after')]))
+  expect(lineTexts([equation, lineBreak, textRun('after')]))
     .toEqual(['[equation]', 'after']);
+  expect(lineTexts([equation, textRun(''), lineBreak])).toEqual(['[equation]']);
+  expect(lineTexts([textRun('text'), lineBreak])).toEqual(['text', '']);
 });

@@ -355,11 +355,10 @@ impl MathSettings {
     }
 }
 
-/// Whether a paragraph (`w:p` or `a:p`) holds nothing but the bare `m:oMath`,
-/// or in Word several side by side. Word and PowerPoint then draw it like one
-/// in an `m:oMathPara` without properties, although §22.1.2.77 calls it inline;
-/// a space, a tab or a hyperlink around it makes it inline. Measured in their
-/// Windows PDFs. `without_deletions`: tracked deletions show nothing.
+/// Whether a `w:p` holds nothing but the bare `m:oMath`, or several side by
+/// side. Word then draws it like one in an `m:oMathPara` without properties,
+/// although §22.1.2.77 calls it inline; a space, a tab or a hyperlink around it
+/// makes it inline. Measured in its Windows PDFs. `without_deletions`: tracked deletions show nothing.
 pub fn is_alone_in_paragraph(equation: Node, without_deletions: bool) -> bool {
     let empty = |n: &Node| match n.tag_name().name() {
         "pPr" | "oMath" | "endParaRPr" | "bookmarkStart" | "bookmarkEnd" | "proofErr"

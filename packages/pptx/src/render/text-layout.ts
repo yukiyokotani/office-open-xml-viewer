@@ -375,6 +375,9 @@ export function paragraphInputRuns(
       continue;
     }
     if (run.type === 'math') {
+      // Each m:oMath of one m:oMathPara stands on its own line.
+      const continues = (run as { __continues?: true }).__continues;
+      if (continues) input.push({ type: 'break' });
       const render = preview ? undefined : equations?.renders.get(run.nodes);
       const emPx = run.fontSize != null
         ? run.fontSize * PT_TO_EMU * scale * fontScale : defaultFontSizePx;
@@ -390,6 +393,7 @@ export function paragraphInputRuns(
         math: {
           nodes: run.nodes, render, display: run.display, width,
           jc: (run as { __jc?: string }).__jc,
+          continues,
           ascent: render ? render.ascentEm * emPx : unavailable ? emPx : 0,
           descent: render ? render.descentEm * emPx : 0,
           fallbackText, unavailable,
@@ -732,10 +736,17 @@ export function layoutParagraph(
   const { input, sameStyle, breakMarks } = paragraphInputRuns(
     para, defaultFontSizePx, defaultColor, scale, defaultBold, defaultItalic, fontScale, slideNumber, rc, true, ctx,
   );
-  // PowerPoint sets a display equation beside other content in the line of that
-  // content and wraps it there (PDF controls: after and before text, and two
-  // m:oMathPara in one paragraph), so it opens no line of its own. Stacked text
-  // is not measured and keeps a column for it.
+  // A break after a display equation ends its line and opens no empty one
+  // (PowerPoint's PDF, a:br last in the paragraph).
+  let last = input.length - 1;
+  if (input[last]?.type === 'break') {
+    let item: (typeof input)[number] | undefined;
+    do item = input[--last]; while (item?.type === 'text' && !item.text);
+    if (item?.type === 'object' && item.display) input.length = last + 1;
+  }
+  // Two display equations beside each other share a line (PDF: two m:oMathPara
+  // in one paragraph), so neither opens its own. Stacked text is not measured
+  // and keeps a column for each.
   for (const item of input) if (item.type === 'object') item.display = false;
   const broken = breakDrawingMlText(input, {
     maxWidth: maxWidthPx,

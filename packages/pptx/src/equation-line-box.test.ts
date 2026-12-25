@@ -58,3 +58,19 @@ it('centres a display equation unless m:jc says otherwise', async () => {
   // An equation in a line of text follows the paragraph.
   expect(await starts({ display: false })).toEqual([0]);
 });
+
+it('draws the equations of one m:oMathPara on lines that start together', async () => {
+  // 20 and 40 px wide.
+  const lines = async (extra: object, paragraph: object = {}) => {
+    const run = { type: 'math', nodes: [{ kind: 'run', text: 'x', style: 'italic' }], display: true, ...extra };
+    const boxes = await drawEquations({
+      ...paragraph, runs: [{ ...run, fontSize: 20 }, { ...run, fontSize: 40, nodes: [...run.nodes], __continues: true }],
+    });
+    expect(boxes[1][1]).toBeGreaterThan(boxes[0][2]);
+    return boxes.map(([x]) => x);
+  };
+  expect(await lines({})).toEqual([130, 130]);
+  expect(await lines({ __jc: 'centerGroup' }, { alignment: 'ctr' })).toEqual([130, 130]);
+  expect(await lines({ __jc: 'center' })).toEqual([140, 130]);
+  expect(await lines({ __jc: 'right' })).toEqual([280, 260]);
+});
