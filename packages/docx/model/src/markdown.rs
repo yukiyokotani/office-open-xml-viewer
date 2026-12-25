@@ -18,7 +18,8 @@ use ooxml_common::markdown::{
 };
 
 use crate::{
-    BodyElement, CellElement, DocParagraph, DocRun, DocTable, DocTableCell, Document, TextRun,
+    BodyElement, CellElement, DocParagraph, DocRun, DocTable, DocTableCell, Document, HeadingPart,
+    TextRun,
 };
 
 /// UTF-8 markdown sink that stops retaining bytes at the configured ceiling.
@@ -277,32 +278,63 @@ fn render_body(body: &[BodyElement], out: &mut MarkdownWriter) {
     }
 }
 
+fn render_heading(level: u32, text: &str, out: &mut MarkdownWriter) {
+    // ECMA-376 §17.3.1.20 outlineLvl 0-8 → markdown `#`-`######`.
+    // Levels 6-8 collapse to `######` (markdown caps at 6).
+    let hashes = "#".repeat(((level as usize) + 1).min(6));
+    let _ = writeln!(out, "{} {}\n", hashes, text);
+}
+
+/// Paragraphs that style separators (§17.3.2.36) set on one line: each heading
+/// by itself, the text between two of them together.
+fn render_heading_parts(p: &DocParagraph, parts: &[HeadingPart], out: &mut MarkdownWriter) {
+    let mut start = 0;
+    for (index, part) in parts.iter().enumerate() {
+        if part.level.is_none()
+            && parts
+                .get(index + 1)
+                .is_some_and(|next| next.level.is_none())
+        {
+            continue;
+        }
+        let end = part.end.min(p.runs.len());
+        let revisions = p.run_revisions.get(start..).unwrap_or_default();
+        let context = if part.level.is_some() {
+            TextContext::Heading
+        } else {
+            TextContext::Inline
+        };
+        let text = render_runs(&p.runs[start..end], revisions, context);
+        start = end;
+        match part.level {
+            _ if text.is_empty() => {}
+            Some(level) => render_heading(level, &text, out),
+            None => {
+                let _ = writeln!(out, "{}\n", text);
+            }
+        }
+    }
+}
+
 fn render_paragraph(p: &DocParagraph, out: &mut MarkdownWriter) {
+    if let Some(parts) = &p.heading_parts {
+        if parts.iter().any(|part| part.level.is_some()) {
+            return render_heading_parts(p, parts, out);
+        }
+    }
     let context = if p.outline_level.is_some() {
         TextContext::Heading
     } else {
         TextContext::Inline
     };
-    // Text after a style separator (§17.3.2.36) is not part of the heading.
-    let end = p.heading_runs.unwrap_or(p.runs.len()).min(p.runs.len());
-    let (heading, rest) = p.runs.split_at(end);
-    let trimmed = render_runs(heading, &p.run_revisions, context);
-    if trimmed.is_empty() && rest.is_empty() {
+    let trimmed = render_runs(&p.runs, &p.run_revisions, context);
+    if trimmed.is_empty() {
         out.push('\n');
         return;
     }
 
-    // ECMA-376 §17.3.1.20 outlineLvl 0-8 → markdown `#`-`######`.
-    // Levels 6-8 collapse to `######` (markdown caps at 6).
     if let Some(level) = p.outline_level {
-        let hashes = "#".repeat(((level as usize) + 1).min(6));
-        let _ = writeln!(out, "{} {}\n", hashes, trimmed);
-        if !rest.is_empty() {
-            let revisions = p.run_revisions.get(end..).unwrap_or_default();
-            let text = render_runs(rest, revisions, TextContext::Inline);
-            let _ = writeln!(out, "{}\n", text);
-        }
-        return;
+        return render_heading(level, &trimmed, out);
     }
 
     // Numbering / bullets — `format` is the abstract num's level format

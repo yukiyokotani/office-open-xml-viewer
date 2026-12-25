@@ -12,6 +12,8 @@ import { XML_DECL } from '../lib/xml.mjs';
 //      which paragraph gave it.
 //        1 space before, line height, space after    2 indent, tab stop
 //        3 alignment                                 4 borders
+//      5 holds three headings with two separators. In 6 the second paragraph
+//      has a number of its own.
 //   B. A list whose definition only names a numbering style (w:numStyleLink,
 //      §17.9.21) beside one that uses the definition of the style. The last
 //      item belongs to the first list: 3 with separate counters, 5 with
@@ -26,8 +28,8 @@ const indent = (left) => `<w:ind w:left="${left}"/>`;
 const rule = (side) => `<w:pBdr><w:${side} w:val="single" w:sz="8" w:space="0" w:color="000000"/></w:pBdr>`;
 const SEPARATOR = '<w:rPr><w:vanish/><w:specVanish/></w:rPr>';
 const OUTLINE = '<w:outlineLvl w:val="0"/>';
-const joined = (first, second, content) => p(first + OUTLINE + SEPARATOR, run('Heading.', '<w:b/>'))
-  + p(second, content);
+const heading = (text, pPr = '') => p(pPr + OUTLINE + SEPARATOR, run(text, '<w:b/>'));
+const joined = (first, second, content) => heading('Heading.', first) + p(second, content);
 
 const level = (lvlText) => '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>'
   + `<w:lvlText w:val="${lvlText}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${GUTTER}" w:hanging="${GUTTER}"/></w:pPr></w:lvl>`;
@@ -35,16 +37,17 @@ const NUMBERING = XML_DECL
   + '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
   + `<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="multilevel"/><w:styleLink w:val="Clauses"/>${level('%1)')}</w:abstractNum>`
   + '<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="multilevel"/><w:numStyleLink w:val="Clauses"/></w:abstractNum>'
-  + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>';
+  + `<w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="singleLevel"/>${level('(%1)')}</w:abstractNum>`
+  + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>'
+  + '<w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num></w:numbering>';
 const STYLES = '<w:style w:type="numbering" w:styleId="Clauses"><w:name w:val="Clauses"/>'
   + '<w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>';
-const item = (numId, text) => ({
-  kind: 'p', lines: [text], numPr: `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr>`,
-});
+const number = (numId) => `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr>`;
+const item = (numId, text) => ({ kind: 'p', lines: [text], numPr: number(numId) });
 
 const PAGE_BREAK = '<w:r><w:br w:type="page"/></w:r>';
 const box = (column) => anchor({
-  id: column, h: { from: 'margin', offset: emu(colStart(column)) }, v: { from: 'margin', offset: emu(lineTop(rowLine(5))) },
+  id: column, h: { from: 'margin', offset: emu(colStart(column)) }, v: { from: 'margin', offset: emu(lineTop(rowLine(6))) },
   cx: emu(span(column, column)), cy: emu(9 * LINE),
 });
 const caption = (text, extra) => ({ kind: 'p', style: 'caption', bold: true, lines: [text], ...extra });
@@ -66,8 +69,8 @@ export default {
       id: 'docx-176',
       title: 'Joined paragraphs',
       verify: [
-        'Verify: A each heading and its text on one line; B a',
-        'number at every item; C a rectangle in column 2 of',
+        'Verify: A1 to A5 each on one line; B a list',
+        'number in every item; C a rectangle in column 2 of',
         'page 1, column 3 of page 3, column 4 of page 4.',
       ],
     }),
@@ -80,13 +83,17 @@ export default {
     raw(1, joined('<w:jc w:val="right"/>', '<w:jc w:val="center"/>', run(' The text continues the line.'))),
     caption('A4. Heading: rule below. Text: rule above.', { before: 1 }),
     raw(1, joined(rule('bottom'), rule('top'), run(' The text continues the line.'))),
-    caption('B. A list that names a numbering style', { at: rowLine(4) }),
+    caption('A5. Three headings.', { before: 1 }),
+    raw(1, heading('One.') + heading(' Two.') + p(OUTLINE, run(' Three.', '<w:b/>'))),
+    caption('A6. Text: numbered.', { before: 1 }),
+    raw(2, joined('', number(3), run('The text has a number.'))),
+    caption('B. A list that names a numbering style', { at: rowLine(4) + 5 }),
     item(1, 'First list, the definition of the style.'),
     item(1, 'First list.'),
     item(2, 'Second list, the name of the style.'),
     item(2, 'Second list.'),
     item(1, 'First list again.'),
-    caption('C. Rectangles after a page break', { at: rowLine(4) + 7 }),
+    caption('C. Rectangles after a page break', { at: rowLine(5) + 2 }),
     { kind: 'raw', xml:
       p('', run('The rectangle alone follows the page break.') + PAGE_BREAK + box(2))
       + p('', run('Page 2. A rectangle and text follow the page break.') + PAGE_BREAK + box(3) + run('Page 3 starts with this text.'))

@@ -1607,7 +1607,7 @@ fn preflight_document_body(
     let mut emitted_section_break_candidates = 0usize;
     let mut ref_instructions = RefInstructionCollector::default();
 
-    while let Some(block) = blocks.next_block()? {
+    while let Some(block) = blocks.next_block(&environment.style_map)? {
         for section in blocks.take_dropped_sections() {
             if let Ok(document) = parse_guarded(&section) {
                 merge_section_refs(
@@ -1720,7 +1720,7 @@ fn preflight_document_body(
         drop(blocks);
         let mut blocks = open_document_body_blocks(zip, environment)?;
         let mut collector = LeadingBreakCollector::new(&ref_instructions.targets);
-        while let Some(block) = blocks.next_block()? {
+        while let Some(block) = blocks.next_block(&environment.style_map)? {
             if block.local_name != "p" {
                 collector.observe_other_block();
                 continue;
@@ -2359,7 +2359,11 @@ impl DocxBodyCursor {
                 });
             }
 
-            let Some(block) = self.blocks.next_block()? else {
+            let environment = self
+                .environment
+                .as_ref()
+                .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
+            let Some(block) = self.blocks.next_block(&environment.style_map)? else {
                 if self.blocks.plan()? != self.plan {
                     return Err("document body changed between bounded passes".to_string());
                 }
@@ -7207,8 +7211,8 @@ impl BodyParseCursor {
                     )
                 };
                 let mut result = parse(child);
-                // The body blocks put the paragraph after a style separator here.
-                if let Some(rest) = child_w(child, "p") {
+                // The body blocks put the paragraphs after a style separator here.
+                for rest in children_w(child, "p") {
                     result = join_separated_paragraph(result, parse(rest));
                 }
                 // Only breaks authored in this paragraph end lines, before
@@ -9942,7 +9946,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         complex_field_boundaries,
         measured_text: false,
         break_line_spaces: false,
-        heading_runs: None,
+        heading_parts: None,
         bookmarks,
         comment_marks,
         shading: base_para.shading.clone(),
@@ -10030,18 +10034,28 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     }
 }
 
-/// The paragraph a style separator (§17.3.2.36) makes of two. The
-/// specification only says that the mark does not end the first one for
-/// display; which properties the one paragraph has is
+/// The paragraph a style separator (§17.3.2.36) makes of two; `head` may be
+/// made of several. The specification only says that the mark does not end the
+/// first one for display; which properties the one paragraph has is
 /// `word-style-separator-paragraph` in the renderer compatibility inventory.
 fn join_separated_paragraph(mut head: DocParagraph, rest: DocParagraph) -> DocParagraph {
     let runs = head.runs.len();
+    let part = |paragraph: &DocParagraph, end| HeadingPart {
+        end,
+        level: paragraph.outline_level,
+        paragraph_id: paragraph.paragraph_id.clone(),
+    };
+    let mut parts = head
+        .heading_parts
+        .take()
+        .unwrap_or_else(|| vec![part(&head, runs)]);
+    parts.push(part(&rest, runs + rest.runs.len()));
+    head.heading_parts = Some(parts);
     if !(head.run_revisions.is_empty() && rest.run_revisions.is_empty()) {
         head.run_revisions.resize(runs, None);
         head.run_revisions.extend(rest.run_revisions);
         head.run_revisions.resize(runs + rest.runs.len(), None);
     }
-    head.heading_runs = head.outline_level.map(|_| runs);
     head.runs.extend(rest.runs);
     head.complex_field_boundaries
         .extend(rest.complex_field_boundaries.into_iter().map(|boundary| {
