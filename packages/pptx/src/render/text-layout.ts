@@ -395,7 +395,10 @@ export function paragraphInputRuns(
           fallbackText, unavailable,
         },
       };
-      input.push({ type: 'object', width, style, display: run.display });
+      // PowerPoint sets a display equation beside other content in the line of
+      // that content and wraps it there (PDF controls: after and before text,
+      // and two m:oMathPara in one paragraph), so it opens no line of its own.
+      input.push({ type: 'object', width, style });
       continue;
     }
 
