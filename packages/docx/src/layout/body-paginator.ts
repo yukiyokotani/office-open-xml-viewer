@@ -4670,7 +4670,7 @@ function* paginateBodyPassSteps(
       && !(block.kind === 'paragraph' && block.textFrameMember)
       && activeRegion(state).writingMode === 'horizontal-tb'
       && (activeRegion(state).section.columns.length <= 1 || perColumnFootnoteBands())) {
-      yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
+      yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex, true);
     }
     if (block.kind === 'paragraph') {
       if (block.pageBreakBefore && resumed?.kind !== 'paragraph') {

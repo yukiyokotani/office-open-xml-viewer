@@ -405,11 +405,13 @@ it.each([
   const lines = Array.from({ length: count }, (_, i) => `${i ? '<w:br/>' : ''}<w:t>n${i + 1}</w:t>`).join('');
   const layout = render(parse(
     Array.from({ length: 35 }, () => smallLine(run('x'))).join('') + smallLine(run('REF') + ref(1) + run(' text'))
-      + smallLine(run('After1')) + smallLine(run('After2')) + smallPage,
+      + smallLine(run('After1')).replace('w:before="0"', `w:before="${first.length === 1 ? 240 : 0}"`) + smallLine(run('After2')) + smallPage,
     noteXml(1, smallLine(`<w:r>${lines}</w:r>`, '<w:widowControl/>')), settings,
   ));
   const bodies = bodyByPage(layout).map(page => page.filter(entry => entry !== 'x'));
   expect(bodies).toEqual([first, second]);
+  // Space before is dropped where the page starts by overflow.
+  if (first.length === 1) expect(layout.pages[1]!.layers.body[0]!.flowBounds).toMatchObject({ yPt: 20, heightPt: 10 });
 });
 
 // WORD_SPACE_AFTER_ABOVE_FOOTNOTES. `Last` has 12pt after and stands on the
