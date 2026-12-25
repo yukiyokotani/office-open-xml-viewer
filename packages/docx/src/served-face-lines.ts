@@ -62,8 +62,10 @@ import {
  * is released and its face keeps the Canvas box. */
 export const SERVED_FACE_PROBE_TIMEOUT_MS = 15_000;
 
-/** Measured at a power-of-two em; local-line-metrics checks linear scaling. */
-const PROBE_EM_PX = 1024;
+/** As the struts of native routes (core native-route-line-metrics.ts): engines
+ * round ascent, descent and gap to whole pixels, which at this em are the
+ * design units of a 2048-unit face; local-line-metrics halves a clamped em. */
+const PROBE_EM_PX = 2048;
 
 /** WordprocessingML tuples: regular/bold × upright/italic. */
 export const WML_TUPLES = [

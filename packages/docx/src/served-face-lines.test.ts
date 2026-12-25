@@ -188,13 +188,19 @@ describe('subsets of a shared-metric style', () => {
   });
 });
 
-/** A page whose struts are 1.3 em high, or 0 while its body is hidden. */
-function stubDocument(set: FontFaceSet) {
+/** A page whose struts are 1.3 em high, or 0 while its body is hidden. With
+ * `units` (ascent, descent and gap of a 2048-unit face) it rounds each to
+ * whole pixels, as Chromium does. */
+function stubDocument(set: FontFaceSet, units?: readonly [number, number, number]) {
   const page = { hidden: false, reads: 0 };
   const px = (css: string) => Number(/(\d+(?:\.\d+)?)px/.exec(css)?.[1] ?? 0);
   const context = {
     font: '',
     measureText() {
+      if (units) {
+        const [ascent, descent] = units.map((unit) => Math.round(unit / 2048 * px(this.font)));
+        return { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } as TextMetrics;
+      }
       const scale = px(this.font) / 1000;
       return { fontBoundingBoxAscent: 800 * scale, fontBoundingBoxDescent: 200 * scale } as TextMetrics;
     },
@@ -205,7 +211,8 @@ function stubDocument(set: FontFaceSet) {
     defaultView: { getComputedStyle: (strut: { style: { cssText: string } }) => ({ fontFamily: /px ("[^"]*")/.exec(strut.style.cssText)?.[1] ?? '' }) },
     createElement: (tag: string) => tag === 'canvas' ? { getContext: () => context }
       : tag === 'div' ? { style: { cssText: '' }, attachShadow: () => ({ append() {} }), remove() {} }
-      : { style: { cssText: '' }, append() {}, get offsetHeight() { page.reads++; return page.hidden ? 0 : Math.round(1.3 * px(this.style.cssText)); } },
+      : { style: { cssText: '' }, append() {}, get offsetHeight() { page.reads++; const em = px(this.style.cssText);
+          return page.hidden ? 0 : units ? units.reduce((sum, unit) => sum + Math.round(unit / 2048 * em), 0) : Math.round(1.3 * em); } },
   });
   return page;
 }
@@ -303,6 +310,17 @@ describe('application-registered families', () => {
       page.hidden = true;
       expect((await line())?.lineGapRatio).toBeCloseTo(0.3, 2);
       expect(page.reads).toBe(reads);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('take the design units of a 2048-unit face unrounded', async () => {
+    const faces = set(latin());
+    stubDocument(faces, [1825, 443, 87]);
+    try {
+      const line = (await prepareServedFaceLines(undefined, faces, ['App JP'])).familyLines.get('app jp')?.lines['400:normal'];
+      expect([line!.ascentRatio, line!.descentRatio, line!.lineGapRatio].map((ratio) => ratio * 2048)).toEqual([1825, 443, 87]);
     } finally {
       vi.unstubAllGlobals();
     }
