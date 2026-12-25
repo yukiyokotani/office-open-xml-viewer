@@ -224,49 +224,46 @@ export function paintTiledBackground(
   // Build the repeating cell. Without flip it is one tile; with flip it is a
   // 2×2 block whose neighbours are mirrored, so the seam between repeats is a
   // mirror line (PowerPoint's tile-flip behaviour).
-  const cellW = tileW * (flipX ? 2 : 1);
-  const cellH = tileH * (flipY ? 2 : 1);
-  // createAuxCanvas rounds each requested axis up. Charge the actual allocation,
-  // not the fractional geometry, so two individually-safe fractions cannot
-  // cross the retained scratch-area limit after independent ceil operations.
+  const tilesX = flipX ? 2 : 1;
+  const tilesY = flipY ? 2 : 1;
+  const cellW = tileW * tilesX;
+  const cellH = tileH * tilesY;
   if (!Number.isFinite(cellW) || !Number.isFinite(cellH)) {
     throw new OoxmlError('unsupported-image-effect', 'Unrepresentable picture tile cell');
   }
-  // Preserve the previous rasterization for cells that fit: draw at the
-  // authored size into the ceil-sized canvas and repeat those integer pixels.
-  // Normalizing even fractional cells to their exact extent changes sampling
-  // and seam placement. Only cells previously omitted use the bounded path.
-  let scratchW = Math.max(1, Math.ceil(cellW));
-  let scratchH = Math.max(1, Math.ceil(cellH));
-  const oversized = scratchW > MAX_CANVAS_DIMENSION || scratchH > MAX_CANVAS_DIMENSION
-    || scratchW > Math.floor(MAX_CANVAS_AREA / scratchH);
-  if (oversized) {
+  // Each tile is drawn over whole pixels and the pattern transform restores
+  // its exact extent (§20.1.8.58). At its fractional extent it would cover its
+  // last row and column of pixels in part, which shows as a line at every
+  // repeat and fades a tile of less than a pixel. The margin absorbs the
+  // rounding error of a whole size, which then stays unresampled.
+  const wholePixels = (size: number) => Math.max(1, Math.ceil(size - 1e-3));
+  let rasterW = wholePixels(tileW);
+  let rasterH = wholePixels(tileH);
+  if (rasterW * tilesX > MAX_CANVAS_DIMENSION || rasterH * tilesY > MAX_CANVAS_DIMENSION
+    || rasterW * tilesX > Math.floor(MAX_CANVAS_AREA / (rasterH * tilesY))) {
     // Raster size is resource policy, not a DrawingML geometry limit. Avoid
-    // upsampling small sources; the pattern transform restores the authored
-    // extent (§20.1.8.58), including mirrored-neighbour cadence.
-    scratchW = Math.min(MAX_CANVAS_DIMENSION,
-      Math.max(1, Math.ceil(Math.min(cellW, source.width * (flipX ? 2 : 1)))));
-    scratchH = Math.min(MAX_CANVAS_DIMENSION,
-      Math.max(1, Math.ceil(Math.min(cellH, source.height * (flipY ? 2 : 1)))));
-    if (scratchW * scratchH > MAX_CANVAS_AREA) {
-      const reduction = Math.sqrt(MAX_CANVAS_AREA / (scratchW * scratchH));
-      scratchW = Math.max(1, Math.floor(scratchW * reduction));
-      scratchH = Math.max(1, Math.floor(scratchH * reduction));
+    // upsampling small sources.
+    rasterW = Math.min(Math.floor(MAX_CANVAS_DIMENSION / tilesX), rasterW, Math.max(1, Math.ceil(source.width)));
+    rasterH = Math.min(Math.floor(MAX_CANVAS_DIMENSION / tilesY), rasterH, Math.max(1, Math.ceil(source.height)));
+    const area = rasterW * tilesX * rasterH * tilesY;
+    if (area > MAX_CANVAS_AREA) {
+      const reduction = Math.sqrt(MAX_CANVAS_AREA / area);
+      rasterW = Math.max(1, Math.floor(rasterW * reduction));
+      rasterH = Math.max(1, Math.floor(rasterH * reduction));
     }
   }
-  const rasterScaleX = oversized ? scratchW / cellW : 1;
-  const rasterScaleY = oversized ? scratchH / cellH : 1;
+  const scratchW = rasterW * tilesX;
+  const scratchH = rasterH * tilesY;
   const aux = createAuxCanvas(scratchW, scratchH);
   if (!aux) throw new OoxmlError('unsupported-image-effect', 'Picture tile surface unavailable');
   const actx = aux.getContext('2d') as CanvasRenderingContext2D | null;
   if (!actx) throw new OoxmlError('unsupported-image-effect', 'Picture tile surface unavailable');
 
-  actx.scale(rasterScaleX, rasterScaleY);
   const drawCell = (cx: number, cy: number, mx: boolean, my: boolean) => {
     actx.save();
-    actx.translate(cx + (mx ? tileW : 0), cy + (my ? tileH : 0));
+    actx.translate(cx + (mx ? rasterW : 0), cy + (my ? rasterH : 0));
     actx.scale(mx ? -1 : 1, my ? -1 : 1);
-    drawImageCropped(actx, bitmap, srcRect, 0, 0, tileW, tileH);
+    drawImageCropped(actx, bitmap, srcRect, 0, 0, rasterW, rasterH);
     actx.restore();
   };
   // A CT_Blip effect outset (blur grow, glow, shadow) overlaps neighbouring
@@ -274,9 +271,9 @@ export function paintTiledBackground(
   // period, so draw every neighbour whose outset reaches it, wrapped by whole
   // cells; the period itself is unchanged.
   const reach = imageEffectOutsetPeriods(bitmap, srcRect != null);
-  const padCellsX = Math.ceil(reach.x / (flipX ? 2 : 1));
-  const padCellsY = Math.ceil(reach.y / (flipY ? 2 : 1));
-  const wrapDraws = (2 * padCellsX + 1) * (2 * padCellsY + 1) * (flipX ? 2 : 1) * (flipY ? 2 : 1);
+  const padCellsX = Math.ceil(reach.x / tilesX);
+  const padCellsY = Math.ceil(reach.y / tilesY);
+  const wrapDraws = (2 * padCellsX + 1) * (2 * padCellsY + 1) * tilesX * tilesY;
   if (!Number.isSafeInteger(wrapDraws) || wrapDraws > MAX_IMAGE_EFFECT_PASSES * MAX_IMAGE_EFFECT_PASSES) {
     aux.width = 0;
     throw new OoxmlDecodedImageLimitError('image-effect-work', MAX_IMAGE_EFFECT_PASSES * MAX_IMAGE_EFFECT_PASSES,
@@ -284,20 +281,24 @@ export function paintTiledBackground(
   }
   // Each wrapped draw can touch the whole scratch cell; charge that pixel work
   // against the shared effect work ceiling before drawing (resource policy).
-  const wrapWork = wrapDraws > (flipX ? 2 : 1) * (flipY ? 2 : 1) ? wrapDraws * scratchW * scratchH : 0;
+  const wrapWork = wrapDraws > tilesX * tilesY ? wrapDraws * scratchW * scratchH : 0;
   if (!Number.isSafeInteger(wrapWork) || wrapWork > MAX_IMAGE_EFFECT_PIXEL_WORK) {
     aux.width = 0;
     throw new OoxmlDecodedImageLimitError('image-effect-work', MAX_IMAGE_EFFECT_PIXEL_WORK,
       Number.isSafeInteger(wrapWork) ? wrapWork : Number.MAX_SAFE_INTEGER);
   }
+  // skia-canvas (Node) replays the cell's drawing at the pattern's scale, where
+  // the line between mirrored tiles can cross a pixel. Tiles that only touch
+  // add up there; painted over each other they would leave it translucent.
+  if (wrapDraws === tilesX * tilesY) actx.globalCompositeOperation = 'lighter';
   for (let j = -padCellsY; j <= padCellsY; j++) {
     for (let i = -padCellsX; i <= padCellsX; i++) {
-      const ox = i * cellW, oy = j * cellH;
+      const ox = i * scratchW, oy = j * scratchH;
       // Top-left tile is always un-mirrored; mirror the X/Y neighbours.
       drawCell(ox, oy, false, false);
-      if (flipX) drawCell(ox + tileW, oy, true, false);
-      if (flipY) drawCell(ox, oy + tileH, false, true);
-      if (flipX && flipY) drawCell(ox + tileW, oy + tileH, true, true);
+      if (flipX) drawCell(ox + rasterW, oy, true, false);
+      if (flipY) drawCell(ox, oy + rasterH, false, true);
+      if (flipX && flipY) drawCell(ox + rasterW, oy + rasterH, true, true);
     }
   }
 
@@ -312,20 +313,24 @@ export function paintTiledBackground(
   const px = ax + emuToPx(tile.tx ?? 0, scale);
   const py = ay + emuToPx(tile.ty ?? 0, scale);
   if (![px, py].every(Number.isFinite)) throw new OoxmlError('unsupported-image-effect', 'Unrepresentable picture tile phase');
+  // A tile below a pixel is a constant along that axis: any scale paints it, and
+  // the true one can be too small for the canvas to invert.
+  const scaleX = tileW < 1 ? 1 : cellW / scratchW;
+  const scaleY = tileH < 1 ? 1 : cellH / scratchH;
   // `setTransform` exists where DOMMatrix is available (browser + skia-canvas).
   // The translate aligns a cell origin with (px, py); `repeat` covers the box.
   if (typeof pattern.setTransform === 'function' && typeof DOMMatrix !== 'undefined') {
-    pattern.setTransform(new DOMMatrix().translateSelf(px, py).scaleSelf(1 / rasterScaleX, 1 / rasterScaleY));
+    pattern.setTransform(new DOMMatrix().translateSelf(px, py).scaleSelf(scaleX, scaleY));
     ctx.fillStyle = pattern;
     ctx.fillRect(coverage.x, coverage.y, coverage.w, coverage.h);
   } else {
     // Fallback: bake the phase into the fill origin by translating the context.
     ctx.save();
     ctx.translate(px, py);
-    ctx.scale(1 / rasterScaleX, 1 / rasterScaleY);
+    ctx.scale(scaleX, scaleY);
     ctx.fillStyle = pattern;
-    ctx.fillRect((coverage.x - px) * rasterScaleX, (coverage.y - py) * rasterScaleY,
-      coverage.w * rasterScaleX, coverage.h * rasterScaleY);
+    ctx.fillRect((coverage.x - px) / scaleX, (coverage.y - py) / scaleY,
+      coverage.w / scaleX, coverage.h / scaleY);
     ctx.restore();
   }
   return true;

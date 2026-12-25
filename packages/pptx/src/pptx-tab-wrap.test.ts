@@ -317,3 +317,19 @@ describe('the lone-tab break follows the parsed default tab interval', () => {
     expect(lines[0].runs.map((run) => run.x)).toEqual([0, 72]);
   });
 });
+
+describe('the left margin as the stop of a hanging tab', () => {
+  // PPTX input takes that stop from the renderer, a binary slide states it.
+  // Neither is an authored tab cell, whose single letter stays on its line.
+  const lines = (tabStops: TabStop[], rc?: RenderContext) => {
+    const text = body([run('aaaa\tb')], { marL: px(40), indent: px(-40), tabStops });
+    return renderLines(text, 150, rc).lines.map((line) => line.text);
+  };
+
+  it('wraps a single letter alike whether the renderer or the model states it', () => {
+    const pptx = lines([], { themeMajorFont: null, themeMinorFont: null, dpr: 1, loneTabAtLeftStop: true });
+    expect(pptx).toEqual(['aaaa', 'b']);
+    expect(lines([{ pos: px(40), algn: 'l' }])).toEqual(pptx);
+    expect(lines([{ pos: px(50), algn: 'l' }])).toEqual(['aaaab']);
+  });
+});

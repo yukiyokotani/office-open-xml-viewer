@@ -354,7 +354,7 @@ describe('PPTX ordinary-shape image fills', () => {
     vi.unstubAllGlobals();
   });
 
-  it('preserves in-budget tile sampling and bounds only oversized repeating cells', () => {
+  it('draws a tile over whole pixels at its exact extent and bounds oversized cells', () => {
     const allocations: Array<[number, number]> = [];
     const patternScales: number[][] = [];
     class ScratchCanvas {
@@ -376,7 +376,8 @@ describe('PPTX ordinary-shape image fills', () => {
 
     expect(paint(2047.05)).toBe(true); // ceil(4094.1) × ceil(4096.1) fits the old budget
     expect(allocations).toEqual([[4095, 4097]]);
-    expect(patternScales[0]).toEqual([1, 1]);
+    expect(allocations[0][0] * patternScales[0][0]).toBeCloseTo(4094.1);
+    expect(allocations[0][1] * patternScales[0][1]).toBeCloseTo(4096.1);
     expect(paint(2047.55)).toBe(true); // ceil(4095.1) × ceil(4096.1) crosses the old budget
     expect(allocations).toHaveLength(2);
     expect(allocations[1]).toEqual([2, 1]);
