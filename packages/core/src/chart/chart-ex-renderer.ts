@@ -26,7 +26,7 @@ import { axisLineWidthPx, resolveAxisLine } from './axis-style.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from './chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabelText, localizedCategoryText } from './chart-number-format.js';
 import { extendDerivedCategories } from './derived-category-labels.js';
-import { resolveCategoryGapWidthPercent } from './category-spacing.js';
+import { chartCategories, resolveCategoryGapWidthPercent } from './category-spacing.js';
 import { planHistogramBins } from './histogram-binning.js';
 import {
   BOX_WHISKER_DOT_SPACING_PT,
@@ -2481,6 +2481,12 @@ function renderTreemapChart(
   );
 }
 
+/** Excel numbers the points of a waterfall or funnel without a category
+ * dimension 1 to n, as a classic chart does without `<c:cat>`. */
+function withCategories(chart: ChartModel): ChartModel {
+  return chart.categories.length > 0 ? chart : { ...chart, categories: chartCategories(chart) };
+}
+
 /** Render one supported ChartEx family, returning false for classic or future
  * chart identifiers that belong to another optional renderer. */
 export function renderChartExChart(
@@ -2507,7 +2513,7 @@ export function renderChartExChart(
   }
   switch (chart.chartType) {
     case 'waterfall':
-      renderWaterfallChart(ctx, chart, rect, ptToPx, shapeRotationDeg);
+      renderWaterfallChart(ctx, withCategories(chart), rect, ptToPx, shapeRotationDeg);
       return true;
     case 'clusteredColumn': {
       const columns = chart.series.map((series, index) => index === 0
@@ -2543,7 +2549,7 @@ export function renderChartExChart(
       renderHistogramChart(ctx, chart, rect, ptToPx, shapeRotationDeg);
       return true;
     case 'funnel':
-      renderFunnelChart(ctx, chart, rect, ptToPx, shapeRotationDeg);
+      renderFunnelChart(ctx, withCategories(chart), rect, ptToPx, shapeRotationDeg);
       return true;
     case 'paretoLine':
       renderParetoLineChart(ctx, chart, rect, ptToPx, shapeRotationDeg);

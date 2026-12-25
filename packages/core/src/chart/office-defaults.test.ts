@@ -69,3 +69,12 @@ describe('sunburst order', () => {
     expect(a.children.map(child => child.a0)).toEqual([10, 8]);
   });
 });
+
+describe('ChartEx points without categories', () => {
+  it.each(['waterfall', 'funnel'] as const)('numbers the points of a %s', (chartType) => {
+    const rec = record();
+    renderChart(rec.ctx, model({ chartType, series: [series({ values: [30, 20, 10] })] }), RECT, 1);
+    // The value axis of the waterfall starts at 0 and has steps of 10.
+    expect(rec.texts.map(text => text.text)).toEqual(expect.arrayContaining(['1', '2', '3']));
+  });
+});
