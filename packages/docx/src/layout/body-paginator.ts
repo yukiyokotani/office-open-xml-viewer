@@ -2618,15 +2618,25 @@ function* paginateBodyPassSteps(
     (footnoteIdsByPage.get(pageIndex)?.size ?? 0) > 0
   );
   /** WORD_SPACE_AFTER_ABOVE_FOOTNOTES: whether the space after a paragraph
-   * that ends here must fit. `ownNote`: it refers to a footnote;
-   * `noteAbove`: what is placed with it does. */
+   * that ends here must fit. `notes`: the footnotes it refers to;
+   * `noteAbove`: what is placed with it refers to one. A paragraph that can
+   * end a page above its last lines gives its `lines` from this page on. */
   const spaceAfterMustFit = (
-    entryIndex: number, paragraph: BodyParagraphSourceInput, ownNote: boolean, noteAbove = false,
+    entryIndex: number, paragraph: BodyParagraphSourceInput, notes: number, noteAbove = false,
+    lines?: ParagraphLayout['lines'],
   ): boolean => {
-    if (compat.spaceAfterAboveFootnotes === 'none' || paragraph.keepNext
-      || !(ownNote || (compat.spaceAfterAboveFootnotes === 'page' && (noteAbove
-        || state.footnoteReservePt > 0 || hasFootnoteReferenceOnPage(state.flow.pageIndex))))
-      || activeRegion(state).section.columns.length > 1 || activeRegion(state).writingMode !== 'horizontal-tb') return false;
+    if (compat.spaceAfterAboveFootnotes === 'none' || paragraph.keepNext) return false;
+    const otherNote = noteAbove || state.footnoteReservePt > 0 || hasFootnoteReferenceOnPage(state.flow.pageIndex);
+    if (compat.spaceAfterAboveFootnotes === 'page') {
+      if (notes === 0 && !otherNote) return false;
+    } else {
+      // The first of the lines that end the paragraph together.
+      let last = (lines?.length ?? 1) - 1;
+      if (lines && paragraph.keepLines) last = 0;
+      else if (lines && paragraph.widowControl) while (last > 0 && widowLegalLineEnd(last, lines.length) === lines.length) last -= 1;
+      if (last === 0 ? notes !== 1 || otherNote : footnoteIdsInRetainedLines(lines!.slice(last)).length === 0) return false;
+    }
+    if (activeRegion(state).section.columns.length > 1 || activeRegion(state).writingMode !== 'horizontal-tb') return false;
     let at = entryIndex + 1;
     while (input.sequence[at]?.kind === 'consume-source') at += 1;
     const next = input.sequence[at];
@@ -5086,7 +5096,8 @@ function* paginateBodyPassSteps(
                 : following.reservedLeadContentExtentPt ?? following.leadContentExtentPt) - terminalLeadExtentPt;
               if (nextBlock.kind === 'paragraph' && (keptLead ? terminalCompletes : following.lineCount === 1)
                 && spaceAfterMustFit(nextIndex, nextBlock,
-                  (following.fullFootnoteReferenceIds?.length ?? 0) > 0, keepSetReferenceIds.size > 0)) {
+                  following.fullFootnoteReferenceIds?.length ?? 0,
+                  keepSetReferenceIds.size > (following.fullFootnoteReferenceIds?.length ?? 0))) {
                 const spaceAfterPt = Math.max(0, following.fullExtentPt - terminalLeadExtentPt);
                 keepSetExtentPt += spaceAfterPt;
                 terminalLeadExtentPt += spaceAfterPt;
@@ -5414,7 +5425,8 @@ function* paginateBodyPassSteps(
             {
               keepLines: block.keepLines,
                 widowControl: block.widowControl,
-                authoredSpaceAfterPt: spaceAfterMustFit(entryIndex, block, footnoteIdsInRetainedSlice(measured.layout).length > 0)
+                authoredSpaceAfterPt: spaceAfterMustFit(
+                  entryIndex, block, footnoteIdsInRetainedSlice(measured.layout).length, false, measured.layout.lines)
                   ? 0 : block.spaceAfterPt,
                 ...(gridLineBodyBottomPt === undefined ? {} : { unreservedBodyBottomPt: gridLineBodyBottomPt }),
                 ...(noteFreeBodyBottom ? { noteFreeBodyBottom } : {}),
@@ -5821,7 +5833,7 @@ function* paginateBodyPassSteps(
             const leadPt = following.keptLeadExtentPt ?? following.leadContentExtentPt;
             const afterPt = next.kind === 'paragraph'
               && (following.keptLeadExtentPt === undefined ? following.lineCount === 1 : following.keptLeadCompletes === true)
-              && spaceAfterMustFit(at, next, leadIds.length > 0, tableIds.length + keptIds.length > 0)
+              && spaceAfterMustFit(at, next, leadIds.length, tableIds.length + keptIds.length > 0)
               ? Math.max(0, following.fullExtentPt - leadPt) : 0;
             const chargePt = table.blockExtentPt + keptPt + leadPt + afterPt + reserveOf([...keptIds, ...leadIds]);
             // A paragraph kept with a later one takes the table with it

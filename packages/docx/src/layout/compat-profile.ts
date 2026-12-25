@@ -156,7 +156,7 @@ export interface DocxCompatProfile {
   readonly wordFootnotePageEnds: boolean;
   /** Above footnotes the space after a paragraph (§17.3.1.33) must fit the
    * page: where the page has any footnote (`page`), or only where the
-   * paragraph refers to one (`own`). Not a model under the producer setting
+   * paragraph's last lines refer to one (`own`). Not a model under the producer setting
    * `__plainTableRowPagination` (`none`).
    * @compatRule word-space-after-above-footnotes */
   readonly spaceAfterAboveFootnotes: 'page' | 'own' | 'none';
