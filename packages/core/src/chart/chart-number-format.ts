@@ -599,7 +599,11 @@ function formatNumericPattern(value: number, pattern: string, symbols: NumberSym
   // (2.675 → "2.68"); `toFixed` would round the binary double down.
   const rounded = roundDecimalHalfUp(value, fracDigits);
   const [ints, fracs = ''] = rounded.split('.');
-  const paddedInts = ints.padStart(minIntDigits, '0');
+  // `#` shows nothing and `?` a space for a zero that is not significant
+  // (§18.8.30), so the zero section `"-"??` is a dash alone.
+  const paddedInts = ints === '0' && minIntDigits === 0
+    ? ' '.repeat((intPart.match(/\?/g) ?? []).length)
+    : ints.padStart(minIntDigits, '0');
   let grouped = paddedInts;
   let heldBreaks = NO_HELD_BREAKS;
   if (thousands) {
