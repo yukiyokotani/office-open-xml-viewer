@@ -7,13 +7,11 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including 740efb6 (#3031), and the open PRs
-#3025, #3027, #3028, #3030, #3032, #3033, #3034 and #3036, which are not merged
-yet. To extend the section, add the PRs of `git log --first-parent
-740efb6..main`. The times and memory under Performance were measured at
-d928c2f3e (#3004) against v0.91.2. The sizes under "Download size" must be
-checked again at the final commit. Before tagging, set the date in the heading
-and remove this comment. -->
+<!-- DRAFT. Covers main up to and including 5dcfe90 (#3037). To extend the
+section, add the PRs of `git log --first-parent 5dcfe90..main`. The times and
+memory under Performance were measured at d928c2f3e (#3004) against v0.91.2.
+The sizes under "Download size" must be checked again at the final commit.
+Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
 `load()` with an `AbortSignal`, equations and picture reads in Node,
@@ -510,8 +508,12 @@ change; read the next section before upgrading.
   the left (#2742). The space that a number format reserves with `_`, as
   accounting formats do, is as wide as the character it names, also for text
   (#3012). `#` marks are centred in the cell and no longer disappear when the
-  page is zoomed out (#2613, #2639, #2742). A number format such as `0.` keeps
-  its decimal point (#3028).
+  page is zoomed out (#2613, #2639, #2742). A number format such as `0.` or
+  `0.##` keeps its decimal point where no decimals follow; in ODS files, a
+  point before optional decimals is left out. Cells with the built-in accounting
+  formats 41 and 43 are formatted also where the file does not contain the
+  format code. In a column too narrow for one `#`, only a number in General
+  format keeps a character; a number in another format is left out (#3028).
 - **Excel cells:** indents take three spaces of the default font and also apply
   to right-aligned cells, "Shrink to fit" is corrected, percentile thresholds
   interpolate, and data bars take Excel's gradient (#2742). A merged cell keeps
@@ -524,10 +526,12 @@ change; read the next section before upgrading.
   such as flags, symbols, ratings and quarters; most sets used to be discs or
   triangles. Data bars and icon sets that hide the value of the cell do so,
   also in XLS and ODS files. A conditional format can remove a border of the
-  cell (#3012). Icons take the size, place and colours of Excel. Data bars run
+  cell (#3012). Icons take the size, place and colours of Excel, and a number
+  beside an icon uses all the width that the icon leaves. Data bars run
   between the shortest and the longest length of their rule, which are 10% and
   90% where the file does not state them. A border that a rule sets or removes
-  replaces the borders of both cells at that edge (#3028).
+  replaces the borders of both cells at that edge; in ODS files, a border that
+  a rule sets is drawn only where it is the thicker one (#3028).
 - **Excel character escapes:** `_xHHHH_` escapes such as `_x000D_`, which some
   programs write into cell texts, are read as the characters they stand for
   instead of being shown. This also applies to comments, names, number formats
@@ -582,7 +586,10 @@ change; read the next section before upgrading.
   and hyphens (#3008). Fractions and sums keep their full size in the cells of
   a display equation and are smaller in running text, where the limits of
   integrals stand beside the sign. Normal text in an equation can be bold or
-  italic (#3030).
+  italic. The overline of an accent stands at the height of the math font's
+  own; it was too high. Thin lines of small equations, such as fraction bars
+  and overlines, no longer fade or vanish on screens with a pixel ratio of 1
+  (#3030).
 - **Word equations:** an equation alone in its paragraph is a centred display
   equation, also when the file does not mark it as one. Equations behind a
   centred, right or decimal tab, as in numbered equations, are drawn; they used
@@ -597,8 +604,10 @@ change; read the next section before upgrading.
   longer crosses the next line. An equation breaks at its manual breaks
   (#3008). An equation alone in its paragraph is a display equation. Display
   equations follow their own alignment and are centred without one, whatever
-  the alignment of the paragraph. In Excel, fractions, roots and other parts
-  take the size and colour that the file gives them (#3030).
+  the alignment of the paragraph. The text of a box that contains an equation
+  keeps the line heights of PowerPoint; one equation used to change the lines
+  of the whole box. In Excel, fractions, roots and other parts take the size
+  and colour that the file gives them (#3030).
 - **Combining characters:** in PowerPoint and Excel shapes, a combining mark or
   emoji sequence split over several runs is no longer broken apart (#2534,
   #2598).
@@ -669,7 +678,9 @@ change; read the next section before upgrading.
   pies and the legend stand where Excel draws them. Line and area charts draw
   their series axis. Axis labels are placed and turned by the slope of their
   axis, long series names are shortened, and names that would overlap are left
-  out (#3025).
+  out. A picture on a wall or floor that is seen nearly edge-on, such as a
+  stacked picture in a chart seen from almost above, no longer keeps the page,
+  sheet or slide from being drawn (#3025).
 - **Stacked areas:** where values are negative, each area starts at the sum of
   all areas before it, as in Office. Positive and negative values used to be
   stacked separately (#2996).
@@ -708,7 +719,8 @@ change; read the next section before upgrading.
   data labels come from the file (#2737, #2752, #2842, #2865, #2868, #2883,
   #2891, #2899, #2900, #2911). Titles, labels and the legend show their frames,
   titles take the font of their text, text boxes are drawn, and an area without
-  a fill stays empty (#3012).
+  a fill stays empty (#3012). Horizontal 3-D bar charts take their perspective
+  view from the file (#3025).
 - **XLS:** vertical shape text, text linked to a cell and the stored pictures
   of embedded objects are drawn. Workbooks with formulas that refer to several
   sheets, other workbooks or missing sheets open (#2530, #2531, #2541, #2542,
