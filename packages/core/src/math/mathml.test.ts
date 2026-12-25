@@ -146,6 +146,8 @@ describe('mathToMathML', () => {
     const bar = (pos: 'top' | 'bot') => mathToMathML([{ kind: 'bar', pos, base }], true);
     expect(bar('bot')).toContain('<munder accentunder="true">');
     expect(bar('top')).toContain('<mover accent="true">');
+    // The overline of an accent is lower than the rule of m:bar.
+    expect(mathToMathML([{ kind: 'accent', char: '\u0305', base }], true)).toContain('<mo stretchy="true">\u203E</mo>');
     // The arrow and the hat widen with a long base only in the accent glyphs.
     for (const char of ['\u20D7', '\u0302', '\u0307']) {
       expect(mathToMathML([{ kind: 'accent', char, base }], true))
