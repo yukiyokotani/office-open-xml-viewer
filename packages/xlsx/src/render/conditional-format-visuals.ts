@@ -28,22 +28,25 @@ export function fillDataBar(
   ctx.fillRect(x, y, w, h);
 }
 
-/** The width a conditional-format icon takes at the left of its cell (the
- *  icon square with a 2 px margin on each side), or 0 without an icon. Every
- *  measurement and both paint paths of a cell reserve it. The square is one
- *  point larger than the font of the cell, whatever the size of the cell:
- *  Windows Excel PDFs give 9, 12 and 17 pt for 8, 11 and 16 pt in rows of 15,
- *  24 and 40 pt. `scale` is that of the cell. */
+/** The width a conditional-format icon takes at the left of its cell, or 0
+ *  without an icon. Every measurement and both paint paths of a cell reserve
+ *  it. It is the side of the icon square alone: beside an 11 pt icon of 16 px a
+ *  number needs 16 px more in Windows Excel's PDF (15 px on its screen), and a
+ *  left-aligned one starts at its usual padding from there. The square is one
+ *  point larger than the font of the cell, whatever the size of the cell: the
+ *  PDFs give 9, 12 and 17 pt for 8, 11 and 16 pt in rows of 15, 24 and 40 pt.
+ *  `scale` is that of the cell. */
 export function cellIconPad(icon: CfResult['iconSet'], fontSize: number, scale: number): number {
-  return icon ? (fontSize + 1) * PT_TO_PX * scale + 4 : 0;
+  return icon ? (fontSize + 1) * PT_TO_PX * scale : 0;
 }
 
 /** Paints the icon of a cell inside the cell's rectangle: at the left, or where
- *  `xf` puts it in a cell that shows the icon alone (`alone`). General is left
- *  there. Up and down it goes with the text (the same PDFs). */
+ *  `xf` puts it in a cell that shows the icon alone (`alone`), 2 px from the
+ *  edge. General is left there. Up and down it goes with the text (the same
+ *  PDFs). */
 export function paintCellIcon(
   ctx: CanvasRenderingContext2D, icon: CfResult['iconSet'], x: number, y: number, cellW: number, cellH: number,
-  pad: number, xf: Pick<CellXf, 'alignH' | 'alignV'>, alone = false,
+  size: number, xf: Pick<CellXf, 'alignH' | 'alignV'>, alone = false,
 ): void {
   if (!icon) return;
   ctx.save();
@@ -51,10 +54,10 @@ export function paintCellIcon(
   ctx.rect(x, y, cellW, cellH);
   ctx.clip();
   const align = alone ? xf.alignH : 'left';
-  const left = align === 'right' ? cellW - pad : align === 'center' ? (cellW - pad) / 2 : 0;
+  const left = align === 'right' ? cellW - size - 2 : align === 'center' ? (cellW - size) / 2 : 2;
   const alignV = xf.alignV ?? 'bottom';
-  const top = alignV === 'bottom' ? cellH - pad : alignV === 'center' ? (cellH - pad) / 2 : 0;
-  drawCfIcon(ctx, icon.name, icon.index, x + 2 + left, y + 2 + top, pad - 4);
+  const top = alignV === 'bottom' ? cellH - size - 2 : alignV === 'center' ? (cellH - size) / 2 : 2;
+  drawCfIcon(ctx, icon.name, icon.index, x + left, y + top, size);
   ctx.restore();
 }
 

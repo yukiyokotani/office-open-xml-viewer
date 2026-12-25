@@ -90,8 +90,9 @@ describe('General numbers in a merged cell (issue #2179)', () => {
       expect(iconed.fills, `icon painted (anchor offscreen: ${anchorOffscreen})`).toBe(plain.fills + 1);
       return iconed.textX - plain.textX;
     });
-    expect(inset[0]).toBeGreaterThan(0);
-    expect(inset[1]).toBe(inset[0]);
+    // The side of the icon of an 11 pt cell, without a margin.
+    expect(inset[0]).toBeCloseTo(16);
+    expect(inset[1]).toBeCloseTo(16);
   });
 
   it.each(both)('fills the cell with "#" when no form fits (anchor offscreen: %s)', (anchorOffscreen) => {
@@ -112,5 +113,24 @@ describe('General numbers in a merged cell (issue #2179)', () => {
     const wrapped = paint({ value: Math.PI, anchorOffscreen, charWidth: 3, wrap: true });
     expect(wrapped).toContain('3.1415927');
     expect(wrapped).not.toContain('3.141592654');
+  });
+
+  // Windows Excel PDFs of columns narrower than one `#`, or than the icon.
+  describe.each([{ icon: true, charWidth: 1 }, { icon: false, charWidth: 0.2 }])('without room for one "#" (icon: $icon)', (cell) => {
+    // The cell's text: the headings are A to C and 1.
+    const shown = (value: number, formatCode?: string) =>
+      paint({ value, anchorOffscreen: false, ...cell, formatCode }).filter((text) => !/^[ABC1]$/.test(text));
+
+    it('keeps one character of a plain General number', () => {
+      expect(shown(12345)).toEqual(['#']);
+      expect(shown(12345, '[Red]General')).toEqual(['#']);
+      expect(shown(3)).toEqual(['3']);
+      expect(shown(0.1)).toEqual(['0']);
+    });
+
+    it.each(['0', '0.00', '@', 'General" k"'])('leaves the cell empty under %s', (formatCode) => {
+      expect(shown(12345, formatCode)).toEqual([]);
+      expect(shown(3, formatCode)).toEqual([]);
+    });
   });
 });

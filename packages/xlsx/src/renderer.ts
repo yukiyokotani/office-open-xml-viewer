@@ -805,12 +805,21 @@ function renderQuadrant(
   const formatsEdges = (styles.dxfs ?? []).some(({ border: b }) =>
     b && (b.left?.style || b.right?.style || b.top?.style || b.bottom?.style));
 
+  const weighsFormats = formatsEdges && (rc.worksheet.conditionalFormats ?? []).some(cf => cf.firstMatch);
+  const ownEdge = (row: number, col: number, side: 'left' | 'right' | 'top' | 'bottom'): BorderEdge | null => {
+    const cell = cellMap.get(`${row}:${col}`);
+    return cell ? resolveXf(styles, effectiveCellStyleIndex(rc.worksheet, cell, col)).border[side] ?? null : null;
+  };
+
   /** A cell's edge as the neighbour across it leaves it. A conditional format
    *  that gives or clears the edge of either cell stands above the own edges of
    *  both, whatever their weight, and one that gives it above one that clears
    *  it (Windows Excel PDFs of 22 cases on all four sides). Two given edges,
    *  and two own ones where the neighbour would not draw its own (`adopts`),
-   *  leave the stronger. A hidden neighbour takes no part. */
+   *  leave the stronger. A hidden neighbour takes no part.
+   *
+   *  Where only the first matching format of a block applies (`firstMatch`),
+   *  an edge that a format gives is weighed like an own one. */
   const sharedEdge = (
     own: BorderEdge | null | undefined, format: BorderEdge | null | undefined,
     row: number, col: number, facingSide: 'left' | 'right' | 'top' | 'bottom', adopts: boolean,
@@ -820,6 +829,11 @@ function renderQuadrant(
       return edge;
     }
     const over = formatsEdges ? cfOf(row, col).border?.[facingSide] : undefined;
+    if (weighsFormats) {
+      if (!adopts) return edge;
+      const facing = over?.style ? over : ownEdge(row, col, facingSide);
+      return facing?.style ? pickStrongerEdge(edge, facing) : edge;
+    }
     const given = over?.style && over.style !== 'none' ? over : null;
     const givenHere = format?.style && format.style !== 'none';
     // The neighbour draws the edge it is given; here it only hides this one.
@@ -827,10 +841,7 @@ function renderQuadrant(
     if (over?.style && !given && !givenHere) return null;
     if (given) return pickStrongerEdge(edge, given);
     if (format?.style || !adopts) return edge;
-    const neighbour = cellMap.get(`${row}:${col}`);
-    const facing = neighbour
-      ? resolveXf(styles, effectiveCellStyleIndex(rc.worksheet, neighbour, col)).border[facingSide]
-      : null;
+    const facing = ownEdge(row, col, facingSide);
     return facing?.style ? pickStrongerEdge(own, facing) : edge;
   };
 

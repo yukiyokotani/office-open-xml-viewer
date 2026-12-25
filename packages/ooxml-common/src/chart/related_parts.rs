@@ -140,6 +140,8 @@ pub fn load_chart_user_shapes_xml(
 /// 14, 15 and 16 on or without a version, and at any version, 3.1 and 12
 /// included, "Microsoft Excel Compatible / Openpyxl 3.1.5", LibreOffice, a free
 /// text, "microsoft excel", an empty or no name, and a file without the part.
+/// Not measured, and off by extension: a version from 4 to 11, "Microsoft Word"
+/// and "Microsoft PowerPoint", and a name within spaces.
 pub fn omitted_chart_switches(read_part: impl FnOnce(&str) -> Option<String>) -> bool {
     let Some(app_xml) = read_part("docProps/app.xml") else {
         return true;

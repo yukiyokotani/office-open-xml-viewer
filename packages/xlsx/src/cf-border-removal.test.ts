@@ -88,7 +88,7 @@ describe('conditional-format borders over the cell border', () => {
     const [rows, cols] = across ? [1, 2] : [2, 1];
     const none = { left: null, right: null, top: null, bottom: null };
     const at = (
-      cell: Border, rules: { row: number; col: number; border: Border }[], view = { rows, cols },
+      cell: Border, rules: { row: number; col: number; border: Border }[], view = { rows, cols }, firstMatch = false,
     ): number => {
       const seen: unknown[] = [];
       const target: Record<string | symbol, unknown> = {
@@ -111,7 +111,7 @@ describe('conditional-format borders over the cell border', () => {
         colWidths: {}, rowHeights: {}, defaultColWidth: 8.43, defaultRowHeight: 15,
         mergeCells: [], freezeRows: 0, freezeCols: 0, images: [], charts: [],
         conditionalFormats: rules.map(({ row: r, col: c }, i) => ({
-          sqref: [{ top: r, left: c, bottom: r, right: c }],
+          firstMatch, sqref: [{ top: r, left: c, bottom: r, right: c }],
           rules: [{ type: 'expression', formula: 'TRUE', dxfId: i, priority: i + 1 }],
         })),
       } as unknown as Worksheet, {
@@ -136,6 +136,10 @@ describe('conditional-format borders over the cell border', () => {
     const black = edge('hair', '#000000');
     expect(at({ ...none, [facing]: edge('medium', '#FF0000') }, [{ row, col, border: { ...none, [side]: black } }]))
       .toBe(0);
+    // Where a block's first matching format alone applies, the stronger stays:
+    // the lower or right one of the two cells, painted last, draws it.
+    expect(at({ ...none, [facing]: edge('medium', '#FF0000') },
+      [{ row, col, border: { ...none, [side]: black } }], undefined, true)).toBe(side === 'top' || side === 'left' ? 2 : 1);
     // It shows also where the cell that is given it is out of view, as below a
     // frozen row over scrolled ones.
     if (side === 'top' || side === 'left') {
