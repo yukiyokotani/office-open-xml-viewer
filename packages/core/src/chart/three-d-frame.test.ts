@@ -16,18 +16,22 @@ function draw(chart: Partial<ChartModel>, w = 480, h = 288): { segments: Segment
   const labels = new Map<string, Label>();
   let path: number[][] = [];
   let angle = 0;
+  let origin = [0, 0];
   const target: Record<string, unknown> = {
     font: '10px x', lineWidth: 1, textAlign: 'start', textBaseline: 'alphabetic', globalAlpha: 1,
     beginPath: () => { path = []; },
     moveTo: (x: number, y: number) => { path.push([x, y]); },
     lineTo: (x: number, y: number) => { path.push([x, y]); },
+    translate: (x: number, y: number) => { origin = [x, y]; },
     rotate: (turn: number) => { angle = turn; },
-    restore: () => { angle = 0; },
+    restore: () => { angle = 0; origin = [0, 0]; },
     stroke: () => {
       if (path.length === 2) segments.push({ color: String(target.strokeStyle), from: path[0], to: path[1] });
     },
     fillText: (text: string, x: number, y: number) => {
-      labels.set(text, { text, x, y, align: String(target.textAlign), baseline: String(target.textBaseline), angle });
+      labels.set(text, {
+        text, x: x + origin[0], y: y + origin[1], align: String(target.textAlign), baseline: String(target.textBaseline), angle,
+      });
     },
     measureText: (text: string) => {
       measured += 1;
@@ -198,6 +202,17 @@ describe('axes of 3-D charts', () => {
       expect(bare.labels.has('No')).toBe(false);
       const lines = ({ segments }: typeof bare) => segments.filter(({ color }) => color === '#800080').length;
       expect(lines(bare)).toBe(lines(axis({})));
+    });
+
+    it.each([20, 200])('keeps the title of a series axis without labels off the legend at rotation %d', (rotationY) => {
+      const { labels } = draw(chart(2, rotationY, {
+        showLegend: true, legendPos: 'r',
+        threeD: { ...VIEW, rotationY, seriesAxis: { tickLabelPos: 'none', title: 'Region title' } },
+      } as Partial<ChartModel>), 360, 216);
+      const title = labels.get('Region title')!;
+      expect(title.align).toBe('center');
+      // Letters are half as wide as the title is high, 10 px.
+      expect(title.x + 'Region title'.length * 10 / 4).toBeLessThan(labels.get('No')!.x);
     });
 
     it('measures only the letters of a name that can fit', () => {

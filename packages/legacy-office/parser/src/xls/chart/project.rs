@@ -1042,7 +1042,7 @@ pub(crate) fn project_bounded(
         // specifies thickness, not OOXML's default-thickness multiplier, so
         // keep the shared painter's automatic pie thickness until that unit
         // conversion is supported. fWalls2D has no shared scene-model slot;
-        // CrtMlFrt/XmlTk view overrides remain outside the BIFF projection.
+        // `ThreeD::apply_overrides` has read the view overrides of CrtMlFrt.
         let authored_height = !pie && view.flags & 4 == 0;
         let bar_grouping = match primary.kind {
             GroupKind::Bar {

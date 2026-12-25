@@ -2908,6 +2908,42 @@ describe('classic 3-D compatibility projection', () => {
     })).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
   });
 
+  it.each(['clusteredBar', 'clusteredBarH', 'line', 'area', 'surface3D'])(
+    'never rejects a wall picture of a %s chart for its view',
+    (chartType) => {
+      const picture = { fillType: 'image' as const, imagePath: 'xl/media/wall.png', mimeType: 'image/png', stretch: true };
+      const outset = { l: -0.25, t: 0.1, r: 0, b: -0.3 };
+      const bitmap = { width: 80, height: 40 } as unknown as CanvasImageSource;
+      const draws = (
+        fill: object, pictureFormat: string, thicknessPercent: number,
+        rotationX: number, rotationY: number, perspective: number, w: number, h: number,
+      ) => {
+        const wall = {
+          thicknessPercent, style: { fillPaints: [fill], fillPaintAuthored: true },
+          pictureOptions: { applyToFront: true, applyToSides: true, applyToEnd: true, pictureFormat },
+        };
+        const rec = recordingCtx();
+        renderChartCore(rec.ctx, baseModel({
+          chartType, categories: ['A', 'B', 'C'], valMin: 0, valMax: 10,
+          threeD: { rotationX, rotationY, depthPercent: 100, perspective, floor: wall, sideWall: wall, backWall: wall },
+          series: [series({ values: [2, 8, 4], showMarker: false }), series({ values: [4, 6, 7], showMarker: false })],
+        } as Partial<ChartModel>), { x: 0, y: 0, w, h }, 1, 0, testThreeD, undefined, () => bitmap);
+        return rec.drawImages.length;
+      };
+      for (const [fill, format] of [
+        [{ ...picture, fillRect: outset }, 'stretch'], [{ ...picture, srcRect: outset }, 'stretch'], [picture, 'stack'],
+      ] as const) {
+        for (const thickness of [0, 1, 25]) {
+          expect(draws(fill, format, thickness, 15, 20, 30, 480, 288)).toBeGreaterThan(0);
+          for (const rotationX of [0, 15, 90]) for (const rotationY of [0, 90, 180, 200, 270]) for (const perspective of [0, 240]) {
+            draws(fill, format, thickness, rotationX, rotationY, perspective, 480, 288);
+          }
+          draws(fill, format, thickness, 15, 20, 30, 60, 40);
+        }
+      }
+    },
+  );
+
   it('projects bounded DrawingML tile grids across planar and thick Surface faces', () => {
     const tiled = {
       fillType: 'image' as const,

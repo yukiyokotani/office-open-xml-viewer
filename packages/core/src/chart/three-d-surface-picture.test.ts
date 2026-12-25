@@ -139,27 +139,28 @@ const imageFill = {
 };
 
 describe('CT_Surface stretch source and destination rectangles', () => {
-  it('rotates only the positive-thickness back-wall top face to Office texture order', () => {
-    const topFace = [
-      { x: 0, y: 0, depth: 0 },
-      { x: 1, y: 0, depth: 0 },
-      { x: 1, y: 1, depth: 0 },
-      { x: 0, y: 1, depth: 0 },
-    ];
-    const geometry = {
-      thickness: 1,
-      inner: topFace,
-      outer: topFace,
-      faces: [[], [], [], [], topFace, []],
-      pictureStackAspect: 1,
-      modelDepth: 1,
+  it('keeps pictures upright on sloping faces, whatever their thickness', () => {
+    // Corners on screen; the order that a slab gives them is another one for each face.
+    const ordered = (corners: [number, number][]) => {
+      const face = corners.map(([x, y]) => ({ x, y, depth: 0 }));
+      return [0, 1, 2, 3].flatMap(start => [1, 3].map(step => {
+        const faces = [0, 1, 2, 3].map(index => face[(start + index * step) % 4]);
+        const geometry = {
+          thickness: 1, inner: face, outer: face, faces: [faces], pictureStackAspect: 1, modelDepth: 1,
+        };
+        return chartThreeDSurfacePictureSceneFace(geometry, 0, point => point)!.map(({ x, y }) => [x, y]);
+      }));
     };
-    const identity = (point: { x: number; y: number }) => point;
-
-    expect(chartThreeDSurfacePictureSceneFace(geometry, 'backWall', 4, identity))
-      .toEqual([topFace[1], topFace[2], topFace[3], topFace[0]]);
-    expect(chartThreeDSurfacePictureSceneFace(geometry, 'sideWall', 4, identity))
-      .toEqual(topFace);
+    for (const corners of [
+      // Front of a floor that falls by more than its height.
+      [[392, 278], [1065, 374], [1061, 423], [396, 320]],
+      // Top of a back wall, whose depth falls less than its width.
+      [[80, 10], [700, 60], [680, 75], [60, 30]],
+      // Side of a slab.
+      [[0, 10], [30, 0], [32, 100], [2, 110]],
+    ] as [number, number][][]) {
+      expect(ordered(corners)).toEqual(Array(8).fill(corners));
+    }
   });
 
   it('maps the complete source into the authored projected fillRect', () => {

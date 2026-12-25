@@ -131,7 +131,7 @@ export function threeDPlotPads(
       : band('cat', categoryPx, 'beside', besideCategories) : 0;
   const besideTitle = turned ? 0 : horizontal ? titles.cat : titles.val;
   const named = labels.series.length > 0 && shown(seriesAxis.hidden, seriesAxis.tickLabelPos);
-  const seriesTitle = named ? labels.seriesTitle : undefined;
+  const seriesTitle = seriesAxis.hidden ? undefined : labels.seriesTitle;
   const sideTitle = steep.series ? seriesTitle?.width ?? 0 : 0;
   const hangs = horizontal || steep.category || categoryBand === 0 ? [] : turnedLabelHangs(
     ctx, chart, categories, categoriesNumeric, categoryPx, { above, maxWidthPx: depth.maxWidthPx, datePlans: depth.datePlans },
