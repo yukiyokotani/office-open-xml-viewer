@@ -1,7 +1,7 @@
 /** The drawings of an equation, from wide to narrow; the line breaker takes the
- * first that fits. Word keeps a display equation that fits on one line. A wider
- * one breaks at its manual breaks (`m:brk`), and the further lines start at the
- * wrap indent, or without it where they have no room for it (its Windows PDF). */
+ * first that fits. WORD_EQUATION_MANUAL_BREAK: on one line; broken at its
+ * manual breaks (`m:brk`) with the further lines at the wrap indent; the same
+ * without the indent. */
 import type { MathNode } from '@silurus/ooxml-core';
 import type { MathOccurrence } from './resources.js';
 

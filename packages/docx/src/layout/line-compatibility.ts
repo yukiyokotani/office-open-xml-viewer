@@ -30,6 +30,18 @@ export const WORD_EQUATION_LINE_BOX = defineCompatibilityRule({
   description: 'ECMA-376 §22.1 does not size the line of an equation. Word makes it from the ink: MathLeading of the math font (OpenType MATH table: white space between formulas, for ink above the ascender) above it, nothing below it, and at least the line of that font. An automatic multiple applies to the line of the font, and the rest of a taller equation is added once, as for a run moved by w:position (WORD_POSITIONED_RUN_LINE_BOX) and an inline picture. Evidence: Windows Word PDFs of public specimen docx-024 and of a document with shaded table rows, both in Cambria Math (MathLeading 0.1465em, line 1.172em). At 12pt, 17 rows of fractions, limits, integrals, delimiters and arrays leave 1.5 to 1.85pt above the ink and 0 to 0.08pt below it, radicals 0.78pt more (RadicalExtraAscender), and short equations take 14.07pt; docx-024 with 9pt control characters leaves 1.2 to 1.4pt. At 1.5 lines, equations of 27.0, 27.1 and 30.0pt take 34.0, 34.3 and 36.9pt: 7.0pt more, half a line of the font. Library scope: the em is that of the equation, not of its control characters; other multiples and lines that mix text and equations were not measured.',
 });
 
+export const WORD_EQUATION_MANUAL_BREAK = defineCompatibilityRule({
+  id: 'word-equation-manual-break',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'math-word-wide',
+    application: 'Microsoft Word',
+    version: '16',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §22.1.2.15 m:brk breaks a line before an operator, and m:alnAt names the operator to align with. Word keeps a display equation that fits its paragraph or cell on one line. A wider one breaks there, and each further line starts at m:wrapIndent (1440 twips by default) from the start of the first; m:alnAt has no effect. Evidence: Windows Word PDFs of a wide equation at 12pt in 42 paragraphs and cells: m:alnAt absent, 1 and 2 give the same lines; m:wrapIndent 1440 and 0 move them by 72pt; in a 150pt cell, where a term has no room beside the indent, all lines start at one edge. In a line of text m:brk does nothing. Library scope: an equation without m:brk is not broken, and a line that is still too wide is not broken again; for m:jc center and right the lines stay one block, where Word places the first line by itself.',
+});
+
 export const WORD_GLUE_CHARACTER_NO_BREAK = defineCompatibilityRule({
   id: 'word-glue-character-no-break',
   evidence: {
