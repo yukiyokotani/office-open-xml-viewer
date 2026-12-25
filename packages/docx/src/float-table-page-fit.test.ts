@@ -685,6 +685,27 @@ describe('canonical layout — floating-table page-fit / row-split (§17.4.57, W
     expect(floatCount).toBe(1);
   });
 
+  it('continues a row taller than the page where the page before cut it', () => {
+    // Eight 20pt lines in one auto-height row, below a line of a 100pt band:
+    // the first page holds four of them. The rest starts the next page; the
+    // row, taller than any band, is not placed whole there from its start.
+    const labels = Array.from({ length: 8 }, (_, at) => `l${at + 1}`);
+    const table = floatTableRows(tblp({ vertAnchor: 'text' }), 1, 0) as unknown as DocTable;
+    const source = table.rows[0]!;
+    table.rows = [{
+      ...source,
+      rowHeight: null,
+      rowHeightRule: 'auto',
+      cells: [{ ...source.cells[0]!, content: labels.map((text) => para({ text }) as unknown as CellElement) }],
+    }];
+    const pages = layoutPages(
+      [para({ text: 'a' }), table as unknown as BodyElement, para({ text: 'x' })], section(), makeCtx(),
+    );
+    const lines = pages.map((page) => page.layers.body.filter(isFloatTable)
+      .flatMap((node) => node.rows.flatMap((item) => item.cells[0]!.blocks.map(({ layout }) => textOf(layout as PaintNode)))));
+    expect(lines).toEqual([labels.slice(0, 4), labels.slice(4)]);
+  });
+
   it('(d) moves a page-anchored floating table ending below the bottom margin to the next page, unsplit', () => {
     // vertAnchor="page", tblpY=90: 2 rows × 30pt reach y=150, past the 140
     // page edge, so the box clamps up to y=80 — still below the 120 bottom

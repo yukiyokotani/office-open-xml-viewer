@@ -4800,8 +4800,10 @@ function takeTableFragmentPass(
     // adapter preserves the established row-boundary policy: after relocation
     // to a fresh band, one over-band row is emitted once instead of being
     // converted into synthetic line fragments. Ordinary tables keep the
-    // specification-backed default split policy above.
-    if (context.oversizedRowPolicy === 'atomic'
+    // specification-backed default split policy above. A row that an earlier
+    // region began continues: taken whole it would print its first lines, and
+    // refer to their footnotes, a second time.
+    if (canTakeWhole && context.oversizedRowPolicy === 'atomic'
       && selected.every((item) => item.ownership === 'repeated-header')
       && context.availableHeightPt + EPSILON_PT >= context.freshPageHeightPt
       && wholeHeightPt > context.freshPageHeightPt + EPSILON_PT) {
