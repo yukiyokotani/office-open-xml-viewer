@@ -13433,6 +13433,7 @@ fn parse_drawing_container(
                         .filter(|degrees| *degrees != 0.0);
                     return vec![DocRun::Shape(Box::new(ShapeRun {
                         inline: true,
+                        inline_object_origin: Some(InlineObjectOrigin::DrawingMl),
                         inline_group_rotation: group_rotation,
                         width_pt,
                         height_pt,
@@ -36154,6 +36155,10 @@ mod inline_wps_shape_tests {
             panic!("expected one inline group flow object, got {runs:?}");
         };
         assert!(group.inline);
+        assert_eq!(
+            group.inline_object_origin,
+            Some(InlineObjectOrigin::DrawingMl)
+        );
         assert_eq!((group.width_pt, group.height_pt), (200.0, 50.0));
         let [TextBoxBlockWire::Body(BodyElement::Paragraph(paragraph))] =
             group.text_box_content.as_slice()

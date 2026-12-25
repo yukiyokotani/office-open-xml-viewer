@@ -1323,6 +1323,7 @@ function chartSegment(
     anchorXFromMargin: chartRun.anchorXFromMargin ?? false,
     anchorYFromPara: chartRun.anchorYFromPara ?? false,
     chart: true,
+    ...(chartRun.anchor ? {} : { inlinePicture: true as const }),
     ...(chartRun.resourceKey === undefined ? {} : { chartResourceKey: chartRun.resourceKey }),
     ...(!chartRun.anchor && chartRun.inlinePositionPt ? { chartPositionPt: chartRun.inlinePositionPt } : {}),
     measuredWidth: 0,
