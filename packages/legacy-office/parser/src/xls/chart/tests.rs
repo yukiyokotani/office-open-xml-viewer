@@ -1549,6 +1549,20 @@ fn data_labels_take_the_font_of_their_text() {
     );
 }
 
+#[test]
+fn markers_are_stroked_with_one_point() {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+    owned[at] = record(0x1018, u16s(&[0]));
+    let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+    let mut marker = vec![0; 20];
+    marker[8] = 4;
+    owned.insert(at, record(0x1009, marker));
+    let model = project_formats(&owned, &|_| None);
+    assert_eq!(model.series[0].marker_symbol.as_deref(), Some("x"));
+    assert_eq!(model.series[0].marker_line_width_emu, Some(12_700));
+}
+
 /// MarkerFormat (2.4.160) belongs to line, radar and scatter groups. Excel
 /// writes one of type "none" for every bubble series and paints the bubbles.
 #[test]
