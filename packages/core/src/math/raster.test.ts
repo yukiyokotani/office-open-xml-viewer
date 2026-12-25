@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   drawMathJaxSvg,
+  drawMathRaster,
   rasterizeMathSvg,
   sizeMathSvgForRaster,
   tintMathRaster,
@@ -168,6 +169,24 @@ describe('worker-safe math SVG rasterization', () => {
     tintMathRaster(raster, '#ffffff');
 
     expect(fills).toEqual(['#ffffff', '#ff0000']);
+  });
+
+  it('halves a picture for a small equation once and leaves larger ones alone', () => {
+    let canvases = 0;
+    vi.stubGlobal('OffscreenCanvas', class {
+      constructor(readonly width: number, readonly height: number) { canvases += 1; }
+      getContext() { return { drawImage: vi.fn() }; }
+    });
+    const source = { width: 128, height: 64 } as unknown as HTMLCanvasElement;
+    const drawnWidth = (scale: number) => {
+      const drawImage = vi.fn();
+      drawMathRaster({ drawImage, getTransform: () => ({ a: 0, b: scale, c: -scale, d: 0 }) }, source, 3, 4, 20, 10);
+      expect(drawImage.mock.calls[0].slice(1)).toEqual([3, 4, 20, 10]);
+      return drawImage.mock.calls[0][0].width;
+    };
+    // 64 px/em drawn at 10 px/em, twice; then at 22 px/em as it is.
+    expect([drawnWidth(1), drawnWidth(1), canvases]).toEqual([32, 32, 2]);
+    expect([drawnWidth(2.2), canvases]).toEqual([128, 2]);
   });
 
   it('rejects malformed view boxes before painting', () => {

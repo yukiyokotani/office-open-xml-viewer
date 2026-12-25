@@ -635,6 +635,7 @@ export {
   sizeMathSvgForRaster,
   tintMathRaster,
   cachedTintedMathRaster,
+  drawMathRaster,
   type MathSvg,
   type MathRenderer,
   type RasterizedMathSvg,
