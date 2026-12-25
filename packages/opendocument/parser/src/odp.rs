@@ -461,7 +461,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                     .into_iter()
                     .filter(|child| {
                         // A hyperlinked shape is classed by the shape it wraps.
-                        let class = wrapped_shape(*child)
+                        let class = xml::wrapped_shape(*child)
                             .attribute((NS_PRESENTATION, "class"))
                             .unwrap_or("");
                         !is_master_template(class)
@@ -471,7 +471,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                                 .is_none_or(|(_, shown)| *shown)
                     })
                     .collect();
-                for child in stacking_order(shown) {
+                for child in xml::stacking_order(shown) {
                     self.object(child, &ctx, &mut elements, 0)?;
                 }
             }
@@ -511,7 +511,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
             }
             objects.push(child);
         }
-        for child in stacking_order(objects) {
+        for child in xml::stacking_order(objects) {
             self.object(child, &ctx, &mut elements, 0)?;
         }
         sources.extend((master_count..elements.len()).map(|_| SlideElementSource {
@@ -1576,40 +1576,6 @@ fn clone_ctx<'a>(ctx: &ObjectContext<'a>) -> ObjectContext<'a> {
         shows: ctx.shows,
         offset: ctx.offset,
     }
-}
-
-/// The shape a drawing object is: the one a hyperlink (`draw:a`) wraps,
-/// else the object itself.
-fn wrapped_shape(node: Nd<'_>) -> Nd<'_> {
-    if xml::is(node, NS_DRAW, "a") {
-        node.children().find(|c| c.is_element()).unwrap_or(node)
-    } else {
-        node
-    }
-}
-
-/// Drawing objects in stacking order (§19.231 `draw:z-index`, ascending
-/// from back to front; document order where it is absent or equal). An
-/// object without a z-index stays right after the object before it.
-fn stacking_order<'a>(nodes: Vec<Nd<'a>>) -> Vec<Nd<'a>> {
-    // A hyperlink (`draw:a`) stacks as the shape it wraps.
-    let z_index = |node: Nd<'a>| -> Option<u64> {
-        wrapped_shape(node)
-            .attribute((NS_DRAW, "z-index"))
-            .and_then(|v| v.trim().parse::<u64>().ok())
-    };
-    let mut previous = 0u64;
-    let mut keyed: Vec<(u64, usize, Nd<'a>)> = nodes
-        .into_iter()
-        .enumerate()
-        .map(|(i, node)| {
-            let key = z_index(node).unwrap_or(previous);
-            previous = key;
-            (key, i, node)
-        })
-        .collect();
-    keyed.sort_by_key(|(key, i, _)| (*key, *i));
-    keyed.into_iter().map(|(_, _, node)| node).collect()
 }
 
 /// In-memory bytes of one slide element: its fixed size, its serialized

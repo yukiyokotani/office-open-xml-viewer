@@ -206,12 +206,13 @@ impl StyleStore {
             .copied()
     }
 
-    /// The style a conditional format names: LibreOffice writes the style's
-    /// display name there, not its encoded `style:name`, and reads both.
-    pub fn named_or_displayed(&self, family: &str, name: &str) -> Option<&Style> {
-        self.find(family, name).or_else(|| {
-            let id = self.displayed.get(family)?.get(name)?;
-            Some(self.style(*id))
+    /// The style a conditional format names, by its display name: LibreOffice
+    /// does not find the encoded `style:name` of a style that has another one.
+    pub fn shown_as(&self, family: &str, name: &str) -> Option<&Style> {
+        let shown = self.displayed.get(family).and_then(|names| names.get(name));
+        shown.map(|id| self.style(*id)).or_else(|| {
+            self.find(family, name)
+                .filter(|style| style.display_name.is_none())
         })
     }
 

@@ -251,6 +251,10 @@ fn a_conditional_format_finds_its_style_by_display_name() {
         .as_ref()
         .unwrap();
     assert!(format!("{fill:?}").to_lowercase().contains("00ff00"));
+    // Its encoded name names nothing.
+    let encoded = body.replace(r#""Mark_1""#, r#""Mark_5f_1""#);
+    let workbook = read_text(&content("", &encoded), Some(&styles(common))).unwrap();
+    assert!(workbook.styles.as_ref().unwrap().dxfs[0].fill.is_none());
 }
 
 /// `drawooo:display="none"`: LibreOffice draws the object, or the whole
@@ -957,10 +961,10 @@ fn charts_take_the_workbook_date_system() {
     assert!(workbook.sheets[0].worksheet.charts[0].chart.date1904);
 }
 
-/// The members of a group stack in document order at the place of the group,
-/// so a text box after a chart lies on the chart.
+/// The members of a group stack at the place of the group by their own
+/// z-index, else in document order: a text box after a chart lies on it.
 #[test]
-fn the_members_of_a_group_keep_their_order() {
+fn the_members_of_a_group_stack_within_it() {
     let chart_content = format!(
         r#"<office:document-content {NS} office:version="1.3"><office:body><office:chart><chart:chart chart:class="chart:line"/></office:chart></office:body></office:document-content>"#
     );
@@ -972,12 +976,15 @@ fn the_members_of_a_group_keep_their_order() {
         ),
     );
     let styles = styles("");
-    let workbook = read_files(&[
-        ("content.xml", body.as_bytes()),
-        ("styles.xml", styles.as_bytes()),
-        ("Object 1/content.xml", chart_content.as_bytes()),
-    ])
-    .unwrap();
+    let read = |body: &str| {
+        read_files(&[
+            ("content.xml", body.as_bytes()),
+            ("styles.xml", styles.as_bytes()),
+            ("Object 1/content.xml", chart_content.as_bytes()),
+        ])
+        .unwrap()
+    };
+    let workbook = read(&body);
     let sheet = &workbook.sheets[0].worksheet;
     let (above, member) = (
         sheet.shape_groups[0].shapes[0].z_order,
@@ -985,6 +992,18 @@ fn the_members_of_a_group_keep_their_order() {
     );
     let chart = sheet.charts[0].z_order;
     assert!(chart < member && member < above, "{chart} {member} {above}");
+    let raised = body.replace("<draw:frame ", r#"<draw:frame draw:z-index="1" "#);
+    let raised = raised.replace(
+        "</draw:frame><draw:rect ",
+        r#"</draw:frame><draw:rect draw:z-index="0" "#,
+    );
+    let workbook = read(&raised);
+    let sheet = &workbook.sheets[0].worksheet;
+    let (chart, member) = (
+        sheet.charts[0].z_order,
+        sheet.shape_groups[1].shapes[0].z_order,
+    );
+    assert!(member < chart && chart < above, "{member} {chart} {above}");
 }
 
 #[test]

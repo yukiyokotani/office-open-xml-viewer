@@ -492,8 +492,8 @@ pub(crate) fn read_drawings(
         // Links (`draw:a`) and groups (`draw:g`, whose members carry their
         // own absolute geometry) are walked with an explicit stack, in
         // document order: nesting depth costs no call stack.
-        // The members of a group stack at its place, in document order; each
-        // node is held with the `draw:z-index` of its group.
+        // The members of a group stack at its place, among themselves by their
+        // own `draw:z-index`; each node is held with that of its group.
         let mut pending = vec![(item.node, None)];
         let mut member = 0;
         while let Some((node, group)) = pending.pop() {
@@ -511,7 +511,8 @@ pub(crate) fn read_drawings(
             let z = group.unwrap_or_else(|| z_index(node, order));
             if matches!(node.tag_name().name(), "a" | "g") {
                 let group = group.or_else(|| (node.tag_name().name() == "g").then_some(z));
-                let children = node.children().rev().filter(|n| n.is_element());
+                let children = node.children().filter(|n| n.is_element()).collect();
+                let children = xml::stacking_order(children).into_iter().rev();
                 pending.extend(children.map(|child| (child, group)));
                 continue;
             }

@@ -358,7 +358,7 @@ impl XfBuilder {
         }
         // Only the properties the conditional style sets itself (and its
         // parents below `Default`) differ from the cell's own format.
-        let full = store.chain_of("table-cell", store.named_or_displayed("table-cell", style));
+        let full = store.chain_of("table-cell", store.shown_as("table-cell", style));
         let chain: Vec<&Style> = full
             .iter()
             .copied()
