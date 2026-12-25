@@ -678,12 +678,15 @@ function acquireBodyParagraphAtLocation(
   deferredAnchorOccurrenceIds?: readonly string[],
   hostAnchorLiftsPt?: readonly (readonly [string, number])[],
   plannedUprightTableBoxes?: readonly LayoutRect[],
+  foldedSpaceBeforePt = 0,
 ) {
   const edges = bodyParagraphBorderEdgesFor(paragraph) ?? {
     top: 'top' as const,
     bottom: 'bottom' as const,
   };
-  const context = resolveBodyParagraphLayoutContext(state, paragraph);
+  const ownContext = resolveBodyParagraphLayoutContext(state, paragraph);
+  const context = foldedSpaceBeforePt > 0
+    ? { ...ownContext, spaceBeforePt: Math.max(0, ownContext.spaceBeforePt - foldedSpaceBeforePt) } : ownContext;
   const exclusions = paragraphWrapExclusions(state.floats, location.flowDomainId);
   const sourceStore = state.layoutServices && layoutSourceStoreOf(state.layoutServices);
   const minimumBand = sourceStore && nativeUnitMinimumBodyBand(sourceStore,
@@ -2249,6 +2252,7 @@ function measureBodyParagraphEntry(
     request.deferredHostAnchorKeys,
     request.hostAnchorLiftsPt,
     plannedTableBoxes,
+    request.foldedSpaceBeforePt,
   );
   const { measured, layout } = acquired;
   const markOnLineGrid =

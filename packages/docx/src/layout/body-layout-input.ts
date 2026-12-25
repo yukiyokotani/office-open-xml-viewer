@@ -170,6 +170,8 @@ export interface BodyParagraphSourceInput {
   readonly inkless?: boolean;
   /** Parser-established text/line-break-only content, including an empty mark; excludes objects. */
   readonly onlyTextualContent?: boolean;
+  /** At least one inline picture and nothing else but text. */
+  readonly onlyTextAndPictures?: true;
   /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph follows a break paragraph
    * and its raw source holds only measured text runs (no break, no section
    * properties), with
@@ -186,11 +188,9 @@ export interface BodyParagraphSourceInput {
   /** Bookmarks (§17.13.6.2) of an inkless paragraph. A mark that is not laid
    * out (sectionMarkRole 'collapse-mark') leaves them to the next section. */
   readonly bookmarks?: readonly string[];
-  /** Mutually exclusive Word/LibreOffice section-mark interop role
+  /** The section mark takes no place
    * (WORD_CONTINUOUS_SECTION_MARK_SPACING, WORD_SECTION_MARK_PAGE_BREAK). */
-  readonly sectionMarkRole?:
-    | 'collapse-mark'
-    | 'drop-previous-after';
+  readonly sectionMarkRole?: 'collapse-mark';
   readonly pageOwnedAnchorOccurrenceIds?: readonly string[];
 }
 

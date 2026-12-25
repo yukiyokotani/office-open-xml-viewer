@@ -250,7 +250,7 @@ describe('defineCompatibilityRule', () => {
       'packages/docx/src/layout/coordinate-space.test.ts#maps Transitional text direction %s to %s',
         'packages/docx/src/pagination.test.ts#does not push an anchor-only pre-break paragraph to a new page just for its empty mark',
       'packages/docx/src/pagination.test.ts#moves a preceding image with its pre-break callout when the pair only fits fresh',
-      'packages/docx/src/body-layout-input.test.ts#projects mutually exclusive collapsed-mark and drop-previous-after roles',
+      'packages/docx/src/body-layout-input.test.ts#gives the collapsed role to the section mark alone',
       'packages/docx/src/contextual-spacing-body-paint.test.ts#paints the adjudicated six-case gap table',
     ]);
   });
