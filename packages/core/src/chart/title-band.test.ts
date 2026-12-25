@@ -180,12 +180,12 @@ describe('title of a ChartEx chart', () => {
     }
   });
 
-  it('takes 8 pt and its lines, and breaks a plain title only where its text does', () => {
+  it('takes 8 pt and its lines, and breaks at the chart width', () => {
     const band = (over: Partial<ChartModel>, h = 300) =>
       chartExTitleBand(recorder().ctx, model({ chartType: 'waterfall', ...over }), 60, h, 1);
     expect(band({}).bandH).toBeCloseTo(8 + 14 * 1.1, 9);
     expect(band({}, 100).bandH).toBe(band({}).bandH);
-    expect(band({ title: 'aaaa bbbb cccc' }).lines).toHaveLength(1);
+    expect(band({ title: 'aaaa bbbb cccc' }).bandH).toBeCloseTo(8 + 3 * 14 * 1.1, 9);
     expect(band({ title: 'aaaa\nbbbb' }).bandH).toBeCloseTo(8 + 2 * 14 * 1.1, 9);
     expect(band(runs({ text: 'aaaa bbbb' })).lines).toHaveLength(2);
     expect(band({ title: null }).bandH).toBe(0);

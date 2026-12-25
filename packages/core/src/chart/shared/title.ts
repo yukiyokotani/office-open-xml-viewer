@@ -138,14 +138,12 @@ export function officeTitleBand(
   return lineBoxTitleBand(ctx, chart, w * OFFICE_TITLE_WIDTH_FRAC, h, ptToPx, OFFICE_TITLE_PT);
 }
 
-/** Title band of ChartEx charts, see {@link CHART_EX_TITLE_PT}. A plain title
- *  breaks only where its text does; the PDFs have no title that needs more. */
+/** Title band of ChartEx charts, see {@link CHART_EX_TITLE_PT}. The title breaks
+ *  at the chart width; the PDFs have none that is longer. */
 export function chartExTitleBand(
   ctx: CanvasRenderingContext2D, chart: ChartModel, w: number, h: number, ptToPx: number,
 ): MeasuredTitleBand {
-  return lineBoxTitleBand(
-    ctx, chart, chart.titleRichRuns?.length ? w : Infinity, h, ptToPx, CHART_EX_TITLE_PT,
-  );
+  return lineBoxTitleBand(ctx, chart, w, h, ptToPx, CHART_EX_TITLE_PT);
 }
 
 function lineBoxTitleBand(
