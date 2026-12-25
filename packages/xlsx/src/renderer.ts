@@ -801,20 +801,17 @@ function renderQuadrant(
   const borderTasks: Array<() => void> = [];
 
   /** The stronger of a cell's edge and the edge its neighbour above or to the
-   *  left has there. A conditional format may have replaced or cleared the
-   *  neighbour's edge. */
+   *  left has there. A conditional format may have added, replaced or cleared
+   *  the neighbour's edge. */
   const sharedEdge = (
     own: BorderEdge | null | undefined, row: number, col: number, side: 'bottom' | 'right',
   ): BorderEdge | null => {
     const neighbour = cellMap.get(`${row}:${col}`);
-    const facing = neighbour
+    const over = cfOf(row, col).border?.[side];
+    const facing = over?.style ? over : neighbour
       ? resolveXf(styles, effectiveCellStyleIndex(rc.worksheet, neighbour, col)).border[side]
       : null;
-    if (!facing?.style) return own ?? null;
-    const stronger = pickStrongerEdge(own, facing);
-    if (stronger !== facing) return stronger;
-    const over = cfOf(row, col).border?.[side];
-    return over?.style ? pickStrongerEdge(own, over) : stronger;
+    return facing?.style ? pickStrongerEdge(own, facing) : own ?? null;
   };
 
   // Pre-pass: merge cells whose anchor lies outside this viewport quadrant but whose

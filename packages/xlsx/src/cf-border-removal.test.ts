@@ -59,13 +59,15 @@ describe('conditional-format borders over the cell border', () => {
   });
 
   it.each([['bottom', { row: 2, col: 1 }], ['right', { row: 1, col: 2 }]] as const)(
-    'does not bring back the cleared %s edge of a cell just outside the view', (side, from) => {
+    'takes over the %s edge of a cell just outside the view as its format leaves it', (side, from) => {
       const noEdge = { left: null, right: null, top: null, bottom: null };
       const cell = { ...noEdge, [side]: red };
       const [cols, rows] = [from.col, from.row];
       // The view holds the second cell alone: its own edge and its neighbour's.
       expect(strokes(noEdge, cols, rows, cell, from)).toHaveLength(2);
       expect(strokes({ ...noEdge, [side]: edge('none') }, cols, rows, cell, from)).toHaveLength(0);
+      // An edge that only the conditional format gives the two cells.
+      expect(strokes(cell, cols, rows, noEdge, from)).toHaveLength(2);
     });
 
   it('evaluates the format of each cell once per paint', () => {
