@@ -171,6 +171,26 @@ fn drawn_image(fill: Option<&Fill>) -> Option<u32> {
     }
 }
 
+/// PowerPoint puts the left margin before the default tab grid of a first line
+/// that hangs left of it. The renderer adds that stop to PPTX input only, so a
+/// binary paragraph that tabs without stops of its own states it.
+fn state_hanging_tab_stops(body: &mut TextBody) {
+    for paragraph in &mut body.paragraphs {
+        let tabs = |run: &TextRun| matches!(run, TextRun::Text(data) if data.text.contains('\t'));
+        if paragraph.tab_stops.is_empty()
+            && !paragraph.rtl
+            && paragraph.indent < 0
+            && paragraph.mar_l > 0
+            && paragraph.runs.iter().any(tabs)
+        {
+            paragraph.tab_stops.push(pptx_model::TabStop {
+                pos: paragraph.mar_l,
+                algn: "l".to_owned(),
+            });
+        }
+    }
+}
+
 /// [MS-PPT] 2.9.59 ranges are UTF-16 positions in the original text atom;
 /// the paragraph separator occupies one position. A range can cut a style
 /// run, so split that run at UTF-16-safe character boundaries. The ranges of
@@ -1029,7 +1049,11 @@ impl Context<'_> {
                 )));
             }
         }
-        self.push(SlideElement::Shape(adopted.unwrap_or(element)), inherited)
+        let mut shape = adopted.unwrap_or(element);
+        if let Some(body) = &mut shape.text_body {
+            state_hanging_tab_stops(body);
+        }
+        self.push(SlideElement::Shape(shape), inherited)
     }
 
     /// OLE shapes (fOleShape, MS-ODRAW 2.2.40) show the presentation picture
@@ -2028,6 +2052,36 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("overlapping"), "{error}");
+    }
+
+    #[test]
+    fn a_hanging_first_line_tabs_to_the_left_margin() {
+        let stops = |text: &str, indent: i64| {
+            let paragraph = serde_json::json!({
+                    "alignment": "l", "marL": 9, "marR": 0, "indent": indent,
+                    "spaceBefore": null, "spaceAfter": null, "spaceLine": null,
+                    "lvl": 0, "bullet": {"type": "none"}, "defFontSize": null,
+                    "defColor": null, "defBold": null, "defItalic": null,
+                    "defFontFamily": null, "tabStops": [], "rtl": false, "eaLnBrk": true,
+                    "runs": [{"type": "text", "text": text, "bold": null, "italic": null,
+                        "underline": false, "strikethrough": false, "strikeDouble": false,
+                        "fontSize": 18.0, "color": null, "fontFamily": null,
+                        "fieldType": null, "hyperlinkUsesTextFill": false}]
+            });
+            let mut body: TextBody = serde_json::from_value(serde_json::json!({
+                "verticalAnchor": "t", "defaultFontSize": null, "defaultBold": null,
+                "defaultItalic": null, "lIns": 0, "rIns": 0, "tIns": 0, "bIns": 0,
+                "wrap": "square", "vert": "horz", "autoFit": "none",
+                "paragraphs": [paragraph]
+            }))
+            .unwrap();
+            state_hanging_tab_stops(&mut body);
+            let stops = &body.paragraphs[0].tab_stops;
+            stops.iter().map(|stop| stop.pos).collect::<Vec<_>>()
+        };
+        assert_eq!(stops("a\tb", -9), [9]);
+        assert!(stops("ab", -9).is_empty());
+        assert!(stops("a\tb", 0).is_empty());
     }
 
     #[test]
