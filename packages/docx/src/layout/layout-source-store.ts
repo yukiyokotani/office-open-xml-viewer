@@ -10,6 +10,7 @@ import type { BodyAcquisitionInputProjections } from './acquisition-input-projec
 import type { BodyLayoutInput } from './body-layout-input.js';
 import type { DocumentLayoutSettings } from '../layout-context.js';
 import type { ImageMetadataRecord, MathOccurrence } from './resources.js';
+import { mathDrawingKeys } from './math-drawings.js';
 import type { PaintResourceDescriptor, PaintResourceRegistry, SourceRef } from './types.js';
 import type { ParagraphAcquisitionInput, ParagraphLayoutSource } from './text.js';
 import type { DeepReadonly, ParsedUnsupportedTextBoxBlock } from './types.js';
@@ -433,6 +434,7 @@ function validateResourceManifests(
   }
   assertExactMembership(occurrenceKeys, mathKeys, 'Math occurrence');
 
+  const drawingKeys = new Set(mathOccurrences.flatMap(mathDrawingKeys));
   const paintKeys = new Set<string>();
   const paintImageKeys = new Set<string>();
   const paintChartKeys = new Set<string>();
@@ -451,10 +453,10 @@ function validateResourceManifests(
       paintMathKeys.add(descriptor.resourceKey);
     }
   }
-  assertExactMembership(paintKeys, new Set([...imageKeys, ...chartKeys, ...mathKeys]), 'Paint resource');
+  assertExactMembership(paintKeys, new Set([...imageKeys, ...chartKeys, ...drawingKeys]), 'Paint resource');
   assertExactMembership(paintImageKeys, imageKeys, 'Image paint resource');
   assertExactMembership(paintChartKeys, chartKeys, 'Chart paint resource');
-  assertExactMembership(paintMathKeys, mathKeys, 'Math paint resource');
+  assertExactMembership(paintMathKeys, drawingKeys, 'Math paint resource');
 }
 
 function sealLayoutSourceStoreWithBody(

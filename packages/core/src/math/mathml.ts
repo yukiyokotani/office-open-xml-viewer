@@ -348,11 +348,13 @@ function delimiterToMathML(node: InternalDelimiter): string {
   return `<mrow>${fence(node.begChar)}${inner}${fence(node.endChar)}</mrow>`;
 }
 
-/** The line break before a node. A line break run always is one; Office ignores one that does not stand before
- *  an operator ([MS-OI29500] §22.1.2.15). */
+/** The line break before a node. A line break run always is one; Office ignores
+ *  an m:brk that does not stand before an operator ([MS-OI29500] §22.1.2.15). */
 function breakBefore(node: MathNode): number | undefined {
   if (node.kind === 'run' && node.text === LINE_BREAK) return 0;
-  return node.kind === 'run' && OPERATOR.test(node.text[0] ?? '') ? (node as InternalMathRun).__break : undefined;
+  const operator = node.kind === 'run' ? OPERATOR.test(node.text[0] ?? '')
+    : node.kind === 'box' && (node as InternalBox).__operator;
+  return operator ? (node as InternalMathRun).__break : undefined;
 }
 
 /** The part of a line before its nth operator, or nothing without one. */

@@ -639,9 +639,11 @@ function processMathSegment(context: BreakOpportunityIteratorContext, seg: Layou
     return;
   }
   const emPx = seg.fontSize * scale;
-  const w = render.widthEm * emPx;
-  const asc = render.ascentEm * emPx;
-  const desc = render.descentEm * emPx;
+  const drawn = render.broken && !fitsLineWidth(render.widthEm * emPx, availW()) ? render.broken : render;
+  seg.mathResourceKey = drawn.resourceKey;
+  const w = drawn.widthEm * emPx;
+  const asc = drawn.ascentEm * emPx;
+  const desc = drawn.descentEm * emPx;
   seg.measuredWidth = w;
   // Ink extents (from the MathJax SVG viewBox) position the rasterized
   // glyph relative to the baseline when drawing.

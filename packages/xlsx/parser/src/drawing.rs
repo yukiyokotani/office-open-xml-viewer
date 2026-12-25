@@ -907,7 +907,7 @@ fn math_run_shape(
 ) -> Option<ShapeTextRun> {
     let settings = MathSettings {
         display,
-        drawing_ml: true,
+        box_breaks: true,
         ..Default::default()
     };
     // An object without control properties takes the look of the first run

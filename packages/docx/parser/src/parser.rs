@@ -10578,6 +10578,15 @@ fn parse_para_content(
     }
 }
 
+/// The `w:rPr` of an `m:r` or `m:ctrlPr`; that of a tracked control is in its
+/// `w:ins` or `w:del`.
+fn math_properties<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    let tracked = || child_w(node, "ins").or_else(|| child_w(node, "del"));
+    child_w(node, "rPr").or_else(|| math_properties(tracked()?))
+}
+
 /// One `m:oMath`. Its `m:r` and `m:ctrlPr` carry `w:rPr` (ECMA-376 §22.1.2.87,
 /// §22.1.2.23), so their size and colour resolve like those of a text run. The
 /// colour goes into the nodes because the model's Math run has none.
@@ -10593,7 +10602,7 @@ fn math_run(
         ..style_map.math_settings
     };
     let look = |node: roxmltree::Node| {
-        let fmt = run_formatting(child_w(node, "rPr"), base_run, style_map);
+        let fmt = run_formatting(math_properties(node), base_run, style_map);
         crate::math::MathLook {
             size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
             color: fmt.color,
@@ -24977,6 +24986,19 @@ mod math_jc_tests {
         // Without a control, the size of the paragraph.
         let paragraph = nodes("", &large);
         assert!(!paragraph.contains(r#""__size":2.0"#), "{paragraph}");
+    }
+
+    #[test]
+    fn omath_objects_read_a_tracked_control() {
+        for (open, close) in [
+            (r#"<w:ins w:id="1" w:author="A">"#, "</w:ins>"),
+            (r#"<w:del w:id="1" w:author="A">"#, "</w:del>"),
+        ] {
+            let (size, _) = first_math(&format!(
+                r#"<m:oMath><m:f><m:fPr><m:ctrlPr>{open}<w:rPr><w:sz w:val="48"/></w:rPr>{close}</m:ctrlPr></m:fPr><m:num/><m:den/></m:f></m:oMath>"#
+            ));
+            assert_eq!(size, 24.0);
+        }
     }
 
     #[test]

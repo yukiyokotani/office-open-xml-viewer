@@ -1,4 +1,5 @@
-import { mathToMathML, rasterizeMathSvg } from '@silurus/ooxml-core';
+import { mathToMathML, rasterizeMathSvg, type MathNode } from '@silurus/ooxml-core';
+import { brokenMathResourceKey, mathOnOneLine } from '../layout/math-drawings.js';
 import type {
   MathLayoutResource,
   MathOccurrence,
@@ -33,24 +34,33 @@ export async function prepareMathResources(
     }
     seen.add(occurrence.resourceKey);
     checkpoint?.();
-    try {
-      const mathml = mathToMathML(occurrence.nodes, occurrence.display);
+    const draw = async (nodes: MathNode[], resourceKey: string): Promise<MathLayoutResource> => {
+      const mathml = mathToMathML(nodes, occurrence.display);
       let equation = prepared.get(mathml);
       if (!equation) {
         const svg = await math.mathMLToSvg(mathml);
         equation = [svg, (await rasterizeMathSvg(svg, '#000000')).source];
         prepared.set(mathml, equation);
       }
-      const [output, image] = equation;
+      const [{ widthEm, ascentEm, descentEm }, image] = equation;
+      drawables.set(resourceKey, image);
+      return { resourceKey, widthEm, ascentEm, descentEm, diagnostics: [] };
+    };
+    try {
+      const line = mathOnOneLine(occurrence);
+      const record = await draw(line, occurrence.resourceKey);
+      if (line === occurrence.nodes) {
+        records.push(record);
+        continue;
+      }
+      checkpoint?.();
       records.push({
-        resourceKey: occurrence.resourceKey,
-        widthEm: output.widthEm,
-        ascentEm: output.ascentEm,
-        descentEm: output.descentEm,
-        diagnostics: [],
+        ...record, broken: await draw(occurrence.nodes, brokenMathResourceKey(occurrence.resourceKey)),
       });
-      drawables.set(occurrence.resourceKey, image);
     } catch {
+      // A cancelled load stops between the two drawings as well.
+      checkpoint?.();
+      drawables.delete(occurrence.resourceKey);
       records.push({
         resourceKey: occurrence.resourceKey,
         widthEm: 0,

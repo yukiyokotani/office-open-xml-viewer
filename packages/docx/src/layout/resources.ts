@@ -25,6 +25,9 @@ export interface MathLayoutResource {
   readonly descentEm: number;
   readonly diagnostics: readonly LayoutDiagnostic[];
   readonly available?: boolean;
+  /** The equation with its manual breaks (`m:brk`), under its own key. Word
+   * keeps an equation that fits on one line and breaks a wider one there. */
+  readonly broken?: MathLayoutResource;
 }
 
 export interface MathOccurrence {
@@ -103,15 +106,16 @@ export function createImageMetadataService(records: readonly ImageMetadataRecord
 }
 
 export function createMathMetadataService(records: readonly MathLayoutResource[]): MathMetadataService {
-  const snapshot = [...records]
-    .map((record) => Object.freeze({
-      resourceKey: record.resourceKey,
-      widthEm: finiteNonNegative(record.widthEm, 'widthEm'),
-      ascentEm: finiteNonNegative(record.ascentEm, 'ascentEm'),
-      descentEm: finiteNonNegative(record.descentEm, 'descentEm'),
-      diagnostics: Object.freeze(record.diagnostics.map((diagnostic) => Object.freeze({ ...diagnostic }))),
-      ...(record.available === false ? { available: false } : {}),
-    }))
+  const copy = (record: MathLayoutResource): MathLayoutResource => Object.freeze({
+    resourceKey: record.resourceKey,
+    widthEm: finiteNonNegative(record.widthEm, 'widthEm'),
+    ascentEm: finiteNonNegative(record.ascentEm, 'ascentEm'),
+    descentEm: finiteNonNegative(record.descentEm, 'descentEm'),
+    diagnostics: Object.freeze(record.diagnostics.map((diagnostic) => Object.freeze({ ...diagnostic }))),
+    ...(record.available === false ? { available: false } : {}),
+    ...(record.broken ? { broken: copy(record.broken) } : {}),
+  });
+  const snapshot = records.map(copy)
     .sort((a, b) => a.resourceKey.localeCompare(b.resourceKey));
   const byKey = new Map(snapshot.map((resource) => [resource.resourceKey, resource]));
   if (byKey.size !== snapshot.length) throw new Error('Duplicate math resource key');
@@ -152,7 +156,7 @@ export function quarterTurnMathMetadataService(math: MathMetadataService): MathM
     resolve(resourceKey: string): DeepReadonly<MathLayoutResource> {
       const resource = math.resolve(resourceKey);
       return Object.freeze({ ...resource, widthEm: resource.ascentEm + resource.descentEm,
-        ascentEm: resource.widthEm / 2, descentEm: resource.widthEm / 2 });
+        ascentEm: resource.widthEm / 2, descentEm: resource.widthEm / 2, broken: undefined });
     },
   });
 }
