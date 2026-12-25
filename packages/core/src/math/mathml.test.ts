@@ -328,11 +328,11 @@ describe('mathToMathML', () => {
     const split = (ml: string) => ml.split('<mtr>').slice(1);
     const plain = split(lines([first, italic('+d', { __break: 0 }), italic('=e', { __break: 0 })]));
     expect(plain).toHaveLength(3);
-    expect(plain[1]).toContain('<mtd><mo>+</mo><mi>d</mi></mtd>');
+    expect(plain[1]).toContain('<mtd><mo rspace="0.222em">+</mo><mi>d</mi></mtd>');
     // m:alnAt counts the operators of the first line.
     expect(split(lines([first, italic('+d', { __break: 2 })]))[1])
-      .toContain('<mtd><mphantom><mi>a</mi><mo>+</mo><mi>b</mi></mphantom><mo>+</mo>');
-    expect(split(lines([first, italic('+d', { __break: 0, __indent: 6 })]))[1]).toContain('<mtd><mspace width="6em"/><mo>+</mo>');
+      .toContain('<mtd><mphantom><mi>a</mi><mo>+</mo><mi>b</mi></mphantom><mo rspace="0.222em">+</mo>');
+    expect(split(lines([first, italic('+d', { __break: 0, __indent: 6 })]))[1]).toContain('<mtd><mspace width="6em"/><mo rspace="0.222em">+</mo>');
     // The equation's own look is one group around it.
     expect(split(lines([{ kind: 'group', items: [first, italic('+d', { __break: 0 })], __color: 'FF0000' }]))).toHaveLength(2);
     // Office ignores a break before anything else; text lines hold one line.

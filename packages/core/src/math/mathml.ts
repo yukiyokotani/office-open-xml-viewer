@@ -385,7 +385,10 @@ function linesToMathML(nodes: MathNode[]): string {
   const lines = starts.map((start, i) => {
     const indent = beforeOperator(first, breakBefore(nodes[start])!);
     const { __indent } = nodes[start] as InternalMathRun;
-    return (__indent ? `<mspace width="${__indent}em"/>` : indent.length ? `<mphantom>${seq(indent)}</mphantom>` : '') + seq(nodes.slice(start, starts[i + 1]));
+    return (__indent ? `<mspace width="${__indent}em"/>` : indent.length ? `<mphantom>${seq(indent)}</mphantom>` : '')
+      // Without a left operand the engine sets no space after a binary operator;
+      // Word and PowerPoint keep it (Windows PDFs of both).
+      + seq(nodes.slice(start, starts[i + 1])).replace(/^<mo(?=[^>]*>[-+\u2212\u00B1\u2213\u00D7\u22C5\u2217\u00F7])/, '<mo rspace="0.222em"');
   });
   return `<mtable columnalign="left" displaystyle="true" rowspacing="0.2em">${[seq(first), ...lines]
     .map((line) => `<mtr><mtd>${line}</mtd></mtr>`).join('')}</mtable>`;
