@@ -5088,10 +5088,8 @@ function* paginateBodyPassSteps(
           }
           // A table that nothing follows ends the set.
           if (lastMemberIsTable) hasTerminalBlock = true;
-          const wholeSetReservePt = !endingWithTable ? 0 : footnoteAdmissionForIds(
-            [...keepSetReferenceIds], location.availableBounds.widthPt).reservePt;
-          if (endingWithTable && !atMostWithinLayoutPrecision(keepSetExtentPt + wholeSetReservePt
-            + (wholeSetReservePt > 0 ? terminalNoteSpacePt : 0), freshPageExtent(state))) {
+          if (endingWithTable && !atMostWithinLayoutPrecision(keepSetExtentPt + footnoteAdmissionForIds(
+            [...keepSetReferenceIds], location.availableBounds.widthPt).reservePt, freshPageExtent(state))) {
             keepSetExtentPt = endingWithTable.extentPt;
             terminalLeadExtentPt = endingWithTable.leadExtentPt;
             terminalStartsFreshRegion = endingWithTable.startsFreshRegion;
@@ -5146,8 +5144,8 @@ function* paginateBodyPassSteps(
               // `word-vertical-section-upright-block-table`: the table the
               // keep set ends with starts a fresh region from here.
               || terminalStartsFreshRegion)
-            && atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt
-              + (keepSetReservePt > 0 ? terminalNoteSpacePt : 0), freshPageExtent(state))
+            // On a page of its own a note is cut for that space, if at all.
+            && atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt, freshPageExtent(state))
           ) {
             keepNextCut = cutsKeptParagraphs && !startsFreshPage
               && !block.keepLines && acquired.fragmentation.kind === 'splittable' && acquired.layout.lines.length > 1;
