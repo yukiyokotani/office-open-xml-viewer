@@ -173,7 +173,6 @@ import {
   wordPerColumnFootnoteBandsApply,
   wordContinuousSectionMayShareFootnotePage,
   wordPageSectionDrainsFootnoteTails,
-  startsOnNewPage,
 } from './body-pagination-compatibility.js';
 import {
   wordContinuousSectionRestartDisplayNumber,
@@ -2075,14 +2074,6 @@ function* paginateBodyPassSteps(
   let growPageStartBand = () => {};
   let resetNotePage = () => {};
   let placePendingFootnoteContinuations: () => void = () => {};
-  // The sections that began on a page of their own: the first one and those
-  // with a page start (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS).
-  const sectionsOnOwnPages = new Set<string>([input.initialSection.sectionOccurrenceId]);
-  for (const entry of input.sequence) {
-    if (entry.kind === 'begin-section' && startsOnNewPage(entry.section.startType)) {
-      sectionsOnOwnPages.add(entry.section.sectionOccurrenceId);
-    }
-  }
   // `word-vertical-section-upright-block-table`: the upright block tables of
   // the live page placed ahead of the flow reaching them, by table source key.
   //
@@ -2478,6 +2469,10 @@ function* paginateBodyPassSteps(
     return last !== undefined && last.cursor !== null
       && !(footnotesCarriedFromClosedPage && pendingFootnotes.waitedAt(footnotesCarriedFromClosedPage, last.id));
   };
+  /** WORD_SPLIT_FOOTNOTE_ENDS_TEXT on the live page. */
+  const splitFootnoteEndsText = (): boolean => splitsFootnoteBeforeNextPage()
+    && activeRegion(state).writingMode === 'horizontal-tb'
+    && (activeRegion(state).section.columns.length <= 1 || perColumnFootnoteBands());
   let noteController: PageNoteController | undefined;
   let mode15NoteOwner: BodyAcquisitionLocation | undefined;
   // The normative WW8 override keeps only reference-free following text on
@@ -4503,6 +4498,10 @@ function* paginateBodyPassSteps(
     // WORD_PAGE_BREAK_LINE_OCCUPANCY: a split mark the break line replaces.
     if (entryIndex === skippedSplitMarkEntryIndex) continue;
     if (entry.kind === 'authored-break') {
+      // WORD_SPLIT_FOOTNOTE_ENDS_TEXT: also a paragraph of only a page break.
+      if (entry.break === 'page' && entry.breakLine && splitFootnoteEndsText()) {
+        yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex, true);
+      }
       // A split mark retained in the model (§14.8.3.38) follows the break;
       // the transition after them both decides whether the line applies.
       const splitMark = entry.breakLineSplitMark === true;
@@ -4613,7 +4612,6 @@ function* paginateBodyPassSteps(
         && wordPageSectionDrainsFootnoteTails(
           compat,
           entry.section.startType,
-          sectionsOnOwnPages.has(state.flow.section.sectionOccurrenceId),
           currentWritingMode === 'horizontal-tb' && incomingWritingMode === 'horizontal-tb',
         )) {
         // A replayed tail page re-enters here with what is left of the queue.
@@ -4666,10 +4664,8 @@ function* paginateBodyPassSteps(
     const block = entry.kind === 'adjacent-table-group' ? entry : entry.block;
     if (block.kind === 'paragraph' && block.sectionMarkRole === 'collapse-mark') continue;
     // WORD_SPLIT_FOOTNOTE_ENDS_TEXT
-    if (!resumed && splitsFootnoteBeforeNextPage()
-      && !(block.kind === 'paragraph' && block.textFrameMember)
-      && activeRegion(state).writingMode === 'horizontal-tb'
-      && (activeRegion(state).section.columns.length <= 1 || perColumnFootnoteBands())) {
+    if (!resumed && splitFootnoteEndsText()
+      && !(block.kind === 'paragraph' && block.textFrameMember)) {
       yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex, true);
     }
     if (block.kind === 'paragraph') {

@@ -272,10 +272,9 @@ it('keeps the waiting tail on the incoming page for vertical (tbRl) sections', (
 });
 
 // A continuous section between the two-column section and the nextPage
-// section shares the two-column section's page and refers to the long note;
-// it is the outgoing section and did not begin on a page of its own, so the
-// earlier behaviour stays: the incoming page takes the waiting tail.
-it('keeps the waiting tail on the incoming page after an intervening continuous section of three columns', () => {
+// section shares the two-column section's page and refers to the long note.
+// It is the outgoing section: its note ends before the next section starts.
+it('ends a note before the page after an intervening continuous section of three columns', () => {
   const body = exactLine(run('A'))
     + `<w:p><w:pPr><w:sectPr>${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
     + exactLine(run('Mid') + ref(1))
@@ -286,9 +285,9 @@ it('keeps the waiting tail on the incoming page after an intervening continuous 
   const bodies = bodyByPage(layout);
   const next = bodies.findIndex(lines => lines.includes('Next'));
   expect(bodies.findIndex(lines => lines.some(line => line.startsWith('Mid')))).toBe(0);
-  expect(next).toBe(1);
-  expect(notesOnPage(layout.pages[next]!).length).toBeGreaterThan(0);
-  expect(notesByPage(layout).flat().join('')).toBe(longNoteText(120));
+  expect(next).toBeGreaterThan(1);
+  expect(notesOnPage(layout.pages[next]!)).toEqual([]);
+  expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(120));
 }, 30_000);
 
 // The second case admits a new note beside the repeated reference, so the
@@ -414,6 +413,25 @@ it.each([
   if (first.length === 1) expect(layout.pages[1]!.layers.body[0]!.flowBounds).toMatchObject({ yPt: 20, heightPt: 10 });
 });
 
+// A page break below a note that goes on: what the page after the reference
+// holds above the rest of the note.
+const pageBreak = '<w:r><w:br w:type="page"/></w:r>';
+it.each([
+  ['a paragraph of only the break, mode 14', mode14, '', smallLine(pageBreak), '', []],
+  ['a paragraph of only the break, mode 15', mode15, '', smallLine(pageBreak), '', []],
+  ['the break after the reference, mode 15', mode15, pageBreak, '', '', ['After1', 'After2']],
+  ['pageBreakBefore, mode 14', mode14, '', '', '<w:pageBreakBefore/>', ['After1', 'After2']],
+])('places the text of a page break after a note that goes on (%s)', (_, settings, inline, between, properties, second) => {
+  const layout = render(parse(
+    Array.from({ length: 35 }, () => smallLine(run('x'))).join('') + smallLine(run('REF') + ref(1) + inline)
+      + between + smallLine(run('After1'), properties) + smallLine(run('After2')) + smallPage,
+    noteXml(1, Array.from({ length: 9 }, (_line, i) => smallLine(run(`n${i + 1}`))).join('')), settings,
+  ));
+  const bodies = bodyByPage(layout).map(page => page.filter(entry => entry !== 'x' && entry !== ''));
+  expect(bodies).toEqual([['REF1'], second, ...(second.length ? [] : [['After1', 'After2']])]);
+  expect(notesOnPage(layout.pages[1]!)).toHaveLength(1);
+});
+
 // WORD_SPACE_AFTER_ABOVE_FOOTNOTES. `Last` has 12pt after and stands on the
 // last line above the note area, which leaves less than a line below it.
 const keptRow = '<w:tbl><w:tblPr><w:tblW w:w="3000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid>'
@@ -451,14 +469,14 @@ it('asks no room for a space after that contextual spacing removes', () => {
   expect(lastPage(mode15, 'above', '', '<w:pStyle w:val="Same"/><w:contextualSpacing/>')).toEqual(['Last']);
 });
 
+// Not measured in Word: the paragraph stays, so no page opens for it alone.
+it('asks no room for the space after the last paragraph of a section', () => {
+  expect(lastPage(mode15, 'above', '', smallPage)).toEqual(['Last']);
+});
+
 it('moves a table with the paragraph it is kept with and the one after', () => {
   const layout = render(parse(Array.from({ length: 38 }, () => smallLine(run('x'))).join('') + keptRow + keptLine
     + smallLine(run('Last')) + smallPage, '', mode15));
   const second = bodyByPage(layout)[1]!;
   expect(second.map(smallBlock)).toEqual(['Row', 'Kept', 'Last']);
 });
-// Not measured in Word: the paragraph stays, so no page opens for it alone.
-it('asks no room for the space after the last paragraph of a section', () => {
-  expect(lastPage(mode15, 'above', '', smallPage)).toEqual(['Last']);
-});
-

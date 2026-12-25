@@ -1023,7 +1023,7 @@ export const WORD_SPLIT_FOOTNOTE_ENDS_TEXT = defineCompatibilityRule({
     version: 'Microsoft 365',
     platform: 'Windows (PDF export)',
   },
-  description: 'ECMA-376 §17.11 does not say what a page holds beside a note that continues on the next page. The widow control of the note can leave a line of the page unused (word-footnote-paragraph-widow-control: a note of four lines breaks 2/2 where three fit). Word leaves that line empty: the paragraph after the reference starts the next page, or the next column where each column has its own notes. Windows Word PDFs of 12 controls, compatibility modes 14 and 15: a note of 4, 5 or 6 lines with room for all but one, widow control stated and by default, also as the second note of the page, after a continued note and as a note of two paragraphs; and mode 14 at the end of a column. Not measured, and laid out as before: further lines of the paragraph with the reference, vertical sections, and columns that share one note area without compatibility mode 15.',
+  description: 'ECMA-376 §17.11 does not say what a page holds beside a note that continues on the next page. The widow control of the note can leave a line of the page unused (word-footnote-paragraph-widow-control: a note of four lines breaks 2/2 where three fit). Word leaves that line empty: the paragraph after the reference starts the next page, or the next column where each column has its own notes. Windows Word PDFs of 12 controls, compatibility modes 14 and 15: a note of 4, 5 or 6 lines with room for all but one, widow control stated and by default, also as the second note of the page, after a continued note and as a note of two paragraphs; and mode 14 at the end of a column. A paragraph of nothing but a page break also moves, so the page after the reference holds only the rest of the note (5 controls, both modes); a break after the reference, or before the text of the next paragraph, does not. Known difference: in mode 15 a pageBreakBefore paragraph also starts after the rest of the note (3 controls); here it shares that page. Not measured, and laid out as before: further lines of the paragraph with the reference, vertical sections, and columns that share one note area without compatibility mode 15.',
 });
 
 export const WORD_REFERENCE_LINE_FOOTNOTE_ALLOCATION = defineCompatibilityRule({
@@ -1149,11 +1149,11 @@ export const WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS = defineCompatibilityRule({
     version: 'Microsoft 365',
     platform: 'Windows and macOS (PDF export)',
   },
-  description: 'ECMA-376 §17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. Word prints the rest of the note first, on pages of the outgoing section with its columns and without body text, and starts a nextPage, oddPage or evenPage section on the page after (an omitted w:type is nextPage, §17.6.22); the empty page of a parity start comes after the note. Windows Word PDFs of 32 controls: compatibility modes 14 and 15, each start type and the omitted one, one and two columns on either side in all four combinations; and the public specimens docx-077 (two columns to one, also Mac Word) and docx-173 (one to one). The number of columns makes no difference, so w15:footnoteColumns is not asked. A note laid out this way was printed whole before the section, so no later reference to it prints it again (Word rejects a second reference to one note as corrupt; library policy). Left to the earlier behaviour, where the incoming page takes the waiting tails: a vertical section (docx-074: the Word PDFs of its two-column to one-column tbRl break show no tail page). Not measured, and left there too: an outgoing section that began continuously or at a column break, and a continuous break promoted to a new page. Continuous and nextColumn sections keep their own note policies, and OpenDocument models are left out.',
+  description: 'ECMA-376 §17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. Word prints the rest of the note first, on pages of the outgoing section with its columns and without body text, and starts a nextPage, oddPage or evenPage section on the page after (an omitted w:type is nextPage, §17.6.22); the empty page of a parity start comes after the note. Windows Word PDFs of 48 controls: compatibility modes 14 and 15, each start type and the omitted one, one and two columns on either side in all four combinations, 16 of them with an outgoing section that began continuously; and the public specimens docx-077 (two columns to one, also Mac Word) and docx-173 (one to one). The number of columns makes no difference, so w15:footnoteColumns is not asked. A note laid out this way was printed whole before the section, so no later reference to it prints it again (Word rejects a second reference to one note as corrupt; library policy). Left to the earlier behaviour, where the incoming page takes the waiting tails: a vertical section (docx-074: the Word PDFs of its two-column to one-column tbRl break show no tail page). Not measured, and left there too: a continuous break promoted to a new page. Continuous and nextColumn sections keep their own note policies, and OpenDocument models are left out.',
 });
 
 /** Whether a section of this start type begins on a new page (§17.18.77). */
-export function startsOnNewPage(startType: string): boolean {
+function startsOnNewPage(startType: string): boolean {
   return startType === 'nextPage' || startType === 'oddPage' || startType === 'evenPage';
 }
 
@@ -1162,10 +1162,9 @@ export function startsOnNewPage(startType: string): boolean {
 export function wordPageSectionDrainsFootnoteTails(
   compat: Pick<DocxCompatProfile, 'wordFootnotePageEnds'>,
   startType: string,
-  outgoingBeganOnOwnPage: boolean,
   horizontal: boolean,
 ): boolean {
-  return compat.wordFootnotePageEnds && horizontal && outgoingBeganOnOwnPage && startsOnNewPage(startType);
+  return compat.wordFootnotePageEnds && horizontal && startsOnNewPage(startType);
 }
 
 export const WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME = defineCompatibilityRule({
