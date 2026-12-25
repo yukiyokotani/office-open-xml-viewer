@@ -243,6 +243,9 @@ export interface InternalDocParagraph extends DocParagraph {
    *  which the topLinePunct layout scope leaves out. A parser fact, not
    *  part of the public paragraph. */
   readonly __topLinePunctSourceExcluded?: boolean;
+  /** Note shapes the paragraph carries (withNoteShapeHostParagraph), numbered
+   * after its runs. */
+  __carriedAnchorRuns?: readonly DocRun[];
 }
 
 type UnavailableDrawingRunWire = Omit<
@@ -2765,19 +2768,11 @@ function collectContextualCellEdges(
   visit(blocks);
 }
 
-/** word-note-vml-host-paragraph: append the parser's host paragraph of the
- * notes' absolutely positioned VML shapes to the end of the main story, once
- * (the settings no longer carry it afterwards). */
-/** word-note-vml-host-paragraph: the absolutely positioned VML shapes of the
- * notes the main story references move to one empty Normal paragraph appended
- * to the body. An unreferenced note is not laid out, so it gives none. */
-function withNoteShapeHostParagraph(doc: DocxDocumentModel): DocxDocumentModel {
-  const settings = (doc as InternalDocxDocumentModel).__noteLayoutSettings;
-  const host = settings?.noteShapeHostParagraph;
-  if (!settings || (!host && settings.noteShapes === undefined)) return doc;
-  const { noteShapeHostParagraph: _host, noteShapes, ...retained } = settings;
-  // Each referenced note's references, with the revision of each: a
-  // reference deleted or moved away is gone from the final view.
+const noteName = ({ kind, id }: Readonly<{ kind: string; id: string }>) => `${kind}:${id}`;
+
+/** Each referenced note's references in the body, with the revision of each:
+ * a reference deleted or moved away is gone from the final view. */
+function noteReferences(doc: DocxDocumentModel): Map<string, unknown[]> {
   const references = new Map<string, unknown[]>();
   const visitReferences = (blocks: readonly BodyElement[] | readonly unknown[]) => {
     for (const element of blocks as readonly BodyElement[]) {
@@ -2796,11 +2791,39 @@ function withNoteShapeHostParagraph(doc: DocxDocumentModel): DocxDocumentModel {
     }
   };
   visitReferences(doc.body);
+  return references;
+}
+
+/** The notes whose shapes withNoteShapeHostParagraph gives to the paragraph
+ * after the body of a parsed model, each with the index of its first run. */
+export function noteShapeHostRuns(doc: DocxDocumentModel): readonly Readonly<{ note: string; first: number; count: number }>[] {
+  const noteShapes = (doc as InternalDocxDocumentModel).__noteLayoutSettings?.noteShapes;
+  if (!noteShapes) return [];
+  const references = noteReferences(doc);
+  let first = 0;
+  return noteShapes.filter((group) => references.has(noteName(group))).map((group) => {
+    first += group.runs.length;
+    return { note: noteName(group), first: first - group.runs.length, count: group.runs.length };
+  });
+}
+
+/** word-note-vml-host-paragraph: append the parser's host paragraph of the
+ * notes' absolutely positioned VML shapes to the end of the main story, once
+ * (the settings no longer carry it afterwards). */
+/** word-note-vml-host-paragraph: the absolutely positioned VML shapes of the
+ * notes the main story references move to one empty Normal paragraph appended
+ * to the body. An unreferenced note is not laid out, so it gives none. */
+function withNoteShapeHostParagraph(doc: DocxDocumentModel): DocxDocumentModel {
+  const settings = (doc as InternalDocxDocumentModel).__noteLayoutSettings;
+  const host = settings?.noteShapeHostParagraph;
+  if (!settings || (!host && settings.noteShapes === undefined)) return doc;
+  const { noteShapeHostParagraph: _host, noteShapes, ...retained } = settings;
+  const references = noteReferences(doc);
   const omitted = (revision: unknown) => {
     const kind = (revision as Readonly<{ kind?: string }> | null)?.kind;
     return kind === 'deletion' || kind === 'moveFrom';
   };
-  const groups = (noteShapes ?? []).filter((group) => references.has(`${group.kind}:${group.id}`));
+  const groups = (noteShapes ?? []).filter((group) => references.has(noteName(group)));
   // Each shape's effective revision: a note whose every reference is deleted
   // gives up its shapes with that deletion (whatever their own revision), so
   // the final view omits them as it omits the note; otherwise the shape keeps
@@ -2918,10 +2941,11 @@ function normalizeInternalDocumentModelWithOwnership(
       let runsChanged = internalParagraph.__runRevisions !== undefined;
       const runs: DocRun[] = [];
       const unavailableDrawings: UnavailableDrawingSidecarEntry[] = [];
+      const authoredRuns = paragraphRunsWithUnavailableDrawings(element);
       const hasEmbeddedUnavailableDrawing = (
         element.runs as unknown as readonly Readonly<{ type: string }>[]
       ).some((run) => run.type === 'unavailableDrawing');
-      paragraphRunsWithUnavailableDrawings(element).forEach((wireRun, runIndex) => {
+      authoredRuns.forEach((wireRun, runIndex) => {
         // Parser-private object position: keep it off the public run and in
         // the run-identity side table (inlineObjectPositionPt).
         // An unavailable drawing stays in the parser-private sidecar, which
@@ -2946,6 +2970,12 @@ function normalizeInternalDocumentModelWithOwnership(
           inlineObjectPositions.set(runs[firstRunIndex]!, position);
         }
       });
+      let carriedRuns = internalParagraph.__carriedAnchorRuns;
+      if (carriedRuns) {
+        const ownRunCount = runs.length;
+        carriedRuns.forEach((run, index) => normalizeParagraphRun(run, authoredRuns.length + index));
+        carriedRuns = runs.splice(ownRunCount);
+      }
       function normalizeParagraphRun(rawRun: Readonly<DocRun | UnavailableDrawingRunWire>, runIndex: number): void {
         const revision = runRevisions[runIndex] ?? undefined;
         const rawRevision = (rawRun as Readonly<{ revision?: DocRun['revision'] }>).revision;
@@ -3059,7 +3089,7 @@ function normalizeInternalDocumentModelWithOwnership(
       const measuredText = internalParagraph.__measuredText === true;
       let paragraph: Extract<BodyElement, { type: 'paragraph' }>;
       if (consumeOwned) {
-        if (runsChanged) Object.assign(element, { runs });
+        if (runsChanged) Object.assign(element, { runs, ...(carriedRuns ? { __carriedAnchorRuns: carriedRuns } : {}) });
         if (spacingChanged) Object.assign(element, spacing);
         delete (element as InternalDocParagraph).__runRevisions;
         delete (element as { __measuredText?: true }).__measuredText;
@@ -3070,7 +3100,9 @@ function normalizeInternalDocumentModelWithOwnership(
           __measuredText: _privateMeasuredText,
           ...publicParagraph
         } = internalParagraph;
-        paragraph = { ...publicParagraph, ...spacing, runs } as Extract<BodyElement, { type: 'paragraph' }>;
+        paragraph = {
+          ...publicParagraph, ...spacing, runs, ...(carriedRuns ? { __carriedAnchorRuns: carriedRuns } : {}),
+        } as Extract<BodyElement, { type: 'paragraph' }>;
       } else {
         paragraph = element;
       }

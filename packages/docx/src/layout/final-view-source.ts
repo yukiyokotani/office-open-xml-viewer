@@ -41,6 +41,9 @@ export interface FinalViewPlaces {
       path: readonly number[], own: readonly number[] | null, runs: readonly FinalViewRunPlace[],
     ])[];
   }>[];
+  /** Runs of the shapes that notes, named `<kind>:<id>`, give up to the body
+   * (`origins.rs` note_shapes). */
+  readonly noteShapes?: readonly (readonly [note: string, final: number, markup: number | null])[];
 }
 
 interface PlacedFinalView extends FinalViewPlaces {

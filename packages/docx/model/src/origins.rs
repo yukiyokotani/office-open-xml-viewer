@@ -119,11 +119,17 @@ pub struct FinalViewPlaces {
     /// `[final view, markup view]`: body index of a section break.
     pub sections: Vec<(usize, usize)>,
     pub stories: Vec<StoryPlaces>,
+    /// `[note, run, run there]`: a run of the shapes that a note, named
+    /// `<kind>:<id>`, gives up to the body (`NoteShapeGroupWire`), which
+    /// layout places; `None` where the markup view has no such run. The story
+    /// of a box among them is named after the note.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub note_shapes: Vec<(String, u32, Option<u32>)>,
 }
 
 impl FinalViewPlaces {
     pub fn is_empty(&self) -> bool {
-        self.sections.is_empty() && self.stories.is_empty()
+        self.sections.is_empty() && self.stories.is_empty() && self.note_shapes.is_empty()
     }
 }
 
@@ -153,16 +159,13 @@ impl Container {
         }
     }
 
-    /// The box that run `run` of `paragraph` holds. A paragraph without
-    /// names is the same in both views, so its path names the box.
-    fn text_box(&self, paragraph: &DocParagraph, path: &[u32], run: usize) -> Self {
+    /// The box in run `run` of the paragraph at `path`. `source`: where the
+    /// run was authored. A paragraph without names is the same in both views,
+    /// so its path names the box.
+    fn text_box(&self, source: Option<Option<SourcePart>>, path: &[u32], run: usize) -> Self {
         let mut hash = DefaultHasher::new();
-        let known = match &paragraph.origin {
-            Some(origin) => {
-                let own = origin.runs.iter().find(|origin| origin.run as usize == run);
-                own.and_then(|own| own.source)
-                    .map(|part| part.hash(&mut hash))
-            }
+        let known = match source {
+            Some(own) => own.map(|part| part.hash(&mut hash)),
             None => self.key.map(|key| (key, path, run).hash(&mut hash)),
         };
         let path = path.iter().map(u32::to_string).collect::<Vec<_>>();
@@ -178,6 +181,10 @@ impl Container {
 enum Item<'a> {
     Paragraph(&'a DocParagraph),
     Section(u64),
+    /// A run of the shapes of a note, at `[run]`.
+    NoteShape(SourcePart),
+    /// The same without a place.
+    UnnamedNoteShape,
 }
 
 type Visit<'v> = dyn FnMut(&Container, &[u32], Item) + 'v;
@@ -253,14 +260,24 @@ fn visit_paragraph(
 ) {
     visit(container, path, Item::Paragraph(paragraph));
     for (run, content) in paragraph.runs.iter().enumerate() {
-        if let DocRun::Shape(shape) = content {
-            if !shape.text_box_content.is_empty() {
-                let blocks = shape.text_box_content.iter().map(|block| match block {
-                    TextBoxBlockWire::Body(block) => Some(block),
-                    TextBoxBlockWire::Unsupported { .. } => None,
-                });
-                visit_blocks(blocks, 0, &container.text_box(paragraph, path, run), visit);
-            }
+        let source = || {
+            paragraph.origin.as_ref().map(|origin| {
+                let own = origin.runs.iter().find(|own| own.run as usize == run);
+                own.and_then(|own| own.source)
+            })
+        };
+        visit_text_box(content, || container.text_box(source(), path, run), visit);
+    }
+}
+
+fn visit_text_box(run: &DocRun, container: impl FnOnce() -> Container, visit: &mut Visit) {
+    if let DocRun::Shape(shape) = run {
+        if !shape.text_box_content.is_empty() {
+            let blocks = shape.text_box_content.iter().map(|block| match block {
+                TextBoxBlockWire::Body(block) => Some(block),
+                TextBoxBlockWire::Unsupported { .. } => None,
+            });
+            visit_blocks(blocks, 0, &container(), visit);
         }
     }
 }
@@ -278,6 +295,24 @@ fn visit_document(document: &Document, visit: &mut Visit) {
             visit_blocks(note.content.iter().map(Some), 0, &container, visit);
         }
     }
+    let settings = document.note_layout_settings.as_ref();
+    for group in settings.iter().flat_map(|settings| &settings.note_shapes) {
+        let space = if group.kind == "footnote" {
+            FOOTNOTE
+        } else {
+            ENDNOTE
+        };
+        let note = format!("{}:{}", group.kind, group.id);
+        let container = Container::root("noteShapes", &note, space);
+        for (run, content) in group.runs.iter().enumerate() {
+            let source = group.origins.as_ref().map(|origins| origins[run]);
+            if let Some(own) = source {
+                let item = own.map_or(Item::UnnamedNoteShape, Item::NoteShape);
+                visit(&container, &[run as u32], item);
+            }
+            visit_text_box(content, || container.text_box(source, &[], run), visit);
+        }
+    }
 }
 
 /// Tells blocks with the same content apart by where they were authored.
@@ -290,6 +325,7 @@ pub(crate) fn hash_origins(block: &BodyElement, hash: &mut impl Hasher) {
         &container,
         &mut |_, _, item| match item {
             Item::Section(element) => element.hash(hash),
+            Item::NoteShape(_) | Item::UnnamedNoteShape => {}
             Item::Paragraph(paragraph) => {
                 if let Some(origin) = &paragraph.origin {
                     origin.element.hash(hash);
@@ -334,7 +370,11 @@ impl OriginIndex {
                 path: path.to_vec(),
             };
             match item {
-                Item::Section(0) => {}
+                Item::Section(0) | Item::UnnamedNoteShape => {}
+                Item::NoteShape(source) => {
+                    let known = (std::rc::Rc::new(place()), path[0]);
+                    self.runs.insert((container.space, source), known);
+                }
                 Item::Section(element) => {
                     self.sections.insert(element, path[0] as usize);
                 }
@@ -373,6 +413,18 @@ impl OriginIndex {
     ) -> impl FnMut(&Container, &[u32], Item) + 'a {
         move |container, path, item| {
             let (own, runs) = match item {
+                Item::NoteShape(_) | Item::UnnamedNoteShape => {
+                    let place = match item {
+                        Item::NoteShape(source) => self.runs.get(&(container.space, source)),
+                        _ => None,
+                    };
+                    let run = place.map(|(_, run)| *run);
+                    if run != Some(path[0]) {
+                        let note = container.instance.clone();
+                        places.note_shapes.push((note, path[0], run));
+                    }
+                    return;
+                }
                 Item::Section(element) => {
                     if let Some(index) = self.sections.get(&element) {
                         if *index != path[0] as usize {

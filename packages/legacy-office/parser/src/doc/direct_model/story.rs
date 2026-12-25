@@ -12,7 +12,7 @@ use crate::doc::{
     floating, formatting, numbering, pictures, table, table_context, table_style_condition,
     unsupported, Paragraph, Story, Token,
 };
-use docx_model::origins::{ParagraphOrigin, RunOrigin};
+use docx_model::origins::ParagraphOrigin;
 use docx_model::paragraph_breaks::visit_para_on_page_breaks;
 use docx_model::{BodyElement, BreakType, DocRun, ImageRun};
 
@@ -780,10 +780,8 @@ pub(super) fn project(
             }
         }
         if let Some(runs) = origins {
-            budget.charge(
-                std::mem::size_of::<ParagraphOrigin>()
-                    + runs.capacity() * std::mem::size_of::<RunOrigin>(),
-            )?;
+            // Not charged: a few numbers per charged run, which must not decide
+            // whether the document has room for its final view.
             let element = source.end_cp as u64 + 1;
             paragraph.origin = Some(Box::new(ParagraphOrigin { element, runs }));
         }

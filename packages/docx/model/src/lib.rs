@@ -323,6 +323,9 @@ pub struct NoteShapeGroupWire {
         default
     )]
     pub run_revisions: Vec<Option<RunRevision>>,
+    /// Where each run was authored (`origins`), in a part that names it.
+    #[serde(skip)]
+    pub origins: Option<Vec<Option<origins::SourcePart>>>,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]

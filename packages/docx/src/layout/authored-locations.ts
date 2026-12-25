@@ -22,7 +22,9 @@ import type { DeepReadonly, DocumentLayout, LayoutDiagnostic, SourceRef } from '
  * The parser made both models from one source, so it knows where each
  * paragraph, run and section break was authored and sends the places that
  * differ (`origins.rs`). Nothing here compares content. What the parser names
- * no place for is in no other view, and the answer is that it has none.
+ * no place for is in no other view, and the answer is that it has none. So is
+ * the answer for a source that names no block: a lookup here never throws, as
+ * a location only describes a layout that is already made.
  */
 
 /** What a location in a final view is in the document as written. */
@@ -91,7 +93,9 @@ function locationsOf(final: LayoutSourceStore, written: LayoutSourceStore): Auth
   const sectionPlaces = new Map(sections);
   /** Only paragraphs at another place; the others keep their path. */
   const paragraphs = new Map<string, ParagraphPlace>();
+  const renumberedStories = new Set<string>();
   for (const { paragraphs: own, ...story } of stories) {
+    renumberedStories.add(storyKey(story));
     for (const [path, mark, runs] of own) {
       paragraphs.set(sourceKey({ ...story, path }), { ...(mark ? { own: mark } : {}), runs });
     }
@@ -151,8 +155,8 @@ function locationsOf(final: LayoutSourceStore, written: LayoutSourceStore): Auth
   const publicRunIndex = (paragraph: SourceRef, runIndex: number): number | undefined => {
     const key = sourceKey(paragraph);
     if (!publicRunIndices.has(key)) {
-      const block = written.blocks.resolve(paragraph);
-      const runs = block.type === 'paragraph' ? block.runs : [];
+      const block = written.blocks.find(paragraph);
+      const runs = block?.type === 'paragraph' ? block.runs : [];
       let next = 0;
       publicRunIndices.set(key, runs.some(({ type }) => type === 'unavailableDrawing')
         ? runs.map(({ type }) => (type === 'unavailableDrawing' ? undefined : next++)) : undefined);
@@ -164,8 +168,8 @@ function locationsOf(final: LayoutSourceStore, written: LayoutSourceStore): Auth
     const place = placeInStore(at, run, offset);
     if (!place) return undefined;
     const { source } = place;
-    const block = written.blocks.resolve(source);
-    const paragraphId = block.type === 'paragraph' ? block.paragraphId : undefined;
+    const block = written.blocks.find(source);
+    const paragraphId = block?.type === 'paragraph' ? block.paragraphId : undefined;
     const runIndex = place.runIndex === undefined ? undefined : publicRunIndex(source, place.runIndex);
     return {
       source,
@@ -178,8 +182,8 @@ function locationsOf(final: LayoutSourceStore, written: LayoutSourceStore): Auth
   const locateInTable = (source: SourceRef): SourceRef | undefined => {
     const depth = source.path.length;
     const visit = (path: readonly number[]): SourceRef | undefined => {
-      const block = final.blocks.resolve({ ...source, path });
-      if (block.type !== 'table') return locate({ ...source, path })?.source;
+      const block = final.blocks.find({ ...source, path });
+      if (block?.type !== 'table') return locate({ ...source, path })?.source;
       for (const [row, { cells }] of block.rows.entries()) {
         if (path.length < depth && row !== source.path[path.length]) continue;
         for (const [cell, { content }] of cells.entries()) for (const index of content.keys()) {
@@ -199,7 +203,7 @@ function locationsOf(final: LayoutSourceStore, written: LayoutSourceStore): Auth
     if (holders) return holders;
     holders = new Map();
     for (const source of final.blocks.sources) {
-      if (final.blocks.resolve(source).type !== 'paragraph') continue;
+      if (final.blocks.find(source)?.type !== 'paragraph') continue;
       const story = storyOf(source);
       if (!story) continue;
       const { own, runs } = placeOf(source);
@@ -213,35 +217,50 @@ function locationsOf(final: LayoutSourceStore, written: LayoutSourceStore): Auth
     }
     return holders;
   };
+  const knownParts = new Map<string, readonly AuthoredRunPart[]>();
+  const partsOf: AuthoredLocations['partsOf'] = (key, runIndex) => {
+    const source = sourceOfKey(key);
+    const story = storyOf(source);
+    if (!story) return [];
+    const { runs } = placeOf(source);
+    const parts: AuthoredRunPart[] = [];
+    for (let at = placeIndex(runs, runIndex, Infinity), to = Infinity; at >= 0; at -= 1) {
+      const [run, offset, place] = runs[at]!;
+      const from = run === runIndex ? offset : 0;
+      const paragraph = place && { ...story, path: place[0] };
+      const authored = paragraph ? publicRunIndex(paragraph, place[1] + runIndex - run) : undefined;
+      if (paragraph && authored !== undefined) {
+        parts.push({ key: sourceKey(paragraph), runIndex: authored, from, to });
+      }
+      if (from === 0) break;
+      to = from;
+    }
+    return parts.reverse();
+  };
   return {
     locate,
     locatePath(source) {
       const depth = blockDepth(source);
       const paragraph = { ...source, path: source.path.slice(0, depth) };
-      if (final.blocks.resolve(paragraph).type === 'table') return locateInTable(source);
+      const block = final.blocks.find(paragraph);
+      if (!block) {
+        // Content of a text box that is no block (a bookmark between its
+        // paragraphs): its path counts the box's elements.
+        const story = renumberedStories.has(storyKey(source)) ? undefined : storyOf(source);
+        return story && Object.freeze({ ...story, path: source.path });
+      }
+      if (block.type === 'table') return locateInTable(source);
       if (depth === source.path.length) return locate(source)?.source;
       const place = locate(paragraph, source.path[depth]);
       return place?.runIndex === undefined ? place?.source
         : { ...place.source, path: Object.freeze([...place.source.path, place.runIndex]) };
     },
     partsOf(key, runIndex) {
-      const source = sourceOfKey(key);
-      const story = storyOf(source);
-      if (!story) return [];
-      const { runs } = placeOf(source);
-      const parts: AuthoredRunPart[] = [];
-      for (let at = placeIndex(runs, runIndex, Infinity), to = Infinity; at >= 0; at -= 1) {
-        const [run, offset, place] = runs[at]!;
-        const from = run === runIndex ? offset : 0;
-        const paragraph = place && { ...story, path: place[0] };
-        const authored = paragraph ? publicRunIndex(paragraph, place[1] + runIndex - run) : undefined;
-        if (paragraph && authored !== undefined) {
-          parts.unshift({ key: sourceKey(paragraph), runIndex: authored, from, to });
-        }
-        if (from === 0) break;
-        to = from;
-      }
-      return parts;
+      // Asked for by every fragment of the run.
+      const run = `${key} ${runIndex}`;
+      const known = knownParts.get(run) ?? partsOf(key, runIndex);
+      knownParts.set(run, known);
+      return known;
     },
     endedParagraphs(completed) {
       const known = holdersOf();

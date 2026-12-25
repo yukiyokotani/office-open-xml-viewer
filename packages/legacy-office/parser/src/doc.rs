@@ -125,14 +125,11 @@ pub(crate) fn direct_model(
         if let Ok(final_view) = final_view {
             // Whether a document has such a deletion is known only once it has
             // been read, and only then does its model name its sources.
-            let named = with_acquired_doc(cfb, |mut facts| {
+            result = with_acquired_doc(cfb, |mut facts| {
                 facts.formatting.names_sources = true;
                 direct_model::build(facts, max_model_bytes)
-            });
-            if let Ok(named) = named {
-                result = named;
-                result.final_view = Some(Box::new(final_view.document));
-            }
+            })?;
+            result.final_view = Some(Box::new(final_view.document));
         }
     }
     Ok(result)
