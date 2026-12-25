@@ -881,7 +881,7 @@ function renderQuadrant(
     const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
     if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
     if (cf.hideValue) {
-      paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH, cellHorizontalAlignment(cell, xf, unfitted));
+      paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH, cellIconPad(cf.iconSet, font.size, cs), xf, true);
       continue;
     }
 
@@ -906,8 +906,8 @@ function renderQuadrant(
     // The icon of an icon set is painted and its width reserved as in the
     // main loop, so neither the icon nor the text changes when the anchor
     // scrolls out of view.
-    paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH);
-    const iconW = cellIconPad(cf.iconSet, cW, cH);
+    const iconW = cellIconPad(cf.iconSet, font.size, cs);
+    paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH, iconW, xf);
     const leftPad = paddingX + indent.left + iconW;
     // The cell less the indent of a right-aligned value: what its text is
     // placed in.
@@ -1303,8 +1303,7 @@ function renderQuadrant(
       const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
       if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
       if (cf.hideValue) {
-        const alignH = cellHorizontalAlignment(cell, xf, unfitted);
-        textTasks.push(() => paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH, alignH));
+        textTasks.push(() => paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH, cellIconPad(cf.iconSet, font.size, cs), xf, true));
         continue;
       }
 
@@ -1331,7 +1330,7 @@ function renderQuadrant(
       const alignV = xf.alignV ?? 'bottom';
       const indent = cellInsets(ctx, xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs), unfitted);
       // IconSet: reserve space on the left for the icon
-      const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
+      const iconPad = cellIconPad(cf.iconSet, font.size, cs);
       const leftPad = paddingX + indent.left + iconPad;
       // The cell less the indent of a right-aligned value: what its text is
       // placed in.
@@ -1558,7 +1557,7 @@ function renderQuadrant(
       };
 
       // Draw icon set icon (before text clip block)
-      paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH);
+      paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH, iconPad, xf);
 
       ctx.save();
       ctx.beginPath();
@@ -2412,7 +2411,7 @@ function virtualizedTextOverflowOverscan(
     const indent = cellInsets(ctx, xf, alignH, cellIndentPx(ctx, worksheet, xf, cs), formatted);
     const cellW = colAxis.sizeOf(col);
     const cellH = rowAxis.sizeOf(row);
-    const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
+    const iconPad = cellIconPad(cf.iconSet, font.size, cs);
     const leftPad = paddingX + indent.left + iconPad;
     const symbolRuns = symbolRichRuns(ctx, paintedCellRuns(cell, false), effectiveFont, cs, cjkFallback, painted);
     const textPx = (symbolRuns
