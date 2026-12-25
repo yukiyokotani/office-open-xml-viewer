@@ -218,7 +218,7 @@ function applyTextSection(text: string, formatCode: string): FormattedCell {
   let section = sections[textIndex];
   if (section === '') return { text: '' };
   const pads = sectionPads(section);
-  if (pads) section = section.replace(START_PAD, '$1').replace(END_PAD, '');
+  if (pads) section = section.replace(START_PAD, '$1').replace(END_PAD, '$1');
   let out = '';
   let i = 0;
   while (i < section.length) {
@@ -248,12 +248,13 @@ function applyTextSection(text: string, formatCode: string): FormattedCell {
 }
 
 const START_PAD = /^((?:\[[^\]]*\])*)_(.)/su;
-const END_PAD = /(?<!\\)_(.)$/su;
+// Read token by token: `_` is no pad inside quotes or after `\`, `_` or `*`.
+const END_PAD = /^((?:"[^"]*"|[\\_*].|[^"\\_*])*?)_(.)$/su;
 
 /** The `_x` pads at the two ends of a format section, if it has any. */
 function sectionPads(section: string): FormattedCell['pads'] {
   const start = START_PAD.exec(section)?.[2];
-  const end = END_PAD.exec(section)?.[1];
+  const end = END_PAD.exec(section)?.[2];
   return start || end ? { start, end } : undefined;
 }
 

@@ -42,6 +42,16 @@ describe('number-format `_x` pads at the cell edge', () => {
     expect(formatted).toEqual({ text: 'Total', pads: { start: '(', end: ')' } });
   });
 
+  it('reads no pad inside quotes', () => {
+    const format = (value: Cell['value'], formatCode: string) => formatCellValueWithColor(
+      { row: 1, col: 1, styleIndex: 1, value } as Cell,
+      { ...styles, numFmts: [{ numFmtId: 164, formatCode }] } as Styles,
+    );
+    expect(format({ type: 'text', text: 'T' }, '@"a_"')).toEqual({ text: 'Ta_' });
+    expect(format({ type: 'number', number: 5 }, '0"a_"')).toEqual({ text: '5a_' });
+    expect(format({ type: 'text', text: 'T' }, '@"a"_)')).toEqual({ text: 'Ta', pads: { end: ')' } });
+  });
+
   it('moves a number by what the pad has beyond the space in its text', () => {
     // `1,234 ` ends 10 - 4 px before where `(1,234)` ends: the digits line up.
     const positive = drawnAt({ type: 'number', number: 1234 }, 1);
