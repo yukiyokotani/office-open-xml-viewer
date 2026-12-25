@@ -70,6 +70,13 @@ table('placeholders 0 / # / . (§18.8.30 p.1786 table)', [
   [1, '0.##', '1.', 'XL'],
   [0, '#.##', '.', 'XL'],
   [1234, '#,##0.##', '1,234.', 'XL'],
+  // `[.]`, written by a reader: the point only before a decimal (LibreOffice PDF).
+  [1, '0.##[.]', '1', 'XL'],
+  [0, '#.##[.]', '', 'XL'],
+  [1.5, '0.##[.]', '1.5', 'XL'],
+  [-2, '#,##0.##[.]" kg"', '-2 kg', 'XL'],
+  [1, '0.##[.]%', '100%', 'XL'],
+  [1, '0.##[.]E+00', '1E+00', 'XL'],
   // 0 shows insignificant zeros: 8.9 under #.00 → 8.90. (§18.8.30 p.1776)
   [8.9, '#.00', '8.90', 'S'],
   // extra integer digits are always shown even with a single placeholder.

@@ -968,6 +968,7 @@ interface LexedSection {
   commaScale: number; // trailing commas after the last integer placeholder
   grouping: boolean;  // a grouping comma inside the integer placeholders
   exp?: { plus: boolean; width: number };
+  barePoint: boolean; // the point shows also where no decimal does
   fraction?: {
     /** Placeholder run for the whole-number part (`#` in `# ?/?`), or '' when
      *  the format is a pure fraction (`?/?` with no leading whole group). */
@@ -1001,6 +1002,7 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
   let inFrac = false;   // past the decimal point
   let exp: LexedSection['exp'];
   let sawSlash = false;
+  let barePoint = true;
   // For fractions: the length of `intSpec` at the most recent gap (a literal
   // between integer placeholders). The numerator run is everything after it, so
   // `# ?/?` splits into whole `#` and numerator `?`.
@@ -1037,6 +1039,8 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
         const rest = inner.slice(1);
         const dash = rest.indexOf('-');
         pushLit(dash >= 0 ? rest.slice(0, dash) : rest);
+      } else if (inner === '.') {
+        barePoint = false;
       }
       i = end < 0 ? body.length : end + 1;
     } else if (ch === '_') {
@@ -1122,7 +1126,7 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
     };
   }
 
-  return { parts, intSpec: intPlaceholders, fracSpec, hasPercent, commaScale, grouping, exp, fraction };
+  return { parts, intSpec: intPlaceholders, fracSpec, hasPercent, commaScale, grouping, exp, fraction, barePoint };
 }
 
 // ── Numeric rendering primitives ────────────────────────────────────────────
@@ -1355,9 +1359,8 @@ function assembleFixed(lex: LexedSection, intText: string, fracText: string, exp
     if (p.kind === 'lit') out += p.text;
     else if (p.kind === 'intph') out += intAssign.get(idx) ?? '';
     else if (p.kind === 'fracph') out += fracAssign.get(idx) ?? '';
-    // The point of the format shows also where no decimal does: Excel's 1
-    // under `0.##` is `1.` (Windows PDF).
-    else if (p.kind === 'dot') out += decimal;
+    // Excel's 1 under `0.##` is `1.` (Windows PDF).
+    else if (p.kind === 'dot') out += lex.barePoint || fracText ? decimal : '';
     else if (p.kind === 'percent') out += '%';
     else if (p.kind === 'exp') out += expText;
   }

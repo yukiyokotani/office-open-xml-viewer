@@ -45,7 +45,9 @@ export interface ParsedFormatSection {
 /** Parse a section's `[...]` modifiers (colour, condition, currency).
  *  Currency `[$sym-LCID]` is left *in* the body (its `$sym` is emitted as a
  *  literal by the tokenizer); only colour and condition brackets are consumed
- *  here. */
+ *  here. So is `[.]`, which no stored code has: a reader writes it into a section
+ *  whose decimal point shows only before a decimal (`0.##[.]`: 1 is `1`, where
+ *  `0.##` gives `1.`). */
 export function parseFormatSection(section: string): ParsedFormatSection {
   let body = '';
   let color: string | undefined;
