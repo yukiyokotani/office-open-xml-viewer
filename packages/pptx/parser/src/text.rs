@@ -1943,7 +1943,12 @@ fn math_run(
         plain_matrices: true,
         ..Default::default()
     };
-    let math = parse_styled_omath(om, settings, &|node| math_look(node, theme));
+    let read = |node: roxmltree::Node<'_, '_>| math_look(node, theme);
+    let math = parse_styled_omath(
+        om,
+        settings,
+        &ooxml_common::math::one_object_size(om, &read),
+    );
     (!math.nodes.is_empty()).then_some(TextRun::Math {
         fallback_text: None,
         nodes: math.nodes,
