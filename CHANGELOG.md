@@ -8,8 +8,8 @@ the corresponding minor release.
 ## 0.92.0 — unreleased
 
 <!-- DRAFT. Covers main up to and including
-cc8e614 (#3021), and the open PR #3031. To extend the section, add the PRs of
-`git log --first-parent cc8e614..main`. The times and memory under Performance
+740efb6 (#3031). To extend the section, add the PRs of
+`git log --first-parent 740efb6..main`. The times and memory under Performance
 were measured at d928c2f3e (#3004) against v0.91.2. The sizes under
 "Download size" must be checked again at the final commit. Before tagging, set
 the date in the heading and remove this comment. -->
