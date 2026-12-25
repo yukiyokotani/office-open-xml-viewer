@@ -1381,6 +1381,9 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     onlyTextualContent: !paragraphHasUnavailableDrawing(paragraph)
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),
+    ...(paragraph.runs.some((run) => run.type === 'image')
+      && paragraph.runs.every((run) => run.type === 'text' || (run.type === 'image' && run.anchor !== true))
+      ? { onlyTextAndPictures: true as const } : {}),
     // WORD_PAGE_BREAK_LINE_OCCUPANCY facts.
     // A picture-bullet marker (§17.9.9/§17.9.20) is not text: unmeasured.
     ...(isMeasuredTextParagraph(paragraph) && paragraph.numbering?.picBulletImagePath === undefined

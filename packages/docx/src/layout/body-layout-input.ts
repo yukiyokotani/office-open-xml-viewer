@@ -170,6 +170,8 @@ export interface BodyParagraphSourceInput {
   readonly inkless?: boolean;
   /** Parser-established text/line-break-only content, including an empty mark; excludes objects. */
   readonly onlyTextualContent?: boolean;
+  /** At least one inline picture and nothing else but text. */
+  readonly onlyTextAndPictures?: true;
   /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph follows a break paragraph
    * and its raw source holds only measured text runs (no break, no section
    * properties), with

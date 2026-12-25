@@ -65,6 +65,11 @@ describe('canonical body layout input', () => {
         ? entry.block.onlyTextualContent
         : undefined,
     )).toEqual([true, false, false, true, true]);
+    expect(bodyLayoutAcquisitionInput(document).sequence.map((entry) =>
+      entry.kind === 'body-block' && entry.block.kind === 'paragraph'
+        ? entry.block.onlyTextAndPictures
+        : undefined,
+    )).toEqual([undefined, true, true, undefined, undefined]);
   });
 
   it('acquires clone-safe parser facts before resolving layout section owners', () => {

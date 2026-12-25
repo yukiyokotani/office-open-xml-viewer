@@ -4698,9 +4698,9 @@ function* paginateBodyPassSteps(
             || spacing.suppressBefore
             || (
               cursor.boundary === null
-              // Windows trr3 C: automatic overflow suppresses before for
-              // empty marks as well as text. Objects remain outside the controls.
-              && (block.inkless === true || block.onlyTextualContent === true)
+              // WORD_AUTOMATIC_PARAGRAPH_TOP_SPACING: the measured contents.
+              && (block.inkless === true || block.onlyTextualContent === true
+                || block.onlyTextAndPictures === true)
               && opensAutomaticFlowRegion(entryIndex)
             )
             || (
