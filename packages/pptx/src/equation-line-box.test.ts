@@ -74,3 +74,36 @@ it('draws the equations of one m:oMathPara on lines that start together', async 
   expect(await lines({ __jc: 'center' })).toEqual([140, 130]);
   expect(await lines({ __jc: 'right' })).toEqual([280, 260]);
 });
+
+it('puts the letter spacing of a text before the equation after it, not at the line end', async () => {
+  // Three glyphs of 10 px with 5 px after each, then 20 px, in 300 px.
+  const runs = [
+    { type: 'text', text: 'abc', fontSize: 20, letterSpacing: 5 },
+    { type: 'math', nodes: [{ kind: 'run', text: 'x', style: 'italic' }], display: false, fontSize: 20 },
+  ];
+  const starts = async (alignment: string) => (await drawEquations({ alignment, runs })).map(([x]) => x);
+  expect(await starts('l')).toEqual([45]);
+  expect(await starts('ctr')).toEqual([(300 - 65) / 2 + 45].map(Math.round));
+  expect(await starts('r')).toEqual([280]);
+});
+
+it('aligns the equation beside a list marker like text, and the later ones as displays', async () => {
+  // Two equations of 20 px, text from 40 px on, the marker at the edge.
+  const run = { type: 'math', nodes: [{ kind: 'run', text: 'x', style: 'italic' }], display: true, fontSize: 20 };
+  const starts = async (alignment: string, jc?: string) => (await drawEquations({
+    alignment, marL: 40 * 12700, indent: -40 * 12700, bullet: { type: 'char', char: '•' },
+    runs: [{ ...run, __jc: jc }, { ...run, nodes: [...run.nodes], __jc: jc, __continues: true }],
+  })).map(([x]) => x);
+  // The later line loses no margin, for the first one starts at the edge.
+  expect(await starts('l')).toEqual([40, 140]);
+  expect(await starts('ctr')).toEqual([160, 140]);
+  expect(await starts('ctr', 'center')).toEqual([160, 140]);
+  expect(await starts('r', 'left')).toEqual([280, 40]);
+  expect(await starts('ctr', 'right')).toEqual([160, 280]);
+});
+
+it('centres an equation like text only for algn="ctr" with m:jc="center"', async () => {
+  const centred = { alignment: 'ctr', marL: 40 * 12700 };
+  const boxes = await drawEquations(centred, { ...centred, __jc: 'centerGroup' }, { ...centred, __jc: 'center' });
+  expect(boxes.map(([x]) => x)).toEqual([120, 120, 160]);
+});

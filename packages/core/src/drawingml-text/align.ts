@@ -27,13 +27,15 @@ export function drawingMlLineX(
  * `margin` is where the line's text starts (`marL` with the first-line indent).
  * PowerPoint takes it off the width once and does not shift the result by it,
  * but keeps the equation out of it (PDF of boxes with margins of 0 and 36 pt).
+ * `start` is where this line's text starts: the later equations of one
+ * `m:oMathPara` start at `marL`, but their width loses the first line's margin.
  */
 export function drawingMlEquationX(
-  justification: string | undefined, width: number, margin: number, equationWidth: number,
+  justification: string | undefined, width: number, margin: number, equationWidth: number, start = margin,
 ): number {
-  if (justification === 'left') return margin;
+  if (justification === 'left') return start;
   const slack = width - margin - equationWidth;
-  return Math.max(margin, justification === 'right' ? slack : slack / 2);
+  return Math.max(start, justification === 'right' ? slack : slack / 2);
 }
 
 /**
