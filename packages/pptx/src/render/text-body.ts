@@ -1498,7 +1498,7 @@ export function renderTextBody(
       const noStopGap = entry.para.defTabSz === 0 ? 0 : ctx.measureText(FONT_SPACE_SENTINEL).width;
       const items = line.segments.map((seg) => {
         if (seg.isTab) return { isTab: true, width: 0 };
-        if (seg.math) return { isTab: false, width: seg.math.width };
+        if (seg.math) return { isTab: false, width: (seg.leadingLetterSpacingPx ?? 0) + seg.math.width };
         ctx.font = seg.font;
         const ls = seg.letterSpacingPx ?? 0;
         return {
@@ -1538,7 +1538,7 @@ export function renderTextBody(
       }
       if (seg.math) {
         hasEquation = true;
-        lineWidth += seg.math.width;
+        lineWidth += (seg.leadingLetterSpacingPx ?? 0) + seg.math.width;
         maxAscent = Math.max(maxAscent, segmentInk(seg, null).ascent);
         mathDescent = Math.max(mathDescent, seg.math.descent);
         continue;
@@ -1613,7 +1613,7 @@ export function renderTextBody(
     // A right-to-left line has it at the right edge too, beside its first glyph.
     const endSpacing = alignment !== 'l' && !hasTab
       && !(sourceLineEnds && (paraNeedsBidi || isLastLine || hangingSpace === 0))
-      ? (baseRtl ? line.segments : [...line.segments].reverse()).find((seg) => seg.text.trim())?.letterSpacingPx ?? 0 : 0;
+      ? (baseRtl ? line.segments : [...line.segments].reverse()).find((seg) => seg.math || seg.text.trim())?.letterSpacingPx ?? 0 : 0;
     // An rtl line that is not stretched stays at its leading, right edge.
     const alignedRight = alignment === 'r' || (baseRtl && alignment !== 'l' && alignment !== 'ctr');
     // Tab stops are absolute from the leading text-inset edge; paragraph
@@ -1662,11 +1662,7 @@ export function renderTextBody(
       : null;
     const visualBoundarySpacing = (previousLi: number, currentLi: number): number => {
       if (Math.abs(previousLi - currentLi) !== 1) return 0;
-      const before = line.segments[Math.min(previousLi, currentLi)];
       const after = line.segments[Math.max(previousLi, currentLi)];
-      if (
-        before.isTab || before.math || after.isTab || after.math
-      ) return 0;
       // `after` owns the logical boundary metadata. Place that advance between
       // the two segments in VISUAL order, even when bidi reverses them.
       return after.leadingLetterSpacingPx ?? 0;

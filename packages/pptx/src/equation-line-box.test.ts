@@ -74,3 +74,15 @@ it('draws the equations of one m:oMathPara on lines that start together', async 
   expect(await lines({ __jc: 'center' })).toEqual([140, 130]);
   expect(await lines({ __jc: 'right' })).toEqual([280, 260]);
 });
+
+it('puts the letter spacing of a text before the equation after it, not at the line end', async () => {
+  // Three glyphs of 10 px with 5 px after each, then 20 px, in 300 px.
+  const runs = [
+    { type: 'text', text: 'abc', fontSize: 20, letterSpacing: 5 },
+    { type: 'math', nodes: [{ kind: 'run', text: 'x', style: 'italic' }], display: false, fontSize: 20 },
+  ];
+  const starts = async (alignment: string) => (await drawEquations({ alignment, runs })).map(([x]) => x);
+  expect(await starts('l')).toEqual([45]);
+  expect(await starts('ctr')).toEqual([(300 - 65) / 2 + 45].map(Math.round));
+  expect(await starts('r')).toEqual([280]);
+});
