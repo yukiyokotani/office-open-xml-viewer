@@ -127,27 +127,39 @@ pub fn load_chart_user_shapes_xml(
 /// Whether a switch (`CT_Boolean` element) that a classic chart omits is on.
 ///
 /// ECMA-376 gives the omitted element no default, only the omitted `val` (on).
-/// Office takes the element as on, too, except in a file whose `<AppVersion>`
-/// (ECMA-376 Part 1 §22.2) is below 14: Office 2007 left out what was off. Excel
-/// PDFs of one set of controls are the same for the versions 14, 15 and 16, for
-/// a file of LibreOffice (which states 15), and without the version or the part;
-/// those of version 12 and of openpyxl (which states 3.1) differ from them and
-/// not from each other, so the version decides and not the name of the
-/// application. Word and PowerPoint controls of 12 and 16 agree.
+/// Office takes the element as on, too, except in a file that states one of its
+/// own applications and a version below 13 (`<Application>`, `<AppVersion>`,
+/// ECMA-376 Part 1 §22.2): Office 2007 left out what was off. The same decides
+/// the automatic axis lines and title sizes.
+///
+/// Evidence: PDFs of Excel, Word and PowerPoint for one set of charts under 46
+/// texts of docProps/app.xml. All pages of a host are one of two pictures. Off
+/// are "Microsoft Excel" 3.1 and 12, and at 12 "Microsoft Macintosh Excel",
+/// "Microsoft Office Word", "Microsoft Macintosh Word" and the two of
+/// PowerPoint, also in a file of another host. On are the same names from 13,
+/// 14, 15 and 16 on or without a version, and at any version, 3.1 and 12
+/// included, "Microsoft Excel Compatible / Openpyxl 3.1.5", LibreOffice, a free
+/// text, "microsoft excel", an empty or no name, and a file without the part.
 pub fn omitted_chart_switches(read_part: impl FnOnce(&str) -> Option<String>) -> bool {
     let Some(app_xml) = read_part("docProps/app.xml") else {
         return true;
     };
-    let version = crate::depth::parse_guarded(&app_xml).ok().and_then(|doc| {
-        crate::xml_node::child(doc.root_element(), "AppVersion")?
-            .text()?
-            .trim()
-            .split('.')
-            .next()?
-            .parse::<u32>()
-            .ok()
-    });
-    version.is_none_or(|version| version >= 14)
+    let Ok(doc) = crate::depth::parse_guarded(&app_xml) else {
+        return true;
+    };
+    let text = |name| crate::xml_node::child(doc.root_element(), name)?.text();
+    let of_office = text("Application")
+        .and_then(|name| name.trim().strip_prefix("Microsoft "))
+        .is_some_and(|name| {
+            let name = name
+                .strip_prefix("Office ")
+                .or_else(|| name.strip_prefix("Macintosh "))
+                .unwrap_or(name);
+            matches!(name, "Excel" | "Word" | "PowerPoint")
+        });
+    let version = text("AppVersion")
+        .and_then(|version| version.trim().split('.').next()?.parse::<u32>().ok());
+    !of_office || version.is_none_or(|version| version >= 13)
 }
 
 #[cfg(test)]
@@ -293,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn omitted_switches_are_off_only_below_version_14() {
+    fn omitted_switches_are_off_only_in_files_of_office_2007() {
         let read = |app_xml: Option<&str>| {
             omitted_chart_switches(|part| {
                 assert_eq!(part, "docProps/app.xml");
@@ -305,17 +317,36 @@ mod tests {
                 r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">{inner}</Properties>"#
             )
         };
-        for (version, on) in [
-            ("12.0000", false),
-            ("3.1", false),
-            ("14.0300", true),
-            ("16.0300", true),
-            ("", true),
+        let lo = "LibreOffice/24.8.4.2$MacOSX_X86_64 LibreOffice_project/bb3cfa12";
+        let openpyxl = "Microsoft Excel Compatible / Openpyxl 3.1.5";
+        for (application, version, on) in [
+            ("Microsoft Excel", "3.1", false),
+            ("Microsoft Excel", "12.0000", false),
+            ("Microsoft Macintosh Excel", "12.0000", false),
+            ("Microsoft Office Word", "12.0000", false),
+            ("Microsoft Macintosh PowerPoint", "12.0000", false),
+            ("Microsoft Excel", "13.0000", true),
+            ("Microsoft Excel", "14.0300", true),
+            ("Microsoft Excel", "16.0300", true),
+            ("Microsoft Excel", "", true),
+            ("Microsoft Office Word", "14.0000", true),
+            (openpyxl, "3.1", true),
+            (openpyxl, "12.0000", true),
+            (openpyxl, "16.0300", true),
+            (lo, "15.0000", true),
+            (lo, "12.0000", true),
+            ("Report Writer", "3.1", true),
+            ("Report Writer", "12.0000", true),
+            ("microsoft excel", "12.0000", true),
+            ("", "12.0000", true),
         ] {
-            let app = app(&format!("<AppVersion>{version}</AppVersion>"));
-            assert_eq!(read(Some(&app)), on, "{version:?}");
+            let app = app(&format!(
+                "<Application>{application}</Application><AppVersion>{version}</AppVersion>"
+            ));
+            assert_eq!(read(Some(&app)), on, "{application:?} {version:?}");
         }
         assert!(read(Some(&app("<Application>Apache POI</Application>"))));
+        assert!(read(Some(&app("<AppVersion>12.0000</AppVersion>"))));
         assert!(read(Some("<broken")));
         assert!(read(None));
     }
