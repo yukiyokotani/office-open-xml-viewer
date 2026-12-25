@@ -571,22 +571,13 @@ export function libreOfficeProportionalLineAdmittedExtentPt(
   return Math.min(admittedBlockExtentPt, Math.max(admissionExtentPt, availableBlockExtentPt - reservePt));
 }
 
-/** {@link LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT} and
- * {@link WORD_AUTO_MULTIPLE_LINE_PAGE_FIT}: the part of a fragment's
- * retained space after that remains inside a flow charge shorter than its
- * advance. The space after follows the last line's extra space, so the region
- * bottom (margin or footnote area) cuts it first: content-owned bounds keep
- * the hanging line, and a following paragraph's spacing collapse cannot rewind
- * the cursor into that line. Fragments without an admitted overhang keep their
- * whole retained space after. */
-export function libreOfficeProportionalLineRetainedSpaceAfterPt(
-  fragment: ParagraphLayout,
-  chargePt: number,
-  pageBottomIsNoteFree: boolean,
-): number {
+/** The part of a fragment's retained space after that remains inside a flow
+ * charge shorter than its advance. The space after follows the last line, so
+ * the region bottom (margin or footnote area) cuts it first: a line that hangs
+ * over the bottom keeps its bounds, and the spacing collapse or contextual
+ * spacing of the next paragraph cannot rewind the cursor into the last line. */
+export function regionRetainedSpaceAfterPt(fragment: ParagraphLayout, chargePt: number): number {
   const afterPt = fragment.spacing.afterPt;
-  const overhangPt = terminalPageEdgeOverhangPt(fragment, pageBottomIsNoteFree);
-  if (!(overhangPt > 0)) return afterPt;
   return Math.max(0, Math.min(afterPt, afterPt - (fragment.advancePt - chargePt)));
 }
 

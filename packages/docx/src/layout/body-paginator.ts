@@ -160,7 +160,7 @@ import {
   sectionContentFirstAppearancePageIndices,
 } from './section-page-identity.js';
 import {
-  libreOfficeProportionalLineRetainedSpaceAfterPt,
+  regionRetainedSpaceAfterPt,
   wordFinalParagraphAdmissionExtentPt,
   wordGridLineAdmissionExtentPt,
   wordVerticalRlFinalLineAdmissionExtentPt,
@@ -4692,7 +4692,7 @@ function* paginateBodyPassSteps(
       // paragraph collapses its spacing against the text before the frames
       // (WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH).
       // Space after left inside the last fragment's flow charge, when the
-      // region bottom cut part of it (LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT).
+      // region bottom cut part of it.
       let cutSpaceAfterPt = 0;
       // WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL: the paragraph's last accepted
       // line starts its region and keeps a crossing float, so the page ends
@@ -5534,9 +5534,7 @@ function* paginateBodyPassSteps(
           pendingFrameRun = null;
         }
         const chargePt = Math.min(selected.admittedBlockExtentPt, location.availableBounds.heightPt);
-        const retainedSpaceAfterPt = libreOfficeProportionalLineRetainedSpaceAfterPt(
-          selected.fragment, chargePt, noteFreeBodyBottom && selected.additionalReservePt === 0,
-        );
+        const retainedSpaceAfterPt = regionRetainedSpaceAfterPt(selected.fragment, chargePt);
         cutSpaceAfterPt = selected.fragment.spacing.afterPt - retainedSpaceAfterPt;
         state = acceptPageNode(
           state,
