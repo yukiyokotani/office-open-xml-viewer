@@ -117,6 +117,22 @@ describe('VML horizontal rule (Part 4 §19.1.2 o:hr)', () => {
     expect(placed!.xPt).toBeCloseTo(LEFT_PT + COLUMN_PT / 4, 6);
   });
 
+  it('gives the line of a rule 2.5 pt above and below it, and at least the line of its font when alone', () => {
+    const page = layout(paragraph(text('Before') + rule('') + text('After'))
+      + paragraph(rule('', 'width:0;height:20pt')) + paragraph(rule('')) + paragraph(text('x'))
+      + paragraph(rule('')).replace('w:line="240" w:lineRule="auto"', 'w:line="200" w:lineRule="atLeast"'));
+    const [mixed, tall, alone, font, atLeast] = bodyParagraphs(page);
+    expect(mixed!.lines[1]!.advancePt).toBeCloseTo(8, 6);
+    expect(rules(mixed!)[0]!.yPt - mixed!.lines[1]!.bounds.yPt).toBeCloseTo(2.5, 6);
+    expect(tall!.lines[0]!.advancePt).toBeCloseTo(25, 6);
+    const single = font!.lines[0]!.advancePt;
+    expect(single).toBeGreaterThan(8);
+    expect(alone!.lines[0]!.advancePt).toBeCloseTo(single, 6);
+    // The rule stands at the bottom of the line.
+    expect(rules(alone!)[0]!.yPt - alone!.lines[0]!.bounds.yPt).toBeCloseTo(single - 5.5, 6);
+    expect(atLeast!.lines[0]!.advancePt).toBeCloseTo(10, 6);
+  });
+
   it('takes o:hrpct less the paragraph indents and aligns in a box that the first-line indent moves (I1, I2, I4)', () => {
     const page = layout([
       paragraph(rule('o:hrpct="500" o:hralign="right"'), '<w:ind w:firstLine="720"/>'),

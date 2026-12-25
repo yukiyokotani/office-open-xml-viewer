@@ -145,8 +145,22 @@ export const WORD_VML_HORIZONTAL_RULE_LINE = defineCompatibilityRule({
     version: '16.0',
     platform: 'Windows',
   },
-  description: 'A VML horizontal rule (Part 4 §19.1.2 o:hr) on an inline pict shape stands on a line of its own: text before and after it in the same paragraph moves to separate lines. Its percentage length (WORD_VML_HORIZONTAL_RULE_PERCENT) is taken of the page width without margins less the paragraph\'s left and right indents, also inside a table cell, which a longer rule overflows: it is painted outside the cell content clip. o:hralign (ST_HrAlign §19.2.3.16, default left) places the rule in a box as wide as the paragraph between its indents that starts where its line starts: the first-line indent moves the box and does not narrow it, and w:jc does not move the rule. Evidence: Windows PDF export of synthetic controls on A4 with 72pt margins (451.3pt text width): a 50% centred rule between two words gives three lines and x=184.8, w=225.6; firstLine 36pt, 50% right gives x=333.7, w=225.6 (36pt past the margin); left 72pt hanging 36pt, 50% right gives x=297.7, w=189.6; text, a 50% centred rule and text under that hanging indent give three lines with the rule centred in 144..523.3pt; left and right 72pt with 100% give x=144, w=307.3; jc=left with hralign=center is centred and jc=right with hralign=left starts at 72pt; in a 200pt cell 100% is 451.3pt from the cell start and 25% right is 112.8pt ending at the cell edge; in a 100pt cell 50% is 225.6pt. The height of a rule-only line between text lines (about 8.2pt for a 3pt rule) is not covered.',
+  description: 'A VML horizontal rule (Part 4 §19.1.2 o:hr) on an inline pict shape stands on a line of its own: text before and after it in the same paragraph moves to separate lines. Its percentage length (WORD_VML_HORIZONTAL_RULE_PERCENT) is taken of the page width without margins less the paragraph\'s left and right indents, also inside a table cell, which a longer rule overflows: it is painted outside the cell content clip. o:hralign (ST_HrAlign §19.2.3.16, default left) places the rule in a box as wide as the paragraph between its indents that starts where its line starts: the first-line indent moves the box and does not narrow it, and w:jc does not move the rule. Evidence: Windows PDF export of synthetic controls on A4 with 72pt margins (451.3pt text width): a 50% centred rule between two words gives three lines and x=184.8, w=225.6; firstLine 36pt, 50% right gives x=333.7, w=225.6 (36pt past the margin); left 72pt hanging 36pt, 50% right gives x=297.7, w=189.6; text, a 50% centred rule and text under that hanging indent give three lines with the rule centred in 144..523.3pt; left and right 72pt with 100% give x=144, w=307.3; jc=left with hralign=center is centred and jc=right with hralign=left starts at 72pt; in a 200pt cell 100% is 451.3pt from the cell start and 25% right is 112.8pt ending at the cell edge; in a 100pt cell 50% is 225.6pt. The height of its line is WORD_VML_HORIZONTAL_RULE_LINE_BOX.',
 });
+
+export const WORD_VML_HORIZONTAL_RULE_LINE_BOX = defineCompatibilityRule({
+  id: 'word-vml-horizontal-rule-line-box',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'No specification gives the line of a VML horizontal rule (Part 4 §19.1.2 o:hr). In Windows Word the rule is an inline object 2.5pt higher above and below than the rule, without a descent; 2.5pt is a measured constant of Word, the same for rules of 0.75, 1.5, 3 and 6pt and run fonts of 6, 10 and 20pt. Controls (mode 15, paragraphs of the rule alone, seven line spacings): an automatic line is at least the multiple of the single line of the font of the run that holds the rule, whatever the paragraph mark, with the object at the bottom of the single line and the rest below it; an atLeast line does not count the font and has the object at its bottom; an exact line has the bottom of the object on the baseline that an exact line gives an inline object. Beside text of its paragraph the line of the rule is the object alone (8.2pt for a 3pt rule, #2579 controls).',
+});
+/** {@link WORD_VML_HORIZONTAL_RULE_LINE_BOX}: the room above and below a rule, pt. */
+export const WORD_VML_HORIZONTAL_RULE_GAP_PT = 2.5;
 
 export const WORD_NOTE_NUMBER_FORMAT_DEFAULTS = defineCompatibilityRule({
   id: 'word-note-number-format-defaults',
