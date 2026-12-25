@@ -339,6 +339,13 @@ describe('mathToMathML', () => {
     expect(lines([first, italic('+d', { __break: 0 })], false)).not.toContain('mtable');
   });
 
+  it('starts a line of a display equation at a line break', () => {
+    const nodes = [italic('x=1'), { kind: 'run', text: '\u2028', style: 'roman' }, italic('y')] as MathNode[];
+    expect(mathToMathML(nodes, true).split('<mtr>')).toHaveLength(3);
+    expect(mathToMathML(nodes, true)).toContain('<mtr><mtd><mi>y</mi></mtd></mtr>');
+    expect(mathToMathML(nodes, false)).toContain('<mn>1</mn><mi>y</mi>');
+  });
+
   it('states the size and colour of single runs and controls', () => {
     const ml = wire({
       kind: 'group', __size: 0.75, __color: 'currentColor',

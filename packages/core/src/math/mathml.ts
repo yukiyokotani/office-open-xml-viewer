@@ -25,6 +25,9 @@ type InternalArray = Extract<MathNode, { kind: 'array' }>
 type InternalDelimiter = Extract<MathNode, { kind: 'delimiter' }>
   & Readonly<{ __sep?: string; __fixed?: boolean }>;
 
+/** The run that stands for a line break (`w:br`). */
+const LINE_BREAK = '\u2028';
+
 function lookAttributes({ __size, __color }: MathLook): string {
   const color = __color && /^[\da-f]{6}/i.test(__color) ? `#${__color}` : __color;
   return (__size === undefined ? '' : ` mathsize="${__size}em"`)
@@ -85,6 +88,7 @@ function runToMathML(node: InternalMathRun): string {
   const mv = variant(node.style, node.__script);
   const look = lookAttributes(node);
   const mvAttr = (mv ? ` mathvariant="${mv}"` : '') + look;
+  if (text === LINE_BREAK) return '';
   // MathML collapses spaces; Word keeps every space in m:t whatever xml:space
   // says ([MS-OI29500] §22.1.2.116).
   if (node.__nor) return `<mtext${mv ? '' : ' mathvariant="italic"'}${mvAttr}>${esc(text.replaceAll(' ', '\u00A0'))}</mtext>`;
@@ -344,9 +348,10 @@ function delimiterToMathML(node: InternalDelimiter): string {
   return `<mrow>${fence(node.begChar)}${inner}${fence(node.endChar)}</mrow>`;
 }
 
-/** The line break before a node. Office ignores one that does not stand before
+/** The line break before a node. A line break run always is one; Office ignores one that does not stand before
  *  an operator ([MS-OI29500] §22.1.2.15). */
 function breakBefore(node: MathNode): number | undefined {
+  if (node.kind === 'run' && node.text === LINE_BREAK) return 0;
   return node.kind === 'run' && OPERATOR.test(node.text[0] ?? '') ? (node as InternalMathRun).__break : undefined;
 }
 

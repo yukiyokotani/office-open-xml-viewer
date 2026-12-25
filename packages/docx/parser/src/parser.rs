@@ -10547,9 +10547,20 @@ fn parse_para_content(
                     .and_then(|jc| {
                         attr_ns(&jc, math::TRANSITIONAL, math::STRICT, "val").map(|s| s.to_string())
                     });
+                // Word parts the lines of a display with w:br at the end of an
+                // m:oMath. They are one group, so they are one equation here.
+                let lines = child.descendants().any(|n| {
+                    n.tag_name().name() == "br"
+                        && n.parent().is_some_and(|run| {
+                            ooxml_common::ns::is_m_ns(run.tag_name().namespace())
+                        })
+                });
+                if lines {
+                    runs.extend(math_run(child, base_run, style_map, true, para_jc.clone()));
+                }
                 for om in child
                     .children()
-                    .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
+                    .filter(|n| !lines && n.is_element() && n.tag_name().name() == "oMath")
                 {
                     runs.extend(math_run(om, base_run, style_map, true, para_jc.clone()));
                 }
@@ -24887,6 +24898,19 @@ mod math_jc_tests {
         assert!(display("OMOM"));
         assert!(display(r#"<w:ins w:id="2" w:author="A">OM</w:ins>"#));
         assert!(!display(r#"<w:hyperlink w:anchor="a">OM</w:hyperlink>"#));
+    }
+
+    #[test]
+    fn a_display_with_line_breaks_is_one_equation() {
+        let maths = |end: &str| {
+            let p = parse_p(&format!(
+                r#"<m:oMathPara><m:oMath><m:r><m:t>x</m:t></m:r>{end}</m:oMath><m:oMath><m:r><m:t>y</m:t></m:r></m:oMath></m:oMathPara>"#
+            ));
+            let math = |r: &&DocRun| matches!(r, DocRun::Math { display: true, .. });
+            p.runs.iter().filter(math).count()
+        };
+        assert_eq!(maths("<m:r><w:br/></m:r>"), 1);
+        assert_eq!(maths(""), 2);
     }
 
     #[test]

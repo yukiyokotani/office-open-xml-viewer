@@ -530,8 +530,13 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
         let start = out.len();
         match child.tag_name().name() {
             "r" => {
-                let text = run_text(child);
-                if !text.is_empty() {
+                for (line, text) in run_text(child).split(LINE_BREAK).enumerate() {
+                    if line > 0 {
+                        out.push(symbol(LINE_BREAK));
+                    }
+                    if text.is_empty() {
+                        continue;
+                    }
                     let nor = mchild(child, "rPr").is_some_and(|pr| on_off(pr, "nor", false));
                     // §22.1.2.74: m:nor turns the math style off, not the host's.
                     let style = match context.looks.filter(|_| nor).map(|l| (l.read)(child)) {
@@ -545,7 +550,7 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                         None => run_style(child),
                     };
                     out.push(MathNode::Run {
-                        text,
+                        text: text.to_string(),
                         style,
                         script: run_script(child),
                         nor,
@@ -859,6 +864,7 @@ pub fn nodes_to_text(nodes: &[MathNode]) -> String {
     let mut s = String::new();
     for n in nodes {
         match n {
+            MathNode::Run { text, .. } if text == LINE_BREAK => s.push(' '),
             MathNode::Run { text, .. } => s.push_str(text),
             MathNode::Fraction { num, den, .. } => {
                 s.push_str(&nodes_to_text(num));
@@ -1154,13 +1160,19 @@ fn nodes_in(parent: Node, name: &str, context: Context) -> Vec<MathNode> {
     }
 }
 
-/// Concatenate all `m:t` text under a math run.
+/// The text of the run that stands for a `w:br` in an equation. Word starts a
+/// new line of the equation there (its PDF).
+const LINE_BREAK: &str = "\u{2028}";
+
+/// Concatenate all `m:t` text under a math run, with its line breaks.
 fn run_text(r: Node) -> String {
     let mut s = String::new();
-    for t in r
-        .children()
-        .filter(|n| n.is_element() && n.tag_name().name() == "t")
-    {
+    for t in r.children().filter(|n| n.is_element()) {
+        match t.tag_name().name() {
+            "br" => s.push_str(LINE_BREAK),
+            "t" => {}
+            _ => continue,
+        }
         for tn in t.children() {
             if let Some(txt) = tn.text() {
                 s.push_str(txt);
@@ -1499,6 +1511,19 @@ mod tests {
         }
         assert!(m(r#"<m:baseJc m:val="top"/>"#).contains(r#""line":1"#));
         assert!(m(r#"<m:baseJc m:val="bottom"/>"#).contains(r#""line":-1"#));
+    }
+
+    #[test]
+    fn a_line_break_parts_the_runs() {
+        let nodes = parse(&format!(
+            r#"<m:oMath xmlns:m="{M}" xmlns:w="w"><m:r><m:t>x</m:t><w:br/></m:r><m:r><m:t>y</m:t></m:r></m:oMath>"#
+        ));
+        let json = serde_json::to_string(&nodes).unwrap();
+        assert!(
+            json.contains(r#""text":"x""#) && json.contains("\u{2028}"),
+            "{json}"
+        );
+        assert_eq!(nodes_to_text(&nodes), "x y");
     }
 
     #[test]
