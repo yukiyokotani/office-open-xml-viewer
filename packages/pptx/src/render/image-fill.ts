@@ -52,10 +52,9 @@ export function pixelTransform(blip: BlipHostOrientation & {
   readonly dpi?: number;
 }, host: BlipHostOrientation = blip): import('@silurus/ooxml-core').Duotone | BlipPixelEffects | undefined {
   if (!blip.blipEffects?.length) return blip.duotone ?? undefined;
-  // §20.1.8.58: a tile's physical size is set by the fill DPI, not by the
-  // containing shape, so a tiled chain samples the source at that DPI, without
-  // one at the picture's own (hosts then pass no shape extent, see
-  // tiledEffectExtent).
+  // §20.1.8.58: a tile's physical size is set by its DPI, not by the containing
+  // shape, so a tiled chain samples the source at that DPI (hosts then pass no
+  // shape extent, see tiledEffectExtent).
   const tiledEmuPerPixel = blip.tile && blip.dpi ? EMU_PER_INCH / blip.dpi : undefined;
   return { effects: blip.blipEffects, duotone: blip.duotone ?? null,
     // §20.1.8.14: effects belong to the image-fill brush. If its
@@ -66,7 +65,7 @@ export function pixelTransform(blip: BlipHostOrientation & {
 }
 
 /** Physical extent passed to the shared effect loader: none for a tiled
- * effect chain (sampled at the fill DPI, see pixelTransform), else the frame. */
+ * effect chain (sampled at the tile's DPI, see pixelTransform), else the frame. */
 export function tiledEffectExtent(
   fill: { readonly tile?: unknown; readonly blipEffects?: readonly unknown[] | null },
   widthPt: number, heightPt: number,
@@ -207,17 +206,18 @@ function tileGrid(
 /**
  * Paint a tiled blip background (ECMA-376 §20.1.8.58 CT_TileInfoProperties).
  *
- * The blip repeats at its native pixel size (interpreted at its authored DPI)
+ * The blip repeats at its native pixel size (interpreted at its own DPI)
  * scaled by sx/sy and the slide `scale`. The repeating cell is one tile; where
  * `flip` mirrors alternate tiles it is the 2×2 block, so a plain `repeat`
  * pattern reproduces the mirror cadence. `algn` registers the grid against a box corner/edge and
  * tx/ty add a further EMU offset. The whole pattern is phase-shifted via a
  * `DOMMatrix` translate on the pattern transform.
  *
- * The caller has already clipped to the fill box and set globalAlpha. `dpi` is
- * `blipFill@dpi`: absent or zero uses the DPI in the blip (§20.1.8.14;
- * PowerPoint's PDF repeats a 128 px picture of 75 DPI every 122.88 pt), and a
- * picture that states none is taken at 96. `coverage` can extend beyond this
+ * The caller has already clipped to the fill box and set globalAlpha. `dpi`
+ * replaces the DPI in the blip where the PPT or ODP reader states one; a
+ * PresentationML fill has none (see `parse_blip_fill`: PowerPoint repeats a
+ * 128 px picture of 75 DPI every 122.88 pt whatever `blipFill@dpi` says). A
+ * picture that states no resolution is taken at 96. `coverage` can extend beyond this
  * alignment box when the caller counter-rotates the brush; expanding coverage
  * must not shift the tile registration or phase. With `owner`, the document's
  * picture cache keeps the prepared cell for the next paint.
@@ -254,9 +254,9 @@ export function paintTiledBackground(
   // extent: the picture then repeats at its natural size. A source rectangle
   // without extent has nothing to repeat.
   const tileScale = (value: number | undefined | null) => value != null && value > 0 ? value : 1;
-  const authored = intrinsicSize?.frame ? 96 : dpi;
-  const tileW = source.width * EMU_PER_INCH / (authored || intrinsicSize?.resolution?.dpiX || 96) * tileScale(tile.sx) * scale;
-  const tileH = source.height * EMU_PER_INCH / (authored || intrinsicSize?.resolution?.dpiY || 96) * tileScale(tile.sy) * scale;
+  const stated = intrinsicSize?.frame ? 96 : dpi;
+  const tileW = source.width * EMU_PER_INCH / (stated || intrinsicSize?.resolution?.dpiX || 96) * tileScale(tile.sx) * scale;
+  const tileH = source.height * EMU_PER_INCH / (stated || intrinsicSize?.resolution?.dpiY || 96) * tileScale(tile.sy) * scale;
   if (![tileW, tileH].every(Number.isFinite)) {
     throw new OoxmlError('unsupported-image-effect', 'Unrepresentable picture tile size');
   }
