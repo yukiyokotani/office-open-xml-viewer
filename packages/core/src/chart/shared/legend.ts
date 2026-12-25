@@ -255,7 +255,9 @@ export function classicPointLegendMarker(
   const seriesVisible = seriesLegendMarkerIsVisible(
     family, scatterStyle, series, radarStyle,
   );
-  const symbol = effectiveMarkerSymbol(series, point, 'circle', seriesVisible);
+  const symbol = effectiveMarkerSymbol(
+    series, point, series.automaticMarkerSymbol ?? 'circle', seriesVisible,
+  );
   if (symbol === 'none') return null;
 
   const fallback = chartColor(sourceSeriesIndex, series).replace(/^#/, '');

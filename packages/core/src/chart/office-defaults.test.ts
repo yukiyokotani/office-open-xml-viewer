@@ -102,3 +102,18 @@ describe('treemap banner', () => {
     expect(label.y).toBeCloseTo(banner.y + banner.h / 2, 5);
   });
 });
+
+describe('legend key of an automatic scatter marker', () => {
+  it('shows the symbol of the plot', () => {
+    const glyphs = (automaticMarkerSymbol: string) => {
+      const rec = record();
+      renderChart(rec.ctx, model({
+        scatterStyle: 'lineMarker', showLegend: true,
+        series: [series({ values: [1, 2], categories: ['1', '2'], showMarker: true, automaticMarkerSymbol })],
+      }), RECT, 1);
+      return rec.paths.filter(path => path.closed && path.points === 3).length;
+    };
+    // Two triangles in the plot and one in the legend.
+    expect(glyphs('triangle') - glyphs('circle')).toBe(3);
+  });
+});
