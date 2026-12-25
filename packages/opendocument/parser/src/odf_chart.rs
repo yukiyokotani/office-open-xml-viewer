@@ -608,6 +608,16 @@ impl Reader<'_> {
         }
     }
 
+    /// The paint of a series or a point. A series drawn as a line takes its
+    /// fill colour where it names no stroke colour, as in LibreOffice.
+    fn series_paint(&self, chain: &[&Style], line_drawn: bool) -> Paint {
+        let mut paint = self.paint(chain);
+        if line_drawn && !paint.line_hidden && get(chain, "graphic:svg:stroke-color").is_none() {
+            paint.line = paint.fill.clone().or(paint.line);
+        }
+        paint
+    }
+
     /// The text of a title-like element (`text:p` children).
     fn text(node: roxmltree::Node<'_, '_>) -> Result<String, String> {
         crate::odf_text::collapsed_paragraph_text(node)
@@ -1246,6 +1256,8 @@ impl Reader<'_> {
                     }
                 }
                 ("y", true) => {
+                    let (title, title_font) = title.unzip();
+                    let title_font = title_font.unwrap_or_default();
                     model.secondary_val_axis = Some(SecondaryValueAxis {
                         hidden: !visible,
                         major_tick_mark: major_tick,
@@ -1255,7 +1267,12 @@ impl Reader<'_> {
                         min: number("minimum"),
                         max: number("maximum"),
                         major_unit: number("interval-major"),
-                        title: title.map(|(t, _)| t),
+                        title,
+                        title_font_size_hpt: title_font.size,
+                        title_font_bold: title_font.bold,
+                        title_font_italic: title_font.italic,
+                        title_font_color: title_font.color,
+                        title_font_face: title_font.face,
                         font_color: font.color,
                         font_size_hpt: font.size,
                         font_bold: font.bold,
@@ -1398,7 +1415,7 @@ impl Reader<'_> {
                         text.strip_prefix('"')
                             .and_then(|text| text.strip_suffix('"'))
                             .unwrap_or(text)
-                            .to_string()
+                            .replace("\"\"", "\"")
                     })
                     .or(table_label)
                     .unwrap_or_else(|| format!("Series{}", index + 1)),
@@ -1431,9 +1448,9 @@ impl Reader<'_> {
                 _ => (None, None),
             };
             let chain = self.chain(node);
-            let paint = self.paint(&chain);
             let line_drawn = matches!(kind, "line" | "scatter")
                 || kind == "radar" && series_class != "filled-radar";
+            let paint = self.series_paint(&chain, line_drawn);
             let palette = DEFAULT_COLORS[index % DEFAULT_COLORS.len()].to_string();
             let mut series = ChartSeries {
                 name,
@@ -1596,7 +1613,7 @@ impl Reader<'_> {
                 let chain = self.chain(point);
                 let point_offset = pie_offset(&chain).unwrap_or(offset);
                 let color = point.attribute((NS_CHART, "style-name")).and_then(|_| {
-                    let p = self.paint(&chain);
+                    let p = self.series_paint(&chain, line_drawn);
                     if line_drawn {
                         p.line.or(p.fill)
                     } else {
@@ -1632,7 +1649,14 @@ impl Reader<'_> {
             if !error_bars.is_empty() {
                 series.err_bars = Some(error_bars);
             }
-            // Regression curves (§11.16) as trendlines.
+            // Regression curves (§11.16) as trendlines. LibreOffice ends an
+            // extended one at the plot and keeps the categories; the shared
+            // renderer would add categories for it.
+            let room = match (kind, model.cat_axis_cross_between.as_str()) {
+                ("scatter", _) => f64::INFINITY,
+                (_, "between") => 0.5,
+                _ => 0.0,
+            };
             let trendlines: Vec<ChartTrendline> = node
                 .children()
                 .filter(|n| xml::is(*n, NS_CHART, "regression-curve"))
@@ -1661,6 +1685,7 @@ impl Reader<'_> {
                             &format!("chart:loext:regression-extrapolate-{side}"),
                         )
                         .and_then(|v| v.parse::<f64>().ok())
+                        .map(|periods| periods.min(room))
                     };
                     let count = |name: &str| {
                         get(&chain, &format!("chart:chart:regression-{name}"))
@@ -2380,9 +2405,41 @@ mod tests {
 
     #[test]
     fn a_series_name_without_a_cell_is_read() {
-        let series = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3" loext:label-string="&quot;Monthly Revenue&quot;"/>"##;
+        let series = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3" loext:label-string="&quot;Monthly &quot;&quot;Net&quot;&quot; Revenue&quot;"/>"##;
         let model = plotted(r##"chart:class="chart:bar""##, "", series, "");
-        assert_eq!(model.series[0].name, "Monthly Revenue");
+        assert_eq!(model.series[0].name, "Monthly \"Net\" Revenue");
+    }
+
+    /// LibreOffice draws the lines of such series and points in their fill
+    /// colour, and black where they have none.
+    #[test]
+    fn a_line_without_a_stroke_colour_takes_the_fill_colour() {
+        let styles = r##"<style:style style:name="f" style:family="chart"><style:graphic-properties draw:stroke="solid" draw:fill-color="#ff0000"/></style:style><style:style style:name="n" style:family="chart"><style:graphic-properties draw:stroke="solid"/></style:style>"##;
+        let series = r##"<chart:series chart:style-name="f" chart:values-cell-range-address="local-table.B2:.B3"><chart:data-point chart:style-name="f"/></chart:series><chart:series chart:style-name="n" chart:values-cell-range-address="local-table.B2:.B3"/>"##;
+        for (class, first) in [("line", "FF0000"), ("radar", "FF0000"), ("bar", "000000")] {
+            let class = format!(r##"chart:class="chart:{class}""##);
+            let model = plotted(&class, "", series, styles);
+            assert_eq!(model.series[0].color.as_deref(), Some("FF0000"));
+            assert_eq!(model.series[0].line_color.as_deref(), Some(first));
+            let points = model.series[0].data_point_colors.as_ref().unwrap();
+            assert_eq!(points[0].as_deref(), Some("FF0000"));
+            assert_eq!(model.series[1].line_color.as_deref(), Some("000000"));
+        }
+    }
+
+    #[test]
+    fn the_title_of_a_second_axis_keeps_its_font() {
+        let styles = r##"<style:style style:name="t" style:family="chart"><style:text-properties fo:font-size="9pt" fo:font-style="italic" fo:color="#ff0000" fo:font-family="F"/></style:style>"##;
+        let axes = r##"<chart:axis chart:dimension="y"/><chart:axis chart:dimension="y"><chart:title chart:style-name="t"><text:p>T</text:p></chart:title></chart:axis>"##;
+        let class = r##"chart:class="chart:bar""##;
+        let model = plotted(class, "", &format!("{axes}{SALES}"), styles);
+        let axis = model.secondary_val_axis.unwrap();
+        assert_eq!(axis.title.as_deref(), Some("T"));
+        assert_eq!(axis.title_font_size_hpt, Some(900));
+        assert_eq!(axis.title_font_bold, Some(false));
+        assert_eq!(axis.title_font_italic, Some(true));
+        assert_eq!(axis.title_font_color.as_deref(), Some("FF0000"));
+        assert_eq!(axis.title_font_face.as_deref(), Some("F"));
     }
 
     /// What LibreOffice leaves out: a white chart area, a black line, a
@@ -2606,11 +2663,14 @@ mod tests {
                 .remove(0)
                 .trend_lines
         };
+        // The line keeps to the half category beside the last bar.
+        assert_eq!(read("chart:scatter").unwrap()[0].forward, Some(1.0));
+        assert_eq!(read("chart:line").unwrap()[0].forward, Some(0.0));
         let line = read("chart:bar").unwrap().remove(0);
         assert_eq!(line.line_color.as_deref(), Some("FF0000"));
         assert_eq!(line.line_width_emu, Some(12_700));
         assert_eq!((line.disp_eq, line.disp_r_sqr), (Some(true), None));
-        assert_eq!(line.forward, Some(1.0));
+        assert_eq!(line.forward, Some(0.5));
         assert!(read("chart:bubble").is_none());
     }
 
