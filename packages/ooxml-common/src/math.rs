@@ -308,11 +308,12 @@ pub struct MathSettings {
     pub integral_limits_over: bool,
     /// §22.1.2.71 `m:naryLim` is `subSup`.
     pub nary_limits_beside: bool,
-    /// Whether `m:brk` (§22.1.2.15) starts a new line. In PowerPoint it does. In
-    /// Word an equation that fits on one line stays on it, whatever run,
+    /// A DrawingML host. There a matrix ignores the alignment and gap of its
+    /// columns (`m:mcJc`, `m:cGpRule`, `m:cGp`; not `m:baseJc`), and `m:brk`
+    /// (§22.1.2.15) starts a new line, as in PowerPoint's PDF. In Word an equation that fits on one line stays on it, whatever run,
     /// operator or `m:alnAt` the break has (Windows PDFs of both); an operator
     /// emulator box never breaks.
-    pub manual_breaks: bool,
+    pub drawing_ml: bool,
 }
 
 impl MathSettings {
@@ -326,7 +327,7 @@ impl MathSettings {
             small_fractions: on_off(pr, "smallFrac", false),
             integral_limits_over: mval(pr, "intLim").as_deref() == Some("undOvr"),
             nary_limits_beside: mval(pr, "naryLim").as_deref() == Some("subSup"),
-            manual_breaks: false,
+            drawing_ml: false,
         }
     }
 
@@ -549,7 +550,7 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                         script: run_script(child),
                         nor,
                         line_break: mchild(child, "rPr")
-                            .filter(|_| context.settings.manual_breaks)
+                            .filter(|_| context.settings.drawing_ml)
                             .and_then(line_break),
                         look: context.look(child),
                     });
@@ -988,10 +989,11 @@ fn parse_matrix(el: Node, context: Context) -> MathNode {
         rows.push(cells);
     }
     let pr = mchild(el, "mPr");
+    let own = pr.filter(|_| !context.settings.drawing_ml);
     // §22.1.2.64: one m:mc describes `m:count` adjacent columns; without it a
     // column is centred.
     let mut columns: Vec<String> = Vec::new();
-    for mc in pr
+    for mc in own
         .and_then(|pr| mchild(pr, "mcs"))
         .into_iter()
         .flat_map(|mcs| mcs.children().filter(|n| n.tag_name().name() == "mc"))
@@ -1012,7 +1014,7 @@ fn parse_matrix(el: Node, context: Context) -> MathNode {
         }
     }
     let gap = |name: &str| {
-        pr.and_then(|pr| mval(pr, name))
+        own.and_then(|pr| mval(pr, name))
             .and_then(|v| v.parse::<f64>().ok())
             .filter(|v| *v >= 0.0)
             .unwrap_or(0.0)
@@ -1500,6 +1502,24 @@ mod tests {
     }
 
     #[test]
+    fn a_drawingml_matrix_keeps_only_its_place_on_the_line() {
+        let xml = format!(
+            r#"<m:oMath xmlns:m="{M}"><m:m><m:mPr><m:baseJc m:val="top"/><m:cGpRule m:val="2"/><m:mcs><m:mc><m:mcPr><m:mcJc m:val="left"/></m:mcPr></m:mc></m:mcs></m:mPr></m:m></m:oMath>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let settings = MathSettings {
+            drawing_ml: true,
+            ..Default::default()
+        };
+        let math = parse_styled_omath(doc.root_element(), settings, &|_| MathLook::default());
+        let json = serde_json::to_string(&math.nodes).unwrap();
+        assert!(
+            json.ends_with(r#""__format":{"gap":1.0,"line":1}}]"#),
+            "{json}"
+        );
+    }
+
+    #[test]
     fn manual_breaks_reach_the_wire_where_the_host_follows_them() {
         let r = |brk: &str, manual_breaks: bool| {
             let xml = format!(
@@ -1508,7 +1528,7 @@ mod tests {
             let doc = roxmltree::Document::parse(&xml).unwrap();
             let settings = MathSettings {
                 display: true,
-                manual_breaks,
+                drawing_ml: manual_breaks,
                 ..Default::default()
             };
             let math = parse_styled_omath(doc.root_element(), settings, &|_| MathLook::default());

@@ -906,7 +906,7 @@ fn math_run_shape(
 ) -> Option<ShapeTextRun> {
     let settings = MathSettings {
         display,
-        manual_breaks: true,
+        drawing_ml: true,
         ..Default::default()
     };
     // The `a:rPr` in `m:ctrlPr` is not read: whether Excel draws an object's
