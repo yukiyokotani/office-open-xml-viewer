@@ -1054,13 +1054,14 @@ fn push_note_mark(
             .direct_shown_text_run(style, table_style, fc, piece.prm, &story.prcs)?
             .ok_or_else(|| unsupported("Word note mark without character properties"))?,
     };
+    // The mark keeps the script position and size of its own character
+    // properties; the note reference styles write sprmCIss. Word prints a mark
+    // whose style only raises it (sprmCHpsPos) at its full size.
     if custom {
         // A sprmCSymbol mark resolves its glyph into the run; that glyph is
         // the following literal mark's text, never the host's. The host keeps
         // the mark's effective (symbol) face as its metric-only face.
         run.text.clear();
-    } else {
-        run.vert_align = Some("super".to_string());
     }
     run.note_ref = Some(docx_model::NoteRef {
         kind: kind.tag().to_string(),
@@ -1076,8 +1077,8 @@ fn push_note_mark(
 }
 
 /// The number of a note the reader numbers itself (`notes::note_numbers`), as
-/// superscript text with the properties of the automatic number character it
-/// replaces. Hidden text displays nothing.
+/// text with the properties of the automatic number character it replaces.
+/// Hidden text displays nothing.
 #[allow(clippy::too_many_arguments)]
 fn push_note_text(
     paragraph: &mut docx_model::DocParagraph,
@@ -1107,7 +1108,6 @@ fn push_note_text(
     };
     // A sprmCSymbol glyph belongs to a custom mark, never to a number.
     run.text.clear();
-    run.vert_align = Some("super".to_string());
     budget.text(&mut paragraph.runs, &mut run, mark)
 }
 

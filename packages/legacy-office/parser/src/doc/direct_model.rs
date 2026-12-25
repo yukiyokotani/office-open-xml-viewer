@@ -2064,6 +2064,11 @@ mod tests {
     }
 
     pub(super) fn passive_special_source(source: &[u8]) -> Vec<u8> {
+        special_source_with_chpx(source, &[])
+    }
+
+    /// Every character special (sprmCFSpec) with the properties `chpx`.
+    pub(super) fn special_source_with_chpx(source: &[u8], chpx: &[u8]) -> Vec<u8> {
         let cfb = CompoundFile::open(source).unwrap();
         let mut word = cfb.stream("WordDocument").unwrap();
         let table = cfb.stream("0Table").unwrap();
@@ -2071,7 +2076,9 @@ mod tests {
         let page_number = u32::from_le_bytes(table[bte + 8..bte + 12].try_into().unwrap()) as usize;
         let page = &mut word[page_number * 512..(page_number + 1) * 512];
         page[8] = 32;
-        page[64..68].copy_from_slice(&[3, 0x55, 0x08, 1]);
+        let chpx = [&[0x55, 0x08, 1], chpx].concat();
+        page[64] = chpx.len() as u8;
+        page[65..65 + chpx.len()].copy_from_slice(&chpx);
         build_scoped_cfb(&[("WordDocument", word), ("0Table", table)])
     }
 
