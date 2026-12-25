@@ -1777,8 +1777,8 @@ mod tests {
     #[test]
     fn a_path_view_without_extent_on_one_axis_keeps_the_other_scale() {
         for (view, path, end) in [
-            ("1000 0", "M 0 0 L 1000 0 F N", (360_000.0, 0.0)),
-            ("0 1000", "M 0 0 L 0 1000 F N", (0.0, 360_000.0)),
+            ("50000 0", "M 0 0 L 50000 0 F N", (360_000.0, 0.0)),
+            ("0 50000", "M 0 0 L 0 50000 F N", (0.0, 360_000.0)),
         ] {
             let xml = format!(
                 r#"<draw:enhanced-geometry {NS} svg:viewBox="0 0 0 0" drawooo:sub-view-size="{view}" draw:enhanced-path="{path}"/>"#

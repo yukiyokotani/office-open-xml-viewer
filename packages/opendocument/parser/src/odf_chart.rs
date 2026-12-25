@@ -2410,6 +2410,42 @@ mod tests {
         assert_eq!(model.title_font_bold, Some(true));
     }
 
+    #[test]
+    fn filled_series_without_a_line_style_are_outlined_in_black() {
+        let read = |class: &str, properties: &str| {
+            let styles = format!(
+                r##"<style:style style:name="S" style:family="chart"><style:graphic-properties {properties}/></style:style>"##
+            );
+            let series = SALES.replace("<chart:series", r##"<chart:series chart:style-name="S""##);
+            let class = format!(r##"chart:class="chart:{class}""##);
+            plotted(&class, "", &series, &styles).series[0]
+                .line_color
+                .clone()
+        };
+        for class in ["bar", "circle", "area"] {
+            assert_eq!(read(class, "").as_deref(), Some("000000"), "{class}");
+            assert_eq!(read(class, r##"draw:stroke="none""##), None, "{class}");
+        }
+        let blue = r##"draw:stroke="solid" svg:stroke-color="#0000ff""##;
+        assert_eq!(read("bar", blue).as_deref(), Some("0000FF"));
+        assert_eq!(read("line", ""), None);
+        assert_eq!(read("bubble", ""), None);
+    }
+
+    #[test]
+    fn an_axis_title_takes_the_font_of_its_span() {
+        let styles = r##"<style:style style:name="t" style:family="chart"><style:text-properties fo:font-size="9pt"/></style:style><style:style style:name="s" style:family="text"><style:text-properties fo:font-size="20pt"/></style:style>"##;
+        let axis = r##"<chart:axis chart:dimension="x"><chart:title chart:style-name="t"><text:p><text:span text:style-name="s">T</text:span></text:p></chart:title></chart:axis>"##;
+        let model = plotted(
+            r##"chart:class="chart:bar""##,
+            "",
+            &format!("{axis}{SALES}"),
+            styles,
+        );
+        assert_eq!(model.cat_axis_title_font_size_hpt, Some(2000));
+        assert_eq!(model.cat_axis_title_font_bold, Some(false));
+    }
+
     /// `chart:deep`: LibreOffice draws the bars of the series behind each
     /// other; stacked bars and flat charts have no such place.
     #[test]
