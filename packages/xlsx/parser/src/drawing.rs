@@ -872,8 +872,8 @@ fn parse_custom_paths(
 /// Sakkal Majalla) design line — the common Japanese encoding sets Meiryo on
 /// `<a:ea>` while leaving `<a:latin>` default. Per-glyph font switching is
 /// still not modeled (a larger change); only the line-box floor uses ea/cs.
-/// One equation run or control character: Excel puts its size (hundredths of a
-/// point) and colour on the `a:rPr` inside `m:r` and `m:ctrlPr`.
+/// One equation run: Excel puts its size (hundredths of a point) and colour on
+/// the `a:rPr` inside `m:r`.
 fn math_look_shape(node: roxmltree::Node, theme_colors: &[String]) -> MathLook {
     let properties = |n: &roxmltree::Node| n.is_element() && n.tag_name().name() == "rPr";
     MathLook {
@@ -897,7 +897,17 @@ fn math_run_shape(
     display: bool,
     theme_colors: &[String],
 ) -> Option<ShapeTextRun> {
-    let math = parse_styled_omath(om, &|node| math_look_shape(node, theme_colors));
+    // The `a:rPr` in `m:ctrlPr` is not read: whether Excel draws an object's
+    // characters with it has not been compared with Excel. They take the look
+    // of the first run.
+    let first = om
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "r");
+    let math = parse_styled_omath(om, &|node| {
+        let run = Some(node).filter(|n| n.tag_name().name() == "r");
+        run.or(first)
+            .map_or_else(MathLook::default, |run| math_look_shape(run, theme_colors))
+    });
     (!math.nodes.is_empty()).then_some(ShapeTextRun::Math {
         nodes: math.nodes,
         display,
@@ -2701,6 +2711,24 @@ mod math_tests {
         assert_eq!(run["nodes"][0]["__color"], "#7030A0");
         assert_eq!(run["nodes"][1]["__size"], 2.0);
         assert_eq!(run["nodes"][1]["__color"], "currentColor");
+    }
+
+    /// The characters of an object follow the runs, not `m:ctrlPr`.
+    #[test]
+    fn control_properties_leave_the_equation_in_the_look_of_its_runs() {
+        let xml = format!(
+            r#"<xdr:txBody {NS}><a:p><a14:m><m:oMath><m:f>
+              <m:fPr><m:ctrlPr><a:rPr sz="900"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr></m:ctrlPr></m:fPr>
+              <m:num><m:r><a:rPr sz="1200"><a:solidFill><a:srgbClr val="7030A0"/></a:solidFill></a:rPr><m:t>x</m:t></m:r></m:num>
+              <m:den/>
+            </m:f></m:oMath></a14:m></a:p></xdr:txBody>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let run = serde_json::to_value(&text.paragraphs[0].runs[0]).unwrap();
+        assert_eq!(run["fontSize"], 12.0);
+        assert_eq!(run["color"], "#7030A0");
+        assert_eq!(run["nodes"][0]["kind"], "fraction");
     }
 
     /// Text + break + math coexist in one paragraph; the run order is preserved

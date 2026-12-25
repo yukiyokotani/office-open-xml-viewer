@@ -24703,6 +24703,24 @@ mod math_jc_tests {
         assert!(nodes.ends_with(r#""__size":0.5}]"#), "{nodes}");
     }
 
+    #[test]
+    fn omath_objects_without_control_properties_take_the_paragraph_size() {
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:d><m:e><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x</m:t></m:r></m:e></m:d></m:oMath>"#,
+        );
+        assert_eq!(size, 20.0);
+        assert!(nodes.contains(r#""__size":1.0"#), "{nodes}");
+        assert!(nodes.ends_with(r#""__size":0.5}]"#), "{nodes}");
+        // A size of zero is none.
+        let (_, zero) = first_math(
+            r#"<m:oMath><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x</m:t></m:r><m:r><w:rPr><w:sz w:val="0"/></w:rPr><m:t>y</m:t></m:r></m:oMath>"#,
+        );
+        assert!(!zero.contains("__size"), "{zero}");
+        let (_, plain) =
+            first_math(r#"<m:oMath><m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:oMath>"#);
+        assert!(!plain.contains("__size"), "{plain}");
+    }
+
     // ECMA-376 §17.13.6.2 — a `<w:bookmarkStart w:name>` at the head of a
     // paragraph is collected as an internal-link destination name.
     #[test]

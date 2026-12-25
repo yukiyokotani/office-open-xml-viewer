@@ -279,7 +279,7 @@ pub fn parse_styled_omath(el: Node, read: LookReader) -> StyledMath {
         .filter_map(|n| match n.tag_name().name() {
             "r" => Some((true, read(n))),
             "ctrlPr" => Some((false, read(n))),
-            _ => None,
+            _ => (is_object(n) && control(n).is_none()).then(|| (false, read(n))),
         })
         .collect();
     let first_size = |run: bool| {
@@ -296,7 +296,7 @@ pub fn parse_styled_omath(el: Node, read: LookReader) -> StyledMath {
         base_size: size.filter(|base| {
             looks
                 .iter()
-                .any(|(_, look)| look.size.is_some_and(|size| size != *base))
+                .any(|(_, look)| look.size.is_some_and(|size| size > 0.0 && size != *base))
         }),
         mixed_color,
     };
@@ -337,7 +337,9 @@ impl Context<'_> {
         };
         let own = (looks.read)(node);
         MathLook {
-            size: looks.base_size.map(|base| own.size.unwrap_or(base) / base),
+            size: looks
+                .base_size
+                .map(|base| own.size.filter(|size| *size > 0.0).unwrap_or(base) / base),
             color: looks
                 .mixed_color
                 .then(|| own.color.unwrap_or_else(|| "currentColor".to_string())),
@@ -561,11 +563,9 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
             _ => out.extend(parse_omath_nodes_d(child, context)),
         }
         // The object's own characters take the look of its control properties.
-        let control = child
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name().ends_with("Pr"))
-            .find_map(|pr| mchild(pr, "ctrlPr"));
-        if let Some(look) = control.map(|control| context.look(control)) {
+        // Without any, Word takes the look of plain text in the paragraph.
+        if is_object(child) {
+            let look = context.look(control(child).unwrap_or(child));
             if look != MathLook::default() {
                 let items = out.split_off(start);
                 out.push(MathNode::Group { items, look });
@@ -573,6 +573,41 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
         }
     }
     out
+}
+
+/// Whether an element draws or places characters of its own (§22.1.2).
+fn is_object(n: Node) -> bool {
+    crate::ns::is_m_ns(n.tag_name().namespace())
+        && matches!(
+            n.tag_name().name(),
+            "acc"
+                | "bar"
+                | "box"
+                | "borderBox"
+                | "d"
+                | "eqArr"
+                | "f"
+                | "func"
+                | "groupChr"
+                | "limLow"
+                | "limUpp"
+                | "m"
+                | "nary"
+                | "phant"
+                | "rad"
+                | "sPre"
+                | "sSub"
+                | "sSubSup"
+                | "sSup"
+        )
+}
+
+/// The control character properties of an object (§22.1.2.23).
+fn control<'a, 'input>(object: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    object
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name().ends_with("Pr"))
+        .find_map(|pr| mchild(pr, "ctrlPr"))
 }
 
 fn group(items: Vec<MathNode>) -> MathNode {
@@ -826,7 +861,7 @@ fn run_text(r: Node) -> String {
 fn run_style(r: Node) -> String {
     let rpr = mchild(r, "rPr");
     if let Some(rpr) = rpr {
-        if mchild(rpr, "nor").is_some() {
+        if on_off(rpr, "nor", false) {
             return "roman".to_string();
         }
         match mval(rpr, "sty").as_deref() {
@@ -970,7 +1005,8 @@ mod tests {
             "{nor}"
         );
         assert!(
-            !json(r#"<m:r><m:rPr><m:nor m:val="0"/></m:rPr><m:t>x</m:t></m:r>"#).contains("__nor")
+            json(r#"<m:r><m:rPr><m:nor m:val="0"/></m:rPr><m:t>x</m:t></m:r>"#)
+                .ends_with(r#""text":"x","style":"italic"}]"#)
         );
     }
 
