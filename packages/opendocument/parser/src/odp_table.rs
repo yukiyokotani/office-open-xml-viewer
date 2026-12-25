@@ -76,13 +76,14 @@ pub fn table<'a>(
     let mut rows = Vec::with_capacity(row_count);
     let mut cells_total = 0usize;
     // Row heights per source row (a repeated row is one node).
-    let mut row_heights: HashMap<roxmltree::NodeId, f64> = HashMap::new();
+    let mut row_heights: HashMap<roxmltree::NodeId, (f64, bool)> = HashMap::new();
+    let mut optimal_rows = Vec::with_capacity(row_count);
     for (r, row) in rows_nodes.iter().enumerate() {
         // Each expanded row is traversed (cells, then spans): charged by its
         // markup, comments and text included.
         payload.step(1 + row.range().len() / 32)?;
-        let height = match row_heights.get(&row.id()) {
-            Some(height) => *height,
+        let (height, optimal) = match row_heights.get(&row.id()) {
+            Some(entry) => *entry,
             None => {
                 let row_props = row
                     .attribute((NS_TABLE, "style-name"))
@@ -101,10 +102,12 @@ pub fn table<'a>(
                     .or_else(|| rp.get(NS_STYLE, "min-row-height"))
                     .and_then(length_emu)
                     .unwrap_or(0.0);
-                row_heights.insert(row.id(), height);
-                height
+                let optimal = rp.get(NS_STYLE, "use-optimal-row-height") == Some("true");
+                row_heights.insert(row.id(), (height, optimal));
+                (height, optimal)
             }
         };
+        optimal_rows.push(optimal);
         let default_cell = row.attribute((NS_TABLE, "default-cell-style-name"));
         let mut cells = Vec::new();
         let mut c = 0usize;
@@ -257,7 +260,10 @@ pub fn table<'a>(
         }
     }
     // Columns without widths share the frame width; rows without heights
-    // share the remaining height.
+    // share the remaining height, except those that ask for the optimal one
+    // (Part 3 §20.394 style:use-optimal-row-height; LibreOffice writes them
+    // with height 0): they stay 0, which the renderer replaces with the
+    // height of the row's content.
     let ncols = rows
         .iter()
         .map(|r| r.cells.len())
@@ -279,10 +285,11 @@ pub fn table<'a>(
     let known_h: i64 = rows
         .iter()
         .fold(0i64, |sum, r| sum.saturating_add(r.height));
-    let unknown_h = rows.iter().filter(|r| r.height == 0).count() as i64;
+    let shares = |(r, optimal): &(&mut TableRow, &bool)| r.height == 0 && !**optimal;
+    let unknown_h = rows.iter_mut().zip(&optimal_rows).filter(shares).count() as i64;
     if unknown_h > 0 {
         let share = ((placed.h.round() as i64).saturating_sub(known_h).max(0)) / unknown_h;
-        for r in rows.iter_mut().filter(|r| r.height == 0) {
+        for (r, _) in rows.iter_mut().zip(&optimal_rows).filter(shares) {
             r.height = share;
         }
     }

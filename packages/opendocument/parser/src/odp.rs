@@ -2438,6 +2438,30 @@ mod tests {
         );
     }
 
+    /// Rows that ask for their optimal height keep no share of the frame:
+    /// the renderer gives a row of height 0 the height of its content.
+    #[test]
+    fn rows_of_optimal_height_take_no_share_of_the_frame() {
+        let automatic = r#"<style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="0cm" style:use-optimal-row-height="true"/></style:style>"#;
+        let row = |style: &str| {
+            format!(
+                r#"<table:table-row{style}><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row>"#
+            )
+        };
+        let optimal = row(r#" table:style-name="ro1""#);
+        let body = format!(
+            r#"<draw:frame svg:width="10cm" svg:height="5cm"><table:table><table:table-column/>{optimal}{optimal}{}</table:table></draw:frame>"#,
+            row("")
+        );
+        let deck = deck("", "", automatic, &page(&body)).unwrap();
+        let slide0 = model(&deck, 0);
+        let SlideElement::Table(table) = &slide0.elements[0] else {
+            panic!();
+        };
+        let heights: Vec<_> = table.rows.iter().map(|row| row.height).collect();
+        assert_eq!(heights, [0, 0, 1_800_000]);
+    }
+
     /// `drawooo:display="none"` on an object or a group, on the slide and on
     /// its master page.
     #[test]
