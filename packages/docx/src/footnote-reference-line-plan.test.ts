@@ -431,21 +431,21 @@ it('does not treat a carried line-free paragraph as an incoming note tail', () =
   expect(carried[0]!.story.blocks.map(block => block.kind === 'paragraph' ? block.lines.length : -1)).toEqual([0]);
 });
 
-it('leaves a one-line after-only note on the unchanged no-head fallback (N03)', () => {
+it('moves the last line with a one-line note that has no room below the space after (N03)', () => {
   // N03: 106 + 256 + band 10 + one note line = 382 > 380, 376 fits, but the
   // charged head capacity (18) cannot hold band + one real line (20), so no
-  // head exists to continue. That fallback is unchanged and pending an owner
-  // decision; Word 16.113.3 moved P25 and the note to page 2 instead. The
-  // case pins only that no separator-only or empty head is committed.
+  // head exists to continue. Word 16.113.3 moves P25 and the note to page 2
+  // (WORD_SPACE_AFTER_ABOVE_FOOTNOTES), and page 1 carries no note area.
   const f = { ...paragraph(lines('F', 10)), spaceAfter: 6 } as DocParagraph;
   const document = withExactSeparator(model([f, referenceClosing(lines('P', 25), 6)],
     [[paragraph(lines('N', 1))]]), 10);
   document.section.pageHeight = 400;
   const layout = render(document);
   expect(pages(layout)).toEqual([
-    { body: [lines('F', 10).join(''), lines('P', 25).join('') + '1'], notes: ['N01'] },
+    { body: [lines('F', 10).join(''), lines('P', 25).slice(0, 24).join('')], notes: [] },
+    { body: ['P251'], notes: ['N01'] },
   ]);
-  expect(notesOnPage(layout.pages[0]!)[0]!.flowBounds.heightPt).toBe(20);
+  expect(notesOnPage(layout.pages[1]!)[0]!.flowBounds.heightPt).toBe(20);
 });
 
 /** One row of one cell without margins or borders. */

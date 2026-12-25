@@ -1692,9 +1692,10 @@ function sizedParagraph(text: string, fontSize: number, noteId?: string): DocPar
   return result;
 }
 
-/** A long note continues from page 1 while a later body line on that page
- * references a short second note that still fits beneath it. */
-function mixedNoteLayout(notice: unknown, options: Readonly<{ fillers?: number; longPt?: number }> = {}) {
+/** A two-line paragraph under widow control: its first line references a long
+ * note, which continues from page 1, its second line a short note that still
+ * fits beneath it. A line without a reference follows. */
+function mixedNoteLayout(notice: unknown) {
   const model = {
     section: {
       pageWidth: 200, pageHeight: 100,
@@ -1703,14 +1704,16 @@ function mixedNoteLayout(notice: unknown, options: Readonly<{ fillers?: number; 
       evenAndOddHeaders: false, sectionStart: 'nextPage', columns: null,
     },
     body: [
-      sizedParagraph('a', 4, '7'),
-      ...Array.from({ length: options.fillers ?? 0 }, () => sizedParagraph('b', 4)),
-      sizedParagraph('c', 4, '8'),
+      { ...sizedParagraph('a', 4), widowControl: true, runs: [
+        ...sizedParagraph('a', 4, '7').runs, { type: 'break', breakType: 'line' },
+        ...sizedParagraph('b', 4, '8').runs,
+      ] },
+      sizedParagraph('c', 4),
     ],
     headers: { default: null, first: null, even: null },
     footers: { default: null, first: null, even: null },
     footnotes: [
-      { id: '7', content: Array.from({ length: 30 }, (_, index) => sizedParagraph(`long-${index};`, options.longPt ?? 20)) },
+      { id: '7', content: Array.from({ length: 30 }, (_, index) => sizedParagraph(`long-${index};`, 20)) },
       { id: '8', content: [sizedParagraph('short;', 4)] },
     ],
     endnotes: [], fontFamilyClasses: {},
@@ -1725,6 +1728,11 @@ function mixedNoteLayout(notice: unknown, options: Readonly<{ fillers?: number; 
     measureContext: sizedMeasureContext(), allowFootnoteContinuation: true,
   }) };
 }
+
+const bodyTextByPage = (layout: ReturnType<typeof layoutDocument>) => layout.pages.map((page) =>
+  page.layers.body.flatMap((block) => block.kind === 'paragraph'
+    ? block.lines.flatMap((line) => line.placements.flatMap((placement) =>
+      placement.kind === 'text' && /[a-z]/.test(placement.text) ? [placement.text] : [])) : []).join(''));
 
 describe('reserved note separator consumer', () => {
   const stories = (separator: unknown) => ({
@@ -2023,6 +2031,9 @@ describe('reserved note separator consumer', () => {
     const layout = layoutDocument(model, services(), { currentDateMs: 0 });
     const pages = notes(layout);
     const first = pages[0]!;
+    // The split note ends the text of page 1 (WORD_SPLIT_FOOTNOTE_ENDS_TEXT);
+    // the following line is kept once, on the page where the note ends.
+    expect(bodyTextByPage(layout)).toEqual(['ab', ...pages.slice(2).map(() => ''), 'c']);
     // Both references stay on page 1, in reference order.
     expect(first.map((note) => note.source.storyInstance)).toEqual(['7', '8']);
     const [continuing, later] = first as [NoteLayout, NoteLayout];
@@ -2260,6 +2271,9 @@ describe('multiple pending footnote continuations', () => {
     const layout = layoutDocument(model, services(), { currentDateMs: 0 });
     const pages = layout.pages.map((page) => page.layers.notes
       .filter((node): node is NoteLayout => node.kind === 'note'));
+    // The line after the references has no room beside the notes' last part.
+    expect(bodyTextByPage(layout)).toEqual(['ab', ...pages.slice(2).map(() => ''), 'c']);
+    expect(pages.pop()).toEqual([]);
     // Both notes start with their references before their cursors are pending.
     expect(pages[0]!.map((note) => note.source.storyInstance)).toEqual(['7', '8']);
     for (const [id, prefix] of [['7', 'long'], ['8', 'second']]) {
