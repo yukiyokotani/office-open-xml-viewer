@@ -324,6 +324,8 @@ describe('a zero without a 0 placeholder', () => {
     expect(formatChartValWithCode(0, accounting, false, undefined, 'en-US').trim()).toBe('-');
     expect(formatChartValWithCode(1, accounting, false, undefined, 'en-US').trim()).toBe('1.0');
     expect(formatChartValWithCode(0, '#,###', false, undefined, 'en-US')).toBe('');
+    // A cell keeps the zero of a mantissa too.
+    expect(formatChartValWithCode(0, '#E+0', false, undefined, 'en-US')).toBe('0E+0');
     expect(formatChartValWithCode(1234, '#,###', false, undefined, 'en-US')).toBe('1,234');
   });
 });
