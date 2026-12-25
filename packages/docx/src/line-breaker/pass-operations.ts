@@ -244,12 +244,8 @@ export interface PassOperationState extends LineBreakerPassInput {
 /** WORD_LATIN_INTERWORD_XAVG_FLOOR: a line with `piece` may still narrow its
  * spaces. Every gap has its own floor, so faces, sizes, spacing and scale may
  * differ; East Asian text puts the line under WORD_COMPRESSED_SPACE_LINE_FIT. */
-export function latinSpacePieceEligible(
-  piece: LayoutTextSeg,
-  characterGrid: PassOperationState['characterGrid'],
-): boolean {
-  return piece.script !== 'eastAsia' &&
-    (characterGrid?.type !== 'linesAndChars' || piece.widthBalanceGridDeltaFactor === 0.5);
+export function latinSpacePieceEligible(piece: LayoutTextSeg): boolean {
+  return piece.script !== 'eastAsia';
 }
 
 /** The line's last item, anchor characters and mark metrics aside: they have
@@ -2188,7 +2184,7 @@ export function performAddToLine(
     breakerState.snapBlock = null;
   }
   const followedGap = trailingLatinGap(breakerState);
-  commitMixedLineItem(breakerState, s, scale);
+  commitMixedLineItem(breakerState, s, scale, operationState.characterGrid);
   if (!breakerState.lineHasInk && !isTopLineInkless(s)) breakerState.lineHasInk = true;
   breakerState.currentWidth += placed.penAdvancePx;
   breakerState.lineLabelShiftPx += committedWidth - placed.penAdvancePx;
@@ -2209,7 +2205,7 @@ export function performAddToLine(
     breakerState.latinLineRoomPx = 0;
   } else if (!('text' in s) || isInklessLineItem(s)) {
     // A picture or formula fixes the spaces beside it, not those of the line.
-  } else if (latinSpacePieceEligible(s, operationState.characterGrid)) {
+  } else if (latinSpacePieceEligible(s)) {
     if (followedGap !== undefined) {
       followedGap.roomPx = latinGapRoomPx(followedGap, s, placed.seamPairPx);
       breakerState.latinLineRoomPx += followedGap.roomPx;
@@ -2846,7 +2842,7 @@ export function latinSpacesMayNarrow(
     characterGrid?.type !== 'snapToChars' &&
     breakerState.latinLineEligible &&
     breakerState.latinLineGaps.length > breakerState.latinFirstGap &&
-    latinSpacePieceEligible(next, characterGrid);
+    latinSpacePieceEligible(next);
 }
 
 export function performFitLatinSpaces(

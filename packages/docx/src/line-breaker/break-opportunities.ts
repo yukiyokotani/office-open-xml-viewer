@@ -1276,7 +1276,7 @@ function fitsWithHangingMark(
     && (fitsLineWidth(context.breakerState.currentWidth + widthPx, context.availW())
       || recordOnDemandUnit(context, [...before, ...(head ? [{ segment, text: head }] : [])], widthPx)
       // WORD_LATIN_INTERWORD_XAVG_FLOOR: the spaces take what is left.
-      || (latin && before.every((piece) => latinSpacePieceEligible(piece.segment, context.characterGrid))
+      || (latin && before.every((piece) => latinSpacePieceEligible(piece.segment))
         && context.fitLatinSpaces(segment, widthPx)));
 }
 
@@ -2419,7 +2419,7 @@ function prepareAtomicTextFit(
       !(mixedCandidateMayShrink(breakerState, group.pieces.map((piece) => piece.text).join(''), group.pieces[0]?.segment)
         && context.mixedSpaceRequirement({ pieces: group.pieces, fitWidth: groupFitWidth }) !== undefined) &&
       // So does WORD_LATIN_INTERWORD_XAVG_FLOOR; each piece then fits.
-      !(group.pieces.every(({ segment }) => 'text' in segment && latinSpacePieceEligible(segment, context.characterGrid))
+      !(group.pieces.every(({ segment }) => 'text' in segment && latinSpacePieceEligible(segment))
         && context.fitLatinSpaces(s, groupFitWidth))
     ) {
       // A hard seam (an authored noBreakHyphen, glue) joins the unit, but an
