@@ -449,6 +449,8 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
         (section[i] === '#' || section[i] === '0' || section[i] === '.' ||
          section[i] === ',' || section[i] === '?')
       ) { run += section[i]; i++; }
+      // A point apart from every placeholder (`0 р.`) is text.
+      if (/^\.+$/.test(run)) { toks.push({ kind: 'lit', text: run }); continue; }
       toks.push({ kind: 'num', text: run });
       pushedNum = true;
       continue;
@@ -604,9 +606,9 @@ function formatNumericPattern(
   const [ints, fracs = ''] = rounded.split('.');
   // `#` shows nothing and `?` a space for a zero that is not significant
   // (§18.8.30), so the zero section `"-"??` is a dash alone.
-  const paddedInts = ints === '0' && minIntDigits === 0
-    ? ' '.repeat((intPart.match(/\?/g) ?? []).length)
-    : ints.padStart(minIntDigits, '0');
+  const significant = ints === '0' && minIntDigits === 0 ? '' : ints.padStart(minIntDigits, '0');
+  const unfilled = intPart.replace(/,/g, '').slice(0, -significant.length || undefined);
+  const paddedInts = ' '.repeat((unfilled.match(/\?/g) ?? []).length) + significant;
   let grouped = paddedInts;
   let heldBreaks = NO_HELD_BREAKS;
   if (thousands) {
@@ -632,8 +634,8 @@ function formatNumericPattern(
   let shown = fracs.length;
   while (shown > 0 && fracs[shown - 1] === '0' && places[shown - 1] !== '0') shown--;
   const decimals = fracs.slice(0, shown) + ' '.repeat((places.slice(shown).match(/\?/g) ?? []).length);
-  // As in a cell, a format of `#` alone leaves no separator without a digit.
-  return { text: decimals ? `${grouped}${symbols.decimal}${decimals}` : grouped, heldBreaks };
+  // As in a cell, the point of the format shows also where no decimal does.
+  return { text: dotIdx >= 0 ? `${grouped}${symbols.decimal}${decimals}` : grouped, heldBreaks };
 }
 
 /** The value of a mantissa {@link formatNumericPattern} painted. */

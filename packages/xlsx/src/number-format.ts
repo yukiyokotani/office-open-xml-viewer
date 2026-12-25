@@ -1349,16 +1349,15 @@ function assembleFixed(lex: LexedSection, intText: string, fracText: string, exp
     fracAssign.set(fracPhIndices[k], fracChars[k] ?? '');
   }
 
-  // A dot is only shown when there is fraction content or a forced `0`/`?`.
-  const showDot = lex.fracSpec.length > 0 && (fracText.length > 0 || /[0?]/.test(lex.fracSpec));
-
   let out = '';
   for (let idx = 0; idx < lex.parts.length; idx++) {
     const p = lex.parts[idx];
     if (p.kind === 'lit') out += p.text;
     else if (p.kind === 'intph') out += intAssign.get(idx) ?? '';
     else if (p.kind === 'fracph') out += fracAssign.get(idx) ?? '';
-    else if (p.kind === 'dot') out += showDot ? decimal : '';
+    // The point of the format shows also where no decimal does: Excel's 1
+    // under `0.##` is `1.` (Windows PDF).
+    else if (p.kind === 'dot') out += decimal;
     else if (p.kind === 'percent') out += '%';
     else if (p.kind === 'exp') out += expText;
   }
