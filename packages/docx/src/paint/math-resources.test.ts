@@ -11,8 +11,8 @@ vi.mock('@silurus/ooxml-core', async (load) => ({
 // once its signal aborted. prepareMathRuns (renderer.ts) passes the signal's
 // throwIfAborted as the checkpoint.
 
-const occurrence = (key: string) => ({
-  nodes: [], display: false, resourceKey: key, source: {},
+const occurrence = (key: string, text = key) => ({
+  nodes: [{ kind: 'run', text, style: 'italic' }], display: false, resourceKey: key, source: {},
 }) as unknown as MathOccurrence;
 const SVG = { svg: '<svg/>', widthEm: 1, ascentEm: 1, descentEm: 0 };
 const checkpointOf = (signal: AbortSignal) => () => {
@@ -50,5 +50,16 @@ describe('prepareMathResources cancellation', () => {
     expect(mathMLToSvg).toHaveBeenCalledTimes(2);
     expect(prepared.records).toHaveLength(2);
   });
+});
 
+it('shares the conversion and the picture of equal equations', async () => {
+  const mathMLToSvg = vi.fn(async () => SVG);
+  const { records, drawables } = await prepareMathResources(
+    [occurrence('a', 'x'), occurrence('b', 'y'), occurrence('c', 'x')],
+    { loadMathJax: async () => {}, mathMLToSvg },
+  );
+  expect(mathMLToSvg).toHaveBeenCalledTimes(2);
+  expect(records.map((record) => record.resourceKey)).toEqual(['a', 'b', 'c']);
+  expect(drawables.get('c')).toBe(drawables.get('a'));
+  expect(drawables.get('b')).not.toBe(drawables.get('a'));
 });
