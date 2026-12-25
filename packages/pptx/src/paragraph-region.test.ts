@@ -130,3 +130,19 @@ describe('tab stops beside a:tabLst (§21.1.2.2.13)', () => {
     expect(xs(paint({ ...rtl, tabStops: [stop(100, 'r')] }))).toContainEqual(['bb', 80]);
   });
 });
+
+describe('insets larger than the box', () => {
+  it.each(['t', 'ctr', 'b'])('put %s-anchored text at the middle of the crossed edges', (verticalAnchor) => {
+    const at = (tIns: number, bIns: number) =>
+      paint({ text: 'ab' }, { verticalAnchor, tIns: tIns * PT, bIns: bIns * PT })[0].y;
+    // Both pairs cross at 60: (90 + 100 - 70) / 2 and (100 + 100 - 80) / 2.
+    expect(at(90, 70)).toBe(at(100, 80));
+    expect(at(90, 70) - at(80, 80)).toBeCloseTo(10, 5);
+  });
+
+  it('start the text there for every alignment', () => {
+    const at = (alignment: Paragraph['alignment']) =>
+      paint({ text: 'ab', alignment }, { wrap: 'none', lIns: 150 * PT, rIns: 90 * PT })[0].x;
+    expect([at('l'), at('ctr'), at('r')]).toEqual([130, 120, 110]);
+  });
+});

@@ -3950,8 +3950,6 @@ export function drawShapeText(
   }, cs / EMU_PER_PX);
   const padLeft = rect.left;
   const innerW = rect.width;
-  const innerH = rect.height;
-  if (innerW <= 0 || innerH <= 0) return;
 
   // Font string + px size for a text run (math runs have no run-level font).
   /** The CSS family list of a run: its face with the fallbacks for the
@@ -3971,6 +3969,7 @@ export function drawShapeText(
   txt = symbolPaintShapeText(ctx, txt, (run) => textFont(run).font);
 
   if (txt.vert === 'wordArtVert' || txt.vert === 'wordArtVertRtl') {
+    if (innerW <= 0 || rect.height <= 0) return;
     // ECMA-376 §21.1.2.1.3: scale each run's original font size before
     // measuring its stacked cell. An omitted scale means 100%.
     const fontScale = txt.autoFit === 'norm' ? txt.fontScale ?? 1 : 1;

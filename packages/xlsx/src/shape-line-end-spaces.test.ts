@@ -3,7 +3,8 @@ import { drawShapeText } from './renderer.js';
 import type { ShapeText, ShapeTextRun } from './types.js';
 
 // Excel's PDFs of shape text with spaces at the ends of centred and
-// right-aligned lines. Every glyph is 10 px wide in these controls.
+// right-aligned lines, and of insets larger than the shape. Every glyph is
+// 10 px wide in these controls.
 
 function paint(text: string, align: string, body: Partial<ShapeText> = {}): [string, number, number][] {
   const drawn: [string, number, number][] = [];
@@ -34,5 +35,19 @@ describe('Excel shape text: spaces that end a line', () => {
   it('count in a body that does not wrap', () => {
     expect(xs(paint('ab  ', 'r', { wrap: 'none' }))).toEqual([['ab', 160]]);
     expect(xs(paint('ab  ', 'ctr', { wrap: 'none' }))).toEqual([['ab', 80]]);
+  });
+});
+
+describe('Excel shape text: insets larger than the shape', () => {
+  it.each(['t', 'ctr', 'b'])('keep %s-anchored text at the middle of the crossed edges', (anchor) => {
+    const at = (t: number, b: number) => paint('ab', 'l', { anchor, tIns: t * 9525, bIns: b * 9525 })[0][2];
+    expect(at(90, 70)).toBe(at(100, 80));
+    expect(at(90, 70) - at(80, 80)).toBeCloseTo(10, 1);
+  });
+
+  it('put the block above that middle for anchor b', () => {
+    const at = (anchor: string) => paint('ab', 'l', { anchor, tIns: 0, bIns: 110 * 9525 })[0][2];
+    // One line of 10 px text is 12 px high.
+    expect(at('t') - at('b')).toBeCloseTo(12, 5);
   });
 });

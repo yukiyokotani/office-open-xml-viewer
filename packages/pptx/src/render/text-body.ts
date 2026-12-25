@@ -736,10 +736,16 @@ export function renderTextBody(
   const textRect = drawingMlTextRect(bw, bh, {
     lIns: body.lIns, rIns: body.rIns, tIns: body.tIns, bIns: body.bIns,
   }, scale);
-  const lPad = textRect.left;
-  const rPad = emuToPx(body.rIns, scale);
-  const tPad = emuToPx(body.tIns, scale);
-  const bPad = emuToPx(body.bIns, scale);
+  let lPad = emuToPx(body.lIns, scale);
+  let rPad = emuToPx(body.rIns, scale);
+  let tPad = emuToPx(body.tIns, scale);
+  let bPad = emuToPx(body.bIns, scale);
+  // Insets that together exceed the box (drawingMlTextRect). Table cells are
+  // not measured.
+  if (!tableCell && !measureOnly) {
+    if (lPad + rPad > bw) { lPad = textRect.left; rPad = bw - lPad; }
+    if (bh > 0 && tPad + bPad > bh) { tPad = textRect.top; bPad = bh - tPad; }
+  }
   // ECMA-376 §20.1.10.5 spAutoFit: "the shape's height and width should resize
   // to accommodate the text". The bbox is no longer a wrap boundary in that
   // mode — the shape grows to fit. Treating spAutoFit as wrap=none on the
