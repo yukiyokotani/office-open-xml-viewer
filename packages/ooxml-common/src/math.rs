@@ -831,11 +831,17 @@ fn is_object(n: Node) -> bool {
         )
 }
 
-/// What states the look of the first object of an equation: its `m:ctrlPr`, or
-/// the object itself without one.
+/// What states the look of the first object of an equation: its `m:ctrlPr`;
+/// without one the run before it in the equation, or else the object itself.
 pub fn first_control<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
     let object = equation.descendants().find(|n| is_object(*n))?;
-    Some(control(object).unwrap_or(object))
+    let run_before = || {
+        object
+            .prev_siblings()
+            .skip(1)
+            .find(|n| crate::ns::is_m_ns(n.tag_name().namespace()) && n.tag_name().name() == "r")
+    };
+    Some(control(object).or_else(run_before).unwrap_or(object))
 }
 
 /// The control character properties of an object (§22.1.2.23).

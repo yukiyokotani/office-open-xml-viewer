@@ -87,6 +87,19 @@ describe('MathJax engine outside Window', () => {
     expect(oz.ascentEm - o.ascentEm).toBeCloseTo(0.3 + 0.33, 1);
   });
 
+  it('sets a fraction in a line of text by the shifts of the math font', async () => {
+    const shifts = async (attributes: string) => {
+      const { svg } = await mathMLToSvg(
+        `<math xmlns="http://www.w3.org/1998/Math/MathML"><mstyle displaystyle="false"><mfrac${attributes}>`
+          + '<mi>a</mi><mi>b</mi></mfrac></mstyle></math>',
+      );
+      return [...svg.matchAll(/translate\([-\d.]+,([-\d.]+)\)/g)].map((m) => Number(m[1]));
+    };
+    expect(await shifts('')).toEqual([585, -585]);
+    // Without a bar: those of a stack.
+    expect(await shifts(' linethickness="0"')).toEqual([470, -385]);
+  });
+
   it('uses a synchronous fallback for an excluded range on repeated conversion', async () => {
     const equation = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>Ж</mi></math>';
     for (let attempt = 0; attempt < 2; attempt++) {
