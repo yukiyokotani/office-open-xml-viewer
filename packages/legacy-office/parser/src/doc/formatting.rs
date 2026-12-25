@@ -80,7 +80,10 @@ struct DirectParagraphProperties {
     bidi: Option<bool>,
     alignment: Option<(u16, u8)>,
     absolute_indents: [Option<(u16, i16)>; 6],
-    /// sprmPIlfo is present.
+    /// sprmPIlfo is present or, outside a paragraph style, sprmPIlvl alone: a
+    /// paragraph that states only its level selects that level's formatting,
+    /// as a direct w:numPr with only w:ilvl does. A style based on the list
+    /// style that states only the level keeps the list style's indents.
     selects_list: bool,
 }
 
@@ -749,7 +752,10 @@ impl<'a> Formatting<'a> {
                 if code == 0x2441 {
                     // Properties::apply validated this Bool8 operand above.
                     direct_properties.bidi = Some(operand[0] == 1);
-                } else if code == 0x460b {
+                } else if code == 0x460b
+                    || (code == 0x260a
+                        && !matches!(origin, paragraph::FrameOrigin::ParagraphStyle(_)))
+                {
                     direct_properties.selects_list = true;
                 } else if matches!(code, 0x2403 | 0x2461) {
                     // Properties::apply validated the alignment enum above.
@@ -5255,6 +5261,8 @@ mod tests {
             style(1, &[0x5e, 0x84, 0x58, 2]),
             // Based on the indented style: the list.
             style(0, &[0x0b, 0x46, 1, 0]),
+            // Based on the list style: only the level.
+            style(1, &[0x0a, 0x26, 0]),
         ];
         // Level: left 360, hanging 360.
         f.numbering = level_paragraph_formatting(vec![0x5e, 0x84, 0x68, 1, 0x60, 0x84, 0x98, 0xfe]);
@@ -5273,6 +5281,9 @@ mod tests {
         assert_eq!(indents(3, &[]), (18.0, -18.0));
         assert_eq!(indents(0, &list_piece(1)), (18.0, -18.0));
         assert_eq!(indents(1, &list_piece(1)), (18.0, -18.0));
+        // So does a level the paragraph states alone, but not one of a style.
+        assert_eq!(indents(1, &[0x0a, 0x26, 0]), (18.0, -18.0));
+        assert_eq!(indents(4, &[]), (20.4, -10.2));
     }
 
     #[test]
