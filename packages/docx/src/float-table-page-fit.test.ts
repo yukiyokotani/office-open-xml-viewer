@@ -763,6 +763,29 @@ describe('canonical layout — floating-table page-fit / row-split (§17.4.57, W
     expect(hasAnchorText(pages[1]!, 'x')).toBe(true);
   });
 
+  it('settles a margin-anchored table whose text it moves to the next column', () => {
+    // The table covers the first column but for 10pt at its end, so the second
+    // line has no room there and starts the second column, which is then the
+    // column that reaches the table. The box still belongs to the page: taken
+    // out of the first column, both lines would return there, and so on.
+    const twoColumns = section({
+      columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] },
+    });
+    const pages = layoutPages([
+      para({ text: 'a' }),
+      para({ text: 'b' }),
+      floatTableRows(tblp({ vertAnchor: 'margin', horzAnchor: 'margin' }), 3, 30),
+      para({ text: 'x' }),
+    ], twoColumns, makeCtx());
+    expect(pages).toHaveLength(1);
+    expect(floatRowsOn(pages[0]!)).toEqual(['r1', 'r2', 'r3']);
+    expect(floatTableEl(pages[0]!)!.flowBounds).toMatchObject({ xPt: 20, yPt: 20, heightPt: 90 });
+    for (const text of ['b', 'x']) {
+      const line = pages[0]!.layers.body.find((node) => textOf(node) === text);
+      expect(colOf(line)).toBe(1);
+    }
+  });
+
   it('keeps an overlap-permitted page-anchored table on its page beside another table float', () => {
     // §17.4.56: neither table sets tblOverlap="never", so they may overlap.
     // Windows Word 16.0.20430 #1902 controls keep the later table at its

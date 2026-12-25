@@ -7688,7 +7688,10 @@ function pageAnchorDestinationPlan(layout: DocumentLayout) {
             tableSource: node.source,
             bounds: Object.freeze({ ...node.flowBounds }),
             pageIndex: page.pageIndex,
-            flowDomainId: node.flowDomainId,
+            // word-page-anchor-region-registration: as for drawings below. A
+            // table registered in the column that reaches it lets the text it
+            // moved there return to the column before, and the passes alternate.
+            flowDomainId: regionFlowDomainOpening(page, node.flowDomainId),
           }));
         continue;
       }
