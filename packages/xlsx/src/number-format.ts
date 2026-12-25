@@ -54,6 +54,10 @@ export interface FormattedCell {
    *  `12-` (control workbooks, issue #2592), so this is the text a cell must
    *  hold. */
   required?: string;
+  /** The characters of the `_x` pads (§18.8.30: a space the width of `x`) that
+   *  open and close the format section. A number's `text` has a plain space for
+   *  each (`inText`), a text's has nothing; paint makes up the rest. */
+  pads?: { start?: string; end?: string; inText?: boolean };
   /** The text is a number in the General format, which shortens to the
    *  available width (§18.8.30). */
   general?: boolean;
@@ -168,7 +172,7 @@ export function formatCellValueWithColor(
   // original text. Cells without a 4-section format pass through unchanged.
   if (cell.value.type !== 'number') {
     const text = cellValueText(cell.value);
-    return { text: effectiveFmt ? applyTextSection(text, effectiveFmt) : text };
+    return effectiveFmt ? applyTextSection(text, effectiveFmt) : { text };
   }
 
   // Library policy: cell values are rendered from the cached `<v>` only
@@ -201,15 +205,20 @@ function sectionDivisor(divisors: readonly number[] | undefined, index: number):
  *     section contains `@`; otherwise "text entered in a cell is not affected
  *     by the format code" and passes through unchanged.
  *   - `@` substitutes the original text; quoted / escaped literals are emitted;
- *     `[...]` metadata and `_`/`*` pad pairs follow the numeric conventions.
+ *     `[...]` metadata follows the numeric conventions, and `*x` is dropped.
+ *   - `_x` at either end insets the text (`_(@_)`): it stays out of the string,
+ *     which find, copy and line wrapping read, and becomes {@link FormattedCell.pads}.
+ *     Elsewhere it is one space, as in a number.
  */
-function applyTextSection(text: string, formatCode: string): string {
+function applyTextSection(text: string, formatCode: string): FormattedCell {
   const sections = splitFormatSections(formatCode);
   const textIndex = textSectionIndex(sections);
   // Without a text section, text is unaffected by the format.
-  if (textIndex < 0) return text;
-  const section = sections[textIndex];
-  if (section === '') return '';
+  if (textIndex < 0) return { text };
+  let section = sections[textIndex];
+  if (section === '') return { text: '' };
+  const pads = sectionPads(section);
+  if (pads) section = section.replace(START_PAD, '$1').replace(END_PAD, '');
   let out = '';
   let i = 0;
   while (i < section.length) {
@@ -228,13 +237,24 @@ function applyTextSection(text: string, formatCode: string): string {
       out += text;
       i++;
     } else if (ch === '_' || ch === '*') {
+      if (ch === '_') out += ' ';
       i += 2;
     } else {
       out += ch;
       i++;
     }
   }
-  return out;
+  return pads ? { text: out, pads } : { text: out };
+}
+
+const START_PAD = /^((?:\[[^\]]*\])*)_(.)/su;
+const END_PAD = /(?<!\\)_(.)$/su;
+
+/** The `_x` pads at the two ends of a format section, if it has any. */
+function sectionPads(section: string): FormattedCell['pads'] {
+  const start = START_PAD.exec(section)?.[2];
+  const end = END_PAD.exec(section)?.[1];
+  return start || end ? { start, end } : undefined;
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -1400,6 +1420,8 @@ function applyFormatCode(
     return chosen.color ? { ...date, color: chosen.color } : date;
   }
   const formatted: FormattedCell = { text: renderNumericSection(num, chosen.body, useMagnitude, symbols) };
+  const pads = sectionPads(chosen.body);
+  if (pads) formatted.pads = { ...pads, inText: true };
   if (chosen.color) formatted.color = chosen.color;
   if (chosen.body.includes('*')) {
     // The same tokens with the repeat emitting nothing. The section is not

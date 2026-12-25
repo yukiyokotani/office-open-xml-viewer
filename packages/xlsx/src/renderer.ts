@@ -41,7 +41,7 @@ import {
   type ShapeRunLineRatios,
 } from './shape-office-line.js';
 import {
-  formatCellValueWithColor, indexStyleNumFmts, type StyleNumFmtIndex,
+  formatCellValueWithColor, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex,
 } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { isSymbolFontFamily } from '@silurus/ooxml-core';
@@ -74,7 +74,7 @@ import {
   bindXlsxCanvasFonts, symbolOracle, contextRegularAlias, contextSubstitutions, contextScoped,
   pinXlsxGridGeometry, XlsxTextCoverage, fontStackFor, DEFAULT_FONT_SIZE,
   getGridGeometryForWorksheet, cachedThemeCellFont, buildFont, cellFontFamilies,
-  SYMBOL_UNICODE_FAMILIES, cellIndentPx, indentSides,
+  SYMBOL_UNICODE_FAMILIES, cellIndentPx, cellInsets,
 } from './render/cell-fonts.js';
 import {
   vMetricPx, cellSymbolPaint, symbolRichRuns, richRunSegments, paintedSlots, plainSlots, phoneticSlotMeasure,
@@ -882,7 +882,7 @@ function renderQuadrant(
     const paddingX = 3, paddingY = 2;
     const alignH = cellHorizontalAlignment(cell, xf, unfitted);
     const alignV = xf.alignV ?? 'bottom';
-    const indent = indentSides(xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs));
+    const indent = cellInsets(ctx, xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs), unfitted);
     // The icon of an icon set is painted and its width reserved as in the
     // main loop, so neither the icon nor the text changes when the anchor
     // scrolls out of view.
@@ -894,7 +894,7 @@ function renderQuadrant(
     const textCellW = cW - indent.right;
     // A General number shortens to the merged width (issue #2179) exactly as
     // in the main loop.
-    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, alignH, cW, iconW, indent.left + indent.right, cjkFallback);
+    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, alignH, cW, iconW, indent.authored, cjkFallback);
     const formatted = fit.formatted;
     // The value as it paints: one line unless it breaks lines, in its painted
     // form (symbol-encoded faces, symbol-paint.ts).
@@ -1316,7 +1316,7 @@ function renderQuadrant(
       const isNumeric = cell.value.type === 'number';
       const alignH = cellHorizontalAlignment(cell, xf, unfitted);
       const alignV = xf.alignV ?? 'bottom';
-      const indent = indentSides(xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs));
+      const indent = cellInsets(ctx, xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs), unfitted);
       // IconSet: reserve space on the left for the icon
       const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
       const leftPad = paddingX + indent.left + iconPad;
@@ -1356,7 +1356,7 @@ function renderQuadrant(
       // than being clipped (issue #2179).
       const fit = fitNumberToCell(
         ctx, rc, cell, unfitted, xf, fontForDraw, alignH,
-        alignH === 'centerContinuous' ? centerContinuousW : cellW, iconPad, indent.left + indent.right,
+        alignH === 'centerContinuous' ? centerContinuousW : cellW, iconPad, indent.authored,
         cjkFallback,
       );
       const formatted = fit.formatted;
@@ -1980,7 +1980,7 @@ const autoRowHeightState = new WeakMap<Worksheet, AutoRowHeightState>();
 function requiredAutoCellHeightPx(
   ctx: CanvasRenderingContext2D,
   cell: Cell,
-  text: string,
+  formatted: FormattedCell,
   font: CellFont,
   xf: CellXf,
   cellWidthPx: number,
@@ -1991,22 +1991,22 @@ function requiredAutoCellHeightPx(
   const paddingX = 3;
   const paddingY = 2;
   const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
-  const indent = indentSides(xf, alignH, indentPx);
-  // The wrapping width of paint. An icon-set icon narrows only a number's
-  // text area, and a number is one line (below).
-  const availableWidth = Math.max(1, cellWidthPx - indent.left - indent.right - paddingX * 2);
   const rotation = xf.textRotation ?? 0;
   const keepsLineFeeds = breaksLines || rotation === 255;
   const rawRuns = paintedCellRuns(cell, keepsLineFeeds);
   // Measured exactly as paint measures: the painted form and font of the
   // value and of each rich run (symbol-paint.ts), on one line unless the
   // value breaks lines (cellBreaksLines) or is stacked.
-  if (!keepsLineFeeds) text = unwrappedLineText(text);
+  const text = keepsLineFeeds ? formatted.text : unwrappedLineText(formatted.text);
   const painted = cellSymbolPaint(ctx, font, text, 1, cjkFallback);
   const symbolRuns = symbolRichRuns(ctx, rawRuns, font, 1, cjkFallback, painted);
   const runs = symbolRuns ?? rawRuns;
 
   ctx.font = buildFont(ctx, painted.font, 1, cjkFallback, painted.text);
+  // The wrapping width of paint. An icon-set icon narrows only a number's
+  // text area, and a number is one line (below).
+  const indent = cellInsets(ctx, xf, alignH, indentPx, formatted);
+  const availableWidth = Math.max(1, cellWidthPx - indent.left - indent.right - paddingX * 2);
   if (rotation === 255) {
     const slots = stackedSlots(ctx, runs?.length ? paintedSlots(runs, font) : plainSlots(text, painted, font.color));
     return stackedAutoHeightPx(slots, stackedBreaks(cell, xf), cellWidthPx, paddingY) + stackedIndentPx(xf, indentPx);
@@ -2161,7 +2161,7 @@ export function applyAutoRowHeights(
         if (!text || (text === '0' && worksheet.showZeros === false)) continue;
         const cellWidthPx = geometry.col.sizeOf(cell.col);
         requiredPx = Math.max(requiredPx, requiredAutoCellHeightPx(
-          ctx, cell, text, measuredFont, xf, cellWidthPx, cellIndentPx(ctx, worksheet, xf, 1),
+          ctx, cell, formatted, measuredFont, xf, cellWidthPx, cellIndentPx(ctx, worksheet, xf, 1),
           cellBreaksLines(cell, xf), cjkFallback,
         ));
       }
@@ -2400,7 +2400,7 @@ function virtualizedTextOverflowOverscan(
 
     const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
     const paddingX = 3;
-    const indent = indentSides(xf, alignH, cellIndentPx(ctx, worksheet, xf, cs));
+    const indent = cellInsets(ctx, xf, alignH, cellIndentPx(ctx, worksheet, xf, cs), formatted);
     const cellW = colAxis.sizeOf(col);
     const cellH = rowAxis.sizeOf(row);
     const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
