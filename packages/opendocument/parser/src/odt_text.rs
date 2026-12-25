@@ -194,10 +194,14 @@ impl FontFaces {
                 }) = iri::resolve("content.xml", href)
                 {
                     if package.contains(&path) && !self.embedded_paths.contains(&path) {
-                        let style = match (
-                            face.attribute((NS_SVG, "font-weight")).unwrap_or("normal"),
-                            face.attribute((NS_SVG, "font-style")).unwrap_or("normal"),
-                        ) {
+                        // LibreOffice names the style of each file on its URI;
+                        // ODF itself only on the whole face.
+                        let of = |name: &str| {
+                            uri.attribute((NS_LOEXT, name))
+                                .or_else(|| face.attribute((NS_SVG, name)))
+                                .unwrap_or("normal")
+                        };
+                        let style = match (of("font-weight"), of("font-style")) {
                             ("bold" | "700" | "800" | "900", "italic" | "oblique") => "boldItalic",
                             ("bold" | "700" | "800" | "900", _) => "bold",
                             (_, "italic" | "oblique") => "italic",

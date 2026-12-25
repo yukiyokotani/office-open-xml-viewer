@@ -736,6 +736,41 @@ fn the_last_margin_of_a_cell_and_a_header_follow_their_settings() {
     );
 }
 
+/// LibreOffice writes the four files of an embedded family into one face and
+/// their weight and style on each file's URI.
+#[test]
+fn an_embedded_font_file_takes_the_style_on_its_uri() {
+    // A second face list, beside the empty lists of automatic styles.
+    let automatic = r##"</office:automatic-styles><office:font-face-decls><style:font-face style:name="F" svg:font-family="F"><svg:font-face-src><svg:font-face-uri xlink:href="Fonts/r.ttf" loext:font-style="normal" loext:font-weight="normal"/><svg:font-face-uri xlink:href="Fonts/b.ttf" loext:font-style="normal" loext:font-weight="bold"/><svg:font-face-uri xlink:href="Fonts/i.ttf" loext:font-style="italic" loext:font-weight="normal"/><svg:font-face-uri xlink:href="Fonts/z.ttf" loext:font-style="italic" loext:font-weight="bold"/></svg:font-face-src></style:font-face><style:font-face style:name="G" svg:font-family="G" svg:font-weight="bold"><svg:font-face-src><svg:font-face-uri xlink:href="Fonts/g.ttf"/></svg:font-face-src></style:font-face></office:font-face-decls><office:automatic-styles>"##;
+    let document = read_fixture(Fixture {
+        automatic,
+        body: "<text:p>a</text:p>",
+        files: &[
+            ("Fonts/r.ttf", b"r"),
+            ("Fonts/b.ttf", b"b"),
+            ("Fonts/i.ttf", b"i"),
+            ("Fonts/z.ttf", b"z"),
+            ("Fonts/g.ttf", b"g"),
+        ],
+        ..Fixture::default()
+    });
+    let fonts: Vec<(&str, &str)> = document
+        .embedded_fonts
+        .iter()
+        .map(|font| (font.part_path.as_str(), font.style.as_str()))
+        .collect();
+    assert_eq!(
+        fonts,
+        [
+            ("Fonts/r.ttf", "regular"),
+            ("Fonts/b.ttf", "bold"),
+            ("Fonts/i.ttf", "italic"),
+            ("Fonts/z.ttf", "boldItalic"),
+            ("Fonts/g.ttf", "bold"),
+        ]
+    );
+}
+
 /// Contextual spacing on one of two paragraphs of a style: the first alone
 /// drops its bottom margin; the second alone its top margin, where the
 /// larger margin applies (LibreOffice's PDFs of both settings).
