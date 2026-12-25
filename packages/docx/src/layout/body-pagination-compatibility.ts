@@ -1201,6 +1201,14 @@ export const WORD_ANCHOR_AFTER_TERMINAL_PAGE_BREAK = defineCompatibilityRule({
   description: 'ECMA-376 §17.3.3.1 starts the next page at a page break and does not say where the anchors of floating objects stand that follow the last break of a paragraph with nothing else behind it. Word keeps the paragraph mark on the page of such a break (§17.3.1.27, Part 4 §14.8.3.38 splitPgBreakAndParaMark), and the objects with it: they are drawn on the page before the break. Evidence: Word PDF exports of 5 documents in modes 14 and 15 with text boxes or pictures behind the break. An inline object or text behind the break takes the objects to the next page with it. With splitPgBreakAndParaMark the mark and, unmeasured, the objects stand on the next page.',
 });
 
+/** Applied by the parser (`FramePrFacts::resolve`). */
+export const WORD_FRAME_PLACEMENT_DEFAULTS = defineCompatibilityRule({
+  id: 'word-frame-placement-defaults',
+  evidence: { kind: 'office-observation', syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word', version: '16.0.20625', platform: 'Windows' },
+  description: 'ECMA-376 §17.3.1.11 gives a frame without w:vAnchor the page as its vertical base, and [MS-OI29500] §2.1.43 names the text. Windows Word places such a frame from the top margin (modes 14 and 15). Before mode 15 a frame whose w:y is 0 or missing, with w:yAlign absent or inline, stands at its paragraph whatever its w:vAnchor; in mode 15 it takes 0 as the position. Drop caps (w:dropCap) stand at their text and were not part of the controls.',
+});
+
 export const WORD_STYLE_SEPARATOR_PARAGRAPH = defineCompatibilityRule({
   id: 'word-style-separator-paragraph',
   evidence: {

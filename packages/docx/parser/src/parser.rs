@@ -1510,6 +1510,11 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
         }
     }
 
+    style_map.zero_frame_y_is_inline = document_settings
+        .as_ref()
+        .and_then(|settings| settings.compatibility_mode)
+        .is_none_or(|mode| mode < 15);
+
     // §17.7.2 docDefaults East Asian language: it selects the kinsoku tables
     // the renderer applies (§17.3.1.16 names the language's default sets).
     if let Some(language) = style_map.doc_default_east_asia_language() {
@@ -10081,6 +10086,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         frame_pr: base_para
             .resolved_frame_pr(
                 !frame_cancellation || style_map.doc_default_frame() || numbered_paragraph,
+                style_map.zero_frame_y_is_inline,
             )
             .map(Box::new),
         paragraph_typography_acquisition: base_para.paragraph_typography.clone(),
