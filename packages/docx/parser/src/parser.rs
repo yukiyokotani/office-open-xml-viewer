@@ -38,9 +38,9 @@ use crate::ref_bookmark_flow::{
     apply_matching_leading_break, LeadingBreakCollector, RefInstructionCollector,
 };
 use crate::styles::{
-    apply_direct_para, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
-    merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt,
-    RawTblBorders, RunFmt, StyleMap, UNDECLARED_FONT,
+    apply_direct_para, apply_para, apply_run, merge_cond_layers, merge_raw_borders,
+    merge_tab_stops, merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder,
+    ParaFmt, RawTblBorders, RunFmt, StyleMap, UNDECLARED_FONT,
 };
 use crate::types::*;
 use crate::xml_util::*;
@@ -20220,7 +20220,26 @@ fn parse_table_with_diagnostics(
             keys.push("seCell");
         }
         let layers: Vec<&CondFmt> = keys.iter().filter_map(|k| tstyle.cond.get(*k)).collect();
-        merge_cond_layers(&layers)
+        let mut merged = merge_cond_layers(&layers);
+        if (is_first_row || is_last_row) && (is_first_col || is_last_col) {
+            // The borders of a corner cell come from its row before its
+            // column, against the order of §17.7.6. Windows Word 16.0.20625
+            // controls (word-table-corner-cell-borders in the renderer compatibility
+            // inventory) with the built-in Medium List 2 (tblLook 04A0 and
+            // 05E0, modes 14, 15 and none): the header row, which clears its
+            // side borders, has no vertical rule beside its first cell, and
+            // the last row keeps its top rule over the whole width, though
+            // the first and last column conditions state the opposite. The
+            // other properties were not in conflict there and keep the order.
+            for key in [
+                "firstRow", "lastRow", "nwCell", "neCell", "swCell", "seCell",
+            ] {
+                if let Some(cond) = keys.contains(&key).then(|| tstyle.cond.get(key)).flatten() {
+                    merge_raw_borders(&mut merged.borders, &cond.borders);
+                }
+            }
+        }
+        merged
     };
 
     let mut rows = vec![];
@@ -38958,6 +38977,62 @@ mod numbering_marker_font_tests {
             cell_text_color(&t.rows[1].cells[1]).as_deref(),
             Some("7f7f7f"),
             "middle cell gray"
+        );
+    }
+
+    // The corner cells take the borders of their row before those of their
+    // column (cell_cond), the other properties in the order of §17.7.6.
+    #[test]
+    fn corner_cell_borders_come_from_the_row() {
+        let borders = |names: [(&str, &str); 2]| {
+            names
+                .map(|(edge, style)| format!(r#"<w:{edge} w:val="{style}" w:sz="8"/>"#))
+                .concat()
+        };
+        let condition = |kind: &str, edges: String, color: &str| {
+            format!(
+                r#"<w:tblStylePr w:type="{kind}"><w:rPr><w:color w:val="{color}"/></w:rPr>
+                     <w:tcPr><w:tcBorders>{edges}</w:tcBorders></w:tcPr></w:tblStylePr>"#
+            )
+        };
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{ns}"><w:style w:type="table" w:styleId="List">{}{}{}</w:style></w:styles>"#,
+            condition(
+                "firstRow",
+                borders([("bottom", "single"), ("right", "nil")]),
+                "111111"
+            ),
+            condition(
+                "lastRow",
+                borders([("top", "single"), ("right", "nil")]),
+                "111111"
+            ),
+            condition(
+                "firstCol",
+                borders([("top", "nil"), ("right", "single")]),
+                "222222"
+            ),
+            ns = W_NS
+        ));
+        let row = "<w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr>";
+        let t = parse_tbl_styled(
+            &format!(
+                r#"<w:tblPr><w:tblStyle w:val="List"/><w:tblLook w:val="06E0"/></w:tblPr>
+                   <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>{}"#,
+                row.repeat(3)
+            ),
+            &styles,
+        );
+        let style = |border: &Option<BorderSpec>| border.as_ref().map(|b| b.style.clone());
+        let first = |r: usize| &t.rows[r].cells[0].borders;
+        assert_eq!(style(&first(0).right).as_deref(), Some("nil"));
+        assert_eq!(style(&first(0).bottom).as_deref(), Some("single"));
+        assert_eq!(style(&first(1).right).as_deref(), Some("single"));
+        assert_eq!(style(&first(2).right).as_deref(), Some("nil"));
+        assert_eq!(style(&first(2).top).as_deref(), Some("single"));
+        assert_eq!(
+            cell_text_color(&t.rows[0].cells[0]).as_deref(),
+            Some("222222")
         );
     }
 

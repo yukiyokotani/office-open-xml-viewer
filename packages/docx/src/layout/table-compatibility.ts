@@ -1344,6 +1344,14 @@ export function wordTableBorderWeight(
   return Math.max(0, widthPt) * 8 * (ownValue(WORD_BORDER_NUMBER, style) ?? 0);
 }
 
+/** Applied by the parser (`cell_cond`). */
+export const WORD_TABLE_CORNER_CELL_BORDERS = defineCompatibilityRule({
+  id: 'word-table-corner-cell-borders',
+  evidence: { kind: 'office-observation', syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word', version: '16.0.20625', platform: 'Windows' },
+  description: 'ECMA-376 §17.7.6 applies the first and last column formats of a table style after the first and last row formats. For the borders of a cell that belongs to both, Windows Word takes the edges the row format states before those of the column format: with the built-in Medium List 2 (tblLook 04A0 and 05E0, modes 14, 15 and none) the header row, which clears its side borders, has no vertical rule beside its first cell, and the last row keeps its top rule over the whole width, though the column formats state the opposite. The formats of the corner cells themselves still come last, and the other properties keep the order of §17.7.6.',
+});
+
 export const WORD_TABLE_COMPOUND_BORDER_BAND = defineCompatibilityRule({
   id: 'word-table-compound-border-band',
   evidence: {

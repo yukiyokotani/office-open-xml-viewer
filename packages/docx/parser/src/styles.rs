@@ -3578,7 +3578,7 @@ fn parse_raw_tbl_borders(node: roxmltree::Node) -> RawTblBorders {
     b
 }
 
-fn merge_raw_borders(dst: &mut RawTblBorders, src: &RawTblBorders) {
+pub(crate) fn merge_raw_borders(dst: &mut RawTblBorders, src: &RawTblBorders) {
     if src.top.is_some() {
         dst.top = src.top.clone();
     }
