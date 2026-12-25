@@ -62,6 +62,7 @@ use roxmltree::{Node, NodeId};
 
 use crate::break_line_source::BreakLineSource;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector, ProjectedBodyBlock};
+use crate::styles::{apply_para, parse_para_fmt, StyleMap};
 use crate::xml_util::{attr_w, bool_prop, child_w, children_w_flat};
 use ooxml_common::ns::wordprocessingml::TRANSITIONAL as W_NS;
 
@@ -1028,6 +1029,64 @@ pub(crate) struct BodyBlocks<R: BufRead> {
     pub(crate) projector: DocumentBodyProjector<R>,
     names: Option<SourceNames>,
     resolved: Option<ResolvedBlocks>,
+    /// A block read after a paragraph that it does not join.
+    held: Option<ProjectedBodyBlock>,
+    /// The projector's ordinals of the paragraphs that hold the next one.
+    separated: Vec<usize>,
+}
+
+/// How a paragraph takes part in style separators.
+#[derive(Default)]
+struct SeparatorRole {
+    /// It ends in one, a mark that never ends it for display (§17.3.2.36
+    /// `w:specVanish`; Word writes it directly), and is not framed.
+    ends_in_separator: bool,
+    /// It can run on after one. A paragraph that starts a page, is framed or
+    /// has a number of its own cannot: the joined paragraph would lose that.
+    runs_on: bool,
+}
+
+/// The role of the block. A paragraph that ends a section or has a deleted
+/// mark has none.
+fn separator_role(block: &ProjectedBodyBlock, styles: &StyleMap, after: bool) -> SeparatorRole {
+    let none = SeparatorRole::default();
+    let Ok(xml) = std::str::from_utf8(&block.xml) else {
+        return none;
+    };
+    let separator = xml.contains("specVanish");
+    if block.local_name != "p" || !(separator || after) || xml.contains("sectPr") {
+        return none;
+    }
+    let Ok(document) = parse_guarded(xml) else {
+        return none;
+    };
+    let paragraph = document.root_element();
+    if mark_is_deleted(paragraph) {
+        return none;
+    }
+    let properties = child_w(paragraph, "pPr");
+    let ends_in_separator = separator
+        && properties
+            .and_then(|properties| child_w(properties, "rPr"))
+            .and_then(|mark| bool_prop(mark, "specVanish"))
+            == Some(true);
+    if !(ends_in_separator || after) {
+        return none;
+    }
+    let style = properties
+        .and_then(|properties| child_w(properties, "pStyle"))
+        .and_then(|style| attr_w(style, "val"));
+    let mut resolved = styles.resolve_para(style.as_deref(), None).0;
+    if let Some(properties) = properties {
+        apply_para(&mut resolved, &parse_para_fmt(properties));
+    }
+    let framed = resolved.frame_pr.is_some();
+    SeparatorRole {
+        ends_in_separator: ends_in_separator && !framed,
+        runs_on: !framed
+            && resolved.page_break_before != Some(true)
+            && resolved.num_id.is_none_or(|id| id == 0),
+    }
 }
 
 struct ResolvedBlocks {
@@ -1050,6 +1109,8 @@ impl<R: BufRead> BodyBlocks<R> {
         Self {
             projector,
             names: None,
+            held: None,
+            separated: Vec::new(),
             resolved: page_break_styles.map(|styles| ResolvedBlocks {
                 story: Story {
                     page_break_styles: Some(styles.clone()),
@@ -1075,7 +1136,8 @@ impl<R: BufRead> BodyBlocks<R> {
         self
     }
 
-    fn next_source_block(&mut self) -> Result<Option<ProjectedBodyBlock>, String> {
+    /// The next block of the projector, named.
+    fn read_block(&mut self) -> Result<Option<ProjectedBodyBlock>, String> {
         let mut block = self.projector.next_block()?;
         if let (Some(names), Some(block)) = (&mut self.names, &mut block) {
             let xml = std::str::from_utf8(&block.xml)
@@ -1085,18 +1147,61 @@ impl<R: BufRead> BodyBlocks<R> {
         Ok(block)
     }
 
-    pub(crate) fn next_block(&mut self) -> Result<Option<ProjectedBodyBlock>, String> {
-        if self.resolved.is_none() {
-            return self.next_source_block();
+    /// The next block of the source. A paragraph that ends in a style
+    /// separator holds the paragraphs that run on after it as its last
+    /// children, for the parser to make one of them
+    /// (`join_separated_paragraph`).
+    fn next_source_block(
+        &mut self,
+        styles: &StyleMap,
+    ) -> Result<Option<ProjectedBodyBlock>, String> {
+        let block = match self.held.take() {
+            Some(block) => Some(block),
+            None => self.read_block()?,
+        };
+        let Some(mut block) = block else {
+            return Ok(None);
+        };
+        let mut last = block.ordinal;
+        let mut separated = separator_role(&block, styles, false).ends_in_separator;
+        while separated {
+            let Some(next) = self.read_block()? else {
+                break;
+            };
+            let role = separator_role(&next, styles, true);
+            let end = block.xml.iter().rposition(|byte| *byte == b'<');
+            let (true, Some(end)) = (role.runs_on, end) else {
+                self.held = Some(next);
+                break;
+            };
+            self.separated.push(last);
+            last = next.ordinal;
+            block.xml.splice(end..end, next.xml);
+            block.break_line_source = BreakLineSource::Unmeasured;
+            block.bare_tail = false;
+            separated = role.ends_in_separator;
         }
+        let before = self.separated.partition_point(|at| *at < block.ordinal);
+        block.ordinal -= before;
+        block.source_ordinal = block.source_ordinal.map(|_| block.ordinal);
+        Ok(Some(block))
+    }
+
+    pub(crate) fn next_block(
+        &mut self,
+        styles: &StyleMap,
+    ) -> Result<Option<ProjectedBodyBlock>, String> {
         loop {
-            let resolved = self.resolved.as_mut().expect("checked above");
             // The last block waits: the end of the body may add to it.
-            if resolved.source_finished || resolved.ready.len() > 1 {
-                return Ok(resolved.ready.pop_front());
+            if let Some(resolved) = self.resolved.as_mut() {
+                if resolved.source_finished || resolved.ready.len() > 1 {
+                    return Ok(resolved.ready.pop_front());
+                }
             }
-            let block = self.next_source_block()?;
-            let resolved = self.resolved.as_mut().expect("checked above");
+            let block = self.next_source_block(styles)?;
+            let Some(resolved) = self.resolved.as_mut() else {
+                return Ok(block);
+            };
             match block {
                 Some(block) => resolved.accept(block)?,
                 None => {
@@ -1127,7 +1232,11 @@ impl<R: BufRead> BodyBlocks<R> {
     }
 
     pub(crate) fn plan(&self) -> Result<DocumentBodyPlan, String> {
-        let plan = self.projector.plan()?;
+        let mut plan = self.projector.plan()?;
+        // A joined paragraph ends where its last one does.
+        for at in self.separated.iter().rev() {
+            plan.cover_break_after.remove(*at);
+        }
         let Some(resolved) = self.resolved.as_ref() else {
             return Ok(plan);
         };
@@ -1464,6 +1573,103 @@ mod tests {
         // A deleted run and a mark that stays need no second model.
         let body = p(100, "", &(run("a") + &deleted("b"))) + &p(200, "", &run("c"));
         assert!(views(&body).finished.is_none());
+    }
+
+    /// §17.3.2.36 and word-style-separator-paragraph.
+    #[test]
+    fn a_style_separator_makes_one_paragraph_of_two() {
+        let mark = r#"<w:rPr><w:vanish/><w:specVanish/></w:rPr>"#;
+        let head = format!(
+            r#"<w:p><w:pPr><w:keepNext/>{LIST}<w:spacing w:before="100" w:after="200"/><w:ind w:left="300"/><w:jc w:val="both"/><w:outlineLvl w:val="1"/>{mark}</w:pPr>{}</w:p>"#,
+            run("Head.")
+        );
+        let rest = format!(
+            r#"<w:p><w:pPr><w:spacing w:before="400" w:after="60" w:line="480" w:lineRule="auto"/><w:ind w:left="900"/></w:pPr>{}</w:p>"#,
+            run(" Text") + &deleted("x")
+        );
+        let after = p(500, "", &run("after"));
+        let one = views(&(head.clone() + &rest + &after));
+        let body = &one.markup["body"];
+        assert_eq!(outline(body), ["15.0:1. Head. Text", "25.0: after"]);
+        let joined = &body[0];
+        assert_eq!(joined["spaceBefore"], 5.0);
+        assert_eq!(joined["spaceAfter"], 3.0);
+        assert_eq!(joined["lineSpacing"]["value"], 2.0);
+        assert_eq!(joined["alignment"], "justify");
+        assert_eq!(
+            joined["__headingParts"],
+            serde_json::json!([{ "end": 1, "level": 1 }, { "end": 3 }])
+        );
+        assert!(joined.get("keepNext").is_none());
+        assert!(joined.get("markVanish").is_none());
+        assert_eq!(joined["__runRevisions"][2]["kind"], "deletion");
+        assert_eq!(one.markdown.trim(), "## Head.\n\nText\n\nafter");
+        // Nothing to join: a table, or the end of the body.
+        let cells = table(&row("", &p(200, "", &run("b"))));
+        assert_eq!(
+            outline(&views(&(head.clone() + &cells)).markup["body"]),
+            ["15.0:1. Head.", "[10.0: b]"]
+        );
+        assert_eq!(outline(&views(&head).markup["body"]), ["15.0:1. Head."]);
+        // The blocks after a joined one keep their place, in both views.
+        let changed = p(100, DEL, &run("x")) + &p(200, "", &run("y"));
+        let two = views(&(head + &rest + &after + &changed + &after));
+        assert_eq!(
+            outline(&two.finished.unwrap()["body"]),
+            [
+                "15.0:1. Head. Text",
+                "25.0: after",
+                "10.0: xy",
+                "25.0: after"
+            ]
+        );
+    }
+
+    /// Three headings on one line keep their levels; a paragraph with a page
+    /// break before, a frame or a number starts its own.
+    #[test]
+    fn style_separators_chain_and_leave_out_what_one_paragraph_cannot_hold() {
+        let head = |indent: u32, level: u32, extra: &str, text: &str| {
+            format!(
+                r#"<w:p><w:pPr>{extra}<w:ind w:left="{indent}"/><w:outlineLvl w:val="{level}"/><w:rPr><w:specVanish/></w:rPr></w:pPr>{}</w:p>"#,
+                run(text)
+            )
+        };
+        let after = p(500, "", &run("after"));
+        let chain = head(100, 0, "", "One.")
+            + &head(200, 1, "", " Two.")
+            + &p(300, "", &run(" Text"))
+            + &after;
+        let joined = views(&chain);
+        assert_eq!(
+            outline(&joined.markup["body"]),
+            ["5.0: One. Two. Text", "25.0: after"]
+        );
+        assert_eq!(
+            joined.markup["body"][0]["__headingParts"],
+            serde_json::json!([
+                { "end": 1, "level": 0 }, { "end": 2, "level": 1 }, { "end": 3 }
+            ])
+        );
+        assert_eq!(joined.markdown.trim(), "# One.\n\n## Two.\n\nText\n\nafter");
+        let alone = |extra: &str| {
+            let body = head(100, 0, "", "One.") + &head(200, 1, extra, "Two.") + &after;
+            outline(&views(&body).markup["body"])
+        };
+        assert_eq!(
+            alone("<w:pageBreakBefore/>"),
+            ["5.0: One.", "10.0: Two.after"]
+        );
+        assert_eq!(
+            alone(r#"<w:framePr w:w="900"/>"#),
+            ["5.0: One.", "10.0: Two.", "25.0: after"]
+        );
+        assert_eq!(alone(LIST), ["5.0: One.", "10.0:1. Two.after"]);
+        let framed = head(100, 0, r#"<w:framePr w:w="900"/>"#, "One.") + &after;
+        assert_eq!(
+            outline(&views(&framed).markup["body"]),
+            ["5.0: One.", "25.0: after"]
+        );
     }
 
     #[test]

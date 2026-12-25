@@ -59,6 +59,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
   splitsChangedBorderBox(state: State): boolean;
   /** The document's paragraph gap fold. Absent: `maximum`. */
   paragraphGapFold?(state: State): ParagraphGapFold;
+  /** WORD_CELL_WIDOW_CONTROL. */
+  cellWidowControl?(state: State): boolean;
   /** DocxCompatProfile.rotatedTextSizesTable. Absent: false. */
   rotatedTextSizesTable?(state: State): boolean;
   /** Not DocxCompatProfile.rowMinimumInsideCellMargins. Absent: false. */
@@ -777,8 +779,10 @@ export function acquireRetainedTable<State>(
   let sideRulesByRow: ReturnType<typeof tableSideRulesByRow> | undefined;
   const sideRules = () => sideRulesByRow ??= tableSideRulesByRow(table, format, columnWidthsPt.length);
   const hasCellSpacing = format.rows.some((rowFormat) => rowFormat.cellSpacingPt > 0);
+  const cellWidowControl = dependencies.cellWidowControl?.(outerState) !== false;
   const rows: TableLayoutInput['rows'] = table.rows.map((row, rowIndex) => {
     const rowFormat = format.rows[rowIndex];
+    const headerRow = rowFormat?.repeatedHeader ?? row.isHeader === true;
     let columnStart = Math.max(0, Math.min(columnWidthsPt.length, row.gridBefore ?? 0));
     const rowMargins = row.cells.map((cell, cellIndex) => rowFormat?.cells[cellIndex]?.marginsPt ?? {
       top: cell.marginTop ?? table.cellMarginTop,
@@ -1019,7 +1023,7 @@ export function acquireRetainedTable<State>(
             ...(sourceElement?.type === 'paragraph' ? {
               keepLines: sourceElement.keepLines === true,
               // §17.3.1.44: omission enables widow/orphan control.
-              widowControl: sourceElement.widowControl !== false,
+              widowControl: sourceElement.widowControl !== false && (cellWidowControl || headerRow),
             } : {}),
             ...((layout.kind === 'paragraph' && paragraphHasPageDependency(layout))
               ? { pageDependent: true }
@@ -1069,7 +1073,7 @@ export function acquireRetainedTable<State>(
       // a table cell are ordinary rows of it.
       ...(leading?.type === 'paragraph' && leading.keepNext === true ? { keepNext: true as const } : {}),
       repeatedHeader: (owner.kind !== 'cell' || dependencies.nestedTablesRepeatHeaderRows?.(outerState) === true)
-        && (rowFormat?.repeatedHeader ?? row.isHeader === true),
+        && headerRow,
     };
   });
   const input = snapshotPlainData<TableLayoutInput>({

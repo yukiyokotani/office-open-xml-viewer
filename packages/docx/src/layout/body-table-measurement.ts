@@ -5,6 +5,7 @@ import {
   WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT,
   WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT,
   wordGridFramePreservesEmptyCarrierReference,
+  wordPositionedTableHangPt,
 } from './table-compatibility.js';
 import { frameWrapExclusionMode } from '../frame-geometry.js';
 import type { FramePr } from '../types.js';
@@ -275,7 +276,15 @@ export function measureBodyTableEntry(
   const table = operations.sourceElement(dependencies.source, request.input.source);
   if (table.type !== 'table') throw new Error('Table source kind mismatch');
   const sourceIndex = request.input.source.path[0]!;
-  const authoredPositioning = state.acquisitionInputs.tableFormatInput(table).positioning;
+  const format = state.acquisitionInputs.tableFormatInput(table);
+  // The hang was observed on tables that run left to right.
+  const authoredPositioning = format.positioning && table.bidiVisual !== true ? {
+    ...format.positioning,
+    hangPt: wordPositionedTableHangPt(
+      state.layoutSettings.compat, format.positioning.xAlign, table.tblInd ?? 0,
+      format.rows[0]?.cells[0]?.marginsPt.left ?? 0,
+    ),
+  } : format.positioning;
   const acquisitionState = bodyTableAcquisitionState(state, table, effectiveTablePositioning);
   const uprightPhysical = acquisitionState.uprightPhysicalTable === true;
   operations.computeTablePtLayout(acquisitionState, table, request.availableInlineExtentPt, sourceIndex);

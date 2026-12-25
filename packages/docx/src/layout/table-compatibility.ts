@@ -1409,6 +1409,41 @@ export function wordTableOriginTranslationPt(input: Readonly<{
     - (!input.compat.tableMode15Geometry && input.indentAuthored ? input.firstLeftMarginPt : 0);
 }
 
+export const WORD_CELL_WIDOW_CONTROL = defineCompatibilityRule({
+  id: 'word-cell-widow-control',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'cell-widow-control',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.3.1.44 makes no exception for table cells. Word applies widow control in them from mode 15 on. Before mode 15, and without a compatibility mode, a row that breaks across pages leaves the first line of a cell paragraph alone at the bottom of a page or its last line alone at the top of the next one. Evidence: the Word for Windows PDFs of six documents in mode 14 break rows there; with widow control their pages end one line short. A header row (§17.4.78) keeps the control: in one of 102 documents with tables it would break inside a two-line heading, where Word moves the row as a whole.',
+});
+
+export const WORD_POSITIONED_TABLE_MARGIN_HANG = defineCompatibilityRule({
+  id: 'word-positioned-table-margin-hang',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'positioned-table-margin-hang',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.4.57 positions a table and does not say which part of it stands at the position. In mode 15 it is the edge of the table. Before mode 15, and without a compatibility mode, it is the content of the first cell, as for a table in the text (word-table-origin-compatibility): an offset or left-aligned table stands one left cell margin further left, a right-aligned one the same margin further right, and a centred one keeps its place. An authored w:tblInd is added to an offset, as in the text. Evidence: the text of 46 positioned tables in the Word for Windows PDFs of 22 documents (modes 12 and 14 and none): 33 stood 5.0 to 5.5pt (their cell margin) from the place without this rule, on the side given here, and 39 are within 1pt with it; margins of 0 and four centred tables show no difference; three tables with a w:tblInd of one margin stand at the offset itself. Of 59 tables in mode 15 none stands one margin off. Not measured, and left as they were: tables that run right to left, in a cell, a header, a footer or a note.',
+});
+
+/** WORD_POSITIONED_TABLE_MARGIN_HANG. */
+export function wordPositionedTableHangPt(
+  compat: Pick<DocxCompatProfile, 'tableMode15Geometry'>,
+  xAlign: string | undefined,
+  indentPt: number,
+  leftMarginPt: number,
+): number {
+  if (compat.tableMode15Geometry || xAlign === 'center') return 0;
+  return xAlign === 'right' || xAlign === 'outside' ? leftMarginPt : indentPt - leftMarginPt;
+}
+
 /** Preserve grid indexes while dropping only the Office-measured unused track.
  * O(rows + columns + cells), with no parser mutation or extra content walk. */
 export function wordFixedOccupiedGridInput(

@@ -1700,7 +1700,8 @@ describe('cell-owner row host at the production layout boundary', () => {
       paragraph('after') as BodyElement,
     ]);
     const placed = tables(result);
-    expect(placed.map((node) => node.flowBounds.xPt)).toEqual([60, 150]);
+    // Its 5pt cell margin hangs before the offset (word-positioned-table-margin-hang).
+    expect(placed.map((node) => node.flowBounds.xPt)).toEqual([55, 150]);
     expect(placed[1]!.flowBounds.yPt).toBe(250);
   });
 

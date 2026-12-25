@@ -77,6 +77,7 @@ impl Properties {
             mark_spec_vanish: false,
             measured_text: false,
             break_line_spaces: false,
+            heading_parts: None,
             widow_control: self.flag("widowControl", true),
             overflow_punct: self.flag("overflowPunct", true),
             adjust_right_ind: self.flag("adjustRightInd", true),
