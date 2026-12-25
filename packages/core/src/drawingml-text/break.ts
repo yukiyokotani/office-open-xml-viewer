@@ -248,17 +248,29 @@ export function breakDrawingMlText<T>(
     while (next < pending.length) startRun(true);
     pending = [];
   };
+  // The line after a display equation exists only when something follows: the
+  // end of the paragraph or an authored break ends the equation's own line.
+  let afterDisplay = false;
+  const startAfterDisplay = (): void => {
+    if (!afterDisplay) return;
+    afterDisplay = false;
+    regions.push([]);
+    regionLineFeedRun.push(-1);
+  };
   let runIndex = 0;
   for (const run of runs) {
     if (run.type === 'text') {
+      if (run.text) startAfterDisplay();
       runRegion.push(-1);
       pending.push({ run: runIndex, text: run.text, style: run.style });
       runIndex++;
       continue;
     }
     flushText();
+    if (run.type === 'object') startAfterDisplay();
     runRegion.push(regions.length - 1);
     if (run.type === 'break') {
+      afterDisplay = false;
       regionEndBreakRun[regions.length - 1] = runIndex;
       regions.push([]);
       regionLineFeedRun.push(-1);
@@ -268,16 +280,13 @@ export function breakDrawingMlText<T>(
     if (run.type === 'object') {
       // ECMA-376 §22.1 m:oMathPara is display math. It occupies its own visual
       // line: break after preceding text and before following text. An authored
-      // hard break already supplies the first edge.
+      // hard break already supplies either edge.
       if (run.display && regions.at(-1)!.length > 0) {
         regions.push([]);
         regionLineFeedRun.push(-1);
       }
       regions.at(-1)!.push({ type: 'object', style: run.style, run: runIndex, width: run.width, payload: run.payload });
-      if (run.display) {
-        regions.push([]);
-        regionLineFeedRun.push(-1);
-      }
+      afterDisplay = run.display === true;
       runIndex++;
       continue;
     }

@@ -334,7 +334,21 @@ describe('empty runs across the cluster pass', () => {
       { type: 'text', text: '', style: 's' },
       { type: 'object', width: 10, style: 's', display: true },
     ], { maxWidth: 100, measureText: measure });
-    expect(result.map((line) => line.segments.map((segment) => segment.type))).toEqual([['text'], ['object'], []]);
-    expect(result.map((line) => line.hiddenRuns)).toEqual([undefined, undefined, undefined]);
+    expect(result.map((line) => line.segments.map((segment) => segment.type))).toEqual([['text'], ['object']]);
+    expect(result.map((line) => line.hiddenRuns)).toEqual([undefined, undefined]);
+  });
+
+  it('opens a line after a display object only for content', () => {
+    const lines = (...runs: ('E' | 'br' | string)[]) => breakDrawingMlText<string>(runs.map((run) => (
+      run === 'E' ? { type: 'object' as const, width: 10, style: 's', display: true }
+        : run === 'br' ? { type: 'break' as const, style: 's' }
+          : { type: 'text' as const, text: run, style: 's' }
+    )), { maxWidth: 100, measureText: measure }).map((line) => line.segments.map((s) => s.type).join('+'));
+    // The paragraph's end and an authored break end the equation's own line.
+    expect(lines('E')).toEqual(['object']);
+    expect(lines('E', 'br', 'E')).toEqual(['object', 'object']);
+    expect(lines('E', 'E')).toEqual(['object', 'object']);
+    expect(lines('E', 'a')).toEqual(['object', 'text']);
+    expect(lines('E', 'br', 'br', 'a')).toEqual(['object', '', 'text']);
   });
 });
