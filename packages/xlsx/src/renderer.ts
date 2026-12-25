@@ -1292,19 +1292,21 @@ function renderQuadrant(
         };
       }
       // The neighbours to the right and below draw their own edges; only what a
-      // conditional format gives or clears there reaches this cell's.
+      // conditional format gives or clears there reaches this cell's. Those
+      // that a scrolled frozen pane leaves out draw none.
+      const right = mergeInfo?.right ?? colIndex, bottom = mergeInfo?.bottom ?? rowIndex;
       if (formatsEdges && mergedBorder.right?.style) {
         mergedBorder = {
           ...mergedBorder,
           right: sharedEdge(
-            mergedBorder.right, cf.border?.right, rowIndex, (mergeInfo?.right ?? colIndex) + 1, 'left', false),
+            mergedBorder.right, cf.border?.right, rowIndex, right + 1, 'left', right >= colIndices[numCols - 1]),
         };
       }
       if (formatsEdges && mergedBorder.bottom?.style) {
         mergedBorder = {
           ...mergedBorder,
           bottom: sharedEdge(
-            mergedBorder.bottom, cf.border?.bottom, (mergeInfo?.bottom ?? rowIndex) + 1, colIndex, 'top', false),
+            mergedBorder.bottom, cf.border?.bottom, bottom + 1, colIndex, 'top', bottom >= rowIndices[numRows - 1]),
         };
       }
       const drawArrow = rc.autoFilterCells.has(key);

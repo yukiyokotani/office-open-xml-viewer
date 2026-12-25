@@ -87,7 +87,9 @@ describe('conditional-format borders over the cell border', () => {
     const across = side === 'left' || side === 'right';
     const [rows, cols] = across ? [1, 2] : [2, 1];
     const none = { left: null, right: null, top: null, bottom: null };
-    const at = (cell: Border, rules: { row: number; col: number; border: Border }[]): number => {
+    const at = (
+      cell: Border, rules: { row: number; col: number; border: Border }[], view = { rows, cols },
+    ): number => {
       const seen: unknown[] = [];
       const target: Record<string | symbol, unknown> = {
         canvas: { width: 300, height: 100 }, measureText: () => ({ width: 7 }),
@@ -117,7 +119,7 @@ describe('conditional-format borders over the cell border', () => {
         fills: [], borders: [none, cell], numFmts: [],
         dxfs: rules.map(({ border }) => ({ font: null, fill: null, border })),
         cellXfs: [0, 1].map(borderId => ({ fontId: 0, fillId: 0, borderId, numFmtId: 0, alignH: null })),
-      } as unknown as Styles, { row: 1, col: 1, rows, cols });
+      } as unknown as Styles, { row: 1, col: 1, ...view });
       return seen.filter(color => color === 'rgba(255,0,0,1)').length;
     };
     const cell = { ...none, [facing]: red };
@@ -134,6 +136,12 @@ describe('conditional-format borders over the cell border', () => {
     const black = edge('hair', '#000000');
     expect(at({ ...none, [facing]: edge('medium', '#FF0000') }, [{ row, col, border: { ...none, [side]: black } }]))
       .toBe(0);
+    // It shows also where the cell that is given it is out of view, as below a
+    // frozen row over scrolled ones.
+    if (side === 'top' || side === 'left') {
+      const own = { ...none, [facing]: black };
+      expect(at(own, [{ row, col, border: { ...none, [side]: red } }], { rows: 1, cols: 1 })).toBe(1);
+    }
   });
 
   it('evaluates the format of each cell once per paint', () => {
