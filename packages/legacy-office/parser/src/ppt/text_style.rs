@@ -379,6 +379,10 @@ impl Level {
             character: self.character.inherit(base.map(|b| &b.character)),
         }
     }
+    #[cfg(test)]
+    pub fn font_size(&self) -> u16 {
+        self.character.size
+    }
     pub fn empty(level: u16) -> Self {
         Self {
             paragraph: Paragraph {
@@ -531,6 +535,14 @@ impl Master {
             base.map_or(&[], Vec::as_slice),
             &self.defaults,
         ))
+    }
+    /// Levels of a derived type (see [`master_chain::base_type`]) whose master
+    /// shape is a placeholder of the base type: the derived type's own atom
+    /// over that shape's levels. `None` when it has no own atom.
+    pub fn derived_levels(&self, kind: u16, shape: &[Level]) -> Option<Vec<Level>> {
+        self.raw
+            .get(&kind)
+            .map(|own| master_chain::resolve(own, shape, &[]).levels)
     }
     /// Direct-model levels of the document Tx_TYPE_OTHER atom alone.
     pub fn document_levels(&self) -> Option<master_chain::DirectLevels> {

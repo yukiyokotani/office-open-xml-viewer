@@ -194,7 +194,7 @@ pub(super) fn resolve(own: &[Level], base: &[Level], document: &[Level]) -> Dire
 
 /// The atom whose levels a derived placeholder type inherits before the
 /// document atom: body for center/half/quarter body, title for center title.
-pub(super) fn base_type(kind: u16) -> Option<u16> {
+pub(in crate::ppt) fn base_type(kind: u16) -> Option<u16> {
     match kind {
         5 | 7 | 8 => Some(1),
         6 => Some(0),
@@ -236,6 +236,51 @@ mod tests {
         assert_eq!(resolved.ambiguous, [0; 5]);
         // Levels absent from every atom still resolve from the chain.
         assert_eq!(resolved.levels[4].paragraph.bullet.enabled, Some(true));
+    }
+
+    /// A placeholder of a derived type linked to the master's body shape: its
+    /// type's own atom, then the levels that shape resolved to.
+    #[test]
+    fn a_derived_atom_comes_before_the_linked_master_shape() {
+        let atom = |kind: u16, align: u16, size: u16| {
+            // One level: pf mask align (0x800), cf mask size (0x20000).
+            let mut bytes = 1u16.to_le_bytes().to_vec();
+            if kind >= 5 {
+                bytes.extend(0u16.to_le_bytes());
+            }
+            bytes.extend(0x800u32.to_le_bytes());
+            bytes.extend(align.to_le_bytes());
+            bytes.extend(if size == 0 { 0 } else { 0x20000u32 }.to_le_bytes());
+            if size != 0 {
+                bytes.extend(size.to_le_bytes());
+            }
+            bytes
+        };
+        let center = atom(5, 1, 0);
+        let record = Record {
+            version: 0,
+            instance: 5,
+            kind: 4003,
+            payload: &center,
+        };
+        let master = Master::parse(&[record], &[], &mut 100).unwrap();
+        let shape: Vec<_> = (0..5)
+            .map(|k| {
+                level(k, |l| {
+                    l.paragraph.align = Some(0);
+                    l.character.mask |= 0x20000;
+                    l.character.size = 30 - k;
+                })
+            })
+            .collect();
+        let levels = master.derived_levels(5, &shape).unwrap();
+        assert_eq!(levels[0].paragraph.align, Some(1));
+        assert_eq!(levels[1].paragraph.align, Some(1));
+        assert_eq!(
+            (levels[0].character.size, levels[1].character.size),
+            (30, 29)
+        );
+        assert!(master.derived_levels(6, &shape).is_none());
     }
 
     #[test]

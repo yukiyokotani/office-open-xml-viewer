@@ -1723,7 +1723,21 @@ impl Context<'_> {
         } else {
             None
         };
-        let levels = linked.or(direct.as_ref().map(|d| d.levels.as_slice()));
+        // A center-body or center-title placeholder links to the master's body
+        // or title shape: its own type's atom still comes first (centred text
+        // without a bullet on a master with a bulleted body).
+        let derived = linked
+            .zip(master)
+            .zip(text_type)
+            .and_then(|((linked, m), kind)| {
+                let base = text_style::master_chain::base_type(kind)?;
+                (self.presentation.shape_masters.base_text_type(master_link?) == Some(base))
+                    .then(|| m.derived_levels(kind, linked))?
+            });
+        let levels = derived
+            .as_deref()
+            .or(linked)
+            .or(direct.as_ref().map(|d| d.levels.as_slice()));
         *raw_text = Some(blocks[0].clone());
         slide_numbers.sort_unstable();
         let default_style = style
