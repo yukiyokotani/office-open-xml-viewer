@@ -256,7 +256,7 @@ export function classicPointLegendMarker(
     family, scatterStyle, series, radarStyle,
   );
   const symbol = effectiveMarkerSymbol(
-    series, point, series.automaticMarkerSymbol ?? 'circle', seriesVisible,
+    series, point, 'circle', seriesVisible,
   );
   if (symbol === 'none') return null;
 

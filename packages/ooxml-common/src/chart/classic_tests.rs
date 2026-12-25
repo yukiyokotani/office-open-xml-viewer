@@ -3388,6 +3388,15 @@ mod tests {
         )
     }
 
+    fn lines(marker: &str, series: &[&str]) -> String {
+        let series: String = series
+            .iter()
+            .enumerate()
+            .map(|(idx, inner)| ser(idx, inner))
+            .collect();
+        format!(r#"<c:lineChart>{series}{marker}<c:axId val="1"/><c:axId val="2"/></c:lineChart>"#)
+    }
+
     #[test]
     fn omitted_switches_follow_the_writer() {
         let labels = "<c:dLbls/>";
@@ -3498,4 +3507,38 @@ mod tests {
         assert_eq!(parse(defaults, regular), (nine(false), nine(false)));
     }
 
+    #[test]
+    fn automatic_line_markers_take_turns_and_grow_with_the_line() {
+        let line = |emu: u32| format!(r#"<c:spPr><a:ln w="{emu}"/></c:spPr>"#);
+        let (thin, wide) = (line(3_175), line(127_000));
+        let authored = r#"<c:marker><c:symbol val="circle"/></c:marker>"#;
+        let sized = r#"<c:marker><c:size val="9"/></c:marker>"#;
+        let series = [&thin, &wide, "", authored, sized];
+        let got = |marker: &str| {
+            chart_with("", "", &lines(marker, &series), None)
+                .series
+                .iter()
+                .map(|series| {
+                    (
+                        series.automatic_marker_symbol.clone().unwrap_or_default(),
+                        series.marker_size,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let automatic = |symbol: &str, size: f64| (symbol.to_owned(), Some(size));
+        let expected = vec![
+            automatic("diamond", 3.0),
+            automatic("square", 23.0),
+            // The theme's 0.75 pt line, three times as wide in this style.
+            automatic("triangle", 7.0),
+            (String::new(), None),
+            automatic("star", 9.0),
+        ];
+        assert_eq!(got(""), expected);
+        assert_eq!(got(r#"<c:marker val="1"/>"#), expected);
+        assert!(got(r#"<c:marker val="0"/>"#)
+            .iter()
+            .all(|(symbol, _)| symbol.is_empty()));
+    }
 }

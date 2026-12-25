@@ -155,18 +155,32 @@ describe('treemap banner', () => {
   });
 });
 
-describe('legend key of an automatic scatter marker', () => {
-  it('shows the symbol of the plot', () => {
+describe('legend key of an automatic marker', () => {
+  it.each(['scatter', 'line'])('shows the symbol of the %s plot', chartType => {
     const glyphs = (automaticMarkerSymbol: string) => {
       const rec = record();
       renderChart(rec.ctx, model({
-        scatterStyle: 'lineMarker', showLegend: true,
+        chartType, scatterStyle: 'lineMarker', showLegend: true,
         series: [series({ values: [1, 2], categories: ['1', '2'], showMarker: true, automaticMarkerSymbol })],
       }), RECT, 1);
       return rec.paths.filter(path => path.closed && path.points === 3).length;
     };
     // Two triangles in the plot and one in the legend.
     expect(glyphs('triangle') - glyphs('circle')).toBe(3);
+  });
+});
+
+describe('star marker', () => {
+  it('is an x with an upright, and the five points of ODF a kind of its own', () => {
+    const closed = (markerSymbol: string) => {
+      const rec = record();
+      renderChart(rec.ctx, model({
+        chartType: 'line', series: [series({ values: [1, 2], showMarker: true, markerSymbol })],
+      }), RECT, 1);
+      return rec.paths.filter(path => path.closed).length;
+    };
+    expect(closed('star')).toBe(closed('x'));
+    expect(closed('star5')).toBe(closed('x') + 2);
   });
 });
 

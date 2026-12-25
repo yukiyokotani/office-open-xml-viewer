@@ -1559,7 +1559,7 @@ pub(super) fn parse_classic_impl(
             "clusteredBar" | "stackedBar" | "stackedBarPct"
         );
 
-    let series: Vec<ChartSeries> = ser_nodes
+    let mut series: Vec<ChartSeries> = ser_nodes
         .iter()
         .enumerate()
         .map(|(series_position, ser)| {
@@ -2053,9 +2053,12 @@ pub(super) fn parse_classic_impl(
             // (§21.2.2.33) governs visibility. Scatter defaults to visible
             // markers even without an explicit flag.
             // §21.2.2.33 chart-type-level `<c:lineChart><c:marker>` — CT_Boolean,
-            // so a bare `<c:marker/>` enables markers (val default true); absent
-            // ⇒ false (line series draw no markers unless opted in).
-            let chart_marker_default = group.and_then(|g| bool_child(g, "marker")).unwrap_or(false);
+            // so a bare `<c:marker/>` enables markers (val default true). Office
+            // draws them without the element, too; a stock chart does not.
+            let owner = group.map(|g| g.tag_name().name());
+            let chart_marker_default = group
+                .and_then(|g| bool_child(g, "marker"))
+                .unwrap_or(owner == Some("lineChart"));
             // §21.2.2.194 states no default for an omitted element: Word,
             // PowerPoint and Excel draw a 2-D line or scatter series without
             // `<c:smooth>` as a curve, except in files below version 14, where
@@ -2090,12 +2093,18 @@ pub(super) fn parse_classic_impl(
                 (None, true) => true,
                 _ => chart_marker_default,
             };
-            let automatic_marker_symbol = (chart_type == "scatter" && marker_symbol.is_none())
-                .then(|| {
-                    const SYMBOLS: [&str; 6] =
-                        ["diamond", "square", "triangle", "x", "star", "circle"];
-                    SYMBOLS[series_idx % SYMBOLS.len()].to_string()
-                });
+            // The nine symbols of ST_MarkerStyle in the order Office takes them,
+            // where neither the series nor a linked chart style names one.
+            let automatic_marker_symbol = (show_marker
+                && matches!(owner, Some("lineChart" | "scatterChart"))
+                && marker_symbol.is_none()
+                && chart_style_marker_symbol.is_none())
+            .then(|| {
+                const SYMBOLS: [&str; 9] = [
+                    "diamond", "square", "triangle", "x", "star", "circle", "plus", "dot", "dash",
+                ];
+                SYMBOLS[series_idx % SYMBOLS.len()].to_string()
+            });
 
             // Series-level `<c:dLbls>` defaults + per-idx custom labels, and
             // error bars (§21.2.2.20, resolved to absolute plus/minus arrays).
@@ -3360,6 +3369,24 @@ pub(super) fn parse_classic_impl(
             color_resolver,
             roles,
         );
+    }
+    // An automatic marker grows with the line of its series: `floor(2w + 3)` pt
+    // for a line `w` pt wide (Excel PDFs of twenty widths from 0.25 to 10 pt).
+    // One with an authored symbol keeps the schema default of 5.
+    let automatic_line_width = classic_chart_style_roles
+        .as_ref()
+        .and_then(|roles| roles.get("dataPointLine"))
+        .and_then(|role| role.line_width_emu);
+    if chart_style_marker_size_pt.is_none() {
+        for item in &mut series {
+            if item.automatic_marker_symbol.is_some() && item.marker_size.is_none() {
+                item.marker_size = item
+                    .line_width_emu
+                    .map(i64::from)
+                    .or(automatic_line_width.map(i64::from))
+                    .map(|emu| (2.0 * emu as f64 / 12_700.0 + 3.0).floor().clamp(2.0, 72.0));
+            }
+        }
     }
     // Surface value bands are neither source series nor source points. Their
     // count becomes final only after the Canvas renderer plans the value axis,

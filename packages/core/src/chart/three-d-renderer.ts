@@ -1398,12 +1398,14 @@ function paintThreeDMarker(
       ctx.closePath();
       break;
     case 'x':
+    case 'star':
     case 'plus': {
-      const diagonal = symbol === 'x';
+      const diagonal = symbol !== 'plus';
       ctx.moveTo(point.x - radius, point.y + (diagonal ? -radius : 0));
       ctx.lineTo(point.x + radius, point.y + (diagonal ? radius : 0));
       ctx.moveTo(point.x + (diagonal ? -radius : 0), point.y + radius);
       ctx.lineTo(point.x + (diagonal ? radius : 0), point.y - radius);
+      if (symbol === 'star') { ctx.moveTo(point.x, point.y - radius); ctx.lineTo(point.x, point.y + radius); }
       if (resolvedLinePaint) ctx.stroke();
       return;
     }
@@ -1412,7 +1414,7 @@ function paintThreeDMarker(
       // the 2-D and optional 3-D paths; unlike x/plus it consumes fill paint.
       ctx.rect(point.x - radius, point.y - size * 0.1, size, size * 0.2);
       break;
-    case 'star': {
+    case 'star5': {
       for (let index = 0; index < 10; index++) {
         const angle = -Math.PI / 2 + index * Math.PI / 5;
         const r = index % 2 === 0 ? radius : radius * 0.4;
