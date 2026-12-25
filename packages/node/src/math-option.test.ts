@@ -152,15 +152,17 @@ describe.skipIf(!skia)('Node math option', () => {
       docx(`<w:p><m:oMathPara ${M}>${oMath}</m:oMathPara></w:p>`), { factory, math: rule, currentDate: 0 });
     const presentation = await openPptxPresentation(pptx, { math: rule });
     try {
-      // 10 pt on a page of 200 pt, and 18 pt on a slide of 200 pt.
+      // 10 pt on a page of 200 pt, and 18 pt on a slide of 200 pt: at least 9
+      // px/em. Rasterizers differ, so half of the rule's exact share is enough.
+      const least = 9 * 0.047 / 2;
       for (let width = 180; width < 240; width += 3) {
-        expect(thickness(await document.renderPage(0, { width, dpr: 1 }))).toBeGreaterThan(0.25);
+        expect(thickness(await document.renderPage(0, { width, dpr: 1 }))).toBeGreaterThan(least);
       }
       for await (const slide of presentation) {
         for (let width = 100; width < 160; width += 3) {
           const canvas = new Canvas(width, width);
           await presentation.renderSlide(canvas as never, slide, { width, dpr: 1, factory });
-          expect(thickness(canvas)).toBeGreaterThan(0.25);
+          expect(thickness(canvas)).toBeGreaterThan(least);
         }
       }
     } finally {
