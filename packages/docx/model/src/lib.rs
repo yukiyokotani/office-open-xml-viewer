@@ -761,6 +761,10 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub wp_justification: bool,
+    /// ECMA-376 Part 4 §14.8.3.29 `w:compat` / `w:noLeading`: lines leave out
+    /// the font's leading.
+    #[serde(rename = "__noLeading", skip_serializing_if = "std::ops::Not::not")]
+    pub no_leading: bool,
 }
 
 /// Single track-changes event extracted from a body revision wrapper.
@@ -3014,12 +3018,6 @@ pub enum ShapeFill {
         blip_effects: Vec<BlipEffect>,
         #[serde(skip_serializing_if = "Option::is_none")]
         vml: Option<VmlImageFill>,
-        /// ECMA-376 §20.1.8.14 `CT_BlipFillProperties@dpi`, as authored (0
-        /// and absence both mean the DPI stored in the blip). It converts
-        /// native image pixels to a physical size for a §20.1.8.58 tile and
-        /// for physical blip effects. Private wire; VML fills carry none.
-        #[serde(rename = "__dpi", skip_serializing_if = "Option::is_none")]
-        dpi: Option<u32>,
     },
 }
 

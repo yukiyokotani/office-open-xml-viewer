@@ -275,9 +275,10 @@ describe('§17.2.1 document background', () => {
     expect(command.plan.rect).toEqual({ x: 0, y: 0, w: 612, h: 792 });
     const descriptor = layoutSourceStore(model).paintResources.descriptors
       .find((candidate) => candidate.resourceKey === command.resourceKey);
-    // §20.1.8.14 blipFill@dpi travels parser → model → resource acquisition.
+    // Word sizes the tile by the picture's own resolution, not blipFill@dpi.
+    expect(JSON.stringify(descriptor)).not.toContain('192');
     expect(descriptor).toMatchObject({
-      kind: 'image', tile: { sx: 0.5, sy: 0.5, flip: 'x', algn: 'tl' }, blipDpi: 192,
+      kind: 'image', tile: { sx: 0.5, sy: 0.5, flip: 'x', algn: 'tl' },
     });
     const painted: Array<[string, LayoutRect]> = [];
     await paint(result, 0, { paint: (key: string, _kind: PaintResourceKind, bounds: LayoutRect) => { painted.push([key, bounds]); } });

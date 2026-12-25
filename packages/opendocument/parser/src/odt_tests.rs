@@ -2739,3 +2739,31 @@ fn a_list_label_of_several_classes_naming_different_languages_carries_none() {
         Some("ja-JP")
     );
 }
+
+#[test]
+fn a_double_cell_border_keeps_its_total_width() {
+    // ODF states the whole border (§20.183, or the sum of §20.185); the model
+    // states one line of it, and the layout reserves three of them.
+    let automatic = r##"<style:style style:name="A" style:family="table-cell"><style:table-cell-properties fo:border="3pt double #000000" style:border-line-width="0.75pt 0.75pt 1.5pt"/></style:style><style:style style:name="B" style:family="table-cell"><style:table-cell-properties fo:border="2.25pt double #000000"/></style:style><style:style style:name="C" style:family="table-cell"><style:table-cell-properties fo:border="1.5pt solid #000000"/></style:style>"##;
+    let body = r##"<table:table><table:table-column/><table:table-row><table:table-cell table:style-name="A"><text:p>a</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell table:style-name="C"><text:p>c</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell table:style-name="B"><text:p>b</text:p></table:table-cell></table:table-row></table:table>"##;
+    let document = read_fixture(Fixture {
+        automatic,
+        body,
+        ..Default::default()
+    });
+    let BodyElement::Table(table) = &document.body[0] else {
+        panic!("a table")
+    };
+    let top = |row: usize| {
+        let border = table.rows[row].cells[0].borders.top.as_ref().unwrap();
+        (
+            border.style.as_str(),
+            (border.width * 100.0).round() / 100.0,
+        )
+    };
+    assert_eq!(top(0), ("double", 1.0));
+    // The edge between two rows takes the wider whole border: 3pt double over
+    // 1.5pt single, 2.25pt double over 1.5pt single.
+    assert_eq!(top(1), ("double", 1.0));
+    assert_eq!(top(2), ("double", 0.75));
+}

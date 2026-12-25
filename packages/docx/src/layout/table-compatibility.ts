@@ -3,6 +3,7 @@ import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { defineCompatibilityRule } from './compatibility.js';
 import type { DocxCompatProfile } from './compat-profile.js';
 import { stableFingerprint } from './fingerprint.js';
+import { wordParagraphBorderThicknessPt } from './paragraph-border-adjacency.js';
 import type { ParagraphLayoutSource, ParagraphAcquisitionInput } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
 import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableBorderInput, UprightResourceOrientation } from './types.js';
@@ -279,6 +280,18 @@ export const WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS = defineCompatibilityRule({
   description: 'ECMA-376 §17.4.80 calls an atLeast trHeight the minimum height of the row. Word takes it as the least height of the row inside its top and bottom cell margins, so the margins come on top of it, as the bottom margin does for an exact row (word-exact-row-height-bottom-padding). Four Windows Word PDFs of real documents, compatibility mode 15 and none, hRule atLeast and omitted: 31.05pt with margins of 4 and 4pt stands 40.0pt between the rules and 26.2pt with them 35.0pt (0.5 to 1pt of rules), 26pt with 4.5 and 4.5pt 35.5pt, 18.4pt with 1.4 and 1.4pt 21.7pt, also where only the first of four cells has the margins; rows that their text makes taller are not changed. OpenDocument models are left out: in LibreOffice style:min-row-height holds the cell padding.',
 });
 
+export const WORD_ROW_SHARED_VERTICAL_CELL_MARGINS = defineCompatibilityRule({
+  id: 'word-row-shared-vertical-cell-margins',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'row-cells-with-unequal-vertical-margins',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.68 (tcMar) gives the top and bottom margins of one cell and does not say what they do to the other cells of the row. In Word all cells of a row have the largest top margin and the largest bottom margin of its cells: the text of every cell starts below the largest top margin, and an automatic row is as high as the largest top margin, the tallest content and the largest bottom margin together, also where three different cells have them. Windows Word PDFs of 35 rows with unequal margins in each of the compatibility modes 14 and 15 (margins on one cell, on different cells, beside those of the table and on a vertically merged cell; automatic, atLeast and exact rows). Left and right margins stay those of each cell. OpenDocument models are left out: there the padding belongs to the cell.',
+});
+
 export const WORD_TABLE_BORDER_LAYER_CASCADE = defineCompatibilityRule({
   id: 'word-table-border-layer-cascade',
   evidence: {
@@ -357,11 +370,18 @@ export function wordNonleadingIndentScope(input: Readonly<{
  * top-level body tables with positive dxa cell and table widths. This rule
  * extends the same hang to the further structures measured below.
  */
+export const WORD_TABLE_PERCENT_WIDTH = defineCompatibilityRule({
+  id: 'word-table-percent-width',
+  evidence: { kind: 'office-observation', syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word', version: '16.0.20625', platform: 'Windows' },
+  description: 'ECMA-376 §17.4.63 takes a percentage tblW of the text extents and does not say whether the cell margins that hang outside them count, nor what limits it. In Windows Word, in every mode but 15, the percentage is a share of the text band plus the left margin of the first cell and the right margin of the last cell of the first row; in mode 15 of the text band alone. Controls (compatibility mode omitted, 14 and 15; 50, 100 and 110%; margins 0, 5.4 and 10/20pt; tcW pct, auto and dxa; AutoFit and fixed; borders of 0, 0.5 and 3pt; indents of -5.4, -0.25, 0 and 20pt; left, center and right; bidiVisual; margins of a later row, which do not count; a floating table; two columns; a header; a text box): 100% of a 468pt band is 478.8pt with 5.4pt margins and 498pt with 10 and 20pt ones, 110% is 526.7pt in mode 14 and 514.8pt in mode 15, past the container. A table inside a table cell takes the cell content width in every mode. With cell spacing the table is wider still before mode 15 (488.9pt at 2pt), which is left out.',
+});
+
 export const WORD_TABLE_MARGIN_HANG_SCOPE = defineCompatibilityRule({
   id: 'word-table-margin-hang-scope',
   evidence: { kind: 'office-observation', syntheticFixtureId: 'table-margin-hang-classes',
     application: 'Microsoft Word', version: '16.0.20527', platform: 'Windows' },
-  description: 'Windows Word 16.0.20527 controls (one-row two-cell 4000-twip-grid tables with 108-twip dxa tblCellMar left/right, LTR and bidiVisual, jc left/start/center/right/end, tblInd omitted, +720, -360 and a table-style tblInd 720; compatibility mode omitted, 11, 12, 14 and 15) hang the first cell left margin exactly as word-table-origin-compatibility does for its measured class: in every mode except 15, a leading table with an indent (direct or from the table style) moves left by the row left margin, and a right or end table moves right by it; center tables and mode 15 do not hang. In the body this holds whatever the widths: tcW pct, auto, nil, omitted and dxa 0; tblW pct and auto; fixed and AutoFit. Top-level tables of the explicit-margin class hang identically in a header, a footer and a footnote. In a page-anchored text box only the leading hang applies; right and end tables keep their trailing edge at the inner band. A percentage tblW in the hanging modes is a share of the text band plus the first row outer margins (40% = 197.08pt = 0.4 x (481.9 + 10.8)pt, against 0.4 x 481.9pt in mode 15); this width part applies to page-owned stories (single-column body, header, footer). The rule applies to single tables inside word-table-nonleading-indent-scope; multiple rows anchor and hang per row as word-table-origin-compatibility measured, while adjacent-table (§17.4.37) groups keep the previous behavior. The start and end spellings of the margins (tcMar, tblCellMar; ECMA-376 §17.4.41, §17.4.42) hang a left-to-right table as left and right do: Windows Word PDFs of a one-column table with start margins have its left rule at 30.5pt for a 36pt page margin in modes 12 and 14 and at 36.25pt in mode 15, and a real document in mode 12 moves the text of its tables from 46.0 to 40.8pt. Cell spacing (tracked separately), omitted or non-dxa margins, logical margins of a bidiVisual table, row-level justification or exceptions, authored gridBefore/gridAfter, nested, floating and vertical-text tables, quarter-turned text boxes, endnotes and other compatibility modes were not measured and keep the previous behavior.',
+  description: 'Windows Word 16.0.20527 controls (one-row two-cell 4000-twip-grid tables with 108-twip dxa tblCellMar left/right, LTR and bidiVisual, jc left/start/center/right/end, tblInd omitted, +720, -360 and a table-style tblInd 720; compatibility mode omitted, 11, 12, 14 and 15) hang the first cell left margin exactly as word-table-origin-compatibility does for its measured class: in every mode except 15, a leading table with an indent (direct or from the table style) moves left by the row left margin, and a right or end table moves right by it; center tables and mode 15 do not hang. In the body this holds whatever the widths: tcW pct, auto, nil, omitted and dxa 0; tblW pct and auto; fixed and AutoFit. Top-level tables of the explicit-margin class hang identically in a header, a footer and a footnote. In a page-anchored text box only the leading hang applies; right and end tables keep their trailing edge at the inner band. The width of a percentage tblW follows WORD_TABLE_PERCENT_WIDTH. The rule applies to single tables inside word-table-nonleading-indent-scope; multiple rows anchor and hang per row as word-table-origin-compatibility measured, while adjacent-table (§17.4.37) groups keep the previous behavior. The start and end spellings of the margins (tcMar, tblCellMar; ECMA-376 §17.4.41, §17.4.42) hang a left-to-right table as left and right do: Windows Word PDFs of a one-column table with start margins have its left rule at 30.5pt for a 36pt page margin in modes 12 and 14 and at 36.25pt in mode 15, and a real document in mode 12 moves the text of its tables from 46.0 to 40.8pt. Cell spacing (tracked separately), omitted or non-dxa margins, logical margins of a bidiVisual table, row-level justification or exceptions, authored gridBefore/gridAfter, nested, floating and vertical-text tables, quarter-turned text boxes, endnotes and other compatibility modes were not measured and keep the previous behavior.',
 });
 
 /** ECMA-376 §§17.4.43–45 establish separated edges and spacing precedence;
@@ -1139,10 +1159,19 @@ export function wordExactRowFloorPt(
     + Math.max(0, ...bottomCellMarginsPt);
 }
 
+/** {@link WORD_ROW_SHARED_VERTICAL_CELL_MARGINS}: the margins of a row's
+ * cells with the largest top and the largest bottom one in every cell. */
+export function wordRowCellMargins<Margins extends Readonly<{ top: number; bottom: number }>>(
+  cellMargins: readonly Margins[],
+): readonly Margins[] {
+  const top = Math.max(0, ...cellMargins.map((margins) => margins.top));
+  const bottom = Math.max(0, ...cellMargins.map((margins) => margins.bottom));
+  return cellMargins.map((margins) => ({ ...margins, top, bottom }));
+}
+
 /** The least height of an atLeast row with its cell margins
- * ({@link WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS}). How the margins of
- * unequal and of merged cells combine is decided here only: the largest top
- * margin and the largest bottom margin of all its cells. */
+ * ({@link WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS}): the largest top margin
+ * and the largest bottom margin of all its cells, merged ones included. */
 export function wordAtLeastRowMinimumPt(
   authoredHeightPt: number,
   cellMargins: readonly Readonly<{ top: number; bottom: number }>[],
@@ -1355,6 +1384,38 @@ export function wordTableBorderWeight(
 ): number {
   if (style === 'dotted' || style === 'dashed') return 1;
   return Math.max(0, widthPt) * 8 * (ownValue(WORD_BORDER_NUMBER, style) ?? 0);
+}
+
+/** Applied by the parser (`cell_cond`). */
+export const WORD_TABLE_CORNER_CELL_BORDERS = defineCompatibilityRule({
+  id: 'word-table-corner-cell-borders',
+  evidence: { kind: 'office-observation', syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word', version: '16.0.20625', platform: 'Windows' },
+  description: 'ECMA-376 §17.7.6 applies the first and last column formats of a table style after the first and last row formats. For the borders of a cell that belongs to both, Windows Word takes the edges the row format states before those of the column format: with the built-in Medium List 2 (tblLook 04A0 and 05E0, modes 14, 15 and none) the header row, which clears its side borders, has no vertical rule beside its first cell, and the last row keeps its top rule over the whole width, though the column formats state the opposite. The formats of the corner cells themselves still come last, and the other properties keep the order of §17.7.6.',
+});
+
+export const WORD_TABLE_COMPOUND_BORDER_BAND = defineCompatibilityRule({
+  id: 'word-table-compound-border-band',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.66 gives w:sz of a table border as the width of a line but does not say how much room a border of several lines takes. Windows Word controls (384 three-row tables: double, triple and the nine thin/thick styles beside single, w:sz 4, 6, 12 and 24, on the outside and on the inside, from tblBorders and from tcBorders, automatic and exact 16pt rows, compatibility modes 14 and 15) reserve the whole band of lines and gaps, within 0.2pt: with w = w:sz / 8, double 3w, triple 5w, small gap w + 1.5 (w + 3 with three lines), medium gap 2w (3w), large gap w + 2.25 (2w + 3). These are the bands of word-paragraph-border-flow-reservation, and the band takes the place of a single rule everywhere: above and below the text, inside an exact row, at its full width. In mode 15 Word also moves a leading table to the right by half the band of its left border (0.25pt for a single w:sz 4, 7.5pt for a triple w:sz 24), which is left out. Wave and 3-D table borders were not measured and keep w. The conflict weight keeps the authored w:sz.',
+});
+
+/** {@link WORD_TABLE_COMPOUND_BORDER_BAND}: the widths of a table border of
+ * ST_Border style `style` and authored line width `width` (w:sz / 8). */
+export function wordTableBorderBand(
+  style: string,
+  width: number,
+): Pick<TableBorderInput, 'widthPt' | 'strokePt'> {
+  void WORD_TABLE_COMPOUND_BORDER_BAND;
+  return style === 'double' || style === 'triple' || style.startsWith('thinThick') || style.startsWith('thickThin')
+    ? { widthPt: wordParagraphBorderThicknessPt(style, width), strokePt: width }
+    : { widthPt: width };
 }
 
 export function wordTableRowHeightRule(

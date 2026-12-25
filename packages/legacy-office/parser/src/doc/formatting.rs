@@ -312,7 +312,7 @@ impl<'a> Formatting<'a> {
     /// [MS-DOC] 2.4.3 table-grammar input: the effective frame operands of a
     /// row's first-cell first paragraph. Resolution runs before table
     /// segmentation, so it uses the paragraph's own style, direct PAPX, piece
-    /// and list (linked style, then level) layers in the same order as
+    /// and list level layers in the same order as
     /// [`Self::resolve_paragraph_with_table`], without the table-style layer.
     /// That omission is exact for every admitted model: a table style's
     /// conditional formatting depends on the segmentation being decided, and
@@ -449,34 +449,13 @@ impl<'a> Formatting<'a> {
                 level: reference.level,
             };
             let original = props.clone();
-            // MS-DOC 2.4.6.3 part 3 / 2.4.6.6 part 2: list paragraph
-            // properties follow style/direct/PCD properties. Body character
-            // runs continue to resolve their own original style and CHPX.
-            if linked != 0xfff {
-                for id in self.chain(usize::from(linked), 1)? {
-                    let bytes = self.styles[id].as_ref().expect("validated style").papx;
-                    if self
-                        .apply_paragraph_from(
-                            &mut props,
-                            bytes,
-                            paragraph::FrameOrigin::LinkedListStyle(id),
-                        )?
-                        .alignment
-                        .is_some()
-                    {
-                        table_alignment = false;
-                    }
-                }
-                // Word does not give a list paragraph the spacing of the
-                // linked style. Observed in Word for Windows PDF output of two
-                // documents where the paragraph has another style (space
-                // before of its own style; no contextual spacing from the
-                // linked one) and of four where direct space before, space
-                // after or line spacing differs from the style that is both.
-                // Direct bidi, alignment and absolute indents are restored
-                // below. Nothing observed tells the other properties apart.
-                props.set_spacing_of(&original);
-            }
+            // The level's own properties follow the style/direct/PCD
+            // properties (MS-DOC 2.4.6.3 part 3). Word does not apply the
+            // paragraph properties of the style a level is linked to
+            // (LSTF.rgistdPara), against MS-DOC 2.4.6.6 part 2: PDF output
+            // of a DOC saved by Word for Windows, whose list paragraphs have
+            // another style, shows none of the linked style's alignment,
+            // indents, tabs, shading, keep, page break and spacing.
             if self
                 .apply_paragraph_from(&mut props, level.papx, level_origin)?
                 .alignment
@@ -740,12 +719,11 @@ impl<'a> Formatting<'a> {
                 // MS-DOC 2.6.2 sprmPIstd preserves NumRM; 2.9.338 forbids
                 // preserved properties in UpxPapx. Empty history is a safe
                 // display no-op only at legal direct/piece/list-level origins,
-                // never in a paragraph style (including a linked list style).
+                // never in a paragraph style.
                 if code == 0xc645
                     && matches!(
                         if is_piece { piece_origin } else { origin },
                         paragraph::FrameOrigin::ParagraphStyle(_)
-                            | paragraph::FrameOrigin::LinkedListStyle(_)
                     )
                 {
                     return Err(unsupported(
@@ -3493,17 +3471,15 @@ mod tests {
         let mut operand = [0u8; 129];
         operand[0] = 128;
         let prl = [vec![0x45, 0xc6], operand.to_vec()].concat();
-        for origin in [
-            paragraph::FrameOrigin::ParagraphStyle(0),
-            paragraph::FrameOrigin::LinkedListStyle(0),
-        ] {
-            let mut formatting = empty();
-            let error = formatting
-                .apply_paragraph_from(&mut paragraph::Properties::default(), &prl, origin)
-                .err()
-                .unwrap();
-            assert!(error.contains("placed in a paragraph style"), "{error}");
-        }
+        let error = empty()
+            .apply_paragraph_from(
+                &mut paragraph::Properties::default(),
+                &prl,
+                paragraph::FrameOrigin::ParagraphStyle(0),
+            )
+            .err()
+            .unwrap();
+        assert!(error.contains("placed in a paragraph style"), "{error}");
         let mut formatting = observed_table_style_formatting();
         formatting.styles[7].as_mut().unwrap().papx = leaked(prl.clone());
         assert!(formatting
@@ -4668,8 +4644,7 @@ mod tests {
             Some(FrameOrigin::ParagraphStyle(1))
         );
         assert_eq!(cached.origin(FrameProperty::Height), None);
-        // MS-DOC list PAPX follows direct/PCD, while linked styles have their
-        // own provenance even when they write the same inherited value.
+        // MS-DOC list PAPX follows direct/PCD.
         f.numbering = level_paragraph_formatting(vec![0x1a, 0x84, 64, 1]);
         f.numbering.lists[0].styles[0] = 1;
         let listed = resolve(&mut f, 100, 1, &[&list_piece(1)]);
@@ -4684,7 +4659,7 @@ mod tests {
         );
         assert_eq!(
             listed.origin(FrameProperty::Y),
-            Some(FrameOrigin::LinkedListStyle(0))
+            Some(FrameOrigin::ParagraphStyle(0))
         );
     }
 
@@ -5206,37 +5181,52 @@ mod tests {
     }
 
     #[test]
-    fn a_list_paragraph_keeps_its_own_spacing_beside_the_linked_style() {
-        let style = |base, papx| {
+    fn a_list_paragraph_takes_nothing_from_the_style_its_level_is_linked_to() {
+        let style = |papx| {
             Some(Style {
                 kind: 1,
-                base,
+                base: 0xfff,
                 chpx: &[],
                 papx,
                 table: None,
                 language_compatibility: StyleLanguageCompatibility::default(),
             })
         };
-        let spacing = |f: &mut Formatting<'static>, istd, piece: &[u8]| {
-            let paragraph = f.direct_paragraph(istd, None, 0, 1, &[piece]).unwrap();
-            assert!(paragraph.numbering.is_some());
-            let paragraph = paragraph.paragraph;
-            (paragraph.space_before, paragraph.contextual_spacing)
-        };
         let mut f = empty();
         f.styles = vec![
-            // Linked: 2 pt before, contextual spacing.
-            style(0xfff, &[0x13, 0xa4, 40, 0, 0x6d, 0x24, 1]),
-            // Another style of the same list: 6 pt before.
-            style(0xfff, &[0x13, 0xa4, 120, 0]),
+            // Linked: centered, left 1440, tab at 4320, keep next, page
+            // break before, 2 pt before, contextual spacing.
+            style(&[
+                0x61, 0x24, 1, 0x5e, 0x84, 0xa0, 5, 0x0d, 0xc6, 5, 0, 1, 0xe0, 0x10, 0, 0x06, 0x24,
+                1, 0x07, 0x24, 1, 0x13, 0xa4, 40, 0, 0x6d, 0x24, 1,
+            ]),
+            style(&[]),
         ];
         f.numbering = one_level_list(0, &[]);
-        assert_eq!(spacing(&mut f, 1, &list_piece(1)).0, 6.0);
-        assert!(!spacing(&mut f, 1, &list_piece(1)).1);
-        // The linked style as the paragraph's own style, with direct 7 pt.
-        let direct = [&list_piece(1)[..], &[0x13, 0xa4, 140, 0]].concat();
-        assert_eq!(spacing(&mut f, 0, &direct).0, 7.0);
-        assert!(spacing(&mut f, 0, &direct).1);
+        let mut facts = |istd, piece: &[u8]| {
+            let listed = f.direct_paragraph(istd, None, 0, 1, &[piece]).unwrap();
+            assert!(listed.numbering.is_some());
+            let p = listed.paragraph;
+            (
+                p.alignment,
+                p.indent_left,
+                p.tab_stops.len(),
+                p.keep_next,
+                p.page_break_before,
+                p.space_before,
+                p.contextual_spacing,
+            )
+        };
+        assert_eq!(
+            facts(1, &list_piece(1)),
+            ("left".into(), 0.0, 0, false, false, 0.0, false)
+        );
+        // As the paragraph's own style it applies, below direct properties.
+        let direct = [&list_piece(1)[..], &[0x06, 0x24, 0, 0x13, 0xa4, 140, 0]].concat();
+        assert_eq!(
+            facts(0, &direct),
+            ("center".into(), 72.0, 1, false, true, 7.0, true)
+        );
     }
 
     #[test]

@@ -978,9 +978,8 @@ pub(super) fn parse_chart_image_fill(
     let tile = tile_node.map(crate::fill::parse_tile);
     let stretch = stretch_node.is_some();
     let fill_rect = stretch_node.and_then(crate::fill::parse_fill_rect);
-    let dpi = blip_fill
-        .attribute("dpi")
-        .and_then(|value| value.parse::<u32>().ok());
+    // The dpi attribute stays unread: Office does not support it ([MS-OI29500]
+    // §21.3.2.2(a)) and sizes a tile by the resolution the picture states.
     let rot_with_shape = blip_fill
         .attribute("rotWithShape")
         .and_then(|value| match value {
@@ -992,7 +991,6 @@ pub(super) fn parse_chart_image_fill(
         image_path,
         mime_type,
         svg_image_path,
-        dpi,
         rot_with_shape,
         src_rect,
         fill_rect,

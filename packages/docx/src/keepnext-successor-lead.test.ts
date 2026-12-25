@@ -135,6 +135,25 @@ describe('a page that ends within a run of keepNext paragraphs', () => {
   });
 });
 
+// WORD_LONG_KEEP_NEXT_RUN
+describe('a run of keepNext paragraphs that no page holds', () => {
+  const kept = (over: Partial<DocParagraph> = {}) => para(1, { keepNext: true, widowControl: true, ...over });
+  // Expected: the paragraphs on each page of 19 lines.
+  it.each([
+    ['starts a page and fills it', 3, 25, kept(), [3, 19, 7]],
+    ['stays at the start of its page', 0, 25, kept(), [19, 7]],
+    ['of exactly a page, without the next', 3, 19, kept(), [3, 19, 1]],
+    ['over three pages', 3, 45, kept(), [3, 19, 19, 8]],
+    ['of paragraphs that widow control keeps whole', 3, 10, para(3, { keepNext: true, widowControl: true }), [3, 6, 5]],
+    ['that a page holds moves as before', 3, 18, kept(), [3, 19]],
+  ] as const)('%s', (_name, fill, count, member, expected) => {
+    const body = [...filler(fill), ...Array.from({ length: count }, () => ({ ...member })), para(1)] as BodyElement[];
+    for (const compatibilityMode of [15, 14]) {
+      expect(linesByPage(body, { compatibilityMode }).map((page) => page.size), `mode ${compatibilityMode}`).toEqual(expected);
+    }
+  });
+});
+
 describe('no kept paragraph is left without the next one, wherever the run starts', () => {
   // A float at the first line of the paragraph after the run.
   const float = (heightPt: number, wrapMode: 'square' | 'topAndBottom') => ({

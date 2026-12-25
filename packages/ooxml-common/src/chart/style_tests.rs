@@ -764,7 +764,6 @@ mod tests {
                 image_path: "xl/media/marker.png".to_owned(),
                 mime_type: "image/png".to_owned(),
                 svg_image_path: Some("xl/media/marker.svg".to_owned()),
-                dpi: Some(192),
                 rot_with_shape: Some(false),
                 src_rect: Some(crate::blip::SrcRect {
                     l: 0.1,

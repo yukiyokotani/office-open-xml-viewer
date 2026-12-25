@@ -144,6 +144,22 @@ describe('canonical retained table row height — ST_HeightRule (§17.4.80 / §1
     expect(advance('atLeast', natural - 5)).toBe(natural + 4);
   });
 
+  // WORD_ROW_SHARED_VERTICAL_CELL_MARGINS
+  it('auto — the largest top and bottom cell margins are those of the row', () => {
+    const nested = { type: 'table', ...table(), rows: [rowWith(40, 'exact')] };
+    const row = {
+      ...rowWith(null, 'auto'),
+      cells: [
+        { ...emptyCell(), marginTop: 20 },
+        { ...emptyCell(), content: [nested] },
+        { ...emptyCell(), marginBottom: 10 },
+      ],
+    } as unknown as DocTableRow;
+    expect(layoutBodyTableRowAdvances(
+      { ...t, colWidths: [50, 50, 50], rows: [row] }, SECTION, MEASURE_CONTEXT,
+    )[0]).toBe(70);
+  });
+
   it('auto with no @val — has no predetermined minimum', () => {
     expect(retainedAdvance(rowWith(null, 'auto'))).toBe(0);
   });

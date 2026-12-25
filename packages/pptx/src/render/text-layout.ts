@@ -13,7 +13,7 @@ import type { PowerPointFaceMetrics } from '../powerpoint-line-metrics.js';
 import { emptyEastAsianSlotCjkLang, isEastAsianSlotSymbol } from '../east-asian-default.js';
 import { runTextFontData, type PptxFontSlot, type PptxTextFontData } from '../run-font-data.js';
 import {
-  breakDrawingMlText, measureDrawingMlAdvance, type DrawingMlInputRun, type DrawingMlTabStop,
+  breakDrawingMlText, drawingMlFirstLine, measureDrawingMlAdvance, type DrawingMlInputRun, type DrawingMlTabStop,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { type RenderContext, emuToPx, hexToRgba } from './context.js';
 import type { LayoutSegment, LayoutLine } from './text-model.js';
@@ -55,17 +55,18 @@ export function paragraphHasBullet(para: Paragraph): boolean {
   );
 }
 
-/** First-line indent (ECMA-376 §21.1.2.2.7 `a:pPr@indent`) resolved to the px
- *  amount the FIRST line's TEXT is shifted right / narrowed by. A positive indent
- *  on a non-bullet paragraph narrows the first line and shifts its start right;
- *  a negative indent extends that line left of marL. Only a BULLETED paragraph
- *  resolves to 0: `indent` is the marker's hanging gutter, positioned separately
- *  (`bulletX = textX + raw indentPx`), not a change to the text's wrap width.
- *  Shared by the spAutoFit measurement ({@link naturalWidthExceedsBbox}), the
- *  wrap budget ({@link layoutParagraph}) and the draw-side `textXOffset`, so the
- *  three paths can never disagree. */
-export function firstLineIndentPxFor(hasBullet: boolean, indentPx: number): number {
-  return hasBullet ? 0 : indentPx;
+/** Start of a paragraph's first line (core `drawingMlFirstLine`) in px:
+ *  `markerPx` from the leading text edge, `indentPx` for the text from marL.
+ *  The indent is shared by the spAutoFit measurement
+ *  ({@link naturalWidthExceedsBbox}), the wrap budget ({@link layoutParagraph})
+ *  and the draw-side `textXOffset`, so the three paths can never disagree.
+ *  Computed in EMU, so that an ordinary hanging gutter leaves exactly 0. */
+export function paragraphFirstLine(
+  para: Paragraph, markerWidthPx: number, scale: number,
+): { markerPx: number; indentPx: number } {
+  const start = drawingMlFirstLine(para.marL, para.indent,
+    paragraphHasBullet(para) ? markerWidthPx / scale : undefined);
+  return { markerPx: emuToPx(start.marker, scale), indentPx: emuToPx(start.text - para.marL, scale) };
 }
 
 // The core predicate covers the RTL cs axis. DrawingML also routes Indic and
@@ -128,16 +129,16 @@ export function naturalWidthExceedsBbox(
   scale: number,
   rc: RenderContext,
   slideNumber?: number,
+  /** Advance of a paragraph's list marker, px. */
+  markerWidth: (para: Paragraph) => number = () => 0,
 ): boolean {
   const bodyDefaultFontPx = (body.defaultFontSize ?? 18) * PT_TO_EMU * scale;
   for (const para of body.paragraphs) {
     const marLPx = emuToPx(para.marL, scale);
     const marRPx = emuToPx(para.marR, scale);
-    const indentPx = emuToPx(para.indent, scale);
-    // The signed first-line indent is consumed only by a NON-bullet paragraph
-    // (firstLineIndentPxFor) — the SAME amount the wrap and draw
-    // passes use, so the measurement can't disagree with what actually renders.
-    const firstLineIndent = firstLineIndentPxFor(paragraphHasBullet(para), indentPx);
+    // The amount the wrap and draw passes use, so the measurement can't
+    // disagree with what actually renders.
+    const firstLineIndent = paragraphFirstLine(para, markerWidth(para), scale).indentPx;
     const textMaxW = bw - lPad - rPad - marLPx - marRPx - firstLineIndent;
     // Measure the input runs that layoutParagraph breaks and paint draws, so
     // each character is measured in its own font slot (ea/cs/sym faces and
@@ -679,22 +680,26 @@ function powerPointKinsokuAcrossRuns(
 
 /**
  * A paragraph's tab stops in px from the leading text-inset edge: its
- * `a:tabLst` (ECMA-376 §21.1.2.2.13), or without one the left margin, which
- * PowerPoint puts before the default grid for a first line that hangs left of
- * it. That stop is PowerPoint's, so only input admitted by the PPTX parser
- * has it, like the lone-tab rule. The binary PPT reader states it in the model
+ * `a:tabLst` (ECMA-376 §21.1.2.2.13) and marL, where PowerPoint and Excel stop
+ * a first line that hangs before it, whatever the list holds; a stop authored
+ * at that position keeps its alignment. In a right-to-left paragraph the
+ * distances run from the right edge, and `algn` l and r still name the
+ * physical side of the text that meets the stop (their PDFs). These rules are
+ * Office's, so only input admitted by the PPTX parser has them, like the
+ * lone-tab rule. The binary PPT reader states it in the model
  * instead (state_hanging_tab_stops); there it is as implicit as here, so the
  * wrapping of an authored tab cell does not apply to it either.
  */
 export function paragraphTabStops(para: Paragraph, scale: number, rc: RenderContext): DrawingMlTabStop[] {
+  const mirrored = para.rtl && rc.loneTabAtLeftStop ? { l: 'r', r: 'l' } as Record<string, string> : undefined;
   const stops: DrawingMlTabStop[] = (para.tabStops ?? []).map((stop) => ({
-    pos: emuToPx(stop.pos, scale), algn: stop.algn,
+    pos: emuToPx(stop.pos, scale), algn: mirrored?.[stop.algn] ?? stop.algn,
   }));
-  if (!para.rtl && para.indent < 0 && para.marL > 0) {
+  if (para.indent < 0 && para.marL > 0) {
     const margin = emuToPx(para.marL, scale);
     if (rc.loneTabAtLeftStop) {
-      if (stops.length === 0) stops.push({ pos: margin, algn: 'l', implicit: true });
-    } else if (stops.length === 1 && stops[0].pos === margin && stops[0].algn === 'l') {
+      if (!stops.some((stop) => stop.pos === margin)) stops.push({ pos: margin, algn: 'l', implicit: true });
+    } else if (!para.rtl && stops.length === 1 && stops[0].pos === margin && stops[0].algn === 'l') {
       stops[0].implicit = true;
     }
   }
@@ -721,11 +726,11 @@ export function layoutParagraph(
   slideNumber?: number,
   rc: RenderContext = { themeMajorFont: null, themeMinorFont: null, dpr: 1 },
   firstLineIndentPx: number = 0,
+  keepTerminalSpaces: boolean = false,
 ): LayoutLine[] {
   const { input, sameStyle, breakMarks } = paragraphInputRuns(
     para, defaultFontSizePx, defaultColor, scale, defaultBold, defaultItalic, fontScale, slideNumber, rc, true, ctx,
   );
-  const marRPx = emuToPx(para.marR, scale);
   const broken = breakDrawingMlText(input, {
     maxWidth: maxWidthPx,
     firstLineIndent: firstLineIndentPx,
@@ -740,8 +745,8 @@ export function layoutParagraph(
     defaultTabSize: emuToPx(para.defTabSz ?? EMU_PER_INCH, scale),
     zeroAdvanceForUnstoppedTab: para.defTabSz === 0,
     loneTabAtLeftStop: rc.loneTabAtLeftStop,
-    tabStartPen: (lineIndex) => para.rtl
-      ? marRPx : marLPx + (lineIndex === 0 ? firstLineIndentPx : 0),
+    keepTerminalSpaces,
+    tabStartPen: (lineIndex) => marLPx + (lineIndex === 0 ? firstLineIndentPx : 0),
     nonMonotoneMeasure: input.some((item) => item.type === 'text' && (item.style.letterSpacingPx ?? 0) < 0),
     eastAsianLineBreak: para.eaLnBrk !== false,
     kinsokuAcrossRuns: powerPointKinsokuAcrossRuns,

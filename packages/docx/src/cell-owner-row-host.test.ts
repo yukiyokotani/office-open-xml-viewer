@@ -613,35 +613,19 @@ describe('cell-owner row host at the production layout boundary', () => {
         .toEqual([...prefix.map((_, index) => `p${index}`), 'm1a', 'm1b', ...lines, 'after']);
     });
 
-    it('charges a cut opening row only its own lines where the projected empty owner interval continues', () => {
-      // ECMA-376 §17.4.68 tcMar and §17.4.80 trHeight under the library
-      // interval policy (table.ts resolveRowTrack): the orphan continuation
-      // opening the ordinary segment is a projected empty owner whose grid
-      // interval runs through the continuations below it (rows 1..3). Its
-      // authored margins are one interval constraint, whose deficit grows the
-      // interval's last growable track, never an exact one. A cut fragment is
-      // its own grid (library cut model): every cell of a cut row, the
-      // projected owner included (source cut identity, test above), keeps
-      // both margins in each fragment, and partialRow reserves them. So a
-      // fragment holding only the opening row closes the owner there, at
-      // TOP + BOTTOM; the completing fragment shares its grid with rows 2 and
-      // 3, so there the opening row keeps exactly its own lines and the
-      // deficit lands on row 3. No borders, so no rule or cap footprint
-      // enters the tracks. LINE is the synthetic measurement line; the
-      // suppressed continuations add none.
+    it('charges the margins of an empty owner to every fragment of a cut opening row', () => {
+      // WORD_ROW_SHARED_VERTICAL_CELL_MARGINS: the orphan continuation that
+      // opens the ordinary segment is a projected empty owner, and its top and
+      // bottom margins are those of its row, so the lines beside it stand
+      // between them. A cut fragment is its own grid (library cut model): each
+      // keeps both margins. No borders, so no rule or cap footprint enters the
+      // tracks. LINE is the synthetic measurement line; the suppressed
+      // continuations add none.
       //
-      // Why this budget: a cut needs TOP + BOTTOM + LINE of band (the
-      // reserve), and in such a band the uncut opening row (its track, or
-      // the owner's requirement where that is larger) fits unless its own
-      // lines exceed the band. So a cut opening row is longer than the first
-      // band (29 lines > 240pt), and uncut its interval has no deficit; the
-      // deficit arises only in the completing fragment. On a 360pt page the
-      // table starts at y = 80: 6 lines fit beside the margins in the 240pt
-      // first band, 10 in each 280pt fresh band, and the last 3 complete the
-      // row on page 4 with rows 2 and 3 (30 + 20 + 110 < 180). Charging that
-      // deficit to the completing row instead (a track window closed before
-      // row 3) would leave 280 − 160 − 20 = 100pt, less than row 3's 110, and
-      // cut row 3.
+      // On a 360pt page the table starts at y = 80: beside the margins 6 lines
+      // fit in the 240pt first band and 10 in each 280pt fresh band, and the
+      // last 3 complete the row on page 4 with row 2 (210 + 20), where 5 lines
+      // of row 3 are left room.
       const TOP = 90;
       const BOTTOM = 90;
       const LINE = 10;
@@ -684,12 +668,10 @@ describe('cell-owner row host at the production layout boundary', () => {
         }
       };
 
-      // Whole control: 800pt page, nothing cut. Preconditions from authored
-      // inputs: each row is its paragraph lines or its trHeight, since the
-      // opening row alone exceeds TOP + BOTTOM.
+      // Whole control: 800pt page, nothing cut.
       const whole = intervalDocument(800);
       const wholeRows = allocation(whole);
-      expect(wholeRows.get(1), 'whole opening row').toEqual([opening.length * LINE]);
+      expect(wholeRows.get(1), 'whole opening row').toEqual([TOP + opening.length * LINE + BOTTOM]);
       expect(wholeRows.get(2), 'whole exact row').toEqual([20]);
       expect(wholeRows.get(3), 'whole later row').toEqual([later.length * LINE]);
       expect(fragmentsOf(whole, `${PREFIX},0`)[0]).toMatchObject({ ordinaryFlow: false, flowBounds: { xPt: 144, yPt: 40 } });
@@ -712,10 +694,9 @@ describe('cell-owner row host at the production layout boundary', () => {
       expect(openingFragments.at(-1)!.rows.map((laidOut) => laidOut.source.path.join()))
         .toEqual([1, 2, 3].map((rowIndex) => `${PREFIX},${rowIndex}`));
       const cutRows = allocation(cut);
-      const completionPt = 3 * LINE;
-      expect(cutRows.get(1), 'opening row').toEqual([TOP + BOTTOM, TOP + BOTTOM, TOP + BOTTOM, completionPt]);
+      expect(cutRows.get(1), 'opening row').toEqual([6, 10, 10, 3].map((count) => TOP + count * LINE + BOTTOM));
       expect(cutRows.get(2), 'exact row').toEqual([20]);
-      expect(cutRows.get(3), 'later growable row').toEqual([TOP + BOTTOM - completionPt - 20]);
+      expect(cutRows.get(3), 'later growable row').toEqual([5 * LINE, 6 * LINE]);
       expectMarkersOnce(cut);
     });
 
@@ -1203,30 +1184,28 @@ describe('cell-owner row host at the production layout boundary', () => {
       // Precondition: AFTER's 10pt line band after the growth stays above
       // the host, so no notBeside clearance enters the comparison.
       expect(at(controlRuns, 'after').y + growth + 10).toBeLessThanOrEqual(away.y!);
-      // The top-aligned sibling keeps its place; AFTER follows the taller row.
-      for (const text of ['before', 'c2b']) {
-        expect(point(at(boxes, text))).toEqual(point(at(controlRuns, text)));
-      }
+      // The sibling starts below the row's top margin
+      // (WORD_ROW_SHARED_VERTICAL_CELL_MARGINS); AFTER follows the taller row.
+      expect(point(at(boxes, 'before'))).toEqual(point(at(controlRuns, 'before')));
+      const sibling = at(controlRuns, 'c2b');
+      expect(point(at(boxes, 'c2b'))).toEqual({ text: 'c2b', x: sibling.x, y: sibling.y + TOP });
       const after = at(controlRuns, 'after');
       expect(point(at(boxes, 'after'))).toEqual({ text: 'after', x: after.x, y: after.y + growth });
       expectMarkers(boxes);
 
       // Same-run control: an equal continuation frame keeps the ordinary
-      // §17.4.84 merge, and the continuation's margins leave that merged
-      // geometry exactly as without them.
+      // §17.4.84 merge, in which the continuation's margins are its row's too.
       const plain = document(mergedRows(first, first));
       const withMargins = document([
         row([restart(first), cell([paragraph('c1b') as CellElement])]),
         row([margined(first), cell([paragraph('c2b') as CellElement])]),
       ]);
       expect(tables(withMargins)).toHaveLength(1);
-      const geometry = (doc: DocumentLayout) => tables(doc).map((node) => ({
-        flowBounds: node.flowBounds,
-        rows: node.rows.map((laidOut) => laidOut.heightPt),
-        borders: node.borders.map((segment) => [segment.from, segment.to, segment.authoredStyle]),
-      }));
-      expect(geometry(withMargins)).toEqual(geometry(plain));
-      expect(runs(withMargins).map(point)).toEqual(runs(plain).map(point));
+      const heights = (doc: DocumentLayout) => tables(doc)[0]!.rows.map((laidOut) => laidOut.heightPt);
+      // One 10pt line between the margins, and the rules of the last row.
+      expect(heights(withMargins)).toEqual([heights(plain)[0], TOP + 10 + BOTTOM + 2]);
+      const merged = at(runs(plain), 'c2b');
+      expect(point(at(runs(withMargins), 'c2b'))).toEqual({ text: 'c2b', x: merged.x, y: merged.y + TOP });
       expectMarkers(runs(withMargins));
     });
   });
