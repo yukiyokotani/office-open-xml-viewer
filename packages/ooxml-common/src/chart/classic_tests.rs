@@ -3427,4 +3427,29 @@ mod tests {
         assert!(shows(&stated) && stated.date1904);
     }
 
+    #[test]
+    fn axis_lines_are_grey_for_office_2007_and_for_a_stated_extended_style() {
+        let grid = |space: &str, omitted| {
+            let chart = chart_with(space, "", &bars(""), omitted);
+            chart.classic_chart_style_roles.expect("roles")["gridlineMajor"]
+                .line_colors
+                .clone()
+        };
+        let black = grid("", Some(true));
+        let grey = grid("", Some(false));
+        assert_ne!(black, grey);
+        let extended = |value: u8| {
+            format!(
+                r#"<mc:AlternateContent><mc:Choice Requires="c14"><c14:style val="{}"/></mc:Choice><mc:Fallback><c:style val="{value}"/></mc:Fallback></mc:AlternateContent>"#,
+                value + 100
+            )
+        };
+        assert_eq!(grid(&extended(2), Some(true)), grey);
+        assert_eq!(grid(r#"<c:style val="2"/>"#, Some(true)), black);
+        assert_eq!(
+            chart_with(&extended(34), "", &bars(""), None).legacy_chart_style,
+            Some(34)
+        );
+    }
+
 }

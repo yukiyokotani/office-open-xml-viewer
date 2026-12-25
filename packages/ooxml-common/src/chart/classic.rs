@@ -14,10 +14,7 @@ pub(super) fn parse_classic_impl(
     // Below version 14 an omitted switch is off.
     let omitted_off = omitted_switches.filter(|on| !on);
     let plot_visible_only = child(root, "chart").and_then(|chart| bool_child(chart, "plotVisOnly"));
-    let legacy_chart_style = child(root, "style")
-        .and_then(|style| style.attribute("val"))
-        .and_then(|value| value.parse::<u8>().ok())
-        .filter(|value| (1..=48).contains(value));
+    let (legacy_chart_style, extended_style) = extract_classic_chart_style(root);
     let mapped_resolver =
         ChartColorMapping::from_chart_space(chart_root).map(|mapping| ChartMappedColorResolver {
             base: color_resolver,
@@ -3291,6 +3288,11 @@ pub(super) fn parse_classic_impl(
             &source_series_formatting_indices,
             None,
         );
+    if omitted_off.is_some() || extended_style {
+        if let Some(roles) = classic_chart_style_roles.as_mut() {
+            classic_style::apply_office_2007_axis_lines(legacy_chart_style.unwrap_or(2), roles);
+        }
+    }
     if legacy_chart_style.is_none() {
         // `c:style` is optional and has no schema default. Office retains its
         // style-2-compatible automatic mark/axis paints when it is omitted,

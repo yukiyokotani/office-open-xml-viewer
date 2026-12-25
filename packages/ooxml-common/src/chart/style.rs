@@ -575,6 +575,26 @@ pub(super) fn extract_show_data_labels_over_max(root: Node) -> Option<bool> {
         .and_then(|chart| bool_child(chart, "showDLblsOverMax"))
 }
 
+/// The built-in style of a classic chart, and whether the chart states it as
+/// Office 2010 and later do: `<c14:style val="101..148">` ([MS-ODRAWXML]) in the
+/// choice of an `<mc:AlternateContent>`, with a `<c:style>` (`ST_Style`,
+/// §21.2.3.46) for other readers in its fallback.
+pub(super) fn extract_classic_chart_style(root: Node) -> (Option<u8>, bool) {
+    let style = |parent: Node, first: u8| {
+        child(parent, "style")?
+            .attribute("val")?
+            .parse::<u8>()
+            .ok()?
+            .checked_sub(first)
+            .filter(|value| (1..=48).contains(value))
+    };
+    let extended = root
+        .children()
+        .filter(|node| node.tag_name().name() == "AlternateContent")
+        .find_map(|alternatives| style(child(alternatives, "Choice")?, 100));
+    (extended.or_else(|| style(root, 0)), extended.is_some())
+}
+
 /// `<c:chartSpace><c:roundedCorners>` (§21.2.2.159). The element is optional;
 /// when present without `val`, CT_Boolean's attribute default is true.
 pub(super) fn extract_chart_space_rounded_corners(root: Node) -> Option<bool> {
