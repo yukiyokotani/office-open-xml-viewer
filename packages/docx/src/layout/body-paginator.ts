@@ -1607,7 +1607,7 @@ function* paginateBodyPassSteps(
   // one, not a continuous section's balance cut, and only in a region that
   // starts at the page's body top. Compatibility rule:
   // word-automatic-column-top-spacing.
-  let automaticColumnStart: Readonly<{ entryIndex: number; flow: PageFlowState }> | null = null;
+  let automaticColumnStart: Readonly<{ entryIndex: number; flow: PageFlowState; atBodyTop: boolean }> | null = null;
   // Compatibility rule: word-standalone-hard-page-break-top-spacing.
   let standaloneHardPageStartEntryIndex: number | null = null;
   const session = kernel.openBodyLayoutSession({
@@ -2066,9 +2066,11 @@ function* paginateBodyPassSteps(
   };
   // The entry starts a page or column that automatic overflow opened for it,
   // and nothing has been placed there yet.
+  const opensAutomaticColumn = (entryIndex: number): boolean => (
+    automaticColumnStart?.entryIndex === entryIndex && automaticColumnStart.flow === state.flow);
   const opensAutomaticFlowRegion = (entryIndex: number): boolean => (
     (automaticPageStartEntryIndex === entryIndex && !state.flow.pageHasContent)
-    || (automaticColumnStart?.entryIndex === entryIndex && automaticColumnStart.flow === state.flow)
+    || (automaticColumnStart?.atBodyTop === true && opensAutomaticColumn(entryIndex))
   );
   let capturePageCheckpoint: (entryIndex: number) => void = () => {};
   let beforeNotePageClose = () => {};
@@ -2336,16 +2338,18 @@ function* paginateBodyPassSteps(
       }
       // Only the overflow call sites pass suppressFirstParagraphSpaceBefore,
       // so an authored column break or a same-page section start never opens
-      // an automatic column start; nor does a column ended by balancing. The
-      // column top must also be the page's body top: a region that a
-      // continuous section opened below earlier content on the page keeps the
-      // space before at its column tops.
+      // an automatic column start; nor does a column ended by balancing. Only
+      // a column top that is the page's body top drops the space before: a
+      // region that a continuous section opened below earlier content on the
+      // page keeps what the space after in the column above did not give.
       automaticColumnStart = suppressFirstParagraphSpaceBefore
         && !opensSamePageColumnRegion
         && !outgoingColumnCutByBalance
-        && state.flow.regionStartBlockPt <= state.flow.pageContentStartBlockPt
         && transition.events.some((event) => event.type === 'next-column')
-        ? Object.freeze({ entryIndex: nextEntryIndex, flow: state.flow })
+        ? Object.freeze({
+            entryIndex: nextEntryIndex, flow: state.flow,
+            atBodyTop: state.flow.regionStartBlockPt <= state.flow.pageContentStartBlockPt,
+          })
         : null;
     }
   };
@@ -3968,7 +3972,8 @@ function* paginateBodyPassSteps(
       },
     });
   };
-  let previousParagraph: BodyParagraphSourceInput | null = null;
+  // `cutSpaceAfterPt`: what a region bottom cut from its space after.
+  let previousParagraph: BodyParagraphSourceInput & Readonly<{ cutSpaceAfterPt?: number }> | null = null;
   let currentEntryResume: () => PageEntryResume = () => ({ kind: 'entry', entryIndex: 0 });
   let resumeEntry: PageEntryResume | undefined;
   let restartEntryIndex = 0;
@@ -4677,6 +4682,13 @@ function* paginateBodyPassSteps(
       // A text-anchored frame takes no flow space, so the next in-flow
       // paragraph collapses its spacing against the text before the frames
       // (WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH).
+      // WORD_AUTOMATIC_COLUMN_TOP_SPACING: the whole space after above counts,
+      // also what the column bottom cut from it.
+      const columnTopFoldPt = (): number => {
+        const gap = paragraphGapAdjustment(previousParagraph, block,
+          previousAfterPt + (previousParagraph?.cutSpaceAfterPt ?? 0), block.spaceBeforePt, paragraphGapFoldOf(compat));
+        return gap.suppressBefore ? block.spaceBeforePt : gap.overlap;
+      };
       // Space after left inside the last fragment's flow charge, when the
       // region bottom cut part of it.
       let cutSpaceAfterPt = 0;
@@ -4720,6 +4732,8 @@ function* paginateBodyPassSteps(
               && !state.flow.pageHasContent
               && standaloneHardPageStartEntryIndex === entryIndex
             ),
+          ...(cursor.boundary === null && !block.textFrameMember && opensAutomaticColumn(entryIndex)
+            ? { foldedSpaceBeforePt: columnTopFoldPt() } : {}),
           continuation: cursor,
         });
         let acquired = session.measureParagraph(acquisitionRequest);
@@ -5595,7 +5609,7 @@ function* paginateBodyPassSteps(
       }
       if (!block.textFrameMember) {
         previousParagraph = cutSpaceAfterPt > 0
-          ? Object.freeze({ ...block, spaceAfterPt: Math.max(0, block.spaceAfterPt - cutSpaceAfterPt) })
+          ? Object.freeze({ ...block, spaceAfterPt: Math.max(0, block.spaceAfterPt - cutSpaceAfterPt), cutSpaceAfterPt })
           : block;
       }
       if (hostFloatRegionEndsAfterParagraph) {

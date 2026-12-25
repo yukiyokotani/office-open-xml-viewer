@@ -244,4 +244,35 @@ describe('collapsed continuous-section spacer — Word section-mark collapse (sa
     expect(await distance(40, 6, 12)).toBeCloseTo(46, 1);
     expect(await distance(40, 14, 12)).toBeCloseTo(40, 1);
   });
+
+  it('folds the space before at an overflowed column top with the text above it, not with the mark', async () => {
+    const geometry = { ...MATCHING_SECTION_GEOMETRY, pageHeight: 200 };
+    const opening = async (markAfter: number, columnAfter: number, before: number) => {
+      const doc = docOf([
+        para('A') as unknown as BodyElement,
+        para('', 0, markAfter) as unknown as BodyElement,
+        { type: 'sectionBreak', kind: 'continuous', geom: geometry } as unknown as BodyElement,
+        para('B', 12) as unknown as BodyElement,
+        ...Array.from({ length: 13 }, () => para('x') as unknown as BodyElement),
+        para('L', 0, columnAfter) as unknown as BodyElement,
+        para('C', before) as unknown as BodyElement,
+      ]);
+      Object.assign(doc.section, geometry, {
+        columns: { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] },
+      });
+      const { canvas, calls } = makeRecordingCanvas();
+      await renderDocumentToCanvas(doc, canvas, 0, { dpr: 1, width: 400 });
+      const y = (text: string) => calls.find((call) => call.text === text)!.y;
+      expect(y('L')).toBeGreaterThan(y('C'));
+      return y('C') - y('A');
+    };
+    // Windows Word, relative to the region top controls.
+    const top = await opening(0, 6, 0);
+    expect(await opening(0, 0, 12) - top).toBeCloseTo(12, 1);
+    expect(await opening(6, 0, 12) - top).toBeCloseTo(12, 1);
+    expect(await opening(0, 6, 12) - top).toBeCloseTo(6, 1);
+    expect(await opening(6, 6, 12) - top).toBeCloseTo(6, 1);
+    expect(await opening(14, 10, 12) - top).toBeCloseTo(2, 1);
+    expect(await opening(0, 14, 12) - top).toBeCloseTo(0, 1);
+  });
 });
