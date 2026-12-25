@@ -258,6 +258,18 @@ export const WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION = defineCompatibilityRule({
   description: 'Admit the final visible paragraph content at a flow-region edge when only its authored trailing space crosses the edge, while retaining that space for placement and paint. Library policy, no Office measurement: trailing space-after admission assumption from PR #1080; nothing measured.',
 });
 
+export const WORD_SPACE_AFTER_ABOVE_FOOTNOTES = defineCompatibilityRule({
+  id: 'word-space-after-above-footnotes',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'gap-docx-notes',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §17.3.1.33 does not say whether the space after the last paragraph of a page must fit on it. At a page end without footnotes Word lets it cross the edge (word-trailing-space-after-fit-admission). Above footnotes it must fit, or the paragraph moves on, with what is kept with it: in compatibility mode 15 on any page that has a footnote, in mode 14 only where the paragraph itself refers to one. Windows Word PDFs of 270 one-paragraph page ends (6 and 12pt after, -1 to 13pt free, the note referred to above, by the paragraph, or none) and 112 ends of a keepNext paragraph and a last paragraph of one or two lines agree with this at every point. Space that contextualSpacing suppresses does not count; that of the paragraph after it does. Not measured, and as without the rule: more than one column, vertical sections, the last paragraph of a section, and paragraphs kept with a later one.',
+});
+
 export const WORD_INLINE_BREAK_CONTINUATION = defineCompatibilityRule({
   id: 'word-inline-break-continuation',
   evidence: {
