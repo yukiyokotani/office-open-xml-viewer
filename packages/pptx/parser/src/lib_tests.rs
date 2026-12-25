@@ -1907,6 +1907,27 @@ fn test_parse_run_hyperlink_text_fill_extension() {
     assert!(parsed.hyperlink_uses_text_fill);
 }
 
+/// The hyperlink theme colour also replaces a solidFill of the linked run
+/// itself; only hlinkClr="tx" keeps it.
+#[test]
+fn test_parse_run_hyperlink_replaces_the_run_solid_fill() {
+    let parse = |ext: &str| {
+        let xml = format!(
+            r#"<r xmlns="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:ah="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor"><rPr><solidFill><srgbClr val="8064A2"/></solidFill><hlinkClick r:id="rId7">{ext}</hlinkClick></rPr><t>Link</t></r>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let rels = HashMap::from([("rId7".to_owned(), "https://example.com/".to_owned())]);
+        parse_run(doc.root_element(), None, &HashMap::new(), &rels)
+            .unwrap()
+            .color
+    };
+    assert_eq!(parse(""), None);
+    assert_eq!(
+        parse(r#"<extLst><ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ah:hlinkClr val="tx"/></ext></extLst>"#).as_deref(),
+        Some("8064A2")
+    );
+}
+
 /// A run without hlinkClick should have hyperlink = None.
 #[test]
 fn test_parse_run_without_hyperlink_is_none() {
@@ -2405,10 +2426,9 @@ fn character_property_cascade_covers_attributes_children_break_and_insertion_sta
         para.end_run_properties.as_ref().unwrap().font_size,
         Some(60.0)
     );
-    assert_eq!(
-        para.end_run_properties.as_ref().unwrap().color.as_deref(),
-        Some("123456")
-    );
+    // The mark inherits the list style's link, whose theme colour replaces the
+    // mark's own fill as it does a run's.
+    assert_eq!(para.end_run_properties.as_ref().unwrap().color, None);
 }
 
 #[test]
@@ -7145,18 +7165,33 @@ fn master_sptree_hidden_when_layout_show_master_sp_false() {
     );
 }
 
-/// ECMA-376 §19.3.1.38 scopes showMasterSp to shapes on the master slide.
-/// Layout-local decorations remain part of the selected layout.
+/// PowerPoint's Hide Background Graphics (showMasterSp="0" on the slide) hides
+/// the layout's artwork together with the master's.
 #[test]
-fn slide_show_master_sp_false_hides_master_but_keeps_layout_decorations() {
+fn slide_show_master_sp_false_hides_master_and_layout_decorations() {
     let data = build_master_sp_pptx(None, Some(false), true);
     let pres = parse_presentation_from_bytes(&data).expect("parse");
     let slide = &pres.slides[0];
 
-    assert_eq!(slide.elements.len(), 2);
-    assert_eq!(slide.element_sources.len(), 2);
-    assert_eq!(slide.element_sources[0].origin, SlideElementOrigin::Layout);
-    assert_eq!(slide.element_sources[1].origin, SlideElementOrigin::Slide);
+    assert_eq!(slide.elements.len(), 1);
+    assert_eq!(slide.element_sources.len(), 1);
+    assert_eq!(slide.element_sources[0].origin, SlideElementOrigin::Slide);
+}
+
+/// The layout's own showMasterSp="0" leaves its own artwork visible.
+#[test]
+fn layout_show_master_sp_false_keeps_layout_decorations() {
+    let data = build_master_sp_pptx(Some(false), None, true);
+    let pres = parse_presentation_from_bytes(&data).expect("parse");
+    let origins: Vec<_> = pres.slides[0]
+        .element_sources
+        .iter()
+        .map(|source| source.origin)
+        .collect();
+    assert_eq!(
+        origins,
+        [SlideElementOrigin::Layout, SlideElementOrigin::Slide]
+    );
 }
 
 /// showMasterSp="1" (explicit true) on the layout keeps master shapes —

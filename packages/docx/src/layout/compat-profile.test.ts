@@ -86,6 +86,8 @@ function previousGates(s: DocxCompatSettingsInput) {
     doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true,
     noTabHangInd: s.noTabHangInd === true,
     loneSectionMarkCollapses: mode === undefined || [12, 14, 15].includes(mode),
+    // The OpenDocument reader's models only, never a Word document's.
+    sectionEndKeepsEmptyParagraph: false,
   };
 }
 
@@ -175,6 +177,7 @@ describe('DocxCompatProfile', () => {
         plain.rotatedTextSizesTable,
       ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true]);
       expect(plain.keepsKoreanWords).toBe(false);
+      expect(plain.sectionEndKeepsEmptyParagraph).toBe(true);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
         .toBe(mode === 15 || mode === 16 ? 'paragraphs'
           : (mode ?? 0) < 15 && settings.__eastAsianDefaultFont !== true ? 'everywhere' : mode === 14 ? 'cells' : 'none');

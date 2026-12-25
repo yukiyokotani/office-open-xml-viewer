@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { scriptShiftPx } from './render/cell-text.js';
 import { layoutRichTextLines, drawResolvedRichLine } from './renderer.js';
 import type { CellFont, Run } from './types.js';
 
@@ -109,5 +110,28 @@ describe('drawResolvedRichLine draws super/subscript reduced + shifted (§18.4.1
     const c = drawOne(seg('A', 'subscript'));
     expect(c.fontPx).toBeLessThan(15);
     expect(c.y).toBeGreaterThan(TEXT_Y); // shifted down
+  });
+});
+
+describe('scriptShiftPx', () => {
+  /** A font of ascent 0.75 em and descent 0.25 em, as a canvas anchors it. */
+  function ctxAt(textBaseline: CanvasTextBaseline, px: number): CanvasRenderingContext2D {
+    const ctx = {
+      textBaseline,
+      measureText: () => ({
+        fontBoundingBoxAscent: px * { alphabetic: 0.75, top: 0, middle: 0.5, bottom: 1 }[
+          ctx.textBaseline as 'top'],
+      }),
+    };
+    return ctx as unknown as CanvasRenderingContext2D;
+  }
+  const below = { top: 0.75, middle: 0.25, bottom: -0.25 };
+
+  it.each(['top', 'middle', 'bottom'] as const)('moves the baseline, not the %s anchor', (anchor) => {
+    for (const [align, em] of [['subscript', 0.2], ['superscript', -0.45]] as const) {
+      const shift = scriptShiftPx(ctxAt(anchor, 65), align, 100);
+      expect(shift + 65 * below[anchor] - 100 * below[anchor]).toBeCloseTo(em * 100, 0);
+    }
+    expect(scriptShiftPx(ctxAt(anchor, 65), undefined, 100)).toBe(0);
   });
 });

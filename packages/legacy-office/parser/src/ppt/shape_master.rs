@@ -32,8 +32,6 @@ struct TextBase {
     // Read only by the unit tests.
     #[cfg_attr(not(test), allow(dead_code))]
     authored_font_sizes: Rc<text_style::AuthoredFontSizeTable>,
-    // Read only by the unit tests.
-    #[cfg_attr(not(test), allow(dead_code))]
     text_type: u16,
 }
 impl Resolver {
@@ -63,6 +61,10 @@ impl Resolver {
             .get(&id)
             .map(|v| v.levels.as_slice())
             .ok_or_else(|| unsupported("unresolved PowerPoint master shape"))
+    }
+    /// Text type of the master style atom under a master shape's levels.
+    pub fn base_text_type(&self, id: u32) -> Option<u16> {
+        Some(self.resolved.get(&id)?.text_base.as_ref()?.text_type)
     }
     #[cfg(test)]
     pub fn authored_base_font_sizes(
@@ -165,11 +167,17 @@ impl Resolver {
             Some(parent) => node.gradient.inherit(&self.resolved[&parent].gradient),
             None => node.gradient.clone(),
         };
-        let base = inherited.as_ref().map(|v| v.as_slice()).or_else(|| {
-            node.base
-                .as_ref()
-                .and_then(|b| node.text_type.and_then(|t| b.levels(t)))
-        });
+        // The atoms resolve as for a shape without a master shape: a level
+        // takes what it omits from the level below it, before the document.
+        let own_base = match inherited {
+            Some(_) => None,
+            None => node.base.as_ref().zip(node.text_type),
+        }
+        .and_then(|(master, kind)| master.direct_levels(kind));
+        let base = inherited
+            .as_ref()
+            .map(|v| v.as_slice())
+            .or(own_base.as_ref().map(|d| d.levels.as_slice()));
         let mut levels = Vec::with_capacity(5);
         for index in 0..5 {
             let local = node.direct.get(index).and_then(Option::as_ref);
@@ -303,6 +311,34 @@ mod tests {
         assert_eq!(authored.get(0), Some(20));
         assert!(r.authored_base_font_sizes(2, 7).unwrap().is_none());
         assert!(r.authored_base_font_sizes(3, 8).is_err());
+    }
+    /// A placeholder linked to a master shape takes that shape's levels: a
+    /// level that omits its size has the size of the level above it, not the
+    /// document's.
+    #[test]
+    fn master_shape_levels_inherit_the_level_below_before_the_document() {
+        let u16s = |v: u16| v.to_le_bytes().to_vec();
+        let u32s = |v: u32| v.to_le_bytes().to_vec();
+        let sized = |size| [u32s(0), u32s(0x20000), u16s(size)].concat();
+        let document = [u16s(2), sized(18), sized(18)].concat();
+        let body = [u16s(2), sized(32), u32s(0), u32s(0)].concat();
+        let atom = |instance, payload| Record {
+            version: 0,
+            instance,
+            kind: 4003,
+            payload,
+        };
+        let defaults = text_style::Master::parse(&[atom(4, &document)], &[], &mut 100).unwrap();
+        let defaults = defaults.direct_levels(4).unwrap().levels;
+        let master = text_style::Master::parse(&[atom(1, &body)], &defaults, &mut 100).unwrap();
+        let mut root = node(1, None);
+        root.text_type = Some(1);
+        root.base = Some(Rc::new(master));
+        let mut r = Resolver::default();
+        r.insert(root).unwrap();
+        r.finish(&mut 100).unwrap();
+        assert_eq!(r.levels(1).unwrap()[1].font_size(), 32);
+        assert_eq!(r.base_text_type(1), Some(1));
     }
     #[test]
     fn parent_text_base_provenance_wins_over_an_ignored_child_base() {

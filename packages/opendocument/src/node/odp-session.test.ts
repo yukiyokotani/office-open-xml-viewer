@@ -178,7 +178,10 @@ describe('ODP through the PPTX Node session', () => {
     const [rect, line, arrow] = model.slides[0]!.elements;
     // LibreOffice fills subpaths alternately.
     expect((rect as unknown as { custGeomPaint: { fillRule: string }[] }).custGeomPaint[0]!.fillRule).toBe('evenodd');
-    expect(rect!.fill).toMatchObject({ fillType: 'gradient', angle: 90, stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }] });
+    expect(rect!.fill).toMatchObject({ fillType: 'gradient', angle: 90, stops: [
+      { position: 0, color: '000000' },
+      // Stated, so the even blend of LibreOffice does not become PowerPoint's.
+      { position: 0.5, color: '808080' }, { position: 1, color: 'FFFFFF' }] });
     expect(line!.stroke).toMatchObject({ color: 'FF0000', width: cm(0.1) });
     // The 0.4cm × 0.6cm arrow's tip sits on the line end; the line stops under it.
     expect(arrow!.fill).toEqual({ fillType: 'solid', color: 'FF0000' });

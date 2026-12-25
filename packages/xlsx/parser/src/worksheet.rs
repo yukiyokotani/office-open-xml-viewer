@@ -435,6 +435,7 @@ pub(crate) fn parse_projected_worksheet(
                 reverse,
                 priority,
                 custom_icons: if custom { Some(custom_icons) } else { None },
+                hide_value: attr_bool(&icon_node, "showValue") == Some(false),
                 // [MS-XLSX] 2.6.27: the rule's own `xm:f` child (flagged by
                 // `activePresent`) is its activity condition.
                 active_formula: x14_rule
@@ -929,6 +930,8 @@ pub(crate) fn parse_projected_worksheet(
                                 max,
                                 priority,
                                 gradient,
+                                hide_value: bar
+                                    .is_some_and(|n| attr_bool(&n, "showValue") == Some(false)),
                                 active_formula,
                                 ext_threshold_formula,
                                 stop_if_true,
@@ -1015,6 +1018,8 @@ pub(crate) fn parse_projected_worksheet(
                                 reverse,
                                 priority,
                                 custom_icons: None,
+                                hide_value: icon_set_node
+                                    .is_some_and(|n| attr_bool(&n, "showValue") == Some(false)),
                                 active_formula,
                                 stop_if_true,
                             });

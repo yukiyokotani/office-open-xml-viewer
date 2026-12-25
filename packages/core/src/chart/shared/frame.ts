@@ -1,6 +1,7 @@
 // Classic chart frame helpers.
 import type { ChartModel, ChartRect, ChartTextBox } from '../../types/chart';
 import { DEFAULT_TEXT_INSET_LR_EMU, DEFAULT_TEXT_INSET_TB_EMU, EMU_PER_PT } from '../../units.js';
+import { breakDrawingMlText } from '../../drawingml-text/break.js';
 import { chartFontFamily } from './fonts.js';
 
 
@@ -85,7 +86,7 @@ export function drawChartTextBoxes(
       .flatMap(({ paragraph, runs }) => {
       const measuredRuns = runs.map(run => {
         const fontPx = Math.max(1, ((run.fontSizeHpt ?? 1000) / 100) * ptToPx);
-        const font = `${run.bold ? 'bold ' : ''}${fontPx}px ${chartFontFamily(chart, run.fontFace, 'minor')}`;
+        const font = `${run.italic ? 'italic ' : ''}${run.bold ? 'bold ' : ''}${fontPx}px ${chartFontFamily(chart, run.fontFace, 'minor')}`;
         ctx.font = font;
         return { run, text: run.text, fontPx, font, width: ctx.measureText(run.text).width };
       });
@@ -94,33 +95,19 @@ export function drawChartTextBoxes(
         return [makeLine(paragraph, measuredRuns)];
       }
 
-      const wrapped: MeasuredLine[] = [];
-      let current: MeasuredTextRun[] = [];
-      let currentWidth = 0;
-      const flush = () => {
-        if (!current.length) return;
-        wrapped.push(makeLine(paragraph, current));
-        current = [];
-        currentWidth = 0;
-      };
-
-      for (const measured of measuredRuns) {
-        const tokens = measured.text.match(/\s+|\S+/g) ?? [];
-        for (const token of tokens) {
-          const whitespace = /^\s+$/.test(token);
-          ctx.font = measured.font;
-          const tokenWidth = ctx.measureText(token).width;
-          if (current.length && currentWidth + tokenWidth > contentW) {
-            flush();
-          }
-          // A wrapped line does not begin with the inter-word whitespace that
-          // caused the previous line to overflow.
-          if (whitespace && !current.length) continue;
-          current.push({ ...measured, text: token, width: tokenWidth });
-          currentWidth += tokenWidth;
-        }
-      }
-      flush();
+      const wrapped = breakDrawingMlText(
+        measuredRuns.map(style => ({ type: 'text' as const, text: style.text, style })),
+        {
+          maxWidth: contentW,
+          measureText(text, style) {
+            ctx.font = style.font;
+            return ctx.measureText(text).width;
+          },
+          defaultTabSize: 72 * ptToPx,
+        },
+      ).filter(line => line.segments.length).map(line => makeLine(paragraph, line.segments.map(part => ({
+        ...part.style, text: part.type === 'text' ? part.text : '', width: part.width,
+      }))));
       return wrapped.length ? wrapped : [makeLine(paragraph, measuredRuns)];
     });
     const textHeight = lines.reduce((sum, line) => sum + line.height, 0);

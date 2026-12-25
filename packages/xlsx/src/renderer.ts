@@ -41,11 +41,11 @@ import {
   type ShapeRunLineRatios,
 } from './shape-office-line.js';
 import {
-  formatCellValueWithColor, indexStyleNumFmts, type StyleNumFmtIndex,
+  formatCellValueWithColor, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex,
 } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { isSymbolFontFamily } from '@silurus/ooxml-core';
-import { beginCfPass, type CfContext, compileCf, evaluateCf, textRules } from './conditional-format.js';
+import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import { cellBaseRtl, resolveCellBidi } from './bidi-line.js';
 import { formatA1, parseA1 } from './a1.js';
 import {
@@ -74,7 +74,7 @@ import {
   bindXlsxCanvasFonts, symbolOracle, contextRegularAlias, contextSubstitutions, contextScoped,
   pinXlsxGridGeometry, XlsxTextCoverage, fontStackFor, DEFAULT_FONT_SIZE,
   getGridGeometryForWorksheet, cachedThemeCellFont, buildFont, cellFontFamilies,
-  SYMBOL_UNICODE_FAMILIES, cellIndentPx, indentSides,
+  SYMBOL_UNICODE_FAMILIES, cellIndentPx, cellInsets,
 } from './render/cell-fonts.js';
 import {
   vMetricPx, cellSymbolPaint, symbolRichRuns, richRunSegments, paintedSlots, plainSlots, phoneticSlotMeasure,
@@ -83,7 +83,7 @@ import {
   generalHorizontalAlignment, type RichCellGeom, breaksAtLineFeedsOnly, singleLineVerticalAnchor,
   drawResolvedRichLine, fitNumberToCell, condenseToCell, numberPaintRoom, drawHashFill,
   drawNonWrapRichText, drawWrappedPlainText, drawWrappedRichText,
-  cellHorizontalAlignment, shrinksToFit, shrinkToCell,
+  cellHorizontalAlignment, shrinksToFit, shrinkToCell, scriptShiftPx,
 } from './render/cell-text.js';
 import {
   drawStackedText, stackedAutoHeightPx, stackedBreaks, stackedIndentPx, stackedSlots,
@@ -729,7 +729,7 @@ function renderQuadrant(
 ): void {
   if (clipW <= 0 || clipH <= 0) return;
 
-  const { styles, cellMap, mergeAnchorMap, mergeSkipSet, cfContext, cs, dpr } = rc;
+  const { styles, cellMap, mergeAnchorMap, mergeSkipSet, cfOf, cs, dpr } = rc;
   // One numFmt index, built at the first formatted cell, for the rest of
   // this pass (`styles` is library-owned parsed data; see indexStyleNumFmts).
   let numFmtIndex: StyleNumFmtIndex | undefined;
@@ -800,6 +800,22 @@ function renderQuadrant(
   // remains). Mirrors docx PR #545 and the pptx renderer's two-pass order.
   const borderTasks: Array<() => void> = [];
 
+  /** The stronger of a cell's edge and the edge its neighbour above or to the
+   *  left has there. A conditional format may have added, replaced or cleared
+   *  the neighbour's edge; a hidden neighbour shows none that it gives. */
+  const sharedEdge = (
+    own: BorderEdge | null | undefined, row: number, col: number, side: 'bottom' | 'right',
+  ): BorderEdge | null => {
+    const neighbour = cellMap.get(`${row}:${col}`);
+    const over = cfOf(row, col).border?.[side];
+    const shown = over?.style && (over.style === 'none'
+      || (side === 'bottom' ? rc.rowAxis.sizeOf(row) : rc.colAxis.sizeOf(col)) > 0);
+    const facing = shown ? over : neighbour
+      ? resolveXf(styles, effectiveCellStyleIndex(rc.worksheet, neighbour, col)).border[side]
+      : null;
+    return facing?.style ? pickStrongerEdge(own, facing) : own ?? null;
+  };
+
   // Pre-pass: merge cells whose anchor lies outside this viewport quadrant but whose
   // span overlaps it (e.g. scrolled past the anchor row/col, or the anchor is in a
   // frozen quadrant while we are rendering the scrollable quadrant).
@@ -834,7 +850,7 @@ function renderQuadrant(
     const { font, fill, border, xf } = resolveXf(
       styles, effectiveCellStyleIndex(rc.worksheet, cell, aCol),
     );
-    const cf = evaluateCf(cell, aRow, aCol, cfContext, styles.dxfs ?? []);
+    const cf = cfOf(aRow, aCol);
     const effectiveFill = cf.fill ?? fill;
     // Same layers as the main path's merged anchor: the Table / PivotTable
     // style fill under the cell's own fill, and its font beneath CF.
@@ -864,6 +880,10 @@ function renderQuadrant(
     if (!cell) continue;
     const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
     if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
+    if (cf.hideValue) {
+      paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH, cellHorizontalAlignment(cell, xf, unfitted));
+      continue;
+    }
 
     const fontForDraw = layeredCellFont(font, cf, styleFormat);
     ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
@@ -882,7 +902,7 @@ function renderQuadrant(
     const paddingX = 3, paddingY = 2;
     const alignH = cellHorizontalAlignment(cell, xf, unfitted);
     const alignV = xf.alignV ?? 'bottom';
-    const indent = indentSides(xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs));
+    const indent = cellInsets(ctx, xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs), unfitted);
     // The icon of an icon set is painted and its width reserved as in the
     // main loop, so neither the icon nor the text changes when the anchor
     // scrolls out of view.
@@ -894,7 +914,7 @@ function renderQuadrant(
     const textCellW = cW - indent.right;
     // A General number shortens to the merged width (issue #2179) exactly as
     // in the main loop.
-    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, alignH, cW, iconW, indent.left + indent.right, cjkFallback);
+    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, alignH, cW, iconW, indent.authored, cjkFallback);
     const formatted = fit.formatted;
     // The value as it paints: one line unless it breaks lines, in its painted
     // form (symbol-encoded faces, symbol-paint.ts).
@@ -1113,7 +1133,7 @@ function renderQuadrant(
       const cell = cellMap.get(key);
       const styleIndex = effectiveCellStyleIndex(rc.worksheet, cell, colIndex);
       const { font, fill, border, xf } = resolveXf(styles, styleIndex);
-      const cf = evaluateCf(cell, rowIndex, colIndex, cfContext, styles.dxfs ?? []);
+      const cf = cfOf(rowIndex, colIndex);
       const effectiveFill = cf.fill ?? fill;
       // Background fill (base or CF override). ECMA-376 §18.8.22 ST_PatternType.
       // - solid/gray*: blend fgColor with bgColor at the pattern's fg coverage.
@@ -1201,6 +1221,16 @@ function renderQuadrant(
           right: mergedBorder.right?.style ? mergedBorder.right : (styleFormat.right ?? mergedBorder.right),
         };
       }
+      // An edge that a conditional format clears (`none`) has now hidden the
+      // cell's and the table style's edge; from here on it is simply absent.
+      if (cf.border) {
+        const drawn = (edge: BorderEdge | null | undefined) => (edge?.style === 'none' ? null : edge ?? null);
+        mergedBorder = {
+          ...mergedBorder,
+          left: drawn(mergedBorder.left), right: drawn(mergedBorder.right),
+          top: drawn(mergedBorder.top), bottom: drawn(mergedBorder.bottom),
+        };
+      }
       // centerContinuous: hide internal vertical borders so the run reads as
       // one visual span (matches Excel — see precompute block above).
       if (suppressRightGridCol.has(ci) || suppressLeftGridCol.has(ci)) {
@@ -1230,27 +1260,15 @@ function renderQuadrant(
       // iterated and never strokes its own facing edge. There we adopt the
       // neighbour's edge even when our own side is unset, so a boundary authored
       // only as the neighbour's bottom/right still shows at the viewport edge.
-      const aboveCell = cellMap.get(`${rowIndex - 1}:${colIndex}`);
-      const aboveBottom = aboveCell
-        ? resolveXf(
-            styles, effectiveCellStyleIndex(rc.worksheet, aboveCell, colIndex),
-          ).border.bottom
-        : null;
-      if (aboveBottom?.style && (ri === 0 || mergedBorder.top?.style)) {
-        mergedBorder = { ...mergedBorder, top: pickStrongerEdge(mergedBorder.top, aboveBottom) };
+      if (ri === 0 || mergedBorder.top?.style) {
+        mergedBorder = { ...mergedBorder, top: sharedEdge(mergedBorder.top, rowIndex - 1, colIndex, 'bottom') };
       }
       if (!suppressLeftGridCol.has(ci)) {
         // Skip when the left edge was deliberately suppressed for a
         // centerContinuous run (ECMA-376 §18.18.40) — otherwise the
         // neighbour's xf.right re-introduces the internal vertical we just hid.
-        const leftCell = cellMap.get(`${rowIndex}:${colIndex - 1}`);
-        const leftRight = leftCell
-          ? resolveXf(
-              styles, effectiveCellStyleIndex(rc.worksheet, leftCell, colIndex - 1),
-            ).border.right
-          : null;
-        if (leftRight?.style && (leftCulled || mergedBorder.left?.style)) {
-          mergedBorder = { ...mergedBorder, left: pickStrongerEdge(mergedBorder.left, leftRight) };
+        if (leftCulled || mergedBorder.left?.style) {
+          mergedBorder = { ...mergedBorder, left: sharedEdge(mergedBorder.left, rowIndex, colIndex - 1, 'right') };
         }
       }
       const drawArrow = rc.autoFilterCells.has(key);
@@ -1284,6 +1302,11 @@ function renderQuadrant(
       if (!cell) continue;
       const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
       if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
+      if (cf.hideValue) {
+        const alignH = cellHorizontalAlignment(cell, xf, unfitted);
+        textTasks.push(() => paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH, alignH));
+        continue;
+      }
 
       textTasks.push(() => {
       // CF is the top layer: a matched rule's toggle, on or off, overrides
@@ -1306,7 +1329,7 @@ function renderQuadrant(
       const isNumeric = cell.value.type === 'number';
       const alignH = cellHorizontalAlignment(cell, xf, unfitted);
       const alignV = xf.alignV ?? 'bottom';
-      const indent = indentSides(xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs));
+      const indent = cellInsets(ctx, xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs), unfitted);
       // IconSet: reserve space on the left for the icon
       const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
       const leftPad = paddingX + indent.left + iconPad;
@@ -1346,7 +1369,7 @@ function renderQuadrant(
       // than being clipped (issue #2179).
       const fit = fitNumberToCell(
         ctx, rc, cell, unfitted, xf, fontForDraw, alignH,
-        alignH === 'centerContinuous' ? centerContinuousW : cellW, iconPad, indent.left + indent.right,
+        alignH === 'centerContinuous' ? centerContinuousW : cellW, iconPad, indent.authored,
         cjkFallback,
       );
       const formatted = fit.formatted;
@@ -1655,20 +1678,19 @@ function renderQuadrant(
       } else {
         // ECMA-376 §18.4.14 vertAlign / ST_VerticalAlignRun §22.9.2.17 —
         // cell-level super/subscript: render the glyphs at ~65% size, shifted
-        // off the baseline so the cell still reads at the right vertical band.
-        // §18.4.14 mandates the size reduction; the exact ratio/offset is
-        // implementation-defined (ratios match Office's visual output).
+        // off the baseline. §18.4.14 mandates the size reduction; the exact
+        // ratio/offset is implementation-defined.
         const cellVertAlign = paintFont.vertAlign;
-        const baseSizePxOrig = vMetricPx(font.size, cs);
-        let vaYShift = 0;
-        if (cellVertAlign === 'superscript') vaYShift = -Math.round(baseSizePxOrig * 0.35);
-        else if (cellVertAlign === 'subscript') vaYShift = Math.round(baseSizePxOrig * 0.10);
         const drawFont: CellFont = cellVertAlign
           ? { ...paintFont, size: paintFont.size * 0.65 }
           : paintFont;
         if (cellVertAlign) {
           ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, paintText);
         }
+        const lineFeeds = breaksLines && paintText.includes('\n');
+        const { baseline, textY } = singleLineVerticalAnchor(cellGeom);
+        ctx.textBaseline = lineFeeds ? 'top' : baseline;
+        const vaYShift = scriptShiftPx(ctx, cellVertAlign, vMetricPx(font.size, cs));
 
         // Measure once for both underline and strike
         let overlayMetrics: TextMetrics | null = null;
@@ -1711,7 +1733,7 @@ function renderQuadrant(
           ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + tW, sy); ctx.stroke();
           ctx.restore();
         }
-        if (breaksLines && paintText.includes('\n')) {
+        if (lineFeeds) {
           // A plain text of explicit breaks without Wrap Text (an
           // OpenDocument cell of paragraphs): its lines, in the cell's font
           // as resolved above. The cell-level super/subscript size and
@@ -1723,13 +1745,10 @@ function renderQuadrant(
           const startY = alignV === 'top' ? cy + paddingY
             : alignV === 'center' ? cy + (cellH - totalTextH) / 2
             : cy + cellH - totalTextH - paddingY;
-          ctx.textBaseline = 'top';
           for (let li = 0; li < lines.length; li++) {
             ctx.fillText(lines[li], textX, startY + li * lineH + vaYShift);
           }
         } else {
-          const { baseline, textY } = singleLineVerticalAnchor(cellGeom);
-          ctx.textBaseline = baseline;
           ctx.fillText(painted.paint(drawText), textX, textY + vaYShift);
         }
       }
@@ -1970,7 +1989,7 @@ const autoRowHeightState = new WeakMap<Worksheet, AutoRowHeightState>();
 function requiredAutoCellHeightPx(
   ctx: CanvasRenderingContext2D,
   cell: Cell,
-  text: string,
+  formatted: FormattedCell,
   font: CellFont,
   xf: CellXf,
   cellWidthPx: number,
@@ -1981,22 +2000,22 @@ function requiredAutoCellHeightPx(
   const paddingX = 3;
   const paddingY = 2;
   const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
-  const indent = indentSides(xf, alignH, indentPx);
-  // The wrapping width of paint. An icon-set icon narrows only a number's
-  // text area, and a number is one line (below).
-  const availableWidth = Math.max(1, cellWidthPx - indent.left - indent.right - paddingX * 2);
   const rotation = xf.textRotation ?? 0;
   const keepsLineFeeds = breaksLines || rotation === 255;
   const rawRuns = paintedCellRuns(cell, keepsLineFeeds);
   // Measured exactly as paint measures: the painted form and font of the
   // value and of each rich run (symbol-paint.ts), on one line unless the
   // value breaks lines (cellBreaksLines) or is stacked.
-  if (!keepsLineFeeds) text = unwrappedLineText(text);
+  const text = keepsLineFeeds ? formatted.text : unwrappedLineText(formatted.text);
   const painted = cellSymbolPaint(ctx, font, text, 1, cjkFallback);
   const symbolRuns = symbolRichRuns(ctx, rawRuns, font, 1, cjkFallback, painted);
   const runs = symbolRuns ?? rawRuns;
 
   ctx.font = buildFont(ctx, painted.font, 1, cjkFallback, painted.text);
+  // The wrapping width of paint. An icon-set icon narrows only a number's
+  // text area, and a number is one line (below).
+  const indent = cellInsets(ctx, xf, alignH, indentPx, formatted);
+  const availableWidth = Math.max(1, cellWidthPx - indent.left - indent.right - paddingX * 2);
   if (rotation === 255) {
     const slots = stackedSlots(ctx, runs?.length ? paintedSlots(runs, font) : plainSlots(text, painted, font.color));
     return stackedAutoHeightPx(slots, stackedBreaks(cell, xf), cellWidthPx, paddingY) + stackedIndentPx(xf, indentPx);
@@ -2151,7 +2170,7 @@ export function applyAutoRowHeights(
         if (!text || (text === '0' && worksheet.showZeros === false)) continue;
         const cellWidthPx = geometry.col.sizeOf(cell.col);
         requiredPx = Math.max(requiredPx, requiredAutoCellHeightPx(
-          ctx, cell, text, measuredFont, xf, cellWidthPx, cellIndentPx(ctx, worksheet, xf, 1),
+          ctx, cell, formatted, measuredFont, xf, cellWidthPx, cellIndentPx(ctx, worksheet, xf, 1),
           cellBreaksLines(cell, xf), cjkFallback,
         ));
       }
@@ -2334,7 +2353,7 @@ function virtualizedTextOverflowOverscan(
   styles: Styles,
   cellMap: Map<string, Cell>,
   nonEmptyColsByRow: Map<number, readonly number[]>,
-  cfContext: CfContext,
+  cfOf: RenderContext['cfOf'],
   structuredStyleMap: Map<string, StructuredCellFormat>,
   mergeAnchorMap: Map<string, { totalW: number; totalH: number; right: number; bottom: number }>,
   colAxis: GridAxisGeometry,
@@ -2367,7 +2386,7 @@ function virtualizedTextOverflowOverscan(
     // Resolve the style exactly as paint does (a cell without its own `s`
     // inherits the column style, §18.3.1.13).
     const { font, xf } = resolveXf(styles, effectiveCellStyleIndex(worksheet, cell, col));
-    const cf = evaluateCf(cell, row, col, cfContext, styles.dxfs ?? []);
+    const cf = cfOf(row, col);
     const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), regionalFormat);
     // Only a value of one line spills (unwrappedLineText), as paint draws it.
     const text = unwrappedLineText(formatted.text);
@@ -2390,7 +2409,7 @@ function virtualizedTextOverflowOverscan(
 
     const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
     const paddingX = 3;
-    const indent = indentSides(xf, alignH, cellIndentPx(ctx, worksheet, xf, cs));
+    const indent = cellInsets(ctx, xf, alignH, cellIndentPx(ctx, worksheet, xf, cs), formatted);
     const cellW = colAxis.sizeOf(col);
     const cellH = rowAxis.sizeOf(row);
     const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
@@ -2584,6 +2603,15 @@ export function renderViewport(
     nonEmptyColsByRow,
   } = getSheetRenderCache(worksheet, styles);
   beginCfPass(cfContext);
+  // A cell is asked for its format as itself, as the neighbour of an edge, as
+  // the source of spilling text and in each pane it reaches.
+  const cfResults = new Map<string, CfResult>();
+  const cfOf = (row: number, col: number): CfResult => {
+    const key = `${row}:${col}`;
+    let result = cfResults.get(key);
+    if (!result) cfResults.set(key, result = evaluateCf(cellMap.get(key), row, col, cfContext, styles.dxfs ?? []));
+    return result;
+  };
 
   // Merge anchor sizes are cellScale-scaled, so they stay per-frame.
   const mergeAnchorMap = new Map<string, { totalW: number; totalH: number; right: number; bottom: number }>();
@@ -2617,7 +2645,7 @@ export function renderViewport(
     styles,
     cellMap,
     nonEmptyColsByRow,
-    cfContext,
+    cfOf,
     structuredStyleMap,
     mergeAnchorMap,
     colAxis,
@@ -2637,7 +2665,7 @@ export function renderViewport(
       styles,
       cellMap,
       nonEmptyColsByRow,
-      cfContext,
+      cfOf,
       structuredStyleMap,
       mergeAnchorMap,
       colAxis,
@@ -2666,7 +2694,7 @@ export function renderViewport(
 
   const rc: RenderContext = {
     regionalFormat,
-    worksheet, styles, cellMap, mergeAnchorMap, mergeSkipSet, cfContext,
+    worksheet, styles, cellMap, mergeAnchorMap, mergeSkipSet, cfOf,
     colWidths: renderScrollColWidths,
     rowHeights: scrollRowHeights,
     colAxis,
@@ -5039,7 +5067,8 @@ function renderBorder(
       // floored-thirds band has a +0.5-device centring bias and no corner
       // handling, which measured ~0.3% further from the Excel references
       // (sample-11) when trialled. These are different conventions, not
-      // duplicated math — keep the Excel-faithful stroke model.
+      // duplicated math — keep the Excel-faithful stroke model. The rails
+      // snap to device pixels like the single lines (crispOffset).
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       ctx.setLineDash([]);
@@ -5052,11 +5081,11 @@ function renderBorder(
         // perpendicular inner lines meet exactly at the inner corner. In the
         // two-pass order each side draws its own double fully (no fill erases
         // it), so no inherited-redraw "swap" is needed.
-        const outerY = isTop ? y - off : y + h + off;
-        const innerY = isTop ? y + off : y + h - off;
+        const outerY = (isTop ? y - off : y + h + off) + crispOffset(y1, 1, dpr);
+        const innerY = (isTop ? y + off : y + h - off) + crispOffset(y1, 1, dpr);
         const rails = doubleBorderRailEndpoints(
-          x,
-          x + w,
+          x + crispOffset(x, 1, dpr),
+          x + w + crispOffset(x + w, 1, dpr),
           !!border.left?.style && border.left.style !== 'none',
           !!border.right?.style && border.right.style !== 'none',
           off,
@@ -5065,11 +5094,11 @@ function renderBorder(
         ctx.moveTo(rails.innerStart, innerY); ctx.lineTo(rails.innerEnd, innerY);
       } else {
         const isLeft = x1 === x;
-        const outerX = isLeft ? x - off : x + w + off;
-        const innerX = isLeft ? x + off : x + w - off;
+        const outerX = (isLeft ? x - off : x + w + off) + crispOffset(x1, 1, dpr);
+        const innerX = (isLeft ? x + off : x + w - off) + crispOffset(x1, 1, dpr);
         const rails = doubleBorderRailEndpoints(
-          y,
-          y + h,
+          y + crispOffset(y, 1, dpr),
+          y + h + crispOffset(y + h, 1, dpr),
           !!border.top?.style && border.top.style !== 'none',
           !!border.bottom?.style && border.bottom.style !== 'none',
           off,

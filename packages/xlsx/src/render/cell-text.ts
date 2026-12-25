@@ -355,18 +355,20 @@ export function drawTextDecoLine(
 ): void {
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.lineWidth = 0.5;
+  // Never thinner than a device pixel, which a canvas would paint grey.
+  const width = Math.max(0.5, 1 / dpr);
+  ctx.lineWidth = width;
   ctx.beginPath();
   // crispOffset snaps each horizontal stroke onto the device pixel grid so the
-  // 0.5-px rule renders crisp at any dpr (matches docx/pptx underline/strike).
+  // rule renders crisp at any dpr (matches docx/pptx underline/strike).
   if (double) {
     const yUp = y - 1, yDn = y + 1;
-    const yu = yUp + crispOffset(yUp, 0.5, dpr);
-    const yd = yDn + crispOffset(yDn, 0.5, dpr);
+    const yu = yUp + crispOffset(yUp, width, dpr);
+    const yd = yDn + crispOffset(yDn, width, dpr);
     ctx.moveTo(x1, yu); ctx.lineTo(x2, yu);
     ctx.moveTo(x1, yd); ctx.lineTo(x2, yd);
   } else {
-    const ys = y + crispOffset(y, 0.5, dpr);
+    const ys = y + crispOffset(y, width, dpr);
     ctx.moveTo(x1, ys); ctx.lineTo(x2, ys);
   }
   ctx.stroke();
@@ -601,7 +603,29 @@ export function singleLineVerticalAnchor(geom: RichCellGeom): {
  *  the baseline shift — only the glyph (and the width it occupies) shrinks. */
 function vertAlignDrawFont(font: CellFont): CellFont {
   return (font.vertAlign === 'superscript' || font.vertAlign === 'subscript')
-    ? { ...font, size: font.size * 0.65 } : font;
+    ? { ...font, size: font.size * SCRIPT_SIZE } : font;
+}
+
+const SCRIPT_SIZE = 0.65;
+
+/**
+ * Downward shift of a super/subscript whose reduced font and `textBaseline`
+ * are set on `ctx`. Excel moves the alphabetic baseline: 0.20 of the base size
+ * down with 11 pt Calibri and 12 pt Yu Gothic, 0.51 and 0.41 up (Windows PDFs).
+ * A reduced font drawn at the same top, middle or bottom anchor already has
+ * another baseline than the full-size text, so that difference is added.
+ */
+export function scriptShiftPx(
+  ctx: CanvasRenderingContext2D, vertAlign: string | null | undefined, baseSizePx: number,
+): number {
+  if (vertAlign !== 'superscript' && vertAlign !== 'subscript') return 0;
+  const anchor = ctx.textBaseline;
+  const anchored = ctx.measureText('').fontBoundingBoxAscent;
+  ctx.textBaseline = 'alphabetic';
+  const baselineBelowAnchor = ctx.measureText('').fontBoundingBoxAscent - anchored;
+  ctx.textBaseline = anchor;
+  return Math.round((Number.isFinite(baselineBelowAnchor) ? baselineBelowAnchor : 0) * (1 / SCRIPT_SIZE - 1)
+    + baseSizePx * (vertAlign === 'subscript' ? 0.2 : -0.45));
 }
 
 /**
@@ -639,12 +663,7 @@ export function drawResolvedRichLine(
     ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, seg.text);
     const segColor = opts.fontColor ?? seg.font.color;
     ctx.fillStyle = segColor ? hexToRgba(segColor) : '#000000';
-    // Baseline shift for super/subscript, relative to the run's *base* size: up
-    // for super, slightly down for sub so each sits at the right vertical band.
-    const baseSizePx = vMetricPx(seg.font.size, cs);
-    let yShift = 0;
-    if (seg.font.vertAlign === 'superscript') yShift = -Math.round(baseSizePx * 0.35);
-    else if (seg.font.vertAlign === 'subscript') yShift = Math.round(baseSizePx * 0.10);
+    const yShift = scriptShiftPx(ctx, seg.font.vertAlign, vMetricPx(seg.font.size, cs));
     ctx.fillText(seg.text, x, textY + yShift);
     const rSizePx = vMetricPx(drawFont.size, cs);
     if (seg.font.underline || seg.font.strike) {

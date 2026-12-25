@@ -442,6 +442,21 @@ pub fn text_body<'a>(
     Ok(Some(body))
 }
 
+/// The empty paragraph a table cell without one holds in LibreOffice: it has
+/// the height of a line of the cell's styles.
+pub fn empty_body<'a>(
+    cell: Nd<'a>,
+    env: &TextEnv<'a, '_>,
+    media: &mut Media<'_>,
+    graphic: &Props<'a>,
+) -> Result<TextBody, String> {
+    let mut body = body_frame(graphic);
+    let list = ListContext::outside();
+    let empty = paragraph(cell, &list, env, media, &mut Numbering::default())?;
+    body.paragraphs.push(empty);
+    Ok(body)
+}
+
 fn collect_blocks<'a>(
     parent: Nd<'a>,
     list: ListContext<'a>,
@@ -679,6 +694,20 @@ pub fn body_frame(graphic: &Props<'_>) -> TextBody {
         text_warp: None,
         shrink_on_overflow: shrink,
     }
+}
+
+/// Give the insets of a complete body as the sides of the shape. LibreOffice
+/// counts the padding of vertical text from the text: "left" is where a line
+/// starts, "top" lies before the first line (its PDF exports of tb-rl in custom
+/// shapes, rectangles and text boxes, of bt-lr in custom shapes, and of table
+/// cells turned by 90 and 270 degrees).
+pub fn insets_to_shape_sides(body: &mut TextBody) {
+    let (left, top, right, bottom) = (body.l_ins, body.t_ins, body.r_ins, body.b_ins);
+    (body.l_ins, body.t_ins, body.r_ins, body.b_ins) = match body.vert.as_str() {
+        "horz" => return,
+        "vert270" => (top, right, bottom, left),
+        _ => (bottom, left, top, right),
+    };
 }
 
 /// The list style node a list context names: the nearest `text:list` with a
@@ -955,7 +984,10 @@ fn paragraph<'a>(
         env,
         runs: &mut runs,
     };
-    walk_paragraph(node, &mut sink, &mut Collapse::default(), 0)?;
+    // A cell stands for its own empty line (empty_body): only its format counts.
+    if !xml::is(node, xml::NS_TABLE, "table-cell") {
+        walk_paragraph(node, &mut sink, &mut Collapse::default(), 0)?;
+    }
     let end_run = base_run.clone();
     // A label's colour/size follow the first run when the list does not set them.
     let paragraph = Paragraph {

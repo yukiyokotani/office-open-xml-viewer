@@ -3347,6 +3347,48 @@ mod tests {
         );
     }
 
+    /// Without `cx:numFmt` a value axis shows the format of its cells, but the
+    /// counts of a histogram are not cell values.
+    #[test]
+    fn value_axis_without_a_number_format_takes_the_one_of_its_cells() {
+        let axis_format = |layout_properties: &str, axis_format: &str| {
+            let xml = format!(
+                r#"<cx:chartSpace xmlns:cx="{CX_NS}">
+                  <cx:chartData><cx:data id="0"><cx:numDim type="val"><cx:f>Sheet1!$A$2:$A$4</cx:f><cx:lvl ptCount="1">
+                    <cx:pt idx="0">1</cx:pt>
+                  </cx:lvl></cx:numDim></cx:data></cx:chartData>
+                  <cx:chart><cx:plotArea><cx:plotAreaRegion>
+                    <cx:series layoutId="clusteredColumn"><cx:dataId val="0"/>{layout_properties}</cx:series>
+                  </cx:plotAreaRegion><cx:axis id="1"><cx:valScaling/>{axis_format}</cx:axis></cx:plotArea></cx:chart>
+                </cx:chartSpace>"#
+            );
+            let document = chart_space_of(&xml);
+            let mut resolver = HistogramFormulaResolver;
+            parse_chartex_part(
+                document.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    references: std::cell::Cell::new(Some(&mut resolver)),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses")
+            .val_axis_format_code
+        };
+        assert_eq!(axis_format("", "").as_deref(), Some("0.0%"));
+        assert_eq!(
+            axis_format("", r#"<cx:numFmt formatCode="0.00" sourceLinked="0"/>"#).as_deref(),
+            Some("0.00")
+        );
+        assert_eq!(
+            axis_format(
+                "<cx:layoutPr><cx:binning intervalClosed=\"r\"/></cx:layoutPr>",
+                ""
+            ),
+            None
+        );
+    }
+
     #[test]
     fn parse_chartex_histogram_binning_accepts_val_attribute_form() {
         let xml = r#"<cx:series xmlns:cx="urn:cx"><cx:layoutPr><cx:binning intervalClosed="r"><cx:binSize val="5"/></cx:binning></cx:layoutPr></cx:series>"#;
@@ -3407,6 +3449,91 @@ mod tests {
         )
         .expect("parses");
         assert_eq!(m.categories, vec!["FY2024 1Q"]);
+    }
+
+    #[test]
+    fn a_chartex_title_without_text_is_automatic() {
+        let title = |element: &str| {
+            let xml = format!(
+                r#"<cx:chartSpace xmlns:cx="{CX_NS}" xmlns:a="{A_NS}">
+                  <cx:chartData><cx:data id="0"><cx:strDim type="cat"><cx:lvl ptCount="1">
+                    <cx:pt idx="0">A</cx:pt></cx:lvl></cx:strDim><cx:numDim type="val"><cx:lvl ptCount="1">
+                    <cx:pt idx="0">1</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData>
+                  <cx:chart>{element}<cx:plotArea><cx:plotAreaRegion>
+                    <cx:series layoutId="waterfall">
+                      <cx:tx><cx:txData><cx:v>Only series</cx:v></cx:txData></cx:tx><cx:dataId val="0"/>
+                    </cx:series>
+                  </cx:plotAreaRegion></cx:plotArea></cx:chart>
+                </cx:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            let model = parse_chartex_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            (
+                model.title,
+                model.title_present,
+                model.title_rich_runs.map(|runs| runs.len()),
+            )
+        };
+        assert_eq!(
+            title(r#"<cx:title pos="t" align="ctr" overlay="0"/>"#),
+            (Some("Chart Title".to_owned()), true, Some(1))
+        );
+        // Authored but blank, and deleted.
+        assert_eq!(
+            title("<cx:title><cx:tx><cx:rich><a:bodyPr/><a:p/></cx:rich></cx:tx></cx:title>"),
+            (None, true, None)
+        );
+        assert_eq!(title(""), (None, false, None));
+    }
+
+    /// Excel PDF of corpus specimen xlsx-034: 14 pt under chart text of 8 pt.
+    #[test]
+    fn a_chartex_title_does_not_take_the_size_of_the_chart_text() {
+        let style = |size: &str| {
+            format!(
+                r#"<cs:chartStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle" xmlns:a="{A_NS}">
+                  <cs:title><cs:fontRef idx="minor"/><cs:defRPr{size}/></cs:title></cs:chartStyle>"#
+            )
+        };
+        for (own, linked, expected) in [
+            ("", None, 1400),
+            ("", Some(style("")), 1400),
+            ("", Some(style(r#" sz="1862""#)), 1862),
+            (r#" sz="1100""#, None, 1100),
+        ] {
+            let xml = format!(
+                r#"<cx:chartSpace xmlns:cx="{CX_NS}" xmlns:a="{A_NS}">
+                  <cx:chartData><cx:data id="0"><cx:numDim type="val"><cx:lvl ptCount="1">
+                    <cx:pt idx="0">1</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData>
+                  <cx:chart><cx:title><cx:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr{own}/></a:pPr></a:p></cx:txPr></cx:title>
+                    <cx:plotArea><cx:plotAreaRegion><cx:series layoutId="waterfall"><cx:dataId val="0"/></cx:series>
+                    </cx:plotAreaRegion></cx:plotArea></cx:chart>
+                  <cx:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="800"/></a:pPr></a:p></cx:txPr>
+                </cx:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            let model = parse_chartex_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    style_xml: linked.as_deref(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                model.title_font_size_hpt,
+                Some(expected),
+                "{own} {linked:?}"
+            );
+        }
     }
 
     /// A box-and-whisker chart with two series, each referencing its own

@@ -1479,18 +1479,20 @@ Subtitle</a:t></a:r></a:p>
         assert_eq!(m0.title.as_deref(), Some("Production in 2017"));
     }
 
-    /// `autoTitleDeleted` controls whether an automatic title is suppressed; it
-    /// does not create a title frame when `<c:title>` itself is absent. A named
-    /// single-series chart without that element therefore remains untitled.
+    /// Without `<c:title>`, Office shows the name of the only series where
+    /// `autoTitleDeleted` is false and nothing where it is absent. The title is
+    /// bold and 10 pt under chart text properties that give no size.
     #[test]
-    fn parse_chart_part_without_title_element_stays_untitled() {
+    fn parse_chart_part_without_title_element_needs_an_explicit_flag() {
         let series = r#"<c:ser><c:idx val="0"/><c:order val="0"/>
           <c:tx><c:v>A</c:v></c:tx>
           <c:cat><c:strLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:strLit></c:cat>
           <c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="1"/>
             <c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val>
         </c:ser>"#;
-        for auto_title_deleted in [None, Some("0")] {
+        for (auto_title_deleted, expected) in
+            [(None, None), (Some("0"), Some("A")), (Some("1"), None)]
+        {
             let atd = auto_title_deleted
                 .map(|value| format!(r#"<c:autoTitleDeleted val="{value}"/>"#))
                 .unwrap_or_default();
@@ -1500,6 +1502,7 @@ Subtitle</a:t></a:r></a:p>
                     {atd}
                     <c:plotArea><c:pieChart><c:varyColors val="1"/>{series}</c:pieChart></c:plotArea>
                   </c:chart>
+                  <c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr><a:latin typeface="Arial"/></a:defRPr></a:pPr></a:p></c:txPr>
                 </c:chartSpace>"#
             );
             let document = chart_space_of(&xml);
@@ -1511,10 +1514,95 @@ Subtitle</a:t></a:r></a:p>
                 },
             )
             .expect("pie chart parses");
+            assert_eq!(model.title.as_deref(), expected, "{auto_title_deleted:?}");
+            assert_eq!(model.title_present, expected.is_some());
             assert_eq!(
-                model.title, None,
-                "an absent <c:title> must not synthesize a title when autoTitleDeleted={auto_title_deleted:?}"
+                (model.title_font_size_hpt, model.title_font_bold),
+                if expected.is_some() {
+                    (Some(1000), Some(true))
+                } else {
+                    (None, None)
+                }
             );
+        }
+    }
+
+    /// Excel PDF of corpus specimen xlsx-034 (chart text of 8 pt, of a face only)
+    /// and Office PDFs of controls with an empty `<a:defRPr/>`: with and without
+    /// `<c:title>`, the automatic title is bold in 1.2 times the chart's size.
+    #[test]
+    fn automatic_title_size_follows_the_text_properties_of_the_chart() {
+        let frame = "<c:title><c:txPr><a:bodyPr/><a:lstStyle/><a:p/></c:txPr></c:title>";
+        let tx_pr = |props: &str| {
+            format!("</c:chart><c:txPr><a:bodyPr/><a:p><a:pPr>{props}</a:pPr></a:p></c:txPr>")
+        };
+        for title in [frame, "<c:title><c:overlay val=\"0\"/></c:title>", ""] {
+            for (chart_text, size, bold) in [
+                ("</c:chart>".to_owned(), 1800, true),
+                (tx_pr("<a:defRPr/>"), 1800, true),
+                (
+                    tx_pr(r#"<a:defRPr><a:latin typeface="Arial"/></a:defRPr>"#),
+                    1000,
+                    true,
+                ),
+                (tx_pr(r#"<a:defRPr sz="800"/>"#), 960, true),
+                (tx_pr(r#"<a:defRPr sz="1000" b="0"/>"#), 1200, false),
+            ] {
+                let xml = chart_space_auto_title(Some("0"), &named_ser(0, "Only"))
+                    .replace(frame, title)
+                    .replace("</c:chart>", &chart_text);
+                let d = chart_space_of(&xml);
+                let m = parse_chart_part(
+                    d.root_element(),
+                    &ChartParseContext {
+                        color_resolver: Some(&FixtureResolver),
+                        ..Default::default()
+                    },
+                )
+                .expect("parses");
+                assert_eq!(m.title.as_deref(), Some("Only"));
+                assert_eq!(
+                    (m.title_font_size_hpt, m.title_font_bold),
+                    (Some(size), Some(bold)),
+                    "{title} {chart_text}"
+                );
+                assert!(m.title_font_color.is_some());
+            }
+        }
+    }
+
+    /// The title of the linked chart style belongs to `<c:title>`: nothing of it
+    /// applies to the automatic title of a chart without that element.
+    #[test]
+    fn automatic_title_without_element_takes_nothing_of_the_linked_title_style() {
+        let style = format!(
+            r#"<cs:chartStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle" xmlns:a="{A_NS}">
+              <cs:title><cs:fontRef idx="major"/><cs:spPr><a:solidFill><a:srgbClr val="FFFF00"/></a:solidFill></cs:spPr>
+                <cs:defRPr sz="1862" b="0" i="1"/></cs:title>
+              <cs:legend><cs:fontRef idx="minor"/><cs:defRPr sz="1197"/></cs:legend>
+            </cs:chartStyle>"#
+        );
+        let frame = "<c:title><c:txPr><a:bodyPr/><a:lstStyle/><a:p/></c:txPr></c:title>";
+        for with_element in [true, false] {
+            let xml = chart_space_auto_title(Some("0"), &named_ser(0, "Only"))
+                .replace(frame, if with_element { frame } else { "" });
+            let d = chart_space_of(&xml);
+            let m = parse_chart_part(
+                d.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    style_xml: Some(&style),
+                    ..Default::default()
+                },
+            )
+            .expect("parses");
+            assert_eq!(m.title.as_deref(), Some("Only"));
+            let roles = m.chart_style_roles.expect("linked roles");
+            assert_eq!(roles.contains_key("title"), with_element);
+            assert!(roles.contains_key("legend"));
+            assert_eq!(m.title_font_italic, None);
+            let face = m.title_font_face.as_deref();
+            assert_eq!(face, if with_element { None } else { Some("+mn-lt") });
         }
     }
 
@@ -1537,28 +1625,43 @@ Subtitle</a:t></a:r></a:p>
         }
     }
 
-    /// The observed empty-frame fallback is bounded to single-series charts.
-    /// With TWO series, Word shows no synthesized title (a lone series name
-    /// would be misleading), so `title` stays `None`.
+    /// A title element without text shows "Chart Title" for several series (and
+    /// for one without a name), and nothing where its text is authored but blank
+    /// or, without the element, for several series. A pie has its first series only.
     #[test]
-    fn parse_chart_part_auto_title_multi_series_none() {
+    fn parse_chart_part_auto_title_of_several_series() {
         let sers = format!(
             "{}{}",
             named_ser(0, "Series One"),
             named_ser(1, "Series Two")
         );
-        let xml = chart_space_auto_title(None, &sers);
-        let d = chart_space_of(&xml);
-        let m = parse_chart_part(
-            d.root_element(),
-            &ChartParseContext {
-                color_resolver: Some(&FixtureResolver),
-                ..Default::default()
-            },
-        )
-        .expect("parses");
-        assert_eq!(m.series.len(), 2);
-        assert_eq!(m.title, None);
+        let frame = "<c:title><c:txPr><a:bodyPr/><a:lstStyle/><a:p/></c:txPr></c:title>";
+        let blank = "<c:title><c:tx><c:rich><a:bodyPr/><a:p/></c:rich></c:tx></c:title>";
+        for (group, series, title, expected) in [
+            ("barChart", &sers, frame, Some("Chart Title")),
+            ("barChart", &named_ser(0, ""), frame, Some("Chart Title")),
+            ("barChart", &sers, blank, None),
+            ("barChart", &named_ser(0, "Series One"), blank, None),
+            ("barChart", &sers, "", None),
+            ("pieChart", &sers, frame, Some("Series One")),
+            ("pieChart", &sers, "", Some("Series One")),
+            ("doughnutChart", &sers, frame, Some("Chart Title")),
+            ("doughnutChart", &sers, "", None),
+        ] {
+            let xml = chart_space_auto_title(Some("0"), series)
+                .replace(frame, title)
+                .replace("barChart", group);
+            let d = chart_space_of(&xml);
+            let m = parse_chart_part(
+                d.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("parses");
+            assert_eq!(m.title.as_deref(), expected, "{group} {title}");
+        }
     }
 
     #[test]
@@ -1663,8 +1766,9 @@ Subtitle</a:t></a:r></a:p>
 
     #[test]
     fn break_only_titles_and_texts_are_absent() {
-        // A classic title made only of breaks is no title: the single-series
-        // fallback still applies and no rich runs reach the renderer.
+        // A classic title made only of breaks is blank, as in the Excel PDF of
+        // corpus specimen xlsx-034: no series name stands for it, and no rich
+        // runs reach the renderer.
         let classic = format!(
             r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart>
                 <c:title><c:tx><c:rich><a:bodyPr/><a:p><a:br/></a:p><a:p/></c:rich></c:tx></c:title>
@@ -1683,7 +1787,8 @@ Subtitle</a:t></a:r></a:p>
             },
         )
         .expect("chart");
-        assert_eq!(model.title.as_deref(), Some("OnlySeries"));
+        assert_eq!(model.title, None);
+        assert!(model.title_present);
         assert!(model.title_rich_runs.is_none());
 
         // ChartEx chart and axis titles made only of breaks are absent.

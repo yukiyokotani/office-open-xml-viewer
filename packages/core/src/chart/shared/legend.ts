@@ -25,7 +25,7 @@ import { CHART_PALETTE, chartColor, chartExSeriesFormatIndex, piePointStyleIndex
 import { bubblePointFill, bubblePointLine } from './bubble-paint.js';
 import { drawMarker } from './markers.js';
 import { paintClassicDataPointRect } from './chartex-style.js';
-import { chartFaceWithFallback, resolveThemeFontRef } from './fonts.js';
+import { chartFaceWithFallback, resolveThemeFontRef, textLineBox } from './fonts.js';
 import { dashPatternForPreset } from './geometry.js';
 import { clusteredBarsRunUp, wrapMeasuredText } from './axis.js';
 import { filledLegendKey, legendLineHeights, legendSlotPlaces, legendTextInput, paintLegendCells } from './legend-cells.js';
@@ -255,7 +255,9 @@ export function classicPointLegendMarker(
   const seriesVisible = seriesLegendMarkerIsVisible(
     family, scatterStyle, series, radarStyle,
   );
-  const symbol = effectiveMarkerSymbol(series, point, 'circle', seriesVisible);
+  const symbol = effectiveMarkerSymbol(
+    series, point, series.automaticMarkerSymbol ?? 'circle', seriesVisible,
+  );
   if (symbol === 'none') return null;
 
   const fallback = chartColor(sourceSeriesIndex, series).replace(/^#/, '');
@@ -941,6 +943,12 @@ const LEGEND_HORIZONTAL_PADDING = LEGEND_HORIZONTAL_INSET * 2;
 
 const LEGEND_VERTICAL_PADDING = 4;
 
+/** Automatic legend above the plot of a ChartEx chart, in pt: its line starts
+ *  `top` below the title band, and the band is `band` and the line high. Measured
+ *  in the PDFs of CHART_EX_TITLE_PT (title.ts) with one row of 9 and 12 pt text;
+ *  further rows keep our pitch. */
+const CHART_EX_TOP_LEGEND_PT = { top: 6.5, band: 17 } as const;
+
 const LEGEND_SIDE_PADDING = 8;
 
 // The item width is measured as key + gap + text, then split back into those
@@ -1170,6 +1178,10 @@ export function measuredLegendReserve(
     return { label, font: ctx.font, fontPx, width: measureAuthoredTextWidth(ctx, label) };
   });
   const textWidths = texts.map(({ width }) => width);
+  const lineHeights = chartModelIsChartEx(chart) && chart.legendPos === 't'
+    ? texts.map(({ label, font, fontPx }) =>
+      (textLineBox(ctx, font).height + authoredLineCount(label) - 1) * fontPx)
+    : [];
   const office = chartModelIsChartEx(chart) ? undefined : measureOfficeLegend(ctx, chart, w, h, ptToPx, entries, texts);
   ctx.restore();
   const swatches = entries.map((entry, index) =>
@@ -1194,6 +1206,17 @@ export function measuredLegendReserve(
     horizontalPadding: horizontal ? LEGEND_HORIZONTAL_PADDING : LEGEND_SIDE_PADDING,
     verticalPadding: LEGEND_VERTICAL_PADDING,
   });
+  if (reserve && !office && pos === 't') {
+    const boxH = reserve.reserveH;
+    const rowH = legendRowHeight(entries, fontSizes);
+    const lineH = Math.max(0, ...lineHeights);
+    reserve.reserveH = Math.max(boxH, Math.min(
+      h * 0.3, boxH - LEGEND_VERTICAL_PADDING - rowH + lineH + CHART_EX_TOP_LEGEND_PT.band * ptToPx,
+    ));
+    reserve.boxH = boxH;
+    reserve.boxTop = Math.min(reserve.reserveH - boxH, Math.max(0,
+      CHART_EX_TOP_LEGEND_PT.top * ptToPx + (lineH - rowH - LEGEND_VERTICAL_PADDING) / 2));
+  }
   return reserve ? {
     ...reserve,
     ...(office ? { office } : {}),
@@ -1298,7 +1321,7 @@ export function drawLegend(
     // The automatic band shows exactly the rows its reserve counted; any
     // other box (manual layout, re-measured labels) keeps the strict fit.
     const reservedRows = automatic && canReuseMeasure && measured.rowCount != null
-      && lh === measured.reserveH ? measured.rowCount : null;
+      && lh === (measured.boxH ?? measured.reserveH) ? measured.rowCount : null;
     const visibleRows = rows.slice(
       0,
       reservedRows ?? legendRowsFitting(lh, rowH, LEGEND_VERTICAL_PADDING),
@@ -1462,9 +1485,9 @@ export function drawLegendForLayout(
         }
       : {
           x: x + LEGEND_HORIZONTAL_INSET,
-          y: leg.side === 't' ? y + topBand : y + h - leg.reserveH,
+          y: leg.side === 't' ? y + topBand + (leg.boxTop ?? 0) : y + h - leg.reserveH,
           w: Math.max(0, w - LEGEND_HORIZONTAL_PADDING),
-          h: leg.reserveH,
+          h: leg.boxH ?? leg.reserveH,
         };
   const defaultOrientation = leg.side === 't' || leg.side === 'b' ? 'horizontal' : 'vertical';
   // `<c:legend><c:manualLayout>` (§21.2.2.31) wins over the side-based

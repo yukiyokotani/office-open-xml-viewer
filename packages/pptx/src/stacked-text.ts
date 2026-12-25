@@ -97,7 +97,6 @@ export interface StackedBodyInput<T extends StackedSegmentStyle> {
   anchorCtr?: boolean;
   wrap: boolean;
   spcFirstLastPara?: boolean;
-  lnSpcReduction?: number;
   pxPerPt: number;
   paragraphs: readonly StackedParagraphInput<T>[];
   /** Existing equation painter, supplied by the renderer's math-resource owner. */
@@ -236,7 +235,6 @@ export function renderStackedText<T extends StackedSegmentStyle>(
     anchorCtr: body.anchorCtr,
     wrap: body.wrap,
     spcFirstLastPara: body.spcFirstLastPara,
-    lnSpcReduction: body.lnSpcReduction,
     pxPerPt: body.pxPerPt,
     glyphs: measure,
     sameStyle: body.sameStyle,

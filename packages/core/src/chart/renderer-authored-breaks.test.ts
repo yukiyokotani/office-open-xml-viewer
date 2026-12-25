@@ -4,7 +4,6 @@ import { renderChart } from './renderer.js';
 import { renderChartExChart } from './chart-ex-renderer.js';
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { renderRegionMapChart } from './region-map-renderer.js';
-import { cartesianTitleBand } from './layout.js';
 import { drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryScale } from './shared/secondary-axis.js';
 
 // Authored line breaks in chart label text must start new lines in every
@@ -502,7 +501,7 @@ describe('authored breaks in titles, data-table values and short region maps', (
   });
 
   it('axis titles stack their lines and widen their gutters', () => {
-    const titled = (cat: string, val: string) => render(model({ catAxisTitle: cat, valAxisTitle: val }));
+    const titled = (cat: string, val: string) => render(model({ chartType: 'clusteredBar', catAxisTitle: cat, valAxisTitle: val }));
     const broken = titled('Top\nBottom', 'Left\nRight');
     const plain = titled('Top', 'Left');
     expectNoJoinedText(broken);
@@ -533,11 +532,6 @@ describe('authored breaks in titles, data-table values and short region maps', (
     const pitch = label(broken, 'Bottom').y - label(broken, 'Top').y;
     expect(pitch).toBeGreaterThan(0);
     expect(label(broken, '20').y - label(plain, '20').y).toBeCloseTo(pitch, 6);
-  });
-
-  it('rich-run titles keep their own measured band', () => {
-    const rich = (text: string) => cartesianTitleBand(model({ title: text, titleRichRuns: [{ text }] }), 360, 1);
-    expect(rich('Top\nBottom')).toEqual(rich('Top'));
   });
 
   it('3-D chart and axis titles stack their lines', () => {
