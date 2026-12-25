@@ -1065,6 +1065,12 @@ impl Reader<'_> {
                 _ if order > 1 => {}
                 ("x", false) => {
                     model.cat_axis_hidden = !visible;
+                    // LibreOffice puts the categories of a line or an area
+                    // between the tick marks where the first tick stands half
+                    // a category before them (it writes `loext:major-origin`).
+                    if get(&chain, "chart:loext:major-origin") == Some("0.5") {
+                        model.cat_axis_cross_between = "between".into();
+                    }
                     model.cat_axis_line_hidden = paint.line_hidden;
                     model.cat_axis_line_color = paint.line;
                     model.cat_axis_line_width_emu = paint.line_width;
@@ -2020,6 +2026,8 @@ mod tests {
         r##"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" "##,
         r##"xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" "##,
         r##"xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" "##,
+        r##"xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" "##,
+        r##"xmlns:chartooo="http://openoffice.org/2010/chart" "##,
         r##"xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0""##
     );
 
@@ -2074,6 +2082,40 @@ mod tests {
         assert!(model.series[1].series_data_labels.is_none());
         assert!(!model.show_data_labels);
         assert!(model.plot_groups.is_none());
+    }
+
+    /// The chart of a plot area's children over [`LOCAL`], with the
+    /// attributes of the chart and of its plot area.
+    fn plotted(chart_attributes: &str, plot: &str, children: &str, styles: &str) -> ChartModel {
+        let body = format!(
+            r##"<chart:chart {chart_attributes}><chart:plot-area {plot}>{children}</chart:plot-area>{LOCAL}</chart:chart>"##
+        );
+        read_chart_document(&chart(&body, styles), None, None)
+            .unwrap()
+            .unwrap()
+    }
+
+    const SALES: &str = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3"/>"##;
+
+
+    #[test]
+    fn categories_stand_between_the_ticks_from_half_a_category() {
+        let between = |origin: &str| {
+            let styles = format!(
+                r##"<style:style style:name="ax" style:family="chart"><style:chart-properties {origin}/></style:style>"##
+            );
+            let axis = r##"<chart:axis chart:dimension="x" chart:style-name="ax"/>"##;
+            plotted(
+                r##"chart:class="chart:line""##,
+                "",
+                &format!("{axis}{SALES}"),
+                &styles,
+            )
+            .cat_axis_cross_between
+        };
+        assert_eq!(between(r##"loext:major-origin="0.5""##), "between");
+        assert_eq!(between(r##"loext:major-origin="0""##), "midCat");
+        assert_eq!(between(""), "midCat");
     }
 
     fn line_series(values: &str, local: &str) -> String {
