@@ -902,6 +902,7 @@ fn math_look_shape(node: roxmltree::Node, theme_colors: &[String]) -> MathLook {
 fn math_run_shape(
     om: roxmltree::Node,
     display: bool,
+    jc: Option<String>,
     theme_colors: &[String],
 ) -> Option<ShapeTextRun> {
     let settings = MathSettings {
@@ -922,6 +923,7 @@ fn math_run_shape(
     (!math.nodes.is_empty()).then_some(ShapeTextRun::Math {
         nodes: math.nodes,
         display,
+        jc,
         font_size: math.size,
         color: math.color,
     })
@@ -939,12 +941,15 @@ fn push_math_runs_shape(
     runs: &mut Vec<ShapeTextRun>,
 ) {
     match node.tag_name().name() {
-        "oMath" => runs.extend(math_run_shape(node, false, theme_colors)),
-        "oMathPara" => runs.extend(
-            node.children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
-                .filter_map(|om| math_run_shape(om, true, theme_colors)),
-        ),
+        "oMath" => runs.extend(math_run_shape(node, false, None, theme_colors)),
+        "oMathPara" => {
+            let jc = ooxml_common::math::justification(node);
+            runs.extend(
+                node.children()
+                    .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
+                    .filter_map(|om| math_run_shape(om, true, jc.clone(), theme_colors)),
+            );
+        }
         "AlternateContent" => {
             if let Some(sel) =
                 ooxml_common::mce::select_alternate_content(node, &xlsx_understands_ns)
@@ -2691,6 +2696,7 @@ mod math_tests {
                 font_size,
                 color,
                 nodes,
+                ..
             } => {
                 assert!(!*display, "bare a14:m + m:oMath → inline");
                 assert_eq!(*font_size, Some(28.0), "size from math run rPr sz/100");

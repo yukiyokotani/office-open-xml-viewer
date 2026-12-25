@@ -4529,7 +4529,7 @@ fn extracts_math_from_alternatecontent_a14m() {
           <mc:AlternateContent>
             <mc:Choice Requires="a14">
               <a14:m>
-                <m:oMathPara><m:oMath>
+                <m:oMathPara><m:oMathParaPr><m:jc m:val="left"/></m:oMathParaPr><m:oMath>
                   <m:r><m:t>x</m:t></m:r>
                 </m:oMath></m:oMathPara>
               </a14:m>
@@ -4553,9 +4553,11 @@ fn extracts_math_from_alternatecontent_a14m() {
             display,
             nodes,
             font_size,
+            jc,
             ..
         } => {
             assert!(*display, "oMathPara → display math");
+            assert_eq!(jc.as_deref(), Some("left"));
             assert_eq!(*font_size, Some(18.0));
             assert_eq!(nodes_to_text(nodes), "x");
             assert_eq!(fallbacks.len(), 1);

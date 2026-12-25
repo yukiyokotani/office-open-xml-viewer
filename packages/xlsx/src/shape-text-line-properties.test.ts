@@ -62,8 +62,10 @@ describe('xlsx shape text line properties (parity with the pre-shared renderer)'
     const { ctx, images } = recordingContext();
     drawShapeText(ctx, text, 300, 300, 1);
     // The inline equation's line is the paragraph's first line (indent 20 px);
-    // the display equation sits on its own line at the paragraph margin.
-    expect(images).toEqual([20, 0]);
+    // the display equation is centred on its own line, whatever the paragraph's
+    // alignment (Excel's PDF).
+    expect(images[0]).toBe(20);
+    expect(images[1]).toBeCloseTo((300 - 11 * PT) / 2, 5);
   });
 
   it('reserves an empty line before a display equation that opens a paragraph', async () => {

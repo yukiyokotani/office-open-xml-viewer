@@ -10537,16 +10537,7 @@ fn parse_para_content(
                 // bare `val` fallback) is the per-instance justification of the
                 // display equation. Document-default (`m:defJc`) resolution is the
                 // renderer's job; we only surface the explicit per-instance value.
-                let para_jc = child
-                    .children()
-                    .find(|n| n.is_element() && n.tag_name().name() == "oMathParaPr")
-                    .and_then(|pr| {
-                        pr.children()
-                            .find(|n| n.is_element() && n.tag_name().name() == "jc")
-                    })
-                    .and_then(|jc| {
-                        attr_ns(&jc, math::TRANSITIONAL, math::STRICT, "val").map(|s| s.to_string())
-                    });
+                let para_jc = crate::math::justification(child);
                 // Word parts the lines of a display with w:br at the end of an
                 // m:oMath. They are one group, so they are one equation here.
                 let lines = child.descendants().any(|n| {

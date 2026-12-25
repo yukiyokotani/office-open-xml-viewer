@@ -1932,6 +1932,7 @@ fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> 
 fn math_run(
     om: roxmltree::Node<'_, '_>,
     display: bool,
+    jc: Option<String>,
     font_size: Option<f64>,
     theme: &HashMap<String, String>,
 ) -> Option<TextRun> {
@@ -1945,6 +1946,7 @@ fn math_run(
         fallback_text: None,
         nodes: math.nodes,
         display,
+        jc,
         font_size: math.size.or(font_size),
         color: math.color,
     })
@@ -2027,13 +2029,16 @@ pub(crate) fn push_math_runs(
     match node.tag_name().name() {
         "oMath" => {
             let display = ooxml_common::math::is_alone_in_paragraph(node);
-            runs.extend(math_run(node, display, font_size, theme));
+            runs.extend(math_run(node, display, None, font_size, theme));
         }
-        "oMathPara" => runs.extend(
-            node.children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
-                .filter_map(|om| math_run(om, true, font_size, theme)),
-        ),
+        "oMathPara" => {
+            let jc = ooxml_common::math::justification(node);
+            runs.extend(
+                node.children()
+                    .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
+                    .filter_map(|om| math_run(om, true, jc.clone(), font_size, theme)),
+            );
+        }
         "AlternateContent" => {
             // Part 3 §§9.3–9.4 selects complete alternatives. Keep one preview
             // beside the entire emitted range: a Choice may hold several a14:m

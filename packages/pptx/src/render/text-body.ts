@@ -25,7 +25,7 @@ import {
   renderStackedText, type StackedPaintFrame, type StackedParagraphInput,
 } from '../stacked-text.js';
 import {
-  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlLineX, drawingMlLineShouldJustify,
+  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlLineX, drawingMlLineShouldJustify,
   drawingMlBlockTop, drawingMlTextRect, type DrawingMlLineSpacing,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
@@ -1124,7 +1124,16 @@ export function renderTextBody(
       const topGap  = isFirst && (respectEdges || paraIdx > 0) ? lineSpaceBeforePx : 0;
       // Preserve the signed non-bullet first-line indent in draw, wrapping and
       // spAutoFit measurement alike. Continuation lines remain at marL.
-      const textXOffset = isFirst ? firstLineIndentPxFor(hasBullet, indentPx) : 0;
+      let textXOffset = isFirst ? firstLineIndentPxFor(hasBullet, indentPx) : 0;
+      let alignment = para.alignment;
+      // A display equation follows its own justification; a centred paragraph
+      // centres it as it does text. Right-to-left paragraphs are not measured.
+      const equation = line.segments.length === 1 && !para.rtl ? line.segments[0].math : undefined;
+      if (equation?.display
+        && !(alignment === 'ctr' && equation.jc !== 'left' && equation.jc !== 'right')) {
+        alignment = 'l';
+        textXOffset = drawingMlEquationX(equation.jc, colWidth, marLPx + textXOffset, equation.width) - marLPx;
+      }
 
       // Picture bullets, like char/number markers, are drawn only on the
       // paragraph's first line and only when that line carries content (an
@@ -1145,7 +1154,7 @@ export function renderTextBody(
         bulletFont, bulletColor, bulletFollowsText, bulletX,
         bulletImage: entryBulletImage,
         textX, textMaxW,
-        alignment: para.alignment,
+        alignment,
         isLastLine: isLast,
         para,
         useResolvedFontMetrics: metricAscent === undefined && useResolvedFontMetrics,

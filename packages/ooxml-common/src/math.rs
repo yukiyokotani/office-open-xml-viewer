@@ -385,6 +385,11 @@ pub struct StyledMath {
     pub color: Option<String>,
 }
 
+/// §22.1.2.88 `m:jc` of an `m:oMathPara`.
+pub fn justification(display: Node) -> Option<String> {
+    mval(mchild(display, "oMathParaPr")?, "jc")
+}
+
 /// Reads the run properties below one `m:r` or `m:ctrlPr`.
 pub type LookReader<'a> = &'a dyn Fn(Node) -> MathLook;
 

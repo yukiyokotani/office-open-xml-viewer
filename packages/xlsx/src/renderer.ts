@@ -5,7 +5,7 @@ import { cellXfAt, effectiveCellStyleIndex } from './internal/cell-style.js';
 import type { CjkLang } from '@silurus/ooxml-core';
 import {
   breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight,
-  drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlLineX, paintDrawingMlLine,
+  drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlEquationX, drawingMlLineX, paintDrawingMlLine,
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
@@ -4094,6 +4094,8 @@ export function drawShapeText(
       descent?: number;
       /** m:oMathPara display equation (own line, no first-line indent). */
       display?: boolean;
+      /** Its `m:jc`. */
+      jc?: string;
       /** Authored face of a text run, for an empty line's fallback ascent. */
       face?: string;
       /** The text run, for its line box (textLineRatios). Not compared when
@@ -4179,6 +4181,7 @@ export function drawShapeText(
         const style: ShapeStyle = {
           kind: 'math', font: '', color: run.color ?? '#000000', pxSize,
           render, ascent, descent, display: run.display === true,
+          jc: (run as { __jc?: string }).__jc,
         };
         input.push({ type: 'object', width: render.widthEm * pxSize, style, payload: style, display: run.display });
         return;
@@ -4280,6 +4283,7 @@ export function drawShapeText(
       let metricDescent = 0;
       let hasMath = false;
       let displayMath = false;
+      let equationInset = marLpx;
       // A stretch without a metric box puts this line on the ordinary model.
       let ordinaryLine = false;
       const addMetric = (style: ShapeStyle, text: string): void => {
@@ -4303,7 +4307,10 @@ export function drawShapeText(
           naturalHeight = Math.max(naturalHeight, mathAscent + mathDescent);
           ascent = Math.max(ascent, mathAscent);
           hasMath = true;
-          if (style.display) displayMath = true;
+          if (style.display) {
+            displayMath = true;
+            equationInset = drawingMlEquationX(style.jc, innerW, marLpx, part.width);
+          }
           continue;
         }
         const style = part.style;
@@ -4360,8 +4367,8 @@ export function drawShapeText(
       // equation in the paragraph is display math.
       const isDisplayMath = displayMath;
       lines.push({
-        segs, align, height, ascent, hasMath, metric,
-        leftInset: isDisplayMath ? marLpx : marLpx + (index === 0 ? firstLineIndent : 0),
+        segs, align: isDisplayMath ? 'l' : align, height, ascent, hasMath, metric,
+        leftInset: isDisplayMath ? equationInset : marLpx + (index === 0 ? firstLineIndent : 0),
         availW: isDisplayMath ? paraW : paraW - (index === 0 ? firstLineIndent : 0),
         gapBefore: 0,
       });
