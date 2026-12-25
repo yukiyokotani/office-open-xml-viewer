@@ -26,7 +26,7 @@ import { axisLineWidthPx, resolveAxisLine } from './axis-style.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from './chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabelText, localizedCategoryText } from './chart-number-format.js';
 import { extendDerivedCategories } from './derived-category-labels.js';
-import { resolveCategoryGapWidthPercent } from './category-spacing.js';
+import { chartCategories, resolveCategoryGapWidthPercent } from './category-spacing.js';
 import { planHistogramBins } from './histogram-binning.js';
 import {
   BOX_WHISKER_DOT_SPACING_PT,
@@ -100,7 +100,7 @@ import {
   drawValMajorGridlines,
   formatPrimaryValueAxisTick,
   indexPointOverrides,
-  measuredCartesianTitleBand,
+  chartExTitleBand,
   measuredLegendReserve,
   planValueAxis,
   paintClassicDataPointPath,
@@ -433,7 +433,7 @@ function renderWaterfallChart(
     && chart.valAxisTickLabelPos !== 'none'
     && !suppressImplicitValueTickLabels;
 
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  const titleBand = chartExTitleBand(ctx, chart, w, h, ptToPx);
   const axBands = chartAxisTitleBands(chart, w, h, ptToPx);
   const valFontPx = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
   const catFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
@@ -548,7 +548,7 @@ function renderWaterfallChart(
     pad,
     honorPlotAreaManualLayout: true,
   });
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, frame.title.fontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
   const { px0, py0, pw, ph } = frame.plotRect;
   // Authored label lines can exhaust the frame; draw nothing into a
   // non-positive plot, as the classic families do.
@@ -826,7 +826,7 @@ function renderWaterfallChart(
 
   drawLegendForLayout(
     ctx, legendChart, leg, x, y, w, h, px0, py0, pw, ph,
-    titleBand.bandH + 2, ptToPx,
+    titleBand.bandH, ptToPx,
     [legendPaintPos, legendPaintNeg, legendPaintSub], shapeRotationDeg,
   );
 
@@ -853,7 +853,7 @@ function renderFunnelChart(
   }
   if (!(max > 0)) return;
   const { x, y, w, h } = r;
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  const titleBand = chartExTitleBand(ctx, chart, w, h, ptToPx);
   const series = chart.series[0];
   const labelOverrides = indexPointOverrides(series?.dataLabelOverrides);
   const color = `#${series?.color ?? chartExDataPointFill(chart, 0, 1, series?.chartexStyle)}`;
@@ -905,7 +905,7 @@ function renderFunnelChart(
     pad,
     honorPlotAreaManualLayout: true,
   });
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, frame.title.fontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
   const { px0, py0, pw, ph } = frame.plotRect;
   // Authored label lines can exhaust the frame; draw nothing into a
   // non-positive plot, as the classic families do.
@@ -1006,7 +1006,7 @@ function renderFunnelChart(
     ctx.lineWidth = line.width;
     ctx.beginPath(); ctx.moveTo(px0, py0); ctx.lineTo(px0, py0 + ph); ctx.stroke();
   }
-  drawLegendForLayout(ctx, legendChart, leg, x, y, w, h, px0, py0, pw, ph, titleBand.bandH + 2, ptToPx, [legendPaint], shapeRotationDeg);
+  drawLegendForLayout(ctx, legendChart, leg, x, y, w, h, px0, py0, pw, ph, titleBand.bandH, ptToPx, [legendPaint], shapeRotationDeg);
   ctx.restore();
 }
 
@@ -1260,8 +1260,16 @@ function renderBoxWhiskerChart(
   // the mean `x` is not a recipe marker (see its paint site below).
   const observationMarkerSizePt = 3;
   const meanMarkerRadiusPx = 3 * ptToPx;
-  const box = chart.chartexBox;
-  if (!box || box.categories.length === 0 || box.series.length === 0) return;
+  const source = chart.chartexBox;
+  if (!source || source.categories.length === 0 || source.series.length === 0) return;
+  // Without a category dimension the boxes stand in one category, which Excel
+  // numbers 1. The parser puts the values of each series in a category of its own.
+  const box = source.oneBoxPerSeries
+    ? {
+        categories: ['1'],
+        series: source.series.map(series => ({ ...series, valuesByCategory: [series.valuesByCategory.flat()] })),
+      }
+    : source;
   const { x, y, w, h } = r;
   const pointCount = boxWhiskerPointCount(
     box.series.map(series => series.valuesByCategory),
@@ -1373,7 +1381,7 @@ function renderBoxWhiskerChart(
 
   // Shared title band + cartesian plot rect. Reserve category/value-axis bands
   // and, when present in the chart model, the authored legend band.
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  const titleBand = chartExTitleBand(ctx, chart, w, h, ptToPx);
   const catAxFontPx0 = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
   const valAxFontPx0 = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
   const axBands = chartAxisTitleBands(chart, w, h, ptToPx);
@@ -1440,7 +1448,7 @@ function renderBoxWhiskerChart(
   // Authored label lines can exhaust the frame; draw nothing into a
   // non-positive plot, as the classic families do.
   if (pw <= 0 || ph <= 0) {
-    drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, frame.title.fontPx);
+    drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
     return;
   }
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
@@ -1454,7 +1462,7 @@ function renderBoxWhiskerChart(
     rejectOutOfRange();
     return;
   }
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, frame.title.fontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
   const { min: axisMin, max: axisMax } = boxAxisPlan;
   const span = axisMax - axisMin;
   const yOf = (v: number): number => py0 + ph * (1 - (v - axisMin) / span);
@@ -1545,9 +1553,6 @@ function renderBoxWhiskerChart(
   // last category centres are half an interval from the plot edges. Every
   // series owns one stable equal slot in each category group, including
   // categories where a peer has no retained observations.
-  // Formula-only sources are different: Excel stores every visible box as a
-  // separate series in one category group. In that form `gapWidth` surrounds
-  // the whole group and must not be reapplied between the diagonal entries.
   const slotW = pw / nCat;
   const gapWidthPct = resolveCategoryGapWidthPercent(chart.barGapWidth, 'chartex');
   const paletteOf = (si: number): string => {
@@ -1583,9 +1588,9 @@ function renderBoxWhiskerChart(
     const geometry = boxWhiskerGeometry(
       px0,
       pw,
-      box.oneBoxPerSeries ? 1 : nCat,
+      nCat,
       nSer,
-      box.oneBoxPerSeries ? 0 : ci,
+      ci,
       si,
       gapWidthPct,
     );
@@ -1856,17 +1861,12 @@ function renderBoxWhiskerChart(
     py0,
     pw,
     ph,
-    titleBand.bandH + 2,
+    titleBand.bandH,
     ptToPx,
     box.series.map((_, index) => paintOf(index)),
     shapeRotationDeg,
   );
 }
-
-/** Application-defined automatic ChartEx sunburst center-hole ratio observed
- * across the current desktop-Office vector corpus. It is intentionally local
- * to sunburst and never reused as a generic radial-chart default. */
-const SUNBURST_AUTOMATIC_HOLE_RATIO = 0.18;
 
 /**
  * Render a chartEx sunburst (MS 2014 chartex extension — no ECMA-376 section;
@@ -1924,15 +1924,15 @@ function renderSunburstChart(
   // Reuse the radial frame so an authored top legend reserves space above the
   // rings instead of being painted over the circle.
   const leg = measuredLegendReserve(ctx, legendChart, w, h, ptToPx);
+  const titleBand = chartExTitleBand(ctx, chart, w, h, ptToPx);
   // Fixed gutter fractions in the pad: library policy, see ChartPad in layout.ts.
   const frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
-    titleTopPadFrac: 0.035,
-    titleBottomPadFrac: 0.035,
+    titleBand,
     legendReserve: leg,
     radialGapFrac: 0.02,
     honorPlotAreaManualLayout: true,
   });
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, frame.title.fontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
   const { px0, py0, pw, ph } = frame.plotRect;
   // A title band grown by authored lines can exhaust a small frame; paint no
   // plot into a non-positive rectangle, as the cartesian families do.
@@ -1940,24 +1940,21 @@ function renderSunburstChart(
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
   const cx = px0 + pw / 2;
   const cy = py0 + ph / 2;
-  // Sunburst outer radius (46 % of the plot): library policy, unmeasured (#764).
-  const outerR = Math.min(pw, ph) * 0.46;
+  // The circle fills the plot's shorter side (Excel and PowerPoint PDFs).
+  const outerR = Math.min(pw, ph) / 2;
 
   // Full circle from 12 o'clock (−90°), clockwise (canvas angles grow CW), each
-  // parent partitioning its range across its children in source (first-seen)
-  // order. This is the natural spec-consistent reading of the `<cx:lvl>` point
-  // order. The extension does not specify an alternative automatic reordering,
-  // so the renderer does not infer one from labels or values.
+  // parent partitioning its range across its children, the largest first.
   root.a0 = -Math.PI / 2;
   root.a1 = -Math.PI / 2 + Math.PI * 2;
   layoutSunburstAngles(root);
 
   const maxDepth = sunburstMaxDepth(root); // 0-based deepest ring index
   const ringCount = maxDepth + 1;
-  // Small center hole (Office draws a modest hole, ~18% of the outer radius);
-  // the remaining band is split evenly across the rings.
-  const innerR = outerR * SUNBURST_AUTOMATIC_HOLE_RATIO;
-  const ringBand = (outerR - innerR) / ringCount;
+  // The hole's radius is one ring width: 1/3 of the outer radius with two
+  // rings and 1/4 with three in Excel and PowerPoint PDFs.
+  const ringBand = outerR / (ringCount + 1);
+  const innerR = ringBand;
 
   const branchColor = (bi: number): string => {
     const hex = chartExDataPointFill(chart, bi, root.children.length, series?.chartexStyle);
@@ -2120,7 +2117,7 @@ function renderSunburstChart(
     py0,
     pw,
     ph,
-    frame.title.bandH + 2,
+    titleBand.bandH,
     ptToPx,
     legendPaints,
     shapeRotationDeg,
@@ -2257,15 +2254,15 @@ function renderTreemapChart(
     }),
   });
   const leg = measuredLegendReserve(ctx, legendChart, r.w, r.h, ptToPx);
+  const titleBand = chartExTitleBand(ctx, chart, r.w, r.h, ptToPx);
   // Fixed gutter fractions in the pad: library policy, see ChartPad in layout.ts.
   const frame = computeChartFrame(chart, r.x, r.y, r.w, r.h, ptToPx, {
-    titleTopPadFrac: 0.035,
-    titleBottomPadFrac: 0.035,
+    titleBand,
     legendReserve: leg,
     radialGapFrac: 0.015,
     honorPlotAreaManualLayout: true,
   });
-  drawChartTitleForLayout(ctx, chart, r.x, r.y, r.w, r.h, r.y + frame.title.topPad, frame.title.fontPx);
+  drawChartTitleForLayout(ctx, chart, r.x, r.y, r.w, r.h, r.y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
   const { px0, py0, pw, ph } = frame.plotRect;
   // A title band grown by authored lines can exhaust a small frame; paint no
   // plot into a non-positive rectangle, as the cartesian families do.
@@ -2330,8 +2327,10 @@ function renderTreemapChart(
       const parentFontFamily = parentLabel?.fontFace
         ? chartFontFamily(chart, parentLabel.fontFace, 'minor')
         : fontFamily;
+      // A banner is its text line plus 12.5 pt and centres the text (Excel for
+      // Windows and Mac, Word: 22-23 pt with 8 pt text, also over 80 pt tiles).
       const bannerH = parentMode === 'banner' && showParent
-        ? Math.min(tile.h * 0.28, fontPx + 7)
+        ? Math.min(tile.h, fontPx * 1.2 + 12.5 * ptToPx)
         : 0;
       // `overlapping` (MS-ODRAWXML §2.24.3.69 CT_ParentLabelLayout) places the
       // parent caption over its descendant data points. In Excel it does not
@@ -2367,7 +2366,7 @@ function renderTreemapChart(
         // The series-level data-label position describes leaf values. Office
         // keeps overlapping parent captions at the top-left even when leaves
         // are authored at inEnd; only an indexed parent override changes it.
-        const parentPosition = labelOverride?.position ?? 'inBase';
+        const parentPosition = labelOverride?.position ?? (bannerH > 0 ? 'l' : 'inBase');
         drawBoundedDataLabelText(
           ctx,
           parentLabel.source,
@@ -2485,11 +2484,17 @@ function renderTreemapChart(
     py0,
     pw,
     ph,
-    frame.title.bandH + 2,
+    titleBand.bandH,
     ptToPx,
     legendPaints,
     shapeRotationDeg,
   );
+}
+
+/** Excel numbers the points of a waterfall or funnel without a category
+ * dimension 1 to n, as a classic chart does without `<c:cat>`. */
+function withCategories(chart: ChartModel): ChartModel {
+  return chart.categories.length > 0 ? chart : { ...chart, categories: chartCategories(chart) };
 }
 
 /** Render one supported ChartEx family, returning false for classic or future
@@ -2511,14 +2516,14 @@ export function renderChartExChart(
     return true;
   }
   if (chart.chartexSuppressGeometry) {
-    const titleBand = measuredCartesianTitleBand(ctx, chart, rect.w, rect.h, ptToPx);
+    const titleBand = chartExTitleBand(ctx, chart, rect.w, rect.h, ptToPx);
     drawChartTitleForLayout(ctx, chart, rect.x, rect.y, rect.w, rect.h,
-      rect.y + titleBand.topPad, titleBand.fontPx);
+      rect.y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
     return true;
   }
   switch (chart.chartType) {
     case 'waterfall':
-      renderWaterfallChart(ctx, chart, rect, ptToPx, shapeRotationDeg);
+      renderWaterfallChart(ctx, withCategories(chart), rect, ptToPx, shapeRotationDeg);
       return true;
     case 'clusteredColumn': {
       const columns = chart.series.map((series, index) => index === 0
@@ -2554,7 +2559,7 @@ export function renderChartExChart(
       renderHistogramChart(ctx, chart, rect, ptToPx, shapeRotationDeg);
       return true;
     case 'funnel':
-      renderFunnelChart(ctx, chart, rect, ptToPx, shapeRotationDeg);
+      renderFunnelChart(ctx, withCategories(chart), rect, ptToPx, shapeRotationDeg);
       return true;
     case 'paretoLine':
       renderParetoLineChart(ctx, chart, rect, ptToPx, shapeRotationDeg);

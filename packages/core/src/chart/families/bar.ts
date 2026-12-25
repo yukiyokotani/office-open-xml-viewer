@@ -95,7 +95,7 @@ import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.
 import { drawAxisTick, horizontalLabelRoomPx, horizontalTickLabels, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
 import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, planValueAxisPair, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisSpace } from '../shared/secondary-axis.js';
-import { drawChartTitleForLayout, measuredCartesianTitleBand, officeTitleBand } from '../shared/title.js';
+import { chartExTitleBand, drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import type { MeasuredTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
 import { categorySlotFraction, categorySlots, scatterUsesCategoryAxis } from '../category-slots.js';
@@ -462,7 +462,7 @@ function* paintBarChart(
   // so the plot shrinks to avoid overlap.
   // Shared frame bands, see officeTitleBand and OFFICE_AXIS_PT.
   const titleBand: MeasuredTitleBand = isChartExColumn
-    ? measuredCartesianTitleBand(ctx, chart, w, h, ptToPx)
+    ? chartExTitleBand(ctx, chart, w, h, ptToPx)
     : officeTitleBand(ctx, chart, w, h, ptToPx);
   // Axis-label font (XML @sz when set) — sizes the bottom tick-label band the
   // same way the line/area families do.
@@ -1561,7 +1561,7 @@ function* paintBarChart(
         : [];
     drawLegendForLayout(
       ctx, legendChart, leg, x, y, w, h, px0, py0, pw, ph,
-      titleH + 2, ptToPx, legendPaints,
+      titleH, ptToPx, legendPaints,
     );
   };
   if (pw <= 0 || ph <= 0) {

@@ -1266,6 +1266,15 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
     let index = records
         .binary_search_by_key(&offset, |record| record.offset)
         .map_err(|_| unsupported("BIFF TxO record is not a record boundary"))?;
+    Ok(String::from_utf16_lossy(&txo_content(records, index)?.0))
+}
+
+/// The UTF-16 text of the TxO record at `index` and the bytes of its
+/// formatting runs, with the TxOLastRun.
+pub(super) fn txo_content(
+    records: &[Record<'_>],
+    index: usize,
+) -> Result<(Vec<u16>, Vec<u8>), String> {
     let txo = records[index].data;
     if txo.len() < 18 {
         return Err(unsupported("truncated BIFF TxO record"));
@@ -1282,13 +1291,11 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
     }
     let (units, mut next) = txo_characters(records, index, characters)?;
     // The formatting runs are part of the TxO: FormatRun (2.5.132) entries,
-    // then TxOLastRun (2.5.271) at cchText; none for an empty text. The
-    // callers take the text alone, so the characters at which the runs before
-    // the last one start are not read.
+    // then TxOLastRun (2.5.271) at cchText; none for an empty text.
     let invalid = || unsupported("invalid BIFF TxO formatting runs");
     if characters == 0 {
         return if run_bytes == 0 {
-            Ok(String::new())
+            Ok((units, Vec::new()))
         } else {
             Err(invalid())
         };
@@ -1309,7 +1316,7 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
     if runs.len() != run_bytes || usize::from(u16_at(&runs, run_bytes - 8)?) != characters {
         return Err(invalid());
     }
-    Ok(String::from_utf16_lossy(&units))
+    Ok((units, runs))
 }
 
 /// The framing of a TxO's ObjFmla (MS-XLS 2.5.187), the last field of the

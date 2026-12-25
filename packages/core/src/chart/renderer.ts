@@ -70,7 +70,7 @@ export { legendEntryColor } from './shared/legend.js';
 export { drawAxisTitles } from './shared/axis.js';
 export { measuredLegendReserve, drawLegendForLayout } from './shared/legend.js';
 export { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, axisLabelPx, wrapMeasuredText } from './shared/axis.js';
-export { measuredCartesianTitleBand, drawChartTitleForLayout } from './shared/title.js';
+export { chartExTitleBand, drawChartTitleForLayout } from './shared/title.js';
 export { drawMarker } from './shared/markers.js';
 export { richDataLabelOptions, drawBoundedDataLabelText, chartLabelPaintWorkCount } from './shared/data-labels.js';
 export { chartExStyleColor, chartExDataPointFill, chartExMarkerPaint, chartExDataPointPaint, chartExFillStyle, paintClassicDataPointPath, paintClassicDataPointRect, resolveChartExSeriesLineStyle, applyResolvedChartExLineStyle, applyChartExSeriesLineStyle, chartExLegendSeries } from './shared/chartex-style.js';
@@ -134,7 +134,7 @@ const classicFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
 
 /** Paint a classic family. A title with `<c:overlay val="1"/>` (§21.2.2.132)
  *  takes no room and is painted last, as in PDF exports from Word. The surface
- *  family, whose title band is unmeasured, keeps the band. */
+ *  family keeps the band: no control has such a title. */
 function paintClassicFamily(
   family: ClassicFamilyRenderer, ctx: CanvasRenderingContext2D, chart: ChartModel, rect: ChartRect,
   ptToPx: number, rotation: number,

@@ -38,7 +38,7 @@ import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForL
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines } from '../shared/trendline.js';
 import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, planValueAxisPair, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
-import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
+import { chartExTitleBand, drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { categoryLabelSkip, linedCategoryLabels, planCategoryLabels } from '../shared/category-label-plan.js';
@@ -231,7 +231,7 @@ export function renderLineChart(
   else if (axisIsPercent && dataMax < 0) dataMax = 0;
 
   // Shared frame bands, see officeTitleBand and OFFICE_AXIS_PT.
-  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
+  const titleBand = (isChartEx ? chartExTitleBand : officeTitleBand)(ctx, chart, w, h, ptToPx);
   const titleFontPx = titleBand.fontPx;
   const titleTopPad = titleBand.topPad;
   const titleH = titleBand.bandH;

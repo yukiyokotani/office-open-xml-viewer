@@ -10,9 +10,10 @@ use super::reader::{
 };
 use ooxml_common::chart::{
     builtin_number_format_code, vary_pattern_set, ChartAxisNumberFormat, ChartDataLabelOverride,
-    ChartDecorationLineStyle, ChartLineGroupDecorations, ChartManualLayout, ChartModel,
-    ChartPlotGroup, ChartSeries, ChartStockBarPaint, ChartStockUpDownBarStyle, ChartThreeD,
-    ChartThreeDSeriesAxis, LegendManualLayout, SecondaryValueAxis,
+    ChartDataPointOverride, ChartDecorationLineStyle, ChartExElementStyle, ChartLabelBox,
+    ChartLineGroupDecorations, ChartManualLayout, ChartModel, ChartPlotGroup, ChartSeries,
+    ChartStockBarPaint, ChartStockUpDownBarStyle, ChartTextBox, ChartTextParagraph, ChartTextRun,
+    ChartThreeD, ChartThreeDSeriesAxis, LegendManualLayout, SecondaryValueAxis,
 };
 use ooxml_common::color::{parse_color_node, ThemeResolver, TintMode};
 
@@ -301,6 +302,171 @@ fn biff_paint(format: &Format, palette: &Palette<'_>) -> Paint {
     }
 }
 
+/// The lines of a text with their formatted runs. A run is its first UTF-16
+/// unit and its font.
+fn text_lines(
+    text: &[u16],
+    runs: &[(u16, u16)],
+    raw: &RawChart,
+    palette: &Palette<'_>,
+    budget: &std::cell::Cell<usize>,
+) -> Result<Vec<Vec<ChartTextRun>>, String> {
+    let mut lines = Vec::new();
+    let mut open = Vec::new();
+    let starts = runs.iter().map(|run| usize::from(run.0));
+    let ends = starts.skip(1).chain([text.len()]);
+    for (&(start, font), end) in runs.iter().zip(ends) {
+        let Some(text) = text.get(usize::from(start)..end) else {
+            continue;
+        };
+        let font = palette.font(raw, font);
+        let text = String::from_utf16_lossy(text);
+        for (line, text) in text.split(['\n', '\r']).enumerate() {
+            if line > 0 {
+                lines.push(std::mem::take(&mut open));
+            }
+            let name = font.as_ref().map(|font| font.name.clone());
+            charge(
+                budget,
+                std::mem::size_of::<ChartTextRun>()
+                    + text.len()
+                    + name.as_ref().map_or(0, String::len),
+            )?;
+            open.push(ChartTextRun {
+                text: text.to_owned(),
+                font_size_hpt: font.as_ref().map(|font| i32::from(font.size_twips) * 5),
+                bold: font.as_ref().map(|font| font.bold),
+                italic: font.as_ref().map(|font| font.italic),
+                color: font.as_ref().and_then(|font| font.color.clone()).map(hex),
+                color_paint_authored: None,
+                color_hidden: None,
+                font_face: name,
+                language: None,
+                baseline: None,
+                paragraph_align: None,
+            });
+        }
+    }
+    lines.push(open);
+    Ok(lines)
+}
+
+/// The runs of a chart title in more than one font.
+fn title_runs(
+    raw: &RawChart,
+    palette: &Palette<'_>,
+    budget: &std::cell::Cell<usize>,
+) -> Result<Option<Vec<ChartTextRun>>, String> {
+    let Some(title) = raw.title.as_ref() else {
+        return Ok(None);
+    };
+    let text: Vec<u16> = title.encode_utf16().collect();
+    // Excel ends the list with a run at the end of the text.
+    let mut runs = raw.title_runs.clone();
+    runs.retain(|run| usize::from(run.0) < text.len());
+    let starts = runs.first().is_some_and(|run| run.0 == 0);
+    if !starts || runs.iter().all(|run| run.1 == runs[0].1) {
+        return Ok(None);
+    }
+    let line_break = || ChartTextRun {
+        text: "\n".into(),
+        font_size_hpt: None,
+        bold: None,
+        italic: None,
+        color: None,
+        color_paint_authored: None,
+        color_hidden: None,
+        font_face: None,
+        language: None,
+        baseline: None,
+        paragraph_align: None,
+    };
+    let mut joined = Vec::new();
+    for (index, line) in text_lines(&text, &runs, raw, palette, budget)?
+        .into_iter()
+        .enumerate()
+    {
+        if index > 0 {
+            joined.push(line_break());
+        }
+        joined.extend(line.into_iter().filter(|run| !run.text.is_empty()));
+    }
+    Ok(Some(joined))
+}
+
+/// A text shape drawn on the chart. Its lines are paragraphs, as in the shapes
+/// of a sheet.
+fn text_box(
+    shape: &super::reader::TextBox,
+    raw: &RawChart,
+    palette: &Palette<'_>,
+    budget: &std::cell::Cell<usize>,
+) -> Result<ChartTextBox, String> {
+    let [left, top, right, bottom] = shape.corners.map(|at| f64::from(at) / 4000.0);
+    let align = match (shape.alignment >> 1) & 7 {
+        2 => "ctr",
+        3 => "r",
+        4 => "just",
+        7 => "dist",
+        _ => "l",
+    };
+    let paragraphs = text_lines(&shape.text, &shape.runs, raw, palette, budget)?
+        .into_iter()
+        .map(|runs| ChartTextParagraph {
+            runs,
+            align: Some(align.into()),
+        })
+        .collect();
+    // The defaults of MS-ODRAW 2.3.21: 0.1 and 0.05 inches.
+    let inset = |index: usize, default| {
+        shape.text_properties[index].map_or(default, |value| i64::from(value as i32))
+    };
+    Ok(ChartTextBox {
+        x: left,
+        y: top,
+        w: right - left,
+        h: bottom - top,
+        paragraphs,
+        vertical_anchor: match (shape.alignment >> 4) & 7 {
+            2 => Some("ctr".into()),
+            3 => Some("b".into()),
+            _ => None,
+        },
+        wrap: (shape.text_properties[4] == Some(2)).then(|| "none".into()),
+        l_ins: inset(0, 91_440),
+        t_ins: inset(1, 45_720),
+        r_ins: inset(2, 91_440),
+        b_ins: inset(3, 45_720),
+    })
+}
+
+/// The frame around a title. An automatic paint has none.
+fn frame_style(frame: Option<&Format>, palette: &Palette<'_>) -> Option<ChartExElementStyle> {
+    let paint = paint(frame?, palette);
+    let line = paint.line.is_some();
+    (line || paint.fill.is_some()).then(|| ChartExElementStyle {
+        fill_paint_authored: paint.fill.is_some().then_some(true),
+        fill_colors: paint.fill.map(|color| vec![Some(color)]),
+        line_paint_authored: line.then_some(true),
+        line_colors: paint.line.map(|color| vec![Some(color)]),
+        line_width_emu: paint.line_width_emu,
+        line_dash: paint.line_dash,
+        ..ChartExElementStyle::default()
+    })
+}
+
+/// The frame around a data label, likewise.
+fn label_box(frame: Option<&Format>, palette: &Palette<'_>) -> Option<ChartLabelBox> {
+    let paint = paint(frame?, palette);
+    (paint.line.is_some() || paint.fill.is_some()).then(|| ChartLabelBox {
+        fill: paint.fill,
+        border_color: paint.line,
+        border_width_emu: paint.line_width_emu,
+        border_dash: paint.line_dash,
+        ..ChartLabelBox::default()
+    })
+}
+
 fn paint(format: &Format, palette: &Palette<'_>) -> Paint {
     match format
         .shape_xml
@@ -316,7 +482,13 @@ fn paint(format: &Format, palette: &Palette<'_>) -> Paint {
 /// without them has none, and automatic ones carry no paint.
 fn gridlines(axis: &Axis, minor: usize, palette: &Palette<'_>) -> Option<Paint> {
     let xml = axis.format.shape_xml.get(&(minor as u16 + 1));
-    let paint = paint(&Format::of_line(axis.gridlines[minor]?, xml), palette);
+    let mut paint = paint(&Format::of_line(axis.gridlines[minor]?, xml), palette);
+    if paint.line.is_none() && !paint.line_hidden {
+        // A stream without a line is automatic; the record then holds the
+        // colour Excel resolved for it.
+        let record = biff_paint(&Format::of_line(axis.gridlines[minor]?, None), palette);
+        paint.line = record.line;
+    }
     (!paint.line_hidden).then_some(paint)
 }
 
@@ -624,6 +796,16 @@ fn secondary_axis(
         model.font_color = font.color.map(hex);
         model.font_face = Some(font.name);
     }
+    let link = 3 - axis.kind;
+    let title_font = raw.axis_title_fonts.get(&(1, link)).copied();
+    if let Some(font) = title_font.and_then(|index| palette.font(raw, index)) {
+        model.title_font_size_hpt = Some(i32::from(font.size_twips) * 5);
+        model.title_font_bold = Some(font.bold);
+        model.title_font_italic = Some(font.italic);
+        model.title_font_color = font.color.map(hex);
+        model.title_font_face = Some(font.name);
+    }
+    model.title_style = frame_style(raw.axis_title_frames.get(&(1, link)), palette);
     model
 }
 
@@ -1236,6 +1418,14 @@ pub(crate) fn project_bounded(
             if paint.line_hidden {
                 model_series.line_hidden = Some(true);
             }
+            // Where a color alone would let the automatic fill through.
+            if paint.fill_hidden && !line_drawn {
+                model_series.chartex_style = Some(ChartExElementStyle {
+                    fill_hidden: Some(true),
+                    fill_paint_authored: Some(true),
+                    ..ChartExElementStyle::default()
+                });
+            }
         }
         // Automatic series formatting uses the theme accents by the series' own number,
         // matching the XLSX parser's automatic series color.
@@ -1283,6 +1473,7 @@ pub(crate) fn project_bounded(
             );
             labels.position = text.position.map(str::to_owned);
             labels.separator = text.separator;
+            labels.label_box = label_box(text.frame.as_ref(), palette);
             let label_font = |font: Option<u16>| {
                 let font = font.and_then(|index| palette.font(raw, index));
                 charge(budget, font.as_ref().map_or(0, |font| font.name.len()))?;
@@ -1319,6 +1510,7 @@ pub(crate) fn project_bounded(
                 if code.is_none()
                     && font.is_none()
                     && separator.is_none()
+                    && text.frame.is_none()
                     && (position.is_none() || position == labels.position)
                 {
                     continue;
@@ -1334,6 +1526,7 @@ pub(crate) fn project_bounded(
                     format_code: code,
                     position,
                     separator,
+                    label_box: label_box(text.frame.as_ref(), palette),
                     ..ChartDataLabelOverride::default()
                 };
                 if let Some(font) = font {
@@ -1384,8 +1577,39 @@ pub(crate) fn project_bounded(
                     .checked_mul(std::mem::size_of::<Option<String>>())
                     .ok_or("XLS chart allocation overflow")?,
             )?;
+            // A point stated without a fill, which its color cannot tell.
+            let empty = |point: usize| {
+                let format = series.point_formats.get(&(point as u16))?;
+                let paint = paint(format, palette);
+                (paint.fill_hidden && !line_drawn).then_some(paint)
+            };
+            let overrides = (0..points)
+                .filter_map(|point| {
+                    let paint = empty(point)?;
+                    Some(ChartDataPointOverride {
+                        idx: point as u32,
+                        fill_hidden: Some(true),
+                        chartex_style: Some(ChartExElementStyle {
+                            fill_hidden: Some(true),
+                            fill_paint_authored: Some(true),
+                            ..ChartExElementStyle::default()
+                        }),
+                        line_color: paint.line,
+                        line_width_emu: paint.line_width_emu,
+                        line_dash: paint.line_dash,
+                        line_hidden: paint.line_hidden.then_some(true),
+                        ..ChartDataPointOverride::default()
+                    })
+                })
+                .collect::<Vec<_>>();
+            if !overrides.is_empty() {
+                model_series.data_point_overrides = Some(overrides);
+            }
             let colors = (0..points)
                 .map(|point| {
+                    if empty(point).is_some() {
+                        return None;
+                    }
                     series
                         .point_formats
                         .get(&(point as u16))
@@ -1659,6 +1883,8 @@ pub(crate) fn project_bounded(
             let deleted = axis_deleted(axis);
             let ticks = axis.ticks.filter(|_| !deleted);
             let absent = if deleted { "none" } else { "out" };
+            let title_font = raw.axis_title_fonts.get(&(0, 7)).copied();
+            let title_font = title_font.and_then(|index| palette.font(raw, index));
             view.series_axis = Some(ChartThreeDSeriesAxis {
                 hidden: deleted && title.is_none(),
                 title,
@@ -1675,6 +1901,12 @@ pub(crate) fn project_bounded(
                 font_italic: font.as_ref().map(|f| f.italic),
                 font_color: font.as_ref().and_then(color),
                 font_face: font.map(|f| f.name),
+                title_font_size_hpt: title_font.as_ref().map(|f| hpt(f.size_twips)),
+                title_font_bold: title_font.as_ref().map(|f| f.bold),
+                title_font_italic: title_font.as_ref().map(|f| f.italic),
+                title_font_color: title_font.as_ref().and_then(color),
+                title_font_face: title_font.map(|f| f.name),
+                title_style: frame_style(raw.axis_title_frames.get(&(0, 7)), palette),
                 line_color: axis_paint.line,
                 line_hidden: axis_paint.line_hidden,
                 line_width_emu: axis_paint.line_width_emu,
@@ -1686,9 +1918,11 @@ pub(crate) fn project_bounded(
     if let Some(font) = raw.title_font.and_then(|i| palette.font(raw, i)) {
         model.title_font_size_hpt = Some(hpt(font.size_twips));
         model.title_font_bold = Some(font.bold);
+        model.title_font_italic = Some(font.italic);
         model.title_font_color = color(&font);
         model.title_font_face = Some(font.name.clone());
     }
+    model.title_rich_runs = title_runs(raw, palette, budget)?;
     if let Some(font) = raw.legend_font.and_then(|i| palette.font(raw, i)) {
         model.legend_font_size_hpt = Some(hpt(font.size_twips));
         model.legend_font_bold = Some(font.bold);
@@ -1722,6 +1956,44 @@ pub(crate) fn project_bounded(
     }
     model.val_axis_title = raw.axis_titles.get(&(0, 2)).cloned();
     model.cat_axis_title = raw.axis_titles.get(&(0, 3)).cloned();
+    let title_font = |link: u16| {
+        let index = raw.axis_title_fonts.get(&(0, link)).copied()?;
+        palette.font(raw, index)
+    };
+    if let Some(font) = title_font(2) {
+        model.val_axis_title_font_size_hpt = Some(hpt(font.size_twips));
+        model.val_axis_title_font_bold = Some(font.bold);
+        model.val_axis_title_font_italic = Some(font.italic);
+        model.val_axis_title_font_color = color(&font);
+        model.val_axis_title_font_face = Some(font.name);
+    }
+    if let Some(font) = title_font(3) {
+        model.cat_axis_title_font_size_hpt = Some(hpt(font.size_twips));
+        model.cat_axis_title_font_bold = Some(font.bold);
+        model.cat_axis_title_font_italic = Some(font.italic);
+        model.cat_axis_title_font_color = color(&font);
+        model.cat_axis_title_font_face = Some(font.name);
+    }
+    if !raw.text_boxes.is_empty() {
+        let boxes: Result<_, String> = raw
+            .text_boxes
+            .iter()
+            .map(|shape| text_box(shape, raw, palette, budget))
+            .collect();
+        model.chart_text_boxes = Some(boxes?);
+    }
+    model.title_style = frame_style(raw.title_frame.as_ref(), palette);
+    model.val_axis_title_style = frame_style(raw.axis_title_frames.get(&(0, 2)), palette);
+    model.cat_axis_title_style = frame_style(raw.axis_title_frames.get(&(0, 3)), palette);
+    if let Some(frame) = raw.legend_frame.as_ref() {
+        let area = paint(frame, palette);
+        model.legend_fill_color = area.fill;
+        model.legend_fill_hidden = area.fill_hidden.then_some(true);
+        model.legend_line_color = area.line;
+        model.legend_line_width_emu = area.line_width_emu;
+        model.legend_line_dash = area.line_dash;
+        model.legend_line_hidden = area.line_hidden.then_some(true);
+    }
     if let Some(format) = raw.chart_format.as_ref() {
         // An empty verified ShapePropsStream on the chart area is automatic
         // formatting, and Excel writes that automatic chart area into the

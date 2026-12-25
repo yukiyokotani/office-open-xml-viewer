@@ -3347,6 +3347,48 @@ mod tests {
         );
     }
 
+    /// Without `cx:numFmt` a value axis shows the format of its cells, but the
+    /// counts of a histogram are not cell values.
+    #[test]
+    fn value_axis_without_a_number_format_takes_the_one_of_its_cells() {
+        let axis_format = |layout_properties: &str, axis_format: &str| {
+            let xml = format!(
+                r#"<cx:chartSpace xmlns:cx="{CX_NS}">
+                  <cx:chartData><cx:data id="0"><cx:numDim type="val"><cx:f>Sheet1!$A$2:$A$4</cx:f><cx:lvl ptCount="1">
+                    <cx:pt idx="0">1</cx:pt>
+                  </cx:lvl></cx:numDim></cx:data></cx:chartData>
+                  <cx:chart><cx:plotArea><cx:plotAreaRegion>
+                    <cx:series layoutId="clusteredColumn"><cx:dataId val="0"/>{layout_properties}</cx:series>
+                  </cx:plotAreaRegion><cx:axis id="1"><cx:valScaling/>{axis_format}</cx:axis></cx:plotArea></cx:chart>
+                </cx:chartSpace>"#
+            );
+            let document = chart_space_of(&xml);
+            let mut resolver = HistogramFormulaResolver;
+            parse_chartex_part(
+                document.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    references: std::cell::Cell::new(Some(&mut resolver)),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses")
+            .val_axis_format_code
+        };
+        assert_eq!(axis_format("", "").as_deref(), Some("0.0%"));
+        assert_eq!(
+            axis_format("", r#"<cx:numFmt formatCode="0.00" sourceLinked="0"/>"#).as_deref(),
+            Some("0.00")
+        );
+        assert_eq!(
+            axis_format(
+                "<cx:layoutPr><cx:binning intervalClosed=\"r\"/></cx:layoutPr>",
+                ""
+            ),
+            None
+        );
+    }
+
     #[test]
     fn parse_chartex_histogram_binning_accepts_val_attribute_form() {
         let xml = r#"<cx:series xmlns:cx="urn:cx"><cx:layoutPr><cx:binning intervalClosed="r"><cx:binSize val="5"/></cx:binning></cx:layoutPr></cx:series>"#;

@@ -941,13 +941,13 @@ fn databar(
         *data.get(5).ok_or_else(truncated)?,
     );
     // The model's data bar is drawn from the left across the full cell
-    // width with the value shown. Excel's PDF of a workbook whose CFDatabar
-    // stores flags 0 and lengths 0..100 shows left-to-right gradient bars
-    // with the cell values, and Excel stores flags 2 for a bar whose value
-    // is hidden ("show bar only"; its PDF prints the bars alone). The model
-    // states neither that option, the direction (bit 0) nor other bar
-    // lengths, so such a rule is drawn as the model's bar.
-    if flags & 0x03 != 0 || minimum != 0 || maximum != 100 {
+    // width. Excel's PDF of a workbook whose CFDatabar stores flags 0 and
+    // lengths 0..100 shows left-to-right gradient bars with the cell values,
+    // and Excel stores flags 2 for a bar whose value is hidden ("show bar
+    // only"; its PDF prints the bars alone). The model states neither the
+    // direction (bit 0) nor other bar lengths, so such a rule is drawn as the
+    // model's bar.
+    if flags & 0x01 != 0 || minimum != 0 || maximum != 100 {
         crate::rejection::approximated("unsupported XLS data bar display", ());
     }
     let color = color(data, 6, context)?;
@@ -962,6 +962,7 @@ fn databar(
             // CF12 data bars have no fill-type field; Excel draws them with
             // its 2007 gradient (observed in the same PDF).
             gradient: true,
+            hide_value: flags & 0x02 != 0,
             active_formula: None,
             // BIFF has no linked x14 extension facts.
             ext_threshold_formula: false,
@@ -1012,12 +1013,8 @@ fn multistate(
     if states != expected {
         return Err(unsupported("unsupported XLS icon set display"));
     }
-    // fIconOnly (bit 0) hides the cell value, which the model's icon set
-    // cannot state: the icon is drawn beside the value. The other bits but
-    // fReverse (bit 2) are reserved and "MUST be ignored".
-    if flags & 0x01 != 0 {
-        crate::rejection::approximated("unsupported XLS icon set display", ());
-    }
+    // Of the bits but fIconOnly (bit 0) and fReverse (bit 2) MS-XLS says that
+    // they are reserved and "MUST be ignored".
     let mut offset = 6;
     let mut cfvos = Vec::with_capacity(states);
     for _ in 0..states {
@@ -1038,6 +1035,7 @@ fn multistate(
             reverse: flags & 0x04 != 0,
             priority,
             custom_icons: None,
+            hide_value: flags & 0x01 != 0,
             active_formula: None,
             stop_if_true: false,
         },
@@ -1581,34 +1579,21 @@ mod tests {
     }
 
     #[test]
-    fn display_options_the_model_cannot_state_draw_the_models_rule() {
+    fn display_options_hide_the_value_or_draw_the_models_rule() {
         take_best_effort();
-        // fIconOnly: the icons are drawn beside the values.
-        let plain = project_records(&[
-            (0x0879, cond_fmt12(1)),
-            (0x087a, cf12(6, 4, 0, &[], &icon_set(0x04, 1))),
-        ])
-        .unwrap();
-        assert!(take_best_effort().is_empty());
         let icon_only = project_records(&[
             (0x0879, cond_fmt12(1)),
             (0x087a, cf12(6, 4, 0, &[], &icon_set(0x05, 1))),
         ])
         .unwrap();
-        assert_eq!(
-            take_best_effort(),
-            [(BestEffort::Approximated, "unsupported XLS icon set display")]
-        );
-        assert_eq!(
-            serde_json::to_value(&icon_only).unwrap(),
-            serde_json::to_value(&plain).unwrap()
-        );
+        assert!(take_best_effort().is_empty());
         assert!(matches!(
             &icon_only[0].rules[0],
-            xlsx_model::CfRule::IconSet { reverse: true, icon_set, .. } if icon_set == "3Signs"
+            xlsx_model::CfRule::IconSet { reverse: true, hide_value: true, icon_set, .. }
+                if icon_set == "3Signs"
         ));
-        // A data bar that hides its value (flags 2), runs from the right
-        // (flags 1) or has other lengths is the model's bar.
+        // A data bar that runs from the right (flags 1) or has other lengths
+        // is the model's bar.
         let bar = |flags: u8, minimum: u8, maximum: u8| {
             let mut bar = vec![0, 0, 0, flags, minimum, maximum];
             bar.extend(rgb(1, 2, 3));
@@ -1620,7 +1605,11 @@ mod tests {
         assert!(take_best_effort().is_empty());
         assert_eq!(plain[0]["rules"][0]["type"], "dataBar");
         assert_eq!(plain[0]["rules"][0]["color"], "#010203");
-        for (flags, minimum, maximum) in [(2, 0, 100), (1, 0, 100), (0, 10, 90)] {
+        let mut bar_only = plain.clone();
+        bar_only[0]["rules"][0]["hideValue"] = true.into();
+        assert_eq!(serde_json::to_value(bar(2, 0, 100)).unwrap(), bar_only);
+        assert!(take_best_effort().is_empty());
+        for (flags, minimum, maximum) in [(1, 0, 100), (0, 10, 90)] {
             assert_eq!(
                 serde_json::to_value(bar(flags, minimum, maximum)).unwrap(),
                 plain

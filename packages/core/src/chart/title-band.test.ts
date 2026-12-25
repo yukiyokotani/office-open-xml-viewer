@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartModel, ChartTextRun } from '../types/chart';
+import { renderChartExChart } from './chart-ex-renderer.js';
 import { renderChart } from './renderer.js';
-import { officeTitleBand } from './shared/title.js';
+import { renderSimpleThreeDChart } from './three-d-renderer.js';
+import { measuredLegendReserve } from './shared/legend.js';
+import { chartExTitleBand, officeTitleBand } from './shared/title.js';
 
 interface TitleCall { text: string; x: number; y: number }
 
@@ -10,6 +13,7 @@ interface TitleCall { text: string; x: number; y: number }
 function recorder() {
   const texts: TitleCall[] = [];
   const lines: number[] = [];
+  const plots: number[] = [];
   const state: Record<string, unknown> = { font: '10px sans-serif', textAlign: 'start', globalAlpha: 1 };
   const stack: unknown[] = [];
   const width = (text: string) => String(text).length * Number(/([\d.]+)px/.exec(String(state.font))![1]) / 2;
@@ -37,13 +41,14 @@ function recorder() {
           texts.push({ text, x: left + width(text) / 2, y });
         };
       }
+      if (prop === 'fillRect') return (_x: number, y: number) => { if (String(state.fillStyle).toUpperCase() === '#00FF00') plots.push(y); };
       if (prop === 'moveTo') return (_x: number, y: number) => { if (String(state.strokeStyle).toUpperCase() === '#FF00FF') lines.push(y); };
       if (prop.startsWith('create')) return () => ({ addColorStop() {} });
       return () => undefined;
     },
     set(_t, prop: string, value) { state[prop] = value; return true; },
   }) as unknown as CanvasRenderingContext2D;
-  return { ctx, texts, lines };
+  return { ctx, texts, lines, plots };
 }
 
 const model = (over: Partial<ChartModel>): ChartModel => ({
@@ -58,7 +63,7 @@ const runs = (...parts: Partial<ChartTextRun>[]) => ({
 });
 const draw = (over: Partial<ChartModel>, w = 480, h = 300) => {
   const rec = recorder();
-  renderChart(rec.ctx, model(over), { x: 0, y: 0, w, h }, 1);
+  renderChart(rec.ctx, model(over), { x: 0, y: 0, w, h }, 1, 0, { render: renderSimpleThreeDChart }, undefined, undefined, { render: renderChartExChart });
   return { ...rec, plotTop: Math.min(...rec.lines) };
 };
 
@@ -129,5 +134,73 @@ describe('title of a classic 2-D chart', () => {
     expect(officeTitleBand(recorder().ctx, model({ title: null }), 300, 200, 1).bandH).toBe(0);
     expect(officeTitleBand(recorder().ctx, model({ title: '', titlePresent: true }), 300, 200, 1).bandH)
       .toBeCloseTo(9 + 14 * 1.1, 9);
+  });
+});
+
+describe('title of a surface or 3-D chart', () => {
+  const group = (kind: string) => ({
+    threeD: { rotationX: 15, rotationY: 20, perspective: 30 },
+    plotGroups: [{ kind, seriesStart: 0, seriesCount: 1, categoryAxis: 'primary', valueAxis: 'primary', seriesAxis: 'none', varyColors: false, barDirection: 'col', grouping: 'clustered' }],
+  });
+  it.each([
+    ['surface', { series: [1, 2].map(value => ({ name: `S${value}`, values: [value, 3] })) }], ['clusteredBar', group('bar3D')], ['line', group('line3D')], ['pie', group('pie3D')],
+  ])('has the band of the 2-D charts in a %s chart', (chartType, three) => {
+    const over = { chartType, plotAreaBg: '00FF00', showLegend: true, legendPos: 'r', ...three } as unknown as Partial<ChartModel>;
+    for (const h of [200, 400]) {
+      const none = draw({ ...over, title: null }, 480, h);
+      for (const title of [{}, runs({ text: 'Title' })]) {
+        const { texts, plots } = draw({ ...over, ...title }, 480, h);
+        expect(texts.find(call => call.text === 'Title')).toMatchObject({ x: 240, y: 7.6 + 14 * 0.9 });
+        expect(plots[0] - none.plots[0]).toBeCloseTo(9 + 14 * 1.1, 9);
+      }
+    }
+  });
+});
+
+describe('title of a ChartEx chart', () => {
+  const chartEx: Array<[string, Partial<ChartModel>]> = [
+    ['waterfall', { subtotalIndices: [] }],
+    ['clusteredColumn', {}],
+    ['funnel', {}],
+    ['boxWhisker', { chartexBox: {
+      categories: ['A'],
+      series: [{ name: 'S', valuesByCategory: [[1, 2, 3, 4, 5]], quartileMethod: 'inclusive', meanLine: false, meanMarker: false, showOutliers: false, showNonoutliers: false }],
+    } }],
+    ['treemap', { chartexTreemap: { rows: [{ path: ['A'], size: 1 }], parentLabelLayout: 'none' } as unknown as ChartModel['chartexTreemap'] }],
+    ['sunburst', { chartexSunburst: { rows: [{ path: ['A'], size: 1 }] } as unknown as ChartModel['chartexSunburst'] }],
+    ['paretoLine', {}],
+  ];
+
+  it.each(chartEx)('starts 5 pt below the edge of a %s chart of any height', (chartType, over) => {
+    for (const h of [200, 400]) {
+      for (const size of [900, 1800]) {
+        const { texts } = draw({ chartType, titleFontSizeHpt: size, ...over } as Partial<ChartModel>, 480, h);
+        expect(texts.find(call => call.text === 'Title')?.y).toBeCloseTo(5 + size / 100 * 0.9, 9);
+      }
+    }
+  });
+
+  it('takes 8 pt and its lines, and breaks at the chart width', () => {
+    const band = (over: Partial<ChartModel>, h = 300) =>
+      chartExTitleBand(recorder().ctx, model({ chartType: 'waterfall', ...over }), 60, h, 1);
+    expect(band({}).bandH).toBeCloseTo(8 + 14 * 1.1, 9);
+    expect(band({}, 100).bandH).toBe(band({}).bandH);
+    expect(band({ title: 'aaaa bbbb cccc' }).bandH).toBeCloseTo(8 + 3 * 14 * 1.1, 9);
+    expect(band({ title: 'aaaa\nbbbb' }).bandH).toBeCloseTo(8 + 2 * 14 * 1.1, 9);
+    expect(band(runs({ text: 'aaaa bbbb' })).lines).toHaveLength(2);
+    expect(band({ title: null }).bandH).toBe(0);
+  });
+
+  it('has its top legend line 6.5 pt below the title band in a band of 17 pt and the line', () => {
+    const chart = model({ chartType: 'waterfall', showLegend: true, legendPos: 't', legendFontSizeHpt: 900 });
+    const leg = measuredLegendReserve(recorder().ctx, chart, 480, 300, 1)!;
+    expect(leg.reserveH).toBeCloseTo(17 + 9 * 1.1, 9);
+    // The row is centred in the box; so is the line.
+    expect(leg.boxTop! + leg.boxH! / 2).toBeCloseTo(6.5 + 9 * 1.1 / 2, 9);
+    expect(leg.rowCount).toBe(1);
+    // A low chart keeps the cap, and the row stays inside the band.
+    const low = measuredLegendReserve(recorder().ctx, chart, 480, 70, 1)!;
+    expect(low.reserveH).toBeCloseTo(21, 9);
+    expect(low.boxTop! + low.boxH!).toBeLessThanOrEqual(low.reserveH);
   });
 });

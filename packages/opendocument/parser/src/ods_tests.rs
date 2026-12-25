@@ -239,6 +239,32 @@ fn calcext_conditions_supersede_style_maps() {
     );
 }
 
+/// `calcext:show-value="false"` leaves the bar or the icon alone in the cell.
+#[test]
+fn bars_and_icon_sets_can_hide_the_value() {
+    let entry = r#"<calcext:formatting-entry calcext:type="percent" calcext:value="0"/>"#;
+    let hidden = |show: &str| {
+        let rules = format!(
+            r#"<calcext:data-bar {show}>{entry}{entry}</calcext:data-bar><calcext:icon-set calcext:icon-set-type="3Arrows" {show}>{entry}{entry}{entry}</calcext:icon-set>"#
+        );
+        let body = format!(
+            r#"<table:table table:name="Sheet1"><table:table-row><table:table-cell office:value-type="float" office:value="3"/></table:table-row><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="Sheet1.A1:Sheet1.A1">{rules}</calcext:conditional-format></calcext:conditional-formats></table:table>"#
+        );
+        let workbook = read_text(&content("", &body), Some(&styles(""))).unwrap();
+        let formats = &workbook.sheets[0].worksheet.conditional_formats;
+        let rules = formats.iter().flat_map(|format| &format.rules);
+        rules
+            .map(|rule| match rule {
+                xlsx_model::CfRule::DataBar { hide_value, .. }
+                | xlsx_model::CfRule::IconSet { hide_value, .. } => *hide_value,
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hidden(r#"calcext:show-value="false""#), [true, true]);
+    assert_eq!(hidden(""), [false, false]);
+}
+
 /// A conditional formula of the model is relative to the top row and left
 /// column of all its ranges, whichever range is written first.
 #[test]

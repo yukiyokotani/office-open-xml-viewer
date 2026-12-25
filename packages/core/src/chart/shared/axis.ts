@@ -7,7 +7,7 @@ import { planDateCategoryAxis } from '../date-axis.js';
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 import { chartFormatSections, type ChartFormatSections, formatCategoryLabel, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
-import { axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, plotBottomPadPx, resolveManualLayoutRect } from '../layout.js';
+import { axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, chartTitleSizeHpt, plotBottomPadPx, resolveManualLayoutRect } from '../layout.js';
 import type { ChartAxisTitleSide, ChartFrame, ChartPad } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
 import { authoredExtraLinesHeight, authoredLineCount, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillAuthoredTextDownward, measureAuthoredTextWidth } from '../chart-text-lines.js';
@@ -1786,7 +1786,7 @@ export function drawAxisTitles(
       chart.valAxisTitleVerticalMode,
       chart.valAxisTitleManualLayout,
       chart.valAxisTitleStyle,
-      chart.valAxisTitleFontSizeHpt,
+      chartTitleSizeHpt(chart, 'valAxisTitle'),
       extents?.val,
       oppositeValueTitleEdge,
     );
@@ -1800,7 +1800,7 @@ export function drawAxisTitles(
       chart.catAxisTitleVerticalMode,
       chart.catAxisTitleManualLayout,
       chart.catAxisTitleStyle,
-      chart.catAxisTitleFontSizeHpt,
+      chartTitleSizeHpt(chart, 'catAxisTitle'),
       extents?.cat,
       oppositeCategoryTitleEdge,
     );
