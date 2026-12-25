@@ -262,13 +262,17 @@ pub(in crate::doc) fn cell_text_flow(flags: u16) -> u16 {
 /// sprmTWidthIndent.
 ///
 /// MS-DOC 2.6.3 TDxaLeft/GapHalf and 2.9.321 TDefTableOperand encode
-/// acquired logical row geometry; 2.9.102 describes a separate preference.
-/// Earlier Word PDF controls of two LTR documents with differing P/O placed
-/// borders from acquired O: one differed by the left default cell margin,
-/// one had nil margins. Their paired OOXML documents carried P as tblInd.
-/// The direct producer retains acquired O rather than replacing it with P.
-/// Ordinary leading, top-level main-story RTL tables use this same bounded
-/// reader policy through tblInd+bidiVisual. The logical transformation is
+/// acquired logical row geometry O; 2.9.102 describes a separate preference P.
+/// Where the two differ, Word (PDF output of 15 documents, 58 tables) places
+/// the left edge of a leading left-to-right table of depth one at P less the
+/// left margin of the first cell of the first row, as it places w:tblInd
+/// (ECMA-376 Part 1 17.4.50) before compatibility mode 15. The margin is the
+/// cell's own, not the table default: a table of nil default margins and a
+/// first cell of 115 twips stands 115 twips outside the text margin. A
+/// nested table stands at O (two documents), and centered or right-aligned
+/// tables take no indent; those, frames and RTL tables keep O.
+/// Ordinary leading, top-level main-story RTL tables use the reader policy of
+/// acquired O through tblInd+bidiVisual. The logical transformation is
 /// specified; P/O precedence is not claimed as a normative or independently
 /// observed RTL rule. Other RTL placement classes keep acquired O as the
 /// nearest placement as well, without bidiVisual-specific evidence.

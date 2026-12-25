@@ -215,6 +215,7 @@ fn project_table(
     let leading_ordinary_table =
         positioned_tables && plan.depth == 1 && ordinary_flow && alignment == 0;
     let centered_acquired_table = positioned_tables && centered_acquired_geometry(&plan);
+    let origin = leading_table_edge(&plan, ordinary_flow && alignment == 0);
     let row_count = plan.rows.len();
     let mut col_widths = Vec::new();
     reserve(&mut col_widths, plan.grid.len() - 1, &mut |n| {
@@ -491,7 +492,7 @@ fn project_table(
         cell_margin_bottom: f64::from(margins[2]) / 20.0,
         cell_margin_right: f64::from(margins[3]) / 20.0,
         jc: ["left", "center", "right"][alignment as usize].into(),
-        tbl_ind: Some(f64::from(plan.origin) / 20.0),
+        tbl_ind: Some(f64::from(origin) / 20.0),
         // The producer owns this indent; it is never style-inherited.
         tbl_ind_inherited: false,
         layout: Some(if first_autofit { "autofit" } else { "fixed" }.into()),
@@ -638,6 +639,24 @@ fn centered_acquired_geometry(plan: &LogicalTable<Blocks>) -> bool {
                         && cell.source.preferred.is_none_or(|preference| matches!(preference, PreferredWidth::Dxa(value) if i32::from(value) == cell.source.width))
                 })
         })
+}
+
+/// The left edge of the table grid, in twips from the text margin. A leading
+/// left-to-right table of depth one stands where its first row's preferred
+/// indent P puts it: at P less the left margin of the row's first cell (see
+/// [`PreferredIndent`]). The other rows keep their acquired offsets from that
+/// row. Every other table keeps its acquired origin.
+fn leading_table_edge(plan: &LogicalTable<Blocks>, leading: bool) -> i32 {
+    let row = &plan.rows[0];
+    match (row.source.preferred_indent, row.cells.first()) {
+        (Some(PreferredIndent::Dxa(indent)), Some(cell))
+            if leading && plan.depth == 1 && !row.source.bidi =>
+        {
+            let margin = cell.source.margins[1].unwrap_or(row.source.margins[1]);
+            i32::from(indent) - i32::from(margin) - row.width_before
+        }
+        _ => plan.origin,
+    }
 }
 
 /// Validate the row preferences that the projection represents through the
@@ -869,6 +888,80 @@ mod tests {
             let error = project(30_681, shifted).err().unwrap();
             assert!(error.contains("preferred indent plus row width"), "{error}");
         }
+    }
+
+    #[test]
+    fn leading_table_stands_at_the_preferred_indent_less_the_first_cell_margin() {
+        // P = 200, acquired origins 40 and 100, table margin 108.
+        let indent = |edit: &dyn Fn(&mut Properties), depth: u32| {
+            let mut sequence = 0;
+            let mut writer = Writer::with_positioned_tables(&mut sequence, true);
+            let mut budget = ModelBudget::new(1_000_000);
+            if depth == 2 {
+                let parent = paragraph("parent");
+                writer
+                    .push(cell(1), '\r', parent, &mut unframed, &mut budget)
+                    .unwrap();
+            }
+            let mark = if depth == 2 { '\r' } else { '\u{7}' };
+            for left in [100, 40] {
+                let mut content = cell(depth);
+                content.inner_cell = depth == 2;
+                let mut end = row(depth, &[1000]);
+                end.row.left = left;
+                end.row.margins = [0, 108, 0, 108];
+                end.row.preferred_indent = Some(PreferredIndent::Dxa(200));
+                edit(&mut end);
+                let text = paragraph("x");
+                writer
+                    .push(content, mark, text, &mut unframed, &mut budget)
+                    .unwrap();
+                writer
+                    .push(end, mark, Blocks::default(), &mut unframed, &mut budget)
+                    .unwrap();
+            }
+            if depth == 2 {
+                for properties in [cell(1), row(1, &[1000])] {
+                    let none = Blocks::default();
+                    writer
+                        .push(properties, '\u{7}', none, &mut unframed, &mut budget)
+                        .unwrap();
+                }
+            }
+            let mut blocks = writer.finish(&mut budget).unwrap();
+            let Block::Table(table) = blocks.0.remove(0) else {
+                panic!()
+            };
+            if depth == 1 {
+                return table.tbl_ind.unwrap() * 20.0;
+            }
+            let table = table.rows[0].cells[0].content.iter().find_map(|c| match c {
+                docx_model::CellElement::Table(table) => Some(table.tbl_ind.unwrap() * 20.0),
+                _ => None,
+            });
+            table.unwrap()
+        };
+        // The first row stands at 200 - 108; the grid starts 60 twips before
+        // it, at the second row.
+        assert_eq!(indent(&|_| {}, 1), 32.0);
+        // The first cell's own margin wins over the table's.
+        assert_eq!(
+            indent(&|end| end.row.cells[0].margins[1] = Some(20), 1),
+            120.0
+        );
+        // Without an absolute preference, centered, RTL and nested tables
+        // keep the acquired origin.
+        assert_eq!(indent(&|end| end.row.preferred_indent = None, 1), 40.0);
+        assert_eq!(
+            indent(
+                &|end| end.row.preferred_indent = Some(PreferredIndent::Auto),
+                1
+            ),
+            40.0
+        );
+        assert_eq!(indent(&|end| end.row.alignment = (1, false), 1), 40.0);
+        assert_eq!(indent(&|end| end.row.bidi = true, 1), 40.0);
+        assert_eq!(indent(&|_| {}, 2), 40.0);
     }
 
     #[test]
