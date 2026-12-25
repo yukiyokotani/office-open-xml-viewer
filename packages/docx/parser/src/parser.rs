@@ -10269,8 +10269,14 @@ fn parse_para_content(
                 );
             }
             // `word-line-break-outside-run` in the renderer compatibility
-            // inventory: a line break without its run (§17.3.3.1).
-            "br" if is_w_ns(child.tag_name().namespace()) && attr_w(child, "type").is_none() => {
+            // inventory: a line break without its run (§17.3.3.1). An omitted
+            // type is textWrapping.
+            "br" if is_w_ns(child.tag_name().namespace())
+                && matches!(
+                    attr_w(child, "type").as_deref(),
+                    None | Some("textWrapping")
+                ) =>
+            {
                 runs.push(DocRun::Break {
                     break_type: BreakType::Line,
                     clear: None,
@@ -27592,26 +27598,30 @@ mod footnote_tests {
     /// A `w:br` that stands directly in the paragraph breaks the line.
     #[test]
     fn line_break_outside_a_run_breaks_the_line() {
-        let para = first_para_with(
-            r#"<w:p><w:r><w:t>a</w:t></w:r><w:br/><w:r><w:t>b</w:t></w:r></w:p>"#,
-            "",
-            "",
-        );
-        assert!(
-            matches!(
-                para.runs.as_slice(),
-                [
-                    DocRun::Text(_),
-                    DocRun::Break {
-                        break_type: BreakType::Line,
-                        ..
-                    },
-                    DocRun::Text(_)
-                ]
-            ),
-            "{:?}",
-            para.runs
-        );
+        for attributes in ["", r#" w:type="textWrapping""#] {
+            let para = first_para_with(
+                &format!(
+                    "<w:p><w:r><w:t>a</w:t></w:r><w:br{attributes}/><w:r><w:t>b</w:t></w:r></w:p>"
+                ),
+                "",
+                "",
+            );
+            assert!(
+                matches!(
+                    para.runs.as_slice(),
+                    [
+                        DocRun::Text(_),
+                        DocRun::Break {
+                            break_type: BreakType::Line,
+                            ..
+                        },
+                        DocRun::Text(_)
+                    ]
+                ),
+                "{attributes}: {:?}",
+                para.runs
+            );
+        }
     }
 
     /// §17.3.1.12: a numbering level without `w:ind` gives its paragraphs no
