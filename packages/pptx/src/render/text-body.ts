@@ -973,6 +973,15 @@ export function renderTextBody(
       for (const mark of line.metricMarks ?? []) {
         if (mark.lineMetric !== undefined) metricRuns.push({ sizePx: mark.sizePx, face: mark.lineMetric });
       }
+      // An equation claims the line of text of its size (PowerPoint's PDF of 12
+      // and 32 pt in either order). A mark after it gives that line already;
+      // before text it takes the text's face, for PowerPoint takes the box of
+      // the math font, which the host may not have.
+      const largestRun = metricRuns.reduce<typeof metricRuns[number] | undefined>(
+        (largest, run) => (largest && largest.sizePx >= run.sizePx ? largest : run), undefined);
+      if (largestRun && equations.sizePx > largestRun.sizePx) {
+        metricRuns.push({ sizePx: equations.sizePx, face: largestRun.face });
+      }
       if (maxSizePx === 0) maxSizePx = paraDefaultFontSizePx;
       const textMaxSizePx = maxSizePx;
       // Bullet font size also counts, except in a growth-rule table cell: a
@@ -1174,11 +1183,12 @@ export function renderTextBody(
       let alignment = para.alignment;
       // A display equation follows its own justification; a centred paragraph
       // centres it as it does text. Right-to-left paragraphs are not measured.
-      const equation = line.segments.length === 1 && !para.rtl ? line.segments[0].math : undefined;
-      if (equation?.display
+      const equation = !para.rtl && line.segments.every((s) => s.math?.display) ? line.segments[0]?.math : undefined;
+      if (equation
         && !(alignment === 'ctr' && equation.jc !== 'left' && equation.jc !== 'right')) {
         alignment = 'l';
-        textXOffset = drawingMlEquationX(equation.jc, colWidth, marLPx + textXOffset, equation.width) - marLPx;
+        textXOffset = drawingMlEquationX(equation.jc, colWidth, marLPx + textXOffset,
+          line.segments.reduce((width, s) => width + s.math!.width, 0)) - marLPx;
       }
 
       // Picture bullets, like char/number markers, are drawn only on the
