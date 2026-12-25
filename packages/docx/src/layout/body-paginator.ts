@@ -5360,20 +5360,22 @@ function* paginateBodyPassSteps(
         // Selects the fragment of one acquisition of this paragraph that
         // fits here, with the footnote plans charged while selecting it.
         const selectFragment = (measured: AcquiredParagraphBlock, lineLimit?: number) => {
+          // WORD_SECTION_MARK_BLANK_PAGE_SUPPRESSION.
+          const endsPageSection = followingEntry?.kind === 'begin-section'
+            && startsOnNewPage(followingEntry.section.startType);
           // The empty-mark allowance can apply only to an undecorated inkless
-          // mark that starts here without keepNext; any other fragment ignores
+          // mark that starts here, without keepNext unless it ends a section
+          // before one that starts a page; any other fragment ignores
           // the reserve, so its whole-note acquisition is not performed (it
           // would otherwise touch every note of a long paragraph per attempt).
           const markReserveMatters = fragmentCursor.boundary === null && block.inkless === true
-            && !block.keepNext && isUndecoratedInklessMark(measured.layout);
+            && (!block.keepNext || endsPageSection) && isUndecoratedInklessMark(measured.layout);
           const markReservePt = markReserveMatters
             ? footnoteAdmission(measured.layout, location.availableBounds.widthPt).reservePt
             : 0;
           const pageBottomIsUnreserved = (reserves[state.flow.pageIndex]?.bottom ?? 0) === 0
             && state.footnoteReservePt === 0;
           const physicalRegionBottomIsActive = activeBlockEndPt(state) === activeRegion(state).blockEndPt;
-          const followsNextPageSectionBoundary = followingEntry?.kind === 'begin-section'
-            && followingEntry.section.startType === 'nextPage';
           // Compatibility-owned physical-edge empty-mark admission.
           const trailingMarkAdmissionAllowancePt =
             wordTrailingEmptyMarkAdmissionAllowancePt({
@@ -5389,7 +5391,7 @@ function* paginateBodyPassSteps(
                 && ![...(columnBandReservesByPage.get(state.flow.pageIndex)?.values() ?? [])]
                   .some((reservePt) => reservePt > 0),
               physicalRegionBottomIsActive,
-              followsNextPageSectionBoundary,
+              endsPageSection,
               markExtentPt: measured.blockExtentPt,
               markOnLineGrid: measured.markOnLineGrid === true,
               markMultipleLeadingPt: measured.markMultipleLeadingPt ?? 0,
