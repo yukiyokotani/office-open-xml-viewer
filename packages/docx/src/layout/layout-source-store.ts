@@ -95,7 +95,9 @@ export interface LayoutSourceFontFacts {
   readonly libreOfficeLineBoxes?: boolean;
   /** DocumentSettings.__libreOfficeMsWordGridMetrics. */
   readonly libreOfficeMsWordGridMetrics?: boolean;
-  readonly libreOfficeNoExternalLeading?: boolean;
+  /** Lines leave out the line gap (DocxCompatProfile.leavesOutLineGap, or
+   * DocumentSettings.__libreOfficeNoExternalLeading). */
+  readonly noExternalLeading?: boolean;
 }
 
 export interface LayoutBlockRepository {

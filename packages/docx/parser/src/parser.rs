@@ -38,9 +38,9 @@ use crate::ref_bookmark_flow::{
     apply_matching_leading_break, LeadingBreakCollector, RefInstructionCollector,
 };
 use crate::styles::{
-    apply_direct_para, apply_indents, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
-    merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt,
-    RawTblBorders, RunFmt, StyleMap, UNDECLARED_FONT,
+    apply_direct_para, apply_indents, apply_para, apply_run, merge_cond_layers, merge_raw_borders,
+    merge_tab_stops, merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder,
+    ParaFmt, RawTblBorders, RunFmt, StyleMap, UNDECLARED_FONT,
 };
 use crate::types::*;
 use crate::xml_util::*;
@@ -1509,6 +1509,11 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
                 keeps_space_of_same_style_in_tables(root, document_settings.as_ref());
         }
     }
+
+    style_map.zero_frame_y_is_inline = document_settings
+        .as_ref()
+        .and_then(|settings| settings.compatibility_mode)
+        .is_none_or(|mode| mode < 15);
 
     // §17.7.2 docDefaults East Asian language: it selects the kinsoku tables
     // the renderer applies (§17.3.1.16 names the language's default sets).
@@ -5615,6 +5620,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
     let no_tab_hang_ind = compat_bool("noTabHangInd");
     let split_pg_break_and_para_mark = compat_bool("splitPgBreakAndParaMark");
     let wp_justification = compat_bool("wpJustification") == Some(true);
+    let no_leading = compat_bool("noLeading") == Some(true);
 
     // ECMA-376 §22.1.2.30 `m:mathPr/m:defJc@m:val` — document-wide default math
     // justification (math namespace, bare `val` fallback).
@@ -5650,6 +5656,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         && do_not_use_indent_as_numbering_tab_stop.is_none()
         && no_tab_hang_ind.is_none()
         && !wp_justification
+        && !no_leading
         && compatibility_mode.is_none()
     {
         return None;
@@ -5688,6 +5695,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         plain_table_row_pagination: false,
         east_asian_default_font: false,
         wp_justification,
+        no_leading,
     })
 }
 
@@ -10074,6 +10082,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         frame_pr: base_para
             .resolved_frame_pr(
                 !frame_cancellation || style_map.doc_default_frame() || numbered_paragraph,
+                style_map.zero_frame_y_is_inline,
             )
             .map(Box::new),
         paragraph_typography_acquisition: base_para.paragraph_typography.clone(),
@@ -19118,10 +19127,8 @@ fn parse_shape_fill(
                 };
                 return FillSpec::Explicit(Box::new(ShapeFill::Image {
                     vml: None,
-                    // §20.1.8.14 xsd:unsignedInt; an unparsable value is absent.
-                    dpi: child
-                        .attribute("dpi")
-                        .and_then(|value| value.trim().parse::<u32>().ok()),
+                    // The dpi attribute stays unread: Office does not support it
+                    // ([MS-OI29500] §21.3.2.2(a)); the picture's own sizes a tile.
                     image_path,
                     mime_type,
                     svg_image_path,
@@ -20298,7 +20305,26 @@ fn parse_table_with_diagnostics(
             keys.push("seCell");
         }
         let layers: Vec<&CondFmt> = keys.iter().filter_map(|k| tstyle.cond.get(*k)).collect();
-        merge_cond_layers(&layers)
+        let mut merged = merge_cond_layers(&layers);
+        if (is_first_row || is_last_row) && (is_first_col || is_last_col) {
+            // The borders of a corner cell come from its row before its
+            // column, against the order of §17.7.6. Windows Word 16.0.20625
+            // controls (word-table-corner-cell-borders in the renderer compatibility
+            // inventory) with the built-in Medium List 2 (tblLook 04A0 and
+            // 05E0, modes 14, 15 and none): the header row, which clears its
+            // side borders, has no vertical rule beside its first cell, and
+            // the last row keeps its top rule over the whole width, though
+            // the first and last column conditions state the opposite. The
+            // other properties were not in conflict there and keep the order.
+            for key in [
+                "firstRow", "lastRow", "nwCell", "neCell", "swCell", "seCell",
+            ] {
+                if let Some(cond) = keys.contains(&key).then(|| tstyle.cond.get(key)).flatten() {
+                    merge_raw_borders(&mut merged.borders, &cond.borders);
+                }
+            }
+        }
+        merged
     };
 
     let mut rows = vec![];
@@ -25325,6 +25351,19 @@ mod math_jc_tests {
             Some(false)
         );
         assert!(parse("").is_none());
+    }
+
+    // Part 4 §14.8.3.29 alone keeps the settings, as wpJustification does.
+    #[test]
+    fn settings_no_leading_surfaces() {
+        let parse = |element: &str| {
+            parse_document_settings(&format!(
+                r#"<w:settings xmlns:w="{W_NS}"><w:compat>{element}</w:compat></w:settings>"#
+            ))
+        };
+        assert!(parse("<w:noLeading/>").unwrap().no_leading);
+        assert!(parse(r#"<w:noLeading w:val="0"/>"#).is_none());
+        assert!(!parse("<w:useFELayout/>").unwrap().no_leading);
     }
 
     // Part 4 §14.8.3.56 alone keeps the settings; switched off it says nothing.
@@ -36599,8 +36638,8 @@ mod inline_wps_shape_tests {
         assert_eq!(json["tile"]["sy"], 0.75);
         assert_eq!(json["tile"]["flip"], "xy");
         assert_eq!(json["tile"]["algn"], "ctr");
-        // §20.1.8.14 dpi is retained on the private wire.
-        assert_eq!(json["__dpi"], 192);
+        // Word sizes the tile by the picture's own resolution.
+        assert!(!json.to_string().contains("192"));
     }
 
     #[test]
@@ -39155,6 +39194,62 @@ mod numbering_marker_font_tests {
             cell_text_color(&t.rows[1].cells[1]).as_deref(),
             Some("7f7f7f"),
             "middle cell gray"
+        );
+    }
+
+    // The corner cells take the borders of their row before those of their
+    // column (cell_cond), the other properties in the order of §17.7.6.
+    #[test]
+    fn corner_cell_borders_come_from_the_row() {
+        let borders = |names: [(&str, &str); 2]| {
+            names
+                .map(|(edge, style)| format!(r#"<w:{edge} w:val="{style}" w:sz="8"/>"#))
+                .concat()
+        };
+        let condition = |kind: &str, edges: String, color: &str| {
+            format!(
+                r#"<w:tblStylePr w:type="{kind}"><w:rPr><w:color w:val="{color}"/></w:rPr>
+                     <w:tcPr><w:tcBorders>{edges}</w:tcBorders></w:tcPr></w:tblStylePr>"#
+            )
+        };
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{ns}"><w:style w:type="table" w:styleId="List">{}{}{}</w:style></w:styles>"#,
+            condition(
+                "firstRow",
+                borders([("bottom", "single"), ("right", "nil")]),
+                "111111"
+            ),
+            condition(
+                "lastRow",
+                borders([("top", "single"), ("right", "nil")]),
+                "111111"
+            ),
+            condition(
+                "firstCol",
+                borders([("top", "nil"), ("right", "single")]),
+                "222222"
+            ),
+            ns = W_NS
+        ));
+        let row = "<w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr>";
+        let t = parse_tbl_styled(
+            &format!(
+                r#"<w:tblPr><w:tblStyle w:val="List"/><w:tblLook w:val="06E0"/></w:tblPr>
+                   <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>{}"#,
+                row.repeat(3)
+            ),
+            &styles,
+        );
+        let style = |border: &Option<BorderSpec>| border.as_ref().map(|b| b.style.clone());
+        let first = |r: usize| &t.rows[r].cells[0].borders;
+        assert_eq!(style(&first(0).right).as_deref(), Some("nil"));
+        assert_eq!(style(&first(0).bottom).as_deref(), Some("single"));
+        assert_eq!(style(&first(1).right).as_deref(), Some("single"));
+        assert_eq!(style(&first(2).right).as_deref(), Some("nil"));
+        assert_eq!(style(&first(2).top).as_deref(), Some("single"));
+        assert_eq!(
+            cell_text_color(&t.rows[0].cells[0]).as_deref(),
+            Some("222222")
         );
     }
 

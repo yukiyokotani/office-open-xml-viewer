@@ -180,6 +180,7 @@ export function servedFontLineMetrics(
             lineHeightRatio: line.lineHeightRatio,
             designAscentRatio: line.designAscentRatio,
             designDescentRatio: line.designDescentRatio,
+            lineGapRatio: instance.hheaLineGap / instance.unitsPerEm,
             unicodeRanges: Object.freeze(intersectRanges(normalizedRanges(declared), normalizedRanges(instance.unicodeRanges))),
             ...(instance.hasEastAsianCmap ? { eastAsianLineHeightRatio: line.lineHeightRatio } : {}),
           };

@@ -52,6 +52,7 @@ import {
   wordJustifiedSpaceMaximumNeedsFace,
   wordPunctuationOnDemand,
   wordSnapToCharsCellPt,
+  WORD_VML_HORIZONTAL_RULE_GAP_PT,
 } from './layout/line-compatibility.js';
 import { isLineSpace } from './line-breaker/pass-operations.js';
 import { justifiedGapCharacters } from './text-distribute.js';
@@ -531,6 +532,7 @@ export function measureParagraph(
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context),
     paragraphHasRuby: context.hasRuby,
     koreanWords: compatOf(environment).keepsKoreanWords && context.wordWrap !== false,
+    ...(context.wordWrap === false ? { wordWrapOff: true } : {}),
     ...(paragraph.defaultFontSize !== undefined ? { paragraphRun: {
       fontSize: paragraph.defaultFontSize,
       fontFamily: paragraph.defaultFontFamily ?? null,
@@ -580,6 +582,11 @@ export function measureParagraph(
         ? paragraphWidthPt
         : Math.max(0, environment.horizontalRuleReferenceWidthPt
           - context.physicalIndentLeftPt - context.physicalIndentRightPt),
+      // WORD_VML_HORIZONTAL_RULE_LINE_BOX: a specified line height ignores the font.
+      runLinePx: context.lineSpacing != null && context.lineSpacing.rule !== 'auto' ? undefined
+        : (font) => paragraphMarkLineMetrics(paragraph, 1, undefined, false, markUsesEastAsianGrid,
+          measurer.context, fontFamilyClasses, null, environment.resolvedLocalFonts,
+          environment.layoutServices?.text, font).advancePx,
     });
   }
   const pictureMarkerHeightPt = firstLinePictureMarkerHeightPt;
@@ -1148,7 +1155,11 @@ function horizontalRuleOf(
 export function expandHorizontalRuleLines(
   segments: LayoutSeg[],
   paragraph: ParagraphLayoutSource,
-  input: Readonly<{ continuation: boolean; paragraphWidthPt: number; firstIndentPt: number; referenceWidthPt: number }>,
+  input: Readonly<{
+    continuation: boolean; paragraphWidthPt: number; firstIndentPt: number; referenceWidthPt: number;
+    /** The single line of a rule's run font. */
+    runLinePx?: (font: NumberingMarkerShapeInput) => number;
+  }>,
 ): void {
   const expanded: LayoutSeg[] = [];
   for (const [segmentIndex, segment] of segments.entries()) {
@@ -1171,6 +1182,11 @@ export function expandHorizontalRuleLines(
     );
     image.widthPt = box.widthPt;
     image.objectSizePt = box.objectSizePt;
+    image.heightPt += 2 * WORD_VML_HORIZONTAL_RULE_GAP_PT;
+    image.effectExtent = [0, WORD_VML_HORIZONTAL_RULE_GAP_PT, 0, WORD_VML_HORIZONTAL_RULE_GAP_PT];
+    const font = segments.length === 1
+      ? (paragraph.runs[image.sourceRunIndex!] as Partial<ParagraphShapeRun>).inlineObjectShapeInput : undefined;
+    if (font && input.runLinePx) image.objectRunBaselineMinimumPx = input.runLinePx(font);
     // A position:relative offset still moves the painted rule (§19.1.2.19).
     const offsetPt = (image.inlineOffsetXPt ?? 0) + box.alignOffsetPt;
     if (offsetPt) image.inlineOffsetXPt = offsetPt;

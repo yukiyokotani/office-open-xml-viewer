@@ -1320,8 +1320,9 @@ describe('headers and footers taller than the body area before compatibility mod
   // A repeated header row whose authored height exceeds the margin band no
   // page can repeat: it is placed once as the first row (an exact one
   // clipped at the band end before mode 15 and painted whole in mode 15,
-  // word-over-band-exact-row; an atLeast one clipped before mode 15 and
-  // ending at the band in mode 15, word-over-band-at-least-row), and the rows
+  // word-over-band-exact-row; an atLeast one whole before mode 15,
+  // word-header-row-kept-whole, and ending at the band in mode 15,
+  // word-over-band-at-least-row), and the rows
   // after it are paginated without it. Before #2495 every page asked for a fresh one.
   it.each([
     ['exact', { ...row('hd', false, true), rowHeight: 110, rowHeightRule: 'exact' }],
@@ -1330,7 +1331,7 @@ describe('headers and footers taller than the body area before compatibility mod
     for (const settings of bothModes) {
       const pages = ordinaryPages([header, row('a'), row('b')], settings);
       expect(bodyTops(pages).slice(1)).toEqual([[['a', 20], ['b', 30], ['p', 40]]]);
-      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBe(settings ? undefined : 100);
+      expect(pages[0]!.layers.body[0]!.clipBounds?.heightPt).toBe(settings || _rule === 'atLeast' ? undefined : 100);
       if (_rule === 'atLeast') expect(pages[0]!.layers.body[0]!.flowBounds.heightPt).toBeCloseTo(100);
     }
   });
@@ -1413,10 +1414,12 @@ describe('headers and footers taller than the body area before compatibility mod
     cells: [{ ...cell(''), content: [paragraph('fr', frame({ vAnchor: 'page', hAnchor: 'page', y: 30 })), paragraph('x')] }],
   }, ...sourceRows(15)]);
   const twelveThenRows = [lineTexts(10), `l11,l12,${rowsFrom(0, 7)}`, `${rowsFrom(8, 14)},p`];
+  const wholeThenRows = [lineTexts(12), rowsFrom(0, 9), `${rowsFrom(10, 14)},p`];
   const headerThenRows = ['hd', rowsFrom(0, 7), `${rowsFrom(8, 14)},p`];
   it.each([
-    // The auto header row splits on page 1; pages 2 and 3 leave it out.
-    ['an auto header row taller than every band', () => ({ body: [tableOf([autoHeader(), ...sourceRows(15)]), paragraph('p')] }), twelveThenRows],
+    // Pages 2 and 3 leave out the auto header row, which splits on page 1 in
+    // mode 15 and is whole there before (word-header-row-kept-whole).
+    ['an auto header row taller than every band', () => ({ body: [tableOf([autoHeader(), ...sourceRows(15)]), paragraph('p')] }), twelveThenRows, wholeThenRows],
     // Every page of the section offers the 80pt band (mode 15), or a
     // story-narrowed page start places whole rows (before mode 15).
     ['a header row between the story-narrowed band and the margin band', () => ({
@@ -1430,14 +1433,14 @@ describe('headers and footers taller than the body area before compatibility mod
     }), headerThenRows],
     ['a floating table with an auto header row taller than every band', () => ({
       body: [floating([autoHeader(), ...sourceRows(15)]), paragraph('p')],
-    }), [lineTexts(12), rowsFrom(0, 9), `${rowsFrom(10, 14)},p`]],
+    }), wholeThenRows],
     // The nested table's fresh band is its cell's band on a fresh page.
     ['a nested table with an auto header row taller than every band', () => ({
       body: [nested([autoHeader(), ...sourceRows(15)]), paragraph('p')],
     }), twelveThenRows],
-  ] as const)('ends the pagination of %s', (_name, over, expected) => {
+  ] as const)('ends the pagination of %s', (_name, over, expected, beforeMode15 = expected) => {
     for (const settings of bothModes) {
-      expect(pageTexts(narrowPages({ ...noStories, section, ...over() }, settings))).toEqual(expected);
+      expect(pageTexts(narrowPages({ ...noStories, section, ...over() }, settings))).toEqual(settings ? expected : beforeMode15);
     }
   });
   // In mode 15 the 95pt exact header row past the 80pt band is one fragment

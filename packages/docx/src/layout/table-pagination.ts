@@ -3444,8 +3444,8 @@ function takeKeptTableFragment(
     : Object.freeze({ ...result, ...leaves });
 }
 
-/** Whether the first header rows of the table end this page, a row that is
- * no header row comes next, and a fresh page has more room for both. */
+/** Whether the first header rows of the table end this page, another row
+ * comes next, and a fresh page has more room for both. */
 function holdsOnlyHeaderRows(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
@@ -3457,7 +3457,6 @@ function holdsOnlyHeaderRows(
     && context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt
     && cursor.rowIndex === 0 && cursor.rowFragmentIndex === 0
     && nextCursor.rowIndex > 0 && nextCursor.rowFragmentIndex === 0
-    && !rows[nextCursor.rowIndex]!.repeatedHeader
     && rows.slice(0, nextCursor.rowIndex).every((row) => row.repeatedHeader);
 }
 
@@ -4721,7 +4720,12 @@ function takeTableFragmentPass(
     // exceeded every band and is fragmented like a row without the property,
     // `word-over-page-cant-split-clip`) is no longer kept whole: its
     // remainder is selected as any continuation is.
-    if (row.cantSplit && canTakeWhole) {
+    // WORD_HEADER_ROW_KEPT_WHOLE: so is a leading header row, where the
+    // context carries the measured over-band policy.
+    const keptHeaderRow = !row.cantSplit && row.repeatedHeader && row.heightRule !== 'exact'
+      && context.overBandCantSplitRow !== undefined && !emptyBand
+      && rowIndex < leadingHeaderCountOf(source.input);
+    if ((row.cantSplit || keptHeaderRow) && canTakeWhole) {
       const selectedSourceRows = selected.some((item) => item.ownership === 'source');
       if (selectedSourceRows) break;
       const freshHeaderHeightPt = context.availableHeightPt - availablePt;
@@ -4749,7 +4753,7 @@ function takeTableFragmentPass(
       // header rows are decided as before (headersCrowdOutSource).
       const placesWhole = overBand === 'whole' && availablePt > EPSILON_PT;
       if (overBand === 'continue') splitCantSplitRowIndex = rowIndex;
-      if (overBand === 'clip' || overBand === 'whole') {
+      if ((overBand === 'clip' && !keptHeaderRow) || overBand === 'whole') {
         selected.push(placesWhole
           ? {
               ...selectedWholeRow(row, 'source', 0, false, preparedRow.resolved),

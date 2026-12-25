@@ -6,6 +6,8 @@ import { sourceFontLayoutOptions } from './testing/font-sources.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { buildSegments, layoutLines, lineBoxHeight, type LayoutTextSeg } from './line-layout.js';
 import { wordOpenTypeAutoLineRatios } from './layout/line-compatibility.js';
+import { shapeNumberingMarkerText } from './layout/numbering-marker.js';
+import type { NumberingMarkerShapeInput } from './layout/types.js';
 import { fontFamilyKey, fontFiles } from '@silurus/ooxml-core/internal/font-sources';
 import type { DocRun, DocxDocumentModel } from './types.js';
 import { sourceFontLineMetrics } from './source-font-metrics.js';
@@ -255,6 +257,50 @@ describe('served font line metrics', () => {
     });
     const [segment] = buildSegments([run('Ooxml Fixture Gap')], { pageIndex: 0, totalPages: 1, layoutServices: services });
     expect((segment as { resolvedLatinGridCellAllocation?: boolean }).resolvedLatinGridCellAllocation).toBe(true);
+  });
+
+  describe('w:noLeading (WORD_NO_LEADING_LINE)', () => {
+    const settings = (compatibilityMode?: number, noLeading = true) => ({
+      ...(noLeading ? { __noLeading: true } : {}), ...(compatibilityMode === undefined ? {} : { compatibilityMode }),
+    });
+    /** Ascent and descent in em of a text line and of a list label. */
+    const boxes = (tables: Partial<typeof TABLES>, documentSettings: object, lineGridActive = false) => {
+      const doc = { ...model('Ooxml Fixture Gap'), settings: documentSettings } as DocxDocumentModel;
+      const served = { family: 'Ooxml Fixture Gap', weight: '400', style: 'normal', resourceMetrics: { ...TABLES, ...tables } };
+      const ctx = canvasBoxContext();
+      const services = createLayoutServices(doc, {
+        measureContext: ctx,
+        ...sourceFontLayoutOptions(doc, [served], { sources: [fontFiles({ faces: [{ family: 'Ooxml Fixture Gap', url: 'https://app.example/gap.ttf' }] })] }),
+      });
+      const [line] = layoutLines(ctx, buildSegments([run('Ooxml Fixture Gap')], {
+        pageIndex: 0, totalPages: 1, layoutServices: services, lineGridActive,
+      }), 400, 0, 1);
+      const family = 'Ooxml Fixture Gap';
+      const label = shapeNumberingMarkerText({
+        fontSizePt: 10, fonts: { ascii: family, highAnsi: family, eastAsia: family, complexScript: family }, weight: 400, style: 'normal',
+      } as NumberingMarkerShapeInput, '1.', 1, services.text)!.lineBox;
+      const em = (value: number) => Math.round(value * 1e5) / 1e6;
+      return { text: [em(line!.ascent), em(line!.descent)], label: [em(label.ascentPt), em(label.descentPt)] };
+    };
+    const natural = { text: [1.1, 0.2], label: [1.1, 0.2] };
+    const withoutGap = { text: [0.8, 0.2], label: [0.8, 0.2] };
+
+    it('leaves the line gap out of text and label lines, on a line grid too', () => {
+      expect(boxes({}, settings(11, false))).toEqual(natural);
+      expect(boxes({}, settings(11))).toEqual(withoutGap);
+      expect(boxes({}, settings(11), true)).toEqual(withoutGap);
+    });
+
+    it('applies before compatibility mode 15 only', () => {
+      for (const mode of [undefined, 12, 14]) expect(boxes({}, settings(mode))).toEqual(withoutGap);
+      expect(boxes({}, settings(15))).toEqual(natural);
+    });
+
+    it('keeps the line of a Far East face and of a face without a gap', () => {
+      for (const tables of [{ farEastCodePage: true, winAscent: 800, winDescent: 200 }, { hheaLineGap: 0 }]) {
+        expect(boxes(tables, settings(11))).toEqual(boxes(tables, settings(11, false)));
+      }
+    });
   });
 
   it('clamps a variable instance to the weight descriptor (a 400-only face paints bold synthesized)', () => {

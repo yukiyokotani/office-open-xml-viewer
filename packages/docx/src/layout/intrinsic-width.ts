@@ -941,6 +941,7 @@ export function measureParagraphIntrinsicWidths(
     ...environment,
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context),
     koreanWords: compatOf(environment).keepsKoreanWords && context.wordWrap !== false,
+    ...(context.wordWrap === false ? { wordWrapOff: true } : {}),
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
     punctuationCompressionOnDemand: wordPunctuationOnDemand(

@@ -12,7 +12,7 @@ import { tabLineOrderModel } from './tabs.js';
 import { lineEndSpaceCharged, trailingSpaceSuffixWidth } from './atomic-units.js';
 import { holdsEastAsianText, justifiedShares, justifiedSharesApply, mayBreakBetween } from './justified-shares.js';
 import { textBreakOffsetAt, textBreakOffsets } from './text-break-window.js';
-import { candidateUnit, lineGapModel, type GapSegment } from './line-gaps.js';
+import { candidateUnit, lineGapModel, type GapSegment, type LineGapModel } from './line-gaps.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { BreakClear } from '../types';
 import {
@@ -3008,6 +3008,35 @@ export function justifiedPrefixCompression(state: Pick<PassOperationState,
   }) === undefined ? undefined : overflow;
 }
 
+/** WORD_JUSTIFIED_INTERWORD_COMPRESSION for a unit Word may end a line inside
+ * (after a dash): every piece is a candidate of its own, judged against the
+ * line that ends with the piece before it. Returns the last piece the line
+ * keeps, `overflow` past its end (at most 0: that much room is left), or
+ * undefined when every piece is admitted. */
+function justifiedPieceEnd(
+  state: Pick<PassOperationState, 'baseRtl' | 'widthPolicy' | 'characterGrid' | 'breakerState' | 'strAdvance' | 'availW'
+    | 'scale' | 'lineEndIdeographicSpaceHangs' | 'justifiedCompression'>,
+  first: LayoutTextSeg, boundaryPx: number, previous: LineGapModel, whole: LineGapModel,
+): Readonly<{ end: number; overflow: number }> {
+  let before = previous;
+  let kept = { end: 0, overflow: 0 };
+  for (const end of [...textBreakOffsets(first.explicitBreaks), undefined]) {
+    const piece = end === undefined ? undefined : measuredPrefix(state, first, first.text.slice(0, end));
+    if (piece) piece.measuredWidth += boundaryPx;
+    const model = piece ? lineGapModel([gapSegment(state, piece)], previous, false) : whole;
+    const overflow = model.visibleWidthPx - state.availW();
+    if (overflow > 0 && wordJustifiedInterwordCompressionFactor({
+      overflow, naturalGapSum: model.S,
+      candidateLineEndSeparator: model.lineEndSeparatorPx,
+      previousOpportunitySum: before.S + before.lineEndSeparatorPx,
+      expansionWithoutCandidate: state.availW() - before.visibleWidthPx,
+    }) === undefined) return kept;
+    kept = { end: end ?? first.text.length, overflow };
+    before = model;
+  }
+  return { end: Number.POSITIVE_INFINITY, overflow: 0 };
+}
+
 /** Refuse only when the existing cap cannot possibly admit this singleton.
  * Each supported piece has non-space content and at most one tail U+0020,
  * so every source space-run has length one, even across piece boundaries.
@@ -3156,6 +3185,7 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     ? certifiedCapRefusalOverflow(state, first) : undefined;
   let overflow = refusedOverflow ?? 0;
   let factor: number | undefined;
+  let kept: ReturnType<typeof justifiedPieceEnd> | undefined;
   const next = breaker.queue.at(members.length - 1);
   const gapAfterPx = next && 'text' in next && isCjkBreakChar(next.text.codePointAt(0) ?? 0)
     ? leadingAutoSpacePx(state, next) : 0;
@@ -3176,9 +3206,28 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
       previousOpportunitySum: previous.S + previous.lineEndSeparatorPx,
       expansionWithoutCandidate: state.availW() - previous.visibleWidthPx,
     }) : 0;
+    if (overflow > 0 && first.explicitBreaks !== undefined && breaker.currentLine.length > 0
+      && state.justifiedCompressionAdmissionOnly !== true) {
+      kept = justifiedPieceEnd(state, first, boundaries[0]!, previous, model);
+      if (kept.end !== Number.POSITIVE_INFINITY) factor = undefined;
+    }
   }
   if (factor === undefined) {
     for (const [index, member] of members.entries()) member.measuredWidth = boxes[index].width;
+    if (kept && kept.end > 0 && kept.overflow > 0) {
+      const { end } = kept;
+      const head = measuredPrefix(state, first, first.text.slice(0, end));
+      const box = state.textSegmentBox(head);
+      head.leadingWordBoundaryPx = boundaries[0];
+      head.measuredWidth = box.width + boundaries[0]!;
+      breaker.queue.unshift({ ...first, ...RESET_SLICED_TEXT_MEASUREMENT, text: first.text.slice(end), measuredWidth: 0,
+        joinPrev: undefined, hardJoinPrev: undefined, ...slicedTextMetadata(first, end, first.text.length),
+        src: first.src ? { ...first.src, charOffset: first.src.charOffset + end } : undefined });
+      state.addToLine(head, head.measuredWidth, box.height, box.ascent, box.descent);
+      breaker.justifiedCompressionPx = kept.overflow;
+      state.flush(undefined, false, breaker.queue.peek()?.src);
+      return true;
+    }
     // An adjusted candidate that was refused must be reconsidered at a fresh
     // line origin; the ordinary isolated-width path cannot override this fit.
     if (boundaries.some(delta => delta !== 0) && breaker.currentLine.length > 0) {

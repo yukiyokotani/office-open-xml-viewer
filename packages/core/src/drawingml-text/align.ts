@@ -36,6 +36,53 @@ export function drawingMlEquationX(
   return Math.max(margin, justification === 'right' ? slack : slack / 2);
 }
 
+/**
+ * Where a paragraph's first line starts, as distances from the leading text
+ * edge in the unit of `marL` and `indent` (`a:pPr@marL`, `@indent`,
+ * §21.1.2.2.7): `marker` for the list marker, `text` for the text. A line
+ * without a marker passes no `markerWidth`.
+ *
+ * PowerPoint's and Excel's PDFs of bulleted and numbered paragraphs, marL 0 to
+ * 40 pt and indent -40 to 20 pt in both directions: a hanging line never
+ * starts before the text edge, a positive indent moves the text and not its
+ * marker, and the text follows a marker wider than the indent.
+ */
+export function drawingMlFirstLine(
+  marL: number, indent: number, markerWidth?: number,
+): { marker: number; text: number } {
+  const marker = Math.max(0, marL + Math.min(0, indent));
+  return {
+    marker,
+    text: markerWidth === undefined
+      ? Math.max(0, marL + indent)
+      : marker + Math.max(Math.abs(indent), markerWidth),
+  };
+}
+
+/**
+ * Advance of the U+0020 spaces that end a line, which hang past its edge in a
+ * wrapping body: they take no part in centring, right alignment or
+ * justification (PowerPoint's and Excel's PDFs, at a wrap, before `a:br` and
+ * at the paragraph end; no-break spaces, and every space of a `wrap="none"`
+ * body, do take part). `textOf` gives undefined for a tab or an object.
+ */
+export function drawingMlHangingSpace<S>(
+  segments: readonly S[], textOf: (segment: S) => string | undefined, advance: (segment: S, text: string) => number,
+): number {
+  let width = 0;
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const text = textOf(segments[i]);
+    if (text === undefined) break;
+    let end = text.length;
+    while (end > 0 && text[end - 1] === ' ') end--;
+    if (end < text.length) {
+      width += advance(segments[i], text) - (end > 0 ? advance(segments[i], text.slice(0, end)) : 0);
+    }
+    if (end > 0) break;
+  }
+  return width;
+}
+
 /** `just`/`justLow` leave the final or manually terminated line ragged. */
 export function drawingMlLineShouldJustify(
   alignment: string | undefined,

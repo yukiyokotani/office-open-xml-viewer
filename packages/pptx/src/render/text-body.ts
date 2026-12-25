@@ -25,7 +25,7 @@ import {
   renderStackedText, type StackedPaintFrame, type StackedParagraphInput,
 } from '../stacked-text.js';
 import {
-  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlLineX, drawingMlLineShouldJustify,
+  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
   drawingMlBlockTop, drawingMlTextRect, type DrawingMlLineSpacing,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
@@ -38,7 +38,7 @@ import {
 } from './font-stack.js';
 import { paintEquation } from './math.js';
 import {
-  paragraphHasBullet, firstLineIndentPxFor, lineOverflowsWidth, naturalWidthExceedsBbox,
+  paragraphFirstLine, lineOverflowsWidth, naturalWidthExceedsBbox,
   codePointCount, hasNativeLetterSpacing, measureTextAdvance, paragraphInputRuns, paragraphTabStops,
 } from './text-layout.js';
 import {
@@ -293,6 +293,30 @@ function paragraphBullet(body: TextBody, para: Paragraph, paraDefaultColor: stri
   }
 
   return { bulletLabel, bulletFont, bulletSizePx, bulletFamily, bulletColor, bulletFollowsText, bulletImage };
+}
+
+/** The decoded picture of a picture bullet, once it is there. */
+function pictureBullet(path: string, rc: RenderContext, fetchImage: FetchImage) {
+  return rc.pictureBulletImages?.has(path)
+    ? rc.pictureBulletImages.get(path)
+    : peekCachedBitmapByPath(path, fetchImage);
+}
+
+/** Advance of a paragraph's marker, 0 without one. A picture marker is as wide
+ * as its aspect ratio makes it, square until the picture is decoded. */
+function markerAdvance(
+  ctx: CanvasRenderingContext2D,
+  marker: ReturnType<typeof paragraphBullet>,
+  rc: RenderContext,
+  fetchImage: FetchImage | undefined,
+): number {
+  if (marker.bulletLabel) {
+    ctx.font = marker.bulletFont;
+    return ctx.measureText(marker.bulletLabel).width;
+  }
+  if (!marker.bulletImage) return 0;
+  const bitmap = fetchImage && pictureBullet(marker.bulletImage.imagePath, rc, fetchImage);
+  return marker.bulletImage.sizePx * (bitmap && bitmap.height > 0 ? bitmap.width / bitmap.height : 1);
 }
 
 /**
@@ -715,10 +739,16 @@ export function renderTextBody(
   const textRect = drawingMlTextRect(bw, bh, {
     lIns: body.lIns, rIns: body.rIns, tIns: body.tIns, bIns: body.bIns,
   }, scale);
-  const lPad = textRect.left;
-  const rPad = emuToPx(body.rIns, scale);
-  const tPad = emuToPx(body.tIns, scale);
-  const bPad = emuToPx(body.bIns, scale);
+  let lPad = emuToPx(body.lIns, scale);
+  let rPad = emuToPx(body.rIns, scale);
+  let tPad = emuToPx(body.tIns, scale);
+  let bPad = emuToPx(body.bIns, scale);
+  // Insets that together exceed the box (drawingMlTextRect). Table cells are
+  // not measured.
+  if (!tableCell && !measureOnly) {
+    if (lPad + rPad > bw) { lPad = textRect.left; rPad = bw - lPad; }
+    if (bh > 0 && tPad + bPad > bh) { tPad = textRect.top; bPad = bh - tPad; }
+  }
   // ECMA-376 §20.1.10.5 spAutoFit: "the shape's height and width should resize
   // to accommodate the text". The bbox is no longer a wrap boundary in that
   // mode — the shape grows to fit. Treating spAutoFit as wrap=none on the
@@ -746,8 +776,14 @@ export function renderTextBody(
   // lay out like plain cells in PowerPoint table cells (PowerPoint for Mac
   // control7, see useResolvedFontMetrics below), so the shape autofit
   // no-wrap shortcut is not applied there, in sizing or paint.
+  // The application whose table rows follow their own rule also counts the
+  // spaces before a line break in the line (its PDFs of centred and
+  // right-aligned paragraphs), unlike those at a wrap.
+  const sourceLineEnds = rc.tableRowHeightRule === 'fixedUnlessSlack';
+  const naturalCounters = new Map<number, number>();
   const doWrap = isSpAutoFit && !paintedLineBox
-    ? (baseDoWrap && naturalWidthExceedsBbox(ctx, body, bw, lPad, rPad, scale, rc, slideNumber))
+    ? (baseDoWrap && naturalWidthExceedsBbox(ctx, body, bw, lPad, rPad, scale, rc, slideNumber,
+      (para) => markerAdvance(ctx, paragraphBullet(body, para, '', scale, 1, rc, naturalCounters), rc, fetchImage)))
     : baseDoWrap;
   // ECMA-376 §20.1.10.34 numCol — distribute paragraphs across N text columns.
   const numCol = Math.max(1, body.numCol ?? 1);
@@ -772,7 +808,8 @@ export function renderTextBody(
     bulletFont: string;
     bulletColor: string;
     bulletFollowsText: boolean;
-    bulletX: number;      // canvas X for bullet
+    markerPx: number;     // marker start from the leading text edge
+    markerWidth: number;
     // Picture bullet (`<a:buBlip>`, §21.1.2.4.2): the resolved image + its
     // authored height in px (scaled by buSzPct); painting preserves the source
     // aspect ratio. null when this paragraph has no picture bullet. Only set on
@@ -825,7 +862,6 @@ export function renderTextBody(
     const para = body.paragraphs[paraIdx];
     const marLPx   = emuToPx(para.marL,   scale);
     const marRPx   = emuToPx(para.marR,   scale);
-    const indentPx = emuToPx(para.indent, scale);
 
     // Para-level defaults (cascade: para defRPr → body default)
     const paraDefaultFontSizePx = para.defFontSize != null
@@ -833,15 +869,12 @@ export function renderTextBody(
     const paraDefaultColor = para.defColor
       ? hexToRgba(para.defColor) : bodyDefaultColor;
 
-    // Bullet resolution. A picture bullet (`blip`) occupies the gutter exactly
-    // like a char/autoNum marker, so it must suppress the first-line hanging
-    // indent too — otherwise the first line of a hanging-indent list starts at
-    // the bullet's x and renders ON TOP of the picture (cf. the char-bullet em-
-    // dash overlap noted below, and docx PR #476).
-    const hasBullet = paragraphHasBullet(para);
-
-    const { bulletLabel, bulletFont, bulletColor, bulletFollowsText, bulletImage } =
-      paragraphBullet(body, para, paraDefaultColor, scale, fontScale, rc, autoNumCounters);
+    const marker = paragraphBullet(body, para, paraDefaultColor, scale, fontScale, rc, autoNumCounters);
+    const { bulletLabel, bulletFont, bulletColor, bulletFollowsText, bulletImage } = marker;
+    const markerWidth = markerAdvance(ctx, marker, rc, fetchImage);
+    // Text start of the first line (marker, hanging gutter, positive indent);
+    // continuation lines start at marL.
+    const { markerPx, indentPx: firstLineIndentPx } = paragraphFirstLine(para, markerWidth, scale);
 
     // Text start X and wrap width.
     //
@@ -849,25 +882,21 @@ export function renderTextBody(
     // separated by `spcCol` gutters, and paragraphs flow column-by-column.
     // For Pass 1 we lay out at the column width so wrapping & line counts are
     // correct; Pass 2 reuses the same lines and just shifts the X origin per
-    // column. textX/bulletX below are relative to column 0; the column shift
+    // column. textX below is relative to column 0; the column shift
     // is added later when we walk `allLines`.
     const colWidth = numCol > 1
       ? (bw - lPad - rPad - (numCol - 1) * spcColPx) / numCol
       : bw - lPad - rPad;
-    const textX    = bx + lPad + marLPx;
-    // The marker seats at the RAW (signed) indent — a hanging gutter is negative,
-    // so this is deliberately NOT routed through firstLineIndentPxFor (which is
-    // the non-bullet first-line TEXT shift). Keep them distinct.
-    const bulletX  = bx + lPad + marLPx + indentPx;
+    // marL is the leading margin: the right one of an rtl paragraph.
+    const textX    = bx + lPad + (para.rtl ? marRPx : marLPx);
     const textMaxW = colWidth - marLPx - marRPx;
 
     const maxW = doWrap ? textMaxW : Infinity;
     // A signed first-line indent changes ONLY the first line's wrap budget
-    // (continuation lines keep the full width). firstLineIndentPxFor keeps this
-    // in lockstep with the draw-side `textXOffset` (§below) and the
-    // naturalWidthExceedsBbox measurement; a bullet's gutter contributes 0.
-    const firstLineIndentPx = firstLineIndentPxFor(hasBullet, indentPx);
-    const lines = tableParagraphLayout(tableLayouts, callLayouts, ctx, para, maxW, paraDefaultFontSizePx, paraDefaultColor, scale, marLPx, bodyDefaultBold, bodyDefaultItalic, fontScale, slideNumber, rc, firstLineIndentPx);
+    // (continuation lines keep the full width), in lockstep with the draw-side
+    // `textXOffset` (§below) and the naturalWidthExceedsBbox measurement.
+    const lines = tableParagraphLayout(tableLayouts, callLayouts, ctx, para, maxW, paraDefaultFontSizePx, paraDefaultColor, scale, marLPx, bodyDefaultBold, bodyDefaultItalic, fontScale, slideNumber, rc, firstLineIndentPx,
+      !sourceLineEnds && body.wrap === 'none' && para.alignment !== 'l');
 
     // spaceBefore/After are in hundredths of a point → convert to canvas px.
     // Percentage forms (ECMA-376 §21.1.2.3.11 spcPct) are resolved per line
@@ -1123,9 +1152,9 @@ export function renderTextBody(
       const linePx  = lineHeight
         + (isLast && (respectEdges || !lastParagraph) ? lineSpaceAfterPx : 0);
       const topGap  = isFirst && (respectEdges || paraIdx > 0) ? lineSpaceBeforePx : 0;
-      // Preserve the signed non-bullet first-line indent in draw, wrapping and
-      // spAutoFit measurement alike. Continuation lines remain at marL.
-      let textXOffset = isFirst ? firstLineIndentPxFor(hasBullet, indentPx) : 0;
+      // Preserve the signed first-line indent in draw, wrapping and spAutoFit
+      // measurement alike. Continuation lines remain at marL.
+      let textXOffset = isFirst ? firstLineIndentPx : 0;
       let alignment = para.alignment;
       // A display equation follows its own justification; a centred paragraph
       // centres it as it does text. Right-to-left paragraphs are not measured.
@@ -1152,7 +1181,7 @@ export function renderTextBody(
         metricNaturalAscent,
         textXOffset,
         bulletLabel: isFirst ? bulletLabel : '',
-        bulletFont, bulletColor, bulletFollowsText, bulletX,
+        bulletFont, bulletColor, bulletFollowsText, markerPx, markerWidth,
         bulletImage: entryBulletImage,
         textX, textMaxW,
         alignment,
@@ -1403,7 +1432,6 @@ export function renderTextBody(
     const visCol = body.rtlCol ? numCol - 1 - colIdx : colIdx;
     const xShift = visCol * colWidthShift;
     const textX = entry.textX + xShift;
-    const bulletX = entry.bulletX + xShift;
     const textMaxW = entry.textMaxW;
 
     // Bidi: base direction from a:pPr@rtl (the parser already flips the default
@@ -1422,10 +1450,8 @@ export function renderTextBody(
       // first-line indent (textXOffset): a stop is an ABSOLUTE distance from the
       // leading text-inset edge (§21.1.2.1), so the indent moves where content
       // STARTS, not where a stop sits — omitting it would widen every gap by the
-      // indent and slide the cells past their stops. textXOffset only shifts the
-      // LTR pen (the RTL draw right-anchors and never applies it), so it joins
-      // the LTR frame only.
-      const leadingIndentPx = baseRtl ? marRPxE : marLPxE + textXOffset;
+      // indent and slide the cells past their stops.
+      const leadingIndentPx = marLPxE + textXOffset;
       const limitPx = textMaxW + marLPxE + marRPxE;
       const tabFontSeg = line.segments.find((seg) => seg.isTab) as LayoutSegment;
       ctx.font = tabFontSeg.font;
@@ -1527,64 +1553,33 @@ export function renderTextBody(
     const baseline = referenceY
       + (line.segments.find((seg) => !seg.isTab && !seg.math && !!seg.text)?.fontAlgnOffsetPx ?? 0);
 
-    // Reading-frame marker placement under an RTL base (issue #930, same class as
-    // the docx #830 / pptx #913 leading-edge mirroring). PowerPoint seats a list
-    // marker's LEADING edge — the RIGHT edge in RTL — at the line's leading
-    // (right) edge and lays the text CONTIGUOUSLY to its left, so `text right =
-    // leadingEdge − markerAdvance` (verified on the sample PDF: the "1." and "•"
-    // markers share one right edge, each text right edge = that edge minus the
-    // marker's own width). The prior code mirrored the LTR hanging gutter about
-    // the text's right edge — `+ (textX − bulletX)` = `+|indent|` — which pushed
-    // the marker |indent| PAST the leading edge into the right margin (the
-    // far-frame over-indent this fixes), most visibly for a NARROW bullet whose
-    // gap to the text then equalled the whole hanging indent.
-    //
-    // `leadingEdgeX` is the RTL reading start (= the `algn:'r'` right edge). The
-    // marker advance is reserved so the pen below right-aligns the text to
-    // `leadingEdgeX − reserve`; 0 for LTR / marker-less lines keeps them
-    // byte-identical.
-    const leadingEdgeX = textX + textMaxW;
-    const bulletBmp = bulletImage && fetchImage
-      ? rc.pictureBulletImages?.has(bulletImage.imagePath)
-        ? rc.pictureBulletImages.get(bulletImage.imagePath)
-        : peekCachedBitmapByPath(bulletImage.imagePath, fetchImage)
-      : undefined;
-    let rtlMarkerReservePx = 0;
-    if (paraNeedsBidi && baseRtl) {
-      if (bulletLabel) {
-        ctx.font = bulletFont;
-        rtlMarkerReservePx = ctx.measureText(bulletLabel).width;
-      } else if (bulletImage && bulletBmp) {
-        const h = bulletImage.sizePx;
-        rtlMarkerReservePx = bulletBmp.height > 0
-          ? h * (bulletBmp.width / bulletBmp.height)
-          : h;
-      }
-    }
-
-    const effectiveTextX = textX + textXOffset;
-    let penX: number;
-    if (hasTab) {
-      // Tab stops are absolute from the leading text-inset edge; paragraph
-      // alignment must not add a second offset (#913/#916).
-      penX = baseRtl
-        ? textX + textMaxW - rtlMarkerReservePx - lineWidth
-        : effectiveTextX;
-    } else {
-      if (alignment === 'ctr') {
-        penX = drawingMlLineX('ctr', effectiveTextX,
-          textMaxW - textXOffset, lineWidth, false, true);
-      } else if (alignment === 'r') {
-        // Reading-frame (#930): an RTL marker leads at the right edge, so the text
-        // right-aligns to `leadingEdge − markerAdvance` (contiguous with the
-        // marker). `rtlMarkerReservePx` is 0 for non-list / marker-less lines, so
-        // plain RTL paragraphs keep `leadingEdge − lineWidth` (byte-identical).
-        penX = drawingMlLineX('r', textX - rtlMarkerReservePx,
-          textMaxW, lineWidth, false, true);
-      } else {
-        penX = effectiveTextX;
-      }
-    }
+    const bulletBmp = bulletImage && fetchImage ? pictureBullet(bulletImage.imagePath, rc, fetchImage) : undefined;
+    // The text region of this line: the first-line start narrows it at the
+    // leading edge, the right one of an rtl paragraph.
+    const regionLeft = baseRtl ? textX : textX + textXOffset;
+    const regionWidth = textMaxW - textXOffset;
+    const hangingSpace = body.wrap !== 'none' && !hasTab && (alignment !== 'l' || baseRtl)
+      && !(sourceLineEnds && line.endsWithBreak)
+      ? drawingMlHangingSpace(line.segments, (seg) => seg.isTab || seg.math ? undefined : seg.text, (seg, text) => {
+          ctx.font = seg.font;
+          return measureTextAdvance(ctx, text, seg.letterSpacingPx ?? 0) + (seg.leadingLetterSpacingPx ?? 0);
+        }) : 0;
+    const contentWidth = lineWidth - hangingSpace;
+    // An rtl line that is not stretched stays at its leading, right edge.
+    const alignedRight = alignment === 'r' || (baseRtl && alignment !== 'l' && alignment !== 'ctr');
+    // Tab stops are absolute from the leading text-inset edge; paragraph
+    // alignment must not add a second offset (#913/#916).
+    const contentX = hasTab
+      ? baseRtl ? regionLeft + regionWidth - lineWidth : regionLeft
+      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth, false, true);
+    let penX = baseRtl ? contentX - hangingSpace : contentX;
+    // The marker keeps its distance to the text wherever the alignment puts it.
+    const { markerPx, markerWidth } = entry;
+    const marginPx = emuToPx(entry.para.marL, scale);
+    const markerX = baseRtl
+      ? textX + textMaxW + marginPx - markerPx - markerWidth
+        + (hasTab ? 0 : contentX + contentWidth - (regionLeft + regionWidth))
+      : textX - marginPx + markerPx + contentX - regionLeft;
 
     // Justified alignment (ECMA-376 §20.1.10.59 ST_TextAlignType): just/justLow
     // fill the column by widening inter-word + inter-CJK gaps with the
@@ -1606,7 +1601,7 @@ export function renderTextBody(
     const endsLogicalLine = isLastLine || (line.endsWithBreak ?? false);
     const drawSegs = justifyMode && !paraNeedsBidi && !hasTab
       && drawingMlLineShouldJustify(alignment, isLastLine, line.endsWithBreak ?? false)
-      ? justifyLine(line.segments, textMaxW - textXOffset, lineWidth, justifyMode, endsLogicalLine)
+      ? justifyLine(line.segments, regionWidth, contentWidth, justifyMode, endsLogicalLine)
       : null;
     const segs: (LayoutSegment & Partial<Justified>)[] = drawSegs ?? line.segments;
 
@@ -1675,14 +1670,8 @@ export function renderTextBody(
         // Preserve the aligned pen and any leading whitespace.
         if (!baseRtl) left = Math.min(left, penX);
         if (bulletLabel || bulletBmp) {
-          if (baseRtl) right = Math.max(right, leadingEdgeX);
-          else {
-            left = Math.min(left, bulletX);
-            if (bulletLabel) ctx.font = bulletFont;
-            const markerWidth = bulletLabel ? ctx.measureText(bulletLabel).width
-              : bulletImage!.sizePx * (bulletBmp!.height > 0 ? bulletBmp!.width / bulletBmp!.height : 1);
-            right = Math.max(right, bulletX + markerWidth);
-          }
+          left = Math.min(left, markerX);
+          right = Math.max(right, markerX + markerWidth);
         }
         gradientFrame = { x: left, y: referenceY - naturalOffset, w: right - left, h };
       }
@@ -1696,18 +1685,12 @@ export function renderTextBody(
       // come from buClr or a level style.
       const firstTextSegment = line.segments.find(seg => !seg.isTab && !seg.math && !!seg.text);
       ctx.fillStyle = bulletFollowsText && (firstTextSegment?.patternFill || firstTextSegment?.gradientFill)
-        ? resolveSegmentTextPaint(ctx, firstTextSegment, bulletX, baseline, scale, gradientFrame)
+        ? resolveSegmentTextPaint(ctx, firstTextSegment, markerX, baseline, scale, gradientFrame)
         : bulletColor;
-      if (paraNeedsBidi && baseRtl) {
-        const prevDir = ctx.direction;
-        ctx.direction = 'rtl';
-        // Marker RIGHT edge at the leading edge; its left edge tucks the text
-        // that the pen shifts left by `rtlMarkerReservePx` (= this width).
-        ctx.fillText(bulletLabel, leadingEdgeX - rtlMarkerReservePx, baseline);
-        ctx.direction = prevDir;
-      } else {
-        ctx.fillText(bulletLabel, bulletX, baseline);
-      }
+      const prevDir = ctx.direction;
+      if (baseRtl) ctx.direction = 'rtl';
+      ctx.fillText(bulletLabel, markerX, baseline);
+      if (baseRtl) ctx.direction = prevDir;
     }
 
     // Picture bullet (`<a:buBlip>`, ECMA-376 §21.1.2.4.2). The bitmap sits on
@@ -1723,15 +1706,8 @@ export function renderTextBody(
         // dimensions; this mirrors the PowerPoint runtime, which scales the
         // picture to the line text height while preserving its aspect ratio.
         const h = bulletImage.sizePx;
-        const w = bulletBmp.height > 0 ? h * (bulletBmp.width / bulletBmp.height) : h;
-        const imgY = baseline - h; // bottom-aligned to the baseline
-        if (paraNeedsBidi && baseRtl) {
-          // Marker RIGHT edge at the leading edge (matching the char-bullet
-          // reading-frame placement above); the text pen reserves this width.
-          ctx.drawImage(bulletBmp, leadingEdgeX - w, imgY, w, h);
-        } else {
-          ctx.drawImage(bulletBmp, bulletX, imgY, w, h);
-        }
+        // bottom-aligned to the baseline
+        ctx.drawImage(bulletBmp, markerX, baseline - h, markerWidth, h);
       }
     }
 

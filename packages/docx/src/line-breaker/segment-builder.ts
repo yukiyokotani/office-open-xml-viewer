@@ -880,6 +880,7 @@ export function finalizeBuiltSegments(
   // like one gets an opportunity beside each such character.
   const tables = environment.kinsoku?.enabled ? environment.kinsoku : DEFAULT_KINSOKU_RULES;
   const { dashLineBreaks } = compatOf(environment);
+  const breaksWords = environment.wordWrapOff === true;
   let rubyOwnedRuns: Set<number | undefined> | undefined;
   for (const segment of segs) {
     if ('text' in segment && rubyCellOf(segment)) (rubyOwnedRuns ??= new Set()).add(segment.sourceRunIndex);
@@ -898,8 +899,10 @@ export function finalizeBuiltSegments(
       const segment = segs[end++] as LayoutTextSeg;
       group.push(segment);
       hasDash ||= DASH_RE.test(segment.text);
-      if (dividesWithoutIdeograph(segment)) for (const at of [0, ...graphemeClusterOffsets(segment.text)]) {
-        if (dividesLikeIdeograph(segment, at)) (ideographLike ??= new Set()).add(length + at);
+      // WORD_WRAP_OFF_CHARACTER_BREAKS
+      const everyCharacter = breaksWords && !segment.rtl && !hasStrongRtl(segment.text) && segment.seaBreaks === undefined && !hasCJKBreakOpportunity(segment.text);
+      if (everyCharacter || dividesWithoutIdeograph(segment)) for (const at of [0, ...graphemeClusterOffsets(segment.text)]) {
+        if (everyCharacter || dividesLikeIdeograph(segment, at)) (ideographLike ??= new Set()).add(length + at);
       }
       length += segment.text.length;
     }
@@ -934,8 +937,8 @@ export function finalizeBuiltSegments(
         while (boundaries[boundaryIndex]! <= cursor) boundaryIndex++;
         const clusterEnd = boundaries[boundaryIndex]!;
         const dash = isWordLineBreakDash(codePoint) && !(codePoint === 0x2014 && dashLineBreaks === 'uax14');
-        if (dash && base !== undefined && wordDashJoinsAfter(base)) gluedSeams.add(cursor);
-        if (dash && clusterEnd < text.length) {
+        if (dash && !breaksWords && base !== undefined && wordDashJoinsAfter(base)) gluedSeams.add(cursor);
+        if (dash && !breaksWords && clusterEnd < text.length) {
           const after = text.codePointAt(clusterEnd)!;
           while (ownerEnd <= clusterEnd) ownerEnd += group[++owner]!.text.length;
           const vetoed = seamLeadForbidden(after, tables) || tables.lineEndForbidden.has(codePoint);

@@ -70,6 +70,7 @@ const COMMON = {
   // BlipEffectImageFill for every image effect fill).
   'EffectFill<fillType=image>.alpha: ts-only': 'shared TS interface',
   'EffectFill<fillType=image>.duotone: ts-only': 'shared TS interface',
+  'ChartStyleFill<fillType=image>.dpi: ts-only': 'shared TS interface',
   'MathNode<kind=sub>.sup: ts-only': 'shared TS interface',
   'MathNode<kind=sup>.sub: ts-only': 'shared TS interface',
 
@@ -191,7 +192,6 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'Document(ts DocxDocumentModel).__documentTypographySettings: missing-in-ts': 'internal channel',
     'Document(ts DocxDocumentModel).__noteLayoutSettings: missing-in-ts': 'internal channel',
     'Document(ts DocxDocumentModel).__pageBackground: missing-in-ts': 'internal channel',
-    'ShapeFill<fillType=image>.__dpi: missing-in-ts': 'internal channel',
     'Document(ts DocxDocumentModel).__pageLayoutSettings: missing-in-ts': 'internal channel',
     'Document(ts DocxDocumentModel).__pageObjects: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__eastAsianDefaultFont: missing-in-ts': 'internal channel',
@@ -199,6 +199,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'DocumentSettings(ts DocSettings).__libreOfficeLineBoxes: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__libreOfficeMsWordGridMetrics: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__libreOfficeNoExternalLeading: missing-in-ts': 'internal channel',
+    'DocumentSettings(ts DocSettings).__noLeading: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__plainFontLineBoxes: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__physicalSectionParity: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__plainTableRowPagination: missing-in-ts': 'internal channel',
