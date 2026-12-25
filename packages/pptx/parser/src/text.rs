@@ -1907,6 +1907,11 @@ pub(crate) fn parse_text_body(
 /// `sz` is in hundredths of a point (ECMA-376 §21.1.2.3.9).
 fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> MathLook {
     let properties = |n: &roxmltree::Node<'_, '_>| n.is_element() && n.tag_name().name() == "rPr";
+    let toggle = |name: &str| {
+        node.children()
+            .filter(properties)
+            .any(|rpr| matches!(attr(&rpr, name).as_deref(), Some("1" | "true")))
+    };
     MathLook {
         size: node
             .children()
@@ -1917,6 +1922,8 @@ fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> 
             .children()
             .filter(properties)
             .find_map(|rpr| child(rpr, "solidFill").and_then(|sf| parse_color_node(sf, theme))),
+        bold: toggle("b"),
+        italic: toggle("i"),
     }
 }
 

@@ -28,6 +28,11 @@ pub struct MathLook {
     /// Hex RGB as the host reader writes it. In a node, `currentColor` is the equation's colour.
     #[serde(rename = "__color", default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// From a host reader only: `m:nor` text takes bold and italic from it.
+    #[serde(skip)]
+    pub bold: bool,
+    #[serde(skip)]
+    pub italic: bool,
 }
 
 /// Properties of `m:mPr` and `m:eqArrPr`, private wire like [`MathLook`].
@@ -507,6 +512,7 @@ impl Context<'_> {
             color: looks
                 .mixed_color
                 .then(|| own.color.unwrap_or_else(|| "currentColor".to_string())),
+            ..Default::default()
         }
     }
 }
@@ -525,11 +531,23 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
             "r" => {
                 let text = run_text(child);
                 if !text.is_empty() {
+                    let nor = mchild(child, "rPr").is_some_and(|pr| on_off(pr, "nor", false));
+                    // §22.1.2.74: m:nor turns the math style off, not the host's.
+                    let style = match context.looks.filter(|_| nor).map(|l| (l.read)(child)) {
+                        Some(look) => match (look.bold, look.italic) {
+                            (true, true) => "boldItalic",
+                            (true, false) => "bold",
+                            (false, true) => "italic",
+                            (false, false) => "roman",
+                        }
+                        .to_string(),
+                        None => run_style(child),
+                    };
                     out.push(MathNode::Run {
                         text,
-                        style: run_style(child),
+                        style,
                         script: run_script(child),
-                        nor: mchild(child, "rPr").is_some_and(|pr| on_off(pr, "nor", false)),
+                        nor,
                         line_break: mchild(child, "rPr")
                             .filter(|_| context.settings.manual_breaks)
                             .and_then(line_break),
@@ -1313,7 +1331,24 @@ mod tests {
         parse_styled_omath(doc.root_element(), MathSettings::default(), &|n| MathLook {
             size: n.attribute("size").and_then(|v| v.parse().ok()),
             color: n.attribute("color").map(str::to_string),
+            bold: n.attribute("bold").is_some(),
+            italic: n.attribute("italic").is_some(),
         })
+    }
+
+    #[test]
+    fn normal_text_is_bold_and_italic_as_the_host_says() {
+        let style = |look: &str, nor: &str| {
+            let math = styled(&format!(
+                "<m:r {look}><m:rPr>{nor}</m:rPr><m:t>x</m:t></m:r>"
+            ));
+            serde_json::to_string(&math.nodes).unwrap()
+        };
+        assert!(style("", "<m:nor/>").contains(r#""style":"roman""#));
+        assert!(style(r#"bold="1""#, "<m:nor/>").contains(r#""style":"bold""#));
+        assert!(style(r#"bold="1" italic="1""#, "<m:nor/>").contains(r#""style":"boldItalic""#));
+        // Math text has its style from m:sty alone.
+        assert!(style(r#"bold="1""#, "").contains(r#""style":"italic""#));
     }
 
     #[test]
@@ -1359,7 +1394,7 @@ mod tests {
         let math = doc.root_element().last_element_child().unwrap();
         let look = MathLook {
             size: Some(12.0),
-            color: None,
+            ..Default::default()
         };
         serde_json::to_string(&parse_styled_omath(math, settings, &|_| look.clone()).nodes).unwrap()
     }

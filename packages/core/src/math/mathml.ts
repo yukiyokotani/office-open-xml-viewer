@@ -87,7 +87,7 @@ function runToMathML(node: InternalMathRun): string {
   const mvAttr = (mv ? ` mathvariant="${mv}"` : '') + look;
   // MathML collapses spaces; Word keeps every space in m:t whatever xml:space
   // says ([MS-OI29500] §22.1.2.116).
-  if (node.__nor) return `<mtext${mvAttr}>${esc(text.replaceAll(' ', '\u00A0'))}</mtext>`;
+  if (node.__nor) return `<mtext${mv ? '' : ' mathvariant="italic"'}${mvAttr}>${esc(text.replaceAll(' ', '\u00A0'))}</mtext>`;
   let out = '';
   let numBuf = '';
   const flushNum = () => {

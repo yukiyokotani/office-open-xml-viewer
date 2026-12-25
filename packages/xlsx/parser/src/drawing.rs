@@ -876,6 +876,11 @@ fn parse_custom_paths(
 /// the `a:rPr` inside `m:r`.
 fn math_look_shape(node: roxmltree::Node, theme_colors: &[String]) -> MathLook {
     let properties = |n: &roxmltree::Node| n.is_element() && n.tag_name().name() == "rPr";
+    let toggle = |name: &str| {
+        node.children()
+            .filter(properties)
+            .any(|rpr| matches!(rpr.attribute(name), Some("1" | "true")))
+    };
     MathLook {
         size: node
             .children()
@@ -887,6 +892,8 @@ fn math_look_shape(node: roxmltree::Node, theme_colors: &[String]) -> MathLook {
                 .find(|n| n.is_element() && n.tag_name().name() == "solidFill")
                 .and_then(|sf| parse_solid_fill(&sf, theme_colors))
         }),
+        bold: toggle("b"),
+        italic: toggle("i"),
     }
 }
 

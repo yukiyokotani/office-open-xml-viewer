@@ -10595,6 +10595,8 @@ fn math_run(
         crate::math::MathLook {
             size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
             color: fmt.color,
+            bold: fmt.bold == Some(true),
+            italic: fmt.italic == Some(true),
         }
     };
     // Word draws the characters of all objects at the size of the first one's
@@ -10609,7 +10611,7 @@ fn math_run(
                 "r" => own.size,
                 _ => control_size,
             },
-            color: own.color,
+            ..own
         }
     });
     if math.nodes.is_empty() {
@@ -10619,8 +10621,8 @@ fn math_run(
         Some(color) => vec![crate::math::MathNode::Group {
             items: math.nodes,
             look: crate::math::MathLook {
-                size: None,
                 color: Some(color),
+                ..Default::default()
             },
         }],
         None => math.nodes,
@@ -24885,6 +24887,14 @@ mod math_jc_tests {
         assert!(display("OMOM"));
         assert!(display(r#"<w:ins w:id="2" w:author="A">OM</w:ins>"#));
         assert!(!display(r#"<w:hyperlink w:anchor="a">OM</w:hyperlink>"#));
+    }
+
+    #[test]
+    fn normal_text_in_an_equation_takes_bold_and_italic_of_its_run() {
+        let (_, nodes) = first_math(
+            r#"<m:oMath><m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:b/><w:i/></w:rPr><m:t>if</m:t></m:r></m:oMath>"#,
+        );
+        assert!(nodes.contains(r#""style":"boldItalic""#), "{nodes}");
     }
 
     fn first_math(inner: &str) -> (f64, String) {

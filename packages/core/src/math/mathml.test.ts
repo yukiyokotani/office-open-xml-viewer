@@ -257,6 +257,10 @@ describe('mathToMathML', () => {
       .toContain('<mtext mathvariant="normal">real-x\u00A0=\u00A01</mtext>');
   });
 
+  it('sets italic normal text in italics', () => {
+    expect(wire(italic('ab', { __nor: true }))).toContain('<mtext mathvariant="italic">ab</mtext>');
+  });
+
   it('keeps the spaces of a math run', () => {
     expect(wire(italic('if x'))).toContain('<mi>f</mi><mtext>\u00A0</mtext><mi>x</mi>');
   });
