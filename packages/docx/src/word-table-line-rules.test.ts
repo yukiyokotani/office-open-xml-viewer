@@ -2,12 +2,34 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
 import type { ParagraphLayout, TableLayout } from './layout/types.js';
-import { canvas, initParser, paragraphLayouts, parse, parseBody, r } from './test-support/one-paragraph-layout.test-support.js';
+import { canvas, initParser, lineText, paragraphLayouts, parse, parseBody, r } from './test-support/one-paragraph-layout.test-support.js';
 
 // Controls of Windows Word 16.0.20625 (public specimen docx-179). Every
 // character is 10 pt wide here.
 
 beforeAll(initParser);
+
+const lines = (text: string, widthPt: number, paragraphProperties: string, compatibilityMode = 15) =>
+  paragraphLayouts(parse(r(text), { widthPt, paragraphProperties, compatibilityMode }))[0]!.lines.map(lineText);
+
+describe('WORD_JUSTIFIED_INTERWORD_COMPRESSION at a hyphen', () => {
+  const BOTH = '<w:jc w:val="both"/>';
+  const TEXT = 'a b c d built-in and more words';
+  it('judges the piece up to the hyphen where the whole word is refused', () => {
+    // "built-" passes 133 pt by 7, a quarter of 40 pt of spaces is 10.
+    expect(lines(TEXT, 133, BOTH)[0]).toBe('a b c d built-');
+    expect(lines(TEXT, 129, BOTH)[0]).toBe('a b c d ');
+  });
+  it('judges the rest against the line that ends after the hyphen', () => {
+    // 5 pt over with 15 pt left after "built-", then 8 pt over with 12 pt left.
+    expect(lines(TEXT, 155, BOTH)[0]).toBe('a b c d built-in ');
+    expect(lines(TEXT, 152, BOTH)[0]).toBe('a b c d built-');
+  });
+  it('leaves a word without a hyphen and an unjustified line alone', () => {
+    expect(lines('a b c d builtxin and more words', 152, BOTH)[0]).toBe('a b c d builtxin ');
+    expect(lines(TEXT, 133, '')[0]).toBe('a b c d ');
+  });
+});
 
 describe('wordPunctuationOnDemand on vertical lines', () => {
   // Ideographs 1 em wide; the ink of the marks fills their first half.
