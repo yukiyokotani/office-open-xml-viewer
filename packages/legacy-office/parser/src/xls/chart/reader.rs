@@ -922,7 +922,9 @@ pub(crate) fn read(
                         .data
                         .get(2..)
                         .unwrap_or_default()
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .map(|run| {
                             (
                                 u16::from_le_bytes([run[0], run[1]]),
