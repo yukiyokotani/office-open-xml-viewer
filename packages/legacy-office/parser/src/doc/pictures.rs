@@ -22,8 +22,6 @@ pub(super) struct Store<'a> {
     budget: usize,
     remaining_bytes: usize,
     occurrences: u32,
-    /// Inline picture frames that produced no picture.
-    pub omitted: crate::rejection::Deferred,
     /// The hidden `_PictureBullets` document, when the source has one.
     bullet_document: Option<super::picture_bullets::Document<'a>>,
     /// Acquired picture-bullet frames by PICF offset. Retained as source
@@ -42,7 +40,6 @@ impl<'a> Store<'a> {
             budget: 1_000_000,
             remaining_bytes: 128 * 1024 * 1024,
             occurrences: 0,
-            omitted: Default::default(),
             bullet_document: None,
             bullets: BTreeMap::new(),
         }
@@ -749,11 +746,12 @@ mod tests {
     fn pseudo_inline_placeholders_project_nothing_but_other_empty_frames_are_omitted() {
         let placeholder = fixture(&[(0x53f, 0x0001_0001)], &[]);
         let mut store = Store::new(&placeholder);
+        crate::rejection::take_best_effort();
         assert!(store
             .direct_inline(0, &mut usize::MAX.clone())
             .unwrap()
             .is_none());
-        assert!(!store.omitted.is_pending());
+        assert_eq!(crate::rejection::take_best_effort(), []);
         // An explicit false, or a BLIP-referencing frame, is not a placeholder.
         for properties in [
             &[(0x53fu16, 0x0001_0000u32)][..],
@@ -763,7 +761,7 @@ mod tests {
             let mut store = Store::new(&data);
             let result = store.direct_inline(0, &mut usize::MAX.clone());
             assert!(
-                result.is_err() || store.omitted.is_pending(),
+                result.is_err() || !crate::rejection::take_best_effort().is_empty(),
                 "{properties:x?}"
             );
             assert!(store.placeholders.is_empty());
@@ -911,13 +909,17 @@ mod tests {
         bse[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
         let data = fixture(&[(0x104, 1)], &[record(0xf007, 0x62, &bse)]);
         let mut store = Store::new(&data);
+        crate::rejection::take_best_effort();
         assert!(store
             .direct_inline(0, &mut usize::MAX.clone())
             .unwrap()
             .is_none());
         assert_eq!(
-            store.omitted.reason(),
-            Some("Word inline picture frame without a picture")
+            crate::rejection::take_best_effort(),
+            [(
+                crate::rejection::BestEffort::Skipped,
+                "Word inline picture frame without a picture"
+            )]
         );
         assert!(store
             .finish_direct_resources(&mut usize::MAX.clone())
