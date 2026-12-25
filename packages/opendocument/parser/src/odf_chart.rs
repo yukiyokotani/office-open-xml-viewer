@@ -509,6 +509,21 @@ impl Reader<'_> {
         }
     }
 
+    /// The font of a title: its own with that of its first span. It is
+    /// regular where neither names a weight, as `fo:font-weight` has no other
+    /// default; the shared model takes a title without one for a bold title
+    /// (the OOXML default).
+    fn title_font(&self, title: roxmltree::Node<'_, '_>) -> TextFont {
+        let span = title
+            .descendants()
+            .find(|n| xml::is(*n, NS_TEXT, "span"))
+            .and_then(|s| s.attribute((NS_TEXT, "style-name")))
+            .map(|name| self.font(&self.store.chain("text", Some(name))));
+        let mut font = merge_font(self.font(&self.chain(title)), span);
+        font.bold.get_or_insert(false);
+        font
+    }
+
     fn paint(&self, chain: &[&Style]) -> Paint {
         let fill_kind = get(chain, "graphic:draw:fill");
         let stroke = get(chain, "graphic:draw:stroke");
@@ -526,6 +541,7 @@ impl Reader<'_> {
             line: if stroke == Some("none") {
                 None
             } else {
+                // LibreOffice leaves out the colour of a black line.
                 get(chain, "graphic:svg:stroke-color")
                     .and_then(hex_color)
                     .map(|colour| with_opacity(colour, get(chain, "graphic:svg:stroke-opacity")))
@@ -832,8 +848,13 @@ impl Reader<'_> {
             _ => None,
         };
         // Chart area (§11.1 chart:chart style).
-        let area = self.paint(&self.chain(chart));
+        let area_chain = self.chain(chart);
+        let area = self.paint(&area_chain);
         model.chart_bg = area.fill;
+        // LibreOffice leaves out its default fill, which is white.
+        if get(&area_chain, "graphic:draw:fill").is_none() {
+            model.chart_bg.get_or_insert_with(|| "FFFFFF".into());
+        }
         model.chart_fill_hidden = area.fill_hidden.then_some(true);
         model.chart_border_color = area.line;
         model.chart_border_width_emu = area.line_width;
@@ -841,13 +862,7 @@ impl Reader<'_> {
         // Title.
         if let Some(title) = chart.children().find(|n| xml::is(*n, NS_CHART, "title")) {
             let text = Self::text(title)?;
-            let font = self.font(&self.chain(title));
-            let span_font = title
-                .descendants()
-                .find(|n| xml::is(*n, NS_TEXT, "span"))
-                .and_then(|s| s.attribute((NS_TEXT, "style-name")))
-                .map(|name| self.font(&self.store.chain("text", Some(name))));
-            let font = merge_font(font, span_font);
+            let font = self.title_font(title);
             model.title_present = true;
             model.title = Some(text);
             model.title_font_size_hpt = font.size;
@@ -1025,7 +1040,7 @@ impl Reader<'_> {
             let major_tick = tick("tick-marks-major-inner", "tick-marks-major-outer");
             let minor_tick = tick("tick-marks-minor-inner", "tick-marks-minor-outer");
             let title = match axis.children().find(|n| xml::is(*n, NS_CHART, "title")) {
-                Some(t) => Some((Self::text(t)?, self.font(&self.chain(t)))),
+                Some(t) => Some((Self::text(t)?, self.title_font(t))),
                 None => None,
             };
             let grid = |class: &str| {
@@ -1372,7 +1387,11 @@ impl Reader<'_> {
                 paint.fill.clone()
             }
             .or(Some(palette));
-            series.line_color = paint.line.clone();
+            // LibreOffice outlines a bar, a slice or an area in black unless its
+            // style says otherwise.
+            let outline = (!line_drawn && kind != "bubble" && !paint.line_hidden)
+                .then(|| "000000".to_string());
+            series.line_color = paint.line.clone().or(outline);
             series.line_width_emu = paint.line_width;
             if paint.line_hidden && line_drawn {
                 series.line_hidden = Some(true);
@@ -2135,6 +2154,32 @@ mod tests {
         let series = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3" loext:label-string="&quot;Monthly Revenue&quot;"/>"##;
         let model = plotted(r##"chart:class="chart:bar""##, "", series, "");
         assert_eq!(model.series[0].name, "Monthly Revenue");
+    }
+
+
+    /// What LibreOffice leaves out: a white chart area, a black line, a
+    /// regular title.
+    #[test]
+    fn omitted_chart_properties_take_the_defaults_of_libreoffice() {
+        let read = |properties: &str, weight: &str| {
+            let body = format!(
+                r##"<chart:chart chart:class="chart:bar" chart:style-name="c"><chart:title chart:style-name="t"><text:p>T</text:p></chart:title><chart:plot-area>{SALES}</chart:plot-area>{LOCAL}</chart:chart>"##
+            );
+            let styles = format!(
+                r##"<style:style style:name="c" style:family="chart"><style:graphic-properties {properties}/></style:style><style:style style:name="t" style:family="chart"><style:text-properties {weight}/></style:style>"##
+            );
+            read_chart_document(&chart(&body, &styles), None, None)
+                .unwrap()
+                .unwrap()
+        };
+        let model = read(r##"draw:stroke="solid""##, "");
+        assert_eq!(model.chart_bg.as_deref(), Some("FFFFFF"));
+        assert_eq!(model.chart_border_color.as_deref(), Some("000000"));
+        assert_eq!(model.title_font_bold, Some(false));
+        let model = read(r##"draw:fill="none""##, r##"fo:font-weight="bold""##);
+        assert_eq!(model.chart_bg, None);
+        assert_eq!(model.chart_border_color, None);
+        assert_eq!(model.title_font_bold, Some(true));
     }
 
     fn line_series(values: &str, local: &str) -> String {
