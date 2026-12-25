@@ -722,6 +722,7 @@ export function layoutParagraph(
   slideNumber?: number,
   rc: RenderContext = { themeMajorFont: null, themeMinorFont: null, dpr: 1 },
   firstLineIndentPx: number = 0,
+  keepTerminalSpaces: boolean = false,
 ): LayoutLine[] {
   const { input, sameStyle, breakMarks } = paragraphInputRuns(
     para, defaultFontSizePx, defaultColor, scale, defaultBold, defaultItalic, fontScale, slideNumber, rc, true, ctx,
@@ -740,6 +741,7 @@ export function layoutParagraph(
     defaultTabSize: emuToPx(para.defTabSz ?? EMU_PER_INCH, scale),
     zeroAdvanceForUnstoppedTab: para.defTabSz === 0,
     loneTabAtLeftStop: rc.loneTabAtLeftStop,
+    keepTerminalSpaces,
     tabStartPen: (lineIndex) => marLPx + (lineIndex === 0 ? firstLineIndentPx : 0),
     nonMonotoneMeasure: input.some((item) => item.type === 'text' && (item.style.letterSpacingPx ?? 0) < 0),
     eastAsianLineBreak: para.eaLnBrk !== false,

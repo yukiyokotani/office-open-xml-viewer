@@ -25,7 +25,7 @@ import {
   renderStackedText, type StackedPaintFrame, type StackedParagraphInput,
 } from '../stacked-text.js';
 import {
-  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlLineX, drawingMlLineShouldJustify,
+  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
   drawingMlBlockTop, drawingMlTextRect, type DrawingMlLineSpacing,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
@@ -767,6 +767,10 @@ export function renderTextBody(
   // lay out like plain cells in PowerPoint table cells (PowerPoint for Mac
   // control7, see useResolvedFontMetrics below), so the shape autofit
   // no-wrap shortcut is not applied there, in sizing or paint.
+  // The application whose table rows follow their own rule also counts the
+  // spaces before a line break in the line (its PDFs of centred and
+  // right-aligned paragraphs), unlike those at a wrap.
+  const sourceLineEnds = rc.tableRowHeightRule === 'fixedUnlessSlack';
   const naturalCounters = new Map<number, number>();
   const doWrap = isSpAutoFit && !paintedLineBox
     ? (baseDoWrap && naturalWidthExceedsBbox(ctx, body, bw, lPad, rPad, scale, rc, slideNumber,
@@ -882,7 +886,8 @@ export function renderTextBody(
     // A signed first-line indent changes ONLY the first line's wrap budget
     // (continuation lines keep the full width), in lockstep with the draw-side
     // `textXOffset` (§below) and the naturalWidthExceedsBbox measurement.
-    const lines = tableParagraphLayout(tableLayouts, callLayouts, ctx, para, maxW, paraDefaultFontSizePx, paraDefaultColor, scale, marLPx, bodyDefaultBold, bodyDefaultItalic, fontScale, slideNumber, rc, firstLineIndentPx);
+    const lines = tableParagraphLayout(tableLayouts, callLayouts, ctx, para, maxW, paraDefaultFontSizePx, paraDefaultColor, scale, marLPx, bodyDefaultBold, bodyDefaultItalic, fontScale, slideNumber, rc, firstLineIndentPx,
+      !sourceLineEnds && body.wrap === 'none' && para.alignment !== 'l');
 
     // spaceBefore/After are in hundredths of a point → convert to canvas px.
     // Percentage forms (ECMA-376 §21.1.2.3.11 spcPct) are resolved per line
@@ -1535,20 +1540,27 @@ export function renderTextBody(
     // leading edge, the right one of an rtl paragraph.
     const regionLeft = baseRtl ? textX : textX + textXOffset;
     const regionWidth = textMaxW - textXOffset;
+    const hangingSpace = body.wrap !== 'none' && !hasTab && (alignment !== 'l' || baseRtl)
+      && !(sourceLineEnds && line.endsWithBreak)
+      ? drawingMlHangingSpace(line.segments, (seg) => seg.isTab || seg.math ? undefined : seg.text, (seg, text) => {
+          ctx.font = seg.font;
+          return measureTextAdvance(ctx, text, seg.letterSpacingPx ?? 0) + (seg.leadingLetterSpacingPx ?? 0);
+        }) : 0;
+    const contentWidth = lineWidth - hangingSpace;
     // An rtl line that is not stretched stays at its leading, right edge.
     const alignedRight = alignment === 'r' || (baseRtl && alignment !== 'l' && alignment !== 'ctr');
     // Tab stops are absolute from the leading text-inset edge; paragraph
     // alignment must not add a second offset (#913/#916).
     const contentX = hasTab
       ? baseRtl ? regionLeft + regionWidth - lineWidth : regionLeft
-      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, lineWidth, false, true);
-    let penX = contentX;
+      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth, false, true);
+    let penX = baseRtl ? contentX - hangingSpace : contentX;
     // The marker keeps its distance to the text wherever the alignment puts it.
     const { markerPx, markerWidth } = entry;
     const marginPx = emuToPx(entry.para.marL, scale);
     const markerX = baseRtl
       ? textX + textMaxW + marginPx - markerPx - markerWidth
-        + (hasTab ? 0 : contentX + lineWidth - (regionLeft + regionWidth))
+        + (hasTab ? 0 : contentX + contentWidth - (regionLeft + regionWidth))
       : textX - marginPx + markerPx + contentX - regionLeft;
 
     // Justified alignment (ECMA-376 §20.1.10.59 ST_TextAlignType): just/justLow
@@ -1571,7 +1583,7 @@ export function renderTextBody(
     const endsLogicalLine = isLastLine || (line.endsWithBreak ?? false);
     const drawSegs = justifyMode && !paraNeedsBidi && !hasTab
       && drawingMlLineShouldJustify(alignment, isLastLine, line.endsWithBreak ?? false)
-      ? justifyLine(line.segments, regionWidth, lineWidth, justifyMode, endsLogicalLine)
+      ? justifyLine(line.segments, regionWidth, contentWidth, justifyMode, endsLogicalLine)
       : null;
     const segs: (LayoutSegment & Partial<Justified>)[] = drawSegs ?? line.segments;
 

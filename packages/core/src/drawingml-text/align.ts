@@ -43,6 +43,30 @@ export function drawingMlFirstLine(
   };
 }
 
+/**
+ * Advance of the U+0020 spaces that end a line, which hang past its edge in a
+ * wrapping body: they take no part in centring, right alignment or
+ * justification (PowerPoint's and Excel's PDFs, at a wrap, before `a:br` and
+ * at the paragraph end; no-break spaces, and every space of a `wrap="none"`
+ * body, do take part). `textOf` gives undefined for a tab or an object.
+ */
+export function drawingMlHangingSpace<S>(
+  segments: readonly S[], textOf: (segment: S) => string | undefined, advance: (segment: S, text: string) => number,
+): number {
+  let width = 0;
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const text = textOf(segments[i]);
+    if (text === undefined) break;
+    let end = text.length;
+    while (end > 0 && text[end - 1] === ' ') end--;
+    if (end < text.length) {
+      width += advance(segments[i], text) - (end > 0 ? advance(segments[i], text.slice(0, end)) : 0);
+    }
+    if (end > 0) break;
+  }
+  return width;
+}
+
 /** `just`/`justLow` leave the final or manually terminated line ragged. */
 export function drawingMlLineShouldJustify(
   alignment: string | undefined,

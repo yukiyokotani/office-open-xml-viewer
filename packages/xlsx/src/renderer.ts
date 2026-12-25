@@ -5,7 +5,7 @@ import { cellXfAt, effectiveCellStyleIndex } from './internal/cell-style.js';
 import type { CjkLang } from '@silurus/ooxml-core';
 import {
   breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight,
-  drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlLineX, paintDrawingMlLine,
+  drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlHangingSpace, drawingMlLineX, paintDrawingMlLine,
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
@@ -4197,6 +4197,7 @@ export function drawShapeText(
     const broken = breakDrawingMlText(input, {
       maxWidth: wrap ? paraW : Infinity,
       firstLineIndent,
+      keepTerminalSpaces: !wrap && (align === 'ctr' || align === 'r'),
       measureText(text, style) {
         ctx.font = style.font;
         if (!eaVertUpright) return ctx.measureText(text).width;
@@ -4425,7 +4426,13 @@ export function drawShapeText(
     // (marL, plus first-line indent on the first line), and alignment happens
     // within the line's available width (paraW). ECMA-376 §21.1.2.2.7.
     const base = padLeft + line.leftInset;
-    const x = drawingMlLineX(line.align, base, line.availW, totalW);
+    const hangingSpace = wrap && (line.align === 'ctr' || line.align === 'r')
+      && !line.segs.some((seg) => seg.kind === 'tab')
+      ? drawingMlHangingSpace(line.segs, (seg) => seg.kind === 'text' ? seg.text : undefined, (seg, text) => {
+          ctx.font = (seg as Extract<Seg, { kind: 'text' }>).font;
+          return ctx.measureText(text).width;
+        }) : 0;
+    const x = drawingMlLineX(line.align, base, line.availW, totalW - hangingSpace);
     const paintSegments = line.segs.map((seg) => ({ type: 'object' as const, style: seg, width: seg.w }));
 
     if (line.hasMath) {

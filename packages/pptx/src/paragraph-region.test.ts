@@ -84,3 +84,29 @@ describe('first line of a list paragraph (a:pPr marL and indent, §21.1.2.2.7)',
     expect(xs(paint({ ...rtl, marL: 40, indent: -40, bullet: char }))).toEqual([['*', 190], ['abc', 130]]);
   });
 });
+
+describe('spaces that end an aligned line', () => {
+  it('hang past the edge at a wrap, before a line break and at the paragraph end', () => {
+    const text = [{ text: 'aaaa bbbb   cccccccccccc  ' }, { type: 'break' }, { text: 'dd   ' }];
+    expect(xs(paint({ text, alignment: 'ctr' }))).toEqual([['aaaa bbbb', 55], ['cccccccccccc', 40], ['dd', 90]]);
+    expect(xs(paint({ text, alignment: 'r' }))).toEqual([['aaaa bbbb', 110], ['cccccccccccc', 80], ['dd', 180]]);
+  });
+
+  it('leave the last glyph of a justified line on the edge', () => {
+    const line = paint({ text: 'aaaa bbbb cccccc dddddddddd', alignment: 'just' }).filter(({ y }, _, all) => y === all[0].y);
+    const last = line.at(-1)!;
+    expect(last.x + last.text.trimEnd().length * 10).toBe(BOX);
+  });
+
+  it('count when they are no-break spaces, or the body does not wrap', () => {
+    expect(xs(paint({ text: 'ab\u00a0\u00a0', alignment: 'r' }))[0][1]).toBe(160);
+    expect(xs(paint({ text: 'ab  ', alignment: 'r' }, { wrap: 'none' }))).toEqual([['ab', 160]]);
+    expect(xs(paint({ text: 'ab  ', alignment: 'ctr' }, { wrap: 'none' }))).toEqual([['ab', 80]]);
+  });
+
+  it('count before a line break in a source with its own row rule', () => {
+    const text = [{ text: 'ab  ' }, { type: 'break' }, { text: 'cd' }];
+    expect(xs(paint({ text, alignment: 'r' }, {}, { tableRowHeightRule: 'fixedUnlessSlack' })))
+      .toEqual([['ab', 160], ['cd', 180]]);
+  });
+});
