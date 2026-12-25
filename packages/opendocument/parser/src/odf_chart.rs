@@ -1027,7 +1027,17 @@ impl Reader<'_> {
             let font = self.font(&chain);
             let paint = self.paint(&chain);
             let visible = prop("visible") != Some("false");
-            let labels = prop("display-label") != Some("false");
+            // §20.5 chart:axis-label-position: outside the coordinate system
+            // at its start or its end instead of beside the axis line.
+            let label_position = if prop("display-label") == Some("false") {
+                Some("none".to_string())
+            } else {
+                match prop("axis-label-position") {
+                    Some("outside-start") => Some("low".into()),
+                    Some("outside-end") => Some("high".into()),
+                    _ => None,
+                }
+            };
             let tick = |inner: &str, outer: &str| -> String {
                 match (prop(inner) == Some("true"), prop(outer) == Some("true")) {
                     (true, true) => "cross",
@@ -1091,9 +1101,7 @@ impl Reader<'_> {
                     model.cat_axis_line_width_emu = paint.line_width;
                     model.cat_axis_major_tick_mark = major_tick;
                     model.cat_axis_minor_tick_mark = Some(minor_tick);
-                    if !labels {
-                        model.cat_axis_tick_label_pos = Some("none".into());
-                    }
+                    model.cat_axis_tick_label_pos = label_position;
                     model.cat_axis_font_size_hpt = font.size;
                     model.cat_axis_font_bold = font.bold;
                     model.cat_axis_font_italic = font.italic;
@@ -1141,9 +1149,7 @@ impl Reader<'_> {
                     model.val_axis_line_width_emu = paint.line_width;
                     model.val_axis_major_tick_mark = major_tick;
                     model.val_axis_minor_tick_mark = Some(minor_tick);
-                    if !labels {
-                        model.val_axis_tick_label_pos = Some("none".into());
-                    }
+                    model.val_axis_tick_label_pos = label_position;
                     model.val_axis_font_size_hpt = font.size;
                     model.val_axis_font_bold = font.bold;
                     model.val_axis_font_italic = font.italic;
@@ -1205,7 +1211,7 @@ impl Reader<'_> {
                         "__formatLocales": format_locales,
                         "orientation": (prop("reverse-direction") == Some("true")).then_some("maxMin"),
                         "logBase": (prop("logarithmic") == Some("true")).then_some(10.0),
-                        "tickLabelPos": (!labels).then_some("none"),
+                        "tickLabelPos": label_position,
                     });
                     model.secondary_val_axis = serde_json::from_value(value).ok();
                 }
@@ -2180,6 +2186,23 @@ mod tests {
         assert_eq!(model.chart_bg, None);
         assert_eq!(model.chart_border_color, None);
         assert_eq!(model.title_font_bold, Some(true));
+    }
+
+
+    #[test]
+    fn axis_labels_stand_outside_the_plot_where_asked() {
+        let styles = r##"<style:style style:name="s" style:family="chart"><style:chart-properties chart:axis-label-position="outside-start"/></style:style><style:style style:name="e" style:family="chart"><style:chart-properties chart:axis-label-position="outside-end"/></style:style>"##;
+        let axes = r##"<chart:axis chart:dimension="x" chart:style-name="s"/><chart:axis chart:dimension="y" chart:style-name="e"/><chart:axis chart:dimension="y" chart:style-name="s"/>"##;
+        let model = plotted(
+            r##"chart:class="chart:bar""##,
+            "",
+            &format!("{axes}{SALES}"),
+            styles,
+        );
+        assert_eq!(model.cat_axis_tick_label_pos.as_deref(), Some("low"));
+        assert_eq!(model.val_axis_tick_label_pos.as_deref(), Some("high"));
+        let second = model.secondary_val_axis.unwrap();
+        assert_eq!(second.tick_label_pos.as_deref(), Some("low"));
     }
 
     fn line_series(values: &str, local: &str) -> String {
