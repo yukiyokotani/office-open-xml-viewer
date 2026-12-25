@@ -160,7 +160,8 @@ export function naturalWidthExceedsBbox(
       const letterSpacingPx = item.style.letterSpacingPx ?? 0;
       lineW += measureTextAdvance(ctx, item.text, letterSpacingPx);
       // As in layoutParagraph's fit.
-      if (!withinRun || previous?.sourceRunId === item.style.sourceRunId) lineW += letterSpacingPx;
+      if (!withinRun) lineW += Math.min(0, letterSpacingPx) + Math.max(0, previous?.letterSpacingPx ?? 0);
+      else if (previous?.sourceRunId === item.style.sourceRunId) lineW += letterSpacingPx;
       previous = item.style;
       if (lineW > textMaxW) return true;
     }
@@ -733,9 +734,10 @@ export function layoutParagraph(
     para, defaultFontSizePx, defaultColor, scale, defaultBold, defaultItalic, fontScale, slideNumber, rc, true, ctx,
   );
   // rPr@spc follows every glyph with its own run's value, at the end of a run
-  // and of a line as well, and the line must fit with it: between the widths
-  // without and with it, a positive one wraps and a negative one does not
-  // (PowerPoint's PDFs).
+  // and of a line as well, and PowerPoint fits the line with it, positive or
+  // negative (its PDFs). The fit here deliberately leaves out a positive one
+  // after the last glyph: host fonts are often a fraction wider than the
+  // authored one, and a title that just fits would break inside a word.
   // The application whose table rows follow their own rule spaces only between
   // the characters of one run.
   const withinRun = rc.tableRowHeightRule === 'fixedUnlessSlack';
@@ -745,11 +747,11 @@ export function layoutParagraph(
     measureText(text, style) {
       ctx.font = style.font;
       const spacing = style.letterSpacingPx ?? 0;
-      return measureDrawingMlAdvance(ctx, text, spacing) + (withinRun || !text ? 0 : spacing);
+      return measureDrawingMlAdvance(ctx, text, spacing) + (withinRun || !text ? 0 : Math.min(0, spacing));
     },
     sameStyle,
-    boundaryAdvance: withinRun ? (left, right) => left.sourceRunId === right.sourceRunId
-      ? right.letterSpacingPx ?? 0 : 0 : undefined,
+    boundaryAdvance: (left, right) => !withinRun ? Math.max(0, left.letterSpacingPx ?? 0)
+      : left.sourceRunId === right.sourceRunId ? right.letterSpacingPx ?? 0 : 0,
     tabStops: paragraphTabStops(para, scale, rc),
     defaultTabSize: emuToPx(para.defTabSz ?? EMU_PER_INCH, scale),
     zeroAdvanceForUnstoppedTab: para.defTabSz === 0,

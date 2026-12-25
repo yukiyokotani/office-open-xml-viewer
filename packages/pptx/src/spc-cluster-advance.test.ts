@@ -165,22 +165,34 @@ describe('pptx rPr@spc uses Canvas shaping-cluster advances', () => {
     expect(cjk.x).toBeCloseTo(latin.x + gap, 6);
   });
 
-  // PowerPoint's PDF of boxes between the two widths, spc 6 and -1.5 pt.
-  it('fits a line with the spacing after its last glyph', () => {
-    const lines = (width: number, spacing = -4, rc = RC) => {
+  describe('line fit', () => {
+    const lines = (width: number, runs: TextRunData[], rc = RC) => {
       const { ctx, fills } = mockCtx();
-      renderTextBody(ctx, { ...body([run('ABCD', spacing, '000000')]), wrap: 'square' },
+      renderTextBody(ctx, { ...body(runs), wrap: 'square' },
         0, 0, width, 100, SCALE, null, 0, false, false, '#000000', undefined, rc);
       return fills.map((call) => call.text);
     };
+
     // Four 10 px glyphs: 28 px of glyphs, 24 px with the spacing after the last.
-    expect(lines(25)).toEqual(['ABCD']);
-    expect(lines(23)).not.toEqual(['ABCD']);
-    // 52 px of glyphs, 56 px with it.
-    expect(lines(57, 4)).toEqual(['ABCD']);
-    expect(lines(54, 4)).toEqual(['ABC', 'D']);
-    expect(lines(54, 4, { ...RC, tableRowHeightRule: 'fixedUnlessSlack' })).toEqual(['ABCD']);
-    expect(lines(25, -4, { ...RC, tableRowHeightRule: 'fixedUnlessSlack' })).not.toEqual(['ABCD']);
+    it('counts negative spacing after the last glyph', () => {
+      const word = [run('ABCD', -4, '000000')];
+      expect(lines(25, word)).toEqual(['ABCD']);
+      expect(lines(23, word)).not.toEqual(['ABCD']);
+      expect(lines(25, word, { ...RC, tableRowHeightRule: 'fixedUnlessSlack' })).not.toEqual(['ABCD']);
+    });
+
+    // 52 px of glyphs, 56 px with the spacing after the last.
+    it('keeps a lone word that just fits without its positive trailing spacing', () => {
+      const word = [run('ABCD', 4, '000000')];
+      expect(lines(53, word)).toEqual(['ABCD']);
+      expect(lines(51, word)).toEqual(['ABC', 'D']);
+    });
+
+    it('counts positive spacing between two runs', () => {
+      const word = [run('AB', 4, '000000'), run('CD', 4, 'FF0000')];
+      expect(lines(53, word)).toEqual(['AB', 'CD']);
+      expect(lines(51, word)).toEqual(['AB', 'C', 'D']);
+    });
   });
 
   it('keeps an EA-font spacing seam between visually reordered RTL segments', () => {
