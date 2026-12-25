@@ -9,8 +9,9 @@
 //! which keeps it independent of how each host document declares the math prefix
 //! (e.g. PowerPoint wraps `m:oMathPara` in `a14:m` / `mc:AlternateContent`).
 
-use roxmltree::Node;
+use roxmltree::{Node, NodeId};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::depth::DepthGuard;
 use crate::xml_node::child as mchild;
@@ -353,6 +354,58 @@ impl MathSettings {
             _ => "",
         }
     }
+}
+
+/// The equations of an `a:p` that stand alone on their line, those PowerPoint
+/// and Excel draw as displays; beside text even one in an `m:oMathPara` is
+/// drawn like a bare `m:oMath`. A line ends at an `a:br` and between the equations of one
+/// `m:oMathPara`. Any character is text, a space or a tab too; an empty run is
+/// none. Measured in the PDFs of both.
+pub fn display_equations(paragraph: Node) -> HashSet<NodeId> {
+    #[derive(Default)]
+    struct Line {
+        text: bool,
+        equations: Vec<NodeId>,
+        displays: HashSet<NodeId>,
+    }
+    impl Line {
+        fn end(&mut self) {
+            if !std::mem::take(&mut self.text) {
+                self.displays.extend(self.equations.drain(..));
+            }
+            self.equations.clear();
+        }
+    }
+    fn walk(node: Node, line: &mut Line) {
+        match node.tag_name().name() {
+            "oMath" => line.equations.push(node.id()),
+            "oMathPara" => {
+                let equations = node.children().filter(|n| n.tag_name().name() == "oMath");
+                for (i, om) in equations.enumerate() {
+                    if i > 0 {
+                        line.end();
+                    }
+                    line.equations.push(om.id());
+                }
+            }
+            "br" => line.end(),
+            "r" | "fld" => {
+                line.text |= mchild(node, "t")
+                    .and_then(|t| t.text())
+                    .is_some_and(|t| !t.is_empty())
+            }
+            "p" | "m" | "AlternateContent" | "Choice" => {
+                for c in node.children().filter(|n| n.is_element()) {
+                    walk(c, line);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut line = Line::default();
+    walk(paragraph, &mut line);
+    line.end();
+    line.displays
 }
 
 /// Whether a `w:p` holds nothing but the bare `m:oMath`, or several side by
