@@ -957,6 +957,36 @@ fn charts_take_the_workbook_date_system() {
     assert!(workbook.sheets[0].worksheet.charts[0].chart.date1904);
 }
 
+/// The members of a group stack in document order at the place of the group,
+/// so a text box after a chart lies on the chart.
+#[test]
+fn the_members_of_a_group_keep_their_order() {
+    let chart_content = format!(
+        r#"<office:document-content {NS} office:version="1.3"><office:body><office:chart><chart:chart chart:class="chart:line"/></office:chart></office:body></office:document-content>"#
+    );
+    let place = r#"svg:x="0cm" svg:y="0cm" svg:width="4cm" svg:height="3cm""#;
+    let body = content(
+        "",
+        &format!(
+            r#"<table:table table:name="S"><table:shapes><draw:rect draw:z-index="1" {place}/><draw:g draw:z-index="0"><draw:frame {place}><draw:object xlink:href="./Object 1"/></draw:frame><draw:rect {place}/></draw:g></table:shapes><table:table-row><table:table-cell/></table:table-row></table:table>"#
+        ),
+    );
+    let styles = styles("");
+    let workbook = read_files(&[
+        ("content.xml", body.as_bytes()),
+        ("styles.xml", styles.as_bytes()),
+        ("Object 1/content.xml", chart_content.as_bytes()),
+    ])
+    .unwrap();
+    let sheet = &workbook.sheets[0].worksheet;
+    let (above, member) = (
+        sheet.shape_groups[0].shapes[0].z_order,
+        sheet.shape_groups[1].shapes[0].z_order,
+    );
+    let chart = sheet.charts[0].z_order;
+    assert!(chart < member && member < above, "{chart} {member} {above}");
+}
+
 #[test]
 fn attribute_strings_keep_the_formatting_of_matching_paragraphs() {
     let body = content(
