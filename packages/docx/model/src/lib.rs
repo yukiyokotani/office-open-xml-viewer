@@ -1538,6 +1538,14 @@ pub struct DocParagraph {
     /// measured successor. Never serialized.
     #[serde(skip)]
     pub mark_spec_vanish: bool,
+    /// Parser-private: the number of leading runs that are the heading, where
+    /// a style separator (§17.3.2.36) runs text of another paragraph into it.
+    #[serde(
+        rename = "__headingRuns",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub heading_runs: Option<usize>,
     /// ECMA-376 §17.13.6.2 `<w:bookmarkStart w:name>` — the names of every
     /// bookmark that STARTS within (or at the head of) this paragraph, in
     /// document order. A `<w:hyperlink w:anchor="X">` (§17.16.23) jumps to the

@@ -7180,30 +7180,37 @@ impl BodyParseCursor {
         match block_name {
             "p" => {
                 let starts_in_field = self.field.top().is_some();
-                let mut result = parse_paragraph_with_diagnostics(
-                    child,
-                    style_map,
-                    num_map,
-                    media_map,
-                    chart_map,
-                    rel_map,
-                    theme,
-                    None,
-                    &mut self.field,
-                    &mut child_diagnostics,
-                    // Headers, footers and notes are unmeasured for the
-                    // auto-fill composite; only the main body paints it.
-                    matches!(
-                        self.flow,
-                        StoryFlow::MainBody {
-                            white_paper: true,
-                            ..
-                        }
-                    ),
-                    // Frame cancellation was measured on main-body
-                    // paragraphs only (#2618 / #2626 C5, C9).
-                    matches!(self.flow, StoryFlow::MainBody { .. }),
-                );
+                let mut parse = |paragraph| {
+                    parse_paragraph_with_diagnostics(
+                        paragraph,
+                        style_map,
+                        num_map,
+                        media_map,
+                        chart_map,
+                        rel_map,
+                        theme,
+                        None,
+                        &mut self.field,
+                        &mut child_diagnostics,
+                        // Headers, footers and notes are unmeasured for the
+                        // auto-fill composite; only the main body paints it.
+                        matches!(
+                            self.flow,
+                            StoryFlow::MainBody {
+                                white_paper: true,
+                                ..
+                            }
+                        ),
+                        // Frame cancellation was measured on main-body
+                        // paragraphs only (#2618 / #2626 C5, C9).
+                        matches!(self.flow, StoryFlow::MainBody { .. }),
+                    )
+                };
+                let mut result = parse(child);
+                // The body blocks put the paragraph after a style separator here.
+                if let Some(rest) = child_w(child, "p") {
+                    result = join_separated_paragraph(result, parse(rest));
+                }
                 // Only breaks authored in this paragraph end lines, before
                 // REF synthesis copies a bookmarked break into a field result.
                 // Unmeasured containers keep the ignored break: a framed
@@ -9926,6 +9933,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         complex_field_boundaries,
         measured_text: false,
         break_line_spaces: false,
+        heading_runs: None,
         bookmarks,
         comment_marks,
         shading: base_para.shading.clone(),
@@ -10010,6 +10018,49 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
             )
             .map(Box::new),
         paragraph_typography_acquisition: base_para.paragraph_typography.clone(),
+    }
+}
+
+/// The paragraph a style separator (§17.3.2.36) makes of two. The
+/// specification only says that the mark does not end the first one for
+/// display; which properties the one paragraph has is
+/// `word-style-separator-paragraph` in the renderer compatibility inventory.
+fn join_separated_paragraph(mut head: DocParagraph, rest: DocParagraph) -> DocParagraph {
+    let runs = head.runs.len();
+    if !(head.run_revisions.is_empty() && rest.run_revisions.is_empty()) {
+        head.run_revisions.resize(runs, None);
+        head.run_revisions.extend(rest.run_revisions);
+        head.run_revisions.resize(runs + rest.runs.len(), None);
+    }
+    head.heading_runs = head.outline_level.map(|_| runs);
+    head.runs.extend(rest.runs);
+    head.complex_field_boundaries
+        .extend(rest.complex_field_boundaries.into_iter().map(|boundary| {
+            ComplexFieldBoundaryWire {
+                run_index: boundary.run_index + runs,
+                ..boundary
+            }
+        }));
+    head.comment_marks
+        .extend(rest.comment_marks.into_iter().map(|mark| DocxCommentMark {
+            run_index: mark.run_index + runs as u32,
+            ..mark
+        }));
+    head.bookmarks.extend(rest.bookmarks);
+    DocParagraph {
+        line_spacing: rest.line_spacing,
+        space_after: rest.space_after,
+        after_autospacing: rest.after_autospacing,
+        keep_next: rest.keep_next,
+        mark_vanish: rest.mark_vanish,
+        mark_spec_vanish: rest.mark_spec_vanish,
+        default_font_size: rest.default_font_size,
+        default_font_family: rest.default_font_family,
+        default_font_family_east_asia: rest.default_font_family_east_asia,
+        paragraph_mark_font_facts: rest.paragraph_mark_font_facts,
+        top_line_punct_source_excluded: head.top_line_punct_source_excluded
+            || (head.top_line_punct && rest.top_line_punct_source_excluded),
+        ..head
     }
 }
 

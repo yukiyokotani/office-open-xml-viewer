@@ -1170,3 +1170,15 @@ export const WORD_ANCHOR_AFTER_TERMINAL_PAGE_BREAK = defineCompatibilityRule({
   },
   description: 'ECMA-376 §17.3.3.1 starts the next page at a page break and does not say where the anchors of floating objects stand that follow the last break of a paragraph with nothing else behind it. Word keeps the paragraph mark on the page of such a break (§17.3.1.27, Part 4 §14.8.3.38 splitPgBreakAndParaMark), and the objects with it: they are drawn on the page before the break. Evidence: Word PDF exports of 5 documents in modes 14 and 15 with text boxes or pictures behind the break. An inline object or text behind the break takes the objects to the next page with it. With splitPgBreakAndParaMark the mark and, unmeasured, the objects stand on the next page.',
 });
+
+export const WORD_STYLE_SEPARATOR_PARAGRAPH = defineCompatibilityRule({
+  id: 'word-style-separator-paragraph',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'style-separator-paragraph',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.3.2.36 says that a paragraph mark with w:specVanish never ends its paragraph for display; it does not say which properties the resulting paragraph has. In Word it takes the indents, the space before, the tabs, the number, the outline level and, unmeasured, the alignment and borders of the first paragraph, and the line spacing, the space after and the keep with next of the second. Evidence: Word PDF exports of 2 documents with 131 style separators (a run-in heading and its text): a second paragraph with 12pt before leaves no such space; 2pt after and an automatic multiple of 1.15 of the second hold, not the values of the first. The heading in an outline is the text of the first paragraph. Joined are neighbouring paragraphs of the main text; a paragraph with section properties or a deleted mark, and table cells, headers, footers and notes, keep their blocks.',
+});

@@ -137,6 +137,13 @@ describe('documentOutline (#2355)', () => {
     ]);
   });
 
+  it('leaves out the text that follows a style separator', () => {
+    const { layout, source } = layOut([
+      para([textRun('Term.'), textRun(' The term is long.')], { outlineLevel: 1, __headingRuns: 1 } as Partial<DocParagraph>),
+    ]);
+    expect(documentOutline(source, layout).map(({ text }) => text)).toEqual(['Term.']);
+  });
+
   it('leaves out a list label that is a run of the heading, as in OpenDocument text', () => {
     const label = (text: string) => textRun(text, { __listLabel: 'start' } as object);
     const { layout, source } = layOut([

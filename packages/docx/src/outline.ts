@@ -76,8 +76,10 @@ function collectHeadings(source: LayoutSourceStore): readonly OutlineHeading[] {
       const path = [...prefix, index];
       if (block.type === 'paragraph') {
         const piece = Object.freeze({ story: 'body', storyInstance: 'body', path: Object.freeze(path) }) as SourceRef;
+        // Text after a style separator (§17.3.2.36) is not part of the heading.
+        const { __headingRuns: headingRuns } = block as { __headingRuns?: number };
         if (block.continuesParagraph === true && open) {
-          open.texts.push(paragraphText(block.runs));
+          if (headingRuns === undefined) open.texts.push(paragraphText(block.runs));
           open.pieces.push(piece);
           return;
         }
@@ -85,7 +87,7 @@ function collectHeadings(source: LayoutSourceStore): readonly OutlineHeading[] {
         open = {
           level: block.outlineLevel,
           ...(block.paragraphId !== undefined ? { paragraphId: block.paragraphId } : {}),
-          texts: [paragraphText(block.runs)],
+          texts: [paragraphText(block.runs.slice(0, headingRuns))],
           pieces: [piece],
         };
       } else if (block.type === 'table') {

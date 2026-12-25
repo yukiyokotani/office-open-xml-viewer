@@ -283,8 +283,11 @@ fn render_paragraph(p: &DocParagraph, out: &mut MarkdownWriter) {
     } else {
         TextContext::Inline
     };
-    let trimmed = render_runs(&p.runs, &p.run_revisions, context);
-    if trimmed.is_empty() {
+    // Text after a style separator (§17.3.2.36) is not part of the heading.
+    let end = p.heading_runs.unwrap_or(p.runs.len()).min(p.runs.len());
+    let (heading, rest) = p.runs.split_at(end);
+    let trimmed = render_runs(heading, &p.run_revisions, context);
+    if trimmed.is_empty() && rest.is_empty() {
         out.push('\n');
         return;
     }
@@ -294,6 +297,11 @@ fn render_paragraph(p: &DocParagraph, out: &mut MarkdownWriter) {
     if let Some(level) = p.outline_level {
         let hashes = "#".repeat(((level as usize) + 1).min(6));
         let _ = writeln!(out, "{} {}\n", hashes, trimmed);
+        if !rest.is_empty() {
+            let revisions = p.run_revisions.get(end..).unwrap_or_default();
+            let text = render_runs(rest, revisions, TextContext::Inline);
+            let _ = writeln!(out, "{}\n", text);
+        }
         return;
     }
 
