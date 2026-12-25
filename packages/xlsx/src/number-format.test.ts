@@ -828,3 +828,14 @@ describe('date serial range (#1710)', () => {
 it('keeps authored unknown bracket modifiers from changing number separators', () => {
   expect(formatCellValue(numCell(1.5), styles('[numlocale=de-DE]0.00'))).toBe('1.50');
 });
+
+// Excel reports the code `_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)` for a cell
+// of format 41 in a file without a numFmt; 43 is the same with decimals.
+it('formats built-ins 41 and 43 without a code as accounting, not as General', () => {
+  const shown = (id: number, n: number) => formatCellValueWithColor(numCell(n), builtinStyles(id));
+  expect([12345, -12345, 0].map((n) => shown(41, n).text)).toEqual(['  12,345 ', '  (12,345)', '  - ']);
+  expect([1234.5, -1234.5, 0].map((n) => shown(43, n).text)).toEqual(['  1,234.50 ', '  (1,234.50)', '  -   ']);
+  expect(shown(41, 1).general).toBeUndefined();
+  const text: Cell = { ...numCell(0), value: { type: 'text', text: 'a' } };
+  expect(formatCellValueWithColor(text, builtinStyles(41))).toEqual({ text: 'a', pads: { start: '(', end: ')' } });
+});
