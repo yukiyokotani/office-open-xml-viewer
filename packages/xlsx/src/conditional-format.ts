@@ -13,6 +13,13 @@ import { getWorksheetPolicy } from './worksheet-policy-context.js';
 // ────────────────────────────────────────────────────────────────
 // Conditional formatting
 // ────────────────────────────────────────────────────────────────
+/** `showValue="0"` of a data bar or icon set (ECMA-376 §18.3.1.28, §18.3.1.49),
+ *  which the parser sends beside the public rule: the bar or the icon stands
+ *  alone in the cell. */
+interface HiddenValueRule {
+  hideValue?: boolean;
+}
+
 export interface CompiledCfRule {
   rule: CfRule;
   sqref: WorksheetCellRange[];
@@ -586,7 +593,7 @@ export function evaluateCf(
       const thresholds = entry.iconThresholds;
       if (!thresholds?.length) continue;
       matched = true;
-      result.hideValue ||= rule.hideValue;
+      result.hideValue ||= (rule as HiddenValueRule).hideValue;
       const n = thresholds.length;
       let iconIdx = 0;
       for (let i = 1; i < n; i++) {
@@ -620,7 +627,7 @@ export function evaluateCf(
       const barMax = entry.barMax;
       if (barMin == null || barMax == null) continue;
       matched = true;
-      result.hideValue ||= rule.hideValue;
+      result.hideValue ||= (rule as HiddenValueRule).hideValue;
       if (!result.dataBar) {
         const range = barMax - barMin;
         const ratio = range === 0 ? 0 : Math.max(0, Math.min(1, (numVal - barMin) / range));
