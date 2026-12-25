@@ -179,7 +179,6 @@ fn drawn_image(fill: Option<&Fill>) -> Option<u32> {
 fn apply_text_links(
     paragraphs: &mut [pptx_model::Paragraph],
     links: &[(usize, usize, TextLink<'_>)],
-    direct_color_authored: &[bool],
     work_budget: &mut usize,
     model_budget: &mut usize,
 ) -> Result<(), String> {
@@ -225,9 +224,6 @@ fn apply_text_links(
             let end = position
                 .checked_add(len)
                 .ok_or_else(|| unsupported("PowerPoint text link range overflow"))?;
-            if end > direct_color_authored.len() {
-                return Err(unsupported("PowerPoint direct text color range"));
-            }
             while next_link < order.len() && links[order[next_link]].1 <= position {
                 next_link += 1;
             }
@@ -237,8 +233,8 @@ fn apply_text_links(
                         .iter()
                         .take_while(|&&index| links[index].0 < end)
                         .count();
-                    let cut_capacity = len
-                        .checked_add(active_count.saturating_mul(2))
+                    let cut_capacity = active_count
+                        .checked_mul(2)
                         .and_then(|value| value.checked_add(2))
                         .ok_or_else(|| {
                             crate::rejection::resource("PowerPoint text link size overflow")
@@ -256,13 +252,6 @@ fn apply_text_links(
                     charge(model_budget, scratch, "model")?;
                     let mut cuts = Vec::with_capacity(cut_capacity);
                     cuts.extend([0, len]);
-                    for offset in 1..len {
-                        if direct_color_authored[position + offset - 1]
-                            != direct_color_authored[position + offset]
-                        {
-                            cuts.push(offset);
-                        }
-                    }
                     for &index in &order[next_link..next_link + active_count] {
                         for edge in [links[index].0, links[index].1] {
                             if position < edge && edge < end {
@@ -332,12 +321,10 @@ fn apply_text_links(
                                         ));
                                     }
                                     part.hyperlink = Some(target.to_owned());
-                                    // [MS-PPT] 2.9.15 CFMasks.color marks direct color.
-                                    // Authored colors survive; inherited fallback uses
-                                    // the master's hlink slot (existing Office controls).
-                                    if !direct_color_authored[begin] {
-                                        part.color = None;
-                                    }
+                                    // The scheme's hyperlink color replaces a color of the
+                                    // run itself too, as in PresentationML (PowerPoint PDF
+                                    // exports of binary decks).
+                                    part.color = None;
                                 }
                                 TextLink::Jump(action) => {
                                     if part.hyperlink.is_some() || part.hyperlink_action.is_some() {
@@ -1749,16 +1736,13 @@ impl Context<'_> {
                 .as_deref()
                 .expect("constructed for absent style"),
         };
-        let direct_color_authored = if shape.props.metro.is_some() || !text_links.is_empty() {
-            let masks =
-                text_style::direct_character_masks(&blocks[0], style_bytes, self.work_budget)?;
-            if shape.props.metro.is_some() {
-                *direct_size_authored = Some(masks.size);
-            }
-            Some(masks.color)
-        } else {
-            None
-        };
+        if shape.props.metro.is_some() {
+            *direct_size_authored = Some(text_style::direct_size_mask(
+                &blocks[0],
+                style_bytes,
+                self.work_budget,
+            )?);
+        }
         let mut paragraphs = text_style::direct_model::paragraphs_with_axes(
             &blocks[0],
             style_bytes,
@@ -1789,9 +1773,6 @@ impl Context<'_> {
             self.model_budget,
         )?;
         if !text_links.is_empty() {
-            let colors = direct_color_authored
-                .as_deref()
-                .ok_or_else(|| unsupported("PowerPoint direct text color mask missing"))?;
             // Click and mouse-over ranges are independent run properties
             // and may cover the same characters.
             for over in [false, true] {
@@ -1801,13 +1782,7 @@ impl Context<'_> {
                     .filter(|(_, _, link)| link.over() == over)
                     .collect();
                 if !links.is_empty() {
-                    apply_text_links(
-                        &mut paragraphs,
-                        &links,
-                        colors,
-                        self.work_budget,
-                        self.model_budget,
-                    )?;
+                    apply_text_links(&mut paragraphs, &links, self.work_budget, self.model_budget)?;
                 }
             }
         }
@@ -1988,8 +1963,7 @@ mod tests {
             (1, 2, TextLink::Click(target.as_str())),
             (2, 4, TextLink::Click(target.as_str())),
         ];
-        let error = apply_text_links(&mut paragraphs, &links, &[false; 4], &mut 10_000, &mut 4096)
-            .unwrap_err();
+        let error = apply_text_links(&mut paragraphs, &links, &mut 10_000, &mut 4096).unwrap_err();
         assert!(error.contains("model budget"), "{error}");
     }
 
@@ -2008,7 +1982,6 @@ mod tests {
                     "fieldType": null, "hyperlinkUsesTextFill": false}]
             }))
             .unwrap()];
-        let colors = [false; 5];
         // A click jump on "ab", then a mouse-over target on "bc": the two
         // properties overlap on "b" without conflict.
         let jump = jump_action(2).unwrap();
@@ -2019,7 +1992,7 @@ mod tests {
             [(0, 2, TextLink::Jump(jump))],
             [(1, 3, TextLink::Over("https://example.invalid/o"))],
         ] {
-            apply_text_links(&mut paragraphs, &links, &colors, &mut 10_000, &mut 100_000).unwrap();
+            apply_text_links(&mut paragraphs, &links, &mut 10_000, &mut 100_000).unwrap();
         }
         let runs: Vec<_> = paragraphs[0]
             .runs
@@ -2050,7 +2023,6 @@ mod tests {
         let error = apply_text_links(
             &mut paragraphs,
             &[(0, 1, TextLink::Click("https://example.invalid/"))],
-            &colors,
             &mut 10_000,
             &mut 100_000,
         )
@@ -2059,7 +2031,7 @@ mod tests {
     }
 
     #[test]
-    fn links_clear_inherited_color_but_keep_explicit_color() {
+    fn links_take_the_scheme_color() {
         let run = serde_json::json!({
             "type": "text", "text": "abcd", "bold": null, "italic": null,
             "underline": false, "underlineStyle": null, "underlineColor": null,
@@ -2083,7 +2055,6 @@ mod tests {
         apply_text_links(
             &mut paragraphs,
             &[(1, 3, TextLink::Click("https://example.invalid"))],
-            &[false, false, true, false, false],
             &mut 10_000,
             &mut 100_000,
         )
@@ -2101,14 +2072,12 @@ mod tests {
                 .iter()
                 .map(|run| run.text.as_str())
                 .collect::<Vec<_>>(),
-            ["a", "b", "c", "d"]
+            ["a", "bc", "d"]
         );
         assert_eq!(text_runs[0].color.as_deref(), Some("000000"));
         assert_eq!(text_runs[1].color, None);
         assert_eq!(text_runs[2].color.as_deref(), Some("000000"));
-        assert_eq!(text_runs[3].color.as_deref(), Some("000000"));
         assert!(text_runs[1].hyperlink.is_some());
-        assert!(text_runs[2].hyperlink.is_some());
         assert!(text_runs[0].hyperlink.is_none());
     }
 

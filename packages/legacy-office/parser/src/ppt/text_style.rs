@@ -143,44 +143,31 @@ fn read_runs(text: &str, style: &[u8], work_budget: &mut usize) -> Result<Runs, 
     })
 }
 
-/// Authored [MS-PPT] 2.9.15 CFMasks size and color bits by UTF-16 text
-/// position, including the implicit final CR. A round-trip DrawingML
-/// alternative can override an inherited binary master size without
-/// contradicting a directly authored character size. The ordinary paragraph
-/// projector retains only effective values, so this sidecar preserves direct
-/// size for metroBlob comparison and direct color for hyperlink inheritance.
-pub(in crate::ppt) struct DirectCharacterMasks {
-    pub size: Vec<bool>,
-    pub color: Vec<bool>,
-}
-
-pub(in crate::ppt) fn direct_character_masks(
+/// Authored [MS-PPT] 2.9.15 CFMasks size bits by UTF-16 text position,
+/// including the implicit final CR. A round-trip DrawingML alternative can
+/// override an inherited binary master size without contradicting a directly
+/// authored character size. The ordinary paragraph projector retains only
+/// effective values, so this sidecar preserves the direct size for metroBlob
+/// comparison.
+pub(in crate::ppt) fn direct_size_mask(
     text: &str,
     style: &[u8],
     work_budget: &mut usize,
-) -> Result<DirectCharacterMasks, String> {
+) -> Result<Vec<bool>, String> {
     let length = text.encode_utf16().count() + 1;
     let runs = read_runs(text, style, work_budget)?;
     let mut size = Vec::new();
     size.try_reserve_exact(length)
         .map_err(|_| crate::rejection::resource("PowerPoint text size mask allocation failed"))?;
-    let mut color = Vec::new();
-    color
-        .try_reserve_exact(length)
-        .map_err(|_| crate::rejection::resource("PowerPoint text color mask allocation failed"))?;
     let mut previous = 0;
     for (end, character) in runs.characters {
         size.extend(std::iter::repeat_n(
             character.mask & 0x20000 != 0,
             end - previous,
         ));
-        color.extend(std::iter::repeat_n(
-            character.mask & 0x40000 != 0,
-            end - previous,
-        ));
         previous = end;
     }
-    Ok(DirectCharacterMasks { size, color })
+    Ok(size)
 }
 
 struct Reader<'a, 'b> {
@@ -1298,16 +1285,14 @@ mod tests {
     }
 
     #[test]
-    fn direct_character_masks_keep_authored_color_separate_from_inheritance() {
-        let data = style(3, [u32s(0x20000), u16s(36)].concat());
+    fn direct_size_mask_marks_authored_sizes_only() {
         let mut budget = 100;
-        let masks = direct_character_masks("ab", &data, &mut budget).unwrap();
-        assert_eq!(masks.size, vec![true; 3]);
-        assert_eq!(masks.color, vec![false; 3]);
+        let data = style(3, [u32s(0x20000), u16s(36)].concat());
+        let mask = direct_size_mask("ab", &data, &mut budget).unwrap();
+        assert_eq!(mask, vec![true; 3]);
         let data = style(3, [u32s(0x40000), u32s(0xfe563412)].concat());
-        let masks = direct_character_masks("ab", &data, &mut budget).unwrap();
-        assert_eq!(masks.size, vec![false; 3]);
-        assert_eq!(masks.color, vec![true; 3]);
+        let mask = direct_size_mask("ab", &data, &mut budget).unwrap();
+        assert_eq!(mask, vec![false; 3]);
     }
 
     #[test]
