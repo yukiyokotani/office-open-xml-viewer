@@ -241,4 +241,39 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     const mark = pages[0][4]!;
     expect(mark.flowBounds.yPt + mark.flowBounds.heightPt).toBeLessThanOrEqual(PAGE_HEIGHT - 10);
   });
+
+  const sectionPages = (kind: string, mark: Partial<DocParagraph>, note: boolean, text = '') => {
+    const sectionBreak = {
+      type: 'sectionBreak',
+      kind,
+      geom: {
+        pageWidth: 200, pageHeight: PAGE_HEIGHT, marginTop: 10, marginRight: 10,
+        marginBottom: 10, marginLeft: 10, headerDistance: 4, footerDistance: 4,
+      },
+    } as unknown as BodyElement;
+    const first = para('a');
+    const reference = { ...first.runs[0]!, text: '1', noteRef: { kind: 'footnote', id: '1' } };
+    const model = doc([
+      ...B(note ? { ...first, runs: [...first.runs, reference] } as DocParagraph : first),
+      ...B(...(note ? ['b', 'c'] : ['b', 'c', 'd']).map((each) => para(each)), para(text, mark)),
+      sectionBreak,
+      ...B(para('e')),
+    ], PAGE_HEIGHT);
+    return bodyPages(note
+      ? { ...model, footnotes: [{ id: '1', text: 'n', content: B(para('n')) }] } as unknown as DocxDocumentModel
+      : model).map((page) => page.length);
+  };
+
+  it.each([
+    ['nextPage', { keepNext: true }, false],
+    ['nextPage', {}, true],
+    ['nextPage', { keepNext: true, spaceBefore: 20 }, true],
+    ['evenPage', {}, false],
+    ['oddPage', { keepNext: true }, true],
+  ] as const)('keeps a section mark on the full page before a %s section (%o, footnote %s)', (kind, mark, note) => {
+    const body = note ? 4 : 5;
+    expect(sectionPages(kind, mark, note).filter((count) => count > 0)).toEqual([body, 1]);
+    // A mark with text does need a page.
+    expect(sectionPages(kind, mark, note, 'x').filter((count) => count > 0).length).toBe(3);
+  });
 });

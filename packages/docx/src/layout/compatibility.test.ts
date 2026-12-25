@@ -641,7 +641,7 @@ describe('layout compatibility inventory', () => {
       pageBottomIsUnreserved: true,
       pageBottomIsFootnoteFree: true,
       physicalRegionBottomIsActive: true,
-      followsNextPageSectionBoundary: false,
+      endsPageSection: false,
       markExtentPt: 12,
       markOnLineGrid: false,
     };
@@ -649,15 +649,16 @@ describe('layout compatibility inventory', () => {
     expect(wordTrailingEmptyMarkAdmissionAllowancePt(trailingMark)).toBe(0);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
       ...trailingMark,
-      followsNextPageSectionBoundary: true,
+      endsPageSection: true,
     })).toBe(12);
-    // A header or footer that moved the body edge keeps the admission
-    // (Windows Word, sb-footer-nextpage); a footnote area does not.
-    const beforeNextPage = { ...trailingMark, followsNextPageSectionBoundary: true };
-    expect(wordTrailingEmptyMarkAdmissionAllowancePt({ ...beforeNextPage, pageBottomIsUnreserved: false })).toBe(12);
+    // Neither what moved the body edge nor keepNext matters there.
+    const beforePageSection = { ...trailingMark, endsPageSection: true };
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt({ ...beforePageSection, pageBottomIsUnreserved: false })).toBe(12);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
-      ...beforeNextPage, pageBottomIsUnreserved: false, pageBottomIsFootnoteFree: false,
-    })).toBe(0);
+      ...beforePageSection, pageBottomIsUnreserved: false, pageBottomIsFootnoteFree: false,
+      physicalRegionBottomIsActive: false, keepNext: true,
+    })).toBe(12);
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt({ ...beforePageSection, undecorated: false })).toBe(0);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
       ...trailingMark, markMultipleLeadingPt: 3, pageBottomIsUnreserved: false,
     })).toBe(3);
