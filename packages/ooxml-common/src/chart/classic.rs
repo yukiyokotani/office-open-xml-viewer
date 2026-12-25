@@ -2350,7 +2350,8 @@ pub(super) fn parse_classic_impl(
     //     not record;
     //   * without `<c:title>`, an explicit false shows the name of the only
     //     series, and nothing for more series. An absent flag shows nothing.
-    // Text that is authored but blank gets no such words. The title's
+    // Where the text is authored but blank, a named only series still shows its
+    // name, and nothing stands for "Chart Title"; no PDF decides that. The title's
     // `<a:defRPr cap="all">` is not applied: the model keeps the name verbatim.
     if title.is_none() {
         let deleted = chart_node.and_then(|c| bool_child(c, "autoTitleDeleted"));
@@ -3384,28 +3385,47 @@ pub(super) fn parse_classic_impl(
     let chart_text_style = extract_chart_space_text_style(root, color_resolver);
     // The automatic title of a chart without `<c:title>` is 18 pt bold in the
     // text colour in the Office PDFs, also where the linked chart style sets a
-    // grey 18.62 pt title: that style belongs to the element. The text
-    // properties of the chart itself still apply.
-    let (title_font_size_hpt, title_font_bold, title_font_color) =
-        if title_node_opt.is_none() && title.is_some() {
-            let style = chart_text_style.as_ref();
-            let bold = child(root, "txPr")
-                .and_then(first_chart_text_character_props)
-                .and_then(|props| attr(&props, "b"));
-            let painted = style.is_some_and(|s| s.font_paint_authored == Some(true));
-            (
-                style.and_then(|s| s.font_size_hpt).or(Some(1800)),
-                Some(bold.is_none_or(|b| matches!(b.as_str(), "1" | "true"))),
-                (!painted).then(|| {
-                    ["tx1", "dk1"]
-                        .iter()
-                        .find_map(|slot| color_resolver.resolve_scheme_color(slot))
-                        .unwrap_or_else(|| "000000".to_owned())
-                }),
-            )
-        } else {
-            (title_font_size_hpt, title_font_bold, title_font_color)
-        };
+    // grey, regular 18.62 pt title. That style belongs to the element, so none
+    // of it applies: the title takes the text properties of the chart itself
+    // and else these values and the body face of the theme.
+    let (
+        title_font_size_hpt,
+        title_font_bold,
+        title_font_color,
+        title_font_face,
+        title_font_italic,
+    ) = if title_node_opt.is_none() && title.is_some() {
+        let style = chart_text_style.as_ref();
+        let bold = child(root, "txPr")
+            .and_then(first_chart_text_character_props)
+            .and_then(|props| attr(&props, "b"));
+        let painted = style.is_some_and(|s| s.font_paint_authored == Some(true));
+        if let Some(roles) = chart_style_roles.as_mut() {
+            roles.remove("title");
+        }
+        (
+            style.and_then(|s| s.font_size_hpt).or(Some(1800)),
+            Some(bold.is_none_or(|b| matches!(b.as_str(), "1" | "true"))),
+            (!painted).then(|| {
+                ["tx1", "dk1"]
+                    .iter()
+                    .find_map(|slot| color_resolver.resolve_scheme_color(slot))
+                    .unwrap_or_else(|| "000000".to_owned())
+            }),
+            style
+                .and_then(|s| s.font_face.clone())
+                .or_else(|| Some("+mn-lt".to_owned())),
+            style.and_then(|s| s.font_italic),
+        )
+    } else {
+        (
+            title_font_size_hpt,
+            title_font_bold,
+            title_font_color,
+            title_font_face,
+            title_font_italic,
+        )
+    };
     Some(ChartModel {
         chart_type,
         title,

@@ -1527,6 +1527,41 @@ Subtitle</a:t></a:r></a:p>
         }
     }
 
+    /// The title of the linked chart style belongs to `<c:title>`: nothing of it
+    /// applies to the automatic title of a chart without that element.
+    #[test]
+    fn automatic_title_without_element_takes_nothing_of_the_linked_title_style() {
+        let style = format!(
+            r#"<cs:chartStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle" xmlns:a="{A_NS}">
+              <cs:title><cs:fontRef idx="major"/><cs:spPr><a:solidFill><a:srgbClr val="FFFF00"/></a:solidFill></cs:spPr>
+                <cs:defRPr sz="1862" b="0" i="1"/></cs:title>
+              <cs:legend><cs:fontRef idx="minor"/><cs:defRPr sz="1197"/></cs:legend>
+            </cs:chartStyle>"#
+        );
+        let frame = "<c:title><c:txPr><a:bodyPr/><a:lstStyle/><a:p/></c:txPr></c:title>";
+        for with_element in [true, false] {
+            let xml = chart_space_auto_title(Some("0"), &named_ser(0, "Only"))
+                .replace(frame, if with_element { frame } else { "" });
+            let d = chart_space_of(&xml);
+            let m = parse_chart_part(
+                d.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    style_xml: Some(&style),
+                    ..Default::default()
+                },
+            )
+            .expect("parses");
+            assert_eq!(m.title.as_deref(), Some("Only"));
+            let roles = m.chart_style_roles.expect("linked roles");
+            assert_eq!(roles.contains_key("title"), with_element);
+            assert!(roles.contains_key("legend"));
+            assert_eq!(m.title_font_italic, None);
+            let face = m.title_font_face.as_deref();
+            assert_eq!(face, if with_element { None } else { Some("+mn-lt") });
+        }
+    }
+
     /// §21.2.2.7 `autoTitleDeleted val="1"` (or `"true"`) suppresses the auto
     /// title even for a single named series — Word shows no title.
     #[test]
