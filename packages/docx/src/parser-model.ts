@@ -277,8 +277,8 @@ const inlineObjectPositions = new WeakMap<object, number>();
 const joinsNextParagraphs = new WeakSet<object>();
 
 /** WORD_CONTINUOUS_SECTION_MARK_SPACING: the part of its space before that a
- * paragraph opening a continuous section shares with the collapsed mark above
- * it (never a change of the public model). */
+ * paragraph opening a continuous section shares with the space after of the
+ * section mark above it (never a change of the public model). */
 const sectionMarkFoldsPt = new WeakMap<object, number>();
 
 /** Body paragraphs after a break paragraph, of measured text source, from the parser's private

@@ -245,6 +245,18 @@ describe('collapsed continuous-section spacer — Word section-mark collapse (sa
     expect(await distance(40, 14, 12)).toBeCloseTo(40, 1);
   });
 
+  it('folds the space after of a text paragraph that ends the section', async () => {
+    const mk = (after: number, before: number): BodyElement[] => [
+      para('A', 0, after) as unknown as BodyElement,
+      { type: 'sectionBreak', kind: 'continuous', geom: MATCHING_SECTION_GEOMETRY } as unknown as BodyElement,
+      para('B', before) as unknown as BodyElement,
+    ];
+    const plain = await baselineOf(mk(0, 0), 'B');
+    // docx-097-column-top-spacing: the opening heading stands at the region top.
+    expect(await baselineOf(mk(12, 12), 'B') - plain).toBeCloseTo(12, 1);
+    expect(await baselineOf(mk(72, 12), 'B') - plain).toBeCloseTo(72, 1);
+  });
+
   it('folds the space before at an overflowed column top with the text above it, not with the mark', async () => {
     const geometry = { ...MATCHING_SECTION_GEOMETRY, pageHeight: 200 };
     const opening = async (markAfter: number, columnAfter: number, before: number) => {
