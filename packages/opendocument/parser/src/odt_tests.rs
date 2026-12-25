@@ -940,6 +940,29 @@ fn maps_tables_with_spans_and_covered_cells() {
     assert_eq!(texts(c), ["c"]);
 }
 
+/// The first page of a page style has its own regions, not the pages on which
+/// its text sections start.
+#[test]
+fn a_text_section_starts_no_first_page() {
+    let columns = r##"<style:style style:name="S" style:family="section"><style:section-properties><style:columns fo:column-count="2"/></style:section-properties></style:style>"##;
+    let document = read_fixture(Fixture {
+        automatic: columns,
+        master: r##"<style:footer><text:p>f</text:p></style:footer><style:footer-first><text:p>1</text:p></style:footer-first>"##,
+        body: r##"<text:p>a</text:p><text:section text:style-name="S" text:name="s"><text:p>b</text:p></text:section><text:p>c</text:p>"##,
+        ..Fixture::default()
+    });
+    let breaks: Vec<bool> = document
+        .body
+        .iter()
+        .filter_map(|element| match element {
+            BodyElement::SectionBreak { title_page, .. } => Some(*title_page),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(breaks, [true, false]);
+    assert!(!document.section.title_page);
+}
+
 #[test]
 fn page_headers_footers_and_first_page_regions() {
     let page_children = r##"<style:header-style><style:header-footer-properties fo:min-height="10pt" fo:margin-bottom="5pt"/></style:header-style><style:footer-style><style:header-footer-properties fo:min-height="8pt" fo:margin-top="4pt"/></style:footer-style>"##;

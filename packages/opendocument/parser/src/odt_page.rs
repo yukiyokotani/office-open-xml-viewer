@@ -1159,7 +1159,9 @@ impl<'a> Reader<'a> {
         if let Some(footer) = layout.footer.filter(|_| stories.shown[1]) {
             section.margin_bottom += footer.height;
         }
-        section.title_page = stories.title_page;
+        // A text section inside a page style's pages starts no first page.
+        let title_page = stories.title_page && (ordinal == 0 || start.kind != "continuous");
+        section.title_page = title_page;
         section.section_start = Some(start.kind.to_string());
         section.columns = start.columns.clone();
         section.text_direction = layout.text_direction.map(str::to_string);
@@ -1213,7 +1215,7 @@ impl<'a> Reader<'a> {
             page_orient: None,
             ending_mark_alone: false,
         };
-        Ok((section, headers, footers, stories.title_page, placement))
+        Ok((section, headers, footers, title_page, placement))
     }
 
     /// The page background as a behind-text shape covering the page.
