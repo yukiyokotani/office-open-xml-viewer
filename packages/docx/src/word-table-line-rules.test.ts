@@ -12,6 +12,22 @@ beforeAll(initParser);
 const lines = (text: string, widthPt: number, paragraphProperties: string, compatibilityMode = 15) =>
   paragraphLayouts(parse(r(text), { widthPt, paragraphProperties, compatibilityMode }))[0]!.lines.map(lineText);
 
+describe('WORD_WRAP_OFF_CHARACTER_BREAKS', () => {
+  const OFF = '<w:wordWrap w:val="0"/>';
+  it.each([14, 15])('breaks a Latin word at any character with w:wordWrap off (mode %d)', (mode) => {
+    expect(lines('ab internationalizations', 100, OFF, mode)).toEqual(['ab interna', 'tionalizat', 'ions']);
+    expect(lines('ab internationalizations', 100, '', mode)[0]).toBe('ab ');
+  });
+  it('lets a line begin with a hyphen and keeps a closing mark off it', () => {
+    expect(lines('123456789012-345', 120, OFF)).toEqual(['123456789012', '-345']);
+    expect(lines('ab cdefghi. jk', 100, OFF)[0]).toBe('ab cdefgh');
+  });
+  it('breaks across a formatting seam', () => {
+    const [paragraph] = paragraphLayouts(parse(r('ab interna') + r('tional', '<w:b/>'), { widthPt: 130, paragraphProperties: OFF }));
+    expect(paragraph!.lines.map(lineText)).toEqual(['ab internatio', 'nal']);
+  });
+});
+
 describe('WORD_JUSTIFIED_INTERWORD_COMPRESSION at a hyphen', () => {
   const BOTH = '<w:jc w:val="both"/>';
   const TEXT = 'a b c d built-in and more words';

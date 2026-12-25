@@ -532,6 +532,7 @@ export function measureParagraph(
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context),
     paragraphHasRuby: context.hasRuby,
     koreanWords: compatOf(environment).keepsKoreanWords && context.wordWrap !== false,
+    ...(context.wordWrap === false ? { wordWrapOff: true } : {}),
     ...(paragraph.defaultFontSize !== undefined ? { paragraphRun: {
       fontSize: paragraph.defaultFontSize,
       fontFamily: paragraph.defaultFontFamily ?? null,

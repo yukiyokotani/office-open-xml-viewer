@@ -2259,6 +2259,18 @@ export const WORD_OVERLONG_TOKEN_EMERGENCY_BREAK = defineCompatibilityRule({
 });
 
 /** Korean text breaks between words: LayoutTextSeg.wholeWord. */
+export const WORD_WRAP_OFF_CHARACTER_BREAKS = defineCompatibilityRule({
+  id: 'word-wrap-off-character-breaks',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.45: with w:wordWrap off a line breaks between characters. [MS-OI29500] §2.1.67 limits that to Korean text, yet Windows Word breaks Latin words, digit strings and URLs at any character in English and in Japanese text, in the body and in a table cell, left-aligned and justified, in modes 14 and 15; a line may begin with a hyphen. Marks that may not begin or end a line keep to it (§17.3.1.16). With the attribute omitted or on, words stay whole. Not measured, and left whole: right-to-left text and Thai, Lao and Khmer.',
+});
+
 export const WORD_KOREAN_WORD_BREAKS = defineCompatibilityRule({
   id: 'word-korean-word-breaks',
   evidence: {
