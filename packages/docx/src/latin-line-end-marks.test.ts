@@ -128,6 +128,24 @@ describe('word-latin-line-end-marks-mode15', () => {
   });
 
   // word-latin-line-end-room
+  it('lets the mark of a word that changes its font slot extend like any other', () => {
+    // U+00E9, U+2019 and U+0436 take the high-ANSI slot, so the word is
+    // several pieces that no line parts.
+    for (const word of ['HHHéHHH', 'éHHHHHH', 'HHHHHHé', 'HH’HHHH', 'HHHжHHH']) {
+      const kept = (mark: string, settings: DocSettings, alignment: DocParagraph['alignment'] = 'left') =>
+        firstLine(para(`${LEAD}${word}${mark} tttt tttt`, alignment), settings) === `${LEAD}${word}${mark}`;
+      for (const mark of ['.', ',']) {
+        for (const compatibilityMode of [undefined, 11, 12, 14]) {
+          expect(kept(mark, mode(compatibilityMode)), `${compatibilityMode} ${word}${mark}`).toBe(true);
+          expect(kept(mark, mode(compatibilityMode, {})), `${compatibilityMode} ${word}${mark} Latin font`).toBe(false);
+        }
+        expect(kept(mark, mode(15)), `15 ${word}${mark}`).toBe(false);
+        expect(kept(mark, mode(15), 'both'), `15 both ${word}${mark}`).toBe(true);
+      }
+      expect(kept(')', mode(14)), `${word})`).toBe(false);
+    }
+  });
+
   it('hangs no Latin mark below mode 15 without an East Asian default font', () => {
     const start = (text: string, settings: DocSettings | undefined) =>
       firstLine(para(`${LEAD}${text} tttt tttt`, 'left'), settings);

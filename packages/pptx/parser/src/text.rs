@@ -15,7 +15,8 @@ use ooxml_common::math::{parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::text::{parse_lnspc, SpaceLine};
 use ooxml_common::units::{coordinate32_to_emu, text_point_to_pt};
-use std::collections::{BTreeMap, HashMap};
+use roxmltree::NodeId;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 type PropertyAttributes = BTreeMap<String, String>;
@@ -1933,6 +1934,7 @@ fn math_run(
     om: roxmltree::Node<'_, '_>,
     display: bool,
     jc: Option<String>,
+    continues: bool,
     font_size: Option<f64>,
     theme: &HashMap<String, String>,
 ) -> Option<TextRun> {
@@ -1947,6 +1949,7 @@ fn math_run(
         nodes: math.nodes,
         display,
         jc,
+        continues,
         font_size: math.size.or(font_size),
         color: math.color,
     })
@@ -2019,8 +2022,60 @@ fn inline_math_preview_text(fallback: roxmltree::Node<'_, '_>) -> String {
     text
 }
 
+/// The equations that stand alone on their line, those PowerPoint draws as
+/// displays; beside text even one in an `m:oMathPara` is drawn like a bare
+/// `m:oMath`. A line ends at an `a:br` and between the equations of one
+/// `m:oMathPara`. Any character is text, a space or a tab too; an empty run is
+/// none. Measured in PowerPoint's Windows PDFs.
+pub(crate) fn display_equations(paragraph: roxmltree::Node<'_, '_>) -> HashSet<NodeId> {
+    #[derive(Default)]
+    struct Line {
+        text: bool,
+        equations: Vec<NodeId>,
+        displays: HashSet<NodeId>,
+    }
+    impl Line {
+        fn end(&mut self) {
+            if !std::mem::take(&mut self.text) {
+                self.displays.extend(self.equations.drain(..));
+            }
+            self.equations.clear();
+        }
+    }
+    fn walk(node: roxmltree::Node<'_, '_>, line: &mut Line) {
+        match node.tag_name().name() {
+            "oMath" => line.equations.push(node.id()),
+            "oMathPara" => {
+                for (i, om) in children_vec(node, "oMath").into_iter().enumerate() {
+                    if i > 0 {
+                        line.end();
+                    }
+                    line.equations.push(om.id());
+                }
+            }
+            "br" => line.end(),
+            "r" | "fld" => {
+                line.text |= child(node, "t")
+                    .and_then(|t| t.text())
+                    .is_some_and(|t| !t.is_empty())
+            }
+            "p" | "m" | "AlternateContent" | "Choice" => {
+                for c in node.children().filter(|n| n.is_element()) {
+                    walk(c, line);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut line = Line::default();
+    walk(paragraph, &mut line);
+    line.end();
+    line.displays
+}
+
 pub(crate) fn push_math_runs(
     node: roxmltree::Node<'_, '_>,
+    displays: &HashSet<NodeId>,
     font_size: Option<f64>,
     theme: &HashMap<String, String>,
     runs: &mut Vec<TextRun>,
@@ -2028,16 +2083,24 @@ pub(crate) fn push_math_runs(
 ) {
     match node.tag_name().name() {
         "oMath" => {
-            let display = ooxml_common::math::is_alone_in_paragraph(node, false);
-            runs.extend(math_run(node, display, None, font_size, theme));
+            let display = displays.contains(&node.id());
+            runs.extend(math_run(node, display, None, false, font_size, theme));
         }
         "oMathPara" => {
             let jc = ooxml_common::math::justification(node);
-            runs.extend(
-                node.children()
-                    .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
-                    .filter_map(|om| math_run(om, true, jc.clone(), font_size, theme)),
-            );
+            let first = runs.len();
+            for om in children_vec(node, "oMath") {
+                let display = displays.contains(&om.id());
+                let continues = runs.len() > first;
+                runs.extend(math_run(
+                    om,
+                    display,
+                    jc.clone(),
+                    continues,
+                    font_size,
+                    theme,
+                ));
+            }
         }
         "AlternateContent" => {
             // Part 3 §§9.3–9.4 selects complete alternatives. Keep one preview
@@ -2049,7 +2112,7 @@ pub(crate) fn push_math_runs(
             ) {
                 let start = runs.len();
                 for c in sel.children().filter(|n| n.is_element()) {
-                    push_math_runs(c, font_size, theme, runs, fallbacks);
+                    push_math_runs(c, displays, font_size, theme, runs, fallbacks);
                 }
                 if sel.tag_name().name() == "Choice" && runs.len() > start {
                     let text = node
@@ -2070,7 +2133,7 @@ pub(crate) fn push_math_runs(
         // a14:m wrapper (local name "m") holds an m:oMathPara.
         "m" => {
             for c in node.children().filter(|n| n.is_element()) {
-                push_math_runs(c, font_size, theme, runs, fallbacks);
+                push_math_runs(c, displays, font_size, theme, runs, fallbacks);
             }
         }
         _ => {}
@@ -2241,6 +2304,7 @@ pub(crate) fn parse_paragraph(
 
     let mut runs = Vec::new();
     let mut math_fallbacks = Vec::new();
+    let mut displays = None;
     for node in p_node.children().filter(|n| n.is_element()) {
         match node.tag_name().name() {
             "r" => {
@@ -2282,7 +2346,15 @@ pub(crate) fn parse_paragraph(
             // math as a bare `a14:m` (local name "m") directly under `a:p`, and
             // also inside `mc:AlternateContent`; both reach push_math_runs.
             "oMath" | "oMathPara" | "AlternateContent" | "m" => {
-                push_math_runs(node, def_font_size, theme, &mut runs, &mut math_fallbacks);
+                let displays = displays.get_or_insert_with(|| display_equations(p_node));
+                push_math_runs(
+                    node,
+                    displays,
+                    def_font_size,
+                    theme,
+                    &mut runs,
+                    &mut math_fallbacks,
+                );
             }
             // ECMA-376 §21.1.2.2.7: a:fld has the same rPr/t content as a:r.
             // Resolve its formatting through the run cascade so defRPr and

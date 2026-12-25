@@ -298,6 +298,43 @@ describe('WORD_LINE_END_PUNCTUATION_OVERHANG on mixed lines', () => {
     expect(line({ __eastAsianDefaultFont: false, __wpJustification: true }, natural - 0.5)).toBe('o o o o o');
   });
 
+  it('gives an accented word the same room as a plain one', () => {
+    // No control face has these characters; the accented letter takes the
+    // high-ANSI slot and parts the word into pieces.
+    const key = 'Arial|700';
+    const face = FONTS[key]!;
+    const fonts = FONTS as Record<string, typeof face>;
+    fonts[key] = {
+      ...face,
+      advances: { ...face.advances, '.': face.advances[' ']!, é: face.advances.o! },
+      ink: { ...face.ink, '.': face.ink.o!, é: face.ink.o! },
+    };
+    try {
+      const line = (text: string, bandPt: number, characterSpacingControl: string) => layoutStubParagraph({
+        runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text }],
+        environment: { ...MODE_14, characterSpacingControl }, bandPt, justification: 'left', overflowPunct: true,
+      })[0]!;
+      const kept = (text: string, rest: string, overflow: number, spacing = 'compressPunctuation') => {
+        const natural = line(text, 1000, spacing).reduce((sum, segment) => sum + segment.width, 0);
+        return line(text + rest, natural - overflow, spacing).map((segment) => segment.text).join('').trimEnd() === text;
+      };
+      // Seven spaces give 2.7pt and the mark 2.8pt.
+      for (const word of ['oooo', 'oéoo', 'éooo', 'oooé']) {
+        const text = `oo oo oo oo oo oo oo ${word}`;
+        for (const [overflow, marked, plain] of [[2.5, true, true], [5.4, true, false], [5.6, false, false]] as const) {
+          expect(kept(`${text}.`, ' oo oo', overflow), `${word}. ${overflow}`).toBe(marked);
+          expect(kept(text, ' oo oo', overflow), `${word} ${overflow}`).toBe(plain);
+          // The mark that ends the paragraph stays inside.
+          expect(kept(`${text}.`, '', overflow), `${word}. at the end ${overflow}`).toBe(plain);
+        }
+        expect(kept(`${text}.`, '', 2.7, 'doNotCompress'), `${word}. alone`).toBe(true);
+        expect(kept(`${text}.`, '', 2.9, 'doNotCompress'), `${word}. alone`).toBe(false);
+      }
+    } finally {
+      fonts[key] = face;
+    }
+  });
+
   it('offers the spaces of every horizontal Latin run', () => {
     const offered = (properties: Partial<DocxTextRun>, environment = {}) => buildStubSegments({
       runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text: 'o o', properties }],

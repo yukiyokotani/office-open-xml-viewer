@@ -27,13 +27,16 @@ function lineTexts(runs: Paragraph['runs']): string[] {
 
 const equation = { type: 'math', nodes: [], display: true } as unknown as Paragraph['runs'][number];
 
-it('starts and ends a visual line around a display equation in a PPTX paragraph', () => {
+it('keeps a display equation in the line of the text beside it', () => {
   expect(lineTexts([textRun('before'), equation, textRun('after')]))
-    .toEqual(['before', '[equation]', 'after']);
+    .toEqual(['before[equation]after']);
 });
 
 it('adds no empty line after a display equation that ends its paragraph or its line', () => {
+  const lineBreak = { type: 'break' } as Paragraph['runs'][number];
   expect(lineTexts([equation])).toEqual(['[equation]']);
-  expect(lineTexts([equation, { type: 'break' } as Paragraph['runs'][number], textRun('after')]))
+  expect(lineTexts([equation, lineBreak, textRun('after')]))
     .toEqual(['[equation]', 'after']);
+  expect(lineTexts([equation, textRun(''), lineBreak])).toEqual(['[equation]']);
+  expect(lineTexts([textRun('text'), lineBreak])).toEqual(['text', '']);
 });

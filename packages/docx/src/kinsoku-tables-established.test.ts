@@ -192,13 +192,15 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // spaces first (231 of the paragraphs, with the same lines in other
     // places, WORD_JUSTIFIED_STRETCH_ORDER), that a Latin full stop does
     // not hang without an East Asian default font (13 of the paragraphs,
-    // WORD_LATIN_LINE_END_ROOM), that an automatic gap takes a quarter of the
+    // WORD_LATIN_LINE_END_ROOM) but hangs after a word of several font slots
+    // as after any other (1 of the paragraphs, a `.` after an ideographic
+    // mark), that an automatic gap takes a quarter of the
     // pitch of the character before it (67 of the paragraphs, with the same
     // lines, WORD_EAST_ASIAN_AUTO_SPACE), and that a justified line of mode 15
     // with East Asian text ends where its marks, gaps and spaces allow
     // together (12 of the paragraphs end a line elsewhere,
     // WORD_MODE15_JUSTIFIED_SHARES). A change to the established rules
     // changes it.
-    expect(digest(lines.join('\n\n'))).toBe('6135d09d');
+    expect(digest(lines.join('\n\n'))).toBe('cd94639c');
   }, 120_000);
 });
