@@ -210,7 +210,8 @@ export interface RightIndentGridPolicy {
 }
 
 export interface ParagraphLayoutContext {
-  /** Compatibility shape-text fallback lacks authoritative WML run-direction
+  /** Compatibility shape-text fallback and OpenDocument text
+   * (LIBREOFFICE_PARAGRAPH_BIDI) lack authoritative WML run-direction
    * provenance. Complete WordprocessingML stories retain their own context. */
   readonly runDirectionUnauthored?: true;
   readonly lineGrid: LineGridPolicy;
@@ -558,6 +559,7 @@ function resolveParagraphLayoutContextFor(
     && paragraph.indentFirst < 0;
 
   return {
+    ...(settings.compat.runDirectionUnauthored ? { runDirectionUnauthored: true as const } : {}),
     lineGrid: {
       active: lineGridActive,
       pitchPt: lineGridActive ? section.grid.linePitchPt : null,

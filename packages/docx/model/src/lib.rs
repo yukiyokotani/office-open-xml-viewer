@@ -712,7 +712,8 @@ pub struct DocumentSettings {
     /// typo with USE_TYPO_METRICS) with its whole line gap below the
     /// baseline, without Word's Far East 1.3 x usWin box, and a proportional
     /// line's extra space may hang below the bottom of a page, as LibreOffice
-    /// lays lines out.
+    /// lays lines out. No run names a direction either: a line is ordered by
+    /// UAX #9 over the text of its paragraph.
     #[serde(
         rename = "__libreOfficeLineBoxes",
         skip_serializing_if = "std::ops::Not::not"

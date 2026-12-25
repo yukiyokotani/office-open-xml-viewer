@@ -903,7 +903,85 @@ fn splits_script_classes_into_their_own_faces() {
             ("שלום", Some("Liberation Serif"), 12.0),
         ]
     );
-    assert_eq!(runs[2].rtl, Some(true));
+    assert_eq!((runs[2].cs, runs[2].rtl), (Some(true), None));
+}
+
+/// Marks and digits beside right-to-left text take the complex font in
+/// LibreOffice, wherever its UAX #9 order puts them: the run keeps its own
+/// class's font, has the complex font in its complex-script slot and names no
+/// direction (the renderer orders the paragraph whole). A paragraph from left
+/// to right without such text stays as it was.
+#[test]
+fn carries_the_complex_font_beside_right_to_left_text() {
+    let automatic = r##"<style:style style:name="L" style:family="paragraph"><style:text-properties fo:font-size="12pt" style:font-size-complex="16pt" style:font-weight-complex="bold" style:font-name="Western" style:font-name-complex="Eastern"/></style:style><style:style style:name="R" style:family="paragraph" style:parent-style-name="L"><style:paragraph-properties style:writing-mode="rl-tb"/><style:text-properties fo:font-size="12pt" style:font-size-complex="16pt" style:font-weight-complex="bold" style:font-name="Western" style:font-name-complex="Eastern"/></style:style>"##;
+    let body = r##"<text:p text:style-name="R">14 — שלום, (AB)<text:page-number>1</text:page-number></text:p><text:p text:style-name="L">Say שלום, go.</text:p><text:p text:style-name="R">12, 34.</text:p><text:p text:style-name="L">12, 34.</text:p>"##;
+    let document = read_fixture(Fixture {
+        automatic,
+        body,
+        ..Fixture::default()
+    });
+    let slots: Vec<Vec<(String, f64, f64, bool)>> = paragraphs(&document.body)
+        .iter()
+        .map(|paragraph| {
+            assert!(text_runs(paragraph).iter().all(|run| run.rtl.is_none()));
+            paragraph
+                .runs
+                .iter()
+                .map(|run| match run {
+                    DocRun::Text(run) => (
+                        run.text.clone(),
+                        run.font_size,
+                        run.font_size_cs.unwrap(),
+                        run.bold_cs.unwrap(),
+                    ),
+                    DocRun::Field(run) => (
+                        run.fallback_text.clone(),
+                        run.font_size,
+                        run.font_size_cs.unwrap(),
+                        run.bold_cs.unwrap(),
+                    ),
+                    _ => panic!("text and fields only"),
+                })
+                .collect()
+        })
+        .collect();
+    let run = |text: &str, size, complex, bold| (text.to_string(), size, complex, bold);
+    assert_eq!(
+        slots,
+        [
+            vec![
+                run("14 — ", 12.0, 16.0, true),
+                run("שלום", 16.0, 16.0, true),
+                run(", (AB)", 12.0, 16.0, true),
+                run("1", 12.0, 16.0, true),
+            ],
+            vec![
+                run("Say ", 12.0, 16.0, true),
+                run("שלום", 16.0, 16.0, true),
+                run(", go.", 12.0, 16.0, true),
+            ],
+            vec![run("12, 34.", 12.0, 16.0, true)],
+            vec![run("12, 34.", 12.0, 12.0, false)],
+        ]
+    );
+}
+
+/// So do a list label and the number of a note in right-to-left text.
+#[test]
+fn a_label_in_right_to_left_text_carries_the_complex_font() {
+    let automatic = r##"<style:style style:name="R" style:family="paragraph"><style:paragraph-properties style:writing-mode="rl-tb"/><style:text-properties fo:font-size="12pt" style:font-size-complex="16pt"/></style:style><text:list-style style:name="N"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>"##;
+    let body = r##"<text:list text:style-name="N"><text:list-item><text:p text:style-name="R">א<text:note text:id="n" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p text:style-name="R">ב</text:p></text:note-body></text:note></text:p></text:list-item></text:list>"##;
+    let document = read_fixture(Fixture {
+        automatic,
+        body,
+        ..Fixture::default()
+    });
+    let label = text_runs(paragraphs(&document.body)[0])[0];
+    assert!(label.list_label.is_some());
+    assert_eq!((label.font_size, label.font_size_cs), (12.0, Some(16.0)));
+    let number = text_runs(paragraphs(&document.footnotes[0].content)[0])[0];
+    assert!(number.note_ref.is_some());
+    assert_eq!(number.font_size_cs, Some(16.0));
 }
 
 #[test]

@@ -11,6 +11,18 @@ import {
 } from '@silurus/ooxml-core/internal/bidi-line';
 import { wordRunDirectionSpan } from './layout/script-compatibility.js';
 
+/** The strong characters around the text of a line (LayoutTextSeg.bidiContext). */
+function bidiLineContext(segments: readonly unknown[]): string | undefined {
+  let first: string | undefined;
+  let last: string | undefined;
+  for (const { bidiContext } of segments as readonly { bidiContext?: string }[]) {
+    if (bidiContext === undefined) continue;
+    first ??= bidiContext;
+    last = bidiContext;
+  }
+  return first && first[0]! + last![1]!;
+}
+
 const options = Object.freeze({
   isTab: (segment: unknown) => 'isTab' in (segment as object),
   isRtlMarked: (segment: unknown) => (segment as { rtl?: unknown }).rtl === true,
@@ -18,6 +30,7 @@ const options = Object.freeze({
   directionFromAnyOdd: true,
   // Compatibility shape text: only an rtl mark names a direction.
   isolateDirection: (segment: unknown) => wordRunDirectionSpan(segment) === 'rtl' ? 'rtl' as const : undefined,
+  lineContext: bidiLineContext,
 });
 export type LineVisualOrder = SegmentLineVisualOrder;
 export type LineOrderModel = 'line-level' | 'word';
@@ -32,7 +45,7 @@ export function paragraphLineOrderModel(input: Readonly<{ runDirectionUnauthored
 export const segmentsHaveRtl = (segments: readonly unknown[]): boolean =>
   segmentLineHasRtl(segments, options);
 // WORD_RUN_DIRECTION_ISOLATE: paragraphs whose runs name their direction.
-const authoredOptions = Object.freeze({ ...options, isolateDirection: wordRunDirectionSpan });
+const authoredOptions = Object.freeze({ ...options, isolateDirection: wordRunDirectionSpan, lineContext: undefined });
 /** Acquisition-only source units. The authored scope is assembled once from
  * the complete original source, never reconstructed from generated children. */
 export const resolveNativeSourceLevelUnits = (segments: readonly unknown[], baseRtl: boolean) =>
@@ -166,6 +179,7 @@ export type LineOrderResolver = (
 type OrderSegmentFacts = Readonly<{
   text: string | undefined; tab: boolean; rtl: boolean; digits: boolean;
   isolate: ReturnType<typeof wordRunDirectionSpan>;
+  context: string | undefined;
   /** The ruby cell the segment is a piece of (withRubyCellIsolates). */
   cell: unknown;
 }>;
@@ -212,6 +226,7 @@ export function createLineOrderResolver(): LineOrderResolver {
           && fact.rtl === (policy.isRtlMarked?.(segment) === true)
           && fact.digits === (policy.digitsAsAN?.(segment) === true)
           && fact.isolate === policy.isolateDirection?.(segment)
+          && fact.context === (segment as { bidiContext?: string }).bidiContext
           && fact.cell === rubyCellOfItem(segment);
       })) return entry.visual;
     entry = undefined;
@@ -221,6 +236,7 @@ export function createLineOrderResolver(): LineOrderResolver {
       text: orderText(segment), tab: policy.isTab?.(segment) === true,
       rtl: policy.isRtlMarked?.(segment) === true, digits: policy.digitsAsAN?.(segment) === true,
       isolate: policy.isolateDirection?.(segment),
+      context: (segment as { bidiContext?: string }).bidiContext,
       cell: rubyCellOfItem(segment),
     }));
     const computed = withRubyCellIsolates(segments, baseRtl, (items) =>
