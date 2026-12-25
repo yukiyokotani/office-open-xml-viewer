@@ -13,7 +13,7 @@ import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import type { ParagraphGapFold } from './paragraph-spacing.js';
 import { collapsedRowSideRuleWidthsPt, widestSideRulesAlongMergePt, layoutTable, measureTableCellBlockFlowHeightPt, tableRowRuleInsetsPt } from './table.js';
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
-import { wordAtLeastRowMinimumPt } from './table-compatibility.js';
+import { wordAtLeastRowMinimumPt, wordRowCellMargins } from './table-compatibility.js';
 import { unmeasuredTableMemberDecision, type LogicalTableDecision, type TableMemberDecision } from './table-layout-decision.js';
 import { snapshotPlainData } from './plain-data.js';
 import { paragraphInSplitRow } from './paragraph.js';
@@ -63,7 +63,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
   cellWidowControl?(state: State): boolean;
   /** DocxCompatProfile.rotatedTextSizesTable. Absent: false. */
   rotatedTextSizesTable?(state: State): boolean;
-  /** Not DocxCompatProfile.rowMinimumInsideCellMargins. Absent: false. */
+  /** Not DocxCompatProfile.rowMinimumInsideCellMargins: the vertical cell
+   * margins are each cell's own, inside the row minimum. Absent: false. */
   rowMinimumHoldsCellMargins?(state: State): boolean;
   /** DocxCompatProfile.nestedTableHeaderRows is `repeat`. Absent: `once`. */
   nestedTablesRepeatHeaderRows?(state: State): boolean;
@@ -784,16 +785,18 @@ export function acquireRetainedTable<State>(
     const rowFormat = format.rows[rowIndex];
     const headerRow = rowFormat?.repeatedHeader ?? row.isHeader === true;
     let columnStart = Math.max(0, Math.min(columnWidthsPt.length, row.gridBefore ?? 0));
-    const rowMargins = row.cells.map((cell, cellIndex) => rowFormat?.cells[cellIndex]?.marginsPt ?? {
+    const authoredRowMargins = row.cells.map((cell, cellIndex) => rowFormat?.cells[cellIndex]?.marginsPt ?? {
       top: cell.marginTop ?? table.cellMarginTop,
       right: cell.marginRight ?? table.cellMarginRight,
       bottom: cell.marginBottom ?? table.cellMarginBottom,
       left: cell.marginLeft ?? table.cellMarginLeft,
     });
+    const wordRows = dependencies.rowMinimumHoldsCellMargins?.(outerState) !== true;
+    const rowMargins = wordRows ? wordRowCellMargins(authoredRowMargins) : authoredRowMargins;
     const heightRule = rowFormat?.height?.rule ?? 'auto';
     // From here on the minimum of an atLeast row holds its cell margins.
     const rowHeightPt = heightRule === 'atLeast' && rowFormat?.height?.valuePt != null
-      && dependencies.rowMinimumHoldsCellMargins?.(outerState) !== true
+      && wordRows
       ? wordAtLeastRowMinimumPt(rowFormat.height.valuePt, rowMargins)
       : rowFormat?.height?.valuePt ?? null;
     // WORD_AUTOFIT_CONTENT_RESOLUTION: in mode 15 content keeps clear of each

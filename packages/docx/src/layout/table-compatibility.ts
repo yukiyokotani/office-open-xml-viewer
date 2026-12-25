@@ -279,6 +279,18 @@ export const WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS = defineCompatibilityRule({
   description: 'ECMA-376 §17.4.80 calls an atLeast trHeight the minimum height of the row. Word takes it as the least height of the row inside its top and bottom cell margins, so the margins come on top of it, as the bottom margin does for an exact row (word-exact-row-height-bottom-padding). Four Windows Word PDFs of real documents, compatibility mode 15 and none, hRule atLeast and omitted: 31.05pt with margins of 4 and 4pt stands 40.0pt between the rules and 26.2pt with them 35.0pt (0.5 to 1pt of rules), 26pt with 4.5 and 4.5pt 35.5pt, 18.4pt with 1.4 and 1.4pt 21.7pt, also where only the first of four cells has the margins; rows that their text makes taller are not changed. OpenDocument models are left out: in LibreOffice style:min-row-height holds the cell padding.',
 });
 
+export const WORD_ROW_SHARED_VERTICAL_CELL_MARGINS = defineCompatibilityRule({
+  id: 'word-row-shared-vertical-cell-margins',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'row-cells-with-unequal-vertical-margins',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.68 (tcMar) gives the top and bottom margins of one cell and does not say what they do to the other cells of the row. In Word all cells of a row have the largest top margin and the largest bottom margin of its cells: the text of every cell starts below the largest top margin, and an automatic row is as high as the largest top margin, the tallest content and the largest bottom margin together, also where three different cells have them. Windows Word PDFs of 35 rows with unequal margins in each of the compatibility modes 14 and 15 (margins on one cell, on different cells, beside those of the table and on a vertically merged cell; automatic, atLeast and exact rows). Left and right margins stay those of each cell. OpenDocument models are left out: there the padding belongs to the cell.',
+});
+
 export const WORD_TABLE_BORDER_LAYER_CASCADE = defineCompatibilityRule({
   id: 'word-table-border-layer-cascade',
   evidence: {
@@ -1125,10 +1137,19 @@ export function wordExactRowFloorPt(
     + Math.max(0, ...bottomCellMarginsPt);
 }
 
+/** {@link WORD_ROW_SHARED_VERTICAL_CELL_MARGINS}: the margins of a row's
+ * cells with the largest top and the largest bottom one in every cell. */
+export function wordRowCellMargins<Margins extends Readonly<{ top: number; bottom: number }>>(
+  cellMargins: readonly Margins[],
+): readonly Margins[] {
+  const top = Math.max(0, ...cellMargins.map((margins) => margins.top));
+  const bottom = Math.max(0, ...cellMargins.map((margins) => margins.bottom));
+  return cellMargins.map((margins) => ({ ...margins, top, bottom }));
+}
+
 /** The least height of an atLeast row with its cell margins
- * ({@link WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS}). How the margins of
- * unequal and of merged cells combine is decided here only: the largest top
- * margin and the largest bottom margin of all its cells. */
+ * ({@link WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS}): the largest top margin
+ * and the largest bottom margin of all its cells, merged ones included. */
 export function wordAtLeastRowMinimumPt(
   authoredHeightPt: number,
   cellMargins: readonly Readonly<{ top: number; bottom: number }>[],
