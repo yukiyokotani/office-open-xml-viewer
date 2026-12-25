@@ -69,6 +69,28 @@ describe('the least gap beside a drawing with square wrapping', () => {
     expect(afterEmpty([picture(20, 200)], mode, { indentLeft: 15 })).toBe(30);
   });
 
+  it('holds empty paragraphs beside a positioned table before mode 15, whatever their indent', () => {
+    const cell = { content: [para([])], colSpan: 1, vMerge: null, borders: {}, background: null, vAlign: 'top', widthPt: null };
+    const table = (gap: number) => ({
+      type: 'table', colWidths: [200 - gap], jc: 'left', borders: {}, layout: 'fixed',
+      cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+      rows: [{ rowHeight: BOTTOM - 20, rowHeightRule: 'exact', isHeader: false, cells: [cell] }],
+      tblpPr: {
+        leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0,
+        horzAnchor: 'margin', horzSpecified: true, vertAnchor: 'page', tblpX: gap, tblpY: 20,
+      },
+    } as unknown as BodyElement);
+    const after = (gap: number, mode: Mode, indentLeft = 0) => paragraphs(
+      [table(gap), para([], { indentLeft }), para([text('abcdef')])], mode).at(-1)!.lines.map((line) => Math.round(line.bounds.yPt));
+    for (const mode of EARLIER) {
+      expect(after(21, mode)).toEqual([30, 40]);
+      expect(after(21, mode, 14)).toEqual([30, 40]);
+      expect(after(21, mode, 106)).toEqual([30, 40]);
+      expect(after(7, mode)).toEqual([BOTTOM + 10]);
+    }
+    expect(after(21, 15, 106)).toEqual([BOTTOM + 10]);
+  });
+
   it('leaves a tight contour its own least gap', () => {
     const tight = picture(17, 200, { wrapMode: 'tight' });
     expect(lines('i', [tight], 15)).toEqual([['i', 0, 20]]);
