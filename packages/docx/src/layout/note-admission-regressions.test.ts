@@ -576,6 +576,16 @@ describe('reviewed note admission regressions', () => {
     } finally { spy.mockRestore(); }
   });
 
+  it('ends the search for a note that no page of two columns holds whole', () => {
+    // Without continuation every trial reaches the reference and leaves a rest
+    // of its note. The group to try next has to be smaller than the last one.
+    const model = document('footnote', [paragraph('before;'), paragraph('tall;', 120), paragraph('after;')], 15, 2);
+    model.body = [table([model.body[0] as DocParagraph]), paragraph('end;')];
+    const layout = render(model, false);
+    expectConserved(layout, { '7': 'before;tall;after;' });
+    expect(layout.pages).toHaveLength(2);
+  });
+
   it("keeps independent recovery allowances and the execution's first rejection across groups", () => {
     const policy = new NoteOverflowPolicy();
     const first = new Error('first admission');
