@@ -9981,13 +9981,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         shading: base_para.shading.clone(),
         page_break_before: base_para.page_break_before.unwrap_or(false),
         contextual_spacing: base_para.contextual_spacing.unwrap_or(false),
-        // Word's built-in "Heading 1–9" styles carry an implicit keepNext even
-        // when styles.xml doesn't spell it out — demoted heading paragraphs
-        // (outlineLvl 0..8) are pinned to the next paragraph so the heading
-        // never orphans at page bottom. Honor an explicit false to opt out.
-        keep_next: base_para
-            .keep_next
-            .unwrap_or_else(|| base_para.outline_level.is_some()),
+        // ECMA-376 §17.3.1.15: off unless a style or the paragraph turns it on.
+        // An outline level (§17.3.1.20) does not affect the layout.
+        keep_next: base_para.keep_next.unwrap_or(false),
         keep_lines: base_para.keep_lines.unwrap_or(false),
         // ECMA-376 §17.3.1.29 + §17.3.2.41 — the paragraph mark's resolved
         // `w:vanish`. `mark_run` is the mark-glyph run formatting (style chain +
@@ -10279,6 +10275,19 @@ fn parse_para_content(
                     depth,
                     diagnostics,
                 );
+            }
+            // `word-line-break-outside-run` in the renderer compatibility
+            // inventory: a line break without its run (§17.3.3.1).
+            "br" if is_w_ns(child.tag_name().namespace()) && attr_w(child, "type").is_none() => {
+                runs.push(DocRun::Break {
+                    break_type: BreakType::Line,
+                    clear: None,
+                    font_facts: Some(line_break_font_facts(
+                        base_run,
+                        base_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
+                        theme,
+                    )),
+                });
             }
             "commentRangeStart" | "commentRangeEnd" if is_w_ns(child.tag_name().namespace()) => {
                 // ECMA-376 §17.13.4.4 / §17.13.4.3 — the annotated range's
@@ -13502,6 +13511,7 @@ fn parse_drawing_container(
                         .filter(|degrees| *degrees != 0.0);
                     return vec![DocRun::Shape(Box::new(ShapeRun {
                         inline: true,
+                        inline_object_origin: Some(InlineObjectOrigin::DrawingMl),
                         inline_group_rotation: group_rotation,
                         width_pt,
                         height_pt,
@@ -18049,16 +18059,13 @@ fn vml_word_anchor_wrap(
     let wrap = shape
         .children()
         .find(|child| child.is_element() && child.tag_name().name() == "wrap");
-    let authored = wrap.and_then(|node| {
-        node.attribute("type")
-            .or_else(|| vml_css_str(style, "mso-wrap-style"))
-    });
-    // Part 4 §19.3.2.6 is explicit: omitting `<w10:wrap>` means that no text
-    // wrapping is performed. When the element exists but omits `type`, Word's
-    // persisted `mso-wrap-style` supplies the value; otherwise its established
-    // VML default is square.
-    let effective = wrap.map(|_| authored.unwrap_or("square"));
-    let kind = match effective {
+    // Part 4 §19.3.2.6: without `<w10:wrap>` no text wrapping is performed.
+    // With the element but without `type`, which the specification leaves
+    // open, neither (`word-vml-untyped-wrap-none` in the renderer
+    // compatibility inventory). The style `mso-wrap-style` (§19.1.2.19) is
+    // about the text inside the shape.
+    let authored = wrap.and_then(|node| node.attribute("type"));
+    let kind = match authored {
         None => AnchorWrapKindWire::None,
         Some("none") => AnchorWrapKindWire::None,
         Some("square") => AnchorWrapKindWire::Square,
@@ -18100,7 +18107,7 @@ fn vml_word_anchor_wrap(
             .map(|value| vec![format!("vml:{value}")])
             .unwrap_or_else(|| {
                 vec![if wrap.is_some() {
-                    "vml:square-default".to_string()
+                    "vml:type-omitted".to_string()
                 } else {
                     "vml:wrap-omitted".to_string()
                 }]
@@ -27583,6 +27590,88 @@ mod footnote_tests {
         );
     }
 
+    /// §17.3.1.15, §17.3.1.20: an outline level, of a style or of the
+    /// paragraph, does not keep the paragraph with the next one.
+    #[test]
+    fn outline_level_does_not_imply_keep_next() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{ns}">
+              <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr></w:style>
+            </w:styles>"#,
+            ns = W_NS
+        );
+        let keep_next = |ppr: &str| {
+            let para = first_para_with(
+                &format!(r#"<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#),
+                &styles,
+                "",
+            );
+            (para.outline_level.is_some(), para.keep_next)
+        };
+        assert_eq!(keep_next(r#"<w:pStyle w:val="Heading1"/>"#), (true, false));
+        assert_eq!(keep_next(r#"<w:outlineLvl w:val="2"/>"#), (true, false));
+        assert_eq!(keep_next(r#"<w:pStyle w:val="Heading2"/>"#), (true, true));
+    }
+
+    /// A `w:br` that stands directly in the paragraph breaks the line.
+    #[test]
+    fn line_break_outside_a_run_breaks_the_line() {
+        let para = first_para_with(
+            r#"<w:p><w:r><w:t>a</w:t></w:r><w:br/><w:r><w:t>b</w:t></w:r></w:p>"#,
+            "",
+            "",
+        );
+        assert!(
+            matches!(
+                para.runs.as_slice(),
+                [
+                    DocRun::Text(_),
+                    DocRun::Break {
+                        break_type: BreakType::Line,
+                        ..
+                    },
+                    DocRun::Text(_)
+                ]
+            ),
+            "{:?}",
+            para.runs
+        );
+    }
+
+    /// §17.3.1.12: a numbering level without `w:ind` gives its paragraphs no
+    /// indent, whatever its depth, and leaves that of the paragraph style.
+    #[test]
+    fn numbering_level_without_ind_adds_no_indent() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{ns}">
+              <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Clause"><w:name w:val="Clause"/><w:pPr><w:ind w:left="400" w:hanging="200"/></w:pPr></w:style>
+            </w:styles>"#,
+            ns = W_NS
+        );
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{ns}">
+              <w:abstractNum w:abstractNumId="21"><w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%3."/><w:pPr><w:jc w:val="left"/></w:pPr></w:lvl></w:abstractNum>
+              <w:num w:numId="4"><w:abstractNumId w:val="21"/></w:num>
+            </w:numbering>"#,
+            ns = W_NS
+        );
+        let numbered = |style: &str| {
+            let para = first_para_with(
+                &format!(
+                    r#"<w:p><w:pPr>{style}<w:numPr><w:ilvl w:val="2"/><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#
+                ),
+                &styles,
+                &numbering,
+            );
+            (para.indent_left, para.indent_first)
+        };
+        assert_eq!(numbered(""), (0.0, 0.0));
+        assert_eq!(numbered(r#"<w:pStyle w:val="Clause"/>"#), (20.0, -10.0));
+    }
+
     /// ECMA-376 §17.3.1.12 — a numbering level's first-line indent keeps its SIGN:
     /// `w:firstLine` is a POSITIVE (additional) first-line indent, `w:hanging` a
     /// NEGATIVE one. A level authored with `w:firstLine` must yield a positive
@@ -36145,6 +36234,10 @@ mod inline_wps_shape_tests {
             panic!("expected one inline group flow object, got {runs:?}");
         };
         assert!(group.inline);
+        assert_eq!(
+            group.inline_object_origin,
+            Some(InlineObjectOrigin::DrawingMl)
+        );
         assert_eq!((group.width_pt, group.height_pt), (200.0, 50.0));
         let [TextBoxBlockWire::Body(BodyElement::Paragraph(paragraph))] =
             group.text_box_content.as_slice()
@@ -40189,8 +40282,7 @@ mod vml_pict_tests {
             AnchorAxisChoiceWire::Offset { value_pt: 0.0 }
         ));
         assert_eq!(acquisition.behavior.behind_doc, Some(false));
-        assert_eq!(acquisition.wrap.kind, AnchorWrapKindWire::Square);
-        assert_eq!(acquisition.wrap.side.as_deref(), Some("bothSides"));
+        assert_eq!(acquisition.wrap.kind, AnchorWrapKindWire::None);
         assert_eq!(acquisition.wrap.distances.left_pt, Some(9.0));
         assert_eq!(acquisition.wrap.distances.right_pt, Some(9.0));
         assert_eq!(acquisition.wrap.distances.top_pt, Some(0.0));
@@ -40203,6 +40295,30 @@ mod vml_pict_tests {
         assert_eq!(
             host.anchor_occurrence_id.as_deref(),
             Some(acquisition.occurrence_id.as_str()),
+        );
+    }
+
+    /// A `<w10:wrap>` that only names the position frames does not wrap, also
+    /// where `mso-wrap-style` says how the text inside the shape wraps.
+    #[test]
+    fn vml_wrap_without_type_wraps_no_text() {
+        let kind_for = |style: &str, wrap: &str| {
+            let xml = format!(
+                r##"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word" style="position:absolute{style}">{wrap}</v:shape>"##
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let shape = doc.root_element();
+            vml_word_anchor_wrap(shape, None, shape.attribute("style").unwrap()).kind
+        };
+        let untyped = r#"<w10:wrap anchorx="page" anchory="page"/>"#;
+        assert_eq!(kind_for("", untyped), AnchorWrapKindWire::None);
+        assert_eq!(
+            kind_for(";mso-wrap-style:square", untyped),
+            AnchorWrapKindWire::None
+        );
+        assert_eq!(
+            kind_for("", r#"<w10:wrap type="square" anchorx="page"/>"#),
+            AnchorWrapKindWire::Square
         );
     }
 

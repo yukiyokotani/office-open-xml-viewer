@@ -102,8 +102,7 @@ export function measureFitTextUnit(
 }
 
 /** The source-seam group used by both gap admission and ordinary placement.
- * A hard no-break seam consumes its protected prefix; external links retain
- * their explicit hyphen/registered syntax opportunities; CJK followers glue only non-starters.
+ * A hard no-break seam consumes its protected prefix; CJK followers glue only non-starters.
  * UAX #14 LB7 retains a space suffix across non-textual formatting seams.
  * A following fitText region is admitted separately when its head is reached;
  * at an empty line head, a preceding word can finish before that region moves
