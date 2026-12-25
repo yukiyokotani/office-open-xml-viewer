@@ -1184,6 +1184,11 @@ fn nodes_in(parent: Node, name: &str, context: Context) -> Vec<MathNode> {
 /// new line of the equation there (its PDF).
 const LINE_BREAK: &str = "\u{2028}";
 
+/// Whether a node stands for a line break in an equation (`w:br`, `a:br`).
+pub fn is_line_break(node: &MathNode) -> bool {
+    matches!(node, MathNode::Run { text, .. } if text == LINE_BREAK)
+}
+
 /// Concatenate all `m:t` text under a math run, with its line breaks.
 fn run_text(r: Node) -> String {
     let mut s = String::new();

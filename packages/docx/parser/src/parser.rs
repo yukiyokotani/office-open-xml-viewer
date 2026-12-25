@@ -10522,7 +10522,7 @@ fn parse_para_content(
             }
             "oMath" => {
                 let display = crate::math::is_alone_in_paragraph(child);
-                runs.extend(math_run(child, base_run, style_map, display, None));
+                push_math(runs, child, base_run, style_map, theme, display, None);
             }
             "oMathPara" => {
                 // A block math paragraph wraps one or more m:oMath children.
@@ -10531,22 +10531,12 @@ fn parse_para_content(
                 // display equation. Document-default (`m:defJc`) resolution is the
                 // renderer's job; we only surface the explicit per-instance value.
                 let para_jc = crate::math::justification(child);
-                // Word parts the lines of a display with w:br at the end of an
-                // m:oMath. They are one group, so they are one equation here.
-                let lines = child.descendants().any(|n| {
-                    n.tag_name().name() == "br"
-                        && n.parent().is_some_and(|run| {
-                            ooxml_common::ns::is_m_ns(run.tag_name().namespace())
-                        })
-                });
-                if lines {
-                    runs.extend(math_run(child, base_run, style_map, true, para_jc.clone()));
-                }
                 for om in child
                     .children()
-                    .filter(|n| !lines && n.is_element() && n.tag_name().name() == "oMath")
+                    .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
                 {
-                    runs.extend(math_run(om, base_run, style_map, true, para_jc.clone()));
+                    let jc = para_jc.clone();
+                    push_math(runs, om, base_run, style_map, theme, true, jc);
                 }
             }
             _ => {}
@@ -10578,6 +10568,65 @@ fn math_properties<'a, 'input>(
 ) -> Option<roxmltree::Node<'a, 'input>> {
     let tracked = || child_w(node, "ins").or_else(|| child_w(node, "del"));
     child_w(node, "rPr").or_else(|| math_properties(tracked()?))
+}
+
+/// The runs of one `m:oMath`. A `w:br` in it starts a new line of the paragraph,
+/// in a display and in a line of text (Word's Windows PDF).
+fn push_math(
+    runs: &mut Vec<DocRun>,
+    om: roxmltree::Node,
+    base_run: &RunFmt,
+    style_map: &StyleMap,
+    theme: &ThemeColors,
+    display: bool,
+    jc: Option<String>,
+) {
+    use crate::math::{is_line_break, MathNode};
+    let Some(run) = math_run(om, base_run, style_map, display, jc) else {
+        return;
+    };
+    let DocRun::Math {
+        nodes,
+        font_size,
+        jc,
+        ..
+    } = &run
+    else {
+        return;
+    };
+    let (look, items) = match nodes.as_slice() {
+        [MathNode::Group { items, look }] => (Some(look), items),
+        _ => (None, nodes),
+    };
+    if !items.iter().any(is_line_break) {
+        runs.push(run);
+        return;
+    }
+    for (index, line) in items.split(is_line_break).enumerate() {
+        if index > 0 {
+            runs.push(DocRun::Break {
+                break_type: BreakType::Line,
+                clear: None,
+                font_facts: Some(line_break_font_facts(base_run, *font_size, theme)),
+            });
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let nodes = match look {
+            Some(look) => vec![MathNode::Group {
+                items: line.to_vec(),
+                look: look.clone(),
+            }],
+            None => line.to_vec(),
+        };
+        runs.push(DocRun::Math {
+            nodes,
+            display,
+            font_size: *font_size,
+            jc: jc.clone(),
+        });
+    }
 }
 
 /// One `m:oMath`. Its `m:r` and `m:ctrlPr` carry `w:rPr` (ECMA-376 §22.1.2.87,
@@ -24905,16 +24954,28 @@ mod math_jc_tests {
     }
 
     #[test]
-    fn a_display_with_line_breaks_is_one_equation() {
-        let maths = |end: &str| {
-            let p = parse_p(&format!(
-                r#"<m:oMathPara><m:oMath><m:r><m:t>x</m:t></m:r>{end}</m:oMath><m:oMath><m:r><m:t>y</m:t></m:r></m:oMath></m:oMathPara>"#
-            ));
-            let math = |r: &&DocRun| matches!(r, DocRun::Math { display: true, .. });
-            p.runs.iter().filter(math).count()
+    fn a_line_break_in_an_equation_starts_a_line_of_the_paragraph() {
+        let kinds = |inner: &str| {
+            let run = |r: &DocRun| match r {
+                DocRun::Math { nodes, .. } => crate::math::nodes_to_text(nodes),
+                DocRun::Break {
+                    break_type: BreakType::Line,
+                    ..
+                } => "/".to_string(),
+                _ => "?".to_string(),
+            };
+            parse_p(inner).runs.iter().map(run).collect::<String>()
         };
-        assert_eq!(maths("<m:r><w:br/></m:r>"), 1);
-        assert_eq!(maths(""), 2);
+        let r = |x: &str| format!("<m:r>{x}</m:r>");
+        let (x, y, br) = (r("<m:t>x</m:t>"), r("<m:t>y</m:t>"), r("<w:br/>"));
+        let display =
+            format!("<m:oMathPara><m:oMath>{x}{br}</m:oMath><m:oMath>{y}</m:oMath></m:oMathPara>");
+        assert_eq!(kinds(&display), "x/y");
+        assert_eq!(
+            kinds(&format!("<m:oMath>{x}{br}{br}{y}{br}</m:oMath>")),
+            "x//y/"
+        );
+        assert_eq!(kinds(&format!("<m:oMath>{x}{y}</m:oMath>")), "xy");
     }
 
     #[test]

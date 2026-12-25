@@ -42,6 +42,18 @@ export const WORD_EQUATION_MANUAL_BREAK = defineCompatibilityRule({
   description: 'ECMA-376 §22.1.2.15 m:brk breaks a line before an operator, and m:alnAt names the operator to align with. Word keeps a display equation that fits its paragraph or cell on one line. A wider one breaks there, and each further line starts at m:wrapIndent (1440 twips by default) from the start of the first; m:alnAt has no effect. Evidence: Windows Word PDFs of a wide equation at 12pt in 42 paragraphs and cells: m:alnAt absent, 1 and 2 give the same lines; m:wrapIndent 1440 and 0 move them by 72pt; in a 150pt cell, where a term has no room beside the indent, all lines start at one edge. In a line of text m:brk does nothing. Library scope: an equation without m:brk is not broken, and a line that is still too wide is not broken again; for m:jc center and right the lines stay one block, where Word places the first line by itself.',
 });
 
+export const WORD_EQUATION_LINE_GROUP = defineCompatibilityRule({
+  id: 'word-equation-line-group',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'math-word-tabs',
+    application: 'Microsoft Word',
+    version: '16',
+    platform: 'Windows',
+  },
+  description: 'A w:br in an equation starts a new line of its paragraph. The lines take the line spacing of the paragraph and break over pages like its other lines. With m:jc centerGroup (ECMA-376 §22.1.2.88) the widest line is centred and the others start at its left edge; with center and right each line is placed by itself. Evidence: Windows Word PDFs of 2 to 60 lines in Cambria Math at 11pt: a pitch of 12.84pt at single and 19.44pt at 1.5 lines, a group of 60 lines continues on the next page, and a w:br in an equation within text ends that text line.',
+});
+
 export const WORD_GLUE_CHARACTER_NO_BREAK = defineCompatibilityRule({
   id: 'word-glue-character-no-break',
   evidence: {
