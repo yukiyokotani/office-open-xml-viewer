@@ -4,7 +4,7 @@ import type { ChartLegendBands, ChartPad } from '../layout.js';
 import { chartThreeDSurfaceThickness, type ChartThreeDProjection, type ThreeDPoint, type ThreeDRect } from '../three-d.js';
 import {
   axisLabelBox, axisLabelFontCss, axisTickSideLengthPx, horizontalTickLabelY, axisTitleBandPx, axisTitleCentreFromPlotPx,
-  categoryLabelDepth, categoryLabelReachPx, catLabelRotationRad, cutLabelLines, OFFICE_AXIS_PT,
+  categoryLabelDepth, categoryLabelReachPx, cutLabelLines, OFFICE_AXIS_PT,
   plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents, tickLabelBandPx, tickLabelGapPx, tickLabelReachPx,
   tickLabelWidthsPx, turnedLabelHangs, turnedLabelRisePx, turnedLabelStartsAtTick,
 } from './axis.js';

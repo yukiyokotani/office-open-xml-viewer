@@ -28,9 +28,8 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
 import {
-  axisLabelAscentPx, axisLabelBox, axisLabelFontCss, catAxisReversed, catLabelRotationRad, clusteredBarsRunUp, horizontalTickLabelY,
-  OFFICE_AXIS_PT, percentAxisFormatCode, primaryAxisTitleExtents, tickLabelGapPx, tickLabelWidthsPx,
-  turnedLabelRisePx, turnedLabelStartsAtTick,
+  axisLabelAscentPx, axisLabelBox, axisLabelFontCss, catAxisReversed, catLabelRotationRad, clusteredBarsRunUp,
+  OFFICE_AXIS_PT, percentAxisFormatCode, primaryAxisTitleExtents, tickLabelGapPx,
 } from './shared/axis.js';
 import { categoryLabelSkip, linedCategoryLabels } from './shared/category-label-plan.js';
 import {
