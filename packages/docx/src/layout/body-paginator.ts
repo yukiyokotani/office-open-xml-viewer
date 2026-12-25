@@ -21,6 +21,7 @@ import type {
   AcquiredParagraphBlock,
   BodyAcquisitionLocation,
   BodyLayoutSession,
+  FollowingBodyBlockMeasurement,
   BodyParagraphAcquisitionInput,
   BodyTableContinuationCursor,
   CarriedHostAnchor,
@@ -2572,7 +2573,7 @@ function* paginateBodyPassSteps(
   };
   const partitionNote = createFootnotePartitioner(note =>
     recoveryAllowed(note.source.story as 'footnote' | 'endnote', [note.source.storyInstance]),
-    (source, units) => notePolicy?.chargeWork(source, units));
+    (source, units) => notePolicy?.chargeWork(source, units), compat.wordFootnotePageEnds);
   const partitionFootnote: typeof partitionNote = (...args) => {
     const note = args[0];
     const kind = note.source.story as 'footnote' | 'endnote';
@@ -3642,6 +3643,19 @@ function* paginateBodyPassSteps(
     }
     return true;
   };
+  /** WORD_SPACE_AFTER_ABOVE_FOOTNOTES: the space the paragraph at `atIndex`
+   * keeps below it, §17.3.1.9 contextualSpacing with the next one applied. */
+  const spaceAfterAboveNotesPt = (atIndex: number): number => {
+    const [entry, next] = [input.sequence[atIndex], input.sequence[atIndex + 1]];
+    if (!compat.wordFootnotePageEnds || entry?.kind !== 'body-block' || entry.block.kind !== 'paragraph') return 0;
+    const { block } = entry;
+    return Math.min(block.spaceAfterPt, next?.kind === 'body-block' && next.block.kind === 'paragraph'
+      ? paragraphGapPt(block, next.block, block.spaceAfterPt, 0, paragraphGapFoldOf(compat)) : block.spaceAfterPt);
+  };
+  /** The same below the first fragment that a block kept with the one at
+   * `atIndex` needs of it: none unless that is the whole paragraph. */
+  const keptLeadSpaceAfterPt = (atIndex: number, measured: FollowingBodyBlockMeasurement, keptLead: boolean): number =>
+    (keptLead ? measured.keptLeadCompletes === true : measured.lineCount === 1) ? spaceAfterAboveNotesPt(atIndex) : 0;
   const noteContinuationEligibilityByEntry = new Map<number, boolean>();
   const noteContinuationBeforeHardBreak = (entryIndex: number): boolean => {
     const cached = noteContinuationEligibilityByEntry.get(entryIndex);
@@ -4857,14 +4871,6 @@ function* paginateBodyPassSteps(
           && state.footnoteReservePt === 0;
         // WORD_GRID_LINE_CONTENT_FIT_ADMISSION is measured at these edges too.
         const gridLineBodyBottomPt = noteFreeBodyBottom ? activeBlockEndPt(state) : undefined;
-        // WORD_SPACE_AFTER_ABOVE_FOOTNOTES: the space a paragraph keeps
-        // below it, §17.3.1.9 contextualSpacing with the next one applied.
-        const spaceAfterAboveNotesPt = (paragraph: typeof block, atIndex: number): number => {
-          const next = input.sequence[atIndex + 1];
-          return Math.min(paragraph.spaceAfterPt, next?.kind === 'body-block' && next.block.kind === 'paragraph'
-            ? paragraphGapPt(paragraph, next.block, paragraph.spaceAfterPt, 0, paragraphGapFoldOf(compat))
-            : paragraph.spaceAfterPt);
-        };
         // WORD_KEEP_NEXT_SPLIT: the keep set does not fit here, and moves
         // unless this paragraph, its last member that can be cut, is.
         let keepNextCut = false;
@@ -5061,9 +5067,7 @@ function* paginateBodyPassSteps(
               // The fragment the selector charges with the grid allowance.
               terminalGridParagraph = keptLead ? following.keptLeadParagraph : following.leadGridParagraph;
               terminalCompletes = keptLead && following.keptLeadCompletes === true;
-              terminalNoteSpacePt = nextBlock.kind === 'paragraph'
-                && (terminalCompletes || following.lineCount === 1)
-                ? spaceAfterAboveNotesPt(nextBlock, nextIndex) : 0;
+              terminalNoteSpacePt = keptLeadSpaceAfterPt(nextIndex, following, keptLead);
               terminalWholeParagraphHasPlacements = following.wholeParagraphHasPlacements ?? true;
               terminalLeadExtentPt = keptLead ? followingKeptLeadExtentPt! : followingLeadContentExtentPt;
               terminalFreshExtraPt = (keptLead ? freshKeptLeadExtentPt!
@@ -5084,8 +5088,10 @@ function* paginateBodyPassSteps(
           }
           // A table that nothing follows ends the set.
           if (lastMemberIsTable) hasTerminalBlock = true;
-          if (endingWithTable && !atMostWithinLayoutPrecision(keepSetExtentPt + footnoteAdmissionForIds(
-            [...keepSetReferenceIds], location.availableBounds.widthPt).reservePt, freshPageExtent(state))) {
+          const wholeSetReservePt = !endingWithTable ? 0 : footnoteAdmissionForIds(
+            [...keepSetReferenceIds], location.availableBounds.widthPt).reservePt;
+          if (endingWithTable && !atMostWithinLayoutPrecision(keepSetExtentPt + wholeSetReservePt
+            + (wholeSetReservePt > 0 ? terminalNoteSpacePt : 0), freshPageExtent(state))) {
             keepSetExtentPt = endingWithTable.extentPt;
             terminalLeadExtentPt = endingWithTable.leadExtentPt;
             terminalStartsFreshRegion = endingWithTable.startsFreshRegion;
@@ -5378,7 +5384,7 @@ function* paginateBodyPassSteps(
               keepLines: block.keepLines,
                 widowControl: block.widowControl,
                 authoredSpaceAfterPt: block.spaceAfterPt,
-                noteSpaceAfterPt: spaceAfterAboveNotesPt(block, entryIndex),
+                noteSpaceAfterPt: spaceAfterAboveNotesPt(entryIndex),
                 besideNoteArea: state.footnoteReservePt > 0,
                 ...(gridLineBodyBottomPt === undefined ? {} : { unreservedBodyBottomPt: gridLineBodyBottomPt }),
                 ...(noteFreeBodyBottom ? { noteFreeBodyBottom } : {}),
@@ -5776,8 +5782,12 @@ function* paginateBodyPassSteps(
           });
           const leadIds = following.keptLeadExtentPt === undefined
             ? following.leadFootnoteReferenceIds : following.keptLeadFootnoteReferenceIds;
+          const reservePt = reserveOf(leadIds);
           return !following.startsFreshRegion && atMostWithinLayoutPrecision(
-            (following.keptLeadExtentPt ?? following.leadContentExtentPt) + reserveOf(leadIds), below.availableBounds.heightPt);
+            (following.keptLeadExtentPt ?? following.leadContentExtentPt) + reservePt
+              + (state.footnoteReservePt > 0 || reservePt > 0
+                ? keptLeadSpaceAfterPt(at, following, following.keptLeadExtentPt !== undefined) : 0),
+            below.availableBounds.heightPt);
         };
         const measureAt = (
           availableBlockExtentPt: number,
@@ -6073,6 +6083,9 @@ function* paginateBodyPassSteps(
             const rowEndPt = Math.max(minimumPt, heldPt);
             const start = footnoteAdmissionForIds(ids, widthPt,
               startsNote && ids.length > idsBefore.length ? Math.max(0, bandPt - rowEndPt) : undefined);
+            // §17.3.1.44: a note does not start with one line of several.
+            const cut = start.continuations[0]?.cursor;
+            if (cut?.blockIndex === 0 && cut.lineIndex === 1 && !cut.widowControlOff) return null;
             return admittedEndFits(rowEndPt, start.reservePt) ? { acquired: held, notes: start } : null;
           };
           for (const { belowPt } of following) {

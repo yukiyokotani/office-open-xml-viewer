@@ -470,6 +470,57 @@ it.each([
   expect(first!.body.slice(1)).toEqual(moves ? [] : ['K', lines('P', count).join(''), ...(contextual ? ['Q'] : [])]);
 });
 
+/** One row of one cell without margins or borders. */
+function keptTable(texts: readonly string[]): DocParagraph {
+  const none = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
+  return {
+    type: 'table', colWidths: [180], borders: none, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+    jc: 'left', layout: 'fixed',
+    rows: [{ rowHeight: null, rowHeightRule: 'auto', isHeader: false, cells: [{
+      content: [{ ...paragraph(texts), keepNext: true }], colSpan: 1, vMerge: null, borders: none,
+      background: null, vAlign: 'top', widthPt: 180,
+    }] }],
+  } as unknown as DocParagraph;
+}
+
+// As above, 80pt of body beside the note, or 90 with the note of P alone.
+it.each([
+  { note: 'above', compatibilityMode: 14, after: 15, moves: true },
+  { note: 'above', compatibilityMode: 15, after: 15, moves: true },
+  { note: 'above', compatibilityMode: 15, after: 0, moves: false },
+  { note: 'own', compatibilityMode: 15, after: 15, moves: true },
+  { note: 'none', compatibilityMode: 15, after: 15, moves: false },
+])('moves a kept row with the paragraph whose space after misses above a note (note $note, mode $compatibilityMode, $after pt)', ({
+  note, compatibilityMode, after, moves,
+}) => {
+  const last = { ...paragraph(['P'], note === 'own' ? [['1']] : []), spaceAfter: after } as DocParagraph;
+  const body = [paragraph(lines('F', note === 'none' ? 8 : 6), note === 'above' ? [['1']] : []), keptTable(['K']), last];
+  const document = withExactSeparator(model(body, [[paragraph(['N'])]]), 10);
+  document.section.pageHeight = 120;
+  (document as { settings?: unknown }).settings = { compatibilityMode };
+  const [first] = render(document).pages;
+  expect(first!.layers.body.map((block) => block.kind)).toEqual(moves ? ['paragraph'] : ['paragraph', 'table', 'paragraph']);
+});
+
+// OpenDocument models (settings.__plainTableRowPagination): LibreOffice
+// neither keeps two lines of a note together nor counts the space.
+it('keeps the page ends Word makes beside footnotes to Word documents', () => {
+  const ends = (plain: boolean) => {
+    const last = { ...paragraph(['P'], [], {}), spaceAfter: 15 } as DocParagraph;
+    const space = withExactSeparator(model([paragraph(lines('F', 7), [['1']]), last], [[paragraph(['N'])]]), 10);
+    // 100 - 80 - 10 leaves room for one of the five note lines.
+    const widow = withExactSeparator(model([paragraph(lines('F', 7)), paragraph(['R'], [['1']])],
+      [[paragraph(lines('N', 5), [], { widowControl: true })]]), 10);
+    return [space, widow].map((document) => {
+      document.section.pageHeight = 120;
+      if (plain) (document as { settings?: unknown }).settings = { __plainTableRowPagination: true };
+      return pages(render(document))[0]!;
+    });
+  };
+  expect(ends(false).map(({ body, notes }) => [body.length, notes])).toEqual([[1, ['N']], [1, []]]);
+  expect(ends(true).map(({ body, notes }) => [body.length, notes])).toEqual([[2, ['N']], [2, ['N01']]]);
+});
+
 it('continues a later completing reference of a widow unit under one reserved notice', () => {
   // Reserved separator wire with exact 10pt stories: separator,
   // continuation separator and a 10pt continuation notice. 144pt region:

@@ -143,6 +143,18 @@ export interface DocxCompatProfile {
    * @compatRule word-rotated-cell-auto-row-height
    * @compatRule word-rotated-cell-auto-fit-width */
   readonly rotatedTextSizesTable: boolean;
+  /** The minimum of an atLeast row (§17.4.80) lies inside its cell margins.
+   * A model under the producer setting `__plainTableRowPagination` gives the
+   * whole height of the row (OpenDocument style:min-row-height, as
+   * LibreOffice takes it).
+   * @compatRule word-at-least-row-height-cell-margins */
+  readonly rowMinimumInsideCellMargins: boolean;
+  /** Word's page ends beside footnotes: widow control in the paragraphs of a
+   * footnote, and the space after a body paragraph clear of the footnotes.
+   * Not a model under the producer setting `__plainTableRowPagination`.
+   * @compatRule word-footnote-paragraph-widow-control
+   * @compatRule word-space-after-above-footnotes */
+  readonly wordFootnotePageEnds: boolean;
   /** The fields of a header row (§17.4.49) repeated on a later page: Word
    * shows the results of the row's first occurrence in every compatibility
    * mode (`first-occurrence`). A model under the producer setting
@@ -545,6 +557,8 @@ export function buildDocxCompatProfile(
       : mode15 ? 'unclipped' : 'clip',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
     rotatedTextSizesTable: settings?.__plainTableRowPagination === true || mode === 11,
+    rowMinimumInsideCellMargins: settings?.__plainTableRowPagination !== true,
+    wordFootnotePageEnds: settings?.__plainTableRowPagination !== true,
     repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),

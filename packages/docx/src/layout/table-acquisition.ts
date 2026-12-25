@@ -61,6 +61,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
   paragraphGapFold?(state: State): ParagraphGapFold;
   /** DocxCompatProfile.rotatedTextSizesTable. Absent: false. */
   rotatedTextSizesTable?(state: State): boolean;
+  /** Not DocxCompatProfile.rowMinimumInsideCellMargins. Absent: false. */
+  rowMinimumHoldsCellMargins?(state: State): boolean;
   /** DocxCompatProfile.nestedTableHeaderRows is `repeat`. Absent: `once`. */
   nestedTablesRepeatHeaderRows?(state: State): boolean;
   /** WORD_REPEATED_HEADER_ROW_FIELD_COPY: `state` with the page-number facts
@@ -787,6 +789,7 @@ export function acquireRetainedTable<State>(
     const heightRule = rowFormat?.height?.rule ?? 'auto';
     // From here on the minimum of an atLeast row holds its cell margins.
     const rowHeightPt = heightRule === 'atLeast' && rowFormat?.height?.valuePt != null
+      && dependencies.rowMinimumHoldsCellMargins?.(outerState) !== true
       ? wordAtLeastRowMinimumPt(rowFormat.height.valuePt, rowMargins)
       : rowFormat?.height?.valuePt ?? null;
     // WORD_AUTOFIT_CONTENT_RESOLUTION: in mode 15 content keeps clear of each
