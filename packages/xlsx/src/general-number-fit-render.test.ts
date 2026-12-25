@@ -7,7 +7,7 @@ import type { Styles, Worksheet } from './types.js';
  *  with the merge still visible (issue #2179). */
 function paint(opts: {
   value: number; anchorOffscreen: boolean; charWidth: number;
-  icon?: boolean; wrap?: boolean; formatCode?: string; alignH?: 'left';
+  icon?: boolean; wrap?: boolean; formatCode?: string; numFmtId?: number; alignH?: 'left';
   /** Receives the fill colour of each filled path and the x of each text. */
   record?: { fills: unknown[]; textX: number[] };
 }): string[] {
@@ -27,7 +27,7 @@ function paint(opts: {
     fonts: [{ name: 'Arial', size: 11, bold: false, italic: false, underline: false, strike: false, color: null }],
     fills: [], borders: [], dxfs: [],
     cellXfs: [{
-      fontId: 0, fillId: 0, borderId: 0, numFmtId: opts.formatCode ? 164 : 0, wrapText: opts.wrap === true,
+      fontId: 0, fillId: 0, borderId: 0, numFmtId: opts.numFmtId ?? (opts.formatCode ? 164 : 0), wrapText: opts.wrap === true,
       alignH: opts.alignH ?? null,
     }] as Styles['cellXfs'],
     numFmts: opts.formatCode ? [{ numFmtId: 164, formatCode: opts.formatCode }] : [],
@@ -58,6 +58,8 @@ function paint(opts: {
 
 const hashes = (texts: string[]) => texts.filter((text) => /^#+$/.test(text));
 const both = [false, true];
+const ACCOUNTING = '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)';
+const YEN = '_ "¥"* #,##0_ ;_ "¥"* \\-#,##0_ ;_ "¥"* "-"_ ;_ @_ ';
 
 describe('General numbers in a merged cell (issue #2179)', () => {
   it.each(both)('shortens to the merged width (anchor offscreen: %s)', (anchorOffscreen) => {
@@ -118,8 +120,8 @@ describe('General numbers in a merged cell (issue #2179)', () => {
   // Windows Excel PDFs of columns narrower than one `#`, or than the icon.
   describe.each([{ icon: true, charWidth: 1 }, { icon: false, charWidth: 0.2 }])('without room for one "#" (icon: $icon)', (cell) => {
     // The cell's text: the headings are A to C and 1.
-    const shown = (value: number, formatCode?: string) =>
-      paint({ value, anchorOffscreen: false, ...cell, formatCode }).filter((text) => !/^[ABC1]$/.test(text));
+    const shown = (value: number, formatCode?: string, numFmtId?: number) =>
+      paint({ value, anchorOffscreen: false, ...cell, formatCode, numFmtId }).filter((text) => !/^[ABC1]$/.test(text));
 
     it('keeps one character of a plain General number', () => {
       expect(shown(12345)).toEqual(['#']);
@@ -128,9 +130,15 @@ describe('General numbers in a merged cell (issue #2179)', () => {
       expect(shown(0.1)).toEqual(['0']);
     });
 
-    it.each(['0', '0.00', '@', 'General" k"'])('leaves the cell empty under %s', (formatCode) => {
+    it.each(['0', '0.00', '@', 'General" k"', ACCOUNTING, YEN, '* 0', '0_W', '_(0_)'])('leaves the cell empty under %s', (formatCode) => {
       expect(shown(12345, formatCode)).toEqual([]);
       expect(shown(3, formatCode)).toEqual([]);
+      expect(shown(-3, formatCode)).toEqual([]);
+      expect(shown(0, formatCode)).toEqual([]);
+    });
+
+    it.each([41, 43])('leaves the cell empty under built-in format %s without a code', (numFmtId) => {
+      for (const value of [12345, 3, -3, 0]) expect(shown(value, undefined, numFmtId)).toEqual([]);
     });
   });
 });
