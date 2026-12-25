@@ -21,7 +21,6 @@ import type {
   AcquiredParagraphBlock,
   BodyAcquisitionLocation,
   BodyLayoutSession,
-  FollowingBodyBlockMeasurement,
   BodyParagraphAcquisitionInput,
   BodyTableContinuationCursor,
   CarriedHostAnchor,
@@ -3643,19 +3642,6 @@ function* paginateBodyPassSteps(
     }
     return true;
   };
-  /** WORD_SPACE_AFTER_ABOVE_FOOTNOTES: the space the paragraph at `atIndex`
-   * keeps below it, §17.3.1.9 contextualSpacing with the next one applied. */
-  const spaceAfterAboveNotesPt = (atIndex: number): number => {
-    const [entry, next] = [input.sequence[atIndex], input.sequence[atIndex + 1]];
-    if (!compat.wordFootnotePageEnds || entry?.kind !== 'body-block' || entry.block.kind !== 'paragraph') return 0;
-    const { block } = entry;
-    return Math.min(block.spaceAfterPt, next?.kind === 'body-block' && next.block.kind === 'paragraph'
-      ? paragraphGapPt(block, next.block, block.spaceAfterPt, 0, paragraphGapFoldOf(compat)) : block.spaceAfterPt);
-  };
-  /** The same below the first fragment that a block kept with the one at
-   * `atIndex` needs of it: none unless that is the whole paragraph. */
-  const keptLeadSpaceAfterPt = (atIndex: number, measured: FollowingBodyBlockMeasurement, keptLead: boolean): number =>
-    (keptLead ? measured.keptLeadCompletes === true : measured.lineCount === 1) ? spaceAfterAboveNotesPt(atIndex) : 0;
   const noteContinuationEligibilityByEntry = new Map<number, boolean>();
   const noteContinuationBeforeHardBreak = (entryIndex: number): boolean => {
     const cached = noteContinuationEligibilityByEntry.get(entryIndex);
@@ -3931,12 +3917,15 @@ function* paginateBodyPassSteps(
           && !footnoteReserveInvadesCommittedPageContent(plannedPt + whole.reservePt + laterPt);
         const wholeNoteFitsFreshPage = atMostWithinLayoutPrecision(wholeChargePt, freshExtentPt);
         // After-only class: a unit that completes the paragraph misses only
-        // because of its admissible authored after. Permitting a split lets a
-        // head of at least one real line be sized beside the full charged body
-        // below, keeping that after clear of the band. When no real line fits
-        // there (a one-line note, or after filling the capacity), the partition
-        // is null and the selector moves the reference-bearing line and its
-        // note to the next page (WORD_SPACE_AFTER_ABOVE_FOOTNOTES).
+        // because of its admissible authored after. The selector would admit
+        // that whole note with the after overlapping the band; permitting a
+        // split lets a head of at least one real line be sized beside the full
+        // charged body below, keeping that after clear of the band.
+        // Known limitation (owner-pending, not Word's rule): when no real line
+        // fits there (a one-line note, or after filling the capacity), the
+        // partition is null and the existing whole-note fallback still admits
+        // the note over that after. In the public one-line control Word instead
+        // moved the final reference-bearing line and its note to the next page.
         const wholeNoteFitsOnlyWithoutTrailingAfter = !wholeNoteFitsWithReference
           && unitEnd === total
           && unitEnd <= (options.lineEndLimit ?? total)
@@ -4905,7 +4894,6 @@ function* paginateBodyPassSteps(
           // judged here.
           let terminalFreshExtraPt = 0;
           let terminalCompletes = false;
-          let terminalNoteSpacePt = 0;
           let hasTerminalBlock = false;
           let terminalStartsFreshRegion = false;
           // The box of an upright table the keep set ends with, and the
@@ -5067,7 +5055,6 @@ function* paginateBodyPassSteps(
               // The fragment the selector charges with the grid allowance.
               terminalGridParagraph = keptLead ? following.keptLeadParagraph : following.leadGridParagraph;
               terminalCompletes = keptLead && following.keptLeadCompletes === true;
-              terminalNoteSpacePt = keptLeadSpaceAfterPt(nextIndex, following, keptLead);
               terminalWholeParagraphHasPlacements = following.wholeParagraphHasPlacements ?? true;
               terminalLeadExtentPt = keptLead ? followingKeptLeadExtentPt! : followingLeadContentExtentPt;
               terminalFreshExtraPt = (keptLead ? freshKeptLeadExtentPt!
@@ -5095,7 +5082,6 @@ function* paginateBodyPassSteps(
             terminalStartsFreshRegion = endingWithTable.startsFreshRegion;
             terminalFreshExtraPt = 0;
             terminalCompletes = false;
-            terminalNoteSpacePt = 0;
             terminalGridParagraph = undefined;
             terminalUprightEndPt = undefined;
             keepSetReferenceIds.clear();
@@ -5136,15 +5122,11 @@ function* paginateBodyPassSteps(
           if (laterCutEntryIndex !== undefined) awaitCut(entryIndex, laterCutEntryIndex);
           if (
             hasTerminalBlock && !partsPageStart && laterCutEntryIndex === undefined
-            && (!atMostWithinLayoutPrecision(keepSetAdmissionPt
-              // Below the last line the set holds: footnotes here, or its own.
-              + (state.footnoteReservePt > 0 || keepSetReservePt > 0 ? terminalNoteSpacePt : 0),
-            location.availableBounds.heightPt)
+            && (!atMostWithinLayoutPrecision(keepSetAdmissionPt, location.availableBounds.heightPt)
               || keepSetBlockedByDeferral
               // `word-vertical-section-upright-block-table`: the table the
               // keep set ends with starts a fresh region from here.
               || terminalStartsFreshRegion)
-            // On a page of its own a note is cut for that space, if at all.
             && atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt, freshPageExtent(state))
           ) {
             keepNextCut = cutsKeptParagraphs && !startsFreshPage
@@ -5382,8 +5364,6 @@ function* paginateBodyPassSteps(
               keepLines: block.keepLines,
                 widowControl: block.widowControl,
                 authoredSpaceAfterPt: block.spaceAfterPt,
-                noteSpaceAfterPt: spaceAfterAboveNotesPt(entryIndex),
-                besideNoteArea: state.footnoteReservePt > 0,
                 ...(gridLineBodyBottomPt === undefined ? {} : { unreservedBodyBottomPt: gridLineBodyBottomPt }),
                 ...(noteFreeBodyBottom ? { noteFreeBodyBottom } : {}),
                 writingMode: activeRegion(state).writingMode,
@@ -5780,12 +5760,8 @@ function* paginateBodyPassSteps(
           });
           const leadIds = following.keptLeadExtentPt === undefined
             ? following.leadFootnoteReferenceIds : following.keptLeadFootnoteReferenceIds;
-          const reservePt = reserveOf(leadIds);
           return !following.startsFreshRegion && atMostWithinLayoutPrecision(
-            (following.keptLeadExtentPt ?? following.leadContentExtentPt) + reservePt
-              + (state.footnoteReservePt > 0 || reservePt > 0
-                ? keptLeadSpaceAfterPt(at, following, following.keptLeadExtentPt !== undefined) : 0),
-            below.availableBounds.heightPt);
+            (following.keptLeadExtentPt ?? following.leadContentExtentPt) + reserveOf(leadIds), below.availableBounds.heightPt);
         };
         const measureAt = (
           availableBlockExtentPt: number,

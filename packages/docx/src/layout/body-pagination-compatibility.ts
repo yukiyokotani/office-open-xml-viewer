@@ -245,18 +245,6 @@ export const WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION = defineCompatibilityRule({
   description: 'Admit the final visible paragraph content at a flow-region edge when only its authored trailing space crosses the edge, while retaining that space for placement and paint. Library policy, no Office measurement: trailing space-after admission assumption from PR #1080; nothing measured.',
 });
 
-export const WORD_SPACE_AFTER_ABOVE_FOOTNOTES = defineCompatibilityRule({
-  id: 'word-space-after-above-footnotes',
-  evidence: {
-    kind: 'office-observation',
-    syntheticFixtureId: 'space-after-above-footnote-area',
-    application: 'Microsoft Word',
-    version: '16.0.20625',
-    platform: 'Windows',
-  },
-  description: 'The space after a paragraph (ECMA-376 §17.3.1.33) may cross the bottom of the body (word-trailing-space-after-fit-admission) but not the footnotes of its page: the last lines of the paragraph move to the next page where they fit above the note separator only without that space. Two pages of a Windows Word PDF of a real document end one paragraph earlier for its 6pt after, and Word 16.113.3 moves the last line of a paragraph with its one-line note where only the 6pt after miss (exact 10pt lines). A space that contextualSpacing (§17.3.1.9) removes between the paragraph and the next one is not counted; that part follows the specification and was not measured. A paragraph or a table row kept with such a one (§17.3.1.15 keepNext) moves with it; that follows from the two rules and was not measured. Not applied to OpenDocument models.',
-});
-
 export const WORD_INLINE_BREAK_CONTINUATION = defineCompatibilityRule({
   id: 'word-inline-break-continuation',
   evidence: {
@@ -921,7 +909,7 @@ export const WORD_PARAGRAPH_FOOTNOTE_CONTINUATION = defineCompatibilityRule({
     version: '16.113.3',
     platform: 'macOS',
   },
-  description: 'Existing Word-produced controls cover a completed body paragraph with a long note, following body text and a following hard page/section break without an intervening note. Registered earlier controls kept a short-note/font-size case and a long body paragraph with references on opposite pages whole; their inputs are not retained, so later classes do not claim to reproduce them. Public Word 16.113.3 controls (exact lines, one note of two or four 10pt or two 8pt lines, 6pt authored after on the paragraph whose last line closes with the reference, widowControl off/on and keepLines) split the note when the whole note missed only because of that authored after and kept it whole at the exact charged fit or without after; a one-line note there has no head and moves with its reference line (word-space-after-above-footnotes). This continuation-mode policy decides only whether a note may split; where its head is reserved is governed by word-reference-line-footnote-allocation. It does not claim general Word pagination equivalence or support width-changing continuation. Notes that cannot fit with their first reference line on a fresh page use the separate content-retention policy. Evidence: PR #1726 controls.',
+  description: 'Existing Word-produced controls cover a completed body paragraph with a long note, following body text and a following hard page/section break without an intervening note. Registered earlier controls kept a short-note/font-size case and a long body paragraph with references on opposite pages whole; their inputs are not retained, so later classes do not claim to reproduce them. Public Word 16.113.3 controls (exact lines, one note of two or four 10pt or two 8pt lines, 6pt authored after on the paragraph whose last line closes with the reference, widowControl off/on and keepLines) split the note when the whole note missed only because of that authored after and kept it whole at the exact charged fit or without after; a one-line note there has no head and stays on the unchanged fallback. This continuation-mode policy decides only whether a note may split; where its head is reserved is governed by word-reference-line-footnote-allocation. It does not claim general Word pagination equivalence or support width-changing continuation. Notes that cannot fit with their first reference line on a fresh page use the separate content-retention policy. Evidence: PR #1726 controls.',
 });
 
 /** Decide continuation admission within the documented input classes.

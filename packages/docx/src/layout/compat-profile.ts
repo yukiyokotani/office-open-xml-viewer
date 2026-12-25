@@ -150,10 +150,9 @@ export interface DocxCompatProfile {
    * @compatRule word-at-least-row-height-cell-margins */
   readonly rowMinimumInsideCellMargins: boolean;
   /** Word's page ends beside footnotes: widow control in the paragraphs of a
-   * footnote, and the space after a body paragraph clear of the footnotes.
-   * Not a model under the producer setting `__plainTableRowPagination`.
-   * @compatRule word-footnote-paragraph-widow-control
-   * @compatRule word-space-after-above-footnotes */
+   * footnote. Not a model under the producer setting
+   * `__plainTableRowPagination`.
+   * @compatRule word-footnote-paragraph-widow-control */
   readonly wordFootnotePageEnds: boolean;
   /** The fields of a header row (§17.4.49) repeated on a later page: Word
    * shows the results of the row's first occurrence in every compatibility
