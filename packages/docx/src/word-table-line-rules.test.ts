@@ -1,0 +1,33 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
+import type { ParagraphLayout, TableLayout } from './layout/types.js';
+import { canvas, initParser, parseBody, r } from './test-support/one-paragraph-layout.test-support.js';
+
+// Controls of Windows Word 16.0.20625 (public specimen docx-179). Every
+// character is 10 pt wide here.
+
+beforeAll(initParser);
+
+const table = (rows: number, tblPr: string, gridTwips: number) => `<w:tbl><w:tblPr>${tblPr}</w:tblPr><w:tblGrid><w:gridCol w:w="${gridTwips}"/></w:tblGrid>${
+  `<w:tr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="pct"/></w:tcPr><w:p>${r('x')}</w:p></w:tc></w:tr>`.repeat(rows)}</w:tbl><w:p>${r('after')}</w:p>`;
+const pageOf = (body: string, compatibilityMode: number, sections = '') => {
+  const model = parseBody(body, `<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0"/>${sections}`,
+    { compatibilityMode });
+  return layoutDocument(model, createLayoutServices(model, { measureContext: canvas() })).pages[0]!.layers.body;
+};
+
+describe('WORD_TABLE_COMPOUND_BORDER_BAND', () => {
+  const after = (value: string, sz: number) => {
+    const edge = (name: string) => `<w:${name} w:val="${value}" w:sz="${sz}" w:space="0" w:color="auto"/>`;
+    const body = pageOf(table(3, `<w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(edge).join('')}</w:tblBorders>`, 9360), 15);
+    return body.find((block): block is ParagraphLayout => block.kind === 'paragraph')!.flowBounds.yPt;
+  };
+  it('adds the room of every rail and gap to each horizontal rule', () => {
+    const single = after('single', 12);
+    // Four rules of 1.5 pt: a double is 3 widths thick, a triple 5.
+    expect(after('double', 12) - single).toBeCloseTo(4 * 3, 3);
+    expect(after('triple', 12) - single).toBeCloseTo(4 * 6, 3);
+    expect(after('thinThickSmallGap', 12) - single).toBeCloseTo(4 * 1.5, 3);
+  });
+});

@@ -14,6 +14,7 @@ import {
   wordNestedTableCellClipBounds,
   wordRotatedCellRuleInsets,
   wordSpacedCellInsideBorderOverridesTable,
+  wordTableBorderBand,
   wordVerticalMergeInteriorBorderPt,
 } from './table-compatibility.js';
 import { noteOverflowPolicyOf, noteRecoveryOwnerOf } from './note-overflow-policy.js';
@@ -540,7 +541,7 @@ function toConflictCandidate(
   return {
     source,
     spec: {
-      width: border.widthPt,
+      width: border.strokePt ?? border.widthPt,
       color: border.color,
       style: border.authoredStyle,
     },
@@ -684,7 +685,7 @@ export function widestSideRulesAlongMergePt(
 function candidateInput(candidate: BorderCandidate | null): TableBorderInput | null {
   if (!candidate) return null;
   return {
-    widthPt: candidate.spec.width,
+    ...wordTableBorderBand(candidate.spec.style, candidate.spec.width),
     color: candidate.spec.color ?? '#000000',
     authoredStyle: candidate.spec.style,
   };

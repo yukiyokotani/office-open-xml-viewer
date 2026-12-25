@@ -1664,7 +1664,11 @@ export interface AcquiredParagraphLayoutInput {
 }
 
 export interface TableBorderInput {
+  /** The whole painted band: strokes and the gaps between them. */
   readonly widthPt: number;
+  /** The authored w:sz width, where a compound band is wider. It weighs the
+   * border in a conflict (ECMA-376 §17.4.66). */
+  readonly strokePt?: number;
   readonly color: string;
   readonly authoredStyle: string;
 }

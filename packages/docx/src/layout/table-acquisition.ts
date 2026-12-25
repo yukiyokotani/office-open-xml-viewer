@@ -13,7 +13,7 @@ import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import type { ParagraphGapFold } from './paragraph-spacing.js';
 import { collapsedRowSideRuleWidthsPt, widestSideRulesAlongMergePt, layoutTable, measureTableCellBlockFlowHeightPt, tableRowRuleInsetsPt } from './table.js';
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
-import { wordAtLeastRowMinimumPt } from './table-compatibility.js';
+import { wordAtLeastRowMinimumPt, wordTableBorderBand } from './table-compatibility.js';
 import { unmeasuredTableMemberDecision, type LogicalTableDecision, type TableMemberDecision } from './table-layout-decision.js';
 import { snapshotPlainData } from './plain-data.js';
 import { paragraphInSplitRow } from './paragraph.js';
@@ -365,7 +365,7 @@ function retainedBorder(border: BorderSpec | null): TableBorderInput | null {
   if (!border) return null;
   const authored = border.color ?? '000000';
   return Object.freeze({
-    widthPt: border.width,
+    ...wordTableBorderBand(border.style, border.width),
     color: authored.startsWith('#') ? authored : `#${authored}`,
     authoredStyle: border.style,
   });

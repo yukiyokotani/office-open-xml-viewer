@@ -3,6 +3,7 @@ import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { defineCompatibilityRule } from './compatibility.js';
 import type { DocxCompatProfile } from './compat-profile.js';
 import { stableFingerprint } from './fingerprint.js';
+import { wordParagraphBorderThicknessPt } from './paragraph-border-adjacency.js';
 import type { ParagraphLayoutSource, ParagraphAcquisitionInput } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
 import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableBorderInput, UprightResourceOrientation } from './types.js';
@@ -1341,6 +1342,30 @@ export function wordTableBorderWeight(
 ): number {
   if (style === 'dotted' || style === 'dashed') return 1;
   return Math.max(0, widthPt) * 8 * (ownValue(WORD_BORDER_NUMBER, style) ?? 0);
+}
+
+export const WORD_TABLE_COMPOUND_BORDER_BAND = defineCompatibilityRule({
+  id: 'word-table-compound-border-band',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.66 gives w:sz of a table border as the width of a line but does not say how much room a border of several lines takes. Windows Word controls (384 three-row tables: double, triple and the nine thin/thick styles beside single, w:sz 4, 6, 12 and 24, on the outside and on the inside, from tblBorders and from tcBorders, automatic and exact 16pt rows, compatibility modes 14 and 15) reserve the whole band of lines and gaps, within 0.2pt: with w = w:sz / 8, double 3w, triple 5w, small gap w + 1.5 (w + 3 with three lines), medium gap 2w (3w), large gap w + 2.25 (2w + 3). These are the bands of word-paragraph-border-flow-reservation, and the band takes the place of a single rule everywhere: above and below the text, inside an exact row, at its full width. In mode 15 Word also moves a leading table to the right by half the band of its left border (0.25pt for a single w:sz 4, 7.5pt for a triple w:sz 24), which is left out. Wave and 3-D table borders were not measured and keep w. The conflict weight keeps the authored w:sz.',
+});
+
+/** {@link WORD_TABLE_COMPOUND_BORDER_BAND}: the widths of a table border of
+ * ST_Border style `style` and authored line width `width` (w:sz / 8). */
+export function wordTableBorderBand(
+  style: string,
+  width: number,
+): Pick<TableBorderInput, 'widthPt' | 'strokePt'> {
+  void WORD_TABLE_COMPOUND_BORDER_BAND;
+  return style === 'double' || style === 'triple' || style.startsWith('thinThick') || style.startsWith('thickThin')
+    ? { widthPt: wordParagraphBorderThicknessPt(style, width), strokePt: width }
+    : { widthPt: width };
 }
 
 export function wordTableRowHeightRule(
