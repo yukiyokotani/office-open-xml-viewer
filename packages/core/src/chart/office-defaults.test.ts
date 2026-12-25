@@ -10,6 +10,7 @@ interface Rect { x: number; y: number; w: number; h: number }
 function record() {
   const texts: Text[] = [];
   const rects: Rect[] = [];
+  const strokes: string[] = [];
   const paths: Array<{ closed: boolean; points: number }> = [];
   let points = 0;
   const state: Record<string, unknown> = { font: '10px sans-serif', fillStyle: '#000', strokeStyle: '#000' };
@@ -21,6 +22,7 @@ function record() {
         case 'beginPath': return () => { points = 0; };
         case 'moveTo': case 'lineTo': return () => { points++; };
         case 'closePath': return () => { paths.push({ closed: true, points }); };
+        case 'stroke': case 'strokeRect': return () => { strokes.push(String(state.strokeStyle)); };
         case 'fillText': return (text: string, x: number, y: number) => {
           texts.push({ text, font: String(state.font), x, y });
         };
@@ -31,7 +33,7 @@ function record() {
     },
     set(_t, prop: string, value) { state[prop] = value; return true; },
   }) as unknown as CanvasRenderingContext2D;
-  return { ctx, texts, rects, paths };
+  return { ctx, texts, rects, paths, strokes };
 }
 
 const series = (over: Partial<ChartSeries>): ChartSeries => ({ name: 'S', color: null, values: [], ...over });
@@ -154,5 +156,20 @@ describe('chart text boxes', () => {
   it('sets italic runs in italics', () => {
     expect(draw(1, 'slanted', { italic: true }).find(text => text.text === 'slanted')!.font).toMatch(/^italic /);
     expect(draw(1, 'upright').find(text => text.text === 'upright')!.font).not.toContain('italic');
+  });
+});
+
+describe('title frame of a chart without a chart style', () => {
+  it('is drawn in the line of the title', () => {
+    const outlined = (lineColors?: string[]) => {
+      const rec = record();
+      renderChart(rec.ctx, model({
+        chartType: 'clusteredBar', title: 'Top', categories: ['a'], series: [series({ values: [1] })],
+        titleStyle: lineColors && { lineColors, linePaintAuthored: true, lineWidthEmu: 12700 },
+      }), RECT, 1);
+      return rec.strokes.filter(stroke => stroke.toLowerCase() === '#ff0000').length;
+    };
+    expect(outlined()).toBe(0);
+    expect(outlined(['FF0000'])).toBeGreaterThan(0);
   });
 });

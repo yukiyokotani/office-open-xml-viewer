@@ -867,6 +867,8 @@ export function effectiveLinkedLabelBox(
   createFromLinked: boolean,
   linkedIndex = 0,
 ): ChartLabelBox | undefined {
+  // A title of a chart without a style part or number (XLS) has its own only.
+  linked ??= createFromLinked && direct?.style ? {} : undefined;
   if (!linked || (!direct && !createFromLinked)) return direct ?? undefined;
   const source = direct ?? {};
   const effectiveFill = effectiveChartLabelBoxFill(
