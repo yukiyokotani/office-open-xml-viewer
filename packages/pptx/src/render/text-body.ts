@@ -482,10 +482,11 @@ function segmentInk(seg: LayoutSegment, metrics: TextMetrics | null): { ascent: 
 }
 
 /** The ordinary line model's baseline in a line box: 0.8 of the box, moved
- * down far enough that the tallest ink clears the box top. Paint seats
- * every ordinary-model line by it. */
-function ordinaryBaselineOffset(lineHeight: number, inkAscent: number): number {
-  return Math.max(lineHeight * 0.8, inkAscent);
+ * down far enough that the tallest ink clears the box top, or up so that an
+ * equation, whose own box sized the line, does not cross the box bottom.
+ * Paint seats every ordinary-model line by it. */
+function ordinaryBaselineOffset(lineHeight: number, inkAscent: number, mathDescent: number): number {
+  return Math.max(Math.min(lineHeight * 0.8, lineHeight - mathDescent), inkAscent);
 }
 
 /** The block height a vertical anchor places: PowerPoint anchors the metric
@@ -1416,6 +1417,7 @@ export function renderTextBody(
     const hasGradient = line.segments.some(seg => seg.gradientFill);
     let lineWidth = 0;
     let maxAscent = 0;
+    let mathDescent = 0;
     let resolvedFontAscent = 0;
     let resolvedFontHeight = 0;
     for (const seg of line.segments) {
@@ -1426,6 +1428,7 @@ export function renderTextBody(
       if (seg.math) {
         lineWidth += seg.math.width;
         maxAscent = Math.max(maxAscent, segmentInk(seg, null).ascent);
+        mathDescent = Math.max(mathDescent, seg.math.descent);
         continue;
       }
       ctx.font = seg.font;
@@ -1470,7 +1473,7 @@ export function renderTextBody(
       // placement, which seats the object's box below the line top.
       : paintedLineBox
         ? lineHeight * 0.8
-        : ordinaryBaselineOffset(lineHeight, maxAscent);
+        : ordinaryBaselineOffset(lineHeight, maxAscent, mathDescent);
     // Under pPr@fontAlgn t / ctr / b, metricAscent is the line's alignment
     // reference and each run sits at its own offset from it. A list marker
     // follows the line's first run.
@@ -1596,7 +1599,7 @@ export function renderTextBody(
               ? Math.max(maxAscent, resolvedFontAscent + (h / 1.2 - resolvedFontHeight) / 2)
               : maxAscent
             : Math.max(maxAscent, resolvedFontAscent + Math.max(0, h - resolvedFontHeight) / 2)
-          : paintedLineBox ? h * 0.8 : ordinaryBaselineOffset(h, maxAscent)
+          : paintedLineBox ? h * 0.8 : ordinaryBaselineOffset(h, maxAscent, mathDescent)
       );
       let advance = 0;
       let left = Infinity;
