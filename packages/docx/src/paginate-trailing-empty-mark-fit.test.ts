@@ -154,10 +154,13 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     { remainingPt: 14.5, fontPt: 10, stays: false },
     { remainingPt: 15, fontPt: 10, stays: true },
     { remainingPt: 15.5, fontPt: 11, stays: false, minimumPt: 16.4 },
-  ])('admits a grid mark by its own box: $fontPt pt font, $remainingPt pt left, minimum $minimumPt', ({ remainingPt, fontPt, stays, minimumPt }) => {
+    // The last paragraph of the document is not special.
+    { remainingPt: 15, fontPt: 11, stays: false, last: true },
+    { remainingPt: 15.5, fontPt: 11, stays: true, last: true },
+  ])('admits a grid mark by its own box: $fontPt pt font, $remainingPt pt left, minimum $minimumPt, last $last', ({ remainingPt, fontPt, stays, minimumPt, last }) => {
     const model = doc(B(para('F', { lineSpacing: { rule: 'exact', value: 60 } }),
       para('', { defaultFontSize: fontPt, ...(minimumPt === undefined ? {}
-        : { lineSpacing: { rule: 'atLeast' as const, value: minimumPt } }) }), para('After')), 80 + remainingPt,
+        : { lineSpacing: { rule: 'atLeast' as const, value: minimumPt } }) }), ...(last ? [] : [para('After')])), 80 + remainingPt,
       { docGridType: 'lines', docGridLinePitch: 16.4 });
     const pages = layoutDocument(model, createLayoutServices(model, {
       localMetrics: testFontSnapshot([{ family: 'Times New Roman', lineHeightRatio: 1.3 }]),
@@ -179,10 +182,7 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     expect(pages[1].length).toBe(2);
   });
 
-  it('does NOT graze a document-terminal empty run (no following ink) — Word keeps the trailing blank page', () => {
-    // No visible content follows the empty, so pushing it changes nothing observable;
-    // the empty is paginated normally (pushed to page 2). This preserves Word's
-    // trailing blank page — the allowance must not silently drop terminal pages.
+  it('moves the last empty mark of the document when its line does not fit', () => {
     const pages = bodyPages(doc(B(para('a'), para('b'), para('c'), para('d'), para('')), PAGE_HEIGHT));
     expect(pages.length).toBe(2);
     expect(pages[0].length).toBe(4);
@@ -204,12 +204,7 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     expect(pages[0].length).toBe(4);
   });
 
-  it('does NOT graze an empty when a hard page break separates it from the following ink', () => {
-    // A forced page break starts "e" on a fresh page regardless of whether the empty
-    // is kept, so there is no cascade to justify grazing — the empty is paginated
-    // normally (pushed), leaving page 1 = a,b,c,d. Without the forced-boundary guard
-    // the look-ahead would find "e" past the break and wrongly graze the empty
-    // (page 1 = a,b,c,d,empty). (Codex review of the #981 fix.)
+  it('moves an empty mark before a hard page break when its line does not fit', () => {
     const pageBreak = { type: 'pageBreak' } as unknown as BodyElement;
     const pages = bodyPages(
       doc([...B(para('a'), para('b'), para('c'), para('d'), para('')), pageBreak, ...B(para('e'))], PAGE_HEIGHT),
