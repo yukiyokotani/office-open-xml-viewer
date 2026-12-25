@@ -116,6 +116,26 @@ describe('canonical retained table row height — ST_HeightRule (§17.4.80 / §1
     expect(retainedAdvance(rowWith(600, 'auto'))).toBe(600);
   });
 
+  // Word: the minimum lies inside the cell margins
+  // (WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS), of whichever cell has them.
+  it.each([
+    { name: 'the same margins', margins: [[4, 5], [4, 5]], advance: 609 },
+    { name: 'margins of one cell only', margins: [[4, 5], [0, 0]], advance: 609 },
+  ])('atLeast — the cell margins come on top of @val ($name)', ({ margins, advance }) => {
+    const row = {
+      ...rowWith(600, 'atLeast'),
+      cells: margins.map(([marginTop, marginBottom]) => ({ ...emptyCell(), marginTop, marginBottom })),
+    } as unknown as DocTableRow;
+    expect(layoutBodyTableRowAdvances(
+      { ...t, colWidths: [50, 50], rows: [row] }, SECTION, MEASURE_CONTEXT,
+    )[0]).toBe(advance);
+  });
+
+  it('atLeast — text taller than @val decides with its margins, not with both', () => {
+    const cell = { ...emptyCell(), marginTop: 4, marginBottom: 5 };
+    expect(retainedAdvance({ ...rowWith(0, 'atLeast'), cells: [cell] } as unknown as DocTableRow)).toBe(9);
+  });
+
   it('auto with no @val — has no predetermined minimum', () => {
     expect(retainedAdvance(rowWith(null, 'auto'))).toBe(0);
   });

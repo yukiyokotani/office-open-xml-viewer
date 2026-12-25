@@ -267,6 +267,18 @@ export const WORD_EXACT_ROW_HEIGHT_BOTTOM_PADDING = defineCompatibilityRule({
   description: 'Word adds the largest bottom cell margin to an exact trHeight instead of treating that margin as part of the authored height.',
 });
 
+export const WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS = defineCompatibilityRule({
+  id: 'word-at-least-row-height-cell-margins',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'row-minimum-with-cell-margins',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.80 calls an atLeast trHeight the minimum height of the row. Word takes it as the least height of the row inside its top and bottom cell margins, so the margins come on top of it, as the bottom margin does for an exact row (word-exact-row-height-bottom-padding). Four Windows Word PDFs of real documents, compatibility mode 15 and none, hRule atLeast and omitted: 31.05pt with margins of 4 and 4pt stands 40.0pt between the rules and 26.2pt with them 35.0pt (0.5 to 1pt of rules), 26pt with 4.5 and 4.5pt 35.5pt, 18.4pt with 1.4 and 1.4pt 21.7pt, also where only the first of four cells has the margins; rows that their text makes taller are not changed.',
+});
+
 export const WORD_TABLE_BORDER_LAYER_CASCADE = defineCompatibilityRule({
   id: 'word-table-border-layer-cascade',
   evidence: {
@@ -1111,6 +1123,20 @@ export function wordExactRowFloorPt(
 ): number {
   return Math.max(0, authoredHeightPt ?? 0)
     + Math.max(0, ...bottomCellMarginsPt);
+}
+
+/** The least height of an atLeast row with its cell margins
+ * ({@link WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS}). How the margins of
+ * unequal and of merged cells combine is decided here only: the largest top
+ * margin and the largest bottom margin of all its cells. */
+export function wordAtLeastRowMinimumPt(
+  authoredHeightPt: number,
+  cellMargins: readonly Readonly<{ top: number; bottom: number }>[],
+): number {
+  if (!(authoredHeightPt > 0)) return 0;
+  return authoredHeightPt
+    + Math.max(0, ...cellMargins.map((margins) => margins.top))
+    + Math.max(0, ...cellMargins.map((margins) => margins.bottom));
 }
 
 /** Compatibility projection governed by
