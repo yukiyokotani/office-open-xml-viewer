@@ -2681,3 +2681,35 @@ fn a_title_with_formatting_runs_takes_the_font_of_the_first() {
     let model = project(&raw, &resources, &|_| None).unwrap();
     assert_eq!(model.val_axis_title_font_face.as_deref(), Some("Face 1"));
 }
+
+/// A point whose area has no pattern shows its outline alone.
+#[test]
+fn a_point_without_a_fill_pattern_is_not_filled() {
+    let mut owned = formatted_chart([None, None]);
+    let first = owned.iter().position(|r| r.0 == 0x1006).unwrap();
+    owned.splice(
+        first..first,
+        [
+            record(0x1006, u16s(&[1, 0, 0, 0])),
+            record(0x1033, vec![]),
+            record(0x1007, line_format(0, 0, 10)),
+            record(0x100a, area_format(0, 10)),
+            record(0x1034, vec![]),
+        ],
+    );
+    let points = |pattern: u16| {
+        let mut owned = owned.clone();
+        owned[first + 3].1[8..10].copy_from_slice(&u16s(&[pattern]));
+        let model = project_formats(&owned, &|_| None);
+        let series = model.series.into_iter().next().unwrap();
+        (series.data_point_overrides, series.data_point_colors)
+    };
+    let (filled, colors) = points(1);
+    assert!(filled.is_none() && colors.is_some());
+    let (empty, colors) = points(0);
+    let empty = empty.unwrap();
+    assert_eq!((empty.len(), empty[0].idx), (1, 1));
+    assert_eq!(empty[0].fill_hidden, Some(true));
+    assert_eq!(empty[0].line_color.as_deref(), Some("FF0000"));
+    assert!(colors.is_none());
+}

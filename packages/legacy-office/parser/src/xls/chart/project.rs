@@ -10,10 +10,10 @@ use super::reader::{
 };
 use ooxml_common::chart::{
     builtin_number_format_code, vary_pattern_set, ChartAxisNumberFormat, ChartDataLabelOverride,
-    ChartDecorationLineStyle, ChartExElementStyle, ChartLabelBox, ChartLineGroupDecorations,
-    ChartManualLayout, ChartModel, ChartPlotGroup, ChartSeries, ChartStockBarPaint,
-    ChartStockUpDownBarStyle, ChartTextBox, ChartTextParagraph, ChartTextRun, ChartThreeD,
-    ChartThreeDSeriesAxis, LegendManualLayout, SecondaryValueAxis,
+    ChartDataPointOverride, ChartDecorationLineStyle, ChartExElementStyle, ChartLabelBox,
+    ChartLineGroupDecorations, ChartManualLayout, ChartModel, ChartPlotGroup, ChartSeries,
+    ChartStockBarPaint, ChartStockUpDownBarStyle, ChartTextBox, ChartTextParagraph, ChartTextRun,
+    ChartThreeD, ChartThreeDSeriesAxis, LegendManualLayout, SecondaryValueAxis,
 };
 use ooxml_common::color::{parse_color_node, ThemeResolver, TintMode};
 
@@ -1519,8 +1519,39 @@ pub(crate) fn project_bounded(
                     .checked_mul(std::mem::size_of::<Option<String>>())
                     .ok_or("XLS chart allocation overflow")?,
             )?;
+            // A point stated without a fill, which its color cannot tell.
+            let empty = |point: usize| {
+                let format = series.point_formats.get(&(point as u16))?;
+                let paint = paint(format, palette);
+                (paint.fill_hidden && !line_drawn).then_some(paint)
+            };
+            let overrides = (0..points)
+                .filter_map(|point| {
+                    let paint = empty(point)?;
+                    Some(ChartDataPointOverride {
+                        idx: point as u32,
+                        fill_hidden: Some(true),
+                        chartex_style: Some(ChartExElementStyle {
+                            fill_hidden: Some(true),
+                            fill_paint_authored: Some(true),
+                            ..ChartExElementStyle::default()
+                        }),
+                        line_color: paint.line,
+                        line_width_emu: paint.line_width_emu,
+                        line_dash: paint.line_dash,
+                        line_hidden: paint.line_hidden.then_some(true),
+                        ..ChartDataPointOverride::default()
+                    })
+                })
+                .collect::<Vec<_>>();
+            if !overrides.is_empty() {
+                model_series.data_point_overrides = Some(overrides);
+            }
             let colors = (0..points)
                 .map(|point| {
+                    if empty(point).is_some() {
+                        return None;
+                    }
                     series
                         .point_formats
                         .get(&(point as u16))
