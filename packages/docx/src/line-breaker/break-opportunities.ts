@@ -108,6 +108,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'lineEndIdeographicSpaceHangs'
   | 'justifiedCompressionAdmissionOnly'
   | 'justifiedShares'
+  | 'justifiedMarksHang'
   | 'lineFit'
   | 'isJustified'
   | 'stretchLastLine'
@@ -528,7 +529,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       // for every other unit.
       perLanguageTables(context.kinsoku) ? (width, pieces, piecesWidth) => {
         if (!endLineBefore(context, s, width, undefined, () => ({ pieces, width: piecesWidth }))) breakerState.queue.unshift(s);
-      } : undefined)) return;
+      } : undefined, context.justifiedMarksHang ? (pieces) => unitEndMarkPx(context, pieces) : undefined)) return;
   // A declined justified candidate re-measured its box; restore the fitted pair.
   s.leadingWordBoundaryPx = kernedSpacePair === 0 ? undefined : kernedSpacePair;
   s.measuredWidth = w;
@@ -1425,25 +1426,37 @@ function characterAfter(
   return undefined;
 }
 
-/** The advance of the mark that ends the text of `pieces` and may hang past
- * the line end (§17.3.1.21), or 0. */
+/** {@link unitEndMarkPx} beside spaces that may narrow: there
+ * (WORD_LATIN_INTERWORD_XAVG_FLOOR) a Latin mark that ends the paragraph
+ * stays inside. */
 function candidateHangingMarkPx(
   context: BreakOpportunityIteratorContext,
   pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[],
 ): number {
   const { segment, text } = pieces.at(-1)!;
+  const mark = text.replace(/ +$/u, '').at(-1);
+  // The pieces after the first are the head of the queue.
+  return mark === undefined || (!isCjkBreakChar(mark.codePointAt(0)!) && text.length === segment.text.length
+    && context.breakerState.queue.length === pieces.length - 1) ? 0 : unitEndMarkPx(context, pieces);
+}
+
+/** The advance of the mark that ends the text of `pieces` and may hang past
+ * the line end (§17.3.1.21), or 0. */
+function unitEndMarkPx(
+  context: BreakOpportunityIteratorContext,
+  pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[],
+): number {
+  // Runs of nothing but spaces end no word.
+  let last = pieces.length - 1;
+  while (last > 0 && pieces[last]!.text.trim().length === 0) last -= 1;
+  const { segment, text } = pieces[last]!;
   const visible = text.replace(/ +$/u, '');
   const mark = visible.at(-1);
   if (mark === undefined) return 0;
   const at = visible.length - 1;
   const previous = at > 0 ? lastCharacterOf(visible.slice(0, at))
-    : pieces.length > 1 ? lastCharacterOf(pieces.at(-2)!.text) : lineEndCharacter(context.breakerState.currentLine);
-  // WORD_LATIN_INTERWORD_XAVG_FLOOR: a Latin mark that ends the paragraph
-  // stays inside.
-  if (!isCjkBreakChar(mark.codePointAt(0)!) && text.length === segment.text.length
-    // The pieces after the first are the head of the queue.
-    && context.breakerState.queue.length === pieces.length - 1) return 0;
-  const next = (): string | undefined => characterAfter(context, segment, visible.length, pieces.length === 1);
+    : last > 0 ? lastCharacterOf(pieces[last - 1]!.text) : lineEndCharacter(context.breakerState.currentLine);
+  const next = (): string | undefined => characterAfter(context, segment, visible.length, last === 0);
   return previous !== undefined && previous !== ' ' && markMayHang(context, segment, mark, () => at, previous, next)
     ? context.strAdvance(segment, visible) - context.strAdvance(segment, visible.slice(0, at)) : 0;
 }
