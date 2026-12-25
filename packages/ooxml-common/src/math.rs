@@ -30,6 +30,23 @@ pub struct MathLook {
     pub color: Option<String>,
 }
 
+/// Properties of `m:mPr` and `m:eqArrPr`, private wire like [`MathLook`].
+#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ArrayFormat {
+    /// §22.1.2.65 `m:mcJc` of each matrix column, separated by spaces; absent
+    /// when all are centred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<String>,
+    /// §22.1.2.19 `m:cGpRule`: the space between matrix columns in em.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
+    /// §22.1.2.9 `m:baseJc`: 1 when the first row stands on the baseline of the
+    /// equation, -1 when the last one does; absent when the array is centred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<i8>,
+}
+
 // `Deserialize` is derived for symmetry with the pptx/xlsx parser type trees
 // (every node there derives both); the math AST is only ever serialized in
 // practice. `default` on the skip-serialized fields keeps a round-trip valid.
@@ -48,6 +65,10 @@ pub enum MathNode {
         /// ECMA-376 §22.1.2.74 `m:nor`: plain text without math spacing.
         #[serde(rename = "__nor", default, skip_serializing_if = "is_false")]
         nor: bool,
+        /// §22.1.2.15 `m:brk`: a manual line break before the run. The value is
+        /// `m:alnAt`, 0 without one.
+        #[serde(rename = "__break", default, skip_serializing_if = "Option::is_none")]
+        line_break: Option<u8>,
         #[serde(flatten)]
         look: MathLook,
     },
@@ -59,6 +80,9 @@ pub enum MathNode {
         /// `m:type` `skw`: numerator and denominator beside a slanted bar.
         #[serde(rename = "__skewed", default, skip_serializing_if = "is_false")]
         skewed: bool,
+        /// A nested fraction of a display keeps the text size (`m:smallFrac` off).
+        #[serde(rename = "__full", default, skip_serializing_if = "is_false")]
+        full: bool,
     },
     Sup {
         base: Vec<MathNode>,
@@ -112,6 +136,8 @@ pub enum MathNode {
         rows: Vec<Vec<Vec<MathNode>>>,
         /// "eq" (alternating right/left) | "center" (matrix) | "left"
         align: String,
+        #[serde(rename = "__format", default, skip_serializing_if = "Option::is_none")]
+        format: Option<ArrayFormat>,
     },
     #[serde(rename_all = "camelCase")]
     GroupChr {
@@ -176,6 +202,13 @@ pub enum MathNode {
     #[serde(rename_all = "camelCase")]
     Box {
         base: Vec<MathNode>,
+        /// §22.1.2.80 `m:opEmu`: the box is spaced as a binary operator.
+        #[serde(rename = "__operator", default, skip_serializing_if = "is_false")]
+        operator: bool,
+        /// As on `Run`; it needs `operator`, because Word breaks a line only
+        /// before an operator ([MS-OI29500] §22.1.2.15).
+        #[serde(rename = "__break", default, skip_serializing_if = "Option::is_none")]
+        line_break: Option<u8>,
     },
     /// ECMA-376 §22.1.2.11 `m:borderBox` — a border drawn around mathematical
     /// text. `borderBoxPr` (§22.1.2.12) selects which edges/strikes appear;
@@ -251,8 +284,54 @@ pub fn parse_omath_nodes(el: Node) -> Vec<MathNode> {
         Context {
             depth: DepthGuard::root(),
             looks: None,
+            settings: MathSettings::default(),
+            nested: false,
         },
     )
+}
+
+/// What the host says about an equation beside its own markup: its kind and,
+/// in WordprocessingML, the document's `m:mathPr`. The default is Word's own.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MathSettings {
+    /// Below `m:oMathPara`, not in a line of text.
+    pub display: bool,
+    /// §22.1.2.98 `m:smallFrac`.
+    pub small_fractions: bool,
+    /// §22.1.2.49 `m:intLim` is `undOvr`.
+    pub integral_limits_over: bool,
+    /// §22.1.2.71 `m:naryLim` is `subSup`.
+    pub nary_limits_beside: bool,
+}
+
+impl MathSettings {
+    /// Read `m:mathPr` out of the root of a settings part.
+    pub fn read(settings: Node) -> Self {
+        let Some(pr) = mchild(settings, "mathPr") else {
+            return Self::default();
+        };
+        Self {
+            display: false,
+            small_fractions: on_off(pr, "smallFrac", false),
+            integral_limits_over: mval(pr, "intLim").as_deref() == Some("undOvr"),
+            nary_limits_beside: mval(pr, "naryLim").as_deref() == Some("subSup"),
+        }
+    }
+
+    /// [MS-OI29500] §22.1.2.71: the document setting places the limits of an
+    /// operator without `m:limLoc`. Empty is the renderer's default, beside an
+    /// integral and over and under the others.
+    fn default_limits(self, op: &str) -> &'static str {
+        let integral = op
+            .chars()
+            .next()
+            .is_some_and(|c| matches!(c, '\u{222B}'..='\u{2233}' | '\u{2A0C}'..='\u{2A17}'));
+        match integral {
+            true if self.integral_limits_over => "undOvr",
+            false if self.nary_limits_beside => "subSup",
+            _ => "",
+        }
+    }
 }
 
 /// One equation with the font size (pt) and colour the host gives it.
@@ -272,7 +351,7 @@ pub type LookReader<'a> = &'a dyn Fn(Node) -> MathLook;
 /// equation takes the size of its first run. When everything has one size and
 /// one colour the nodes carry nothing; otherwise every run and control states
 /// its own, so that a run never inherits from the object around it.
-pub fn parse_styled_omath(el: Node, read: LookReader) -> StyledMath {
+pub fn parse_styled_omath(el: Node, settings: MathSettings, read: LookReader) -> StyledMath {
     let looks: Vec<(bool, MathLook)> = el
         .descendants()
         .filter(|n| crate::ns::is_m_ns(n.tag_name().namespace()))
@@ -299,6 +378,7 @@ pub fn parse_styled_omath(el: Node, read: LookReader) -> StyledMath {
                 .any(|(_, look)| look.size.is_some_and(|size| size != *base))
         }),
         mixed_color,
+        size,
     };
     StyledMath {
         nodes: parse_omath_nodes_d(
@@ -306,6 +386,8 @@ pub fn parse_styled_omath(el: Node, read: LookReader) -> StyledMath {
             Context {
                 depth: DepthGuard::root(),
                 looks: Some(&context),
+                settings,
+                nested: false,
             },
         ),
         size,
@@ -319,15 +401,36 @@ struct Looks<'a> {
     /// The equation's size, when its parts differ in size.
     base_size: Option<f64>,
     mixed_color: bool,
+    /// The equation's size in points.
+    size: Option<f64>,
 }
 
 #[derive(Clone, Copy)]
 struct Context<'a> {
     depth: DepthGuard,
     looks: Option<&'a Looks<'a>>,
+    settings: MathSettings,
+    /// Inside the numerator or denominator of a fraction, at text size.
+    nested: bool,
 }
 
 impl Context<'_> {
+    /// Below an object whose content the renderer sets smaller than a display.
+    fn reduced(mut self) -> Self {
+        self.settings.display = false;
+        self
+    }
+
+    /// The font size in points of an object's control characters.
+    fn control_points(&self, properties: Option<Node>) -> Option<f64> {
+        let looks = self.looks?;
+        properties
+            .and_then(|pr| mchild(pr, "ctrlPr"))
+            .and_then(|ctrl| (looks.read)(ctrl).size)
+            .or(looks.size)
+            .filter(|size| *size > 0.0)
+    }
+
     fn look(&self, node: Node) -> MathLook {
         let Some(looks) = self
             .looks
@@ -364,6 +467,7 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                         style: run_style(child),
                         script: run_script(child),
                         nor: mchild(child, "rPr").is_some_and(|pr| on_off(pr, "nor", false)),
+                        line_break: mchild(child, "rPr").and_then(line_break),
                         look: context.look(child),
                     });
                 }
@@ -381,6 +485,12 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                         den,
                         bar: (kind.as_deref() == Some("noBar")).then_some(false),
                         skewed: kind.as_deref() == Some("skw"),
+                        // [MS-OI29500] §22.1.2.98: only this setting reduces
+                        // a bar or noBar fraction inside another in a display.
+                        full: context.nested
+                            && context.settings.display
+                            && !context.settings.small_fractions
+                            && kind.as_deref() != Some("skw"),
                     });
                 }
             }
@@ -402,7 +512,9 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 let op = pr
                     .and_then(|p| mval(p, "chr"))
                     .unwrap_or_else(|| "\u{222B}".to_string()); // default ∫
-                let lim_loc = pr.and_then(|p| mval(p, "limLoc")).unwrap_or_default();
+                let lim_loc = pr
+                    .and_then(|p| mval(p, "limLoc"))
+                    .unwrap_or_else(|| context.settings.default_limits(&op).to_string());
                 out.push(MathNode::Nary {
                     op,
                     lim_loc,
@@ -450,8 +562,8 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 lower: Vec::new(),
                 upper: nodes_in(child, "lim", context),
             }),
-            "m" => out.push(parse_matrix(child, context)),
-            "eqArr" => out.push(parse_eqarr(child, context)),
+            "m" => out.push(parse_matrix(child, context.reduced())),
+            "eqArr" => out.push(parse_eqarr(child, context.reduced())),
             "groupChr" => {
                 let pr = mchild(child, "groupChrPr");
                 let pos = pr
@@ -536,9 +648,15 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 sup: nodes_in(child, "sup", context),
                 base: nodes_in(child, "e", context),
             }),
-            "box" => out.push(MathNode::Box {
-                base: nodes_in(child, "e", context),
-            }),
+            "box" => {
+                let pr = mchild(child, "boxPr");
+                let operator = pr.is_some_and(|pr| on_off(pr, "opEmu", false));
+                out.push(MathNode::Box {
+                    base: nodes_in(child, "e", context),
+                    operator,
+                    line_break: pr.filter(|_| operator).and_then(line_break),
+                });
+            }
             "borderBox" => {
                 // §22.1.2.11/.12 — the borderBoxPr on/off children select edges and
                 // strikes; absent borderBoxPr ⇒ a full rectangular border (all hide*
@@ -589,6 +707,7 @@ fn symbol(text: &str) -> MathNode {
         style: "roman".to_string(),
         script: None,
         nor: false,
+        line_break: None,
         look: MathLook::default(),
     }
 }
@@ -709,7 +828,7 @@ pub fn nodes_to_text(nodes: &[MathNode]) -> String {
                 s.push_str(&nodes_to_text(sup));
                 s.push_str(&nodes_to_text(base));
             }
-            MathNode::Box { base } => s.push_str(&nodes_to_text(base)),
+            MathNode::Box { base, .. } => s.push_str(&nodes_to_text(base)),
             MathNode::BorderBox { base, .. } => s.push_str(&nodes_to_text(base)),
         }
     }
@@ -734,9 +853,57 @@ fn parse_matrix(el: Node, context: Context) -> MathNode {
             .collect();
         rows.push(cells);
     }
+    let pr = mchild(el, "mPr");
+    // §22.1.2.64: one m:mc describes `m:count` adjacent columns; without it a
+    // column is centred.
+    let mut columns: Vec<String> = Vec::new();
+    for mc in pr
+        .and_then(|pr| mchild(pr, "mcs"))
+        .into_iter()
+        .flat_map(|mcs| mcs.children().filter(|n| n.tag_name().name() == "mc"))
+    {
+        let mc = mchild(mc, "mcPr");
+        let count = mc
+            .and_then(|mc| mval(mc, "count"))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+        let jc = mc
+            .and_then(|mc| mval(mc, "mcJc"))
+            .filter(|jc| jc == "left" || jc == "right")
+            .unwrap_or_else(|| "center".to_string());
+        // [MS-OI29500] §22.1.2.67: a matrix has at most 64 columns.
+        columns.extend(std::iter::repeat_n(jc, std::cmp::min(count, 64)));
+        if columns.len() >= 64 {
+            break;
+        }
+    }
+    let gap = |name: &str| {
+        pr.and_then(|pr| mval(pr, name))
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| *v >= 0.0)
+            .unwrap_or(0.0)
+    };
     MathNode::Array {
         rows,
         align: "center".to_string(),
+        format: Some(ArrayFormat {
+            columns: columns
+                .iter()
+                .any(|jc| jc != "center")
+                .then(|| columns.join(" ")),
+            gap: Some(match gap("cGpRule") as u8 {
+                1 => 1.5,
+                2 => 2.0,
+                // Twips.
+                3 => context
+                    .control_points(pr)
+                    .map_or(1.0, |size| gap("cGp") / 20.0 / size),
+                // Half ems.
+                4 => gap("cGp") / 2.0,
+                _ => 1.0,
+            }),
+            line: base_line(pr),
+        }),
     }
 }
 
@@ -755,7 +922,35 @@ fn parse_eqarr(el: Node, context: Context) -> MathNode {
     MathNode::Array {
         rows,
         align: "eq".to_string(),
+        format: base_line(mchild(el, "eqArrPr")).map(|line| ArrayFormat {
+            line: Some(line),
+            ..Default::default()
+        }),
     }
+}
+
+/// §22.1.2.9 `m:baseJc`, also in `m:eqArrPr` ([MS-OI29500]).
+fn base_line(properties: Option<Node>) -> Option<i8> {
+    match mval(properties?, "baseJc")?.as_str() {
+        "top" => Some(1),
+        "bottom" => Some(-1),
+        _ => None,
+    }
+}
+
+/// `m:brk` with the operator of the first line it aligns with (`m:alnAt`).
+fn line_break(properties: Node) -> Option<u8> {
+    let brk = mchild(properties, "brk")?;
+    Some(
+        crate::ns::attr_ns(
+            &brk,
+            crate::ns::math::TRANSITIONAL,
+            crate::ns::math::STRICT,
+            "alnAt",
+        )
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0),
+    )
 }
 
 /// Split a row's nodes into alignment cells at run-text `&` markers.
@@ -767,6 +962,7 @@ fn split_align_cells(nodes: Vec<MathNode>) -> Vec<Vec<MathNode>> {
             style,
             script,
             nor,
+            line_break,
             look,
         } = &node
         {
@@ -784,6 +980,7 @@ fn split_align_cells(nodes: Vec<MathNode>) -> Vec<Vec<MathNode>> {
                             style: style.clone(),
                             script: script.clone(),
                             nor: *nor,
+                            line_break: *line_break,
                             look: look.clone(),
                         });
                     }
@@ -800,6 +997,12 @@ fn split_align_cells(nodes: Vec<MathNode>) -> Vec<Vec<MathNode>> {
 
 /// Parse the math content of the named child element (`m:<name>`).
 fn nodes_in(parent: Node, name: &str, context: Context) -> Vec<MathNode> {
+    let mut context = match name {
+        // Scripts, limits and a degree are never at text size.
+        "sub" | "sup" | "lim" | "deg" => context.reduced(),
+        _ => context,
+    };
+    context.nested |= matches!(name, "num" | "den");
     match mchild(parent, name) {
         Some(n) => parse_omath_nodes_d(n, context),
         None => Vec::new(),
@@ -877,6 +1080,8 @@ mod tests {
             Context {
                 depth: DepthGuard::with_limit(1),
                 looks: None,
+                settings: MathSettings::default(),
+                nested: false,
             },
         );
         let error = governor
@@ -978,7 +1183,7 @@ mod tests {
     fn styled(body: &str) -> StyledMath {
         let xml = format!(r#"<m:oMath xmlns:m="{M}">{body}</m:oMath>"#);
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        parse_styled_omath(doc.root_element(), &|n| MathLook {
+        parse_styled_omath(doc.root_element(), MathSettings::default(), &|n| MathLook {
             size: n.attribute("size").and_then(|v| v.parse().ok()),
             color: n.attribute("color").map(str::to_string),
         })
@@ -1015,6 +1220,113 @@ mod tests {
             json.ends_with(r#"],"__size":0.75,"__color":"currentColor"}]"#),
             "{json}"
         );
+    }
+
+    fn with_settings(body: &str, pr: &str, display: bool) -> String {
+        let xml = format!(r#"<m:x xmlns:m="{M}"><m:mathPr>{pr}</m:mathPr><m:o>{body}</m:o></m:x>"#);
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let settings = MathSettings {
+            display,
+            ..MathSettings::read(doc.root_element())
+        };
+        let math = doc.root_element().last_element_child().unwrap();
+        let look = MathLook {
+            size: Some(12.0),
+            color: None,
+        };
+        serde_json::to_string(&parse_styled_omath(math, settings, &|_| look.clone()).nodes).unwrap()
+    }
+
+    #[test]
+    fn document_settings_place_the_limits_without_a_lim_loc() {
+        let nary = |chr: &str, lim_loc: &str| {
+            format!(
+                r#"<m:nary><m:naryPr><m:chr m:val="{chr}"/>{lim_loc}</m:naryPr><m:e>{}</m:e></m:nary>"#,
+                run("x")
+            )
+        };
+        let limits = |chr, lim_loc, pr| {
+            let json = with_settings(&nary(chr, lim_loc), pr, true);
+            // An empty value stays off the wire.
+            json.split(r#""limLoc":""#)
+                .nth(1)
+                .map(|rest| rest.split('"').next().unwrap().to_string())
+                .unwrap_or_default()
+        };
+        let swapped = r#"<m:intLim m:val="undOvr"/><m:naryLim m:val="subSup"/>"#;
+        assert_eq!([limits("∑", "", ""), limits("∮", "", "")], ["", ""]);
+        assert_eq!(limits("∑", "", swapped), "subSup");
+        assert_eq!(limits("∮", "", swapped), "undOvr");
+        let authored = r#"<m:limLoc m:val="undOvr"/>"#;
+        assert_eq!(limits("∑", authored, swapped), "undOvr");
+    }
+
+    #[test]
+    fn nested_fractions_of_a_display_keep_the_text_size() {
+        let f = |num: &str| format!("<m:f><m:num>{num}</m:num><m:den>{}</m:den></m:f>", run("b"));
+        let full = |body: &str, pr: &str, display| {
+            with_settings(body, pr, display).matches("__full").count()
+        };
+        let three = f(&f(&f(&run("a"))));
+        assert_eq!(full(&three, "", true), 2);
+        assert_eq!(full(&three, "", false), 0);
+        assert_eq!(full(&three, "<m:smallFrac/>", true), 0);
+        // A fraction in a script stays small.
+        let script = format!(
+            "<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>",
+            run("x"),
+            f(&run("a"))
+        );
+        assert_eq!(full(&f(&script), "", true), 0);
+        // So does one in a cell, whose own size is not a display's.
+        let cell = f(&f(&run("a")));
+        let matrix = format!("<m:m><m:mr><m:e>{cell}</m:e></m:mr></m:m>");
+        assert_eq!(full(&matrix, "", true), 0);
+    }
+
+    #[test]
+    fn matrix_properties_reach_the_wire() {
+        let m = |pr: &str| {
+            let cell = format!("<m:e>{}</m:e>", run("1"));
+            with_settings(
+                &format!("<m:m><m:mPr>{pr}</m:mPr><m:mr>{cell}{cell}</m:mr></m:m>"),
+                "",
+                true,
+            )
+        };
+        let plain = m("");
+        assert!(
+            plain.ends_with(r#""align":"center","__format":{"gap":1.0}}]"#),
+            "{plain}"
+        );
+        let columns = m(
+            r#"<m:mcs><m:mc><m:mcPr><m:count m:val="2"/><m:mcJc m:val="right"/></m:mcPr></m:mc><m:mc/></m:mcs>"#,
+        );
+        assert!(
+            columns.contains(r#""columns":"right right center""#),
+            "{columns}"
+        );
+        // cGpRule 3 counts twips (12 pt font), 4 half ems.
+        assert!(m(r#"<m:cGpRule m:val="2"/>"#).contains(r#""gap":2.0"#));
+        assert!(m(r#"<m:cGpRule m:val="3"/><m:cGp m:val="720"/>"#).contains(r#""gap":3.0"#));
+        assert!(m(r#"<m:cGpRule m:val="4"/><m:cGp m:val="3"/>"#).contains(r#""gap":1.5"#));
+        assert!(m(r#"<m:baseJc m:val="top"/>"#).contains(r#""line":1"#));
+        assert!(m(r#"<m:baseJc m:val="bottom"/>"#).contains(r#""line":-1"#));
+    }
+
+    #[test]
+    fn manual_breaks_and_operator_emulators_reach_the_wire() {
+        let r = |brk: &str| format!("<m:r><m:rPr>{brk}</m:rPr><m:t>+b</m:t></m:r>");
+        assert!(json(&r("<m:brk/>")).contains(r#""__break":0"#));
+        assert!(json(&r(r#"<m:brk m:alnAt="2"/>"#)).contains(r#""__break":2"#));
+        let boxed = |pr: &str| {
+            json(&format!(
+                "<m:box><m:boxPr>{pr}</m:boxPr><m:e>{}</m:e></m:box>",
+                run("==")
+            ))
+        };
+        assert!(boxed("<m:opEmu/><m:brk/>").ends_with(r#""__operator":true,"__break":0}]"#));
+        assert!(!boxed("<m:brk/>").contains("__"));
     }
 
     #[test]
@@ -1086,7 +1398,7 @@ mod tests {
         );
         let nodes = parse(&xml);
         match &nodes[0] {
-            MathNode::Array { rows, align } => {
+            MathNode::Array { rows, align, .. } => {
                 assert_eq!(align, "eq");
                 assert_eq!(rows.len(), 2);
                 assert_eq!(rows[0].len(), 2); // "x" | "=1+2+3"
@@ -1242,7 +1554,7 @@ mod tests {
         );
         let nodes = parse(&xml);
         match &nodes[0] {
-            MathNode::Box { base } => {
+            MathNode::Box { base, .. } => {
                 assert!(matches!(&base[0], MathNode::Run { text, .. } if text == "="));
             }
             other => panic!("expected box, got {other:?}"),

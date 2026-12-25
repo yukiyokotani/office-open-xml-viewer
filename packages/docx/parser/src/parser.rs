@@ -1503,6 +1503,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
             let root = settings.root_element();
             display_background_shape = bool_prop(root, "displayBackgroundShape").unwrap_or(false);
             color_scheme_mapping = page_background::ColorSchemeMapping::parse(root);
+            style_map.math_settings = crate::math::MathSettings::read(root);
             style_map.keeps_space_of_same_style_in_tables =
                 keeps_space_of_same_style_in_tables(root, document_settings.as_ref());
         }
@@ -10409,7 +10410,11 @@ fn math_run(
     display: bool,
     jc: Option<String>,
 ) -> Option<DocRun> {
-    let math = crate::math::parse_styled_omath(om, &|node| {
+    let settings = crate::math::MathSettings {
+        display,
+        ..style_map.math_settings
+    };
+    let math = crate::math::parse_styled_omath(om, settings, &|node| {
         let fmt = run_formatting(child_w(node, "rPr"), base_run, style_map);
         crate::math::MathLook {
             size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
@@ -24768,6 +24773,42 @@ mod math_jc_tests {
     }
 
     // ECMA-376 §22.1.2.30 `m:defJc` — document-wide default math justification in
+    // ECMA-376 §22.1.2.62: the settings part's m:mathPr applies to every equation.
+    #[test]
+    fn math_properties_of_the_settings_part_reach_the_equations() {
+        use std::io::{Cursor, Write};
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+        let mut bytes = Vec::new();
+        let mut archive = zip::ZipWriter::new(Cursor::new(&mut bytes));
+        write_test_content_types(&mut archive);
+        for (path, xml) in [
+            (
+                "word/document.xml",
+                format!(
+                    r#"<w:document {NS}><w:body><w:p><m:oMathPara><m:oMath><m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath></m:oMathPara></w:p></w:body></w:document>"#
+                ),
+            ),
+            (
+                "word/settings.xml",
+                format!(
+                    r#"<w:settings {NS}><m:mathPr><m:naryLim m:val="subSup"/></m:mathPr></w:settings>"#
+                ),
+            ),
+        ] {
+            archive
+                .start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            archive.write_all(xml.as_bytes()).unwrap();
+        }
+        archive.finish().unwrap();
+        let document = open_zip(bytes)
+            .unwrap()
+            .run_operation("math-settings", parse)
+            .unwrap();
+        let json = serde_json::to_string(&document.body).unwrap();
+        assert!(json.contains(r#""limLoc":"subSup""#), "{json}");
+    }
+
     // `word/settings.xml` `m:mathPr` surfaces as `math_def_jc`; absent ⇒ None.
     #[test]
     fn settings_defjc_surfaces() {

@@ -64,6 +64,7 @@ fn run(text: String, style: &str) -> MathNode {
         style: style.to_string(),
         script: None,
         nor: false,
+        line_break: None,
         look: Default::default(),
     }
 }
@@ -138,6 +139,7 @@ fn element(node: roxmltree::Node<'_, '_>, depth: usize) -> Result<Vec<MathNode>,
             style: "roman".to_string(),
             script: None,
             nor: true,
+            line_break: None,
             look: Default::default(),
         }],
         "mspace" => vec![run("\u{2009}".into(), "roman")],
@@ -146,6 +148,7 @@ fn element(node: roxmltree::Node<'_, '_>, depth: usize) -> Result<Vec<MathNode>,
             den: argument(node, 1, depth)?,
             bar: (node.attribute("linethickness") == Some("0")).then_some(false),
             skewed: false,
+            full: false,
         }],
         "msqrt" => vec![MathNode::Radical {
             index: Vec::new(),
@@ -303,6 +306,7 @@ fn element(node: roxmltree::Node<'_, '_>, depth: usize) -> Result<Vec<MathNode>,
             vec![MathNode::Array {
                 rows,
                 align: "center".into(),
+                format: Default::default(),
             }]
         }
         _ => children(node, depth)?,

@@ -11,7 +11,7 @@ use crate::theme::resolve_theme_typeface;
 use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, attr_r, child, children_vec, resolve_path, PptxZip};
 use ooxml_common::blip::mime_from_ext;
-use ooxml_common::math::{parse_styled_omath, MathLook};
+use ooxml_common::math::{parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::text::{parse_lnspc, SpaceLine};
 use ooxml_common::units::{coordinate32_to_emu, text_point_to_pt};
@@ -1928,7 +1928,11 @@ fn math_run(
     font_size: Option<f64>,
     theme: &HashMap<String, String>,
 ) -> Option<TextRun> {
-    let math = parse_styled_omath(om, &|node| math_look(node, theme));
+    let settings = MathSettings {
+        display,
+        ..Default::default()
+    };
+    let math = parse_styled_omath(om, settings, &|node| math_look(node, theme));
     (!math.nodes.is_empty()).then_some(TextRun::Math {
         fallback_text: None,
         nodes: math.nodes,

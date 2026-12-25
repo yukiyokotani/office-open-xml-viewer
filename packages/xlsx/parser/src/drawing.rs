@@ -12,7 +12,7 @@ use ooxml_common::blip::{
 };
 use ooxml_common::depth::{parse_guarded, DepthGuard};
 use ooxml_common::drawing::{DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
-use ooxml_common::math::{parse_styled_omath, MathLook};
+use ooxml_common::math::{parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::ns::{attr_ns, is_a_ns, is_xdr_ns, relationships};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::theme::ThemeFormatScheme;
@@ -897,7 +897,11 @@ fn math_run_shape(
     display: bool,
     theme_colors: &[String],
 ) -> Option<ShapeTextRun> {
-    let math = parse_styled_omath(om, &|node| math_look_shape(node, theme_colors));
+    let settings = MathSettings {
+        display,
+        ..Default::default()
+    };
+    let math = parse_styled_omath(om, settings, &|node| math_look_shape(node, theme_colors));
     (!math.nodes.is_empty()).then_some(ShapeTextRun::Math {
         nodes: math.nodes,
         display,
