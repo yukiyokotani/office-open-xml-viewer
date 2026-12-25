@@ -1548,9 +1548,10 @@ impl StyleMap {
     }
 
     /// The indents that beat those of a list level the paragraph style
-    /// selects: the ones of the nearest style that states `w:numId` and of the
-    /// styles based on it. Its ancestors stay below the level
-    /// (`word-list-style-indent-scope` in the compatibility inventory).
+    /// selects: the ones of the nearest style that states a `w:numPr`, a
+    /// list or only a level, and of the styles based on it. Its ancestors stay
+    /// below the level (`word-list-style-indent-scope` in the compatibility
+    /// inventory).
     /// Where no paragraph style states one, all of them count.
     pub(crate) fn resolve_list_style_indents(&self, style_id: Option<&str>) -> ParaFmt {
         let chain = style_id
@@ -1558,7 +1559,7 @@ impl StyleMap {
             .map_or_else(Vec::new, |id| self.style_chain(id));
         let end = chain
             .iter()
-            .position(|style| style.para.num_id.is_some())
+            .position(|style| style.para.num_id.is_some() || style.para.num_level.is_some())
             .map_or(chain.len(), |selecting| selecting + 1);
         let mut indents = ParaFmt::default();
         for style in chain[..end].iter().rev() {
@@ -1848,7 +1849,7 @@ pub(crate) fn merge_tab_stops(
 }
 
 /// The indent half of [`apply_para`] (§17.3.1.12), each attribute by itself.
-fn apply_indents(dst: &mut ParaFmt, src: &ParaFmt) {
+pub(crate) fn apply_indents(dst: &mut ParaFmt, src: &ParaFmt) {
     if src.indent_left.is_some() {
         dst.indent_left = src.indent_left;
     }

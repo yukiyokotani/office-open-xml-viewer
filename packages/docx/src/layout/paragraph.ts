@@ -8470,8 +8470,10 @@ function wrapExclusionFloatRects(
       ? {} : { topEdgeInclusiveFromYPt: exclusion.topEdgeInclusiveFromYPt }),
     ...(exclusion.bandStartInclusive === true ? { bandStartInclusive: true as const } : {}),
     ...(exclusion.leastBoundedGapPt !== undefined ? { leastBoundedGapPt: exclusion.leastBoundedGapPt }
-      // A drawing (a frame or a table has no anchor occurrence).
-      : squareWrapGap !== 'fit' && exclusion.wrap === 'square' && exclusion.anchorOccurrenceId !== undefined
+      // A drawing; before mode 15 a positioned table too, which has no anchor
+      // occurrence and, unlike a frame, belongs to the page.
+      : squareWrapGap !== 'fit' && exclusion.wrap === 'square' && (exclusion.anchorOccurrenceId !== undefined
+        || (squareWrapGap === 'sole' && exclusion.verticalOwnership === 'page'))
         ? { leastBoundedGapPt: WORD_SQUARE_WRAP_LEAST_GAP_PT } : {}),
   }));
 }

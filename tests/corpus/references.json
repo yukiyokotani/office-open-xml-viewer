@@ -1215,6 +1215,62 @@
     "source": "39869909ec627ee9886fd73439b4f48eb461107b895810878c9daa47a37afc48",
     "pdf": "ad03c1b3f06e62a18f5178e9f018dc0e7ab42cf097009ab7ea1e33cbc8596c04"
   },
+  "docx-172-row-minimum-cell-margins.mac.pdf": {
+    "source": "078a08b225fb243cbfdc4bada4c4049c7fa3ec1564cc6dc5b1934fbff05e9175",
+    "pdf": "d0d97d24e602870765ff18402df00fb53a6daed34133c8b5b1d3a98a6f3d16e7"
+  },
+  "docx-172-row-minimum-cell-margins.win.pdf": {
+    "source": "078a08b225fb243cbfdc4bada4c4049c7fa3ec1564cc6dc5b1934fbff05e9175",
+    "pdf": "f09f8c8058ce4b3642d31de5795fd37816ea51870aa25f56e4bca432e4a85ada"
+  },
+  "docx-173-footnote-widow-control.mac.pdf": {
+    "source": "2d3373a7e17275257a537ceee1dae089fb0139a2a6d5569a60347d2181cecd7b",
+    "pdf": "bfa6a76dbac7795f9cb7c963d6cb19a565c878b3379c6105fc7d2d34522a6d0c"
+  },
+  "docx-173-footnote-widow-control.win.pdf": {
+    "source": "2d3373a7e17275257a537ceee1dae089fb0139a2a6d5569a60347d2181cecd7b",
+    "pdf": "a2888e90a2f15b9c1f47b6e32520f5f8122aba3fb31cd8f182c16a6bc31c48e3"
+  },
+  "docx-174-imported-paragraphs.mac.pdf": {
+    "source": "2e8d717fdc10a1bfe55c54cea1ca609eb30f2e509610b121b3e55a5ff18e7afe",
+    "pdf": "077124ecd800d7adafbb34d1006df7edcf6440a50772d67e8b3b2e8d66d1e613"
+  },
+  "docx-174-imported-paragraphs.win.pdf": {
+    "source": "2e8d717fdc10a1bfe55c54cea1ca609eb30f2e509610b121b3e55a5ff18e7afe",
+    "pdf": "5270c1bce2d62cdae8385a431ba664d6a23958b38e87f8fa5cc16f8ca68edd32"
+  },
+  "docx-175-drawing-lines.mac.pdf": {
+    "source": "d8827afa6bca7b57248a5481137adc2489e3d66223441268a767f7be47df4efa",
+    "pdf": "45608fa5e9270df86dfa1611dcd0662f9f88691e5330030a31a63ebe6b38db88"
+  },
+  "docx-175-drawing-lines.win.pdf": {
+    "source": "d8827afa6bca7b57248a5481137adc2489e3d66223441268a767f7be47df4efa",
+    "pdf": "f7086e4d37debc885204421e09f60020b877a6a3001402d0152baf54d0e622cc"
+  },
+  "docx-176-joined-paragraphs-list-styles.mac.pdf": {
+    "source": "c76897b7428463d7f43c5d86b958cbbc138b3fd54271940029a375b77cb1adef",
+    "pdf": "657afc7db328665e304948e2aac39bcef5393e3b2a4b7022f496f7d4b4ab8a0e"
+  },
+  "docx-176-joined-paragraphs-list-styles.win.pdf": {
+    "source": "c76897b7428463d7f43c5d86b958cbbc138b3fd54271940029a375b77cb1adef",
+    "pdf": "d9aaefd4a28d6e5908451eb09a0f68b2eb0aa0b73cd6b1118332859a1c1827d1"
+  },
+  "docx-177-positioned-tables-mode-14.mac.pdf": {
+    "source": "ac873eacb8d8c52ce57c77393af978a44c9e4600baaa91cc2b140757a344cd80",
+    "pdf": "21ad5a2c8cf89975474e3e07246caba47a2d530166492f3908e421e13410c8b9"
+  },
+  "docx-177-positioned-tables-mode-14.win.pdf": {
+    "source": "ac873eacb8d8c52ce57c77393af978a44c9e4600baaa91cc2b140757a344cd80",
+    "pdf": "85918fee8f5a947cd710f28826164533c77cd0e050f1668cacd03c4cacd1feb4"
+  },
+  "docx-178-list-style-indents.mac.pdf": {
+    "source": "69ac5c5c92c497b3531c1b85b7e108e4218b95ded799273d3a304b44763b0753",
+    "pdf": "ee98254616b336fbba5ad8a772b64c76c33f084ca2689ad97b7b1ab55bcb545c"
+  },
+  "docx-178-list-style-indents.win.pdf": {
+    "source": "69ac5c5c92c497b3531c1b85b7e108e4218b95ded799273d3a304b44763b0753",
+    "pdf": "78281d71a343244edd44e23b3f01b9e835a5b82c4b9e3aaabece6c63ff272c5b"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
@@ -1435,6 +1491,30 @@
     "source": "e14c69b0d1b093263f1d9c4f68b10407b637357964415d3434f501cd39cee420",
     "pdf": "022f4e5f1eb2c3e9ae9e803930e6512e0b056f80253e05e6f1d175eaa0738b13"
   },
+  "pptx-029-text-frames.mac.pdf": {
+    "source": "4a0d062d2bbf325749777156a42a184c712e02ce0519d87cae61c468979fe1af",
+    "pdf": "8c3c14ed069ccc7586371ee04d52230d7931027c1f4f27c5ec474f21ec3ecf94"
+  },
+  "pptx-029-text-frames.win.pdf": {
+    "source": "4a0d062d2bbf325749777156a42a184c712e02ce0519d87cae61c468979fe1af",
+    "pdf": "1acb3f0ae3d1f724b91d34a89995a553413f6f352ac7a17885acc6e899157f52"
+  },
+  "pptx-030-title-slide-inheritance.mac.pdf": {
+    "source": "2e3192acbe9291aa4e894a791dec0e8ccd59992b74d98c9de0097be0fe5f3ce4",
+    "pdf": "8460182bfab18b7b498329eb61b15e3c81c746c08f42e02b3c55b1321125345c"
+  },
+  "pptx-030-title-slide-inheritance.win.pdf": {
+    "source": "2e3192acbe9291aa4e894a791dec0e8ccd59992b74d98c9de0097be0fe5f3ce4",
+    "pdf": "0fe7d7d478f1700b62f63d53d20fb8b7fc8960a3524128c729a9490eabe04350"
+  },
+  "pptx-031-tile-resolution.mac.pdf": {
+    "source": "c2c1510f321cd28544bab196006bac258ec1900d0eb07e7029d5679e68b0c11e",
+    "pdf": "5b40043cbbe31bb7b54ff336c04fa727c5737d6a9f1b2860a2c19e5ea8d2ba4e"
+  },
+  "pptx-031-tile-resolution.win.pdf": {
+    "source": "c2c1510f321cd28544bab196006bac258ec1900d0eb07e7029d5679e68b0c11e",
+    "pdf": "123e36c024b55ba26aecf4622167eff7dca1054ad5f42d16cbdbd3ea8119beef"
+  },
   "xlsx-009-chart.mac.pdf": {
     "source": "f549094c713f82e7a8dc1140f46c69e468291051e6f5239e800a9ecbb8af3aa3",
     "pdf": "327a2e865ce85ccf2d0fa3b4e5ddf09f7b6505dcf74035fd4abdf13b3c2b599f"
@@ -1498,5 +1578,13 @@
   "xlsx-029-small-legend-keys.win.pdf": {
     "source": "4e970f94ac752c0b2b43bd84eacc6834e3b2668f3d81cd0c80a50425c1656a4d",
     "pdf": "7cc052a9d9c1c359e4b9c0c3db4418abd4b9c897b710dca52d173e0e6115d62b"
+  },
+  "xlsx-034-automatic-chart-titles.mac.pdf": {
+    "source": "4c227366dc2e88cec3743d2cfb2808f4db1e35d2430992492fd780043711aebb",
+    "pdf": "96dec32a46f002a6f32d74a59f7dbd16f027a8ccc4e89561a70b656a6b0d361e"
+  },
+  "xlsx-034-automatic-chart-titles.win.pdf": {
+    "source": "4c227366dc2e88cec3743d2cfb2808f4db1e35d2430992492fd780043711aebb",
+    "pdf": "e859b21ffe5be6e697c659aa2fe1e69782fa94941fc01ca07f4b47e28753f335"
   }
 }
