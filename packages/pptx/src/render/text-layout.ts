@@ -680,22 +680,26 @@ function powerPointKinsokuAcrossRuns(
 
 /**
  * A paragraph's tab stops in px from the leading text-inset edge: its
- * `a:tabLst` (ECMA-376 §21.1.2.2.13), or without one the left margin, which
- * PowerPoint puts before the default grid for a first line that hangs left of
- * it. That stop is PowerPoint's, so only input admitted by the PPTX parser
- * has it, like the lone-tab rule. The binary PPT reader states it in the model
+ * `a:tabLst` (ECMA-376 §21.1.2.2.13) and marL, where PowerPoint and Excel stop
+ * a first line that hangs before it, whatever the list holds; a stop authored
+ * at that position keeps its alignment. In a right-to-left paragraph the
+ * distances run from the right edge, and `algn` l and r still name the
+ * physical side of the text that meets the stop (their PDFs). These rules are
+ * Office's, so only input admitted by the PPTX parser has them, like the
+ * lone-tab rule. The binary PPT reader states it in the model
  * instead (state_hanging_tab_stops); there it is as implicit as here, so the
  * wrapping of an authored tab cell does not apply to it either.
  */
 export function paragraphTabStops(para: Paragraph, scale: number, rc: RenderContext): DrawingMlTabStop[] {
+  const mirrored = para.rtl && rc.loneTabAtLeftStop ? { l: 'r', r: 'l' } as Record<string, string> : undefined;
   const stops: DrawingMlTabStop[] = (para.tabStops ?? []).map((stop) => ({
-    pos: emuToPx(stop.pos, scale), algn: stop.algn,
+    pos: emuToPx(stop.pos, scale), algn: mirrored?.[stop.algn] ?? stop.algn,
   }));
-  if (!para.rtl && para.indent < 0 && para.marL > 0) {
+  if (para.indent < 0 && para.marL > 0) {
     const margin = emuToPx(para.marL, scale);
     if (rc.loneTabAtLeftStop) {
-      if (stops.length === 0) stops.push({ pos: margin, algn: 'l', implicit: true });
-    } else if (stops.length === 1 && stops[0].pos === margin && stops[0].algn === 'l') {
+      if (!stops.some((stop) => stop.pos === margin)) stops.push({ pos: margin, algn: 'l', implicit: true });
+    } else if (!para.rtl && stops.length === 1 && stops[0].pos === margin && stops[0].algn === 'l') {
       stops[0].implicit = true;
     }
   }

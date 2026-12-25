@@ -110,3 +110,23 @@ describe('spaces that end an aligned line', () => {
       .toEqual([['ab', 160], ['cd', 180]]);
   });
 });
+
+describe('tab stops beside a:tabLst (§21.1.2.2.13)', () => {
+  const stop = (pos: number, algn: string) => ({ pos: pos * PT, algn });
+  it('stops at marL as well', () => {
+    expect(xs(paint({ text: 'a\tb\tc', marL: 50, indent: -50, tabStops: [stop(30, 'l'), stop(120, 'l')] })))
+      .toEqual([['a', 0], ['b', 30], ['c', 50]]);
+  });
+
+  it('starts from the text of a list paragraph', () => {
+    expect(xs(paint({ text: 'a\tb', marL: 20, indent: -20, bullet: number, tabStops: [stop(30, 'l'), stop(90, 'l')] })))
+      .toEqual([['100.', 0], ['a', 40], ['b', 90]]);
+  });
+
+  it('keeps the physical side of an authored stop in an rtl paragraph', () => {
+    const rtl = { rtl: true, alignment: 'r' as const, text: 'a\tbb' };
+    // The stop is 100 px from the right edge: x = 100.
+    expect(xs(paint({ ...rtl, tabStops: [stop(100, 'l')] }))).toContainEqual(['bb', 100]);
+    expect(xs(paint({ ...rtl, tabStops: [stop(100, 'r')] }))).toContainEqual(['bb', 80]);
+  });
+});
