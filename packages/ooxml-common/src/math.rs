@@ -74,9 +74,10 @@ pub enum MathNode {
         #[serde(rename = "__nor", default, skip_serializing_if = "is_false")]
         nor: bool,
         /// §22.1.2.15 `m:brk`: a manual line break before the run. The value is
-        /// `m:alnAt`, 0 without one.
+        /// `m:alnAt`, 0 without one; in WordprocessingML the indent of the line
+        /// in twips (`MathSettings::wrap_indent`).
         #[serde(rename = "__break", default, skip_serializing_if = "Option::is_none")]
-        line_break: Option<u8>,
+        line_break: Option<u32>,
         #[serde(flatten)]
         look: MathLook,
     },
@@ -216,7 +217,7 @@ pub enum MathNode {
         operator: bool,
         /// As on `Run`; only where `MathSettings::box_breaks` reads it.
         #[serde(rename = "__break", default, skip_serializing_if = "Option::is_none")]
-        line_break: Option<u8>,
+        line_break: Option<u32>,
     },
     /// ECMA-376 §22.1.2.11 `m:borderBox` — a border drawn around mathematical
     /// text. `borderBoxPr` (§22.1.2.12) selects which edges/strikes appear;
@@ -316,9 +317,13 @@ pub struct MathSettings {
     /// measured.
     pub plain_matrices: bool,
     /// Whether `m:brk` (§22.1.2.15) of an operator emulator box starts a new
-    /// line. In Word and PowerPoint it does not (Windows PDFs of both); Excel is
-    /// not measured.
+    /// line. In PowerPoint it does not (Windows PDF), in Word where the equation
+    /// is too wide; Excel is not measured.
     pub box_breaks: bool,
+    /// WordprocessingML only: §22.1.2.120 `m:wrapIndent` in twips, the indent of
+    /// the lines after the first. Word starts them there and ignores `m:alnAt`
+    /// (its Windows PDF); PowerPoint aligns with `m:alnAt`.
+    pub wrap_indent: Option<u32>,
 }
 
 impl MathSettings {
@@ -334,6 +339,7 @@ impl MathSettings {
             nary_limits_beside: mval(pr, "naryLim").as_deref() == Some("subSup"),
             plain_matrices: false,
             box_breaks: false,
+            wrap_indent: mval(pr, "wrapIndent").and_then(|v| v.parse().ok()),
         }
     }
 
@@ -565,7 +571,8 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                         style,
                         script: run_script(child),
                         nor,
-                        line_break: mchild(child, "rPr").and_then(line_break),
+                        line_break: mchild(child, "rPr")
+                            .and_then(|pr| line_break(pr, context.settings)),
                         look: context.look(child),
                     });
                 }
@@ -760,7 +767,7 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                     operator,
                     line_break: pr
                         .filter(|_| operator && context.settings.box_breaks)
-                        .and_then(line_break),
+                        .and_then(|pr| line_break(pr, context.settings)),
                 });
             }
             "borderBox" => {
@@ -1102,10 +1109,11 @@ fn base_line(properties: Option<Node>) -> Option<i8> {
     }
 }
 
-/// `m:brk` with the operator of the first line it aligns with (`m:alnAt`).
-fn line_break(properties: Node) -> Option<u8> {
+/// `m:brk` with the operator of the first line it aligns with (`m:alnAt`), or
+/// Word's indent of the line.
+fn line_break(properties: Node, settings: MathSettings) -> Option<u32> {
     let brk = mchild(properties, "brk")?;
-    Some(
+    settings.wrap_indent.or(Some(
         crate::ns::attr_ns(
             &brk,
             crate::ns::math::TRANSITIONAL,
@@ -1114,7 +1122,7 @@ fn line_break(properties: Node) -> Option<u8> {
         )
         .and_then(|v| v.parse().ok())
         .unwrap_or(0),
-    )
+    ))
 }
 
 /// Split a row's nodes into alignment cells at run-text `&` markers.
@@ -1577,6 +1585,26 @@ mod tests {
         let boxed = "<m:box><m:boxPr><m:opEmu/><m:brk/></m:boxPr><m:e/></m:box>";
         assert!(wire(boxed, true).contains(r#""__break":0"#));
         assert!(!wire(boxed, false).contains("__break"));
+    }
+
+    #[test]
+    fn a_word_document_breaks_to_its_wrap_indent() {
+        let read = |indent: &str| {
+            let xml = format!(
+                r#"<s xmlns:m="{M}"><m:mathPr>{indent}</m:mathPr><m:oMath><m:r><m:rPr>
+                  <m:brk m:alnAt="2"/></m:rPr><m:t>+b</m:t></m:r></m:oMath></s>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let settings = MathSettings::read(doc.root_element());
+            let math = parse_styled_omath(
+                doc.root_element().last_element_child().unwrap(),
+                settings,
+                &|_| MathLook::default(),
+            );
+            serde_json::to_string(&math.nodes).unwrap()
+        };
+        assert!(read(r#"<m:wrapIndent m:val="720"/>"#).contains(r#""__break":720"#));
+        assert!(read(r#"<m:wrapIndent m:val="0"/>"#).contains(r#""__break":0"#));
     }
 
     #[test]

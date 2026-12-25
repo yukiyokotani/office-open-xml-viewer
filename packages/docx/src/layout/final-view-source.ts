@@ -1,5 +1,5 @@
 import type { LayoutSourceStore } from './layout-source-store.js';
-import { brokenMathResourceKey } from './math-drawings.js';
+import { mathDrawingKeys, withMathKey } from './math-drawings.js';
 import { mathFallbackText } from './math-fallback-text.js';
 import { mathResourceKey } from './resources.js';
 import type { DeepReadonly, DocumentLayout, MathLayoutResource, SourceRef } from './types.js';
@@ -126,12 +126,13 @@ export function finalViewMathResources(
     if (!record) continue;
     next = at + 1;
     const resourceKey = key(occurrence);
-    const broken = record.broken && { ...record.broken, resourceKey: brokenMathResourceKey(resourceKey) };
-    mathResources.push({ ...record, resourceKey, ...(broken ? { broken } : {}) });
-    for (const [from, to] of [[record, resourceKey], [record.broken, broken?.resourceKey]] as const) {
-      const drawable = from && drawables?.get(from.resourceKey);
-      if (drawable && to) mathDrawables.set(to, drawable);
-    }
+    const renamed = withMathKey(record, resourceKey);
+    mathResources.push(renamed);
+    const keys = mathDrawingKeys(renamed);
+    mathDrawingKeys(record).forEach((from, index) => {
+      const drawable = drawables?.get(from);
+      if (drawable) mathDrawables.set(keys[index]!, drawable);
+    });
   }
   return { mathResources, mathDrawables };
 }

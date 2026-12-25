@@ -26,8 +26,7 @@ export interface MathLayoutResource {
   readonly descentEm: number;
   readonly diagnostics: readonly LayoutDiagnostic[];
   readonly available?: boolean;
-  /** The equation with its manual breaks (`m:brk`), under its own key. Word
-   * keeps an equation that fits on one line and breaks a wider one there. */
+  /** The next, narrower drawing under its own key (math-drawings.ts). */
   readonly broken?: MathLayoutResource;
 }
 
@@ -36,8 +35,8 @@ export interface MathOccurrence {
   readonly display: boolean;
   readonly source: SourceRef;
   readonly resourceKey: string;
-  /** The equation with its manual breaks (math-drawings.ts). */
-  readonly broken?: Readonly<{ nodes: MathNode[]; resourceKey: string }>;
+  /** The next, narrower drawing (math-drawings.ts). */
+  readonly broken?: Pick<MathOccurrence, 'nodes' | 'resourceKey' | 'broken'>;
 }
 
 export interface ImageMetadataService {

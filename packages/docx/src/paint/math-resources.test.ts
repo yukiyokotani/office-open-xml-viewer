@@ -69,8 +69,8 @@ it('shares the conversion and the picture of equal equations', async () => {
 });
 
 describe('an equation with a manual break (m:brk)', () => {
-  const nodes = [{ kind: 'run', text: 'a', style: 'italic' }, { kind: 'run', text: '+b', style: 'italic', __break: 0 }];
-  const layoutAt = async (pageWidth: number, display = true) => {
+  const layoutAt = async (pageWidth: number, display = true, wrapIndent = 0) => {
+    const nodes = [{ kind: 'run', text: 'a', style: 'italic' }, { kind: 'run', text: '+b', style: 'italic', __break: wrapIndent }];
     const paragraph = { type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
       spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
       runs: [{ type: 'math', nodes, display, fontSize: 10 }] };
@@ -82,7 +82,8 @@ describe('an equation with a manual break (m:brk)', () => {
     } as unknown as DocxDocumentModel);
     const { records, drawables } = await prepareMathResources(mathOccurrences, {
       loadMathJax: async () => {},
-      mathMLToSvg: async (mathml) => ({ ...SVG, ...(mathml.includes('<mtable') ? { widthEm: 6, ascentEm: 2 } : { widthEm: 10 }) }),
+      mathMLToSvg: async (mathml) => ({ ...SVG, ...(mathml.includes('<mtable')
+        ? { widthEm: mathml.includes('<mspace width="0.1em"/>') ? 6.1 : 6, ascentEm: 2 } : { widthEm: 10 }) }),
     });
     const measureContext = { font: '', measureText: () => ({ width: 5 }) } as unknown as CanvasRenderingContext2D;
     const services = createLayoutServices(document, { measureContext, mathResources: records, mathDrawables: drawables });
@@ -94,6 +95,12 @@ describe('an equation with a manual break (m:brk)', () => {
   it('stays on one line where it fits, and breaks where it does not', async () => {
     expect(await layoutAt(100)).toEqual([100, 10]);
     expect(await layoutAt(99)).toEqual([60, 20]);
+  });
+
+  it('starts the further lines at the wrap indent where they have room for it', async () => {
+    // 20 twips at 10 pt: 0.1 em more than without the indent.
+    expect(await layoutAt(99, true, 20)).toEqual([61, 20]);
+    expect(await layoutAt(60, true, 20)).toEqual([60, 20]);
   });
 
   it('is not broken in a line of text', async () => {

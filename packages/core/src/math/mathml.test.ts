@@ -332,6 +332,7 @@ describe('mathToMathML', () => {
     // m:alnAt counts the operators of the first line.
     expect(split(lines([first, italic('+d', { __break: 2 })]))[1])
       .toContain('<mtd><mphantom><mi>a</mi><mo>+</mo><mi>b</mi></mphantom><mo>+</mo>');
+    expect(split(lines([first, italic('+d', { __break: 0, __indent: 6 })]))[1]).toContain('<mtd><mspace width="6em"/><mo>+</mo>');
     // The equation's own look is one group around it.
     expect(split(lines([{ kind: 'group', items: [first, italic('+d', { __break: 0 })], __color: 'FF0000' }]))).toHaveLength(2);
     // Office ignores a break before anything else; text lines hold one line.
