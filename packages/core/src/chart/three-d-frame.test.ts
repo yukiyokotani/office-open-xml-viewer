@@ -153,6 +153,14 @@ describe('axes of 3-D charts', () => {
     });
   });
 
+  it('keeps the depth of a series at that of a category whatever the gap between columns', () => {
+    // Excel PDF of standard columns with gapWidth 50.
+    const wall = (barGapWidth: number) => longest(draw({
+      chartType: 'clusteredBar', barGapWidth, threeD: { ...VIEW, barGrouping: 'standard', seriesAxis: { lineColor: '800080' } },
+    } as Partial<ChartModel>).segments, '#800080');
+    expect(wall(50).to[0] - wall(50).from[0]).toBeCloseTo(wall(150).to[0] - wall(150).from[0], 5);
+  });
+
   it('puts the value axis of bars at the first category', () => {
     const y = (catAxisOrientation: string) => draw({
       chartType: 'clusteredBarH', threeD: VIEW, catAxisOrientation,

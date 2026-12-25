@@ -3063,12 +3063,11 @@ function renderCartesian(
     && chart.barGapWidth >= 0
     ? chart.barGapWidth
     : 150;
-  const rows = stacked || (bars && !depthArranged) ? 1 : seriesCount;
-  // Lines and areas have no gaps, so a series is as deep as a category is wide.
-  // Checked with a series axis only; stacked ones follow from the rule for bars.
-  const depthRatio = bars
-    ? threeDBarDepthRatio(categoryCount, stacked || depthArranged ? 1 : seriesCount, rows, gapWidth, chart.threeD.gapDepthPercent)
-    : rows / categoryCount;
+  // Series one behind the other are each as deep as a category is wide, also columns:
+  // Excel PDFs with gapWidth 50 and 150 and no gapDepth. Only the columns have the gaps.
+  const depthRatio = bars && !depthArranged
+    ? threeDBarDepthRatio(categoryCount, stacked ? 1 : seriesCount, gapWidth, chart.threeD.gapDepthPercent)
+    : (stacked ? 1 : seriesCount) / categoryCount;
   // Without a series axis only the steps along the category axis count.
   const heightFactor = !stacked && (!bars || depthArranged)
     ? threeDSeriesAxisHeightFactor(categoryCount, seriesCount, categoryBetween)

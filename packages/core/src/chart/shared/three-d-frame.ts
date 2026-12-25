@@ -47,7 +47,7 @@ export interface ThreeDSteepAxes {
  *  (`OFFICE_AXIS_PT`): labels take a band at the side at which the rotation puts them,
  *  and labels of one side share it. The labels then follow the axes of the box inside.
  *  Names beside the series axis have the gap of labels below an axis. A vertical axis
- *  that the rotation turns to the right takes no band. Measured in Excel PDFs of 430
+ *  that the rotation turns to the right takes no band. Measured in Excel PDFs of 449
  *  charts of 240 to 720 pt with 6 to 20 pt labels at 24 rotations. */
 export function threeDPlotPads(
   ctx: CanvasRenderingContext2D, chart: ChartModel, { w, h }: { w: number; h: number }, ptToPx: number,

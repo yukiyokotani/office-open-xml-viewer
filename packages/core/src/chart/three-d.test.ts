@@ -522,9 +522,9 @@ describe('planChartThreeDProjection', () => {
   const viewport = { x: 26.2, y: 10.9, w: 442.7, h: 253.3 };
   const seriesViewport = { ...viewport, w: 429.4 };
   const wall = { thicknessPercent: 20 };
-  const clustered = { depthRatio: threeDBarDepthRatio(3, 2, 1, 150, null) };
+  const clustered = { depthRatio: threeDBarDepthRatio(3, 2, 150, null) };
   const rows = (series: number) => ({
-    depthRatio: threeDBarDepthRatio(3, 1, series, 150, null),
+    depthRatio: series / 3,
     heightFactor: threeDSeriesAxisHeightFactor(3, series, true),
   });
   const areas = { depthRatio: 5 / 3, heightFactor: threeDSeriesAxisHeightFactor(3, 5, false) };

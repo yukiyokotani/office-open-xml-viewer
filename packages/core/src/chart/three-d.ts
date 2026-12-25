@@ -147,16 +147,15 @@ export interface ChartThreeDProjectionOptions {
 
 /** Depth of a 3-D bar chart as a fraction of its category axis. Markers are
  * square in plan, so the box is as deep as one marker with its gapDepth
- * (§21.2.2.74) is wide with its share of gapWidth (§21.2.2.75). `rows` is the
- * number of series one behind another, `side` that of markers side by side.
- * Checked in Excel PDFs of 1 to 12 categories, 1 to 5 series, both gaps from 0
- * to 500, for clustered, stacked and standard columns. */
+ * (§21.2.2.74) is wide with its share of gapWidth (§21.2.2.75). `side` is the
+ * number of markers side by side. Checked in Excel PDFs of clustered and stacked
+ * columns with 1 to 12 categories, 1 to 5 series and both gaps from 0 to 500. */
 export function threeDBarDepthRatio(
-  categories: number, side: number, rows: number,
+  categories: number, side: number,
   gapWidthPercent: number, gapDepthPercent: number | null | undefined,
 ): number {
   const gapDepth = clamp(finiteOr(gapDepthPercent, 150), 0, 500) / 100;
-  return rows * (1 + gapDepth) / (categories * (side + gapWidthPercent / 100));
+  return (1 + gapDepth) / (categories * (side + gapWidthPercent / 100));
 }
 
 /** Height factor of a chart with a series axis: the mean, rounded down, of its series
