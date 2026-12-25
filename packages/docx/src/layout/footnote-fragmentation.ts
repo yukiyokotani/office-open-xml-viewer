@@ -216,7 +216,7 @@ export function createFootnotePartitioner(
   allowOverflow: (note: NoteLayout) => boolean = () => false,
   charge?: ChargePartitionWork,
   /** WORD_FOOTNOTE_PARAGRAPH_WIDOW_CONTROL (DocxCompatProfile.wordFootnotePageEnds). */
-  widowControl = true,
+  widowControlled = true,
 ): typeof partitionFootnote {
   const indexes = new WeakMap<ParagraphLayout, ParagraphContinuationIndex>();
   const supportedStories = new WeakMap<StoryLayout, boolean>();
@@ -239,6 +239,8 @@ export function createFootnotePartitioner(
   };
   return (acquired, cursor, capacityPt, continuationNotice, extent = 'largest') => {
     const recovery = allowOverflow(acquired);
+    // A note that no page took so may leave one line of a paragraph.
+    const widowControl = widowControlled && !recovery;
     if (extent === 'overflow' && !recovery) extent = 'largest';
     if (acquired.trailing) throw new Error('An acquired note cannot own a continuation notice');
     if (extent === 'minimum') {

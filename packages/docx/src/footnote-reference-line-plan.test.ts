@@ -521,6 +521,23 @@ it('keeps the page ends Word makes beside footnotes to Word documents', () => {
   expect(ends(true).map(({ body, notes }) => [body.length, notes])).toEqual([[2, ['N']], [2, ['N01']]]);
 });
 
+// The row and its two notes are together higher than a page of narrow columns.
+// No page takes them, so a note may leave one line of its paragraph.
+it('opens a row whose notes exceed a page of narrow columns', () => {
+  const row = keptTable(['x']) as unknown as {
+    colWidths: number[]; rows: { cells: { content: DocParagraph[]; widthPt: number }[] }[];
+  };
+  row.colWidths = [55];
+  row.rows[0]!.cells[0]!.widthPt = 55;
+  row.rows[0]!.cells[0]!.content = [paragraph(['c'], [['1', '2']])];
+  const note = (label: string, count: number) => [paragraph(lines(label, count), [], { widowControl: true })];
+  const document = withExactSeparator(model([paragraph(['b']), row as unknown as DocParagraph],
+    [note('M', 3), note('N', 4)]), 10);
+  document.section.pageHeight = 90;
+  document.section.columns = { count: 3, spacePt: 5, equalWidth: true, sep: false, cols: [] };
+  expect(pages(render(document)).flatMap(({ notes }) => notes).join('')).toBe('M01M02M03N01N02N03N04');
+});
+
 it('continues a later completing reference of a widow unit under one reserved notice', () => {
   // Reserved separator wire with exact 10pt stories: separator,
   // continuation separator and a 10pt continuation notice. 144pt region:
