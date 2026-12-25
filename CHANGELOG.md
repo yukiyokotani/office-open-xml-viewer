@@ -7,12 +7,13 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including
-740efb6 (#3031). To extend the section, add the PRs of
-`git log --first-parent 740efb6..main`. The times and memory under Performance
-were measured at d928c2f3e (#3004) against v0.91.2. The sizes under
-"Download size" must be checked again at the final commit. Before tagging, set
-the date in the heading and remove this comment. -->
+<!-- DRAFT. Covers main up to and including 740efb6 (#3031), and the open PRs
+#3025, #3027, #3028, #3030, #3032, #3033, #3034 and #3036, which are not merged
+yet. To extend the section, add the PRs of `git log --first-parent
+740efb6..main`. The times and memory under Performance were measured at
+d928c2f3e (#3004) against v0.91.2. The sizes under "Download size" must be
+checked again at the final commit. Before tagging, set the date in the heading
+and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
 `load()` with an `AbortSignal`, equations and picture reads in Node,
@@ -37,7 +38,14 @@ change; read the next section before upgrading.
 - **Chart images:** most charts change in some detail, such as axis ranges and
   steps, legend and label positions, automatic colours or title places, and
   some charts without a title text now show an automatic title (#3018). Update
-  image baselines that contain charts.
+  image baselines that contain charts. 3-D charts change their place, size and
+  angle (#3025).
+- **Charts that leave out switches:** a switch that a chart does not state,
+  such as `c:delete`, `c:showVal` or `c:varyColors`, now counts as on, as in
+  Office, unless the file names an Office application with a version below 13
+  (Office 2007). Charts written by some programs, such as openpyxl 3.1.4 and
+  later, can therefore show data labels or lose an axis, as they do in Excel.
+  State the switch with `val="0"` to turn it off (#3028).
 - **Slides:** text in preset shapes, text shrunk by autofit, two-colour
   gradients, tiled pictures and links change in many presentations. Update
   image baselines that contain slides. In the model, a shape whose picture fill
@@ -267,7 +275,9 @@ change; read the next section before upgrading.
   (#2987). In a generated sheet with 120,000 cells, painting takes about 15%
   less time, and opening takes as long as before. Over nine workbooks, opening
   uses about a third less processor time on average. Some sheets with charts
-  take about 10% longer to repaint after a zoom.
+  take about 10% longer to repaint after a zoom. Rows without a stated height
+  in a sheet with its own default height are now measured, once: about 60 ms
+  for 100,000 rows (#3028).
 - **Measuring with the drawn fonts:** without the built-in font metrics (see
   Changed), documents need more text measurements. To limit them, the text of
   slides, charts and Word documents is measured in whole runs instead of single
@@ -356,7 +366,8 @@ change; read the next section before upgrading.
   the line are placed as in Word (#2887). Paragraph borders and fills end where
   Word ends them, and the space between two paragraphs of one box is painted
   (#2823, #2867). Backgrounds, strikes, thick underlines, raised text and
-  change bars are corrected (#2689, #2710).
+  change bars are corrected (#2689, #2710). Text of automatic colour turns
+  white only on darker cell and paragraph shading than before (#3032).
 - **Page ends:** the last line of a page or column is kept when only its extra
   line spacing or the free space of its grid cell does not fit, also above a
   tall footer and in vertical sections (#2656, #2952, #2958, #2964). A
@@ -370,7 +381,18 @@ change; read the next section before upgrading.
   break of a paragraph stays on the page before the break (#3020). The first
   line of a paragraph with contextual spacing is no longer drawn over the last
   line of a full page. Paragraphs kept together that are longer than a page
-  start on a new page and then fill the pages (#3029).
+  start on a new page and then fill the pages (#3029). The space after the last
+  paragraph of a page must fit above the footnotes: in compatibility mode 15
+  above all footnotes of the page, before that only above a footnote of the
+  paragraph itself (#3032). An empty last paragraph of a section stays on the
+  full page and no longer opens a page of its own, also with "keep with next",
+  on a page with a footnote and before odd-page and even-page sections (#3034).
+- **Spacing at the top of pages and sections:** a paragraph with inline
+  pictures that moves to a new page starts at the top of the page, as text
+  does. The space before the first paragraph of a continuous or next-page
+  section, or of a column that starts in the middle of a page, is reduced by
+  the space after the paragraph before it. The same applies to a paragraph with
+  "page break before" where Word keeps its space before (#3033).
 - **Pagination:** blank pages before odd-page and even-page sections follow the
   displayed page numbers (#2658). A paragraph with only a page break, or with
   spaces before one, takes the line it needs (#2617, #2661), and a paragraph
@@ -404,7 +426,8 @@ change; read the next section before upgrading.
   lines, and corner cells take the borders that the table style gives their
   row. Before compatibility mode 15, a percentage width includes the outer cell
   margins (#3024). All cells of a row share its largest top and bottom margins,
-  so their texts start at the same height (#3029).
+  so their texts start at the same height (#3029). A `w:start` margin is the
+  left margin of the cell in right-to-left tables too (#3032).
 - **Pictures and floating objects:** lines beside square-wrapped pictures and
   below floating tables, floating tables that must not overlap, and body text
   beside positioned tables in headers and footers are placed as in Word (#2687,
@@ -423,7 +446,12 @@ change; read the next section before upgrading.
   longer come out uneven (#2968). A footnote paragraph that continues on the
   next page leaves at least two lines on each page unless its widow control is
   off (#3013). The rest of a footnote is printed before any section that starts
-  on a new page, in all compatibility modes and column layouts (#3029).
+  on a new page, in all compatibility modes and column layouts (#3029). A
+  footnote that continues on the next page ends the text of its page, and a
+  page break alone in its paragraph, or a new-page section after a continuous
+  one, starts after the rest of the footnote. Pages with long footnotes that
+  hold pictures or equations no longer exceed the work limit, which kept some
+  documents from opening (#3032).
 - **Vertical sections:** upright tables no longer push the following text away,
   and footnotes and endnotes are placed around them (#2361, #2409, #2465,
   #2510, #2515). List labels are drawn like the text of their line: East Asian
@@ -477,18 +505,24 @@ change; read the next section before upgrading.
   the left (#2742). The space that a number format reserves with `_`, as
   accounting formats do, is as wide as the character it names, also for text
   (#3012). `#` marks are centred in the cell and no longer disappear when the
-  page is zoomed out (#2613, #2639, #2742).
+  page is zoomed out (#2613, #2639, #2742). A number format such as `0.` keeps
+  its decimal point (#3028).
 - **Excel cells:** indents take three spaces of the default font and also apply
   to right-aligned cells, "Shrink to fit" is corrected, percentile thresholds
   interpolate, and data bars take Excel's gradient (#2742). A merged cell keeps
   its icon when its first cell is scrolled out of view (#2604). Double borders
   are sharp, underlines and strikes are at least one device pixel wide, and
-  superscripts and subscripts stand at the height Excel gives them (#3012).
+  superscripts and subscripts stand at the height Excel gives them (#3012). A
+  row without a stated height is fitted to its content also where the sheet
+  sets a default row height (#3028).
 - **Excel conditional formats:** each icon set is drawn with its own shapes,
   such as flags, symbols, ratings and quarters; most sets used to be discs or
   triangles. Data bars and icon sets that hide the value of the cell do so,
   also in XLS and ODS files. A conditional format can remove a border of the
-  cell (#3012).
+  cell (#3012). Icons take the size, place and colours of Excel. Data bars run
+  between the shortest and the longest length of their rule, which are 10% and
+  90% where the file does not state them. A border that a rule sets or removes
+  replaces the borders of both cells at that edge (#3028).
 - **Excel character escapes:** `_xHHHH_` escapes such as `_x000D_`, which some
   programs write into cell texts, are read as the characters they stand for
   instead of being shown. This also applies to comments, names, number formats
@@ -501,7 +535,8 @@ change; read the next section before upgrading.
   shared strings are found under any part name (#2934).
 - **Excel shapes and slicers:** text in flipped shapes is no longer mirrored
   (#2646), and symbol characters in a slicer header use the header's size and
-  weight (#2522).
+  weight (#2522). Text stands in the text rectangle of a preset shape, also
+  when the shape is flipped (#3027).
 - **PowerPoint text:** a shape filled with a picture keeps its text, also in
   the MCP server's slide structure and search (#2619, #2624). Text in custom
   and preset shapes is laid out in the text rectangle of the shape, which
@@ -512,7 +547,8 @@ change; read the next section before upgrading.
   of PowerPoint. Titles and subtitles of title slides inherit their anchor and
   insets from the master, the insets of vertical text stay on the sides of the
   shape, and a tab in a hanging paragraph first stops at the left margin
-  (#3010).
+  (#3010). Letter spacing follows each character, also between runs and at the
+  end of centred and right-aligned lines (#3027).
 - **PowerPoint lists and alignment:** list markers stand at their indent and
   never outside the text box, and centred and right-aligned lines keep their
   marker. Right-to-left paragraphs measure margins and indents from the right.
@@ -527,18 +563,37 @@ change; read the next section before upgrading.
   effects of the layout. Links take the link colour of the theme unless the
   file asks for the colour of the text. A slide that hides the background
   graphics also hides the shapes of its layout (#3010).
+- **Gradients in all formats:** gradients of two colours blend as in Office
+  also in Word, Excel and charts and along a path. OpenDocument files keep an
+  even blend, as in LibreOffice. On slides, a gradient line spans the width of
+  its stroke, and arrowheads continue the gradient. A saturation offset
+  (`a:satOff`) can go past full saturation, as in Office (#3027).
 - **Equations in Word, PowerPoint and Excel:** tall brackets, braces, long bars
   and arrows are drawn without gaps or excess length. Each part takes its own
   size and colour; the whole equation used to have one size and the colour of
   its first coloured part. Skewed and linear fractions, separators, accents,
   limits, matrices and equation arrays follow the properties in the file and
   the spacing of the math font, and text inside an equation keeps its spaces
-  and hyphens (#3008).
+  and hyphens (#3008). Fractions and sums keep their full size in the cells of
+  a display equation and are smaller in running text, where the limits of
+  integrals stand beside the sign. Normal text in an equation can be bold or
+  italic (#3030).
+- **Word equations:** an equation alone in its paragraph is a centred display
+  equation, also when the file does not mark it as one. Equations behind a
+  centred, right or decimal tab, as in numbered equations, are drawn; they used
+  to be missing. A line break in an equation starts a new line. Manual breaks
+  of an equation take effect only where the equation does not fit in its line,
+  and a display equation wider than its line starts at the left edge. A lone
+  equation whose paragraph is joined with another one in the final view no
+  longer fails (#3030).
 - **PowerPoint equations:** rendering one slide with different `math` options
   no longer mixes their results (#2882). A display equation is no longer
   followed by an empty line, also in Excel shapes, and a tall equation no
   longer crosses the next line. An equation breaks at its manual breaks
-  (#3008).
+  (#3008). An equation alone in its paragraph is a display equation. Display
+  equations follow their own alignment and are centred without one, whatever
+  the alignment of the paragraph. In Excel, fractions, roots and other parts
+  take the size and colour that the file gives them (#3030).
 - **Combining characters:** in PowerPoint and Excel shapes, a combining mark or
   emoji sequence split over several runs is no longer broken apart (#2534,
   #2598).
@@ -555,7 +610,8 @@ change; read the next section before upgrading.
   axes, percent axes, one authored bound, low charts and deleted axes (#2694,
   #2757, #2801, #2806, #2840, #2849, #2862). Axes cross at the authored value
   or at the other axis' maximum (#2616, #2625, #2692, #2730), and series, lines
-  and labels are cut or kept at the axis bounds (#2760, #2764, #2879).
+  and labels are cut or kept at the axis bounds (#2760, #2764, #2879). A
+  deleted value axis keeps the gridlines that the file states (#3028).
 - **Category labels:** each label takes the number format of its own cell
   (#2826, #2855). Dense labels are thinned out, turned or shortened as in
   Office, and several levels are drawn also for horizontal bars (#2635, #2642,
@@ -573,7 +629,8 @@ change; read the next section before upgrading.
   bars is placed on the right axis (#2790). Titles of surface charts, 3-D
   charts and chart extensions stand where Office puts them, and long titles of
   chart extensions wrap. A title of a chart without a chart style shows its
-  frame (#3012).
+  frame (#3012). A title whose text states no size or weight takes the defaults
+  of its paragraph, and regular 18 pt without any (#3028).
 - **Automatic titles:** a title that the file leaves without a text used to be
   blank in charts with several series and in chart extensions, and now shows
   "Chart Title". A chart without a title element shows the name of its only
@@ -599,7 +656,15 @@ change; read the next section before upgrading.
 - **Lines, ticks and error bars:** gradient and pattern lines are drawn on axes
   and gridlines, and ticks, error bars, up/down bars, the chart outline and
   data-table columns are corrected (#2693, #2712, #2713, #2714, #2716, #2717,
-  #2718, #2721).
+  #2718, #2721). Axis lines and gridlines without a stated colour are grey in
+  charts of Office 2007 and in charts that name a chart style in the form of
+  Office 2010 (`c14:style`). Automatic line markers use nine shapes in the
+  order of Excel and grow with the line (#3028).
+- **3-D charts (`threeD` option):** the box, its angle and depth, the walls,
+  pies and the legend stand where Excel draws them. Line and area charts draw
+  their series axis. Axis labels are placed and turned by the slope of their
+  axis, long series names are shortened, and names that would overlap are left
+  out (#3025).
 - **Stacked areas:** where values are negative, each area starts at the sum of
   all areas before it, as in Office. Positive and negative values used to be
   stacked separately (#2996).
@@ -629,7 +694,8 @@ change; read the next section before upgrading.
   the fallback of a missing font, as in DOCX and PPTX files (#2946, #2954).
 - **DOC tables:** paragraphs of one style keep their spacing in table cells
   when the file asks for it (#2948). Left-aligned tables start where Word puts
-  them; many stood up to a cell margin beside that place (#3009).
+  them; many stood up to a cell margin beside that place (#3009). Centred and
+  right-aligned tables in the text no longer stand too far left (#3036).
 - **XLS charts:** stock charts draw their lines and boxes (#2870), date axes
   are read (#2871), and bubbles are painted (#2928). Number formats, the date
   system, axis direction, category levels, gridlines, series colours, the
