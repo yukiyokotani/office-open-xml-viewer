@@ -231,6 +231,27 @@ describe('drawProjected', () => {
       expect(blit.dh).toBeLessThanOrEqual(83);
     });
 
+    it('buffers only the part of a quad that is on the canvas', () => {
+      const { dst } = installAuxStub();
+      const sizes: number[][] = [];
+      const Stub = (globalThis as unknown as { OffscreenCanvas: new (w: number, h: number) => object }).OffscreenCanvas;
+      (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class extends Stub {
+        constructor(w: number, h: number) { super(w, h); sizes.push([w, h]); }
+      };
+      Object.assign(dst, { canvas: { width: 200, height: 100 } });
+      const drawn = (x: number, y: number, w: number, h: number) => {
+        sizes.length = dst.draws.length = 0;
+        drawProjected(fakeImage, asCtx(dst), 100, 80, [
+          { x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h },
+        ]);
+        return [sizes, dst.draws.map(({ dx, dy, dw, dh }) => [dx, dy, dw, dh])];
+      };
+      expect(drawn(10, 20, 50, 40)).toEqual([[[104, 84]], [[9, 19, 52, 42]]]);
+      expect(drawn(-1e9, 20, 2e9, 1e9)).toEqual([[[404, 164]], [[-1, 19, 202, 82]]]);
+      expect(drawn(300, 0, 50, 50)).toEqual([[], []]);
+      expect(drawn(NaN, 0, 50, 50)).toEqual([[], []]);
+    });
+
     it('retains the bounded source crop in the supersampled browser path', () => {
       const { dst, auxes } = installAuxStub();
       const rect: [Vec2, Vec2, Vec2, Vec2] = [

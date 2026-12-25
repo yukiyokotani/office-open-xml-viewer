@@ -80,9 +80,9 @@ function paint(
     }
     getContext(): CanvasRenderingContext2D { return this.context; }
   }
-  const ctx = makeContext(new RecordingCanvas(1, 1));
   const faceWidth = options.faceWidth ?? 100;
   const faceHeight = options.faceHeight ?? 100;
+  const ctx = makeContext(new RecordingCanvas(faceWidth * (options.projectXScale ?? 1), faceHeight));
   const faceIndex = options.faceIndex ?? 0;
   const faceIndices = options.faceIndices ?? [faceIndex];
   const thicknessPercent = options.thicknessPercent ?? 0;
@@ -229,6 +229,20 @@ describe('CT_Surface plain stacked pictures', () => {
     expect(clipped.draws).toHaveLength(1);
     expect(clipped.transforms[0][3]).toBeCloseTo(2, 6);
     expect(clipped.transforms[0][5]).toBeCloseTo(-100, 6);
+  });
+
+  it('stretches only the visible rows of a repetition that is higher than the face', () => {
+    const high = (pictureStackAspect: number) => paint(imageFill, { pictureFormat: 'stack', pictureStackAspect });
+    const { draws, transforms } = high(20);
+    expect(draws).toHaveLength(1);
+    // The lowest 5 of 100 rows on the 100 px of the face.
+    expect(transforms[0][3]).toBeCloseTo(20, 6);
+    expect(transforms[0][5]).toBeCloseTo(-1900, 6);
+    const [, , top, , rows] = draws[0] as number[];
+    expect(top).toBeGreaterThan(94);
+    expect(top + rows).toBe(100);
+    // Seen edge-on: not one row.
+    expect(high(1e6)).toMatchObject({ painted: false, draws: [] });
   });
 
   it('does not let authored DPI change plain stack geometry', () => {
