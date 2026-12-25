@@ -8766,13 +8766,26 @@ function* paginateBodyWithAnchorConvergenceSteps(
         if (pinned) settledFloors.set(pinned[0], pinned[1]);
         else if (!prefixTests && drawingCycle) prefixTests = true;
         else if (floored) settledLineFloors.set(floored[0], floored[1].pageIndex);
-        else throw error;
+        else {
+          // A table can also alternate on the one page it is pinned to: the
+          // footnotes of the text before it decide how much of the table the
+          // page holds, and that part decides which of the text and its
+          // footnotes stay on the page. No page is left to pin, so the last
+          // such table starts the next page, clear of that text (library
+          // policy, not a Word measurement: the document has to open).
+          const moved = [...later].filter(([key]) => changed.has(key))
+            .sort(([left], [right]) => compareTableSourceOrder(right, left))[0];
+          // Only in the page-scoped run, the last one before the document fails.
+          if (!moved || !laterPagesIsolated) throw error;
+          settledFloors.set(moved[0], Math.max(moved[1], settledFloors.get(moved[0]) ?? 0) + 1);
+        }
         // Every settlement strictly raises a table floor or an anchor-line
         // floor, or enters prefix tests once. All restarts share the run's
         // operational pass budget, so the total work stays bounded however
-        // many settlements a document needs. Anchor-line recovery adds that
-        // budget once more for the whole run (each drawing's settlement
-        // needs a cycle of a few passes), never per settlement.
+        // many settlements a document needs. Recovery that pins no
+        // table to a page it reached adds that budget once more for the
+        // whole run (each of its settlements needs a cycle of a few
+        // passes), never per settlement.
         remainingPasses -= error.passes;
         if (!pinned && !lineRecoveryBudgeted) {
           lineRecoveryBudgeted = true;

@@ -706,6 +706,48 @@ describe('canonical layout — floating-table page-fit / row-split (§17.4.57, W
     expect(lines).toEqual([labels.slice(0, 4), labels.slice(4)]);
   });
 
+  it('opens a table whose height and the footnotes before it depend on each other', () => {
+    // Three columns. The footnotes of the third paragraph shorten the part of
+    // the table that the page holds, and beside that shorter part the page
+    // holds other lines and footnotes than beside the longer one.
+    let count = 0;
+    const words = (n: number) => Array.from({ length: n }, () => `${String.fromCharCode(97 + (count += 1) % 26)}b`).join(' ');
+    const text = (...parts: readonly (number | Readonly<{ note: string }>)[]): BodyElement => {
+      const paragraph = para({ text: 'x', fontSize: 8 }) as DocParagraph & BodyElement;
+      const run = paragraph.runs[0] as DocRun & DocxTextRun;
+      return { ...paragraph, runs: parts.map((part) => (typeof part === 'number'
+        ? { ...run, text: `${words(part)} ` }
+        : { ...run, text: '1', vertAlign: 'super', noteRef: { kind: 'footnote', id: part.note } })) as DocRun[] } as BodyElement;
+    };
+    const source = floatTableRows(tblp({
+      vertAnchor: 'margin', horzAnchor: 'page', tblpX: 29.5, tblpY: 35.2, leftFromText: 5, rightFromText: 5,
+    }), 1, 0) as unknown as DocTable;
+    const tableRow = (...content: BodyElement[]): DocTableRow => ({
+      ...source.rows[0]!, rowHeight: null, rowHeightRule: 'auto',
+      cells: [content, [text(1)]].map((blocks) => ({
+        ...source.rows[0]!.cells[0]!, content: blocks as unknown as CellElement[], widthPt: 60,
+      })),
+    });
+    const table = { ...source, colWidths: [60, 60], cellMarginLeft: 5.4, cellMarginRight: 5.4,
+      cellMarginTop: 3, cellMarginBottom: 3, rows: [tableRow(text(67)), tableRow(text(11), text(20))] };
+    const doc = {
+      section: section({ pageWidth: 360, pageHeight: 450,
+        columns: { count: 3, spacePt: 10, equalWidth: true, sep: false, cols: [] } }),
+      body: [text(11), text(31), text(6, { note: '2' }, 31, { note: '3' }), text(27), table, text(1)],
+      headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null },
+      footnotes: [{ id: '2', content: [text(11)] }, { id: '3', content: [text(12), text(30)] }], endnotes: [],
+      settings: { compatibilityMode: 12 },
+    } as unknown as DocxDocumentModel;
+    const { pages } = layoutDocument(doc, createLayoutServices(doc, {
+      measureContext: makeCtx(), allowFootnoteContinuation: true,
+    }), { currentDateMs: 0 });
+    const tables = pages.map((page) => page.layers.body.filter(isFloatTable).length);
+    // Cut once more, between the first two columns of its page.
+    expect(tables).toEqual([0, 2]);
+    expect(pages.flatMap((page) => page.layers.notes).filter((node) => node.kind === 'note')
+      .map((node) => node.source.storyInstance)).toEqual(['2', '3']);
+  });
+
   it('(d) moves a page-anchored floating table ending below the bottom margin to the next page, unsplit', () => {
     // vertAnchor="page", tblpY=90: 2 rows × 30pt reach y=150, past the 140
     // page edge, so the box clamps up to y=80 — still below the 120 bottom
