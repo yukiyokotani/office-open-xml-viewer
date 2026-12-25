@@ -254,7 +254,9 @@ const OVERLINE_CHARS = new Set(['̅', '̄', '¯', '‾', '̲', '̳']);
 function accentToMathML(node: Extract<MathNode, { kind: 'accent' }>): string {
   // The combining character itself selects the font's accent glyph; its wider
   // variants cover a long base as in Office, and a dot stays a dot.
-  const ch = OVERLINE_CHARS.has(node.char) ? '―' : node.char;
+  // An overline is the font's own, lower than the rule of m:bar (PowerPoint's PDF:
+  // .585 em above the baseline over an x, here .581 em).
+  const ch = OVERLINE_CHARS.has(node.char) ? '‾' : node.char;
   return `<mover accent="true">${row(node.base)}<mo stretchy="true">${esc(ch)}</mo></mover>`;
 }
 

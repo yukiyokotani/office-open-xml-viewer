@@ -243,6 +243,26 @@ describe('final view of deleted paragraph marks and rows', () => {
     })).toEqual(widths.map((width) => [width]));
   });
 
+  it.each([
+    ['more indented', '<w:ind w:left="4000"/>'],
+    ['numbered', LIST.replace('</w:numPr>', '</w:numPr><w:ind w:left="4000" w:hanging="400"/>')],
+  ])('breaks an equation that fits only before it is joined with a %s paragraph', async (_name, properties) => {
+    const { source, document } = await load(
+      p(math('a', '<m:r><m:rPr><m:brk/></m:rPr><m:t>+b</m:t></m:r>'), MARK) + p(deleted('gone'), properties));
+    const prepared = await prepareMathRuns(document, {
+      loadMathJax: async () => {},
+      mathMLToSvg: async (mathml: string) => ({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', widthEm: mathml.includes('<mtable') ? 6 : 25, ascentEm: 1, descentEm: 0,
+      }),
+    });
+    const services = createLayoutServices(source, {
+      measureContext: measureContext(), mathResources: prepared.records, mathDrawables: prepared.drawables,
+    });
+    retainRenderWorkerDocumentLayout(source, services, 0);
+    expect([false, true].map((showTrackedChanges) => /"resourceKind":"math".*?"widthPt":(\d+)/.exec(
+      JSON.stringify(layoutVariantStoreOf(services)!.layoutFor(normalizeLayoutOptions(0, 0, showTrackedChanges)).pages))?.[1])).toEqual(['60', '250']);
+  });
+
   it('sizes the equation behind an aligned tab, in the body, a cell and the header', async () => {
     const numbered = (alignment: string, mark = '') => p(
       `<w:r><w:tab/></w:r>${math('a')}<w:r><w:tab/></w:r>${run('(1)')}`,
