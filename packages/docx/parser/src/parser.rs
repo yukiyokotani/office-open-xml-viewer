@@ -1321,8 +1321,7 @@ struct DocumentParseEnvironment {
 }
 
 /// ECMA-376 §17.11.3/.9: document-wide lists select special endnote/footnote
-/// stories. Keep the ID spaces separate and parser-local. A listed story
-/// takes priority over a typed conventional story (word-note-separator-off-grid).
+/// stories. Keep the ID spaces separate and parser-local.
 #[derive(Default)]
 struct SpecialNoteReferences {
     footnotes: HashSet<String>,
@@ -3350,7 +3349,8 @@ fn parse_notes(
     let (mut separator, mut continuation_separator) = (None, None);
     // §17.18.33 continuationNotice (footnotes only): the story of that type
     // listed in the note properties (§17.11.3/.9), else the typed story with
-    // the conventional id 1, as the separator roles select theirs.
+    // the conventional id 1. Whether Word prints an unlisted one, as it does
+    // no unlisted separator, is not measured.
     let mut continuation_notice: Option<(roxmltree::Node<'_, '_>, bool)> = None;
     for n in doc.descendants().filter(|n| {
         n.is_element() && is_w_ns(n.tag_name().namespace()) && n.tag_name().name() == element_name
@@ -3365,9 +3365,9 @@ fn parse_notes(
             Some("separator") | Some("continuationSeparator") | Some("continuationNotice")
         );
         let role = match note_type.as_deref() {
-            Some("separator") => Some((&mut separator, "-1")),
-            Some("continuationSeparator") => Some((&mut continuation_separator, "0")),
-            None if id == "-1" => Some((&mut separator, "-1")),
+            Some("separator") => Some(&mut separator),
+            Some("continuationSeparator") => Some(&mut continuation_separator),
+            None if id == "-1" => Some(&mut separator),
             _ => None,
         };
         if element_name == "footnote" && note_type.as_deref() == Some("continuationNotice") {
@@ -3381,17 +3381,12 @@ fn parse_notes(
             }
         }
         let mut selected = false;
-        if let Some((slot, implicit_id)) = role {
-            if let Some(value) = note_id_value(&id) {
-                // ECMA-376 §17.11.3/.9 lists special stories by ID.
-                // The word-note-separator-off-grid controls also load typed
-                // conventional -1/0 stories. A listed story takes precedence.
-                let listed = special_references.contains(&value);
-                let implicit = note_type.is_some() && value == implicit_id;
-                selected = listed || implicit;
-                if listed || (implicit && slot.is_none()) {
-                    *slot = Some(n);
-                }
+        if let Some(slot) = role {
+            // ECMA-376 §17.11.3/.9 lists special stories by ID; another one is
+            // not used (word-note-separator-geometry).
+            if note_id_value(&id).is_some_and(|value| special_references.contains(&value)) {
+                selected = true;
+                *slot = Some(n);
             }
         }
         // §17.18.33: a normal note may use any ID, including 0 (§17.11.10).
@@ -3442,11 +3437,7 @@ fn parse_notes(
         }
         out.push(crate::types::DocxNote { id, content });
     }
-    let continuation_listed = continuation_separator
-        .and_then(|node| attr_w(node, "id"))
-        .and_then(|id| note_id_value(&id))
-        .is_some_and(|id| special_references.contains(&id));
-    // A missing role takes a Normal-style default line, without Normal's
+    // A missing or unlisted role takes a Normal-style default line, without Normal's
     // space after. A continuation without a selected story takes the full mark.
     let mut story = |node: Option<roxmltree::Node<'_, '_>>, default_mark: &str| {
         let xml;
@@ -3528,8 +3519,7 @@ fn parse_notes(
         paragraphs.filter(|paragraphs| !paragraphs.is_empty())
     });
     selected_stories.footnote_continuation_uses_separator = element_name == "footnote"
-        && (!continuation_listed
-            || continuation_separator.is_some_and(is_plain_footnote_continuation_story));
+        && continuation_separator.is_none_or(is_plain_footnote_continuation_story);
     (out, selected_stories)
 }
 
@@ -4101,12 +4091,11 @@ mod note_separator_tests {
     }
 
     #[test]
-    fn projects_listed_and_conventional_special_stories_without_losing_numbered_notes() {
+    fn projects_listed_special_stories_without_losing_numbered_notes() {
         use crate::types::NoteSeparatorMark::{Full, Short};
-        // The unlisted, nonconventional ID 42 leaves the ordinary role at its
-        // default. Typed conventional ID 0 is loaded, with its authored mark.
+        // An unlisted story leaves its role at the default, whatever its ID.
         for (properties, foot, continuation, end, end_continuation) in [
-            (None, Short, Full, Short, Short),
+            (None, Short, Full, Short, Full),
             (
                 Some(
                     r#"<w:footnotePr><w:footnote w:id="42"/><w:footnote w:id="0"/></w:footnotePr>"#,
@@ -4114,14 +4103,14 @@ mod note_separator_tests {
                 Short,
                 Full,
                 Short,
-                Short,
+                Full,
             ),
             (
                 Some(r#"<w:endnotePr><w:endnote w:id="42"/></w:endnotePr>"#),
                 Short,
                 Full,
                 Full,
-                Short,
+                Full,
             ),
             (
                 Some(
@@ -4130,7 +4119,7 @@ mod note_separator_tests {
                 Short,
                 Full,
                 Short,
-                Short,
+                Full,
             ),
         ] {
             let document = selected_note_package(properties, crate::xml_util::W_NS, "42", None);
@@ -4170,11 +4159,11 @@ mod note_separator_tests {
     }
 
     #[test]
-    fn listed_separator_takes_precedence_over_conventional_id_in_either_order() {
+    fn only_a_listed_separator_is_used() {
         use crate::types::NoteSeparatorMark::Full;
-        let implicit = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#;
+        let unlisted = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#;
         let listed = r#"<w:footnote w:type="separator" w:id="42"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#;
-        for stories in [format!("{implicit}{listed}"), format!("{listed}{implicit}")] {
+        for stories in [format!("{unlisted}{listed}"), format!("{listed}{unlisted}")] {
             let document = selected_note_package(
                 Some(r#"<w:footnotePr><w:footnote w:id="42"/></w:footnotePr>"#),
                 crate::xml_util::W_NS,
