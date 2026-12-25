@@ -1041,8 +1041,8 @@ struct SeparatorRole {
     /// It ends in one, a mark that never ends it for display (§17.3.2.36
     /// `w:specVanish`; Word writes it directly), and is not framed.
     ends_in_separator: bool,
-    /// It can run on after one. A paragraph that starts a page, is framed or
-    /// has a number of its own cannot: the joined paragraph would lose that.
+    /// It can run on after one. A paragraph that starts a page or is framed
+    /// cannot: the joined paragraph would lose that.
     runs_on: bool,
 }
 
@@ -1083,9 +1083,7 @@ fn separator_role(block: &ProjectedBodyBlock, styles: &StyleMap, after: bool) ->
     let framed = resolved.frame_pr.is_some();
     SeparatorRole {
         ends_in_separator: ends_in_separator && !framed,
-        runs_on: !framed
-            && resolved.page_break_before != Some(true)
-            && resolved.num_id.is_none_or(|id| id == 0),
+        runs_on: !framed && resolved.page_break_before != Some(true),
     }
 }
 
@@ -1628,8 +1626,9 @@ mod tests {
         );
     }
 
-    /// Three headings on one line keep their levels; a paragraph with a page
-    /// break before, a frame or a number starts its own.
+    /// Three headings on one line keep their levels, and a number behind a
+    /// separator is not shown; a paragraph with a page break before or a frame
+    /// starts its own.
     #[test]
     fn style_separators_chain_and_leave_out_what_one_paragraph_cannot_hold() {
         let head = |indent: u32, level: u32, extra: &str, text: &str| {
@@ -1667,7 +1666,7 @@ mod tests {
             alone(r#"<w:framePr w:w="900"/>"#),
             ["5.0: One.", "10.0: Two.", "25.0: after"]
         );
-        assert_eq!(alone(LIST), ["5.0: One.", "10.0:1. Two.after"]);
+        assert_eq!(alone(LIST), ["5.0: One.Two.after"]);
         let framed = head(100, 0, r#"<w:framePr w:w="900"/>"#, "One.") + &after;
         assert_eq!(
             outline(&views(&framed).markup["body"]),
