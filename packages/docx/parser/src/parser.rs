@@ -5615,6 +5615,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
     let no_tab_hang_ind = compat_bool("noTabHangInd");
     let split_pg_break_and_para_mark = compat_bool("splitPgBreakAndParaMark");
     let wp_justification = compat_bool("wpJustification") == Some(true);
+    let no_leading = compat_bool("noLeading") == Some(true);
 
     // ECMA-376 §22.1.2.30 `m:mathPr/m:defJc@m:val` — document-wide default math
     // justification (math namespace, bare `val` fallback).
@@ -5650,6 +5651,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         && do_not_use_indent_as_numbering_tab_stop.is_none()
         && no_tab_hang_ind.is_none()
         && !wp_justification
+        && !no_leading
         && compatibility_mode.is_none()
     {
         return None;
@@ -5688,6 +5690,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         plain_table_row_pagination: false,
         east_asian_default_font: false,
         wp_justification,
+        no_leading,
     })
 }
 
@@ -25142,6 +25145,19 @@ mod math_jc_tests {
             Some(false)
         );
         assert!(parse("").is_none());
+    }
+
+    // Part 4 §14.8.3.29 alone keeps the settings, as wpJustification does.
+    #[test]
+    fn settings_no_leading_surfaces() {
+        let parse = |element: &str| {
+            parse_document_settings(&format!(
+                r#"<w:settings xmlns:w="{W_NS}"><w:compat>{element}</w:compat></w:settings>"#
+            ))
+        };
+        assert!(parse("<w:noLeading/>").unwrap().no_leading);
+        assert!(parse(r#"<w:noLeading w:val="0"/>"#).is_none());
+        assert!(!parse("<w:useFELayout/>").unwrap().no_leading);
     }
 
     // Part 4 §14.8.3.56 alone keeps the settings; switched off it says nothing.

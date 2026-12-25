@@ -12,7 +12,7 @@ import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
 import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
 import { symbolTextTurns } from '../line-breaker/vertical-text.js';
 import type { ResolvedFontMetric } from './text.js';
-import { indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
+import { fontLineBoxProjection, indexedFontMetrics, selectResourceMetric, selectedFontLineMetric, wordLineBoxes } from '../line-breaker/font-metrics.js';
 
 export interface NumberingMarkerTextLayout {
   readonly shape: TextShapeResult;
@@ -153,13 +153,15 @@ export function shapeNumberingMarkerText(
   if (input.scriptClassLanguage !== undefined) request.scriptClassLanguage = input.scriptClassLanguage;
   const shape = service.shape(request);
   const metrics = indexedFontMetrics(service.fontMetrics ?? service.localMetrics ?? {});
+  // Another producer's markers keep Word's projection.
+  const projection = wordLineBoxes(service) ? fontLineBoxProjection(service, false) : 'word';
   let ascentPt = 0;
   let descentPt = 0;
   let intendedSinglePt = 0;
   let verticalAscentPt = 0;
   for (const span of shape.spans) {
     const { resourceMetric, lineMetric } = symbolBox ? { resourceMetric: symbolBox, lineMetric: symbolBox } : selectedFontLineMetric(
-      selectResourceMetric(metrics, span.font, span.text), true, 'word',
+      selectResourceMetric(metrics, span.font, span.text), true, projection,
     );
     const design = resourceMetric?.lineHeightRatio != null ? resourceMetric : undefined;
     // Body text admits these same selected-face sides. Using raw Canvas boxes

@@ -603,6 +603,24 @@ impl Store<'_> {
     }
 }
 
+/// What the outline of a shape adds to the box that text wraps around: left,
+/// top, right and bottom, in EMU. MS-DOC and MS-ODRAW give the box and the
+/// wrap distances and do not mention the outline.
+///
+/// Word lays out a DOC as if the outline were at least one pixel (1/96 inch)
+/// wide and one pixel wider, and half of that lies outside the box; sideways
+/// only whole pixels of it count. Word PDFs of 202 DOC text boxes: beside
+/// outlines of 0.25 to 1.5, 2.25 and 3, 4.5, and 6 pt text starts 0.75, 1.5,
+/// 2.25 and 3 pt further away than without an outline, and lines above and
+/// below boxes of 0.5, 0.75, 1.5, 3 and 6 pt are narrowed as far away as
+/// this gives, to 0.1 pt. A DOCX of the same boxes ignores the outline.
+fn outline_clearance(width_emu: u32) -> [u32; 4] {
+    const PIXEL: u32 = 9_525;
+    let half = width_emu.max(PIXEL).saturating_add(PIXEL) / 2;
+    let side = half / PIXEL * PIXEL;
+    [side, half, side, half]
+}
+
 fn valid_edges(values: [u32; 4]) -> AnchorEdgesWire {
     let [left, top, right, bottom] = values.map(|v| v as f64 / 12_700.0);
     AnchorEdgesWire {
@@ -814,6 +832,7 @@ fn direct_shape(
     let mut acquisition = acquisition(facts, occurrence_id.into(), placed);
     // An outline outside the box widens the box the text wraps around, as
     // the effect extent of a DrawingML anchor does (ECMA-376 20.4.2.6).
+    let mut clear = [0; 4];
     if shape.overhang != [0.0; 4] && placed.group.is_none() && placed.rotation == 0.0 {
         let [mut left, mut top, mut right, mut bottom] = shape.overhang;
         if placed.flip[0] {
@@ -823,9 +842,18 @@ fn direct_shape(
             (top, bottom) = (bottom, top);
         }
         let [_, _, width, height] = placed.frame;
-        acquisition.parent_effect_extent = valid_edges(
-            [left * width, top * height, right * width, bottom * height].map(|emu| emu as u32),
-        );
+        clear = [left * width, top * height, right * width, bottom * height].map(|emu| emu as u32);
+        acquisition.parent_effect_extent = valid_edges(clear);
+    }
+    if let (Some(line), None, true) = (
+        &shape.line,
+        placed.group,
+        matches!(facts.wrapping, 1 | 2) && placed.rotation == 0.0,
+    ) {
+        for (edge, outline) in clear.iter_mut().zip(outline_clearance(line.width_emu)) {
+            *edge = edge.saturating_add(outline);
+        }
+        acquisition.wrap.effect_extent = Some(valid_edges(clear));
     }
     let member = placed.group.map_or(0, |(index, _)| index as u32);
     let [relative_width, relative_height] = shape.relative_size;
@@ -1149,6 +1177,51 @@ mod tests {
         assert_eq!(clear(0.0, [false; 2], None), [default_left, 0.0, 5.0, 5.0]);
         assert_eq!(clear(0.0, [true; 2], None), [5.0, 5.0, default_left, 0.0]);
         assert_eq!(clear(90.0, [false; 2], None), [0.0; 4]);
+
+        // The outline (0.75 pt by default) adds to the wrap box alone.
+        let wrap = |facts: &shape::Facts, rotation| {
+            let acquisition = project(facts, rotation, [false; 2], None).anchor_acquisition;
+            let edges = acquisition.unwrap().wrap.effect_extent?;
+            Some([
+                edges.left_pt?,
+                edges.top_pt?,
+                edges.right_pt?,
+                edges.bottom_pt?,
+            ])
+        };
+        let outlined = read(1, 0xa00, &container(&[], &[], &[]), [127_000, 254_000]).unwrap();
+        assert_eq!(wrap(&outlined, 0.0), Some([0.75; 4]));
+        assert_eq!(wrap(&outlined, 90.0), None);
+        let off = [(0x1ff, 0x0008_0000)];
+        let bare = read(1, 0xa00, &container(&off, &[], &[]), [127_000, 254_000]).unwrap();
+        assert!(bare.line.is_none());
+        assert_eq!(wrap(&bare, 0.0), None);
+        let sum = wrap(&callout, 0.0).unwrap();
+        assert!((sum[3] - 5.75).abs() < 0.01, "{sum:?}");
+    }
+
+    /// Word's PDFs of DOC text boxes with outlines of 0 to 6 pt.
+    #[test]
+    fn an_outline_widens_the_box_that_text_wraps_around() {
+        let points = |width_pt: f64| {
+            outline_clearance((width_pt * 12_700.0) as u32).map(|emu| f64::from(emu) / 12_700.0)
+        };
+        for (width, side) in [
+            (0.25, 0.75),
+            (0.75, 0.75),
+            (1.5, 0.75),
+            (2.25, 1.5),
+            (3.0, 1.5),
+            (4.5, 2.25),
+            (6.0, 3.0),
+        ] {
+            assert_eq!(points(width)[0], side, "{width}");
+            assert_eq!(points(width)[2], side, "{width}");
+        }
+        for (width, above) in [(0.5, 0.75), (3.0, 1.875), (6.0, 3.375)] {
+            assert!((points(width)[1] - above).abs() < 0.001, "{width}");
+            assert!((points(width)[3] - above).abs() < 0.001, "{width}");
+        }
     }
 
     #[test]

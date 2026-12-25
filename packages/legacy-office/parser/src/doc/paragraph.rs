@@ -138,20 +138,6 @@ impl Properties {
         }
     }
 
-    /// Take over the line spacing, the space before and after and the
-    /// contextual spacing of `source`.
-    pub(super) fn set_spacing_of(&mut self, source: &Self) {
-        self.line = source.line;
-        self.line_authored = source.line_authored;
-        self.before = source.before;
-        self.after = source.after;
-        self.before_lines = source.before_lines;
-        self.after_lines = source.after_lines;
-        self.before_auto = source.before_auto;
-        self.after_auto = source.after_auto;
-        self.contextual_spacing = source.contextual_spacing;
-    }
-
     pub(in crate::doc) fn native_frame(&self) -> Option<NativeFrameFacts> {
         self.frame.native_facts(self.frame_origins)
     }

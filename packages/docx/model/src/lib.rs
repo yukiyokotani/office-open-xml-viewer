@@ -761,6 +761,10 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub wp_justification: bool,
+    /// ECMA-376 Part 4 §14.8.3.29 `w:compat` / `w:noLeading`: lines leave out
+    /// the font's leading.
+    #[serde(rename = "__noLeading", skip_serializing_if = "std::ops::Not::not")]
+    pub no_leading: bool,
 }
 
 /// Single track-changes event extracted from a body revision wrapper.
