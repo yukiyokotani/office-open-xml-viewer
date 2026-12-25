@@ -78,3 +78,27 @@ describe('ChartEx points without categories', () => {
     expect(rec.texts.map(text => text.text)).toEqual(expect.arrayContaining(['1', '2', '3']));
   });
 });
+
+describe('treemap banner', () => {
+  it('has room for its text line, which it centres', () => {
+    const rec = record();
+    renderChart(rec.ctx, model({
+      chartType: 'treemap',
+      dataLabelFontSizeHpt: 800,
+      series: [series({
+        seriesDataLabels: {
+          showVal: false, showCatName: true, showSerName: false, showPercent: false, fontSizeHpt: 800,
+        },
+      })],
+      chartexTreemap: {
+        parentLabelLayout: 'banner',
+        rows: [{ path: ['Group', 'x'], size: 5 }, { path: ['Group', 'y'], size: 3 }],
+      },
+    }), { x: 0, y: 0, w: 300, h: 70 }, 1);
+    const top = Math.min(...rec.rects.map(rect => rect.y));
+    const banner = rec.rects.find(rect => rect.y === top && rect.w > 200 && rect.h < 40)!;
+    expect(banner.h).toBeCloseTo(22.1, 5);
+    const label = rec.texts.find(text => text.text === 'Group')!;
+    expect(label.y).toBeCloseTo(banner.y + banner.h / 2, 5);
+  });
+});

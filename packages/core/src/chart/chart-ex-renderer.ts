@@ -2319,8 +2319,10 @@ function renderTreemapChart(
       const parentFontFamily = parentLabel?.fontFace
         ? chartFontFamily(chart, parentLabel.fontFace, 'minor')
         : fontFamily;
+      // A banner is its text line plus 12.5 pt and centres the text (Excel for
+      // Windows and Mac, Word: 22-23 pt with 8 pt text, also over 80 pt tiles).
       const bannerH = parentMode === 'banner' && showParent
-        ? Math.min(tile.h * 0.28, fontPx + 7)
+        ? Math.min(tile.h, fontPx * 1.2 + 12.5 * ptToPx)
         : 0;
       // `overlapping` (MS-ODRAWXML §2.24.3.69 CT_ParentLabelLayout) places the
       // parent caption over its descendant data points. In Excel it does not
@@ -2356,7 +2358,7 @@ function renderTreemapChart(
         // The series-level data-label position describes leaf values. Office
         // keeps overlapping parent captions at the top-left even when leaves
         // are authored at inEnd; only an indexed parent override changes it.
-        const parentPosition = labelOverride?.position ?? 'inBase';
+        const parentPosition = labelOverride?.position ?? (bannerH > 0 ? 'l' : 'inBase');
         drawBoundedDataLabelText(
           ctx,
           parentLabel.source,
