@@ -258,7 +258,7 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
       ...B(...(note ? ['b', 'c'] : ['b', 'c', 'd']).map((each) => para(each)), para(text, mark)),
       sectionBreak,
       ...B(para('e')),
-    ], PAGE_HEIGHT);
+    ], PAGE_HEIGHT, { sectionStart: kind as SectionProps['sectionStart'] });
     return bodyPages(note
       ? { ...model, footnotes: [{ id: '1', text: 'n', content: B(para('n')) }] } as unknown as DocxDocumentModel
       : model).map((page) => page.length);
