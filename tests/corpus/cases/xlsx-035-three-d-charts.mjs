@@ -14,16 +14,17 @@ const CATS = ['Q1', 'Q2', 'Q3', 'Q4'];
 const SERIES = [['North', [20, 35, 28, 44]], ['East', [30, 22, 40, 26]], ['South', [12, 18, 24, 30]]];
 const FILLS = [COLOR.ink, COLOR.accent, COLOR.ink];
 
-// ── Six charts per sheet, two in a row, each three modules wide and 13 rows high
+// ── Six charts per sheet, two in a row, each three modules wide and 12 rows high,
+// so that a portrait page holds a sheet
 const COLS = [['A', MARGIN_COL], ...['B', 'C', 'D', 'E', 'F', 'G'].map((c) => [c, MODULE])];
-const ROWS_PER_CHART = 15;
+const ROWS_PER_CHART = 14;
 const FIRST_CHART_ROW = DATA + CATS.length + 1;
 const LAST = DATA + CATS.length - 1;
 
 // Each chart changes one thing against the first of its kind.
 const BOX = [
   { caption: 'Columns, perspective 30, rotation 15 and 20', group: 'bar' },
-  { caption: 'Columns, rotation 60: labels beside the axis', group: 'bar', rotY: 60 },
+  { caption: 'Columns, rotation 60', group: 'bar', rotY: 60 },
   { caption: 'Columns, height 50 %, depth 200 %', group: 'bar', height: 50, depth: 200 },
   { caption: 'Columns, floor and walls 10 % thick', group: 'bar', thick: 10 },
   { caption: 'Stacked bars, right-angle axes', group: 'bar', dir: 'bar', grouping: 'stacked', rightAngle: true },
@@ -39,9 +40,9 @@ const SERIES_AXIS = [
 ];
 const SHEETS = [
   { name: ID, title: '3-D charts: box and axes', charts: BOX,
-    verify: 'Verify: each box fills its chart; ticks and labels stand outside the box at its axes.' },
+    verify: 'Verify: ticks and labels stand outside the box at its axes; no label is cut.' },
   { name: 'Series axis', title: '3-D charts with a series axis', charts: SERIES_AXIS,
-    verify: 'Verify: North, East and South stand at the axis that runs into the depth.' },
+    verify: 'Verify: series names stand at the axis that runs into the depth; Excel leaves out East where it is short.' },
 ];
 
 const text = (tag) => `<c:${tag}><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${TYPE.caption * 100}">${fill(COLOR.ink)}`
