@@ -3451,12 +3451,6 @@ mod tests {
         assert_eq!(m.categories, vec!["FY2024 1Q"]);
     }
 
-    /// A box-and-whisker chart with two series, each referencing its own
-    /// `<cx:data>` (via `<cx:dataId>`) of RAW sample points grouped across two
-    /// categories. Verifies: (a) categories unique-in-order, (b) each series'
-    /// points binned by category, (c) absent explicit series fills preserved,
-    /// (d) `<cx:visibility>` / `<cx:statistics>` flags threaded, (e) the title
-    /// is parsed and the accent palette exposed.
     #[test]
     fn a_chartex_title_without_text_is_automatic() {
         let title = |element: &str| {
@@ -3499,6 +3493,12 @@ mod tests {
         assert_eq!(title(""), (None, false, None));
     }
 
+    /// A box-and-whisker chart with two series, each referencing its own
+    /// `<cx:data>` (via `<cx:dataId>`) of RAW sample points grouped across two
+    /// categories. Verifies: (a) categories unique-in-order, (b) each series'
+    /// points binned by category, (c) absent explicit series fills preserved,
+    /// (d) `<cx:visibility>` / `<cx:statistics>` flags threaded, (e) the title
+    /// is parsed and the accent palette exposed.
     #[test]
     fn parse_chartex_part_boxwhisker_two_series_binned_by_category() {
         let xml = format!(

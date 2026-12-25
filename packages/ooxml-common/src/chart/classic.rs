@@ -2343,36 +2343,28 @@ pub(super) fn parse_classic_impl(
         return None;
     }
 
-    // Auto-title compatibility (ECMA-376 §21.2.2.7
-    // `<c:autoTitleDeleted>`). The normative rule only says that a true value
-    // suppresses the chart title; a false or absent value does not itself
-    // create `<c:title>` (§21.2.2.210). Across the tested Office-produced
-    // boundary cases, Word synthesizes text for an empty `<c:title>` frame but
-    // leaves a named single-series chart untitled when that element is absent.
-    // For a frame that carries `<c:txPr>` but no `<c:tx>` text, Word's observed
-    // rule is:
-    //   * exactly ONE series  → the auto title is that single series' name
-    //   * two or more series   → NO auto title (a lone series name would be
-    //                            misleading, so Word shows none)
-    // We adopt only the single-series case; multi-series charts stay untitled,
-    // matching Word. The title's `<a:defRPr cap="all">` would uppercase the
-    // rendered glyphs ("PRODUCTION IN 2017"); chart-title `cap` is a display
-    // transform we do not yet apply, so the model carries the series name
-    // VERBATIM ("Production in 2017"). Making the title APPEAR is the goal; the
-    // caps transform is a separate, tracked rendering-layer limitation.
-    if title.is_none() && title_node_opt.is_some() {
-        // §21.2.2.7 `<c:autoTitleDeleted>` — CT_Boolean, so a bare element ⇒ true
-        // (the auto title is deleted, suppressing the single-series fallback
-        // title); absent ⇒ false (the existing title frame remains eligible).
-        let auto_title_deleted = chart_node
-            .and_then(|c| bool_child(c, "autoTitleDeleted"))
-            .unwrap_or(false);
-        if !auto_title_deleted && series.len() == 1 {
-            let ser_name = series[0].name.trim();
-            if !ser_name.is_empty() {
-                title = Some(ser_name.to_string());
-            }
-        }
+    // Automatic title. ECMA-376 §21.2.2.7 `<c:autoTitleDeleted>` says only when
+    // it is suppressed, not its text. In the PDFs of Word, PowerPoint and Excel
+    //   * a `<c:title>` without `<c:tx>` shows the name of the only series, else
+    //     "Chart Title" in the language of the application, which the file does
+    //     not record;
+    //   * without `<c:title>`, an explicit false shows the name of the only
+    //     series, and nothing for more series. An absent flag shows nothing.
+    // Text that is authored but blank gets no such words. The title's
+    // `<a:defRPr cap="all">` is not applied: the model keeps the name verbatim.
+    if title.is_none() {
+        let deleted = chart_node.and_then(|c| bool_child(c, "autoTitleDeleted"));
+        let only_name = match series.as_slice() {
+            [only] => Some(only.name.trim()).filter(|name| !name.is_empty()),
+            _ => None,
+        };
+        title = match title_node_opt {
+            Some(node) if deleted != Some(true) => only_name
+                .or_else(|| child(node, "tx").is_none().then_some("Chart Title"))
+                .map(str::to_owned),
+            None if deleted == Some(false) => only_name.map(str::to_owned),
+            _ => None,
+        };
     }
 
     // Chart-group data labels are on when a chart-level `<c:dLbls>` enables
@@ -3389,6 +3381,31 @@ pub(super) fn parse_classic_impl(
             .iter()
             .any(Option::is_some)
             .then_some(classic_varying_point_chart_style_roles_by_group);
+    let chart_text_style = extract_chart_space_text_style(root, color_resolver);
+    // The automatic title of a chart without `<c:title>` is 18 pt bold in the
+    // text colour in the Office PDFs, also where the linked chart style sets a
+    // grey 18.62 pt title: that style belongs to the element. The text
+    // properties of the chart itself still apply.
+    let (title_font_size_hpt, title_font_bold, title_font_color) =
+        if title_node_opt.is_none() && title.is_some() {
+            let style = chart_text_style.as_ref();
+            let bold = child(root, "txPr")
+                .and_then(first_chart_text_character_props)
+                .and_then(|props| attr(&props, "b"));
+            let painted = style.is_some_and(|s| s.font_paint_authored == Some(true));
+            (
+                style.and_then(|s| s.font_size_hpt).or(Some(1800)),
+                Some(bold.is_none_or(|b| matches!(b.as_str(), "1" | "true"))),
+                (!painted).then(|| {
+                    ["tx1", "dk1"]
+                        .iter()
+                        .find_map(|slot| color_resolver.resolve_scheme_color(slot))
+                        .unwrap_or_else(|| "000000".to_owned())
+                }),
+            )
+        } else {
+            (title_font_size_hpt, title_font_bold, title_font_color)
+        };
     Some(ChartModel {
         chart_type,
         title,
@@ -3403,7 +3420,7 @@ pub(super) fn parse_classic_impl(
         plot_groups: Some(plot_groups),
         vary_colors,
         chart_text_boxes: None,
-        chart_text_style: extract_chart_space_text_style(root, color_resolver),
+        chart_text_style,
         chart_area_style: parse_direct_chart_effect_style(root, color_resolver),
         plot_area_style: parse_direct_chart_effect_style(plot_area, color_resolver),
         legend_style: root
