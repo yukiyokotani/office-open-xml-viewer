@@ -116,9 +116,9 @@ export const WORD_CONTINUOUS_SECTION_MARK_SPACING = defineCompatibilityRule({
   id: 'word-continuous-section-mark-spacing',
   evidence: {
     kind: 'regression-test',
-    reference: 'packages/docx/src/body-layout-input.test.ts#projects mutually exclusive collapsed-mark and drop-previous-after roles',
+    reference: 'packages/docx/src/body-layout-input.test.ts#gives the collapsed role to the section mark alone',
   },
-  description: 'ECMA-376 §17.6.22 defines the continuous section start and §17.3.1.33 paragraph spacing; neither gives the empty paragraph that carries the section properties any height. Word gives an inkless paragraph mark (no text, no object) that is immediately followed by a continuous section start no line at all: neither its line nor its space before or after is laid out, and across it the previous paragraph keeps its space after (and full bottom-border reservation) while the first paragraph of the new section keeps its space before, added rather than folded (the section start resets paragraph-gap folding). Evidence: Windows Word 16.0.20625 PDF exports of 21 synthetic controls (#2405) varying, one at a time, the mark space before (0, 22, 50pt), space after (0, 10pt), an exact 30pt line and a 24pt mark size, a one- to two-, one- to one- and two- to one-column change, compatibility modes 14 and 15, the previous paragraph space after (0, 20pt), an empty previous paragraph, a bottom-bordered previous paragraph and the follower space before (0, 12, 30pt): every inkless mark took no space, and the follower sat at previous after + follower before below the previous line. Six further controls put a list number, top and bottom borders, yellow shading, pageBreakBefore or keepNext on the spaced mark: Word paints none of them (no number, border or shading) and starts no page, and the follower sits exactly as for the plain mark, so the collapse needs only the inkless test. A mark with text kept its line and spacing like an ordinary paragraph; a nextPage start moved the follower to the next page top either way. Not measured: frames, a mark at a page or column bottom, and document grids other than linePitch 360 without a grid type. The drop-previous-after role (an empty paragraph before a zero-before empty mark drops the space after above it) is the earlier corpus observation of PR #595, where Word and LibreOffice agree, and is not covered by these controls.',
+  description: 'ECMA-376 §17.6.22 defines the continuous section start and §17.3.1.33 paragraph spacing; neither gives the empty paragraph that carries the section properties any height. Word gives an inkless paragraph mark (no text, no object) that is immediately followed by a continuous section start no line at all: neither its line nor its space before is laid out, and across it the previous paragraph keeps its space after (and full bottom-border reservation) while the first paragraph of the new section adds its space before, less the space after of the mark, which it folds with. Evidence: Windows Word 16.0.20625 PDF exports of 21 synthetic controls (#2405) varying, one at a time, the mark space before (0, 22, 50pt), space after (0, 10pt), an exact 30pt line and a 24pt mark size, a one- to two-, one- to one- and two- to one-column change, compatibility modes 14 and 15, the previous paragraph space after (0, 20pt), an empty previous paragraph, a bottom-bordered previous paragraph and the follower space before (0, 12, 30pt): every inkless mark took no space, and the follower sat at previous after + follower before below the previous line. Six further controls put a list number, top and bottom borders, yellow shading, pageBreakBefore or keepNext on the spaced mark: Word paints none of them (no number, border or shading) and starts no page, and the follower sits exactly as for the plain mark, so the collapse needs only the inkless test. A mark with text kept its line and spacing like an ordinary paragraph; a nextPage start moved the follower to the next page top either way. Not measured: frames, a mark at a page or column bottom, and document grids other than linePitch 360 without a grid type. 58 further cases per file, modes 14 and 15 (previous space after 0, 6, 10 and 12pt; none, one or two empty paragraphs between, the one with a space after of 0 or 8pt; mark space after 0, 6 and 14pt; follower space before 0, 6 and 12pt), settle the space after of the mark: the follower stands at the previous space after plus its own space before less the space after of the mark, never less than nothing, within 0.2pt. The section itself does not start higher: in a real two-column document a second column that opens with text without space before stays in place. Not measured, and left without this fold: doNotUseHTMLParagraphAutoSpacing, which adds paragraph spaces instead of folding them, a table or a frame that opens the section, and the paragraphs that open its later columns.',
 });
 
 export const WORD_SECTION_MARK_PAGE_BREAK = defineCompatibilityRule({
@@ -754,21 +754,24 @@ export function wordSectionMarkRole(
   const entry = sequence[index];
   if (entry?.kind !== 'body-block' || entry.block.kind !== 'paragraph') return undefined;
   const next = sequence[index + 1];
-  const afterNext = sequence[index + 2];
   const suppressBefore = entry.block.inkless === true
     && next?.kind === 'begin-section'
     && next.section.startType === 'continuous';
   if (suppressBefore) return 'collapse-mark';
-  if (markCollapses && takesPageOfLoneMark(sequence, index + 1)) return 'collapse-mark';
-  return entry.block.inkless === true
-    && next?.kind === 'body-block'
-    && next.block.kind === 'paragraph'
-    && next.block.inkless === true
-    && next.block.spaceBeforePt === 0
-    && afterNext?.kind === 'begin-section'
-    && afterNext.section.startType === 'continuous'
-    ? 'drop-previous-after'
-    : undefined;
+  return markCollapses && takesPageOfLoneMark(sequence, index + 1) ? 'collapse-mark' : undefined;
+}
+
+/** {@link WORD_CONTINUOUS_SECTION_MARK_SPACING}: how much of the space before
+ * of the paragraph that opens the continuous section after the collapsed mark
+ * at `index` lies within the mark's own space after. */
+export function wordSectionMarkSpaceAfterFoldPt(sequence: SectionStartSequence, index: number): number {
+  const mark = sequence[index];
+  const start = sequence[index + 1];
+  const opening = sequence[index + 2];
+  return mark?.kind === 'body-block' && mark.block.kind === 'paragraph' && mark.block.inkless === true
+    && start?.kind === 'begin-section' && start.section.startType === 'continuous'
+    && opening?.kind === 'body-block' && opening.block.kind === 'paragraph' && !opening.block.framed
+    ? Math.max(0, Math.min(mark.block.spaceAfterPt, opening.block.spaceBeforePt)) : 0;
 }
 
 export const WORD_HIDDEN_PARAGRAPH_UNJOINABLE_PAGE_BREAK = defineCompatibilityRule({

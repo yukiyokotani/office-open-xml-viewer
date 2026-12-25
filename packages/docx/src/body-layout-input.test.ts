@@ -406,7 +406,7 @@ describe('canonical body layout input', () => {
     expect(roles).toEqual([undefined, undefined, undefined, undefined]);
   });
 
-  it('projects mutually exclusive collapsed-mark and drop-previous-after roles', () => {
+  it('gives the collapsed role to the section mark alone', () => {
     const geometry = finalSection({ sectionStart: 'continuous' });
     const document = {
       body: [
@@ -427,7 +427,7 @@ describe('canonical body layout input', () => {
         ? [entry.block.sectionMarkRole]
         : []);
     expect(roles).toEqual([
-      undefined, 'drop-previous-after', 'collapse-mark', undefined,
+      undefined, undefined, 'collapse-mark', undefined,
     ]);
   });
 });

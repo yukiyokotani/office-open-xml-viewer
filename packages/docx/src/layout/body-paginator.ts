@@ -4656,20 +4656,17 @@ function* paginateBodyPassSteps(
         : paragraphGapAdjustment(previousParagraph, block, previousAfterPt,
           block.spaceBeforePt,
           paragraphGapFoldOf(compat));
-      const spacingOverlap = block.sectionMarkRole === 'drop-previous-after'
-        ? previousAfterPt
-        : spacing.overlap;
       // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH: the preceding in-flow cursor,
       // including its space after, anchors every frame member. Only the next
       // in-flow paragraph consumes that after/before overlap, once.
-      if (resumed?.kind !== 'paragraph' && !block.textFrameMember && spacingOverlap > 0) {
+      if (resumed?.kind !== 'paragraph' && !block.textFrameMember && spacing.overlap > 0) {
         state = Object.freeze({
           ...state,
           flow: Object.freeze({
             ...state.flow,
             cursorBlockPt: Math.max(
               state.flow.regionStartBlockPt,
-              state.flow.cursorBlockPt - spacingOverlap,
+              state.flow.cursorBlockPt - spacing.overlap,
             ),
           }),
         });
@@ -4907,10 +4904,8 @@ function* paginateBodyPassSteps(
                 nextBlock.spaceBeforePt, paragraphGapFoldOf(compat));
               suppressSpaceBefore = gap.suppressBefore;
               if (!nextBlock.textFrameMember) {
-                const overlap = nextBlock.sectionMarkRole === 'drop-previous-after'
-                  ? previousAfterPt : gap.overlap;
                 keepSetExtentPt = Math.max(state.flow.regionStartBlockPt - location.cursorPt.yPt,
-                  keepSetExtentPt - overlap);
+                  keepSetExtentPt - gap.overlap);
                 previousKeepParagraph = nextBlock;
               }
             }

@@ -188,11 +188,9 @@ export interface BodyParagraphSourceInput {
   /** Bookmarks (§17.13.6.2) of an inkless paragraph. A mark that is not laid
    * out (sectionMarkRole 'collapse-mark') leaves them to the next section. */
   readonly bookmarks?: readonly string[];
-  /** Mutually exclusive Word/LibreOffice section-mark interop role
+  /** The section mark takes no place
    * (WORD_CONTINUOUS_SECTION_MARK_SPACING, WORD_SECTION_MARK_PAGE_BREAK). */
-  readonly sectionMarkRole?:
-    | 'collapse-mark'
-    | 'drop-previous-after';
+  readonly sectionMarkRole?: 'collapse-mark';
   readonly pageOwnedAnchorOccurrenceIds?: readonly string[];
 }
 
