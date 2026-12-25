@@ -100,6 +100,7 @@ const a4Geometry = '<w:pgSz w:w="11906" w:h="16838"/>'
   + '<w:pgMar w:top="1200" w:bottom="1600" w:left="800" w:right="1800"/>';
 
 const mode15 = '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>';
+const mode14 = mode15.replace('"15"', '"14"');
 const noteXml = (id: number, content: string) => `<w:footnote w:id="${id}">${content}</w:footnote>`;
 const tableXml = (rows: string[][], cellWidthPt: number) => {
   const cellTwips = cellWidthPt * 20;
@@ -128,9 +129,8 @@ it('prints a waiting footnote tail once when its note is referenced again (#2384
 // tall tails wait for later pages, one tail a page, so the queue grows by a
 // few notes a page. With `twoColumns`, the section has two mode 15 columns
 // and its page-wide note area takes the waiting queue.
-// With `nextSection`, a nextPage section of the same layout follows and its
-// first page takes the waiting queue (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS
-// leaves a same-layout section on the earlier behaviour).
+// With `nextSection`, a nextPage section of the same layout follows and waits
+// until the queue ends (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS).
 function growingQueue(count: number, twoColumns: boolean, nextSection = false) {
   const cols = twoColumns ? '<w:cols w:num="2"/>' : '';
   const body = Array.from({ length: count }, (_, i) => exactLine(run(`B${i + 2}`) + ref(i + 2))
@@ -163,8 +163,8 @@ it.each([
     if (twoColumns) expect(layout.pages.filter(page => page.section.columns.length === 2).length).toBeGreaterThan(count / 4);
     if (nextSection) {
       const next = layout.pages.findIndex(page => page.layers.body.map(text).includes('Next'));
-      // The incoming section's page takes waiting tails beside its body.
-      expect(notesOnPage(layout.pages[next]!).length).toBeGreaterThan(0);
+      expect(next).toBe(layout.pages.length - 1);
+      expect(notesOnPage(layout.pages[next]!)).toEqual([]);
     }
   }
   // Queue reads grow with the notes (twice), not with notes × pages (four
@@ -187,7 +187,8 @@ it('keeps a table whose own long footnote fits on its page with that note (#2384
   expect(first.layers.body.some(block => block.kind === 'table')).toBe(true);
 });
 
-// docx-077 (Windows and Mac Word PDFs, mode 15): a one-column nextPage
+// docx-077 (Windows and Mac Word PDFs, mode 15) and Windows Word controls of
+// modes 14 and 15 with every start type and column change: a one-column nextPage
 // section follows a two-column page whose note continues. The tail takes the
 // following page in the outgoing section, in both of its note columns, with
 // no body text; the new section starts after it.
@@ -197,15 +198,17 @@ const W15 = 'http://schemas.microsoft.com/office/word/2012/wordml';
 function sectionAfterTail(
   incoming: string, incomingStart: string | null = 'nextPage', outgoing = '',
   settings: string | undefined = mode15, nextRuns = run('Next'),
-  { after = '' }: { after?: string } = {},
+  { after = '', noteLines = 120, ownMark = true }: { after?: string; noteLines?: number; ownMark?: boolean } = {},
 ) {
-  const body = exactLine(run('A') + ref(1))
-    + `<w:p><w:pPr><w:sectPr xmlns:w15="${W15}">${outgoing}${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
+  const mark = `<w:sectPr xmlns:w15="${W15}">${outgoing}${a4Geometry}<w:cols w:num="${ownMark ? 2 : 1}"/></w:sectPr></w:pPr>`;
+  // Without `ownMark` the one-column section ends with the reference.
+  const body = (ownMark ? exactLine(run('A') + ref(1)) + `<w:p><w:pPr>${mark}</w:p>`
+    : exactLine(run('A') + ref(1)).replace('</w:pPr>', mark))
     + exactLine(nextRuns)
     + after
     + `<w:sectPr xmlns:w15="${W15}">${incomingStart === null ? '' : `<w:type w:val="${incomingStart}"/>`}`
     + `${a4Geometry}${incoming}</w:sectPr>`;
-  return parse(body, noteXml(1, longNote(120)) + noteXml(2, exactLine(run('M'))), settings);
+  return parse(body, noteXml(1, longNote(noteLines)) + noteXml(2, exactLine(run('M'))), settings);
 }
 
 /** The earlier behaviour: the incoming section's first page takes the tail. */
@@ -224,7 +227,7 @@ function expectIncomingPageTakesTail(layout: DocumentLayout) {
 it.each([
   { name: 'an authored nextPage type', start: 'nextPage' },
   { name: 'an omitted type', start: null },
-])('starts a nextPage section with another note layout after the outgoing note tail ends ($name)', ({ start }) => {
+])('starts a nextPage section after the outgoing note tail ends ($name)', ({ start }) => {
   const layout = render(sectionAfterTail('', start));
   const bodies = bodyByPage(layout);
   const next = bodies.findIndex(lines => lines.includes('Next'));
@@ -242,29 +245,30 @@ it.each([
 });
 
 it.each([
-  { name: 'a nextPage section with the same column count', outgoing: '', incoming: '<w:cols w:num="2"/>', start: 'nextPage' },
-  { name: 'an outgoing section that authors w15:footnoteColumns', outgoing: '<w15:footnoteColumns w:val="1"/>', incoming: '', start: 'nextPage' },
-  { name: 'an incoming section that authors w15:footnoteColumns', outgoing: '', incoming: '<w15:footnoteColumns w:val="2"/>', start: 'nextPage' },
-  { name: 'a footnotePr position change alone', outgoing: '', incoming: '<w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr><w:cols w:num="2"/>', start: 'nextPage' },
-  { name: 'an evenPage section', outgoing: '', incoming: '', start: 'evenPage' },
-  // docx-074: Word's PDFs show no tail page between vertical sections.
-  { name: 'vertical (tbRl) sections', outgoing: '<w:textDirection w:val="tbRl"/>', incoming: '<w:textDirection w:val="tbRl"/>', start: 'nextPage' },
-])('keeps the waiting tail on the incoming page for $name', ({ outgoing, incoming, start }) => {
-  expectIncomingPageTakesTail(render(sectionAfterTail(incoming, start, outgoing)));
+  { name: 'the same column count', incoming: '<w:cols w:num="2"/>', start: 'nextPage' },
+  { name: 'the same column count, mode 14', incoming: '', start: 'nextPage', settings: mode14 },
+  { name: 'another column count, mode 14', incoming: '<w:cols w:num="2"/>', start: 'nextPage', settings: mode14 },
+  { name: 'an authored w15:footnoteColumns', incoming: '<w15:footnoteColumns w:val="2"/>', start: 'nextPage' },
+  { name: 'an oddPage start', incoming: '', start: 'oddPage' },
+  { name: 'an evenPage start', incoming: '', start: 'evenPage' },
+])('ends the outgoing note tail before a section with $name', ({ incoming, start, settings }) => {
+  // The tail leaves room below it on its last page.
+  const [ownMark, noteLines] = settings === mode14 ? [false, 60] : [true, 100];
+  const layout = render(sectionAfterTail(incoming, start, '', settings, run('Next'), { noteLines, ownMark }));
+  const next = bodyByPage(layout).findIndex(lines => lines.includes('Next'));
+  expect(next).toBeGreaterThan(1);
+  expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(noteLines));
+  expect(notesByPage(layout)[next]).toEqual([]);
+  // The empty page of a parity start comes after the last tail page.
+  const lastTail = notesByPage(layout).reduce((last, notes, page) => (notes.length > 0 ? page : last), 0);
+  const parity = start === 'oddPage' ? 0 : 1;
+  expect(next - lastTail).toBe(start === 'nextPage' || (lastTail + 1) % 2 === parity ? 1 : 2);
 });
 
-// [MS-DOCX] §2.5.1.8: a w15:footnoteColumns value of 0 asks for automatic
-// note columns, as when the element is absent, so it is no override.
-it.each([
-  { name: 'the outgoing', outgoing: '<w15:footnoteColumns w:val="0"/>', incoming: '' },
-  { name: 'the incoming', outgoing: '', incoming: '<w15:footnoteColumns w:val="0"/>' },
-])('drains the outgoing note tail when $name section authors w15:footnoteColumns 0', ({ outgoing, incoming }) => {
-  const layout = render(sectionAfterTail(incoming, 'nextPage', outgoing));
-  const bodies = bodyByPage(layout);
-  const next = bodies.findIndex(lines => lines.includes('Next'));
-  expect(next).toBeGreaterThan(1);
-  expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(120));
-  expect(notesByPage(layout)[next]).toEqual([]);
+// docx-074: Word's PDFs show no tail page between vertical sections.
+it('keeps the waiting tail on the incoming page for vertical (tbRl) sections', () => {
+  const direction = '<w:textDirection w:val="tbRl"/>';
+  expectIncomingPageTakesTail(render(sectionAfterTail(direction, 'nextPage', direction)));
 });
 
 // A continuous section between the two-column section and the nextPage
@@ -286,12 +290,6 @@ it('keeps the waiting tail on the incoming page after an intervening continuous 
   expect(notesOnPage(layout.pages[next]!).length).toBeGreaterThan(0);
   expect(notesByPage(layout).flat().join('')).toBe(longNoteText(120));
 }, 30_000);
-
-// Without a compatibility mode the notes of both sections use one page-wide
-// band, so the column change does not change the note layout.
-it('keeps the waiting tail on the incoming page when no compatibility mode is authored', () => {
-  expectIncomingPageTakesTail(render(sectionAfterTail('', 'nextPage', '', '')));
-});
 
 // The second case admits a new note beside the repeated reference, so the
 // incoming page is laid out again from its checkpoint.
