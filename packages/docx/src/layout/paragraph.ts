@@ -7671,11 +7671,25 @@ export function acquireShapeTextBoxLayout(
 
 type UnwrappedTextBoxFit = Readonly<{ extentPt: number; layout: TextBoxLayout; found: UnwrappedTextBoxPass }>;
 
+/** Whether a shape's outline is its whole box: the rect preset, or the path
+ * through the four corners that a VML text box writes. */
+function outlineIsBox(shape: TextBoxShape): boolean {
+  if (shape.presetGeometry) return shape.presetGeometry === 'rect';
+  const corners = new Set<string>();
+  for (const command of shape.subpaths.length === 1 ? shape.subpaths[0]! : []) {
+    if (command.cmd === 'close') continue;
+    if ((command.cmd !== 'moveTo' && command.cmd !== 'lineTo')
+      || (command.x !== 0 && command.x !== 1) || (command.y !== 0 && command.y !== 1)) return false;
+    corners.add(`${command.x} ${command.y}`);
+  }
+  return corners.size === 4;
+}
+
 /** WORD_UNWRAPPED_TEXT_BOX_EXTENT: whether an unwrapped box takes the extent
- * of its text whatever its autofit. A vertical, turned or grouped box is
- * not measured. */
+ * of its text whatever its autofit. Another outline than a rectangle, and a
+ * vertical, turned or grouped box, is not measured. */
 function unwrappedBoxTakesTextExtent(shape: TextBoxShape): boolean {
-  return retainedTextBoxVerticalMode(shape.textVert) === undefined && !shape.rotation
+  return outlineIsBox(shape) && retainedTextBoxVerticalMode(shape.textVert) === undefined && !shape.rotation
     && !(shape as Partial<Pick<ParagraphShapeRun, 'anchorAcquisitionInput'>>).anchorAcquisitionInput?.group;
 }
 

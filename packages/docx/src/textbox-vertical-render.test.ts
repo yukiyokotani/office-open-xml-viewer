@@ -648,6 +648,19 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       }
     });
 
+    it('takes the extent of its text only where its outline is a rectangle', () => {
+      const { ctx } = makeMatrixCtx();
+      const widthPt = (outline: object) => acquireShapeTextBoxForTest(Object.assign(richTextbox([run('AB')], null),
+        { textWrap: 'none', textAutofit: 'none' }, outline), 0, 0, 300, 100, ctx, 1, {}, shapeAcquisitionState(ctx, {}))!.flowBounds.widthPt;
+      const path = (...points: [number, number][]) => ({ presetGeometry: null, subpaths: [[
+        ...points.map(([x, y], index) => ({ cmd: index ? 'lineTo' : 'moveTo', x, y })), { cmd: 'close' }]] });
+      expect(widthPt({})).toBeCloseTo(20);
+      // The path of the VML text box type (o:spt 202).
+      expect(widthPt(path([0, 0], [0, 1], [1, 1], [1, 0]))).toBeCloseTo(20);
+      for (const outline of [{ presetGeometry: 'ellipse' }, { presetGeometry: 'rightArrow' }, path([0, 0], [0, 1], [1, 1]),
+        path([0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5])]) expect(widthPt(outline)).toBeCloseTo(300);
+    });
+
     // The container bounds the lines, not the box: lines that fit it are set
     // as they are without a container.
     it('sets lines that fit the container as without one', () => {
