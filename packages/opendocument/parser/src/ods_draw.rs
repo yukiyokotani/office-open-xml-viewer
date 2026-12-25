@@ -500,6 +500,9 @@ pub(crate) fn read_drawings(
             if ctx.drawing_count > MAX_DRAWINGS {
                 return Err(super::resource("drawing count"));
             }
+            if xml::hidden_drawing(node) {
+                continue;
+            }
             if matches!(node.tag_name().name(), "a" | "g") {
                 pending.extend(node.children().rev().filter(|n| n.is_element()));
                 continue;

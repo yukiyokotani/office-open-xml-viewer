@@ -1225,7 +1225,8 @@ fn drawings_hidden_from_display_draw_nothing() {
     };
     assert_eq!(shapes(r#"drawooo:display="none""#), 0);
     assert_eq!(shapes(r#"draw:display="none""#), 0);
-    assert_eq!(shapes(r#"drawooo:display="printer""#), 1);
+    assert_eq!(shapes(r#"drawooo:display="printer""#), 0);
+    assert_eq!(shapes(r#"drawooo:display="screen""#), 1);
     assert_eq!(shapes(r#"drawooo:display="always""#), 1);
     assert_eq!(shapes(""), 1);
 }

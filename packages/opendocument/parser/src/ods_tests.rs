@@ -239,6 +239,18 @@ fn calcext_conditions_supersede_style_maps() {
     );
 }
 
+/// `drawooo:display="none"`: LibreOffice draws the object, or the whole
+/// group, nowhere.
+#[test]
+fn hidden_drawings_are_left_out() {
+    let rect = r#"svg:x="0cm" svg:y="0cm" svg:width="2cm" svg:height="2cm"/>"#;
+    let body = format!(
+        r#"<table:table xmlns:drawooo="http://openoffice.org/2010/draw" table:name="Sheet1"><table:shapes><draw:rect drawooo:display="none" {rect}<draw:g drawooo:display="none"><draw:rect {rect}</draw:g><draw:rect drawooo:display="screen" {rect}</table:shapes><table:table-row><table:table-cell/></table:table-row></table:table>"#
+    );
+    let workbook = read_text(&content("", &body), Some(&styles(""))).unwrap();
+    assert_eq!(workbook.sheets[0].worksheet.shape_groups.len(), 1);
+}
+
 /// A conditional formula of the model is relative to the top row and left
 /// column of all its ranges, whichever range is written first.
 #[test]

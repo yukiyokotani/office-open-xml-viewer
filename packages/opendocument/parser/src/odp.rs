@@ -610,6 +610,9 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
         if node.tag_name().namespace() != Some(NS_DRAW) {
             return Ok(());
         }
+        if crate::xml::hidden_drawing(node) {
+            return Ok(());
+        }
         // Empty presentation placeholders are not shown in a slide show.
         if node.attribute((NS_PRESENTATION, "placeholder")) == Some("true") {
             return Ok(());
@@ -2433,6 +2436,33 @@ mod tests {
             (table.rows[0].height, table.rows[1].height),
             (360_000, 720_000)
         );
+    }
+
+    /// `drawooo:display="none"` on an object or a group, on the slide and on
+    /// its master page.
+    #[test]
+    fn hidden_objects_are_not_drawn() {
+        let ns = r#"xmlns:drawooo="http://openoffice.org/2010/draw""#;
+        let rect = |name: &str, more: &str| {
+            format!(
+                r#"<draw:rect {ns} draw:name="{name}" {more} svg:width="1cm" svg:height="1cm"/>"#
+            )
+        };
+        let hidden = r#"drawooo:display="none""#;
+        let master = rect("m0", hidden) + &rect("m1", "");
+        let body = format!(
+            r#"{}<draw:g {ns} {hidden}>{}</draw:g>{}"#,
+            rect("s0", hidden),
+            rect("g0", ""),
+            rect("s1", r#"drawooo:display="screen""#)
+        );
+        let deck = deck("", &master, "", &page(&body)).unwrap();
+        let slide0 = model(&deck, 0);
+        let names: Vec<_> = shapes(&slide0)
+            .iter()
+            .map(|s| s.name.clone().unwrap())
+            .collect();
+        assert_eq!(names, ["m1", "s1"]);
     }
 
     #[test]

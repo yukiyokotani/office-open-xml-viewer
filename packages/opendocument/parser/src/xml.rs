@@ -242,6 +242,21 @@ pub fn is(node: roxmltree::Node<'_, '_>, namespace: &str, name: &str) -> bool {
         && node.tag_name().name() == name
 }
 
+/// Whether a drawing object is shown neither on the screen nor in
+/// LibreOffice's PDF: LibreOffice writes `drawooo:display` on an object
+/// (ODF's `draw:display`, Part 3 §19.132, belongs to layers; its importer
+/// accepts that spelling on an object too) and leaves out `none` and
+/// `printer`, alone or on a group, in text, spreadsheet and presentation
+/// documents alike. `screen` is shown.
+pub fn hidden_drawing(node: roxmltree::Node<'_, '_>) -> bool {
+    [NS_DRAWOOO, NS_DRAW].iter().any(|ns| {
+        matches!(
+            node.attribute((*ns, "display")),
+            Some("none") | Some("printer")
+        )
+    })
+}
+
 /// A non-negative integer written in a file (a count, a number of digits):
 /// `None` when absent or not an unsigned integer, the value when it is at
 /// most `max`, and the resource-limit rejection `what` beyond `max`,
