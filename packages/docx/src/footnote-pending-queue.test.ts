@@ -11,6 +11,7 @@ import { layoutDocumentInput } from './layout/document.js';
 import { layoutSourceStoreOf } from './layout/runtime-state.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
 import * as paginationWorkBudget from './layout/pagination-work-budget.js';
+import * as resourceBudgets from './layout/resource-budgets.js';
 import type { LayoutOptions } from './layout/options.js';
 import type { DocxDocumentModel } from './types.js';
 import type { DocumentLayout, NoteLayout, PaintNode } from './layout/types.js';
@@ -430,6 +431,28 @@ it.each([
   const bodies = bodyByPage(layout).map(page => page.filter(entry => entry !== 'x' && entry !== ''));
   expect(bodies).toEqual([['REF1'], second, ...(second.length ? [] : [['After1', 'After2']])]);
   expect(notesOnPage(layout.pages[1]!)).toHaveLength(1);
+});
+
+// A note that is not plain text is acquired for its page. In two columns each
+// line below the reference asks for it at both note columns.
+it('acquires a note with line breaks as often for a full page as for a short one', () => {
+  const acquisitions = (lines: number) => {
+    const original = resourceBudgets.createFootnoteAcquisitionWorkBudget;
+    let charges = 0;
+    const spy = vi.spyOn(resourceBudgets, 'createFootnoteAcquisitionWorkBudget').mockImplementation(() => {
+      const budget = original();
+      return { sourceUnits: budget.sourceUnits, charge(source) { charges += 1; budget.charge(source); } };
+    });
+    try {
+      render(parse(smallLine(run('REF') + ref(1)) + Array.from({ length: lines }, () => smallLine(run('x'))).join('')
+        + smallPage.replace('</w:sectPr>', '<w:cols w:num="2" w:space="200"/></w:sectPr>'),
+      noteXml(1, smallLine(`<w:r><w:t>n1</w:t><w:br/><w:t>n2</w:t></w:r>`)), mode15));
+    } finally {
+      spy.mockRestore();
+    }
+    return charges;
+  };
+  expect(acquisitions(60)).toBe(acquisitions(10));
 });
 
 // WORD_SPACE_AFTER_ABOVE_FOOTNOTES. `Last` has 12pt after and stands on the

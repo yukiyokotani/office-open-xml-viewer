@@ -979,10 +979,15 @@ function acquireBodyStoryLayout(
   const runtime = paragraphAcquisitionCacheOf(services);
   const field = fieldAcquisitionContextOf(services);
   const pageField = field.resolveDestinationPage?.(request.pageIndex);
+  // A continued note that depends on its page keeps its latest layout in each
+  // note column, whatever the page: the lines of a page ask for it again.
+  const pageLocalNote = continuedNote && !reusableNote;
+  const occurrencePage = sharedAcquisition ? null : pageLocalNote ? { xPt: request.container.bounds.xPt } : request.pageIndex;
   const occurrence = JSON.stringify(overflowingNote
-    ? [request.source, sharedAcquisition ? null : request.pageIndex, 'overflow']
-    : [request.source, sharedAcquisition ? null : request.pageIndex]);
+    ? [request.source, occurrencePage, 'overflow']
+    : [request.source, occurrencePage]);
   const placement = JSON.stringify({
+    ...(pageLocalNote ? { pageLocal: [request.pageIndex, pageField ?? null, field.totalPages, dependencies.state.pageNumberFormat ?? null] } : {}),
     section: request.section,
     container: sharedAcquisition ? { ...request.container, id: null } : request.container,
     band: sharedAcquisition ? null : request.bandTranslationPt ?? null,
@@ -1033,15 +1038,15 @@ function acquireBodyStoryLayout(
     placement: pageStoryPlacement,
     trial: !sharedAcquisition
       && (request.bandTranslationPt !== undefined || request.pageFrames !== undefined),
-    // Replace, never accumulate, a separator root's context; never retain a
-    // destination-dependent full continued note once per page.
+    // Replace, never accumulate, a separator root's context or a
+    // destination-dependent full continued note.
     // Reflow candidates replace their prior suffix rather than retaining a
     // full suffix for every source cut. Equal-width whole-note acquisitions
     // keep their existing shared cache; width-changing cuts retain one latest.
     retention: reservedRole !== undefined || request.sourceStart !== undefined
       || (fieldBlocks && request.deferNoteFields !== true)
-      ? 'latest'
-      : continuedNote && !reusableNote ? 'none' : 'session',
+      || pageLocalNote
+      ? 'latest' : 'session',
   }, () => {
     // This ledger is shared by all passes/service views of this pagination,
     // rather than this shorter-lived concrete acquisition session. Debit
