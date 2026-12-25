@@ -666,7 +666,15 @@ export function renderTextBody(
     // it — their spec meaning is to rotate every glyph — so those stay
     // byte-identical to before.
     const mongolian = body.vert === 'mongolianVert';
-    renderTextBody(ctx, { ...body, vert: 'horz' }, -bh / 2, -bw / 2, bh, bw, scale, shapeDefaultTextColor, 0, false, false, themeDefaultColor, slideNumber, rc, wrappedOnTextRun, false, fetchImage,
+    // The insets belong to the sides of the shape, not of the text: a line
+    // starts at tIns when turned clockwise and at bIns when turned the other
+    // way (PowerPoint PDF exports of vert270 and eaVert bodies; Word's
+    // controls agree, see docx compatibility.ts).
+    const { lIns, tIns, rIns, bIns } = body;
+    const turned = isVert270
+      ? { lIns: bIns, tIns: lIns, rIns: tIns, bIns: rIns }
+      : { lIns: tIns, tIns: rIns, rIns: bIns, bIns: lIns };
+    renderTextBody(ctx, { ...body, ...turned, vert: 'horz' }, -bh / 2, -bw / 2, bh, bw, scale, shapeDefaultTextColor, 0, false, false, themeDefaultColor, slideNumber, rc, wrappedOnTextRun, false, fetchImage,
       body.vert === 'eaVert' || mongolian, false, undefined, mongolian);
     ctx.restore();
     return;
