@@ -1305,7 +1305,18 @@ impl Reader<'_> {
                     .map(|p| p.text)
                     .collect::<Vec<_>>()
                     .join(" "),
-                None => table_label.unwrap_or_else(|| format!("Series{}", index + 1)),
+                // A name without a cell: LibreOffice writes it, as a quoted
+                // string, in `loext:label-string`.
+                None => node
+                    .attribute((xml::NS_LOEXT, "label-string"))
+                    .map(|text| {
+                        text.strip_prefix('"')
+                            .and_then(|text| text.strip_suffix('"'))
+                            .unwrap_or(text)
+                            .to_string()
+                    })
+                    .or(table_label)
+                    .unwrap_or_else(|| format!("Series{}", index + 1)),
             };
             let mut own_domains = Vec::new();
             for address in node
@@ -2116,6 +2127,14 @@ mod tests {
         assert_eq!(between(r##"loext:major-origin="0.5""##), "between");
         assert_eq!(between(r##"loext:major-origin="0""##), "midCat");
         assert_eq!(between(""), "midCat");
+    }
+
+
+    #[test]
+    fn a_series_name_without_a_cell_is_read() {
+        let series = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3" loext:label-string="&quot;Monthly Revenue&quot;"/>"##;
+        let model = plotted(r##"chart:class="chart:bar""##, "", series, "");
+        assert_eq!(model.series[0].name, "Monthly Revenue");
     }
 
     fn line_series(values: &str, local: &str) -> String {
