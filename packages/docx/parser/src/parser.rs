@@ -10215,6 +10215,19 @@ fn parse_para_content(
                     diagnostics,
                 );
             }
+            // `word-line-break-outside-run` in the renderer compatibility
+            // inventory: a line break without its run (§17.3.3.1).
+            "br" if is_w_ns(child.tag_name().namespace()) && attr_w(child, "type").is_none() => {
+                runs.push(DocRun::Break {
+                    break_type: BreakType::Line,
+                    clear: None,
+                    font_facts: Some(line_break_font_facts(
+                        base_run,
+                        base_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
+                        theme,
+                    )),
+                });
+            }
             "commentRangeStart" | "commentRangeEnd" if is_w_ns(child.tag_name().namespace()) => {
                 // ECMA-376 §17.13.4.4 / §17.13.4.3 — the annotated range's
                 // boundaries. Zero-width metadata: no run is produced, so run
@@ -27517,12 +27530,34 @@ mod footnote_tests {
             );
             (para.outline_level.is_some(), para.keep_next)
         };
-        assert_eq!(
-            keep_next(r#"<w:pStyle w:val="Heading1"/>"#),
-            (true, false)
-        );
+        assert_eq!(keep_next(r#"<w:pStyle w:val="Heading1"/>"#), (true, false));
         assert_eq!(keep_next(r#"<w:outlineLvl w:val="2"/>"#), (true, false));
         assert_eq!(keep_next(r#"<w:pStyle w:val="Heading2"/>"#), (true, true));
+    }
+
+    /// A `w:br` that stands directly in the paragraph breaks the line.
+    #[test]
+    fn line_break_outside_a_run_breaks_the_line() {
+        let para = first_para_with(
+            r#"<w:p><w:r><w:t>a</w:t></w:r><w:br/><w:r><w:t>b</w:t></w:r></w:p>"#,
+            "",
+            "",
+        );
+        assert!(
+            matches!(
+                para.runs.as_slice(),
+                [
+                    DocRun::Text(_),
+                    DocRun::Break {
+                        break_type: BreakType::Line,
+                        ..
+                    },
+                    DocRun::Text(_)
+                ]
+            ),
+            "{:?}",
+            para.runs
+        );
     }
 
     /// §17.3.1.12: a numbering level without `w:ind` gives its paragraphs no
@@ -27554,10 +27589,7 @@ mod footnote_tests {
             (para.indent_left, para.indent_first)
         };
         assert_eq!(numbered(""), (0.0, 0.0));
-        assert_eq!(
-            numbered(r#"<w:pStyle w:val="Clause"/>"#),
-            (20.0, -10.0)
-        );
+        assert_eq!(numbered(r#"<w:pStyle w:val="Clause"/>"#), (20.0, -10.0));
     }
 
     /// ECMA-376 §17.3.1.12 — a numbering level's first-line indent keeps its SIGN:

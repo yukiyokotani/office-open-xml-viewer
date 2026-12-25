@@ -438,10 +438,7 @@ pub(crate) struct ResolvedLabel {
 /// `<w:abstractNum>` (§17.9.1) and as the FULL replacement inside a
 /// `<w:num><w:lvlOverride>` (§17.9.7 — "the numbering level formatting which
 /// shall be substituted for the given numbering level").
-fn parse_level_def(
-    lvl_node: roxmltree::Node,
-    pic_bullets: &HashMap<u32, PicBullet>,
-) -> LevelDef {
+fn parse_level_def(lvl_node: roxmltree::Node, pic_bullets: &HashMap<u32, PicBullet>) -> LevelDef {
     let start = child_w(lvl_node, "start")
         .and_then(|n| attr_w(n, "val"))
         .and_then(|v| v.parse().ok())
@@ -750,8 +747,7 @@ impl NumberingMap {
                 // §17.9.7 — a FULL <w:lvl> child substitutes the level's
                 // definition for this numId, without an immediate restart.
                 if let Some(lvl_node) = child_w(lvl_ov, "lvl") {
-                    level_overrides
-                        .insert(ilvl, parse_level_def(lvl_node, &pic_bullets));
+                    level_overrides.insert(ilvl, parse_level_def(lvl_node, &pic_bullets));
                 }
             }
             if !overrides.is_empty() {

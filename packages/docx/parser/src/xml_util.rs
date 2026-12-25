@@ -188,13 +188,10 @@ impl SignedTwipsMeasure {
 pub fn signed_twips_measure(s: &str) -> Option<SignedTwipsMeasure> {
     let saturate = |number: f64| number.clamp(-f64::MAX, f64::MAX);
     let value = s.trim();
-    let integer = value.split_once('.').map_or(value, |(integer, fraction)| {
-        if is_digits(fraction) {
-            integer
-        } else {
-            ""
-        }
-    });
+    let integer = match value.split_once('.') {
+        Some((integer, fraction)) if is_digits(fraction) => integer,
+        _ => value,
+    };
     if is_xsd_integer_lexeme(integer) {
         return value
             .parse::<f64>()
