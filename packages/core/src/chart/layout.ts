@@ -46,20 +46,19 @@ export interface ChartLegendReserve {
    * no row although the band was built for one. A capped band counts with
    * {@link legendRowsFitting}. */
   rowCount?: number;
-  /** Bottom legends with a margin below them: the height of the legend box at
-   * the top of `reserveH`. Kept, not subtracted back, so that roundoff cannot
-   * cost the box a row. Top ChartEx legends have it, too, {@link boxTop} below
-   * the top of `reserveH`. */
+  /** Top ChartEx legends: the height of the legend box, {@link boxTop} below the
+   * top of `reserveH`. Kept, not subtracted back, so that roundoff cannot cost
+   * the box a row. */
   boxH?: number;
   boxTop?: number;
   /** Left/right legends: whether the column holds the widest measured entry
    * (false when its width cap cut it). Paint then knows the widest text fits,
    * whatever roundoff recovering it from the column width introduces. */
   sideFitsWidest?: boolean;
-  /** Classic 2-D legends: the plot's distance to `reserveW` beside a right
+  /** Classic legends: the plot's distance to `reserveW` beside a right
    * legend, in place of the family's own right pad. */
   plotMarginW?: number;
-  /** Classic 2-D top-right legends: the height they take above and below the
+  /** Classic top-right legends: the height they take above and below the
    * plot, besides `reserveW`. */
   topH?: number;
   bottomH?: number;
@@ -82,30 +81,6 @@ export interface ChartLegendMetrics {
   itemGap: number;
   horizontalPadding: number;
   verticalPadding: number;
-  /** Free space kept between a bottom legend's box and the chart edge; ignored
-   * on the other sides. */
-  bottomMargin?: number;
-}
-
-/** Distance from the text of the bottom legend of a 3-D chart to the chart edge,
- *  as measured for 3-D bars in Windows Office PDFs (9.5 to 9.8 pt with 7 to
- *  10 pt text). Classic 2-D legends follow office-legend.ts. */
-const LEGEND_EDGE_MARGIN_PT = 9.6;
-
-/** Library policy: a chart no taller than this keeps its few points for the
- *  plot, which a title and the margin together would remove. The margin grows
- *  with the height above it; the smallest chart measured, 108 pt, has it all. */
-export const EDGE_MARGIN_MIN_CHART_PT = 75;
-
-/** Free space below the default box of a bottom legend in a chart `h` px high.
- *  The box already ends half its vertical padding below the last row, whose
- *  height stands for the line box of its text. A manual layout starts from the
- *  same box and leaves the plot where the automatic legend does. */
-export function legendBottomMarginPx(
-  h: number, ptToPx: number, verticalPadding: number,
-): number {
-  const edgePt = Math.min(LEGEND_EDGE_MARGIN_PT, h / ptToPx - EDGE_MARGIN_MIN_CHART_PT);
-  return Math.max(0, edgePt * ptToPx - verticalPadding / 2);
 }
 
 /** Greedily pack source-order legend items into rows that fit `maxWidth`.
@@ -295,8 +270,8 @@ export function chartTitleBand(
  *  application-defined). The 30 % cap of the chart height is library policy
  *  (from the shared measured-legend layout, #1243) that keeps the majority of
  *  the frame for the plot, as are the 80 px minimum and 30 % cap of the side
- *  width; no Office measurement is recorded for them. For ChartEx and 3-D charts
- *  only, classic 2-D legends follow office-legend.ts. */
+ *  width; no Office measurement is recorded for them. For ChartEx only,
+ *  classic legends follow office-legend.ts. */
 export function chartLegendReserve(
   chart: ChartModel,
   w: number,
@@ -328,16 +303,13 @@ export function chartLegendReserve(
   ).length;
   const desiredHeight = rowCount * metrics.rowHeight + metrics.verticalPadding;
   const boxH = Math.min(h * 0.3, desiredHeight);
-  // The margin takes only what the rows leave of the 30 % cap.
-  const bottomMargin = side === 'b' ? Math.min(h * 0.3 - boxH, metrics.bottomMargin ?? 0) : 0;
   return {
     side,
     reserveW: 0,
-    reserveH: boxH + bottomMargin,
+    reserveH: boxH,
     rowCount: boxH === desiredHeight
       ? rowCount
       : Math.min(rowCount, legendRowsFitting(boxH, metrics.rowHeight, metrics.verticalPadding)),
-    ...(bottomMargin > 0 ? { boxH } : {}),
   };
 }
 
@@ -648,12 +620,12 @@ export function chartManualOuterAxisInsets(metrics: Readonly<{
  *  outer-gap geometry: §21.2.2.88 `layout` / §21.2.2.104 `manualLayout`
  *  (optional in CT_Layout) only position an element when authored, and
  *  [MS-OI29500] 2.1.1494 refers to the application's "default size and
- *  position" without defining it. The classic 2-D cartesian families follow the
+ *  position" without defining it. The classic cartesian and 3-D families follow the
  *  measured `OFFICE_AXIS_PT` of shared/axis.ts. The fixed width/height fractions the
- *  others add to their measured bands (for example the 3-D
- *  4/5/19/13 % outer pads, ChartEx 2–3 % gutters and the radial 2 % gap) are
+ *  others add to their measured bands (for example the
+ *  ChartEx 2–3 % gutters and the radial 2 % gap) are
  *  therefore library policy. They date from the initial chart renderers
- *  (#11, #52, #67) and the 3-D / ChartEx renderers (#1238, #1251, #1252); no
+ *  (#11, #52, #67) and the ChartEx renderers (#1238, #1251, #1252); no
  *  Office measurement is recorded for them, unlike the measured title and
  *  category bands below (#739, #741) and the automatic value-axis rule in
  *  axis-scale.ts. An authored manual layout always takes precedence. */

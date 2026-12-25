@@ -27,31 +27,36 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
-import { clusteredBarsRunUp, percentAxisFormatCode, turnedLabelStartsAtTick } from './shared/axis.js';
+import {
+  axisLabelAscentPx, axisLabelBox, axisLabelFontCss, catAxisReversed, catLabelRotationRad, clusteredBarsRunUp,
+  OFFICE_AXIS_PT, percentAxisFormatCode, primaryAxisTitleExtents, tickLabelGapPx,
+} from './shared/axis.js';
+import { categoryLabelSkip, linedCategoryLabels } from './shared/category-label-plan.js';
+import {
+  drawAngledAxisLabel, drawThreeDSeriesNames, projectedAxisTick, screenAnnotationOutward, threeDSeriesAxisLine, threeDAxisSteep, threeDAxisTitleCentre, threeDSeriesAxisX, threeDSteepAxes, THREE_D_LEVEL_AXES, THREE_D_PLOT_FLOOR_PT,
+  threeDAxesChange, threeDCategoryChart, type ThreeDSteepAxes,
+  threeDFloorEdgeY, threeDSideWallEdgeX, threeDVerticalAxisDepth, threeDPlotPads, type ThreeDPlotPads,
+} from './shared/three-d-frame.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
 import { chartFormatSections, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
 import type { ChartLabelSource } from './chart-number-format.js';
 import {
   axisTitleFontPx,
-  axisTitleMargin,
   axisTitleRotationRad,
-  axisTitleVerticalInsetPx,
-  axisTitleBreakThicknessPx,
   chartLegendBands,
-  chartLegendReserve,
-  legendBottomMarginPx,
-  chartAxisTitleBands,
   chartTextFontSizePx,
   computeChartFrame,
-  packLegendRows,
   resolveManualLayoutRect,
   titleExtraLinesPx,
   type ChartAxisTitleSide,
+  type ChartLegendBands,
+  type ChartLegendReserve,
+  type ChartPad,
 } from './layout.js';
 import { elideToWidth } from './text-elide.js';
-import { authoredExtraLinesHeight, authoredLineCount, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from './chart-text-lines.js';
-import { chartFallbackFontStack, chartFaceList, resolveThemeFontRef } from './shared/fonts.js';
-import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layout.js';
+import { authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from './chart-text-lines.js';
+import { chartFallbackFontStack, chartFontCss, chartFaceList, resolveThemeFontRef } from './shared/fonts.js';
+import { resolveDataLabelPlacement } from './data-label-layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from './rich-data-label.js';
 import { effectiveDataLabelLabel, labelCategoryFirst, effectiveDataLabelText, sliceValueFormat } from './data-label-content.js';
 import { mergeChartLabelBoxes, paintChartLabelBox } from './label-box.js';
@@ -65,13 +70,13 @@ import {
   transformDataLabelText,
 } from './data-label-style.js';
 import {
-  fitChartThreeDProjectionToPoints,
-  fitChartThreeDProjectionToWallThickness,
   pieThreeDThicknessMultiplier,
   planChartThreeDSurfaceGridSegments,
   planChartThreeDSurfaceGeometry,
   planChartThreeDProjection,
   planThreeDBarClusterSlot,
+  threeDBarDepthRatio,
+  threeDSeriesAxisHeightFactor,
   threeDToMaxScale,
   type ChartThreeDProjection,
   type ThreeDScenePoint,
@@ -80,7 +85,6 @@ import { scaleHexColor } from './material-color.js';
 import {
   categoryGridlineFractions,
   categoryMinorGridlineFractions,
-  categoryLabelOffsetPx,
   categoryPositionFraction,
   sharedCategoriesNumeric,
 } from './category-spacing.js';
@@ -105,7 +109,7 @@ import {
 } from './three-d-stroke.js';
 import { buildThreeDOutlineTopology } from './three-d-outline.js';
 import { paintLegendFrame } from './legend-frame.js';
-import { layoutThreeDSizedLegend, paintLegendCells } from './shared/legend-cells.js';
+import { classicLegendReserve, filledLegendKey, layoutClassicLegend, legendLineHeights, paintLegendCells } from './shared/legend-cells.js';
 import { drawChartTitleForLayout, officeTitleBand } from './shared/title.js';
 import { paintPlotAreaFrame } from './plot-area-frame.js';
 import { resolveNativeFill as resolveFill } from '../shape/paint.js';
@@ -141,10 +145,11 @@ interface ThreeDLegendTextStyle {
   color: string;
 }
 
-interface ThreeDLegendMeasure {
-  labels: string[];
+interface ThreeDLegend {
+  layout: ReturnType<typeof layoutClassicLegend>;
+  /** Its place in the chart, moved from `layout.box` by an authored layout. */
+  bounds: ChartRect;
   styles: ThreeDLegendTextStyle[];
-  itemWidths: number[];
 }
 
 function threeDLegendOverrideMap(chart: ChartModel): Map<number, ChartLegendEntryOverride> {
@@ -1270,58 +1275,6 @@ function paintThreeDTooManyDataPoints(
   ctx.fillText('(too many data points)', rect.x + rect.w / 2, rect.y + rect.h / 2);
 }
 
-function authoredCategoryRotation(chart: ChartModel): number | null {
-  const raw = chart.catAxisLabelRotation;
-  if (raw == null) return null;
-  if (!Number.isFinite(raw) || Math.abs(raw) > 5_400_000) return 0;
-  return raw / 60_000 * Math.PI / 180;
-}
-
-/** Line pitch of a 3-D legend entry's lines (the side legend's wrap pitch). */
-function threeDLegendLinePitch(fontPx: number): number {
-  return Math.max(fontPx * 1.2, 10);
-}
-
-/** Extra top/bottom legend row height for the tallest authored line block;
- *  exactly 0 when no label contains a break. */
-function threeDLegendExtraRowHeight(labels: readonly string[], fontPx: number): number {
-  const lines = Math.max(1, ...labels.map(authoredLineCount));
-  return lines > 1 ? (lines - 1) * threeDLegendLinePitch(fontPx) : 0;
-}
-
-function drawAngledCategoryLabel(
-  ctx: CanvasRenderingContext2D,
-  label: string,
-  point: Point,
-  rotation: number,
-  horizontal: boolean,
-  outwardY = 1,
-  offset = 6,
-  // Authored line breaks start new lines this far apart (outward from the
-  // axis when flat, perpendicular to rotated text and centred as a block).
-  lineHeightPx = 0,
-): void {
-  if (horizontal || rotation === 0) {
-    ctx.textAlign = horizontal ? 'right' : 'center';
-    ctx.textBaseline = horizontal ? 'middle' : outwardY < 0 ? 'bottom' : 'top';
-    fillAuthoredText(
-      ctx,
-      label,
-      point.x + (horizontal ? -offset : 0),
-      point.y + (horizontal ? 0 : outwardY * offset),
-      lineHeightPx,
-    );
-    return;
-  }
-  ctx.save();
-  ctx.translate(point.x, point.y + outwardY * offset);
-  ctx.rotate(rotation);
-  ctx.textAlign = turnedLabelStartsAtTick(rotation, outwardY < 0) ? 'left' : 'right';
-  ctx.textBaseline = 'middle';
-  fillAuthoredText(ctx, label, 0, 0, lineHeightPx);
-  ctx.restore();
-}
-
 function paintThreeDMarker(
   ctx: CanvasRenderingContext2D,
   point: Point,
@@ -1684,116 +1637,62 @@ function wantsThreeDDataLabel(
     || (override?.showPercent ?? defaults?.showPercent ?? false);
 }
 
+/** Draw the title and lay out the legend and the plot area, for which the caller
+ *  gives the space of its axes. */
 function titleAndPlot(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
   rect: ChartRect,
   ptToPx: number,
-  orientation: 'vertical' | 'horizontal' | 'radial',
-  shapeRotationDeg: number,
-): { plot: ChartRect; legend: ChartRect | null; legendMeasure: ThreeDLegendMeasure } {
+): {
+  legend: ThreeDLegend | null;
+  plotFor: (pads: (titleH: number, legend: ChartLegendBands) => { pad: ChartPad; outer: ChartPad }) => ChartRect;
+} {
   const band = officeTitleBand(ctx, chart, rect.w, rect.h, ptToPx);
   drawChartTitleForLayout(
     ctx, chart, rect.x, rect.y, rect.w, rect.h, rect.y + band.topPad, band.fontPx, band.lines,
   );
-  const legendOverrides = threeDLegendOverrideMap(chart);
-  ctx.save();
-  const rawLegendLabels = chart.chartType === 'pie'
-    ? threeDPieLegendCategories(chart)
-    : chart.series.map((series, index) => series.name || `Series ${index + 1}`);
-  const legendLabels = rawLegendLabels.flatMap((label, index) =>
-    legendOverrides.get(index)?.deleted === true ? [] : [{ label, index }]
-  );
-  if (clusteredBarsRunUp(chart)) legendLabels.reverse();
-  const legendStyles = legendLabels.map(entry =>
-    threeDLegendTextStyle(chart, legendOverrides.get(entry.index), ptToPx)
-  );
-  const legendFontPx = Math.max(0, ...legendStyles.map(style => style.fontPx));
-  const itemWidths = legendLabels.map((entry, index) => {
-      ctx.font = legendStyles[index].font;
-      return 7 * ptToPx + 4 + measureAuthoredTextWidth(ctx, entry.label);
+  let legend: ThreeDLegend | null = null;
+  let legendReserve: ChartLegendReserve | null = null;
+  if (chart.showLegend) {
+    const overrides = threeDLegendOverrideMap(chart);
+    const entries = (chart.chartType === 'pie'
+      ? threeDPieLegendCategories(chart)
+      : chart.series.map((series, index) => series.name || `Series ${index + 1}`)
+    ).flatMap((label, index) => overrides.get(index)?.deleted === true ? [] : [{ label, index }]);
+    if (clusteredBarsRunUp(chart)) entries.reverse();
+    const styles = entries.map(entry => threeDLegendTextStyle(chart, overrides.get(entry.index), ptToPx));
+    ctx.save();
+    const texts = entries.map(({ label }, index) => {
+      ctx.font = styles[index].font;
+      return { label, ...styles[index], width: measureAuthoredTextWidth(ctx, label) };
     });
-  const legendReserve = chartLegendReserve(chart, rect.w, rect.h, {
-    itemWidths,
-    rowHeight: Math.max(legendFontPx * 1.45, 12)
-      + threeDLegendExtraRowHeight(legendLabels.map(entry => entry.label), legendFontPx),
-    itemGap: 12,
-    horizontalPadding: 8,
-    verticalPadding: 4,
-    bottomMargin: legendBottomMarginPx(rect.h, ptToPx, 4),
-  });
-  ctx.restore();
+    const lineHeights = legendLineHeights(ctx, texts);
+    // The keys of 3-D charts are filled, also those of lines (30 pie, bar, line
+    // and area charts, Excel).
+    const layout = layoutClassicLegend(
+      ctx, chart, texts, lineHeights, filledLegendKey(lineHeights),
+      { w: rect.w, h: rect.h, titleH: band.bandH }, ptToPx,
+    );
+    ctx.restore();
+    legendReserve = classicLegendReserve(chart, layout, ptToPx);
+    const automatic = { ...layout.box, x: rect.x + layout.box.x, y: rect.y + layout.box.y };
+    legend = {
+      layout, styles,
+      bounds: (chart.legendManualLayout
+        && resolveManualLayoutRect(chart.legendManualLayout, rect, automatic)) || automatic,
+    };
+  }
   const legendBands = chartLegendBands(legendReserve, chart.legendOverlay === true);
-  const axisBands = chartAxisTitleBands(chart, rect.w, rect.h, ptToPx);
-  const catAxisTitleInset = axisTitleVerticalInsetPx(
-    chart.catAxisTitleTextVerticalInsetEmu, ptToPx,
-  );
-  const valAxisTitleInset = axisTitleVerticalInsetPx(
-    chart.valAxisTitleTextVerticalInsetEmu, ptToPx,
-  );
-  const leftTitleBand = orientation === 'horizontal'
-    ? chart.catAxisTitle
-      ? axisBands.catFontPx + catAxisTitleInset + axisTitleMargin(rect.w) + 4
-        + axisTitleBreakThicknessPx(
-          chart.catAxisTitle, axisBands.catFontPx, 'left',
-          chart.catAxisTitleRotation, chart.catAxisTitleVerticalMode,
-        )
-      : 0
-    : orientation === 'vertical' ? axisBands.valBandW : 0;
-  const bottomTitleBand = orientation === 'horizontal'
-    ? chart.valAxisTitle
-      ? axisBands.valFontPx + valAxisTitleInset + axisTitleMargin(rect.h) + 4
-        + axisTitleBreakThicknessPx(
-          chart.valAxisTitle, axisBands.valFontPx, 'horizontal',
-          chart.valAxisTitleRotation, chart.valAxisTitleVerticalMode,
-        )
-      : 0
-    : orientation === 'vertical' ? axisBands.catBandH : 0;
-  const frame = computeChartFrame(chart, rect.x, rect.y, rect.w, rect.h, ptToPx, {
-    titleBand: band,
-    legendReserve,
-    // Outer pads (4/5/19/13 % of the frame): library policy, see ChartPad in layout.ts.
-    pad: {
-      t: band.bandH + legendBands.legTopH + rect.h * 0.04,
-      r: legendBands.legRightW + rect.w * 0.05,
-      b: legendBands.legBottomH + rect.h * 0.19 + bottomTitleBand,
-      l: legendBands.legLeftW + rect.w * 0.13 + leftTitleBand,
-    },
-    honorPlotAreaManualLayout: true,
-    manualOuterInsets: {
-      t: band.bandH,
-      r: legendBands.legRightW,
-      b: legendBands.legBottomH + bottomTitleBand,
-      l: legendBands.legLeftW + leftTitleBand,
-    },
-  });
-  const plot: ChartRect = {
-    x: frame.plotRect.px0,
-    y: frame.plotRect.py0,
-    w: Math.max(1, frame.plotRect.pw),
-    h: Math.max(1, frame.plotRect.ph),
-  };
-  paintPlotAreaFrame(
-    ctx, chart, plot.x, plot.y, plot.w, plot.h, ptToPx, shapeRotationDeg,
-  );
-  const defaultLegend = !legendReserve ? null
-    : legendReserve.side === 'r'
-      ? { x: rect.x + rect.w - legendReserve.reserveW, y: plot.y, w: legendReserve.reserveW, h: plot.h }
-      : legendReserve.side === 'l'
-        ? { x: rect.x, y: plot.y, w: legendReserve.reserveW, h: plot.h }
-        : legendReserve.side === 't'
-          ? { x: rect.x + 4, y: rect.y + band.bandH, w: Math.max(1, rect.w - 8), h: legendReserve.reserveH }
-          : { x: rect.x + 4, y: rect.y + rect.h - legendReserve.reserveH, w: Math.max(1, rect.w - 8), h: legendReserve.boxH ?? legendReserve.reserveH };
-  const manualLegend = defaultLegend && chart.legendManualLayout
-    ? resolveManualLayoutRect(chart.legendManualLayout, rect, defaultLegend)
-    : null;
   return {
-    plot,
-    legend: manualLegend ?? defaultLegend,
-    legendMeasure: {
-      labels: legendLabels.map(entry => entry.label),
-      styles: legendStyles,
-      itemWidths,
+    legend,
+    plotFor(pads) {
+      const { pad, outer } = pads(band.bandH, legendBands);
+      const { px0, py0, pw, ph } = computeChartFrame(chart, rect.x, rect.y, rect.w, rect.h, ptToPx, {
+        titleBand: band, legendReserve, pad, honorPlotAreaManualLayout: true, manualOuterInsets: outer,
+      }).plotRect;
+      const floor = THREE_D_PLOT_FLOOR_PT * ptToPx;
+      return { x: px0, y: py0, w: Math.max(floor, pw), h: Math.max(floor, ph) };
     },
   };
 }
@@ -1856,108 +1755,78 @@ function authoredTitleText(ctx: CanvasRenderingContext2D, text: string, maxPx: n
 }
 
 /** Paint 3-D cartesian axis titles through the same authored font/orientation
- * contract as the 2-D families. Projection selects the axis rules; titles are
- * screen annotations in the already-reserved outer gutter, as in Office. */
+ * contract as the 2-D families, beside the projected axes. */
 function drawThreeDAxisTitles(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
   chartRect: ChartRect,
   plot: ChartRect,
+  geometry: ThreeDAxisGeometry,
+  pads: ThreeDPlotPads,
   horizontal: boolean,
   ptToPx: number,
 ): void {
-  if (chart.valAxisTitle) {
-    const fontPx = axisTitleFontPx(chart.valAxisTitleFontSizeHpt, ptToPx);
-    const side: ChartAxisTitleSide = horizontal ? 'horizontal' : 'left';
-    // A multi-line block's centre moves outward by half its extra thickness.
-    const extra = axisTitleBreakThicknessPx(
-      chart.valAxisTitle, fontPx, side, chart.valAxisTitleRotation, chart.valAxisTitleVerticalMode,
-    ) / 2;
+  const extents = primaryAxisTitleExtents(ctx, chart, ptToPx, horizontal);
+  for (const axis of ['val', 'cat'] as const) {
+    const text = chart[`${axis}AxisTitle`];
+    if (!text) continue;
+    const below = (axis === 'val') === horizontal;
+    const [start, end] = below
+      ? [geometry.horizontalStart, geometry.horizontalEnd] : [geometry.verticalStart, geometry.verticalEnd];
+    const left = start.x + end.x <= geometry.horizontalStart.x + geometry.horizontalEnd.x;
     drawThreeDAxisTitle(
-      ctx, chart.valAxisTitle, chartRect,
-      horizontal
-        ? { x: plot.x + plot.w / 2, y: plot.y + plot.h + axisTitleMargin(chartRect.h) + fontPx / 2 + extra }
-        : { x: plot.x - axisTitleMargin(chartRect.w) - fontPx / 2 - extra, y: plot.y + plot.h / 2 },
-      side, fontPx, chartFontFamily(chart, chart.valAxisTitleFontFace, 'major'), chart.valAxisTitleFontColor,
-      chart.valAxisTitleFontBold ?? true, chart.valAxisTitleFontItalic ?? false,
-      chart.valAxisTitleRotation, chart.valAxisTitleVerticalMode,
-      chart.valAxisTitleManualLayout, horizontal ? plot.w : plot.h,
-    );
-  }
-  if (chart.catAxisTitle) {
-    const fontPx = axisTitleFontPx(chart.catAxisTitleFontSizeHpt, ptToPx);
-    const side: ChartAxisTitleSide = horizontal ? 'left' : 'horizontal';
-    const extra = axisTitleBreakThicknessPx(
-      chart.catAxisTitle, fontPx, side, chart.catAxisTitleRotation, chart.catAxisTitleVerticalMode,
-    ) / 2;
-    drawThreeDAxisTitle(
-      ctx, chart.catAxisTitle, chartRect,
-      horizontal
-        ? { x: plot.x - axisTitleMargin(chartRect.w) - fontPx / 2 - extra, y: plot.y + plot.h / 2 }
-        : { x: plot.x + plot.w / 2, y: plot.y + plot.h + axisTitleMargin(chartRect.h) + fontPx / 2 + extra },
-      side, fontPx, chartFontFamily(chart, chart.catAxisTitleFontFace, 'major'), chart.catAxisTitleFontColor,
-      chart.catAxisTitleFontBold ?? true, chart.catAxisTitleFontItalic ?? false,
-      chart.catAxisTitleRotation, chart.catAxisTitleVerticalMode,
-      chart.catAxisTitleManualLayout, horizontal ? plot.h : plot.w,
+      ctx, text, chartRect,
+      threeDAxisTitleCentre(
+        start, end, below ? 'bottom' : left ? 'left' : 'right',
+        axis === 'val' ? pads.valueBand : pads.categoryBand, extents[axis], ptToPx,
+      ),
+      below ? 'horizontal' : 'left',
+      axisTitleFontPx(chart[`${axis}AxisTitleFontSizeHpt`], ptToPx),
+      chartFontFamily(chart, chart[`${axis}AxisTitleFontFace`], 'major'),
+      chart[`${axis}AxisTitleFontColor`],
+      chart[`${axis}AxisTitleFontBold`] ?? true, chart[`${axis}AxisTitleFontItalic`] ?? false,
+      chart[`${axis}AxisTitleRotation`], chart[`${axis}AxisTitleVerticalMode`],
+      chart[`${axis}AxisTitleManualLayout`], below ? plot.w : plot.h,
     );
   }
 }
 
-/** Paint `<c:serAx>` for the `standard` 3-D bar arrangement. Unlike a legend,
- * this is a projected coordinate axis: its rule and tick anchors use the same
+/** Names at the series axis (§21.2.2.175) of a chart with a series on each of its
+ * depth slots: standard bars, lines and areas. */
+function seriesAxisNames(chart: ChartModel): string[] {
+  return chart.threeD?.seriesAxis && !chart.chartType.startsWith('stacked')
+    && (chart.threeD.barGrouping === 'standard' || !chart.chartType.includes('Bar'))
+    ? chart.series.map((series, index) => series.name || `Series ${index + 1}`) : [];
+}
+
+/** Width of the title of the series axis, which runs horizontally. */
+function seriesAxisTitleWidth(ctx: CanvasRenderingContext2D, chart: ChartModel, ptToPx: number): number {
+  const spec = chart.threeD?.seriesAxis;
+  if (!spec?.title) return 0;
+  ctx.font = chartFontCss(
+    axisTitleFontPx(spec.titleFontSizeHpt, ptToPx), chartFontFamily(chart, spec.titleFontFace, 'major'),
+    spec.titleFontBold ?? true, spec.titleFontItalic ?? false,
+  );
+  return measureAuthoredTextWidth(ctx, spec.title);
+}
+
+/** Paint `<c:serAx>`. Unlike a legend, this is a projected coordinate axis: its rule and tick anchors use the same
  * model-space depth coordinate as the bar solids. */
 function drawThreeDSeriesAxis(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
   chartRect: ChartRect,
   projection: ChartThreeDProjection,
-  axis: NumericValueAxisPlan,
-  categoryCount: number,
-  categoryBetween: boolean,
-  categoryReversed: boolean,
   orientation: 'vertical' | 'horizontal',
-  barFamily: boolean,
+  { seriesBand, names }: ThreeDPlotPads,
   ptToPx: number,
 ): void {
   const spec = chart.threeD?.seriesAxis;
-  if (!spec || spec.hidden || chart.threeD?.barGrouping !== 'standard' || chart.series.length === 0) return;
-  const geometry = threeDAxisGeometry(
-    chart, projection, axis, categoryCount, categoryBetween, categoryReversed, orientation,
-  );
-  const wallGeometry = threeDWallGeometry(projection);
-  // A series axis is the depth edge opposite the visible side wall. In the
-  // default Office view the side wall is on the left and `<c:serAx>` is the
-  // right-hand floor edge; anchoring it to the value-axis corner incorrectly
-  // puts depth ticks and labels on the left.
-  const seriesAxisX = orientation === 'vertical'
-    ? wallGeometry.seriesAxisX : geometry.axisX;
-  const seriesAxisY = orientation === 'horizontal'
-    ? (wallGeometry.floorY === projection.front.y
-      ? projection.front.y + projection.front.h : projection.front.y)
-    : wallGeometry.floorY;
-  const start = projection.project(
-    seriesAxisX, seriesAxisY, projection.topology.nearDepth,
-  );
-  const end = projection.project(
-    seriesAxisX, seriesAxisY, projection.topology.farDepth,
-  );
-  const length = Math.hypot(end.x - start.x, end.y - start.y);
-  if (!(length > 1e-6)) return;
-  const tangent = { x: (end.x - start.x) / length, y: (end.y - start.y) / length };
-  let normal = { x: -tangent.y, y: tangent.x };
-  const sceneCenter = projection.project(
-    projection.front.x + projection.front.w / 2,
-    projection.front.y + projection.front.h / 2,
-    0.5,
-  );
-  const midpoint = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
-  if ((midpoint.x - sceneCenter.x) * normal.x + (midpoint.y - sceneCenter.y) * normal.y < 0) {
-    normal = { x: -normal.x, y: -normal.y };
-  }
-  if ((spec.tickLabelPos === 'low' && normal.y < 0)
-    || (spec.tickLabelPos === 'high' && normal.y > 0)) {
-    normal = { x: -normal.x, y: -normal.y };
-  }
+  const count = seriesAxisNames(chart).length;
+  if (!spec || spec.hidden || count === 0) return;
+  const line = threeDSeriesAxisLine(projection, chart, orientation === 'horizontal');
+  const { start, end } = line;
+  if (!(Math.hypot(end.x - start.x, end.y - start.y) > 1e-6)) return;
 
   if (!spec.lineHidden) {
     applyThreeDStroke(ctx, threeDAxisStroke(
@@ -1970,74 +1839,38 @@ function drawThreeDSeriesAxis(
   }
 
   const markSkip = Math.max(1, Math.floor(spec.tickMarkSkip ?? 1));
-  const labelSkip = Math.max(1, Math.floor(spec.tickLabelSkip ?? 1));
-  const tickMode = spec.majorTickMark ?? 'out';
   const fontPx = chartTextFontSizePx(spec.fontSizeHpt, ptToPx) ?? 9 * ptToPx;
-  ctx.font = `${spec.fontItalic ? 'italic ' : ''}${spec.fontBold ? 'bold ' : ''}${fontPx}px ${chartFontFamily(chart, spec.fontFace)}`;
+  const box = axisLabelBox(ctx, chart, spec);
+  ctx.font = axisLabelFontCss(chart, spec, fontPx);
   ctx.fillStyle = spec.fontColor ? `#${spec.fontColor}` : '#595959';
-  ctx.textAlign = Math.abs(normal.x) < 0.2 ? 'center' : normal.x < 0 ? 'right' : 'left';
-  ctx.textBaseline = Math.abs(normal.y) < 0.2 ? 'middle' : normal.y < 0 ? 'bottom' : 'top';
-  if (barFamily && !spec.lineHidden && tickMode !== 'none') {
-    applyThreeDStroke(ctx, threeDAxisTickStroke(
-      spec.lineColor, spec.lineWidthEmu, spec.lineDash, ptToPx,
-    ));
-    const boundaryCount = chart.series.length;
-    for (let boundaryIndex = 0; boundaryIndex <= boundaryCount; boundaryIndex += markSkip) {
-      const authoredDepth = boundaryIndex / boundaryCount;
-      const depth = spec.orientation === 'maxMin' ? 1 - authoredDepth : authoredDepth;
-      const point = projection.project(seriesAxisX, seriesAxisY, depth);
-      const total = 6 * ptToPx;
-      const outer = tickMode === 'cross' ? total / 2 : tickMode === 'out' ? total : 0;
-      const inner = tickMode === 'cross' ? total / 2 : tickMode === 'in' ? total : 0;
-      ctx.beginPath();
-      ctx.moveTo(point.x + normal.x * outer, point.y + normal.y * outer);
-      ctx.lineTo(point.x - normal.x * inner, point.y - normal.y * inner);
-      ctx.stroke();
-    }
-  }
-  for (let seriesIndex = 0; seriesIndex < chart.series.length; seriesIndex++) {
-    const authoredDepth = projection.seriesDepth(seriesIndex, chart.series.length, false);
-    const depth = spec.orientation === 'maxMin' ? 1 - authoredDepth : authoredDepth;
-    const point = projection.project(seriesAxisX, seriesAxisY, depth);
-    if (!barFamily && !spec.lineHidden && seriesIndex % markSkip === 0 && tickMode !== 'none') {
-      const total = 6 * ptToPx;
-      const outer = tickMode === 'cross' ? total / 2 : tickMode === 'out' ? total : 0;
-      const inner = tickMode === 'cross' ? total / 2 : tickMode === 'in' ? total : 0;
-      ctx.beginPath();
-      ctx.moveTo(point.x + normal.x * outer, point.y + normal.y * outer);
-      ctx.lineTo(point.x - normal.x * inner, point.y - normal.y * inner);
-      ctx.stroke();
-    }
-    if (spec.tickLabelPos !== 'none' && seriesIndex % labelSkip === 0) {
-      fillAuthoredText(
-        ctx,
-        chart.series[seriesIndex].name || `Series ${seriesIndex + 1}`,
-        point.x + normal.x * (6 * ptToPx + 3),
-        point.y + normal.y * (6 * ptToPx + 3),
-        axisLabelLineHeightPx(fontPx),
+  if (!spec.lineHidden) {
+    for (let boundary = 0; boundary <= count; boundary += markSkip) {
+      const authoredDepth = boundary / count;
+      projectedAxisTick(
+        ctx, spec.majorTickMark ?? 'out', line.at(spec.orientation === 'maxMin' ? 1 - authoredDepth : authoredDepth),
+        line.outward, 'major', box && box.ascent * fontPx, ptToPx,
       );
     }
+  }
+  if (spec.tickLabelPos !== 'none') {
+    drawThreeDSeriesNames(ctx, chart, line, names, (index) => {
+      const authoredDepth = projection.seriesDepth(index, count, false);
+      return spec.orientation === 'maxMin' ? 1 - authoredDepth : authoredDepth;
+    }, fontPx, ptToPx);
   }
   ctx.setLineDash([]);
 
   if (spec.title) {
     const titleFontPx = axisTitleFontPx(spec.titleFontSizeHpt, ptToPx);
-    // Clear the series labels' extra authored lines, and move a multi-line
-    // title block outward by half its extra lines.
-    const outward = fontPx + titleFontPx + 12
-      + authoredExtraLinesHeight(
-        chart.series.map((series, index) => series.name || `Series ${index + 1}`),
-        axisLabelLineHeightPx(fontPx),
-      )
-      + titleExtraLinesPx(spec.title, titleFontPx) / 2;
     drawThreeDAxisTitle(
       ctx,
       spec.title,
       chartRect,
-      {
-        x: midpoint.x + normal.x * outward,
-        y: midpoint.y + normal.y * outward,
-      },
+      threeDAxisTitleCentre(
+        start, end, line.side, seriesBand,
+        line.outward.y === 0 ? seriesAxisTitleWidth(ctx, chart, ptToPx) : axisTitleFontPx(spec.titleFontSizeHpt, ptToPx),
+        ptToPx,
+      ),
       'horizontal',
       titleFontPx,
       chartFontFamily(chart, spec.titleFontFace, 'major'),
@@ -2318,13 +2151,13 @@ function paintThreeDLineLegendKey(
 function simpleLegend(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
-  bounds: ChartRect | null,
+  legend: ThreeDLegend | null,
   ptToPx: number,
   categoryDriven = false,
-  measured?: ThreeDLegendMeasure,
   shapeRotationDeg = 0,
 ): void {
-  if (!bounds) return;
+  if (!legend) return;
+  const { bounds, layout, styles } = legend;
   paintLegendFrame(ctx, chart, bounds, ptToPx, shapeRotationDeg);
   const indexedPoints = new Map<number, ChartDataPointOverride>(
     chart.series[0]?.dataPointOverrides?.map(override => [override.idx, override]) ?? [],
@@ -2357,14 +2190,6 @@ function simpleLegend(
     legendOverrides.get(entry.sourceIndex)?.deleted !== true
   );
   if (clusteredBarsRunUp(chart)) entries.reverse();
-  const canReuseMeasure = measured != null
-    && measured.labels.length === entries.length
-    && measured.labels.every((label, index) => label === entries[index].label);
-  const entryStyles = canReuseMeasure
-    ? measured.styles
-    : entries.map(entry =>
-        threeDLegendTextStyle(chart, legendOverrides.get(entry.sourceIndex), ptToPx)
-      );
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   const paintKey = (index: number, x: number, y: number, size: number): void => {
@@ -2378,93 +2203,11 @@ function simpleLegend(
       );
     }
   };
-  const manual = chart.legendManualLayout;
-  if (manual?.w != null || manual?.h != null) {
-    const legend = layoutThreeDSizedLegend(ctx, chart, entries.map(({ label }, index) => {
-      ctx.font = entryStyles[index].font;
-      return { label, ...entryStyles[index], width: measureAuthoredTextWidth(ctx, label) };
-    }), bounds, ptToPx);
-    paintLegendCells(ctx, legend, bounds.x, bounds.y, (index, x, y) => {
-      paintKey(index, x, y, legend.keyW);
-      ctx.font = entryStyles[index].font;
-      ctx.fillStyle = entryStyles[index].color;
-    });
-    return;
-  }
-  const legendFontPx = Math.max(0, ...entryStyles.map(style => style.fontPx));
-  const singleLineRow = Math.max(legendFontPx * 1.45, 12);
-  const key = Math.min(7 * ptToPx, singleLineRow * 0.7);
-  // A top/bottom row grows by the tallest entry's extra authored lines.
-  const row = singleLineRow + threeDLegendExtraRowHeight(entries.map(entry => entry.label), legendFontPx);
-  const horizontal = chart.legendPos === 't' || chart.legendPos === 'b'
-    || (chart.legendManualLayout != null && bounds.w >= bounds.h);
-  if (horizontal) {
-    const itemWidths = canReuseMeasure
-      ? measured.itemWidths
-      : entries.map((entry, index) => {
-          ctx.font = entryStyles[index].font;
-          return key + 4 + measureAuthoredTextWidth(ctx, entry.label);
-        });
-    const rows = packLegendRows(itemWidths, Math.max(1, bounds.w - 8), 12);
-    const visibleRows = rows.slice(
-      0,
-      Math.max(0, Math.floor((bounds.h - 4 + 1e-6) / row)),
-    );
-    let rowY = bounds.y + 2 + row / 2;
-    for (const indices of visibleRows) {
-      const widths = indices.map(index => Math.min(bounds.w, itemWidths[index]));
-      const total = widths.reduce((sum, width) => sum + width, 0)
-        + Math.max(0, indices.length - 1) * 12;
-      let itemX = bounds.x + Math.max(4, (bounds.w - total) / 2);
-      for (let position = 0; position < indices.length; position++) {
-        const index = indices[position];
-        const entry = entries[index];
-        const textStyle = entryStyles[index];
-        ctx.font = textStyle.font;
-        const available = Math.max(0, widths[position] - key - 4);
-        paintKey(index, itemX, rowY, key);
-        ctx.fillStyle = textStyle.color;
-        fillAuthoredText(
-          ctx, entry.label, itemX + key + 4, rowY,
-          threeDLegendLinePitch(textStyle.fontPx), available,
-        );
-        itemX += widths[position] + 12;
-      }
-      rowY += row;
-    }
-    return;
-  }
-  let rowTop = bounds.y;
-  for (let index = 0; index < entries.length; index++) {
-    const entry = entries[index];
-    const textStyle = entryStyles[index];
-    ctx.font = textStyle.font;
-    const textX = bounds.x + 8 + key;
-    const availableTextWidth = Math.max(0, bounds.x + bounds.w - 4 - textX);
-    const lineHeight = Math.max(textStyle.fontPx * 1.2, 10);
-    // Each authored line gets its own one-line (category) or two-line
-    // (series) wrap budget, so a long line cannot consume a later line's.
-    const authoredLines = authoredTextLines(entry.label);
-    const fitLine = (text: string): string[] => fitDataLabelLines(
-      text,
-      availableTextWidth,
-      lineHeight * (categoryDriven ? 1 : 2),
-      lineHeight,
-      value => ctx.measureText(value).width,
-    );
-    const lines = authoredLines.length === 1
-      ? fitLine(entry.label)
-      : authoredLines.flatMap(fitLine);
-    if (lines.length === 0) continue;
-    const itemHeight = Math.max(singleLineRow, lines.length * lineHeight + 2);
-    if (rowTop + itemHeight > bounds.y + bounds.h + 1e-6) break;
-    const cy = rowTop + itemHeight / 2;
-    paintKey(index, bounds.x + 4, cy, key);
-    ctx.fillStyle = textStyle.color;
-    const firstY = cy - (lines.length - 1) * lineHeight / 2;
-    lines.forEach((line, lineIndex) => ctx.fillText(line, textX, firstY + lineIndex * lineHeight));
-    rowTop += itemHeight;
-  }
+  paintLegendCells(ctx, layout, bounds.x - layout.box.x, bounds.y - layout.box.y, (index, x, y) => {
+    paintKey(index, x, y, layout.keyW);
+    ctx.font = styles[index].font;
+    ctx.fillStyle = styles[index].color;
+  });
 }
 
 function axisPlan(
@@ -2560,9 +2303,9 @@ export function threeDWallGeometry(
   const xMin = front.x;
   const xMax = front.x + front.w;
   const sideX = projection.topology.farX === 'min' ? xMin : xMax;
-  const seriesAxisX = sideX === xMin ? xMax : xMin;
-  const floorY = projection.topology.axisY === 'min' ? front.y : front.y + front.h;
-  const oppositeFloorY = floorY === front.y ? front.y + front.h : front.y;
+  const seriesAxisX = threeDSeriesAxisX(projection);
+  const floorY = front.y + front.h;
+  const oppositeFloorY = front.y;
   const { nearDepth, farDepth } = projection.topology;
   const floorNearMin = projection.project(xMin, floorY, nearDepth);
   const floorNearMax = projection.project(xMax, floorY, nearDepth);
@@ -2623,18 +2366,6 @@ function threeDAxisStroke(
   return { ...stroke, width, dash: pptxPresetDashArray(dash ?? 'solid', width) };
 }
 
-function threeDAxisTickStroke(
-  color: string | null | undefined,
-  widthEmu: number | null | undefined,
-  dash: string | null | undefined,
-  ptToPx: number,
-): ThreeDStroke {
-  // Tick rules use exactly the same authored DrawingML point scale as their
-  // coordinate axis. A separate device-pixel floor would make ticks thicker
-  // than the owning rule at low zoom.
-  return threeDAxisStroke(color, widthEmu, dash, ptToPx);
-}
-
 function applyThreeDStroke(ctx: CanvasRenderingContext2D, stroke: ThreeDStroke): void {
   ctx.strokeStyle = stroke.color;
   ctx.lineWidth = stroke.width;
@@ -2684,7 +2415,7 @@ function walls(
   const seriesAxisPaintAuthored = seriesAxis?.linePaintAuthored === true;
   if (seriesAxis && !seriesAxis.hidden && !seriesAxis.lineHidden
     && seriesAxisPaintAuthored
-    && chart.threeD?.barGrouping === 'standard' && chart.series.length > 0) {
+    && seriesAxisNames(chart).length > 0) {
     const seriesAxisX = orientation === 'vertical' ? geometry.seriesAxisX : axisGeometry.axisX;
     const seriesAxisY = orientation === 'horizontal'
       ? (floorY === projection.front.y
@@ -3031,85 +2762,12 @@ function frontAxes(
   ctx.setLineDash([]);
 }
 
-/** Draw a tick in screen space from the normal of its already-projected axis.
- * The anchor comes from the same 3-D point as the axis/grid/data geometry; only
- * the physical tick length is a CSS/print dimension. This keeps 6pt/4pt tick
- * lengths readable without reintroducing an unprojected horizontal/vertical
- * segment that would disagree with a rotated axis. */
-function screenAnnotationOutward(
-  axisStart: Point,
-  axisEnd: Point,
-  projectedSceneCenter: Point,
-  screenDirection: 'horizontal' | 'vertical',
-): Point {
-  const axisMidpoint = {
-    x: (axisStart.x + axisEnd.x) / 2,
-    y: (axisStart.y + axisEnd.y) / 2,
-  };
-  return screenDirection === 'horizontal'
-    ? { x: axisMidpoint.x <= projectedSceneCenter.x ? -1 : 1, y: 0 }
-    : { x: 0, y: axisMidpoint.y <= projectedSceneCenter.y ? -1 : 1 };
-}
-
-function projectedAxisTick(
-  ctx: CanvasRenderingContext2D,
-  mode: string | null | undefined,
-  anchor: Point,
-  axisStart: Point,
-  axisEnd: Point,
-  projectedSceneCenter: Point,
-  screenDirection: 'horizontal' | 'vertical',
-  level: 'major' | 'minor',
-  ptToPx: number,
-): void {
-  if (!mode || mode === 'none') return;
-  // Office paints 3-D ticks as screen annotations: value-axis ticks remain
-  // horizontal and category-axis ticks vertical even when their projected
-  // axis rule is sloped. Only the outward sign follows the selected front edge.
-  const normal = screenAnnotationOutward(
-    axisStart, axisEnd, projectedSceneCenter, screenDirection,
-  );
-  const length = projectedAxisTickLengthPx(level, ptToPx);
-  const sideLength = mode === 'cross' ? length / 2 : length;
-  const outer = mode === 'out' || mode === 'cross' ? sideLength : 0;
-  const inner = mode === 'in' || mode === 'cross' ? sideLength : 0;
-  ctx.beginPath();
-  ctx.moveTo(anchor.x + normal.x * outer, anchor.y + normal.y * outer);
-  ctx.lineTo(anchor.x - normal.x * inner, anchor.y - normal.y * inner);
-  ctx.stroke();
-}
-
-/** Fixed lengths, unlike `axisTickSideLengthPx` of the 2-D classic axes: no Office
- *  export measures the ticks of a projected axis. */
-function projectedAxisTickLengthPx(level: 'major' | 'minor', ptToPx: number): number {
-  return (level === 'minor' ? 4 : 6) * ptToPx;
-}
-
-function projectedAxisTickOutwardExtentPx(
-  mode: string | null | undefined,
-  level: 'major' | 'minor',
-  ptToPx: number,
-): number {
-  if (mode !== 'out' && mode !== 'cross') return 0;
-  const length = projectedAxisTickLengthPx(level, ptToPx);
-  return mode === 'cross' ? length / 2 : length;
-}
-
-function projectedAxisTickLabelOffsetPx(
-  mode: string | null | undefined,
-  lineHidden: boolean | null | undefined,
-  ptToPx: number,
-  previousMinimum: number,
-): number {
-  if (lineHidden) return previousMinimum;
-  const tickOutset = projectedAxisTickOutwardExtentPx(mode, 'major', ptToPx);
-  return Math.max(previousMinimum, tickOutset + 3 * ptToPx);
-}
-
 interface ThreeDAxisGeometry {
   axisX: number;
   axisY: number;
+  /** Depth of the horizontal axis, the near one, and of the vertical axis. */
   depth: number;
+  verticalDepth: number;
   horizontalStart: Point;
   horizontalEnd: Point;
   verticalStart: Point;
@@ -3134,8 +2792,8 @@ function threeDAxisGeometry(
 ): ThreeDAxisGeometry {
   const { front } = projection;
   const clampFraction = (value: number): number => Math.max(0, Math.min(1, value));
-  const topologyX = projection.topology.axisX === 'min' ? front.x : front.x + front.w;
-  const topologyY = projection.topology.axisY === 'min' ? front.y : front.y + front.h;
+  const firstCategoryX = categoryReversed && orientation === 'vertical' ? front.x + front.w : front.x;
+  const topologyY = front.y + front.h;
 
   const numericCrossFraction = (): number => {
     if (chart.catAxisCrossesAt != null && Number.isFinite(chart.catAxisCrossesAt)) {
@@ -3171,19 +2829,30 @@ function threeDAxisGeometry(
   const categoryFraction = categoryCrossFraction();
   const axisX = orientation === 'horizontal'
     ? front.x + numericFraction * front.w
-    : categoryFraction == null ? topologyX : front.x + categoryFraction * front.w;
+    : categoryFraction == null ? firstCategoryX : front.x + categoryFraction * front.w;
   const axisY = orientation === 'vertical'
     ? front.y + front.h - numericFraction * front.h
-    : categoryFraction == null ? topologyY : front.y + categoryFraction * front.h;
-  const depth = projection.topology.nearDepth;
+    : categoryFraction == null ? (catAxisReversed(chart) ? front.y : topologyY) : front.y + categoryFraction * front.h;
   return {
     axisX,
-    axisY,
+    axisY: threeDFloorEdgeY(projection, chart, axisY),
+    ...threeDAxisEdges(projection, axisX, threeDFloorEdgeY(projection, chart, axisY)),
+  };
+}
+
+/** The axes at two model coordinates, each at the outer edge of the box: the
+ *  horizontal one is the near one at the bottom and the far one at the top. */
+function threeDAxisEdges(projection: ChartThreeDProjection, axisX: number, axisY: number) {
+  const { front, topology: { nearDepth, farDepth } } = projection;
+  const depth = axisY <= front.y ? farDepth : nearDepth;
+  const verticalDepth = threeDVerticalAxisDepth(projection, axisX);
+  return {
     depth,
+    verticalDepth,
     horizontalStart: projection.project(front.x, axisY, depth),
     horizontalEnd: projection.project(front.x + front.w, axisY, depth),
-    verticalStart: projection.project(axisX, front.y + front.h, depth),
-    verticalEnd: projection.project(axisX, front.y, depth),
+    verticalStart: projection.project(axisX, front.y + front.h, verticalDepth),
+    verticalEnd: projection.project(axisX, front.y, verticalDepth),
   };
 }
 
@@ -3196,76 +2865,63 @@ function cartesianAxisTicks(
   categoryBetween: boolean,
   categoryReversed: boolean,
   orientation: 'vertical' | 'horizontal',
-  barFamily: boolean,
+  valuePx: number,
+  categoryPx: number,
   ptToPx: number,
 ): void {
   const { front } = projection;
   const geometry = threeDAxisGeometry(
     chart, projection, axis, categoryCount, categoryBetween, categoryReversed, orientation,
   );
-  const { axisX, axisY, depth } = geometry;
-  const projectedCenter = projection.project(
-    front.x + front.w / 2,
-    front.y + front.h / 2,
-    depth,
-  );
+  const { axisX, axisY, depth, verticalDepth } = geometry;
+  const center = projection.project(front.x + front.w / 2, front.y + front.h / 2, 0.5);
+  const outward = {
+    horizontal: screenAnnotationOutward(
+      geometry.horizontalStart, geometry.horizontalEnd, center,
+      threeDAxisSteep(geometry.horizontalStart, geometry.horizontalEnd) ? 'horizontal' : 'vertical',
+    ),
+    vertical: screenAnnotationOutward(geometry.verticalStart, geometry.verticalEnd, center, 'horizontal'),
+  };
   const valueMinorTickMark = chart.valAxisMinorTickMark ?? 'none';
-  const axisTickStroke = barFamily ? threeDAxisTickStroke : threeDAxisStroke;
   if (!chart.valAxisHidden && !chart.valAxisLineHidden) {
-    applyThreeDStroke(ctx, axisTickStroke(
+    applyThreeDStroke(ctx, threeDAxisStroke(
       chart.valAxisLineColor, chart.valAxisLineWidthEmu, chart.valAxisLineDash,
       ptToPx,
     ));
     const valueAnchor = (value: number) => orientation === 'horizontal'
       ? projection.project(front.x + axis.fraction(value) * front.w, axisY, depth)
-      : projection.project(axisX, front.y + front.h - axis.fraction(value) * front.h, depth);
-    const valueStart = orientation === 'horizontal'
-      ? geometry.horizontalStart : geometry.verticalStart;
-    const valueEnd = orientation === 'horizontal'
-      ? geometry.horizontalEnd : geometry.verticalEnd;
+      : projection.project(axisX, front.y + front.h - axis.fraction(value) * front.h, verticalDepth);
+    const valueOutward = orientation === 'horizontal' ? outward.horizontal : outward.vertical;
+    const ascent = axisLabelAscentPx(ctx, chart, 'val', valuePx);
     for (const value of axis.majorTicks) {
       projectedAxisTick(
-        ctx, chart.valAxisMajorTickMark, valueAnchor(value), valueStart, valueEnd,
-        projectedCenter, orientation === 'vertical' ? 'horizontal' : 'vertical', 'major', ptToPx,
+        ctx, chart.valAxisMajorTickMark, valueAnchor(value), valueOutward, 'major', ascent, ptToPx,
       );
     }
     for (const value of axis.minorTicks) {
       projectedAxisTick(
-        ctx, valueMinorTickMark, valueAnchor(value), valueStart, valueEnd,
-        projectedCenter, orientation === 'vertical' ? 'horizontal' : 'vertical', 'minor', ptToPx,
+        ctx, valueMinorTickMark, valueAnchor(value), valueOutward, 'minor', ascent, ptToPx,
       );
     }
   }
   if (!chart.catAxisHidden && !chart.catAxisLineHidden) {
-    applyThreeDStroke(ctx, axisTickStroke(
+    applyThreeDStroke(ctx, threeDAxisStroke(
       chart.catAxisLineColor, chart.catAxisLineWidthEmu, chart.catAxisLineDash,
       ptToPx,
     ));
-    const categoryStart = orientation === 'vertical'
-      ? geometry.horizontalStart : geometry.verticalStart;
-    const categoryEnd = orientation === 'vertical'
-      ? geometry.horizontalEnd : geometry.verticalEnd;
+    const categoryOutward = orientation === 'vertical' ? outward.horizontal : outward.vertical;
+    const ascent = axisLabelAscentPx(ctx, chart, 'cat', categoryPx);
     const tickSkip = Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1));
-    const drawCategoryTick = (fraction: number): void => {
-      const anchor = orientation === 'vertical'
+    const drawCategoryTick = (fraction: number, level: 'major' | 'minor'): void => projectedAxisTick(
+      ctx, level === 'major' ? chart.catAxisMajorTickMark : chart.catAxisMinorTickMark,
+      orientation === 'vertical'
         ? projection.project(front.x + fraction * front.w, axisY, depth)
-        : projection.project(axisX, front.y + fraction * front.h, depth);
-      projectedAxisTick(
-        ctx, chart.catAxisMajorTickMark, anchor, categoryStart, categoryEnd,
-        projectedCenter, orientation === 'vertical' ? 'vertical' : 'horizontal', 'major', ptToPx,
-      );
-    };
-    if (barFamily) {
-      const boundaries = categoryGridlineFractions(categoryCount, categoryBetween);
-      for (let index = 0; index < boundaries.length; index += tickSkip) {
-        drawCategoryTick(categoryReversed ? 1 - boundaries[index] : boundaries[index]);
-      }
-    } else {
-      for (let index = 0; index < categoryCount; index += tickSkip) {
-        drawCategoryTick(categoryPositionFraction(
-          index, categoryCount, categoryBetween, categoryReversed,
-        ));
-      }
+        : projection.project(axisX, front.y + fraction * front.h, verticalDepth),
+      categoryOutward, level, ascent, ptToPx,
+    );
+    const boundaries = categoryGridlineFractions(categoryCount, categoryBetween);
+    for (let index = 0; index < boundaries.length; index += tickSkip) {
+      drawCategoryTick(categoryReversed ? 1 - boundaries[index] : boundaries[index], 'major');
     }
     const minorUnit = chart.catAxisMinorUnit;
     if (chart.catAxisMinorTickMark && chart.catAxisMinorTickMark !== 'none'
@@ -3279,16 +2935,9 @@ function cartesianAxisTicks(
         const categoryPosition = index * minorUnit;
         if (!(categoryPosition < categoryCount)) break;
         if (Math.abs(categoryPosition / majorUnit - Math.round(categoryPosition / majorUnit)) < 1e-9) continue;
-        const fraction = categoryPositionFraction(
+        drawCategoryTick(categoryPositionFraction(
           categoryPosition, categoryCount, categoryBetween, categoryReversed,
-        );
-        const anchor = orientation === 'vertical'
-          ? projection.project(front.x + fraction * front.w, axisY, depth)
-          : projection.project(axisX, front.y + fraction * front.h, depth);
-        projectedAxisTick(
-          ctx, chart.catAxisMinorTickMark, anchor, categoryStart, categoryEnd,
-          projectedCenter, orientation === 'vertical' ? 'vertical' : 'horizontal', 'minor', ptToPx,
-        );
+        ), 'minor');
       }
     }
   }
@@ -3309,35 +2958,7 @@ function renderCartesian(
   const horizontal = chart.chartType.endsWith('H') || chart.chartType.includes('BarH');
   const stacked = chart.chartType.startsWith('stacked');
   const depthArranged = bars && !stacked && chart.threeD.barGrouping === 'standard';
-  const { plot, legend, legendMeasure } = titleAndPlot(
-    ctx, chart, rect, ptToPx, horizontal ? 'horizontal' : 'vertical', shapeRotationDeg,
-  );
-  let projection = planChartThreeDProjection(chart.threeD, plot, {
-    // Office places bar/column prisms in a compact depth box, while line and
-    // area series planes span a substantially deeper Z scene. Projection and
-    // view angles remain identical; only the authored family geometry differs.
-    // A clustered/stacked bar group is one compact Z slab because its series
-    // are separated on the category axis (or accumulated on the value axis).
-    // A `standard` bar group instead uses `<c:serAx>` as a real third axis.
-    // ECMA-376 §21.2.2.41 defines the authored model percentage but does not
-    // prescribe Office's final projected auto-fit. For the default
-    // h=100/depth=100/elevation=15/rotation=20/perspective=30 view, measured
-    // Office axes are width:height:depth = 8.1:8.1:2.6. Standard Bar uses the
-    // authored ECMA FOV directly; the stronger line/area compatibility gain
-    // made its convergence visibly too severe.
-    sceneDepthScale: bars ? (depthArranged ? 0.65 : 0.10) : 0.40,
-    perspectiveTangentGain: depthArranged ? 1 : 2,
-    // MS-OE376 §2.1.1501(a) assigns omitted hPercent to Office automatic
-    // scaling. Repeated Excel/PDF line/area probes resolve that automatic
-    // model-space height to one third of the scene width; an authored
-    // hPercent continues to own the ratio in planChartThreeDProjection.
-    sceneHeightScale: !bars
-      && !(chart.threeD.heightPercentAuthored ?? chart.threeD.heightPercent != null)
-      ? 1 / 3
-      : undefined,
-  });
-  if (!projection) return true;
-  projection = fitChartThreeDProjectionToWallThickness(projection, chart.threeD, plot);
+  const { legend, plotFor } = titleAndPlot(ctx, chart, rect, ptToPx);
   const percent = chart.chartType.endsWith('Pct');
   const categorySeries = chart.series.find(series => (series.categories?.length ?? 0) > 0);
   const categories = categorySeries?.categories ?? chart.categories;
@@ -3402,44 +3023,97 @@ function renderCartesian(
     dataMin = logarithmic ? extent.min : Math.min(0, extent.min);
     dataMax = logarithmic ? extent.max : Math.max(0, extent.max);
   }
-  const projectedValueAxisStart = horizontal
-    ? projection.project(
-        projection.front.x,
-        projection.topology.axisY === 'min'
-          ? projection.front.y
-          : projection.front.y + projection.front.h,
-        projection.topology.nearDepth,
-      )
-    : projection.project(
-        projection.topology.axisX === 'min'
-          ? projection.front.x
-          : projection.front.x + projection.front.w,
-        projection.front.y,
-        projection.topology.nearDepth,
-      );
-  const projectedValueAxisEnd = horizontal
-    ? projection.project(
-        projection.front.x + projection.front.w,
-        projection.topology.axisY === 'min'
-          ? projection.front.y
-          : projection.front.y + projection.front.h,
-        projection.topology.nearDepth,
-      )
-    : projection.project(
-        projection.topology.axisX === 'min'
-          ? projection.front.x
-          : projection.front.x + projection.front.w,
-        projection.front.y + projection.front.h,
-        projection.topology.nearDepth,
-      );
-  const projectedValueAxisLenPt = Math.hypot(
-    projectedValueAxisEnd.x - projectedValueAxisStart.x,
-    projectedValueAxisEnd.y - projectedValueAxisStart.y,
-  ) / ptToPx;
-  const axis = axisPlan(
-    chart, dataMin, dataMax, projectedValueAxisLenPt,
-    percent, horizontal ? 'horizontal' : 'vertical',
+  const seriesCount = Math.max(1, chart.series.length);
+  const gapWidth = chart.barGapWidth != null
+    && Number.isFinite(chart.barGapWidth)
+    && chart.barGapWidth >= 0
+    ? chart.barGapWidth
+    : 150;
+  // Series one behind the other are each as deep as a category is wide, also columns:
+  // Excel PDFs with gapWidth 50 and 150 and no gapDepth. Only the columns have the gaps.
+  const depthRatio = bars && !depthArranged
+    ? threeDBarDepthRatio(categoryCount, stacked ? 1 : seriesCount, gapWidth, chart.threeD.gapDepthPercent)
+    : (stacked ? 1 : seriesCount) / categoryCount;
+  // Without a series axis only the steps along the category axis count.
+  const heightFactor = !stacked && (!bars || depthArranged)
+    ? threeDSeriesAxisHeightFactor(categoryCount, seriesCount, categoryBetween)
+    : bars || categoryBetween ? 1 : Math.max(1, categoryCount - 1) / categoryCount;
+
+  const categoryLabelAt = categoryTickLabeler(chart, categories, categoriesNumeric);
+  const flatCategories = Array.from({ length: categoryCount }, (_, index) =>
+    categoryLabelAt(index, String(categories[index] ?? index + 1)).text
   );
+  const categoryFontPx = chartTextFontSizePx(chart.catAxisFontSizeHpt, ptToPx) ?? 9 * ptToPx;
+  const formatValue = (value: number): string => {
+    const divisor = chart.valAxisDisplayUnits?.divisor;
+    return formatChartValWithCode(
+      percent ? value / 100
+        : divisor != null && Number.isFinite(divisor) && divisor > 0 ? value / divisor : value,
+      percent ? percentAxisFormatCode(chart.valAxisFormatCode, chart.valAxisNumberFormat) : chart.valAxisFormatCode,
+      chart.date1904, chartFormatSections(chart, 'valAxisFormat'), chart.regionalFormat,
+    );
+  };
+  const valueLabels = new Map<number, string>();
+  const valueLabel = (value: number): string => {
+    let label = valueLabels.get(value);
+    if (label === undefined) valueLabels.set(value, label = formatValue(value));
+    return label;
+  };
+  const valueFontPx = chartTextFontSizePx(chart.valAxisFontSizeHpt, ptToPx) ?? 9 * ptToPx;
+  const seriesNames = seriesAxisNames(chart);
+  const seriesTitle = {
+    width: seriesAxisTitleWidth(ctx, chart, ptToPx),
+    height: chart.threeD.seriesAxis?.title ? axisTitleFontPx(chart.threeD.seriesAxis.titleFontSizeHpt, ptToPx) : 0,
+  };
+  const orientation = horizontal ? 'horizontal' : 'vertical';
+  const scaleFor = (axisLenPt: number): NumericValueAxisPlan =>
+    axisPlan(chart, dataMin, dataMax, axisLenPt, percent, orientation);
+  const planScene = (values: string, steep: ThreeDSteepAxes, labelled: ChartModel) => {
+    const formattedCategories = steep.category || horizontal || !Number.isFinite(steep.categoryStep) ? flatCategories : linedCategoryLabels(
+      ctx, labelled, flatCategories, false, categoryFontPx, steep.categoryStep * categoryCount, rect.h * 0.7,
+    );
+    let pads: ThreeDPlotPads | undefined;
+    const plot = plotFor((titleH, bands) => pads = threeDPlotPads(ctx, labelled, rect, ptToPx, titleH, bands, {
+      values: values.split('\n'), categories: formattedCategories, categoriesNumeric: false, series: seriesNames,
+      valuePx: valueFontPx, categoryPx: categoryFontPx,
+      seriesPx: chartTextFontSizePx(chart.threeD?.seriesAxis?.fontSizeHpt, ptToPx) ?? 9 * ptToPx, seriesTitle,
+    }, horizontal, steep));
+    const projection = planChartThreeDProjection(chart.threeD!, plot, {
+      depthRatio, depthOfHeight: horizontal, heightFactor, ptToPx,
+    });
+    if (!projection || !pads) return null;
+    const { front } = projection;
+    const edges = threeDAxisEdges(
+      projection, categoryReversed && !horizontal ? front.x + front.w : front.x,
+      horizontal && catAxisReversed(chart) ? front.y : front.y + front.h,
+    );
+    const [start, end] = horizontal
+      ? [edges.horizontalStart, edges.horizontalEnd] : [edges.verticalStart, edges.verticalEnd];
+    const axis = scaleFor(Math.hypot(end.x - start.x, end.y - start.y) / ptToPx);
+    return {
+      plot, pads, projection, axis, labelled, formattedCategories,
+      steep: threeDSteepAxes(projection, plot, categoryCount, seriesNames.length, horizontal),
+    };
+  };
+  // The scale follows from the length of the projected value axis, whose labels take
+  // their width from the box. The scale of an axis of 0.7 of the chart and the
+  // sides of the labels at the default rotation are mostly the final ones; the scene is
+  // planned again only when they are not.
+  const labelsOf = (axis: NumericValueAxisPlan): string => axis.majorTicks.map(valueLabel).join('\n');
+  const expected = labelsOf(scaleFor(0.7 * (horizontal ? rect.w : rect.h) / ptToPx));
+  let planned = planScene(expected, THREE_D_LEVEL_AXES, chart);
+  if (planned) {
+    const labels = labelsOf(planned.axis);
+    const { steep } = planned;
+    const labelled = threeDCategoryChart(ctx, chart, flatCategories, false, categoryFontPx, steep, horizontal);
+    if (threeDAxesChange(THREE_D_LEVEL_AXES, steep, planned.pads.names) || labels !== expected
+      || labelled.catAxisTickLabelSkip !== chart.catAxisTickLabelSkip
+      || labelled.catAxisLabelRotation !== chart.catAxisLabelRotation) planned = planScene(labels, steep, labelled);
+  }
+  if (!planned) return true;
+  const { plot, pads, projection, axis, labelled, formattedCategories } = planned;
+  const rotation = catLabelRotationRad(labelled);
+  paintPlotAreaFrame(ctx, chart, plot.x, plot.y, plot.w, plot.h, ptToPx, shapeRotationDeg);
   // A column/bar datum is zero only while zero belongs to the value-axis
   // domain. Logarithmic axes and explicitly positive/negative-only bounds
   // place the visible datum at the nearest authored edge; projecting zero in
@@ -3450,12 +3124,11 @@ function renderCartesian(
   };
   if (!bars) {
     walls(
-      ctx, chart, projection, axis, horizontal ? 'horizontal' : 'vertical',
+      ctx, chart, projection, axis, orientation,
       categoryCount, categoryBetween, categoryReversed, ptToPx,
     );
   }
   const { front } = projection;
-  const seriesCount = Math.max(1, chart.series.length);
   const deferredDataLabels: Array<() => void> = [];
   // Classic parser caches may carry thousands of indexed overrides. Resolve
   // them once per series; point-by-point Array.find would turn a bounded 10k
@@ -3490,11 +3163,6 @@ function renderCartesian(
     const positiveBase = new Array(categoryCount).fill(0) as number[];
     const negativeBase = new Array(categoryCount).fill(0) as number[];
     const interval = (horizontal ? front.h : front.w) / categoryCount;
-    const gapWidth = chart.barGapWidth != null
-      && Number.isFinite(chart.barGapWidth)
-      && chart.barGapWidth >= 0
-      ? chart.barGapWidth
-      : 150;
     for (let seriesIndex = 0; seriesIndex < chart.series.length; seriesIndex++) {
       const series = chart.series[seriesIndex];
       const depthInterval = depthArranged
@@ -3676,7 +3344,7 @@ function renderCartesian(
       }
     }
     walls(
-      ctx, chart, projection, axis, horizontal ? 'horizontal' : 'vertical',
+      ctx, chart, projection, axis, orientation,
       categoryCount, categoryBetween, categoryReversed, ptToPx,
     );
     // Build one scene list and sort every visible face by camera-space depth.
@@ -4403,23 +4071,19 @@ function renderCartesian(
   }
   frontAxes(
     ctx, chart, projection, axis, categoryCount, categoryBetween, categoryReversed,
-    ptToPx, horizontal ? 'horizontal' : 'vertical',
+    ptToPx, orientation,
   );
   cartesianAxisTicks(
     ctx, chart, projection, axis, categoryCount, categoryBetween, categoryReversed,
-    horizontal ? 'horizontal' : 'vertical', bars, ptToPx,
+    orientation, valueFontPx, categoryFontPx, ptToPx,
   );
   drawThreeDSeriesAxis(
     ctx,
     chart,
     rect,
     projection,
-    axis,
-    categoryCount,
-    categoryBetween,
-    categoryReversed,
-    horizontal ? 'horizontal' : 'vertical',
-    bars,
+    orientation,
+    pads,
     ptToPx,
   );
   const resolvedAxisGeometry = threeDAxisGeometry(
@@ -4429,191 +4093,97 @@ function renderCartesian(
     categoryCount,
     categoryBetween,
     categoryReversed,
-    horizontal ? 'horizontal' : 'vertical',
+    orientation,
   );
   const edgeGeometry = (
     kind: 'value' | 'category',
     position: string | null | undefined,
   ): ThreeDAxisGeometry => {
     if (position !== 'low' && position !== 'high') return resolvedAxisGeometry;
-    const depth = projection.topology.nearDepth;
     let axisX = resolvedAxisGeometry.axisX;
     let axisY = resolvedAxisGeometry.axisY;
     if ((kind === 'value') === horizontal) {
       const minY = front.y;
       const maxY = front.y + front.h;
-      const minPoint = projection.project(front.x + front.w / 2, minY, depth);
-      const maxPoint = projection.project(front.x + front.w / 2, maxY, depth);
+      const minPoint = projection.project(front.x + front.w / 2, minY, projection.topology.nearDepth);
+      const maxPoint = projection.project(front.x + front.w / 2, maxY, projection.topology.nearDepth);
       const lowY = minPoint.y >= maxPoint.y ? minY : maxY;
       const highY = lowY === minY ? maxY : minY;
       axisY = position === 'low' ? lowY : highY;
     } else {
       const minX = front.x;
       const maxX = front.x + front.w;
-      const minPoint = projection.project(minX, front.y + front.h / 2, depth);
-      const maxPoint = projection.project(maxX, front.y + front.h / 2, depth);
+      const minPoint = projection.project(minX, front.y + front.h / 2, projection.topology.nearDepth);
+      const maxPoint = projection.project(maxX, front.y + front.h / 2, projection.topology.nearDepth);
       const lowX = minPoint.x <= maxPoint.x ? minX : maxX;
       const highX = lowX === minX ? maxX : minX;
       axisX = position === 'low' ? lowX : highX;
     }
-    return {
-      axisX, axisY, depth,
-      horizontalStart: projection.project(front.x, axisY, depth),
-      horizontalEnd: projection.project(front.x + front.w, axisY, depth),
-      verticalStart: projection.project(axisX, front.y + front.h, depth),
-      verticalEnd: projection.project(axisX, front.y, depth),
-    };
+    axisY = threeDFloorEdgeY(projection, chart, axisY);
+    return { axisX, axisY, ...threeDAxisEdges(projection, axisX, axisY) };
   };
   const valueLabelGeometry = edgeGeometry('value', chart.valAxisTickLabelPos);
   const categoryLabelGeometry = edgeGeometry('category', chart.catAxisTickLabelPos);
-  const valueFontPx = chartTextFontSizePx(chart.valAxisFontSizeHpt, ptToPx) ?? 9 * ptToPx;
-  ctx.font = `${chart.valAxisFontItalic ? 'italic ' : ''}${chart.valAxisFontBold ? 'bold ' : ''}${valueFontPx}px ${elementFontFamily(chart, chart.valAxisFontFace)}`;
-  ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#595959';
-  ctx.textAlign = horizontal ? 'center' : 'right';
-  ctx.textBaseline = horizontal ? 'top' : 'middle';
+  const sceneCenter = projection.project(front.x + front.w / 2, front.y + front.h / 2, 0.5);
+  /** Draw tick labels beside or below their axis, at the 2-D distance. */
+  const drawTickLabels = (
+    kind: 'val' | 'cat', fontPx: number, geometry: ThreeDAxisGeometry, below: boolean,
+    labels: readonly { fraction: number; text: string }[],
+  ): void => {
+    const steep = below && threeDAxisSteep(geometry.horizontalStart, geometry.horizontalEnd);
+    const box = axisLabelBox(ctx, chart, kind);
+    const gap = tickLabelGapPx(
+      box, fontPx, below && !steep ? 'below' : 'beside', ptToPx, 0, kind === 'cat' ? chart.catAxisLabelOffsetPercent : null,
+    );
+    const color = kind === 'val' ? chart.valAxisFontColor : chart.catAxisFontColor;
+    ctx.font = axisLabelFontCss(chart, kind, fontPx);
+    ctx.fillStyle = color ? `#${color}` : '#595959';
+    const outward = below
+      ? screenAnnotationOutward(geometry.horizontalStart, geometry.horizontalEnd, sceneCenter, steep ? 'horizontal' : 'vertical')
+      : screenAnnotationOutward(geometry.verticalStart, geometry.verticalEnd, sceneCenter, 'horizontal');
+    for (const { fraction, text } of labels) {
+      if (below && !steep) {
+        drawAngledAxisLabel(
+          ctx, text, projection.project(front.x + fraction * front.w, geometry.axisY, geometry.depth),
+          kind === 'cat' ? rotation : 0, outward.y < 0, box, fontPx, gap,
+        );
+        continue;
+      }
+      const point = steep
+        ? projection.project(front.x + fraction * front.w, geometry.axisY, geometry.depth)
+        : projection.project(
+          threeDSideWallEdgeX(projection, chart, geometry.axisX), front.y + fraction * front.h, geometry.verticalDepth,
+        );
+      ctx.textAlign = outward.x < 0 ? 'right' : 'left';
+      ctx.textBaseline = 'middle';
+      fillAuthoredText(ctx, text, point.x + outward.x * gap, point.y, axisLabelLineHeightPx(fontPx));
+    }
+  };
   if (!chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none') {
-    const { axisX, axisY, depth: axisDepth } = valueLabelGeometry;
-    const sceneMidpoint = projection.project(front.x + front.w / 2, front.y + front.h / 2, axisDepth);
-    const valueAxisStart = horizontal
-      ? valueLabelGeometry.horizontalStart : valueLabelGeometry.verticalStart;
-    const valueAxisEnd = horizontal
-      ? valueLabelGeometry.horizontalEnd : valueLabelGeometry.verticalEnd;
-    const labelNormal = screenAnnotationOutward(
-      valueAxisStart,
-      valueAxisEnd,
-      sceneMidpoint,
-      horizontal ? 'vertical' : 'horizontal',
-    );
-    ctx.textAlign = Math.abs(labelNormal.x) < 0.2 ? 'center' : labelNormal.x < 0 ? 'right' : 'left';
-    ctx.textBaseline = Math.abs(labelNormal.y) < 0.2 ? 'middle' : labelNormal.y < 0 ? 'bottom' : 'top';
-    const labelOffset = projectedAxisTickLabelOffsetPx(
-      chart.valAxisMajorTickMark, chart.valAxisLineHidden, ptToPx, 5,
-    );
-    const displayUnitDivisor = chart.valAxisDisplayUnits?.divisor;
-    for (const value of axis.majorTicks) {
-      const point = horizontal
-        ? projection.project(front.x + axis.fraction(value) * front.w, axisY, axisDepth)
-        : projection.project(axisX, front.y + front.h - axis.fraction(value) * front.h, axisDepth);
-      fillAuthoredText(ctx, formatChartValWithCode(
-        percent
-          ? value / 100
-          : displayUnitDivisor != null
-              && Number.isFinite(displayUnitDivisor)
-              && displayUnitDivisor > 0
-            ? value / displayUnitDivisor
-            : value,
-        percent
-          ? percentAxisFormatCode(chart.valAxisFormatCode, chart.valAxisNumberFormat) : chart.valAxisFormatCode,
-        chart.date1904,
-        chartFormatSections(chart, 'valAxisFormat'),
-        chart.regionalFormat,
-      ), point.x + labelNormal.x * labelOffset, point.y + labelNormal.y * labelOffset,
-      axisLabelLineHeightPx(valueFontPx));
-    }
+    drawTickLabels('val', valueFontPx, valueLabelGeometry, horizontal, axis.majorTicks.map(value => ({
+      fraction: horizontal ? axis.fraction(value) : 1 - axis.fraction(value), text: valueLabel(value),
+    })));
   }
-  const categoryFontPx = chartTextFontSizePx(chart.catAxisFontSizeHpt, ptToPx) ?? 9 * ptToPx;
-  ctx.font = `${chart.catAxisFontItalic ? 'italic ' : ''}${chart.catAxisFontBold ? 'bold ' : ''}${categoryFontPx}px ${elementFontFamily(chart, chart.catAxisFontFace)}`;
-  ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#595959';
   if (!chart.catAxisHidden && chart.catAxisTickLabelPos !== 'none') {
-    const labelOffset = categoryLabelOffsetPx(
-      projectedAxisTickLabelOffsetPx(
-        chart.catAxisMajorTickMark, chart.catAxisLineHidden, ptToPx, 6,
-      ),
-      chart.catAxisLabelOffsetPercent,
-    );
-    const categoryLabelAt = categoryTickLabeler(chart, categories, categoriesNumeric);
-    const formattedCategories = Array.from({ length: categoryCount }, (_, index) =>
-      categoryLabelAt(index, String(categories[index] ?? index + 1)).text
-    );
-    let rotation = authoredCategoryRotation(chart);
-    if (rotation == null) {
-      rotation = 0;
-      if (!horizontal && categoryCount > 1) {
-        let minimumSpacing = Number.POSITIVE_INFINITY;
-        let previous: Point | null = null;
-        const categoryAxisY = categoryLabelGeometry.axisY;
-        for (let index = 0; index < categoryCount; index++) {
-          const fraction = categoryPositionFraction(index, categoryCount, categoryBetween, categoryReversed);
-          const current = projection.project(
-            front.x + fraction * front.w,
-            categoryAxisY,
-            projection.topology.nearDepth,
-          );
-          if (previous) minimumSpacing = Math.min(
-            minimumSpacing,
-            Math.hypot(current.x - previous.x, current.y - previous.y),
-          );
-          previous = current;
-        }
-        const widest = Math.max(0, ...formattedCategories.map(label => measureAuthoredTextWidth(ctx, label)));
-        // Office automatically angles dense cartesian 3-D category labels.
-        // The boundary corpus repeats a -45° choice once a horizontal label
-        // no longer fits between adjacent projected tick positions. Explicit
-        // bodyPr@rot, including an authored zero, remains authoritative.
-        if (widest > minimumSpacing * 0.9) rotation = -Math.PI / 4;
-      }
-    }
-    const labelInterval = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
-    for (let categoryIndex = 0; categoryIndex < categoryCount; categoryIndex += labelInterval) {
-      const fraction = categoryPositionFraction(
-        categoryIndex, categoryCount, categoryBetween, categoryReversed,
-      );
-      const { axisX, axisY, depth: axisDepth } = categoryLabelGeometry;
-      const point = horizontal
-        ? projection.project(
-          axisX,
-          front.y + categoryPositionFraction(
-            categoryIndex, categoryCount, categoryBetween, categoryReversed,
-          ) * front.h,
-          axisDepth,
-        )
-        : projection.project(front.x + fraction * front.w, axisY, axisDepth);
-      if (horizontal) {
-        const axisMidpoint = projection.project(axisX, front.y + front.h / 2, axisDepth);
-        const sceneMidpoint = projection.project(front.x + front.w / 2, front.y + front.h / 2, axisDepth);
-        const onScreenLeft = axisMidpoint.x <= sceneMidpoint.x;
-        ctx.textAlign = onScreenLeft ? 'right' : 'left';
-        ctx.textBaseline = 'middle';
-        fillAuthoredText(
-          ctx,
-          formattedCategories[categoryIndex],
-          point.x + (onScreenLeft ? -labelOffset : labelOffset),
-          point.y,
-          axisLabelLineHeightPx(categoryFontPx),
-        );
-      } else {
-        const sceneMidpoint = projection.project(
-          front.x + front.w / 2,
-          front.y + front.h / 2,
-          axisDepth,
-        );
-        const outward = screenAnnotationOutward(
-          categoryLabelGeometry.horizontalStart,
-          categoryLabelGeometry.horizontalEnd,
-          sceneMidpoint,
-          'vertical',
-        );
-        drawAngledCategoryLabel(
-          ctx,
-          formattedCategories[categoryIndex],
-          point,
-          rotation,
-          horizontal,
-          outward.y < 0 ? -1 : 1,
-          labelOffset,
-          axisLabelLineHeightPx(categoryFontPx),
-        );
-      }
-    }
+    const interval = categoryLabelSkip(labelled);
+    drawTickLabels('cat', categoryFontPx, categoryLabelGeometry, !horizontal, formattedCategories.flatMap(
+      (text, index) => index % interval ? [] : [{
+        fraction: categoryPositionFraction(index, categoryCount, categoryBetween, categoryReversed), text,
+      }],
+    ));
   }
-  drawThreeDAxisTitles(ctx, chart, rect, plot, horizontal, ptToPx);
+  drawThreeDAxisTitles(ctx, chart, rect, plot, resolvedAxisGeometry, pads, horizontal, ptToPx);
   // Data labels are chart foreground annotations. Flush them only after all
   // walls, faces, lines, markers, axes, ticks and tick labels, so later scene
   // primitives cannot cross a label belonging to an earlier series.
   for (const drawLabel of deferredDataLabels) drawLabel();
-  simpleLegend(ctx, chart, legend, ptToPx, false, legendMeasure, shapeRotationDeg);
+  simpleLegend(ctx, chart, legend, ptToPx, false, shapeRotationDeg);
   return true;
 }
+
+/** Thickness of a pie as a fraction of its diameter at hPercent=100 (eight Excel
+ *  PDFs with rotations from 30 to 90 degrees and hPercent from 50 to 200). */
+const PIE_THICKNESS = 0.12;
 
 function renderPie(
   ctx: CanvasRenderingContext2D,
@@ -4633,32 +4203,22 @@ function renderPie(
   if (!(maxMagnitude > 0)) return true;
   const scaledTotal = values.reduce((sum, item) => sum + item.value / maxMagnitude, 0);
   if (!(scaledTotal > 0) || !Number.isFinite(scaledTotal)) return true;
-  const { plot, legend, legendMeasure } = titleAndPlot(
-    ctx, chart, rect, ptToPx, 'radial', shapeRotationDeg,
-  );
+  const { legend, plotFor } = titleAndPlot(ctx, chart, rect, ptToPx);
+  const plot = plotFor((titleH, bands) => {
+    const margin = OFFICE_AXIS_PT.margin * ptToPx;
+    return {
+      pad: {
+        t: titleH + bands.legTopH + margin, b: bands.legBottomH + margin,
+        l: bands.legLeftW + margin, r: bands.legRightW + margin,
+      },
+      outer: { t: 0, r: 0, b: 0, l: 0 },
+    };
+  });
+  paintPlotAreaFrame(ctx, chart, plot.x, plot.y, plot.w, plot.h, ptToPx, shapeRotationDeg);
   // Pie is a cylindrical sector in X/Z with thickness on Y. Its authored
   // depth/gap fields do not control the radial solid (the depth=100/2000
   // Office references are pixel-identical), but rotX/rotY/perspective must use
   // the same homogeneous camera as every cartesian mesh.
-  let projection = planChartThreeDProjection({
-    ...chart.threeD,
-    // Unlike the cartesian compatibility view, an omitted radial yaw starts
-    // at zero: the first-slice ray remains at twelve o'clock. An authored
-    // rotY still rotates the complete solid and its slice seams.
-    rotationY: chart.threeD.rotationY ?? 0,
-    // MS-OE376 §2.1.1501(b): pie3D hPercent scales the default pie
-    // thickness. It is not the cartesian scene-height ratio used by the
-    // other 3-D families.
-    heightPercent: undefined,
-    depthPercent: 100,
-  }, plot, {
-    sceneDepthScale: 1,
-    // radius=.45W and thickness=.30r occupy .135W on model Y. A .15W scene
-    // box tightly fits the actual cylinder when hPercent is omitted, instead
-    // of shrinking it to fit an unused full-height cartesian cuboid.
-    sceneHeightScale: 0.15,
-  });
-  if (!projection) return true;
   const pointOverrides = new Map<number, ChartDataPointOverride>(
     series.dataPointOverrides?.map(override => [override.idx, override]) ?? [],
   );
@@ -4668,19 +4228,41 @@ function renderPie(
       maxExplosion = Math.max(maxExplosion, Math.max(0, Math.min(100, override.explosion)) / 100);
     }
   }
+  // The box around the pie: its diameter and the reach of its exploded slices
+  // wide and deep, and as high as the pie is thick.
+  const radiusFraction = 0.5 / (1 + maxExplosion);
+  const heightPercent = 100 * PIE_THICKNESS * 2 * radiusFraction * pieThreeDThicknessMultiplier(chart.threeD);
+  const projection = planChartThreeDProjection({
+    ...chart.threeD,
+    // Unlike the cartesian compatibility view, an omitted radial yaw starts
+    // at zero: the first-slice ray remains at twelve o'clock. An authored
+    // rotY still rotates the complete solid and its slice seams.
+    rotationY: chart.threeD.rotationY ?? 0,
+    // MS-OE376 §2.1.1501(b): pie3D hPercent scales the default pie
+    // thickness. It is not the cartesian scene-height ratio used by the
+    // other 3-D families.
+    heightPercent: 100,
+    heightPercentAuthored: true,
+    depthPercent: 100,
+    // An oblique projection would skew the disc.
+    rightAngleAxes: false,
+    floor: undefined, sideWall: undefined, backWall: undefined,
+  }, plot, {
+    depthRatio: 1,
+    heightFactor: heightPercent / 100,
+    fitPoints: Array.from({ length: 128 }, (_, index) => {
+      const angle = Math.PI * index / 32;
+      return { x: 0.5 + Math.cos(angle) / 2, y: index < 64 ? 0 : 1, depth: 0.5 + Math.sin(angle) / 2 };
+    }),
+  });
+  if (!projection) return true;
   const { scene } = projection;
-  const radius = Math.min(
-    scene.w * 0.45 / (1 + maxExplosion),
-    projection.modelDepth * 0.45 / (1 + maxExplosion),
-    scene.h / 0.45,
-  );
+  const radius = scene.w * radiusFraction;
   if (!(radius > 0)) return true;
   const centerX = scene.x + scene.w / 2;
   const centerY = scene.y + scene.h / 2;
   const centerDepth = 0.5;
-  // Office's default pie wall is about .29r. The camera now decides which
-  // side is visible; no screen-down wall or abs(rotX) special case remains.
-  const thickness = radius * 0.30 * pieThreeDThicknessMultiplier(chart.threeD);
+  const thickness = scene.h;
   // rotY is already part of the camera and must not be added to the seam a
   // second time. Slice angles are resolved in the X/Z model plane below.
   let cumulativeFraction = 0;
@@ -4768,12 +4350,6 @@ function renderPie(
     });
     cumulativeFraction += percentValue;
   }
-  projection = fitChartThreeDProjectionToPoints(
-    projection,
-    slices.flatMap(slice => slice.mesh.vertices),
-    plot,
-    0.08,
-  );
   const deferredLabels: Array<() => void> = [];
   const pieBudget: ScenePrimitiveBudget = {
     remaining: MAX_PROJECTED_STROKE_PRIMITIVES,
@@ -4971,7 +4547,7 @@ function renderPie(
     categories,
     categoriesNumeric,
     series: [{ ...series, categories, categoriesNumeric, dataPointColors: legendPointColors }],
-  }, legend, ptToPx, true, legendMeasure, shapeRotationDeg);
+  }, legend, ptToPx, true, shapeRotationDeg);
   return true;
 }
 

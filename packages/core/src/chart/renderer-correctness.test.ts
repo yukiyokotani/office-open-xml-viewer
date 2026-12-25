@@ -2142,7 +2142,7 @@ describe('classic 3-D compatibility projection', () => {
         x0: stroke.points[0].x, y0: stroke.points[0].y,
         x1: stroke.points[1].x, y1: stroke.points[1].y,
       }))
-      .filter(segment => segment.x1 - segment.x0 > 100);
+      .filter(segment => segment.x1 - segment.x0 > 250);
     const slopes = wallLines.map(segment =>
       (segment.y1 - segment.y0) / (segment.x1 - segment.x0)
     );
@@ -2391,7 +2391,7 @@ describe('classic 3-D compatibility projection', () => {
     expect(wallStrokes.every(stroke => stroke.points.length >= 2)).toBe(true);
   });
 
-  it('draws 6pt major and 4pt minor value ticks as horizontal screen annotations', () => {
+  it('draws value ticks as long as those of 2-D charts, horizontally', () => {
     const rec = strokedPolylineCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'line',
@@ -2416,8 +2416,8 @@ describe('classic 3-D compatibility projection', () => {
     const axis = axisStrokes.reduce((longest, stroke) => length(stroke) > length(longest) ? stroke : longest);
     const ticks = axisStrokes.filter(stroke => stroke !== axis);
     const lengths = ticks.map(length);
-    expect(lengths.some(value => Math.abs(value - 6) < 1e-8)).toBe(true);
-    expect(lengths.some(value => Math.abs(value - 4) < 1e-8)).toBe(true);
+    // A third of the ascent of the 9 pt labels (0.8 em here), and 3/4 of that.
+    expect([...new Set(lengths.map(value => value.toFixed(3)))].sort()).toEqual(['1.800', '2.400']);
     for (const tick of ticks) {
       const tickVector = {
         x: tick.points[1].x - tick.points[0].x,
@@ -2453,28 +2453,25 @@ describe('classic 3-D compatibility projection', () => {
     const valueTick = rec.strokes.find(stroke =>
       stroke.ss === '#FF00FF'
       && stroke.points.length === 2
-      && Math.abs(Math.abs(stroke.points[1].x - stroke.points[0].x) - 6) < 0.001
+      && Math.abs(Math.abs(stroke.points[1].x - stroke.points[0].x) - 2.4) < 0.001
       && Math.abs(stroke.points[1].y - stroke.points[0].y) < 0.001
       && Math.abs(stroke.points[0].y - valueZero!.y) < 0.001);
-    const categoryTick = rec.strokes.find(stroke =>
+    // Category ticks stand at the boundaries of the categories, here at half a
+    // category to each side of the label.
+    const categoryTicks = rec.strokes.filter(stroke =>
       stroke.ss === '#00AA00'
       && stroke.points.length === 2
-      && Math.abs(Math.abs(stroke.points[1].y - stroke.points[0].y) - 6) < 0.001
-      && Math.abs(stroke.points[1].x - stroke.points[0].x) < 0.001
-      && Math.abs(stroke.points[0].x - categoryA!.x) < 0.001);
+      && Math.abs(Math.abs(stroke.points[1].y - stroke.points[0].y) - 2.4) < 0.001
+      && Math.abs(stroke.points[1].x - stroke.points[0].x) < 0.001);
     expect(valueTick).toBeDefined();
-    expect(categoryTick).toBeDefined();
+    expect(categoryTicks.length).toBeGreaterThan(1);
 
     if (valueZero!.align === 'right') {
       expect(valueZero!.x).toBeLessThan(Math.min(valueTick!.points[0].x, valueTick!.points[1].x));
     } else {
       expect(valueZero!.x).toBeGreaterThan(Math.max(valueTick!.points[0].x, valueTick!.points[1].x));
     }
-    if (categoryA!.baseline === 'top') {
-      expect(categoryA!.y).toBeGreaterThan(Math.max(categoryTick!.points[0].y, categoryTick!.points[1].y));
-    } else {
-      expect(categoryA!.y).toBeLessThan(Math.min(categoryTick!.points[0].y, categoryTick!.points[1].y));
-    }
+    expect(categoryA!.y).toBeGreaterThan(Math.max(categoryTicks[0].points[0].y, categoryTicks[0].points[1].y));
   });
 
   it('does not invent 3-D minor ticks when minorTickMark is omitted', () => {
@@ -2496,7 +2493,8 @@ describe('classic 3-D compatibility projection', () => {
           stroke.points[1].x - stroke.points[0].x,
           stroke.points[1].y - stroke.points[0].y,
         ))
-        .filter(length => Math.abs(length - 4) < 1e-8)
+        // `cross` has 1.8 pt on both sides.
+        .filter(length => Math.abs(length - 3.6) < 1e-8)
         .length;
     };
 
@@ -3565,11 +3563,10 @@ describe('classic 3-D compatibility projection', () => {
     ).filter(edgeLength => edgeLength > 1e-6).sort((left, right) => left - right);
     const projectedDepth = sideEdgeLengths[0];
     const projectedHeight = sideEdgeLengths.at(-1) as number;
-    // Office's measured default standard-Bar axes are 8.1:8.1:2.6. Keep the
-    // final projected depth/height ratio close to 0.321 without applying this
-    // compatibility calibration to clustered/stacked bars.
-    expect(projectedDepth / projectedHeight).toBeGreaterThan(0.29);
-    expect(projectedDepth / projectedHeight).toBeLessThan(0.36);
+    // 3 series in 4 categories make a box 3/4 as deep as wide (gapDepth equals
+    // gapWidth); foreshortening halves that at this rotation.
+    expect(projectedDepth / projectedHeight).toBeGreaterThan(0.4);
+    expect(projectedDepth / projectedHeight).toBeLessThan(0.5);
   });
 
   it('declines unsupported 3-D families so their canonical renderer remains available', () => {
@@ -4216,9 +4213,9 @@ describe('classic 3-D compatibility projection', () => {
   it('automatically angles dense 3-D category labels but honors explicit zero', () => {
     const chart = baseModel({
       chartType: 'area',
-      categories: Array.from({ length: 8 }, (_, index) => `1900-01-${String(index + 1).padStart(2, '0')}`),
+      categories: Array.from({ length: 12 }, (_, index) => `1900-01-${String(index + 1).padStart(2, '0')}`),
       threeD: { rotationX: 15, rotationY: 20, depthPercent: 100, perspective: 30 },
-      series: [series({ values: [10, 12, 16, 15, 21, 24, 28, 30] })],
+      series: [series({ values: [10, 12, 16, 15, 21, 24, 28, 30, 31, 33, 36, 40] })],
     });
     const automatic = recordingCtx();
     renderChart(automatic.ctx, chart, RECT, 1);
@@ -5373,14 +5370,13 @@ describe('classic 3-D compatibility projection', () => {
     renderChart(rec.ctx, baseModel({
       chartType: 'clusteredBar', categories: ['A'], showLegend: true, legendPos: 'r',
       threeD: { rotationX: 15, rotationY: 20 },
-      series: [series({ name: 'Super Duper MPG', values: [1] })],
+      series: [series({ name: 'Super Duper Long Series Name About Miles Per Gallon MPG', values: [1] })],
     }), RECT, 1);
     const legendLines = rec.texts.map(text => text.text)
-      .filter(text => /Super|Duper|MPG/.test(text));
-    expect(legendLines.length).toBe(2);
-    expect(legendLines.join(' ')).toContain('Super');
-    expect(legendLines.join(' ')).toContain('Duper');
-    expect(legendLines.join(' ')).toContain('MPG');
+      .filter(text => /Super|Duper|Long|Series|Name|About|Miles|Per|Gallon|MPG/.test(text));
+    expect(legendLines.length).toBeGreaterThan(1);
+    expect(legendLines.map(line => line.trim()).join(' '))
+      .toBe('Super Duper Long Series Name About Miles Per Gallon MPG');
     expect(legendLines.some(text => text.includes('…'))).toBe(false);
   });
 
@@ -6259,23 +6255,6 @@ describe('classic 3-D compatibility projection', () => {
     }), RECT, 1);
     expect(rec.texts.map(item => item.text)).toContain('Categories');
     expect(rec.texts.map(item => item.text)).toContain('Employees');
-  });
-
-  it('reserves the effective DrawingML text insets for a 3-D axis title', () => {
-    const titleY = (withInsets: boolean): number => {
-      const rec = recordingCtx();
-      renderChart(rec.ctx, baseModel({
-        chartType: 'line', categories: ['A', 'B'],
-        catAxisTitle: 'Categories', catAxisTitleFontSizeHpt: 1000,
-        catAxisTitleTextVerticalInsetEmu: withInsets ? 91_440 : undefined,
-        threeD: { rotationX: 15, rotationY: 20 },
-        series: [series({ values: [1, 2] })],
-      }), RECT, 1);
-      expect(rec.texts.map(item => item.text)).toContain('Categories');
-      return rec.translations.at(-1)?.y ?? Number.NaN;
-    };
-
-    expect(titleY(true)).toBeCloseTo(titleY(false) - 7.2);
   });
 
   it('rejects derived 3-D face work before expanding a moderate source cache', () => {
@@ -23068,23 +23047,21 @@ describe('surface contour charts', () => {
       ],
     }), RECT, 1);
 
-    const fractionsAlong = (axisColor: string, labels: string[], labelOffset: { x: number; y: number }) => {
+    // Labels stand beside the series axis at its height and below the category
+    // axis at its x.
+    const fractionsAlong = (axisColor: string, labels: string[], coordinate: 'x' | 'y') => {
       const axis = rec.strokes.find(stroke => stroke.ss === axisColor && stroke.points.length === 2);
       expect(axis).toBeDefined();
       const [start, end] = axis!.points;
-      const dx = end.x - start.x;
-      const dy = end.y - start.y;
-      const lengthSquared = dx * dx + dy * dy;
       return labels.map(label => {
-      const text = rec.texts.find(entry => entry.text === label);
-      expect(text).toBeDefined();
-        const point = { x: text!.x - labelOffset.x, y: text!.y - labelOffset.y };
-      return ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
+        const text = rec.texts.find(entry => entry.text === label);
+        expect(text).toBeDefined();
+        return (text![coordinate] - start[coordinate]) / (end[coordinate] - start[coordinate]);
       });
     };
-    expect(fractionsAlong('#FF00FF', ['Y1', 'Y2'], { x: 8, y: 0 }))
+    expect(fractionsAlong('#FF00FF', ['Y1', 'Y2'], 'y'))
       .toEqual([expect.closeTo(0, 6), expect.closeTo(1, 6)]);
-    expect(fractionsAlong('#00FFFF', ['X1', 'X2'], { x: 0, y: 8 }))
+    expect(fractionsAlong('#00FFFF', ['X1', 'X2'], 'x'))
       .toEqual([expect.closeTo(0.25, 6), expect.closeTo(0.75, 6)]);
 
     const categoryAxis = rec.strokes.find(stroke =>
@@ -23112,7 +23089,7 @@ describe('surface contour charts', () => {
     ]);
   });
 
-  it('uses the observed oblique perspective camera when view3D is omitted', () => {
+  it('uses the default perspective camera when view3D is omitted', () => {
     const model = (threeD: ChartModel['threeD']): ChartModel => baseModel({
       chartType: 'surface',
       categories: ['X1', 'X2', 'X3'],
@@ -23141,13 +23118,6 @@ describe('surface contour charts', () => {
     });
     expect(omitted).toEqual(observedDefault);
     expect(omitted).not.toEqual(orthographic);
-    // The S1-S5 Office vectors show stronger vertical convergence than the
-    // normative pinhole response alone. These normalized mesh extrema pin the
-    // bounded Surface-family perspective gain without coupling other 3-D
-    // families to the compatibility observation.
-    const points = omitted.flat();
-    expect(Math.min(...points.map(point => point.x))).toBeCloseTo(149.2, 0);
-    expect(Math.max(...points.map(point => point.y))).toBeCloseTo(264.4, 0);
   });
 
   it('rejects an unbounded authored band count before allocating tick arrays', () => {

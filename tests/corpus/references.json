@@ -1606,5 +1606,13 @@
   "xlsx-034-automatic-chart-titles.win.pdf": {
     "source": "4c227366dc2e88cec3743d2cfb2808f4db1e35d2430992492fd780043711aebb",
     "pdf": "e859b21ffe5be6e697c659aa2fe1e69782fa94941fc01ca07f4b47e28753f335"
+  },
+  "xlsx-035-three-d-charts.mac.pdf": {
+    "source": "d8c95dc38f761acd6d280608f7d356df2c3d27921b5c7f984ea407b3faa10cb7",
+    "pdf": "fd9a7078acebdf09fcc2533e50430b426da1e7065f025615a1da08a1b39f1d08"
+  },
+  "xlsx-035-three-d-charts.win.pdf": {
+    "source": "d8c95dc38f761acd6d280608f7d356df2c3d27921b5c7f984ea407b3faa10cb7",
+    "pdf": "4af1ecdd88aa149e9ddbd51b1e664d96f8c51593df80d0600f0a262987a78194"
   }
 }
