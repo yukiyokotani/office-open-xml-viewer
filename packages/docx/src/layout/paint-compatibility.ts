@@ -327,6 +327,18 @@ export function wordUnwrappedTextBoxMaximumBandPt(
   return Math.max(0, containerWidthPt - inlineInsetsPt);
 }
 
+export const WORD_UNWRAPPED_TEXT_BOX_EXTENT = defineCompatibilityRule({
+  id: 'word-unwrapped-text-box-extent',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §20.1.10.85 none does not say which width the box itself keeps. Windows Word draws a horizontal unwrapped text box (bodyPr wrap="none", and VML mso-wrap-style:none) as wide as its widest line plus its left and right insets, wider or narrower than the stored extent, whatever the autofit: noAutofit, normAutofit, spAutoFit, and VML with and without mso-fit-shape-to-text (modes 14 and 15, stored 100pt, lines of about 40 and 145pt). The height stays the stored one except under spAutoFit or mso-fit-shape-to-text. A box placed by an offset keeps its left edge whatever the alignment of its text; wp:align and mso-position-horizontal left, center and right align the new width, and text around a wrapSquare box keeps clear of the new width. The lines are aligned within the new box. Measured on floating rectangles; an inline box takes the same rule. Not measured, and only grown under spAutoFit as before: vertical, turned and grouped boxes; a box with a table or a tab does not shrink, and a box without text keeps its stored width.',
+});
+
 export const LIBRARY_UNWRAPPED_VERTICAL_TEXT_BOX_COLUMN_HEIGHT = defineCompatibilityRule({
   id: 'library-unwrapped-vertical-text-box-column-height',
   evidence: {

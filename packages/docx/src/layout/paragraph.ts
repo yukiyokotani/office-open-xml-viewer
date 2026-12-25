@@ -7520,7 +7520,7 @@ function translateTextBoxStory(
 
 
 /**
- * Translation that keeps an aligned anchor's `wp:align` values when spAutoFit
+ * Translation that keeps an aligned anchor's `wp:align` values when a fit
  * gives a text box a fitted extent different from its authored one
  * (ECMA-376 §20.4.2.2 wp:align / §20.4.3.2 ST_AlignV, §21.1.2.1.3 spAutoFit): the aligned edge
  * belongs to the drawn extent. A trailing value (`right`/`bottom`, or
@@ -7620,15 +7620,12 @@ export function acquireShapeTextBoxLayout(
   // box's inline insets. Each paragraph decides for itself
   // (ParagraphPlacement.noWrapMaximumWidthPt): one whose unbroken lines fit
   // that extent keeps the box's inset band, so a long paragraph does not move
-  // the lines of a short one. §21.1.2.1.4 spAutoFit (the shape is resized to
-  // contain its text) grows the box's inline extent to the widest line plus
-  // both inline insets as well as its block extent, to the container's
-  // extent when a paragraph broke there; the box keeps its start edge and
-  // only grows, and an aligned anchor re-aligns it
-  // (alignedAutofitTranslation). Library policy, unmeasured (public specimen
-  // docx-106): the inset band stays the alignment band of a fixed box, and a
-  // paragraph that must break is set in a band of the container's extent
-  // from the box's start edge.
+  // the lines of a short one. WORD_UNWRAPPED_TEXT_BOX_EXTENT: the box takes
+  // the inline extent of its widest line plus both inline insets, wider or
+  // narrower than the stored one, and the container's extent when a paragraph
+  // broke there; it keeps its start edge, and an aligned anchor re-aligns it
+  // (alignedAutofitTranslation). A box outside that rule only grows, and only
+  // under §21.1.2.1.4 spAutoFit.
   const vertical = retainedTextBoxVerticalMode(shape.textVert) !== undefined;
   const pass = (): UnwrappedTextBoxPass => ({
     inlineBandPt: 0, inlineInsetsPt: 0, lines: [],
@@ -7647,22 +7644,46 @@ export function acquireShapeTextBoxLayout(
     return layout ? { extentPt, layout, found } : undefined;
   };
   const authored = layOut(inlineExtentOf(rect));
-  if (!authored || shape.textAutofit !== 'sp') return authored?.layout;
-  // spAutoFit: the box holds the band its lines need and both inline insets.
+  const takesTextExtent = unwrappedBoxTakesTextExtent(shape);
+  if (!authored || (!takesTextExtent && shape.textAutofit !== 'sp')) return authored?.layout;
+  // The box holds the band its lines need and both inline insets.
   // The band grows to the container's extent at most (a line that cannot
   // break there runs out of the fitted box), and that extent is where the
   // fit settles when a paragraph broke there. A box of the container's
   // extent has no room to grow, so fitting it leaves it as it is.
   if (authored.found.brokenAtMaximum) return (unwrappedTextBoxContainerFit(authored, layOut) ?? authored).layout;
-  const fitted = unwrappedTextBoxFit(authored, layOut);
+  const base = (takesTextExtent ? unwrappedTextBoxShrunk(authored, layOut) : undefined) ?? authored;
+  const fitted = unwrappedTextBoxFit(base, layOut);
   // A fitted extent is settled only when fitting it again returns it.
-  if (fitted === authored || (!fitted.found.brokenAtMaximum && unwrappedTextBoxFit(fitted, layOut) === fitted)) {
+  if (fitted === base || (!fitted.found.brokenAtMaximum && unwrappedTextBoxFit(fitted, layOut) === fitted)) {
     return fitted.layout;
   }
   return (unwrappedTextBoxContainerFit(authored, layOut) ?? authored).layout;
 }
 
 type UnwrappedTextBoxFit = Readonly<{ extentPt: number; layout: TextBoxLayout; found: UnwrappedTextBoxPass }>;
+
+/** WORD_UNWRAPPED_TEXT_BOX_EXTENT: whether an unwrapped box takes the extent
+ * of its text whatever its autofit. A vertical, turned or grouped box is
+ * not measured. */
+function unwrappedBoxTakesTextExtent(shape: TextBoxShape): boolean {
+  return retainedTextBoxVerticalMode(shape.textVert) === undefined && !shape.rotation
+    && !(shape as Partial<Pick<ParagraphShapeRun, 'anchorAcquisitionInput'>>).anchorAcquisitionInput?.group;
+}
+
+/** The box laid out at the extent of its widest line, or undefined when it is
+ * no wider than that, or holds a table, a tab or no text. */
+function unwrappedTextBoxShrunk(
+  from: UnwrappedTextBoxFit,
+  layOut: (extentPt: number) => UnwrappedTextBoxFit | undefined,
+): UnwrappedTextBoxFit | undefined {
+  const linePt = from.found.lines.reduce((widest, [startPt, endPt]) => Math.max(widest, endPt - startPt), 0);
+  const extentPt = linePt + from.found.inlineInsetsPt;
+  if (linePt <= UNWRAPPED_FIT_TOLERANCE_PT || extentPt >= from.extentPt - UNWRAPPED_FIT_TOLERANCE_PT
+    || from.layout.story.blocks.some((block) => block.kind !== 'paragraph'
+      || block.lines.some((line) => line.placements.some((placement) => placement.kind === 'tab')))) return undefined;
+  return layOut(extentPt);
+}
 
 /** The layout of the box at its container's extent, or undefined when it has
  * no container or already reaches that extent. */
@@ -7681,7 +7702,7 @@ function unwrappedTextBoxOverhangs(fit: UnwrappedTextBoxFit): (readonly [number,
   ] as const);
 }
 
-/** The inline extent spAutoFit gives an unwrapped text box laid out as
+/** The inline extent of an unwrapped text box laid out as
  * `base`: one of the layouts it laid out, `base` included. In order:
  * 1. the smallest extent tried, from `base` up, whose layout holds every
  *    line in its band;
@@ -7762,13 +7783,14 @@ const UNWRAPPED_FIT_EXTRA_LAYOUTS = 3;
 /** Inline shape runs whose text box fitInlineUnwrappedTextBoxes fitted. */
 const settledInlineTextBoxes = new WeakSet<object>();
 
-/** Whether a shape is an unwrapped spAutoFit text box, whose fitted extent
+/** Whether a shape is an unwrapped text box whose fitted extent
  * (acquireShapeTextBoxLayout) an inline drawing must take before its line is
  * laid out (fitInlineUnwrappedTextBoxes). */
-function unwrappedAutofitTextBox(run: ParagraphAcquisitionInput['runs'][number]): boolean {
+function fittedUnwrappedTextBox(run: ParagraphAcquisitionInput['runs'][number]): boolean {
   return run.type === 'shape' && run.inline === true && run.textWrap === 'none'
     && (run as import('./types.js').ShapeTextBodyAcquisitionFacts).textVertOverflow !== 'ellipsis'
-    && run.textAutofit === 'sp' && run.textVert !== 'wordArtVert' && run.textVert !== 'wordArtVertRtl'
+    && (run.textAutofit === 'sp' || unwrappedBoxTakesTextExtent(run))
+    && run.textVert !== 'wordArtVert' && run.textVert !== 'wordArtVertRtl'
     && (run.textBoxInput?.kind === 'complete' ? run.textBoxInput.blockCount > 0
       : (run.textBoxInput?.paragraphs.length ?? run.textBlocks?.length ?? 0) > 0);
 }
@@ -7786,7 +7808,7 @@ const fittedInlineTextBoxProjections = new WeakMap<ParagraphAcquisitionInput, Ma
 const FITTED_INLINE_EXTENT_KEYS_PER_PARAGRAPH = 64;
 
 /** ECMA-376 §21.1.2.1.4: an inline drawing (wp:inline) whose text box is
- * unwrapped and spAutoFit is resized to contain its text before the line
+ * unwrapped and fitted is resized to contain its text before the line
  * that holds it is laid out, so the line reserves, and the drawing paints,
  * the fitted extent (a wrapped spAutoFit inline box keeps its authored
  * extent as before). The fit is keyed by the paragraph acquisition key with
@@ -7799,7 +7821,7 @@ function fitInlineUnwrappedTextBoxes(
   paragraph: ParagraphAcquisitionInput,
   options: ParagraphAcquisitionOptions,
 ): ParagraphAcquisitionInput {
-  if (!paragraph.runs.some(unwrappedAutofitTextBox)) return paragraph;
+  if (!paragraph.runs.some(fittedUnwrappedTextBox)) return paragraph;
   const column = options.anchorFrames?.column;
   const cache = options.environment.layoutServices
     ? paragraphAcquisitionCacheOf(options.environment.layoutServices)
@@ -7816,7 +7838,7 @@ function fitInlineUnwrappedTextBoxes(
   let extents = fitKey === undefined ? undefined : byKey?.get(fitKey);
   if (!extents) {
     extents = paragraph.runs.map((run, runIndex): FittedInlineExtent => {
-      if (!unwrappedAutofitTextBox(run) || run.type !== 'shape') return null;
+      if (!fittedUnwrappedTextBox(run) || run.type !== 'shape') return null;
       const box = acquireShapeTextBoxLayout(run, { xPt: 0, yPt: 0, widthPt: run.widthPt, heightPt: run.heightPt }, {
         id: `${options.id}:textbox-fit:${runIndex}`,
         source: runSource(options.source, runIndex),
