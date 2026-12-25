@@ -67,4 +67,39 @@ describe('conditional-format borders over the cell border', () => {
       expect(strokes(noEdge, cols, rows, cell, from)).toHaveLength(2);
       expect(strokes({ ...noEdge, [side]: edge('none') }, cols, rows, cell, from)).toHaveLength(0);
     });
+
+  it('evaluates the format of each cell once per paint', () => {
+    let read = 0;
+    const thin = edge('thin'), medium = edge('medium');
+    const dxf = { font: null, fill: null, border: { left: null, right: null, top: null, bottom: null } };
+    const worksheet = {
+      name: 'Sheet1',
+      rows: [1, 2, 3].map(index => ({
+        index, height: null,
+        cells: [1, 2, 3].map(col => ({ row: index, col, styleIndex: 1, value: { type: 'number', number: 5 } })),
+      })),
+      colWidths: {}, rowHeights: {}, defaultColWidth: 8.43, defaultRowHeight: 15,
+      mergeCells: [], freezeRows: 0, freezeCols: 0, images: [], charts: [],
+      conditionalFormats: [{
+        sqref: [{ top: 1, left: 1, bottom: 3, right: 3 }],
+        rules: [{ type: 'expression', formula: 'TRUE', dxfId: 0, priority: 1 }],
+      }],
+    } as unknown as Worksheet;
+    const styles = {
+      fonts: [{ name: 'Arial', size: 11, bold: false, italic: false, underline: false, strike: false, color: null }],
+      // The edge of the cell above or to the left is the stronger one.
+      fills: [], borders: [{}, { left: thin, top: thin, right: medium, bottom: medium }], numFmts: [],
+      dxfs: Object.defineProperty([dxf], 0, { get: () => { read++; return dxf; } }),
+      cellXfs: [0, 1].map(borderId => ({ fontId: 0, fillId: 0, borderId, numFmtId: 0, alignH: null })),
+    } as unknown as Styles;
+    const ctx = new Proxy({} as Record<string | symbol, unknown>, {
+      get: (t, key) => (key === 'measureText' ? () => ({ width: 7 }) : key === 'canvas' ? { width: 300, height: 100 } : key in t ? t[key] : () => {}),
+      set: (t, key, value) => { t[key] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const paint = () => renderViewport(ctx, worksheet, styles, { row: 1, col: 1, rows: 3, cols: 3 });
+    paint();
+    read = 0;
+    paint();
+    expect(read).toBe(9);
+  });
 });
