@@ -230,13 +230,47 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     const rotated = makeMatrixCtx();
     const shape = richTextbox([run('A')]);
     acquireAndPaintShapeTextBox(shape, 10, 20, 200, 100, original.ctx, 1, {});
-    acquireAndPaintShapeTextBox({ ...shape, rotation: -90, flipH: true, flipV: true },
+    acquireAndPaintShapeTextBox({ ...shape, rotation: -90, flipH: true },
       10, 20, 200, 100, rotated.ctx, 1, {});
     const before = original.glyphs.find((g) => g.text === 'A')!;
     const after = rotated.glyphs.find((g) => g.text === 'A')!;
     expect(after.devX).toBeCloseTo(110 + before.devY - 70);
     expect(after.devY).toBeCloseTo(70 - before.devX + 110);
     expect(norm(after.angleDeg)).toBeCloseTo(-90);
+    // Word (issue #1668, and preset shapes since) turns the text of a
+    // vertically flipped shape by half a turn.
+    const flipped = makeMatrixCtx();
+    acquireAndPaintShapeTextBox({ ...shape, flipV: true }, 10, 20, 200, 100, flipped.ctx, 1, {});
+    const turned = flipped.glyphs.find((g) => g.text === 'A')!;
+    expect(turned.devX).toBeCloseTo(220 - before.devX);
+    expect(turned.devY).toBeCloseTo(140 - before.devY);
+    expect(Math.abs(norm(turned.angleDeg))).toBeCloseTo(180);
+  });
+
+  // ECMA-376 §20.1.9.22: the rect of the preset holds the text.
+  it('sets text within the text rectangle of its preset, flipped with the shape', () => {
+    const at = (extra: object) => {
+      const { ctx, glyphs } = makeMatrixCtx();
+      acquireAndPaintShapeTextBox(Object.assign(richTextbox([run('A')]), extra), 0, 0, 200, 100, ctx, 1, {});
+      return glyphs.find((g) => g.text === 'A')!;
+    };
+    const plain = at({ presetGeometry: 'rect' });
+    const inset = (1 - Math.SQRT1_2) / 2;
+    const ellipse = at({ presetGeometry: 'ellipse' });
+    expect(ellipse.devX - plain.devX).toBeCloseTo(200 * inset);
+    expect(ellipse.devY - plain.devY).toBeCloseTo(100 * inset);
+    // homePlate: from the left edge to the middle of the point, which adj
+    // takes 50 pt from the right.
+    const mirrored = at({ presetGeometry: 'homePlate', flipH: true });
+    expect(mirrored.devX - plain.devX).toBeCloseTo(25);
+    expect(at({ presetGeometry: 'homePlate', adjValues: [100000], flipH: true }).devX - plain.devX).toBeCloseTo(50);
+    // The text rectangle of a triangle is the middle of its lower half. Turned
+    // over, the text begins at the lower right end of that same place.
+    const turned = at({ presetGeometry: 'triangle', flipV: true });
+    expect(turned.devX).toBeCloseTo(150 - plain.devX);
+    expect(turned.devY).toBeCloseTo(100 - plain.devY);
+    // A VML shape states its own text rectangle.
+    expect(at({ presetGeometry: 'ellipse', vmlTextBox: true }).devX).toBeCloseTo(plain.devX);
   });
 
   it('keeps upright stacked text independent of the shape rotation and vertical flip', () => {

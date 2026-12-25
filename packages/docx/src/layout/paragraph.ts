@@ -36,7 +36,7 @@ import { revisionIsOmitted } from './revision-visibility.js';
 import { trackedCursivePieces } from './cursive-tracking.js';
 import { WORD_NUMBERING_MARKER_POSITION, wordArabicTextKerned, wordEarlierJustifiedSpaceMaximumPt, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKerningApplies, wordLineEndSpaceHangs, wordMode15JustifiedSpaceMaximumPt, wordRtlLineEndSpaceHangs, wordSoftLineJustifiesAtSpacesOnly } from './line-compatibility.js';
 import type { LineGapModel } from '../line-breaker/line-gaps.js';
-import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend } from '@silurus/ooxml-core';
+import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, getPresetTextRect, graphemeClusterOffsets, isSeaGraphemeExtend } from '@silurus/ooxml-core';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './specified-line-spacing.js';
 import { WORD_SQUARE_WRAP_LEAST_GAP_PT, wordTextBoxVerticalMode } from './compatibility.js';
 import { wordCellContentClipEscapesInlinePicture, wordExactRowDrawingKeepsBlockIntervalOnly } from './table-compatibility.js';
@@ -88,7 +88,7 @@ import {
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { numberTrackChangeMarkup, runRules, trackChangeMarkup, type TrackChangeMarkup } from './track-changes.js';
-import { WORD_PARAGRAPH_BOX_SIDE_REACH_PT, wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
+import { WORD_FLIPPED_SHAPE_TEXT, WORD_PARAGRAPH_BOX_SIDE_REACH_PT, wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
 import type { BreakRunLayoutFacts, DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -7345,6 +7345,14 @@ function textBoxAnchorOffsetPt(
   return 0;
 }
 
+/** WORD_FLIPPED_SHAPE_TEXT. Stacked WordArt was measured in issue #1668. */
+function turnsTextUpsideDown(shape: TextBoxShape): boolean {
+  void WORD_FLIPPED_SHAPE_TEXT;
+  return Boolean(shape.flipV) && !shape.vmlTextBox && !shape.textUpright
+    && (retainedTextBoxVerticalMode(shape.textVert) === undefined
+      || shape.textVert === 'wordArtVert' || shape.textVert === 'wordArtVertRtl');
+}
+
 type TextBoxInsets = { topPt: number; rightPt: number; bottomPt: number; leftPt: number };
 
 /** WORD_TEXT_BOX_PHYSICAL_INSETS: the physical lIns/tIns/rIns/bIns of
@@ -7954,6 +7962,19 @@ function acquireShapeTextBoxLayoutIn(
     topPt: (shape.textInsetT ?? 0) + outlineHalfPt, rightPt: (shape.textInsetR ?? 0) + outlineHalfPt,
     bottomPt: (shape.textInsetB ?? 0) + outlineHalfPt, leftPt: (shape.textInsetL ?? 0) + outlineHalfPt,
   };
+  // ECMA-376 §20.1.9.22: the insets apply within the text rectangle of the
+  // preset, flipped with its outline (§20.1.7.6). WORD_FLIPPED_SHAPE_TEXT then
+  // turns the whole frame. An unwrapped body was measured in rectangles only
+  // and keeps the box.
+  const presetRect = shape.vmlTextBox || !shape.presetGeometry || unwrapped ? null
+    : getPresetTextRect(shape.presetGeometry, rect.widthPt, rect.heightPt, [...(shape.adjValues ?? [])]);
+  if (presetRect) {
+    const [left, top, right, bottom] = presetRect;
+    physicalInsets.leftPt += shape.flipH ? rect.widthPt - right : left;
+    physicalInsets.rightPt += shape.flipH ? left : rect.widthPt - right;
+    physicalInsets.topPt += shape.flipV ? rect.heightPt - bottom : top;
+    physicalInsets.bottomPt += shape.flipV ? top : rect.heightPt - bottom;
+  }
   const insets = textBoxLogicalInsets(physicalInsets, stackedWordArt ? 'vert' : verticalMode);
   if (textRect) {
     insets.leftPt += textRect[0]*contentBounds.widthPt;
@@ -8226,7 +8247,7 @@ function acquireShapeTextBoxLayoutIn(
     // ECMA-376 §20.4.2.22 bodyPr@upright opts out of the accompanying
     // shape transform, including WordArt's vertical-flip rotation.
     const textRotationDeg = shape.textUpright ? 0
-      : (shape.rotation ?? 0) + (stackedWordArt && shape.flipV ? 180 : 0);
+      : (shape.rotation ?? 0) + (turnsTextUpsideDown(shape) ? 180 : 0);
     // Exact data for quarter turns: Math.cos(π/2) is not 0, and a quarter
     // turn must stay one (axis-aligned) for its story's page frames.
     const quarterTurns = Number.isInteger(textRotationDeg / 90)
