@@ -25,10 +25,13 @@ use crate::ods_number::{DataStyles, FormatCode};
 use crate::package::OdfPackage;
 use crate::xml::{self, NS_OFFICE, NS_TABLE, NS_TEXT};
 use ooxml_common::chart::{
-    canonical_chart_type, ChartDataPointOverride, ChartModel, ChartPlotGroup, ChartSeries,
-    ChartSeriesDataLabels, ChartThreeD,
+    canonical_chart_type, ChartDataPointOverride, ChartManualLayout, ChartModel, ChartPlotGroup,
+    ChartSeries, ChartSeriesDataLabels, ChartThreeD,
 };
 use std::collections::HashMap;
+
+/// LibreOffice's chart extensions.
+const NS_CHARTOOO: &str = "http://openoffice.org/2010/chart";
 
 /// Implementation bounds on one chart: series, points per range or series.
 /// A chart over either rejects the document. Memory and work are bounded
@@ -927,6 +930,7 @@ impl Reader<'_> {
                     .map(|v| (v * 100.0).round() as u32);
             }
         }
+        model.plot_area_manual_layout = plot_layout(chart, plot, &plot_chain);
         let secondary_y = self.axes(plot, primary, &mut model, data)?;
         // §19.15 chart:circle and chart:ring: counter-clockwise unless the y axis is
         // reversed. LibreOffice writes its own pies so.
@@ -1809,6 +1813,45 @@ impl Reader<'_> {
     }
 }
 
+/// The position of a plot area that is not placed automatically (§20.3
+/// `chart:auto-position`, true by default only without a position), as parts
+/// of the chart's size. The position of `chart:plot-area` includes the axis
+/// labels; LibreOffice adds the area inside the axes as `coordinate-region`,
+/// in the namespace of charts or in that of its extensions.
+fn plot_layout(
+    chart: roxmltree::Node<'_, '_>,
+    plot: roxmltree::Node<'_, '_>,
+    plot_chain: &[&Style],
+) -> Option<ChartManualLayout> {
+    if get(plot_chain, "chart:chart:auto-position") == Some("true") {
+        return None;
+    }
+    let region = plot.children().find(|n| {
+        xml::is(*n, NS_CHART, "coordinate-region") || xml::is(*n, NS_CHARTOOO, "coordinate-region")
+    });
+    let area = region.unwrap_or(plot);
+    let part = |place: &str, size: &str| {
+        let length = |node: roxmltree::Node<'_, '_>, name: &str| {
+            node.attribute((xml::NS_SVG, name)).and_then(length_pt)
+        };
+        let whole = length(chart, size).filter(|whole| *whole > 0.0)?;
+        Some((length(area, place)? / whole, length(area, size)? / whole))
+    };
+    let (x, w) = part("x", "width")?;
+    let (y, h) = part("y", "height")?;
+    Some(ChartManualLayout {
+        x_mode: "edge".into(),
+        y_mode: "edge".into(),
+        w_mode: "factor".into(),
+        h_mode: "factor".into(),
+        layout_target: Some(if region.is_some() { "inner" } else { "outer" }.into()),
+        x,
+        y,
+        w: Some(w),
+        h: Some(h),
+    })
+}
+
 /// §20.27 chart:pie-offset, a percentage of the radius.
 fn pie_offset(chain: &[&Style]) -> Option<f64> {
     get(chain, "chart:chart:pie-offset")
@@ -2203,6 +2246,35 @@ mod tests {
         assert_eq!(model.val_axis_tick_label_pos.as_deref(), Some("high"));
         let second = model.secondary_val_axis.unwrap();
         assert_eq!(second.tick_label_pos.as_deref(), Some("low"));
+    }
+
+
+    #[test]
+    fn a_placed_plot_area_keeps_its_position() {
+        let place = r##"svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="4cm""##;
+        let size = r##"chart:class="chart:bar" svg:width="10cm" svg:height="5cm""##;
+        let read = |plot: &str, region: &str, styles: &str| {
+            plotted(size, plot, &format!("{region}{SALES}"), styles)
+                .plot_area_manual_layout
+                .map(|l| {
+                    let parts = [l.x, l.y, l.w.unwrap(), l.h.unwrap()];
+                    let percents = parts.map(|part| (part * 100.0).round() as u32);
+                    (l.layout_target.unwrap(), percents)
+                })
+        };
+        assert_eq!(
+            read(place, "", ""),
+            Some(("outer".into(), [10, 20, 80, 80]))
+        );
+        let region = r##"<chartooo:coordinate-region svg:x="2cm" svg:y="1cm" svg:width="5cm" svg:height="3cm"/>"##;
+        assert_eq!(
+            read(place, region, ""),
+            Some(("inner".into(), [20, 20, 50, 60]))
+        );
+        let automatic = r##"<style:style style:name="p" style:family="chart"><style:chart-properties chart:auto-position="true"/></style:style>"##;
+        let plot = format!(r##"{place} chart:style-name="p""##);
+        assert_eq!(read(&plot, region, automatic), None);
+        assert_eq!(read("", "", ""), None);
     }
 
     fn line_series(values: &str, local: &str) -> String {
