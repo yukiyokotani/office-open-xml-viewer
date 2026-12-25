@@ -376,6 +376,31 @@ describe('canonical body layout input', () => {
     ]);
   });
 
+  it('lays out the empty paragraph that ends a section of an OpenDocument model', () => {
+    // LibreOffice PDF exports: the empty last paragraph of a text section
+    // keeps its line and both its margins.
+    const geometry = finalSection({ sectionStart: 'continuous' });
+    const document = {
+      body: [
+        paragraph('A', 0, 40),
+        paragraph(''),
+        paragraph(''),
+        { type: 'sectionBreak', kind: 'continuous', geom: geometry } as BodyElement,
+        paragraph('B'),
+      ],
+      section: geometry,
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      fontFamilyClasses: {},
+      settings: { __plainTableRowPagination: true },
+    } as unknown as DocxDocumentModel;
+    const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
+      entry.kind === 'body-block' && entry.block.kind === 'paragraph'
+        ? [entry.block.sectionMarkRole]
+        : []);
+    expect(roles).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
   it('projects mutually exclusive collapsed-mark and drop-previous-after roles', () => {
     const geometry = finalSection({ sectionStart: 'continuous' });
     const document = {

@@ -480,6 +480,11 @@ export interface DocxCompatProfile {
    * none: compatibility mode omitted, 12, 14 or 15 (mode 11 is unmeasured).
    * @compatRule word-section-mark-page-break */
   readonly loneSectionMarkCollapses: boolean;
+  /** Whether an empty paragraph that ends a section before a continuous one
+   * takes no line. Not in the OpenDocument reader's models: LibreOffice lays
+   * the last empty paragraph of a text section out like any other.
+   * @compatRule word-continuous-section-mark-spacing */
+  readonly continuousSectionMarkCollapses: boolean;
 }
 
 /** The `w:settings` facts the profile reads, plus the producer (non-DOCX)
@@ -610,6 +615,7 @@ export function buildDocxCompatProfile(
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
     loneSectionMarkCollapses: omitted || mode === 12 || mode14 || mode15,
+    continuousSectionMarkCollapses: settings?.__plainTableRowPagination !== true,
   });
 }
 
