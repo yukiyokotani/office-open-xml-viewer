@@ -38,7 +38,7 @@ use crate::ref_bookmark_flow::{
     apply_matching_leading_break, LeadingBreakCollector, RefInstructionCollector,
 };
 use crate::styles::{
-    apply_direct_para, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
+    apply_direct_para, apply_indents, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
     merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt,
     RawTblBorders, RunFmt, StyleMap, UNDECLARED_FONT,
 };
@@ -9287,6 +9287,25 @@ fn resolve_character_unit_indents(
     (indent_left, indent_first, indent_right)
 }
 
+/// The indents of a paragraph whose numbering is switched off (`numId` 0): its
+/// own ones and, unless it has a `w:numPr` itself, those of the nearest style
+/// that has one and of the styles based on it. What lies below is dropped, a
+/// list or not (`word-list-style-indent-scope`).
+fn unnumbered_indents(
+    direct: &ParaFmt,
+    direct_numbering: bool,
+    style_map: &StyleMap,
+    style_id: Option<&str>,
+) -> ParaFmt {
+    let mut indents = if direct_numbering {
+        ParaFmt::default()
+    } else {
+        style_map.resolve_list_style_indents(style_id)
+    };
+    apply_indents(&mut indents, direct);
+    indents
+}
+
 /// The character-unit indents of a numbered paragraph: the level's
 /// `w:ind` joins the cascade at the same layer as in
 /// `resolve_numbered_indent_axes` (above the paragraph style for direct
@@ -9678,16 +9697,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // the mark glyph. We keep it in a separate `mark_run` used only for the
     // `default_font_*` (empty-paragraph) metrics below.
     let mut mark_run = base_run.clone();
-    // The paragraph's DIRECT indents (vs ones inherited from its style chain). A direct
-    // indent is honored even when numbering is removed (the numId=0 case below); an
-    // inherited indent is not. Captured for all three axes (start/end/first-line) so the
-    // de-list drop is symmetric for LTR and RTL.
     let direct_para = ppr_node.map(parse_para_fmt).unwrap_or_default();
     // Style-chain tabs before the direct layer: a numbering level's tabs enter
     // the cascade between them (see `tab_stops` below).
-    let direct_indent_left = direct_para.indent_left;
-    let direct_indent_first = direct_para.indent_first;
-    let direct_indent_right = direct_para.indent_right;
     if let Some(ppr) = ppr_node {
         // Layer the paragraph's DIRECT pPr over its resolved style. Reuse the
         // canonical style-cascade merge (`apply_para`) so the two paths can never
@@ -9712,14 +9724,6 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         .map(normalize_align)
         .unwrap_or("left")
         .to_string();
-    // A de-listed paragraph (numId=0, see the indent_left/first resolution below) drops
-    // its inherited END indent too, honoring only a direct one — symmetric with the
-    // start side so an RTL list item de-lists consistently.
-    let fallback_indent_right = if base_para.num_id == Some(0) {
-        direct_indent_right.unwrap_or(0.0)
-    } else {
-        base_para.indent_right.unwrap_or(0.0)
-    };
     let space_before = base_para.space_before.unwrap_or(0.0);
     let space_after = base_para.space_after.unwrap_or(0.0);
     let line_spacing = base_para.line_spacing_val.map(|v| LineSpacing {
@@ -9787,8 +9791,15 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // The numbering parser retains a legacy depth fallback for levels without
     // authored w:ind. That non-normative fallback is used only after every real
     // style layer, so it cannot overwrite document/table/paragraph formatting.
-    // When no level resolves, a de-listed paragraph (numId=0) keeps only its direct
-    // ind and a plain paragraph keeps its style/direct (base) ind.
+    // A plain paragraph keeps its style/direct (base) ind.
+    let unnumbered = (base_para.num_id == Some(0)).then(|| {
+        Box::new(unnumbered_indents(
+            &direct_para,
+            direct_numbering,
+            style_map,
+            explicit_style_id.as_deref(),
+        ))
+    });
     let (indent_left, indent_first, indent_right) =
         if let Some((l, list_style_indents)) = level.zip(list_style_indents.as_deref()) {
             resolve_numbered_indent_axes(
@@ -9798,37 +9809,20 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
                 l,
                 direct_numbering,
             )
-        } else if base_para.num_id == Some(0) {
-            // `numId=0` explicitly removes numbering (ECMA-376 §17.3.1.19 / §17.9.18). That
-            // drops the NUMBERING LEVEL's indent (handled by `numbering` being None here).
-            // It does NOT, per a literal reading of §17.7.2, drop an indent the paragraph
-            // inherits at the paragraph-STYLE level — "the style's paragraph properties shall
-            // override the numbering level's" — so List Paragraph's `ind left=720` would
-            // survive on a de-listed Heading1. WORD, however, suppresses that list indent too:
-            // it renders a de-listed heading at the bare margin/column like a plain paragraph.
-            // This is UNDOCUMENTED Word runtime behavior (no §x governs it) reconstructed
-            // clean-room from Word's output — sample-12's "1. Introduction" (the doc's only
-            // Heading1, basedOn List Paragraph; numbering cancelled; literal "1.") sits at its
-            // column centre, "1." at x=137.1pt, exactly like the sibling Normal-styled
-            // "2. LITERATURE REVIEW", not shifted right by the 36pt list indent.
-            //
-            // Scope: this honors only the paragraph's DIRECT indent and treats ALL inherited
-            // indent as list-derived (a deliberate over-approximation — a removed-numbering
-            // paragraph relying on a non-list inherited indent is not seen in practice).
+        } else if let Some(unnumbered) = &unnumbered {
+            // §17.9.18: numId 0 removes the numbering.
             (
-                direct_indent_left.unwrap_or(0.0),
-                direct_indent_first.unwrap_or(0.0),
-                direct_indent_right.unwrap_or(0.0),
+                unnumbered.indent_left.unwrap_or(0.0),
+                unnumbered.indent_first.unwrap_or(0.0),
+                unnumbered.indent_right.unwrap_or(0.0),
             )
         } else {
             (
                 base_para.indent_left.unwrap_or(0.0),
                 base_para.indent_first.unwrap_or(0.0),
-                fallback_indent_right,
+                base_para.indent_right.unwrap_or(0.0),
             )
         };
-    // A de-listed paragraph keeps only its direct indents (above), its
-    // character-unit ones included.
     // Owned before the runs are parsed: `level` borrows the numbering map.
     let numbered_chars = level
         .zip(list_style_indents.as_deref())
@@ -9889,11 +9883,10 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     }
 
     let (indent_left, indent_first, indent_right) = resolve_character_unit_indents(
-        match &numbered_chars {
-            Some(chars) => chars,
-            None if base_para.num_id == Some(0) => &direct_para,
-            None => &base_para,
-        },
+        numbered_chars
+            .as_ref()
+            .or(unnumbered.as_deref())
+            .unwrap_or(&base_para),
         (indent_left, indent_first, indent_right),
         first_character_font_size_pt(&runs)
             .unwrap_or_else(|| mark_run.font_size.unwrap_or(DEFAULT_FONT_SIZE)),
@@ -16516,6 +16509,15 @@ fn extract_simple_paragraph_text(
     // Boxed: ParaFmt is large, and this frame recurses.
     let list_style_indents =
         level.map(|_| Box::new(style_map.resolve_list_style_indents(style_id.as_deref())));
+    let unnumbered = (direct_ind.num_id.or(style_para.num_id) == Some(0)).then(|| {
+        Box::new(unnumbered_indents(
+            &direct_ind,
+            direct_numbering,
+            style_map,
+            style_id.as_deref(),
+        ))
+    });
+    let style_indents = unnumbered.as_deref().unwrap_or(&style_para);
     let (indent_left, indent_first, indent_right) =
         if let Some((l, list_style_indents)) = level.zip(list_style_indents.as_deref()) {
             resolve_numbered_indent_axes(
@@ -16529,15 +16531,15 @@ fn extract_simple_paragraph_text(
             (
                 direct_ind
                     .indent_left
-                    .or(style_para.indent_left)
+                    .or(style_indents.indent_left)
                     .unwrap_or(0.0),
                 direct_ind
                     .indent_first
-                    .or(style_para.indent_first)
+                    .or(style_indents.indent_first)
                     .unwrap_or(0.0),
                 direct_ind
                     .indent_right
-                    .or(style_para.indent_right)
+                    .or(style_indents.indent_right)
                     .unwrap_or(0.0),
             )
         };
@@ -16553,13 +16555,13 @@ fn extract_simple_paragraph_text(
             let mut chars = ParaFmt::default();
             chars.indent_left_chars = direct_ind
                 .indent_left_chars
-                .or(style_para.indent_left_chars);
+                .or(style_indents.indent_left_chars);
             chars.indent_right_chars = direct_ind
                 .indent_right_chars
-                .or(style_para.indent_right_chars);
+                .or(style_indents.indent_right_chars);
             chars.indent_first_chars = direct_ind
                 .indent_first_chars
-                .or(style_para.indent_first_chars);
+                .or(style_indents.indent_first_chars);
             chars
         }
     };
@@ -27746,11 +27748,12 @@ mod footnote_tests {
         );
     }
 
-    /// `word-list-style-indent-scope`: the indents of the style that selects
-    /// the list and of the styles based on it beat those of the level, the
-    /// indents of its ancestors do not, each axis by itself. Body and text box.
+    /// `word-list-style-indent-scope`: the indents of the nearest style with a
+    /// `w:numPr` and of the styles based on it beat those of the level, the
+    /// indents of its ancestors do not, each axis by itself, and `numId` 0 drops
+    /// them. Body and text box.
     #[test]
-    fn only_the_style_that_selects_the_list_and_its_descendants_beat_the_level_indents() {
+    fn only_the_style_that_states_the_list_and_its_descendants_keep_their_indents() {
         let styles = format!(
             r#"<w:styles xmlns:w="{ns}">
               <w:docDefaults><w:pPrDefault><w:pPr><w:ind w:right="60"/></w:pPr></w:pPrDefault></w:docDefaults>
@@ -27767,6 +27770,10 @@ mod footnote_tests {
                 <w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr></w:style>
               <w:style w:type="paragraph" w:styleId="LeftAgain"><w:basedOn w:val="Left"/>
                 <w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Off"><w:basedOn w:val="LeftChild"/>
+                <w:pPr><w:numPr><w:numId w:val="0"/></w:numPr><w:ind w:left="500"/></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="OffChild"><w:basedOn w:val="Off"/>
+                <w:pPr><w:ind w:firstLine="80"/></w:pPr></w:style>
             </w:styles>"#,
             ns = W_NS
         );
@@ -27784,7 +27791,7 @@ mod footnote_tests {
             (r#"<w:pStyle w:val="List"/>"#, (600.0, -300.0, 200.0)),
             (r#"<w:pStyle w:val="Left"/>"#, (400.0, -300.0, 200.0)),
             (r#"<w:pStyle w:val="LeftChild"/>"#, (400.0, 40.0, 200.0)),
-            (r#"<w:pStyle w:val="LeftLevel"/>"#, (400.0, -200.0, 200.0)),
+            (r#"<w:pStyle w:val="LeftLevel"/>"#, (900.0, -200.0, 200.0)),
             (r#"<w:pStyle w:val="LeftAgain"/>"#, (600.0, -300.0, 200.0)),
             (
                 r#"<w:pStyle w:val="List"/><w:ind w:firstLine="0"/>"#,
@@ -27793,6 +27800,21 @@ mod footnote_tests {
             (
                 r#"<w:pStyle w:val="LeftChild"/><w:numPr><w:ilvl w:val="1"/></w:numPr>"#,
                 (900.0, -200.0, 200.0),
+            ),
+            // Numbering switched off, by the style and by the paragraph.
+            (r#"<w:pStyle w:val="Off"/>"#, (500.0, 0.0, 0.0)),
+            (r#"<w:pStyle w:val="OffChild"/>"#, (500.0, 80.0, 0.0)),
+            (
+                r#"<w:pStyle w:val="OffChild"/><w:ind w:left="70"/>"#,
+                (70.0, 80.0, 0.0),
+            ),
+            (
+                r#"<w:pStyle w:val="OffChild"/><w:numPr><w:numId w:val="0"/></w:numPr><w:ind w:right="90"/>"#,
+                (0.0, 0.0, 90.0),
+            ),
+            (
+                r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#,
+                (0.0, 0.0, 0.0),
             ),
         ] {
             let body = format!("<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>");

@@ -13,7 +13,8 @@ import { XML_DECL } from '../lib/xml.mjs';
 //        1 space before, line height, space after    2 indent, tab stop
 //        3 alignment                                 4 borders
 //      5 holds three headings with two separators. In 6 the second paragraph
-//      has a number of its own.
+//      has a number of its own, which is not shown; the item after it tells
+//      whether it counts.
 //   B. A list whose definition only names a numbering style (w:numStyleLink,
 //      §17.9.21) beside one that uses the definition of the style. The last
 //      item belongs to the first list: 3 with separate counters, 5 with
@@ -69,7 +70,7 @@ export default {
       id: 'docx-176',
       title: 'Joined paragraphs',
       verify: [
-        'Verify: A1 to A5 each on one line; B a list',
+        'Verify: A1 to A6 each on one line; B a list',
         'number in every item; C a rectangle in column 2 of',
         'page 1, column 3 of page 3, column 4 of page 4.',
       ],
@@ -86,7 +87,7 @@ export default {
     caption('A5. Three headings.', { before: 1 }),
     raw(1, heading('One.') + heading(' Two.') + p(OUTLINE, run(' Three.', '<w:b/>'))),
     caption('A6. Text: numbered.', { before: 1 }),
-    raw(2, joined('', number(3), run('The text has a number.'))),
+    raw(2, joined('', number(3), run(' The text has a number.')) + p(number(3), run('The next item.'))),
     caption('B. A list that names a numbering style', { at: rowLine(4) + 5 }),
     item(1, 'First list, the definition of the style.'),
     item(1, 'First list.'),
