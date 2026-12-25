@@ -7,6 +7,12 @@ export function sourceKey(source: SourceRef): string {
   return `${source.story}:${encodeURIComponent(source.storyInstance)}:${source.path.join('.')}`;
 }
 
+/** The source that {@link sourceKey} names. */
+export function sourceOfKey(key: string): SourceRef {
+  const [story, storyInstance, path] = key.split(':') as [SourceRef['story'], string, string];
+  return { story, storyInstance: decodeURIComponent(storyInstance), path: path.split('.').map(Number) };
+}
+
 export function bodyOccurrenceKey(
   source: SourceRef,
   flowDomainId: string,

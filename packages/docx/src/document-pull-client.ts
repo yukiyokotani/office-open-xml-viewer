@@ -30,7 +30,11 @@ type DocumentUnit =
   | { readonly kind: 'body'; readonly body: BodyElement[] }
   | { readonly kind: 'finalViewBody'; readonly body: BodyElement[] }
   | { readonly kind: 'finalViewUnchanged'; readonly start: number; readonly count: number }
-  | { readonly kind: 'finalViewComplete'; readonly document: DocxDocumentModel }
+  | {
+    readonly kind: 'finalViewComplete';
+    readonly document: DocxDocumentModel;
+    readonly places?: FinalViewModel['places'];
+  }
   | { readonly kind: 'complete'; readonly document: DocxDocumentModel };
 
 export interface MaterializeDocumentPullOptions {
@@ -227,7 +231,11 @@ async function drainDocumentPullSession<TResult>(
           throw new TypeError('DOCX terminal document must not duplicate streamed body blocks');
         }
         if (unit.kind === 'finalViewComplete') {
-          finalView = { document: unit.document, blocks: finalViewBlocks };
+          finalView = {
+            document: unit.document,
+            blocks: finalViewBlocks,
+            ...(unit.places ? { places: unit.places } : {}),
+          };
           await chunk.ack({ signal: options.signal });
           continue;
         }

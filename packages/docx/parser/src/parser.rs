@@ -28,7 +28,7 @@ use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
-use crate::final_view::{BodyBlocks, RevisionView};
+use crate::final_view::{source_element, BodyBlocks, RevisionView};
 use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
     validate_level_definitions, validate_paragraph_ilvls, LevelDef, NumberingMap, ResolvedLabel,
@@ -44,6 +44,7 @@ use crate::styles::{
 };
 use crate::types::*;
 use crate::xml_util::*;
+use docx_model::origins::{FinalViewPlaces, OriginIndex, ParagraphOrigin, RunOrigin, SourcePart};
 use docx_model::paragraph_breaks::{
     remove_rendered_page_hints, split_para_on_page_breaks, ParaPiece,
 };
@@ -2078,6 +2079,9 @@ pub(crate) struct SourceBlocks {
     /// that is more than this fact (a field, a move, a section).
     sequence_facts: Vec<Option<LogicalBodySequenceFact>>,
     parsed: Vec<ParsedSourceBlock>,
+    /// The body has a deletion that gives the final view other blocks, so both
+    /// views name the source of theirs (`docx_model::origins`).
+    names_sources: bool,
 }
 
 /// One source block of the markup view: where its elements are and all state
@@ -2192,6 +2196,7 @@ impl DocxBodyCursor {
             }
         })?;
         if !final_view {
+            source.names_sources = revision_view.needs_final_view();
             source.paired_moves = preflight.paired_moves;
             source.sequence_facts = preflight.source_sequence_facts;
         }
@@ -2264,12 +2269,15 @@ impl DocxBodyCursor {
             );
         }
 
-        let blocks = open_document_body_blocks(zip, &environment)
+        let mut blocks = open_document_body_blocks(zip, &environment)
             .map_err(|error| DocumentCursorFailure {
                 error,
                 theme: Box::new(degraded_theme.clone()),
             })?
             .with_break_line_classification();
+        if source.names_sources {
+            blocks = blocks.with_source_names();
+        }
         let split_pg_break_and_para_mark = environment
             .document_settings
             .as_ref()
@@ -2553,6 +2561,13 @@ pub(crate) struct DocxViewsCursor {
     final_view: Option<DocxBodyCursor>,
     /// A unit read while a run of unchanged blocks was collected.
     next_final_view_unit: Option<StreamedDocumentUnit>,
+    /// Where the markup view's content is and, of the final view, the number
+    /// of blocks read and what stands elsewhere in it. Nothing is recorded for
+    /// a document without a final view of its own.
+    origins: OriginIndex,
+    markup_blocks: usize,
+    final_blocks: usize,
+    places: FinalViewPlaces,
 }
 
 /// A unit, with its JSON where the cursor had to know its size.
@@ -2568,6 +2583,10 @@ impl DocxViewsCursor {
             markup_document: None,
             final_view: None,
             next_final_view_unit: None,
+            origins: OriginIndex::default(),
+            markup_blocks: 0,
+            final_blocks: 0,
+            places: FinalViewPlaces::default(),
         })
     }
 
@@ -2575,6 +2594,18 @@ impl DocxViewsCursor {
     pub(crate) fn next_unit(&mut self, zip: &mut Zip, room: u64) -> Result<StreamedUnit, String> {
         if self.markup_document.is_none() {
             let unit = self.markup.next_unit(zip)?;
+            if self.markup.needs_final_view() {
+                match &unit {
+                    StreamedDocumentUnit::Body { body } => {
+                        self.origins.read_body(body, self.markup_blocks);
+                        self.markup_blocks += body.len();
+                    }
+                    StreamedDocumentUnit::Complete { document } => {
+                        self.origins.read_document(document);
+                    }
+                    _ => {}
+                }
+            }
             if !matches!(unit, StreamedDocumentUnit::Complete { .. })
                 || !self.markup.needs_final_view()
             {
@@ -2629,9 +2660,13 @@ impl DocxViewsCursor {
                 }
                 (unit, Some((start, count))) => {
                     self.next_final_view_unit = Some(unit);
+                    self.final_blocks += count;
                     return Some(StreamedDocumentUnit::FinalViewUnchanged { start, count });
                 }
                 (StreamedDocumentUnit::Body { body }, None) => {
+                    let (first, places) = (self.final_blocks, &mut self.places);
+                    self.origins.locate_body(&body, first, places);
+                    self.final_blocks += body.len();
                     return Some(StreamedDocumentUnit::FinalViewBody { body });
                 }
                 (StreamedDocumentUnit::Complete { mut document }, None) => {
@@ -2640,7 +2675,9 @@ impl DocxViewsCursor {
                     // markup view's document reports them.
                     document.revisions = Vec::new();
                     document.diagnostics = Vec::new();
-                    return Some(StreamedDocumentUnit::FinalViewComplete { document });
+                    let mut places = std::mem::take(&mut self.places);
+                    self.origins.locate_document(&document, &mut places);
+                    return Some(StreamedDocumentUnit::FinalViewComplete { document, places });
                 }
                 (_, None) => return None,
             }
@@ -3282,7 +3319,8 @@ fn parse_notes(
     let Ok(xml) = read_zip_string(zip, path) else {
         return Default::default();
     };
-    let xml = revision_view.story_part(xml);
+    // The two notes parts are told apart by their stories.
+    let xml = revision_view.story_part(xml, 1);
 
     // Per-part rels for media (e.g. an image inside a footnote). The part lives
     // at e.g. word/footnotes.xml, so its rels are word/_rels/footnotes.xml.rels
@@ -3371,7 +3409,11 @@ fn parse_notes(
         let mut taken = Vec::new();
         take_note_vml_shapes(&mut content, element_name, &mut taken);
         if !taken.is_empty() {
-            let (runs, revisions): (Vec<_>, Vec<_>) = taken.into_iter().unzip();
+            let origins = taken.iter().map(|(_, _, own)| *own).collect();
+            let (runs, revisions): (Vec<_>, Vec<_>) = taken
+                .into_iter()
+                .map(|(run, revision, _)| (run, revision))
+                .unzip();
             let run_revisions = if revisions.iter().any(Option::is_some) {
                 revisions
             } else {
@@ -3384,6 +3426,7 @@ fn parse_notes(
                     id: id.clone(),
                     runs,
                     run_revisions,
+                    origins,
                 });
         }
         out.push(crate::types::DocxNote { id, content });
@@ -3520,16 +3563,16 @@ fn is_absolute_vml_drawing(run: &DocRun) -> bool {
     acquisition.is_some_and(|facts| facts.occurrence_id.starts_with("vml-anchor-"))
 }
 
+/// A run moved out of a note, its revision and where it was authored, in a
+/// part that names its sources.
+type TakenRun = (DocRun, Option<RunRevision>, Option<Option<SourcePart>>);
+
 /// word-note-vml-host-paragraph: move every absolutely positioned VML
 /// drawing of a note (with the anchor host character emitted before it) out
 /// of the note's paragraphs, table cells included. The moved occurrence ids
 /// name the note part, so shapes at the same offset of the footnote and
 /// endnote parts stay distinct in their one host paragraph.
-fn take_note_vml_shapes(
-    content: &mut [BodyElement],
-    part: &str,
-    taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-) {
+fn take_note_vml_shapes(content: &mut [BodyElement], part: &str, taken: &mut Vec<TakenRun>) {
     fn part_id(id: &str, part: &str) -> String {
         match id.strip_prefix("vml-anchor-") {
             Some(rest) => format!("vml-anchor-{part}-{rest}"),
@@ -3560,11 +3603,7 @@ fn take_note_vml_shapes(
     /// character right before each) into `taken`, with their run revisions,
     /// and re-indexes the run-indexed ranges left behind (comment marks,
     /// complex-field boundaries, run revisions) onto the remaining runs.
-    fn take_runs(
-        paragraph: &mut DocParagraph,
-        part: &str,
-        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-    ) {
+    fn take_runs(paragraph: &mut DocParagraph, part: &str, taken: &mut Vec<TakenRun>) {
         if !paragraph.runs.iter().any(is_absolute_vml_drawing) {
             return;
         }
@@ -3601,7 +3640,11 @@ fn take_note_vml_shapes(
                     host.font_family_east_asia = None;
                 }
                 rename(&mut run, part);
-                taken.push((run, revision));
+                let own = paragraph.origin.as_ref().map(|origin| {
+                    let mut own = origin.runs.iter().filter(|own| own.run as usize == index);
+                    own.next().and_then(|own| own.source)
+                });
+                taken.push((run, revision, own));
             } else {
                 paragraph.runs.push(run);
                 kept_revisions.push(revision);
@@ -3609,6 +3652,9 @@ fn take_note_vml_shapes(
         }
         if had_revisions {
             paragraph.run_revisions = kept_revisions;
+        }
+        if let Some(origin) = &mut paragraph.origin {
+            origin.renumber(|run| (!moved[run]).then(|| kept_before[run]));
         }
         let remap = |index: usize| kept_before[index.min(kept_before.len() - 1)];
         for mark in &mut paragraph.comment_marks {
@@ -3618,11 +3664,7 @@ fn take_note_vml_shapes(
             boundary.run_index = remap(boundary.run_index);
         }
     }
-    fn take_cells(
-        table: &mut DocTable,
-        part: &str,
-        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-    ) {
+    fn take_cells(table: &mut DocTable, part: &str, taken: &mut Vec<TakenRun>) {
         for row in &mut table.rows {
             for cell in &mut row.cells {
                 for element in &mut cell.content {
@@ -8397,6 +8439,7 @@ fn section_placement_wire(
     let Some(sect_pr) = sect_pr else {
         return SectionPlacementWire {
             section_id,
+            origin: 0,
             section_bidi: false,
             v_align: None,
             line_numbering: None,
@@ -8415,6 +8458,7 @@ fn section_placement_wire(
     };
     SectionPlacementWire {
         section_id,
+        origin: source_element(sect_pr).unwrap_or_default(),
         section_bidi: child_w(sect_pr, "bidi").is_some_and(|node| {
             attr_w(node, "val")
                 .as_deref()
@@ -8714,6 +8758,7 @@ fn load_header_footer_set(
 ) -> HeadersFooters {
     let mut out = HeadersFooters::default();
     for (kind, rid) in type_to_rid {
+        let number = relationships.range(..rid.clone()).count() as u32 + 1;
         // ECMA-376 Part 2 §6.5.2.3: the header/footer part is the document
         // relationship's target resolved against `word/document.xml`. A
         // relationship naming no package part is skipped like a missing part.
@@ -8724,7 +8769,7 @@ fn load_header_footer_set(
             continue;
         };
         let xml = match read_zip_string(zip, &path) {
-            Ok(s) => revision_view.story_part(s),
+            Ok(s) => revision_view.story_part(s, number),
             Err(_) => continue,
         };
 
@@ -9789,6 +9834,8 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     let mut run_revisions = vec![];
     let mut complex_field_boundaries = vec![];
     let mut comment_marks = vec![];
+    let source = source_element(node);
+    let mut origins = source.map(|_| Vec::new());
     parse_para_content(
         node,
         &base_run,
@@ -9802,6 +9849,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         &mut run_revisions,
         &mut complex_field_boundaries,
         &mut comment_marks,
+        &mut origins,
         None,
         None,
         field,
@@ -9899,7 +9947,11 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         })
         .collect();
 
+    let origin = source
+        .zip(origins)
+        .map(|(element, runs)| Box::new(ParagraphOrigin { element, runs }));
     DocParagraph {
+        origin,
         // [MS-DOCX] §2.6.2.3 — preserve the authored identifier exactly. It is
         // part-local identity, not formatting, so style resolution does not
         // participate and an absent attribute remains absent.
@@ -10182,6 +10234,8 @@ fn parse_para_content(
     run_revisions: &mut Vec<Option<RunRevision>>,
     complex_field_boundaries: &mut Vec<ComplexFieldBoundaryWire>,
     comment_marks: &mut Vec<crate::types::DocxCommentMark>,
+    // Where the runs were authored, in a story that names its sources.
+    origins: &mut Option<Vec<RunOrigin>>,
     revision: Option<&RunRevision>,
     // The enclosing §17.16.22 hyperlink, when this content is inside one.
     link: Option<&HyperlinkTarget>,
@@ -10194,6 +10248,13 @@ fn parse_para_content(
     diagnostics: &mut Vec<PendingParseDiagnostic>,
 ) {
     for child in element_children_flat(node) {
+        let before = origins.as_ref().map(|origins| {
+            let text = match runs.last() {
+                Some(DocRun::Text(text)) => text.text.len(),
+                _ => 0,
+            };
+            (origins.len(), runs.len(), text)
+        });
         match child.tag_name().name() {
             "r" if is_w_ns(child.tag_name().namespace()) => {
                 let preserve_comment_boundary = comment_marks
@@ -10263,6 +10324,7 @@ fn parse_para_content(
                     run_revisions,
                     complex_field_boundaries,
                     comment_marks,
+                    origins,
                     revision,
                     Some(&target),
                     field,
@@ -10320,6 +10382,7 @@ fn parse_para_content(
                     run_revisions,
                     complex_field_boundaries,
                     comment_marks,
+                    origins,
                     Some(&inner),
                     link,
                     field,
@@ -10343,6 +10406,7 @@ fn parse_para_content(
                     run_revisions,
                     complex_field_boundaries,
                     comment_marks,
+                    origins,
                     revision,
                     link,
                     field,
@@ -10413,6 +10477,20 @@ fn parse_para_content(
         }
         while run_revisions.len() < runs.len() {
             run_revisions.push(revision.cloned());
+        }
+        if let (Some(origins), Some((recorded, first, text))) = (origins.as_mut(), before) {
+            // A wrapper's content has recorded its own runs. A run element can
+            // also add to the text of the run before it (`parse_run_inner`).
+            if origins.len() == recorded {
+                let appended = match first.checked_sub(1).map(|last| &runs[last]) {
+                    Some(DocRun::Text(last)) if last.text.len() > text => {
+                        Some(last.text[..text].encode_utf16().count() as u32)
+                    }
+                    _ => None,
+                };
+                let element = source_element(child);
+                ParagraphOrigin::record(origins, element, appended, first, runs.len());
+            }
         }
     }
 }
@@ -22257,6 +22335,7 @@ mod tests {
             &mut run_revisions,
             &mut complex_field_boundaries,
             &mut comment_marks,
+            &mut None,
             None,
             None,
             &mut field,

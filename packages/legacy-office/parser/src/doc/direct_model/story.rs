@@ -12,6 +12,7 @@ use crate::doc::{
     floating, formatting, numbering, pictures, table, table_context, table_style_condition,
     unsupported, Paragraph, Story, Token,
 };
+use docx_model::origins::ParagraphOrigin;
 use docx_model::paragraph_breaks::visit_para_on_page_breaks;
 use docx_model::{BodyElement, BreakType, DocRun, ImageRun};
 
@@ -316,6 +317,9 @@ pub(super) fn project(
         }
         budget.paragraph(&paragraph)?;
 
+        // No element has the number 0.
+        let element = |cp: usize| Some(cp as u64 + 1);
+        let mut origins = formatting.names_sources.then(Vec::new);
         for (token, cp) in source.tokens {
             let (token, link) = match token {
                 Token::Linked(linked) => {
@@ -326,8 +330,10 @@ pub(super) fn project(
             };
             let link = link.as_ref();
             let first_run = paragraph.runs.len();
+            let is_text = matches!(token, Token::Text(_));
             match token {
                 Token::Text(text) => {
+                    let mut at = cp;
                     super::super::visit_text_runs(
                         &text,
                         cp,
@@ -345,12 +351,19 @@ pub(super) fn project(
                             )
                         },
                         |part, run| {
+                            let first = paragraph.runs.len();
+                            let length = part.encode_utf16().count();
                             if let Some(mut run) = run.flatten() {
                                 let part = crate::doc::character::Properties::direct_run_text(
                                     &mut run, part,
                                 )?;
                                 budget.text(&mut paragraph.runs, &mut run, &part)?;
                             }
+                            if let Some(origins) = &mut origins {
+                                let end = paragraph.runs.len();
+                                ParagraphOrigin::record(origins, element(at), None, first, end);
+                            }
+                            at += length;
                             Ok(())
                         },
                     )?;
@@ -761,6 +774,16 @@ pub(super) fn project(
                 cp,
                 budget,
             )?;
+            if let Some(origins) = origins.as_mut().filter(|_| !is_text) {
+                let end = paragraph.runs.len();
+                ParagraphOrigin::record(origins, element(cp), None, first_run, end);
+            }
+        }
+        if let Some(runs) = origins {
+            // Not charged: a few numbers per charged run, which must not decide
+            // whether the document has room for its final view.
+            let element = source.end_cp as u64 + 1;
+            paragraph.origin = Some(Box::new(ParagraphOrigin { element, runs }));
         }
 
         let mut blocks = Blocks::default();
@@ -789,6 +812,9 @@ pub(super) fn project(
                         if split_pg_break_and_para_mark {
                             paragraph.runs.clear();
                             paragraph.run_revisions.clear();
+                            if let Some(origin) = &mut paragraph.origin {
+                                origin.runs.clear();
+                            }
                             budget.normalized_paragraph(&paragraph)?;
                             budget.push(&mut blocks.0, Block::Paragraph(Box::new(paragraph)))?;
                         }

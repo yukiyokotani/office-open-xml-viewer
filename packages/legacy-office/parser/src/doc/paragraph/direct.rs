@@ -24,6 +24,7 @@ impl Properties {
         let paragraph_typography_acquisition = self.direct_border_typography(bidi == Some(true));
 
         DocParagraph {
+            origin: None,
             paragraph_id: None,
             alignment: self.normalized_model_alignment().to_string(),
             indent_left: f64::from(left) / 20.0,

@@ -136,7 +136,8 @@ impl RevisionView {
     }
 
     /// The text of a story part (header, footer or notes) in this view.
-    pub(crate) fn story_part(&self, xml: String) -> String {
+    /// `part`: a number other than 0 that it has in both views.
+    pub(crate) fn story_part(&self, xml: String, part: u32) -> String {
         if !may_delete_structure(&xml) {
             return xml;
         }
@@ -144,23 +145,86 @@ impl RevisionView {
         let Ok(document) = parse_guarded(&xml) else {
             return xml;
         };
-        let root = document.root_element();
+        if !has_structural_deletion(document.root_element()) {
+            drop(document);
+            return xml;
+        }
+        let xml = SourceNames::of_part(part).name(&xml);
         match self {
             Self::Markup {
                 structural_deletion,
-            } => {
-                if !structural_deletion.get() && has_structural_deletion(root) {
-                    structural_deletion.set(true);
+            } => structural_deletion.set(true),
+            Self::Final { .. } => {
+                if let Ok(document) = parse_guarded(&xml) {
+                    let mut out = String::with_capacity(xml.len());
+                    Source { xml: &xml }.story_part(document.root_element(), &mut out);
+                    return out;
                 }
             }
-            Self::Final { .. } => {
-                let mut out = String::with_capacity(xml.len());
-                Source { xml: &xml }.story_part(root, &mut out);
-                return out;
-            }
         }
-        drop(document);
         xml
+    }
+}
+
+/// The attribute that names a source element for `docx_model::origins`, in the
+/// namespace of the prefix `xml`: that prefix is always bound, and a document
+/// can have no such attribute of its own (Namespaces in XML 1.0 §3).
+const SOURCE_NAME: &str = "_source";
+
+/// The number of a source element, where its story has such numbers.
+pub(crate) fn source_element(node: Node) -> Option<u64> {
+    node.attribute((roxmltree::NS_XML_URI, SOURCE_NAME))?
+        .parse()
+        .ok()
+}
+
+/// Numbers the source elements that the places of content are made of:
+/// paragraphs, sections and what gives runs. Both views read the same text, so
+/// an element has the same number in both, and the number stays with it
+/// wherever `Source` copies its start tag to.
+pub(crate) struct SourceNames {
+    last: u64,
+}
+
+impl SourceNames {
+    /// The body is part 0.
+    pub(crate) fn of_part(part: u32) -> Self {
+        Self {
+            last: u64::from(part) << 32,
+        }
+    }
+
+    /// `xml` with a number on each of these elements. Names count without
+    /// their prefix: on an element of another vocabulary it says nothing.
+    pub(crate) fn name(&mut self, xml: &str) -> String {
+        let mut out = String::with_capacity(xml.len() + xml.len() / 4);
+        let mut rest = xml;
+        while let Some(open) = rest.find('<') {
+            let tag = &rest[open + 1..];
+            let skipped = [("!--", "-->"), ("![CDATA[", "]]>")]
+                .iter()
+                .find(|(start, _)| tag.starts_with(start))
+                .map(|(_, end)| tag.find(end).unwrap_or(tag.len()));
+            let end = skipped.unwrap_or_else(|| {
+                tag.find(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/'))
+                    .unwrap_or(tag.len())
+            });
+            let end = open + 1 + end;
+            out.push_str(&rest[..end]);
+            let name = rest[open + 1..end].rsplit(':').next().unwrap_or_default();
+            if skipped.is_none()
+                && matches!(
+                    name,
+                    "p" | "r" | "sectPr" | "fldSimple" | "oMath" | "oMathPara"
+                )
+            {
+                self.last += 1;
+                out.push_str(&format!(r#" xml:{SOURCE_NAME}="{}""#, self.last));
+            }
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        out
     }
 }
 
@@ -406,6 +470,8 @@ struct Pending {
     shown: bool,
     /// The last such paragraph's `w:pPr`.
     properties: String,
+    /// Its number (`source_element`), or that of the last one before a table.
+    source: Option<u64>,
     /// Set by a paragraph, not by content carried over a table.
     paragraph: bool,
 }
@@ -486,17 +552,21 @@ impl Story {
             StoryEnd::Cell(next) => cell_end_properties(next.as_deref(), &pending.properties),
             StoryEnd::Note => pending.properties,
         };
-        push_paragraph(out, &properties, pending.content);
+        push_paragraph(out, &properties, pending.source, pending.content);
         self.wrote_paragraph(|| properties);
     }
 }
 
-fn push_paragraph(out: &mut String, properties: &str, content: Moved) {
+/// `source`: the source paragraph whose mark this one ends with.
+fn push_paragraph(out: &mut String, properties: &str, source: Option<u64>, content: Moved) {
+    let source = source.map_or(String::new(), |source| {
+        format!(r#" xml:{SOURCE_NAME}="{source}""#)
+    });
     let scope = vec![(Some("w".to_string()), W_NS.to_string())];
     let mut declarations = String::new();
     let content = content.into_children(&scope, Some(&mut declarations));
     out.push_str(&format!(
-        r#"<w:p xmlns:w="{W_NS}"{declarations}>{properties}{content}</w:p>"#
+        r#"<w:p{source} xmlns:w="{W_NS}"{declarations}>{properties}{content}</w:p>"#
     ));
 }
 
@@ -721,6 +791,7 @@ impl Source<'_> {
                 pending.shown |= is_shown(child);
             }
             pending.properties = self.properties(properties);
+            pending.source = source_element(node);
             pending.paragraph = true;
             if let Some(section) = properties.and_then(|properties| child_w(properties, "sectPr")) {
                 let mut own = String::new();
@@ -736,7 +807,12 @@ impl Source<'_> {
             .is_some_and(|styles| pending.shown && styles.break_before(properties));
         if breaks_page {
             let kept = properties_before_page_break(&self.properties(properties));
-            push_paragraph(out, &kept, std::mem::take(&mut pending.content));
+            push_paragraph(
+                out,
+                &kept,
+                pending.source,
+                std::mem::take(&mut pending.content),
+            );
             story.wrote_paragraph(|| kept);
         }
         if pending.content.is_empty() {
@@ -797,7 +873,7 @@ impl Source<'_> {
         if story.pending.shown {
             let pending = std::mem::take(&mut story.pending);
             let properties = properties_before_table(first_cell.as_deref().unwrap_or_default());
-            push_paragraph(out, &properties, pending.content);
+            push_paragraph(out, &properties, pending.source, pending.content);
             story.wrote_paragraph(|| properties);
         }
         story.pending.paragraph = false;
@@ -950,6 +1026,7 @@ fn properties_before_page_break(source: &str) -> String {
 /// builds. In the markup view it is the projector itself.
 pub(crate) struct BodyBlocks<R: BufRead> {
     pub(crate) projector: DocumentBodyProjector<R>,
+    names: Option<SourceNames>,
     resolved: Option<ResolvedBlocks>,
 }
 
@@ -972,6 +1049,7 @@ impl<R: BufRead> BodyBlocks<R> {
         };
         Self {
             projector,
+            names: None,
             resolved: page_break_styles.map(|styles| ResolvedBlocks {
                 story: Story {
                     page_break_styles: Some(styles.clone()),
@@ -991,16 +1069,35 @@ impl<R: BufRead> BodyBlocks<R> {
         self
     }
 
+    /// Number the source elements (`SourceNames`).
+    pub(crate) fn with_source_names(mut self) -> Self {
+        self.names = Some(SourceNames::of_part(0));
+        self
+    }
+
+    fn next_source_block(&mut self) -> Result<Option<ProjectedBodyBlock>, String> {
+        let mut block = self.projector.next_block()?;
+        if let (Some(names), Some(block)) = (&mut self.names, &mut block) {
+            let xml = std::str::from_utf8(&block.xml)
+                .map_err(|error| format!("projected block is not UTF-8: {error}"))?;
+            block.xml = names.name(xml).into_bytes();
+        }
+        Ok(block)
+    }
+
     pub(crate) fn next_block(&mut self) -> Result<Option<ProjectedBodyBlock>, String> {
-        let Some(resolved) = self.resolved.as_mut() else {
-            return self.projector.next_block();
-        };
+        if self.resolved.is_none() {
+            return self.next_source_block();
+        }
         loop {
+            let resolved = self.resolved.as_mut().expect("checked above");
             // The last block waits: the end of the body may add to it.
             if resolved.source_finished || resolved.ready.len() > 1 {
                 return Ok(resolved.ready.pop_front());
             }
-            match self.projector.next_block()? {
+            let block = self.next_source_block()?;
+            let resolved = self.resolved.as_mut().expect("checked above");
+            match block {
                 Some(block) => resolved.accept(block)?,
                 None => {
                     resolved.source_finished = true;
@@ -1196,6 +1293,8 @@ mod tests {
     struct Views {
         markup: Value,
         finished: Option<Value>,
+        /// What stands elsewhere in the markup view (`docx_model::origins`).
+        places: Value,
         /// The final view's blocks sent as references.
         unchanged: usize,
         markdown: String,
@@ -1242,7 +1341,27 @@ mod tests {
         let mut document = parse_final_view(&mut open_zip(bytes).unwrap()).unwrap();
         document.revisions = Vec::new();
         document.diagnostics = Vec::new();
-        serde_json::to_value(document).unwrap()
+        without_offsets(serde_json::to_value(document).unwrap())
+    }
+
+    /// A nested table's sequence is named by its offset in the text it was
+    /// read from, which is longer where the source elements have numbers.
+    fn without_offsets(mut value: Value) -> Value {
+        match &mut value {
+            Value::Object(fields) => {
+                fields.remove("logicalSequenceId");
+                for field in fields.values_mut() {
+                    *field = without_offsets(field.take());
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    *item = without_offsets(item.take());
+                }
+            }
+            _ => {}
+        }
+        value
     }
 
     fn views_with(body: &str, parts: &[(&str, &str, &str)], room: u64) -> Views {
@@ -1253,6 +1372,7 @@ mod tests {
             .unwrap();
         let (mut markup, mut finished) = (Vec::new(), Vec::new());
         let mut finished_document = None;
+        let mut places = Value::Null;
         let mut unchanged = 0;
         let markup = loop {
             let unit = match cursor.next_unit(&mut zip, room).unwrap() {
@@ -1273,6 +1393,7 @@ mod tests {
                     let mut document = unit["document"].clone();
                     document["body"] = std::mem::take(&mut finished).into();
                     finished_document = Some(document);
+                    places = unit["places"].clone();
                 }
                 "complete" => {
                     let mut document = unit["document"].clone();
@@ -1283,12 +1404,14 @@ mod tests {
             }
         };
         if let Some(finished) = &finished_document {
-            assert_eq!(*finished, parsed_again(bytes.clone()));
+            let finished = without_offsets(finished.clone());
+            assert_eq!(finished, parsed_again(bytes.clone()));
         }
         let markdown = crate::render_markdown_from_zip(&mut open_zip(bytes).unwrap()).unwrap();
         Views {
             markup,
             finished: finished_document,
+            places,
             unchanged,
             markdown,
         }
@@ -1723,7 +1846,7 @@ mod tests {
             gone("x").repeat(50),
             p(100, "", &run("b"))
         );
-        let out = final_view().story_part(xml.clone());
+        let out = final_view().story_part(xml.clone(), 1);
         assert!(out.len() < xml.len());
     }
 
@@ -1734,5 +1857,123 @@ mod tests {
             p(100, "", &run("b"))
         );
         assert_eq!(final_outline(&body), ["5.0: ab"]);
+    }
+
+    /// The places of the final view's body, one paragraph per line.
+    fn body_places(body: &str) -> Vec<String> {
+        let places = views(body).places;
+        let stories = places["stories"].as_array();
+        stories
+            .into_iter()
+            .flatten()
+            .filter(|story| story["story"] == "body")
+            .flat_map(|story| story["paragraphs"].as_array().unwrap())
+            .map(Value::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn the_places_of_the_final_view_are_where_its_content_was_authored() {
+        // The coalesced text belongs to both of its runs, and the next run is
+        // the one after them.
+        let hyphen = "<w:r><w:noBreakHyphen/><w:t>123</w:t></w:r>";
+        let body = [
+            p(0, DEL, &run("ABC")),
+            p(100, "", &(hyphen.to_string() + &run("next"))),
+        ]
+        .concat();
+        assert_eq!(
+            body_places(&body),
+            ["[[0],[1],[[0,0,[[0],0]],[0,3,[[1],0]]]]"]
+        );
+        // The first of two equal rows stays, and it is the first.
+        let row = |properties: &str| {
+            format!(
+                r#"<w:tr>{properties}<w:tc>{}</w:tc></w:tr>"#,
+                p(0, "", &run("Yes"))
+            )
+        };
+        let gone_row = row(r#"<w:trPr><w:del w:id="3" w:author="A"/></w:trPr>"#);
+        let table = |rows: &str| format!("<w:tbl><w:tblPr/><w:tblGrid/>{rows}</w:tbl>");
+        assert_eq!(
+            body_places(&table(&(row("") + &gone_row))),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            body_places(&table(&(gone_row + &row("")))),
+            ["[[0,0,0,0],[0,1,0,0],[[0,0,[[0,1,0,0],0]]]]"]
+        );
+        // The markup view drops a blank run before a break: no place for it.
+        let leading = format!(
+            r#"<w:r><w:tab/></w:r><w:del w:id="4" w:author="A"><w:r><w:br w:type="page"/></w:r></w:del>{}"#,
+            run("Name")
+        );
+        assert_eq!(
+            body_places(&p(100, "", &leading)),
+            ["[[0],[1],[[0,0,null],[1,0,[[1],0]]]]"]
+        );
+    }
+
+    #[test]
+    fn a_section_after_a_deleted_one_keeps_its_place() {
+        let section = r#"<w:sectPr><w:cols w:space="720"/></w:sectPr>"#;
+        let gone_section = format!(
+            r#"<w:p><w:pPr>{section}{DEL}</w:pPr>{}</w:p>"#,
+            deleted("b")
+        );
+        let kept = |text: &str| p(0, section, &run(text));
+        let end = p(0, "", &run("end")) + section;
+        let sections = |body: String| views(&body).places["sections"].to_string();
+        assert_eq!(
+            sections([kept("a"), gone_section.clone(), end.clone()].concat()),
+            "[]"
+        );
+        assert_eq!(
+            sections([kept("a"), gone_section, kept("c"), end].concat()),
+            "[[3,5]]"
+        );
+    }
+
+    #[test]
+    fn a_document_without_such_a_deletion_names_no_source() {
+        let bytes = package(&(p(0, "", &run("a")) + &p(0, "", &deleted("b"))), &[]);
+        let mut zip = open_zip(bytes).unwrap();
+        let mut cursor = DocxViewsCursor::start(&mut zip)
+            .map_err(|_| "start")
+            .unwrap();
+        let unit = cursor.next_unit(&mut zip, u64::MAX).unwrap();
+        let StreamedUnit::Unit(docx_model::StreamedDocumentUnit::Body { body }) = unit else {
+            panic!("a body unit");
+        };
+        assert!(matches!(&body[0], docx_model::BodyElement::Paragraph(p) if p.origin.is_none()));
+    }
+
+    #[test]
+    fn a_document_may_have_an_attribute_of_any_name() {
+        let name = super::SOURCE_NAME;
+        let own = format!(r#"<w:p {name}="7">"#);
+        let body = (p(0, DEL, &run("a")) + &p(0, "", &run("b"))).replace("<w:p>", &own);
+        assert!(body.contains(&own));
+        let mut zip = open_zip(package(&body, &[])).unwrap();
+        let mut cursor = DocxViewsCursor::start(&mut zip)
+            .map_err(|_| "start")
+            .unwrap();
+        cursor.next_unit(&mut zip, u64::MAX).unwrap();
+    }
+
+    #[test]
+    fn source_elements_are_numbered_by_name() {
+        let mut names = super::SourceNames::of_part(2);
+        let named = names.name(r#"<w:p a="<"/><!-- <w:p> --><w:pPr/><p><w:r>x</w:r></p>"#);
+        let first = 2u64 << 32;
+        assert_eq!(
+            named,
+            format!(
+                r#"<w:p xml:_source="{}" a="<"/><!-- <w:p> --><w:pPr/><p xml:_source="{}"><w:r xml:_source="{}">x</w:r></p>"#,
+                first + 1,
+                first + 2,
+                first + 3
+            )
+        );
     }
 }

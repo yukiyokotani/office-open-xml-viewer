@@ -221,35 +221,45 @@ pub struct CustomTextRectangle {
 
 impl CustomTextRectangle {
     /// Read `a:rect`. `None` when it is absent, lacks one of its four required
-    /// attributes (`CT_GeomRect`), or is the whole frame written with the
-    /// built-in edge guides (`l="l" t="t" r="r" b="b"`, PowerPoint's default
-    /// on nearly every custom geometry), so the common case keeps no guide
-    /// program.
+    /// attributes (`CT_GeomRect`), or is the whole frame, written with the
+    /// built-in edge guides (`l="l" t="t" r="r" b="b"`) or, as PowerPoint does
+    /// for freeforms, with `l="0" t="0" r="r" b="b"`. Nearly every custom
+    /// geometry has one of these, and a freeform lists a guide for each of its
+    /// points, so the guide program is kept only when an edge names one of its
+    /// guides.
     pub fn parse(cust_geom: roxmltree::Node<'_, '_>) -> Option<Self> {
         let rect = child(cust_geom, "rect")?;
-        let edge = |name: &str| rect.attribute(name).map(str::to_owned);
-        let edges = [edge("l")?, edge("t")?, edge("r")?, edge("b")?];
+        let edges = [
+            rect.attribute("l")?,
+            rect.attribute("t")?,
+            rect.attribute("r")?,
+            rect.attribute("b")?,
+        ];
         if edges == ["l", "t", "r", "b"] {
             return None;
         }
         // The same avLst-then-gdLst program as `guide_environment`, kept as text.
-        let mut guides = Vec::new();
-        for list_name in ["avLst", "gdLst"] {
-            let Some(list) = child(cust_geom, list_name) else {
-                continue;
-            };
-            for guide in list
-                .children()
+        let program = || {
+            ["avLst", "gdLst"]
+                .into_iter()
+                .filter_map(|list_name| child(cust_geom, list_name))
+                .flat_map(|list| list.children())
                 .filter(|node| node.is_element() && node.tag_name().name() == "gd")
-            {
-                if let (Some(name), Some(formula)) =
-                    (guide.attribute("name"), guide.attribute("fmla"))
-                {
-                    guides.push((name.to_owned(), formula.to_owned()));
-                }
-            }
-        }
-        Some(Self { guides, edges })
+                .filter_map(|guide| Some((guide.attribute("name")?, guide.attribute("fmla")?)))
+        };
+        let guides = if program().any(|(name, _)| edges.contains(&name)) {
+            program()
+                .map(|(name, formula)| (name.to_owned(), formula.to_owned()))
+                .collect()
+        } else if edges == ["0", "0", "r", "b"] {
+            return None;
+        } else {
+            Vec::new()
+        };
+        Some(Self {
+            guides,
+            edges: edges.map(str::to_owned),
+        })
     }
 
     /// `[left, top, right, bottom]` as fractions of a `width` x `height`
@@ -450,6 +460,30 @@ mod tests {
     }
 
     #[test]
+    fn text_rect_keeps_guides_only_for_edges_that_name_one() {
+        let rect = |guide: &str, rect: &str| {
+            let xml = format!(
+                r#"<a:custGeom xmlns:a="urn:a">
+              <a:gdLst><a:gd name="x0" fmla="*/ w 1 4"/><a:gd name="{guide}" fmla="+- x0 0 0"/></a:gdLst>
+              {rect}
+            </a:custGeom>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            super::CustomTextRectangle::parse(doc.root_element())
+        };
+        let built_in = rect("x1", r#"<a:rect l="0" t="0" r="hc" b="b"/>"#).unwrap();
+        assert!(built_in.guides.is_empty());
+        assert_eq!(built_in.resolve(400.0, 200.0), Some([0.0, 0.0, 0.5, 1.0]));
+        // An edge guide may use the guides before it, so all of them stay.
+        let guided = rect("x1", r#"<a:rect l="x1" t="0" r="r" b="b"/>"#).unwrap();
+        assert_eq!(guided.guides.len(), 2);
+        assert_eq!(guided.resolve(400.0, 200.0), Some([0.25, 0.0, 1.0, 1.0]));
+        // A guide that takes the name of an edge still wins over the edge.
+        let renamed = rect("r", r#"<a:rect l="0" t="0" r="r" b="b"/>"#).unwrap();
+        assert_eq!(renamed.resolve(400.0, 200.0), Some([0.0, 0.0, 0.25, 1.0]));
+    }
+
+    #[test]
     fn text_rect_resolves_guides_against_the_drawn_extent() {
         let rect = |rect: &str| {
             let xml = format!(
@@ -473,6 +507,7 @@ mod tests {
         assert_eq!(literal.resolve(400.0, 100.0), Some([0.0, 0.0, 0.5, 1.0]));
         assert_eq!(literal.resolve(200.0, 100.0), None);
         assert_eq!(rect(r#"<a:rect l="l" t="t" r="r" b="b"/>"#), None);
+        assert_eq!(rect(r#"<a:rect l="0" t="0" r="r" b="b"/>"#), None);
         assert_eq!(rect(""), None);
     }
 }

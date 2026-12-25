@@ -12,6 +12,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 pub mod markdown;
+pub mod origins;
 #[cfg(feature = "owned-source-cursor")]
 pub mod owned_cursor;
 pub mod paragraph_breaks;
@@ -268,6 +269,8 @@ pub enum StreamedDocumentUnit {
     /// The final view's document, after its body blocks.
     FinalViewComplete {
         document: Box<Document>,
+        #[serde(skip_serializing_if = "origins::FinalViewPlaces::is_empty")]
+        places: origins::FinalViewPlaces,
     },
     Complete {
         document: Box<Document>,
@@ -320,6 +323,9 @@ pub struct NoteShapeGroupWire {
         default
     )]
     pub run_revisions: Vec<Option<RunRevision>>,
+    /// Where each run was authored (`origins`), in a part that names it.
+    #[serde(skip)]
+    pub origins: Option<Vec<Option<origins::SourcePart>>>,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
@@ -1167,6 +1173,9 @@ pub struct SectionNoteNumberingWire {
 #[serde(rename_all = "camelCase")]
 pub struct SectionPlacementWire {
     pub section_id: String,
+    /// The source element of a section break, for `origins`; 0 without a name.
+    #[serde(skip)]
+    pub origin: u64,
     /// §17.6.1 `<w:bidi>` controls section-level presentation, including
     /// newspaper-column population order, without changing paragraph bidi.
     pub section_bidi: bool,
@@ -1426,6 +1435,10 @@ pub enum TextBoxBlockWire {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DocParagraph {
+    /// Where the paragraph and its runs were authored (`origins`); set only in
+    /// a story with a deletion that gives the final view other blocks.
+    #[serde(skip)]
+    pub origin: Option<Box<origins::ParagraphOrigin>>,
     /// [MS-DOCX] §2.6.2.3 `w14:paraId` — source paragraph identifier, unique
     /// within its document part. Preserved verbatim for stable external
     /// addressing; absent for documents that do not author the extension.

@@ -174,7 +174,7 @@ function runs(result: DocumentLayout, pageIndex = 0): readonly Box[] {
     text: run.placement.text,
     x: run.placement.bounds.xPt + run.pointToPage.e,
     y: run.placement.bounds.yPt + run.pointToPage.f,
-    path: run.source.path,
+    path: run.source!.path,
   }));
 }
 

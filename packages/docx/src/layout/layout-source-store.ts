@@ -104,7 +104,10 @@ export interface LayoutBlockRepository {
   /** Registered reserved separator roots; never numbered notes. */
   readonly reservedNoteRoots: readonly SourceRef[];
   readonly sources: readonly SourceRef[];
+  /** The block at `source`, which has to be there. */
   resolve(source: SourceRef): LayoutFlowBlock;
+  /** The block at `source`, if it is one: a marker between blocks is not. */
+  find(source: SourceRef): LayoutFlowBlock | undefined;
   storyRoot(source: SourceRef): readonly LayoutStoryBlock[];
 }
 
@@ -837,6 +840,7 @@ export function createLayoutBlockRepository(
       if (!block) throw new Error(`Unknown block source: ${sourceKey(source)}`);
       return block;
     },
+    find: (source: SourceRef) => blocks.get(sourceKey(source)),
     storyRoot,
   });
 }

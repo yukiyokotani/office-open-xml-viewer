@@ -4,6 +4,7 @@
 //! streaming it from an OOXML package) share this implementation of the DOCX
 //! archive's document-cursor wire contract. The OOXML parser does not enable it.
 
+use crate::origins::{hash_origins, FinalViewPlaces, OriginIndex};
 use crate::{BodyElement, Document, StreamedDocumentUnit};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
@@ -40,8 +41,9 @@ struct Active {
 /// The view without markup where tracked deletions give it blocks of its own.
 struct FinalView {
     blocks: std::vec::IntoIter<FinalBlocks>,
-    /// Without its body; taken when it is sent.
-    document: Option<Document>,
+    /// Without its body, and what stands elsewhere in the markup view; taken
+    /// when they are sent.
+    terminal: Option<(Document, FinalViewPlaces)>,
 }
 
 enum FinalBlocks {
@@ -54,9 +56,15 @@ enum FinalBlocks {
 }
 
 impl FinalView {
-    /// Pairs the blocks of `document` with equal ones of `markup`, so that a
-    /// block both views show is sent and retained once.
-    fn new(mut document: Document, markup: &[BodyElement]) -> Self {
+    /// Pairs the blocks of `document` with equal ones of `markup` that were
+    /// authored at the same place, so that a block both views show is sent and
+    /// retained once.
+    fn new(mut document: Document, markup_document: &Document) -> Self {
+        let markup = &markup_document.body;
+        let mut origins = OriginIndex::default();
+        origins.read_body(markup, 0);
+        origins.read_document(markup_document);
+        let mut places = FinalViewPlaces::default();
         let mut known: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
         for (index, block) in markup.iter().enumerate() {
             if let Some(digest) = digest(block) {
@@ -64,16 +72,19 @@ impl FinalView {
             }
         }
         let mut blocks = Vec::new();
-        // Of several equal blocks the one that continues the run, or the
-        // nearest one after it, keeps the runs long.
+        // Of several equal breaks, which have no place of their own, the one
+        // that continues the run, or the nearest one after it, keeps the runs
+        // long.
         let mut next = 0;
-        for block in std::mem::take(&mut document.body) {
+        let body = std::mem::take(&mut document.body);
+        for (at, block) in body.into_iter().enumerate() {
             let equal = digest(&block).and_then(|digest| known.get(&digest));
             let index = equal.and_then(|equal| {
                 let after = equal.partition_point(|index| *index < next);
                 equal.get(after).or(equal.last()).copied()
             });
             let Some(index) = index else {
+                origins.locate_body(std::slice::from_ref(&block), at, &mut places);
                 blocks.push(FinalBlocks::Own(block));
                 continue;
             };
@@ -92,9 +103,10 @@ impl FinalView {
         // reports them.
         document.revisions = Vec::new();
         document.diagnostics = Vec::new();
+        origins.locate_document(&document, &mut places);
         Self {
             blocks: blocks.into_iter(),
-            document: Some(document),
+            terminal: Some((document, places)),
         }
     }
 
@@ -106,21 +118,27 @@ impl FinalView {
             Some(FinalBlocks::Unchanged { start, count }) => {
                 StreamedDocumentUnit::FinalViewUnchanged { start, count }
             }
-            None => StreamedDocumentUnit::FinalViewComplete {
-                document: Box::new(self.document.take()?),
-            },
+            None => {
+                let (document, places) = self.terminal.take()?;
+                StreamedDocumentUnit::FinalViewComplete {
+                    document: Box::new(document),
+                    places,
+                }
+            }
         })
     }
 }
 
-/// Length and hash of a block's JSON, which is all a receiver sees of it. The
-/// block is serialized to a buffer, through the crate's one serializer: a
+/// Length and hash of a block's JSON, which is all a receiver sees of it, and
+/// of its place. The block is serialized to a buffer, through the crate's one
+/// serializer: a
 /// writer of its own would compile the serialization of the whole model again
 /// (`ooxml_common::json_measurement`).
 fn digest(block: &BodyElement) -> Option<(u64, u64)> {
     let bytes = serialize_json(block).ok()?;
     let mut hash = DefaultHasher::new();
     hash.write(&bytes);
+    hash_origins(block, &mut hash);
     Some((bytes.len() as u64, hash.finish()))
 }
 
@@ -212,11 +230,11 @@ impl OwnedDocumentCursor {
             return Err("document cursor cannot be reopened".into());
         }
         let mut document = self.pending.take().ok_or("document model is unavailable")?;
-        let body = std::mem::take(&mut document.body);
         let final_view = self
             .pending_final_view
             .take()
-            .map(|view| FinalView::new(view, &body));
+            .map(|view| FinalView::new(view, &document));
+        let body = std::mem::take(&mut document.body);
         self.active = Some(Active {
             operation_id,
             generation,
