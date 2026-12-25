@@ -493,6 +493,20 @@ it('opens a row whose notes exceed a page of narrow columns', () => {
   expect(pages(render(document)).flatMap(({ notes }) => notes).join('')).toBe('M01M02M03N01N02N03N04');
 });
 
+// The row and its notes are higher than any page, below a line in the first
+// of three columns: the next column gains it nothing, an empty page takes it.
+it('opens a row in the first of several columns whose notes exceed the page', () => {
+  const row = keptTable(['x']) as unknown as { rows: { cells: { content: DocParagraph[] }[] }[] };
+  row.rows[0]!.cells[0]!.content = [paragraph(lines('c', 5), [['1', '2']])];
+  const note = (label: string) => [paragraph(lines(label, 12), [], { widowControl: true })];
+  const document = withExactSeparator(model([paragraph(['b', 'b', 'b']), row as unknown as DocParagraph], [note('M'), note('N')]), 10);
+  Object.assign(document.section, {
+    pageHeight: 120, pageWidth: 590, columns: { count: 3, spacePt: 15, equalWidth: true, sep: false, cols: [] },
+  });
+  Object.assign(document, { settings: { compatibilityMode: 14 } });
+  expect(pages(render(document)).flatMap(({ notes }) => notes).join('')).toBe([...lines('M', 12), ...lines('N', 12)].join(''));
+});
+
 // A table wider than its column lies over the next column, on its notes too:
 // two columns of 136.5pt, tables of 250pt, notes that nearly fill a column.
 it.each<{ name: string; build: (tools: {
