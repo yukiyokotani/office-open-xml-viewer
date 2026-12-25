@@ -1170,7 +1170,7 @@ export const WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS = defineCompatibilityRule({
 });
 
 /** Whether a section of this start type begins on a new page (§17.18.77). */
-function startsOnNewPage(startType: string): boolean {
+export function startsOnNewPage(startType: string): boolean {
   return startType === 'nextPage' || startType === 'oddPage' || startType === 'evenPage';
 }
 

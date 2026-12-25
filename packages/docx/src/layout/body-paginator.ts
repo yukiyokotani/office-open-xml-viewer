@@ -173,6 +173,7 @@ import {
   wordPerColumnFootnoteBandsApply,
   wordContinuousSectionMayShareFootnotePage,
   wordPageSectionDrainsFootnoteTails,
+  startsOnNewPage,
 } from './body-pagination-compatibility.js';
 import {
   wordContinuousSectionRestartDisplayNumber,
