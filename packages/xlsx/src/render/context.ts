@@ -5,7 +5,7 @@ import type {
   ChartThreeDRenderer, ChartRegionMapRenderer, SparklineModel,
 } from '@silurus/ooxml-core';
 import type { NumberCellFont } from './cell-text.js';
-import type { CfContext } from '../conditional-format.js';
+import type { CfResult } from '../conditional-format.js';
 import type { GridAxisGeometry } from '../internal/grid-axis-geometry.js';
 
 interface TextRunBuffer {
@@ -22,7 +22,8 @@ export interface RenderContext {
   cellMap: Map<string, Cell>;
   mergeAnchorMap: Map<string, { totalW: number; totalH: number; right: number; bottom: number }>;
   mergeSkipSet: Set<string>;
-  cfContext: CfContext;
+  /** The conditional format of a cell, evaluated once per paint. */
+  cfOf: (row: number, col: number) => CfResult;
   colWidths: number[];
   rowHeights: number[];
   colAxis: GridAxisGeometry;

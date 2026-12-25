@@ -45,7 +45,7 @@ import {
 } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { isSymbolFontFamily } from '@silurus/ooxml-core';
-import { beginCfPass, type CfContext, compileCf, evaluateCf, textRules } from './conditional-format.js';
+import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import { cellBaseRtl, resolveCellBidi } from './bidi-line.js';
 import { formatA1, parseA1 } from './a1.js';
 import {
@@ -729,7 +729,7 @@ function renderQuadrant(
 ): void {
   if (clipW <= 0 || clipH <= 0) return;
 
-  const { styles, cellMap, mergeAnchorMap, mergeSkipSet, cfContext, cs, dpr } = rc;
+  const { styles, cellMap, mergeAnchorMap, mergeSkipSet, cfOf, cs, dpr } = rc;
   // One numFmt index, built at the first formatted cell, for the rest of
   // this pass (`styles` is library-owned parsed data; see indexStyleNumFmts).
   let numFmtIndex: StyleNumFmtIndex | undefined;
@@ -801,20 +801,19 @@ function renderQuadrant(
   const borderTasks: Array<() => void> = [];
 
   /** The stronger of a cell's edge and the edge its neighbour above or to the
-   *  left has there. A conditional format may have replaced or cleared the
-   *  neighbour's edge; it is evaluated only where that edge would win. */
+   *  left has there. A conditional format may have added, replaced or cleared
+   *  the neighbour's edge; a hidden neighbour shows none that it gives. */
   const sharedEdge = (
     own: BorderEdge | null | undefined, row: number, col: number, side: 'bottom' | 'right',
   ): BorderEdge | null => {
     const neighbour = cellMap.get(`${row}:${col}`);
-    const facing = neighbour
+    const over = cfOf(row, col).border?.[side];
+    const shown = over?.style && (over.style === 'none'
+      || (side === 'bottom' ? rc.rowAxis.sizeOf(row) : rc.colAxis.sizeOf(col)) > 0);
+    const facing = shown ? over : neighbour
       ? resolveXf(styles, effectiveCellStyleIndex(rc.worksheet, neighbour, col)).border[side]
       : null;
-    if (!facing?.style) return own ?? null;
-    const stronger = pickStrongerEdge(own, facing);
-    if (stronger !== facing) return stronger;
-    const over = evaluateCf(neighbour, row, col, cfContext, styles.dxfs ?? []).border?.[side];
-    return over?.style ? pickStrongerEdge(own, over) : stronger;
+    return facing?.style ? pickStrongerEdge(own, facing) : own ?? null;
   };
 
   // Pre-pass: merge cells whose anchor lies outside this viewport quadrant but whose
@@ -851,7 +850,7 @@ function renderQuadrant(
     const { font, fill, border, xf } = resolveXf(
       styles, effectiveCellStyleIndex(rc.worksheet, cell, aCol),
     );
-    const cf = evaluateCf(cell, aRow, aCol, cfContext, styles.dxfs ?? []);
+    const cf = cfOf(aRow, aCol);
     const effectiveFill = cf.fill ?? fill;
     // Same layers as the main path's merged anchor: the Table / PivotTable
     // style fill under the cell's own fill, and its font beneath CF.
@@ -1134,7 +1133,7 @@ function renderQuadrant(
       const cell = cellMap.get(key);
       const styleIndex = effectiveCellStyleIndex(rc.worksheet, cell, colIndex);
       const { font, fill, border, xf } = resolveXf(styles, styleIndex);
-      const cf = evaluateCf(cell, rowIndex, colIndex, cfContext, styles.dxfs ?? []);
+      const cf = cfOf(rowIndex, colIndex);
       const effectiveFill = cf.fill ?? fill;
       // Background fill (base or CF override). ECMA-376 §18.8.22 ST_PatternType.
       // - solid/gray*: blend fgColor with bgColor at the pattern's fg coverage.
@@ -2354,7 +2353,7 @@ function virtualizedTextOverflowOverscan(
   styles: Styles,
   cellMap: Map<string, Cell>,
   nonEmptyColsByRow: Map<number, readonly number[]>,
-  cfContext: CfContext,
+  cfOf: RenderContext['cfOf'],
   structuredStyleMap: Map<string, StructuredCellFormat>,
   mergeAnchorMap: Map<string, { totalW: number; totalH: number; right: number; bottom: number }>,
   colAxis: GridAxisGeometry,
@@ -2387,7 +2386,7 @@ function virtualizedTextOverflowOverscan(
     // Resolve the style exactly as paint does (a cell without its own `s`
     // inherits the column style, §18.3.1.13).
     const { font, xf } = resolveXf(styles, effectiveCellStyleIndex(worksheet, cell, col));
-    const cf = evaluateCf(cell, row, col, cfContext, styles.dxfs ?? []);
+    const cf = cfOf(row, col);
     const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), regionalFormat);
     // Only a value of one line spills (unwrappedLineText), as paint draws it.
     const text = unwrappedLineText(formatted.text);
@@ -2604,6 +2603,15 @@ export function renderViewport(
     nonEmptyColsByRow,
   } = getSheetRenderCache(worksheet, styles);
   beginCfPass(cfContext);
+  // A cell is asked for its format as itself, as the neighbour of an edge, as
+  // the source of spilling text and in each pane it reaches.
+  const cfResults = new Map<string, CfResult>();
+  const cfOf = (row: number, col: number): CfResult => {
+    const key = `${row}:${col}`;
+    let result = cfResults.get(key);
+    if (!result) cfResults.set(key, result = evaluateCf(cellMap.get(key), row, col, cfContext, styles.dxfs ?? []));
+    return result;
+  };
 
   // Merge anchor sizes are cellScale-scaled, so they stay per-frame.
   const mergeAnchorMap = new Map<string, { totalW: number; totalH: number; right: number; bottom: number }>();
@@ -2637,7 +2645,7 @@ export function renderViewport(
     styles,
     cellMap,
     nonEmptyColsByRow,
-    cfContext,
+    cfOf,
     structuredStyleMap,
     mergeAnchorMap,
     colAxis,
@@ -2657,7 +2665,7 @@ export function renderViewport(
       styles,
       cellMap,
       nonEmptyColsByRow,
-      cfContext,
+      cfOf,
       structuredStyleMap,
       mergeAnchorMap,
       colAxis,
@@ -2686,7 +2694,7 @@ export function renderViewport(
 
   const rc: RenderContext = {
     regionalFormat,
-    worksheet, styles, cellMap, mergeAnchorMap, mergeSkipSet, cfContext,
+    worksheet, styles, cellMap, mergeAnchorMap, mergeSkipSet, cfOf,
     colWidths: renderScrollColWidths,
     rowHeights: scrollRowHeights,
     colAxis,
