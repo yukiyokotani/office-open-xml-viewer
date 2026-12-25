@@ -11,9 +11,13 @@ import { p, r } from '../lib/wml.mjs';
 //   A. Equations (page 1): one behind a centred tab with its number behind a
 //      right tab; m:brk (ECMA-376 §22.1.2.15) in a paragraph with and without
 //      room for the whole equation; the overline of m:acc beside that of m:bar.
-//   B. The empty paragraph that ends a section before a nextPage section and
-//      has no line left: B1 above a footnote, B2 with borders. No page of its
-//      own follows B1. The borders of B2 have no measurement behind them.
+//   B. B1 the footnote separator: word/settings.xml does not list it in
+//      w:footnotePr (§17.11.9), on purpose. Word then ignores its story in
+//      footnotes.xml and prints one single line of the Normal font, 12.26 pt
+//      and not the exact 12 pt of docDefaults, so the last of 58 lines above
+//      a note of one line opens page 3. B2 the empty paragraph with borders
+//      that ends a section before a nextPage section has no line left on a
+//      full page; it takes no page of its own.
 //   C. Two lines of space before (§17.3.1.33) at the top of a page or column:
 //      C1 nextPage section: kept. C2 automatic page break: dropped. C3 behind a
 //      page break of its own paragraph: dropped. C4 automatic column break in
@@ -23,7 +27,7 @@ import { p, r } from '../lib/wml.mjs';
 //      break, whose mark takes line 1 of the column (docx-059): kept. C7
 //      nextPage section, one line of space after above it: one line is left.
 //   D. Footnotes. D1 two references on one line, notes of 5 and 3 lines, room
-//      for 3 lines: the second note cannot start, so the line moves. D2 a note
+//      for 2 lines: the second note cannot start, so the line moves. D2 a note
 //      of 62 lines and one of 2 on one line at a page top: the first fills the
 //      page and ends on the next one, the second follows it there. The long
 //      note has a PAGE field in its first and last line. D3 the last line that
@@ -60,17 +64,17 @@ const equations = [
   { kind: 'p', lineAuto: true, runs: [oMathPara([[accent('x'), m(SP), bar('x'), m(SP), accent('x+y'), m(SP), bar('x+y')]], 'left')] },
 ];
 
-// B. A note of one line and its separator take two lines.
+// B. A note of one line and its separator take a little more than two lines.
 const BORDERS = `<w:pBdr>${['top', 'bottom'].map((n) => `<w:${n} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`).join('')}</w:pBdr>`;
 const marks = [
-  raw(p('', run('B1. A full page with a footnote; an empty paragraph ends the section', '<w:b/>') + noteRef(1)) + filler(2, LINES - 2)),
+  raw(p('', run('B1. The unlisted footnote separator is higher than 12 pt: line 58 opens page 3', '<w:b/>') + noteRef(1)) + filler(2, LINES - 2)),
   { kind: 'p', lines: [''] },
   nextPage(),
   raw(label('B2. A full page; an empty paragraph with borders ends the section') + filler(2, LINES)),
   { kind: 'p', lines: [''], pBdr: BORDERS },
 ];
 
-// C. The columns of page 6 start below the five lines above them.
+// C. The columns of page 7 start below the five lines above them.
 const COLUMNS_TOP = 6;
 const spaces = [
   nextPage(),
@@ -94,13 +98,15 @@ const spaces = [
   raw(line('C7. Opens a nextPage section, two lines before, one line after above it: stands on line 2', space({ before: 2 }))),
 ];
 
-// D. `D1_LINE` leaves the separator and three lines below it.
+// D. `D1_LINE` leaves the separator and two lines below it. A separator takes
+// two of the body's lines, as it is a little higher than one.
+const SEPARATOR = 2;
 const D1_LINE = LINES - 4;
 const LONG = 62;
 const SHORT = 2;
-// Page 9 holds one line, the separator and the head of the long note.
-const TAIL = LONG - (LINES - 2);
-const D3_LINE = LINES - 1 - TAIL - SHORT;
+// Page 10 holds one line, the separator and the head of the long note.
+const TAIL = LONG - (LINES - 1 - SEPARATOR);
+const D3_LINE = LINES - SEPARATOR - TAIL - SHORT;
 const notes = [
   raw(label('D1. Two references on one line; the second note cannot start on this page')
     + filler(4, D1_LINE - 1)
@@ -138,9 +144,9 @@ export default {
       id: 'docx-180',
       title: 'Page ends, spacing, notes',
       verify: [
-        'Verify: 11 pages, none empty. Each label C names',
-        'the line it stands on. The line of D1 is on page 8',
-        'with both notes, that of D3 on page 11.',
+        'Verify: 12 pages, none empty; page 3 has line 58 alone.',
+        'Each label C names the line it stands on. The line of',
+        'D1 is on page 9 with both notes, that of D3 on page 12.',
       ],
     }),
     ...equations,
