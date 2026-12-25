@@ -123,17 +123,41 @@ function resolveChartTitleLines(
 const OFFICE_TITLE_PT = { top: 7.6, band: 9 } as const;
 const OFFICE_TITLE_WIDTH_FRAC = 0.8;
 
-/** Title band of the classic 2-D families, see {@link OFFICE_TITLE_PT}. ChartEx,
- *  surface and 3-D charts are unmeasured and keep the bands of layout.ts. */
+/** Title of a ChartEx chart, in pt, like {@link OFFICE_TITLE_PT}. Measured in PDFs
+ *  of Word, PowerPoint and Excel: 8 to 18.6 pt text in four fonts, charts 213 to
+ *  828 pt wide and 108 to 427 pt high, all kinds, with and without a top legend.
+ *  Nothing depends on the size of the chart. The first line starts 4.5 (8 pt) to
+ *  6.3 pt (18.6 pt) below the edge, the plot 3 to 4 pt below the last line. */
+const CHART_EX_TITLE_PT = { top: 5, band: 8 } as const;
+
+/** Title band of the classic 2-D families, see {@link OFFICE_TITLE_PT}. Surface
+ *  and 3-D charts keep the bands of layout.ts. */
 export function officeTitleBand(
   ctx: CanvasRenderingContext2D, chart: ChartModel, w: number, h: number, ptToPx: number,
+): MeasuredTitleBand {
+  return lineBoxTitleBand(ctx, chart, w * OFFICE_TITLE_WIDTH_FRAC, h, ptToPx, OFFICE_TITLE_PT);
+}
+
+/** Title band of ChartEx charts, see {@link CHART_EX_TITLE_PT}. A plain title
+ *  breaks only where its text does; the PDFs have no title that needs more. */
+export function chartExTitleBand(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, w: number, h: number, ptToPx: number,
+): MeasuredTitleBand {
+  return lineBoxTitleBand(
+    ctx, chart, chart.titleRichRuns?.length ? w : Infinity, h, ptToPx, CHART_EX_TITLE_PT,
+  );
+}
+
+function lineBoxTitleBand(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, maxWidth: number, h: number, ptToPx: number,
+  pt: { top: number; band: number },
 ): MeasuredTitleBand {
   if (!chart.title && !chart.titlePresent) return { fontPx: 0, topPad: 0, bottomPad: 0, bandH: 0 };
   const fontPx = chartTitleFontPx(chart, h, ptToPx);
   ctx.save();
   // Bold is the default of a plain title, see drawChartTitle.
   if (!chart.titleRichRuns?.length) chart = { ...chart, titleFontBold: chart.titleFontBold ?? true };
-  const lines = resolveChartTitleLines(ctx, chart, Math.max(1, w * OFFICE_TITLE_WIDTH_FRAC), fontPx);
+  const lines = resolveChartTitleLines(ctx, chart, Math.max(1, maxWidth), fontPx);
   const empty = chartTitleRunFont(chart, { text: '' }, fontPx);
   let textH = 0;
   for (const line of lines) {
@@ -150,8 +174,8 @@ export function officeTitleBand(
     textH += line.height;
   }
   ctx.restore();
-  const topPad = OFFICE_TITLE_PT.top * ptToPx;
-  const bandH = OFFICE_TITLE_PT.band * ptToPx + textH;
+  const topPad = pt.top * ptToPx;
+  const bandH = pt.band * ptToPx + textH;
   return { fontPx, topPad, bottomPad: bandH - topPad - textH, bandH, lines };
 }
 

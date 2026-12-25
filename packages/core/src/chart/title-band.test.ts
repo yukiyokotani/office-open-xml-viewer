@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartModel, ChartTextRun } from '../types/chart';
+import { renderChartExChart } from './chart-ex-renderer.js';
 import { renderChart } from './renderer.js';
-import { officeTitleBand } from './shared/title.js';
+import { measuredLegendReserve } from './shared/legend.js';
+import { chartExTitleBand, officeTitleBand } from './shared/title.js';
 
 interface TitleCall { text: string; x: number; y: number }
 
@@ -58,7 +60,7 @@ const runs = (...parts: Partial<ChartTextRun>[]) => ({
 });
 const draw = (over: Partial<ChartModel>, w = 480, h = 300) => {
   const rec = recorder();
-  renderChart(rec.ctx, model(over), { x: 0, y: 0, w, h }, 1);
+  renderChart(rec.ctx, model(over), { x: 0, y: 0, w, h }, 1, undefined, undefined, undefined, undefined, { render: renderChartExChart });
   return { ...rec, plotTop: Math.min(...rec.lines) };
 };
 
@@ -129,5 +131,53 @@ describe('title of a classic 2-D chart', () => {
     expect(officeTitleBand(recorder().ctx, model({ title: null }), 300, 200, 1).bandH).toBe(0);
     expect(officeTitleBand(recorder().ctx, model({ title: '', titlePresent: true }), 300, 200, 1).bandH)
       .toBeCloseTo(9 + 14 * 1.1, 9);
+  });
+});
+
+describe('title of a ChartEx chart', () => {
+  const chartEx: Array<[string, Partial<ChartModel>]> = [
+    ['waterfall', { subtotalIndices: [] }],
+    ['clusteredColumn', {}],
+    ['funnel', {}],
+    ['boxWhisker', { chartexBox: {
+      categories: ['A'],
+      series: [{ name: 'S', valuesByCategory: [[1, 2, 3, 4, 5]], quartileMethod: 'inclusive', meanLine: false, meanMarker: false, showOutliers: false, showNonoutliers: false }],
+    } }],
+    ['treemap', { chartexTreemap: { rows: [{ path: ['A'], size: 1 }], parentLabelLayout: 'none' } as unknown as ChartModel['chartexTreemap'] }],
+    ['sunburst', { chartexSunburst: { rows: [{ path: ['A'], size: 1 }] } as unknown as ChartModel['chartexSunburst'] }],
+    ['paretoLine', {}],
+  ];
+
+  it.each(chartEx)('starts 5 pt below the edge of a %s chart of any height', (chartType, over) => {
+    for (const h of [200, 400]) {
+      for (const size of [900, 1800]) {
+        const { texts } = draw({ chartType, titleFontSizeHpt: size, ...over } as Partial<ChartModel>, 480, h);
+        expect(texts.find(call => call.text === 'Title')?.y).toBeCloseTo(5 + size / 100 * 0.9, 9);
+      }
+    }
+  });
+
+  it('takes 8 pt and its lines, and breaks a plain title only where its text does', () => {
+    const band = (over: Partial<ChartModel>, h = 300) =>
+      chartExTitleBand(recorder().ctx, model({ chartType: 'waterfall', ...over }), 60, h, 1);
+    expect(band({}).bandH).toBeCloseTo(8 + 14 * 1.1, 9);
+    expect(band({}, 100).bandH).toBe(band({}).bandH);
+    expect(band({ title: 'aaaa bbbb cccc' }).lines).toHaveLength(1);
+    expect(band({ title: 'aaaa\nbbbb' }).bandH).toBeCloseTo(8 + 2 * 14 * 1.1, 9);
+    expect(band(runs({ text: 'aaaa bbbb' })).lines).toHaveLength(2);
+    expect(band({ title: null }).bandH).toBe(0);
+  });
+
+  it('has its top legend line 6.5 pt below the title band in a band of 17 pt and the line', () => {
+    const chart = model({ chartType: 'waterfall', showLegend: true, legendPos: 't', legendFontSizeHpt: 900 });
+    const leg = measuredLegendReserve(recorder().ctx, chart, 480, 300, 1)!;
+    expect(leg.reserveH).toBeCloseTo(17 + 9 * 1.1, 9);
+    // The row is centred in the box; so is the line.
+    expect(leg.boxTop! + leg.boxH! / 2).toBeCloseTo(6.5 + 9 * 1.1 / 2, 9);
+    expect(leg.rowCount).toBe(1);
+    // A low chart keeps the cap, and the row stays inside the band.
+    const low = measuredLegendReserve(recorder().ctx, chart, 480, 70, 1)!;
+    expect(low.reserveH).toBeCloseTo(21, 9);
+    expect(low.boxTop! + low.boxH!).toBeLessThanOrEqual(low.reserveH);
   });
 });

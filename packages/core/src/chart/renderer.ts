@@ -70,7 +70,7 @@ export { legendEntryColor } from './shared/legend.js';
 export { drawAxisTitles } from './shared/axis.js';
 export { measuredLegendReserve, drawLegendForLayout } from './shared/legend.js';
 export { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, axisLabelPx, wrapMeasuredText } from './shared/axis.js';
-export { measuredCartesianTitleBand, drawChartTitleForLayout } from './shared/title.js';
+export { chartExTitleBand, drawChartTitleForLayout } from './shared/title.js';
 export { drawMarker } from './shared/markers.js';
 export { richDataLabelOptions, drawBoundedDataLabelText, chartLabelPaintWorkCount } from './shared/data-labels.js';
 export { chartExStyleColor, chartExDataPointFill, chartExMarkerPaint, chartExDataPointPaint, chartExFillStyle, paintClassicDataPointPath, paintClassicDataPointRect, resolveChartExSeriesLineStyle, applyResolvedChartExLineStyle, applyChartExSeriesLineStyle, chartExLegendSeries } from './shared/chartex-style.js';

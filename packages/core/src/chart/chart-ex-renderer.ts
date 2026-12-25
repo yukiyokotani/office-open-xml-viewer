@@ -100,7 +100,7 @@ import {
   drawValMajorGridlines,
   formatPrimaryValueAxisTick,
   indexPointOverrides,
-  measuredCartesianTitleBand,
+  chartExTitleBand,
   measuredLegendReserve,
   planValueAxis,
   paintClassicDataPointPath,
@@ -433,7 +433,7 @@ function renderWaterfallChart(
     && chart.valAxisTickLabelPos !== 'none'
     && !suppressImplicitValueTickLabels;
 
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  const titleBand = chartExTitleBand(ctx, chart, w, h, ptToPx);
   const axBands = chartAxisTitleBands(chart, w, h, ptToPx);
   const valFontPx = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
   const catFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
@@ -548,7 +548,7 @@ function renderWaterfallChart(
     pad,
     honorPlotAreaManualLayout: true,
   });
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, frame.title.fontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
   const { px0, py0, pw, ph } = frame.plotRect;
   // Authored label lines can exhaust the frame; draw nothing into a
   // non-positive plot, as the classic families do.
@@ -826,7 +826,7 @@ function renderWaterfallChart(
 
   drawLegendForLayout(
     ctx, legendChart, leg, x, y, w, h, px0, py0, pw, ph,
-    titleBand.bandH + 2, ptToPx,
+    titleBand.bandH, ptToPx,
     [legendPaintPos, legendPaintNeg, legendPaintSub], shapeRotationDeg,
   );
 
@@ -853,7 +853,7 @@ function renderFunnelChart(
   }
   if (!(max > 0)) return;
   const { x, y, w, h } = r;
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  const titleBand = chartExTitleBand(ctx, chart, w, h, ptToPx);
   const series = chart.series[0];
   const labelOverrides = indexPointOverrides(series?.dataLabelOverrides);
   const color = `#${series?.color ?? chartExDataPointFill(chart, 0, 1, series?.chartexStyle)}`;
@@ -904,7 +904,7 @@ function renderFunnelChart(
     pad,
     honorPlotAreaManualLayout: true,
   });
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, frame.title.fontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
   const { px0, py0, pw, ph } = frame.plotRect;
   // Authored label lines can exhaust the frame; draw nothing into a
   // non-positive plot, as the classic families do.
@@ -1003,7 +1003,7 @@ function renderFunnelChart(
     ctx.lineWidth = line.width;
     ctx.beginPath(); ctx.moveTo(px0, py0); ctx.lineTo(px0, py0 + ph); ctx.stroke();
   }
-  drawLegendForLayout(ctx, legendChart, leg, x, y, w, h, px0, py0, pw, ph, titleBand.bandH + 2, ptToPx, [legendPaint], shapeRotationDeg);
+  drawLegendForLayout(ctx, legendChart, leg, x, y, w, h, px0, py0, pw, ph, titleBand.bandH, ptToPx, [legendPaint], shapeRotationDeg);
   ctx.restore();
 }
 
@@ -1370,7 +1370,7 @@ function renderBoxWhiskerChart(
 
   // Shared title band + cartesian plot rect. Reserve category/value-axis bands
   // and, when present in the chart model, the authored legend band.
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  const titleBand = chartExTitleBand(ctx, chart, w, h, ptToPx);
   const catAxFontPx0 = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
   const valAxFontPx0 = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
   const axBands = chartAxisTitleBands(chart, w, h, ptToPx);
@@ -1437,7 +1437,7 @@ function renderBoxWhiskerChart(
   // Authored label lines can exhaust the frame; draw nothing into a
   // non-positive plot, as the classic families do.
   if (pw <= 0 || ph <= 0) {
-    drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, frame.title.fontPx);
+    drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
     return;
   }
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
@@ -1451,7 +1451,7 @@ function renderBoxWhiskerChart(
     rejectOutOfRange();
     return;
   }
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, frame.title.fontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
   const { min: axisMin, max: axisMax } = boxAxisPlan;
   const span = axisMax - axisMin;
   const yOf = (v: number): number => py0 + ph * (1 - (v - axisMin) / span);
@@ -1853,7 +1853,7 @@ function renderBoxWhiskerChart(
     py0,
     pw,
     ph,
-    titleBand.bandH + 2,
+    titleBand.bandH,
     ptToPx,
     box.series.map((_, index) => paintOf(index)),
     shapeRotationDeg,
@@ -1916,15 +1916,15 @@ function renderSunburstChart(
   // Reuse the radial frame so an authored top legend reserves space above the
   // rings instead of being painted over the circle.
   const leg = measuredLegendReserve(ctx, legendChart, w, h, ptToPx);
+  const titleBand = chartExTitleBand(ctx, chart, w, h, ptToPx);
   // Fixed gutter fractions in the pad: library policy, see ChartPad in layout.ts.
   const frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
-    titleTopPadFrac: 0.035,
-    titleBottomPadFrac: 0.035,
+    titleBand,
     legendReserve: leg,
     radialGapFrac: 0.02,
     honorPlotAreaManualLayout: true,
   });
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, frame.title.fontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
   const { px0, py0, pw, ph } = frame.plotRect;
   // A title band grown by authored lines can exhaust a small frame; paint no
   // plot into a non-positive rectangle, as the cartesian families do.
@@ -2109,7 +2109,7 @@ function renderSunburstChart(
     py0,
     pw,
     ph,
-    frame.title.bandH + 2,
+    titleBand.bandH,
     ptToPx,
     legendPaints,
     shapeRotationDeg,
@@ -2246,15 +2246,15 @@ function renderTreemapChart(
     }),
   });
   const leg = measuredLegendReserve(ctx, legendChart, r.w, r.h, ptToPx);
+  const titleBand = chartExTitleBand(ctx, chart, r.w, r.h, ptToPx);
   // Fixed gutter fractions in the pad: library policy, see ChartPad in layout.ts.
   const frame = computeChartFrame(chart, r.x, r.y, r.w, r.h, ptToPx, {
-    titleTopPadFrac: 0.035,
-    titleBottomPadFrac: 0.035,
+    titleBand,
     legendReserve: leg,
     radialGapFrac: 0.015,
     honorPlotAreaManualLayout: true,
   });
-  drawChartTitleForLayout(ctx, chart, r.x, r.y, r.w, r.h, r.y + frame.title.topPad, frame.title.fontPx);
+  drawChartTitleForLayout(ctx, chart, r.x, r.y, r.w, r.h, r.y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
   const { px0, py0, pw, ph } = frame.plotRect;
   // A title band grown by authored lines can exhaust a small frame; paint no
   // plot into a non-positive rectangle, as the cartesian families do.
@@ -2476,7 +2476,7 @@ function renderTreemapChart(
     py0,
     pw,
     ph,
-    frame.title.bandH + 2,
+    titleBand.bandH,
     ptToPx,
     legendPaints,
     shapeRotationDeg,
@@ -2508,9 +2508,9 @@ export function renderChartExChart(
     return true;
   }
   if (chart.chartexSuppressGeometry) {
-    const titleBand = measuredCartesianTitleBand(ctx, chart, rect.w, rect.h, ptToPx);
+    const titleBand = chartExTitleBand(ctx, chart, rect.w, rect.h, ptToPx);
     drawChartTitleForLayout(ctx, chart, rect.x, rect.y, rect.w, rect.h,
-      rect.y + titleBand.topPad, titleBand.fontPx);
+      rect.y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
     return true;
   }
   switch (chart.chartType) {

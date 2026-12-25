@@ -48,8 +48,10 @@ export interface ChartLegendReserve {
   rowCount?: number;
   /** Bottom legends with a margin below them: the height of the legend box at
    * the top of `reserveH`. Kept, not subtracted back, so that roundoff cannot
-   * cost the box a row. */
+   * cost the box a row. Top ChartEx legends have it, too, {@link boxTop} below
+   * the top of `reserveH`. */
   boxH?: number;
+  boxTop?: number;
   /** Left/right legends: whether the column holds the widest measured entry
    * (false when its width cap cut it). Paint then knows the widest text fits,
    * whatever roundoff recovering it from the column width introduces. */
