@@ -134,7 +134,7 @@ const classicFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
 
 /** Paint a classic family. A title with `<c:overlay val="1"/>` (§21.2.2.132)
  *  takes no room and is painted last, as in PDF exports from Word. The surface
- *  family, whose title band is unmeasured, keeps the band. */
+ *  family keeps the band: no control has such a title. */
 function paintClassicFamily(
   family: ClassicFamilyRenderer, ctx: CanvasRenderingContext2D, chart: ChartModel, rect: ChartRect,
   ptToPx: number, rotation: number,

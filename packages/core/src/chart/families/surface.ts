@@ -60,7 +60,7 @@ import { chartColor } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { strokeAxisSegment, axisTickSideLengthPx, valMinorGridStroke, catMinorGridStroke, catGridlineFractions, valAxisReversed, catAxisReversed, drawValMajorGridlines, planValueAxis, axisLabelPx, axisLabelAscentPx } from '../shared/axis.js';
-import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
+import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { localizedCategoryText } from '../chart-number-format.js';
 import { MAX_CANVAS_MARKER_GRADIENT_STOPS, MAX_CANVAS_MARKER_PAINT_COMPONENTS } from '../shared/paint-limits.js';
@@ -609,7 +609,7 @@ export function renderSurfaceChart(
   const { legRightW, legLeftW, legTopH, legBottomH } = chartLegendBands(
     legend, chart.legendOverlay === true,
   );
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
   const catFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
   const seriesAxis = chart.threeD?.seriesAxis;
   const seriesFontPx = chartTextFontSizePx(seriesAxis?.fontSizeHpt, ptToPx) ?? catFontPx;
@@ -628,10 +628,7 @@ export function renderSurfaceChart(
   });
   const { px0, py0, pw, ph } = frame.plotRect;
   drawChartTitleForLayout(
-    ctx, chart,
-    chart.titleManualLayout || !chart.titleRichRuns?.length ? x : px0, y,
-    chart.titleManualLayout || !chart.titleRichRuns?.length ? w : pw, h,
-    y + titleBand.topPad, titleBand.fontPx,
+    ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines,
   );
   const drawLegend = (): void => drawLegendForLayout(
     ctx, legendChart, legend, x, y, w, h, px0, py0, pw, ph, titleBand.bandH + 2, ptToPx, legendFillPaints,

@@ -9,7 +9,6 @@ import type { ChartModel } from '../types/chart';
 import {
   computeChartFrame,
   chartTitleBand,
-  cartesianTitleBand,
   chartLegendReserve,
   chartLegendBands,
   chartAxisTitleBands,
@@ -141,10 +140,8 @@ describe('chartTitleBand', () => {
   });
   it('reserves the title band for an authored empty title placeholder', () => {
     expect(chartTitleBand(model({ titlePresent: true }), H, PTPX, 0.02, 0.025).bandH).toBeGreaterThan(0);
-    expect(cartesianTitleBand(model({ titlePresent: true }), H, PTPX).bandH).toBeGreaterThan(0);
   });
-  it('reserves bands proportional to the font', () => {
-    expect(cartesianTitleBand(model({ title: 'T', titleFontSizeHpt: 1400 }), H, 1).bandH).toBeCloseTo(31.5);
+  it('reserves the category label band proportional to the font', () => {
     expect(catAxisLabelBandH(10, 100)).toBeCloseTo(27.5);
   });
   it('keeps the bar family bandH but uses a font-proportional top pad', () => {
@@ -337,11 +334,11 @@ describe('computeChartFrame — cartesian', () => {
   });
 
   it('an explicit titleBand overrides the frac params in frame.title', () => {
-    // The cartesian families fold `cartesianTitleBand` into pad.t and pass the
+    // The cartesian families fold their title band into pad.t and pass the
     // SAME band as `titleBand`, so `frame.title` matches the reserved band
     // (MINOR-1) rather than a frac-derived one that would disagree with the plot.
     const chart = model({ title: 'T' });
-    const band = cartesianTitleBand(chart, H, PTPX);
+    const band = { fontPx: 14, topPad: 7, bottomPad: 2, bandH: 23 };
     const frame = computeChartFrame(chart, X, Y, W, H, PTPX, {
       titleBand: band,
       legendReserve: null,

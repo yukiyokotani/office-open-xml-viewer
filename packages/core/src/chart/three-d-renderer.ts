@@ -37,7 +37,6 @@ import {
   axisTitleRotationRad,
   axisTitleVerticalInsetPx,
   axisTitleBreakThicknessPx,
-  cartesianTitleBand,
   chartLegendBands,
   chartLegendReserve,
   legendBottomMarginPx,
@@ -107,6 +106,7 @@ import {
 import { buildThreeDOutlineTopology } from './three-d-outline.js';
 import { paintLegendFrame } from './legend-frame.js';
 import { layoutThreeDSizedLegend, paintLegendCells } from './shared/legend-cells.js';
+import { drawChartTitleForLayout, officeTitleBand } from './shared/title.js';
 import { paintPlotAreaFrame } from './plot-area-frame.js';
 import { resolveNativeFill as resolveFill } from '../shape/paint.js';
 import {
@@ -1692,39 +1692,10 @@ function titleAndPlot(
   orientation: 'vertical' | 'horizontal' | 'radial',
   shapeRotationDeg: number,
 ): { plot: ChartRect; legend: ChartRect | null; legendMeasure: ThreeDLegendMeasure } {
-  const baseBand = cartesianTitleBand(chart, rect.h, ptToPx);
-  // This painter draws the title text (rich runs included) as authored lines
-  // one font size apart; the shared band only reserves them for plain titles.
-  const band = chart.titleRichRuns?.length
-    ? { ...baseBand, bandH: baseBand.bandH + titleExtraLinesPx(chart.title, baseBand.fontPx) }
-    : baseBand;
-  if (chart.title) {
-    ctx.font = `${chart.titleFontBold === false ? '' : 'bold '}${band.fontPx}px ${elementFontFamily(chart, chart.titleFontFace)}`;
-    ctx.fillStyle = chart.titleFontColor ? `#${chart.titleFontColor}` : '#111111';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    const measuredTitleWidth = measureAuthoredTextWidth(ctx, chart.title);
-    const automatic = {
-      x: rect.x + (rect.w - measuredTitleWidth) / 2,
-      y: rect.y + band.topPad,
-      w: measuredTitleWidth,
-      h: Math.max(1, band.fontPx) + titleExtraLinesPx(chart.title, band.fontPx),
-    };
-    const authored = chart.titleManualLayout
-      ? resolveManualLayoutRect(
-        { ...chart.titleManualLayout, w: undefined, h: undefined },
-        rect,
-        automatic,
-      )
-      : null;
-    fillAuthoredText(
-      ctx,
-      chart.title,
-      authored ? authored.x + authored.w / 2 : rect.x + rect.w / 2,
-      authored?.y ?? automatic.y,
-      band.fontPx,
-    );
-  }
+  const band = officeTitleBand(ctx, chart, rect.w, rect.h, ptToPx);
+  drawChartTitleForLayout(
+    ctx, chart, rect.x, rect.y, rect.w, rect.h, rect.y + band.topPad, band.fontPx, band.lines,
+  );
   const legendOverrides = threeDLegendOverrideMap(chart);
   ctx.save();
   const rawLegendLabels = chart.chartType === 'pie'

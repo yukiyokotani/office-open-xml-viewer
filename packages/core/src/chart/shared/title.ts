@@ -1,7 +1,6 @@
 // Classic chart title helpers.
 import type { ChartModel, ChartTextRun } from '../../types/chart';
-import { cartesianTitleBand, chartTextFontSizePx, chartTitleFontPx, chartTitleSizeHpt, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
-import { fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
+import { chartTextFontSizePx, chartTitleFontPx, chartTitleSizeHpt, resolveManualLayoutRect } from '../layout.js';
 import type { ChartTitleBand } from '../layout.js';
 import { rawLinkedChartStyleRole } from '../effective-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
@@ -130,8 +129,9 @@ const OFFICE_TITLE_WIDTH_FRAC = 0.8;
  *  6.3 pt (18.6 pt) below the edge, the plot 3 to 4 pt below the last line. */
 const CHART_EX_TITLE_PT = { top: 5, band: 8 } as const;
 
-/** Title band of the classic 2-D families, see {@link OFFICE_TITLE_PT}. Surface
- *  and 3-D charts keep the bands of layout.ts. */
+/** Title band of all charts but ChartEx, see {@link OFFICE_TITLE_PT}. The
+ *  titles of surface and 3-D charts stand at the same place (Word, PowerPoint and
+ *  Excel PDFs, 6 to 18 pt text). */
 export function officeTitleBand(
   ctx: CanvasRenderingContext2D, chart: ChartModel, w: number, h: number, ptToPx: number,
 ): MeasuredTitleBand {
@@ -180,33 +180,11 @@ function lineBoxTitleBand(
 }
 
 
-export function measuredCartesianTitleBand(
-  ctx: CanvasRenderingContext2D,
-  chart: ChartModel,
-  w: number,
-  h: number,
-  ptToPx: number,
-): ChartTitleBand {
-  const base = cartesianTitleBand(chart, h, ptToPx);
-  if (base.bandH === 0) return base;
-  if (!chart.titleRichRuns?.length) return base;
-  const previousFont = ctx.font;
-  const lines = resolveChartTitleLines(ctx, chart, Math.max(1, w), base.fontPx);
-  ctx.font = previousFont;
-  const textHeight = lines.reduce((sum, line) => sum + line.height, 0);
-  return {
-    ...base,
-    bandH: base.topPad + textHeight + base.bottomPad,
-  };
-}
-
-
 function drawChartTitle(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
   x: number, y: number, w: number, fontSize: number,
-  /** Lines in the line boxes of their fonts, from {@link officeTitleBand}. */
-  officeLines?: readonly ResolvedTitleLine[],
+  lines: readonly ResolvedTitleLine[],
 ): void {
   if (!chart.title) return;
   const titleBox = effectiveLinkedLabelBox(
@@ -217,38 +195,8 @@ function drawChartTitle(
     true,
   );
   const titlePtToPx = fontSize / Math.max(1, (chartTitleSizeHpt(chart, 'title') ?? 1_400) / 100);
-  // Preserve the established single-fillText path for callers/models without
-  // formatted DrawingML runs. Besides avoiding unnecessary tokenization, this
-  // keeps the public Canvas contract (center-aligned title anchor) unchanged.
   const plain = !chart.titleRichRuns?.length;
-  if (plain && !officeLines) {
-    const titleFace = resolveThemeFontRef(chart, chart.titleFontFace);
-    const face = titleFace
-      ? chartFaceWithFallback(titleFace, chart)
-      : chartFallbackFontStack(chart);
-    ctx.font = chartFontCss(
-      fontSize,
-      face,
-      chart.titleFontBold ?? true,
-      chart.titleFontItalic ?? false,
-    );
-    ctx.fillStyle = chart.titleFontColor ? `#${chart.titleFontColor}` : '#333';
-    ctx.textAlign = 'center';
-    const measuredWidth = Math.min(w, measureAuthoredTextWidth(ctx, chart.title));
-    ctx.textBaseline = 'top';
-    // Authored breaks stack lines one font size apart (the rich-title line
-    // pitch) below the first; the band reserved them (`withPlainTitleBreaks`).
-    paintChartLabelBox(ctx, titleBox, titleFrameRect({
-      x: x + (w - measuredWidth) / 2,
-      y,
-      w: measuredWidth,
-      h: fontSize + titleExtraLinesPx(chart.title, fontSize),
-    }, fontSize, titlePtToPx), titlePtToPx);
-    fillAuthoredText(ctx, chart.title, x + w / 2, y, fontSize);
-    return;
-  }
   ctx.save();
-  const lines = officeLines ?? resolveChartTitleLines(ctx, chart, Math.max(1, w), fontSize);
   const boxWidth = Math.min(w, Math.max(...lines.map(line => line.width), 0));
   const boxHeight = lines.reduce((sum, line) => sum + line.height, 0);
   paintChartLabelBox(ctx, titleBox, titleFrameRect({
@@ -256,9 +204,9 @@ function drawChartTitle(
     y,
     w: boxWidth,
     h: boxHeight,
-  }, officeLines ? 0 : Math.max(...lines.map(line => line.height), fontSize), titlePtToPx), titlePtToPx);
+  }, 0, titlePtToPx), titlePtToPx);
   ctx.textAlign = plain ? 'center' : 'left';
-  ctx.textBaseline = officeLines ? 'alphabetic' : 'top';
+  ctx.textBaseline = 'alphabetic';
   let lineY = y;
   for (const line of lines) {
     if (plain && line.pieces.length > 0) {
@@ -290,27 +238,18 @@ export function drawChartTitleForLayout(
   x: number, y: number, w: number, h: number,
   defaultY: number,
   fontSize: number,
-  officeLines?: readonly ResolvedTitleLine[],
+  /** Lines in the line boxes of their fonts, from the title bands above. */
+  lines: readonly ResolvedTitleLine[] | undefined,
 ): void {
-  if (!chart.title) return;
+  if (!chart.title || !lines) return;
   const ml = chart.titleManualLayout;
   if (ml) {
-    const titleFace = resolveThemeFontRef(chart, chart.titleFontFace);
-    const face = titleFace ? chartFaceWithFallback(titleFace, chart) : chartFallbackFontStack(chart);
-    ctx.font = chartFontCss(
-      fontSize,
-      face,
-      chart.titleFontBold ?? true,
-      chart.titleFontItalic ?? false,
-    );
-    const lines = officeLines ?? resolveChartTitleLines(ctx, chart, Math.max(1, w), fontSize);
     const autoWidth = Math.min(w, Math.max(...lines.map(line => line.width), 0));
     const automatic = {
       x: x + (w - autoWidth) / 2,
       y: defaultY,
       w: autoWidth,
-      h: officeLines?.reduce((sum, line) => sum + line.height, 0)
-        ?? fontSize + (chart.titleRichRuns?.length ? 0 : titleExtraLinesPx(chart.title, fontSize)),
+      h: lines.reduce((sum, line) => sum + line.height, 0),
     };
     const resolved = resolveManualLayoutRect(
       { ...ml, w: undefined, h: undefined },
@@ -318,9 +257,9 @@ export function drawChartTitleForLayout(
       automatic,
     );
     if (resolved) {
-      drawChartTitle(ctx, chart, resolved.x, resolved.y, resolved.w, fontSize, officeLines);
+      drawChartTitle(ctx, chart, resolved.x, resolved.y, resolved.w, fontSize, lines);
       return;
     }
   }
-  drawChartTitle(ctx, chart, x, defaultY, w, fontSize, officeLines);
+  drawChartTitle(ctx, chart, x, defaultY, w, fontSize, lines);
 }

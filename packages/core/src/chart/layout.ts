@@ -407,7 +407,7 @@ export function titleExtraLinesPx(text: string | null | undefined, fontPx: numbe
 
 /** Plain (run-less) chart-title text with authored breaks is painted as
  *  stacked lines; grow the band by the extra lines below the unchanged top
- *  pad. Rich-run titles are measured by `measuredCartesianTitleBand`. */
+ *  pad. Rich-run titles keep the band of one line. */
 function withPlainTitleBreaks(chart: ChartModel, band: ChartTitleBand): ChartTitleBand {
   if (chart.titleRichRuns?.length) return band;
   const extra = titleExtraLinesPx(chart.title, band.fontPx);
@@ -539,18 +539,6 @@ export function chartAxisTitleBands(
 // frame height would ride at a different fraction of its own text in tall vs short
 // frames (the same reasoning the title top-pad uses — see TITLE_TOP_PAD_FONT_FRAC).
 
-/** Total vertical band a chart TITLE reserves, as a multiple of the title font
- *  size. PowerPoint centers the title text in a slot with air above and below;
- *  `2.25 × fontPx` reserves that slot. The reserve is pinned via the plot/frame
- *  ratio (0.611 in the measured classic-line case, see the block comment above);
- *  at that frame size the title BAND works out to ≈ 0.200 of the frame. (The
- *  0.236 figure sometimes quoted is the TOP PAD — band plus the gap down to the
- *  first gridline — not the band itself.) Replaces the old `fontPx + h·(top+bottom)`
- *  mix, whose h-proportional pad made the band collapse to a much smaller fraction
- *  of the frame on large charts (e.g. the xlsx demo charts) — a different fraction
- *  of the same-point title per frame size. */
-const TITLE_BAND_FONT_FRAC = 2.25;
-
 /** Total vertical band a single row of horizontal CATEGORY tick labels reserves
  *  below the plot, as a multiple of the category-axis label font size. Models
  *  PowerPoint's reserve = axis-to-label gap (≈0.4×) + one label line-height
@@ -560,26 +548,6 @@ const TITLE_BAND_FONT_FRAC = 2.25;
  *  this — 0.106 of the frame on slide-5, and it did not scale, shrinking to a few
  *  percent of the frame on the larger xlsx demo charts. */
 const CAT_AXIS_LABEL_BAND_FONT_FRAC = 2.75;
-
-/** Font-proportional TITLE band of ChartEx, surface and 3-D charts; the classic
- *  2-D families use `officeTitleBand` of shared/title.ts. The total
- *  band height is `titleFontPx × TITLE_BAND_FONT_FRAC` (independent of the chart
- *  height) so the title reserves the same fraction of its own text regardless of
- *  frame size. `topPad` (the draw offset) keeps the font-proportional inset from
- *  {@link TITLE_TOP_PAD_FONT_FRAC}, clamped inside the band. Collapses to zero
- *  when there is no title. */
-export function cartesianTitleBand(
-  chart: ChartModel,
-  h: number,
-  ptToPx: number,
-): ChartTitleBand {
-  if (!chart.title && !chart.titlePresent) return { fontPx: 0, topPad: 0, bottomPad: 0, bandH: 0 };
-  const fontPx = chartTitleFontPx(chart, h, ptToPx);
-  const bandH = fontPx * TITLE_BAND_FONT_FRAC;
-  const topPad = Math.min(Math.max(0, bandH - fontPx), fontPx * TITLE_TOP_PAD_FONT_FRAC);
-  const bottomPad = bandH - fontPx - topPad;
-  return withPlainTitleBreaks(chart, { fontPx, topPad, bottomPad, bandH });
-}
 
 /** Total bottom band (px) reserved for one row of horizontal category tick
  *  labels. `catAxFontPx` is the resolved category-axis label font size. Callers

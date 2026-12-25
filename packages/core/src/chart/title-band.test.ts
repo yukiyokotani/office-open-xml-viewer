@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChartModel, ChartTextRun } from '../types/chart';
 import { renderChartExChart } from './chart-ex-renderer.js';
 import { renderChart } from './renderer.js';
+import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { measuredLegendReserve } from './shared/legend.js';
 import { chartExTitleBand, officeTitleBand } from './shared/title.js';
 
@@ -12,6 +13,7 @@ interface TitleCall { text: string; x: number; y: number }
 function recorder() {
   const texts: TitleCall[] = [];
   const lines: number[] = [];
+  const plots: number[] = [];
   const state: Record<string, unknown> = { font: '10px sans-serif', textAlign: 'start', globalAlpha: 1 };
   const stack: unknown[] = [];
   const width = (text: string) => String(text).length * Number(/([\d.]+)px/.exec(String(state.font))![1]) / 2;
@@ -39,13 +41,14 @@ function recorder() {
           texts.push({ text, x: left + width(text) / 2, y });
         };
       }
+      if (prop === 'fillRect') return (_x: number, y: number) => { if (String(state.fillStyle).toUpperCase() === '#00FF00') plots.push(y); };
       if (prop === 'moveTo') return (_x: number, y: number) => { if (String(state.strokeStyle).toUpperCase() === '#FF00FF') lines.push(y); };
       if (prop.startsWith('create')) return () => ({ addColorStop() {} });
       return () => undefined;
     },
     set(_t, prop: string, value) { state[prop] = value; return true; },
   }) as unknown as CanvasRenderingContext2D;
-  return { ctx, texts, lines };
+  return { ctx, texts, lines, plots };
 }
 
 const model = (over: Partial<ChartModel>): ChartModel => ({
@@ -60,7 +63,7 @@ const runs = (...parts: Partial<ChartTextRun>[]) => ({
 });
 const draw = (over: Partial<ChartModel>, w = 480, h = 300) => {
   const rec = recorder();
-  renderChart(rec.ctx, model(over), { x: 0, y: 0, w, h }, 1, undefined, undefined, undefined, undefined, { render: renderChartExChart });
+  renderChart(rec.ctx, model(over), { x: 0, y: 0, w, h }, 1, 0, { render: renderSimpleThreeDChart }, undefined, undefined, { render: renderChartExChart });
   return { ...rec, plotTop: Math.min(...rec.lines) };
 };
 
@@ -131,6 +134,26 @@ describe('title of a classic 2-D chart', () => {
     expect(officeTitleBand(recorder().ctx, model({ title: null }), 300, 200, 1).bandH).toBe(0);
     expect(officeTitleBand(recorder().ctx, model({ title: '', titlePresent: true }), 300, 200, 1).bandH)
       .toBeCloseTo(9 + 14 * 1.1, 9);
+  });
+});
+
+describe('title of a surface or 3-D chart', () => {
+  const group = (kind: string) => ({
+    threeD: { rotationX: 15, rotationY: 20, perspective: 30 },
+    plotGroups: [{ kind, seriesStart: 0, seriesCount: 1, categoryAxis: 'primary', valueAxis: 'primary', seriesAxis: 'none', varyColors: false, barDirection: 'col', grouping: 'clustered' }],
+  });
+  it.each([
+    ['surface', { series: [1, 2].map(value => ({ name: `S${value}`, values: [value, 3] })) }], ['clusteredBar', group('bar3D')], ['line', group('line3D')], ['pie', group('pie3D')],
+  ])('has the band of the 2-D charts in a %s chart', (chartType, three) => {
+    const over = { chartType, plotAreaBg: '00FF00', showLegend: true, legendPos: 'r', ...three } as unknown as Partial<ChartModel>;
+    for (const h of [200, 400]) {
+      const none = draw({ ...over, title: null }, 480, h);
+      for (const title of [{}, runs({ text: 'Title' })]) {
+        const { texts, plots } = draw({ ...over, ...title }, 480, h);
+        expect(texts.find(call => call.text === 'Title')).toMatchObject({ x: 240, y: 7.6 + 14 * 0.9 });
+        expect(plots[0] - none.plots[0]).toBeCloseTo(9 + 14 * 1.1, 9);
+      }
+    }
   });
 });
 
