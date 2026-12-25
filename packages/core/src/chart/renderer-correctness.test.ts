@@ -6480,9 +6480,9 @@ describe('chart drawing user-shape text boxes', () => {
       }],
     }), RECT, 1);
 
-    const wrappedWords = wrapped.texts.filter(text => ['Alpha', 'beta', 'gamma'].includes(text.text));
-    expect(wrappedWords).toHaveLength(3);
-    expect(new Set(wrappedWords.map(text => text.y)).size).toBeGreaterThan(1);
+    const wrappedLines = wrapped.texts.filter(text => /Alpha|beta|gamma/.test(text.text));
+    expect(wrappedLines.map(text => text.text.trim())).toEqual(['Alpha beta', 'gamma']);
+    expect(wrappedLines[1].y).toBeGreaterThan(wrappedLines[0].y);
 
     const unwrapped = recordingCtx();
     renderChart(unwrapped.ctx, baseModel({

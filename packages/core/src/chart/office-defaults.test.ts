@@ -117,3 +117,26 @@ describe('legend key of an automatic scatter marker', () => {
     expect(glyphs('triangle') - glyphs('circle')).toBe(3);
   });
 });
+
+describe('chart text boxes', () => {
+  const draw = (w: number, text: string, run = {}) => {
+    const rec = record();
+    renderChart(rec.ctx, model({
+      categories: ['1'], series: [series({ values: [1] })],
+      chartTextBoxes: [{
+        x: 0, y: 0, w, h: 1, lIns: 0, rIns: 0, paragraphs: [{ runs: [{ text, fontSizeHpt: 1000, ...run }] }],
+      }],
+    }), RECT, 1);
+    return rec.texts;
+  };
+
+  it('breaks after a hyphen inside a word', () => {
+    const texts = draw(72 / 640, 'cross-center-policy');
+    expect(texts.map(text => text.text)).toEqual(expect.arrayContaining(['cross-', 'center-', 'policy']));
+  });
+
+  it('sets italic runs in italics', () => {
+    expect(draw(1, 'slanted', { italic: true }).find(text => text.text === 'slanted')!.font).toMatch(/^italic /);
+    expect(draw(1, 'upright').find(text => text.text === 'upright')!.font).not.toContain('italic');
+  });
+});
