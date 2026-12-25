@@ -800,6 +800,23 @@ function renderQuadrant(
   // remains). Mirrors docx PR #545 and the pptx renderer's two-pass order.
   const borderTasks: Array<() => void> = [];
 
+  /** The stronger of a cell's edge and the edge its neighbour above or to the
+   *  left has there. A conditional format may have replaced or cleared the
+   *  neighbour's edge; it is evaluated only where that edge would win. */
+  const sharedEdge = (
+    own: BorderEdge | null | undefined, row: number, col: number, side: 'bottom' | 'right',
+  ): BorderEdge | null => {
+    const neighbour = cellMap.get(`${row}:${col}`);
+    const facing = neighbour
+      ? resolveXf(styles, effectiveCellStyleIndex(rc.worksheet, neighbour, col)).border[side]
+      : null;
+    if (!facing?.style) return own ?? null;
+    const stronger = pickStrongerEdge(own, facing);
+    if (stronger !== facing) return stronger;
+    const over = evaluateCf(neighbour, row, col, cfContext, styles.dxfs ?? []).border?.[side];
+    return over?.style ? pickStrongerEdge(own, over) : stronger;
+  };
+
   // Pre-pass: merge cells whose anchor lies outside this viewport quadrant but whose
   // span overlaps it (e.g. scrolled past the anchor row/col, or the anchor is in a
   // frozen quadrant while we are rendering the scrollable quadrant).
@@ -1244,27 +1261,15 @@ function renderQuadrant(
       // iterated and never strokes its own facing edge. There we adopt the
       // neighbour's edge even when our own side is unset, so a boundary authored
       // only as the neighbour's bottom/right still shows at the viewport edge.
-      const aboveCell = cellMap.get(`${rowIndex - 1}:${colIndex}`);
-      const aboveBottom = aboveCell
-        ? resolveXf(
-            styles, effectiveCellStyleIndex(rc.worksheet, aboveCell, colIndex),
-          ).border.bottom
-        : null;
-      if (aboveBottom?.style && (ri === 0 || mergedBorder.top?.style)) {
-        mergedBorder = { ...mergedBorder, top: pickStrongerEdge(mergedBorder.top, aboveBottom) };
+      if (ri === 0 || mergedBorder.top?.style) {
+        mergedBorder = { ...mergedBorder, top: sharedEdge(mergedBorder.top, rowIndex - 1, colIndex, 'bottom') };
       }
       if (!suppressLeftGridCol.has(ci)) {
         // Skip when the left edge was deliberately suppressed for a
         // centerContinuous run (ECMA-376 §18.18.40) — otherwise the
         // neighbour's xf.right re-introduces the internal vertical we just hid.
-        const leftCell = cellMap.get(`${rowIndex}:${colIndex - 1}`);
-        const leftRight = leftCell
-          ? resolveXf(
-              styles, effectiveCellStyleIndex(rc.worksheet, leftCell, colIndex - 1),
-            ).border.right
-          : null;
-        if (leftRight?.style && (leftCulled || mergedBorder.left?.style)) {
-          mergedBorder = { ...mergedBorder, left: pickStrongerEdge(mergedBorder.left, leftRight) };
+        if (leftCulled || mergedBorder.left?.style) {
+          mergedBorder = { ...mergedBorder, left: sharedEdge(mergedBorder.left, rowIndex, colIndex - 1, 'right') };
         }
       }
       const drawArrow = rc.autoFilterCells.has(key);

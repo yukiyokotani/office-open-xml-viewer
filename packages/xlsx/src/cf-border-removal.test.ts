@@ -4,9 +4,15 @@ import type { Border, Styles, Worksheet } from './types.js';
 
 const edge = (style: string, color: string | null = null) => ({ style, color });
 
-/** Colours of the strokes painted in a sheet of one row and `cols` cells with
- *  thin red borders under a conditional format whose dxf carries `border`. */
-function strokes(border: Border, cols = 1): unknown[] {
+const red = edge('thin', '#FF0000');
+const RED_BOX: Border = { left: red, right: red, top: red, bottom: red };
+
+/** Red strokes painted in a sheet of `rows` by `cols` cells with the border
+ *  `cell` under a conditional format whose dxf carries `border`, in a view that
+ *  starts at `from`. */
+function strokes(
+  border: Border, cols = 1, rows = 1, cell = RED_BOX, from = { row: 1, col: 1 },
+): unknown[] {
   const seen: unknown[] = [];
   const noop = () => {};
   const target: Record<string | symbol, unknown> = {
@@ -18,25 +24,24 @@ function strokes(border: Border, cols = 1): unknown[] {
     get: (t, key) => key in t ? t[key] : noop,
     set: (t, key, value) => { t[key] = value; return true; },
   }) as unknown as CanvasRenderingContext2D;
-  const red = edge('thin', '#FF0000');
   renderViewport(ctx, {
     name: 'Sheet1',
-    rows: [{
-      index: 1, height: null,
-      cells: Array.from({ length: cols }, (_, i) => ({ row: 1, col: i + 1, styleIndex: 0, value: { type: 'number', number: 5 } })),
-    }],
+    rows: Array.from({ length: rows }, (_, r) => ({
+      index: r + 1, height: null,
+      cells: Array.from({ length: cols }, (_, i) => ({ row: r + 1, col: i + 1, styleIndex: 1, value: { type: 'number', number: 5 } })),
+    })),
     colWidths: {}, rowHeights: {}, defaultColWidth: 8.43, defaultRowHeight: 15,
     mergeCells: [], freezeRows: 0, freezeCols: 0, images: [], charts: [],
     conditionalFormats: [{
-      sqref: [{ top: 1, left: 1, bottom: 1, right: cols }],
+      sqref: [{ top: 1, left: 1, bottom: rows, right: cols }],
       rules: [{ type: 'expression', formula: 'TRUE', dxfId: 0, priority: 1 }],
     }],
   } as unknown as Worksheet, {
     fonts: [{ name: 'Arial', size: 11, bold: false, italic: false, underline: false, strike: false, color: null }],
-    fills: [], borders: [{ left: red, right: red, top: red, bottom: red }], numFmts: [],
+    fills: [], borders: [{ left: null, right: null, top: null, bottom: null }, cell], numFmts: [],
     dxfs: [{ font: null, fill: null, border }],
-    cellXfs: [{ fontId: 0, fillId: 0, borderId: 0, numFmtId: 0, alignH: null }],
-  } as unknown as Styles, { row: 1, col: 1, rows: 1, cols });
+    cellXfs: [0, 1].map(borderId => ({ fontId: 0, fillId: 0, borderId, numFmtId: 0, alignH: null })),
+  } as unknown as Styles, { ...from, rows, cols });
   return seen.filter(color => color === 'rgba(255,0,0,1)');
 }
 
@@ -52,4 +57,14 @@ describe('conditional-format borders over the cell border', () => {
     const none = edge('none');
     expect(strokes({ left: none, right: none, top: none, bottom: none }, 3)).toHaveLength(0);
   });
+
+  it.each([['bottom', { row: 2, col: 1 }], ['right', { row: 1, col: 2 }]] as const)(
+    'does not bring back the cleared %s edge of a cell just outside the view', (side, from) => {
+      const noEdge = { left: null, right: null, top: null, bottom: null };
+      const cell = { ...noEdge, [side]: red };
+      const [cols, rows] = [from.col, from.row];
+      // The view holds the second cell alone: its own edge and its neighbour's.
+      expect(strokes(noEdge, cols, rows, cell, from)).toHaveLength(2);
+      expect(strokes({ ...noEdge, [side]: edge('none') }, cols, rows, cell, from)).toHaveLength(0);
+    });
 });
