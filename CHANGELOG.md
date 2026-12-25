@@ -588,8 +588,7 @@ change; read the next section before upgrading.
   integrals stand beside the sign. Normal text in an equation can be bold or
   italic. The overline of an accent stands at the height of the math font's
   own; it was too high. Thin lines of small equations, such as fraction bars
-  and overlines, no longer fade or vanish on screens with a pixel ratio of 1
-  (#3030).
+  and overlines, no longer vanish on screens with a pixel ratio of 1 (#3030).
 - **Word equations:** an equation alone in its paragraph is a centred display
   equation, also when the file does not mark it as one. Equations behind a
   centred, right or decimal tab, as in numbered equations, are drawn; they used
