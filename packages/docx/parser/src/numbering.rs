@@ -703,6 +703,8 @@ impl NumberingMap {
         }
 
         // Parse abstractNum definitions
+        let mut style_definitions = HashMap::new();
+        let mut style_references = Vec::new();
         for abs_node in children_w(root, "abstractNum") {
             let Some(abs_id_s) = attr_w(abs_node, "abstractNumId") else {
                 continue;
@@ -719,6 +721,25 @@ impl NumberingMap {
                 levels.insert(ilvl, parse_level_def(lvl_node, &pic_bullets));
             }
             map.abstract_nums.insert(abs_id, levels);
+            if let Some(style) = child_w(abs_node, "styleLink").and_then(|n| attr_w(n, "val")) {
+                style_definitions.entry(style).or_insert(abs_id);
+            } else if let Some(style) =
+                child_w(abs_node, "numStyleLink").and_then(|n| attr_w(n, "val"))
+            {
+                style_references.push((abs_id, style));
+            }
+        }
+        // §17.9.21 — a definition that only names a numbering style takes the
+        // levels of the one that defines the style (§17.9.27). It stays a list
+        // of its own, with its own counters.
+        for (abs_id, style) in style_references {
+            let levels = style_definitions
+                .get(&style)
+                .and_then(|definition| map.abstract_nums.get(definition))
+                .cloned();
+            if let Some(levels) = levels {
+                map.abstract_nums.insert(abs_id, levels);
+            }
         }
 
         // Parse num → abstractNum
@@ -1003,6 +1024,24 @@ mod tests {
             &format!("<w:numbering {W}>{body}</w:numbering>"),
             &HashMap::new(),
         )
+    }
+
+    /// §17.9.21, §17.9.27: a definition with only a numbering style takes the
+    /// levels of the definition of that style, before or after it.
+    #[test]
+    fn a_numbering_style_reference_takes_the_levels_of_its_definition() {
+        let mut map = map(r#"
+            <w:abstractNum w:abstractNumId="1"><w:numStyleLink w:val="Clauses"/></w:abstractNum>
+            <w:abstractNum w:abstractNumId="2"><w:styleLink w:val="Clauses"/>
+              <w:lvl w:ilvl="0"><w:start w:val="3"/><w:numFmt w:val="decimal"/><w:lvlText w:val="(%1)"/></w:lvl></w:abstractNum>
+            <w:abstractNum w:abstractNumId="4"><w:numStyleLink w:val="Missing"/></w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+            <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
+            <w:num w:numId="4"><w:abstractNumId w:val="4"/></w:num>"#);
+        assert_eq!(map.advance_label(1, 0), Some((0, "(3)".to_string())));
+        assert_eq!(map.advance_label(1, 0), Some((0, "(4)".to_string())));
+        assert_eq!(map.advance_label(2, 0), Some((0, "(3)".to_string())));
+        assert!(map.get_level(4, 0).is_none());
     }
 
     #[test]
