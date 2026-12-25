@@ -1112,24 +1112,23 @@ export const WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS = defineCompatibilityRule({
     version: 'Microsoft 365',
     platform: 'Windows and macOS (PDF export)',
   },
-  description: 'ECMA-376 section17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. In the docx-077 public specimen (compatibility mode 15, no section footnotePr, no w15:footnoteColumns) a two-column section ends on a page whose long note 4 continues, and an authored nextPage one-column section follows. Windows and Mac Word PDFs both give the tail the following page in the outgoing section (laid out in its two note columns), with no body text above it although half the page is free, and start the new section on the page after. Handled case only: compatibility mode 15, where the note area follows the body columns (WORD_PAGE_WIDE_FOOTNOTE_AREA); a nextPage section break, whether w:type says nextPage or is omitted (section17.6.22 makes nextPage the default, and the two are one value, so the rule does not ask which); an outgoing section that began on a page of its own (the first section, or a nextPage start), so every page that laid out the waiting tails is its page; neither section overriding the automatic note columns with w15:footnoteColumns, read after Markup Compatibility processing (Part 3 section9; MS-DOCX section2.5.1.8 makes a value of 0 automatic, as an absent element); and horizontal text (lrTb) in both sections; and a different body column count on the two sides. The waiting tails are then laid out on pages of the outgoing section until none is left. A note laid out this way was printed whole before the section, so no later reference to it prints it again (Word rejects a second reference to one note as corrupt; library policy). Not verified, and left to the earlier behaviour (the incoming page takes the waiting tails): an omitted compatibility mode, whose one page band does not change with the body columns, and modes 11 to 14; the same column count; oddPage and evenPage breaks (any section padding before nextPage, oddPage or evenPage carries no notes); a continuous break promoted to a new page; an outgoing section that began continuously or at a column break, including one between a multi-column section and the nextPage break; a section whose w15:footnoteColumns is not 0; a vertical section (docx-074: the Word PDFs of its two-column to one-column tbRl break show no tail page); a change of footnotePr position or numbering alone. Continuous and nextColumn sections keep their own note policies.',
+  description: 'ECMA-376 §17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. Word prints the rest of the note first, on pages of the outgoing section with its columns and without body text, and starts a nextPage, oddPage or evenPage section on the page after (an omitted w:type is nextPage, §17.6.22); the empty page of a parity start comes after the note. Windows Word PDFs of 32 controls: compatibility modes 14 and 15, each start type and the omitted one, one and two columns on either side in all four combinations; and the public specimens docx-077 (two columns to one, also Mac Word) and docx-173 (one to one). The number of columns makes no difference, so w15:footnoteColumns is not asked. A note laid out this way was printed whole before the section, so no later reference to it prints it again (Word rejects a second reference to one note as corrupt; library policy). Left to the earlier behaviour, where the incoming page takes the waiting tails: a vertical section (docx-074: the Word PDFs of its two-column to one-column tbRl break show no tail page). Not measured, and left there too: an outgoing section that began continuously or at a column break, and a continuous break promoted to a new page. Continuous and nextColumn sections keep their own note policies, and OpenDocument models are left out.',
 });
+
+/** Whether a section of this start type begins on a new page (§17.18.77). */
+export function startsOnNewPage(startType: string): boolean {
+  return startType === 'nextPage' || startType === 'oddPage' || startType === 'evenPage';
+}
 
 /** Gate of {@link WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS}: whether a section
  * start drains the waiting note tails first. */
-export function wordNextPageSectionDrainsFootnoteTails(
-  compat: Pick<DocxCompatProfile, 'pageWideFootnoteArea'>,
-  effectiveStartType: string,
-  outgoing: Readonly<{
-    footnoteColumnsOverride: boolean; bodyColumnCount: number; beganOnOwnPage: boolean; horizontal: boolean;
-  }>,
-  incoming: Readonly<{ footnoteColumnsOverride: boolean; bodyColumnCount: number; horizontal: boolean }>,
+export function wordPageSectionDrainsFootnoteTails(
+  compat: Pick<DocxCompatProfile, 'wordFootnotePageEnds'>,
+  startType: string,
+  outgoingBeganOnOwnPage: boolean,
+  horizontal: boolean,
 ): boolean {
-  return compat.pageWideFootnoteArea && effectiveStartType === 'nextPage'
-    && outgoing.horizontal && incoming.horizontal
-    && outgoing.beganOnOwnPage
-    && !outgoing.footnoteColumnsOverride && !incoming.footnoteColumnsOverride
-    && outgoing.bodyColumnCount !== incoming.bodyColumnCount;
+  return compat.wordFootnotePageEnds && horizontal && outgoingBeganOnOwnPage && startsOnNewPage(startType);
 }
 
 export const WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME = defineCompatibilityRule({

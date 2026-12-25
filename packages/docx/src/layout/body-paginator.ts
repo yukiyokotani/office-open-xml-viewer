@@ -172,7 +172,8 @@ import {
   wordPreBreakInlineDrawingResource,
   wordPerColumnFootnoteBandsApply,
   wordContinuousSectionMayShareFootnotePage,
-  wordNextPageSectionDrainsFootnoteTails,
+  wordPageSectionDrainsFootnoteTails,
+  startsOnNewPage,
 } from './body-pagination-compatibility.js';
 import {
   wordContinuousSectionRestartDisplayNumber,
@@ -2074,25 +2075,14 @@ function* paginateBodyPassSteps(
   let growPageStartBand = () => {};
   let resetNotePage = () => {};
   let placePendingFootnoteContinuations: () => void = () => {};
-  // Note layout facts of each section (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS):
-  // the sections whose w15:footnoteColumns overrides the automatic note
-  // columns, and those that began on a
-  // page of their own (the first section, or a nextPage start).
-  const footnoteColumnsOverrideBySection = new Set<string>();
+  // The sections that began on a page of their own: the first one and those
+  // with a page start (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS).
   const sectionsOnOwnPages = new Set<string>([input.initialSection.sectionOccurrenceId]);
-  {
-    const overrides = input.noteLayoutSettings?.sectionFootnoteColumnsOverride;
-    [input.initialSection, ...input.sequence.flatMap((entry) =>
-      entry.kind === 'begin-section' ? [entry.section] : [])].forEach((section, index) => {
-      if (overrides?.[index]) footnoteColumnsOverrideBySection.add(section.sectionOccurrenceId);
-      if (index > 0 && section.startType === 'nextPage') sectionsOnOwnPages.add(section.sectionOccurrenceId);
-    });
+  for (const entry of input.sequence) {
+    if (entry.kind === 'begin-section' && startsOnNewPage(entry.section.startType)) {
+      sectionsOnOwnPages.add(entry.section.sectionOccurrenceId);
+    }
   }
-  const footnoteColumnsOf = (sectionOccurrenceId: string, section: Readonly<{ columns: readonly unknown[] }>) => ({
-    footnoteColumnsOverride: footnoteColumnsOverrideBySection.has(sectionOccurrenceId),
-    bodyColumnCount: section.columns.length,
-    beganOnOwnPage: sectionsOnOwnPages.has(sectionOccurrenceId),
-  });
   // `word-vertical-section-upright-block-table`: the upright block tables of
   // the live page placed ahead of the flow reaching them, by table source key.
   //
@@ -4587,20 +4577,16 @@ function* paginateBodyPassSteps(
       const effectiveStartType = keptHostFloatEndsPage || continuousFrameChanges
         ? 'nextPage' : entry.section.startType;
       keptHostFloatEndsPage = false;
-      // WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS: a nextPage section (authored
-      // or by the §17.6.22 default) whose implicit note column count differs
-      // from that of an outgoing section that began on a page of its own
-      // waits until the outgoing section's note tails end; their pages keep
-      // the outgoing section's geometry and hold no body text.
+      // WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS: a section with a page start
+      // waits until the note tails of the outgoing section end; their pages
+      // keep the outgoing section's geometry and hold no body text.
       if (pendingFootnotes.size > 0
         && effectiveStartType === entry.section.startType
-        && wordNextPageSectionDrainsFootnoteTails(
+        && wordPageSectionDrainsFootnoteTails(
           compat,
           entry.section.startType,
-          { ...footnoteColumnsOf(state.flow.section.sectionOccurrenceId, activeRegion(state).section),
-            horizontal: currentWritingMode === 'horizontal-tb' },
-          { ...footnoteColumnsOf(entry.section.sectionOccurrenceId, incomingContext),
-            horizontal: incomingWritingMode === 'horizontal-tb' },
+          sectionsOnOwnPages.has(state.flow.section.sectionOccurrenceId),
+          currentWritingMode === 'horizontal-tb' && incomingWritingMode === 'horizontal-tb',
         )) {
         // A replayed tail page re-enters here with what is left of the queue.
         const recorded = drainedFootnotesBySection.get(entryIndex);
