@@ -79,6 +79,22 @@ describe('ChartEx points without categories', () => {
   });
 });
 
+describe('titles without a size', () => {
+  const titled = (over: Partial<ChartModel>) => {
+    const rec = record();
+    renderChart(rec.ctx, model({
+      title: 'Top', valAxisTitle: 'Side', categories: ['a'], series: [series({ values: [1] })], ...over,
+    }), RECT, 1);
+    return ['Top', 'Side'].map(name => /([\d.]+)px/.exec(rec.texts.find(text => text.text === name)!.font)![1]);
+  };
+
+  it('are 18 pt in a ChartEx chart and keep the classic sizes elsewhere', () => {
+    expect(titled({ chartType: 'waterfall' })).toEqual(['18', '18']);
+    expect(titled({ chartType: 'waterfall', titleFontSizeHpt: 1200 })).toEqual(['12', '18']);
+    expect(titled({ chartType: 'clusteredBar' })).toEqual(['14', '10']);
+  });
+});
+
 describe('treemap banner', () => {
   it('has room for its text line, which it centres', () => {
     const rec = record();

@@ -25437,10 +25437,11 @@ describe('CH15 — chartEx box-and-whisker', () => {
       .toBe(true);
   });
 
-  it('uses the same 14pt omitted-title fallback for classic and ChartEx charts', () => {
-    const cases: Array<{ title: string; chart: ChartModel }> = [
+  it('sets a title without a size in 14 pt in classic and 18 pt in ChartEx charts', () => {
+    const cases: Array<{ title: string; size: string; chart: ChartModel }> = [
       {
         title: 'classic title',
+        size: '14px',
         chart: baseModel({
           chartType: 'line',
           title: 'classic title',
@@ -25451,14 +25452,15 @@ describe('CH15 — chartEx box-and-whisker', () => {
       },
       {
         title: 'ChartEx title',
+        size: '18px',
         chart: boxModel({ title: 'ChartEx title', titleFontSizeHpt: null }),
       },
     ];
 
-    for (const { title, chart } of cases) {
+    for (const { title, size, chart } of cases) {
       const rec = ringRecordingCtx();
       renderChart(rec.ctx, chart, RECT, 1);
-      expect(rec.fontTexts.find(text => text.text === title)?.font).toContain('14px');
+      expect(rec.fontTexts.find(text => text.text === title)?.font).toContain(size);
     }
   });
 

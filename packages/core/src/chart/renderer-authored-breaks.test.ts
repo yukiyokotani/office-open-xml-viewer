@@ -490,7 +490,7 @@ describe('authored breaks in titles, data-table values and short region maps', (
   });
 
   it('axis titles stack their lines and widen their gutters', () => {
-    const titled = (cat: string, val: string) => render(model({ catAxisTitle: cat, valAxisTitle: val }));
+    const titled = (cat: string, val: string) => render(model({ chartType: 'clusteredBar', catAxisTitle: cat, valAxisTitle: val }));
     const broken = titled('Top\nBottom', 'Left\nRight');
     const plain = titled('Top', 'Left');
     expectNoJoinedText(broken);
