@@ -21,10 +21,9 @@ in Excel shapes, more conditional-format formulas, and chart types that used to
 show "Unsupported chart". Fallbacks for missing fonts are chosen from the font
 data in the document. Word line breaking, line height, page ends and vertical
 text, equations, the text and fills of slides, and the axes, legends and labels
-of charts follow Office in more cases.
-More DOC, XLS and PPT files open. It also contains the fixes of 0.91.1 and
-0.91.2. Most applications need no code change; read the next section before
-upgrading.
+of charts follow Office in more cases. More DOC, XLS and PPT files open. It
+also contains the fixes of 0.91.1 and 0.91.2. Most applications need no code
+change; read the next section before upgrading.
 
 ### Changes to check when upgrading
 
@@ -576,12 +575,11 @@ upgrading.
   chart extensions wrap. A title of a chart without a chart style shows its
   frame (#3012).
 - **Automatic titles:** a title that the file leaves without a text used to be
-  blank. It now shows the name of the only series, or "Chart Title" where there
-  are several series and in chart extensions. A chart without a title element
-  shows the name of its only series if the file sets `c:autoTitleDeleted` to 0.
-  A pie chart counts as a chart of one series, its first. The words "Chart
-  Title" are always English, because the file does not record a language
-  (#3018).
+  blank in charts with several series and in chart extensions, and now shows
+  "Chart Title". A chart without a title element shows the name of its only
+  series if the file sets `c:autoTitleDeleted` to 0. A pie chart shows the name
+  of its first series in both cases. The words "Chart Title" are always
+  English, because the file does not record a language (#3018).
 - **Data labels:** the order and separators of their parts, moved labels,
   percentage formats and scaling commas follow Office (#2758, #2765, #2837,
   #2890). Optional digits of a number format (`#` and `?`) are left out in
