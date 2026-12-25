@@ -101,6 +101,8 @@ pub struct StyleStore {
     /// Family → name → style; lookups borrow both keys.
     common: HashMap<String, ByName>,
     automatic: HashMap<String, ByName>,
+    /// Common styles by `style:display-name`.
+    displayed: HashMap<String, ByName>,
     defaults: HashMap<String, StyleId>,
 }
 
@@ -121,6 +123,12 @@ impl StyleStore {
             if default {
                 self.defaults.insert(style.family.clone(), id);
             } else {
+                if let Some(shown) = style.display_name.as_ref().filter(|_| !automatic) {
+                    self.displayed
+                        .entry(style.family.clone())
+                        .or_default()
+                        .insert(shown.clone(), id);
+                }
                 let families = if automatic {
                     &mut self.automatic
                 } else {
@@ -196,6 +204,15 @@ impl StyleStore {
             .and_then(|names| names.get(name))
             .or_else(|| self.common.get(family).and_then(|names| names.get(name)))
             .copied()
+    }
+
+    /// The style a conditional format names: LibreOffice writes the style's
+    /// display name there, not its encoded `style:name`, and reads both.
+    pub fn named_or_displayed(&self, family: &str, name: &str) -> Option<&Style> {
+        self.find(family, name).or_else(|| {
+            let id = self.displayed.get(family)?.get(name)?;
+            Some(self.style(*id))
+        })
     }
 
     pub fn style(&self, id: StyleId) -> &Style {

@@ -358,9 +358,10 @@ impl XfBuilder {
         }
         // Only the properties the conditional style sets itself (and its
         // parents below `Default`) differ from the cell's own format.
-        let chain: Vec<&Style> = store
-            .chain("table-cell", Some(style))
-            .into_iter()
+        let full = store.chain_of("table-cell", store.named_or_displayed("table-cell", style));
+        let chain: Vec<&Style> = full
+            .iter()
+            .copied()
             .filter(|s| s.name != "Default" && !s.name.is_empty())
             .collect();
         let has = |key: &str| get(&chain, key).is_some();
@@ -373,7 +374,6 @@ impl XfBuilder {
         ]
         .iter()
         .any(|k| has(k));
-        let full = store.chain("table-cell", Some(style));
         let format = resolve(&full, data, faces);
         let dxf = Dxf {
             font: font_set.then(|| format.font.clone()),

@@ -239,6 +239,20 @@ fn calcext_conditions_supersede_style_maps() {
     );
 }
 
+/// LibreOffice names the style of a conditional format by its display name;
+/// the style element carries the encoded name.
+#[test]
+fn a_conditional_format_finds_its_style_by_display_name() {
+    let common = r##"<style:style style:name="Mark_5f_1" style:display-name="Mark_1" style:family="table-cell" style:parent-style-name="Default"><style:table-cell-properties fo:background-color="#00ff00"/></style:style>"##;
+    let body = r#"<table:table table:name="Sheet1"><table:table-row><table:table-cell office:value-type="float" office:value="3"/></table:table-row><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="Sheet1.A1:Sheet1.A1"><calcext:condition calcext:apply-style-name="Mark_1" calcext:value="&gt;0" calcext:base-cell-address="Sheet1.A1"/></calcext:conditional-format></calcext:conditional-formats></table:table>"#;
+    let workbook = read_text(&content("", body), Some(&styles(common))).unwrap();
+    let fill = workbook.styles.as_ref().unwrap().dxfs[0]
+        .fill
+        .as_ref()
+        .unwrap();
+    assert!(format!("{fill:?}").to_lowercase().contains("00ff00"));
+}
+
 /// `drawooo:display="none"`: LibreOffice draws the object, or the whole
 /// group, nowhere.
 #[test]
