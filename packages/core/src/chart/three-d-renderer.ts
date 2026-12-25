@@ -3120,7 +3120,7 @@ function renderCartesian(
     ) > spacing * 0.9 ? -Math.PI / 4 : 0;
   }
   const turned: ChartModel = { ...chart, catAxisLabelRotation: rotation * 60_000 * 180 / Math.PI };
-  const valueLabel = (value: number): string => {
+  const formatValue = (value: number): string => {
     const divisor = chart.valAxisDisplayUnits?.divisor;
     return formatChartValWithCode(
       percent ? value / 100
@@ -3129,15 +3129,22 @@ function renderCartesian(
       chart.date1904, chartFormatSections(chart, 'valAxisFormat'), chart.regionalFormat,
     );
   };
+  const valueLabels = new Map<number, string>();
+  const valueLabel = (value: number): string => {
+    let label = valueLabels.get(value);
+    if (label === undefined) valueLabels.set(value, label = formatValue(value));
+    return label;
+  };
   const valueFontPx = chartTextFontSizePx(chart.valAxisFontSizeHpt, ptToPx) ?? 9 * ptToPx;
+  const seriesNames = seriesAxisNames(chart);
   const seriesTitle = seriesAxisTitleWidth(ctx, chart, ptToPx);
   const orientation = horizontal ? 'horizontal' : 'vertical';
-  /** The scale follows from the length of the projected value axis, whose labels
-   *  take their width from the box. */
-  const planScene = (values: readonly string[], steep = false) => {
+  const scaleFor = (axisLenPt: number): NumericValueAxisPlan =>
+    axisPlan(chart, dataMin, dataMax, axisLenPt, percent, orientation);
+  const planScene = (values: string, steep: boolean) => {
     let pads: ThreeDPlotPads | undefined;
     const plot = plotFor((titleH, bands) => pads = threeDPlotPads(ctx, turned, rect, ptToPx, titleH, bands, {
-      values, categories: formattedCategories, categoriesNumeric: false, series: seriesAxisNames(chart),
+      values: values.split('\n'), categories: formattedCategories, categoriesNumeric: false, series: seriesNames,
       valuePx: valueFontPx, categoryPx: categoryFontPx,
       seriesPx: chartTextFontSizePx(chart.threeD?.seriesAxis?.fontSizeHpt, ptToPx) ?? 9 * ptToPx, seriesTitle,
     }, horizontal, threeDFirstCategoryRight(chart), steep));
@@ -3152,13 +3159,19 @@ function renderCartesian(
     );
     const [start, end] = horizontal
       ? [edges.horizontalStart, edges.horizontalEnd] : [edges.verticalStart, edges.verticalEnd];
-    const axis = axisPlan(
-      chart, dataMin, dataMax, Math.hypot(end.x - start.x, end.y - start.y) / ptToPx, percent, orientation,
-    );
+    const axis = scaleFor(Math.hypot(end.x - start.x, end.y - start.y) / ptToPx);
     return { plot, pads, projection, axis, steep: threeDAxisSteep(edges.horizontalStart, edges.horizontalEnd) };
   };
-  const estimate = planScene([]);
-  const planned = estimate && planScene(estimate.axis.majorTicks.map(valueLabel), estimate.steep);
+  // The scale follows from the length of the projected value axis, whose labels take
+  // their width from the box. The scale of an axis of 0.7 of the chart is mostly the
+  // final one; the scene is planned again only when it is not.
+  const labelsOf = (axis: NumericValueAxisPlan): string => axis.majorTicks.map(valueLabel).join('\n');
+  const expected = labelsOf(scaleFor(0.7 * (horizontal ? rect.w : rect.h) / ptToPx));
+  let planned = planScene(expected, false);
+  if (planned) {
+    const labels = labelsOf(planned.axis);
+    if (planned.steep || labels !== expected) planned = planScene(labels, planned.steep);
+  }
   if (!planned) return true;
   const { plot, pads, projection, axis } = planned;
   paintPlotAreaFrame(ctx, chart, plot.x, plot.y, plot.w, plot.h, ptToPx, shapeRotationDeg);
