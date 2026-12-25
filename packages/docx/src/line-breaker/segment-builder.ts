@@ -900,7 +900,7 @@ export function finalizeBuiltSegments(
       group.push(segment);
       hasDash ||= DASH_RE.test(segment.text);
       // WORD_WRAP_OFF_CHARACTER_BREAKS
-      const everyCharacter = breaksWords && !segment.rtl && segment.seaBreaks === undefined && !hasCJKBreakOpportunity(segment.text);
+      const everyCharacter = breaksWords && !segment.rtl && !hasStrongRtl(segment.text) && segment.seaBreaks === undefined && !hasCJKBreakOpportunity(segment.text);
       if (everyCharacter || dividesWithoutIdeograph(segment)) for (const at of [0, ...graphemeClusterOffsets(segment.text)]) {
         if (everyCharacter || dividesLikeIdeograph(segment, at)) (ideographLike ??= new Set()).add(length + at);
       }
