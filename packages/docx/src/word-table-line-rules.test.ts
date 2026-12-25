@@ -17,6 +17,26 @@ const pageOf = (body: string, compatibilityMode: number, sections = '') => {
   return layoutDocument(model, createLayoutServices(model, { measureContext: canvas() })).pages[0]!.layers.body;
 };
 
+describe('WORD_TABLE_PERCENT_WIDTH', () => {
+  const width = (pct: number, mode: number, sections = '') => {
+    const found = pageOf(table(1, `<w:tblW w:w="${pct * 50}" w:type="pct"/><w:tblCellMar><w:left w:w="200" w:type="dxa"/><w:right w:w="400" w:type="dxa"/></w:tblCellMar>`, 9360), mode, sections)
+      .find((block): block is TableLayout => block.kind === 'table')!;
+    return found.flowBounds.widthPt;
+  };
+  it('is a share of the band plus the outer cell margins before mode 15', () => {
+    expect(width(100, 14)).toBeCloseTo(468 + 30, 3);
+    expect(width(50, 14)).toBeCloseTo((468 + 30) / 2, 3);
+    expect(width(100, 15)).toBeCloseTo(468, 3);
+  });
+  it('is not limited by the container', () => {
+    expect(width(110, 15)).toBeCloseTo(468 * 1.1, 3);
+    expect(width(110, 14)).toBeCloseTo((468 + 30) * 1.1, 3);
+  });
+  it('takes the column of a section with two columns', () => {
+    expect(width(100, 14, '<w:cols w:num="2" w:space="800"/>')).toBeCloseTo(214 + 30, 3);
+  });
+});
+
 describe('WORD_TABLE_COMPOUND_BORDER_BAND', () => {
   const after = (value: string, sz: number) => {
     const edge = (name: string) => `<w:${name} w:val="${value}" w:sz="${sz}" w:space="0" w:color="auto"/>`;
