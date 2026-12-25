@@ -469,7 +469,7 @@ describe('reviewed note admission regressions', () => {
       } finally { spy.mockRestore(); }
     });
 
-  it.each(['footnote', 'endnote'] as const)('preserves the original %s failure if destination reflow is unsupported', kind => {
+  it.each(['footnote', 'endnote'] as const)('opens a %s whose destination reflow is unsupported with settled fields', kind => {
     const original = noteBlocks.noteBlockAcquirer;
     let rejected = 0;
     const spy = vi.spyOn(noteBlocks, 'noteBlockAcquirer').mockImplementation(note => {
@@ -488,10 +488,11 @@ describe('reviewed note admission regressions', () => {
         { ...run, type: 'field' as const, fieldType: 'page', instruction: 'PAGE', fallbackText: '1' },
         { ...run, text: '; ' },
       ]).flat();
-      expect(() => render(document(kind, [table([paragraph('tall;', 120)]), p], undefined, 1)))
-        .toThrow(expect.objectContaining({
-          name: kind === 'footnote' ? 'FootnoteAdmissionOverflowError' : 'NoteCapacityExceededError',
-        }));
+      // The document opens with the fields of the first acquisition.
+      const layout = render(document(kind, [table([paragraph('tall;', 120)]), p], undefined, 1));
+      const printed = layout.pages.flatMap(page => page.layers.notes.flatMap(note =>
+        note.kind === 'note' ? note.story.blocks.map(text) : [])).join('');
+      expect(printed.match(/x=\d+;/g)).toHaveLength(240);
       expect(rejected).toBe(1);
     } finally { spy.mockRestore(); }
   });
@@ -641,7 +642,8 @@ describe('reviewed note admission regressions', () => {
       try { render(document(kind, [table([paragraph('tall;', 120)]), p], 15, 1)); }
       catch (error) { failure = error; }
       expect(originalFailure).toBeDefined();
-      expect(failure).toBe(originalFailure);
+      // The second attempt settles the fields and makes no such trials.
+      expect(failure).toBeUndefined();
       expect(attempts).toBeGreaterThan(1);
       expect(attempts).toBeLessThan(100);
     } finally { refresh.mockRestore(); policy.mockRestore(); }

@@ -9448,6 +9448,8 @@ export function* paginateBodySteps(
               return yield* paginateBodyWithColumnBalancingSteps(
                 input, iterationServices, options, observed, undefined, carried.anchorPlan,
                 pageScoped,
+  // Likewise a body whose oversized note could not be continued with the field
+  // results of each page is laid out with settled ones (NoteOverflowPolicy).
               );
             } catch (error) {
               if (!(error instanceof OpenedPageReserveObservation)) throw error;
@@ -9486,19 +9488,28 @@ export function* paginateBodySteps(
   // follow them, so a body can cycle that has a layout without those rules.
   // Only a body that would otherwise fail is laid out without them.
   const acquireConverging = function* (): PaginationSteps<DocumentLayout> {
-    try {
-      return yield* acquire(input, services, observer);
-    } catch (caught) {
-      const error = policy.errorForAttempt(caught);
-      const compat = withoutFloatMoves(input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE);
-      if (!compat || !(error instanceof LayoutInvariantError) || error.code !== 'NON_CONVERGENCE') throw error;
-      const body = Object.freeze({ ...input, compat });
-      bodiesWithoutFloatMoves.add(body);
-      const attempt = bodiesAtStoryTables.get(input);
-      if (attempt) bodiesAtStoryTables.set(body, attempt);
-      policy = new NoteOverflowPolicy();
-      // No observer: the pages published so far stay until the exact layout.
-      return yield* acquire(body, services);
+    let body = input;
+    // One attempt only is observed: the pages published so far stay until the
+    // exact layout.
+    let rejected: unknown;
+    for (let observed = observer; ; observed = undefined) {
+      try {
+        return yield* acquire(body, services, observed);
+      } catch (caught) {
+        const error = policy.errorForAttempt(caught);
+        if (policy.repeatsAcquisition) {
+          rejected = error;
+          policy = new NoteOverflowPolicy(true);
+          continue;
+        }
+        const compat = withoutFloatMoves(body.compat ?? DEFAULT_DOCX_COMPAT_PROFILE);
+        if (!compat || !(error instanceof LayoutInvariantError) || error.code !== 'NON_CONVERGENCE') throw rejected ?? error;
+        const attempt = bodiesAtStoryTables.get(body);
+        body = Object.freeze({ ...body, compat });
+        bodiesWithoutFloatMoves.add(body);
+        if (attempt) bodiesAtStoryTables.set(body, attempt);
+        policy = new NoteOverflowPolicy(policy.settledFields);
+      }
     }
   };
   try {
