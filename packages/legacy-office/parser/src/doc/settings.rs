@@ -24,6 +24,9 @@ pub(super) struct Properties {
     /// exports a DOC with the flag with every space between the paragraphs of
     /// a cell and its DOCX counterpart without the setting with none.
     pub space_of_same_style_in_tables: bool,
+    /// MS-DOC 2.7.12 Copts80.fNoExtLeading, ECMA-376 Part 4 14.8.3.29
+    /// noLeading.
+    pub no_leading: bool,
     /// ECMA-376 Part 1 17.15.3.3 balanceSingleByteDoubleByteWidth, the
     /// inverse of MS-DOC 2.7.11 Copts60.fDntBlnSbDbWid.
     pub balance_single_byte_double_byte_width: bool,
@@ -166,6 +169,9 @@ pub(super) fn read(
     } else {
         None
     };
+    // MS-DOC 2.7.12 Copts80 ends Dop95 (88 bytes); bit D of the word after its
+    // Copts60. Dop2000 repeats the Copts80, equal in every file read.
+    let no_leading = dop.len() >= 88 && u32_at(dop, 84)? & (1 << 19) != 0;
     let space_of_same_style_in_tables = owns_copts && u32_at(dop, 512)? & (1 << 21) != 0;
     // MS-DOC 2.7.2 DopBase.copts60 (offset 8), 2.7.11 bit P.
     let balance_single_byte_double_byte_width = u16_at(dop, 8)? & (1 << 15) == 0;
@@ -204,6 +210,7 @@ pub(super) fn read(
         footnote_layout_like_ww8,
         do_not_use_html_paragraph_auto_spacing,
         space_of_same_style_in_tables,
+        no_leading,
         balance_single_byte_double_byte_width,
         do_not_expand_shift_return,
         character_spacing_control,
@@ -376,6 +383,23 @@ mod tests {
         assert!(do_not_expand(694, (1 << 12) | (1 << 14)).unwrap());
         // The DopBase prefix carries Copts60 in every DOP version.
         assert!(!do_not_expand(88, 1 << 13).unwrap());
+    }
+
+    #[test]
+    fn copts80_no_ext_leading_projects_no_leading() {
+        let no_leading = |size: u32, copts80: u32| {
+            let (word, mut table) = fixture(size, 720);
+            if size >= 88 {
+                table[7 + 84..7 + 88].copy_from_slice(&copts80.to_le_bytes());
+            }
+            read(&word, &table).unwrap().unwrap().no_leading
+        };
+        assert!(no_leading(694, 1 << 19));
+        assert!(no_leading(88, 1 << 19));
+        // Neighbouring bits C (fPrintBodyBeforeHdr) and E (fDontMakeSpaceForUL).
+        assert!(!no_leading(694, (1 << 18) | (1 << 20)));
+        // Copts80 begins with Dop95.
+        assert!(!no_leading(84, 0));
     }
 
     #[test]

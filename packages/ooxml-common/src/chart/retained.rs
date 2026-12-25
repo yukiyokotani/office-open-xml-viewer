@@ -404,7 +404,6 @@ impl RetainedBytes for ChartStyleFill {
                 image_path,
                 mime_type,
                 svg_image_path,
-                dpi,
                 rot_with_shape,
                 src_rect,
                 fill_rect,
@@ -414,7 +413,7 @@ impl RetainedBytes for ChartStyleFill {
                 duotone,
                 blip_effects,
             } => {
-                let _ = (dpi, rot_with_shape, src_rect, fill_rect, stretch, alpha);
+                let _ = (rot_with_shape, src_rect, fill_rect, stretch, alpha);
                 image_path
                     .heap_bytes()
                     .saturating_add(mime_type.heap_bytes())

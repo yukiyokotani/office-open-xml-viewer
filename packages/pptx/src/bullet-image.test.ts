@@ -614,10 +614,10 @@ describe('renderTextBody — picture bullet (buBlip) draws the bitmap', () => {
     const bulletX = draws[0].x;
     expect(texts.length).toBeGreaterThan(0); // the run text was drawn
     const firstTextX = texts[0].x;
-    // First-line text starts to the RIGHT of the bullet by the hanging gap
-    // (|indent| = 457200 EMU = 36px at this scale), NOT at the bullet's x.
-    // Pre-fix this difference was 0 (overlap) → this assertion fails without it.
+    // First-line text starts after the picture, which is wider here than the
+    // hanging gap (|indent| = 457200 EMU = 36px at this scale).
+    expect(draws[0].w).toBeGreaterThan(457200 * SCALE);
     expect(firstTextX).toBeGreaterThan(bulletX);
-    expect(firstTextX - bulletX).toBeCloseTo(457200 * SCALE, 4);
+    expect(firstTextX - bulletX).toBeCloseTo(draws[0].w, 4);
   });
 });

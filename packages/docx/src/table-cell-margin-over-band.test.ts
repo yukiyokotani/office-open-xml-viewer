@@ -292,9 +292,10 @@ it.each([
 });
 
 it('keeps a vertically merged cell whose margins exactly fill the band unclipped', () => {
+  // B stands below the margin of its row (WORD_ROW_SHARED_VERTICAL_CELL_MARGINS).
   const pages = layout(`${gridTable(2, [
     gridRow([{ content: nested(1), merge: 'restart', margins: top(100) }, { content: para('A') }], height(40, 'exact')),
-    gridRow([{ content: '<w:p/>', merge: 'continue', margins: top(100) }, { content: para('B') }]),
+    gridRow([{ content: '<w:p/>', merge: 'continue', margins: top(90) }, { content: para('B') }]),
   ].join(''))}${para('AFTER')}`, 15);
   expect(pages).toHaveLength(3);
   for (const fragment of tablesOf(pages).flat()) expect(fragment.clipBounds).toBeUndefined();

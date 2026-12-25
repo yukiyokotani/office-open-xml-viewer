@@ -13,6 +13,9 @@ import { p, r } from '../lib/wml.mjs';
 //   C. 8 lines, room for 1: the line with the reference moves too.
 //   D. 3 lines, room for 2: as C, a note of three lines is not cut.
 //   E. a paragraph of 2 and one of 6 lines, room for 3: 2 stay.
+//   F. the last line above a note of one line has a space of one line after
+//      it (w:spacing after, §17.3.1.33) that does not fit: the line moves.
+//   G. as F without a note: the space may cross the page end, the line stays.
 const { LINE, LINES } = DOCX;
 const EXACT = `<w:spacing w:before="0" w:after="0" w:line="${LINE}" w:lineRule="exact"/>`;
 const BREAK = '<w:r><w:br/></w:r>';
@@ -51,6 +54,17 @@ const casePage = ({ name, title, room }, id) => {
   ];
 };
 
+const spacePage = (name, title, note) => {
+  const body = LINES - (note ? 2 : 0);
+  return [
+    { kind: 'section', type: 'nextPage' },
+    { kind: 'raw', height: NaN, xml: p(EXACT, r(`${name}. ${title}`) + (note ? noteRef(note) : ''))
+      + Array.from({ length: body - 2 }, (_, i) => line(`filler ${i + 1}`)).join('') },
+    { kind: 'p', lines: ['the last line, one line of space after it'], after: 1 },
+    { kind: 'p', lines: [`After ${name}.`] },
+  ];
+};
+
 export default {
   id: 'docx-173',
   slug: 'footnote-widow-control',
@@ -58,6 +72,7 @@ export default {
   title: 'Widow control in footnotes',
   covers: [
     'word/document.xml|w:r>w:footnoteReference',
+    'word/document.xml|w:spacing@w:after',
     'word/footnotes.xml|w:footnote>w:p',
     'word/footnotes.xml|w:pPr>w:widowControl',
     'word/footnotes.xml|w:r>w:br',
@@ -69,17 +84,20 @@ export default {
       verify: [
         'Verify: note A breaks after line 6, note B after 7,',
         'note E after 2; the reference lines of C and D are',
-        'on the next page with the whole note.',
+        'on the next page with the whole note. The last line of F',
+        'is on the next page, that of G is not.',
       ],
     }),
     ...CASES.flatMap((item, i) => casePage(item, i + 1)),
+    ...spacePage('F', 'Space after above a note', CASES.length + 1),
+    ...spacePage('G', 'Space after without a note'),
   ], {
     styles: NOTE_STYLES,
     parts: {
       'word/footnotes.xml': `${XML_DECL}<w:footnotes ${W}>`
         + '<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>'
         + '<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>'
-        + CASES.map((item, i) => noteXml(item, i + 1)).join('') + '</w:footnotes>',
+        + [...CASES, { name: 'F', note: [1] }].map((item, i) => noteXml(item, i + 1)).join('') + '</w:footnotes>',
     },
     ...NOTE_PARTS,
   }),

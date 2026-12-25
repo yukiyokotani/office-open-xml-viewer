@@ -1057,6 +1057,8 @@ export interface LineLayoutEnvironment {
   readonly paragraphHasRuby?: boolean;
   /** WORD_KOREAN_WORD_BREAKS keeps the paragraph's Korean words whole. */
   readonly koreanWords?: boolean;
+  /** WORD_WRAP_OFF_CHARACTER_BREAKS: the paragraph turns w:wordWrap off. */
+  readonly wordWrapOff?: boolean;
   /** The paragraph's own run properties, for a break in a paragraph without text. */
   readonly paragraphRun?: Pick<DocxTextRun, 'fontSize' | 'fontFamily' | 'fontFamilyEastAsia'>;
   /** WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS for this

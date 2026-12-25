@@ -5,14 +5,15 @@ import type { TextRunData } from '@silurus/ooxml-core';
 
 // ECMA-376 §21.1.2.2.7 (a:pPr@rtl) + §21.1.2.4.x (a:buChar / a:buAutoNum) — a list
 // MARKER in a right-to-left paragraph must lead at the RIGHT (the reading start),
-// with the text following CONTIGUOUSLY to its left. Issue #930 (same reading-frame
+// with the text following to its left at the hanging gutter's end, as in an LTR
+// paragraph (PowerPoint's PDFs of RTL lists, marL 20 to 40 pt). Issue #930 (same reading-frame
 // class as the RTL tab-stop fix #831/#913 and docx #830): the marker draw mirrored
 // the LTR hanging gutter about the text's right edge —
 // `textX + textMaxW + (textX − bulletX) − markerW`, i.e. it added the whole
 // `|indent|` — which pushed the marker |indent| PAST the leading edge into the
 // right margin (the "far-frame over-indent"). PowerPoint instead seats the
 // marker's RIGHT edge on the line's leading (right) edge and right-aligns the text
-// to `leadingEdge − markerAdvance`, so the words render adjacent to the marker.
+// to `leadingEdge − max(|indent|, markerAdvance)`.
 //
 // The bug was most visible for a NARROW bullet (its gap to the text equalled the
 // full hanging indent) but applied to autoNum markers too; the fix corrects both.
@@ -110,7 +111,7 @@ function markerFill(fills: Fill[], text: string, runText: string): Fill | undefi
 }
 
 describe('§21.1.2.4 RTL list marker leads at the right edge (issue #930)', () => {
-  it('char bullet: marker RIGHT edge sits on the leading edge, text reserved to its left', () => {
+  it('char bullet: marker RIGHT edge sits on the leading edge, text at the end of the gutter', () => {
     const { fills, runs } = render(body(charBullet, 'ابج', true));
     const marker = fills.find((f) => f.text.includes('•'))!;
     expect(marker, 'bullet marker drawn').toBeTruthy();
@@ -120,12 +121,11 @@ describe('§21.1.2.4 RTL list marker leads at the right edge (issue #930)', () =
     // (1) marker's RIGHT edge is on the leading (right) edge — NOT |indent| past it.
     //     Before the fix markerRight = LEADING_EDGE + |indent| (27 px over).
     expect(markerRight).toBeCloseTo(LEADING_EDGE, 3);
-    // (2) the text is right-aligned to leadingEdge − markerW (contiguous with the
-    //     marker's left edge). Before the fix the text stayed at the leading edge
-    //     and the marker floated in the right margin.
+    // (2) the text starts at marL from the right: the hanging gutter is wider
+    //     than the marker.
     const textRight = Math.max(...runs.map((r) => r.inShapeX + r.w));
-    expect(textRight).toBeCloseTo(marker.x, 2);
-    expect(textRight).toBeLessThan(LEADING_EDGE);
+    expect(textRight).toBeCloseTo(LEADING_EDGE - MARK_PX, 2);
+    expect(textRight).toBeLessThan(marker.x);
   });
 
   it('autoNum marker: also leads at the right edge (not pushed into the margin)', () => {

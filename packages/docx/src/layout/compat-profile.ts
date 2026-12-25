@@ -463,6 +463,12 @@ export interface DocxCompatProfile {
    * @compatRule word-paragraph-off-japanese-line-edges
    */
   readonly paragraphOffThaiLineEdges: boolean;
+  /**
+   * w:noLeading: lines leave out the line gap of their faces. Compatibility
+   * mode omitted or below 15.
+   * @compatRule word-no-leading-line
+   */
+  readonly leavesOutLineGap: boolean;
 
   // Settings flags read directly.
   /** @compatSetting ECMA-376 §17.15.3.1 */
@@ -511,6 +517,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
     readonly __wholeHeaderFooterStories?: boolean;
     readonly __eastAsianDefaultFont?: boolean;
     readonly __wpJustification?: boolean;
+    readonly __noLeading?: boolean;
     readonly __plainTableRowPagination?: boolean;
   };
 
@@ -616,6 +623,7 @@ export function buildDocxCompatProfile(
         : mode === 14 ? 'cells' : 'none',
     paragraphOffJapaneseLineEdges: omitted || measuredMode,
     paragraphOffThaiLineEdges: earlierMeasured,
+    leavesOutLineGap: preMode15 && flag(settings?.__noLeading),
     adjustLineHeightInTable: flag(settings?.adjustLineHeightInTable),
     useFeLayout: flag(settings?.useFeLayout),
     balanceSingleByteDoubleByteWidth: flag(settings?.balanceSingleByteDoubleByteWidth),

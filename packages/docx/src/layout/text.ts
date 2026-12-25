@@ -1042,8 +1042,8 @@ export interface TextLayoutService {
   readonly libreOfficeLineBoxes?: boolean;
   /** TextLayoutServiceInput.libreOfficeMsWordGridMetrics. */
   readonly libreOfficeMsWordGridMetrics?: boolean;
-  /** With `libreOfficeLineBoxes`: AddExternalLeading off, no line gap. */
-  readonly libreOfficeNoExternalLeading?: boolean;
+  /** TextLayoutServiceInput.noExternalLeading. */
+  readonly noExternalLeading?: boolean;
   resolve(request: Readonly<TextFontResolveRequest>): FontResolution;
   shape(request: Readonly<TextShapeRequest>): TextShapeResult;
   /** Available only when measurement and every installed auxiliary explicitly
@@ -1148,8 +1148,9 @@ export interface TextLayoutServiceInput {
   /** With `libreOfficeLineBoxes`: lines in a Far East face keep Word's
    * projection (LibreOffice's MsWordCompGridMetrics). */
   readonly libreOfficeMsWordGridMetrics?: boolean;
-  /** With `libreOfficeLineBoxes`: AddExternalLeading off, no line gap. */
-  readonly libreOfficeNoExternalLeading?: boolean;
+  /** Lines leave out each face's line gap: WORD_NO_LEADING_LINE, or
+   * AddExternalLeading off with `libreOfficeLineBoxes`. */
+  readonly noExternalLeading?: boolean;
 }
 
 /** Generic tail for an authored DOCX face from its fontTable family/pitch
@@ -1271,6 +1272,7 @@ export function snapshotFontMetrics(
         ...(metric.lineHeightRatio === undefined ? {} : { lineHeightRatio: metric.lineHeightRatio }),
         ...(metric.designAscentRatio === undefined ? {} : { designAscentRatio: metric.designAscentRatio }),
         ...(metric.designDescentRatio === undefined ? {} : { designDescentRatio: metric.designDescentRatio }),
+        ...(metric.lineGapRatio === undefined || !Number.isFinite(metric.lineGapRatio) ? {} : { lineGapRatio: metric.lineGapRatio }),
         // The face's own normal line (LIBREOFFICE_FONT_LINE_BOX), kept only
         // whole: the three values project together.
         ...(metric.wordLineHeightRatio !== undefined && metric.wordAscentRatio !== undefined
@@ -1636,7 +1638,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     ...(input.plainLineBoxes ? { plainLineBoxes: true } : {}),
     ...(input.libreOfficeLineBoxes ? { libreOfficeLineBoxes: true } : {}),
     ...(input.libreOfficeMsWordGridMetrics ? { libreOfficeMsWordGridMetrics: true } : {}),
-    ...(input.libreOfficeNoExternalLeading ? { libreOfficeNoExternalLeading: true } : {}),
+    ...(input.noExternalLeading ? { noExternalLeading: true } : {}),
   });
   /**
    * Face facts of a tagged piece's whole text (TextShapeRequest.faceText),
@@ -1997,7 +1999,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     ...(input.plainLineBoxes ? { plainLineBoxes: true as const } : {}),
     ...(input.libreOfficeLineBoxes ? { libreOfficeLineBoxes: true as const } : {}),
     ...(input.libreOfficeMsWordGridMetrics ? { libreOfficeMsWordGridMetrics: true as const } : {}),
-    ...(input.libreOfficeNoExternalLeading ? { libreOfficeNoExternalLeading: true as const } : {}),
+    ...(input.noExternalLeading ? { noExternalLeading: true as const } : {}),
     resolve,
     sourceScopeKey(request: Readonly<TextShapeRequest>): string | undefined {
       if (!SCOPE_SLOTS.some(slot => input.fonts.scopedSubstituteScript?.(

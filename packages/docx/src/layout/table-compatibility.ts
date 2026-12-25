@@ -3,6 +3,7 @@ import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { defineCompatibilityRule } from './compatibility.js';
 import type { DocxCompatProfile } from './compat-profile.js';
 import { stableFingerprint } from './fingerprint.js';
+import { wordParagraphBorderThicknessPt } from './paragraph-border-adjacency.js';
 import type { ParagraphLayoutSource, ParagraphAcquisitionInput } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
 import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableBorderInput, UprightResourceOrientation } from './types.js';
@@ -279,6 +280,18 @@ export const WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS = defineCompatibilityRule({
   description: 'ECMA-376 §17.4.80 calls an atLeast trHeight the minimum height of the row. Word takes it as the least height of the row inside its top and bottom cell margins, so the margins come on top of it, as the bottom margin does for an exact row (word-exact-row-height-bottom-padding). Four Windows Word PDFs of real documents, compatibility mode 15 and none, hRule atLeast and omitted: 31.05pt with margins of 4 and 4pt stands 40.0pt between the rules and 26.2pt with them 35.0pt (0.5 to 1pt of rules), 26pt with 4.5 and 4.5pt 35.5pt, 18.4pt with 1.4 and 1.4pt 21.7pt, also where only the first of four cells has the margins; rows that their text makes taller are not changed. OpenDocument models are left out: in LibreOffice style:min-row-height holds the cell padding.',
 });
 
+export const WORD_ROW_SHARED_VERTICAL_CELL_MARGINS = defineCompatibilityRule({
+  id: 'word-row-shared-vertical-cell-margins',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'row-cells-with-unequal-vertical-margins',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.68 (tcMar) gives the top and bottom margins of one cell and does not say what they do to the other cells of the row. In Word all cells of a row have the largest top margin and the largest bottom margin of its cells: the text of every cell starts below the largest top margin, and an automatic row is as high as the largest top margin, the tallest content and the largest bottom margin together, also where three different cells have them. Windows Word PDFs of 35 rows with unequal margins in each of the compatibility modes 14 and 15 (margins on one cell, on different cells, beside those of the table and on a vertically merged cell; automatic, atLeast and exact rows). Left and right margins stay those of each cell. OpenDocument models are left out: there the padding belongs to the cell.',
+});
+
 export const WORD_TABLE_BORDER_LAYER_CASCADE = defineCompatibilityRule({
   id: 'word-table-border-layer-cascade',
   evidence: {
@@ -357,11 +370,18 @@ export function wordNonleadingIndentScope(input: Readonly<{
  * top-level body tables with positive dxa cell and table widths. This rule
  * extends the same hang to the further structures measured below.
  */
+export const WORD_TABLE_PERCENT_WIDTH = defineCompatibilityRule({
+  id: 'word-table-percent-width',
+  evidence: { kind: 'office-observation', syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word', version: '16.0.20625', platform: 'Windows' },
+  description: 'ECMA-376 §17.4.63 takes a percentage tblW of the text extents and does not say whether the cell margins that hang outside them count, nor what limits it. In Windows Word, in every mode but 15, the percentage is a share of the text band plus the left margin of the first cell and the right margin of the last cell of the first row; in mode 15 of the text band alone. Controls (compatibility mode omitted, 14 and 15; 50, 100 and 110%; margins 0, 5.4 and 10/20pt; tcW pct, auto and dxa; AutoFit and fixed; borders of 0, 0.5 and 3pt; indents of -5.4, -0.25, 0 and 20pt; left, center and right; bidiVisual; margins of a later row, which do not count; a floating table; two columns; a header; a text box): 100% of a 468pt band is 478.8pt with 5.4pt margins and 498pt with 10 and 20pt ones, 110% is 526.7pt in mode 14 and 514.8pt in mode 15, past the container. A table inside a table cell takes the cell content width in every mode. With cell spacing the table is wider still before mode 15 (488.9pt at 2pt), which is left out.',
+});
+
 export const WORD_TABLE_MARGIN_HANG_SCOPE = defineCompatibilityRule({
   id: 'word-table-margin-hang-scope',
   evidence: { kind: 'office-observation', syntheticFixtureId: 'table-margin-hang-classes',
     application: 'Microsoft Word', version: '16.0.20527', platform: 'Windows' },
-  description: 'Windows Word 16.0.20527 controls (one-row two-cell 4000-twip-grid tables with 108-twip dxa tblCellMar left/right, LTR and bidiVisual, jc left/start/center/right/end, tblInd omitted, +720, -360 and a table-style tblInd 720; compatibility mode omitted, 11, 12, 14 and 15) hang the first cell left margin exactly as word-table-origin-compatibility does for its measured class: in every mode except 15, a leading table with an indent (direct or from the table style) moves left by the row left margin, and a right or end table moves right by it; center tables and mode 15 do not hang. In the body this holds whatever the widths: tcW pct, auto, nil, omitted and dxa 0; tblW pct and auto; fixed and AutoFit. Top-level tables of the explicit-margin class hang identically in a header, a footer and a footnote. In a page-anchored text box only the leading hang applies; right and end tables keep their trailing edge at the inner band. A percentage tblW in the hanging modes is a share of the text band plus the first row outer margins (40% = 197.08pt = 0.4 x (481.9 + 10.8)pt, against 0.4 x 481.9pt in mode 15); this width part applies to page-owned stories (single-column body, header, footer). The rule applies to single tables inside word-table-nonleading-indent-scope; multiple rows anchor and hang per row as word-table-origin-compatibility measured, while adjacent-table (§17.4.37) groups keep the previous behavior. The start and end spellings of the margins (tcMar, tblCellMar; ECMA-376 §17.4.41, §17.4.42) hang a left-to-right table as left and right do: Windows Word PDFs of a one-column table with start margins have its left rule at 30.5pt for a 36pt page margin in modes 12 and 14 and at 36.25pt in mode 15, and a real document in mode 12 moves the text of its tables from 46.0 to 40.8pt. Cell spacing (tracked separately), omitted or non-dxa margins, logical margins of a bidiVisual table, row-level justification or exceptions, authored gridBefore/gridAfter, nested, floating and vertical-text tables, quarter-turned text boxes, endnotes and other compatibility modes were not measured and keep the previous behavior.',
+  description: 'Windows Word 16.0.20527 controls (one-row two-cell 4000-twip-grid tables with 108-twip dxa tblCellMar left/right, LTR and bidiVisual, jc left/start/center/right/end, tblInd omitted, +720, -360 and a table-style tblInd 720; compatibility mode omitted, 11, 12, 14 and 15) hang the first cell left margin exactly as word-table-origin-compatibility does for its measured class: in every mode except 15, a leading table with an indent (direct or from the table style) moves left by the row left margin, and a right or end table moves right by it; center tables and mode 15 do not hang. In the body this holds whatever the widths: tcW pct, auto, nil, omitted and dxa 0; tblW pct and auto; fixed and AutoFit. Top-level tables of the explicit-margin class hang identically in a header, a footer and a footnote. In a page-anchored text box only the leading hang applies; right and end tables keep their trailing edge at the inner band. The width of a percentage tblW follows WORD_TABLE_PERCENT_WIDTH. The rule applies to single tables inside word-table-nonleading-indent-scope; multiple rows anchor and hang per row as word-table-origin-compatibility measured, while adjacent-table (§17.4.37) groups keep the previous behavior. The start and end spellings of the margins (tcMar, tblCellMar; ECMA-376 §17.4.41, §17.4.42) hang a left-to-right table as left and right do: Windows Word PDFs of a one-column table with start margins have its left rule at 30.5pt for a 36pt page margin in modes 12 and 14 and at 36.25pt in mode 15, and a real document in mode 12 moves the text of its tables from 46.0 to 40.8pt. Cell spacing (tracked separately), omitted or non-dxa margins, logical margins of a bidiVisual table, row-level justification or exceptions, authored gridBefore/gridAfter, nested, floating and vertical-text tables, quarter-turned text boxes, endnotes and other compatibility modes were not measured and keep the previous behavior.',
 });
 
 /** ECMA-376 §§17.4.43–45 establish separated edges and spacing precedence;
@@ -614,6 +634,20 @@ export const WORD_OVER_PAGE_CANT_SPLIT_CLIP = defineCompatibilityRule({
   description: 'A cantSplit row (§17.4.6) taller than a page band cannot be kept on one page. The Microsoft note states that Word then cuts the row off instead of continuing it; Windows Word (16.0.20625) PDF controls measure what that means by compatibility mode (#2505): a 200x140pt page with 20pt margins, exact 10pt lines, cantSplit rows of automatic height with 11 and 25 lines. In both modes the row first moves to a fresh page when it does not start one. Compatibility mode 15: cantSplit is then ignored; the row is fragmented line by line exactly as the same row without cantSplit (10 + 1 lines, 10 + 10 + 5 lines; with a header story covering every later band, 15 lines flow as 10 then one per page below the story), below a repeated header row and inside a nested table as well, and nothing is cut off. Without a compatibility setting (an earlier mode): the row is placed whole, once, from the band start past the band end; it is not clipped at the band end (the 11-line row shows all its lines, 10pt into the bottom margin; the 25-line row runs to the page edge, and its remaining lines are on no page); it has no continuation and its overflow takes no page, so the next row starts the next page. Below a repeated header row the header is kept and the row is placed whole under it. A nested cantSplit row that no band holds makes the row that holds it one whole fragment in the same way, the rows of the nested table after it included. atLeast rows behave as rows of automatic height. Rule (table-pagination.ts takeTableFragmentPass, materializeFragment; DocxCompatProfile.overBandCantSplitRow): for an ordinary in-flow body table and the tables nested in it, a cantSplit row of automatic or atLeast height that a band no fresh page enlarges does not hold is fragmented as a splittable row in mode 15, and before mode 15 placed whole and unclipped in a fragment that charges its band. A row of exact height in either mode is decided by word-over-band-exact-row where that rule applies, and otherwise kept as before (clipped at the band end). Unmeasured, kept as before (the row clipped at the band end): a table in a header, footer, note or text box story and a floating or vertical upright table; before mode 15, a row that holds such a nested row and was already continued from an earlier page. Authored modes 11, 12 and 14 are not measured and follow the omitted mode. The part of a whole row that lies past the band still counts one continuation page before a following authored page break (word-over-page-cell-break-occupancy) and never more than one, so the rows and paragraphs after it start on the next page however far it runs past the band, as measured; how many pages an authored page break then skips when the row runs more than one band past the page is not measured.',
 });
 
+/** Consumed by table-pagination.ts takeTableFragmentPass (the row) and
+ * holdsOnlyHeaderRows (the rows before it). */
+export const WORD_HEADER_ROW_KEPT_WHOLE = defineCompatibilityRule({
+  id: 'word-header-row-kept-whole',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-177-positioned-tables-mode-14',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.49 repeats a header row on each page and §17.4.6 lets a row without w:cantSplit break across pages; neither says whether the first occurrence of a header row breaks. Word for Windows never breaks one that a fresh page holds (docx-177, mode 14: a header row of four lines with room for two starts the next page; PDFs of ten synthetic tables in modes 14 and 15, 19 lines a page). A header row of 12 lines with room for 7 starts the next page, where the same row without w:tblHeader has 7 lines on the first page and 5 on the next. Of two header rows of 4 and 8 lines with room for 8, mode 14 leaves the first at the foot of the page and mode 15 moves both. A header row of 26 lines, more than a page holds, starts a fresh page too; mode 15 continues it there as an ordinary row (19 and 7 lines), mode 14 places it whole and what the page does not show is on no page. That is what a w:cantSplit row does (word-over-page-cant-split-clip). A body row below a header row that fits still breaks. The other header rows do not matter to this: in mode 15 the whole table moves also where no page holds its header rows together (4 and 8, 8 and 4, 2 and 14 lines or 14 rows of one line, on pages of 10 lines), and header rows alone fill the rest of the pages (Windows PDFs of 12 tables in both modes). Rule: a header row at the start of the table of automatic or atLeast height is kept as a w:cantSplit row is, in body tables that are not nested. Word keeps the header rows of a nested table whole too (one of 5 lines and two of 2 and 4 lines, both modes), which is not reproduced. Modes 11 and 12 and an omitted mode are not measured and follow mode 14.',
+});
+
 /** Consumed by table-pagination.ts takeTableFragment
  * (repeatedHeadersLeaveNextUnitOut) through
  * TableFragmentContext.repeatedHeaderRowAdmission. */
@@ -626,7 +660,7 @@ export const WORD_REPEATED_HEADER_ROW_ADMISSION = defineCompatibilityRule({
     version: 'Microsoft 365 (16.0.20625)',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.4.49 repeats the header rows of a table at the top of each page it continues on, and does not say what happens when they leave no room for the content below them. Windows Word PDF controls (#2505; a 200x140pt page with a 100pt body band of exact 10pt lines) show that the repeated header rows are all or nothing on each page, never split, shortened or clipped, and that the test differs by compatibility mode. In compatibility mode 15 they are repeated only when the next unit of the table fits below them: the next line of a row that may split, or the whole rest of a cantSplit row, also of one that is itself being fragmented because no band holds it. Otherwise that page is laid out without them from the band start (a 61pt header row above a 40pt cantSplit row, 101pt in a 100pt band, is left out; a 60pt one is kept), and they return on a later page as soon as the test passes. Before mode 15, or with no compatibilityMode, they are repeated whenever the header rows themselves fit the band, and the row below them is placed there and runs past the band. The first header rows, where the row below them starts on the next page, go there with it in mode 15 and stay alone at the end of the page in modes 12 and 14 (Windows Word 16.0.20625, 85 cases per mode: one, two and tall header rows above a row with an atLeast or automatic height, cantSplit or longer than a page; in mode 15 they move once, also where the next page does not hold them and the minimum of the row, and then stay alone). Rows that are no header rows do not move, nor do header rows above them. An automatic header row taller than the band is fragmented there like a body row and not repeated afterwards. Rule (table-pagination.ts takeTableFragment), for an ordinary in-flow body table (the tables nested in it repeat no header rows: word-nested-table-header-rows-once), on a band the next page does not enlarge: in mode 15 the fragment selected with the repeated header rows is replaced by the one without them when the first source row below them is clipped at the band end, exceeds the band, or is a cantSplit row whose rest the fragment does not complete. Before mode 15 the header rows are kept as selected, and library-over-page-table-cell-unit-clip keeps leaving them out only where the content below them would start at or past the clip and be painted on no page (Word paints it past the band; the clip is library policy; without compatibilityMode a band-filling 100pt header repeats with one whole row of 2, 4 or 1 lines below it per page, provided that row starts on the page). Round 3 (#2505): for a 110pt line with a footnote reference below an 84pt header row, mode 15 drops the repeated header, paints the line from the band top and places the note alone on the next page. Without a mode the header stays, the line runs past the page edge, and the note starts on the following page, but not alone as in mode 15: that page goes on with the body, without the header rows (the next row at the band start, the paragraph after the table below it), and has the note at its foot. Public specimen docx-145 (Word for Windows), where the line ends the document, has the note on the next page too, with nothing above it; Word draws the continuation separator there, the library the ordinary one. Not measured without a mode: a note longer than the following page, which the ordinary footnote queue continues as any carried note, and several footnoted rows of this kind in a row. An exact row that word-over-band-exact-row places past the band below repeated header rows is a next unit that does not fit below them, so in mode 15 they are left out (Windows Word controls of an exact 120pt and 250pt row below a 20pt header row on a 100pt band, in the outer table and nested); before mode 15 they are kept above it. Unmeasured, kept as before in every mode: an exact row below repeated header rows that the over-band exact-row rule does not place (a vertically merged row, a row that refers to a footnote), and every other table context (floating, note, story-narrowed page start).',
+  description: 'ECMA-376 §17.4.49 repeats the header rows of a table at the top of each page it continues on, and does not say what happens when they leave no room for the content below them. Windows Word PDF controls (#2505; a 200x140pt page with a 100pt body band of exact 10pt lines) show that the repeated header rows are all or nothing on each page, never split, shortened or clipped, and that the test differs by compatibility mode. In compatibility mode 15 they are repeated only when the next unit of the table fits below them: the next line of a row that may split, or the whole rest of a cantSplit row, also of one that is itself being fragmented because no band holds it. Otherwise that page is laid out without them from the band start (a 61pt header row above a 40pt cantSplit row, 101pt in a 100pt band, is left out; a 60pt one is kept), and they return on a later page as soon as the test passes. Before mode 15, or with no compatibilityMode, they are repeated whenever the header rows themselves fit the band, and the row below them is placed there and runs past the band. The first header rows, where the row below them starts on the next page, go there with it in mode 15 and stay alone at the end of the page in modes 12 and 14 (Windows Word 16.0.20625, 85 cases per mode: one, two and tall header rows above a row with an atLeast or automatic height, cantSplit or longer than a page; in mode 15 they move once, also where the next page does not hold them and the minimum of the row, and then stay alone). Rows that are no header rows do not move, nor do header rows above them. An automatic header row taller than the band is fragmented there like a body row in mode 15 (before: word-header-row-kept-whole) and not repeated afterwards. Rule (table-pagination.ts takeTableFragment), for an ordinary in-flow body table (the tables nested in it repeat no header rows: word-nested-table-header-rows-once), on a band the next page does not enlarge: in mode 15 the fragment selected with the repeated header rows is replaced by the one without them when the first source row below them is clipped at the band end, exceeds the band, or is a cantSplit row whose rest the fragment does not complete. Before mode 15 the header rows are kept as selected, and library-over-page-table-cell-unit-clip keeps leaving them out only where the content below them would start at or past the clip and be painted on no page (Word paints it past the band; the clip is library policy; without compatibilityMode a band-filling 100pt header repeats with one whole row of 2, 4 or 1 lines below it per page, provided that row starts on the page). Round 3 (#2505): for a 110pt line with a footnote reference below an 84pt header row, mode 15 drops the repeated header, paints the line from the band top and places the note alone on the next page. Without a mode the header stays, the line runs past the page edge, and the note starts on the following page, but not alone as in mode 15: that page goes on with the body, without the header rows (the next row at the band start, the paragraph after the table below it), and has the note at its foot. Public specimen docx-145 (Word for Windows), where the line ends the document, has the note on the next page too, with nothing above it; Word draws the continuation separator there, the library the ordinary one. Not measured without a mode: a note longer than the following page, which the ordinary footnote queue continues as any carried note, and several footnoted rows of this kind in a row. An exact row that word-over-band-exact-row places past the band below repeated header rows is a next unit that does not fit below them, so in mode 15 they are left out (Windows Word controls of an exact 120pt and 250pt row below a 20pt header row on a 100pt band, in the outer table and nested); before mode 15 they are kept above it. Unmeasured, kept as before in every mode: an exact row below repeated header rows that the over-band exact-row rule does not place (a vertically merged row, a row that refers to a footnote), and every other table context (floating, note, story-narrowed page start).',
 });
 
 /** Consumed by table-pagination.ts takeTableFragmentPass (the row's
@@ -1125,10 +1159,19 @@ export function wordExactRowFloorPt(
     + Math.max(0, ...bottomCellMarginsPt);
 }
 
+/** {@link WORD_ROW_SHARED_VERTICAL_CELL_MARGINS}: the margins of a row's
+ * cells with the largest top and the largest bottom one in every cell. */
+export function wordRowCellMargins<Margins extends Readonly<{ top: number; bottom: number }>>(
+  cellMargins: readonly Margins[],
+): readonly Margins[] {
+  const top = Math.max(0, ...cellMargins.map((margins) => margins.top));
+  const bottom = Math.max(0, ...cellMargins.map((margins) => margins.bottom));
+  return cellMargins.map((margins) => ({ ...margins, top, bottom }));
+}
+
 /** The least height of an atLeast row with its cell margins
- * ({@link WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS}). How the margins of
- * unequal and of merged cells combine is decided here only: the largest top
- * margin and the largest bottom margin of all its cells. */
+ * ({@link WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS}): the largest top margin
+ * and the largest bottom margin of all its cells, merged ones included. */
 export function wordAtLeastRowMinimumPt(
   authoredHeightPt: number,
   cellMargins: readonly Readonly<{ top: number; bottom: number }>[],
@@ -1341,6 +1384,38 @@ export function wordTableBorderWeight(
 ): number {
   if (style === 'dotted' || style === 'dashed') return 1;
   return Math.max(0, widthPt) * 8 * (ownValue(WORD_BORDER_NUMBER, style) ?? 0);
+}
+
+/** Applied by the parser (`cell_cond`). */
+export const WORD_TABLE_CORNER_CELL_BORDERS = defineCompatibilityRule({
+  id: 'word-table-corner-cell-borders',
+  evidence: { kind: 'office-observation', syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word', version: '16.0.20625', platform: 'Windows' },
+  description: 'ECMA-376 §17.7.6 applies the first and last column formats of a table style after the first and last row formats. For the borders of a cell that belongs to both, Windows Word takes the edges the row format states before those of the column format: with the built-in Medium List 2 (tblLook 04A0 and 05E0, modes 14, 15 and none) the header row, which clears its side borders, has no vertical rule beside its first cell, and the last row keeps its top rule over the whole width, though the column formats state the opposite. The formats of the corner cells themselves still come last, and the other properties keep the order of §17.7.6.',
+});
+
+export const WORD_TABLE_COMPOUND_BORDER_BAND = defineCompatibilityRule({
+  id: 'word-table-compound-border-band',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.66 gives w:sz of a table border as the width of a line but does not say how much room a border of several lines takes. Windows Word controls (384 three-row tables: double, triple and the nine thin/thick styles beside single, w:sz 4, 6, 12 and 24, on the outside and on the inside, from tblBorders and from tcBorders, automatic and exact 16pt rows, compatibility modes 14 and 15) reserve the whole band of lines and gaps, within 0.2pt: with w = w:sz / 8, double 3w, triple 5w, small gap w + 1.5 (w + 3 with three lines), medium gap 2w (3w), large gap w + 2.25 (2w + 3). These are the bands of word-paragraph-border-flow-reservation, and the band takes the place of a single rule everywhere: above and below the text, inside an exact row, at its full width. In mode 15 Word also moves a leading table to the right by half the band of its left border (0.25pt for a single w:sz 4, 7.5pt for a triple w:sz 24), which is left out. Wave and 3-D table borders were not measured and keep w. The conflict weight keeps the authored w:sz.',
+});
+
+/** {@link WORD_TABLE_COMPOUND_BORDER_BAND}: the widths of a table border of
+ * ST_Border style `style` and authored line width `width` (w:sz / 8). */
+export function wordTableBorderBand(
+  style: string,
+  width: number,
+): Pick<TableBorderInput, 'widthPt' | 'strokePt'> {
+  void WORD_TABLE_COMPOUND_BORDER_BAND;
+  return style === 'double' || style === 'triple' || style.startsWith('thinThick') || style.startsWith('thickThin')
+    ? { widthPt: wordParagraphBorderThicknessPt(style, width), strokePt: width }
+    : { widthPt: width };
 }
 
 export function wordTableRowHeightRule(
