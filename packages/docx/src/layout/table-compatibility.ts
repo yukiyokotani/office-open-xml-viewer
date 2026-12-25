@@ -267,6 +267,18 @@ export const WORD_EXACT_ROW_HEIGHT_BOTTOM_PADDING = defineCompatibilityRule({
   description: 'Word adds the largest bottom cell margin to an exact trHeight instead of treating that margin as part of the authored height.',
 });
 
+export const WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS = defineCompatibilityRule({
+  id: 'word-at-least-row-height-cell-margins',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'row-minimum-with-cell-margins',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.80 calls an atLeast trHeight the minimum height of the row. Word takes it as the least height of the row inside its top and bottom cell margins, so the margins come on top of it, as the bottom margin does for an exact row (word-exact-row-height-bottom-padding). Four Windows Word PDFs of real documents, compatibility mode 15 and none, hRule atLeast and omitted: 31.05pt with margins of 4 and 4pt stands 40.0pt between the rules and 26.2pt with them 35.0pt (0.5 to 1pt of rules), 26pt with 4.5 and 4.5pt 35.5pt, 18.4pt with 1.4 and 1.4pt 21.7pt, also where only the first of four cells has the margins; rows that their text makes taller are not changed. OpenDocument models are left out: in LibreOffice style:min-row-height holds the cell padding.',
+});
+
 export const WORD_TABLE_BORDER_LAYER_CASCADE = defineCompatibilityRule({
   id: 'word-table-border-layer-cascade',
   evidence: {
@@ -289,7 +301,7 @@ export const WORD_TABLE_ORIGIN_COMPATIBILITY = defineCompatibilityRule({
   id: 'word-table-origin-compatibility',
   evidence: { kind: 'office-observation', syntheticFixtureId: 'table-origin-compatibility-and-occupied-grid',
     application: 'Microsoft Word', version: '16.113.2', platform: 'macOS 27.0' },
-  description: '528 ordinary-table controls cover modes 11/12/14/15, LTR/RTL, leading/center/end, omitted/zero/positive/negative indentation, explicit zero/asymmetric cell margins, cell overrides, first-row exceptions, fixed/AutoFit, nested contents, borderless and full-band tables. For top-level body tables with positive dxa cell preferences, explicit legacy horizontal margins and zero spacing (fixed auto/dxa table width or AutoFit dxa table width), modes 11/12/14 hang the first cell left margin: leading placement only with authored indentation and anchored to the first row, end placement per row. Center and end ignore indentation in both placement and width fitting, as ECMA-376 §17.4.50 specifies (contrary to MS-OI29500 §2.1.155). Mode 15 removes the margin hang. Windows Word 16.0.20527 single-cell controls (5000-twip dxa table and cell, single borders, with no styles part, a styles part without a table style, or a default Normal Table style carrying tblInd 0 and 108-twip left/right margins; compatibility mode omitted, 11, 12, 14 and 15) extend this: an omitted compatibilityMode hangs exactly like mode 14 (style margins 108, tblCellMar 300/200, tcMar 400/100, tblInd 500, tblInd -300, tblInd 500 with tblCellMar left 200, right-aligned and bidiVisual tables all place text identically in both); a tblInd supplied by the table style hierarchy (the default table style\'s tblInd 0, or a basedOn style\'s tblInd 500) counts as authored indentation (modes 11 and 12 hang the style margin, tblCellMar 300 and tcMar 400 exactly like mode 14), while the same explicit margins without any tblInd in the hierarchy do not hang; a centered table never hangs; and a table nested in a cell keeps its edge at the containing cell\'s content edge in every mode (nested origins stay outside the hang). With horizontal margins omitted at every layer (cell, exception, table, style), the same top-level body structure in modes 11/12/14/15 was measured only on controls-1664 page 7 (fixed 108/180pt dxa tracks, 288pt dxa tblW, LTR and bidiVisual, justification omitted/start/end, tblInd 0 and +36pt): end justification places the table identically with tblInd 0 and +36pt in both directions, so ECMA-376 §17.4.50 ignores the indent there as well, while omitted/start justification applies it. Only that end class joins the observation; omitted-margin right/center rows, an omitted mode, mode 13, nonpositive or non-dxa cell widths and nested tables keep the previous origin behavior. Spaced tables remain unresolved and retain the previous origin behavior (the content inset of omitted margins is word-table-unspecified-horizontal-cell-margin); logical start/end margin spellings and other compatibility modes are outside the measured scope. Border rasterization is separate from nominal grid geometry. Windows Word 16.0 build 16.0.20430 retest is consistent within the tested subset; see the officeObservations entry for this rule in scripts/docx-compatibility-microsoft-evidence.json for values and evidence limits.',
+  description: '528 ordinary-table controls cover modes 11/12/14/15, LTR/RTL, leading/center/end, omitted/zero/positive/negative indentation, explicit zero/asymmetric cell margins, cell overrides, first-row exceptions, fixed/AutoFit, nested contents, borderless and full-band tables. For top-level body tables with positive dxa cell preferences, explicit legacy horizontal margins and zero spacing (fixed auto/dxa table width or AutoFit dxa table width), modes 11/12/14 hang the first cell left margin: leading placement only with authored indentation and anchored to the first row, end placement per row. Center and end ignore indentation in both placement and width fitting, as ECMA-376 §17.4.50 specifies (contrary to MS-OI29500 §2.1.155). Mode 15 removes the margin hang. Windows Word 16.0.20527 single-cell controls (5000-twip dxa table and cell, single borders, with no styles part, a styles part without a table style, or a default Normal Table style carrying tblInd 0 and 108-twip left/right margins; compatibility mode omitted, 11, 12, 14 and 15) extend this: an omitted compatibilityMode hangs exactly like mode 14 (style margins 108, tblCellMar 300/200, tcMar 400/100, tblInd 500, tblInd -300, tblInd 500 with tblCellMar left 200, right-aligned and bidiVisual tables all place text identically in both); a tblInd supplied by the table style hierarchy (the default table style\'s tblInd 0, or a basedOn style\'s tblInd 500) counts as authored indentation (modes 11 and 12 hang the style margin, tblCellMar 300 and tcMar 400 exactly like mode 14), while the same explicit margins without any tblInd in the hierarchy do not hang; a centered table never hangs; and a table nested in a cell keeps its edge at the containing cell\'s content edge in every mode (nested origins stay outside the hang). With horizontal margins omitted at every layer (cell, exception, table, style), the same top-level body structure in modes 11/12/14/15 was measured only on controls-1664 page 7 (fixed 108/180pt dxa tracks, 288pt dxa tblW, LTR and bidiVisual, justification omitted/start/end, tblInd 0 and +36pt): end justification places the table identically with tblInd 0 and +36pt in both directions, so ECMA-376 §17.4.50 ignores the indent there as well, while omitted/start justification applies it. Only that end class joins the observation; omitted-margin right/center rows, an omitted mode, mode 13, nonpositive or non-dxa cell widths and nested tables keep the previous origin behavior. Spaced tables remain unresolved and retain the previous origin behavior (the content inset of omitted margins is word-table-unspecified-horizontal-cell-margin); logical start/end margin spellings are taken as left/right in left-to-right tables only (word-table-margin-hang-scope); other compatibility modes are outside the measured scope. Border rasterization is separate from nominal grid geometry. Windows Word 16.0 build 16.0.20430 retest is consistent within the tested subset; see the officeObservations entry for this rule in scripts/docx-compatibility-microsoft-evidence.json for values and evidence limits.',
 });
 
 export const WORD_FIXED_UNUSED_LEADING_GRID = defineCompatibilityRule({
@@ -349,7 +361,7 @@ export const WORD_TABLE_MARGIN_HANG_SCOPE = defineCompatibilityRule({
   id: 'word-table-margin-hang-scope',
   evidence: { kind: 'office-observation', syntheticFixtureId: 'table-margin-hang-classes',
     application: 'Microsoft Word', version: '16.0.20527', platform: 'Windows' },
-  description: 'Windows Word 16.0.20527 controls (one-row two-cell 4000-twip-grid tables with 108-twip dxa tblCellMar left/right, LTR and bidiVisual, jc left/start/center/right/end, tblInd omitted, +720, -360 and a table-style tblInd 720; compatibility mode omitted, 11, 12, 14 and 15) hang the first cell left margin exactly as word-table-origin-compatibility does for its measured class: in every mode except 15, a leading table with an indent (direct or from the table style) moves left by the row left margin, and a right or end table moves right by it; center tables and mode 15 do not hang. In the body this holds whatever the widths: tcW pct, auto, nil, omitted and dxa 0; tblW pct and auto; fixed and AutoFit. Top-level tables of the explicit-margin class hang identically in a header, a footer and a footnote. In a page-anchored text box only the leading hang applies; right and end tables keep their trailing edge at the inner band. A percentage tblW in the hanging modes is a share of the text band plus the first row outer margins (40% = 197.08pt = 0.4 x (481.9 + 10.8)pt, against 0.4 x 481.9pt in mode 15); this width part applies to page-owned stories (single-column body, header, footer). The rule applies to single tables inside word-table-nonleading-indent-scope; multiple rows anchor and hang per row as word-table-origin-compatibility measured, while adjacent-table (§17.4.37) groups keep the previous behavior. Cell spacing (tracked separately), omitted, logical or non-dxa margins, row-level justification or exceptions, authored gridBefore/gridAfter, nested, floating and vertical-text tables, quarter-turned text boxes, endnotes and other compatibility modes were not measured and keep the previous behavior.',
+  description: 'Windows Word 16.0.20527 controls (one-row two-cell 4000-twip-grid tables with 108-twip dxa tblCellMar left/right, LTR and bidiVisual, jc left/start/center/right/end, tblInd omitted, +720, -360 and a table-style tblInd 720; compatibility mode omitted, 11, 12, 14 and 15) hang the first cell left margin exactly as word-table-origin-compatibility does for its measured class: in every mode except 15, a leading table with an indent (direct or from the table style) moves left by the row left margin, and a right or end table moves right by it; center tables and mode 15 do not hang. In the body this holds whatever the widths: tcW pct, auto, nil, omitted and dxa 0; tblW pct and auto; fixed and AutoFit. Top-level tables of the explicit-margin class hang identically in a header, a footer and a footnote. In a page-anchored text box only the leading hang applies; right and end tables keep their trailing edge at the inner band. A percentage tblW in the hanging modes is a share of the text band plus the first row outer margins (40% = 197.08pt = 0.4 x (481.9 + 10.8)pt, against 0.4 x 481.9pt in mode 15); this width part applies to page-owned stories (single-column body, header, footer). The rule applies to single tables inside word-table-nonleading-indent-scope; multiple rows anchor and hang per row as word-table-origin-compatibility measured, while adjacent-table (§17.4.37) groups keep the previous behavior. The start and end spellings of the margins (tcMar, tblCellMar; ECMA-376 §17.4.41, §17.4.42) hang a left-to-right table as left and right do: Windows Word PDFs of a one-column table with start margins have its left rule at 30.5pt for a 36pt page margin in modes 12 and 14 and at 36.25pt in mode 15, and a real document in mode 12 moves the text of its tables from 46.0 to 40.8pt. Cell spacing (tracked separately), omitted or non-dxa margins, logical margins of a bidiVisual table, row-level justification or exceptions, authored gridBefore/gridAfter, nested, floating and vertical-text tables, quarter-turned text boxes, endnotes and other compatibility modes were not measured and keep the previous behavior.',
 });
 
 /** ECMA-376 §§17.4.43–45 establish separated edges and spacing precedence;
@@ -1113,6 +1125,20 @@ export function wordExactRowFloorPt(
     + Math.max(0, ...bottomCellMarginsPt);
 }
 
+/** The least height of an atLeast row with its cell margins
+ * ({@link WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS}). How the margins of
+ * unequal and of merged cells combine is decided here only: the largest top
+ * margin and the largest bottom margin of all its cells. */
+export function wordAtLeastRowMinimumPt(
+  authoredHeightPt: number,
+  cellMargins: readonly Readonly<{ top: number; bottom: number }>[],
+): number {
+  if (!(authoredHeightPt > 0)) return 0;
+  return authoredHeightPt
+    + Math.max(0, ...cellMargins.map((margins) => margins.top))
+    + Math.max(0, ...cellMargins.map((margins) => margins.bottom));
+}
+
 /** Compatibility projection governed by
  * {@link WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT}. */
 export function wordCollapsedBorderRowTrackFootprintPt(
@@ -1381,6 +1407,41 @@ export function wordTableOriginTranslationPt(input: Readonly<{
   }
   return indentPt
     - (!input.compat.tableMode15Geometry && input.indentAuthored ? input.firstLeftMarginPt : 0);
+}
+
+export const WORD_CELL_WIDOW_CONTROL = defineCompatibilityRule({
+  id: 'word-cell-widow-control',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'cell-widow-control',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.3.1.44 makes no exception for table cells. Word applies widow control in them from mode 15 on. Before mode 15, and without a compatibility mode, a row that breaks across pages leaves the first line of a cell paragraph alone at the bottom of a page or its last line alone at the top of the next one. Evidence: the Word for Windows PDFs of six documents in mode 14 break rows there; with widow control their pages end one line short. A header row (§17.4.78) keeps the control: in one of 102 documents with tables it would break inside a two-line heading, where Word moves the row as a whole.',
+});
+
+export const WORD_POSITIONED_TABLE_MARGIN_HANG = defineCompatibilityRule({
+  id: 'word-positioned-table-margin-hang',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'positioned-table-margin-hang',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.4.57 positions a table and does not say which part of it stands at the position. In mode 15 it is the edge of the table. Before mode 15, and without a compatibility mode, it is the content of the first cell, as for a table in the text (word-table-origin-compatibility): an offset or left-aligned table stands one left cell margin further left, a right-aligned one the same margin further right, and a centred one keeps its place. An authored w:tblInd is added to an offset, as in the text. Evidence: the text of 46 positioned tables in the Word for Windows PDFs of 22 documents (modes 12 and 14 and none): 33 stood 5.0 to 5.5pt (their cell margin) from the place without this rule, on the side given here, and 39 are within 1pt with it; margins of 0 and four centred tables show no difference; three tables with a w:tblInd of one margin stand at the offset itself. Of 59 tables in mode 15 none stands one margin off. Not measured, and left as they were: tables that run right to left, in a cell, a header, a footer or a note.',
+});
+
+/** WORD_POSITIONED_TABLE_MARGIN_HANG. */
+export function wordPositionedTableHangPt(
+  compat: Pick<DocxCompatProfile, 'tableMode15Geometry'>,
+  xAlign: string | undefined,
+  indentPt: number,
+  leftMarginPt: number,
+): number {
+  if (compat.tableMode15Geometry || xAlign === 'center') return 0;
+  return xAlign === 'right' || xAlign === 'outside' ? leftMarginPt : indentPt - leftMarginPt;
 }
 
 /** Preserve grid indexes while dropping only the Office-measured unused track.

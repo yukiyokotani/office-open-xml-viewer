@@ -178,7 +178,7 @@ describe('table-cell paragraph page policy', () => {
   }
 
   function cellRanges(body: readonly BodyElement[]) {
-    return layoutBodyModel(body, section(), makeCtx()).pages.map((page) => page.layers.body
+    return layoutBodyModel(body, section(), makeCtx(), {}, { compatibilityMode: 15 }).pages.map((page) => page.layers.body
       .filter((node): node is TableFragmentLayout => node.kind === 'table')
       .flatMap((node) => node.rows.flatMap((row) => row.cells.flatMap((cell) =>
         cell.contentRanges))));

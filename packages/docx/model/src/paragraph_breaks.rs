@@ -132,6 +132,16 @@ fn clear_absent_revisions(revisions: &mut Vec<Option<RunRevision>>) {
     }
 }
 
+/// A drawing out of the text flow (§20.4.2.3 anchor).
+fn is_floating_object(run: &DocRun) -> bool {
+    match run {
+        DocRun::Image(image) => image.anchor,
+        DocRun::Chart(chart) => chart.anchor,
+        DocRun::Shape(shape) => !shape.inline,
+        _ => false,
+    }
+}
+
 pub fn visit_para_on_page_breaks<E>(
     mut para: DocParagraph,
     split_pg_break_and_para_mark: bool,
@@ -274,6 +284,30 @@ pub fn visit_para_on_page_breaks<E>(
                 }
             }
         }
+    }
+    // Floating objects alone after the last page break do not take the
+    // paragraph mark to the next page (word-anchor-after-terminal-page-break
+    // in the renderer compatibility inventory): they stand before the break.
+    if !split_pg_break_and_para_mark
+        && matches!(seps.last(), Some(ParaPiece::PageBreak { .. }))
+        && chunks.last().is_some_and(|runs| {
+            runs.iter().any(is_floating_object)
+                && runs
+                    .iter()
+                    .all(|run| is_floating_object(run) || matches!(run, DocRun::AnchorHost(_)))
+        })
+    {
+        let before = chunks.len() - 2;
+        let first = chunks[before].len() as u32;
+        let objects = std::mem::take(&mut origin_chunks[before + 1]);
+        origin_chunks[before].extend(objects.into_iter().map(|origin| RunOrigin {
+            run: first + origin.run,
+            ..origin
+        }));
+        let objects = std::mem::take(&mut chunks[before + 1]);
+        chunks[before].extend(objects);
+        let objects = std::mem::take(&mut revision_chunks[before + 1]);
+        revision_chunks[before].extend(objects);
     }
     let local_index = chunks.last().map(Vec::len).unwrap_or(0);
     placed_marks.extend(comment_marks.map(|mut mark| {
@@ -465,6 +499,43 @@ mod tests {
         let result = operation();
         let work = WORK.with(|value| value.get());
         (result, work)
+    }
+
+    #[test]
+    fn floating_objects_after_a_terminal_page_break_stay_before_it() {
+        let shape = |inline| {
+            DocRun::Shape(Box::new(crate::ShapeRun {
+                inline,
+                ..Default::default()
+            }))
+        };
+        let pieces = |tail: Vec<DocRun>, split| {
+            let mut runs = vec![DocRun::Break {
+                break_type: BreakType::Page,
+                clear: None,
+                font_facts: None,
+            }];
+            runs.extend(tail);
+            split_para_on_page_breaks(
+                DocParagraph {
+                    runs,
+                    ..Default::default()
+                },
+                split,
+            )
+            .into_iter()
+            .map(|piece| match piece {
+                ParaPiece::Para(para) => format!("P{}", para.runs.len()),
+                _ => "|".into(),
+            })
+            .collect::<String>()
+        };
+        assert_eq!(pieces(vec![shape(false)], false), "P1|");
+        // Content in the line opens the next page, with the objects beside it.
+        assert_eq!(pieces(vec![shape(true)], false), "|P1");
+        assert_eq!(pieces(vec![shape(false), shape(true)], false), "|P2");
+        // splitPgBreakAndParaMark (Part 4 §14.8.3.38) moves the mark.
+        assert_eq!(pieces(vec![shape(false)], true), "|P1");
     }
 
     #[test]

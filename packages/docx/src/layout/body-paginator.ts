@@ -984,26 +984,6 @@ function paragraphFragmentStartKey(cursor: ParagraphFragmentCursor): string {
     : `paragraph:${cursor.boundary.segIndex}:${cursor.boundary.charOffset}${cursor.boundary.trailingEmptyLine ? ':empty-line' : ''}`;
 }
 
-function hasFollowingInkContent(input: BodyLayoutInput, startIndex: number): boolean {
-  for (let index = startIndex; index < input.sequence.length; index += 1) {
-    const entry = input.sequence[index]!;
-    if (entry.kind === 'consume-source') continue;
-    if (entry.kind === 'authored-break') {
-      if (entry.break !== 'lastRenderedPageBreak') return false;
-      continue;
-    }
-    if (entry.kind === 'begin-section') {
-      if (entry.section.startType !== 'continuous') return false;
-      continue;
-    }
-    const block = entry.kind === 'adjacent-table-group' ? entry : entry.block;
-    if (block.kind !== 'paragraph') return true;
-    if (block.pageBreakBefore) return false;
-    if (block.inkless !== true) return true;
-  }
-  return false;
-}
-
 const documentColumns = new WeakMap<BodyLayoutInput, boolean>();
 /** WORD_PAGE_BREAK_LINE_OCCUPANCY: whether the document has a multi-column
  * section or a body column break; computed once per layout input. */
@@ -2572,7 +2552,7 @@ function* paginateBodyPassSteps(
   };
   const partitionNote = createFootnotePartitioner(note =>
     recoveryAllowed(note.source.story as 'footnote' | 'endnote', [note.source.storyInstance]),
-    (source, units) => notePolicy?.chargeWork(source, units));
+    (source, units) => notePolicy?.chargeWork(source, units), compat.wordFootnotePageEnds);
   const partitionFootnote: typeof partitionNote = (...args) => {
     const note = args[0];
     const kind = note.source.story as 'footnote' | 'endnote';
@@ -5320,7 +5300,6 @@ function* paginateBodyPassSteps(
                 && ![...(columnBandReservesByPage.get(state.flow.pageIndex)?.values() ?? [])]
                   .some((reservePt) => reservePt > 0),
               physicalRegionBottomIsActive,
-              hasFollowingInk: hasFollowingInkContent(input, entryIndex + 1),
               followsNextPageSectionBoundary,
               markExtentPt: measured.blockExtentPt,
               markOnLineGrid: measured.markOnLineGrid === true,
@@ -6256,8 +6235,12 @@ function* paginateBodyPassSteps(
           }
           if (rebasesFloatingTableOnFreshFrame) continue;
           cursor = enteringFreshRegion(cursor);
+          // A recovered note area that no page holds with its row is taken by
+          // an empty page (above), not by an empty column of this one.
+          const overPage = lastFootnoteAdmission.reservePt > 0 && lastFootnoteAdmission.reservePt !== Number.MAX_VALUE
+            && lastFootnoteAdmission.chargePt > recoveredFreshExtentPt && recoveryAllowed('footnote', lastFootnoteAdmission.ids);
           yield* commitTransition(
-            acquired.requiresFreshPage
+            acquired.requiresFreshPage || overPage
               ? advanceToPage(state.flow, state.flow.section, 'overflow')
               : advanceColumnOrPage(state.flow, 'overflow'),
             entryIndex,

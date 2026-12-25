@@ -2159,6 +2159,19 @@ export const WORD_NUMBERING_MARKER_PARAGRAPH_MARK_FALLBACK = defineCompatibility
   description: 'When numbering-level rPr omits a marker formatting axis, Word takes that axis from the effective paragraph-mark rPr rather than a content run. A numbering-level concrete value or explicit auto remains authoritative, and body and text-box stories use the same cascade.',
 });
 
+/** Implemented by the parser (`resolve_list_style_indents`). */
+export const WORD_LIST_STYLE_INDENT_SCOPE = defineCompatibilityRule({
+  id: 'word-list-style-indent-scope',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-178-list-style-indents',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.7.2 applies the paragraph style over the numbering and does not say what holds for the styles it is based on. In Word only the nearest style that states a w:numPr, and the styles based on it, beat the indents of the list level; an indent of an ancestor of that style does not, and a style that states a list or a level again starts anew. The same holds for w:numId 0, which switches the numbering off: the indents of the style with it and of those based on it stay, the inherited ones are dropped, also where no style has a list, and with w:numId 0 on the paragraph only its own indents stay. Evidence: Word for Windows PDFs of two documents. A heading style with a list on a parent with firstLine 36pt and a level of left 28.8pt, hanging 28.8pt has the number at the margin and the text 28.8pt further in (9 paragraphs). Right-to-left headings whose ancestors state left 0 or 27.35pt stand at the 21.6pt and 28.8pt of their levels, 13 of them under a parent that has a list and an indent of its own. The specimen docx-178 has one style per case: a style based on one with a list and an indent of its own keeps that indent, but not where it states only another level, and neither does a paragraph that states only a level. For w:numId 0 nine paragraphs, one property each: a style with it and left 80pt on a parent with a list and left 110pt, hanging 25pt stands at 80pt without a hanging indent, its child at 80pt or at its own 45pt; the same style without an indent, and every paragraph with w:numId 0 itself (style left 130pt, hanging 15pt without a list, its own or from a parent; a style with a list), stands at the margin.',
+});
+
 /** Compatibility projection governed by {@link WORD_NUMBERING_SUFFIX_COINCIDENT_LIST_TAB}. */
 export function wordNumberingSuffixAcceptsCoincidentListTab(
   markerEndPt: number,
@@ -2274,7 +2287,7 @@ export const WORD_LINE_BREAK_OUTSIDE_RUN = defineCompatibilityRule({
     version: '16.0',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.3.1 places w:br in a run; the schema does not allow it directly in w:p. Producers that build documents from HTML write it there, between the runs, without a type. Word breaks the line at it: the Word for Windows PDFs of 11 such documents (all mode 12) start a new line after it. Other content outside a run was not found and stays unread.',
+  description: 'ECMA-376 §17.3.3.1 places w:br in a run; the schema does not allow it directly in w:p. Producers that build documents from HTML write it there, between the runs, without a type. Word breaks the line at it: the Word for Windows PDFs of 11 such documents (all mode 12) start a new line after it. An explicit type of textWrapping, the default of §17.3.3.1, is read the same (by the specification, not observed); page and column breaks, and other content, outside a run were not found and stay unread.',
 });
 
 export const WORD_DASH_LINE_BREAKS = defineCompatibilityRule({

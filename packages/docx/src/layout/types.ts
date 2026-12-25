@@ -1853,6 +1853,8 @@ export interface FloatingTablePositionInput {
   readonly yPt: number;
   readonly xAlign?: string;
   readonly yAlign?: string;
+  /** WORD_POSITIONED_TABLE_MARGIN_HANG, added to the resolved left edge. */
+  readonly hangPt?: number;
 }
 
 export interface TableCellLayoutInput {
@@ -1913,6 +1915,8 @@ export interface TableRowLayoutInput {
   readonly cantSplit: boolean;
   /** See {@link TableRowFormatInput.cutsInPlace}. */
   readonly cutsInPlace?: true;
+  /** §17.4.80 trHeight; of an atLeast row its least height with the cell
+   * margins (WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS). */
   readonly heightPt: number | null;
   readonly heightRule: 'auto' | 'atLeast' | 'exact';
   /** Effective §17.4.43/.44/.45 dxa spacing for this row. */
