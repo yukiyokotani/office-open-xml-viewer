@@ -686,9 +686,9 @@ function powerPointKinsokuAcrossRuns(
  * distances run from the right edge, and `algn` l and r still name the
  * physical side of the text that meets the stop (their PDFs). These rules are
  * Office's, so only input admitted by the PPTX parser has them, like the
- * lone-tab rule. The binary PPT reader states it in the model
- * instead (state_hanging_tab_stops); there it is as implicit as here, so the
- * wrapping of an authored tab cell does not apply to it either.
+ * lone-tab rule. Another producer states such a stop in the model
+ * instead; there it is as implicit as here, so the wrapping of an authored tab
+ * cell does not apply to it either.
  */
 export function paragraphTabStops(para: Paragraph, scale: number, rc: RenderContext): DrawingMlTabStop[] {
   const mirrored = para.rtl && rc.loneTabAtLeftStop ? { l: 'r', r: 'l' } as Record<string, string> : undefined;

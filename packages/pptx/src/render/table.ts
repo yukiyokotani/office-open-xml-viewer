@@ -310,8 +310,8 @@ export function renderTableWithLayoutMemo(
     }
   }
 
-  // LibreOffice stretches the rows of a presentation table, in proportion to
-  // their heights, to the height of its frame (measured).
+  // With the row rules of `producerFixedRows` the rows are stretched, in
+  // proportion to their heights, to the height of the frame.
   const filled = emuToPx(el.height, scale) / rowHeights.reduce((sum, h) => sum + h, 0);
   if (producerFixedRows && filled > 1 && Number.isFinite(filled)) {
     for (let r = 0; r < rowHeights.length; r++) rowHeights[r] *= filled;
