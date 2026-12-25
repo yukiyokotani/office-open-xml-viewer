@@ -1822,7 +1822,7 @@ function drawThreeDSeriesAxis(
   ptToPx: number,
 ): void {
   const spec = chart.threeD?.seriesAxis;
-  const count = names.texts.length;
+  const count = seriesAxisNames(chart).length;
   if (!spec || spec.hidden || count === 0) return;
   const line = threeDSeriesAxisLine(projection, chart, orientation === 'horizontal');
   const { start, end } = line;

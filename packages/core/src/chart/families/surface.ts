@@ -620,7 +620,7 @@ export function renderSurfaceChart(
       legRightW, legLeftW, legTopH, legBottomH,
     }, {
       values: surfaceMajorLines.map(surfaceValueLabel), categories, categoriesNumeric,
-      series: seriesAxis ? rows.map(row => row.name) : [],
+      series: rows.map(row => row.name),
       valuePx: valFontPx, categoryPx: catFontPx, seriesPx: seriesFontPx,
     }, false, axes);
     const { px0, py0, pw, ph } = computeChartFrame(chart, x, y, w, h, ptToPx, {
@@ -633,7 +633,7 @@ export function renderSurfaceChart(
   };
   let planned = planFrame(THREE_D_LEVEL_AXES, chart);
   if (planned.projection) {
-    const axes = threeDSteepAxes(planned.projection, planned.plot, columnCount, seriesAxis ? rowCount : 0, false);
+    const axes = threeDSteepAxes(planned.projection, planned.plot, columnCount, rowCount, false);
     const labelled = threeDCategoryChart(ctx, chart, categories, categoriesNumeric, catFontPx, axes, false);
     if (threeDAxesChange(THREE_D_LEVEL_AXES, axes, planned.names)
       || labelled.catAxisTickLabelSkip !== chart.catAxisTickLabelSkip

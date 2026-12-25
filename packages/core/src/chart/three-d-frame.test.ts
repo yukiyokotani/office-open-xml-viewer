@@ -8,6 +8,8 @@ import { planChartThreeDProjection } from './three-d.js';
 interface Segment { color: string; from: number[]; to: number[] }
 interface Label { text: string; x: number; y: number; align: string; baseline: string; angle: number }
 
+let measured = 0;
+
 /** Two-point strokes and labels of a chart. */
 function draw(chart: Partial<ChartModel>, w = 480, h = 288): { segments: Segment[]; labels: Map<string, Label> } {
   const segments: Segment[] = [];
@@ -28,6 +30,7 @@ function draw(chart: Partial<ChartModel>, w = 480, h = 288): { segments: Segment
       labels.set(text, { text, x, y, align: String(target.textAlign), baseline: String(target.textBaseline), angle });
     },
     measureText: (text: string) => {
+      measured += 1;
       const size = Number(/([\d.]+)px/.exec(String(target.font))?.[1]);
       return {
         width: text.length * size / 2, fontBoundingBoxAscent: size * 0.9, fontBoundingBoxDescent: size * 0.2,
@@ -177,6 +180,33 @@ describe('axes of 3-D charts', () => {
       expect(cut[0]).toMatch(/^North region( region)*\u2026$/);
       expect(width(long.segments)).toBeGreaterThan(360 * 0.3);
       expect(width(draw(chart(80, 20, { chartType } as Partial<ChartModel>), 360, 216).segments)).toBeCloseTo(width(long.segments), 5);
+    });
+
+    it('keeps the names of a surface without a series axis, but not of a deleted one', () => {
+      const names = (seriesAxis?: object) => draw(chart(40, 20, {
+        chartType: 'surface', threeD: { ...VIEW, seriesAxis },
+      } as Partial<ChartModel>), 360, 216).labels;
+      expect([...names().keys()].some(text => /^North.*\u2026$/.test(text))).toBe(true);
+      expect([...names({ hidden: true }).keys()].some(text => text.startsWith('North'))).toBe(false);
+    });
+
+    it('keeps the line and the ticks of a series axis without labels', () => {
+      const axis = (more: object) => draw(chart(2, 20, {
+        threeD: { ...VIEW, seriesAxis: { lineColor: '800080', majorTickMark: 'out', ...more } },
+      } as Partial<ChartModel>), 360, 216);
+      const bare = axis({ tickLabelPos: 'none' });
+      expect(bare.labels.has('No')).toBe(false);
+      const lines = ({ segments }: typeof bare) => segments.filter(({ color }) => color === '#800080').length;
+      expect(lines(bare)).toBe(lines(axis({})));
+    });
+
+    it('measures only the letters of a name that can fit', () => {
+      const longer = (length: number) => chart(2, 20, {
+        series: [{ name: 'word '.repeat(length / 5), values: [2, 5, 8, 4], color: '4472C4' }],
+      } as Partial<ChartModel>);
+      const calls = (length: number) => { measured = 0; draw(longer(length), 360, 216); return measured; };
+      expect(calls(20000)).toBe(calls(2000));
+      expect([...draw(longer(20000), 360, 216).labels.keys()]).toEqual([...draw(longer(2000), 360, 216).labels.keys()]);
     });
 
     it('turns names below a flat series axis and keeps half of the height', () => {

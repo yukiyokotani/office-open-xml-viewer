@@ -1,5 +1,5 @@
 // Plot area and axis places of 3-D charts with axes.
-import type { ChartModel } from '../../types/chart';
+import type { ChartModel, ChartThreeDSeriesAxis } from '../../types/chart';
 import type { ChartLegendBands, ChartPad } from '../layout.js';
 import { chartThreeDSurfaceThickness, type ChartThreeDProjection, type ThreeDPoint, type ThreeDRect } from '../three-d.js';
 import {
@@ -82,10 +82,10 @@ export function threeDPlotPads(
   titleH: number, legend: ChartLegendBands, labels: ThreeDFrameLabels, horizontal: boolean, steep: ThreeDSteepAxes,
 ): ThreeDPlotPads {
   const { valuePx, categoryPx, seriesPx, categories, categoriesNumeric } = labels;
-  const seriesAxis = chart.threeD?.seriesAxis;
+  const seriesAxis: Partial<ChartThreeDSeriesAxis> = chart.threeD?.seriesAxis ?? {};
   const shown = (hidden: boolean | null | undefined, position: string | null | undefined): boolean =>
     !hidden && position !== 'none';
-  const widest = (axis: 'cat' | 'val' | NonNullable<typeof seriesAxis>, fontPx: number, texts: readonly string[]): number =>
+  const widest = (axis: 'cat' | 'val' | typeof seriesAxis, fontPx: number, texts: readonly string[]): number =>
     Math.max(0, ...tickLabelWidthsPx(ctx, chart, axis, fontPx, texts));
   const lineH = (axis: 'cat' | 'val', fontPx: number): number => (axisLabelBox(ctx, chart, axis)?.height ?? 1) * fontPx;
   const band = (axis: 'cat' | 'val', fontPx: number, side: 'beside' | 'below', extent: number): number => tickLabelBandPx(
@@ -130,7 +130,7 @@ export function threeDPlotPads(
     ? horizontal ? band('val', valuePx, 'beside', widest('val', valuePx, labels.values))
       : band('cat', categoryPx, 'beside', besideCategories) : 0;
   const besideTitle = turned ? 0 : horizontal ? titles.cat : titles.val;
-  const named = seriesAxis != null && labels.series.length > 0 && shown(seriesAxis.hidden, seriesAxis.tickLabelPos);
+  const named = labels.series.length > 0 && shown(seriesAxis.hidden, seriesAxis.tickLabelPos);
   const seriesTitle = named ? labels.seriesTitle : undefined;
   const sideTitle = steep.series ? seriesTitle?.width ?? 0 : 0;
   const hangs = horizontal || steep.category || categoryBand === 0 ? [] : turnedLabelHangs(
@@ -200,10 +200,13 @@ export function threeDPlotPads(
 /** Names below a flat series axis turn by 45 degrees, else upright, where they do not
  *  fit side by side, as in Excel; `maxW` and `maxH` limit their text. */
 function planSeriesNames(
-  ctx: CanvasRenderingContext2D, chart: ChartModel, series: readonly string[], fontPx: number, steep: ThreeDSteepAxes,
+  ctx: CanvasRenderingContext2D, chart: ChartModel, names: readonly string[], fontPx: number, steep: ThreeDSteepAxes,
   line: number, maxW: number, maxH: number,
 ): ThreeDSeriesNames {
-  const spec = chart.threeD!.seriesAxis!;
+  const spec: Partial<ChartThreeDSeriesAxis> = chart.threeD?.seriesAxis ?? {};
+  // Far more letters than fit, so that the search for the cut stays short.
+  const most = 64 + Math.ceil(16 * Math.max(0, maxW) / fontPx);
+  const series = names.map(name => name.slice(0, most));
   const authored = spec.tickLabelSkip == null ? null : Math.max(1, Math.floor(spec.tickLabelSkip));
   const least = (size: number): number => authored
     ?? Math.max(1, Math.min(series.length, Math.ceil(size / Math.max(steep.seriesStep, 1e-6) - 1e-6)));
