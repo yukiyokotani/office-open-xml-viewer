@@ -172,9 +172,10 @@ describe('ECMA-376 §17.4.73/§17.4.79 cell diagonal borders', () => {
       && stroke.points[0]!.x !== stroke.points[1]!.x
       && stroke.points[0]!.y !== stroke.points[1]!.y);
     expect(rails).toHaveLength(2);
-    // Each rail is a third of the 3pt width, offset symmetrically about the
-    // corner-to-corner line along its normal.
-    for (const rail of rails) expect(rail.lineWidth).toBeCloseTo(1);
+    // w:sz is the width of each rail, as on the cell's edges
+    // (WORD_TABLE_COMPOUND_BORDER_BAND); a gap of the same width lies on the
+    // corner-to-corner line.
+    for (const rail of rails) expect(rail.lineWidth).toBeCloseTo(3);
     const [a, b] = rails;
     const mid = (stroke: Stroke) => ({
       x: (stroke.points[0]!.x + stroke.points[1]!.x) / 2,
@@ -183,6 +184,6 @@ describe('ECMA-376 §17.4.73/§17.4.79 cell diagonal borders', () => {
     const centre = { x: (mid(a!).x + mid(b!).x) / 2, y: (mid(a!).y + mid(b!).y) / 2 };
     expect(centre.x).toBeCloseTo(50);
     expect(centre.y).toBeCloseTo(15);
-    expect(Math.hypot(mid(a!).x - mid(b!).x, mid(a!).y - mid(b!).y)).toBeCloseTo(2);
+    expect(Math.hypot(mid(a!).x - mid(b!).x, mid(a!).y - mid(b!).y)).toBeCloseTo(6);
   });
 });

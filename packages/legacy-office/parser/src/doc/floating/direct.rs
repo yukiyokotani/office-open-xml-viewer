@@ -918,6 +918,8 @@ fn direct_shape(
         tail_end: line.and_then(|line| end(line.ends[1])),
         rotation: placed.rotation,
         flip_h: placed.flip[0],
+        // The text of a vertically flipped shape follows the DrawingML rule
+        // (word-flipped-shape-text); no control shows it for this format.
         flip_v: placed.flip[1],
         // MS-ODRAW 2.3.21.15 fFitShapeToText grows the shape to its text
         // (DrawingML spAutoFit). Otherwise the box is fixed and Word clips

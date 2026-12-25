@@ -182,13 +182,14 @@ describe('WORD_LINE_END_SPACE_HANGS', () => {
     expect(visibleEnd(han)).toBeCloseTo(380, 6);
   });
 
-  it('keeps the previous mode-15 geometry on lines with right-to-left text and with wordWrap off', () => {
+  it('keeps the previous mode-15 geometry on lines with right-to-left text, and fills a line with wordWrap off', () => {
     const words = 'bbbb cccc dddd eeee ffff gggg hhhh'.replaceAll(' ', '\u3000');
     const [rtl] = lines(para([textRun('\u05d0\u05d0\u05d0\u05d0'), textRun(`\u3000${words}`)], 'both'), MODE_15);
     expect(Math.max(...texts(rtl!).map((p) => p.bounds.xPt + p.advancePt))).toBeCloseTo(380, 6);
     const [noWrap] = lines(para([textRun('aaaa bbbb cccc dddd eeee ffff gggg\u3000 hhhhhhhhhhhhhhhh')], 'both',
       { indentRight: 25, wordWrap: false } as Partial<DocParagraph>), MODE_15);
-    expect(Math.max(...texts(noWrap!).map((p) => p.bounds.xPt + p.advancePt))).toBeCloseTo(365, 6);
+    // The last word divides (WORD_WRAP_OFF_CHARACTER_BREAKS): a full line at the 355 pt edge.
+    expect(Math.max(...texts(noWrap!).map((p) => p.bounds.xPt + p.advancePt))).toBeCloseTo(355, 6);
   });
 
   it('keeps the U+3000 visible on a line whose right-to-left text is fitted', () => {

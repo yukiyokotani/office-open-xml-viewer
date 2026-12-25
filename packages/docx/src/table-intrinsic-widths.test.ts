@@ -970,7 +970,7 @@ describe('table intrinsic content widths', () => {
     expect(widths(['T', ' i'])).toEqual({ minWidthPt: 10, maxWidthPt: 20 });
   });
 
-  it('retains every rebased punctuation compression across compatible run seams', () => {
+  it('keeps the cell of every punctuation mark across compatible run seams', () => {
     const ctx = measuringContext();
     const services = createLayoutServices(model([]), { measureContext: ctx });
     const source = paragraph([textRun('甲、'), textRun('乙。')]);
@@ -990,8 +990,9 @@ describe('table intrinsic content widths', () => {
       },
     );
 
-    expect(widths('rotated')).toEqual({ minWidthPt: 7.5, maxWidthPt: 15 });
-    // A mark keeps its cell in an AutoFit column (WORD_LINE_END_PUNCTUATION_OVERHANG).
+    // A mark keeps its cell in an AutoFit column (WORD_LINE_END_PUNCTUATION_OVERHANG),
+    // on vertical lines too.
+    expect(widths('rotated')).toEqual({ minWidthPt: 10, maxWidthPt: 20 });
     expect(widths()).toEqual({ minWidthPt: 10, maxWidthPt: 20 });
   });
 

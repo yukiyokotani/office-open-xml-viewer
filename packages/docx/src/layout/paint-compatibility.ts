@@ -327,6 +327,30 @@ export function wordUnwrappedTextBoxMaximumBandPt(
   return Math.max(0, containerWidthPt - inlineInsetsPt);
 }
 
+export const WORD_FLIPPED_SHAPE_TEXT = defineCompatibilityRule({
+  id: 'word-flipped-shape-text',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §20.1.7.6 flips a shape and does not say what becomes of its text. Windows Word mirrors no glyph: a horizontal flip only moves the text rectangle of the preset (§20.1.9.22) with the outline, and a vertical flip turns the text by half a turn about the centre of the shape, with the text rectangle flipped first. The text of a triangle turned over so stands in the lower half of the box, where the rectangle of the unflipped triangle is, and runs past the outline. Controls: right arrow and right triangle with flipH, triangle with flipV, each also turned by 0, 30, 90 and 180 degrees in part, zero insets. Not measured: vertical flips of presets whose text rectangle is not symmetric from left to right, and of vertical text, which keeps its direction (stacked WordArt excepted).',
+});
+
+export const WORD_UNWRAPPED_TEXT_BOX_EXTENT = defineCompatibilityRule({
+  id: 'word-unwrapped-text-box-extent',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §20.1.10.85 none does not say which width the box itself keeps. Windows Word draws a horizontal unwrapped text box (bodyPr wrap="none", and VML mso-wrap-style:none) as wide as its widest line plus its left and right insets, wider or narrower than the stored extent, whatever the autofit: noAutofit, normAutofit, spAutoFit, and VML with and without mso-fit-shape-to-text (modes 14 and 15, stored 100pt, lines of about 40 and 145pt). The height stays the stored one except under spAutoFit or mso-fit-shape-to-text. A box placed by an offset keeps its left edge whatever the alignment of its text; wp:align and mso-position-horizontal left, center and right align the new width, and text around a wrapSquare box keeps clear of the new width. The lines are aligned within the new box. Measured on floating rectangles, and limited to them (prstGeom rect, v:rect and a text box shape); an inline rectangle takes the same rule. Not measured, and only grown under spAutoFit as before: every other outline, vertical, turned and grouped boxes; a box with a table or a tab does not shrink, and a box without text keeps its stored width.',
+});
+
 export const LIBRARY_UNWRAPPED_VERTICAL_TEXT_BOX_COLUMN_HEIGHT = defineCompatibilityRule({
   id: 'library-unwrapped-vertical-text-box-column-height',
   evidence: {
