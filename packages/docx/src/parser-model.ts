@@ -2916,10 +2916,14 @@ function hasWrappedObject(value: unknown): boolean {
     || (Array.isArray(value) ? value : Object.values(value)).some(hasWrappedObject);
 }
 
+/** Paragraphs that the final view does not have as they are: there one can join
+ * another and take its indents and number. */
+export const paragraphsOfMarkupOnly = new WeakSet<BodyElement>();
+
 /** Each conversion takes the math engine long, so an equation with manual
  * breaks states the room that it has in any section (MathOccurrence.broken).
  * It is known in the body where the equation is alone in a paragraph without a
- * number and nothing wraps text. */
+ * number, in both views, and nothing wraps text. */
 function withEquationRoom(
   occurrences: readonly MathOccurrence[], doc: InternalDocxDocumentModel, sections: () => BodySectionIndexInput,
 ): readonly MathOccurrence[] {
@@ -2932,7 +2936,7 @@ function withEquationRoom(
   return occurrences.map((occurrence) => {
     const { source: { story, path }, broken } = occurrence;
     const paragraph = story === 'body' && path.length === 2 ? doc.body[path[0]!] : undefined;
-    if (!broken || paragraph?.type !== 'paragraph' || paragraph.numbering
+    if (!broken || paragraph?.type !== 'paragraph' || paragraph.numbering || paragraphsOfMarkupOnly.has(paragraph)
       || !paragraph.runs.every(({ type }) => type === 'math' || type === 'break')) return occurrence;
     const run = paragraph.runs.find((candidate) => (candidate as InternalMathRun).resourceKey === occurrence.resourceKey);
     if (run?.type !== 'math') return occurrence;
