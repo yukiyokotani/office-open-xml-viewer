@@ -10,28 +10,32 @@ export function brokenMathResourceKey(resourceKey: string): string {
 
 /** The equation without its manual breaks, or the same nodes without any. */
 function onOneLine(nodes: MathNode[]): MathNode[] {
-  let changed = false;
   const line = nodes.map((node) => {
     if (node.kind === 'group') {
       const items = onOneLine(node.items);
-      if (items === node.items) return node;
-      changed = true;
-      return { ...node, items };
+      return items === node.items ? node : { ...node, items };
     }
-    if ((node as { __break?: number }).__break === undefined) return node;
-    changed = true;
-    return { ...node, __break: undefined };
+    const { __break, ...rest } = node as MathNode & { __break?: number };
+    return __break === undefined ? node : rest as MathNode;
   });
-  return changed ? line : nodes;
+  return line.some((node, index) => node !== nodes[index]) ? line : nodes;
 }
 
-/** The nodes of an equation for one line. Only a display equation has breaks. */
-export function mathOnOneLine({ nodes, display }: Pick<MathOccurrence, 'nodes' | 'display'>): MathNode[] {
-  return display ? onOneLine(nodes) : nodes;
+/** An equation of the document with what its drawings show. Only a display
+ * equation has breaks. */
+export function mathOccurrence(
+  { nodes, display }: Readonly<{ nodes: MathNode[]; display: boolean }>,
+  source: MathOccurrence['source'],
+  resourceKey: string,
+): MathOccurrence {
+  const line = display ? onOneLine(nodes) : nodes;
+  return {
+    nodes: line, display, source, resourceKey,
+    ...(line === nodes ? {} : { broken: { nodes, resourceKey: brokenMathResourceKey(resourceKey) } }),
+  };
 }
 
 /** The keys of the drawings of an equation. */
-export function mathDrawingKeys(occurrence: MathOccurrence): string[] {
-  const { resourceKey, nodes } = occurrence;
-  return mathOnOneLine(occurrence) === nodes ? [resourceKey] : [resourceKey, brokenMathResourceKey(resourceKey)];
+export function mathDrawingKeys({ resourceKey, broken }: MathOccurrence): string[] {
+  return broken ? [resourceKey, broken.resourceKey] : [resourceKey];
 }
