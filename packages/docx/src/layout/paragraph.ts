@@ -88,7 +88,7 @@ import {
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { numberTrackChangeMarkup, runRules, trackChangeMarkup, type TrackChangeMarkup } from './track-changes.js';
-import { WORD_FLIPPED_SHAPE_TEXT, WORD_PARAGRAPH_BOX_SIDE_REACH_PT, wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
+import { WORD_FLIPPED_SHAPE_TEXT, WORD_PARAGRAPH_BOX_SIDE_REACH_PT, wordAutoTextColor, wordAutoTextOnShading, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
 import type { BreakRunLayoutFacts, DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -4126,21 +4126,17 @@ function retainEffectiveTextBackground(
   paragraphShading: string | null | undefined,
   containerShading: string | null | undefined,
 ): readonly LineLayout[] {
-  const paragraphBackground = retainedHexColor(paragraphShading);
-  const containerBackground = retainedHexColor(containerShading);
+  // `word-auto-text-contrast-effective-background`
+  const behind = retainedHexColor(paragraphShading) ?? retainedHexColor(containerShading);
+  const contrast = (own: string | undefined): TextPlacement['color'] => own
+    ? { kind: 'auto', background: own }
+    : { kind: 'explicit', color: wordAutoTextOnShading(behind!) };
   return lines.map((line) => {
     let changed = false;
     const placements = line.placements.map((placement) => {
       if (placement.kind !== 'text') return placement;
-      // `word-auto-text-contrast-effective-background`
-      // The highlight paints over the run shading, so it is the visible colour.
-      const effectiveBackground = placement.highlight
-        ?? placement.background
-        ?? paragraphBackground
-        ?? containerBackground;
       if (placement.paintSpans) {
         // Each stretch of the piece contrasts with what is behind it.
-        const behind = paragraphBackground ?? containerBackground;
         if (!placement.paintSpans.some((span) => (span.background ?? behind) && span.color.kind !== 'explicit')) {
           return placement;
         }
@@ -4148,16 +4144,15 @@ function retainEffectiveTextBackground(
         return {
           ...placement,
           paintSpans: placement.paintSpans.map((span) => (span.background ?? behind) && span.color.kind !== 'explicit'
-            ? { ...span, color: { kind: 'auto' as const, background: (span.background ?? behind)! } }
+            ? { ...span, color: contrast(span.background) }
             : span),
         } satisfies TextPlacement;
       }
-      if (!effectiveBackground || placement.color.kind === 'explicit') return placement;
+      // The highlight paints over the run shading, so it is the visible colour.
+      const own = placement.highlight ?? placement.background;
+      if (!(own ?? behind) || placement.color.kind === 'explicit') return placement;
       changed = true;
-      return {
-        ...placement,
-        color: { kind: 'auto', background: effectiveBackground },
-      } satisfies TextPlacement;
+      return { ...placement, color: contrast(own) } satisfies TextPlacement;
     });
     // An unchanged line keeps its identity: planLine sealed it as a deeply
     // frozen root, which the paragraph freeze walk skips. A copy would make

@@ -258,6 +258,18 @@ export const WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION = defineCompatibilityRule({
   description: 'Admit the final visible paragraph content at a flow-region edge when only its authored trailing space crosses the edge, while retaining that space for placement and paint. Library policy, no Office measurement: trailing space-after admission assumption from PR #1080; nothing measured.',
 });
 
+export const WORD_SPACE_AFTER_ABOVE_FOOTNOTES = defineCompatibilityRule({
+  id: 'word-space-after-above-footnotes',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'gap-docx-notes',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §17.3.1.33 does not say whether the space after the last paragraph of a page must fit on it. At a page end without footnotes Word lets it cross the edge (word-trailing-space-after-fit-admission). Above footnotes it must fit, or the paragraph moves on, with what is kept with it: in compatibility mode 15 on any page that has a footnote, in mode 14 only where the paragraph itself refers to one. Windows Word PDFs of 270 one-paragraph page ends (6 and 12pt after, -1 to 13pt free, the note referred to above, by the paragraph, or none) and 112 ends of a keepNext paragraph and a last paragraph of one or two lines agree with this at every point. Space that contextualSpacing suppresses does not count; that of the paragraph after it does. Not measured, and as without the rule: more than one column, vertical sections, the last paragraph of a section, and paragraphs kept with a later one.',
+});
+
 export const WORD_INLINE_BREAK_CONTINUATION = defineCompatibilityRule({
   id: 'word-inline-break-continuation',
   evidence: {
@@ -957,7 +969,8 @@ export function wordParagraphFootnoteMayContinue(input: Readonly<{
  * Library policy: at each line that first references notes on the page, the
  * paginator takes one immutable note plan from that line's remaining capacity
  * (earlier plans already charged; preceding new notes whole, only the last
- * new note partitionable to at least one real line plus any native notice).
+ * new note partitionable to at least one real line plus any native notice;
+ * {@link WORD_FOOTNOTES_OF_LINE_WAIT} where that does not fit).
  * Later lines of the paragraph are admitted only beside the committed plans.
  * A later reference line can add reserve but never repartition, shrink or
  * drop an earlier plan; if its own plan does not fit, that line and every
@@ -1001,6 +1014,30 @@ export function wordFootnoteParagraphLineEnd(
   while (end > lineStart && !legal(end)) end += grow ? 1 : -1;
   return end;
 }
+
+export const WORD_SPLIT_FOOTNOTE_ENDS_TEXT = defineCompatibilityRule({
+  id: 'word-split-footnote-ends-text',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'gap-docx-notes',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §17.11 does not say what a page holds beside a note that continues on the next page. The widow control of the note can leave a line of the page unused (word-footnote-paragraph-widow-control: a note of four lines breaks 2/2 where three fit). Word leaves that line empty: the paragraph after the reference starts the next page, or the next column where each column has its own notes. Windows Word PDFs of 12 controls, compatibility modes 14 and 15: a note of 4, 5 or 6 lines with room for all but one, widow control stated and by default, also as the second note of the page, after a continued note and as a note of two paragraphs; and mode 14 at the end of a column. A paragraph of nothing but a page break also moves, so the page after the reference holds only the rest of the note (5 controls, both modes); a break after the reference, or before the text of the next paragraph, does not. Known difference: in mode 15 a pageBreakBefore paragraph also starts after the rest of the note (3 controls); here it shares that page. Not measured, and laid out as before: further lines of the paragraph with the reference, vertical sections, and columns that share one note area without compatibility mode 15.',
+});
+
+export const WORD_FOOTNOTES_OF_LINE_WAIT = defineCompatibilityRule({
+  id: 'word-footnotes-of-line-wait',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-two-notes',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §17.11 does not say what happens to the second footnote of a line when the first one continues on the next page. Word prints footnotes in order, one after the other. Windows Word PDFs of two references on one line, 24 cases each in compatibility modes 14 and 15 (notes of 1, 3, 5 and 30 lines, at the top and near the end of a page; in a paragraph, before further text and in a table cell). Mode 14: the first note takes the room that is left and continues; the second starts behind its last line, on a later page than its reference. Mode 15: the line moves to the next page when its last note cannot start on this one; where the notes exceed a page, the first fills that page and the second waits as in mode 14. Both: a first note that fits leaves the second to continue; the line moves when the first cannot start. Not measured, and derived: a first note that just fits before one that cannot start waits likewise. Not measured, and laid out as before: references on different lines of a unit that is kept together. Measured, and laid out as before: table rows whose notes fit one page, which mode 14 cuts like a paragraph line (2 cases; here the row moves). Known difference: on a page that holds only the middle of a note, Word also leaves the line that widow control frees empty (2 cases, mode 14).',
+});
 
 export const WORD_REFERENCE_LINE_FOOTNOTE_ALLOCATION = defineCompatibilityRule({
   id: 'word-reference-line-footnote-allocation',
@@ -1125,11 +1162,11 @@ export const WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS = defineCompatibilityRule({
     version: 'Microsoft 365',
     platform: 'Windows and macOS (PDF export)',
   },
-  description: 'ECMA-376 §17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. Word prints the rest of the note first, on pages of the outgoing section with its columns and without body text, and starts a nextPage, oddPage or evenPage section on the page after (an omitted w:type is nextPage, §17.6.22); the empty page of a parity start comes after the note. Windows Word PDFs of 32 controls: compatibility modes 14 and 15, each start type and the omitted one, one and two columns on either side in all four combinations; and the public specimens docx-077 (two columns to one, also Mac Word) and docx-173 (one to one). The number of columns makes no difference, so w15:footnoteColumns is not asked. A note laid out this way was printed whole before the section, so no later reference to it prints it again (Word rejects a second reference to one note as corrupt; library policy). Left to the earlier behaviour, where the incoming page takes the waiting tails: a vertical section (docx-074: the Word PDFs of its two-column to one-column tbRl break show no tail page). Not measured, and left there too: an outgoing section that began continuously or at a column break, and a continuous break promoted to a new page. Continuous and nextColumn sections keep their own note policies, and OpenDocument models are left out.',
+  description: 'ECMA-376 §17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. Word prints the rest of the note first, on pages of the outgoing section with its columns and without body text, and starts a nextPage, oddPage or evenPage section on the page after (an omitted w:type is nextPage, §17.6.22); the empty page of a parity start comes after the note. Windows Word PDFs of 48 controls: compatibility modes 14 and 15, each start type and the omitted one, one and two columns on either side in all four combinations, 16 of them with an outgoing section that began continuously; and the public specimens docx-077 (two columns to one, also Mac Word) and docx-173 (one to one). The number of columns makes no difference, so w15:footnoteColumns is not asked. A note laid out this way was printed whole before the section, so no later reference to it prints it again (Word rejects a second reference to one note as corrupt; library policy). Left to the earlier behaviour, where the incoming page takes the waiting tails: a vertical section (docx-074: the Word PDFs of its two-column to one-column tbRl break show no tail page). Not measured, and left there too: a continuous break promoted to a new page. Continuous and nextColumn sections keep their own note policies, and OpenDocument models are left out.',
 });
 
 /** Whether a section of this start type begins on a new page (§17.18.77). */
-export function startsOnNewPage(startType: string): boolean {
+function startsOnNewPage(startType: string): boolean {
   return startType === 'nextPage' || startType === 'oddPage' || startType === 'evenPage';
 }
 
@@ -1138,10 +1175,9 @@ export function startsOnNewPage(startType: string): boolean {
 export function wordPageSectionDrainsFootnoteTails(
   compat: Pick<DocxCompatProfile, 'wordFootnotePageEnds'>,
   startType: string,
-  outgoingBeganOnOwnPage: boolean,
   horizontal: boolean,
 ): boolean {
-  return compat.wordFootnotePageEnds && horizontal && outgoingBeganOnOwnPage && startsOnNewPage(startType);
+  return compat.wordFootnotePageEnds && horizontal && startsOnNewPage(startType);
 }
 
 export const WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME = defineCompatibilityRule({

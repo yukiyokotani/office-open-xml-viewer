@@ -11,6 +11,7 @@ import { layoutDocumentInput } from './layout/document.js';
 import { layoutSourceStoreOf } from './layout/runtime-state.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
 import * as paginationWorkBudget from './layout/pagination-work-budget.js';
+import * as resourceBudgets from './layout/resource-budgets.js';
 import type { LayoutOptions } from './layout/options.js';
 import type { DocxDocumentModel } from './types.js';
 import type { DocumentLayout, NoteLayout, PaintNode } from './layout/types.js';
@@ -272,10 +273,9 @@ it('keeps the waiting tail on the incoming page for vertical (tbRl) sections', (
 });
 
 // A continuous section between the two-column section and the nextPage
-// section shares the two-column section's page and refers to the long note;
-// it is the outgoing section and did not begin on a page of its own, so the
-// earlier behaviour stays: the incoming page takes the waiting tail.
-it('keeps the waiting tail on the incoming page after an intervening continuous section of three columns', () => {
+// section shares the two-column section's page and refers to the long note.
+// It is the outgoing section: its note ends before the next section starts.
+it('ends a note before the page after an intervening continuous section of three columns', () => {
   const body = exactLine(run('A'))
     + `<w:p><w:pPr><w:sectPr>${a4Geometry}<w:cols w:num="2"/></w:sectPr></w:pPr></w:p>`
     + exactLine(run('Mid') + ref(1))
@@ -286,9 +286,9 @@ it('keeps the waiting tail on the incoming page after an intervening continuous 
   const bodies = bodyByPage(layout);
   const next = bodies.findIndex(lines => lines.includes('Next'));
   expect(bodies.findIndex(lines => lines.some(line => line.startsWith('Mid')))).toBe(0);
-  expect(next).toBe(1);
-  expect(notesOnPage(layout.pages[next]!).length).toBeGreaterThan(0);
-  expect(notesByPage(layout).flat().join('')).toBe(longNoteText(120));
+  expect(next).toBeGreaterThan(1);
+  expect(notesOnPage(layout.pages[next]!)).toEqual([]);
+  expect(notesByPage(layout).slice(0, next).flat().join('')).toBe(longNoteText(120));
 }, 30_000);
 
 // The second case admits a new note beside the repeated reference, so the
@@ -390,4 +390,116 @@ it('keeps a footnote at the page bottom where the header covers the body band', 
   for (const note of notes) {
     expect(note.flowBounds.yPt + note.flowBounds.heightPt).toBeCloseTo(bodyEndPt, 3);
   }
+});
+
+// WORD_SPLIT_FOOTNOTE_ENDS_TEXT: a page of 40 lines, the reference on line
+// 36. Below it is room for the separator and three lines: a note of four
+// keeps two of them there (§17.3.1.44), a note of two leaves one to the text.
+const smallLine = (runs: string, properties = '', after = 0) => `<w:p><w:pPr>${properties}<w:spacing w:before="0" w:after="${after * 20}" w:line="200" w:lineRule="exact"/></w:pPr>${runs}</w:p>`;
+const smallPage = '<w:sectPr><w:pgSz w:w="6000" w:h="8800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>';
+it.each([
+  ['mode 14', mode14, 4, ['REF1 text'], ['After1', 'After2']],
+  ['mode 15', mode15, 4, ['REF1 text'], ['After1', 'After2']],
+  ['a note that ends on the page', mode15, 2, ['REF1 text', 'After1'], ['After2']],
+])('leaves the line above a note that goes on empty (%s)', (_, settings, count, first, second) => {
+  const lines = Array.from({ length: count }, (_, i) => `${i ? '<w:br/>' : ''}<w:t>n${i + 1}</w:t>`).join('');
+  const layout = render(parse(
+    Array.from({ length: 35 }, () => smallLine(run('x'))).join('') + smallLine(run('REF') + ref(1) + run(' text'))
+      + smallLine(run('After1')).replace('w:before="0"', `w:before="${first.length === 1 ? 240 : 0}"`) + smallLine(run('After2')) + smallPage,
+    noteXml(1, smallLine(`<w:r>${lines}</w:r>`, '<w:widowControl/>')), settings,
+  ));
+  const bodies = bodyByPage(layout).map(page => page.filter(entry => entry !== 'x'));
+  expect(bodies).toEqual([first, second]);
+  // Space before is dropped where the page starts by overflow.
+  if (first.length === 1) expect(layout.pages[1]!.layers.body[0]!.flowBounds).toMatchObject({ yPt: 20, heightPt: 10 });
+});
+
+// A page break below a note that goes on: what the page after the reference
+// holds above the rest of the note.
+const pageBreak = '<w:r><w:br w:type="page"/></w:r>';
+it.each([
+  ['a paragraph of only the break, mode 14', mode14, '', smallLine(pageBreak), '', []],
+  ['a paragraph of only the break, mode 15', mode15, '', smallLine(pageBreak), '', []],
+  ['the break after the reference, mode 15', mode15, pageBreak, '', '', ['After1', 'After2']],
+  ['pageBreakBefore, mode 14', mode14, '', '', '<w:pageBreakBefore/>', ['After1', 'After2']],
+])('places the text of a page break after a note that goes on (%s)', (_, settings, inline, between, properties, second) => {
+  const layout = render(parse(
+    Array.from({ length: 35 }, () => smallLine(run('x'))).join('') + smallLine(run('REF') + ref(1) + inline)
+      + between + smallLine(run('After1'), properties) + smallLine(run('After2')) + smallPage,
+    noteXml(1, Array.from({ length: 9 }, (_line, i) => smallLine(run(`n${i + 1}`))).join('')), settings,
+  ));
+  const bodies = bodyByPage(layout).map(page => page.filter(entry => entry !== 'x' && entry !== ''));
+  expect(bodies).toEqual([['REF1'], second, ...(second.length ? [] : [['After1', 'After2']])]);
+  expect(notesOnPage(layout.pages[1]!)).toHaveLength(1);
+});
+
+// A note that is not plain text is acquired for its page. In two columns each
+// line below the reference asks for it at both note columns.
+it('acquires a note with line breaks as often for a full page as for a short one', () => {
+  const acquisitions = (lines: number) => {
+    const original = resourceBudgets.createFootnoteAcquisitionWorkBudget;
+    let charges = 0;
+    const spy = vi.spyOn(resourceBudgets, 'createFootnoteAcquisitionWorkBudget').mockImplementation(() => {
+      const budget = original();
+      return { sourceUnits: budget.sourceUnits, charge(source) { charges += 1; budget.charge(source); } };
+    });
+    try {
+      render(parse(smallLine(run('REF') + ref(1)) + Array.from({ length: lines }, () => smallLine(run('x'))).join('')
+        + smallPage.replace('</w:sectPr>', '<w:cols w:num="2" w:space="200"/></w:sectPr>'),
+      noteXml(1, smallLine(`<w:r><w:t>n1</w:t><w:br/><w:t>n2</w:t></w:r>`)), mode15));
+    } finally {
+      spy.mockRestore();
+    }
+    return charges;
+  };
+  expect(acquisitions(60)).toBe(acquisitions(10));
+});
+
+// WORD_SPACE_AFTER_ABOVE_FOOTNOTES. `Last` has 12pt after and stands on the
+// last line above the note area, which leaves less than a line below it.
+const keptRow = '<w:tbl><w:tblPr><w:tblW w:w="3000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid>'
+  + `<w:tr><w:tc>${smallLine(run('Row'), '<w:keepNext/>')}</w:tc></w:tr></w:tbl>`;
+const keptLine = smallLine(run('Kept'), '<w:keepNext/>');
+/** A block of these pages by its text (that of a table is empty). */
+const smallBlock = (entry: string) => entry === '' ? 'Row' : ['Kept', 'Last'].find(what => entry.startsWith(what));
+const lastPage = (settings: string, note: 'above' | 'own' | 'none', before = '', contextual = '') => {
+  const layoutWith = (fill: number, after: number) => bodyByPage(render(parse(
+    smallLine(run('Top') + (note === 'above' ? ref(1) : '')) + Array.from({ length: fill }, () => smallLine(run('x'))).join('')
+      + before + smallLine(run('Last') + (note === 'own' ? ref(1) : ''), contextual, after) + smallLine(run('Next'), contextual, after) + smallPage,
+    noteXml(1, smallLine(run('n'))), settings,
+  )));
+  const has = (page: string[], what: string) => page.some(entry => smallBlock(entry) === what);
+  let fill = 39;
+  while (!has(layoutWith(fill, 0)[0]!, 'Last')) fill -= 1;
+  const page = layoutWith(fill, 12)[0]!;
+  return ['Row', 'Kept', 'Last'].filter(what => has(page, what));
+};
+it.each([
+  ['mode 14, a note above', mode14, 'above', '', ['Last']],
+  ['mode 14, its own note', mode14, 'own', '', []],
+  ['mode 15, a note above', mode15, 'above', '', []],
+  ['mode 15, its own note', mode15, 'own', '', []],
+  ['mode 15, no note', mode15, 'none', '', ['Last']],
+  ['mode 15, below a kept paragraph', mode15, 'above', keptLine, []],
+  ['mode 14, below a kept table', mode14, 'own', keptRow, []],
+  ['mode 15, below a kept table and paragraph', mode15, 'above', keptRow + keptLine, []],
+  ['mode 14, below a kept table and paragraph', mode14, 'above', keptRow + keptLine, ['Row', 'Kept', 'Last']],
+] as const)('asks room for the space after the last paragraph above a footnote (%s)', (_, settings, note, before, kept) => {
+  expect(lastPage(settings, note, before)).toEqual(kept);
+});
+
+it('asks no room for a space after that contextual spacing removes', () => {
+  expect(lastPage(mode15, 'above', '', '<w:pStyle w:val="Same"/><w:contextualSpacing/>')).toEqual(['Last']);
+});
+
+// Not measured in Word: the paragraph stays, so no page opens for it alone.
+it('asks no room for the space after the last paragraph of a section', () => {
+  expect(lastPage(mode15, 'above', '', smallPage)).toEqual(['Last']);
+});
+
+it('moves a table with the paragraph it is kept with and the one after', () => {
+  const layout = render(parse(Array.from({ length: 38 }, () => smallLine(run('x'))).join('') + keptRow + keptLine
+    + smallLine(run('Last')) + smallPage, '', mode15));
+  const second = bodyByPage(layout)[1]!;
+  expect(second.map(smallBlock)).toEqual(['Row', 'Kept', 'Last']);
 });
