@@ -1,7 +1,7 @@
 /** OMML equations of a slide: preparation, cache and painting. */
 import type { Slide, SlideElement, TextBody } from '../types';
 import {
-  mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, isOoxmlDecodedImageLimitError,
+  mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, drawMathRaster, isOoxmlDecodedImageLimitError,
   OoxmlResourceLimitError, paintOptionalImagePlaceholder, type MathNode, type MathRenderer,
   type RasterizedMathSvg,
 } from '@silurus/ooxml-core';
@@ -103,7 +103,7 @@ export function paintEquation(ctx: CanvasRenderingContext2D, style: LayoutSegmen
   const { render } = equation;
   const height = equation.ascent + equation.descent;
   if (!(equation.width > 0 && height > 0)) return;
-  if (render) ctx.drawImage(cachedTintedMathRaster(render, style.color), x, y, equation.width, height);
+  if (render) drawMathRaster(ctx, cachedTintedMathRaster(render, style.color), x, y, equation.width, height);
   else if (equation.fallbackText) {
     ctx.font = style.font;
     ctx.fillStyle = style.color;

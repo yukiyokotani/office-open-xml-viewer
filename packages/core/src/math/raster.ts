@@ -303,6 +303,17 @@ export async function rasterizeMathSvg(
   return raster;
 }
 
+/** `source` reduced to the given size, or undefined without a Canvas. */
+function reduced(source: CanvasImageSource, widthPx: number, heightPx: number): CanvasImageSource & Size | undefined {
+  const canvas = createAuxCanvas(widthPx, heightPx);
+  const context = canvas?.getContext('2d');
+  if (!canvas || !context) return undefined;
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(source, 0, 0, widthPx, heightPx);
+  return canvas;
+}
+
 function rasterize(output: MathSvg, color: string): RasterizedMathSvg {
   const requestedWidth = output.widthEm * MATH_RASTER_PX_PER_EM;
   const requestedHeight = (output.ascentEm + output.descentEm) * MATH_RASTER_PX_PER_EM;
@@ -336,17 +347,55 @@ function rasterize(output: MathSvg, color: string): RasterizedMathSvg {
   while (cachedWidthPx > targetWidthPx || cachedHeightPx > targetHeightPx) {
     const nextWidthPx = Math.max(targetWidthPx, Math.ceil(cachedWidthPx / 2));
     const nextHeightPx = Math.max(targetHeightPx, Math.ceil(cachedHeightPx / 2));
-    const reduced = createAuxCanvas(nextWidthPx, nextHeightPx);
-    const reducedContext = reduced?.getContext('2d');
-    if (!reduced || !reducedContext) break;
-    reducedContext.imageSmoothingEnabled = true;
-    reducedContext.imageSmoothingQuality = 'high';
-    reducedContext.drawImage(source, 0, 0, nextWidthPx, nextHeightPx);
-    source = reduced;
+    const next = reduced(source, nextWidthPx, nextHeightPx);
+    if (!next) break;
+    source = next;
     cachedWidthPx = nextWidthPx;
     cachedHeightPx = nextHeightPx;
   }
   return { source, widthPx: cachedWidthPx, heightPx: cachedHeightPx };
+}
+
+interface Size { readonly width: number; readonly height: number }
+
+/** Each picture's copy of half its size, kept with it for later frames. */
+const halves = new WeakMap<object, CanvasImageSource & Size>();
+
+/**
+ * Draw an equation's picture into a box. One reduction reads two pixels of the
+ * picture for each device pixel and axis, whatever it skips between them, so
+ * beyond 3x it can miss a whole overline or fraction rule (3 pixels of 64 per
+ * em): at 11 px/em the rule came out anywhere from full to absent with its
+ * position. Such a picture is halved until 2x at most is left, as a rule then
+ * always keeps its share of ink. Engines differ in whether
+ * `imageSmoothingQuality` does this (Chromium does, skia-canvas does not).
+ */
+export function drawMathRaster(
+  context: Pick<CanvasRenderingContext2D, 'drawImage'> & {
+    getTransform?(): { a: number; b: number; c: number; d: number };
+  },
+  source: CanvasImageSource,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): void {
+  let image = source as CanvasImageSource & Size;
+  const matrix = context.getTransform?.();
+  if (matrix) {
+    const area = width * height * Math.abs(matrix.a * matrix.d - matrix.b * matrix.c);
+    let reduction = Math.sqrt((image.width * image.height) / area);
+    if (reduction > 3 && Number.isFinite(reduction)) {
+      for (; reduction > 2; reduction /= 2) {
+        const half = halves.get(image)
+          ?? reduced(image, Math.ceil(image.width / 2), Math.ceil(image.height / 2));
+        if (!half) break;
+        halves.set(image, half);
+        image = half;
+      }
+    }
+  }
+  context.drawImage(image, x, y, width, height);
 }
 
 /** Recolor a cached black equation raster synchronously for the authored run

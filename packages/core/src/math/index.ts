@@ -14,5 +14,6 @@ export {
   sizeMathSvgForRaster,
   tintMathRaster,
   cachedTintedMathRaster,
+  drawMathRaster,
   type RasterizedMathSvg,
 } from './raster';
