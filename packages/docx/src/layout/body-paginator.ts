@@ -2638,6 +2638,31 @@ function* paginateBodyPassSteps(
     ids: Object.freeze([...ids]), layouts: Object.freeze([]), continuations: Object.freeze([]),
     reservePt: accepted ? 0 : Number.MAX_VALUE,
   });
+  /** Each note in turn, in the room that the later ones leave when each of
+   * them starts with its least part. */
+  const admitFootnotesInTurn = (
+    ids: readonly string[], inlineExtentPt: number, capacityPt: number,
+  ): FootnoteAdmission => {
+    const leastPt = ids.map((id) => footnoteAdmissionForIds(
+      [id], inlineExtentPt, 0, LATER_UNIT_REFERENCE, 'minimum').reservePt);
+    let laterPt = leastPt.reduce((sum, pt) => sum + pt, 0);
+    const pending = { ids: new Set<string>(), carriesNotice: false };
+    const layouts: NoteLayout[] = [];
+    const continuations: Array<FootnoteAdmission['continuations'][number]> = [];
+    let reservePt = 0;
+    ids.forEach((id, index) => {
+      laterPt -= leastPt[index]!;
+      const note = footnoteAdmissionForIds(
+        [id], inlineExtentPt, Math.max(0, capacityPt - reservePt - laterPt), pending);
+      layouts.push(...note.layouts);
+      continuations.push(...note.continuations);
+      reservePt += note.reservePt;
+      pending.ids.add(id);
+      if (note.layouts.some((layout) => layout.trailing)) pending.carriesNotice = true;
+    });
+    return Object.freeze({ ids: Object.freeze([...ids]), layouts: Object.freeze(layouts),
+      reservePt, continuations: Object.freeze(continuations) });
+  };
   /** Whole-note admission for every reference in a slice (no partition). */
   const footnoteAdmission = (
     candidate: ParagraphLayout | TableLayout,
@@ -2647,8 +2672,13 @@ function* paginateBodyPassSteps(
     const ids = retainedReferenceIds ?? footnoteIdsInRetainedSlice(candidate);
     let whole = footnoteAdmissionForIds(ids, inlineExtentPt);
     if (recoveryAllowed('footnote', ids) && whole.reservePt > freshNotePageExtent(state) && services.allowFootnoteContinuation === true) {
-      whole = footnoteAdmissionForIds(ids, inlineExtentPt, Math.max(0,
-        additionalFootnoteReserveCapacityPt() - candidate.advancePt));
+      const capacityPt = Math.max(0, additionalFootnoteReserveCapacityPt() - candidate.advancePt);
+      whole = footnoteAdmissionForIds(ids, inlineExtentPt, capacityPt);
+      // Splitting the last note alone does not make room: an earlier one continues.
+      if (whole.ids.length > 1 && whole.reservePt > capacityPt) {
+        const inTurn = admitFootnotesInTurn(whole.ids, inlineExtentPt, capacityPt);
+        if (inTurn.reservePt <= capacityPt) whole = inTurn;
+      }
     }
     return whole;
   };
@@ -3793,13 +3823,11 @@ function* paginateBodyPassSteps(
     layout.lines.forEach((line, index) => {
       const ids = footnoteIdsInRetainedLines([line]).filter((id) => !seen.has(id));
       ids.forEach((id) => seen.add(id));
-      if (ids.length === 0) return;
-      if (options.indivisible && events.length > 0) {
-        // An indivisible fragment is admitted whole: one event at its end.
-        const merged = events.pop()!;
-        events.push({ ...merged, ids: [...merged.ids, ...ids] });
-      } else {
-        events.push({ referenceLine: index, lineEnd: options.indivisible ? total : index + 1, ids });
+      // One event a note, also for the notes of one line: each may continue,
+      // beside the room that the later ones need to start. The lines of an
+      // indivisible fragment are admitted together, at its end.
+      for (const id of ids) {
+        events.push({ referenceLine: index, lineEnd: options.indivisible ? total : index + 1, ids: [id] });
       }
     });
     const eventsThrough = new Array<number>(total + 1).fill(0);
@@ -3960,7 +3988,7 @@ function* paginateBodyPassSteps(
       for (const id of chosen!.ids) pending.ids.add(id);
       if (chosen!.layouts.some((note) => note.trailing)) pending.carriesNotice = true;
       const cumulative = cumulativePt[plans.length]!;
-      if (frontierBounded && event.lineEnd < total && (
+      if (frontierBounded && event.lineEnd < total && events[plans.length]?.lineEnd !== event.lineEnd && (
         bodyAdvancePt(event.lineEnd) + cumulative > options.admissionLimitPt
         || footnoteReserveInvadesCommittedPageContent(cumulative)
       )) frontierReached = true;

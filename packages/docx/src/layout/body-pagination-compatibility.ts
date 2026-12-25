@@ -968,8 +968,9 @@ export function wordParagraphFootnoteMayContinue(input: Readonly<{
  *
  * Library policy: at each line that first references notes on the page, the
  * paginator takes one immutable note plan from that line's remaining capacity
- * (earlier plans already charged; preceding new notes whole, only the last
- * new note partitionable to at least one real line plus any native notice).
+ * (earlier plans already charged). The notes of one line are planned in turn:
+ * each may continue, after the least part of the later ones is reserved (at
+ * least one real line, plus any native notice).
  * Later lines of the paragraph are admitted only beside the committed plans.
  * A later reference line can add reserve but never repartition, shrink or
  * drop an earlier plan; if its own plan does not fit, that line and every

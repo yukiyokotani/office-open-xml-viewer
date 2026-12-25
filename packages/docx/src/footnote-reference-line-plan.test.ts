@@ -504,7 +504,10 @@ it('opens a row in the first of several columns whose notes exceed the page', ()
     pageHeight: 120, pageWidth: 590, columns: { count: 3, spacePt: 15, equalWidth: true, sep: false, cols: [] },
   });
   Object.assign(document, { settings: { compatibilityMode: 14 } });
-  expect(pages(render(document)).flatMap(({ notes }) => notes).join('')).toBe([...lines('M', 12), ...lines('N', 12)].join(''));
+  // Both notes start under the row; each keeps its lines once and in order.
+  const printed = pages(render(document)).flatMap(({ notes }) => notes).join('').match(/[MN]\d\d/g)!;
+  expect(printed.filter((line) => line.startsWith('M'))).toEqual(lines('M', 12));
+  expect(printed.filter((line) => line.startsWith('N'))).toEqual(lines('N', 12));
 });
 
 // A table wider than its column lies over the next column, on its notes too:
@@ -647,4 +650,30 @@ it('charges page-dependent note acquisitions only up to each page\'s rejection f
   expect(layout.pages.flatMap(page => notesOnPage(page).map(note => note.source.storyInstance))).toEqual(ids);
   expect(layout.pages.flatMap(page => page.layers.body.map(text)).join(''))
     .toBe(ids.map((id, index) => id + label('B', index, 3)).join(''));
+});
+
+it.each(['paragraph', 'table cell'])('splits the first of two notes that one line of a %s refers to', (host) => {
+  // Reference line 10 + band 6 + fifteen lines of note 1 + the one line of
+  // note 2 = 176 fit. Note 1 is longer than a page: it was kept whole, as only
+  // the last note of the line could continue, and ran off the page.
+  const line = paragraph(['B01'], [['1', '2']]);
+  const table = keptTable(['x']) as unknown as { rows: { cells: { content: DocParagraph[] }[] }[] };
+  table.rows[0]!.cells[0]!.content = [line];
+  const layout = render(model([host === 'paragraph' ? line : table as unknown as DocParagraph],
+    [[paragraph(lines('N', 40))], [paragraph(['M01'])]]));
+  expect(layout.pages.map((page) => notesOnPage(page).map((note) => note.story.blocks.map(text).join('')))).toEqual([
+    [lines('N', 15).join(''), 'M01'], [lines('N', 32).slice(15).join('')], [lines('N', 40).slice(32).join('')],
+  ]);
+  for (const note of layout.pages.flatMap(notesOnPage)) {
+    expect(note.flowBounds.yPt + note.advancePt).toBeLessThanOrEqual(190);
+  }
+});
+
+it('gives each of three notes of one line its first line before the first one takes the rest', () => {
+  const layout = render(model([paragraph(['B01'], [['1', '2', '3']])],
+    [[paragraph(lines('N', 20))], [paragraph(lines('M', 20))], [paragraph(lines('Q', 20))]]));
+  const all = pages(layout).map((page) => page.notes);
+  expect(all[0]).toEqual([lines('N', 14).join(''), 'M01', 'Q01']);
+  expect(all.flat().join('').match(/[NMQ]\d\d/g)!.sort())
+    .toEqual([...lines('M', 20), ...lines('N', 20), ...lines('Q', 20)]);
 });
