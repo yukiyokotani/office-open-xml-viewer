@@ -150,6 +150,21 @@ describe('documentOutline (#2355)', () => {
       .toEqual([['One.', 1, 'A', 0], ['Two.', 2, 'B', 0], ['Three.', 1, undefined, 0]]);
   });
 
+  it('keeps a heading before a style separator whole where a page break splits its line', () => {
+    const parts = (...ends: number[]) => ({
+      __headingParts: [{ end: ends[0], level: 0, paragraphId: 'A' }, { end: ends[1], level: 1, paragraphId: 'B' }, { end: ends[2] }],
+    }) as Partial<DocParagraph>;
+    const { layout, source } = layOut([
+      para([textRun('Part')], { outlineLevel: 0, paragraphId: 'A', endsAtHardBreak: true, ...parts(1, 1, 1) }),
+      { type: 'pageBreak', sameParagraphAsPrevious: true } as BodyElement,
+      para([textRun('One.'), textRun(' Two.'), textRun(' The text.')], {
+        outlineLevel: 0, paragraphId: 'A', continuesParagraph: true, ...parts(1, 2, 3),
+      }),
+    ]);
+    expect(documentOutline(source, layout).map(({ text, level, paragraphId, pageIndex }) => [text, level, paragraphId, pageIndex]))
+      .toEqual([['Part One.', 1, 'A', 0], ['Two.', 2, 'B', 1]]);
+  });
+
   it('leaves out a list label that is a run of the heading, as in OpenDocument text', () => {
     const label = (text: string) => textRun(text, { __listLabel: 'start' } as object);
     const { layout, source } = layOut([

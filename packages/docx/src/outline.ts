@@ -61,49 +61,44 @@ function collectHeadings(source: LayoutSourceStore): readonly OutlineHeading[] {
     // every piece after the first `continuesParagraph`. The pieces of one
     // source paragraph are one heading: its level and id are the first
     // piece's (every piece carries the same), its text joins theirs.
-    let open: { level: number | undefined; paragraphId?: string; runsOn?: true; texts: string[]; pieces: SourceRef[] } | undefined;
+    // A line with style separators (§17.3.2.36) holds several paragraphs,
+    // each a heading or none; every piece has them all, with its own runs.
+    let open: { level: number | undefined; paragraphId?: string; texts: string[]; pieces: SourceRef[] }[] = [];
     const close = (): void => {
-      if (!open) return;
-      const { level, paragraphId, runsOn, texts, pieces } = open;
-      open = undefined;
-      if (level === undefined || level < 0 || level > 8) return;
-      const text = texts.join(' ').replace(/\s+/g, ' ').trim();
-      if (text === '') return;
-      headings.push({
-        level: level + 1,
-        text,
-        ...(paragraphId !== undefined ? { paragraphId } : {}),
-        ...(runsOn ? { runsOn } : {}),
-        source: pieces[0]!,
-        pieces,
+      open.forEach(({ level, paragraphId, texts, pieces }, at) => {
+        if (level === undefined || level < 0 || level > 8) return;
+        const text = texts.join(' ').replace(/\s+/g, ' ').trim();
+        if (text === '') return;
+        headings.push({
+          level: level + 1,
+          text,
+          ...(paragraphId !== undefined ? { paragraphId } : {}),
+          ...(at > 0 ? { runsOn: true } : {}),
+          source: pieces[0]!,
+          pieces,
+        });
       });
+      open = [];
     };
     blocks.forEach((block, index) => {
       const path = [...prefix, index];
       if (block.type === 'paragraph') {
         const piece = Object.freeze({ story: 'body', storyInstance: 'body', path: Object.freeze(path) }) as SourceRef;
-        // The paragraphs of a line with style separators (§17.3.2.36) are
-        // each a heading or none. What follows a page break inside such a
-        // line is left out.
         const { __headingParts: parts } = block as { __headingParts?: readonly HeadingPart[] };
-        if (block.continuesParagraph === true && (open || parts)) {
-          if (open && !parts) {
-            open.texts.push(paragraphText(block.runs));
-            open.pieces.push(piece);
-          }
-          return;
-        }
-        close();
-        const headings = parts ?? [{ end: undefined, level: block.outlineLevel, paragraphId: block.paragraphId }];
-        headings.forEach(({ end, level, paragraphId }, at) => {
+        if (block.continuesParagraph !== true || open.length === 0) {
           close();
-          open = {
-            level,
-            ...(paragraphId !== undefined ? { paragraphId } : {}),
-            ...(at > 0 ? { runsOn: true } : {}),
-            texts: [paragraphText(block.runs.slice(at > 0 ? parts![at - 1]!.end : 0, end))],
-            pieces: [piece],
-          };
+          open = (parts ?? [{ level: block.outlineLevel, paragraphId: block.paragraphId }])
+            .map(({ level, paragraphId }) => ({
+              level, ...(paragraphId !== undefined ? { paragraphId } : {}), texts: [], pieces: [],
+            }));
+        }
+        open.forEach((heading, at) => {
+          const text = paragraphText(parts ? block.runs.slice(parts[at - 1]?.end ?? 0, parts[at]?.end) : block.runs);
+          // Several paragraphs share a line: a piece without text of this one
+          // is not where it begins.
+          if (open.length > 1 && text === '') return;
+          heading.texts.push(text);
+          heading.pieces.push(piece);
         });
       } else if (block.type === 'table') {
         close();

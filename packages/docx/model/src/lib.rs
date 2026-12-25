@@ -1441,7 +1441,8 @@ pub enum TextBoxBlockWire {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HeadingPart {
-    /// The end of its runs in the joined paragraph.
+    /// The end of its runs in the joined paragraph, or in this piece of it
+    /// where a page or column break splits it.
     pub end: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<u32>,
