@@ -849,9 +849,13 @@ export function fitNumberToCell(
   const availableW = cellW - iconW - indentW - metric.padding;
   // The fill does not keep the indent: Excel paints the same marks at the
   // same place under every indent (control workbook of issue #2592).
-  // Beside an icon at least one character stays, over the icon if need be
-  // (Windows Excel PDF of icon sets in columns of width 2 to 6).
-  const hashCount = () => Math.max(iconW ? 1 : 0, hashFillCount(measureRest('#'), metric, availableW + indentW));
+  // A plain General number keeps at least one character in every width, over
+  // an icon if need be. Any other format, General between literals and `@`
+  // included, leaves the cell empty where not one `#` fits (Windows Excel PDFs
+  // of columns with and without icon sets).
+  const plainGeneral = formatted.general === true && !formatted.generalComposed;
+  const hashCount = () =>
+    Math.max(plainGeneral ? 1 : 0, hashFillCount(measureRest('#'), metric, availableW + indentW));
   let fit: NumberCellFit;
   if (formatted.fill) {
     fit = { formatted, hashCount: hashCount() };
@@ -901,9 +905,8 @@ export function fitNumberToCell(
         fitted = { ...formatted, text: formatted.required };
       }
     }
-    if (!shown && iconW && formatted.text.length === 1) {
+    if (!shown && plainGeneral && fitted.text.length === 1) {
       shown = true;
-      fitted = formatted;
       advance = undefined;
     }
     if (shown) fit = { formatted: fitted, shownAdvance: advance };
