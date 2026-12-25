@@ -355,18 +355,20 @@ export function drawTextDecoLine(
 ): void {
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.lineWidth = 0.5;
+  // Never thinner than a device pixel, which a canvas would paint grey.
+  const width = Math.max(0.5, 1 / dpr);
+  ctx.lineWidth = width;
   ctx.beginPath();
   // crispOffset snaps each horizontal stroke onto the device pixel grid so the
-  // 0.5-px rule renders crisp at any dpr (matches docx/pptx underline/strike).
+  // rule renders crisp at any dpr (matches docx/pptx underline/strike).
   if (double) {
     const yUp = y - 1, yDn = y + 1;
-    const yu = yUp + crispOffset(yUp, 0.5, dpr);
-    const yd = yDn + crispOffset(yDn, 0.5, dpr);
+    const yu = yUp + crispOffset(yUp, width, dpr);
+    const yd = yDn + crispOffset(yDn, width, dpr);
     ctx.moveTo(x1, yu); ctx.lineTo(x2, yu);
     ctx.moveTo(x1, yd); ctx.lineTo(x2, yd);
   } else {
-    const ys = y + crispOffset(y, 0.5, dpr);
+    const ys = y + crispOffset(y, width, dpr);
     ctx.moveTo(x1, ys); ctx.lineTo(x2, ys);
   }
   ctx.stroke();
