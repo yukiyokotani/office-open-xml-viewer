@@ -910,16 +910,21 @@ fn math_run_shape(
         box_breaks: true,
         ..Default::default()
     };
-    // An object without control properties takes the look of the first run
+    // An object without control properties takes the colour of the first run
     // (Excel's PDF).
     let first = om
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "r");
-    let math = parse_styled_omath(om, settings, &|node| {
+    let read = |node: roxmltree::Node| {
         let own = Some(node).filter(|n| matches!(n.tag_name().name(), "r" | "ctrlPr"));
         own.or(first)
             .map_or_else(MathLook::default, |run| math_look_shape(run, theme_colors))
-    });
+    };
+    let math = parse_styled_omath(
+        om,
+        settings,
+        &ooxml_common::math::one_object_size(om, &read),
+    );
     (!math.nodes.is_empty()).then_some(ShapeTextRun::Math {
         nodes: math.nodes,
         display,
