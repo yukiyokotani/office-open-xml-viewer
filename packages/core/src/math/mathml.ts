@@ -255,7 +255,15 @@ function accentToMathML(node: Extract<MathNode, { kind: 'accent' }>): string {
 }
 
 function limitToMathML(node: Extract<MathNode, { kind: 'limit' }>): string {
-  const base = row(node.base);
+  // MathJax takes 1.5 rules off the limit distance when the base is a stretched
+  // brace, bar or accent and nothing else. Office keeps the distance of the font
+  // (the label of a brace is .61em below it in Word, .6055em in Cambria Math), so
+  // an empty space stands beside such a base.
+  let inner = node.base;
+  while (inner.length === 1 && inner[0].kind === 'group') inner = inner[0].items;
+  const mark = inner.length === 1
+    && (inner[0].kind === 'groupChr' || inner[0].kind === 'bar' || inner[0].kind === 'accent');
+  const base = mark ? `<mrow><mspace/>${seq(node.base)}</mrow>` : row(node.base);
   const lower = node.lower && node.lower.length ? row(node.lower) : null;
   const upper = node.upper && node.upper.length ? row(node.upper) : null;
   if (lower && upper) return `<munderover>${base}${lower}${upper}</munderover>`;
