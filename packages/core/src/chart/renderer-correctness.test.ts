@@ -1048,6 +1048,17 @@ function recordingCtx(
   };
 }
 
+/** Two authored stops, painted as Office's curve between them (shape/paint.ts
+ * `twoStopRamp`): the authored colours at the ends, steadily between. */
+function expectBlend(gradient: Recorded['gradients'][number], from: string, to: string): void {
+  const stops = gradient.stops;
+  expect(stops).toHaveLength(19);
+  expect(stops[0]).toEqual({ position: 0, color: from });
+  expect(stops[18]).toEqual({ position: 1, color: to });
+  const red = stops.map(stop => Number(/\d+/.exec(stop.color)![0]));
+  expect(red).toEqual([...red].sort((a, b) => a - b));
+}
+
 function baseModel(over: Partial<ChartModel>): ChartModel {
   return {
     chartType: 'clusteredBar',
@@ -1802,10 +1813,7 @@ describe('chart-space background', () => {
     expect(rec.gradients).toHaveLength(1);
     const [x1, y1, x2, y2] = rec.gradients[0].args;
     expect((y2 - y1) / (x2 - x1)).toBeCloseTo(Math.sqrt(3), 5);
-    expect(rec.gradients[0].stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(170,187,204,1)' },
-    ]);
+    expectBlend(rec.gradients[0], 'rgba(17,34,51,1)', 'rgba(170,187,204,1)');
   });
 
   it('uses the shared pattern paint in the rounded frame', () => {
@@ -5436,7 +5444,7 @@ describe('classic 3-D compatibility projection', () => {
       })],
     }), RECT, 1);
     expect(rec.gradients).toHaveLength(2);
-    expect(rec.gradients.every(gradient => gradient.stops.length === 2)).toBe(true);
+    for (const gradient of rec.gradients) expectBlend(gradient, 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
   });
 
   it('keeps direct point marker paint authoritative over a 3-D series noFill', () => {
@@ -7052,10 +7060,7 @@ describe('bar chart authored layout and fills', () => {
     const linked = recordingCtx();
     renderChart(linked.ctx, chart, RECT, 1, 30);
     expect(linked.gradients).toHaveLength(1);
-    expect(linked.gradients[0]?.stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(221,238,255,1)' },
-    ]);
+    expectBlend(linked.gradients[0], 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
     expect(linked.rects).toContainEqual(expect.objectContaining({ fs: '[object Object]' }));
     expect(linked.strokeRects.filter(rect => rect.ss === '#445566')).toEqual([
       expect.objectContaining({ lw: 0.25, cap: 'square', join: 'bevel' }),
@@ -7071,10 +7076,7 @@ describe('bar chart authored layout and fills', () => {
       plotAreaFillAutomatic: true,
     }, RECT, 1, 30);
     expect(automaticHostFallback.gradients).toHaveLength(1);
-    expect(automaticHostFallback.gradients[0]?.stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(221,238,255,1)' },
-    ]);
+    expectBlend(automaticHostFallback.gradients[0], 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
 
     const compatibilityDirect = recordingCtx();
     renderChart(compatibilityDirect.ctx, { ...chart, plotAreaBg: 'FFFFFF' }, RECT, 1, 30);
@@ -12562,10 +12564,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
     }), RECT, 1);
 
     expect(rec.gradients).toHaveLength(1);
-    expect(rec.gradients[0].stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(221,238,255,1)' },
-    ]);
+    expectBlend(rec.gradients[0], 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
   });
 
   it('renders a picture marker from the host image lookup with authored source crop', () => {
@@ -13435,10 +13434,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
     }), RECT, 1);
 
     expect(rec.gradients).toHaveLength(1);
-    expect(rec.gradients[0].stops).toEqual([
-      { position: 0, color: 'rgba(1,2,3,1)' },
-      { position: 1, color: 'rgba(253,254,255,1)' },
-    ]);
+    expectBlend(rec.gradients[0], 'rgba(1,2,3,1)', 'rgba(253,254,255,1)');
   });
 
   it('does not replace authored unresolved marker paint with linked style paint', () => {
@@ -13555,10 +13551,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
     }), RECT, 1);
     // Point 0 is red, while the legend represents the series-level gradient.
     expect(rec.gradients).toHaveLength(1);
-    expect(rec.gradients[0].stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(221,238,255,1)' },
-    ]);
+    expectBlend(rec.gradients[0], 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
   });
 
   it('allows a direct point marker to override a disabled series marker', () => {
@@ -14657,7 +14650,7 @@ describe('CH9 — bubble scale and numeric-X trendlines', () => {
     }), RECT, 1);
 
     expect(rec.gradients).toHaveLength(2);
-    expect(rec.gradients.every(gradient => gradient.stops.length === 2)).toBe(true);
+    for (const gradient of rec.gradients) expectBlend(gradient, 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
   });
 
   it('uses the linked dataPoint shape role for unauthored bubbles', () => {
@@ -22229,10 +22222,7 @@ describe('CH13 — stock chart (high/low/close)', () => {
     }), RECT, 1);
 
     expect(rec.gradients).toHaveLength(1);
-    expect(rec.gradients[0].stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(221,238,255,1)' },
-    ]);
+    expectBlend(rec.gradients[0], 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
     expect(rec.rects.some(rect => rect.fs === '[object Object]')).toBe(true);
     expect(rec.rects.some(rect => rect.fs === '#CC0000')).toBe(true);
   });
@@ -25260,10 +25250,7 @@ describe('CH15 — chartEx box-and-whisker', () => {
       // counter-rotates the authored 90° gradient to 60° in local coordinates.
       expect(dx).toBeGreaterThan(0);
       expect(dy / dx).toBeCloseTo(Math.sqrt(3), 5);
-      expect(gradient.stops).toEqual([
-        { position: 0, color: 'rgba(68,114,196,1)' },
-        { position: 1, color: 'rgba(255,255,255,1)' },
-      ]);
+      expectBlend(gradient, 'rgba(68,114,196,1)', 'rgba(255,255,255,1)');
     }
   });
 

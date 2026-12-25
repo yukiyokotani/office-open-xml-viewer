@@ -111,6 +111,28 @@ describe('spaces that end an aligned line', () => {
   });
 });
 
+describe('letter spacing after the last glyph of an aligned line (rPr@spc, §21.1.2.3.9)', () => {
+  // 'aaaa bbbb' is 9 glyphs and 8 spaces of 5: 130. 'cccccccccccc' is 175, 'dd' 25.
+  const spaced = (text: string) => ({ text, letterSpacing: 5 });
+  const text = [spaced('aaaa bbbb cccccccccccc')];
+  // Glyphs are painted one by one here: the first of each line.
+  const starts = (drawn: { x: number; y: number }[]) =>
+    drawn.filter(({ y }, i) => y !== drawn[i - 1]?.y).map(({ x }) => x);
+  it('moves the line off the edge at a wrap and at the paragraph end', () => {
+    expect(starts(paint({ text, alignment: 'r' }))).toEqual([65, 20]);
+    expect(starts(paint({ text, alignment: 'ctr' }))).toEqual([32.5, 10]);
+    expect(starts(paint({ text, alignment: 'l' }))).toEqual([0, 0]);
+  });
+
+  it('takes the spacing of the run that ends the line', () => {
+    expect(xs(paint({ text: [spaced('ab'), { text: 'cd' }], alignment: 'r' })).at(-1)).toEqual(['cd', 180]);
+  });
+
+  it('counts at a wrap only in a source with its own row rule', () => {
+    expect(starts(paint({ text, alignment: 'r' }, {}, { tableRowHeightRule: 'fixedUnlessSlack' }))).toEqual([65, 25]);
+  });
+});
+
 describe('tab stops beside a:tabLst (§21.1.2.2.13)', () => {
   const stop = (pos: number, algn: string) => ({ pos: pos * PT, algn });
   it('stops at marL as well', () => {

@@ -212,10 +212,11 @@ pub fn apply_color_transforms(hex: &str, node: Node, tint_mode: TintMode) -> Str
             "satOff" => {
                 let val = attr_pct(&t, "val", 0.0);
                 let (h, l, s) = rgb_to_hls(rf, gf, bf);
-                let (nr, ng, nb) = hls_to_rgb(h, l, (s + val).clamp(0.0, 1.0));
-                rf = nr;
-                gf = ng;
-                bf = nb;
+                // Past full saturation as satMod: only the channels are clipped.
+                let (nr, ng, nb) = hls_to_rgb(h, l, (s + val).max(0.0));
+                rf = nr.clamp(0.0, 1.0);
+                gf = ng.clamp(0.0, 1.0);
+                bf = nb.clamp(0.0, 1.0);
             }
             "hueMod" => {
                 let val = attr_pct(&t, "val", 100_000.0);
@@ -1106,6 +1107,18 @@ mod tests {
         assert_eq!(
             parse(&xml, TintMode::PowerPointLinear).as_deref(),
             Some("FFBE86")
+        );
+    }
+
+    /// `satOff` likewise, as PowerPoint's PDF export of this colour writes it.
+    #[test]
+    fn sat_off_is_not_limited_to_full_saturation() {
+        let xml = format!(
+            r#"<a:solidFill xmlns:a="{NS}"><a:srgbClr val="F79646"><a:satOff val="40000"/></a:srgbClr></a:solidFill>"#
+        );
+        assert_eq!(
+            parse(&xml, TintMode::PowerPointLinear).as_deref(),
+            Some("FF921F")
         );
     }
 
