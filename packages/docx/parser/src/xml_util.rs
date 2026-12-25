@@ -179,14 +179,23 @@ impl SignedTwipsMeasure {
 
 /// Parse `ST_SignedTwipsMeasure` (§17.18.81): the bare member is the XSD
 /// `integer` lexical form in twips; the unit-bearing member is
-/// `ST_UniversalMeasure`. Anything else (decimals, exponents, NaN/inf) is
-/// outside the lexical union and yields `None`. A valid lexeme beyond the
+/// `ST_UniversalMeasure`. A bare number may have decimals here
+/// (`word-decimal-line-spacing` in the renderer compatibility inventory), as
+/// for [`twips_to_pt`]. Anything else (exponents, NaN/inf) is outside the
+/// lexical union and yields `None`. A valid lexeme beyond the
 /// binary64 range saturates at `±f64::MAX` in its unit rather than becoming
 /// infinite or absent; layout clamps it to its own domain.
 pub fn signed_twips_measure(s: &str) -> Option<SignedTwipsMeasure> {
     let saturate = |number: f64| number.clamp(-f64::MAX, f64::MAX);
     let value = s.trim();
-    if is_xsd_integer_lexeme(value) {
+    let integer = value.split_once('.').map_or(value, |(integer, fraction)| {
+        if is_digits(fraction) {
+            integer
+        } else {
+            ""
+        }
+    });
+    if is_xsd_integer_lexeme(integer) {
         return value
             .parse::<f64>()
             .ok()
@@ -205,7 +214,11 @@ fn is_xsd_integer_lexeme(value: &str) -> bool {
         .strip_prefix('+')
         .or_else(|| value.strip_prefix('-'))
         .unwrap_or(value);
-    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    is_digits(digits)
+}
+
+fn is_digits(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn universal_measure_to_pt(value: &str, signed: bool) -> Option<f64> {
@@ -352,7 +365,11 @@ mod measure_tests {
         assert_eq!(signed_twips_measure("+20"), Some(Twips(20.0)));
         assert_eq!(signed_twips_measure("12pt"), Some(Points(12.0)));
         assert_eq!(signed_twips_measure("-1in"), Some(Points(-72.0)));
-        for invalid in ["2e-13", "1.5", "NaN", "inf", "", "+12pt", "12PT"] {
+        assert_eq!(signed_twips_measure("254.44"), Some(Twips(254.44)));
+        assert_eq!(signed_twips_measure("-1.5"), Some(Twips(-1.5)));
+        for invalid in [
+            "2e-13", "1.5e2", "1.", ".5", "1.-5", "1.2.3", "NaN", "inf", "", "+12pt", "12PT",
+        ] {
             assert_eq!(
                 signed_twips_measure(invalid),
                 None,

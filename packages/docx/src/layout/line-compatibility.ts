@@ -2251,6 +2251,19 @@ export const WORD_EXTERNAL_LINK_SYNTAX_BREAKS = defineCompatibilityRule({
   description: 'Treat readable separators in the path and query of displayed external URLs as line-break opportunities, while keeping the scheme and authority intact and preserving authored no-break hyphens and grapheme clusters.',
 });
 
+/** Applied by the parser (xml_util.rs `signed_twips_measure`). */
+export const WORD_DECIMAL_LINE_SPACING = defineCompatibilityRule({
+  id: 'word-decimal-line-spacing',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'decimal-line-spacing',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.18.81 makes the bare form of w:spacing@w:line an integer. A producer of converted PDF pages writes it with decimals (w:line="254.44364547729492" w:lineRule="auto"), and Word reads the number: the Word for Windows PDF of such a document has 9 pages against 8 at single spacing, and all its 294 lines stand within 0.12pt of the layout that keeps the fraction, which cut off would add up to about 1pt on a page.',
+});
+
 export const WORD_DASH_LINE_BREAKS = defineCompatibilityRule({
   id: 'word-dash-line-breaks',
   evidence: {
