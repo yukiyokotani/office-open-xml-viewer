@@ -1564,13 +1564,23 @@ impl<'a> Reader<'a> {
     }
 
     /// Paragraph gaps (measured against LibreOffice): the previous block's
-    /// bottom margin and the next one's top margin add; `style:contextual-
-    /// spacing` on two paragraphs of one named style in one content area
-    /// removes the gap (LibreOffice decides by the previous paragraph's
-    /// flag). The gap is emitted as the next paragraph's space before with
+    /// bottom margin and the next one's top margin add, or the larger one
+    /// applies (settings.xml AddParaTableSpacing). `style:contextual-spacing`
+    /// works between paragraphs of one named style in one content area: on
+    /// both it removes the gap, on the first alone its bottom margin, and on
+    /// the second alone its top margin, but only where the larger margin
+    /// applies. The gap is emitted as the next paragraph's space before with
     /// space after 0, so the DOCX max(after, before) rule reproduces it; a
     /// gap above a table goes to the preceding paragraph's space after.
     fn finish_blocks(&mut self, blocks: Vec<Block>) -> Result<Vec<Finished>, String> {
+        let larger = self.settings.larger_margin;
+        let gap = |bottom: f64, top: f64| {
+            if larger {
+                bottom.max(top)
+            } else {
+                bottom + top
+            }
+        };
         let mut out: Vec<Finished> = Vec::with_capacity(blocks.len());
         // The previous flow block's bottom margin and contextual identity.
         let mut previous: Option<(f64, bool, Option<*const Style>, u32)> = None;
@@ -1590,10 +1600,11 @@ impl<'a> Reader<'a> {
                             let same = area == collected.area
                                 && named.is_some()
                                 && named == collected.named_style;
-                            if same && contextual {
-                                0.0
-                            } else {
-                                bottom + collected.top
+                            match (same && contextual, same && collected.contextual) {
+                                (true, true) => 0.0,
+                                (true, false) => collected.top,
+                                (false, true) if larger => bottom,
+                                _ => gap(bottom, collected.top),
                             }
                         }
                     };
@@ -1650,7 +1661,7 @@ impl<'a> Reader<'a> {
                             .rev()
                             .find(|f| !matches!(f, Finished::Section(_)))
                         {
-                            p.space_after = bottom_before + top;
+                            p.space_after = gap(bottom_before, top);
                         }
                     }
                     break_pending = page_break_after;

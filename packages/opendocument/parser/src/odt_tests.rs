@@ -601,6 +601,114 @@ fn adds_adjacent_margins_and_removes_them_between_contextual_paragraphs() {
     assert_eq!(spacing, [(6.0, 0.0), (16.0, 0.0), (22.0, 0.0), (0.0, 0.0)]);
 }
 
+/// The settings.xml of a document LibreOffice wrote, with
+/// AddParaTableSpacing `value` (no such item for `None`).
+fn spacing_settings(value: Option<bool>) -> String {
+    let item = value.map_or_else(String::new, |value| {
+        format!(
+            r##"<config:config-item config:name="AddParaTableSpacing" config:type="boolean">{value}</config:config-item>"##
+        )
+    });
+    format!(
+        r##"<office:document-settings {NS} xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><office:settings><config:config-item-set config:name="ooo:configuration-settings">{item}</config:config-item-set></office:settings></office:document-settings>"##
+    )
+}
+
+/// LibreOffice adds two adjacent margins, or keeps the larger one of a
+/// document whose settings say so (every import from Word): between
+/// paragraphs, at tables, in cells, headers and frames alike.
+#[test]
+fn the_larger_of_two_margins_applies_without_add_para_table_spacing() {
+    let styles = r##"<style:style style:name="A" style:family="paragraph"><style:paragraph-properties fo:margin-top="6pt" fo:margin-bottom="10pt"/></style:style><style:style style:name="B" style:family="paragraph"><style:paragraph-properties fo:margin-top="14pt" fo:margin-bottom="2pt"/></style:style>"##;
+    let automatic = r##"<style:style style:name="T" style:family="table"><style:table-properties fo:margin-top="8pt" fo:margin-bottom="9pt"/></style:style>"##;
+    let pair = r##"<text:p text:style-name="A">a</text:p><text:p text:style-name="B">b</text:p>"##;
+    let body = format!(
+        r##"{pair}<text:p text:style-name="A">c</text:p><table:table table:style-name="T"><table:table-column/><table:table-row><table:table-cell>{pair}</table:table-cell></table:table-row></table:table><text:p text:style-name="A">d</text:p>"##
+    );
+    let master = format!("<style:header>{pair}</style:header>");
+    let read = |value: Option<Option<bool>>| {
+        let settings = value.map(spacing_settings);
+        let files: Vec<(&str, &[u8])> = settings
+            .iter()
+            .map(|text| ("settings.xml", text.as_bytes()))
+            .collect();
+        let document = read_fixture(Fixture {
+            styles,
+            automatic,
+            master: &master,
+            body: &body,
+            files: &files,
+            ..Fixture::default()
+        });
+        let spaces = |elements: &[BodyElement]| -> Vec<(f64, f64)> {
+            paragraphs(elements)
+                .iter()
+                .map(|p| (p.space_before, p.space_after))
+                .collect()
+        };
+        let cell = document
+            .body
+            .iter()
+            .find_map(|element| match element {
+                BodyElement::Table(table) => Some(&table.rows[0].cells[0]),
+                _ => None,
+            })
+            .unwrap();
+        let second = cell
+            .content
+            .iter()
+            .filter_map(|element| match element {
+                CellElement::Paragraph(p) => Some(p.space_before),
+                _ => None,
+            })
+            .nth(1)
+            .unwrap();
+        let header = document.headers.default.as_ref().unwrap();
+        (spaces(&document.body), second, spaces(&header.body)[1].0)
+    };
+    let sum = (
+        vec![(6.0, 0.0), (24.0, 0.0), (8.0, 18.0), (15.0, 0.0)],
+        24.0,
+        24.0,
+    );
+    let larger = (
+        vec![(6.0, 0.0), (14.0, 0.0), (6.0, 10.0), (9.0, 0.0)],
+        14.0,
+        14.0,
+    );
+    assert_eq!(read(Some(Some(false))), larger);
+    assert_eq!(read(Some(Some(true))), sum);
+    // LibreOffice adds them too when the item, or settings.xml, is missing.
+    assert_eq!(read(Some(None)), sum);
+    assert_eq!(read(None), sum);
+}
+
+/// Contextual spacing on one of two paragraphs of a style: the first alone
+/// drops its bottom margin; the second alone its top margin, where the
+/// larger margin applies (LibreOffice's PDFs of both settings).
+#[test]
+fn contextual_spacing_on_one_paragraph_drops_its_own_margin() {
+    let styles = r##"<style:style style:name="S" style:family="paragraph"/>"##;
+    let automatic = r##"<style:style style:name="P" style:family="paragraph" style:parent-style-name="S"><style:paragraph-properties fo:margin-top="12pt" fo:margin-bottom="5pt"/></style:style><style:style style:name="C" style:family="paragraph" style:parent-style-name="S"><style:paragraph-properties fo:margin-top="10pt" fo:margin-bottom="20pt" style:contextual-spacing="true"/></style:style>"##;
+    let body = r##"<text:p text:style-name="P">a</text:p><text:p text:style-name="C">b</text:p><text:p text:style-name="C">c</text:p><text:p text:style-name="P">d</text:p>"##;
+    let read = |value: bool| {
+        let settings = spacing_settings(Some(value));
+        let document = read_fixture(Fixture {
+            styles,
+            automatic,
+            body,
+            files: &[("settings.xml", settings.as_bytes())],
+            ..Fixture::default()
+        });
+        paragraphs(&document.body)
+            .iter()
+            .map(|p| p.space_before)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(false), [12.0, 5.0, 0.0, 12.0]);
+    assert_eq!(read(true), [12.0, 15.0, 0.0, 12.0]);
+}
+
 #[test]
 fn maps_line_heights_borders_and_padding() {
     let automatic = r##"<style:style style:name="F" style:family="paragraph"><style:paragraph-properties fo:line-height="20pt"/></style:style><style:style style:name="L" style:family="paragraph"><style:paragraph-properties style:line-height-at-least="30pt"/></style:style><style:style style:name="P" style:family="paragraph"><style:paragraph-properties fo:line-height="150%" fo:margin-left="10pt" fo:border="1pt solid #ff0000" fo:padding="2pt"/></style:style><style:style style:name="Q" style:family="paragraph"><style:paragraph-properties fo:padding-left="5pt"/></style:style>"##;

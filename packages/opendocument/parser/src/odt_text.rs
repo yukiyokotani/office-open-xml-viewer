@@ -44,6 +44,10 @@ pub(super) struct LayoutFlags {
     /// reads an item missing from a present configuration set as false; a
     /// document without the set keeps the gap.
     pub no_external_leading: bool,
+    /// AddParaTableSpacing false (LibreOffice writes it on documents imported
+    /// from Word): of two adjacent vertical margins the larger applies. When
+    /// it is true, or the item or the whole set is missing, they add.
+    pub larger_margin: bool,
 }
 
 pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags, String> {
@@ -75,6 +79,7 @@ pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags
             Some("JustifyLinesWithShrinking") => flags.shrink = value,
             Some("MsWordCompGridMetrics") => flags.word_grid_metrics = value,
             Some("AddExternalLeading") => external_leading = value,
+            Some("AddParaTableSpacing") => flags.larger_margin = !value,
             _ => {}
         }
     }

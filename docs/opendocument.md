@@ -106,7 +106,8 @@ with an "... is unsupported for this source" error.
   kerning, emphasis marks, two lines in one, rotated characters, character
   borders and languages.
 - Paragraph properties: indents including automatic first-line indents,
-  spacing (adjacent margins add, as in LibreOffice), contextual spacing,
+  spacing (adjacent margins add, or the larger one applies where the
+  document settings say so, as in LibreOffice), contextual spacing,
   alignment (start/end follow the writing direction; a justified last
   line), proportional, fixed, minimum and leading line heights, borders
   and padding, backgrounds and area fills, tab stops and leaders,
