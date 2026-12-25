@@ -918,6 +918,23 @@ fn parse_matrix(el: Node, context: Context) -> MathNode {
             .filter(|v| *v >= 0.0)
             .unwrap_or(0.0)
     };
+    let size = context.control_points(pr);
+    let column_gap = match gap("cGpRule") as u8 {
+        1 => 1.5,
+        2 => 2.0,
+        // Twips.
+        3 => size.map_or(1.0, |size| gap("cGp") / 20.0 / size),
+        // Half ems.
+        4 => gap("cGp") / 2.0,
+        _ => 1.0,
+    };
+    // A gap of 22 inches, the largest matrix length ([MS-OI29500] §22.1.2.22)
+    // and page width of Office, leaves no page to show two columns on.
+    let column_gap = if column_gap * size.unwrap_or(12.0) < 1584.0 {
+        column_gap
+    } else {
+        1.0
+    };
     MathNode::Array {
         rows,
         align: "center".to_string(),
@@ -926,17 +943,7 @@ fn parse_matrix(el: Node, context: Context) -> MathNode {
                 .iter()
                 .any(|jc| jc != "center")
                 .then(|| columns.join(" ")),
-            gap: Some(match gap("cGpRule") as u8 {
-                1 => 1.5,
-                2 => 2.0,
-                // Twips.
-                3 => context
-                    .control_points(pr)
-                    .map_or(1.0, |size| gap("cGp") / 20.0 / size),
-                // Half ems.
-                4 => gap("cGp") / 2.0,
-                _ => 1.0,
-            }),
+            gap: Some(column_gap),
             line: base_line(pr),
         }),
     }
@@ -1346,6 +1353,13 @@ mod tests {
         assert!(m(r#"<m:cGpRule m:val="2"/>"#).contains(r#""gap":2.0"#));
         assert!(m(r#"<m:cGpRule m:val="3"/><m:cGp m:val="720"/>"#).contains(r#""gap":3.0"#));
         assert!(m(r#"<m:cGpRule m:val="4"/><m:cGp m:val="3"/>"#).contains(r#""gap":1.5"#));
+        // Wider than any page: ignored.
+        for wide in [
+            r#"<m:cGpRule m:val="3"/><m:cGp m:val="31680"/>"#,
+            r#"<m:cGpRule m:val="4"/><m:cGp m:val="4294967295"/>"#,
+        ] {
+            assert!(m(wide).contains(r#""gap":1.0"#));
+        }
         assert!(m(r#"<m:baseJc m:val="top"/>"#).contains(r#""line":1"#));
         assert!(m(r#"<m:baseJc m:val="bottom"/>"#).contains(r#""line":-1"#));
     }
