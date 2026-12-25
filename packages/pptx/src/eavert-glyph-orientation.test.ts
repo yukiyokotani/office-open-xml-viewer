@@ -405,6 +405,28 @@ describe('drawEaVertRun — per-glyph orientation helper', () => {
 // lines advancing left to right (tests/corpus pptx-021 slide 7, V3 against V6
 // in the PowerPoint PDFs). In the +90° frame each line box is eaVert's,
 // reflected across the inset rectangle.
+describe('pptx vertical text — insets stay on the sides of the shape', () => {
+  // §21.1.2.1.1 lIns/tIns/rIns/bIns: 1, 2, 4 and 8 px on a 100 × 200 px box.
+  const first = (vert: string) => {
+    const runs: { x: number; y: number }[] = [];
+    renderTextBody(mockCtx().ctx, { ...eaVertBody('AB'), vert, verticalAnchor: 't',
+      lIns: 12700, tIns: 2 * 12700, rIns: 4 * 12700, bIns: 8 * 12700 }, 0, 0, 100, 200, SCALE, null, 0, false, false,
+    '#000000', undefined, undefined, (r) => runs.push({ x: r.inShapeX, y: r.inShapeY }));
+    // From the text-layer frame back to the turned frame (its own origin).
+    return { along: runs[0].x + 200 / 2 - 100 / 2, across: runs[0].y - 200 / 2 + 100 / 2 };
+  };
+
+  it.each([
+    ['vert', 2, 4],
+    ['eaVert', 2, 4],
+    ['vert270', 8, 1],
+  ])('%s: the line starts at inset %i and the first line at inset %i', (vert, along, across) => {
+    const run = first(vert);
+    expect(run.along).toBeCloseTo(along, 6);
+    expect(run.across).toBeCloseTo(across, 6);
+  });
+});
+
 describe('pptx mongolianVert — eaVert lines reflected across the inset rectangle', () => {
   const para = (text: string, size: number, spacing: Partial<Paragraph> = {}): Paragraph => ({
     ...eaVertBody(text).paragraphs[0],
@@ -440,10 +462,11 @@ describe('pptx mongolianVert — eaVert lines reflected across the inset rectang
         expect(mongolian.calls.map((c) => [c.text, norm(c.rot)])).toEqual(ea.calls.map((c) => [c.text, norm(c.rot)]));
         expect(mongolian.runs.map((r) => r.text)).toEqual(ea.runs.map((r) => r.text));
         expect(new Set(ea.runs.map((r) => r.h)).size, 'the two lines differ in height').toBe(2);
-        // Text-layer frame: box 200 × 400 px, tIns 15 px and bIns 0 in the
-        // turned frame. A line box [y, y + h] reflects to [bh + tIns - bIns - y - h].
+        // Text-layer frame: box 200 × 400 px. The lines advance between the
+        // right (30 px) and left (3 px) insets of the shape: a line box
+        // [y, y + h] reflects to [bh + rIns - lIns - y - h].
         for (const [i, r] of mongolian.runs.entries()) {
-          expect(r.y + ea.runs[i].y + ea.runs[i].h).toBeCloseTo(400 + 15 - 0, 6);
+          expect(r.y + ea.runs[i].y + ea.runs[i].h).toBeCloseTo(400 + 30 - 3, 6);
         }
         // First line on the left: +y of the turned frame points to the page's left.
         expect(mongolian.runs[0].y).toBeGreaterThan(mongolian.runs[mongolian.runs.length - 1].y);
@@ -467,8 +490,8 @@ describe('pptx mongolianVert — eaVert lines reflected across the inset rectang
   it('reflects across the authored inset edges when the insets cross', () => {
     const crossed = (vert: string) => {
       const runs: { y: number; h: number }[] = [];
-      // Turned frame 100 px across the lines, tIns and bIns 70 px each.
-      renderTextBody(mockCtx().ctx, { ...body(vert, 'b', false), tIns: 70 * 12700, bIns: 70 * 12700 }, 0, 0, 100, 400,
+      // Turned frame 100 px across the lines, rIns and lIns 70 px each.
+      renderTextBody(mockCtx().ctx, { ...body(vert, 'b', false), lIns: 70 * 12700, rIns: 70 * 12700 }, 0, 0, 100, 400,
         SCALE, null, 0, false, false, '#000000', undefined, undefined, (r) => runs.push({ y: r.inShapeY, h: r.h }));
       return runs;
     };

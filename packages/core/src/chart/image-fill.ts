@@ -5,6 +5,7 @@ import type {
   ChartDataPointOverride, ChartExElementStyle, ChartModel, ChartSeries, ChartStockBarPaint,
 } from '../types/chart.js';
 import { drawImageCropped, imageNaturalSize, srcRectHasVisibleArea, stretchedSourceFrame } from '../image/crop.js';
+import { blipResolution } from '../image/raster-resolution.js';
 import { imageEffectFrame, imageEffectOutsetPeriods } from '../image/image-effect-frame.js';
 import type { BlipPixelEffects } from '../image/blip-effects.js';
 import type { Duotone } from '../image/duotone.js';
@@ -112,7 +113,7 @@ export function chartImageFillKey(fill: ImageFill): string {
     // The ordered CT_Blip chain and its source sampling (fill DPI, see
     // chartImageFillPixelTransform) are part of the decoded identity
     // (structural, so no delimiter can alias two recipes).
-    fill.blipEffects?.length ? [fill.blipEffects, chartImageFillEffectDpi(fill)] : null,
+    fill.blipEffects?.length ? [fill.blipEffects, chartImageFillDpi(fill) ?? null] : null,
   ]);
 }
 
@@ -235,8 +236,10 @@ export function isChartFillPreparationSource(source: object): boolean {
   return preparationSources.has(source);
 }
 
-function chartImageFillEffectDpi(fill: ImageFill): number {
-  return fill.dpi != null && fill.dpi > 0 ? fill.dpi : 96;
+/** The authored tile DPI; an absent or zero one is the picture's own
+ * (§20.1.8.14), known once it is decoded. */
+function chartImageFillDpi(fill: ImageFill): number | undefined {
+  return fill.dpi ? fill.dpi : undefined;
 }
 
 /** Orientation of the frame hosting a chart (e.g. a rotated/flipped PPTX
@@ -254,7 +257,7 @@ export interface ChartImageFillHost {
  * and shadow lengths at the rendered size): hosts pass the occurrence from
  * the preparation pass and its frame as the loader's physical extent. Other
  * chains (tiled fills, pointwise effects) are size-independent and sampled
- * on the source grid at the fill DPI (blipFill@dpi, else 96 DPI; §20.1.8.58).
+ * on the source grid at the fill DPI (blipFill@dpi, else the picture's own; §20.1.8.14).
  * The DPI is part of {@link chartImageFillKey}, the host orientation of
  * {@link chartImageFillHostKey} and the occurrence of
  * {@link chartFillRenderedSizeKey}. Hosts decode at native size. */
@@ -271,7 +274,8 @@ export function chartImageFillPixelTransform(
   // A per-occurrence chain is sampled from the occurrence's physical frame,
   // which hosts pass as widthPt/heightPt to the shared loader.
   if (occurrence) return { effects: fill.blipEffects, duotone: fill.duotone ?? null, ...orientation };
-  const emuPerPixel = EMU_PER_INCH / chartImageFillEffectDpi(fill);
+  const dpi = chartImageFillDpi(fill);
+  const emuPerPixel = dpi === undefined ? undefined : EMU_PER_INCH / dpi;
   return {
     effects: fill.blipEffects, duotone: fill.duotone ?? null, emuPerPixelX: emuPerPixel, emuPerPixelY: emuPerPixel,
     ...orientation,
@@ -355,7 +359,6 @@ interface ChartImageTileStaticMetrics {
   ty: number;
   sx: number;
   sy: number;
-  dpi: number;
   flipX: boolean;
   flipY: boolean;
 }
@@ -378,10 +381,8 @@ function chartImageTileStaticMetrics(fill: ImageFill): ChartImageTileStaticMetri
   if (!tile) return null;
   const { algn, tx, ty, sx, sy } = tile;
   const flip = tile.flip ?? 'none';
-  const dpi = fill.dpi;
   if (!algn || !TILE_ALIGNMENTS.has(algn) || !TILE_FLIPS.has(flip)
     || !Number.isFinite(tx) || !Number.isFinite(ty)
-    || !(dpi != null && Number.isFinite(dpi) && dpi > 0)
     || !(Number.isFinite(sx) && (sx as number) > 0)
     || !(Number.isFinite(sy) && (sy as number) > 0)) rejectChartImageGeometry();
   return {
@@ -390,7 +391,6 @@ function chartImageTileStaticMetrics(fill: ImageFill): ChartImageTileStaticMetri
     ty: ty as number,
     sx: sx as number,
     sy: sy as number,
-    dpi,
     flipX: flip === 'x' || flip === 'xy',
     flipY: flip === 'y' || flip === 'xy',
   };
@@ -413,10 +413,8 @@ export function chartImageTileMetrics(
   ptToPx = PT_TO_PX,
 ): ChartImageTileMetrics | null {
   // CT_TileInfoProperties@flip defaults to none. Its remaining placement
-  // attributes and CT_BlipFillProperties@dpi have no usable schema default.
-  // Do not invent Office compatibility semantics when those facts are absent.
-  // A zero dpi requests embedded image metadata, which Canvas image sources do
-  // not expose, so that case also remains fail-closed.
+  // attributes have no usable schema default. Do not invent Office
+  // compatibility semantics when those facts are absent.
   const authored = chartImageTileStaticMetrics(fill);
   if (!authored) return null;
   // §20.1.8.58 repeats the authored picture frame. A spatial CT_Blip effect
@@ -426,9 +424,10 @@ export function chartImageTileMetrics(
   const natural = effectFrame ? { w: effectFrame.width, h: effectFrame.height } : imageNaturalSize(image);
   if (!(Number.isFinite(natural.w) && natural.w > 0)
     || !(Number.isFinite(natural.h) && natural.h > 0)) rejectChartImageGeometry();
-  const cssPixelsPerImagePixel = 96 / authored.dpi * (ptToPx / PT_TO_PX);
-  const tileW = natural.w * authored.sx * cssPixelsPerImagePixel;
-  const tileH = natural.h * authored.sy * cssPixelsPerImagePixel;
+  const embedded = blipResolution(image);
+  const dpi = chartImageFillDpi(fill);
+  const tileW = natural.w * authored.sx * 72 / (dpi ?? embedded.dpiX) * ptToPx;
+  const tileH = natural.h * authored.sy * 72 / (dpi ?? embedded.dpiY) * ptToPx;
   if (![tileW, tileH].every(v => Number.isFinite(v) && v > 0)) rejectChartImageGeometry();
   return {
     alignment: authored.alignment,

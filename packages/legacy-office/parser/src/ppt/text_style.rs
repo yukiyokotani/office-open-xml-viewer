@@ -143,44 +143,31 @@ fn read_runs(text: &str, style: &[u8], work_budget: &mut usize) -> Result<Runs, 
     })
 }
 
-/// Authored [MS-PPT] 2.9.15 CFMasks size and color bits by UTF-16 text
-/// position, including the implicit final CR. A round-trip DrawingML
-/// alternative can override an inherited binary master size without
-/// contradicting a directly authored character size. The ordinary paragraph
-/// projector retains only effective values, so this sidecar preserves direct
-/// size for metroBlob comparison and direct color for hyperlink inheritance.
-pub(in crate::ppt) struct DirectCharacterMasks {
-    pub size: Vec<bool>,
-    pub color: Vec<bool>,
-}
-
-pub(in crate::ppt) fn direct_character_masks(
+/// Authored [MS-PPT] 2.9.15 CFMasks size bits by UTF-16 text position,
+/// including the implicit final CR. A round-trip DrawingML alternative can
+/// override an inherited binary master size without contradicting a directly
+/// authored character size. The ordinary paragraph projector retains only
+/// effective values, so this sidecar preserves the direct size for metroBlob
+/// comparison.
+pub(in crate::ppt) fn direct_size_mask(
     text: &str,
     style: &[u8],
     work_budget: &mut usize,
-) -> Result<DirectCharacterMasks, String> {
+) -> Result<Vec<bool>, String> {
     let length = text.encode_utf16().count() + 1;
     let runs = read_runs(text, style, work_budget)?;
     let mut size = Vec::new();
     size.try_reserve_exact(length)
         .map_err(|_| crate::rejection::resource("PowerPoint text size mask allocation failed"))?;
-    let mut color = Vec::new();
-    color
-        .try_reserve_exact(length)
-        .map_err(|_| crate::rejection::resource("PowerPoint text color mask allocation failed"))?;
     let mut previous = 0;
     for (end, character) in runs.characters {
         size.extend(std::iter::repeat_n(
             character.mask & 0x20000 != 0,
             end - previous,
         ));
-        color.extend(std::iter::repeat_n(
-            character.mask & 0x40000 != 0,
-            end - previous,
-        ));
         previous = end;
     }
-    Ok(DirectCharacterMasks { size, color })
+    Ok(size)
 }
 
 struct Reader<'a, 'b> {
@@ -379,6 +366,10 @@ impl Level {
             character: self.character.inherit(base.map(|b| &b.character)),
         }
     }
+    #[cfg(test)]
+    pub fn font_size(&self) -> u16 {
+        self.character.size
+    }
     pub fn empty(level: u16) -> Self {
         Self {
             paragraph: Paragraph {
@@ -471,10 +462,9 @@ pub(super) struct Master {
     // One fixed nine-slot table per Master covers the eight admitted
     // TextTypeEnum values and five levels, with no second Level vector or
     // per-paragraph metadata allocation.
-    types: std::collections::BTreeMap<u16, Vec<Level>>,
     authored_font_sizes: std::rc::Rc<AuthoredFontSizeTable>,
     defaults: Vec<Level>,
-    /// Unmerged atom levels for the direct model's level-chain resolution.
+    /// Levels as each atom states them (see [`Master::direct_levels`]).
     raw: std::collections::BTreeMap<u16, Vec<Level>>,
 }
 impl Master {
@@ -483,14 +473,13 @@ impl Master {
         defaults: &[Level],
         budget: &mut usize,
     ) -> Result<Self, String> {
-        let mut types = std::collections::BTreeMap::new();
         let mut raw = std::collections::BTreeMap::new();
         let mut authored_types: AuthoredFontSizeTable = [None; 9];
         for atom in records.iter().filter(|r| r.kind == 4003) {
-            if types.contains_key(&atom.instance) {
+            if raw.contains_key(&atom.instance) {
                 return Err(unsupported("duplicate PowerPoint master text type"));
             }
-            let mut levels = read_levels(*atom, budget)?;
+            let levels = read_levels(*atom, budget)?;
             let authored_font_sizes = AuthoredFontSizes {
                 level_count: levels.len() as u8,
                 values: std::array::from_fn(|index| {
@@ -500,20 +489,9 @@ impl Master {
                 }),
             };
             authored_types[usize::from(atom.instance)] = Some(authored_font_sizes);
-            raw.insert(atom.instance, levels.clone());
-            for (i, level) in levels.iter_mut().enumerate() {
-                level.paragraph = level
-                    .paragraph
-                    .inherit(defaults.get(i).map(|v| &v.paragraph));
-                level.character = level
-                    .character
-                    .inherit(defaults.get(i).map(|v| &v.character));
-            }
-            levels.extend(defaults.iter().skip(levels.len()).cloned());
-            types.insert(atom.instance, levels);
+            raw.insert(atom.instance, levels);
         }
         Ok(Self {
-            types,
             authored_font_sizes: std::rc::Rc::new(authored_types),
             defaults: defaults.to_vec(),
             raw,
@@ -532,15 +510,17 @@ impl Master {
             &self.defaults,
         ))
     }
+    /// Levels of a derived type (see [`master_chain::base_type`]) whose master
+    /// shape is a placeholder of the base type: the derived type's own atom
+    /// over that shape's levels. `None` when it has no own atom.
+    pub fn derived_levels(&self, kind: u16, shape: &[Level]) -> Option<Vec<Level>> {
+        self.raw
+            .get(&kind)
+            .map(|own| master_chain::resolve(own, shape, &[]).levels)
+    }
     /// Direct-model levels of the document Tx_TYPE_OTHER atom alone.
     pub fn document_levels(&self) -> Option<master_chain::DirectLevels> {
         (!self.defaults.is_empty()).then(|| master_chain::resolve(&[], &[], &self.defaults))
-    }
-    pub fn levels(&self, kind: u16) -> Option<&[Level]> {
-        self.types
-            .get(&kind)
-            .map(Vec::as_slice)
-            .or_else(|| (!self.defaults.is_empty()).then_some(self.defaults.as_slice()))
     }
     #[cfg(test)]
     pub fn authored_font_sizes(&self, kind: u16) -> Option<AuthoredFontSizes> {
@@ -846,7 +826,7 @@ mod tests {
             "X",
             &default_style("X"),
             Context {
-                levels: master.levels(0),
+                levels: Some(&master.direct_levels(0).unwrap().levels),
                 ..Context::default()
             },
         )
@@ -915,8 +895,8 @@ mod tests {
         let base_bytes = [u32s(0x8000), u16s(288)].concat();
         let base = paragraph_master(&base_bytes, &[]);
         let zero_bytes = [u32s(0x8000), u16s(0)].concat();
-        let zero = paragraph_master(&zero_bytes, base.levels(0).unwrap());
-        let absent = paragraph_master(&u32s(0), base.levels(0).unwrap());
+        let zero = paragraph_master(&zero_bytes, &base.direct_levels(0).unwrap().levels);
+        let absent = paragraph_master(&u32s(0), &base.direct_levels(0).unwrap().levels);
         assert_eq!(inherited_paragraph(&zero).def_tab_sz, Some(0));
         assert_eq!(inherited_paragraph(&absent).def_tab_sz, Some(457200));
         assert_eq!(
@@ -950,7 +930,7 @@ mod tests {
             &data,
             Context {
                 fonts: &["Bullet & Font".into()],
-                levels: master.levels(0),
+                levels: Some(&master.direct_levels(0).unwrap().levels),
                 ..Context::default()
             },
         )
@@ -1056,7 +1036,7 @@ mod tests {
             "X",
             &direct,
             Context {
-                levels: master.levels(0),
+                levels: Some(&master.direct_levels(0).unwrap().levels),
                 ..Context::default()
             },
         )
@@ -1073,11 +1053,11 @@ mod tests {
                 payload: &local,
                 ..record
             }],
-            master.levels(0).unwrap(),
+            &master.direct_levels(0).unwrap().levels,
             &mut 100,
         )
         .unwrap();
-        let base = &merged.levels(0).unwrap()[0];
+        let base = &merged.direct_levels(0).unwrap().levels[0];
         assert_eq!(base.character.size, 32);
         assert_eq!(base.character.style & 1, 1);
         assert_eq!(base.paragraph.align, Some(1));
@@ -1134,8 +1114,14 @@ mod tests {
         assert_eq!(authored.get(2), None);
         assert_eq!(authored.get(usize::MAX), None);
         assert!(master.authored_font_sizes(7).is_none());
-        assert_eq!(master.levels(8).unwrap()[1].character.size, 16);
-        assert_eq!(master.levels(7).unwrap()[0].character.size, 18);
+        assert_eq!(
+            master.direct_levels(8).unwrap().levels[1].character.size,
+            20
+        );
+        assert_eq!(
+            master.direct_levels(7).unwrap().levels[0].character.size,
+            18
+        );
     }
 
     #[test]
@@ -1286,16 +1272,14 @@ mod tests {
     }
 
     #[test]
-    fn direct_character_masks_keep_authored_color_separate_from_inheritance() {
-        let data = style(3, [u32s(0x20000), u16s(36)].concat());
+    fn direct_size_mask_marks_authored_sizes_only() {
         let mut budget = 100;
-        let masks = direct_character_masks("ab", &data, &mut budget).unwrap();
-        assert_eq!(masks.size, vec![true; 3]);
-        assert_eq!(masks.color, vec![false; 3]);
+        let data = style(3, [u32s(0x20000), u16s(36)].concat());
+        let mask = direct_size_mask("ab", &data, &mut budget).unwrap();
+        assert_eq!(mask, vec![true; 3]);
         let data = style(3, [u32s(0x40000), u32s(0xfe563412)].concat());
-        let masks = direct_character_masks("ab", &data, &mut budget).unwrap();
-        assert_eq!(masks.size, vec![false; 3]);
-        assert_eq!(masks.color, vec![true; 3]);
+        let mask = direct_size_mask("ab", &data, &mut budget).unwrap();
+        assert_eq!(mask, vec![false; 3]);
     }
 
     #[test]

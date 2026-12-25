@@ -44,6 +44,32 @@ describe('PPTX DrawingML gradient projection', () => {
     });
   });
 
+  it("blends two opaque end stops with PowerPoint's weight and gamma, other lists linearly", () => {
+    const painted = (stops: [number, string][], gradType = 'linear') => {
+      const recorded: [number, string][] = [];
+      const { ctx, gradient } = recordingContext();
+      gradient.addColorStop = (position, color) => { recorded.push([position, color]); };
+      resolveShapeFill({ fillType: 'gradient', angle: 0, gradType,
+        stops: stops.map(([position, color]) => ({ position, color })) }, ctx, 0, 0, 100, 100);
+      return recorded;
+    };
+    const ramp = painted([[0, '000000'], [1, 'FFFFFF']]);
+    const at = (place: number) => ramp.find(([position]) => Math.abs(position - place) < 1e-9)?.[1];
+    // Weight 0.1424 at 25 % and 0.5 at 50 %, both to the power 1 / 2.2.
+    expect([at(0), at(0.25), at(0.5), at(1)]).toEqual([0, 105, 186, 255].map((v) => `rgba(${v},${v},${v},1)`));
+    expect(ramp.map(([position]) => position)).toEqual(ramp.map(([position]) => position).sort((a, b) => a - b));
+
+    for (const stops of [
+      [[0, '000000'], [0.5, '808080'], [1, 'FFFFFF']],
+      [[0.2, '000000'], [0.8, 'FFFFFF']],
+      [[0.5, '000000'], [0.5, 'FFFFFF']],
+      [[0, '000000'], [1, 'FFFFFF00']],
+    ] as [number, string][][]) {
+      expect(painted(stops).map(([position]) => position)).toEqual(stops.map(([position]) => position));
+    }
+    expect(painted([[0, '000000'], [1, 'FFFFFF']], 'radial')).toHaveLength(2);
+  });
+
   it('uses the complete gradient line paint instead of its flat fallback color', () => {
     const { ctx, gradient, linear } = recordingContext();
     const stroke: Stroke = {

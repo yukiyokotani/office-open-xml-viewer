@@ -39,7 +39,7 @@ import {
 import { paintEquation } from './math.js';
 import {
   paragraphHasBullet, firstLineIndentPxFor, lineOverflowsWidth, naturalWidthExceedsBbox,
-  codePointCount, hasNativeLetterSpacing, measureTextAdvance, paragraphInputRuns,
+  codePointCount, hasNativeLetterSpacing, measureTextAdvance, paragraphInputRuns, paragraphTabStops,
 } from './text-layout.js';
 import {
   paintHighlight, paintRunUnderline, paintRunStrike, paintRunDecorations, type GlyphGradientFrame,
@@ -318,22 +318,21 @@ function renderStackedTextBody(
   onTextRun?: TextRunCallback,
   fetchImage?: FetchImage,
 ): void {
-  const fontScale = body.autoFit === 'norm' && body.fontScale != null && body.fontScale > 0 && body.fontScale < 1
-    ? body.fontScale : 1;
+  body = storedAutofitBody(body);
   const pxPerPt = PT_TO_EMU * scale;
   const inner = drawingMlTextRect(bw, bh, { lIns: body.lIns, rIns: body.rIns, tIns: body.tIns, bIns: body.bIns }, scale);
-  const bodyDefaultFontSizePx = (body.defaultFontSize ?? 18) * pxPerPt * fontScale;
+  const bodyDefaultFontSizePx = (body.defaultFontSize ?? 18) * pxPerPt;
   const bodyDefaultBold = body.defaultBold ?? false;
   const bodyDefaultItalic = body.defaultItalic ?? false;
   let sameStyle: ((a: LayoutSegment, b: LayoutSegment) => boolean) | undefined;
   const autoNumCounters = new Map<number, number>();
   const markers: ReturnType<typeof paragraphBullet>[] = [];
   const paragraphs: StackedParagraphInput<LayoutSegment>[] = body.paragraphs.map((para) => {
-    const sizePx = para.defFontSize != null ? para.defFontSize * pxPerPt * fontScale : bodyDefaultFontSizePx;
+    const sizePx = para.defFontSize != null ? para.defFontSize * pxPerPt : bodyDefaultFontSizePx;
     const color = para.defColor ? hexToRgba(para.defColor) : bodyDefaultColor;
-    const marker = paragraphBullet(body, para, color, scale, fontScale, rc, autoNumCounters);
+    const marker = paragraphBullet(body, para, color, scale, 1, rc, autoNumCounters);
     markers.push(marker);
-    const built = paragraphInputRuns(para, sizePx, color, scale, bodyDefaultBold, bodyDefaultItalic, fontScale,
+    const built = paragraphInputRuns(para, sizePx, color, scale, bodyDefaultBold, bodyDefaultItalic, 1,
       slideNumber, rc, false, ctx);
     sameStyle ??= built.sameStyle;
     const firstText = built.input.find((item) => item.type === 'text');
@@ -348,11 +347,11 @@ function renderStackedTextBody(
     // particular an explicit noStrike must stop inherited final-mark strokes.
     const endRun = para.endRunProperties;
     const endInput = endRun ? paragraphInputRuns({ ...para, runs: [{ ...endRun, type: 'text', text: ' ' }] },
-      sizePx, color, scale, bodyDefaultBold, bodyDefaultItalic, fontScale, slideNumber, rc, false, ctx)
+      sizePx, color, scale, bodyDefaultBold, bodyDefaultItalic, 1, slideNumber, rc, false, ctx)
       .input.find(item => item.type === 'text') : undefined;
     const spacing = (pts: number | null, pct: number | undefined): DrawingMlLineSpacing =>
       pct != null ? { type: 'pct', val: pct }
-        : pts != null ? { type: 'pts', val: (pts / 100) * fontScale } : undefined;
+        : pts != null ? { type: 'pts', val: pts / 100 } : undefined;
     return {
       runs: built.input,
       marginStart: emuToPx(para.marL, scale),
@@ -387,7 +386,6 @@ function renderStackedTextBody(
     anchorCtr: body.anchorCtr === true,
     wrap: body.wrap !== 'none',
     spcFirstLastPara: body.spcFirstLastPara === true,
-    lnSpcReduction: body.autoFit === 'norm' ? body.lnSpcReduction ?? 0 : 0,
     pxPerPt,
     paragraphs,
     sameStyle,
@@ -507,6 +505,42 @@ function segmentBaselineShift(seg: LayoutSegment): number {
   return seg.baseline ? -(seg.baseline / 100000) * seg.sizePx : 0;
 }
 
+/**
+ * A body with its stored `a:normAutofit` (ECMA-376 §21.1.2.1.3) applied to the
+ * authored sizes; the same object when nothing is stored. As PowerPoint's PDF
+ * exports show:
+ * - a scaled size is a whole number of points (24 pt at 92.5 % is 22 pt);
+ * - `lnSpcReduction` is taken off the line-spacing percentage (90 % less 20 %
+ *   is 70 %); exact `spcPts` lines keep their height, as the spec says;
+ * - `spcPts` paragraph spacing is not scaled.
+ */
+function storedAutofitBody(body: TextBody): TextBody {
+  if (body.autoFit !== 'norm') return body;
+  const scale = body.fontScale != null && body.fontScale > 0 && body.fontScale < 1 ? body.fontScale : 1;
+  const reduction = body.lnSpcReduction ?? 0;
+  if (scale === 1 && reduction === 0) return body;
+  const size = <T extends number | null | undefined>(points: T): T => (
+    points == null || scale === 1 ? points : Math.max(1, Math.round(points * scale)) as T);
+  const sized = <T extends { fontSize?: number | null }>(run: T): T => ({ ...run, fontSize: size(run.fontSize) });
+  return {
+    ...body,
+    autoFit: 'none',
+    defaultFontSize: size(body.defaultFontSize ?? 18),
+    paragraphs: body.paragraphs.map((para) => {
+      const { spaceLine, bullet } = para;
+      return {
+        ...para,
+        defFontSize: size(para.defFontSize),
+        spaceLine: reduction === 0 || spaceLine?.type === 'pts' ? spaceLine
+          : { type: 'pct', val: Math.max(0, (spaceLine?.val ?? 100000) - reduction * 100000) },
+        bullet: 'sizePts' in bullet ? { ...bullet, sizePts: size(bullet.sizePts) } : bullet,
+        runs: para.runs.map(sized),
+        endRunProperties: para.endRunProperties && sized(para.endRunProperties),
+      };
+    }),
+  };
+}
+
 // Exported (like `layoutParagraph` / `paintHighlight`) so the picture-bullet
 // draw path can be unit-tested against a mock 2D context without standing up a
 // full canvas. Not re-exported from index.ts — module-internal otherwise.
@@ -550,7 +584,6 @@ export function renderTextBody(
   // rectangle, so the lines of the +90° frame advance left to right.
   linesReflected = false,
 ): number | void {
-  const tableLayouts = tableCell?.layouts;
   // Layouts of this call at its current font scale: a body laid out again
   // at that scale (the ordinary model after the metric one) breaks each
   // paragraph once. Lines are never modified after layout (see
@@ -634,7 +667,15 @@ export function renderTextBody(
     // it — their spec meaning is to rotate every glyph — so those stay
     // byte-identical to before.
     const mongolian = body.vert === 'mongolianVert';
-    renderTextBody(ctx, { ...body, vert: 'horz' }, -bh / 2, -bw / 2, bh, bw, scale, shapeDefaultTextColor, 0, false, false, themeDefaultColor, slideNumber, rc, wrappedOnTextRun, false, fetchImage,
+    // The insets belong to the sides of the shape, not of the text: a line
+    // starts at tIns when turned clockwise and at bIns when turned the other
+    // way (PowerPoint PDF exports of vert270 and eaVert bodies; Word's
+    // controls agree, see docx compatibility.ts).
+    const { lIns, tIns, rIns, bIns } = body;
+    const turned = isVert270
+      ? { lIns: bIns, tIns: lIns, rIns: tIns, bIns: rIns }
+      : { lIns: tIns, tIns: rIns, rIns: bIns, bIns: lIns };
+    renderTextBody(ctx, { ...body, ...turned, vert: 'horz' }, -bh / 2, -bw / 2, bh, bw, scale, shapeDefaultTextColor, 0, false, false, themeDefaultColor, slideNumber, rc, wrappedOnTextRun, false, fetchImage,
       body.vert === 'eaVert' || mongolian, false, undefined, mongolian);
     ctx.restore();
     return;
@@ -664,6 +705,10 @@ export function renderTextBody(
     return;
   }
 
+  const authored = body;
+  body = storedAutofitBody(authored);
+  // Shared table layouts are keyed by the authored paragraphs.
+  const tableLayouts = body === authored ? tableCell?.layouts : undefined;
   const textRect = drawingMlTextRect(bw, bh, {
     lIns: body.lIns, rIns: body.rIns, tIns: body.tIns, bIns: body.bIns,
   }, scale);
@@ -745,10 +790,11 @@ export function renderTextBody(
     metricNaturalDescent?: number;
   }
 
-  // buildLayout runs Pass 1 at a given font scale (1.0 = normal; <1 = normAutoFit shrink)
+  // buildLayout runs Pass 1 at a given font scale (1.0 = normal; <1 = shrink to fit)
   // `spacingScale` (model sources with shrinkOnOverflow): LibreOffice's
   // spacing factor, which scales proportional/single line heights and
-  // paragraph spacing instead of PowerPoint's lnSpcReduction/fontScale.
+  // paragraph spacing. A stored PowerPoint scale is already in the sizes
+  // (storedAutofitBody).
   const buildLayout = (fontScale: number, metric: boolean, spacingScale?: number): {
     allLines: LineEntry[];
     totalHeight: number;
@@ -756,9 +802,7 @@ export function renderTextBody(
     metricOk: boolean;
   } => {
   const bodyDefaultFontSizePx = (body.defaultFontSize ?? 18) * PT_TO_EMU * scale * fontScale;
-  const lineSpacingReduction = spacingScale != null
-    ? 1 - spacingScale
-    : body.autoFit === 'norm' && body.lnSpcReduction != null ? body.lnSpcReduction : null;
+  const lineSpacingReduction = 1 - (spacingScale ?? 1);
   const allLines: LineEntry[] = [];
   let totalHeight = 0;
   // Visual bounds may be taller than the baseline advance. This is especially
@@ -964,17 +1008,10 @@ export function renderTextBody(
       const baselineLineHeight = para.spaceLine?.type === 'pct'
         ? maxSizePx * (para.spaceLine.val / 100000)
         : lineHeight;
-      // normAutofit lnSpcReduction (ECMA-376 §21.1.2.1.3): PowerPoint reduces
-      // each paragraph's line spacing by this fraction alongside the font
-      // shrink. Apply it only when normAutofit stored a value AND the paragraph
-      // has PERCENTAGE line spacing — the spec's normative note reads "This
-      // attribute applies only to paragraphs with percentage line spacing." pct
-      // and the implicit single (= 100 % percentage) qualify; an absolute
-      // spcPts height does not.
       // LibreOffice's spacing factor (editeng CreateLines) scales single and
       // proportional lines alike: its ODF import reads a 100% line height as
       // single spacing (the Off rule), which the factor scales too.
-      if (lineSpacingReduction != null && para.spaceLine?.type !== 'pts') {
+      if (lineSpacingReduction !== 0 && para.spaceLine?.type !== 'pts') {
         lineHeight *= 1 - lineSpacingReduction;
       }
       // PowerPoint's metric line (#1610, powerpoint-line-metrics.ts): the
@@ -1048,7 +1085,7 @@ export function renderTextBody(
           ? { type: 'pts' as const, val: powerPointExactLinePoints(para.spaceLine.val) }
           : para.spaceLine;
         const box = drawingMlSpacedLineBox(natural, spacing, PT_TO_EMU * scale,
-          lineSpacingReduction ?? 0);
+          lineSpacingReduction);
         lineHeight = box.ascent + box.descent;
         metricAscent = box.ascent;
         metricNaturalDescent = natural.descent;
@@ -1155,9 +1192,7 @@ export function renderTextBody(
   // 50% and 80% scales were honored even when they did not fit the content.
   // Therefore our own text metrics must not manufacture a new scale here.
   if (body.autoFit === 'norm') {
-    if (body.fontScale != null && body.fontScale > 0) {
-      if (body.fontScale < 1.0) ({ allLines, requiredHeight } = layoutAt(body.fontScale));
-    } else if (body.shrinkOnOverflow && !measureOnly) {
+    if (!(body.fontScale != null && body.fontScale > 0) && body.shrinkOnOverflow && !measureOnly) {
       // ODF style:shrink-to-fit (model sources): LibreOffice stores no scale
       // and derives it while formatting (editeng ImpEditEngine::
       // ScaleContentToFitWindow). When the text overflows the frame's
@@ -1395,10 +1430,7 @@ export function renderTextBody(
             : 0,
         };
       });
-      const stops = (entry.para.tabStops ?? []).map((stop) => ({
-        pos: emuToPx(stop.pos, scale),
-        algn: stop.algn,
-      }));
+      const stops = paragraphTabStops(entry.para, scale, rc);
       // Match the wrap pass: use the resolved grid or PowerPoint's 1-inch
       // default. An authored zero leaves tabs without a reachable stop in place
       // (PowerPoint PDF controls, #2376).

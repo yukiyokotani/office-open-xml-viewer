@@ -299,7 +299,6 @@ it('rejects statically invalid tile recipes before decoding', () => {
     tile: { tx: 0, ty: 0, sx: 1, sy: 1, flip: 'none', algn: 'tl' },
   };
   const invalid = [
-    { ...shared, ...complete, dpi: undefined },
     { ...shared, ...complete, tile: { ...complete.tile, sx: 0 } },
     { ...shared, ...complete, tile: { ...complete.tile, tx: Number.NaN } },
     { ...shared, ...complete, tile: { ...complete.tile, algn: 'unknown' } },

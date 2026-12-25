@@ -757,6 +757,7 @@ fn build_cell<'a>(
         if let Some(v) = padding("padding-bottom") {
             body.b_ins = v;
         }
+        text::insets_to_shape_sides(body);
     }
     Ok(TableCell {
         text_body: body,

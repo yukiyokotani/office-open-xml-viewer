@@ -1279,7 +1279,11 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
             pages: self.page_names,
             payload: &text::TextPayload::new(self.text_work),
         };
-        text::text_body(container, &env, self.media, graphic)
+        let mut body = text::text_body(container, &env, self.media, graphic)?;
+        if let Some(body) = &mut body {
+            text::insets_to_shape_sides(body);
+        }
+        Ok(body)
     }
 
     fn frame(
@@ -2103,6 +2107,47 @@ mod tests {
             let deck = deck_versioned("", "", "", page, &[], version).unwrap();
             assert_eq!(deck.slides.len(), 1, "{version}");
         }
+    }
+
+    /// LibreOffice's PDF: 1 cm "left" is above the first letter of tb-rl text
+    /// and below that of bt-lr text, in shapes and in turned table cells.
+    #[test]
+    fn padding_of_vertical_text_turns_with_the_text() {
+        const PADDING: &str = r#"fo:padding-left="1cm" fo:padding-top="2cm" fo:padding-right="3cm" fo:padding-bottom="4cm""#;
+        let sides = |body: &TextBody| {
+            [body.l_ins, body.t_ins, body.r_ins, body.b_ins].map(|inset| inset / 360_000)
+        };
+        let shape = |mode: &str| {
+            let deck = deck(
+                "",
+                "",
+                &format!(r#"<style:style style:name="s" style:family="graphic"><style:graphic-properties {PADDING} style:writing-mode="{mode}"/></style:style>"#),
+                r#"<draw:page draw:master-page-name="Default"><draw:custom-shape draw:style-name="s" svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="8cm"><text:p>A</text:p><draw:enhanced-geometry svg:viewBox="0 0 100 100" draw:enhanced-path="M 0 0 L 100 0 100 100 0 100 Z N"/></draw:custom-shape></draw:page>"#,
+            )
+            .unwrap();
+            let SlideElement::Shape(shape) = &model(&deck, 0).elements[0] else {
+                panic!("shape")
+            };
+            sides(shape.text_body.as_ref().unwrap())
+        };
+        assert_eq!(shape("lr-tb"), [1, 2, 3, 4]);
+        assert_eq!(shape("tb-rl"), [4, 1, 2, 3]);
+        assert_eq!(shape("bt-lr"), [2, 3, 4, 1]);
+        let cell = |angle: u32| {
+            let deck = deck(
+                "",
+                "",
+                &format!(r#"<style:style style:name="c" style:family="table-cell"><style:table-cell-properties {PADDING} style:rotation-angle="{angle}"/></style:style>"#),
+                r#"<draw:page draw:master-page-name="Default"><draw:frame svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="8cm"><table:table><table:table-column/><table:table-row><table:table-cell table:style-name="c"><text:p>A</text:p></table:table-cell></table:table-row></table:table></draw:frame></draw:page>"#,
+            )
+            .unwrap();
+            let SlideElement::Table(table) = &model(&deck, 0).elements[0] else {
+                panic!("table")
+            };
+            sides(table.rows[0].cells[0].text_body.as_ref().unwrap())
+        };
+        assert_eq!(cell(270), [4, 1, 2, 3]);
+        assert_eq!(cell(90), [2, 3, 4, 1]);
     }
 
     #[test]

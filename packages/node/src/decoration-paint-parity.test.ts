@@ -10,7 +10,9 @@ import type { Styles, Worksheet } from '@silurus/ooxml-xlsx';
 import { loadSkiaForTests } from './test-imports';
 
 const skia = await loadSkiaForTests();
-const stops = [{ position: 0, color: '112233' }, { position: 1, color: 'DDEEFF' }];
+// Three stops: two alone take PowerPoint's own blend in the PPTX renderer
+// (renderer.gradient.test.ts), which main predates. This file compares frames.
+const stops = [{ position: 0, color: '112233' }, { position: .5, color: '778899' }, { position: 1, color: 'DDEEFF' }];
 type DecorationFill = NonNullable<Stroke['fill']>;
 const fills: Record<string, DecorationFill> = {
   pattern: { fillType: 'pattern', preset: 'pct50', fg: 'FF0000', bg: '0000FF' },

@@ -2666,12 +2666,10 @@ fn resolve_run_properties(
     // fill is reapplied after creating the link. Without hlinkClr="tx", the
     // hyperlink theme colour wins. The extension is scoped to run hyperlinks.
     let hyperlink_uses_text_fill = props.hyperlink_uses_text_fill.unwrap_or(false);
-    // PowerPoint's hyperlink theme colour wins when the run has no authored
-    // fill of its own, even if a list-style defRPr supplies a solid colour.
-    // Preserve run-local solid colours, and hlinkClr="tx" explicitly asks to
-    // keep the inherited text paint. Observed with both list-style links and
-    // directly coloured links in PowerPoint PDF output.
-    let color = if hyperlink.is_some() && !hyperlink_uses_text_fill && !authored.fill_authored {
+    // This holds for a solidFill on the run itself (tx1, accent and sRGB
+    // values alike) as for one a list style supplies: PowerPoint PDF exports
+    // for Windows and Mac paint such links in the theme colour.
+    let color = if hyperlink.is_some() && !hyperlink_uses_text_fill {
         None
     } else {
         color

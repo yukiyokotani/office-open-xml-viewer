@@ -846,6 +846,42 @@ pub(crate) fn resolve_picture_shape_properties(
     }
 }
 
+/// Whether a shape's `a:blipFill` repeats its picture: `a:tile`
+/// (ECMA-376 §20.1.8.58), or no fill mode at all. §20.1.8.14 gives the omitted
+/// choice no meaning; PowerPoint paints it as a tile with the default
+/// placement (tests/corpus pptx-025, shapes D and F, Windows and Mac PDFs).
+fn blip_fill_repeats(blip_fill: roxmltree::Node<'_, '_>) -> bool {
+    child(blip_fill, "tile").is_some() || child(blip_fill, "stretch").is_none()
+}
+
+fn parse_repeated_blip_fill(
+    blip_fill: roxmltree::Node<'_, '_>,
+    theme: &HashMap<String, String>,
+    source_part: &str,
+    rels: &HashMap<String, String>,
+    zip: &mut PptxZip,
+) -> Option<Fill> {
+    if !blip_fill_repeats(blip_fill) {
+        return None;
+    }
+    let mut fill = crate::fill::parse_blip_fill(blip_fill, theme, &mut |id| {
+        let path = resolve_path(source_part, rels.get(id)?);
+        read_zip_head(zip, &path, 1).ok()?;
+        Some(path)
+    })?;
+    if let Fill::Image { tile, .. } = &mut fill {
+        tile.get_or_insert_with(|| TileInfo {
+            tx: None,
+            ty: None,
+            sx: None,
+            sy: None,
+            flip: None,
+            algn: None,
+        });
+    }
+    Some(fill)
+}
+
 pub(crate) fn parse_shape(
     sp_node: roxmltree::Node<'_, '_>,
     lph: &LayoutPlaceholders,
@@ -1033,14 +1069,18 @@ pub(crate) fn parse_shape(
     let fill = if sp_pr_has_grp_fill {
         group_fill.cloned()
     } else {
-        // A resolvable p:sp blipFill is emitted as PictureElement by the tree
-        // walker before parse_shape. Reaching this branch with an authored
-        // blipFill means that its image relationship is unavailable. The direct
-        // fill component is still authoritative: leave the interior unpainted
-        // instead of replacing the missing image with fillRef or placeholder
-        // paint (which commonly produces a black rectangle).
-        let own = if sp_pr.and_then(|p| child(p, "blipFill")).is_some() {
-            Some(Fill::None)
+        // A resolvable stretched p:sp blipFill is emitted as PictureElement by
+        // the tree walker before parse_shape. A repeated one is an ordinary
+        // shape fill. Otherwise an authored blipFill here means that its image
+        // relationship is unavailable. The direct fill component is still
+        // authoritative: leave the interior unpainted instead of replacing
+        // the missing image with fillRef or placeholder paint (which commonly
+        // produces a black rectangle).
+        let own = if let Some(blip_fill) = sp_pr.and_then(|p| child(p, "blipFill")) {
+            Some(
+                parse_repeated_blip_fill(blip_fill, theme, source_part, rels, zip)
+                    .unwrap_or(Fill::None),
+            )
         } else {
             sp_pr.and_then(|p| parse_fill(p, theme))
         };
@@ -1498,8 +1538,65 @@ pub(crate) fn resolve_blip_source(
     })
 }
 
+type PictureGeometry = (Option<String>, Option<Vec<i64>>, Option<Vec<Vec<PathCmd>>>);
+
+/// Clip geometry (`prstGeom` name, its adjustments, `custGeom` paths) of a
+/// picture of extent `t`. A placeholder that authors neither takes the
+/// matching layout placeholder's, as a `p:sp` placeholder does; those paths
+/// are fractions of the frame, so they follow the slide's own transform.
+fn picture_geometry(
+    sp_pr: Option<roxmltree::Node<'_, '_>>,
+    t: &Transform,
+    slot: Option<PlaceholderSlot<'_>>,
+) -> PictureGeometry {
+    if let Some(node) = sp_pr {
+        // ECMA-376 §20.1.9.8: the bitmap is clipped to a custom path (e.g. a
+        // laptop silhouette) that the renderer turns into a Path2D.
+        if let Some(geometry) = child(node, "custGeom") {
+            let paths = parse_cust_geom(geometry, t.cx as f64, t.cy as f64);
+            return (None, None, Some(paths));
+        }
+        if child(node, "prstGeom").is_some() {
+            let (preset, adjust) = parse_pic_prst_geom(node);
+            return (preset, adjust, None);
+        }
+    }
+    let Some(shape) = slot.and_then(|s| s.layout.lookup_geometry(s.ph_type, s.ph_idx)) else {
+        return (None, None, None);
+    };
+    if shape.cust_geom.is_some() || shape.geometry == "rect" {
+        return (None, None, shape.cust_geom);
+    }
+    let adjust: Vec<i64> = shape
+        .adjustments
+        .iter()
+        .map_while(|value| value.map(|v| v as i64))
+        .collect();
+    let adjust = (!adjust.is_empty()).then_some(adjust);
+    (Some(shape.geometry), adjust, None)
+}
+
+/// The layout slot a placeholder picture inherits from.
+#[derive(Clone, Copy)]
+struct PlaceholderSlot<'a> {
+    layout: &'a LayoutPlaceholders,
+    ph_type: &'a str,
+    ph_idx: Option<u32>,
+}
+
 pub(crate) fn parse_picture(
     pic_node: roxmltree::Node<'_, '_>,
+    slide_part: &str,
+    rels: &HashMap<String, String>,
+    theme_source: &(impl PptxThemeSource + ?Sized),
+    zip: &mut PptxZip,
+) -> Option<PictureElement> {
+    parse_picture_in_slot(pic_node, None, slide_part, rels, theme_source, zip)
+}
+
+fn parse_picture_in_slot(
+    pic_node: roxmltree::Node<'_, '_>,
+    slot: Option<PlaceholderSlot<'_>>,
     slide_part: &str,
     rels: &HashMap<String, String>,
     theme_source: &(impl PptxThemeSource + ?Sized),
@@ -1524,12 +1621,7 @@ pub(crate) fn parse_picture(
         svg_image_path,
     } = resolve_blip_source(blip_fill, slide_part, rels, zip)?;
 
-    // ECMA-376 §20.1.9.8 — `<p:pic>` may carry `<a:custGeom>` inside `<p:spPr>`,
-    // in which case the bitmap is clipped to that custom path (e.g. a laptop
-    // silhouette). Re-use the same parser as for shapes so the renderer can
-    // build a Path2D and `ctx.clip()` before drawing the image.
-    let cust_geom = child(sp_pr, "custGeom")
-        .map(|geometry| parse_cust_geom(geometry, t.cx as f64, t.cy as f64));
+    let (prst_geom, prst_adjust, cust_geom) = picture_geometry(Some(sp_pr), &t, slot);
 
     let style_node = child(pic_node, "style");
     let PictureShapeProperties {
@@ -1541,9 +1633,13 @@ pub(crate) fn parse_picture(
         reflection,
         scene3d,
         sp3d,
-    } = resolve_picture_shape_properties(Some(sp_pr), style_node, None, theme_source);
+    } = resolve_picture_shape_properties(
+        Some(sp_pr),
+        style_node,
+        slot.and_then(|s| s.layout.lookup_picture_properties(s.ph_type, s.ph_idx)),
+        theme_source,
+    );
 
-    let (prst_geom, prst_adjust) = parse_pic_prst_geom(sp_pr);
     Some(PictureElement {
         id: own_cnv_pr(pic_node).and_then(|node| attr(&node, "id")),
         x: t.x,
@@ -3024,7 +3120,9 @@ fn parse_sp_node(
     // fillRef could paint a black rectangle instead.
     let sp_pr_node = child(node, "spPr");
     let blip_fill_node = sp_pr_node.and_then(|p| child(p, "blipFill"));
-    let blip_source = blip_fill_node.and_then(|bf| resolve_blip_source(bf, slide_part, rels, zip));
+    let blip_source = blip_fill_node
+        .filter(|bf| !blip_fill_repeats(*bf))
+        .and_then(|bf| resolve_blip_source(bf, slide_part, rels, zip));
     if let Some(BlipSource {
         image_path,
         mime_type,
@@ -3038,11 +3136,7 @@ fn parse_sp_node(
             if t.cx > 0 && t.cy > 0 {
                 // §20.1.9.18 — the sp's prstGeom (any preset, not just
                 // roundRect) is the picture's clip silhouette.
-                let (prst_geom, prst_adjust) =
-                    sp_pr_node.map(parse_pic_prst_geom).unwrap_or((None, None));
-                let cust_geom = sp_pr_node
-                    .and_then(|p| child(p, "custGeom"))
-                    .map(|geometry| parse_cust_geom(geometry, t.cx as f64, t.cy as f64));
+                let (prst_geom, prst_adjust, cust_geom) = picture_geometry(sp_pr_node, &t, None);
                 let PictureShapeProperties {
                     stroke,
                     shadow,
@@ -3315,20 +3409,27 @@ fn parse_pic_node(
     let theme = theme_source.colors();
     if let Some(media) = parse_media(node, slide_part, rels) {
         out.push(SlideElement::Media(media));
-    } else if let Some(pic) = parse_picture(node, slide_part, rels, theme_source, zip) {
+        return;
+    }
+    let ph_node = node
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "ph");
+    let ph_type = ph_node
+        .and_then(|ph| attr(&ph, "type"))
+        .unwrap_or_else(|| "body".to_owned());
+    let ph_idx = ph_node
+        .and_then(|ph| attr(&ph, "idx"))
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|idx| *idx != u32::MAX);
+    let slot = ph_node.map(|_| PlaceholderSlot {
+        layout: lph,
+        ph_type: &ph_type,
+        ph_idx,
+    });
+    if let Some(pic) = parse_picture_in_slot(node, slot, slide_part, rels, theme_source, zip) {
         out.push(SlideElement::Picture(pic));
     } else {
         // Placeholder pic: no xfrm in spPr — position comes from layout by_idx
-        let ph_node = node
-            .descendants()
-            .find(|n| n.is_element() && n.tag_name().name() == "ph");
-        let ph_type = ph_node
-            .and_then(|ph| attr(&ph, "type"))
-            .unwrap_or_else(|| "body".to_owned());
-        let ph_idx = ph_node
-            .and_then(|ph| attr(&ph, "idx"))
-            .and_then(|s| s.parse::<u32>().ok())
-            .filter(|idx| *idx != u32::MAX);
         if let Some(idx) = ph_idx {
             if let Some(t) = lph.by_idx.get(&idx) {
                 let blip_fill = child(node, "blipFill");
@@ -3363,6 +3464,8 @@ fn parse_pic_node(
                                 lph.lookup_picture_properties(&ph_type, Some(idx)),
                                 theme_source,
                             );
+                            let (prst_geom, prst_adjust, cust_geom) =
+                                picture_geometry(child(node, "spPr"), t, slot);
                             out.push(SlideElement::Picture(PictureElement {
                                 id: own_cnv_pr(node).and_then(|cnv| attr(&cnv, "id")),
                                 x: t.x,
@@ -3379,8 +3482,8 @@ fn parse_pic_node(
                                 intrinsic_height_px,
                                 stroke,
                                 fill: child(node, "spPr").and_then(|sp| parse_fill(sp, theme)),
-                                prst_geom: None,
-                                prst_adjust: None,
+                                prst_geom,
+                                prst_adjust,
                                 src_rect: blip_fill.and_then(parse_src_rect),
                                 alpha: None, /* alpha is baked by the ordered blip chain */
                                 duotone: blip_fill.and_then(|bf| {
@@ -3401,7 +3504,7 @@ fn parse_pic_node(
                                         )
                                     })
                                     .unwrap_or_default(),
-                                cust_geom: None,
+                                cust_geom,
                                 shadow,
                                 inner_shadow,
                                 glow,
@@ -5057,7 +5160,7 @@ mod picture_property_resolution_tests {
                            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
               <p:nvSpPr><p:cNvPr id="2" name="Blip shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
               <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
-                <a:blipFill><a:blip r:embed="rIdImg"/></a:blipFill></p:spPr>
+                <a:blipFill><a:blip r:embed="rIdImg"/><a:stretch/></a:blipFill></p:spPr>
               <p:style><a:lnRef idx="1"><a:srgbClr val="FFFFFF"/></a:lnRef>
                 <a:effectRef idx="1"><a:srgbClr val="FFFFFF"/></a:effectRef></p:style>
             </p:sp>"#,
@@ -5110,6 +5213,106 @@ mod picture_property_resolution_tests {
             &body.paragraphs[0].runs[0],
             TextRun::Text(run) if run.text == "MARKER"
         ));
+    }
+
+    /// ECMA-376 §20.1.8.58 `a:tile`, and a blipFill without a fill mode, which
+    /// PowerPoint paints alike: an ordinary shape with a repeated image fill.
+    #[test]
+    fn tiled_blip_fill_stays_a_shape_fill() {
+        for (mode, scale) in [
+            (r#"<a:tile sx="50000" sy="50000" algn="tl"/>"#, Some(0.5)),
+            ("", None),
+        ] {
+            let xml = format!(
+                r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <p:nvSpPr><p:cNvPr id="7" name="Tiled"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                  <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="3000" cy="2000"/></a:xfrm>
+                    <a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>
+                    <a:blipFill><a:blip r:embed="rIdImg"/>{mode}</a:blipFill></p:spPr>
+                </p:sp>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let rels = HashMap::from([("rIdImg".to_owned(), "../media/image1.png".to_owned())]);
+            let mut out = Vec::new();
+            parse_sp_tree_node(
+                doc.root_element(),
+                &LayoutPlaceholders::default(),
+                "ppt/slides/slide1.xml",
+                &rels,
+                &HashMap::new(),
+                &mut image_zip(),
+                &PptxTheme::default(),
+                &mut out,
+                false,
+                None,
+                DepthGuard::root(),
+            );
+            let Some(SlideElement::Shape(shape)) = out.pop() else {
+                panic!("a tiled fill is not a picture: {mode}")
+            };
+            assert_eq!(shape.geometry, "ellipse");
+            let Some(Fill::Image {
+                image_path,
+                tile: Some(tile),
+                stretch: false,
+                ..
+            }) = shape.fill
+            else {
+                panic!("tiled image fill: {mode}")
+            };
+            assert_eq!(image_path, "ppt/media/image1.png");
+            assert_eq!(tile.sx, scale);
+        }
+    }
+
+    /// A picture placeholder without a geometry of its own is clipped to its
+    /// layout slot's, with or without its own transform; its own prstGeom
+    /// (`rect` too) replaces it.
+    #[test]
+    fn placeholder_picture_inherits_the_layout_geometry() {
+        let mut placeholders = LayoutPlaceholders::default();
+        placeholders.by_idx.insert(
+            4,
+            Transform {
+                cx: 4000,
+                cy: 3000,
+                ..Default::default()
+            },
+        );
+        let mut adjustments = [None; 8];
+        adjustments[0] = Some(25000.0);
+        placeholders.by_idx_geometry.insert(
+            4,
+            InheritedShapeGeometry {
+                geometry: "roundRect".to_owned(),
+                cust_geom: None,
+                cust_geom_paint: None,
+                cust_geom_text_rect: None,
+                adjustments,
+            },
+        );
+        let xfrm = r#"<a:xfrm><a:off x="1" y="2"/><a:ext cx="1000" cy="1000"/></a:xfrm>"#;
+        let rect = format!(r#"{xfrm}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#);
+        for (sp_pr, expected) in [
+            ("", Some("roundRect")),
+            (xfrm, Some("roundRect")),
+            (&rect, None),
+        ] {
+            let xml = format!(
+                r#"<p:pic xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <p:nvPicPr><p:cNvPr id="3" name="Picture"/><p:cNvPicPr/><p:nvPr><p:ph type="pic" idx="4"/></p:nvPr></p:nvPicPr>
+                  <p:blipFill><a:blip r:embed="rIdImg"/><a:stretch/></p:blipFill><p:spPr>{sp_pr}</p:spPr>
+                </p:pic>"#
+            );
+            let picture =
+                run_tree_child(&xml, &placeholders, &PptxTheme::default(), &mut image_zip());
+            assert_eq!(picture.prst_geom.as_deref(), expected, "{sp_pr}");
+            assert_eq!(
+                picture.prst_adjust,
+                expected.map(|_| vec![25000]),
+                "{sp_pr}"
+            );
+        }
     }
 
     /// A placeholder painted by its layout slot's picture keeps its own text,
@@ -5603,7 +5806,7 @@ mod picture_property_resolution_tests {
                   <a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">
                     <asvg:svgBlip r:embed="rIdSvg"/>
                   </a:ext>
-                </a:extLst></a:blip></a:blipFill></p:spPr>
+                </a:extLst></a:blip><a:stretch/></a:blipFill></p:spPr>
               <p:style><a:fillRef idx="1"><a:srgbClr val="000000"/></a:fillRef></p:style>
             </p:sp>"#,
         )

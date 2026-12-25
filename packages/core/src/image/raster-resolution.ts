@@ -7,6 +7,20 @@ export interface RasterResolution {
   readonly dpiY: number;
 }
 
+const imageResolutions = new WeakMap<object, RasterResolution>();
+
+/** Attach what the encoded source of a decoded surface declares, for painters
+ * that hold only the surface when they size a §20.1.8.58 tile. */
+export function recordRasterResolution(image: object | null, value: RasterResolution | null | undefined): void {
+  if (image && value) imageResolutions.set(image, value);
+}
+
+/** The DPI in the blip (§20.1.8.14) of a decoded surface; 96, the shared image
+ * coordinate convention, when the source declares none. */
+export function blipResolution(image: object | null | undefined): RasterResolution {
+  return (image && imageResolutions.get(image)) || { dpiX: 96, dpiY: 96 };
+}
+
 /** Bounded random access to an encoded source. A read past the end returns
  * fewer bytes; callers treat a short read as absent metadata. */
 export type RasterByteReader = (offset: number, length: number) => Promise<Uint8Array>;

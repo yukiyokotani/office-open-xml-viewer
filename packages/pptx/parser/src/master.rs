@@ -1099,6 +1099,7 @@ pub(crate) fn parse_master_anchors(root: roxmltree::Node<'_, '_>) -> HashMap<Str
             }
         }
     }
+    inherit_master_placeholder_classes(&mut map);
     map
 }
 
@@ -1135,6 +1136,7 @@ pub(crate) fn parse_master_text_body_properties(
             }
         }
     }
+    inherit_master_placeholder_classes(&mut map);
     map
 }
 
@@ -1303,8 +1305,8 @@ fn master_placeholder_shapes<'a, 'i>(
 /// placeholder, as placeholder boxes already do (`LayoutPlaceholders::lookup`,
 /// obj → master body per §19.7.9). Observed for text (issue #1620): an obj
 /// slot took the master body placeholder's face and its buNone, not the
-/// bodyStyle face and bullet. Applied to the face, size and paragraph-level
-/// maps (bullets, indents, alignment, eaLnBrk); the other character
+/// bodyStyle face and bullet. Applied to the face, size, `bodyPr` (anchor,
+/// insets) and paragraph-level maps (bullets, indents, alignment, eaLnBrk); the other character
 /// properties keep the per-type master placeholder lookup of #1625.
 const MASTER_PLACEHOLDER_CLASSES: [(&str, &[&str]); 2] =
     [("title", &["ctrTitle"]), ("body", &["subTitle", "obj", ""])];
@@ -4905,6 +4907,29 @@ mod placeholder_geometry_tests {
             .expect("placeholder text body");
         assert_eq!(tb.l_ins, 0);
         assert_eq!((tb.auto_fit.as_str(), tb.font_scale), ("norm", Some(0.5)));
+    }
+
+    /// `ctrTitle` and `subTitle` take the master's title and body `bodyPr`,
+    /// as they take its position and text styles.
+    #[test]
+    fn title_slide_placeholders_inherit_master_body_properties() {
+        let xml = r#"
+          <p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                <p:txBody><a:bodyPr lIns="0" anchor="ctr"/></p:txBody></p:sp>
+              <p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+                <p:txBody><a:bodyPr lIns="12700" anchor="b"/></p:txBody></p:sp>
+            </p:spTree></p:cSld>
+          </p:sldMaster>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let body_pr = parse_master_text_body_properties(doc.root_element());
+        let anchors = parse_master_anchors(doc.root_element());
+        assert_eq!(body_pr["ctrTitle"].insets[0], Some(0));
+        assert_eq!(anchors["ctrTitle"], "ctr");
+        assert_eq!(body_pr["subTitle"].insets[0], Some(12700));
+        assert_eq!(anchors["subTitle"], "b");
     }
 
     #[test]
