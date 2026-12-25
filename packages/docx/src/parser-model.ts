@@ -47,6 +47,7 @@ import {
   documentPageObjects,
   type PageObjectStoryWire,
 } from './page-object-wire.js';
+import { mathOccurrence } from './layout/math-drawings.js';
 import { anchorOccurrenceKey, chartResourceKey, mathResourceKey, sourceKey } from './layout/source-key.js';
 import { mathFallbackText } from './layout/math-fallback-text.js';
 import type {
@@ -3005,12 +3006,7 @@ function normalizeInternalDocumentModelWithOwnership(
             path: Object.freeze([...path, runIndex]),
           });
           const resourceKey = mathResourceKey(source, run.display ? 'display' : 'inline');
-          occurrences.push(Object.freeze({
-            nodes: run.nodes,
-            display: run.display,
-            source,
-            resourceKey,
-          }));
+          occurrences.push(Object.freeze(mathOccurrence(run, source, resourceKey)));
           runs.push(Object.freeze({ ...run, source, resourceKey }) as InternalMathRun);
           return;
         }

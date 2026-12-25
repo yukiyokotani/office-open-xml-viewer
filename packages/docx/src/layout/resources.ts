@@ -3,6 +3,7 @@ import { stableFingerprint } from './fingerprint.js';
 import type { BodyElement, DocParagraph, DocxDocumentModel } from '../types.js';
 import type { BodyAcquisitionInputProjections } from './acquisition-input-projections.js';
 import type { MathNode } from '@silurus/ooxml-core';
+import { mathOccurrence } from './math-drawings.js';
 import { mathResourceKey } from './source-key.js';
 import { projectDocumentSnapshotResources } from './production-paint-resources.js';
 
@@ -35,6 +36,8 @@ export interface MathOccurrence {
   readonly display: boolean;
   readonly source: SourceRef;
   readonly resourceKey: string;
+  /** The equation with its manual breaks (math-drawings.ts). */
+  readonly broken?: Readonly<{ nodes: MathNode[]; resourceKey: string }>;
 }
 
 export interface ImageMetadataService {
@@ -58,15 +61,10 @@ export function bodyMathOccurrences(
       const path = [...prefix, elementIndex];
       if (element.type === 'paragraph') {
         element.runs.forEach((run, runIndex) => {
-          if (run.type === 'math') found.push({
-            nodes: run.nodes,
-            display: run.display,
-            source: { story, storyInstance, path: [...path, runIndex] },
-            resourceKey: mathResourceKey(
-              { story, storyInstance, path: [...path, runIndex] },
-              run.display ? 'display' : 'inline',
-            ),
-          });
+          if (run.type === 'math') {
+            const source = { story, storyInstance, path: [...path, runIndex] };
+            found.push(mathOccurrence(run, source, mathResourceKey(source, run.display ? 'display' : 'inline')));
+          }
         });
       } else if (element.type === 'table') {
         element.rows.forEach((row, rowIndex) => row.cells.forEach((cell, cellIndex) => {
