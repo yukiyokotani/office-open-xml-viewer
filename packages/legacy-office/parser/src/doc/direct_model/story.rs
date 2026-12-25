@@ -1014,9 +1014,8 @@ fn linked_text_run(
 
 /// ECMA-376 17.11.6/7/16/17 as parsed by the DOCX parser: a note mark is a
 /// `TextRun` with the run's properties, its id as fallback text and
-/// `NoteRef { kind, id, custom_mark_follows }`. An automatic mark is forced
-/// superscript; a custom-mark host is not. An empty id is the in-note
-/// number, which the renderer resolves to the enclosing note's number.
+/// `NoteRef { kind, id, custom_mark_follows }`. An empty id is the
+/// in-note number, which the renderer resolves to the enclosing note's number.
 #[allow(clippy::too_many_arguments)]
 fn push_note_mark(
     paragraph: &mut docx_model::DocParagraph,
