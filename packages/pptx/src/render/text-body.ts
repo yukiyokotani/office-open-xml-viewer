@@ -39,7 +39,7 @@ import {
 import { paintEquation } from './math.js';
 import {
   paragraphHasBullet, firstLineIndentPxFor, lineOverflowsWidth, naturalWidthExceedsBbox,
-  codePointCount, hasNativeLetterSpacing, measureTextAdvance, paragraphInputRuns,
+  codePointCount, hasNativeLetterSpacing, measureTextAdvance, paragraphInputRuns, paragraphTabStops,
 } from './text-layout.js';
 import {
   paintHighlight, paintRunUnderline, paintRunStrike, paintRunDecorations, type GlyphGradientFrame,
@@ -1429,10 +1429,7 @@ export function renderTextBody(
             : 0,
         };
       });
-      const stops = (entry.para.tabStops ?? []).map((stop) => ({
-        pos: emuToPx(stop.pos, scale),
-        algn: stop.algn,
-      }));
+      const stops = paragraphTabStops(entry.para, scale, rc);
       // Match the wrap pass: use the resolved grid or PowerPoint's 1-inch
       // default. An authored zero leaves tabs without a reachable stop in place
       // (PowerPoint PDF controls, #2376).

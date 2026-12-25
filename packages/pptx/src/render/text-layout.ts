@@ -13,7 +13,7 @@ import type { PowerPointFaceMetrics } from '../powerpoint-line-metrics.js';
 import { emptyEastAsianSlotCjkLang, isEastAsianSlotSymbol } from '../east-asian-default.js';
 import { runTextFontData, type PptxFontSlot, type PptxTextFontData } from '../run-font-data.js';
 import {
-  breakDrawingMlText, measureDrawingMlAdvance, type DrawingMlInputRun,
+  breakDrawingMlText, measureDrawingMlAdvance, type DrawingMlInputRun, type DrawingMlTabStop,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { type RenderContext, emuToPx, hexToRgba } from './context.js';
 import type { LayoutSegment, LayoutLine } from './text-model.js';
@@ -678,6 +678,23 @@ function powerPointKinsokuAcrossRuns(
 }
 
 /**
+ * A paragraph's tab stops in px from the leading text-inset edge: its
+ * `a:tabLst` (ECMA-376 §21.1.2.2.13), or without one the left margin, which
+ * PowerPoint puts before the default grid for a first line that hangs left of
+ * it. That stop is PowerPoint's, so only input admitted by the PPTX parser
+ * has it, like the lone-tab rule.
+ */
+export function paragraphTabStops(para: Paragraph, scale: number, rc: RenderContext): DrawingMlTabStop[] {
+  const stops: DrawingMlTabStop[] = (para.tabStops ?? []).map((stop) => ({
+    pos: emuToPx(stop.pos, scale), algn: stop.algn,
+  }));
+  if (rc.loneTabAtLeftStop && stops.length === 0 && !para.rtl && para.indent < 0 && para.marL > 0) {
+    stops.push({ pos: emuToPx(para.marL, scale), algn: 'l', implicit: true });
+  }
+  return stops;
+}
+
+/**
  * PowerPoint adapter for the shared DrawingML text phases. It resolves the
  * presentation theme, run formatting, fields, symbols, and equation rasters;
  * the core owns all soft break decisions. The resulting LayoutLine retains
@@ -712,9 +729,7 @@ export function layoutParagraph(
     sameStyle,
     boundaryAdvance: (left, right) => left.sourceRunId === right.sourceRunId
       ? right.letterSpacingPx ?? 0 : 0,
-    tabStops: (para.tabStops ?? []).map((stop) => ({
-      pos: emuToPx(stop.pos, scale), algn: stop.algn,
-    })),
+    tabStops: paragraphTabStops(para, scale, rc),
     defaultTabSize: emuToPx(para.defTabSz ?? EMU_PER_INCH, scale),
     zeroAdvanceForUnstoppedTab: para.defTabSz === 0,
     loneTabAtLeftStop: rc.loneTabAtLeftStop,

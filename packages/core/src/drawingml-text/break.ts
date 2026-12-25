@@ -380,7 +380,7 @@ export function breakDrawingMlText<T>(
     const isSingleExplicitTabCell = (index: number): boolean => {
       const tab = atoms[index];
       const first = atoms[index + 1];
-      if (tab?.type !== 'tab' || !options.tabStops?.length || first?.type !== 'text'
+      if (tab?.type !== 'tab' || !options.tabStops?.some((stop) => !stop.implicit) || first?.type !== 'text'
           || !/^[\p{Script_Extensions=Latin}\p{Number}]$/u.test(first.text)) return false;
       // Cache the unchanged suffix predicate; repeated tab-cell probes must
       // neither copy nor rescan the remaining paragraph on each wrapped line.
