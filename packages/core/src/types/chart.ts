@@ -1952,9 +1952,9 @@ export interface ChartexBoxSeries {
 
 /** A chartEx box-and-whisker chart: unique categories + one series per column. */
 export interface ChartexBoxWhisker {
-  /** True when the source omits a category dimension and each ChartEx series
-   * is itself one category/box. Such diagonal data must not be clustered a
-   * second time by the total series count. */
+  /** True when the source omits a category dimension: `categories` are then the
+   * series names, and each series has values only in the category of its own
+   * index. The boxes are drawn side by side in one category labelled `1`. */
   oneBoxPerSeries?: boolean;
   /** Unique category labels in first-seen order. */
   categories: string[];

@@ -1257,8 +1257,16 @@ function renderBoxWhiskerChart(
   // the mean `x` is not a recipe marker (see its paint site below).
   const observationMarkerSizePt = 3;
   const meanMarkerRadiusPx = 3 * ptToPx;
-  const box = chart.chartexBox;
-  if (!box || box.categories.length === 0 || box.series.length === 0) return;
+  const source = chart.chartexBox;
+  if (!source || source.categories.length === 0 || source.series.length === 0) return;
+  // Without a category dimension the boxes stand in one category, which Excel
+  // numbers 1. The parser puts the values of each series in a category of its own.
+  const box = source.oneBoxPerSeries
+    ? {
+        categories: ['1'],
+        series: source.series.map(series => ({ ...series, valuesByCategory: [series.valuesByCategory.flat()] })),
+      }
+    : source;
   const { x, y, w, h } = r;
   const pointCount = boxWhiskerPointCount(
     box.series.map(series => series.valuesByCategory),
@@ -1542,9 +1550,6 @@ function renderBoxWhiskerChart(
   // last category centres are half an interval from the plot edges. Every
   // series owns one stable equal slot in each category group, including
   // categories where a peer has no retained observations.
-  // Formula-only sources are different: Excel stores every visible box as a
-  // separate series in one category group. In that form `gapWidth` surrounds
-  // the whole group and must not be reapplied between the diagonal entries.
   const slotW = pw / nCat;
   const gapWidthPct = resolveCategoryGapWidthPercent(chart.barGapWidth, 'chartex');
   const paletteOf = (si: number): string => {
@@ -1580,9 +1585,9 @@ function renderBoxWhiskerChart(
     const geometry = boxWhiskerGeometry(
       px0,
       pw,
-      box.oneBoxPerSeries ? 1 : nCat,
+      nCat,
       nSer,
-      box.oneBoxPerSeries ? 0 : ci,
+      ci,
       si,
       gapWidthPct,
     );

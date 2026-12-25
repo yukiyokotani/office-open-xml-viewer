@@ -79,6 +79,31 @@ describe('ChartEx points without categories', () => {
     // The value axis of the waterfall starts at 0 and has steps of 10.
     expect(rec.texts.map(text => text.text)).toEqual(expect.arrayContaining(['1', '2', '3']));
   });
+
+  it.each([1, 3, 5].flatMap(count => [false, true].map(showLegend => [count, showLegend] as const)))(
+    'numbers the one group of %i boxes (legend: %s) and names no series below it', (count, showLegend) => {
+      const rec = record();
+      const names = Array.from({ length: count }, (_, i) => `Box ${i + 1}`);
+      renderChart(rec.ctx, model({
+        chartType: 'boxWhisker', showLegend, legendPos: 'r', valMin: 10, valMax: 50, valAxisMajorUnit: 10,
+        barGapWidth: 100,
+        chartexBox: {
+          oneBoxPerSeries: true,
+          categories: names,
+          series: names.map((name, si) => ({
+            name, color: '4472C4', valuesByCategory: names.map((_, ci) => (ci === si ? [20, 25, 30, 35, 40] : [])),
+            meanMarker: false, meanLine: false, showOutliers: false, showNonoutliers: false, quartileMethod: 'inclusive',
+          })),
+        },
+      }), RECT, 1);
+      const boxes = rec.rects.filter(rect => rect.h > 20).sort((a, b) => a.x - b.x);
+      expect(boxes).toHaveLength(count);
+      const last = boxes[count - 1];
+      const label = rec.texts.filter(text => text.text === '1');
+      expect(label).toHaveLength(1);
+      expect(label[0].x).toBeCloseTo((boxes[0].x + last.x + last.w) / 2, 6);
+      expect(rec.texts.filter(text => names.includes(text.text))).toHaveLength(showLegend ? count : 0);
+    });
 });
 
 describe('titles without a size', () => {
