@@ -10664,7 +10664,10 @@ fn math_run(
     // Word draws the characters of all objects at the size of the first one's
     // control; each keeps its own colour. In its PDF, controls of 12 and 24 pt
     // are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of 24 pt after
-    // an object without a control is at the size of the paragraph.
+    // an object without a control is at the size of the paragraph. With a run
+    // before that object it is at the size of the run: in docx-024 and
+    // docx-180, 9 pt paragraphs, the fraction bar of a 12 pt "x=a/b" is 0.84 pt
+    // thick, of one that starts with the fraction 0.6 pt.
     let control_size = crate::math::first_control(om).and_then(|node| look(node).size);
     let math = crate::math::parse_styled_omath(om, settings, &|node| {
         let own = look(node);
@@ -25089,6 +25092,12 @@ mod math_jc_tests {
         // Without a control, the size of the paragraph.
         let paragraph = nodes("", &large);
         assert!(!paragraph.contains(r#""__size":2.0"#), "{paragraph}");
+        // After a run, the size of that run.
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x=</m:t></m:r><m:f><m:num><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>a</m:t></m:r></m:num><m:den/></m:f></m:oMath>"#,
+        );
+        assert_eq!(size, 20.0);
+        assert!(!nodes.contains("__size"), "{nodes}");
     }
 
     #[test]
