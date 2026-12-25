@@ -1156,4 +1156,16 @@ mod dxf_gradient_tests {
         assert_eq!(gradient.stops.len(), 2);
         assert_eq!(gradient.stops[0].color, "#9F2121");
     }
+
+    /// A `<left/>` without a style clears the edge below a conditional format;
+    /// an absent edge element leaves it.
+    #[test]
+    fn dxf_edges_without_a_style_are_cleared_edges() {
+        let xml = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dxfs count="1"><dxf><border><left/><right style="thin"/></border></dxf></dxfs></styleSheet>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let border = super::parse_dxfs(&doc, &[]).remove(0).border.unwrap();
+        assert_eq!(border.left.unwrap().style, "none");
+        assert_eq!(border.right.unwrap().style, "thin");
+        assert!(border.top.is_none());
+    }
 }

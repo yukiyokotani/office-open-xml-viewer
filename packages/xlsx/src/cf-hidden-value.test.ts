@@ -85,5 +85,8 @@ describe('icon set shapes', () => {
     expect([0, 1, 2].map(i => iconAt('3Signs', i, 3).arcs)).toEqual([0, 0, 1]);
     expect([0, 1, 2].map(i => iconAt('3Flags', i, 3).arcs)).toEqual([0, 0, 0]);
     expect([0, 1, 2].map(i => iconAt('3TrafficLights1', i, 3).arcs)).toEqual([1, 1, 1]);
+    // Neither the bare symbols nor the bars of a rating are discs.
+    expect([0, 1, 2].map(i => iconAt('3Symbols2', i, 3).arcs)).toEqual([0, 0, 0]);
+    expect([0, 1, 2, 3].map(i => iconAt('4Rating', i, 4).arcs)).toEqual([0, 0, 0, 0]);
   });
 });
