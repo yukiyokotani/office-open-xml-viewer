@@ -3559,7 +3559,7 @@ function drawShape(
       if (hitStroke) hitStroke(lineEnds);
       else drawPresetLineEndArrows(ctx, lineEnds, stroke, strokeScale, EMU_PER_PT,
         { x: 0, y: 0, w: sw, h: sh }, shape.rot, PT_TO_PX * cs,
-        { hostFrame: true, patternCoordinateTransform: axisAlignedPatternTransform(shape, sw, sh) });
+        axisAlignedPatternTransform(shape, sw, sh));
     }
   } else if (shape.geom.type === 'preset') {
     // Drive the shape off the ECMA-376 §20.1.9 spec-driven preset engine
@@ -3621,7 +3621,7 @@ function drawShape(
         if (hitStroke) hitStroke(anchors);
         else drawPresetLineEndArrows(ctx, anchors, stroke, strokeScale, EMU_PER_PT,
           { x: 0, y: 0, w: sw, h: sh }, shape.rot, PT_TO_PX * cs,
-          { hostFrame: true, patternCoordinateTransform: axisAlignedPatternTransform(shape, sw, sh) });
+          axisAlignedPatternTransform(shape, sw, sh));
       }
     }
     if (!drawn) {

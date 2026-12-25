@@ -262,12 +262,39 @@ describe.skipIf(!skia)('DrawingML path-gradient pixels', () => {
     expect(pixel(omitted, 120, 60)[0]).toBeLessThan(6);
   });
 
-  it('keeps Canvas interpolation for two-stop gradients', () => {
-    const { ctx } = canvas(400, 10);
-    ctx.fillStyle = resolveFill({ fillType: 'gradient', gradType: 'linear', angle: 0, stops: twoStop },
-      ctx, 0, 0, 400, 10) as CanvasGradient;
-    ctx.fillRect(0, 0, 400, 10);
-    expect(Math.abs(pixel(ctx, 200, 5)[0] - 128)).toBeLessThanOrEqual(1);
+  it("blends two opaque stops with Office's curve along linear, circle and box shades", () => {
+    const at = (gradient: Partial<GradientFill>, x: number) => {
+      const { ctx } = canvas(400, 400);
+      ctx.fillStyle = resolveFill({ fillType: 'gradient', gradType: 'radial', angle: 0, stops: twoStop, ...gradient },
+        ctx, 0, 0, 400, 400, 0, undefined, undefined, (c, bx, by, bw, bh) => c.rect(bx, by, bw, bh)) as CanvasGradient;
+      ctx.fillRect(0, 0, 400, 400);
+      return pixel(ctx, x, 200)[0];
+    };
+    // Weight 0.1424 at 25 % and 0.5 at 50 %, both to the power 1 / 2.2.
+    const centre = { l: .5, t: .5, r: .5, b: .5 };
+    for (const [gradient, quarter, half] of [
+      [{ gradType: 'linear' }, 100, 200],
+      [{ path: 'shape', fillToRect: centre }, 250, 300],
+      [{ path: 'rect', fillToRect: centre }, 250, 300],
+      // The radius of a circle shade reaches the corners.
+      [{ path: 'circle', fillToRect: centre }, 200 + 50 * Math.SQRT2, 200 + 100 * Math.SQRT2],
+    ] as const) {
+      expect(Math.abs(at(gradient, Math.round(quarter)) - 105), JSON.stringify(gradient)).toBeLessThanOrEqual(3);
+      expect(Math.abs(at(gradient, Math.round(half)) - 186), JSON.stringify(gradient)).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('shades a plain box alike for rect and shape paths with point foci', () => {
+    for (const fillToRect of [undefined, { l: .5, t: .5, r: .5, b: .5 }, { l: 1, t: 1, r: 0, b: 0 }]) {
+      const [rect, shape] = (['rect', 'shape'] as const).map((path) => {
+        const { ctx } = canvas();
+        ctx.fillStyle = resolveFill({ ...fill, path, fillToRect }, ctx, 0, 0, 240, 120, 0, undefined, undefined,
+          (c, x, y, w, h) => c.rect(x, y, w, h)) as CanvasPattern;
+        ctx.fillRect(0, 0, 240, 120);
+        return Buffer.from(ctx.getImageData(0, 0, 240, 120).data);
+      });
+      expect(rect.equals(shape)).toBe(true);
+    }
   });
 
   it('follows star-shaped outlines with a focus fan in path order', () => {
@@ -695,6 +722,21 @@ describe.skipIf(!skia)('DrawingML path-gradient pixels', () => {
         expect(work).toEqual({ ...before, surfaces: before.surfaces + 2 });
       }
     } finally { vi.unstubAllGlobals(); vi.restoreAllMocks(); }
+  });
+
+  it('continues a linear gradient line in its arrowhead', () => {
+    const { ctx } = canvas(240, 120);
+    paintDrawingMLShape(ctx, {
+      rect: { x: 20, y: 60, w: 200, h: 0 }, geometry: { kind: 'preset', name: 'line', adjustments: [] }, fill: null,
+      stroke: {
+        color: 'FF0000', width: 10, tailEnd: { type: 'triangle', w: 'med', len: 'med' },
+        fill: { fillType: 'gradient', gradType: 'linear', angle: 0,
+          stops: [{ position: 0, color: '000000' }, { position: .5, color: '808080' }, { position: 1, color: 'FFFFFF' }] },
+      }, transform: { rotationDeg: 0, flipH: false, flipV: false },
+    }, 1);
+    // 5 px before the tip, and in the line at a quarter.
+    expect(Math.abs(pixel(ctx, 215, 60)[0] - 249)).toBeLessThanOrEqual(3);
+    expect(Math.abs(pixel(ctx, 70, 60)[0] - 64)).toBeLessThanOrEqual(3);
   });
 
   it('covers affine strokes and large line decorations from their painted geometry', () => {

@@ -6,48 +6,6 @@ import {
 } from '@silurus/ooxml-core';
 import { emuToPx, hexToRgba } from './context.js';
 
-/** Places and weights of {@link powerPointRamp}: a normal distribution's
- * cumulative weight (mean 0.5, deviation 0.25) over [0, 1]. The places close to
- * the ends keep a ramp from black within 1/255 of the curve. */
-const RAMP: readonly (readonly [number, number])[] = [
-  [0, 0], [1 / 256, 0.0009], [1 / 64, 0.0038], [1 / 32, 0.008], [1 / 12, 0.0262], [1 / 6, 0.0717], [1 / 4, 0.1424],
-  [1 / 3, 0.2407], [5 / 12, 0.3632], [1 / 2, 0.5],
-];
-const ramps = new WeakMap<Fill, Fill>();
-
-/**
- * PowerPoint does not blend a linear gradient of exactly two opaque stops at
- * 0 % and 100 % (ECMA-376 §20.1.8.33) evenly: its PDF exports sample a normal
- * cumulative weight applied at gamma 2.2 (within 0.82/255 over 410 exported
- * functions, #1599). Every other stop list is exported as linear segments and
- * is returned unchanged, as are path gradients and stops with alpha. Canvas
- * interpolates linearly, so the curve is given as more stops. Kept here:
- * Word and Excel are not measured.
- */
-function powerPointRamp(fill: Fill | null): Fill | null {
-  if (fill?.fillType !== 'gradient' || fill.gradType !== 'linear' || fill.stops.length !== 2) return fill;
-  const [from, to] = fill.stops;
-  if (from.position !== 0 || to.position !== 1 || from.color.length !== 6 || to.color.length !== 6) return fill;
-  let ramp = ramps.get(fill);
-  if (!ramp) {
-    const light = (color: string) => [0, 2, 4].map((at) => (parseInt(color.slice(at, at + 2), 16) / 255) ** 2.2);
-    const a = light(from.color);
-    const b = light(to.color);
-    const stop = (position: number, weight: number) => ({
-      position,
-      color: a.map((value, i) => Math.round(255 * (value + (b[i] - value) * weight) ** (1 / 2.2))
-        .toString(16).padStart(2, '0')).join(''),
-    });
-    ramp = {
-      ...fill,
-      stops: [...RAMP.map(([place, weight]) => stop(place, weight)),
-        ...RAMP.slice(0, -1).reverse().map(([place, weight]) => stop(1 - place, 1 - weight))],
-    };
-    ramps.set(fill, ramp);
-  }
-  return ramp;
-}
-
 /** Context-aware fill resolver that creates a CanvasGradient for gradient
  * fills and a CanvasPattern for preset pattern fills. */
 export function resolveShapeFill(
@@ -59,7 +17,26 @@ export function resolveShapeFill(
   outline?: import('@silurus/ooxml-core').FillOutline,
   paintBounds?: { x: number; y: number; w: number; h: number },
 ): string | CanvasGradient | CanvasPattern | null {
-  return resolveFillCore(powerPointRamp(fill), ctx, x, y, w, h, shapeRotationDeg, patternPtToUserUnits, undefined, outline, paintBounds);
+  return resolveFillCore(fill, ctx, x, y, w, h, shapeRotationDeg, patternPtToUserUnits, undefined, outline, paintBounds);
+}
+
+/**
+ * The box a linear gradient line spans: PowerPoint's PDF exports run it over
+ * the stroked outline (rectangles, ellipses, lines and bent connectors at 0°,
+ * 45° and 90°), half the line width past the geometry. A horizontal or
+ * vertical line ends flat, so it grows across itself only. Path shades keep
+ * the geometry's box.
+ */
+export function strokeFrame(
+  stroke: Stroke, box: { x: number; y: number; w: number; h: number }, scale: number,
+): { x: number; y: number; w: number; h: number } {
+  if (stroke.fill?.fillType !== 'gradient' || stroke.fill.gradType !== 'linear') return box;
+  const half = emuToPx(stroke.width, scale) / 2;
+  // The parser gives a connector without height 1 EMU.
+  const flat = emuToPx(1, scale);
+  const dx = box.w <= flat || box.h > flat ? half : 0;
+  const dy = box.h <= flat || box.w > flat ? half : 0;
+  return { x: box.x - dx, y: box.y - dy, w: box.w + 2 * dx, h: box.h + 2 * dy };
 }
 
 /**
@@ -149,14 +126,17 @@ export function drawCompoundLine(
 
   // 2. Paint each sub-line.
   ctx.globalCompositeOperation = 'source-over';
+  const frame = strokeFrame(stroke, {
+    x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), w: Math.abs(dx), h: Math.abs(dy),
+  }, scale);
   const strokePaint = stroke.fill
     ? resolveShapeFill(
         stroke.fill,
         ctx,
-        Math.min(start.x, end.x),
-        Math.min(start.y, end.y),
-        Math.max(1, Math.abs(end.x - start.x)),
-        Math.max(1, Math.abs(end.y - start.y)),
+        frame.x,
+        frame.y,
+        Math.max(1, frame.w),
+        Math.max(1, frame.h),
         shapeRotationDeg,
         scale * PT_TO_EMU,
       )
@@ -193,13 +173,14 @@ export function applyStroke(
   // `scale` is EMU → px factor (canvasWidthPx / slideWidthEMU).
   applyStrokeCore(ctx, stroke, scale);
   if (stroke?.fill && bounds) {
+    const frame = strokeFrame(stroke, bounds, scale);
     const paint = resolveShapeFill(
       stroke.fill,
       ctx,
-      bounds.x,
-      bounds.y,
-      bounds.w,
-      bounds.h,
+      frame.x,
+      frame.y,
+      frame.w,
+      frame.h,
       shapeRotationDeg,
       scale * PT_TO_EMU,
       undefined, currentStrokeBounds(ctx),

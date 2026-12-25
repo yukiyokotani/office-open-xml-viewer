@@ -424,6 +424,17 @@ function bandRowSpans(corners: Point[], y: number): Array<[number, number]> {
   return spans;
 }
 
+/** Whether the outline is the box itself: one polygon with only its corners. */
+function isBox(polygons: readonly Point[][], box: ShadeBox): boolean {
+  const near = (value: number, edge: number, size: number) => Math.abs(value - edge) <= size * 1e-6;
+  const corners = new Set<number>();
+  return polygons.length === 1 && polygons[0].every(([x, y]) => {
+    const right = near(x, box.x + box.w, box.w); const bottom = near(y, box.y + box.h, box.h);
+    corners.add((right ? 1 : 0) + (bottom ? 2 : 0));
+    return (right || near(x, box.x, box.w)) && (bottom || near(y, box.y, box.h));
+  }) && corners.size === 4;
+}
+
 /**
  * Untiled path shade for `path="rect"` and `path="shape"` (ECMA-376 §20.1.8.46).
  *
@@ -441,7 +452,7 @@ function bandRowSpans(corners: Point[], y: number): Array<[number, number]> {
  * For degenerate point foci, measured export bands paint in path order,
  * later bands winning. For area foci the complete inscribed copy is painted
  * last: point-focus export order cannot override the center-shade contract.
- * Rect point foci and one-axis segment foci retain native paint (see the
+ * Rect point foci (except on a plain box) and one-axis segment foci retain native paint (see the
  * support gate below). The center-kernel predicate applies to both path types
  * and is a library support boundary, not an Office brush classifier.
  * Unsupported outlines keep the previous path-specific native resolver;
@@ -464,18 +475,22 @@ export function resolvePathShade(
   // and corner foci on plus/star outlines and translucent ellipse controls.
   // ECMA-376 §20.1.8.31 specifies a point focus but does not settle the band
   // mapping for those hosts. Retain the previous native brush for ALL rect
-  // point foci rather than fitting individual outlines or stop colours.
+  // point foci rather than fitting individual outlines or stop colours, except
+  // where the outline is the shape box itself: there rect and shape paths are
+  // the same shade, and the PDF exports of PowerPoint, Word and Excel show the
+  // pyramid for centred and corner foci.
   // A one-axis segment has a singular affine image: collinear bands can
   // compete at its collapsed contour. The area evidence does not establish
   // segment shading (rect/roundRect shape paths and plus/star rect paths).
   // Keep the previous midpoint brush for both segment orientations until
   // Office boundary evidence settles the mapping; no partial segment shader.
   const [fw, fh] = focus.size;
-  if ((fw === 0) !== (fh === 0) || (fill.path === 'rect' && fw === 0 && fh === 0)) return null;
+  if ((fw === 0) !== (fh === 0)) return null;
   if (![frame, shapeBox].every(box => [box.x, box.y, box.w, box.h].every(Number.isFinite)
     && box.w > 0 && box.h > 0)) return null;
   if (typeof ctx.getTransform !== 'function' || fill.stops.length === 0) return null;
   const outlinePolygons = outline ? flattenFillOutline(outline, ctx, shapeBox) : [];
+  if (fill.path === 'rect' && fw === 0 && fh === 0 && !isBox(outlinePolygons, shapeBox)) return null;
   const coverage = outlinePolygons.length > 0 ? outlinePolygons : [rectangle(shapeBox)];
   // Host topology constrains rect shades too: rect only changes the field,
   // not the evidence boundary. Non-kernel outlines (arrows, chevrons, holes,
