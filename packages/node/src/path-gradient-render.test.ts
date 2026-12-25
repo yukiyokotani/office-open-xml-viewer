@@ -19,6 +19,7 @@ const fill: GradientFill = {
   stops: [{ position: 0, color: '000000' }, { position: .5, color: '808080' },
     { position: 1, color: 'FFFFFF' }],
 };
+const twoColours = [{ position: 0, color: 'FF0000' }, { position: .5, color: '800080' }, { position: 1, color: '0000FF' }];
 const twoStop = [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }];
 
 /** Independent reference: triangle fan from the focus over the outline edges
@@ -314,6 +315,31 @@ describe.skipIf(!skia)('DrawingML path-gradient pixels', () => {
         worst = Math.max(worst, Math.abs(box[i] - solved[i]));
       }
       expect(worst, JSON.stringify([l, t])).toBeLessThanOrEqual(6);
+    }
+  });
+
+  it('leaves no line along the edge of a plain box', () => {
+    const paint = (box: [number, number, number, number], fillToRect: GradientFill['fillToRect'], turn: number) => {
+      const { ctx } = canvas(120, 120);
+      const [x, y, w, h] = box;
+      ctx.translate(x + w / 2, y + h / 2); ctx.rotate(turn * Math.PI / 180); ctx.translate(-x - w / 2, -y - h / 2);
+      ctx.fillStyle = resolveFill({ ...fill, stops: twoColours, fillToRect, rotWithShape: turn === 0 }, ctx,
+        ...box, turn, undefined, undefined, c => c.rect(...box)) as CanvasPattern;
+      ctx.fillRect(...box);
+      return (px: number, py: number) => pixel(ctx, px, py);
+    };
+    // A turned box whose shade stays upright: the edges of the shade cross it,
+    // with the last colour on both sides.
+    const turned = paint([30.4, 30.3, 60, 60], { l: .5, t: .5, r: .5, b: .5 }, 45);
+    for (let along = 50; along < 71; along++) for (const at of [29, 30, 31, 89, 90, 91]) {
+      expect(turned(at, along)[0], `${at},${along}`).toBeLessThanOrEqual(20);
+      expect(turned(along, at)[0], `${along},${at}`).toBeLessThanOrEqual(20);
+    }
+    // Focus on the top left corner: no last colour beside the first.
+    const corner = paint([10.4, 10.3, 100.3, 100.4], { l: 0, t: 0, r: 1, b: 1 }, 0);
+    for (let along = 12; along < 108; along++) {
+      expect(Math.abs(corner(11, along)[2] - corner(13, along)[2]), `y ${along}`).toBeLessThanOrEqual(12);
+      expect(Math.abs(corner(along, 11)[2] - corner(along, 13)[2]), `x ${along}`).toBeLessThanOrEqual(12);
     }
   });
 

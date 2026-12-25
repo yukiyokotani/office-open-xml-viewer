@@ -427,7 +427,9 @@ function bandRowSpans(corners: Point[], y: number): Array<[number, number]> {
 /** The shade of a plain box toward a point inside it, without solving pixels:
  * one linear gradient each way, last stop at both edges and first stop at the
  * focus; the horizontal one paints the triangles on the left and right edge.
- * Both have the same colour where the triangles meet, so no seam shows. */
+ * Both have the same colour where the triangles meet, so no seam shows. The
+ * first runs a pixel past the box and the triangles two, so that no antialiased
+ * clip lies on the edge or shows the first one; the rest is the last stop. */
 function paintPyramid(
   target: CanvasRenderingContext2D, stops: readonly GradientStop[], boxToTarget: Matrix,
   ox: number, oy: number, width: number, height: number,
@@ -437,24 +439,34 @@ function paintPyramid(
     const out = target.createLinearGradient(0, 0, x1, y1);
     const add = (stop: GradientStop, end: 0 | 1) => out.addColorStop(
       Math.min(1, Math.max(0, at + (end - at) * Math.min(1, Math.max(0, stop.position)))), css(stop));
-    [...stops].reverse().forEach(stop => add(stop, 0));
-    stops.forEach(stop => add(stop, 1));
+    // A focus on an edge leaves no room for one half: the first stop goes on.
+    if (at > 0) [...stops].reverse().forEach(stop => add(stop, 0));
+    if (at < 1) stops.forEach(stop => add(stop, 1));
     return out;
   };
   target.fillStyle = css(stops[stops.length - 1]);
   target.fillRect(0, 0, width, height);
   target.globalCompositeOperation = 'copy';
   target.setTransform(...boxToTarget);
-  for (const across of [false, true]) {
-    target.save();
-    target.beginPath();
-    if (across) for (const x of [0, 1]) { target.moveTo(x, 0); target.lineTo(ox, oy); target.lineTo(x, 1); target.closePath(); }
-    else target.rect(0, 0, 1, 1);
-    target.clip();
-    target.fillStyle = across ? gradient(ox, 1, 0) : gradient(oy, 0, 1);
-    target.fillRect(0, 0, 1, 1);
-    target.restore();
+  const px = 1 / Math.hypot(boxToTarget[0], boxToTarget[1]); const py = 1 / Math.hypot(boxToTarget[2], boxToTarget[3]);
+  target.save();
+  target.beginPath();
+  target.rect(-px, -py, 1 + 2 * px, 1 + 2 * py);
+  target.clip();
+  target.fillStyle = gradient(oy, 0, 1);
+  target.fillRect(-px, -py, 1 + 2 * px, 1 + 2 * py);
+  target.restore();
+  target.beginPath();
+  for (const edge of [0, 1]) {
+    if (edge === ox) continue;
+    const reach = 1 + 2 * px / Math.abs(edge - ox); const x = ox + (edge - ox) * reach;
+    const top = oy > 0 ? oy : -py; const bottom = oy < 1 ? oy : 1 + py;
+    target.moveTo(ox, top); target.lineTo(x, oy > 0 ? oy - oy * reach : top);
+    target.lineTo(x, oy < 1 ? oy + (1 - oy) * reach : bottom); target.lineTo(ox, bottom); target.closePath();
   }
+  target.clip();
+  target.fillStyle = gradient(ox, 1, 0);
+  target.fillRect(-1, -1, 3, 3);
 }
 
 /** Whether the outline is the box itself: one polygon with only its corners. */
