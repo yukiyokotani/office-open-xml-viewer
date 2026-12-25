@@ -16,10 +16,17 @@ export const NOTE_REFRESH_PREFIX_WORK_MULTIPLIER = 4;
  * destination refresh), two uses (admission / retained placement) and two
  * convergence states (discovery / confirmation): 2 * 2 * 2 * 4 = 32.
  * These eight equivalent source sweeps are finite operational allowances,
- * not a claim that every input needs only two field passes: further passes,
- * reserve trials and replay compete for the same pool. Exhaustion preserves
+ * not a claim that every input needs only two field passes: further field
+ * passes, reserve trials and replay compete for the same pool. Exhaustion preserves
  * the original rejection. Each note has its own allowance; unrelated source
- * buys no work. */
+ * buys no work.
+ *
+ * The allowance is for one pagination of the body. Page anchors, column
+ * balance and header reserves settle by paginating the body again, and each of
+ * those passes places every recovered note anew. A pass that opens with
+ * recovered notes therefore adds one allowance to the pool (openBodyPass). Their number is
+ * limited where they are started (anchorPassAllowance and the other pass
+ * limits), so the total work stays finite. */
 export const NOTE_RECOVERY_WORK_MULTIPLIER = 8 * NOTE_REFRESH_PREFIX_WORK_MULTIPLIER;
 
 /** Internal control transfer, raised only at an established note-capacity
@@ -39,6 +46,7 @@ export class NoteOverflowRecoveryRequired extends Error {
 export class NoteOverflowPolicy {
   private readonly permitted = new Map<string, Error>();
   private readonly work = new Map<string, number>();
+  private bodyPasses = 1;
   private readonly sourceSizes = new Map<string, number>();
   private readonly retainedSizes = new WeakMap<object, number>();
   private readonly sourceTraversalSizes = new WeakMap<object, number>();
@@ -68,6 +76,10 @@ export class NoteOverflowPolicy {
       views.set(key, view);
     }
     return view;
+  }
+  /** Called where a pagination of the whole body starts. */
+  openBodyPass(): void {
+    if (this.permitted.size > 0) this.bodyPasses += 1;
   }
   /** How many note permissions have been granted; permissions only grow. */
   get permissionCount(): number { return this.permitted.size; }
@@ -107,7 +119,7 @@ export class NoteOverflowPolicy {
     const spent = this.work.get(key) ?? 0;
     // Even if a later oversized group exhausts its allowance, v0.89 would
     // already have stopped at the execution's first rejected group.
-    if (units > NOTE_RECOVERY_WORK_MULTIPLIER * (sourceUnits + 1) - spent) {
+    if (units > this.bodyPasses * NOTE_RECOVERY_WORK_MULTIPLIER * (sourceUnits + 1) - spent) {
       throw this.originalFailure ?? failure;
     }
     this.work.set(key, spent + units);

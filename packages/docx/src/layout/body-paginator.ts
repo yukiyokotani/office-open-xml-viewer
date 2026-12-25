@@ -1617,6 +1617,7 @@ function* paginateBodyPassSteps(
     ...(bodiesWithoutFloatMoves.has(input) ? { withoutFloatMoves: true } : {}),
   }, services, options);
   const notePolicy = noteOverflowPolicyOf(services);
+  notePolicy?.openBodyPass();
   // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT in the reserve-free first pass:
   // whether the stories of the page the flow is on (the last one opened,
   // previousPageContext) narrow its body interval, measured as an opening
