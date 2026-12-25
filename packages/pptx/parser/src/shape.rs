@@ -4447,7 +4447,8 @@ mod style_ref_tests {
         let fill = serde_json::to_value(cell.fill.unwrap()).unwrap();
         assert_eq!(fill["fillType"], "image");
         assert_eq!(fill["imagePath"], "ppt/media/cell.png");
-        assert_eq!(fill["dpi"], 300);
+        // Office sizes the tile by the picture's own resolution.
+        assert!(fill.get("dpi").is_none());
         assert_eq!(fill["srcRect"]["l"], 0.25);
         assert_eq!(fill["tile"]["tx"], 12700);
         assert_eq!(fill["tile"]["sx"], 0.5);

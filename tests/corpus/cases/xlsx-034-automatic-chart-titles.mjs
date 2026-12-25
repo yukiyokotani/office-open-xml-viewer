@@ -68,18 +68,18 @@ const ONE = [SERIES_NAME];
 const COLUMNS = [
   { caption: 'Title without text, two series: "Chart Title"', head: EMPTY_TITLE + FLAG0, names: ONE.concat('Weeks') },
   { caption: 'Title without text, one series without a name', head: EMPTY_TITLE + FLAG0, names: [null] },
-  { caption: 'Blank title, one named series', head: BLANK_TITLE + FLAG0, names: ONE },
-  { caption: 'No title, flag 0: series name, 18 pt bold', head: FLAG0, names: ONE, sized: false },
-  { caption: 'No title, flag 0, chart text of 8 pt', head: FLAG0, names: ONE },
+  { caption: 'Blank title, one named series: room, no text', head: BLANK_TITLE + FLAG0, names: ONE },
+  { caption: 'No title, flag 0: series name, 10 pt bold', head: FLAG0, names: ONE, sized: false },
+  { caption: 'No title, flag 0, chart text of 8 pt: 9.6 pt bold', head: FLAG0, names: ONE },
   { caption: 'No title and no flag: no title', head: '', names: ONE, sized: false },
 ];
 const PIES_AND_STYLE = [
-  { caption: 'Pie of two series, no title, flag 0', head: FLAG0, names: ONE.concat('Weeks'), group: 'pie' },
-  { caption: 'Pie of two series, title without text', head: EMPTY_TITLE + FLAG0, names: ONE.concat('Weeks'), group: 'pie' },
-  { caption: 'Doughnut of two series, no title, flag 0', head: FLAG0, names: ONE.concat('Weeks'), group: 'doughnut' },
-  { caption: 'No title, flag 0, style: italic on cyan', head: FLAG0, names: ONE, sized: false, linkedStyle: true },
+  { caption: 'Pie of two series, no title, flag 0: first name', head: FLAG0, names: ONE.concat('Weeks'), group: 'pie' },
+  { caption: 'Pie of two series, title without text: first name', head: EMPTY_TITLE + FLAG0, names: ONE.concat('Weeks'), group: 'pie' },
+  { caption: 'Doughnut of two series, no title, flag 0: none', head: FLAG0, names: ONE.concat('Weeks'), group: 'doughnut' },
+  { caption: 'No title, flag 0: linked style not applied', head: FLAG0, names: ONE, sized: false, linkedStyle: true },
 ];
-// Belongs to a title element, which the last chart does not have.
+// Italic on cyan. Belongs to a title element, which the last chart does not have.
 const STYLE_TITLE = '<cs:title><cs:lnRef idx="0"/><cs:fillRef idx="0"/><cs:effectRef idx="0"/><cs:fontRef idx="minor"><a:schemeClr val="tx1"/></cs:fontRef>'
   + `<cs:spPr>${fill(COLOR.accent)}</cs:spPr><cs:defRPr sz="1200" b="0" i="1"/></cs:title>`;
 const classicText = (tag, sz, color = '') => `<c:${tag}><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr${sz ? ` sz="${sz * 100}"` : ''}>`
@@ -174,8 +174,8 @@ export default {
 
     let chart = 0;
     [
-      ['Classic charts', 'Verify: the first, fourth and sixth chart have the title that the caption names.', COLUMNS],
-      ['Pies and style', 'Verify: each chart is complete; its title is the one that Excel gives it.', PIES_AND_STYLE],
+      ['Classic charts', 'Verify: each chart has the title that its caption names, and nothing else above the plot.', COLUMNS],
+      ['Pies and style', 'Verify: each chart has the title that its caption names; no title is italic or on cyan.', PIES_AND_STYLE],
     ].forEach(([name, verify, charts], k) => {
       const n = EX.length + 1 + k;
       const api = added(n, name, name, verify, CLASSIC_COLS);

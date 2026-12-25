@@ -2,20 +2,21 @@ import { COLOR, OUTLINED_INSET, PPTX } from '../lib/grid.mjs';
 import { png } from '../lib/png.mjs';
 import { field, header, line, paragraph, pptxPackage, solid, xfrm } from '../lib/pptx.mjs';
 
-// The size of a picture tile (ECMA-376 §20.1.8.14, §20.1.8.58): its pixels at
-// a:blipFill@dpi, or, where that is absent or zero, at the resolution the
-// picture itself states. One picture of one inch at 72 DPI, 72 × 72 px with a
-// cyan rule on its left and top edges, is stored four times and differs only
-// in the resolution its header states.
+// The size of a picture tile (ECMA-376 §20.1.8.58): its pixels at the
+// resolution the picture itself states. Office does not support a:blipFill@dpi
+// ([MS-OI29500] §21.3.2.2(a)), so the attribute changes nothing. One picture
+// of one inch at 72 DPI, 72 × 72 px with a cyan rule on its left and top
+// edges, is stored four times and differs only in the resolution its header
+// states. None is above 150 DPI: PowerPoint's PDF export reduces such pictures.
 const PX = 72;
 const RULE = 2;
-const PICTURES = [72, 150, 300, undefined].map((dpi, i) => ({
+const PICTURES = [72, 120, 150, undefined].map((dpi, i) => ({
   dpi,
   path: `image${i + 1}.png`,
   rId: `rId${i + 2}`,
   bytes: png(PX, PX, [COLOR.paper, COLOR.accent], [[0, 0, RULE, PX, 1], [0, 0, PX, RULE, 1]], dpi),
 }));
-const [AT_72, , AT_300, UNSTATED] = PICTURES;
+const [AT_72, AT_120, , UNSTATED] = PICTURES;
 const STATED = 150;
 const rel = (picture, rId = picture.rId) => [rId, 'image', `../media/${picture.path}`];
 
@@ -25,8 +26,8 @@ const tiled = (rId, dpi) => `<a:blipFill${dpi === undefined ? '' : ` dpi="${dpi}
 const labels = (picture, dpi) => [
   picture.dpi ? `Picture: ${picture.dpi} DPI` : 'Picture: none stated',
   dpi === undefined ? 'a:blipFill without dpi' : `a:blipFill dpi="${dpi}"`,
-  // The unstated resolution is 96 DPI.
-  `Period: ${PX * 72 / (dpi || picture.dpi || 96)} pt`,
+  // A picture that states no resolution is taken at 96 DPI.
+  `Period: ${PX * 72 / (picture.dpi ?? 96)} pt`,
 ];
 
 const card = (id, box, fill, texts) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${texts[0].replace(': ', ' ')}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`
@@ -62,8 +63,8 @@ export default {
       id: 'pptx-031',
       title: 'Tile resolution',
       verify: [
-        `Verify: the cyan rules repeat at the period each field names. One ${PX} × ${PX} px picture, stored with four resolutions: without`,
-        `dpi (row 2) or with dpi="0" (row 3) its own resolution sets the period; with dpi="${STATED}" (row 4) all four are alike.`,
+        `Verify: the cyan rules repeat at the period each field names. One picture, ${PX} px square, is stored with four resolutions;`,
+        `its own sets the period, so rows 2 (a:blipFill without dpi), 3 (dpi="0") and 4 (dpi="${STATED}") look the same.`,
       ],
     }),
     ...[undefined, 0, STATED].flatMap((dpi, r) => PICTURES.map((picture, c) => (
@@ -72,6 +73,6 @@ export default {
     parts: Object.fromEntries(PICTURES.map((picture) => [`ppt/media/${picture.path}`, picture.bytes])),
     rels: PICTURES.map((picture) => rel(picture)),
     defaults: { png: 'image/png' },
-    slides: [background(2, AT_72), background(3, AT_300, 0), background(4, UNSTATED, STATED)],
+    slides: [background(2, AT_72), background(3, AT_120, 0), background(4, UNSTATED, STATED)],
   }),
 };

@@ -9,10 +9,11 @@ import { XML_DECL } from '../lib/xml.mjs';
 //      The cell margins and indents differ from case to case, so the place
 //      tells which of them counts.
 //   B. Empty paragraphs beside a positioned table, in a gap at its left. The
-//      table is four lines tall, the marks three. Marks beside the table leave
-//      the text right under it, marks below it three lines further down.
-//   C. Rows at the foot of a page, with and without w:tblHeader. The four-line
-//      header row tells widow control from a row that never breaks.
+//      table is four lines tall, the marks three. Marks beside the table let
+//      the text start in the gap beside its last line, marks below it put the
+//      text three lines under it.
+//   C. Rows at the foot of a page, with and without w:tblHeader. Four lines
+//      tell a header row that never breaks from one with widow control.
 const { GUTTER, LINE, LINES, LIVE_W, colStart, lineTop, rowLine, span } = DOCX;
 const HALF = Math.floor(GUTTER / 2);
 const SETTINGS = `${XML_DECL}<w:settings ${W}><w:compat>`
@@ -50,7 +51,7 @@ const placed = [
 ].map(({ text, flow, spec, x, margin, ind }, index, all) => {
   const pos = flow ? '' : `w:vertAnchor="margin" w:horzAnchor="margin" ${spec ? `w:tblpXSpec="${spec}"` : `w:tblpX="${x}"`} w:tblpY="${lineTop(FIRST + index * STEP)}"`;
   const xml = table({ pos, width: span(1, 1), ind, margin, rows: [{ trPr: EXACT, lines: ['Cell text'] }] });
-  if (flow) return xml + small(text, `<w:spacing w:after="${(STEP - 2) * LINE}"/>`);
+  if (flow) return xml + small(text, `<w:spacing w:after="${(STEP - 2) * LINE}"/><w:ind w:left="${colStart(3)}"/>`);
   const before = all[index - 1].flow ? 0 : STEP - 1;
   const side = spec === 'right' || spec === 'center' ? '' : `<w:ind w:left="${colStart(3)}"/>`;
   return xml + small(text, `<w:spacing w:before="${before * LINE}"/>${side}`);
@@ -101,8 +102,8 @@ export default {
       title: 'Tables in mode 14',
       verify: [
         'Verify: A cell text at the margin in 2 to 6; B the',
-        'text right under the table in 1 and 2; C a line alone',
-        'at the foot or top of a page, not in header rows.',
+        'text beside the table in 1 to 3; C a line alone at',
+        'the foot or top of a page, not in header rows.',
       ],
     }),
     caption('A. Where positioned tables stand', { at: rowLine(2) }),
