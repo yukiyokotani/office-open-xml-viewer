@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import type { ChartModel, ChartSeries } from '../types/chart';
+import { buildSunburstTree, layoutSunburstAngles } from './chart-ex-hierarchy.js';
+import { renderChartExChart } from './chart-ex-renderer.js';
+import { renderChart as renderChartCore } from './renderer.js';
+
+interface Text { text: string; font: string; x: number; y: number }
+interface Rect { x: number; y: number; w: number; h: number }
+
+function record() {
+  const texts: Text[] = [];
+  const rects: Rect[] = [];
+  const paths: Array<{ closed: boolean; points: number }> = [];
+  let points = 0;
+  const state: Record<string, unknown> = { font: '10px sans-serif', fillStyle: '#000', strokeStyle: '#000' };
+  const ctx = new Proxy(state, {
+    get(_t, prop: string) {
+      if (prop in state) return state[prop];
+      switch (prop) {
+        case 'measureText': return (t: string) => ({ width: String(t).length * 6 });
+        case 'beginPath': return () => { points = 0; };
+        case 'moveTo': case 'lineTo': return () => { points++; };
+        case 'closePath': return () => { paths.push({ closed: true, points }); };
+        case 'fillText': return (text: string, x: number, y: number) => {
+          texts.push({ text, font: String(state.font), x, y });
+        };
+        case 'fillRect': return (x: number, y: number, w: number, h: number) => { rects.push({ x, y, w, h }); };
+        case 'createLinearGradient': return () => ({ addColorStop() {} });
+        default: return () => undefined;
+      }
+    },
+    set(_t, prop: string, value) { state[prop] = value; return true; },
+  }) as unknown as CanvasRenderingContext2D;
+  return { ctx, texts, rects, paths };
+}
+
+const series = (over: Partial<ChartSeries>): ChartSeries => ({ name: 'S', color: null, values: [], ...over });
+
+function model(over: Partial<ChartModel>): ChartModel {
+  return {
+    chartType: 'scatter', title: null, categories: [], series: [], showDataLabels: false,
+    valMin: null, valMax: null, catAxisTitle: null, valAxisTitle: null,
+    catAxisHidden: false, valAxisHidden: false, catAxisLineHidden: false, valAxisLineHidden: false,
+    plotAreaBg: null, chartBg: null, showLegend: false, legendPos: 'b', catAxisCrossBetween: 'between',
+    valAxisMajorTickMark: 'out', catAxisMajorTickMark: 'out', titleFontSizeHpt: null, titleFontColor: null,
+    titleFontFace: null, catAxisFontSizeHpt: null, valAxisFontSizeHpt: null, dataLabelFontSizeHpt: null,
+    subtotalIndices: [], ...over,
+  };
+}
+
+const renderChart = (ctx: CanvasRenderingContext2D, chart: ChartModel, rect: typeof RECT, ptToPx: number) =>
+  renderChartCore(ctx, chart, rect, ptToPx, 0, undefined, undefined, undefined, { render: renderChartExChart });
+
+const RECT = { x: 0, y: 0, w: 640, h: 360 };
+
+describe('sunburst order', () => {
+  it('starts with the largest sibling at every level and keeps equal ones in source order', () => {
+    const root = buildSunburstTree([
+      { path: ['A', 'a1'], size: 1 }, { path: ['A', 'a2'], size: 2 },
+      { path: ['B', 'b1'], size: 4 }, { path: ['B', 'b2'], size: 4 },
+    ]);
+    root.a0 = 0;
+    root.a1 = 11;
+    layoutSunburstAngles(root);
+    const [a, b] = root.children;
+    expect([a.label, b.label]).toEqual(['A', 'B']);
+    expect([b.a0, a.a0]).toEqual([0, 8]);
+    expect(b.children.map(child => child.a0)).toEqual([0, 4]);
+    expect(a.children.map(child => child.a0)).toEqual([10, 8]);
+  });
+});

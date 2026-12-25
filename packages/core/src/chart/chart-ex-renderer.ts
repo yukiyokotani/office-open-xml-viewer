@@ -1860,11 +1860,6 @@ function renderBoxWhiskerChart(
   );
 }
 
-/** Application-defined automatic ChartEx sunburst center-hole ratio observed
- * across the current desktop-Office vector corpus. It is intentionally local
- * to sunburst and never reused as a generic radial-chart default. */
-const SUNBURST_AUTOMATIC_HOLE_RATIO = 0.18;
-
 /**
  * Render a chartEx sunburst (MS 2014 chartex extension — no ECMA-376 section;
  * the structure is a `<cx:series layoutId="sunburst">` over a `<cx:strDim
@@ -1937,24 +1932,21 @@ function renderSunburstChart(
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
   const cx = px0 + pw / 2;
   const cy = py0 + ph / 2;
-  // Sunburst outer radius (46 % of the plot): library policy, unmeasured (#764).
-  const outerR = Math.min(pw, ph) * 0.46;
+  // The circle fills the plot's shorter side (Excel and PowerPoint PDFs).
+  const outerR = Math.min(pw, ph) / 2;
 
   // Full circle from 12 o'clock (−90°), clockwise (canvas angles grow CW), each
-  // parent partitioning its range across its children in source (first-seen)
-  // order. This is the natural spec-consistent reading of the `<cx:lvl>` point
-  // order. The extension does not specify an alternative automatic reordering,
-  // so the renderer does not infer one from labels or values.
+  // parent partitioning its range across its children, the largest first.
   root.a0 = -Math.PI / 2;
   root.a1 = -Math.PI / 2 + Math.PI * 2;
   layoutSunburstAngles(root);
 
   const maxDepth = sunburstMaxDepth(root); // 0-based deepest ring index
   const ringCount = maxDepth + 1;
-  // Small center hole (Office draws a modest hole, ~18% of the outer radius);
-  // the remaining band is split evenly across the rings.
-  const innerR = outerR * SUNBURST_AUTOMATIC_HOLE_RATIO;
-  const ringBand = (outerR - innerR) / ringCount;
+  // The hole's radius is one ring width: 1/3 of the outer radius with two
+  // rings and 1/4 with three in Excel and PowerPoint PDFs.
+  const ringBand = outerR / (ringCount + 1);
+  const innerR = ringBand;
 
   const branchColor = (bi: number): string => {
     const hex = chartExDataPointFill(chart, bi, root.children.length, series?.chartexStyle);

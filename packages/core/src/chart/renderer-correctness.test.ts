@@ -25644,11 +25644,11 @@ describe('CH15 — chartEx sunburst', () => {
     { x: 0, y: 0, w: 640, h: 360 },
     { x: 0, y: 0, w: 360, h: 640 },
     { x: 0, y: 0, w: 900, h: 240 },
-  ])('keeps the Office-observed automatic hole ratio local to sunburst (%o)', (rect) => {
+  ])('fills the shorter side and gives the hole the width of a ring (%o)', (rect) => {
     const rec = ringRecordingCtx();
     renderChart(rec.ctx, sunburstModel(), rect, 1);
     const radii = rec.arcs.map(arc => arc.r).filter(radius => radius > 0);
-    expect(Math.min(...radii) / Math.max(...radii)).toBeCloseTo(0.18, 5);
+    expect(Math.min(...radii) / Math.max(...radii)).toBeCloseTo(1 / 4, 5);
   });
 
   it('draws three concentric rings (Branch / Stem / Leaf) with distinct radii', () => {
