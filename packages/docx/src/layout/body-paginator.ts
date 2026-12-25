@@ -4682,9 +4682,15 @@ function* paginateBodyPassSteps(
       // A text-anchored frame takes no flow space, so the next in-flow
       // paragraph collapses its spacing against the text before the frames
       // (WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH).
-      // WORD_AUTOMATIC_COLUMN_TOP_SPACING: the whole space after above counts,
-      // also what the column bottom cut from it.
-      const columnTopFoldPt = (): number => {
+      const sectionStart = input.sequence[entryIndex - 1];
+      const opensContinuousSection = sectionStart?.kind === 'begin-section'
+        && sectionStart.section.startType === 'continuous';
+      // WORD_AUTOMATIC_COLUMN_TOP_SPACING, WORD_STANDALONE_HARD_PAGE_BREAK_TOP_SPACING:
+      // the whole space after above counts, also what the region bottom cut.
+      // Word's rule: sources that keep the empty paragraph at a section end
+      // are not measured and keep the whole space before.
+      const regionTopFoldPt = (): number => {
+        if (compat.sectionEndKeepsEmptyParagraph) return 0;
         const gap = paragraphGapAdjustment(previousParagraph, block,
           previousAfterPt + (previousParagraph?.cutSpaceAfterPt ?? 0), block.spaceBeforePt, paragraphGapFoldOf(compat));
         return gap.suppressBefore ? block.spaceBeforePt : gap.overlap;
@@ -4724,6 +4730,7 @@ function* paginateBodyPassSteps(
               cursor.boundary === null
               && block.pageBreakBefore
               && compat.pageBreakBeforeSuppressesTopSpacing
+              && !opensContinuousSection
               && !state.flow.pageHasContent
             )
             || (
@@ -4732,8 +4739,9 @@ function* paginateBodyPassSteps(
               && !state.flow.pageHasContent
               && standaloneHardPageStartEntryIndex === entryIndex
             ),
-          ...(cursor.boundary === null && !block.textFrameMember && opensAutomaticColumn(entryIndex)
-            ? { foldedSpaceBeforePt: columnTopFoldPt() } : {}),
+          ...(cursor.boundary === null && !block.textFrameMember && (opensAutomaticColumn(entryIndex)
+            || (block.pageBreakBefore && !state.flow.pageHasContent))
+            ? { foldedSpaceBeforePt: regionTopFoldPt() } : {}),
           continuation: cursor,
         });
         let acquired = session.measureParagraph(acquisitionRequest);

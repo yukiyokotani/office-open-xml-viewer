@@ -287,4 +287,36 @@ describe('collapsed continuous-section spacer — Word section-mark collapse (sa
     expect(await opening(14, 10, 12) - top).toBeCloseTo(2, 1);
     expect(await opening(0, 14, 12) - top).toBeCloseTo(0, 1);
   });
+
+  // Windows Word controls: 0, 10 and 30pt after against 24pt before keep 24, 14
+  // and 0pt at the page top.
+  it.each([
+    ['a nextPage section', 14, true, 'nextPage', false, [24, 14, 0]],
+    ['a nextPage section', 15, true, 'nextPage', false, [24, 14, 0]],
+    ['pageBreakBefore in a continuous section', 14, true, 'continuous', true, [24, 14, 0]],
+    ['pageBreakBefore in a continuous section', 15, true, 'continuous', true, [24, 14, 0]],
+    ['pageBreakBefore alone', 14, false, 'continuous', true, [24, 14, 0]],
+    ['pageBreakBefore alone', 15, false, 'continuous', true, [0, 0, 0]],
+  ] as const)('keeps the unfolded space before at the page top of %s in mode %i', async (
+    _, mode, section, sectionStart, pageBreakBefore, expected,
+  ) => {
+    const top = async (after: number, before: number) => {
+      const doc = docOf([
+        para('A', 0, after) as unknown as BodyElement,
+        ...(section
+          ? [{ type: 'sectionBreak', kind: sectionStart, geom: MATCHING_SECTION_GEOMETRY } as unknown as BodyElement]
+          : []),
+        { ...para('B', before), pageBreakBefore } as unknown as BodyElement,
+      ]);
+      doc.section = { ...doc.section, sectionStart } as typeof doc.section;
+      Object.assign(doc, { settings: { compatibilityMode: mode } });
+      const { canvas, calls } = makeRecordingCanvas();
+      await renderDocumentToCanvas(doc, canvas, 1, { dpr: 1, width: 400 });
+      return calls.find((call) => call.text === 'B')!.y;
+    };
+    const plain = await top(0, 0);
+    for (const [index, after] of [0, 10, 30].entries()) {
+      expect(await top(after, 24) - plain).toBeCloseTo(expected[index]!, 1);
+    }
+  });
 });
