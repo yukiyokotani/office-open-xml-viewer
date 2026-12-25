@@ -381,6 +381,7 @@ export {
   dropCachedDerivedBitmapNamespace,
   getCachedBitmapByPath,
   getCachedDerivedBitmap,
+  getCachedPaintSurface,
   inspectCachedRasterSource,
   resolvedCachedBitmapVariantKey,
   peekCachedBitmapByPath,

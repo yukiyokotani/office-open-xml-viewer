@@ -994,6 +994,46 @@ export function getCachedDerivedBitmap(
   );
 }
 
+/**
+ * Synchronous {@link getCachedDerivedBitmap} for a surface that can only be
+ * composed while painting (its size follows from the paint's geometry). It
+ * uses what the ceilings leave free after the document's pictures: it evicts
+ * only other surfaces of its namespace, and is returned uncached when it does
+ * not fit.
+ */
+export function getCachedPaintSurface<T extends { readonly width: number; readonly height: number }>(
+  namespace: string,
+  cacheKey: string,
+  owner: DecodedBitmapCacheOwner,
+  create: () => T,
+): T {
+  const state = bitmapCacheFor(owner);
+  const prefix = `${DERIVED_CACHE_PREFIX}${namespace}:`;
+  const key = prefix + cacheKey;
+  const existing = state.entries.get(key);
+  if (existing?.bitmap) {
+    state.entries.delete(key);
+    state.entries.set(key, existing);
+    return existing.bitmap as unknown as T;
+  }
+  const surface = create();
+  const bitmap = surface as unknown as ImageBitmap;
+  const weight = bitmapWeight(bitmap);
+  const full = () => state.retainedBytes + weight > state.retainedLimit || state.entries.size >= IMAGE_BITMAP_CACHE_MAX;
+  if (weight > state.retainedLimit) return surface;
+  for (const [candidate, entry] of state.entries) {
+    if (!full()) break;
+    if (!candidate.startsWith(prefix)) continue;
+    state.entries.delete(candidate);
+    state.retainedBytes -= entry.weight;
+  }
+  if (full()) return surface;
+  const promise = Promise.resolve(bitmap);
+  state.entries.set(key, { promise, ownedPromise: promise, bitmap, weight });
+  state.retainedBytes += weight;
+  return surface;
+}
+
 /** Drop one derived-surface namespace without disturbing base blips or sibling
  * transformations. Used by format teardown methods retained for compatibility. */
 export function dropCachedDerivedBitmapNamespace(

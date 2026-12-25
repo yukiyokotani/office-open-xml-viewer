@@ -14,6 +14,7 @@ vi.mock('@silurus/ooxml-core', async (importOriginal) => {
     tintMathRaster: () => mocks.image };
 });
 
+import { tileNaturalSize } from './render/image-fill.js';
 import { paintPreparedShapeImageFill, prepareSlideMath, renderSlide } from './renderer.js';
 
 function recordingCanvas() {
@@ -354,43 +355,71 @@ describe('PPTX ordinary-shape image fills', () => {
     vi.unstubAllGlobals();
   });
 
-  it('draws a tile over whole pixels at its exact extent and bounds oversized cells', () => {
-    const allocations: Array<[number, number]> = [];
-    const patternScales: number[][] = [];
-    class ScratchCanvas {
-      constructor(width: number, height: number) { allocations.push([width, height]); }
-      getContext() { return recordingCanvas().ctx; }
-    }
-    vi.stubGlobal('OffscreenCanvas', ScratchCanvas);
-    const paint = (sx: number, intrinsicSize?: { width: number; height: number }) => {
+  describe('tile surfaces', () => {
+    const allocations: number[][] = [];
+    const paint = (
+      tile: Partial<import('@silurus/ooxml-core').TileInfo>, box = { x: 0, y: 0, w: 100, h: 100 },
+      prepared: Partial<import('./render/context.js').PreparedShapeFill> = {}, dpi?: number,
+    ) => {
+      allocations.length = 0;
+      vi.stubGlobal('OffscreenCanvas', class {
+        constructor(readonly width: number, readonly height: number) { allocations.push([width, height]); }
+        getContext() { return recordingCanvas().ctx; }
+      });
       const { ctx, calls } = recordingCanvas();
       ctx.createPattern = () => ({ setTransform() {} }) as unknown as CanvasPattern;
-      const painted = paintPreparedShapeImageFill(ctx, {
-        fillType: 'image', imagePath: 'ppt/media/boundary.png', mimeType: 'image/png',
-        dpi: 96,
-        tile: { algn: 'tl', tx: 0, ty: 0, sx, sy: 4096.1, flip: 'none' },
-      }, { image: mocks.image, intrinsicSize }, { x: 0, y: 0, w: 100, h: 100 }, 1 / 9525);
-      patternScales.push(calls.find(([name]) => name === 'scale')!.slice(1) as number[]);
-      return painted;
+      expect(paintPreparedShapeImageFill(ctx, {
+        fillType: 'image', imagePath: 'ppt/media/tile.png', mimeType: 'image/png', dpi,
+        tile: { algn: 'tl', tx: 0, ty: 0, sx: 1, sy: 1, flip: 'none', ...tile },
+      }, { image: mocks.image, ...prepared }, box, 1 / 9525)).toBe(true);
+      vi.unstubAllGlobals();
+      return calls.find(([name]) => name === 'scale')!.slice(1) as number[];
     };
 
-    expect(paint(2047.05)).toBe(true); // ceil(4094.1) × ceil(4096.1) fits the old budget
-    expect(allocations).toEqual([[4095, 4097]]);
-    expect(allocations[0][0] * patternScales[0][0]).toBeCloseTo(4094.1);
-    expect(allocations[0][1] * patternScales[0][1]).toBeCloseTo(4096.1);
-    expect(paint(2047.55)).toBe(true); // ceil(4095.1) × ceil(4096.1) crosses the old budget
-    expect(allocations).toHaveLength(2);
-    expect(allocations[1]).toEqual([2, 1]);
-    expect(allocations[1][0] * allocations[1][1]).toBeLessThanOrEqual(16_777_216);
-    expect(paint(1_000_000)).toBe(true);
-    expect(allocations[2]).toEqual([2, 1]);
-    expect(allocations[2][0] * patternScales[2][0]).toBeCloseTo(2_000_000);
-    expect(allocations[2][1] * patternScales[2][1]).toBeCloseTo(4096.1);
-    // A cropped/outset native source can itself cross the budget only after
-    // independent rounding: 4095.1×4096.1 would ceil to 4096×4097.
-    expect(paint(1, { width: 4095.1, height: 4096.1 })).toBe(true);
-    expect(allocations[3][0] * allocations[3][1]).toBeLessThanOrEqual(16_777_216);
-    vi.unstubAllGlobals();
+    it('draws a tile over whole pixels at its exact extent', () => {
+      const [scaleX, scaleY] = paint({ sx: 20.05, sy: 40.7 });
+      expect(allocations).toEqual([[41, 41]]);
+      expect([41 * scaleX, 41 * scaleY]).toEqual([expect.closeTo(40.1), expect.closeTo(40.7)]);
+    });
+
+    it('allocates only the part of a large tile in view', () => {
+      paint({ sx: 2000, sy: 3000 });
+      // One pixel on each side is what interpolation reads.
+      expect(allocations).toEqual([[102, 102]]);
+      paint({ sx: 1_000_000, sy: 20, algn: 'ctr' });
+      expect(allocations[0][0]).toBeLessThan(10);
+      expect(allocations[0][1]).toBe(20);
+      paint({ sx: 4000, sy: 8000 }, { x: 0, y: 0, w: 9000, h: 9000 });
+      expect(allocations[0][0] * allocations[0][1]).toBeLessThanOrEqual(16_777_216);
+    });
+
+    it('keeps a surface for the next paint of the same document', () => {
+      const image = { width: 2, height: 1 } as ImageBitmap;
+      const owner = {};
+      paint({ sx: 20 }, undefined, { image, owner });
+      expect(allocations).toHaveLength(1);
+      paint({ sx: 20 }, { x: 5, y: 5, w: 300, h: 200 }, { image, owner });
+      expect(allocations).toHaveLength(0);
+      paint({ sx: 20, flip: 'x' }, undefined, { image, owner });
+      expect(allocations).toHaveLength(1);
+      paint({ sx: 20 }, undefined, { image: { ...image }, owner });
+      expect(allocations).toHaveLength(1);
+    });
+
+    // §20.1.8.14; PowerPoint's PDF repeats a 75 DPI picture at 72 / 75 pt a pixel.
+    it('sizes a tile by blipFill@dpi, else by the DPI in the blip', async () => {
+      const png = new Uint8Array(100);
+      png.set(pngHeader(100, 100));
+      // pHYs: 9843 x 19685 pixels per metre, 250 x 500 DPI.
+      png.set([0, 0, 0, 9, 0x70, 0x48, 0x59, 0x73, 0, 0, 0x26, 0x73, 0, 0, 0x4c, 0xe5, 1], 33);
+      const natural = await tileNaturalSize({ imagePath: 'ppt/media/dpi.png', mimeType: 'image/png' },
+        async () => new Blob([png as BlobPart]));
+      // Fills of one picture share what was prepared, whatever their DPI.
+      for (const [dpi, width, height] of [[undefined, 39, 20], [0, 39, 20], [150, 64, 64]] as const) {
+        paint({}, undefined, { intrinsicSize: natural }, dpi);
+        expect(allocations).toEqual([[width, height]]);
+      }
+    });
   });
 
   it.each([false, true])('counter-rotates an image fill after clipping (flipped=%s)', (flipH) => {

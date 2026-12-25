@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { chartImageTileMetrics } from '../chart/image-fill.js';
 import type { ImageFill } from '../types/common.js';
-import { getCachedBitmapByPath } from './bitmap-image-by-path.js';
+import { getCachedPaintSurface, getCachedBitmapByPath, withBitmapCacheLease } from './bitmap-image-by-path.js';
 import { effectFillPixels } from './blip-fill.js';
 import { getCachedDuotoneBitmapByPath } from './duotone-bitmap-by-path.js';
 import type { OffscreenFactory } from './duotone.js';
@@ -62,4 +62,25 @@ it('samples the effects of a tile, and carries its DPI on, at the DPI in the bli
   expect(own.x).toBeGreaterThan(authored.x!);
   expect(own.y).toBe(authored.y);
   expect(own.tileW).toBeCloseTo(10, 2);
+});
+
+it('keeps paint surfaces in the room the pictures leave, never in their place', async () => {
+  stubDecode();
+  const owner = fetchPng();
+  await withBitmapCacheLease(owner, { decodedByteBudget: 4000 }, async () => {
+    const picture = await getCachedBitmapByPath('tile.png', 'image/png', owner); // 1600 bytes
+    const create = vi.fn(() => ({ width: 20, height: 20 }));
+    const get = (key: string, make = create) => getCachedPaintSurface('test', key, owner, make);
+    const a = get('a');
+    expect(get('a')).toBe(a);
+    expect(create).toHaveBeenCalledTimes(1);
+    get('b'); // evicts a, the older surface
+    get('b');
+    expect(create).toHaveBeenCalledTimes(2);
+    const large = vi.fn(() => ({ width: 30, height: 30 })); // 3600 bytes do not fit beside the picture
+    get('c', large);
+    get('c', large);
+    expect(large).toHaveBeenCalledTimes(2);
+    expect(await getCachedBitmapByPath('tile.png', 'image/png', owner)).toBe(picture);
+  });
 });

@@ -587,6 +587,8 @@ async function prepareBackground(
                 fill.srcRect,
                 naturalSize,
                 fill.dpi,
+                undefined,
+                fetchImage,
               );
             } else {
               // §20.1.8.56 stretch into the destination rect from the §20.1.8.30
@@ -2206,7 +2208,7 @@ async function renderSlideLeased(
           } else {
             image = await fallback();
           }
-          shapeFillImages.set(key, image ? { image, intrinsicSize } : null);
+          shapeFillImages.set(key, image ? { image, intrinsicSize, owner: fetchImage } : null);
         } catch (error) {
           if (isOptionalImageCodecUnavailableError(error, 'tiff')) {
             shapeFillImages.set(key, null);

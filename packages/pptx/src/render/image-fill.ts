@@ -5,7 +5,7 @@ import {
   imageEffectError, imageEffectOutsetPeriods, imageEffectFrame, stretchedSourceFrame,
   duotoneCacheKey, type BlipPixelEffects, drawImageCropped, sourceRasterTargetSize,
   OoxmlDecodedImageLimitError, MAX_IMAGE_EFFECT_PASSES, MAX_IMAGE_EFFECT_PIXEL_WORK, OoxmlError,
-  inspectCachedRasterSource,
+  inspectCachedRasterSource, getCachedPaintSurface,
   type SvgImageSource, type DecodedImageTargetPlan, type RasterBlobInspection,
 } from '@silurus/ooxml-core';
 import { emuToPx, type PreparedShapeFill } from './context.js';
@@ -164,13 +164,53 @@ export async function tileNaturalSize(
   return { width: metafileSize.widthPt * 96 / 72, height: metafileSize.heightPt * 96 / 72, frame: true };
 }
 
+const TILE_SURFACE_NAMESPACE = 'pptx-tiles';
+const surfacePatterns = new WeakMap<object, CanvasPattern>();
+const sourceIdentities = new WeakMap<object, number>();
+let nextSourceIdentity = 1;
+
+/** One axis of the surface a tile pattern repeats, in raster pixels of which
+ * every tile takes the same whole number: the whole cell, or only the part of
+ * the tiling in view when that is smaller. */
+interface TileGrid {
+  /** Raster pixels of one tile. */
+  readonly raster: number;
+  /** First raster pixel of the surface within the cell, and its extent. */
+  readonly start: number;
+  readonly size: number;
+  /** Slide position of the surface and slide px per raster pixel. */
+  readonly origin: number;
+  readonly scale: number;
+}
+
+function tileGrid(
+  tile: number, tilesPerCell: number, phase: number, viewStart: number, viewSize: number, limit = MAX_CANVAS_DIMENSION / tilesPerCell,
+): TileGrid {
+  // Each tile is drawn over whole pixels and the pattern transform restores
+  // its exact extent (§20.1.8.58). At its fractional extent it would cover its
+  // last row and column of pixels in part, which shows as a line at every
+  // repeat and fades a tile of less than a pixel. The margin absorbs the
+  // rounding error of a whole size, which then stays unresampled.
+  const raster = Math.max(1, Math.min(Math.floor(limit), Math.ceil(tile - 1e-3)));
+  // A tile below a pixel is a constant along that axis: any scale paints it, and
+  // the true one can be too small for the canvas to invert.
+  const scale = tile < 1 ? 1 : tile / raster;
+  const cell = raster * tilesPerCell;
+  // One raster pixel more on each side is what interpolation reads.
+  const first = Math.floor((viewStart - phase) / scale) - 1;
+  const size = Math.ceil((viewStart + viewSize - phase) / scale) + 1 - first;
+  if (!(size < cell)) return { raster, start: 0, size: cell, origin: phase, scale };
+  const start = first - Math.floor(first / cell) * cell;
+  return { raster, start, size, origin: phase + first * scale, scale };
+}
+
 /**
  * Paint a tiled blip background (ECMA-376 §20.1.8.58 CT_TileInfoProperties).
  *
  * The blip repeats at its native pixel size (interpreted at its authored DPI)
- * scaled by sx/sy and the slide `scale`. `flip` mirrors alternate tiles, which
- * we pre-compose into a 2×2 "super-tile" so a plain `repeat` pattern reproduces
- * the mirror cadence. `algn` registers the grid against a box corner/edge and
+ * scaled by sx/sy and the slide `scale`. The repeating cell is one tile; where
+ * `flip` mirrors alternate tiles it is the 2×2 block, so a plain `repeat`
+ * pattern reproduces the mirror cadence. `algn` registers the grid against a box corner/edge and
  * tx/ty add a further EMU offset. The whole pattern is phase-shifted via a
  * `DOMMatrix` translate on the pattern transform.
  *
@@ -179,7 +219,8 @@ export async function tileNaturalSize(
  * PowerPoint's PDF repeats a 128 px picture of 75 DPI every 122.88 pt), and a
  * picture that states none is taken at 96. `coverage` can extend beyond this
  * alignment box when the caller counter-rotates the brush; expanding coverage
- * must not shift the tile registration or phase.
+ * must not shift the tile registration or phase. With `owner`, the document's
+ * picture cache keeps the prepared cell for the next paint.
  */
 export function paintTiledBackground(
   ctx: CanvasRenderingContext2D,
@@ -192,6 +233,7 @@ export function paintTiledBackground(
   intrinsicSize?: TileNaturalSize,
   dpi?: number,
   coverage = { x: 0, y: 0, w: canvasW, h: canvasH },
+  owner?: object,
 ): boolean {
   // Native tile size in slide px: image px → EMU at its DPI → × sx/sy → × scale.
   // §20.1.8.55 applies before the fill mode: for tile mode the cropped source
@@ -223,89 +265,11 @@ export function paintTiledBackground(
   const flipX = tile.flip === 'x' || tile.flip === 'xy';
   const flipY = tile.flip === 'y' || tile.flip === 'xy';
 
-  // Build the repeating cell. Without flip it is one tile; with flip it is a
-  // 2×2 block whose neighbours are mirrored, so the seam between repeats is a
-  // mirror line (PowerPoint's tile-flip behaviour).
   const tilesX = flipX ? 2 : 1;
   const tilesY = flipY ? 2 : 1;
-  const cellW = tileW * tilesX;
-  const cellH = tileH * tilesY;
-  if (!Number.isFinite(cellW) || !Number.isFinite(cellH)) {
+  if (!Number.isFinite(tileW * tilesX) || !Number.isFinite(tileH * tilesY)) {
     throw new OoxmlError('unsupported-image-effect', 'Unrepresentable picture tile cell');
   }
-  // Each tile is drawn over whole pixels and the pattern transform restores
-  // its exact extent (§20.1.8.58). At its fractional extent it would cover its
-  // last row and column of pixels in part, which shows as a line at every
-  // repeat and fades a tile of less than a pixel. The margin absorbs the
-  // rounding error of a whole size, which then stays unresampled.
-  const wholePixels = (size: number) => Math.max(1, Math.ceil(size - 1e-3));
-  let rasterW = wholePixels(tileW);
-  let rasterH = wholePixels(tileH);
-  if (rasterW * tilesX > MAX_CANVAS_DIMENSION || rasterH * tilesY > MAX_CANVAS_DIMENSION
-    || rasterW * tilesX > Math.floor(MAX_CANVAS_AREA / (rasterH * tilesY))) {
-    // Raster size is resource policy, not a DrawingML geometry limit. Avoid
-    // upsampling small sources.
-    rasterW = Math.min(Math.floor(MAX_CANVAS_DIMENSION / tilesX), rasterW, Math.max(1, Math.ceil(source.width)));
-    rasterH = Math.min(Math.floor(MAX_CANVAS_DIMENSION / tilesY), rasterH, Math.max(1, Math.ceil(source.height)));
-    const area = rasterW * tilesX * rasterH * tilesY;
-    if (area > MAX_CANVAS_AREA) {
-      const reduction = Math.sqrt(MAX_CANVAS_AREA / area);
-      rasterW = Math.max(1, Math.floor(rasterW * reduction));
-      rasterH = Math.max(1, Math.floor(rasterH * reduction));
-    }
-  }
-  const scratchW = rasterW * tilesX;
-  const scratchH = rasterH * tilesY;
-  const aux = createAuxCanvas(scratchW, scratchH);
-  if (!aux) throw new OoxmlError('unsupported-image-effect', 'Picture tile surface unavailable');
-  const actx = aux.getContext('2d') as CanvasRenderingContext2D | null;
-  if (!actx) throw new OoxmlError('unsupported-image-effect', 'Picture tile surface unavailable');
-
-  const drawCell = (cx: number, cy: number, mx: boolean, my: boolean) => {
-    actx.save();
-    actx.translate(cx + (mx ? rasterW : 0), cy + (my ? rasterH : 0));
-    actx.scale(mx ? -1 : 1, my ? -1 : 1);
-    drawImageCropped(actx, bitmap, srcRect, 0, 0, rasterW, rasterH);
-    actx.restore();
-  };
-  // A CT_Blip effect outset (blur grow, glow, shadow) overlaps neighbouring
-  // tiles (§20.1.8.58 repeats the authored frame). The pattern cell is one
-  // period, so draw every neighbour whose outset reaches it, wrapped by whole
-  // cells; the period itself is unchanged.
-  const reach = imageEffectOutsetPeriods(bitmap, srcRect != null);
-  const padCellsX = Math.ceil(reach.x / tilesX);
-  const padCellsY = Math.ceil(reach.y / tilesY);
-  const wrapDraws = (2 * padCellsX + 1) * (2 * padCellsY + 1) * tilesX * tilesY;
-  if (!Number.isSafeInteger(wrapDraws) || wrapDraws > MAX_IMAGE_EFFECT_PASSES * MAX_IMAGE_EFFECT_PASSES) {
-    aux.width = 0;
-    throw new OoxmlDecodedImageLimitError('image-effect-work', MAX_IMAGE_EFFECT_PASSES * MAX_IMAGE_EFFECT_PASSES,
-      Number.isSafeInteger(wrapDraws) ? wrapDraws : Number.MAX_SAFE_INTEGER);
-  }
-  // Each wrapped draw can touch the whole scratch cell; charge that pixel work
-  // against the shared effect work ceiling before drawing (resource policy).
-  const wrapWork = wrapDraws > tilesX * tilesY ? wrapDraws * scratchW * scratchH : 0;
-  if (!Number.isSafeInteger(wrapWork) || wrapWork > MAX_IMAGE_EFFECT_PIXEL_WORK) {
-    aux.width = 0;
-    throw new OoxmlDecodedImageLimitError('image-effect-work', MAX_IMAGE_EFFECT_PIXEL_WORK,
-      Number.isSafeInteger(wrapWork) ? wrapWork : Number.MAX_SAFE_INTEGER);
-  }
-  // skia-canvas (Node) replays the cell's drawing at the pattern's scale, where
-  // the line between mirrored tiles can cross a pixel. Tiles that only touch
-  // add up there; painted over each other they would leave it translucent.
-  if (wrapDraws === tilesX * tilesY) actx.globalCompositeOperation = 'lighter';
-  for (let j = -padCellsY; j <= padCellsY; j++) {
-    for (let i = -padCellsX; i <= padCellsX; i++) {
-      const ox = i * scratchW, oy = j * scratchH;
-      // Top-left tile is always un-mirrored; mirror the X/Y neighbours.
-      drawCell(ox, oy, false, false);
-      if (flipX) drawCell(ox + rasterW, oy, true, false);
-      if (flipY) drawCell(ox, oy + rasterH, false, true);
-      if (flipX && flipY) drawCell(ox + rasterW, oy + rasterH, true, true);
-    }
-  }
-
-  const pattern = ctx.createPattern(aux as unknown as CanvasImageSource, 'repeat');
-  if (!pattern) throw new OoxmlError('unsupported-image-effect', 'Picture tile surface unavailable');
 
   // Phase: register the grid against the alignment anchor, then add tx/ty.
   // PowerPoint registers an omitted algn at the top-left. CT_TileInfoProperties
@@ -315,23 +279,87 @@ export function paintTiledBackground(
   const px = ax + emuToPx(tile.tx ?? 0, scale);
   const py = ay + emuToPx(tile.ty ?? 0, scale);
   if (![px, py].every(Number.isFinite)) throw new OoxmlError('unsupported-image-effect', 'Unrepresentable picture tile phase');
-  // A tile below a pixel is a constant along that axis: any scale paints it, and
-  // the true one can be too small for the canvas to invert.
-  const scaleX = tileW < 1 ? 1 : cellW / scratchW;
-  const scaleY = tileH < 1 ? 1 : cellH / scratchH;
+
+  let gridX = tileGrid(tileW, tilesX, px, coverage.x, coverage.w);
+  let gridY = tileGrid(tileH, tilesY, py, coverage.y, coverage.h);
+  // Raster size is resource policy, not a DrawingML geometry limit.
+  while (gridX.size * gridY.size > MAX_CANVAS_AREA) {
+    const reduction = Math.sqrt(MAX_CANVAS_AREA / (gridX.size * gridY.size));
+    gridX = tileGrid(tileW, tilesX, px, coverage.x, coverage.w, gridX.raster * reduction);
+    gridY = tileGrid(tileH, tilesY, py, coverage.y, coverage.h, gridY.raster * reduction);
+  }
+
+  const compose = () => {
+    const aux = createAuxCanvas(gridX.size, gridY.size);
+    const actx = aux?.getContext('2d') as CanvasRenderingContext2D | null | undefined;
+    if (!aux || !actx) throw new OoxmlError('unsupported-image-effect', 'Picture tile surface unavailable');
+    // A CT_Blip effect outset (blur grow, glow, shadow) overlaps neighbouring
+    // tiles (§20.1.8.58 repeats the authored frame), so draw every neighbour
+    // whose outset reaches the surface; the period itself is unchanged.
+    const reach = imageEffectOutsetPeriods(bitmap, srcRect != null);
+    const firstX = Math.floor(gridX.start / gridX.raster) - reach.x;
+    const firstY = Math.floor(gridY.start / gridY.raster) - reach.y;
+    const endX = Math.ceil((gridX.start + gridX.size) / gridX.raster) + reach.x;
+    const endY = Math.ceil((gridY.start + gridY.size) / gridY.raster) + reach.y;
+    if (reach.x || reach.y) {
+      // Each of these draws can touch the whole surface; charge that pixel work
+      // against the shared effect work ceiling before drawing (resource policy).
+      const draws = (endX - firstX) * (endY - firstY);
+      const work = draws * gridX.size * gridY.size;
+      if (!Number.isSafeInteger(work) || work > MAX_IMAGE_EFFECT_PIXEL_WORK || draws > MAX_IMAGE_EFFECT_PASSES ** 2) {
+        aux.width = 0;
+        throw new OoxmlDecodedImageLimitError('image-effect-work', MAX_IMAGE_EFFECT_PIXEL_WORK,
+          Number.isSafeInteger(work) ? work : Number.MAX_SAFE_INTEGER);
+      }
+    } else {
+      // skia-canvas (Node) replays the surface's drawing at the pattern's scale,
+      // where the line between two tiles can cross a pixel. Tiles that only touch
+      // add up there; painted over each other they would leave it translucent.
+      actx.globalCompositeOperation = 'lighter';
+    }
+    for (let j = firstY; j < endY; j++) {
+      for (let i = firstX; i < endX; i++) {
+        const mx = flipX && i % 2 !== 0;
+        const my = flipY && j % 2 !== 0;
+        actx.save();
+        actx.translate((mx ? i + 1 : i) * gridX.raster - gridX.start, (my ? j + 1 : j) * gridY.raster - gridY.start);
+        actx.scale(mx ? -1 : 1, my ? -1 : 1);
+        drawImageCropped(actx, bitmap, srcRect, 0, 0, gridX.raster, gridY.raster);
+        actx.restore();
+      }
+    }
+    return aux;
+  };
+  let aux: ReturnType<typeof compose>;
+  if (owner) {
+    let identity = sourceIdentities.get(bitmap);
+    if (identity === undefined) sourceIdentities.set(bitmap, identity = nextSourceIdentity++);
+    aux = getCachedPaintSurface(TILE_SURFACE_NAMESPACE, JSON.stringify([identity, srcRect ?? null, flipX, flipY,
+      gridX.raster, gridX.start, gridX.size, gridY.raster, gridY.start, gridY.size]), owner, compose);
+  } else {
+    aux = compose();
+  }
+
+  // A pattern belongs to no context, so that of a kept surface is kept too:
+  // creating one costs more than the fill where the canvas is on the GPU.
+  const pattern = surfacePatterns.get(aux) ?? ctx.createPattern(aux as unknown as CanvasImageSource, 'repeat');
+  if (!pattern) throw new OoxmlError('unsupported-image-effect', 'Picture tile surface unavailable');
+  surfacePatterns.set(aux, pattern);
+  const { origin: ox, scale: scaleX } = gridX;
+  const { origin: oy, scale: scaleY } = gridY;
   // `setTransform` exists where DOMMatrix is available (browser + skia-canvas).
-  // The translate aligns a cell origin with (px, py); `repeat` covers the box.
+  // The translate places the surface's origin; `repeat` covers the box.
   if (typeof pattern.setTransform === 'function' && typeof DOMMatrix !== 'undefined') {
-    pattern.setTransform(new DOMMatrix().translateSelf(px, py).scaleSelf(scaleX, scaleY));
+    pattern.setTransform(new DOMMatrix().translateSelf(ox, oy).scaleSelf(scaleX, scaleY));
     ctx.fillStyle = pattern;
     ctx.fillRect(coverage.x, coverage.y, coverage.w, coverage.h);
   } else {
     // Fallback: bake the phase into the fill origin by translating the context.
     ctx.save();
-    ctx.translate(px, py);
+    ctx.translate(ox, oy);
     ctx.scale(scaleX, scaleY);
     ctx.fillStyle = pattern;
-    ctx.fillRect((coverage.x - px) / scaleX, (coverage.y - py) / scaleY,
+    ctx.fillRect((coverage.x - ox) / scaleX, (coverage.y - oy) / scaleY,
       coverage.w / scaleX, coverage.h / scaleY);
     ctx.restore();
   }
@@ -416,6 +444,7 @@ export function paintPreparedShapeImageFill(
           ctx, prepared.image, fill.tile, w, h, scale, fill.srcRect, prepared.intrinsicSize,
           fill.dpi,
           { x: (w - coverW) / 2, y: (h - coverH) / 2, w: coverW, h: coverH },
+          prepared.owner,
         );
       } catch (error) {
         // A fill carrying a CT_Blip chain is strict end to end: a native tile

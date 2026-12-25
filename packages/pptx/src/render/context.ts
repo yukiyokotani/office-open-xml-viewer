@@ -215,6 +215,8 @@ export interface FontOwners {
 export interface PreparedShapeFill {
   image: SvgImageSource;
   intrinsicSize?: TileNaturalSize;
+  /** The document's picture cache owner, for surfaces composed while painting. */
+  owner?: object;
 }
 
 // The lazy image-byte source closure (one stable identity per Presentation, so
