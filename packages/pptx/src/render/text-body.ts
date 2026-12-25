@@ -10,7 +10,7 @@ import {
 import {
   usesPathShade, measurePaintBounds, resolveFill as resolveFillCore, EMU_PER_INCH,
   EMU_PER_PT as PT_TO_EMU, peekCachedBitmapByPath, isSymbolFontFamily, hasTextWarp,
-  justifiedPiecePositions, drawEaVertRun,
+  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM,
 } from '@silurus/ooxml-core';
 import { segmentsHaveRtl, computeLineVisualOrder, type LineVisualOrder } from '../bidi-line';
 import { justifyLine, type Justified } from '../text-justify';
@@ -469,10 +469,12 @@ function renderStackedTextBody(
   }
 }
 
-/** The ink of one segment in the font Canvas resolved: an equation's box,
- * or the glyphs' actual bounding box (0 where the canvas reports none). */
+/** The ink of one segment in the font Canvas resolved: an equation's box with
+ * the leading above it, or the glyphs' actual bounding box (0 where the canvas reports none). */
 function segmentInk(seg: LayoutSegment, metrics: TextMetrics | null): { ascent: number; descent: number } {
-  if (seg.math) return { ascent: seg.math.ascent, descent: seg.math.descent };
+  if (seg.math) {
+    return { ascent: seg.math.ascent + seg.sizePx * MATH_LEADING_EM, descent: seg.math.descent };
+  }
   return {
     ascent: metrics && metrics.actualBoundingBoxAscent > 0 ? metrics.actualBoundingBoxAscent : 0,
     descent: metrics && metrics.actualBoundingBoxDescent > 0 ? metrics.actualBoundingBoxDescent : 0,
@@ -898,7 +900,7 @@ export function renderTextBody(
         // tight ink box), AND tall enough for its visual box (fractions, norms,
         // big operators) to fit inside the 1.2× leading.
         const effSize = seg.math
-          ? Math.max(seg.sizePx, (seg.math.ascent + seg.math.descent) / 1.2)
+          ? Math.max(seg.sizePx, (segmentInk(seg, null).ascent + seg.math.descent) / 1.2)
           : seg.sizePx;
         if (effSize > maxSizePx) maxSizePx = effSize;
         if (seg.math) metricOk = false;

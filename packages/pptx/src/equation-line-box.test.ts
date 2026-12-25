@@ -37,5 +37,6 @@ it('keeps tall equations inside their own lines', async () => {
   }) as unknown as CanvasRenderingContext2D;
   renderTextBody(context, body, 0, 0, 300, 300, 1 / 12700, null, 0, false, false, '#000000', undefined,
     { themeMajorFont: null, themeMinorFont: null, dpr: 1, math } as never);
-  expect(boxes.map((box) => box.map(Math.round))).toEqual([[0, 70], [70, 140]]);
+  // PowerPoint keeps .15 em above the ink of each.
+  expect(boxes.map((box) => box.map(Math.round))).toEqual([[3, 73], [76, 146]]);
 });

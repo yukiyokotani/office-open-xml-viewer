@@ -15,6 +15,7 @@ import {
   fitSeaWordPrefix,
   graphemeClusterOffsets,
   isCjkBreakChar,
+  MATH_LEADING_EM,
   SYNTHETIC_ASCENT_EM,
   type KinsokuRules,
   SYNTHETIC_DESCENT_EM,
@@ -605,10 +606,6 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     admitsTrailingOverflowPunctuation,
   });
 }
-
-/** WORD_EQUATION_LINE_BOX: MathLeading in the MATH table of STIX Two Math, the
- * face that draws the equations. */
-const MATH_LEADING_EM = 0.15;
 
 function processMathSegment(context: BreakOpportunityIteratorContext, seg: LayoutMathSeg): void {
   const {
