@@ -44,6 +44,17 @@ pub(super) struct LayoutFlags {
     /// reads an item missing from a present configuration set as false; a
     /// document without the set keeps the gap.
     pub no_external_leading: bool,
+    /// AddParaTableSpacing false (LibreOffice writes it on documents imported
+    /// from Word): of two adjacent vertical margins the larger applies. When
+    /// it is true, or the item or the whole set is missing, they add.
+    pub larger_margin: bool,
+    /// AddParaSpacingToTableCells false: the bottom margin of a cell's last
+    /// paragraph takes no space. As with the external leading, a missing item
+    /// means false and a missing set true.
+    pub no_cell_end_margin: bool,
+    /// HeaderSpacingBelowLastPara (set on documents imported from Word): the
+    /// bottom margin of the last paragraph of a header or footer is part of it.
+    pub header_end_margin: bool,
 }
 
 pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags, String> {
@@ -62,6 +73,7 @@ pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags
         return Ok(flags);
     };
     let mut external_leading = false;
+    let mut cell_end_margin = false;
     for item in set
         .kids()
         .filter(|n| xml::is(*n, xml::NS_CONFIG, "config-item"))
@@ -75,10 +87,14 @@ pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags
             Some("JustifyLinesWithShrinking") => flags.shrink = value,
             Some("MsWordCompGridMetrics") => flags.word_grid_metrics = value,
             Some("AddExternalLeading") => external_leading = value,
+            Some("AddParaTableSpacing") => flags.larger_margin = !value,
+            Some("AddParaSpacingToTableCells") => cell_end_margin = value,
+            Some("HeaderSpacingBelowLastPara") => flags.header_end_margin = value,
             _ => {}
         }
     }
     flags.no_external_leading = !external_leading;
+    flags.no_cell_end_margin = !cell_end_margin;
     Ok(flags)
 }
 
@@ -178,10 +194,14 @@ impl FontFaces {
                 }) = iri::resolve("content.xml", href)
                 {
                     if package.contains(&path) && !self.embedded_paths.contains(&path) {
-                        let style = match (
-                            face.attribute((NS_SVG, "font-weight")).unwrap_or("normal"),
-                            face.attribute((NS_SVG, "font-style")).unwrap_or("normal"),
-                        ) {
+                        // LibreOffice names the style of each file on its URI;
+                        // ODF itself only on the whole face.
+                        let of = |name: &str| {
+                            uri.attribute((NS_LOEXT, name))
+                                .or_else(|| face.attribute((NS_SVG, name)))
+                                .unwrap_or("normal")
+                        };
+                        let style = match (of("font-weight"), of("font-style")) {
                             ("bold" | "700" | "800" | "900", "italic" | "oblique") => "boldItalic",
                             ("bold" | "700" | "800" | "900", _) => "bold",
                             (_, "italic" | "oblique") => "italic",

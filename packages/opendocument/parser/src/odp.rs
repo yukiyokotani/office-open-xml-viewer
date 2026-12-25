@@ -461,7 +461,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                     .into_iter()
                     .filter(|child| {
                         // A hyperlinked shape is classed by the shape it wraps.
-                        let class = wrapped_shape(*child)
+                        let class = xml::wrapped_shape(*child)
                             .attribute((NS_PRESENTATION, "class"))
                             .unwrap_or("");
                         !is_master_template(class)
@@ -471,7 +471,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                                 .is_none_or(|(_, shown)| *shown)
                     })
                     .collect();
-                for child in stacking_order(shown) {
+                for child in xml::stacking_order(shown) {
                     self.object(child, &ctx, &mut elements, 0)?;
                 }
             }
@@ -511,7 +511,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
             }
             objects.push(child);
         }
-        for child in stacking_order(objects) {
+        for child in xml::stacking_order(objects) {
             self.object(child, &ctx, &mut elements, 0)?;
         }
         sources.extend((master_count..elements.len()).map(|_| SlideElementSource {
@@ -608,6 +608,9 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
         }
         self.visit(1)?;
         if node.tag_name().namespace() != Some(NS_DRAW) {
+            return Ok(());
+        }
+        if crate::xml::hidden_drawing(node) {
             return Ok(());
         }
         // Empty presentation placeholders are not shown in a slide show.
@@ -1579,40 +1582,6 @@ fn clone_ctx<'a>(ctx: &ObjectContext<'a>) -> ObjectContext<'a> {
     }
 }
 
-/// The shape a drawing object is: the one a hyperlink (`draw:a`) wraps,
-/// else the object itself.
-fn wrapped_shape(node: Nd<'_>) -> Nd<'_> {
-    if xml::is(node, NS_DRAW, "a") {
-        node.children().find(|c| c.is_element()).unwrap_or(node)
-    } else {
-        node
-    }
-}
-
-/// Drawing objects in stacking order (§19.231 `draw:z-index`, ascending
-/// from back to front; document order where it is absent or equal). An
-/// object without a z-index stays right after the object before it.
-fn stacking_order<'a>(nodes: Vec<Nd<'a>>) -> Vec<Nd<'a>> {
-    // A hyperlink (`draw:a`) stacks as the shape it wraps.
-    let z_index = |node: Nd<'a>| -> Option<u64> {
-        wrapped_shape(node)
-            .attribute((NS_DRAW, "z-index"))
-            .and_then(|v| v.trim().parse::<u64>().ok())
-    };
-    let mut previous = 0u64;
-    let mut keyed: Vec<(u64, usize, Nd<'a>)> = nodes
-        .into_iter()
-        .enumerate()
-        .map(|(i, node)| {
-            let key = z_index(node).unwrap_or(previous);
-            previous = key;
-            (key, i, node)
-        })
-        .collect();
-    keyed.sort_by_key(|(key, i, _)| (*key, *i));
-    keyed.into_iter().map(|(_, _, node)| node).collect()
-}
-
 /// In-memory bytes of one slide element: its fixed size, its serialized
 /// size (the strings and lists it owns) and the fixed size of its repeated
 /// records (paragraphs and runs, table rows and cells, path commands, chart
@@ -2478,6 +2447,57 @@ mod tests {
             (table.rows[0].height, table.rows[1].height),
             (360_000, 720_000)
         );
+    }
+
+    /// Rows without a height of their own keep 0: the renderer gives them the
+    /// height of their content and stretches the table to its frame.
+    #[test]
+    fn rows_without_a_height_of_their_own_keep_zero() {
+        let automatic = r#"<style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="2cm" style:use-optimal-row-height="true"/></style:style>"#;
+        let row = |style: &str| {
+            format!(
+                r#"<table:table-row{style}><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row>"#
+            )
+        };
+        let optimal = row(r#" table:style-name="ro1""#);
+        let body = format!(
+            r#"<draw:frame svg:width="10cm" svg:height="5cm"><table:table><table:table-column/>{optimal}{optimal}{}</table:table></draw:frame>"#,
+            row("")
+        );
+        let deck = deck("", "", automatic, &page(&body)).unwrap();
+        let slide0 = model(&deck, 0);
+        let SlideElement::Table(table) = &slide0.elements[0] else {
+            panic!();
+        };
+        let heights: Vec<_> = table.rows.iter().map(|row| row.height).collect();
+        assert_eq!(heights, [0, 0, 0]);
+    }
+
+    /// `drawooo:display="none"` on an object or a group, on the slide and on
+    /// its master page.
+    #[test]
+    fn hidden_objects_are_not_drawn() {
+        let ns = r#"xmlns:drawooo="http://openoffice.org/2010/draw""#;
+        let rect = |name: &str, more: &str| {
+            format!(
+                r#"<draw:rect {ns} draw:name="{name}" {more} svg:width="1cm" svg:height="1cm"/>"#
+            )
+        };
+        let hidden = r#"drawooo:display="none""#;
+        let master = rect("m0", hidden) + &rect("m1", "");
+        let body = format!(
+            r#"{}<draw:g {ns} {hidden}>{}</draw:g>{}"#,
+            rect("s0", hidden),
+            rect("g0", ""),
+            rect("s1", r#"drawooo:display="screen""#)
+        );
+        let deck = deck("", &master, "", &page(&body)).unwrap();
+        let slide0 = model(&deck, 0);
+        let names: Vec<_> = shapes(&slide0)
+            .iter()
+            .map(|s| s.name.clone().unwrap())
+            .collect();
+        assert_eq!(names, ["m1", "s1"]);
     }
 
     #[test]

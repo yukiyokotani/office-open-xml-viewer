@@ -458,10 +458,9 @@ fn resolve_layout(authored: &Authored<'_, '_>) -> Result<Layout, String> {
             *slot = value.max(0.0);
         }
     }
-    // A gutter (LibreOffice `loext:margin-gutter`) widens the left margin.
-    if let Some(gutter) = get(NS_LOEXT, "margin-gutter").filter(|g| *g > 0.0) {
-        section.margin_left += gutter;
-    }
+    // LibreOffice's `loext:margin-gutter` is already part of the margins: its
+    // text starts at `fo:margin-left`, on mirrored pages and with the
+    // GutterAtTop setting too.
     // §20.183 page border and §20.217 padding: the text sits inside both.
     let border = |side: &str| {
         // (Shorthands are written out as sides when the layers merge.)
@@ -1023,7 +1022,12 @@ impl<'a> Reader<'a> {
                          node: roxmltree::Node<'a, 'a>|
              -> Result<HeaderFooter, String> {
                 let saved_scope = std::mem::replace(&mut reader.scope, Scope::Styles);
-                let story = reader.contained_story(node, width);
+                let story = reader.contained_story_in(
+                    node,
+                    width,
+                    Rc::from(Vec::new()),
+                    reader.settings.header_end_margin,
+                );
                 reader.scope = saved_scope;
                 let mut body = story?;
                 for element in &mut body {
@@ -1155,7 +1159,9 @@ impl<'a> Reader<'a> {
         if let Some(footer) = layout.footer.filter(|_| stories.shown[1]) {
             section.margin_bottom += footer.height;
         }
-        section.title_page = stories.title_page;
+        // A text section inside a page style's pages starts no first page.
+        let title_page = stories.title_page && (ordinal == 0 || start.kind != "continuous");
+        section.title_page = title_page;
         section.section_start = Some(start.kind.to_string());
         section.columns = start.columns.clone();
         section.text_direction = layout.text_direction.map(str::to_string);
@@ -1210,7 +1216,7 @@ impl<'a> Reader<'a> {
             page_orient: None,
             ending_mark_alone: false,
         };
-        Ok((section, headers, footers, stories.title_page, placement))
+        Ok((section, headers, footers, title_page, placement))
     }
 
     /// The page background as a behind-text shape covering the page.

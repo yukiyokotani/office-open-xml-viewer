@@ -502,7 +502,11 @@ impl<'a> Reader<'a> {
             },
             ..DocTable::default()
         };
-        let break_before = get(NS_FO, "break-before") == Some("page") && self.story == Story::Body;
+        // A break before the document's first block moves nothing: the block
+        // already starts a page (as LibreOffice lays it out).
+        let break_before = get(NS_FO, "break-before") == Some("page")
+            && self.story == Story::Body
+            && self.has_body_content();
         let break_after = get(NS_FO, "break-after") == Some("page") && self.story == Story::Body;
         // A page style named on the table starts a page with it.
         if self.story == Story::Body {
@@ -706,7 +710,12 @@ impl<'a> Reader<'a> {
         };
         // The cell's content in its own story.
         let inner = (width - margins[1] - margins[3]).max(1.0);
-        let elements = self.contained_story_in(node, inner, container.into())?;
+        let elements = self.contained_story_in(
+            node,
+            inner,
+            container.into(),
+            !self.settings.no_cell_end_margin,
+        )?;
         let mut content = self.finish_cell(elements);
         for element in &mut content {
             if let CellElement::Paragraph(paragraph) = element {

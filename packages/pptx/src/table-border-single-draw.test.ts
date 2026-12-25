@@ -706,10 +706,18 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     const { ctx: sourceCtx, strokes: sourceStrokes } = makeRecordingCtx();
     renderTable(sourceCtx, unmarked, SCALE, undefined, { themeMajorFont: null, themeMinorFont: null, dpr: 1, tableRowHeightRule: 'fixedUnlessSlack' });
     expect(horizontalAt(sourceStrokes, 20)).toHaveLength(1);
-    t.height = 100 * EMU;
+    t.height = 92 * EMU;
     const grown = render(t);
     expect(horizontalAt(grown, 20)).toHaveLength(0);
     expect(horizontalAt(grown, 72)).toHaveLength(1);
+    // A taller frame stretches both rows in proportion, as LibreOffice does,
+    // and also rows without a height; a lower one leaves them.
+    t.height = 184 * EMU;
+    expect(horizontalAt(render(t), 144)).toHaveLength(1);
+    t.rows[0].height = 0;
+    expect(horizontalAt(render(t), 144)).toHaveLength(1);
+    t.height = 10 * EMU;
+    expect(horizontalAt(render(t), 72)).toHaveLength(1);
   });
 
   it('resolves nested merged cells by the row they end on, whatever the column order', () => {
@@ -1416,7 +1424,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     } as unknown as TextBody;
     const t = tableOf([[cell({ textBody, textColor: 'FF0000', borderB: ln() })]], [40 * EMU]);
     t.rowHeightRule = 'fixedUnlessSlack';
-    t.height = 200 * EMU; // frame slack: the earlier rule measures the cell
+    t.height = 41 * EMU; // frame slack: the earlier rule measures the cell
     const strokes = render(t);
     expect(horizontalAt(strokes, 80)).toHaveLength(1);
     expect(horizontalAt(strokes, 40)).toHaveLength(0);
