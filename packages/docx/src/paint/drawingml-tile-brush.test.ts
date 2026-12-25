@@ -136,13 +136,7 @@ describe('DrawingML tile brush', () => {
       .toEqual({ xPt: 70, yPt: 25 });
   });
 
-  it('sizes the tile at the authored §20.1.8.14 blipFill DPI', () => {
-    // 192 DPI halves the physical size of 40x20 source pixels.
-    const brush = brushOf(descriptor({ flip: 'none' }, { blipDpi: 192 }));
-    expect([brush.tileWidthPt, brush.tileHeightPt]).toEqual([15, 7.5]);
-  });
-
-  it('uses the DPI declared by the blip when blipFill@dpi is zero or absent', async () => {
+  it('sizes the tile at the DPI declared by the blip', async () => {
     fixtures.resolution = { dpiX: 192, dpiY: 144 };
     const tiled = descriptor({ flip: 'none' });
     const decoded = await prepare(tiled);

@@ -259,8 +259,6 @@ pub enum ChartStyleFill {
         mime_type: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         svg_image_path: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        dpi: Option<u32>,
         #[serde(
             rename = "rotWithShape",
             default,

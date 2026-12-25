@@ -19034,10 +19034,8 @@ fn parse_shape_fill(
                 };
                 return FillSpec::Explicit(Box::new(ShapeFill::Image {
                     vml: None,
-                    // §20.1.8.14 xsd:unsignedInt; an unparsable value is absent.
-                    dpi: child
-                        .attribute("dpi")
-                        .and_then(|value| value.trim().parse::<u32>().ok()),
+                    // The dpi attribute stays unread: Office does not support it
+                    // ([MS-OI29500] §21.3.2.2(a)); the picture's own sizes a tile.
                     image_path,
                     mime_type,
                     svg_image_path,
@@ -36396,8 +36394,8 @@ mod inline_wps_shape_tests {
         assert_eq!(json["tile"]["sy"], 0.75);
         assert_eq!(json["tile"]["flip"], "xy");
         assert_eq!(json["tile"]["algn"], "ctr");
-        // §20.1.8.14 dpi is retained on the private wire.
-        assert_eq!(json["__dpi"], 192);
+        // Word sizes the tile by the picture's own resolution.
+        assert!(!json.to_string().contains("192"));
     }
 
     #[test]
