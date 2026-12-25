@@ -2572,7 +2572,7 @@ function* paginateBodyPassSteps(
   };
   const partitionNote = createFootnotePartitioner(note =>
     recoveryAllowed(note.source.story as 'footnote' | 'endnote', [note.source.storyInstance]),
-    (source, units) => notePolicy?.chargeWork(source, units));
+    (source, units) => notePolicy?.chargeWork(source, units), compat.wordFootnotePageEnds);
   const partitionFootnote: typeof partitionNote = (...args) => {
     const note = args[0];
     const kind = note.source.story as 'footnote' | 'endnote';
@@ -6256,8 +6256,12 @@ function* paginateBodyPassSteps(
           }
           if (rebasesFloatingTableOnFreshFrame) continue;
           cursor = enteringFreshRegion(cursor);
+          // A recovered note area that no page holds with its row is taken by
+          // an empty page (above), not by an empty column of this one.
+          const overPage = lastFootnoteAdmission.reservePt > 0 && lastFootnoteAdmission.reservePt !== Number.MAX_VALUE
+            && lastFootnoteAdmission.chargePt > recoveredFreshExtentPt && recoveryAllowed('footnote', lastFootnoteAdmission.ids);
           yield* commitTransition(
-            acquired.requiresFreshPage
+            acquired.requiresFreshPage || overPage
               ? advanceToPage(state.flow, state.flow.section, 'overflow')
               : advanceColumnOrPage(state.flow, 'overflow'),
             entryIndex,

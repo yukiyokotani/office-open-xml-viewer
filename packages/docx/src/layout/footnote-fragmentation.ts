@@ -6,6 +6,7 @@ import { placeNoteSeparatorOccurrence } from './reserved-note-separators.js';
 import { unionLayoutRects } from './rect-union.js';
 import { partitionFootnoteTable } from './footnote-table-fragmentation.js';
 import { noteBlockAcquirer } from './note-block-acquisition.js';
+import { wordFootnoteParagraphLineEnd } from './body-pagination-compatibility.js';
 import type { TableFragmentCursor } from './table-pagination.js';
 import type { NoteLayout, NoteSeparatorLayout, PaintNode, ParagraphLayout, SourceRef, StoryLayout, TableLayout } from './types.js';
 
@@ -214,6 +215,8 @@ function createSlicePlacer(): PlaceSlice {
 export function createFootnotePartitioner(
   allowOverflow: (note: NoteLayout) => boolean = () => false,
   charge?: ChargePartitionWork,
+  /** WORD_FOOTNOTE_PARAGRAPH_WIDOW_CONTROL (DocxCompatProfile.wordFootnotePageEnds). */
+  widowControlled = true,
 ): typeof partitionFootnote {
   const indexes = new WeakMap<ParagraphLayout, ParagraphContinuationIndex>();
   const supportedStories = new WeakMap<StoryLayout, boolean>();
@@ -236,16 +239,18 @@ export function createFootnotePartitioner(
   };
   return (acquired, cursor, capacityPt, continuationNotice, extent = 'largest') => {
     const recovery = allowOverflow(acquired);
+    // A note that no page took so may leave one line of a paragraph.
+    const widowControl = widowControlled && !recovery;
     if (extent === 'overflow' && !recovery) extent = 'largest';
     if (acquired.trailing) throw new Error('An acquired note cannot own a continuation notice');
     if (extent === 'minimum') {
       // The minimum is a measured charge, not a claim that this unit fits.
-      return partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge);
+      return partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge, widowControl, true);
     }
     // Only admission on a fresh band requests overflow after fitting failed.
     const partition = extent === 'overflow'
-      ? partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge)
-      : partitionIndexedFootnote(acquired, cursor, capacityPt, indexOf, supports, placeSlice, recovery, Infinity, charge);
+      ? partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge, widowControl)
+      : partitionIndexedFootnote(acquired, cursor, capacityPt, indexOf, supports, placeSlice, recovery, Infinity, charge, widowControl);
     if (!partition?.nextCursor || !continuationNotice) return partition;
     const notice = continuationNotice();
     if (!notice) return partition;
@@ -265,7 +270,7 @@ export function createFootnotePartitioner(
     const reserved = extent === 'largest-with-reserved-notice' || extent === 'overflow'
       ? partition
       : partitionIndexedFootnote(acquired, cursor,
-        Math.max(0, capacityPt - notice.advancePt), indexOf, supports, placeSlice, recovery, Infinity, charge);
+        Math.max(0, capacityPt - notice.advancePt), indexOf, supports, placeSlice, recovery, Infinity, charge, widowControl);
     if (!reserved) return null;
     if (!reserved.nextCursor) throw new Error('Footnote partition completed under a smaller capacity');
     const fragment = reserved.fragment;
@@ -293,6 +298,10 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
   /** Most real lines/table units to keep; minimum retains one. */
   lineBudget = Number.POSITIVE_INFINITY,
   charge?: ChargePartitionWork,
+  widowControl = true,
+  /** The one line of `lineBudget` grows to the least part widow control
+   * allows; the line kept on overflow does not, it exceeds its band anyway. */
+  minimum = false,
 ): FootnotePartition | null {
   if (!Number.isFinite(capacityPt) || capacityPt < 0) throw new RangeError('Invalid footnote capacity');
   const acquireBlock = recovery ? noteBlockAcquirer(acquired) : undefined;
@@ -465,6 +474,10 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
         admitted = end;
         low = end + 1;
       } else high = end - 1;
+    }
+    if (widowControl && acquired.source.story === 'footnote' && !block.noteWidowControlOff && (minimum || lineBudget !== 1)) {
+      admitted = wordFootnoteParagraphLineEnd(lineStart, admitted, block.lines.length,
+        lineStart > 0 || (sourceReflow && blockIndex === startBlock && resumedSource!.paragraph.boundary !== null), minimum);
     }
     if (admitted === lineStart) {
       nextCursor = cut(block, blockIndex, lineStart);

@@ -1099,8 +1099,10 @@ function effectiveTableCellMargins(
       : (bidi ? 'start' : 'end');
     // Word takes the logical start/end over a physical left/right for the
     // same edge, whichever comes first (#2125 controls, merged tcMar).
+    // `word-table-margin-hang-scope`: the start margin of a left-to-right row
+    // is its left margin; under bidiVisual the logical spelling is unmeasured.
     return { width: margins?.[logicalEdge] ?? margins?.[edge], edge: logicalEdge,
-      physicalLeftAuthored: edge === 'left' && margins?.left != null && margins?.[logicalEdge] == null };
+      physicalLeftAuthored: edge === 'left' && (margins?.[logicalEdge] == null ? margins?.left != null : !bidi) };
   };
   const selectMargin = (
     edge: TableMarginEdge,
@@ -1131,9 +1133,10 @@ function effectiveTableCellMargins(
     !hasPrivateCellWire && value != null && Number.isFinite(value) ? value : null
   );
   const publicLeft = publicCellMargin(cell.marginLeft);
-  // Preserve provenance at the same cascade decision as the value. A logical
-  // cell override above a legacy table margin is outside the observed origin
-  // rule, even though a lower layer still contains a legacy left element.
+  // Preserve provenance at the same cascade decision as the value. Under
+  // bidiVisual a logical cell override above a legacy table margin is outside
+  // the observed origin rule, even though a lower layer still contains a
+  // legacy left element.
   const left = selectMargin(cellLeft.edge, { ...cellLeft, scope: 'cell' })
     ?? (publicLeft === null ? null : { value: publicLeft, originLeftMarginPt: null })
     ?? selectMargin(exceptionLeft.edge,

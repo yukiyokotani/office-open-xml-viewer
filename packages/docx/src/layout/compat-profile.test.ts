@@ -23,6 +23,9 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageWideFootnoteArea: mode === 15,
     rowStaysAboveFootnoteStart: mode === 15 && s.__plainTableRowPagination !== true,
     keptRowsLeaveHeading: mode === 15 && s.__plainTableRowPagination !== true,
+    // Word's rules, off for a model that is not a Word document.
+    rowMinimumInsideCellMargins: s.__plainTableRowPagination !== true,
+    wordFootnotePageEnds: s.__plainTableRowPagination !== true,
     keepNextSplit: s.__plainTableRowPagination === true ? 'none' : mode === 15 ? 'last-lines' : 'overflow',
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
@@ -176,6 +179,7 @@ describe('DocxCompatProfile', () => {
         plain.repeatedHeaderRowFields, plain.overBandExactRow, plain.overBandCellUnit, plain.squareWrapGap,
         plain.rotatedTextSizesTable,
       ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true]);
+      expect([plain.rowMinimumInsideCellMargins, plain.wordFootnotePageEnds]).toEqual([false, false]);
       expect(plain.keepsKoreanWords).toBe(false);
       expect(plain.sectionEndKeepsEmptyParagraph).toBe(true);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
