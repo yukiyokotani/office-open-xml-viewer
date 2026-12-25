@@ -38,5 +38,7 @@ it('adds no empty line after a display equation that ends its paragraph or its l
   expect(lineTexts([equation, lineBreak, textRun('after')]))
     .toEqual(['[equation]', 'after']);
   expect(lineTexts([equation, textRun(''), lineBreak])).toEqual(['[equation]']);
+  // PowerPoint's PDF: only a single last break; two give two empty lines.
+  expect(lineTexts([equation, lineBreak, lineBreak])).toEqual(['[equation]', '', '']);
   expect(lineTexts([textRun('text'), lineBreak])).toEqual(['text', '']);
 });
