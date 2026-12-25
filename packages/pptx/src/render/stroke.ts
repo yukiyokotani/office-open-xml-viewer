@@ -24,13 +24,14 @@ export function resolveShapeFill(
  * The box a linear gradient line spans: PowerPoint's PDF exports run it over
  * the stroked outline (rectangles, ellipses, lines and bent connectors at 0°,
  * 45° and 90°), half the line width past the geometry. A horizontal or
- * vertical line ends flat, so it grows across itself only. Path shades keep
- * the geometry's box.
+ * vertical line ends flat, so it grows across itself only. Path shades and
+ * tiled gradients keep the geometry's box.
  */
 export function strokeFrame(
   stroke: Stroke, box: { x: number; y: number; w: number; h: number }, scale: number,
 ): { x: number; y: number; w: number; h: number } {
-  if (stroke.fill?.fillType !== 'gradient' || stroke.fill.gradType !== 'linear') return box;
+  if (stroke.fill?.fillType !== 'gradient' || stroke.fill.gradType !== 'linear'
+    || Object.values(stroke.fill.tileRect ?? {}).some(Boolean)) return box;
   const half = emuToPx(stroke.width, scale) / 2;
   // The parser gives a connector without height 1 EMU.
   const flat = emuToPx(1, scale);

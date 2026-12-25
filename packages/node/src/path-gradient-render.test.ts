@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   paintDrawingMLShape, resolveFill,
-  type GradientFill, type DrawingMLShapeGeometry,
+  type GradientFill, type DrawingMLShapeGeometry, type Stroke,
 } from '@silurus/ooxml-core';
 import type { Presentation, ShapeElement } from '@silurus/ooxml-pptx';
 import type { Styles, Worksheet } from '@silurus/ooxml-xlsx';
@@ -294,6 +294,26 @@ describe.skipIf(!skia)('DrawingML path-gradient pixels', () => {
         return Buffer.from(ctx.getImageData(0, 0, 240, 120).data);
       });
       expect(rect.equals(shape)).toBe(true);
+    }
+  });
+
+  it('draws the shade of a plain box as the solved one, translucent stops too', () => {
+    const translucent = [{ position: 0, color: 'FF000080' }, { position: .3, color: '00FF00FF' }, { position: 1, color: '0000FF40' }];
+    for (const stops of [fill.stops, translucent]) for (const [l, t] of [[.5, .5], [1, 1], [0, 1], [.25, .4]]) {
+      // A corner more, on the top edge, sends the same box to the solver.
+      const [box, solved] = [[], [120]].map((extra) => {
+        const { ctx } = canvas();
+        ctx.fillStyle = resolveFill({ ...fill, stops, path: 'shape', fillToRect: { l, t, r: 1 - l, b: 1 - t } }, ctx, 0, 0, 240, 120, 0, undefined, undefined,
+          (c) => { c.moveTo(0, 0); for (const x of extra) c.lineTo(x, 0); c.lineTo(240, 0); c.lineTo(240, 120); c.lineTo(0, 120); c.closePath(); }) as CanvasPattern;
+        ctx.fillRect(0, 0, 240, 120);
+        return ctx.getImageData(0, 0, 240, 120).data;
+      });
+      let worst = 0;
+      for (let y = 2; y < 118; y++) for (let x = 2; x < 238; x++) for (let k = 0; k < 4; k++) {
+        const i = (y * 240 + x) * 4 + k;
+        worst = Math.max(worst, Math.abs(box[i] - solved[i]));
+      }
+      expect(worst, JSON.stringify([l, t])).toBeLessThanOrEqual(6);
     }
   });
 
@@ -724,19 +744,31 @@ describe.skipIf(!skia)('DrawingML path-gradient pixels', () => {
     } finally { vi.unstubAllGlobals(); vi.restoreAllMocks(); }
   });
 
-  it('continues a linear gradient line in its arrowhead', () => {
-    const { ctx } = canvas(240, 120);
-    paintDrawingMLShape(ctx, {
-      rect: { x: 20, y: 60, w: 200, h: 0 }, geometry: { kind: 'preset', name: 'line', adjustments: [] }, fill: null,
-      stroke: {
-        color: 'FF0000', width: 10, tailEnd: { type: 'triangle', w: 'med', len: 'med' },
-        fill: { fillType: 'gradient', gradType: 'linear', angle: 0,
-          stops: [{ position: 0, color: '000000' }, { position: .5, color: '808080' }, { position: 1, color: 'FFFFFF' }] },
-      }, transform: { rotationDeg: 0, flipH: false, flipV: false },
-    }, 1);
-    // 5 px before the tip, and in the line at a quarter.
-    expect(Math.abs(pixel(ctx, 215, 60)[0] - 249)).toBeLessThanOrEqual(3);
-    expect(Math.abs(pixel(ctx, 70, 60)[0] - 64)).toBeLessThanOrEqual(3);
+  it.each([
+    { gradType: 'linear', angle: 25 },
+    { gradType: 'radial', path: 'circle', angle: 0, fillToRect: { l: .1, r: .9, t: .5, b: .5 } },
+  ] as const)('continues the $gradType gradient of a turned line in its arrowhead', gradient => {
+    const line = (tailEnd?: Stroke['tailEnd']) => {
+      const { ctx } = canvas(300, 300);
+      paintDrawingMLShape(ctx, {
+        rect: { x: 50, y: 150, w: 200, h: 0 }, geometry: { kind: 'preset', name: 'line', adjustments: [] }, fill: null,
+        stroke: {
+          color: 'FF0000', width: 20, tailEnd,
+          fill: { fillType: 'gradient', ...gradient,
+            stops: [{ position: 0, color: '000000' }, { position: .5, color: '808080' }, { position: 1, color: 'FFFFFF' }] },
+        }, transform: { rotationDeg: 30, flipH: false, flipV: false },
+      }, 1);
+      return ctx;
+    };
+    const plain = line(); const headed = line({ type: 'triangle', w: 'med', len: 'med' });
+    // The last 60 px are the head; the plain line runs through its middle.
+    for (const at of [45, 60, 75, 90]) {
+      const x = Math.round(150 + at * Math.cos(Math.PI / 6)); const y = Math.round(150 + at * Math.sin(Math.PI / 6));
+      const [a, b] = [pixel(plain, x, y), pixel(headed, x, y)];
+      expect(a[3]).toBe(255);
+      expect(b[3]).toBe(255);
+      expect(Math.abs(a[0] - b[0]), `${at} px`).toBeLessThanOrEqual(2);
+    }
   });
 
   it('covers affine strokes and large line decorations from their painted geometry', () => {

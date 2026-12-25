@@ -52,9 +52,10 @@ export function drawArrowHead(
   scale: number,
   unitsPerPoint: number,
   effectivePaint?: string | CanvasGradient | CanvasPattern,
+  paintInHostFrame = false,
 ): void {
   const geometry = resolveArrowGeometry(arrowEnd, stroke, scale, unitsPerPoint);
-  if (geometry) paintResolvedArrowHead(ctx, tipX, tipY, angle, geometry, stroke, effectivePaint);
+  if (geometry) paintResolvedArrowHead(ctx, tipX, tipY, angle, geometry, stroke, effectivePaint, paintInHostFrame);
 }
 
 /** Execute a resolved arrow; no path or endpoint geometry is acquired here. */
@@ -62,16 +63,22 @@ export function paintResolvedArrowHead(
   ctx: CanvasRenderingContext2D, tipX: number, tipY: number, angle: number,
   geometry: ResolvedArrowGeometry, stroke: Stroke,
   effectivePaint?: string | CanvasGradient | CanvasPattern,
+  /** Paint patterns and tiled gradients in the host (line) frame too. */
+  paintInHostFrame = false,
 ): void {
+
   const paint = effectivePaint ?? hexToRgba(stroke.color);
 
-  // The brush is made in the host (line) frame, and Canvas applies the CTM at
-  // paint time to gradients and patterns alike. The path has already captured
-  // the decoration's transform, so paint at the host CTM: the decoration then
-  // continues the brush of the line it ends (PowerPoint's PDF of gradient
-  // arrows).
-  const hostTransform = typeof paint === 'object' && typeof ctx.getTransform === 'function'
-    ? ctx.getTransform() : undefined;
+  // A gradient is made in the host (line) frame and Canvas applies the CTM at
+  // paint time, so paint it at the host CTM: the decoration then continues the
+  // gradient of the line it ends (PowerPoint's PDF of gradient arrows). So does
+  // the untiled rect/shape raster, a CanvasPattern in that frame. Ordinary
+  // patterns and tiled gradients keep the decoration-local CTM unless the host
+  // opts in with `paintInHostFrame`. The path has already captured the
+  // decoration's transform.
+  const hostTransform = typeof paint === 'object'
+    && (paintInHostFrame || usesPathShade(stroke.fill) || !('setTransform' in paint))
+    && typeof ctx.getTransform === 'function' ? ctx.getTransform() : undefined;
   ctx.save();
   ctx.translate(tipX, tipY);
   ctx.rotate(angle);

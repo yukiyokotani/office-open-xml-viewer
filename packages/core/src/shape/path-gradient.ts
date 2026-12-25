@@ -424,6 +424,39 @@ function bandRowSpans(corners: Point[], y: number): Array<[number, number]> {
   return spans;
 }
 
+/** The shade of a plain box toward a point inside it, without solving pixels:
+ * one linear gradient each way, last stop at both edges and first stop at the
+ * focus; the horizontal one paints the triangles on the left and right edge.
+ * Both have the same colour where the triangles meet, so no seam shows. */
+function paintPyramid(
+  target: CanvasRenderingContext2D, stops: readonly GradientStop[], boxToTarget: Matrix,
+  ox: number, oy: number, width: number, height: number,
+): void {
+  const css = (stop: GradientStop) => `#${stop.color.replace(/^#/, '')}`;
+  const gradient = (at: number, x1: number, y1: number) => {
+    const out = target.createLinearGradient(0, 0, x1, y1);
+    const add = (stop: GradientStop, end: 0 | 1) => out.addColorStop(
+      Math.min(1, Math.max(0, at + (end - at) * Math.min(1, Math.max(0, stop.position)))), css(stop));
+    [...stops].reverse().forEach(stop => add(stop, 0));
+    stops.forEach(stop => add(stop, 1));
+    return out;
+  };
+  target.fillStyle = css(stops[stops.length - 1]);
+  target.fillRect(0, 0, width, height);
+  target.globalCompositeOperation = 'copy';
+  target.setTransform(...boxToTarget);
+  for (const across of [false, true]) {
+    target.save();
+    target.beginPath();
+    if (across) for (const x of [0, 1]) { target.moveTo(x, 0); target.lineTo(ox, oy); target.lineTo(x, 1); target.closePath(); }
+    else target.rect(0, 0, 1, 1);
+    target.clip();
+    target.fillStyle = across ? gradient(ox, 1, 0) : gradient(oy, 0, 1);
+    target.fillRect(0, 0, 1, 1);
+    target.restore();
+  }
+}
+
 /** Whether the outline is the box itself: one polygon with only its corners. */
 function isBox(polygons: readonly Point[][], box: ShadeBox): boolean {
   const near = (value: number, edge: number, size: number) => Math.abs(value - edge) <= size * 1e-6;
@@ -546,6 +579,20 @@ export function resolvePathShade(
   const surface = createAuxCanvasForContext(ctx, bw, bh);
   const target = surface?.getContext('2d') as CanvasRenderingContext2D | null | undefined;
   const stops = [...fill.stops].sort((a, b) => a.position - b.position);
+  const brush = (): CanvasPattern | null => {
+    const pattern = ctx.createPattern(surface as CanvasImageSource, 'no-repeat');
+    if (!pattern || typeof pattern.setTransform !== 'function') return brushSurfaceUnavailable();
+    const auxToUser = multiply(userInverse, auxToDevice);
+    pattern.setTransform(counterRotatedFillTransform({
+      a: auxToUser[0], b: auxToUser[1], c: auxToUser[2], d: auxToUser[3], e: auxToUser[4], f: auxToUser[5],
+    }, rotation, shapeBox.x + shapeBox.w / 2, shapeBox.y + shapeBox.h / 2));
+    return pattern;
+  };
+  const [ox, oy] = focus.origin;
+  if (surface && target && fw === 0 && fh === 0 && Math.min(ox, oy) >= 0 && Math.max(ox, oy) <= 1 && isBox(outlinePolygons, fieldFrame)) {
+    paintPyramid(target, stops, normToAux, ox, oy, bw, bh);
+    return brush();
+  }
   const ramp = colorTable(ctx, stops);
   if (!surface || !target || !ramp || typeof target.createImageData !== 'function') return brushSurfaceUnavailable();
   const first = rgba(stops[0].color);
@@ -676,13 +723,7 @@ export function resolvePathShade(
     }
   }
   target.putImageData(pixels, 0, 0);
-  const pattern = ctx.createPattern(surface, 'no-repeat');
-  if (!pattern || typeof pattern.setTransform !== 'function') return brushSurfaceUnavailable();
-  const auxToUser = multiply(userInverse, auxToDevice);
-  pattern.setTransform(counterRotatedFillTransform({
-    a: auxToUser[0], b: auxToUser[1], c: auxToUser[2], d: auxToUser[3], e: auxToUser[4], f: auxToUser[5],
-  }, rotation, shapeBox.x + shapeBox.w / 2, shapeBox.y + shapeBox.h / 2));
-  return pattern;
+  return brush();
 }
 
 /** Conservative peak of this painter's bounded raster workspace: backing +
