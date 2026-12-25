@@ -1301,8 +1301,12 @@ fn build_paths(
     let mut finished = 0usize;
     let scale_for = |index: usize| -> (f64, f64, f64, f64) {
         if let (Some(&w), Some(&h)) = (sub_views.get(index * 2), sub_views.get(index * 2 + 1)) {
-            if w > 0.0 && h > 0.0 {
-                return (0.0, 0.0, frame.width / w, frame.height / h);
+            // A straight line's path has no extent on one axis (LibreOffice
+            // writes `sub-view-size="2771775 0"`): its coordinates there are
+            // 0, and the other axis keeps its scale.
+            if w > 0.0 || h > 0.0 {
+                let axis = |size: f64, view: f64| if view > 0.0 { size / view } else { 0.0 };
+                return (0.0, 0.0, axis(frame.width, w), axis(frame.height, h));
             }
         }
         (view.0, view.1, base_scale.0, base_scale.1)
@@ -1765,6 +1769,27 @@ mod tests {
             let d = doc(&xml);
             let g = enhanced_geometry(d.root_element(), &frame()).unwrap();
             assert!(g.paths.iter().all(|p| p.segs.len() <= 3), "{path}: {g:?}");
+        }
+    }
+
+    /// LibreOffice writes a straight line as a path without extent on one
+    /// axis, in a view box of zeros.
+    #[test]
+    fn a_path_view_without_extent_on_one_axis_keeps_the_other_scale() {
+        for (view, path, end) in [
+            ("1000 0", "M 0 0 L 1000 0 F N", (360_000.0, 0.0)),
+            ("0 1000", "M 0 0 L 0 1000 F N", (0.0, 360_000.0)),
+        ] {
+            let xml = format!(
+                r#"<draw:enhanced-geometry {NS} svg:viewBox="0 0 0 0" drawooo:sub-view-size="{view}" draw:enhanced-path="{path}"/>"#
+            );
+            let d = doc(&xml);
+            let g = enhanced_geometry(d.root_element(), &frame()).unwrap();
+            let last = g.paths[0].segs.last().unwrap();
+            assert!(
+                matches!(last, Seg::Line(x, y) if (*x, *y) == end),
+                "{last:?}"
+            );
         }
     }
 
