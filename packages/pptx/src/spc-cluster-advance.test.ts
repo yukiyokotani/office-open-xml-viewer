@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { TextRunData } from '@silurus/ooxml-core';
 import { renderTextBody } from './renderer.js';
+import type { RenderContext } from './render/context.js';
 import type { Paragraph, TextBody } from './types';
 
 const SCALE = 1 / 12700; // 1pt rPr@spc becomes 1px.
-const RC = { themeMajorFont: null, themeMinorFont: null, dpr: 1 };
+const RC: RenderContext = { themeMajorFont: null, themeMinorFont: null, dpr: 1 };
 
 function clusterCount(text: string): number {
   return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)].length;
@@ -83,7 +84,7 @@ function body(
 }
 
 describe('pptx rPr@spc uses Canvas shaping-cluster advances', () => {
-  it('applies positive and negative spacing only at internal cluster boundaries', () => {
+  it('applies positive and negative spacing after every cluster, the last of a run too', () => {
     for (const spacing of [4, -4]) {
       const { ctx, fills } = mockCtx();
       const seen: Array<{ text: string; x: number; w: number }> = [];
@@ -102,8 +103,8 @@ describe('pptx rPr@spc uses Canvas shaping-cluster advances', () => {
       const expectedAdvance = 20 + spacing;
 
       expect(tracked.w).toBeCloseTo(expectedAdvance, 6);
-      expect(following.x).toBeCloseTo(tracked.x + expectedAdvance, 6);
-      expect(followingPaint.x).toBeCloseTo(trackedPaint.x + expectedAdvance, 6);
+      expect(following.x).toBeCloseTo(tracked.x + expectedAdvance + spacing, 6);
+      expect(followingPaint.x).toBeCloseTo(trackedPaint.x + expectedAdvance + spacing, 6);
       expect(trackedPaint.letterSpacing).toBe(`${spacing}px`);
     }
   });
@@ -146,17 +147,52 @@ describe('pptx rPr@spc uses Canvas shaping-cluster advances', () => {
     expect(cjk.x).toBeCloseTo(latin.x + 14, 6);
   });
 
-  it('does not insert spacing between distinct authored runs', () => {
+  // PowerPoint's PDF (HH|HH with spc 6|0, 0|6 and 3|12 pt): the run before the
+  // seam gives the gap. Sources with their own table row rule have none.
+  it.each([
+    ['PowerPoint', RC, 4, 9, 14], ['PowerPoint', RC, 0, 9, 10], ['PowerPoint', RC, 9, 4, 19],
+    ['source', { ...RC, tableRowHeightRule: 'fixedUnlessSlack' as const }, 4, 9, 10],
+  ])('spaces two authored runs as %s does (%#)', (_name, rc, first, second, gap) => {
     const { ctx, fills } = mockCtx();
     renderTextBody(
       ctx,
-      body([run('A', 4, '000000'), run('あ', 4, 'FF0000', 'Meiryo')]),
+      body([run('A', first, '000000'), run('あ', second, 'FF0000', 'Meiryo')]),
       0, 0, 100, 100, SCALE,
-      null, 0, false, false, '#000000', undefined, RC,
+      null, 0, false, false, '#000000', undefined, rc,
     );
     const latin = fills.find((call) => call.text === 'A')!;
     const cjk = fills.find((call) => call.text === 'あ')!;
-    expect(cjk.x).toBeCloseTo(latin.x + 10, 6);
+    expect(cjk.x).toBeCloseTo(latin.x + gap, 6);
+  });
+
+  describe('line fit', () => {
+    const lines = (width: number, runs: TextRunData[], rc = RC) => {
+      const { ctx, fills } = mockCtx();
+      renderTextBody(ctx, { ...body(runs), wrap: 'square' },
+        0, 0, width, 100, SCALE, null, 0, false, false, '#000000', undefined, rc);
+      return fills.map((call) => call.text);
+    };
+
+    // Four 10 px glyphs: 28 px of glyphs, 24 px with the spacing after the last.
+    it('counts negative spacing after the last glyph', () => {
+      const word = [run('ABCD', -4, '000000')];
+      expect(lines(25, word)).toEqual(['ABCD']);
+      expect(lines(23, word)).not.toEqual(['ABCD']);
+      expect(lines(25, word, { ...RC, tableRowHeightRule: 'fixedUnlessSlack' })).not.toEqual(['ABCD']);
+    });
+
+    // 52 px of glyphs, 56 px with the spacing after the last.
+    it('keeps a lone word that just fits without its positive trailing spacing', () => {
+      const word = [run('ABCD', 4, '000000')];
+      expect(lines(53, word)).toEqual(['ABCD']);
+      expect(lines(51, word)).toEqual(['ABC', 'D']);
+    });
+
+    it('counts positive spacing between two runs', () => {
+      const word = [run('AB', 4, '000000'), run('CD', 4, 'FF0000')];
+      expect(lines(53, word)).toEqual(['AB', 'CD']);
+      expect(lines(51, word)).toEqual(['AB', 'C', 'D']);
+    });
   });
 
   it('keeps an EA-font spacing seam between visually reordered RTL segments', () => {
@@ -198,12 +234,13 @@ describe('pptx rPr@spc uses Canvas shaping-cluster advances', () => {
         const trackedPaint = fills.find((call) => call.text === text)!;
         const followingPaint = fills.find((call) => call.text === 'X')!;
         // Each case is one browser shaping cluster, so DrawingML has no
-        // internal character boundary at which to apply spacing.
+        // internal character boundary at which to apply spacing; the one after
+        // the cluster comes before the next run.
         const expectedAdvance = 10;
 
         expect(tracked.w).toBeCloseTo(expectedAdvance, 6);
-        expect(following.x).toBeCloseTo(tracked.x + expectedAdvance, 6);
-        expect(followingPaint.x).toBeCloseTo(trackedPaint.x + expectedAdvance, 6);
+        expect(following.x).toBeCloseTo(tracked.x + expectedAdvance + spacing, 6);
+        expect(followingPaint.x).toBeCloseTo(trackedPaint.x + expectedAdvance + spacing, 6);
         expect(trackedPaint.letterSpacing).toBe(`${spacing}px`);
       }
     });
@@ -230,8 +267,8 @@ describe('pptx rPr@spc uses Canvas shaping-cluster advances', () => {
       expect(fills.some((call) => call.text === 'AB')).toBe(false);
       expect(tracked.w).toBeCloseTo(24, 6);
       expect(b.x).toBeCloseTo(a.x + 14, 6);
-      expect(following.x).toBeCloseTo(tracked.x + 24, 6);
-      expect(x.x).toBeCloseTo(a.x + 24, 6);
+      expect(following.x).toBeCloseTo(tracked.x + 28, 6);
+      expect(x.x).toBeCloseTo(a.x + 28, 6);
     });
 
     it(`manually paints fully-distributed glyph positions when Canvas letterSpacing is ${mode}`, () => {

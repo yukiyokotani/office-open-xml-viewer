@@ -26,6 +26,8 @@ function previousGates(s: DocxCompatSettingsInput) {
     // Word's rules, off for a model that is not a Word document.
     rowMinimumInsideCellMargins: s.__plainTableRowPagination !== true,
     wordFootnotePageEnds: s.__plainTableRowPagination !== true,
+    spaceAfterAboveFootnotes: s.__plainTableRowPagination === true ? 'none' : mode === 15 ? 'page' : 'own',
+    footnotesOfLineWait: mode !== 15 && s.__plainTableRowPagination !== true,
     keepNextSplit: s.__plainTableRowPagination === true ? 'none' : mode === 15 ? 'last-lines' : 'overflow',
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),

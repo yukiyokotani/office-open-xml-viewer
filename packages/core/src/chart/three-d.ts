@@ -93,9 +93,6 @@ export function pieThreeDThicknessMultiplier(view: ChartThreeD): number {
 
 export interface ChartThreeDSceneTopology {
   farX: 'min' | 'max';
-  farY: 'min' | 'max';
-  axisX: 'min' | 'max';
-  axisY: 'min' | 'max';
   nearDepth: 0 | 1;
   farDepth: 0 | 1;
 }
@@ -105,15 +102,8 @@ export interface ChartThreeDProjection {
   scene: ThreeDRect;
   /** Front plotting plane after reserving the projected depth vector. */
   front: ThreeDRect;
-  /** Full front-to-back offset in CSS pixels. */
-  depthX: number;
-  depthY: number;
   /** Model-space scene depth before camera projection/refit. */
   modelDepth: number;
-  /** Excel-compatible compact vertical radius for 3-D pie tops. */
-  pieScaleY: number;
-  /** Bounded visible pie-wall thickness as a fraction of the horizontal radius. */
-  pieThicknessFraction: number;
   project: (x: number, y: number, depth: number) => ThreeDPoint;
   /** Project model geometry outside the base 0..1 depth interval. Used only
    * for authored CT_Surface thickness; ordinary data geometry remains clipped
@@ -141,90 +131,40 @@ export interface ChartThreeDProjection {
 }
 
 export interface ChartThreeDProjectionOptions {
-  /**
-   * Model-space chart depth as a fraction of chart width at depthPercent=100.
-   * The camera remains shared; this only describes how much of the model's Z
-   * axis the chart family occupies before projection.
-   */
-  sceneDepthScale?: number;
-  /**
-   * Compatibility multiplier applied to tan(FOV / 2). The default preserves
-   * the Office line/area boundary corpus; callers with an Office view whose
-   * authored FOV is observed directly can opt into the normative gain of 1.
-   */
-  perspectiveTangentGain?: number;
-  /** Model-space scene height as a fraction of scene width when the chart has
-   * no authored hPercent. Callers use an Office-observed family boundary
-   * instead of fitting an otherwise empty full-height cartesian cuboid. */
-  sceneHeightScale?: number;
+  /** Depth of the box as a fraction of its width at depthPercent=100, see
+   * {@link threeDBarDepthRatio}. */
+  depthRatio?: number;
+  /** {@link depthRatio} counts from the height, the category axis of bars. */
+  depthOfHeight?: boolean;
+  /** Factor on the height of the box, see {@link threeDSeriesAxisHeightFactor}. */
+  heightFactor?: number;
+  /** CSS pixels per point. */
+  ptToPx?: number;
+  /** Points of the solid that has to fit, as fractions of the box. The corners
+   * of the box and of its walls without them. */
+  fitPoints?: readonly ThreeDScenePoint[];
 }
 
-function fitProjectedGeometry(
-  projection: ChartThreeDProjection,
-  projected: readonly ThreeDPoint[],
-  target: ThreeDRect,
-  paddingFraction: number,
-): ChartThreeDProjection {
-  if (!projected.length || projected.length > 100_000
-    || ![target.x, target.y, target.w, target.h].every(Number.isFinite)
-    || target.w <= 0 || target.h <= 0) return projection;
-  if (!projected.every(point => Number.isFinite(point.x) && Number.isFinite(point.y))) {
-    return projection;
-  }
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  for (const point of projected) {
-    minX = Math.min(minX, point.x);
-    maxX = Math.max(maxX, point.x);
-    minY = Math.min(minY, point.y);
-    maxY = Math.max(maxY, point.y);
-  }
-  const width = maxX - minX;
-  const height = maxY - minY;
-  if (!(width > Number.EPSILON) || !(height > Number.EPSILON)) return projection;
-  const padding = clamp(finiteOr(paddingFraction, 0.06), 0, 0.45);
-  const availableW = target.w * (1 - 2 * padding);
-  const availableH = target.h * (1 - 2 * padding);
-  const scale = Math.min(availableW / width, availableH / height);
-  if (!(scale > 0) || !Number.isFinite(scale)) return projection;
-  const sourceCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
-  const targetCenter = { x: target.x + target.w / 2, y: target.y + target.h / 2 };
-  const transformProject = (
-    baseProject: ChartThreeDProjection['project'],
-  ): ChartThreeDProjection['project'] => (x, y, depth) => {
-    const point = baseProject(x, y, depth);
-    return {
-      x: targetCenter.x + (point.x - sourceCenter.x) * scale,
-      y: targetCenter.y + (point.y - sourceCenter.y) * scale,
-    };
-  };
-  return {
-    ...projection,
-    project: transformProject(projection.project),
-    projectUnbounded: transformProject(projection.projectUnbounded),
-    depthX: projection.depthX * scale,
-    depthY: projection.depthY * scale,
-  };
+/** Depth of a 3-D bar chart as a fraction of its category axis. Markers are
+ * square in plan, so the box is as deep as one marker with its gapDepth
+ * (§21.2.2.74) is wide with its share of gapWidth (§21.2.2.75). `side` is the
+ * number of markers side by side. Checked in Excel PDFs of clustered and stacked
+ * columns with 1 to 12 categories, 1 to 5 series and both gaps from 0 to 500. */
+export function threeDBarDepthRatio(
+  categories: number, side: number,
+  gapWidthPercent: number, gapDepthPercent: number | null | undefined,
+): number {
+  const gapDepth = clamp(finiteOr(gapDepthPercent, 150), 0, 500) / 100;
+  return (1 + gapDepth) / (categories * (side + gapWidthPercent / 100));
 }
 
-/** Reframe an existing homogeneous camera around the geometry actually used
- * by one chart. This is a final uniform viewport transform only: camera-space
- * depth, culling, straight lines and vanishing points remain unchanged. */
-export function fitChartThreeDProjectionToPoints(
-  projection: ChartThreeDProjection,
-  points: readonly ThreeDScenePoint[],
-  target: ThreeDRect,
-  paddingFraction = 0.06,
-): ChartThreeDProjection {
-  if (!points.length || points.length > 100_000) return projection;
-  return fitProjectedGeometry(
-    projection,
-    points.map(point => projection.project(point.x, point.y, point.depth)),
-    target,
-    paddingFraction,
-  );
+/** Height factor of a chart with a series axis: the mean, rounded down, of its series
+ * and of the category steps along the axis (one less than the categories where the
+ * value axis crosses at a category), per category. It scales the automatic height as
+ * well as hPercent. Measured in Excel PDFs of columns, lines, areas and surfaces with
+ * 3 to 7 categories and 1 to 5 series. */
+export function threeDSeriesAxisHeightFactor(categories: number, series: number, between: boolean): number {
+  return Math.max(1, Math.floor((categories - (between ? 0 : 1) + series) / 2)) / categories;
 }
 
 export type ChartThreeDSurfaceKind = 'floor' | 'sideWall' | 'backWall';
@@ -252,9 +192,14 @@ export interface ChartThreeDSurfaceGridSegment {
 
 const MAX_UNSIGNED_INT = 4_294_967_295;
 
+/** ECMA-376 §21.2.2.206 states a percentage of the largest dimension of the plot
+ *  volume; Excel takes the height, also of boxes wider or deeper than high. */
+export function chartThreeDSurfaceThickness(boxHeight: number, percent: number | null | undefined): number {
+  return percent != null && percent >= 0 && percent <= MAX_UNSIGNED_INT ? boxHeight * percent / 100 : 0;
+}
+
 /** Resolve one CT_Surface as a bounded slab outside the plot volume.
- * ECMA-376 §21.2.2.206 defines thickness as a percentage of the largest
- * dimension of the plot volume. No screen-space offsets or family constants
+ * No screen-space offsets or family constants
  * are involved: all six faces pass through the shared camera. */
 export function planChartThreeDSurfaceGeometry(
   projection: ChartThreeDProjection,
@@ -265,7 +210,7 @@ export function planChartThreeDSurfaceGeometry(
   const xMin = front.x;
   const xMax = front.x + front.w;
   const sideX = projection.topology.farX === 'min' ? xMin : xMax;
-  const floorY = projection.topology.axisY === 'min' ? front.y : front.y + front.h;
+  const floorY = front.y + front.h;
   const topY = floorY === front.y ? front.y + front.h : front.y;
   const { nearDepth, farDepth } = projection.topology;
   const stackReference = [
@@ -291,10 +236,7 @@ export function planChartThreeDSurfaceGeometry(
   const pictureStackAspect = stackReferenceWidth > 0 && stackReferenceHeight > 0
     ? stackReferenceWidth / stackReferenceHeight
     : null;
-  const rawPercent = thicknessPercent == null ? 0 : thicknessPercent;
-  const validPercent = Number.isFinite(rawPercent)
-    && rawPercent >= 0 && rawPercent <= MAX_UNSIGNED_INT ? rawPercent : 0;
-  const thickness = Math.max(front.w, front.h, projection.modelDepth) * validPercent / 100;
+  const thickness = chartThreeDSurfaceThickness(front.h, thicknessPercent);
   let inner: ThreeDScenePoint[];
   let outer: ThreeDScenePoint[];
   if (kind === 'floor') {
@@ -432,50 +374,34 @@ export function planChartThreeDSurfaceGridSegments(
   return segments;
 }
 
-/** Refit the complete base cuboid and the three authored surface slabs into
- * the existing plot rectangle with the same 3% scene margin used by the base
- * camera. This is one uniform viewport transform, so data, axes and surfaces
- * keep a coherent projection. */
-export function fitChartThreeDProjectionToWallThickness(
-  projection: ChartThreeDProjection,
-  view: Pick<ChartThreeD, 'floor' | 'sideWall' | 'backWall'>,
-  target: ThreeDRect,
-): ChartThreeDProjection {
-  const specs: Array<[ChartThreeDSurfaceKind, number | null | undefined]> = [
-    ['floor', view.floor?.thicknessPercent],
-    ['sideWall', view.sideWall?.thicknessPercent],
-    ['backWall', view.backWall?.thicknessPercent],
-  ];
-  const geometries = specs.map(([kind, thickness]) =>
-    planChartThreeDSurfaceGeometry(projection, kind, thickness)
-  );
-  if (!geometries.some(geometry => geometry.thickness > 0)) return projection;
-  const points = geometries.flatMap(geometry => geometry.faces.flat());
-  return fitProjectedGeometry(
-    projection,
-    points.map(point => projection.projectUnbounded(point.x, point.y, point.depth)),
-    target,
-    0.03,
-  );
-}
-
 const finiteOr = (value: number | null | undefined, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value));
 
+/** Free share of the viewport on each side of the box in a perspective view, and
+ * points of the unscaled box around an oblique one. Measured in Excel PDFs, the
+ * first in 90 views of charts from 240 to 720 pt wide. */
+const PERSPECTIVE_MARGIN = 0.014;
+const OBLIQUE_EDGE_PT = 5.7;
+
 /**
- * Resolve the application-generated 3-D view into one deterministic, bounded
- * homogeneous camera plan shared by bar/column, line and area painters.
+ * Resolve the 3-D view into one deterministic, bounded camera shared by all
+ * 3-D painters.
  *
- * ECMA-376 defines the authored `view3D` fields and their schema bounds but not
- * Excel's raster projection.  The omitted baseline (rotY=20, rotX=15,
- * depth=100, perspective=30, gapDepth=150) and the depth/rotation responses are
- * repeated observations from the local boundary corpus. The implementation is
- * intentionally a small scene transform, but every cartesian primitive passes
- * through that one transform so straight lines, common planes and vanishing
- * points remain geometrically coherent.
+ * ECMA-376 defines the authored `view3D` fields but not how the box fills the
+ * plot area. The rules below were measured in Excel PDFs of 160 charts with
+ * all fields varied, and hold for every chart family:
+ *
+ * - The box is hPercent of its width high. Without hPercent it has the
+ *   proportions of the viewport, which is the inner plot area.
+ * - A perspective view is a pinhole camera whose vertical field of view is
+ *   `perspective` in half degrees (§21.2.2.136) over the height of the viewport.
+ *   It aims at the middle of the viewport and stands as near as the box allows
+ *   without passing the margin on opposite sides.
+ * - Right-angle axes (§21.2.2.155) are an oblique projection. The front of the
+ *   box stays a rectangle, and depth moves it by the sines of the rotations.
  */
 export function planChartThreeDProjection(
   view: ChartThreeD,
@@ -489,70 +415,37 @@ export function planChartThreeDProjection(
   const rotationYRaw = clamp(finiteOr(view.rotationY, 20), 0, 360);
   const rotationY = ((rotationYRaw + 180) % 360) - 180;
   const depthPercent = clamp(finiteOr(view.depthPercent, 100), 20, 2000);
-  const perspective = clamp(finiteOr(view.perspective, 30), 0, 240);
   const gapDepth = clamp(finiteOr(view.gapDepthPercent, 150), 0, 500);
   const heightPercentAuthored = view.heightPercentAuthored ?? view.heightPercent != null;
-  const authoredHeightPercent = heightPercentAuthored && view.heightPercent != null
+  const heightRatio = (heightPercentAuthored && view.heightPercent != null
     && Number.isFinite(view.heightPercent)
-    ? clamp(view.heightPercent, 5, 500)
-    : null;
-  const inferredHeightPercent = options.sceneHeightScale != null
-    && Number.isFinite(options.sceneHeightScale)
-    ? clamp(options.sceneHeightScale * 100, 5, 500)
-    : null;
-  const sceneHeightPercent = authoredHeightPercent ?? inferredHeightPercent;
-  let scene = plot;
-  if (sceneHeightPercent != null) {
-    // ECMA-376 §21.2.2.83 defines hPercent as the 3-D chart height relative to
-    // its width. Fit that authored scene box inside the renderer's available
-    // plot without changing the ratio.
-    const ratio = sceneHeightPercent / 100;
-    const sceneWidth = Math.min(plot.w, plot.h / ratio);
-    const sceneHeight = sceneWidth * ratio;
-    scene = {
-      x: plot.x + (plot.w - sceneWidth) / 2,
-      y: plot.y + (plot.h - sceneHeight) / 2,
-      w: sceneWidth,
-      h: sceneHeight,
-    };
-  }
+    ? clamp(view.heightPercent, 5, 500) / 100
+    : plot.h / plot.w) * finiteOr(options.heightFactor, 1);
+  // Only the proportions of the box matter, the camera fits its size.
+  const sceneWidth = Math.min(plot.w, plot.h / heightRatio);
+  const sceneHeight = sceneWidth * heightRatio;
+  const scene: ThreeDRect = {
+    x: plot.x + (plot.w - sceneWidth) / 2,
+    y: plot.y + (plot.h - sceneHeight) / 2,
+    w: sceneWidth,
+    h: sceneHeight,
+  };
   const radians = Math.PI / 180;
-  // ECMA-376 §21.2.2.41 defines depthPercent relative to chart width. Preserve
-  // its linear response in model space; the complete projected box is fitted
-  // afterward, so even the 2000% schema boundary remains finite and visible.
-  // Office uses one camera but different Z occupancy for clustered prisms and
-  // line/area series planes. Vector boundary observations give approximately
-  // 10% of chart width for bar/column and 40% for line/area at depth=100.
-  // Keeping that distinction in model space avoids chart-family angle hacks:
-  // every wall, axis and data primitive still passes through this one camera.
-  const sceneDepthScale = clamp(finiteOr(options.sceneDepthScale, 0.10), 0.01, 2);
-  const depthMagnitude = scene.w * sceneDepthScale * (depthPercent / 100);
+  // §21.2.2.41 defines depthPercent relative to the chart width.
+  const depthMagnitude = (options.depthOfHeight ? scene.h : scene.w)
+    * clamp(finiteOr(options.depthRatio, 0.1), 1e-4, 1e4)
+    * (depthPercent / 100);
   const centreX = scene.x + scene.w / 2;
   const centreY = scene.y + scene.h / 2;
+  const oblique = view.rightAngleAxes === true;
   const yaw = -rotationY * radians;
   const pitch = rotationX * radians;
   const cosYaw = Math.cos(yaw);
   const sinYaw = Math.sin(yaw);
   const cosPitch = Math.cos(pitch);
   const sinPitch = Math.sin(pitch);
-  const perspectiveEnabled = view.rightAngleAxes !== true && perspective > 0;
-  // ECMA-376 §21.2.2.136 stores the full field-of-view in half-degree units,
-  // hence the normative pinhole half-angle is value * 0.25°. Existing Office
-  // line/area vectors require a stronger fitted response, while measured
-  // standard Bar views use the normative response. Keep this compatibility
-  // choice explicit and family-scoped instead of changing the authored angle.
-  // atan() keeps the complete 0..240 schema range below 90°.
-  const normativeHalfAngle = clamp(perspective * 0.25, 0.25, 60) * radians;
-  const perspectiveTangentGain = clamp(
-    finiteOr(options.perspectiveTangentGain, 2), 0.25, 4,
-  );
-  const perspectiveHalfAngle = Math.atan(
-    perspectiveTangentGain * Math.tan(normativeHalfAngle),
-  );
-  const sceneDiagonal = Math.hypot(scene.w, scene.h, depthMagnitude);
-  const requestedCameraDistance = perspectiveEnabled
-    ? sceneDiagonal * 0.5 / Math.tan(perspectiveHalfAngle)
-    : Number.POSITIVE_INFINITY;
+  // A perspective of 0 is the limit of a far camera.
+  const halfAngle = clamp(finiteOr(view.perspective, 30), 0.1, 240) * 0.25 * radians;
 
   const cameraPoint = (x: number, y: number, depth: number, clampDepth = true) => {
     const worldX = x - centreX;
@@ -561,6 +454,11 @@ export function planChartThreeDProjection(
     const finiteDepth = Number.isFinite(depth) ? depth : 0;
     const worldZ = (0.5 - (clampDepth ? clamp(finiteDepth, 0, 1) : finiteDepth))
       * depthMagnitude;
+    if (oblique) return {
+      x: worldX + sinYaw * worldZ,
+      y: worldY - sinPitch * worldZ,
+      z: sinPitch * worldY - sinYaw * worldX + worldZ,
+    };
     const yawX = cosYaw * worldX + sinYaw * worldZ;
     const yawZ = -sinYaw * worldX + cosYaw * worldZ;
     return {
@@ -614,93 +512,71 @@ export function planChartThreeDProjection(
       ),
     };
   };
-  let maxCameraZ = Number.NEGATIVE_INFINITY;
-  for (const x of [scene.x, scene.x + scene.w]) {
-    for (const y of [scene.y, scene.y + scene.h]) {
-      for (const depth of [0, 1]) {
-        maxCameraZ = Math.max(maxCameraZ, cameraPoint(x, y, depth).z);
-      }
-    }
-  }
-  const cameraDistance = perspectiveEnabled
-    ? Math.max(requestedCameraDistance, maxCameraZ + sceneDiagonal * 0.01)
-    : Number.POSITIVE_INFINITY;
-  const rawProject = (
-    x: number,
-    y: number,
-    depth: number,
-    clampDepth = true,
-  ): ThreeDPoint => {
-    const camera = cameraPoint(x, y, depth, clampDepth);
-    if (!perspectiveEnabled) return { x: camera.x, y: -camera.y };
-    const denominator = Math.max(cameraDistance * 1e-9, cameraDistance - camera.z);
-    const scale = cameraDistance / denominator;
-    return { x: camera.x * scale, y: -camera.y * scale };
-  };
+  // Excel PDFs at 90, 180 and 270 degrees, where neither side is farther, continue
+  // the range above them.
+  const turn = ((rotationY % 360) + 360) % 360;
+  const farX: 'min' | 'max' = turn < 180 ? 'min' : 'max';
+  const nearDepth: 0 | 1 = !oblique && turn >= 90 && turn < 270 ? 1 : 0;
+  const farDepth: 0 | 1 = nearDepth === 0 ? 1 : 0;
 
-  const rawCorners: ThreeDPoint[] = [];
-  for (const x of [scene.x, scene.x + scene.w]) {
-    for (const y of [scene.y, scene.y + scene.h]) {
-      for (const depth of [0, 1]) rawCorners.push(rawProject(x, y, depth));
+  // Extent of the walls beyond the box, in fractions of it.
+  const wall = (surface: ChartThreeD['floor']): number =>
+    chartThreeDSurfaceThickness(scene.h, surface?.thicknessPercent);
+  const sideWall = wall(view.sideWall) / scene.w;
+  const backWall = wall(view.backWall) / depthMagnitude;
+  const range = (before: number, after: number): number[] => [
+    0, 1, ...(before > 0 ? [-before] : []), ...(after > 0 ? [1 + after] : []),
+  ];
+  const fitPoints = options.fitPoints ?? range(
+    farX === 'min' ? sideWall : 0, farX === 'max' ? sideWall : 0,
+  ).flatMap(x => range(0, wall(view.floor) / scene.h).flatMap(y => range(
+    farDepth === 0 ? backWall : 0, farDepth === 1 ? backWall : 0,
+  ).map(depth => ({ x, y, depth }))));
+  const solid = fitPoints.map(point => cameraPoint(
+    scene.x + point.x * scene.w, scene.y + point.y * scene.h, point.depth, false,
+  ));
+
+  // Half the viewport per unit of distance from the camera, without the margin.
+  const slopeY = Math.tan(halfAngle);
+  const slopeX = slopeY * plot.w / plot.h;
+  let distance = 0;
+  /** Camera position on one axis: where the lines of sight along both margins
+   * touch the solid. */
+  const aim = (axis: 'x' | 'y', slope: number): number => {
+    const k = oblique ? 0 : slope * (1 - 2 * PERSPECTIVE_MARGIN);
+    let above = -Infinity;
+    let below = -Infinity;
+    for (const point of solid) {
+      above = Math.max(above, point.z * k + point[axis]);
+      below = Math.max(below, point.z * k - point[axis]);
     }
-  }
-  const rawMinX = Math.min(...rawCorners.map(point => point.x));
-  const rawMaxX = Math.max(...rawCorners.map(point => point.x));
-  const rawMinY = Math.min(...rawCorners.map(point => point.y));
-  const rawMaxY = Math.max(...rawCorners.map(point => point.y));
-  const rawWidth = Math.max(Number.MIN_VALUE, rawMaxX - rawMinX);
-  const rawHeight = Math.max(Number.MIN_VALUE, rawMaxY - rawMinY);
-  const fitScale = Math.min(plot.w / rawWidth, plot.h / rawHeight) * 0.94;
-  const fitOffsetX = plot.x + (plot.w - rawWidth * fitScale) / 2 - rawMinX * fitScale;
-  const fitOffsetY = plot.y + (plot.h - rawHeight * fitScale) / 2 - rawMinY * fitScale;
-  const project = (x: number, y: number, depth: number): ThreeDPoint => {
-    const raw = rawProject(x, y, depth);
+    if (oblique) distance = Math.max(distance, (above + below
+      + OBLIQUE_EDGE_PT * finiteOr(options.ptToPx, 1) * scene.w / plot.w) / (axis === 'x' ? plot.w : plot.h));
+    else distance = Math.max(distance, (above + below) / (2 * k));
+    return (above - below) / 2;
+  };
+  const cameraX = aim('x', slopeX);
+  const cameraY = aim('y', slopeY);
+  if (!(distance > 0) || !Number.isFinite(distance)) return null;
+  const focal = plot.h / 2 / slopeY;
+  const middleX = plot.x + plot.w / 2;
+  const middleY = plot.y + plot.h / 2;
+  /** Distance of a point from the camera, at least a trace of it. */
+  const away = (z: number): number => Math.max(distance * 1e-9, distance - z);
+  const projectCamera = (camera: { x: number; y: number; z: number }): ThreeDPoint => {
+    const scale = oblique ? 1 / distance : focal / away(camera.z);
     return {
-      x: fitOffsetX + raw.x * fitScale,
-      y: fitOffsetY + raw.y * fitScale,
+      x: middleX + (camera.x - cameraX) * scale,
+      y: middleY - (camera.y - cameraY) * scale,
     };
   };
-  const projectUnbounded = (x: number, y: number, depth: number): ThreeDPoint => {
-    const raw = rawProject(x, y, depth, false);
-    return {
-      x: fitOffsetX + raw.x * fitScale,
-      y: fitOffsetY + raw.y * fitScale,
-    };
-  };
+  const project = (x: number, y: number, depth: number): ThreeDPoint =>
+    projectCamera(cameraPoint(x, y, depth));
+  const projectUnbounded = (x: number, y: number, depth: number): ThreeDPoint =>
+    projectCamera(cameraPoint(x, y, depth, false));
   // `front` is the logical z=0 data plane. Its visual position is obtained
   // only through project(); no Canvas-horizontal surrogate plane exists.
   const front: ThreeDRect = { ...scene };
-  const depthNear = project(centreX, centreY, 0);
-  const depthFar = project(centreX, centreY, 1);
-  const depthX = depthFar.x - depthNear.x;
-  const depthY = depthFar.y - depthNear.y;
-  const planeDepth = (
-    axis: 'x' | 'y' | 'depth',
-    endpoint: 'min' | 'max',
-  ): number => {
-    const x = axis === 'x' ? (endpoint === 'min' ? scene.x : scene.x + scene.w) : centreX;
-    const y = axis === 'y' ? (endpoint === 'min' ? scene.y : scene.y + scene.h) : centreY;
-    const depth = axis === 'depth' ? (endpoint === 'min' ? 0 : 1) : 0.5;
-    return cameraPoint(x, y, depth).z;
-  };
-  const farX: 'min' | 'max' = planeDepth('x', 'min') <= planeDepth('x', 'max') ? 'min' : 'max';
-  const farY: 'min' | 'max' = planeDepth('y', 'min') <= planeDepth('y', 'max') ? 'min' : 'max';
-  const nearDepth: 0 | 1 = planeDepth('depth', 'min') >= planeDepth('depth', 'max') ? 0 : 1;
-  const farDepth: 0 | 1 = nearDepth === 0 ? 1 : 0;
-  const verticalEdgeMeanX = (endpoint: 'min' | 'max'): number => {
-    const x = endpoint === 'min' ? scene.x : scene.x + scene.w;
-    const top = project(x, scene.y, nearDepth);
-    const bottom = project(x, scene.y + scene.h, nearDepth);
-    return (top.x + bottom.x) / 2;
-  };
-  const horizontalEdgeMeanY = (endpoint: 'min' | 'max'): number => {
-    const y = endpoint === 'min' ? scene.y : scene.y + scene.h;
-    const left = project(scene.x, y, nearDepth);
-    const right = project(scene.x + scene.w, y, nearDepth);
-    return (left.y + right.y) / 2;
-  };
-  const axisX: 'min' | 'max' = verticalEdgeMeanX('min') <= verticalEdgeMeanX('max') ? 'min' : 'max';
-  const axisY: 'min' | 'max' = horizontalEdgeMeanY('min') >= horizontalEdgeMeanY('max') ? 'min' : 'max';
   const prismDepth = (seriesCount: number): number => {
     const count = Math.max(1, Math.trunc(seriesCount));
     // ECMA-376 §21.2.2.74 gapDepth is the gap between adjacent 3-D series as
@@ -717,40 +593,22 @@ export function planChartThreeDProjection(
   return {
     scene,
     front,
-    depthX,
-    depthY,
     modelDepth: depthMagnitude,
-    // Existing Office vectors give a top-ellipse ratio of about .21 at 15°
-    // and approximately 1 at 89°. A slight power curve captures both observed
-    // boundaries without coupling radial charts to cartesian scene depth.
-    pieScaleY: clamp(
-      Math.pow(Math.sin(Math.max(1, Math.abs(rotationX)) * radians), 1.15),
-      0.20,
-      1,
-    ),
-    // The 3-D pie depth=100/2000 references are pixel-identical: cartesian
-    // depthPercent/gapDepth do not control the pie wall. At the default 15°
-    // elevation the wall is about .29r, then diminishes to zero as the top
-    // becomes face-on near 90°. Keep this observed radial-family rule separate
-    // from the cartesian scene depth.
-    pieThicknessFraction: 0.30 * Math.max(0, Math.cos(Math.abs(rotationX) * radians)),
     project,
     projectUnbounded,
     cameraDepth(x, y, depth) {
       return cameraPoint(x, y, depth, false).z;
     },
     cameraProjectionWeight(x, y, depth) {
-      if (!perspectiveEnabled) return 1;
-      const z = cameraPoint(x, y, depth, false).z;
-      return 1 / Math.max(cameraDistance * 1e-9, cameraDistance - z);
+      return oblique ? 1 : 1 / away(cameraPoint(x, y, depth, false).z);
     },
     cameraFacing(points) {
       const face = cameraFaceNormal(points);
       if (!face) return false;
       const { normal, centroid } = face;
-      const viewVector = perspectiveEnabled
-        ? { x: -centroid.x, y: -centroid.y, z: cameraDistance - centroid.z }
-        : { x: 0, y: 0, z: 1 };
+      const viewVector = oblique
+        ? { x: 0, y: 0, z: 1 }
+        : { x: cameraX - centroid.x, y: cameraY - centroid.y, z: distance - centroid.z };
       const dot = normal.x * viewVector.x + normal.y * viewVector.y + normal.z * viewVector.z;
       const magnitude = Math.hypot(viewVector.x, viewVector.y, viewVector.z);
       return magnitude > 0 && dot > magnitude * 1e-10;
@@ -759,7 +617,7 @@ export function planChartThreeDProjection(
       const face = cameraFaceNormal(points);
       return face?.normal ?? null;
     },
-    topology: { farX, farY, axisX, axisY, nearDepth, farDepth },
+    topology: { farX, nearDepth, farDepth },
     seriesDepth,
     prismDepth,
     prismInterval(seriesIndex, seriesCount, stacked = false) {

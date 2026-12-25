@@ -513,7 +513,7 @@ export function renderRadarChart(
         const lineWidth = point?.markerLineWidthEmu ?? s.markerLineWidthEmu;
         drawChartMarker(
           ctx, chart, s, point, pointIndex, pt[0], pt[1], symbol, size, fill, line, ptToPx,
-          lineWidth != null ? axisLineWidthPx(lineWidth, ptToPx) : 1,
+          lineWidth != null ? axisLineWidthPx(lineWidth, ptToPx) : undefined,
           markerFillPaintFor(s, point, pointIndex), shapeRotationDeg,
         );
       }

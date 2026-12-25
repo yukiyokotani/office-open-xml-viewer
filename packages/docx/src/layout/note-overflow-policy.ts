@@ -44,6 +44,13 @@ export class NoteOverflowPolicy {
   private readonly sourceTraversalSizes = new WeakMap<object, number>();
   private readonly textViews = new WeakMap<TextLayoutService, Map<string, TextLayoutService>>();
   private originalFailure: Error | undefined;
+  /** `settledFields`: the second attempt of a body whose recovery failed. Its
+   * overflowing notes keep the field results of their first acquisition, so
+   * no paragraph is acquired again on each page. A PAGE result behind a cut
+   * may then name the note's first page, but the document opens. */
+  constructor(readonly settledFields = false) {}
+  /** Set once a note is laid out again on each page, whole or by its fields. */
+  repeatsAcquisition = false;
   /** True only after this execution reached an established rejection gate. */
   get recovering(): boolean { return this.originalFailure !== undefined; }
   /** The transaction includes all convergence, composition and final validation.

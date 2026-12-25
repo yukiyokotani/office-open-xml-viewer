@@ -350,7 +350,13 @@ pub(crate) fn read_table<'a, 'input>(
                     row.custom_height = *custom;
                 }
             }
-            row.height = row_heights.get(&row.index).copied().filter(|h| *h > 0.0);
+            // The document gives every row its height, the common one too:
+            // none is left to be fitted to its cells.
+            row.height = row_heights
+                .get(&row.index)
+                .copied()
+                .or(Some(default_row_pt))
+                .filter(|h| *h > 0.0);
         }
     }
     let default_col_px = {

@@ -50,7 +50,7 @@ export function paragraphGapPt(
 ): number {
   if (!previous) return currentBeforePt;
   const sameStyle = !!(previous.styleId && previous.styleId === current.styleId);
-  const dropPrevious = !!(sameStyle && previous.contextualSpacing);
+  const dropPrevious = contextualSpacingDropsAfter(previous, current);
   const dropCurrent = !!(sameStyle && current.contextualSpacing);
   const previousContributionPt = dropPrevious ? 0 : previousAfterPt;
   if (dropCurrent) return previousContributionPt;
@@ -69,6 +69,14 @@ export function authoredParagraphSpacing(
     beforePt: (spacing?.beforePt ?? 0) - (spacing?.borderBeforePt ?? 0),
     afterPt: (spacing?.afterPt ?? 0) - (spacing?.borderAfterPt ?? 0),
   };
+}
+
+/** Whether contextual spacing (§17.3.1.9) removes the space after `previous`
+ * before `next`. */
+export function contextualSpacingDropsAfter(
+  previous: ParagraphSpacingParticipant, next: ParagraphSpacingParticipant,
+): boolean {
+  return !!(previous.contextualSpacing && previous.styleId && previous.styleId === next.styleId);
 }
 
 /** Cursor adjustment expressed from the shared total-gap authority. */

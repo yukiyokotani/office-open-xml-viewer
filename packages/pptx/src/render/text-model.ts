@@ -58,11 +58,11 @@ export type LayoutSegment = {
   strikeDouble?: boolean;
   /** Extra inter-character spacing in px (already scaled). */
   letterSpacingPx?: number;
-  /** Internal identity of the authored run; keeps rPr@spc within that run. */
+  /** Internal identity of the authored run. */
   sourceRunId?: number;
   /** Cascaded `rPr@lang` of the authored run; selects kinsoku across seams. */
   lang?: string;
-  /** Spacing boundary before this segment when one authored run changed font. */
+  /** The rPr@spc that follows the text segment before this one. */
   leadingLetterSpacingPx?: number;
   baseline?: number;
   /** Run-level glyph drop shadow (rPr > effectLst > outerShdw). */

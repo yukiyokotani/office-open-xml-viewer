@@ -1703,6 +1703,10 @@ pub enum CfRule {
         color: String,
         min: CfValue,
         max: CfValue,
+        /// `minLength` and `maxLength` (§18.3.1.28), the percentages of the
+        /// cell width the bars run between. Absent means 0 to 100.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lengths: Option<(u8, u8)>,
         priority: i32,
         gradient: bool,
         /// `showValue="0"` (§18.3.1.28, §18.3.1.49): the cell shows the bar or

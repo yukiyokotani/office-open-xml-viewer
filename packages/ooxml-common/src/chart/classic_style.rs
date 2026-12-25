@@ -592,6 +592,28 @@ fn apply_effect(target: &mut ChartExElementStyle, source: ChartExElementStyle) {
     target.effect_unsupported = source.effect_unsupported;
 }
 
+/// The automatic axis lines and major gridlines as Office 2007 has them: the
+/// line of the chart area, `tx1` at 75 %, where a chart of a later writer that
+/// does not state its style in the extended form has plain `tx1`. Measured in
+/// Excel, Word and PowerPoint PDFs for the light styles only; the dark ones keep
+/// the later recipe.
+pub(super) fn apply_office_2007_axis_lines(
+    style: u8,
+    roles: &mut BTreeMap<String, ChartExElementStyle>,
+) {
+    if style > 40 {
+        return;
+    }
+    let Some(line) = roles.get("dataTable").cloned() else {
+        return;
+    };
+    for name in ["categoryAxis", "seriesAxis", "valueAxis", "gridlineMajor"] {
+        if let Some(role) = roles.get_mut(name) {
+            apply_line(role, line.clone());
+        }
+    }
+}
+
 fn data_effect_tier(style: u8) -> ThemeTier {
     match style {
         1..=8 | 33..=40 => ThemeTier::None,

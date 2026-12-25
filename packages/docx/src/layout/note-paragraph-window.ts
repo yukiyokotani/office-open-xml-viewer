@@ -12,6 +12,24 @@ export interface NoteParagraphWindow {
   readonly offset: number;
 }
 
+/** Windowing relies on local, forward text layout. Paragraph-wide shaping
+ * (bidi, ruby, fitText, revisions or transformed text) and inline objects
+ * have no established bounded-prefix contract: such a paragraph is laid out
+ * from its cut to its end by the canonical acquisition. */
+export function supportsNoteParagraphWindow(paragraph: LayoutParagraphBlock): boolean {
+  let supported = supportedSources.get(paragraph);
+  if (supported === undefined) {
+    supported = !paragraph.bidi && !paragraph.runs.some(run =>
+      (run.type !== 'text' && run.type !== 'field') || run.rtl || run.cs || run.ruby
+      || run.allCaps || run.smallCaps || run.fitTextVal != null || run.revision
+      || run.noteSeparatorCharacter || run.eastAsianVert
+      || (run.type === 'text' && hasStrongRtl(run.text))
+      || run.noBreakBefore || run.noBreakAfter || run.noBreakRanges?.length || run.optionalHyphen);
+    supportedSources.set(paragraph, supported);
+  }
+  return supported;
+}
+
 /** Recovery-only source acquisition, not an alternate line breaker. The normal
  * paragraph engine shapes geometrically growing prefixes from the unconsumed
  * source cursor. Keep an entire unfit line before the provisional final line:
@@ -35,21 +53,7 @@ export function acquireNoteParagraphWindow(
   charge: (input: object) => void,
   acquire: (window: NoteParagraphWindow) => ParagraphLayout,
 ): ParagraphLayout {
-  // Windowing relies on local, forward text layout. Paragraph-wide shaping
-  // (bidi, ruby, fitText, revisions or transformed text) has no established
-  // bounded-prefix contract. Recovery may reject it with the saved error;
-  // ordinary successful acquisition is unaffected.
-  let supported = supportedSources.get(paragraph);
-  if (supported === undefined) {
-    supported = !paragraph.bidi && !paragraph.runs.some(run =>
-      (run.type !== 'text' && run.type !== 'field') || run.rtl || run.cs || run.ruby
-      || run.allCaps || run.smallCaps || run.fitTextVal != null || run.revision
-      || run.noteRef || run.noteSeparatorCharacter || run.eastAsianVert
-      || (run.type === 'text' && hasStrongRtl(run.text))
-      || run.noBreakBefore || run.noBreakAfter || run.noBreakRanges?.length || run.optionalHyphen);
-    supportedSources.set(paragraph, supported);
-  }
-  if (!supported) {
+  if (!supportsNoteParagraphWindow(paragraph)) {
     throw new Error('Unsupported note paragraph source window');
   }
   if (start?.paragraph.boundary && !start.sourceRunCursor) {
@@ -120,10 +124,15 @@ export function projectNoteParagraphWindow(
 ): ParagraphLayout {
   return {
     ...layout, noteSourceWindow: true,
-    noteLineEndBoundaries: cursors.map(cursor => ({
-      segIndex: cursor.runIndex + window.runStart,
-      charOffset: cursor.offset + (cursor.runIndex === 0 ? window.offset : 0),
-    })),
+    noteLineEndBoundaries: cursors.map(cursor => {
+      const run = window.paragraph.runs[cursor.runIndex];
+      // The note's own mark (§17.11.13) shows a number that its run does not
+      // hold: a line that ends behind it goes on with the next run.
+      return run?.type === 'text' && run.noteRef && cursor.offset > 0
+        ? { segIndex: cursor.runIndex + window.runStart + 1, charOffset: 0 }
+        : { segIndex: cursor.runIndex + window.runStart,
+          charOffset: cursor.offset + (cursor.runIndex === 0 ? window.offset : 0) };
+    }),
     lines: layout.lines.map(line => ({ ...line,
       placements: line.placements.map(placement => {
         if (placement.kind !== 'text' && placement.kind !== 'resource') return placement;

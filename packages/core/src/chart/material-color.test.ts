@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   isObservedAutomaticSurfaceCamera,
   surfaceMaterialFactor,
-  surfacePerspectiveTangentGain,
 } from './material-color.js';
 import { automaticSurfaceMajorUnit } from './axis-scale.js';
 
@@ -30,9 +29,8 @@ describe('surface automatic camera compatibility', () => {
     perspective: 30,
   };
 
-  it('uses the observed perspective gain only for the effective omitted-view camera', () => {
+  it('recognises only the effective omitted-view camera', () => {
     expect(isObservedAutomaticSurfaceCamera(observedCamera)).toBe(true);
-    expect(surfacePerspectiveTangentGain(observedCamera)).toBe(2);
   });
 
   it.each([
@@ -42,7 +40,6 @@ describe('surface automatic camera compatibility', () => {
     { ...observedCamera, perspective: 20 },
   ])('keeps authored camera projections outside the observed boundary', camera => {
     expect(isObservedAutomaticSurfaceCamera(camera)).toBe(false);
-    expect(surfacePerspectiveTangentGain(camera)).toBe(1);
   });
 });
 

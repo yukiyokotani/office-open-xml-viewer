@@ -11,6 +11,7 @@ function record() {
   const texts: Text[] = [];
   const rects: Rect[] = [];
   const strokes: string[] = [];
+  const widths: number[] = [];
   const paths: Array<{ closed: boolean; points: number }> = [];
   let points = 0;
   const state: Record<string, unknown> = { font: '10px sans-serif', fillStyle: '#000', strokeStyle: '#000' };
@@ -22,7 +23,9 @@ function record() {
         case 'beginPath': return () => { points = 0; };
         case 'moveTo': case 'lineTo': return () => { points++; };
         case 'closePath': return () => { paths.push({ closed: true, points }); };
-        case 'stroke': case 'strokeRect': return () => { strokes.push(String(state.strokeStyle)); };
+        case 'stroke': case 'strokeRect': return () => {
+          strokes.push(String(state.strokeStyle)); widths.push(Number(state.lineWidth));
+        };
         case 'fillText': return (text: string, x: number, y: number) => {
           texts.push({ text, font: String(state.font), x, y });
         };
@@ -33,7 +36,7 @@ function record() {
     },
     set(_t, prop: string, value) { state[prop] = value; return true; },
   }) as unknown as CanvasRenderingContext2D;
-  return { ctx, texts, rects, paths, strokes };
+  return { ctx, texts, rects, paths, strokes, widths };
 }
 
 const series = (over: Partial<ChartSeries>): ChartSeries => ({ name: 'S', color: null, values: [], ...over });
@@ -155,18 +158,74 @@ describe('treemap banner', () => {
   });
 });
 
-describe('legend key of an automatic scatter marker', () => {
-  it('shows the symbol of the plot', () => {
+describe('legend key of an automatic marker', () => {
+  it.each(['scatter', 'line'])('shows the symbol of the %s plot', chartType => {
     const glyphs = (automaticMarkerSymbol: string) => {
       const rec = record();
       renderChart(rec.ctx, model({
-        scatterStyle: 'lineMarker', showLegend: true,
+        chartType, scatterStyle: 'lineMarker', showLegend: true,
         series: [series({ values: [1, 2], categories: ['1', '2'], showMarker: true, automaticMarkerSymbol })],
       }), RECT, 1);
       return rec.paths.filter(path => path.closed && path.points === 3).length;
     };
     // Two triangles in the plot and one in the legend.
     expect(glyphs('triangle') - glyphs('circle')).toBe(3);
+  });
+});
+
+describe('gridlines of a deleted value axis', () => {
+  it.each(['clusteredBar', 'clusteredBarH', 'line', 'area', 'scatter', 'stock'])('stay in a %s chart, without labels', chartType => {
+    const draw = (chart: object) => {
+      const rec = record();
+      renderChart(rec.ctx, model({
+        chartType, categories: ['1', '2'], catAxisHidden: true, valAxisHidden: true, valMin: 0, valMax: 70,
+        series: [10, 30, 60].map(value => series({ values: [value, value], categories: ['1', '2'], showMarker: false })),
+        ...chart,
+      }), RECT, 1);
+      return rec;
+    };
+    const plain = draw({ valAxisMajorGridlines: false });
+    const grid = draw({ valAxisMajorGridlines: true });
+    expect(grid.strokes.length).toBeGreaterThan(plain.strokes.length + 3);
+    expect(grid.texts).toEqual(plain.texts);
+  });
+});
+
+describe('star marker', () => {
+  it('is an x with an upright, and the five points of ODF a kind of its own', () => {
+    const closed = (markerSymbol: string) => {
+      const rec = record();
+      renderChart(rec.ctx, model({
+        chartType: 'line', series: [series({ values: [1, 2], showMarker: true, markerSymbol })],
+      }), RECT, 1);
+      return rec.paths.filter(path => path.closed).length;
+    };
+    expect(closed('star')).toBe(closed('x'));
+    expect(closed('star5')).toBe(closed('x') + 2);
+  });
+});
+
+describe('strokes of an x, star or plus marker', () => {
+  const widths = (chartType: string, markerSymbol: string, over: Partial<ChartSeries>, roles?: object) => {
+    const rec = record();
+    renderChart(rec.ctx, model({
+      chartType, categories: ['a', 'b', 'c'],
+      series: [series({
+        values: [1, 2, 3], showMarker: true, markerSymbol, markerSize: 20, markerLine: 'FF0000', ...over,
+      })],
+      ...(roles ? { classicChartStyleRoles: roles } : {}),
+    } as Partial<ChartModel>), RECT, 1);
+    return rec.widths.filter((_, i) => rec.strokes[i].toUpperCase() === '#FF0000');
+  };
+  it.each(['line', 'radar'])('take the width of the marker line in a %s chart', chartType => {
+    for (const symbol of ['x', 'star', 'plus']) {
+      // Automatic: the width of the theme's line, 0.5 pt here.
+      const automatic = { dataPointMarker: { lineWidthEmu: 6350 } };
+      expect(new Set(widths(chartType, symbol, {}, automatic))).toEqual(new Set([0.5]));
+      expect(new Set(widths(chartType, symbol, { markerLineWidthEmu: 25400 }, automatic))).toEqual(new Set([2]));
+      // ODF states none.
+      expect(new Set(widths(chartType, symbol, {}))).toEqual(new Set([20 * 0.18]));
+    }
   });
 });
 

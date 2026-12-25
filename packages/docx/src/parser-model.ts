@@ -1,6 +1,7 @@
 import type { ShapeTextBodyAcquisitionFacts, VmlShapeAcquisitionFacts } from './layout/types.js';
 import {
   automaticSpacingNeighbourhood,
+  paragraphGapFoldOf,
   resolveAutomaticParagraphMarginsPt,
   type AutomaticSpacingNeighbourhood,
 } from './layout/paragraph-spacing.js';
@@ -116,6 +117,7 @@ import {
   WORD_CONTEXTUAL_SPACING_CELL_EDGES,
   WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT,
   wordHiddenParagraphRetainedBreaks,
+  wordSectionMarkSpaceAfterFoldPt,
   type WordHiddenParagraphRunFact,
 } from './layout/body-pagination-compatibility.js';
 import {
@@ -275,6 +277,11 @@ const inlineObjectPositions = new WeakMap<object, number>();
  * their next sibling, decided again by every normalization of their story
  * (never a field of the public model). */
 const joinsNextParagraphs = new WeakSet<object>();
+
+/** WORD_CONTINUOUS_SECTION_MARK_SPACING: the part of its space before that a
+ * paragraph opening a continuous section shares with the space after of the
+ * section mark above it (never a change of the public model). */
+const sectionMarkFoldsPt = new WeakMap<object, number>();
 
 /** Body paragraphs after a break paragraph, of measured text source, from the parser's private
  * `__measuredText` (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
@@ -1078,20 +1085,15 @@ function effectiveTableCellMargins(
   tableMargins: TableMarginAcquisitionWire | null | undefined,
   styleMargins: TableMarginAcquisitionWire | null | undefined,
 ): TableFormatInput['rows'][number]['cells'][number] {
-  const bidi = table.bidiVisual === true;
   const physical = (
     margins: TableMarginAcquisitionWire | null | undefined,
     edge: 'left' | 'right',
   ): Readonly<{ width: TableWidthAcquisitionWire | null | undefined; edge: 'start' | 'end'; physicalLeftAuthored: boolean }> => {
-    const logicalEdge = edge === 'left'
-      ? (bidi ? 'end' : 'start')
-      : (bidi ? 'start' : 'end');
-    // Word takes the logical start/end over a physical left/right for the
-    // same edge, whichever comes first (#2125 controls, merged tcMar).
-    // `word-table-margin-hang-scope`: the start margin of a left-to-right row
-    // is its left margin; under bidiVisual the logical spelling is unmeasured.
-    return { width: margins?.[logicalEdge] ?? margins?.[edge], edge: logicalEdge,
-      physicalLeftAuthored: edge === 'left' && (margins?.[logicalEdge] == null ? margins?.left != null : !bidi) };
+    // WORD_TABLE_MARGIN_HANG_SCOPE: start is the left margin and end the right
+    // one, also under bidiVisual, and they win over left and right.
+    const logicalEdge = edge === 'left' ? 'start' : 'end';
+    const width = margins?.[logicalEdge] ?? margins?.[edge];
+    return { width, edge: logicalEdge, physicalLeftAuthored: edge === 'left' && width != null };
   };
   const selectMargin = (
     edge: TableMarginEdge,
@@ -1122,10 +1124,7 @@ function effectiveTableCellMargins(
     !hasPrivateCellWire && value != null && Number.isFinite(value) ? value : null
   );
   const publicLeft = publicCellMargin(cell.marginLeft);
-  // Preserve provenance at the same cascade decision as the value. Under
-  // bidiVisual a logical cell override above a legacy table margin is outside
-  // the observed origin rule, even though a lower layer still contains a
-  // legacy left element.
+  // Preserve provenance at the same cascade decision as the value.
   const left = selectMargin(cellLeft.edge, { ...cellLeft, scope: 'cell' })
     ?? (publicLeft === null ? null : { value: publicLeft, originLeftMarginPt: null })
     ?? selectMargin(exceptionLeft.edge,
@@ -1383,6 +1382,9 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     onlyTextualContent: !paragraphHasUnavailableDrawing(paragraph)
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),
+    ...(paragraph.runs.some((run) => run.type === 'image')
+      && paragraph.runs.every((run) => run.type === 'text' || (run.type === 'image' && run.anchor !== true))
+      ? { onlyTextAndPictures: true as const } : {}),
     // WORD_PAGE_BREAK_LINE_OCCUPANCY facts.
     // A picture-bullet marker (§17.9.9/§17.9.20) is not text: unmeasured.
     ...(isMeasuredTextParagraph(paragraph) && paragraph.numbering?.picBulletImagePath === undefined
@@ -1975,12 +1977,28 @@ export function bodyLayoutAcquisitionInput(doc: DocxDocumentModel): BodyLayoutAc
     if (occurrence.startBodyIndex === 0) continue;
     incomingByMarker.set(occurrence.startBodyIndex - 1, occurrence);
   }
-  const sequence = bodyLayoutSequenceInput(doc.body, (markerBodyIndex) => {
+  const authoredSequence = bodyLayoutSequenceInput(doc.body, (markerBodyIndex) => {
     const occurrence = incomingByMarker.get(markerBodyIndex);
     if (!occurrence) throw new Error(`Missing incoming body section at ${markerBodyIndex}`);
     return Object.freeze({
       sectionOccurrenceId: occurrence.sectionOccurrenceId,
       startType: occurrence.startType,
+    });
+  });
+  const compat = buildDocxCompatProfile(doc.settings as DocxCompatSettingsInput | undefined);
+  const foldsMark = !compat.sectionEndKeepsEmptyParagraph && paragraphGapFoldOf(compat) === 'maximum';
+  const sequence = authoredSequence.map((entry, index) => {
+    if (authoredSequence[index - 1]?.kind !== 'begin-section'
+      || entry.kind !== 'body-block' || entry.block.kind !== 'paragraph') return entry;
+    const foldPt = foldsMark ? wordSectionMarkSpaceAfterFoldPt(authoredSequence, index - 2) : 0;
+    const paragraph = doc.body[entry.block.source.path[0]!]!;
+    if (foldPt === 0) {
+      sectionMarkFoldsPt.delete(paragraph);
+      return entry;
+    }
+    sectionMarkFoldsPt.set(paragraph, foldPt);
+    return Object.freeze({
+      ...entry, block: Object.freeze({ ...entry.block, spaceBeforePt: entry.block.spaceBeforePt - foldPt }),
     });
   });
   // Producer page objects: each page's story and its wrapping drawings
@@ -1999,7 +2017,7 @@ export function bodyLayoutAcquisitionInput(doc: DocxDocumentModel): BodyLayoutAc
     ...(pageObjects.length > 0 ? { pageObjects: Object.freeze(pageObjects) } : {}),
     sectionIndex,
     // Producer settings (__footnoteColumnBands) ride on the same settings object.
-    compat: buildDocxCompatProfile(doc.settings as DocxCompatSettingsInput | undefined),
+    compat,
     evenAndOddHeaders: doc.section.evenAndOddHeaders,
     endnoteIds: (doc.endnotes ?? []).map((note) => note.id),
     repeatedFootnoteLastEntries: repeatedFootnoteLastEntries(doc.body, sequence),
@@ -2528,6 +2546,8 @@ export function paragraphAcquisitionInput(
     runs: runs as readonly ParagraphAcquisitionRun[],
     ...(carriedAnchorRuns.length > 0 ? { carriedAnchorRuns } : {}),
     ...(joinsNextParagraphs.has(paragraph) ? { joinsNextParagraph: true as const } : {}),
+    ...(sectionMarkFoldsPt.has(paragraph)
+      ? { spaceBefore: paragraph.spaceBefore - sectionMarkFoldsPt.get(paragraph)! } : {}),
     ...(complexFieldBoundaries?.length
       ? { complexFieldBoundaries }
       : {}),
@@ -3418,7 +3438,7 @@ function sharedParagraphAcquisitionInput(
     && known.carriedAnchorRuns === undefined
     && known.runs.length === paragraph.runs.length
     && runsProjectWithoutSource(known.runs)
-    && known.spaceBefore === paragraph.spaceBefore
+    && known.spaceBefore === paragraph.spaceBefore - (sectionMarkFoldsPt.get(paragraph) ?? 0)
     && known.spaceAfter === paragraph.spaceAfter
     && (known.joinsNextParagraph === true) === joinsNextParagraphs.has(paragraph);
   return same ? Object.freeze({ ...known }) : undefined;

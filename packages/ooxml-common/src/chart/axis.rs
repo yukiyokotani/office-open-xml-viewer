@@ -244,8 +244,10 @@ pub(super) fn extract_legend_manual_layout(legend_node: Node) -> Option<LegendMa
 /// and line) should be hidden. ECMA-376 §21.2.2.40. `<c:delete>` is a
 /// `CT_Boolean` (dml-chart.xsd `val` default `true`), so a bare `<c:delete/>`
 /// means the axis IS deleted; an absent element leaves the axis shown.
-pub(super) fn axis_is_deleted(axis_node: Node) -> bool {
-    bool_child(axis_node, "delete").unwrap_or(false)
+pub(super) fn axis_is_deleted(axis_node: Node, omitted_switches: Option<bool>) -> bool {
+    bool_child(axis_node, "delete")
+        .or(omitted_switches)
+        .unwrap_or(false)
 }
 
 /// `<c:catAx|valAx><c:majorTickMark val>` / `<c:minorTickMark val>`. Values
@@ -619,23 +621,31 @@ pub(super) fn extract_axis_title_with_props(
 /// Like [`extract_axis_title_with_props`] but resolves the axis-title color via
 /// the caller's `ColorResolver`, so a `<a:schemeClr>` (theme) axis-title color
 /// resolves in addition to a literal `<a:srgbClr>`. All other fields
-/// (text/size/bold) are identical. Returns `(text, size_hpt, bold, color_hex)`.
+/// (text/size/bold) are identical, but for what the text leaves out
+/// ([`rich_title_text_defaults`]). Returns `(text, size_hpt, bold, color_hex)`.
 pub(super) fn extract_axis_title_with_props_resolved(
     axis_node: Node,
     resolver: &dyn ColorResolver,
+    chart_props: Option<Node>,
+    linked: Option<&ChartExElementStyle>,
 ) -> (Option<String>, Option<i32>, Option<bool>, Option<String>) {
     match extract_chart_title_text(axis_node) {
         None => (None, None, None, None),
-        Some(text) => (
-            Some(text),
-            extract_axis_title_size(axis_node),
-            extract_axis_title_bold(axis_node),
-            // The axis `txPr` is the inherited text default for both its tick
-            // labels and an axis title whose own rich-text runs omit color.
-            // Direct title run/default properties remain more specific.
-            extract_axis_title_color(axis_node, resolver)
-                .or_else(|| extract_axis_tick_label_color(axis_node, resolver)),
-        ),
+        Some(text) => {
+            let (size, bold) = child(axis_node, "title")
+                .map(|title| rich_title_text_defaults(title, chart_props, linked))
+                .unwrap_or_default();
+            (
+                Some(text),
+                extract_axis_title_size(axis_node).or(size),
+                bold.or_else(|| extract_axis_title_bold(axis_node)),
+                // The axis `txPr` is the inherited text default for both its tick
+                // labels and an axis title whose own rich-text runs omit color.
+                // Direct title run/default properties remain more specific.
+                extract_axis_title_color(axis_node, resolver)
+                    .or_else(|| extract_axis_tick_label_color(axis_node, resolver)),
+            )
+        }
     }
 }
 
@@ -841,8 +851,14 @@ pub(super) fn extract_legend_font_color(
 pub(super) fn extract_chart_data_table(
     plot_area: Node,
     resolver: &dyn ColorResolver,
+    omitted_switches: Option<bool>,
 ) -> Option<ChartDataTable> {
     let table = child(plot_area, "dTable")?;
+    let shows = |name: &str| {
+        bool_child(table, name)
+            .or(omitted_switches)
+            .unwrap_or(false)
+    };
     if !chart_data_table_paint_within_limit(table) {
         return None;
     }
@@ -863,10 +879,10 @@ pub(super) fn extract_chart_data_table(
     let direct_line = extract_direct_shape_line(table, resolver);
     Some(ChartDataTable {
         style: parse_direct_chart_effect_style(table, resolver),
-        show_horizontal_border: bool_child(table, "showHorzBorder").unwrap_or(false),
-        show_vertical_border: bool_child(table, "showVertBorder").unwrap_or(false),
-        show_outline: bool_child(table, "showOutline").unwrap_or(false),
-        show_keys: bool_child(table, "showKeys").unwrap_or(false),
+        show_horizontal_border: shows("showHorzBorder"),
+        show_vertical_border: shows("showVertBorder"),
+        show_outline: shows("showOutline"),
+        show_keys: shows("showKeys"),
         font_size_hpt: text_props
             .and_then(|props| props.attribute("sz"))
             .and_then(parse_text_font_size_hpt),

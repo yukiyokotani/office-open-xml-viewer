@@ -105,6 +105,12 @@ describe.skipIf(!skia)('non-path-gradient paints retain main frames on rotated d
   it.each(routes)('%s retains pattern/solid/linear/circle and tiled native pixels', async route => {
     const current = { paintDrawingMLShape, renderSlide, renderViewport };
     for (const [name, fill] of Object.entries(fills)) {
+      // An untiled native gradient continues in the line end, where main turned
+      // it with the arrow (path-gradient-render.test.ts checks its pixels).
+      const continued = name === 'linear' || name === 'circle';
+      if (route.endsWith('connector') && continued) continue;
+      // A PPTX gradient line spans its stroke (pptx renderer.gradient.test.ts).
+      if (route === 'pptx-custom' && name === 'linear') continue;
       const now = await renderCase(route, fill, current);
       if (!route.endsWith('custom')) {
         expect(now, `${route}/${name}`).toEqual(await renderCase(route, fill, previous, 'head'));
@@ -126,6 +132,7 @@ describe.skipIf(!skia)('non-path-gradient paints retain main frames on rotated d
       }
       expect(compared, `${route}/${name} shaft`).toBeGreaterThan(1000);
       expect(mismatched, `${route}/${name} shaft`).toBe(0);
+      if (continued) continue;
       // Inside the new arms, compare the head brush with main's triangle head
       // wherever both paint a pixel's whole neighbourhood. Use premultiplied
       // colour: the two heads' raster coverage boxes differ, which resamples

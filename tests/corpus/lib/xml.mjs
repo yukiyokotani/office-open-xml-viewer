@@ -42,6 +42,7 @@ export const NS = {
   wp14: 'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing',
   cx: 'http://schemas.microsoft.com/office/drawing/2014/chartex',
   o: 'urn:schemas-microsoft-com:office:office',
+  ep: 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties',
 };
 
 export const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';

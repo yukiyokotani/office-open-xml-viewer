@@ -32,7 +32,7 @@ import {
   cachedTintedMathRaster, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexRgb,
   hexToRgba, drawEaVertRun, eaVertRunAdvance,
   applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent,
-  lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader,
+  lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, getPresetTextRect,
   drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd,
   type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg,
 } from '@silurus/ooxml-core';
@@ -800,20 +800,49 @@ function renderQuadrant(
   // remains). Mirrors docx PR #545 and the pptx renderer's two-pass order.
   const borderTasks: Array<() => void> = [];
 
-  /** The stronger of a cell's edge and the edge its neighbour above or to the
-   *  left has there. A conditional format may have added, replaced or cleared
-   *  the neighbour's edge; a hidden neighbour shows none that it gives. */
+  // Conditional formats that give or clear an edge; the dxfs are asked first,
+  // as few have a border at all.
+  const formatsEdges = (styles.dxfs ?? []).some(({ border: b }) =>
+    b && (b.left?.style || b.right?.style || b.top?.style || b.bottom?.style));
+
+  const weighsFormats = formatsEdges && (rc.worksheet.conditionalFormats ?? []).some(cf => cf.firstMatch);
+  const ownEdge = (row: number, col: number, side: 'left' | 'right' | 'top' | 'bottom'): BorderEdge | null => {
+    const cell = cellMap.get(`${row}:${col}`);
+    return cell ? resolveXf(styles, effectiveCellStyleIndex(rc.worksheet, cell, col)).border[side] ?? null : null;
+  };
+
+  /** A cell's edge as the neighbour across it leaves it. A conditional format
+   *  that gives or clears the edge of either cell stands above the own edges of
+   *  both, whatever their weight, and one that gives it above one that clears
+   *  it (Windows Excel PDFs of 22 cases on all four sides). Two given edges,
+   *  and two own ones where the neighbour would not draw its own (`adopts`),
+   *  leave the stronger. A hidden neighbour takes no part.
+   *
+   *  Where only the first matching format of a block applies (`firstMatch`),
+   *  an edge that a format gives is weighed like an own one. */
   const sharedEdge = (
-    own: BorderEdge | null | undefined, row: number, col: number, side: 'bottom' | 'right',
+    own: BorderEdge | null | undefined, format: BorderEdge | null | undefined,
+    row: number, col: number, facingSide: 'left' | 'right' | 'top' | 'bottom', adopts: boolean,
   ): BorderEdge | null => {
-    const neighbour = cellMap.get(`${row}:${col}`);
-    const over = cfOf(row, col).border?.[side];
-    const shown = over?.style && (over.style === 'none'
-      || (side === 'bottom' ? rc.rowAxis.sizeOf(row) : rc.colAxis.sizeOf(col)) > 0);
-    const facing = shown ? over : neighbour
-      ? resolveXf(styles, effectiveCellStyleIndex(rc.worksheet, neighbour, col)).border[side]
-      : null;
-    return facing?.style ? pickStrongerEdge(own, facing) : own ?? null;
+    const edge = own ?? null;
+    if (!(facingSide === 'top' || facingSide === 'bottom' ? rc.rowAxis.sizeOf(row) : rc.colAxis.sizeOf(col))) {
+      return edge;
+    }
+    const over = formatsEdges ? cfOf(row, col).border?.[facingSide] : undefined;
+    if (weighsFormats) {
+      if (!adopts) return edge;
+      const facing = over?.style ? over : ownEdge(row, col, facingSide);
+      return facing?.style ? pickStrongerEdge(edge, facing) : edge;
+    }
+    const given = over?.style && over.style !== 'none' ? over : null;
+    const givenHere = format?.style && format.style !== 'none';
+    // The neighbour draws the edge it is given; here it only hides this one.
+    if (given && !givenHere) return adopts ? given : null;
+    if (over?.style && !given && !givenHere) return null;
+    if (given) return pickStrongerEdge(edge, given);
+    if (format?.style || !adopts) return edge;
+    const facing = ownEdge(row, col, facingSide);
+    return facing?.style ? pickStrongerEdge(own, facing) : edge;
   };
 
   // Pre-pass: merge cells whose anchor lies outside this viewport quadrant but whose
@@ -881,7 +910,7 @@ function renderQuadrant(
     const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
     if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
     if (cf.hideValue) {
-      paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH, cellHorizontalAlignment(cell, xf, unfitted));
+      paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH, cellIconPad(cf.iconSet, font.size, cs), xf, true);
       continue;
     }
 
@@ -906,8 +935,8 @@ function renderQuadrant(
     // The icon of an icon set is painted and its width reserved as in the
     // main loop, so neither the icon nor the text changes when the anchor
     // scrolls out of view.
-    paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH);
-    const iconW = cellIconPad(cf.iconSet, cW, cH);
+    const iconW = cellIconPad(cf.iconSet, font.size, cs);
+    paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH, iconW, xf);
     const leftPad = paddingX + indent.left + iconW;
     // The cell less the indent of a right-aligned value: what its text is
     // placed in.
@@ -1261,15 +1290,35 @@ function renderQuadrant(
       // neighbour's edge even when our own side is unset, so a boundary authored
       // only as the neighbour's bottom/right still shows at the viewport edge.
       if (ri === 0 || mergedBorder.top?.style) {
-        mergedBorder = { ...mergedBorder, top: sharedEdge(mergedBorder.top, rowIndex - 1, colIndex, 'bottom') };
+        mergedBorder = {
+          ...mergedBorder, top: sharedEdge(mergedBorder.top, cf.border?.top, rowIndex - 1, colIndex, 'bottom', true),
+        };
       }
-      if (!suppressLeftGridCol.has(ci)) {
-        // Skip when the left edge was deliberately suppressed for a
-        // centerContinuous run (ECMA-376 §18.18.40) — otherwise the
-        // neighbour's xf.right re-introduces the internal vertical we just hid.
-        if (leftCulled || mergedBorder.left?.style) {
-          mergedBorder = { ...mergedBorder, left: sharedEdge(mergedBorder.left, rowIndex, colIndex - 1, 'right') };
-        }
+      // Skip when the left edge was deliberately suppressed for a
+      // centerContinuous run (ECMA-376 §18.18.40) — otherwise the
+      // neighbour's xf.right re-introduces the internal vertical we just hid.
+      if (!suppressLeftGridCol.has(ci) && (leftCulled || mergedBorder.left?.style)) {
+        mergedBorder = {
+          ...mergedBorder, left: sharedEdge(mergedBorder.left, cf.border?.left, rowIndex, colIndex - 1, 'right', true),
+        };
+      }
+      // The neighbours to the right and below draw their own edges; only what a
+      // conditional format gives or clears there reaches this cell's. Those
+      // that a scrolled frozen pane leaves out draw none.
+      const right = mergeInfo?.right ?? colIndex, bottom = mergeInfo?.bottom ?? rowIndex;
+      if (formatsEdges && mergedBorder.right?.style) {
+        mergedBorder = {
+          ...mergedBorder,
+          right: sharedEdge(
+            mergedBorder.right, cf.border?.right, rowIndex, right + 1, 'left', right >= colIndices[numCols - 1]),
+        };
+      }
+      if (formatsEdges && mergedBorder.bottom?.style) {
+        mergedBorder = {
+          ...mergedBorder,
+          bottom: sharedEdge(
+            mergedBorder.bottom, cf.border?.bottom, bottom + 1, colIndex, 'top', bottom >= rowIndices[numRows - 1]),
+        };
       }
       const drawArrow = rc.autoFilterCells.has(key);
       // The AutoFilter arrow paints above the cell border, whether this runs
@@ -1303,8 +1352,7 @@ function renderQuadrant(
       const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
       if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
       if (cf.hideValue) {
-        const alignH = cellHorizontalAlignment(cell, xf, unfitted);
-        textTasks.push(() => paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH, alignH));
+        textTasks.push(() => paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH, cellIconPad(cf.iconSet, font.size, cs), xf, true));
         continue;
       }
 
@@ -1331,7 +1379,7 @@ function renderQuadrant(
       const alignV = xf.alignV ?? 'bottom';
       const indent = cellInsets(ctx, xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs), unfitted);
       // IconSet: reserve space on the left for the icon
-      const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
+      const iconPad = cellIconPad(cf.iconSet, font.size, cs);
       const leftPad = paddingX + indent.left + iconPad;
       // The cell less the indent of a right-aligned value: what its text is
       // placed in.
@@ -1558,7 +1606,7 @@ function renderQuadrant(
       };
 
       // Draw icon set icon (before text clip block)
-      paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH);
+      paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH, iconPad, xf);
 
       ctx.save();
       ctx.beginPath();
@@ -2096,12 +2144,18 @@ function cellCanGrowAutomaticRow(
  * ECMA-376 Part 1 §18.3.1.73 defines `customHeight` only as the fact that a row
  * was manually sized and defines `ht` as the point height; it does not specify
  * an auto-fit formula. Office behavior therefore supplies the limited
- * compatibility contract here: explicit/hidden heights and a manually set
- * sheet default win, merged cells do not drive auto-fit, and unmerged cells use
+ * compatibility contract here: explicit/hidden heights win, merged cells do not
+ * drive auto-fit, and unmerged cells use
  * the exact same Canvas wrapping, rich-run line metrics, font fallback, and
  * rotation geometry as cell paint. Only text that breaks lines
- * (cellBreaksLines) has more than one: a number is one line. The sheet-default distinction was verified
- * with an Office boundary workbook that varied only sheetFormatPr@customHeight.
+ * (cellBreaksLines) has more than one: a number is one line. A cell without a
+ * value counts with its font.
+ *
+ * A manually set default (`sheetFormatPr@customHeight`) is the height of the
+ * rows without a `<row>` element only. Excel fits the others to their cells, one
+ * line of the Normal font at least, be the default lower or higher (PDFs of
+ * Windows Excel with defaults of 12 and 24 pt, and of the chart specimens
+ * xlsx-009 and xlsx-016 on both systems).
  * The function mutates only a viewer/render-owned worksheet projection.
  * Standalone calls default to the calling realm’s regional format.
  */
@@ -2113,10 +2167,6 @@ export function applyAutoRowHeights(
   regionalFormat = resolveRegionalFormat(),
 ): boolean {
   if (autoRowHeightState.has(worksheet) || worksheet.isChartSheet) return false;
-  if (worksheet.defaultRowHeightCustom === true) {
-    autoRowHeightState.set(worksheet, { derived: new Map() });
-    return false;
-  }
   // One numFmt index, built at the first formatted cell, for the rest of
   // this pass (`styles` is library-owned parsed data; see indexStyleNumFmts).
   let numFmtIndex: StyleNumFmtIndex | undefined;
@@ -2130,6 +2180,9 @@ export function applyAutoRowHeights(
     1,
     1.2,
   );
+  // A default that is not manual is kept unless it is lower than the text.
+  const leastHeightPx = worksheet.defaultRowHeightCustom === true || defaultHeightPx < defaultFontLineHeightPx
+    ? defaultFontLineHeightPx + 2 : defaultHeightPx;
   const { cfContext, mergeAnchorSet, mergeSkipSet, structuredStyleMap } =
     getSheetRenderCache(worksheet, styles);
   beginCfPass(cfContext);
@@ -2149,15 +2202,16 @@ export function applyAutoRowHeights(
         rowResizeContains(rowResizeRanges(worksheet), row.index) ||
         Object.hasOwn(worksheet.rowHeights, row.index)
       ) continue;
-      let requiredPx = defaultHeightPx;
+      let requiredPx = leastHeightPx;
       for (const cell of row.cells) {
         const key = `${row.index}:${cell.col}`;
-        if (
-          cell.value.type === 'empty' ||
-          mergeAnchorSet.has(key) ||
-          mergeSkipSet.has(key)
-        ) continue;
+        if (mergeAnchorSet.has(key) || mergeSkipSet.has(key)) continue;
         const { font, xf } = resolveXf(styles, cell.styleIndex ?? 0);
+        if (cell.value.type === 'empty') {
+          const lineHeightPx = vMetricPx(font.size, 1, 1.2);
+          if (lineHeightPx > defaultFontLineHeightPx) requiredPx = Math.max(requiredPx, lineHeightPx + 2);
+          continue;
+        }
         // The common spreadsheet case (ordinary unwrapped default-font cells)
         // cannot exceed the default row. Avoid number formatting, CF lookup,
         // and Canvas measurement for those cells so one-time auto-fit remains
@@ -2175,7 +2229,7 @@ export function applyAutoRowHeights(
         ));
       }
       const roundedPx = Math.ceil(requiredPx);
-      if (roundedPx > defaultHeightPx) {
+      if (roundedPx !== defaultHeightPx) {
         const pointHeight = pxToRowHeight(roundedPx);
         worksheet.rowHeights[row.index] = pointHeight;
         derived.set(row.index, pointHeight);
@@ -2412,7 +2466,7 @@ function virtualizedTextOverflowOverscan(
     const indent = cellInsets(ctx, xf, alignH, cellIndentPx(ctx, worksheet, xf, cs), formatted);
     const cellW = colAxis.sizeOf(col);
     const cellH = rowAxis.sizeOf(row);
-    const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
+    const iconPad = cellIconPad(cf.iconSet, font.size, cs);
     const leftPad = paddingX + indent.left + iconPad;
     const symbolRuns = symbolRichRuns(ctx, paintedCellRuns(cell, false), effectiveFont, cs, cjkFallback, painted);
     const textPx = (symbolRuns
@@ -3667,7 +3721,23 @@ function drawShape(
   }
   // Shape text body (ECMA-376 §20.5.2.34 `<xdr:txBody>`). Drawn after
   // fill/stroke so it sits on top of the shape's background.
-  if (!hitStroke && shape.text) {
+  // A box whose insets leave no room (squashed by hidden rows or columns, or by
+  // hand) shows no text. Excel writes `vertOverflow="clip" horzOverflow="clip"`
+  // (§20.1.10.84, §20.1.10.69) on the shapes it makes; the model does not carry
+  // them, and spilling the text would cover the cells around the box.
+  const room = shape.text ? drawingMlTextRect(sw, sh, shape.text, cs / EMU_PER_PX) : null;
+  if (!hitStroke && shape.text && room && room.width > 0 && room.height > 0) {
+    // The preset's own text rectangle (§20.1.9.22 `rect`) holds the text, the
+    // insets within it (Excel's PDFs of preset shapes).
+    const [left, top, right, bottom] = (shape.geom.type === 'preset'
+      && getPresetTextRect(shape.geom.name, sw, sh, shape.geom.adj)) || [0, 0, sw, sh];
+    const drawText = (mirrored: boolean) => {
+      const tw = Math.max(0, right - left);
+      ctx.save();
+      ctx.translate(mirrored ? sw - right : left, top);
+      drawShapeText(ctx, shape.text!, tw, Math.max(0, bottom - top), cs, cjkFallback);
+      ctx.restore();
+    };
     if (shape.flipH || shape.flipV) {
       // ECMA-376 §20.1.7.6 flips the geometry; it says nothing of the text.
       // Excel never mirrors a text body: flipH leaves it as unflipped, and
@@ -3686,10 +3756,13 @@ function drawShape(
       ctx.scale(shape.flipH ? -1 : 1, shape.flipV ? -1 : 1);
       if (shape.flipV) ctx.rotate(Math.PI);
       ctx.translate(-sw / 2, -sh / 2);
-      drawShapeText(ctx, shape.text, sw, sh, cs, cjkFallback);
+      // The rectangle flips with the outline (§20.1.7.6). In this turned frame
+      // its height is where flipV put it, and its side is mirrored when just
+      // one of the flips applies.
+      drawText(shape.flipH !== shape.flipV);
       ctx.restore();
     } else {
-      drawShapeText(ctx, shape.text, sw, sh, cs, cjkFallback);
+      drawText(false);
     }
   }
   ctx.restore();
@@ -3950,11 +4023,6 @@ export function drawShapeText(
   }, cs / EMU_PER_PX);
   const padLeft = rect.left;
   const innerW = rect.width;
-  // Insets that leave no room (a box squashed by hidden rows or columns, or by
-  // hand) show no text. Excel writes `vertOverflow="clip" horzOverflow="clip"`
-  // (§20.1.10.84, §20.1.10.69) on the shapes it makes; the model does not carry
-  // them, and spilling the text would cover the cells around the box.
-  if (innerW <= 0 || rect.height <= 0) return;
 
   // Font string + px size for a text run (math runs have no run-level font).
   /** The CSS family list of a run: its face with the fallbacks for the
@@ -3974,6 +4042,7 @@ export function drawShapeText(
   txt = symbolPaintShapeText(ctx, txt, (run) => textFont(run).font);
 
   if (txt.vert === 'wordArtVert' || txt.vert === 'wordArtVertRtl') {
+    if (innerW <= 0 || rect.height <= 0) return;
     // ECMA-376 §21.1.2.1.3: scale each run's original font size before
     // measuring its stacked cell. An omitted scale means 100%.
     const fontScale = txt.autoFit === 'norm' ? txt.fontScale ?? 1 : 1;

@@ -126,7 +126,7 @@ export const WORD_AUTO_TEXT_CONTRAST_EFFECTIVE_BACKGROUND = defineCompatibilityR
     kind: 'regression-test',
     reference: 'packages/docx/src/cell-shading-auto-contrast.test.ts#paints a color-less run white inside a near-black cell',
   },
-  description: 'Resolve automatic or never-authored text color against the nearest effective run, paragraph, or cell background before applying the deterministic contrast picker. Classification: normative, ECMA-376 §17.3.2.6 color auto (chosen from the background behind the run); the contrast threshold is library policy, bounded by Word only on an auto-fill pattern composite: its docx-037 PDFs (Windows and Mac) paint automatic text black on the pct50 #7F7F7F run shading.',
+  description: 'Resolve automatic or never-authored text color against the nearest effective run, paragraph, or cell background before applying the deterministic contrast picker. Classification: normative, ECMA-376 §17.3.2.6 color auto (chosen from the background behind the run); it does not say when to change colour. Word uses two limits. On cell or paragraph shading the text is white below a luma (0.299 R + 0.587 G + 0.114 B) of 60 and black from 60 on: a Windows Word PDF (compatibility mode 15) of every grey from #101010 to #7F7F7F, of red, green and blue alone in steps of 4, of blue rising on a dark grey, and of 27 other fills agrees with this at every colour. On run shading and highlights it agrees with the shared picker (white below 128) for the same 27 fills and the 16 highlight colours, except on an auto-fill pattern composite: its docx-037 PDFs (Windows and Mac) paint automatic text black on the pct50 #7F7F7F run shading. Run shading comes before paragraph shading, and that before cell shading.',
 });
 
 /** Automatic text color on an auto-fill pattern composite run background
@@ -136,6 +136,12 @@ export const WORD_AUTO_TEXT_CONTRAST_EFFECTIVE_BACKGROUND = defineCompatibilityR
  * paint black text there. Every other background keeps the core picker. */
 export function wordAutoTextColor(background: string): '#000000' | '#FFFFFF' {
   return Math.round(relativeLuma(background)) < 127 ? '#FFFFFF' : '#000000';
+}
+
+/** Automatic text colour on paragraph or cell shading
+ * (`word-auto-text-contrast-effective-background`). */
+export function wordAutoTextOnShading(background: string): '#000000' | '#FFFFFF' {
+  return relativeLuma(background) < 60 ? '#FFFFFF' : '#000000';
 }
 
 export const WORD_RUN_DECORATION_JUSTIFIED_ADVANCE = defineCompatibilityRule({
