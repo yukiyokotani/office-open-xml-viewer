@@ -1223,6 +1223,14 @@
     "source": "078a08b225fb243cbfdc4bada4c4049c7fa3ec1564cc6dc5b1934fbff05e9175",
     "pdf": "f09f8c8058ce4b3642d31de5795fd37816ea51870aa25f56e4bca432e4a85ada"
   },
+  "docx-173-footnote-widow-control.mac.pdf": {
+    "source": "22ed31333202dfa8a4067f0c864a1f55c142a12403984a4447fff9b7256799ed",
+    "pdf": "909e80f275755738fb7f1a10b65d896152869d5ff3d18c9d65591d4625cd277d"
+  },
+  "docx-173-footnote-widow-control.win.pdf": {
+    "source": "22ed31333202dfa8a4067f0c864a1f55c142a12403984a4447fff9b7256799ed",
+    "pdf": "8715e6c27f1126937801ee2ae9c69ad6907e08a0d67aa77060c291732a14c075"
+  },
   "docx-174-imported-paragraphs.mac.pdf": {
     "source": "2e8d717fdc10a1bfe55c54cea1ca609eb30f2e509610b121b3e55a5ff18e7afe",
     "pdf": "077124ecd800d7adafbb34d1006df7edcf6440a50772d67e8b3b2e8d66d1e613"
