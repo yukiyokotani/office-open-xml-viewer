@@ -1002,6 +1002,18 @@ export function wordFootnoteParagraphLineEnd(
   return end;
 }
 
+export const WORD_SPLIT_FOOTNOTE_ENDS_TEXT = defineCompatibilityRule({
+  id: 'word-split-footnote-ends-text',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'gap-docx-notes',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §17.11 does not say what a page holds beside a note that continues on the next page. The widow control of the note can leave a line of the page unused (word-footnote-paragraph-widow-control: a note of four lines breaks 2/2 where three fit). Word leaves that line empty: the paragraph after the reference starts the next page, or the next column where each column has its own notes. Windows Word PDFs of 12 controls, compatibility modes 14 and 15: a note of 4, 5 or 6 lines with room for all but one, widow control stated and by default, also as the second note of the page, after a continued note and as a note of two paragraphs; and mode 14 at the end of a column. Not measured, and laid out as before: further lines of the paragraph with the reference, vertical sections, and columns that share one note area without compatibility mode 15.',
+});
+
 export const WORD_REFERENCE_LINE_FOOTNOTE_ALLOCATION = defineCompatibilityRule({
   id: 'word-reference-line-footnote-allocation',
   evidence: {

@@ -391,3 +391,24 @@ it('keeps a footnote at the page bottom where the header covers the body band', 
     expect(note.flowBounds.yPt + note.flowBounds.heightPt).toBeCloseTo(bodyEndPt, 3);
   }
 });
+
+// WORD_SPLIT_FOOTNOTE_ENDS_TEXT: a page of 40 lines, the reference on line
+// 37. Three lines are left below it, one of them the separator's: a note of
+// `count` lines keeps two (§17.3.1.44) or all of its lines there.
+it.each([
+  ['mode 14', mode14, 4, ['REF1 text'], ['After1', 'After2']],
+  ['mode 15', mode15, 4, ['REF1 text'], ['After1', 'After2']],
+  ['a note that ends on the page', mode15, 2, ['REF1 text', 'After1'], ['After2']],
+])('leaves the line above a note that goes on empty (%s)', (_, settings, count, first, second) => {
+  const line = '<w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr>';
+  const para = (runs: string) => `<w:p>${line}${runs}</w:p>`;
+  const lines = Array.from({ length: count }, (_, i) => `${i ? '<w:br/>' : ''}<w:t>n${i + 1}</w:t>`).join('');
+  const layout = render(parse(
+    Array.from({ length: 35 }, () => para(run('x'))).join('') + para(run('REF') + ref(1) + run(' text'))
+      + para(run('After1')) + para(run('After2'))
+      + '<w:sectPr><w:pgSz w:w="6000" w:h="8800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>',
+    noteXml(1, para(`<w:r>${lines}</w:r>`)), settings,
+  ));
+  const bodies = bodyByPage(layout).map(page => page.filter(entry => entry !== 'x'));
+  expect(bodies).toEqual([first, second]);
+});

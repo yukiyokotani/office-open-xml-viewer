@@ -2470,6 +2470,14 @@ function* paginateBodyPassSteps(
     (mode15NoteOwner ?? acquisitionLocation(state)).section.columns.length === 1;
   /** Whether a note that has not started waits for the next page. */
   const deferredNoteHeadPending = (): boolean => pendingFootnotes.hasUnstarted;
+  /** Whether a reference on the live page left a started note to the next one
+   * (the last in the queue; what a closed page left is not behind it). */
+  const splitsFootnoteBeforeNextPage = (): boolean => {
+    const last = pendingFootnotes.size === 0 || noteController || !compat.wordFootnotePageEnds
+      ? undefined : pendingFootnotes.at(pendingFootnotes.size - 1);
+    return last !== undefined && last.cursor !== null
+      && !(footnotesCarriedFromClosedPage && pendingFootnotes.waitedAt(footnotesCarriedFromClosedPage, last.id));
+  };
   let noteController: PageNoteController | undefined;
   let mode15NoteOwner: BodyAcquisitionLocation | undefined;
   // The normative WW8 override keeps only reference-free following text on
@@ -4639,10 +4647,15 @@ function* paginateBodyPassSteps(
       continue;
     }
     const block = entry.kind === 'adjacent-table-group' ? entry : entry.block;
+    if (block.kind === 'paragraph' && block.sectionMarkRole === 'collapse-mark') continue;
+    // WORD_SPLIT_FOOTNOTE_ENDS_TEXT
+    if (!resumed && splitsFootnoteBeforeNextPage()
+      && !(block.kind === 'paragraph' && block.textFrameMember)
+      && activeRegion(state).writingMode === 'horizontal-tb'
+      && (activeRegion(state).section.columns.length <= 1 || perColumnFootnoteBands())) {
+      yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
+    }
     if (block.kind === 'paragraph') {
-      if (block.sectionMarkRole === 'collapse-mark') {
-        continue;
-      }
       if (block.pageBreakBefore && resumed?.kind !== 'paragraph') {
         yield* commitTransition(
           applyAuthoredBreak(state.flow, 'pageBreakBefore'),
