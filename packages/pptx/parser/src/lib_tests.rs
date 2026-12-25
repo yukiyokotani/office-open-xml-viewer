@@ -1907,6 +1907,27 @@ fn test_parse_run_hyperlink_text_fill_extension() {
     assert!(parsed.hyperlink_uses_text_fill);
 }
 
+/// The hyperlink theme colour also replaces a solidFill of the linked run
+/// itself; only hlinkClr="tx" keeps it.
+#[test]
+fn test_parse_run_hyperlink_replaces_the_run_solid_fill() {
+    let parse = |ext: &str| {
+        let xml = format!(
+            r#"<r xmlns="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:ah="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor"><rPr><solidFill><srgbClr val="8064A2"/></solidFill><hlinkClick r:id="rId7">{ext}</hlinkClick></rPr><t>Link</t></r>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let rels = HashMap::from([("rId7".to_owned(), "https://example.com/".to_owned())]);
+        parse_run(doc.root_element(), None, &HashMap::new(), &rels)
+            .unwrap()
+            .color
+    };
+    assert_eq!(parse(""), None);
+    assert_eq!(
+        parse(r#"<extLst><ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ah:hlinkClr val="tx"/></ext></extLst>"#).as_deref(),
+        Some("8064A2")
+    );
+}
+
 /// A run without hlinkClick should have hyperlink = None.
 #[test]
 fn test_parse_run_without_hyperlink_is_none() {
@@ -2405,10 +2426,9 @@ fn character_property_cascade_covers_attributes_children_break_and_insertion_sta
         para.end_run_properties.as_ref().unwrap().font_size,
         Some(60.0)
     );
-    assert_eq!(
-        para.end_run_properties.as_ref().unwrap().color.as_deref(),
-        Some("123456")
-    );
+    // The mark inherits the list style's link, whose theme colour replaces the
+    // mark's own fill as it does a run's.
+    assert_eq!(para.end_run_properties.as_ref().unwrap().color, None);
 }
 
 #[test]
