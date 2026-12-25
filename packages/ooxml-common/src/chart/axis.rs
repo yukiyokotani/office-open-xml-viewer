@@ -621,23 +621,31 @@ pub(super) fn extract_axis_title_with_props(
 /// Like [`extract_axis_title_with_props`] but resolves the axis-title color via
 /// the caller's `ColorResolver`, so a `<a:schemeClr>` (theme) axis-title color
 /// resolves in addition to a literal `<a:srgbClr>`. All other fields
-/// (text/size/bold) are identical. Returns `(text, size_hpt, bold, color_hex)`.
+/// (text/size/bold) are identical, but for what the text leaves out
+/// ([`rich_title_text_defaults`]). Returns `(text, size_hpt, bold, color_hex)`.
 pub(super) fn extract_axis_title_with_props_resolved(
     axis_node: Node,
     resolver: &dyn ColorResolver,
+    chart_props: Option<Node>,
+    linked: Option<&ChartExElementStyle>,
 ) -> (Option<String>, Option<i32>, Option<bool>, Option<String>) {
     match extract_chart_title_text(axis_node) {
         None => (None, None, None, None),
-        Some(text) => (
-            Some(text),
-            extract_axis_title_size(axis_node),
-            extract_axis_title_bold(axis_node),
-            // The axis `txPr` is the inherited text default for both its tick
-            // labels and an axis title whose own rich-text runs omit color.
-            // Direct title run/default properties remain more specific.
-            extract_axis_title_color(axis_node, resolver)
-                .or_else(|| extract_axis_tick_label_color(axis_node, resolver)),
-        ),
+        Some(text) => {
+            let (size, bold) = child(axis_node, "title")
+                .map(|title| rich_title_text_defaults(title, chart_props, linked))
+                .unwrap_or_default();
+            (
+                Some(text),
+                extract_axis_title_size(axis_node).or(size),
+                bold.or_else(|| extract_axis_title_bold(axis_node)),
+                // The axis `txPr` is the inherited text default for both its tick
+                // labels and an axis title whose own rich-text runs omit color.
+                // Direct title run/default properties remain more specific.
+                extract_axis_title_color(axis_node, resolver)
+                    .or_else(|| extract_axis_tick_label_color(axis_node, resolver)),
+            )
+        }
     }
 }
 

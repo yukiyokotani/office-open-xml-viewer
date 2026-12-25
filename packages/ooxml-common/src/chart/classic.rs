@@ -1,5 +1,12 @@
 use super::*;
 
+fn linked_role<'a>(
+    roles: &'a Option<BTreeMap<String, ChartExElementStyle>>,
+    name: &str,
+) -> Option<&'a ChartExElementStyle> {
+    roles.as_ref()?.get(name)
+}
+
 pub(super) fn parse_classic_impl(
     chart_root: Node,
     color_resolver: &dyn ColorResolver,
@@ -11,6 +18,8 @@ pub(super) fn parse_classic_impl(
 ) -> Option<ChartModel> {
     let root = chart_root;
     let switch = |node: Node, name: &str| bool_child(node, name).or(omitted_switches);
+    // Text properties of the whole chart.
+    let chart_props = child(root, "txPr").and_then(first_chart_text_character_props);
     // Below version 14 an omitted switch is off.
     let omitted_off = omitted_switches.filter(|on| !on);
     let plot_visible_only = child(root, "chart").and_then(|chart| bool_child(chart, "plotVisOnly"));
@@ -438,7 +447,12 @@ pub(super) fn parse_classic_impl(
         .find(|node| node.is_element() && node.tag_name().name() == "serAx")
         .map(|axis| {
             let (title, title_font_size_hpt, title_font_bold, title_font_color) =
-                extract_axis_title_with_props_resolved(axis, color_resolver);
+                extract_axis_title_with_props_resolved(
+                    axis,
+                    color_resolver,
+                    chart_props,
+                    linked_role(&chart_style_roles, "axisTitle"),
+                );
             let (line_color, line_width_emu, line_hidden) =
                 extract_axis_line_style(axis, color_resolver);
             let line_dash = extract_axis_line_dash(axis);
@@ -678,8 +692,13 @@ pub(super) fn parse_classic_impl(
     // a cached authored title disappear and triggered the series-name auto
     // title below.
     let mut title = chart_node.and_then(extract_chart_title_text);
-    let title_rich_runs = title_node_opt
-        .and_then(|title_node| parse_chart_title_rich_runs(title_node, color_resolver));
+    let title_rich_runs = title_node_opt.and_then(|title_node| {
+        parse_chart_title_rich_runs(
+            title_node,
+            color_resolver,
+            linked_role(&chart_style_roles, "title"),
+        )
+    });
     // Title font size in hundredths of a point — taken from the first
     // defRPr@sz or rPr@sz we find inside the title. ECMA-376 uses hpt for size.
     let title_font_size_hpt = title_node_opt.and_then(|t| {
@@ -2724,8 +2743,12 @@ pub(super) fn parse_classic_impl(
             .as_ref()
             .and_then(|format| effective_axis_format_code(format, source, references));
         let (min, max) = extract_axis_min_max(ax);
-        let (t, title_size, title_bold, title_color) =
-            extract_axis_title_with_props_resolved(ax, color_resolver);
+        let (t, title_size, title_bold, title_color) = extract_axis_title_with_props_resolved(
+            ax,
+            color_resolver,
+            chart_props,
+            linked_role(&chart_style_roles, "axisTitle"),
+        );
         let resolved_title_bold = title_bold;
         let (line_color, line_width_emu, line_hidden) = extract_axis_line_style(ax, color_resolver);
         let line_dash = extract_axis_line_dash(ax);
@@ -2965,7 +2988,12 @@ pub(super) fn parse_classic_impl(
         };
         if is_cat {
             if cat_axis_title.is_none() {
-                let (t, sz, b, col) = extract_axis_title_with_props_resolved(ax, color_resolver);
+                let (t, sz, b, col) = extract_axis_title_with_props_resolved(
+                    ax,
+                    color_resolver,
+                    chart_props,
+                    linked_role(&chart_style_roles, "axisTitle"),
+                );
                 if t.is_some() {
                     cat_axis_title = t;
                     cat_axis_title_size = sz;
@@ -2984,7 +3012,12 @@ pub(super) fn parse_classic_impl(
                 }
             }
         } else if val_axis_title.is_none() {
-            let (t, sz, b, col) = extract_axis_title_with_props_resolved(ax, color_resolver);
+            let (t, sz, b, col) = extract_axis_title_with_props_resolved(
+                ax,
+                color_resolver,
+                chart_props,
+                linked_role(&chart_style_roles, "axisTitle"),
+            );
             if t.is_some() {
                 val_axis_title = t;
                 val_axis_title_size = sz;
@@ -3448,10 +3481,26 @@ pub(super) fn parse_classic_impl(
     let chart_text_style = extract_chart_space_text_style(root, color_resolver);
     // An automatic title is bold and in the text colour. Its size is 1.2 times
     // the one the chart's own text properties give. Properties that say something
-    // else but no size stand for 10 pt, and none at all for 18 pt (Office PDFs of
-    // corpus specimen xlsx-034 and of controls of all three applications). The
-    // linked chart style belongs to the `<c:title>` element: without one, none of
-    // it applies, and with one its values stay in force where the chart names none.
+    // else but no size stand for 10 pt, or 18 pt below version 14, and none at
+    // all for 18 pt (Office PDFs of corpus specimen xlsx-034 and of controls of
+    // all three applications). An authored title whose paragraph has an
+    // `<a:defRPr>` has the same size. The linked chart style belongs to the
+    // `<c:title>` element: without one, none of it applies, and with one its values
+    // stay in force where the chart names none.
+    let chart_text_size = chart_text_style.as_ref().and_then(|s| s.font_size_hpt);
+    let inherited_size = |linked: Option<&ChartExElementStyle>| match chart_text_size {
+        Some(size) => Some((f64::from(size) * 1.2).round() as i32),
+        None if linked.is_some_and(|s| s.font_size_hpt.is_some()) => None,
+        None => Some(
+            if omitted_off.is_none()
+                && chart_props.is_some_and(chart_text_props_own_visual_formatting)
+            {
+                1000
+            } else {
+                1800
+            },
+        ),
+    };
     let (
         title_font_size_hpt,
         title_font_bold,
@@ -3469,27 +3518,15 @@ pub(super) fn parse_classic_impl(
             .as_ref()
             .and_then(|roles| roles.get("title"));
         let style = chart_text_style.as_ref();
-        let chart_props = child(root, "txPr").and_then(first_chart_text_character_props);
         let painted = chart_title_text_paint(chart_node, color_resolver).authored
             || style.is_some_and(|s| s.font_paint_authored == Some(true))
             || linked.is_some_and(|s| s.font_paint_authored == Some(true));
-        let size = match style.and_then(|s| s.font_size_hpt) {
-            Some(size) => Some((f64::from(size) * 1.2).round() as i32),
-            None if linked.is_some_and(|s| s.font_size_hpt.is_some()) => None,
-            None => Some(
-                if chart_props.is_some_and(chart_text_props_own_visual_formatting) {
-                    1000
-                } else {
-                    1800
-                },
-            ),
-        };
         let bold = match chart_props.and_then(|props| chart_text_bool_attr(props, "b")) {
             None if linked.is_some_and(|s| s.font_bold.is_some()) => None,
             bold => Some(bold.unwrap_or(true)),
         };
         (
-            title_font_size_hpt.or(size),
+            title_font_size_hpt.or(inherited_size(linked)),
             title_font_bold.or(bold),
             title_font_color.or_else(|| {
                 (!painted).then(|| {
@@ -3505,9 +3542,18 @@ pub(super) fn parse_classic_impl(
             title_font_italic.or_else(|| style.and_then(|s| s.font_italic)),
         )
     } else {
+        let linked = linked_role(&chart_style_roles, "title");
+        let (size, bold) = title_node_opt
+            .map(|node| rich_title_text_defaults(node, chart_props, linked))
+            .unwrap_or_default();
+        let rich = title_node_opt
+            .and_then(|node| child(node, "tx"))
+            .is_some_and(|tx| child(tx, "rich").is_some());
         (
-            title_font_size_hpt,
-            title_font_bold,
+            title_font_size_hpt
+                .or(size)
+                .or_else(|| inherited_size(linked).filter(|_| rich)),
+            bold.or(title_font_bold),
             title_font_color,
             title_font_face,
             title_font_italic,

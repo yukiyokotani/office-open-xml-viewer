@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(extract_data_label_font_italic(root), None);
 
         let title = child(root, "title").unwrap();
-        let runs = parse_chart_title_rich_runs(title, &StubResolver).unwrap();
+        let runs = parse_chart_title_rich_runs(title, &StubResolver, None).unwrap();
         assert_eq!((runs[0].bold, runs[0].italic), (None, None));
 
         let absent = format!(
@@ -3450,6 +3450,52 @@ mod tests {
             chart_with(&extended(34), "", &bars(""), None).legacy_chart_style,
             Some(34)
         );
+    }
+
+    #[test]
+    fn titles_without_paragraph_defaults_are_plain_text() {
+        let title = |ppr: &str, rpr: &str| {
+            format!(
+                r#"<c:title><c:tx><c:rich><a:p>{ppr}<a:r>{rpr}<a:t>T</a:t></a:r></a:p></c:rich></c:tx></c:title>"#
+            )
+        };
+        let text = r#"<c:txPr><a:p><a:pPr><a:defRPr sz="1000"/></a:pPr></a:p></c:txPr>"#;
+        let parse = |ppr: &str, rpr: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart>{0}<c:plotArea>{1}<c:catAx><c:axId val="1"/><c:axPos val="b"/>{0}<c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx></c:plotArea></c:chart>{text}</c:chartSpace>"#,
+                title(ppr, rpr),
+                bars(""),
+            );
+            let chart = parse_chart_part(
+                chart_space_of(&xml).root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses");
+            (
+                (chart.title_font_size_hpt, chart.title_font_bold),
+                (
+                    chart.cat_axis_title_font_size_hpt,
+                    chart.cat_axis_title_font_bold,
+                ),
+            )
+        };
+        let plain = (Some(1800), Some(false));
+        assert_eq!(parse("", ""), (plain, plain));
+        // The axis title takes the size of the chart's text.
+        let defaults = "<a:pPr><a:defRPr/></a:pPr>";
+        assert_eq!(
+            parse(defaults, ""),
+            ((Some(1200), Some(true)), (None, Some(true)))
+        );
+        let sized = r#"<a:rPr sz="900"/>"#;
+        let nine = |bold| (Some(900), Some(bold));
+        assert_eq!(parse("", sized), (nine(false), nine(false)));
+        assert_eq!(parse(defaults, sized), (nine(true), nine(true)));
+        let regular = r#"<a:rPr sz="900" b="0"/>"#;
+        assert_eq!(parse(defaults, regular), (nine(false), nine(false)));
     }
 
 }

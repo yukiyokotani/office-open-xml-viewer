@@ -226,7 +226,7 @@ mod tests {
         </c:valAx>"#;
         let d = root_of(xml);
         let (text, _sz, _b, color) =
-            extract_axis_title_with_props_resolved(d.root_element(), &StubResolver);
+            extract_axis_title_with_props_resolved(d.root_element(), &StubResolver, None, None);
         assert_eq!(text.as_deref(), Some("Value"));
         assert_eq!(color.as_deref(), Some("accent1"));
     }
@@ -240,7 +240,7 @@ mod tests {
         </c:valAx>"#;
         let d = root_of(xml);
         let (_text, _size, _bold, color) =
-            extract_axis_title_with_props_resolved(d.root_element(), &StubResolver);
+            extract_axis_title_with_props_resolved(d.root_element(), &StubResolver, None, None);
         assert_eq!(color.as_deref(), Some("000000"));
     }
 
