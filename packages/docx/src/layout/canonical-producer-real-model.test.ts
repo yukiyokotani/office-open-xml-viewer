@@ -1745,13 +1745,13 @@ describe('reserved note separator consumer', () => {
   };
 
   it.each([
-    // Fresh 180pt region: body 20 + reserved separator 10 + 13 lines of note 1
-    // + the later note's 1-line minimum + ONE continuation notice 10 = 180.
-    { pageHeight: 200, heads: [13, 1], bandPt: 160 },
-    // Fresh 60pt region, exact fit: body 20 + separator 10 + one line of each
-    // note + one notice = 60. Both notes then continue together on every
-    // following page under the continuation separator and one notice.
-    { pageHeight: 80, heads: [1, 1], bandPt: 40 },
+    // Fresh 180pt region: body 20 + reserved separator 10 + 14 lines of note 1
+    // + ONE continuation notice 10 = 180. Note 2 starts behind note 1
+    // (WORD_FOOTNOTES_OF_LINE_WAIT).
+    { pageHeight: 200, heads: [14], bandPt: 160 },
+    // Fresh 60pt region, exact fit: body 20 + separator 10 + two lines + one
+    // notice = 60.
+    { pageHeight: 80, heads: [2], bandPt: 40 },
   ])('reserves the single reserved notice once for a widow unit with two continuing references (page $pageHeight)', ({
     pageHeight, heads, bandPt,
   }) => {
@@ -1799,9 +1799,9 @@ describe('reserved note separator consumer', () => {
     expect(layout.pages[0]!.layers.body.flatMap((block) => block.kind === 'paragraph' ? block.lines : []))
       .toHaveLength(2);
     const first = pages[0]!;
-    expect(first.map((note) => note.source.storyInstance)).toEqual(['1', '2']);
+    expect(first.map((note) => note.source.storyInstance)).toEqual(['1']);
     expect(first.map(lineCount)).toEqual(heads);
-    expect(first.map((note) => note.leading !== undefined)).toEqual([true, false]);
+    expect(first.map((note) => note.leading !== undefined)).toEqual([true]);
     expect(first.filter((note) => note.trailing)).toHaveLength(1);
     expect(first.reduce((sum, note) => sum + note.advancePt, 0)).toBe(bandPt);
     // Every source line of both notes is retained once across the pages, and
@@ -2030,22 +2030,22 @@ describe('reserved note separator consumer', () => {
     const { model, services } = mixedNoteLayout(reservedNotice());
     const layout = layoutDocument(model, services(), { currentDateMs: 0 });
     const pages = notes(layout);
-    const first = pages[0]!;
+    // The page on which note 7 ends and note 8 follows it.
+    const last = pages.findIndex((page) => page.length === 2);
     // The split note ends the text of page 1 (WORD_SPLIT_FOOTNOTE_ENDS_TEXT);
     // the following line is kept once, on the page where the note ends.
     expect(bodyTextByPage(layout)).toEqual(['ab', ...pages.slice(2).map(() => ''), 'c']);
-    // Both references stay on page 1, in reference order.
-    expect(first.map((note) => note.source.storyInstance)).toEqual(['7', '8']);
-    const [continuing, later] = first as [NoteLayout, NoteLayout];
+    // Note 8 starts where note 7 ends (WORD_FOOTNOTES_OF_LINE_WAIT).
+    expect(pages[0]!.map((note) => note.source.storyInstance)).toEqual(['7']);
+    expect(pages[last]!.map((note) => note.source.storyInstance)).toEqual(['7', '8']);
     // §17.18.33: the one notice ends the band and is charged exactly once.
-    expect(continuing.trailing).toBeUndefined();
-    expect(continuing.advancePt).toBeCloseTo((continuing.leading?.advancePt ?? 0) + continuing.story.advancePt);
-    expect(later.trailing?.role).toBe('continuationNotice');
-    expect(later.advancePt).toBeCloseTo(later.story.advancePt + later.trailing!.advancePt);
-    expect(later.trailing!.flowBounds.yPt + later.trailing!.advancePt)
-      .toBeCloseTo(later.flowBounds.yPt + later.advancePt);
-    expect(later.trailing!.paragraph?.flowDomainId).toBe(later.flowDomainId);
-    expect(first.flatMap((note) => note.trailing ? [note] : [])).toHaveLength(1);
+    const continuing = pages[0]![0]!;
+    expect(continuing.trailing?.role).toBe('continuationNotice');
+    expect(continuing.advancePt).toBeCloseTo((continuing.leading?.advancePt ?? 0)
+      + continuing.story.advancePt + continuing.trailing!.advancePt);
+    expect(continuing.trailing!.flowBounds.yPt + continuing.trailing!.advancePt)
+      .toBeCloseTo(continuing.flowBounds.yPt + continuing.advancePt);
+    expect(continuing.trailing!.paragraph?.flowDomainId).toBe(continuing.flowDomainId);
     // Every source row of the continued note is retained once, in order.
     const text = pages.flat().filter((note) => note.source.storyInstance === '7')
       .flatMap((note) => note.story.blocks).flatMap((block) => block.kind === 'paragraph'
@@ -2273,9 +2273,8 @@ describe('multiple pending footnote continuations', () => {
       .filter((node): node is NoteLayout => node.kind === 'note'));
     // The line after the references has no room beside the notes' last part.
     expect(bodyTextByPage(layout)).toEqual(['ab', ...pages.slice(2).map(() => ''), 'c']);
-    expect(pages.pop()).toEqual([]);
-    // Both notes start with their references before their cursors are pending.
-    expect(pages[0]!.map((note) => note.source.storyInstance)).toEqual(['7', '8']);
+    // The second note starts behind the first one (WORD_FOOTNOTES_OF_LINE_WAIT).
+    expect(pages.flat().map((note) => note.source.storyInstance).join('')).toMatch(/^7+8+$/);
     for (const [id, prefix] of [['7', 'long'], ['8', 'second']]) {
       const text = pages.flat().filter((note) => note.source.storyInstance === id)
         .flatMap((note) => note.story.blocks).flatMap((block) => block.kind === 'paragraph'
