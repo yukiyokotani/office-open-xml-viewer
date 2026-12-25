@@ -6,7 +6,9 @@ import {
   buildPresetGeometryFillPath,
   getPresetGeometryBounds,
   getConnectorAnchors,
+  getPresetTextRect,
 } from './index';
+import presets from './presets.json';
 
 /**
  * Records every path vertex the engine emits so we can assert on the resulting
@@ -429,4 +431,20 @@ describe('renderPresetShape — skipTrailingStroke (callout leader retract hook)
     );
     expect(d.strokes).toBe(0);
   });
+});
+
+describe('getPresetTextRect', () => {
+  // `pie` is misprinted in the published definitions (t="ir" r="it").
+  const withRect = Object.entries(presets as unknown as Record<string, { rect?: string[] }>)
+    .filter(([, { rect }]) => rect).map(([name]) => name);
+
+  it.each([[200, 100], [100, 100], [100, 200], [400, 50], [50, 400]])(
+    'lies inside a %i x %i shape at the default adjustments', (w, h) => {
+      expect(withRect.length).toBeGreaterThan(100);
+      const outside = withRect.filter((name) => {
+        const [l, t, r, b] = getPresetTextRect(name, w, h)!;
+        return !(l >= 0 && t >= 0 && l < r && t < b && r <= w + 1e-9 && b <= h + 1e-9);
+      });
+      expect(outside).toEqual([]);
+    });
 });

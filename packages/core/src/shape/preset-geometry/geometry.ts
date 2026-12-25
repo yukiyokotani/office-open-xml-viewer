@@ -19,7 +19,8 @@ interface PresetDef {
   paths: PresetPath[];
   /** `<rect l t r b>` guide names; absent where the definition has none or
    *  names the whole box. `uparrow`, which the published definitions lack,
-   *  mirrors `downarrow`. */
+   *  mirrors `downarrow`. `pie` is corrected: the published file swaps its
+   *  t and r (t="ir" r="it"). */
   rect?: [string, string, string, string];
 }
 
