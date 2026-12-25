@@ -448,6 +448,15 @@ impl<'a> Formatting<'a> {
                         table_alignment = false;
                     }
                 }
+                // Word does not give a list paragraph the spacing of the
+                // linked style. Observed in Word for Windows PDF output of two
+                // documents where the paragraph has another style (space
+                // before of its own style; no contextual spacing from the
+                // linked one) and of four where direct space before, space
+                // after or line spacing differs from the style that is both.
+                // Direct bidi, alignment and absolute indents are restored
+                // below. Nothing observed tells the other properties apart.
+                props.set_spacing_of(&original);
             }
             if self
                 .apply_paragraph_from(&mut props, level.papx, level_origin)?
@@ -5156,6 +5165,40 @@ mod tests {
                     .bold
             );
         }
+    }
+
+    #[test]
+    fn a_list_paragraph_keeps_its_own_spacing_beside_the_linked_style() {
+        let style = |base, papx| {
+            Some(Style {
+                kind: 1,
+                base,
+                chpx: &[],
+                papx,
+                table: None,
+                language_compatibility: StyleLanguageCompatibility::default(),
+            })
+        };
+        let spacing = |f: &mut Formatting<'static>, istd, piece: &[u8]| {
+            let paragraph = f.direct_paragraph(istd, None, 0, 1, &[piece]).unwrap();
+            assert!(paragraph.numbering.is_some());
+            let paragraph = paragraph.paragraph;
+            (paragraph.space_before, paragraph.contextual_spacing)
+        };
+        let mut f = empty();
+        f.styles = vec![
+            // Linked: 2 pt before, contextual spacing.
+            style(0xfff, &[0x13, 0xa4, 40, 0, 0x6d, 0x24, 1]),
+            // Another style of the same list: 6 pt before.
+            style(0xfff, &[0x13, 0xa4, 120, 0]),
+        ];
+        f.numbering = one_level_list(0, &[]);
+        assert_eq!(spacing(&mut f, 1, &list_piece(1)).0, 6.0);
+        assert!(!spacing(&mut f, 1, &list_piece(1)).1);
+        // The linked style as the paragraph's own style, with direct 7 pt.
+        let direct = [&list_piece(1)[..], &[0x13, 0xa4, 140, 0]].concat();
+        assert_eq!(spacing(&mut f, 0, &direct).0, 7.0);
+        assert!(spacing(&mut f, 0, &direct).1);
     }
 
     #[test]
