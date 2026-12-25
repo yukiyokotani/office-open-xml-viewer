@@ -268,8 +268,12 @@ pub(in crate::doc) fn cell_text_flow(flags: u16) -> u16 {
 /// left margin of the first cell of the first row, as it places w:tblInd
 /// (ECMA-376 Part 1 17.4.50) before compatibility mode 15. The margin is the
 /// cell's own, not the table default: a table of nil default margins and a
-/// first cell of 115 twips stands 115 twips outside the text margin. A
-/// nested table stands at O (two documents), and centered or right-aligned
+/// first cell of 115 twips stands 115 twips outside the text margin. P is the
+/// indent of the table: a first row with a width before (2.6.3
+/// sprmTWidthBefore) starts that much right of it. Word's PDF of a positioned
+/// table shows this for the position in place of P (rows without the width at
+/// the position less the cell margin, the first row its 124 twips further
+/// right); no leading table of that shape was observed. A nested table stands at O (two documents), and centered or right-aligned
 /// tables take no indent; those, frames and RTL tables keep O.
 /// Ordinary leading, top-level main-story RTL tables use the reader policy of
 /// acquired O through tblInd+bidiVisual. The logical transformation is

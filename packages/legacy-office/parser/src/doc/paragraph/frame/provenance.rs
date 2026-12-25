@@ -54,6 +54,7 @@ pub(in crate::doc) enum FrameOrigin {
         fc: usize,
         prm: u16,
     },
+    LinkedListStyle(usize),
     ListLevel {
         instance: usize,
         list: usize,

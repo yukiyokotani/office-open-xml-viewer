@@ -642,10 +642,12 @@ fn centered_acquired_geometry(plan: &LogicalTable<Blocks>) -> bool {
 }
 
 /// The left edge of the table grid, in twips from the text margin. A leading
-/// left-to-right table of depth one stands where its first row's preferred
-/// indent P puts it: at P less the left margin of the row's first cell (see
-/// [`PreferredIndent`]). The other rows keep their acquired offsets from that
-/// row. Every other table keeps its acquired origin.
+/// left-to-right table of depth one stands at the preferred indent P of its
+/// first row less the left margin of that row's first cell (see
+/// [`PreferredIndent`]). P is the indent of the table, not of the row: a row
+/// with a width before ([MS-DOC] 2.6.3 sprmTWidthBefore) starts that much
+/// further right, the first row too. Every other table keeps its acquired
+/// origin.
 fn leading_table_edge(plan: &LogicalTable<Blocks>, leading: bool) -> i32 {
     let row = &plan.rows[0];
     match (row.source.preferred_indent, row.cells.first()) {
@@ -653,7 +655,7 @@ fn leading_table_edge(plan: &LogicalTable<Blocks>, leading: bool) -> i32 {
             if leading && plan.depth == 1 && !row.source.bidi =>
         {
             let margin = cell.source.margins[1].unwrap_or(row.source.margins[1]);
-            i32::from(indent) - i32::from(margin) - row.width_before
+            i32::from(indent) - i32::from(margin)
         }
         _ => plan.origin,
     }
@@ -941,13 +943,13 @@ mod tests {
             });
             table.unwrap()
         };
-        // The first row stands at 200 - 108; the grid starts 60 twips before
-        // it, at the second row.
-        assert_eq!(indent(&|_| {}, 1), 32.0);
+        // The table stands at 200 - 108. The first row starts 60 twips
+        // further right.
+        assert_eq!(indent(&|_| {}, 1), 92.0);
         // The first cell's own margin wins over the table's.
         assert_eq!(
             indent(&|end| end.row.cells[0].margins[1] = Some(20), 1),
-            120.0
+            180.0
         );
         // Without an absolute preference, centered, RTL and nested tables
         // keep the acquired origin.
