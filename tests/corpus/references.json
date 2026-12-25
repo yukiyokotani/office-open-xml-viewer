@@ -1271,6 +1271,14 @@
     "source": "69ac5c5c92c497b3531c1b85b7e108e4218b95ded799273d3a304b44763b0753",
     "pdf": "78281d71a343244edd44e23b3f01b9e835a5b82c4b9e3aaabece6c63ff272c5b"
   },
+  "docx-179-table-line-and-box-rules.mac.pdf": {
+    "source": "1b7512583a919ab58886a51b492e8bb4c3b2fc7fe494d4ac79cbb592606db2f5",
+    "pdf": "d8f2fd81ba89ea6bc23eac6a3153e984b912dc09dad3be21ea36d228fafb3efc"
+  },
+  "docx-179-table-line-and-box-rules.win.pdf": {
+    "source": "1b7512583a919ab58886a51b492e8bb4c3b2fc7fe494d4ac79cbb592606db2f5",
+    "pdf": "2fb788ea869e95b7490047c5cb5067a82069bcc7bad26fbe3966d20e01027d0e"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
@@ -1479,6 +1487,10 @@
     "source": "e8a60757f0c4b20dfae5cbff29aef947c315f30beaeae947c4a8c0f82b5b9ed4",
     "pdf": "df633e0ca6b65fd0d1047a112b949b70caebb18adebf3f5f8e37e3a7022eceed"
   },
+  "pptx-027-area-column-line-chart.mac.pdf": {
+    "source": "c24e05c491cd9621c46c973c2138aefa61085964de27b572fd897790f5d5cd43",
+    "pdf": "93a915be0557dae7213b4d47623d9d7430b24e12e9d42814b3e270156d138c85"
+  },
   "pptx-027-area-column-line-chart.win.pdf": {
     "source": "c24e05c491cd9621c46c973c2138aefa61085964de27b572fd897790f5d5cd43",
     "pdf": "c6b5272489debce3a6eafd096b6c604c69103de8e07df12c6f6900b2ecc73384"
@@ -1514,6 +1526,14 @@
   "pptx-031-tile-resolution.win.pdf": {
     "source": "c2c1510f321cd28544bab196006bac258ec1900d0eb07e7029d5679e68b0c11e",
     "pdf": "123e36c024b55ba26aecf4622167eff7dca1054ad5f42d16cbdbd3ea8119beef"
+  },
+  "pptx-032-paragraph-regions.mac.pdf": {
+    "source": "76f8e501dc1280e9ae630c7dbe7ae537f0acd7e68d9a51cd414ffce0c34fbe15",
+    "pdf": "268aca365821ed33399b6dc2e253a4ceb4cbca695b3c253e3c68f30e90b42ea9"
+  },
+  "pptx-032-paragraph-regions.win.pdf": {
+    "source": "76f8e501dc1280e9ae630c7dbe7ae537f0acd7e68d9a51cd414ffce0c34fbe15",
+    "pdf": "82461a1b76a69453df2a0a061af2a3a61f80120bbc3f58feed83b428b310b42c"
   },
   "xlsx-009-chart.mac.pdf": {
     "source": "f549094c713f82e7a8dc1140f46c69e468291051e6f5239e800a9ecbb8af3aa3",
