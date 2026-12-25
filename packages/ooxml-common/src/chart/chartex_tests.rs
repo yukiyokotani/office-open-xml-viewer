@@ -3451,6 +3451,48 @@ mod tests {
         assert_eq!(m.categories, vec!["FY2024 1Q"]);
     }
 
+    #[test]
+    fn a_chartex_title_without_text_is_automatic() {
+        let title = |element: &str| {
+            let xml = format!(
+                r#"<cx:chartSpace xmlns:cx="{CX_NS}" xmlns:a="{A_NS}">
+                  <cx:chartData><cx:data id="0"><cx:strDim type="cat"><cx:lvl ptCount="1">
+                    <cx:pt idx="0">A</cx:pt></cx:lvl></cx:strDim><cx:numDim type="val"><cx:lvl ptCount="1">
+                    <cx:pt idx="0">1</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData>
+                  <cx:chart>{element}<cx:plotArea><cx:plotAreaRegion>
+                    <cx:series layoutId="waterfall">
+                      <cx:tx><cx:txData><cx:v>Only series</cx:v></cx:txData></cx:tx><cx:dataId val="0"/>
+                    </cx:series>
+                  </cx:plotAreaRegion></cx:plotArea></cx:chart>
+                </cx:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            let model = parse_chartex_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            (
+                model.title,
+                model.title_present,
+                model.title_rich_runs.map(|runs| runs.len()),
+            )
+        };
+        assert_eq!(
+            title(r#"<cx:title pos="t" align="ctr" overlay="0"/>"#),
+            (Some("Chart Title".to_owned()), true, Some(1))
+        );
+        // Authored but blank, and deleted.
+        assert_eq!(
+            title("<cx:title><cx:tx><cx:rich><a:bodyPr/><a:p/></cx:rich></cx:tx></cx:title>"),
+            (None, true, None)
+        );
+        assert_eq!(title(""), (None, false, None));
+    }
+
     /// A box-and-whisker chart with two series, each referencing its own
     /// `<cx:data>` (via `<cx:dataId>`) of RAW sample points grouped across two
     /// categories. Verifies: (a) categories unique-in-order, (b) each series'

@@ -442,6 +442,21 @@ pub fn text_body<'a>(
     Ok(Some(body))
 }
 
+/// The empty paragraph a table cell without one holds in LibreOffice: it has
+/// the height of a line of the cell's styles.
+pub fn empty_body<'a>(
+    cell: Nd<'a>,
+    env: &TextEnv<'a, '_>,
+    media: &mut Media<'_>,
+    graphic: &Props<'a>,
+) -> Result<TextBody, String> {
+    let mut body = body_frame(graphic);
+    let list = ListContext::outside();
+    let empty = paragraph(cell, &list, env, media, &mut Numbering::default())?;
+    body.paragraphs.push(empty);
+    Ok(body)
+}
+
 fn collect_blocks<'a>(
     parent: Nd<'a>,
     list: ListContext<'a>,
@@ -969,7 +984,10 @@ fn paragraph<'a>(
         env,
         runs: &mut runs,
     };
-    walk_paragraph(node, &mut sink, &mut Collapse::default(), 0)?;
+    // A cell stands for its own empty line (empty_body): only its format counts.
+    if !xml::is(node, xml::NS_TABLE, "table-cell") {
+        walk_paragraph(node, &mut sink, &mut Collapse::default(), 0)?;
+    }
     let end_run = base_run.clone();
     // A label's colour/size follow the first run when the list does not set them.
     let paragraph = Paragraph {
