@@ -55,11 +55,12 @@ import {
 import { chartColor } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { strokeAxisSegment, axisTickSideLengthPx, valMinorGridStroke, catMinorGridStroke, catGridlineFractions, valAxisReversed, catAxisReversed, drawValMajorGridlines, planValueAxis, axisLabelPx, axisLabelAscentPx, axisLabelBox, horizontalTickLabelY, tickLabelGapPx } from '../shared/axis.js';
+import { strokeAxisSegment, axisTickSideLengthPx, valMinorGridStroke, catMinorGridStroke, catGridlineFractions, valAxisReversed, catAxisReversed, catLabelRotationRad, drawValMajorGridlines, planValueAxis, axisLabelPx, axisLabelAscentPx, axisLabelBox, horizontalTickLabelY, tickLabelGapPx } from '../shared/axis.js';
 import {
-  drawThreeDSeriesNames, screenAnnotationOutward, threeDFloorEdgeY, threeDPlotPads,
+  drawAngledAxisLabel, drawThreeDSeriesNames, screenAnnotationOutward, threeDAxesChange, threeDAxisSteep, threeDCategoryChart, THREE_D_LEVEL_AXES, THREE_D_PLOT_FLOOR_PT, threeDFloorEdgeY, threeDPlotPads,
   threeDSeriesAxisLine, threeDSideWallEdgeX, threeDSteepAxes, threeDVerticalAxisDepth, type ThreeDSteepAxes,
 } from '../shared/three-d-frame.js';
+import { categoryLabelSkip } from '../shared/category-label-plan.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { localizedCategoryText } from '../chart-number-format.js';
@@ -166,10 +167,8 @@ export function renderSurfaceChart(
   // compact five-interval class for a 90-degree contour view.
   const axisProbe = planChartThreeDProjection(surfaceView, r, box);
   let projectedValueAxisLenPt: number | undefined;
-  let steepAxes: ThreeDSteepAxes = { category: false, series: true };
   if (axisProbe) {
     const { front } = axisProbe;
-    steepAxes = threeDSteepAxes(axisProbe);
     const probeDepth = threeDVerticalAxisDepth(axisProbe, front.x);
     const probeBottom = axisProbe.project(front.x, front.y + front.h, probeDepth);
     const probeTop = axisProbe.project(front.x, front.y, probeDepth);
@@ -616,36 +615,39 @@ export function renderSurfaceChart(
   const surfaceValueLabel = (value: number): string => formatChartValWithCode(
     value, chart.valAxisFormatCode, chart.date1904, chartFormatSections(chart, 'valAxisFormat'), chart.regionalFormat,
   );
-  // The labels below are painted flat.
-  const { pad, outer } = threeDPlotPads(ctx, { ...chart, catAxisLabelRotation: 0 }, r, ptToPx, titleBand.bandH, {
-    legRightW, legLeftW, legTopH, legBottomH,
-  }, {
-    values: surfaceMajorLines.map(surfaceValueLabel), categories, categoriesNumeric,
-    series: seriesAxis ? rows.map(row => row.name) : [],
-    valuePx: valFontPx, categoryPx: catFontPx, seriesPx: seriesFontPx,
-  }, false, steepAxes);
-  const steepCategoryAxis = steepAxes.category;
-  const frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
-    titleBand,
-    legendReserve: legend,
-    pad,
-    honorPlotAreaManualLayout: true,
-    manualOuterInsets: outer,
-  });
-  const { px0, py0, pw, ph } = frame.plotRect;
+  const planFrame = (axes: ThreeDSteepAxes, labelled: ChartModel) => {
+    const pads = threeDPlotPads(ctx, labelled, r, ptToPx, titleBand.bandH, {
+      legRightW, legLeftW, legTopH, legBottomH,
+    }, {
+      values: surfaceMajorLines.map(surfaceValueLabel), categories, categoriesNumeric,
+      series: seriesAxis ? rows.map(row => row.name) : [],
+      valuePx: valFontPx, categoryPx: catFontPx, seriesPx: seriesFontPx,
+    }, false, axes);
+    const { px0, py0, pw, ph } = computeChartFrame(chart, x, y, w, h, ptToPx, {
+      titleBand, legendReserve: legend, pad: pads.pad, honorPlotAreaManualLayout: true, manualOuterInsets: pads.outer,
+    }).plotRect;
+    const floor = THREE_D_PLOT_FLOOR_PT * ptToPx;
+    const plot = { x: px0, y: py0, w: Math.max(floor, pw), h: Math.max(floor, ph) };
+    const projection = planChartThreeDProjection(surfaceView, plot, box);
+    return { plot, projection, names: pads.names, labelled };
+  };
+  let planned = planFrame(THREE_D_LEVEL_AXES, chart);
+  if (planned.projection) {
+    const axes = threeDSteepAxes(planned.projection, planned.plot, columnCount, seriesAxis ? rowCount : 0, false);
+    const labelled = threeDCategoryChart(ctx, chart, categories, categoriesNumeric, catFontPx, axes, false);
+    if (threeDAxesChange(THREE_D_LEVEL_AXES, axes, planned.names)
+      || labelled.catAxisTickLabelSkip !== chart.catAxisTickLabelSkip
+      || labelled.catAxisLabelRotation !== chart.catAxisLabelRotation) planned = planFrame(axes, labelled);
+  }
+  const { plot: { x: px0, y: py0, w: pw, h: ph }, projection, names, labelled } = planned;
   drawChartTitleForLayout(
     ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines,
   );
   const drawLegend = (): void => drawLegendForLayout(
     ctx, legendChart, legend, x, y, w, h, px0, py0, pw, ph, titleBand.bandH + 2, ptToPx, legendFillPaints,
   );
-  if (!(pw > 0) || !(ph > 0)) {
-    drawLegend();
-    return;
-  }
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 
-  const projection = planChartThreeDProjection(surfaceView, { x: px0, y: py0, w: pw, h: ph }, box);
   if (!projection) return;
   const useObservedAutomaticMaterial = observedAutomaticSurfaceCamera || (
     Math.abs(surfaceView.rotationX) === 90
@@ -1314,6 +1316,7 @@ export function renderSurfaceChart(
   const axisFloorY = threeDFloorEdgeY(projection, chart, floorY);
   const categoryAxisStart = projection.project(front.x, axisFloorY, nearDepth);
   const categoryAxisEnd = projection.project(front.x + front.w, axisFloorY, nearDepth);
+  const steepCategoryAxis = threeDAxisSteep(categoryAxisStart, categoryAxisEnd);
   const categoryOutward = screenAnnotationOutward(
     categoryAxisStart, categoryAxisEnd, sceneCenter, steepCategoryAxis ? 'horizontal' : 'vertical',
   );
@@ -1378,7 +1381,9 @@ export function renderSurfaceChart(
   const catGapPx = tickLabelGapPx(
     catBox, catFontPx, steepCategoryAxis ? 'beside' : 'below', ptToPx, 0, chart.catAxisLabelOffsetPercent,
   );
-  for (let column = 0; column < columnCount; column++) {
+  const categoryTurn = catLabelRotationRad(labelled);
+  const labelSkip = categoryLabelSkip(labelled);
+  for (let column = 0; column < columnCount; column += labelSkip) {
     const anchor = categoryLabelAnchorFraction(
       column,
       columnCount,
@@ -1387,11 +1392,16 @@ export function renderSurfaceChart(
       chart.catAxisLabelAlignment,
     );
     const point = projection.project(front.x + anchor.fraction * front.w, axisFloorY, nearDepth);
+    const text = localizedCategoryText(categories[column] ?? '', categoriesNumeric, chart.regionalFormat);
+    if (!steepCategoryAxis && categoryTurn !== 0) {
+      drawAngledAxisLabel(ctx, text, point, categoryTurn, categoryOutward.y < 0, catBox, catFontPx, catGapPx);
+      continue;
+    }
     ctx.textAlign = !steepCategoryAxis ? anchor.textAlign : categoryOutward.x < 0 ? 'right' : 'left';
     if (steepCategoryAxis) ctx.textBaseline = 'middle';
     fillAuthoredText(
       ctx,
-      localizedCategoryText(categories[column] ?? '', categoriesNumeric, chart.regionalFormat),
+      text,
       point.x + categoryOutward.x * catGapPx,
       steepCategoryAxis ? point.y
         : horizontalTickLabelY(ctx, catBox, catFontPx, point.y, catGapPx, categoryOutward.y < 0),
@@ -1449,7 +1459,7 @@ export function renderSurfaceChart(
       seriesAxis?.fontItalic ?? false,
     );
     ctx.fillStyle = seriesAxis?.fontColor ? `#${seriesAxis.fontColor}` : '#000000';
-    drawThreeDSeriesNames(ctx, chart, seriesLine, rows.map(row => row.name), toDepth, seriesFontPx, ptToPx);
+    drawThreeDSeriesNames(ctx, chart, seriesLine, names, toDepth, seriesFontPx, ptToPx);
   }
 
   if (!chart.valAxisHidden) {

@@ -4213,9 +4213,9 @@ describe('classic 3-D compatibility projection', () => {
   it('automatically angles dense 3-D category labels but honors explicit zero', () => {
     const chart = baseModel({
       chartType: 'area',
-      categories: Array.from({ length: 8 }, (_, index) => `1900-01-${String(index + 1).padStart(2, '0')}`),
+      categories: Array.from({ length: 12 }, (_, index) => `1900-01-${String(index + 1).padStart(2, '0')}`),
       threeD: { rotationX: 15, rotationY: 20, depthPercent: 100, perspective: 30 },
-      series: [series({ values: [10, 12, 16, 15, 21, 24, 28, 30] })],
+      series: [series({ values: [10, 12, 16, 15, 21, 24, 28, 30, 31, 33, 36, 40] })],
     });
     const automatic = recordingCtx();
     renderChart(automatic.ctx, chart, RECT, 1);

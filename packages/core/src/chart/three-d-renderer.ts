@@ -28,12 +28,14 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
 import {
-  axisLabelAscentPx, axisLabelBox, axisLabelFontCss, catAxisReversed, clusteredBarsRunUp, horizontalTickLabelY,
+  axisLabelAscentPx, axisLabelBox, axisLabelFontCss, catAxisReversed, catLabelRotationRad, clusteredBarsRunUp, horizontalTickLabelY,
   OFFICE_AXIS_PT, percentAxisFormatCode, primaryAxisTitleExtents, tickLabelGapPx, tickLabelWidthsPx,
   turnedLabelRisePx, turnedLabelStartsAtTick,
 } from './shared/axis.js';
+import { categoryLabelSkip, linedCategoryLabels } from './shared/category-label-plan.js';
 import {
-  drawThreeDSeriesNames, projectedAxisTick, screenAnnotationOutward, threeDSeriesAxisLine, threeDAxisSteep, threeDAxisTitleCentre, threeDSeriesAxisX, threeDSteepAxes, type ThreeDSteepAxes,
+  drawAngledAxisLabel, drawThreeDSeriesNames, projectedAxisTick, screenAnnotationOutward, threeDSeriesAxisLine, threeDAxisSteep, threeDAxisTitleCentre, threeDSeriesAxisX, threeDSteepAxes, THREE_D_LEVEL_AXES, THREE_D_PLOT_FLOOR_PT,
+  threeDAxesChange, threeDCategoryChart, type ThreeDSteepAxes,
   threeDFloorEdgeY, threeDSideWallEdgeX, threeDVerticalAxisDepth, threeDPlotPads, type ThreeDPlotPads,
 } from './shared/three-d-frame.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
@@ -1274,42 +1276,6 @@ function paintThreeDTooManyDataPoints(
   ctx.fillText('(too many data points)', rect.x + rect.w / 2, rect.y + rect.h / 2);
 }
 
-function authoredCategoryRotation(chart: ChartModel): number | null {
-  const raw = chart.catAxisLabelRotation;
-  if (raw == null) return null;
-  if (!Number.isFinite(raw) || Math.abs(raw) > 5_400_000) return 0;
-  return raw / 60_000 * Math.PI / 180;
-}
-
-function drawAngledCategoryLabel(
-  ctx: CanvasRenderingContext2D,
-  label: string,
-  point: Point,
-  rotation: number,
-  above: boolean,
-  box: ReturnType<typeof axisLabelBox>,
-  fontPx: number,
-  gapPx: number,
-): void {
-  // Authored line breaks start new lines this far apart (outward from the
-  // axis when flat, perpendicular to rotated text and centred as a block).
-  const lineHeightPx = axisLabelLineHeightPx(fontPx);
-  if (rotation === 0) {
-    ctx.textAlign = 'center';
-    fillAuthoredText(
-      ctx, label, point.x, horizontalTickLabelY(ctx, box, fontPx, point.y, gapPx, above), lineHeightPx,
-    );
-    return;
-  }
-  ctx.save();
-  ctx.translate(point.x, point.y + (above ? -1 : 1) * (gapPx + turnedLabelRisePx(label, rotation, fontPx)));
-  ctx.rotate(rotation);
-  ctx.textAlign = turnedLabelStartsAtTick(rotation, above) ? 'left' : 'right';
-  ctx.textBaseline = 'middle';
-  fillAuthoredText(ctx, label, 0, 0, lineHeightPx);
-  ctx.restore();
-}
-
 function paintThreeDMarker(
   ctx: CanvasRenderingContext2D,
   point: Point,
@@ -1726,7 +1692,8 @@ function titleAndPlot(
       const { px0, py0, pw, ph } = computeChartFrame(chart, rect.x, rect.y, rect.w, rect.h, ptToPx, {
         titleBand: band, legendReserve, pad, honorPlotAreaManualLayout: true, manualOuterInsets: outer,
       }).plotRect;
-      return { x: px0, y: py0, w: Math.max(1, pw), h: Math.max(1, ph) };
+      const floor = THREE_D_PLOT_FLOOR_PT * ptToPx;
+      return { x: px0, y: py0, w: Math.max(floor, pw), h: Math.max(floor, ph) };
     },
   };
 }
@@ -1852,12 +1819,12 @@ function drawThreeDSeriesAxis(
   chartRect: ChartRect,
   projection: ChartThreeDProjection,
   orientation: 'vertical' | 'horizontal',
-  seriesBand: number,
+  { seriesBand, names }: ThreeDPlotPads,
   ptToPx: number,
 ): void {
   const spec = chart.threeD?.seriesAxis;
-  const names = seriesAxisNames(chart);
-  if (!spec || spec.hidden || names.length === 0) return;
+  const count = names.texts.length;
+  if (!spec || spec.hidden || count === 0) return;
   const line = threeDSeriesAxisLine(projection, chart, orientation === 'horizontal');
   const { start, end } = line;
   if (!(Math.hypot(end.x - start.x, end.y - start.y) > 1e-6)) return;
@@ -1878,8 +1845,8 @@ function drawThreeDSeriesAxis(
   ctx.font = axisLabelFontCss(chart, spec, fontPx);
   ctx.fillStyle = spec.fontColor ? `#${spec.fontColor}` : '#595959';
   if (!spec.lineHidden) {
-    for (let boundary = 0; boundary <= names.length; boundary += markSkip) {
-      const authoredDepth = boundary / names.length;
+    for (let boundary = 0; boundary <= count; boundary += markSkip) {
+      const authoredDepth = boundary / count;
       projectedAxisTick(
         ctx, spec.majorTickMark ?? 'out', line.at(spec.orientation === 'maxMin' ? 1 - authoredDepth : authoredDepth),
         line.outward, 'major', box && box.ascent * fontPx, ptToPx,
@@ -1888,7 +1855,7 @@ function drawThreeDSeriesAxis(
   }
   if (spec.tickLabelPos !== 'none') {
     drawThreeDSeriesNames(ctx, chart, line, names, (index) => {
-      const authoredDepth = projection.seriesDepth(index, names.length, false);
+      const authoredDepth = projection.seriesDepth(index, count, false);
       return spec.orientation === 'maxMin' ? 1 - authoredDepth : authoredDepth;
     }, fontPx, ptToPx);
   }
@@ -3074,21 +3041,10 @@ function renderCartesian(
     : bars || categoryBetween ? 1 : Math.max(1, categoryCount - 1) / categoryCount;
 
   const categoryLabelAt = categoryTickLabeler(chart, categories, categoriesNumeric);
-  const formattedCategories = Array.from({ length: categoryCount }, (_, index) =>
+  const flatCategories = Array.from({ length: categoryCount }, (_, index) =>
     categoryLabelAt(index, String(categories[index] ?? index + 1)).text
   );
   const categoryFontPx = chartTextFontSizePx(chart.catAxisFontSizeHpt, ptToPx) ?? 9 * ptToPx;
-  let rotation = authoredCategoryRotation(chart);
-  if (rotation == null) {
-    // Office turns dense category labels of 3-D charts by -45 degrees once a
-    // flat label no longer fits its category. An authored bodyPr@rot, 0 included,
-    // is authoritative. The axis takes about 70 % of the chart.
-    const spacing = rect.w * 0.7 / (categoryBetween ? categoryCount : Math.max(1, categoryCount - 1));
-    rotation = !horizontal && categoryCount > 1 && Math.max(
-      0, ...tickLabelWidthsPx(ctx, chart, 'cat', categoryFontPx, formattedCategories),
-    ) > spacing * 0.9 ? -Math.PI / 4 : 0;
-  }
-  const turned: ChartModel = { ...chart, catAxisLabelRotation: rotation * 60_000 * 180 / Math.PI };
   const formatValue = (value: number): string => {
     const divisor = chart.valAxisDisplayUnits?.divisor;
     return formatChartValWithCode(
@@ -3113,9 +3069,12 @@ function renderCartesian(
   const orientation = horizontal ? 'horizontal' : 'vertical';
   const scaleFor = (axisLenPt: number): NumericValueAxisPlan =>
     axisPlan(chart, dataMin, dataMax, axisLenPt, percent, orientation);
-  const planScene = (values: string, steep: ThreeDSteepAxes) => {
+  const planScene = (values: string, steep: ThreeDSteepAxes, labelled: ChartModel) => {
+    const formattedCategories = steep.category || horizontal || !Number.isFinite(steep.categoryStep) ? flatCategories : linedCategoryLabels(
+      ctx, labelled, flatCategories, false, categoryFontPx, steep.categoryStep * categoryCount, rect.h * 0.7,
+    );
     let pads: ThreeDPlotPads | undefined;
-    const plot = plotFor((titleH, bands) => pads = threeDPlotPads(ctx, turned, rect, ptToPx, titleH, bands, {
+    const plot = plotFor((titleH, bands) => pads = threeDPlotPads(ctx, labelled, rect, ptToPx, titleH, bands, {
       values: values.split('\n'), categories: formattedCategories, categoriesNumeric: false, series: seriesNames,
       valuePx: valueFontPx, categoryPx: categoryFontPx,
       seriesPx: chartTextFontSizePx(chart.threeD?.seriesAxis?.fontSizeHpt, ptToPx) ?? 9 * ptToPx, seriesTitle,
@@ -3132,7 +3091,10 @@ function renderCartesian(
     const [start, end] = horizontal
       ? [edges.horizontalStart, edges.horizontalEnd] : [edges.verticalStart, edges.verticalEnd];
     const axis = scaleFor(Math.hypot(end.x - start.x, end.y - start.y) / ptToPx);
-    return { plot, pads, projection, axis, steep: threeDSteepAxes(projection) };
+    return {
+      plot, pads, projection, axis, labelled, formattedCategories,
+      steep: threeDSteepAxes(projection, plot, categoryCount, seriesNames.length, horizontal),
+    };
   };
   // The scale follows from the length of the projected value axis, whose labels take
   // their width from the box. The scale of an axis of 0.7 of the chart and the
@@ -3140,14 +3102,18 @@ function renderCartesian(
   // planned again only when they are not.
   const labelsOf = (axis: NumericValueAxisPlan): string => axis.majorTicks.map(valueLabel).join('\n');
   const expected = labelsOf(scaleFor(0.7 * (horizontal ? rect.w : rect.h) / ptToPx));
-  const level: ThreeDSteepAxes = { category: false, series: true };
-  let planned = planScene(expected, level);
+  let planned = planScene(expected, THREE_D_LEVEL_AXES, chart);
   if (planned) {
     const labels = labelsOf(planned.axis);
-    if (planned.steep.category || (!planned.steep.series && seriesNames.length > 0) || labels !== expected) planned = planScene(labels, planned.steep);
+    const { steep } = planned;
+    const labelled = threeDCategoryChart(ctx, chart, flatCategories, false, categoryFontPx, steep, horizontal);
+    if (threeDAxesChange(THREE_D_LEVEL_AXES, steep, planned.pads.names) || labels !== expected
+      || labelled.catAxisTickLabelSkip !== chart.catAxisTickLabelSkip
+      || labelled.catAxisLabelRotation !== chart.catAxisLabelRotation) planned = planScene(labels, steep, labelled);
   }
   if (!planned) return true;
-  const { plot, pads, projection, axis } = planned;
+  const { plot, pads, projection, axis, labelled, formattedCategories } = planned;
+  const rotation = catLabelRotationRad(labelled);
   paintPlotAreaFrame(ctx, chart, plot.x, plot.y, plot.w, plot.h, ptToPx, shapeRotationDeg);
   // A column/bar datum is zero only while zero belongs to the value-axis
   // domain. Logarithmic axes and explicitly positive/negative-only bounds
@@ -4118,7 +4084,7 @@ function renderCartesian(
     rect,
     projection,
     orientation,
-    pads.seriesBand,
+    pads,
     ptToPx,
   );
   const resolvedAxisGeometry = threeDAxisGeometry(
@@ -4178,9 +4144,9 @@ function renderCartesian(
       : screenAnnotationOutward(geometry.verticalStart, geometry.verticalEnd, sceneCenter, 'horizontal');
     for (const { fraction, text } of labels) {
       if (below && !steep) {
-        drawAngledCategoryLabel(
+        drawAngledAxisLabel(
           ctx, text, projection.project(front.x + fraction * front.w, geometry.axisY, geometry.depth),
-          kind === 'cat' ? rotation! : 0, outward.y < 0, box, fontPx, gap,
+          kind === 'cat' ? rotation : 0, outward.y < 0, box, fontPx, gap,
         );
         continue;
       }
@@ -4200,7 +4166,7 @@ function renderCartesian(
     })));
   }
   if (!chart.catAxisHidden && chart.catAxisTickLabelPos !== 'none') {
-    const interval = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
+    const interval = categoryLabelSkip(labelled);
     drawTickLabels('cat', categoryFontPx, categoryLabelGeometry, !horizontal, formattedCategories.flatMap(
       (text, index) => index % interval ? [] : [{
         fraction: categoryPositionFraction(index, categoryCount, categoryBetween, categoryReversed), text,

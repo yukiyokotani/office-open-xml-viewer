@@ -6,23 +6,26 @@ import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { planChartThreeDProjection } from './three-d.js';
 
 interface Segment { color: string; from: number[]; to: number[] }
-interface Label { text: string; x: number; y: number; align: string; baseline: string }
+interface Label { text: string; x: number; y: number; align: string; baseline: string; angle: number }
 
-/** Two-point strokes and labels of a chart of 480 x 288 pt. */
-function draw(chart: Partial<ChartModel>): { segments: Segment[]; labels: Map<string, Label> } {
+/** Two-point strokes and labels of a chart. */
+function draw(chart: Partial<ChartModel>, w = 480, h = 288): { segments: Segment[]; labels: Map<string, Label> } {
   const segments: Segment[] = [];
   const labels = new Map<string, Label>();
   let path: number[][] = [];
+  let angle = 0;
   const target: Record<string, unknown> = {
     font: '10px x', lineWidth: 1, textAlign: 'start', textBaseline: 'alphabetic', globalAlpha: 1,
     beginPath: () => { path = []; },
     moveTo: (x: number, y: number) => { path.push([x, y]); },
     lineTo: (x: number, y: number) => { path.push([x, y]); },
+    rotate: (turn: number) => { angle = turn; },
+    restore: () => { angle = 0; },
     stroke: () => {
       if (path.length === 2) segments.push({ color: String(target.strokeStyle), from: path[0], to: path[1] });
     },
     fillText: (text: string, x: number, y: number) => {
-      labels.set(text, { text, x, y, align: String(target.textAlign), baseline: String(target.textBaseline) });
+      labels.set(text, { text, x, y, align: String(target.textAlign), baseline: String(target.textBaseline), angle });
     },
     measureText: (text: string) => {
       const size = Number(/([\d.]+)px/.exec(String(target.font))?.[1]);
@@ -44,7 +47,7 @@ function draw(chart: Partial<ChartModel>): { segments: Segment[]; labels: Map<st
     valMin: 0, valMax: 10, valAxisMajorUnit: 2, valAxisLineColor: 'FF0000', catAxisLineColor: '00AA00',
     catAxisCrossBetween: 'between', valAxisMajorTickMark: 'out', catAxisMajorTickMark: 'out',
     ...chart,
-  } as ChartModel, { x: 0, y: 0, w: 480, h: 288 }, 1, 0, { render: renderSimpleThreeDChart });
+  } as ChartModel, { x: 0, y: 0, w, h }, 1, 0, { render: renderSimpleThreeDChart });
   return { segments, labels };
 }
 
@@ -150,6 +153,58 @@ describe('axes of 3-D charts', () => {
       expect(labels.get('S1')!.x).toBeLessThan(200);
       expect(labels.get('S1')!.y).toBeLessThan(Math.min(...segments
         .filter(({ color }) => color === '#00AA00').flatMap(({ from, to }) => [from[1], to[1]])));
+    });
+  });
+
+  describe('long names and small charts', () => {
+    const chart = (length: number, rotationY: number, more: Partial<ChartModel> = {}) => ({
+      chartType: 'line', categories: ['Q1', 'Q2', 'Q3', 'Q4'],
+      series: ['North', 'South', 'East'].map(name => ({
+        name: `${name} ${'region '.repeat(20)}`.slice(0, length), values: [2, 5, 8, 4], color: '4472C4',
+      })),
+      threeD: { ...VIEW, rotationY, seriesAxis: { lineColor: '800080' } }, ...more,
+    } as Partial<ChartModel>);
+    const width = (segments: Segment[]): number => {
+      const { from, to } = longest(segments, '#00AA00');
+      return Math.abs(to[0] - from[0]);
+    };
+
+    it.each(['line', 'surface'])('cuts the names of a %s chart that take more than half of the width', (chartType) => {
+      const short = draw(chart(16, 20, { chartType } as Partial<ChartModel>), 360, 216);
+      expect(short.labels.has('North region reg')).toBe(true);
+      const long = draw(chart(40, 20, { chartType } as Partial<ChartModel>), 360, 216);
+      const cut = [...long.labels.keys()].filter(text => text.endsWith('\u2026'));
+      expect(cut[0]).toMatch(/^North region( region)*\u2026$/);
+      expect(width(long.segments)).toBeGreaterThan(360 * 0.3);
+      expect(width(draw(chart(80, 20, { chartType } as Partial<ChartModel>), 360, 216).segments)).toBeCloseTo(width(long.segments), 5);
+    });
+
+    it('turns names below a flat series axis and keeps half of the height', () => {
+      const { labels, segments } = draw(chart(80, 60), 360, 216);
+      const [text, label] = [...labels].find(([name]) => name.startsWith('North'))!;
+      expect(text).toMatch(/\u2026$/);
+      expect(label.angle).toBeCloseTo(-Math.PI / 4, 6);
+      const y = segments.filter(({ color }) => color === '#800080').flatMap(({ from, to }) => [from[1], to[1]]);
+      expect(Math.max(...y)).toBeGreaterThan(216 * 0.45);
+      expect(draw(chart(2, 60), 360, 216).labels.get('No')!.angle).toBe(0);
+    });
+
+    it.each(['line', 'surface'])('gives category labels of a %s chart the length of the projected axis', (chartType) => {
+      // Flat across 70 % of the chart; the names at the series axis leave less.
+      const categories = ['Accessory', 'Beverages', 'Chocolate', 'Dairyfood'];
+      const angle = (length: number) => draw(chart(length, 20, { categories, chartType } as Partial<ChartModel>), 360, 216)
+        .labels.get('Accessory')!.angle;
+      expect(angle(2)).toBe(0);
+      expect(angle(40)).toBeCloseTo(-Math.PI / 4, 6);
+    });
+
+    it.each(['line', 'surface'])('keeps a plot and one category label in a tiny %s chart', (chartType) => {
+      // Excel PDF of 100 x 71 pt: 3.8 pt of plot, the first category only.
+      const { segments, labels } = draw(chart(2, 20, { chartType, categories: ['Quarter 1', 'Quarter 2', 'Quarter 3', 'Quarter 4'] } as Partial<ChartModel>), 60, 20);
+      expect(segments.flatMap(({ from, to }) => [...from, ...to]).every(Number.isFinite)).toBe(true);
+      const depth = segments.filter(({ color }) => color === '#800080').flatMap(({ from, to }) => [from[1], to[1]]);
+      expect(Math.max(...depth) - Math.min(...depth)).toBeGreaterThan(1.5);
+      expect([...labels.keys()].filter(text => text.startsWith('Quarter'))).toEqual(['Quarter 1']);
     });
   });
 
