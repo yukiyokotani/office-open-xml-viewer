@@ -274,12 +274,24 @@ function arrayToMathML(node: InternalArray): string {
   const colalign = eq
     ? Array.from({ length: cols }, (_, i) => (i % 2 === 0 ? 'right' : 'left')).join(' ')
     : columns ?? node.align;
+  // Office sets the baselines of small rows one line apart and keeps a gap
+  // between tall ones; above the first row and below the last it adds nothing.
+  // MathJax would give every row at least a line (`smallmatrix` turns that
+  // off), so a strut in the first cell states it for the inner sides only. The
+  // gap is StackDisplayStyleGapMin of STIX Two Math; .7em + .2em + gap makes
+  // the 1.2em line of MathJax. Evidence: Word PDFs with arrays of digits,
+  // letters and relations, 14.0pt apart at 12pt, and with 9pt control
+  // characters 11.0 to 13.6pt apart, 2.9pt between the ink of two rows.
+  const last = node.rows.length - 1;
+  const strut = (r: number): string => (last > 0
+    ? `<mspace${r > 0 ? ' height="0.7em"' : ''}${r < last ? ' depth="0.2em"' : ''}/>` : '');
   const rows = node.rows
-    .map((cells) => `<mtr>${cells.map((c, i) => `<mtd>${eq && i % 2 ? '<mi></mi>' : ''}${seq(c)}</mtd>`).join('')}</mtr>`)
+    .map((cells, r) => `<mtr>${cells.map((c, i) =>
+      `<mtd>${eq && i % 2 ? '<mi></mi>' : ''}${seq(c)}${i === 0 ? strut(r) : ''}</mtd>`).join('')}</mtr>`)
     .join('');
   // m:baseJc: the row whose baseline continues the equation's (-1 the last).
   const align = line ? ` align="baseline ${line}"` : '';
-  return `<mtable columnalign="${colalign}"${align} rowspacing="0.2em" columnspacing="${eq ? 0 : gap}em">${rows}</mtable>`;
+  return `<mtable columnalign="${colalign}"${align} rowspacing="0.3em" columnspacing="${eq ? 0 : gap}em" data-mjx-smallmatrix="true">${rows}</mtable>`;
 }
 
 // Integrals place limits beside the operator; sums/products/etc. place them above/below.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mathMLToSvg } from './engine.js';
+import { mathToMathML } from './mathml.js';
 
 describe('MathJax engine outside Window', () => {
   it('typesets through LiteDOM when document is unavailable', async () => {
@@ -54,6 +55,17 @@ describe('MathJax engine outside Window', () => {
     expect(under.descentEm).toBeLessThan(0.3);
     const arrow = await extents('<mover accent="true"><mi>a</mi><mo stretchy="true">\u20D7</mo></mover>');
     expect(arrow.widthEm).toBeLessThan(0.6);
+  });
+
+  it('keeps array rows a line apart without a strut around the array', async () => {
+    const extents = async (rows: string[]) => mathMLToSvg(mathToMathML([{
+      kind: 'array', align: 'center',
+      rows: rows.map((text) => [[{ kind: 'run', text, style: 'italic' }]]),
+    }], true));
+    const [one, three] = [await extents(['1']), await extents(['1', '1', '1'])];
+    const height = (e: { ascentEm: number; descentEm: number }) => e.ascentEm + e.descentEm;
+    expect(height(one)).toBeLessThan(0.7);
+    expect(height(three) - height(one)).toBeCloseTo(2 * 1.2, 1);
   });
 
   it('uses a synchronous fallback for an excluded range on repeated conversion', async () => {

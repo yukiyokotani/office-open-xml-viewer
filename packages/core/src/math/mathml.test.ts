@@ -305,9 +305,9 @@ describe('mathToMathML', () => {
     const rows = [[[italic('a')], [italic('b')]]];
     const array = (extra: object) => wire({ kind: 'array', align: 'center', rows, ...extra });
     expect(array({ __format: { gap: 1.5, columns: 'left right', line: -1 } }))
-      .toContain('<mtable columnalign="left right" align="baseline -1" rowspacing="0.2em" columnspacing="1.5em">');
+      .toContain('<mtable columnalign="left right" align="baseline -1" rowspacing="0.3em" columnspacing="1.5em" data-mjx-smallmatrix="true">');
     // Alignment points leave no gap; the relation keeps its own space.
-    expect(array({ align: 'eq' })).toContain('columnspacing="0em"><mtr><mtd><mi>a</mi></mtd><mtd><mi></mi><mi>b</mi></mtd>');
+    expect(array({ align: 'eq' })).toContain('columnspacing="0em" data-mjx-smallmatrix="true"><mtr><mtd><mi>a</mi></mtd><mtd><mi></mi><mi>b</mi></mtd>');
   });
 
   it('spaces an operator emulator as a binary operator', () => {
