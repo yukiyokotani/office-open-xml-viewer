@@ -25,8 +25,8 @@ use crate::ods_number::{DataStyles, FormatCode};
 use crate::package::OdfPackage;
 use crate::xml::{self, NS_OFFICE, NS_TABLE, NS_TEXT};
 use ooxml_common::chart::{
-    canonical_chart_type, ChartDataPointOverride, ChartManualLayout, ChartModel, ChartPlotGroup,
-    ChartSeries, ChartSeriesDataLabels, ChartThreeD,
+    canonical_chart_type, ChartDataPointOverride, ChartErrBars, ChartManualLayout, ChartModel,
+    ChartPlotGroup, ChartSeries, ChartSeriesDataLabels, ChartThreeD,
 };
 use std::collections::HashMap;
 
@@ -1613,6 +1613,18 @@ impl Reader<'_> {
                 }
                 series.data_point_colors = Some(point_colors);
             }
+            // §11.17 chart:error-indicator, one for each dimension.
+            let mut error_bars = Vec::new();
+            for bar in node
+                .children()
+                .filter(|n| xml::is(*n, NS_CHART, "error-indicator"))
+                .take(2)
+            {
+                error_bars.extend(self.error_bars(bar, &series)?);
+            }
+            if !error_bars.is_empty() {
+                series.err_bars = Some(error_bars);
+            }
             // Regression curves (§11.16) as trendlines.
             let trendlines: Vec<ooxml_common::chart::ChartTrendline> = node
                 .children()
@@ -1751,6 +1763,97 @@ impl Reader<'_> {
         // without labels, and ODF states labels per series.
         model.series = series_models;
         Ok(())
+    }
+
+    /// The error bars of a `chart:error-indicator` (§11.17) of `series`.
+    fn error_bars(
+        &self,
+        node: roxmltree::Node<'_, '_>,
+        series: &ChartSeries,
+    ) -> Result<Option<ChartErrBars>, String> {
+        let chain = self.chain(node);
+        let prop = |key: &str| get(&chain, &format!("chart:chart:error-{key}"));
+        let number = |key: &str| prop(key).and_then(|v| v.parse::<f64>().ok());
+        let bar_type = match (
+            prop("upper-indicator") == Some("true"),
+            prop("lower-indicator") == Some("true"),
+        ) {
+            (true, true) => "both",
+            (true, false) => "plus",
+            (false, true) => "minus",
+            (false, false) => return Ok(None),
+        };
+        let x = node.attribute((NS_CHART, "dimension")) == Some("x");
+        let values: Vec<Option<f64>> = if x {
+            let texts = series.categories.iter().flatten();
+            texts.map(|text| text.parse().ok()).collect()
+        } else {
+            series.values.clone()
+        };
+        let known = || values.iter().flatten().copied();
+        let count = known().count().max(1) as f64;
+        let mean = || known().sum::<f64>() / count;
+        // Of the whole population, as in LibreOffice.
+        let variance = || {
+            let mean = mean();
+            known().map(|v| (v - mean).powi(2)).sum::<f64>() / count
+        };
+        let all = |amount: Option<f64>| vec![amount; values.len()];
+        // §20.14 chart:error-category.
+        let (plus, minus) = match prop("category") {
+            // LibreOffice writes and reads the amount above a point as the
+            // lower limit, and the one below it as the upper limit.
+            Some("constant") => (all(number("lower-limit")), all(number("upper-limit"))),
+            // About the mean instead of the point, as in LibreOffice.
+            Some("standard-deviation") => {
+                let (mean, deviation) = (mean(), variance().sqrt());
+                let side = |sign: f64| {
+                    let amount = |v: &Option<f64>| v.map(|v| (mean - v) * sign + deviation);
+                    values.iter().map(amount).collect()
+                };
+                (side(1.0), side(-1.0))
+            }
+            Some("cell-range") => {
+                let read = |key: &str| match prop(key) {
+                    Some(address) => self
+                        .range(address)
+                        .map(|points| points.iter().map(Point::number).collect()),
+                    None => Ok(Vec::new()),
+                };
+                (read("upper-range")?, read("lower-range")?)
+            }
+            Some(category) => {
+                let amounts = match category {
+                    "percentage" => {
+                        let part = number("percentage").unwrap_or(0.0) / 100.0;
+                        values.iter().map(|v| v.map(|v| v.abs() * part)).collect()
+                    }
+                    "error-margin" => {
+                        let part = number("margin").unwrap_or(0.0) / 100.0;
+                        all(known().reduce(f64::max).map(|largest| largest * part))
+                    }
+                    "variance" => all(Some(variance())),
+                    "standard-error" => all(Some((variance() / count).sqrt())),
+                    _ => return Ok(None),
+                };
+                (amounts.clone(), amounts)
+            }
+            None => return Ok(None),
+        };
+        let paint = self.paint(&chain);
+        Ok(Some(ChartErrBars {
+            style: None,
+            dir: if x { "x" } else { "y" }.into(),
+            bar_type: bar_type.into(),
+            plus,
+            minus,
+            no_end_cap: false,
+            color: paint.line,
+            line_width_emu: paint.line_width,
+            dash: paint.dash.map(str::to_string),
+            hidden: paint.line_hidden.then_some(true),
+            line_paint_authored: None,
+        }))
     }
 
     /// Series data labels (§20.32-§20.36 chart:data-label-*).
@@ -2355,6 +2458,62 @@ mod tests {
             model.category_levels.unwrap(),
             [vec!["x", "y", "x"], vec!["A", "", "B"]]
         );
+    }
+
+
+    #[test]
+    fn error_indicators_become_error_bars() {
+        let read = |properties: &str| {
+            let styles = format!(
+                r##"<style:style style:name="e" style:family="chart"><style:chart-properties {properties}/><style:graphic-properties draw:stroke="solid" svg:stroke-color="#404040"/></style:style>"##
+            );
+            let series = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3"><chart:error-indicator chart:dimension="y" chart:style-name="e"/></chart:series>"##;
+            plotted(r##"chart:class="chart:bar""##, "", series, &styles)
+                .series
+                .remove(0)
+                .err_bars
+                .map(|mut bars| bars.remove(0))
+        };
+        let both = r##"chart:error-upper-indicator="true" chart:error-lower-indicator="true" chart:error-"##;
+        // The values are 10 and 12.
+        for (category, amounts) in [
+            (
+                r##"category="percentage" chart:error-percentage="50""##,
+                [5.0, 6.0],
+            ),
+            (
+                r##"category="error-margin" chart:error-margin="50""##,
+                [6.0, 6.0],
+            ),
+            (r##"category="variance""##, [1.0, 1.0]),
+            (
+                r##"category="cell-range" chart:error-upper-range="local-table.C2:.C3" chart:error-lower-range="local-table.C2:.C3""##,
+                [4.0, 5.0],
+            ),
+        ] {
+            let bars = read(&format!("{both}{category}")).unwrap();
+            let amounts = amounts.map(Some).to_vec();
+            assert_eq!(
+                (&bars.plus, &bars.minus),
+                (&amounts, &amounts),
+                "{category}"
+            );
+            assert_eq!((bars.dir.as_str(), bars.bar_type.as_str()), ("y", "both"));
+            assert_eq!(bars.color.as_deref(), Some("404040"));
+        }
+        let upper = read(
+            r##"chart:error-upper-indicator="true" chart:error-category="constant" chart:error-upper-limit="3" chart:error-lower-limit="2""##,
+        )
+        .unwrap();
+        assert_eq!(
+            (upper.bar_type.as_str(), upper.plus),
+            ("plus", vec![Some(2.0); 2])
+        );
+        // One deviation about the mean, 11.
+        let about = read(&format!(r##"{both}category="standard-deviation""##)).unwrap();
+        assert_eq!(about.plus, [Some(2.0), Some(0.0)]);
+        assert_eq!(about.minus, [Some(0.0), Some(2.0)]);
+        assert!(read(r##"chart:error-category="percentage""##).is_none());
     }
 
     fn line_series(values: &str, local: &str) -> String {

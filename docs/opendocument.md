@@ -349,8 +349,8 @@ What is read:
 - pictures, text boxes and shapes anchored to cells or to the sheet, and
   embedded charts (bar, column, line, area, pie, ring, scatter, bubble,
   radar, filled radar and stock charts and their combinations, with titles,
-  legends, axes, gridlines, data labels, series and point colours) read from
-  the sheet's cells or the chart's own data table.
+  legends, axes, gridlines, data labels, trend lines, error bars, series and
+  point colours) read from the sheet's cells or the chart's own data table.
 
 Column widths are authored lengths; the reader asks the renderer for the
 default cell font's digit width and encodes each width so that the grid is
