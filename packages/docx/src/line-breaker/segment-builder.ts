@@ -49,7 +49,6 @@ import {
   wordBalancedLinesAndCharsGridDeltaFactor,
   wordBalancedSpaceCellApplies,
   wordLatinSpaceFloorRatio,
-  wordExternalLinkSyntaxBreakOffsets,
   isWordLineBreakDash,
   wordDashBreaksBefore,
   wordDashBreaksWords,
@@ -874,8 +873,8 @@ export function finalizeBuiltSegments(
   // and the seams beside them that are none.
   // LB9 combining bases and grapheme boundaries use the complete displayed
   // text, irrespective of font/run seams. This acquires opportunities, without
-  // splitting or merging shaped segments. Atomic cells and external-link
-  // syntax have their own owners below. The kinsoku rules of the pass veto an
+  // splitting or merging shaped segments. Atomic cells have
+  // their own owners. The kinsoku rules of the pass veto an
   // opportunity, except the one of a U+002D between letters or digits.
   // WORD_AUTOFIT_LATIN_WORD_WITH_MARK: text without an ideograph that divides
   // like one gets an opportunity beside each such character.
@@ -887,7 +886,7 @@ export function finalizeBuiltSegments(
   }
   for (let start = 0; start < segs.length;) {
     const ordinary = (s: LayoutSeg): s is LayoutTextSeg => 'text' in s
-      && s.hyperlink?.kind !== 'external' && s.fitTextRegionIndex === undefined
+      && s.fitTextRegionIndex === undefined
       && !rubyCellOf(s) && !s.tateChuYoko && !rubyOwnedRuns?.has(s.sourceRunIndex);
     if (!ordinary(segs[start]!)) { start++; continue; }
     let end = start;
@@ -968,76 +967,6 @@ export function finalizeBuiltSegments(
       }
     }
     start = end;
-  }
-
-  // Project the registered `word-external-link-syntax-breaks` opportunities
-  // across the complete semantic link and all formatting seams first, then
-  // distribute them onto the existing segments.
-  // Segments stay intact unless a real overflow selects one of those offsets,
-  // preserving contextual shaping, decoration geometry, and paint identity on
-  // lines that do not wrap.
-  for (let groupStart = 0; groupStart < segs.length;) {
-    const first = segs[groupStart];
-    if (!('text' in first) || first.hyperlink?.kind !== 'external') {
-      groupStart += 1;
-      continue;
-    }
-    const target = first.hyperlink.url;
-    let groupEnd = groupStart;
-    const group: LayoutTextSeg[] = [];
-    while (groupEnd < segs.length) {
-      const candidate = segs[groupEnd];
-      if (
-        !('text' in candidate) ||
-        candidate.hyperlink?.kind !== 'external' ||
-        candidate.hyperlink.url !== target
-      )
-        break;
-      group.push(candidate);
-      groupEnd += 1;
-    }
-    const groupText = group.map((segment) => segment.text).join('');
-    const protectedOffsets = new Set<number>();
-    let cursor = 0;
-    for (const segment of group) {
-      for (const range of segment.noBreakRanges ?? []) {
-        const offsets = [range.start, range.end];
-        for (const offset of offsets) {
-          protectedOffsets.add(cursor + offset);
-        }
-      }
-      cursor += segment.text.length;
-    }
-    const legalOffsets = new Set<number>();
-    // Tokens come in source order: a cursor over the sorted offsets reads
-    // each protected offset once.
-    const protectedSorted = [...protectedOffsets].sort((a, b) => a - b);
-    let protectedCursor = 0;
-    for (const match of groupText.matchAll(/\S+/gu)) {
-      const token = match[0];
-      const tokenStart = match.index;
-      const graphemeBoundaries = new Set(
-        graphemeClusterOffsets(token).map((offset) => tokenStart + offset),
-      );
-      while (protectedCursor < protectedSorted.length && protectedSorted[protectedCursor]! <= tokenStart) protectedCursor += 1;
-      const tokenProtected = new Set<number>();
-      for (let at = protectedCursor; at < protectedSorted.length && protectedSorted[at]! <= tokenStart + token.length; at += 1) {
-        tokenProtected.add(protectedSorted[at]! - tokenStart);
-      }
-      const tokenGraphemes = new Set([...graphemeBoundaries].map((offset) => offset - tokenStart));
-      for (const offset of wordExternalLinkSyntaxBreakOffsets(
-        token,
-        tokenGraphemes,
-        tokenProtected,
-      ))
-        legalOffsets.add(tokenStart + offset);
-    }
-    if (legalOffsets.size === 0) {
-      groupStart = groupEnd;
-      continue;
-    }
-    projectTextBreakOffsets(group, Object.freeze([...legalOffsets].sort((a, b) => a - b)));
-    groupStart = groupEnd;
   }
 
   if (compatOf(environment).balanceSingleByteDoubleByteWidth) {

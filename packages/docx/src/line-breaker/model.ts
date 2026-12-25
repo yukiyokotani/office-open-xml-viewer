@@ -461,9 +461,7 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** IX1 — the resolved hyperlink target of the originating run (ECMA-376
    *  §17.16.22 external `r:id` URL / §17.16.23 internal `w:anchor` bookmark),
    *  computed once per run in `buildSegments`. The text-layer consumes it for
-   *  the clickable region; line layout also uses external-link syntax as a
-   *  preferred break opportunity for otherwise unbreakable URL text. Absent
-   *  for a non-link run. */
+   *  the clickable region. Absent for a non-link run. */
   hyperlink?: HyperlinkTarget;
   /** Parser-independent UTF-16 ranges occupied by authored
    * `<w:noBreakHyphen/>` glyphs, ascending by start. Neither edge is a legal
