@@ -5284,6 +5284,19 @@ mod tests {
         // So does a level the paragraph states alone, but not one of a style.
         assert_eq!(indents(1, &[0x0a, 0x26, 0]), (18.0, -18.0));
         assert_eq!(indents(4, &[]), (20.4, -10.2));
+
+        // Removing the list drops the indents of all styles, but not those
+        // stated with the removal. Without a list there is nothing to remove.
+        let mut removed = |istd, rest: &[u8]| {
+            let piece = [list_piece(0), rest.to_vec()].concat();
+            let plain = f.direct_paragraph(istd, None, 0, 1, &[&piece]).unwrap();
+            assert!(plain.numbering.is_none());
+            (plain.paragraph.indent_left, plain.paragraph.indent_first)
+        };
+        assert_eq!(removed(1, &[]), (0.0, 0.0));
+        assert_eq!(removed(3, &[]), (0.0, 0.0));
+        assert_eq!(removed(1, &[0x5e, 0x84, 0x68, 1]), (18.0, 0.0));
+        assert_eq!(removed(0, &[]), (20.4, -10.2));
     }
 
     #[test]
