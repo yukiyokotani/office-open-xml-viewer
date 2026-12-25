@@ -10527,7 +10527,10 @@ fn parse_para_content(
                     &instr, &fmt, &fallback, theme, revision, link,
                 ));
             }
-            "oMath" => runs.extend(math_run(child, base_run, style_map, false, None)),
+            "oMath" => {
+                let display = crate::math::is_alone_in_paragraph(child);
+                runs.extend(math_run(child, base_run, style_map, display, None));
+            }
             "oMathPara" => {
                 // A block math paragraph wraps one or more m:oMath children.
                 // ECMA-376 §22.1.2.88 — `m:oMathParaPr/m:jc@m:val` (math namespace,
@@ -24856,6 +24859,32 @@ mod math_jc_tests {
     fn inline_omath_jc_is_none() {
         let p = parse_p(r#"<m:oMath><m:r><m:t>α</m:t></m:r></m:oMath>"#);
         assert_eq!(first_math_jc(&p), Some(&None));
+    }
+
+    #[test]
+    fn omath_alone_in_its_paragraph_is_a_display() {
+        let display = |around: &str| {
+            let om = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+            parse_p(&around.replace("OM", om))
+                .runs
+                .iter()
+                .find_map(|r| match r {
+                    DocRun::Math { display, .. } => Some(*display),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!(display("OM"));
+        assert!(display(
+            r#"<w:pPr><w:jc w:val="left"/></w:pPr><w:bookmarkStart w:id="1" w:name="a"/>OM<w:bookmarkEnd w:id="1"/><w:r><w:rPr><w:b/></w:rPr></w:r>"#
+        ));
+        assert!(!display(
+            r#"OM<w:r><w:t xml:space="preserve"> </w:t></w:r>"#
+        ));
+        assert!(!display("<w:r><w:tab/></w:r>OM"));
+        assert!(display("OMOM"));
+        assert!(display(r#"<w:ins w:id="2" w:author="A">OM</w:ins>"#));
+        assert!(!display(r#"<w:hyperlink w:anchor="a">OM</w:hyperlink>"#));
     }
 
     fn first_math(inner: &str) -> (f64, String) {

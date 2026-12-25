@@ -5755,7 +5755,8 @@ function planMeasuredLines(
       }
       sourceOffset = Math.max(sourceOffset, segmentOffset + occurrenceLength);
     }
-    const onlyMath = raw.segments.length === 1 && 'math' in (raw.segments[0] ?? {} as object)
+    const onlyMath = raw.segments.length > 0
+      && raw.segments.every((segment) => 'math' in segment && segment.display)
       ? raw.segments[0] as LayoutMathSeg
       : undefined;
     const planned = planLine({
@@ -5786,7 +5787,7 @@ function planMeasuredLines(
         ? { numbering: { bodyOffsetPt: raw.numberingFirstLine?.lineStartOffsetPx ?? numberingPlan.bodyOffsetPt } }
         : {}),
       ...(decimalAutoTabPt === undefined ? {} : { decimalAutoTabPt }),
-      ...(onlyMath?.display ? {
+      ...(onlyMath ? {
         displayMathJustification: onlyMath.jc ?? context.mathDefJc ?? 'centerGroup',
       } : {}),
       line: {

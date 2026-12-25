@@ -4567,6 +4567,31 @@ fn extracts_math_from_alternatecontent_a14m() {
 }
 
 #[test]
+fn omath_alone_in_its_paragraph_is_a_display() {
+    let display = |around: &str| {
+        let xml = format!(
+            r#"<p xmlns="http://schemas.openxmlformats.org/drawingml/2006/main"
+                xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"
+                xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{}</p>"#,
+            around.replace("OM", r#"<mc:AlternateContent><mc:Choice Requires="a14"><a14:m><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></a14:m></mc:Choice><mc:Fallback><r><t>x</t></r></mc:Fallback></mc:AlternateContent>"#)
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut runs = Vec::new();
+        let content = doc
+            .root_element()
+            .children()
+            .find(|n| n.tag_name().name() == "AlternateContent")
+            .unwrap();
+        push_math_runs(content, None, &HashMap::new(), &mut runs, &mut Vec::new());
+        matches!(runs[0], TextRun::Math { display: true, .. })
+    };
+    assert!(display("<pPr/>OM<endParaRPr/>"));
+    assert!(!display("<r><t>In text </t></r>OM"));
+    assert!(!display("OM<br/>"));
+}
+
+#[test]
 fn equation_with_one_coloured_term_keeps_the_text_colour() {
     let math = |second: &str| {
         let xml = format!(

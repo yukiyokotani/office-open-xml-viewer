@@ -2018,7 +2018,10 @@ pub(crate) fn push_math_runs(
     fallbacks: &mut Vec<InlineEquationFallback>,
 ) {
     match node.tag_name().name() {
-        "oMath" => runs.extend(math_run(node, false, font_size, theme)),
+        "oMath" => {
+            let display = ooxml_common::math::is_alone_in_paragraph(node);
+            runs.extend(math_run(node, display, font_size, theme));
+        }
         "oMathPara" => runs.extend(
             node.children()
                 .filter(|n| n.is_element() && n.tag_name().name() == "oMath")

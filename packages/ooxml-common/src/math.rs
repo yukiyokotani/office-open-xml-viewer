@@ -336,6 +336,41 @@ impl MathSettings {
     }
 }
 
+/// Whether a paragraph (`w:p` or `a:p`) holds nothing but the bare `m:oMath`,
+/// or in Word several side by side. Word and PowerPoint then draw it like one
+/// in an `m:oMathPara` without properties, although §22.1.2.77 calls it inline;
+/// a space, a tab or a hyperlink around it makes it inline. Measured in their
+/// Windows PDFs.
+pub fn is_alone_in_paragraph(equation: Node) -> bool {
+    let empty = |n: &Node| match n.tag_name().name() {
+        "pPr" | "oMath" | "endParaRPr" | "bookmarkStart" | "bookmarkEnd" | "proofErr"
+        | "commentRangeStart" | "commentRangeEnd" => true,
+        "r" => n.children().filter(|n| n.is_element()).all(|n| {
+            n.tag_name().name() == "rPr" || n.tag_name().name() == "t" && n.text().is_none()
+        }),
+        _ => false,
+    };
+    let mut node = equation;
+    while let Some(parent) = node.parent_element() {
+        let level = parent.tag_name().name();
+        // The branches of an mc:AlternateContent are not siblings on the page.
+        if level != "AlternateContent"
+            && !parent
+                .children()
+                .filter(|n| n.is_element() && *n != node)
+                .all(|n| empty(&n))
+        {
+            return false;
+        }
+        match level {
+            "p" => return true,
+            "ins" | "m" | "Choice" | "AlternateContent" => node = parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// One equation with the font size (pt) and colour the host gives it.
 pub struct StyledMath {
     pub nodes: Vec<MathNode>,
