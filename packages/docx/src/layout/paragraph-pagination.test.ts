@@ -391,6 +391,22 @@ describe('paragraph page-local reserve selection', () => {
     });
   });
 
+  it.each([
+    { name: 'a footnote area on the page', policy: { besideNoteArea: true, noteSpaceAfterPt: 10 }, reservePt: 0, admitted: false },
+    { name: 'a footnote the fragment brings', policy: { noteSpaceAfterPt: 10 }, reservePt: 5, admitted: false },
+    { name: 'a footnote area below a contextualSpacing neighbour', policy: { besideNoteArea: true, noteSpaceAfterPt: 0 }, reservePt: 0, admitted: true },
+    { name: 'no footnote', policy: { besideNoteArea: false, noteSpaceAfterPt: 10 }, reservePt: 0, admitted: true },
+  ])('keeps the authored spaceAfter clear of footnotes: $name', ({ policy, reservePt, admitted }) => {
+    const selected = selectParagraphFragment(
+      twoLineParagraph(10), { boundary: null }, splittable(twoLineBoundaries),
+      20 + reservePt, 60, true,
+      { keepLines: false, widowControl: true, authoredSpaceAfterPt: 10, ...policy },
+      () => reservePt,
+    );
+    expect(selected.requiresFreshFlowRegion).toBe(!admitted);
+    expect(selected.fragment?.lines.length).toBe(admitted ? 2 : undefined);
+  });
+
   it('relocates when final visible content itself crosses the region edge', () => {
     const selected = selectParagraphFragment(
       twoLineParagraph(10), { boundary: null }, splittable(twoLineBoundaries),

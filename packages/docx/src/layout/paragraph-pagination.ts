@@ -50,7 +50,8 @@ export type ParagraphFragmentation =
  * Retained advance stays authoritative for placement and paint; only the
  * physical-body-edge fit comparison ignores terminal grid leading when
  * unreserved (WORD_GRID_LINE_CONTENT_FIT_ADMISSION). Authored trailing whitespace
- * follows WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION, and any retained trailing
+ * follows WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION, or above a footnote area
+ * WORD_SPACE_AFTER_ABOVE_FOOTNOTES, and any retained trailing
  * extent beyond it (for example a bottom border) remains. Vertical final-line
  * admission follows WORD_VERTICAL_RL_FINAL_LINE_BASELINE_ADMISSION. That edge
  * policy is not evidence for a body/note-band boundary: footnote plans charge
@@ -103,6 +104,13 @@ export function selectParagraphFragment(
     /** Authored §17.3.1.33 trailing whitespace; final-fragment fit is governed
      * by WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION. */
     authoredSpaceAfterPt?: number;
+    /** WORD_SPACE_AFTER_ABOVE_FOOTNOTES: the part of `authoredSpaceAfterPt`
+     * that stays clear of a footnote area; a contextualSpacing neighbour
+     * removes it. */
+    noteSpaceAfterPt?: number;
+    /** The page of the region has a footnote area already; one that the
+     * candidate fragment opens shows in its own reserve. */
+    besideNoteArea?: boolean;
     /** Owning section-region flow axis. Vertical final-line admission is
      * governed by WORD_VERTICAL_RL_FINAL_LINE_BASELINE_ADMISSION. */
     writingMode?: WritingMode;
@@ -172,7 +180,10 @@ export function selectParagraphFragment(
   ): number => (
     completesParagraph
       ? completingParagraphAdmissionExtentPt(
-        fragment, wholeParagraphHasPlacements, authoredSpaceAfterPt,
+        fragment, wholeParagraphHasPlacements,
+        // The fresh region has only the footnotes the fragment brings.
+        reservePt > 0 || (!fresh && policy.besideNoteArea === true)
+          ? authoredSpaceAfterPt - (policy.noteSpaceAfterPt ?? 0) : authoredSpaceAfterPt,
         policy.writingMode ?? 'horizontal-tb', availableBlockExtentPt,
         policy.unreservedBodyBottomPt, reservePt, policy.besideFloatKeepsGridRelief === true,
         !fresh && policy.noteFreeBodyBottom === true && reservePt === 0,

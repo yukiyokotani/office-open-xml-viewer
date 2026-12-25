@@ -3917,15 +3917,12 @@ function* paginateBodyPassSteps(
           && !footnoteReserveInvadesCommittedPageContent(plannedPt + whole.reservePt + laterPt);
         const wholeNoteFitsFreshPage = atMostWithinLayoutPrecision(wholeChargePt, freshExtentPt);
         // After-only class: a unit that completes the paragraph misses only
-        // because of its admissible authored after. The selector would admit
-        // that whole note with the after overlapping the band; permitting a
-        // split lets a head of at least one real line be sized beside the full
-        // charged body below, keeping that after clear of the band.
-        // Known limitation (owner-pending, not Word's rule): when no real line
-        // fits there (a one-line note, or after filling the capacity), the
-        // partition is null and the existing whole-note fallback still admits
-        // the note over that after. In the public one-line control Word instead
-        // moved the final reference-bearing line and its note to the next page.
+        // because of its admissible authored after. Permitting a split lets a
+        // head of at least one real line be sized beside the full charged body
+        // below, keeping that after clear of the band. When no real line fits
+        // there (a one-line note, or after filling the capacity), the partition
+        // is null and the selector moves the reference-bearing line and its
+        // note to the next page (WORD_SPACE_AFTER_ABOVE_FOOTNOTES).
         const wholeNoteFitsOnlyWithoutTrailingAfter = !wholeNoteFitsWithReference
           && unitEnd === total
           && unitEnd <= (options.lineEndLimit ?? total)
@@ -4860,6 +4857,13 @@ function* paginateBodyPassSteps(
           && state.footnoteReservePt === 0;
         // WORD_GRID_LINE_CONTENT_FIT_ADMISSION is measured at these edges too.
         const gridLineBodyBottomPt = noteFreeBodyBottom ? activeBlockEndPt(state) : undefined;
+        // WORD_SPACE_AFTER_ABOVE_FOOTNOTES: the space the paragraph keeps
+        // below it, §17.3.1.9 contextualSpacing with the next one applied.
+        const following = input.sequence[entryIndex + 1];
+        const spaceAfterAboveNotesPt = Math.min(block.spaceAfterPt, following?.kind === 'body-block'
+          && following.block.kind === 'paragraph'
+          ? paragraphGapPt(block, following.block, block.spaceAfterPt, 0, paragraphGapFoldOf(compat))
+          : block.spaceAfterPt);
         // WORD_KEEP_NEXT_SPLIT: the keep set does not fit here, and moves
         // unless this paragraph, its last member that can be cut, is.
         let keepNextCut = false;
@@ -5364,6 +5368,8 @@ function* paginateBodyPassSteps(
               keepLines: block.keepLines,
                 widowControl: block.widowControl,
                 authoredSpaceAfterPt: block.spaceAfterPt,
+                noteSpaceAfterPt: spaceAfterAboveNotesPt,
+                besideNoteArea: state.footnoteReservePt > 0,
                 ...(gridLineBodyBottomPt === undefined ? {} : { unreservedBodyBottomPt: gridLineBodyBottomPt }),
                 ...(noteFreeBodyBottom ? { noteFreeBodyBottom } : {}),
                 writingMode: activeRegion(state).writingMode,
