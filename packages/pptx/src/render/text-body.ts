@@ -1553,13 +1553,19 @@ export function renderTextBody(
           return measureTextAdvance(ctx, text, seg.letterSpacingPx ?? 0) + (seg.leadingLetterSpacingPx ?? 0);
         }) : 0;
     const contentWidth = lineWidth - hangingSpace;
+    // rPr@spc also follows the last glyph of a line, which moves a centred or
+    // right-aligned line off its edge (PowerPoint's PDFs). The application
+    // whose table rows follow their own rule does so at a wrap only.
+    const endSpacing = alignment !== 'l' && !hasTab && !paraNeedsBidi
+      && !(sourceLineEnds && (isLastLine || hangingSpace === 0))
+      ? [...line.segments].reverse().find((seg) => seg.text.trim())?.letterSpacingPx ?? 0 : 0;
     // An rtl line that is not stretched stays at its leading, right edge.
     const alignedRight = alignment === 'r' || (baseRtl && alignment !== 'l' && alignment !== 'ctr');
     // Tab stops are absolute from the leading text-inset edge; paragraph
     // alignment must not add a second offset (#913/#916).
     const contentX = hasTab
       ? baseRtl ? regionLeft + regionWidth - lineWidth : regionLeft
-      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth, false, true);
+      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth + endSpacing, false, true);
     let penX = baseRtl ? contentX - hangingSpace : contentX;
     // The marker keeps its distance to the text wherever the alignment puts it.
     const { markerPx, markerWidth } = entry;
