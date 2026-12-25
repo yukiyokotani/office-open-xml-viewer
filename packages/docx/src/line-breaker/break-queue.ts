@@ -400,6 +400,7 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     lineUnmovedDescent: 0,
     lineIntendedSingle: 0,
     lineHasInlinePicture: false,
+    lineHasEquation: false,
     linePictureMarkSingle: 0,
     lineObjectBaselineMinimum: 0,
     lineObjectAdvanceMinimum: 0,
