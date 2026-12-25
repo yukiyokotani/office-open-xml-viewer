@@ -257,6 +257,58 @@ fn a_conditional_format_finds_its_style_by_display_name() {
     assert!(workbook.styles.as_ref().unwrap().dxfs[0].fill.is_none());
 }
 
+/// `style:map` names a style by its encoded name, which LibreOffice writes, or
+/// by its display name (LibreOffice's PDF of these five). A `calcext`
+/// condition of another table names it by the display name only.
+#[test]
+fn a_style_map_finds_its_style_by_either_name() {
+    let style = |name: &str, colour: &str| {
+        format!(
+            r##"<style:style style:name={name} style:family="table-cell"><style:table-cell-properties fo:background-color="#{colour}"/></style:style>"##
+        )
+    };
+    let common = [
+        style(r#""Good""#, "ff0000"),
+        style(r#""My_20_Style" style:display-name="My Style""#, "00ff00"),
+        style(r#""Plain""#, "0000ff"),
+        style(r#""Other" style:display-name="Shown""#, "ffff00"),
+    ]
+    .concat();
+    let cases = [
+        ("Good", "ff0000"),
+        ("My_20_Style", "00ff00"),
+        ("My Style", "00ff00"),
+        ("Plain", "0000ff"),
+        ("Other", "ffff00"),
+    ];
+    let (mut automatic, mut cells) = (String::new(), String::new());
+    for (index, (name, _)) in cases.iter().enumerate() {
+        automatic += &format!(
+            r#"<style:style style:name="ce{index}" style:family="table-cell"><style:map style:condition="cell-content()&gt;0" style:apply-style-name="{name}"/></style:style>"#
+        );
+        cells += &format!(
+            r#"<table:table-cell table:style-name="ce{index}" office:value-type="float" office:value="3"/>"#
+        );
+    }
+    let body = format!(
+        r#"<table:table table:name="A"><table:table-row>{cells}</table:table-row></table:table><table:table table:name="B"><table:table-row><table:table-cell office:value-type="float" office:value="3"/></table:table-row><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="B.A1:B.A1"><calcext:condition calcext:apply-style-name="Other" calcext:value="&gt;0" calcext:base-cell-address="B.A1"/></calcext:conditional-format></calcext:conditional-formats></table:table>"#
+    );
+    let workbook = read_text(&content(&automatic, &body), Some(&styles(&common))).unwrap();
+    let dxfs = &workbook.styles.as_ref().unwrap().dxfs;
+    let fill = |sheet: usize, format: usize| {
+        let rule = &workbook.sheets[sheet].worksheet.conditional_formats[format].rules[0];
+        let xlsx_model::CfRule::CellIs { dxf_id, .. } = rule else {
+            panic!("{rule:?}");
+        };
+        let fill = &dxfs[dxf_id.unwrap() as usize].fill;
+        fill.as_ref().map(|fill| format!("{fill:?}").to_lowercase())
+    };
+    for (index, (name, colour)) in cases.iter().enumerate() {
+        assert!(fill(0, index).unwrap().contains(colour), "{name}");
+    }
+    assert_eq!(fill(1, 0), None);
+}
+
 /// `drawooo:display="none"`: LibreOffice draws the object, or the whole
 /// group, nowhere.
 #[test]

@@ -22,7 +22,8 @@ pub struct XfBuilder {
     by_style: HashMap<CellStyle, u32>,
     /// xf of an xf with its number format replaced (`with_num_fmt`).
     by_num_fmt: HashMap<(u32, &'static str), u32>,
-    dxfs: HashMap<String, u32>,
+    /// The formats of the style names of `style:map` and of `calcext`.
+    dxfs: [HashMap<String, u32>; 2],
     indent_pt: Vec<f64>,
     /// Data kind of each xf's number format (`None`: General).
     kinds: Vec<Option<DataKind>>,
@@ -103,7 +104,7 @@ impl XfBuilder {
             xfs: HashMap::new(),
             by_style: HashMap::new(),
             by_num_fmt: HashMap::new(),
-            dxfs: HashMap::new(),
+            dxfs: Default::default(),
             indent_pt: Vec::new(),
             kinds: Vec::new(),
             default_font: default_font.clone(),
@@ -352,13 +353,19 @@ impl XfBuilder {
         data: &mut DataStyles,
         faces: &HashMap<String, String>,
         style: &str,
+        calcext: bool,
     ) -> Result<u32, String> {
-        if let Some(found) = self.dxfs.get(style) {
+        if let Some(found) = self.dxfs[usize::from(calcext)].get(style) {
             return Ok(*found);
         }
         // Only the properties the conditional style sets itself (and its
         // parents below `Default`) differ from the cell's own format.
-        let full = store.chain_of("table-cell", store.shown_as("table-cell", style));
+        let target = if calcext {
+            store.shown_as("table-cell", style)
+        } else {
+            store.named_or_shown("table-cell", style)
+        };
+        let full = store.chain_of("table-cell", target);
         let chain: Vec<&Style> = full
             .iter()
             .copied()
@@ -419,7 +426,7 @@ impl XfBuilder {
         };
         let index = self.styles.dxfs.len() as u32;
         self.styles.dxfs.push(dxf);
-        self.dxfs.insert(style.to_string(), index);
+        self.dxfs[usize::from(calcext)].insert(style.to_string(), index);
         Ok(index)
     }
 

@@ -206,7 +206,14 @@ impl StyleStore {
             .copied()
     }
 
-    /// The style a conditional format names, by its display name: LibreOffice
+    /// The style a `style:map` names (§16.3): by its `style:name`, else, as
+    /// LibreOffice also reads it, by its display name.
+    pub fn named_or_shown(&self, family: &str, name: &str) -> Option<&Style> {
+        self.find(family, name)
+            .or_else(|| self.shown_as(family, name))
+    }
+
+    /// The style a `calcext` condition names, by its display name: LibreOffice
     /// does not find the encoded `style:name` of a style that has another one.
     pub fn shown_as(&self, family: &str, name: &str) -> Option<&Style> {
         let shown = self.displayed.get(family).and_then(|names| names.get(name));

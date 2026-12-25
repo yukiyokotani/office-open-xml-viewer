@@ -613,7 +613,7 @@ impl Reader<'_> {
     fn series_paint(&self, chain: &[&Style], line_drawn: bool) -> Paint {
         let mut paint = self.paint(chain);
         if line_drawn && !paint.line_hidden && get(chain, "graphic:svg:stroke-color").is_none() {
-            paint.line = paint.fill.clone().or(paint.line);
+            paint.line = paint.fill.clone();
         }
         paint
     }
@@ -1450,7 +1450,12 @@ impl Reader<'_> {
             let chain = self.chain(node);
             let line_drawn = matches!(kind, "line" | "scatter")
                 || kind == "radar" && series_class != "filled-radar";
-            let paint = self.series_paint(&chain, line_drawn);
+            let mut paint = self.series_paint(&chain, line_drawn);
+            // The colour of LibreOffice for a style that names none.
+            let styled = node.attribute((NS_CHART, "style-name")).is_some();
+            if line_drawn && styled && !paint.line_hidden {
+                paint.line.get_or_insert_with(|| "99CCFF".into());
+            }
             let palette = DEFAULT_COLORS[index % DEFAULT_COLORS.len()].to_string();
             let mut series = ChartSeries {
                 name,
@@ -2411,19 +2416,23 @@ mod tests {
     }
 
     /// LibreOffice draws the lines of such series and points in their fill
-    /// colour, and black where they have none.
+    /// colour, and light blue where the series has none.
     #[test]
     fn a_line_without_a_stroke_colour_takes_the_fill_colour() {
         let styles = r##"<style:style style:name="f" style:family="chart"><style:graphic-properties draw:stroke="solid" draw:fill-color="#ff0000"/></style:style><style:style style:name="n" style:family="chart"><style:graphic-properties draw:stroke="solid"/></style:style>"##;
         let series = r##"<chart:series chart:style-name="f" chart:values-cell-range-address="local-table.B2:.B3"><chart:data-point chart:style-name="f"/></chart:series><chart:series chart:style-name="n" chart:values-cell-range-address="local-table.B2:.B3"/>"##;
-        for (class, first) in [("line", "FF0000"), ("radar", "FF0000"), ("bar", "000000")] {
+        for (class, first, second) in [
+            ("line", "FF0000", "99CCFF"),
+            ("radar", "FF0000", "99CCFF"),
+            ("bar", "000000", "000000"),
+        ] {
             let class = format!(r##"chart:class="chart:{class}""##);
             let model = plotted(&class, "", series, styles);
             assert_eq!(model.series[0].color.as_deref(), Some("FF0000"));
             assert_eq!(model.series[0].line_color.as_deref(), Some(first));
             let points = model.series[0].data_point_colors.as_ref().unwrap();
             assert_eq!(points[0].as_deref(), Some("FF0000"));
-            assert_eq!(model.series[1].line_color.as_deref(), Some("000000"));
+            assert_eq!(model.series[1].line_color.as_deref(), Some(second));
         }
     }
 
@@ -2485,7 +2494,7 @@ mod tests {
         }
         let blue = r##"draw:stroke="solid" svg:stroke-color="#0000ff""##;
         assert_eq!(read("bar", blue).as_deref(), Some("0000FF"));
-        assert_eq!(read("line", ""), None);
+        assert_eq!(read("line", "").as_deref(), Some("99CCFF"));
         assert_eq!(read("bubble", ""), None);
     }
 
