@@ -1,12 +1,13 @@
 // Entries of a classic legend: their text, line breaks and places. Apart from
 // `legend.ts` because the optional 3-D module bundles it too.
 import type { ChartModel } from '../../types/chart';
-import { layoutSizedLegend, OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT, OFFICE_LEGEND_SLOT_EM } from '../office-legend.js';
+import { layoutOfficeLegend, layoutSizedLegend, OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT, OFFICE_LEGEND_SLOT_EM } from '../office-legend.js';
 import type { OfficeLegendInput, OfficeLegendLayout } from '../office-legend.js';
 import { authoredTextLines } from '../chart-text-lines.js';
 import { breakDrawingMlText } from '../../drawingml-text/break.js';
 import { elideToWidth } from '../text-elide.js';
 import { textLineBox } from './fonts.js';
+import { resolveManualLayoutRect, type ChartLegendReserve } from '../layout.js';
 
 export interface LegendCells {
   cells: OfficeLegendLayout['cells'];
@@ -47,7 +48,7 @@ export function legendLineHeights(ctx: CanvasRenderingContext2D, texts: readonly
   });
 }
 
-export function legendTextInput(
+function legendTextInput(
   ctx: CanvasRenderingContext2D, chart: ChartModel, texts: readonly LegendEntryText[], ptToPx: number,
 ): Pick<OfficeLegendInput, 'side' | 'ptToPx' | 'breakLines'> {
   const pos = chart.legendPos ?? 'r';
@@ -65,7 +66,7 @@ export function legendTextInput(
 }
 
 /** Places of the key and the text in the slot of an entry. */
-export function legendSlotPlaces({ slotW, keyW }: OfficeLegendKey, ptToPx: number): Omit<LegendCells, 'cells'> {
+function legendSlotPlaces({ slotW, keyW }: OfficeLegendKey, ptToPx: number): Omit<LegendCells, 'cells'> {
   const keyX = (slotW - keyW) / 2 + OFFICE_LEGEND_PT.keyShift * ptToPx;
   return { keyX, keyW, gap: slotW + OFFICE_LEGEND_PT.textGap * ptToPx - keyX - keyW };
 }
@@ -85,6 +86,44 @@ export function paintLegendCells(
       keyLeft + legend.keyW + legend.gap, top + y + at * lineH,
     ));
   }
+}
+
+/** Lay out the legend of a classic chart as Office does. An authored size
+ *  (`<c:legend><c:layout>`) places its entries, but `box` stays the automatic
+ *  place, from which the authored one is resolved. */
+export function layoutClassicLegend(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, texts: readonly LegendEntryText[], lineHeights: readonly number[],
+  key: OfficeLegendKey, { w, h, titleH }: { w: number; h: number; titleH: number }, ptToPx: number,
+): OfficeLegendLayout & LegendCells {
+  const input: OfficeLegendInput = {
+    ...legendTextInput(ctx, chart, texts, ptToPx), ...key, lineHeights,
+    topRight: chart.legendPos === 'tr', w, h, titleH,
+  };
+  const layout = layoutOfficeLegend(input);
+  const manual = chart.legendManualLayout;
+  const { box } = layout;
+  const sized = manual && (manual.w != null || manual.h != null)
+    ? resolveManualLayoutRect(manual, { x: 0, y: 0, w, h }, box) : null;
+  return {
+    ...layout, ...legendSlotPlaces(key, ptToPx),
+    ...(sized ? {
+      cells: layoutSizedLegend(input, sized)
+        .map(cell => ({ ...cell, x: box.x + cell.x, y: box.y + cell.y })),
+    } : {}),
+  };
+}
+
+/** Space that such a legend takes beside, above or below the plot. */
+export function classicLegendReserve(chart: ChartModel, layout: OfficeLegendLayout, ptToPx: number): ChartLegendReserve {
+  const { legendPos: pos } = chart;
+  return {
+    side: pos === 't' || pos === 'b' || pos === 'l' ? pos : 'r',
+    reserveW: layout.reserveW,
+    reserveH: layout.reserveH,
+    // A legend moved by hand is not above the plot any more (unmeasured).
+    ...(chart.legendManualLayout ? {} : { topH: layout.topH, bottomH: layout.bottomH }),
+    plotMarginW: OFFICE_LEGEND_PT.plotMargin * ptToPx,
+  };
 }
 
 /** Entries of a 3-D chart's legend whose size is authored. Its keys are filled,

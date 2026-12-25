@@ -16,8 +16,8 @@ import { classicDataPointFillDecision, classicDataPointLineStyle } from '../clas
 import {
   chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
-import { layoutOfficeLegend, layoutSizedLegend, OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT } from '../office-legend.js';
-import type { OfficeLegendInput, OfficeLegendLayout } from '../office-legend.js';
+import { OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT } from '../office-legend.js';
+import type { OfficeLegendLayout } from '../office-legend.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
 import { paintLegendFrame } from '../legend-frame.js';
@@ -28,7 +28,7 @@ import { paintClassicDataPointRect } from './chartex-style.js';
 import { chartFaceWithFallback, resolveThemeFontRef, textLineBox } from './fonts.js';
 import { dashPatternForPreset } from './geometry.js';
 import { clusteredBarsRunUp, wrapMeasuredText } from './axis.js';
-import { filledLegendKey, legendLineHeights, legendSlotPlaces, legendTextInput, paintLegendCells } from './legend-cells.js';
+import { classicLegendReserve, filledLegendKey, layoutClassicLegend, legendLineHeights, paintLegendCells } from './legend-cells.js';
 import type { LegendCells, LegendEntryText, OfficeLegendKey } from './legend-cells.js';
 import { officeTitleBand } from './title.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
@@ -1104,24 +1104,9 @@ function measureOfficeLegend(
 ): OfficeLegend {
   const lineHeights = legendLineHeights(ctx, texts);
   const key = officeLegendKey(entries, lineHeights, ptToPx);
-  const input: OfficeLegendInput = {
-    ...legendTextInput(ctx, chart, texts, ptToPx), ...key, lineHeights,
-    topRight: chart.legendPos === 'tr',
-    w, h,
-    titleH: officeTitleBand(ctx, chart, w, h, ptToPx).bandH,
-  };
-  const layout = layoutOfficeLegend(input);
-  const manual = chart.legendManualLayout;
-  const { box } = layout;
-  const sized = manual && (manual.w != null || manual.h != null)
-    ? resolveManualLayoutRect(manual, { x: 0, y: 0, w, h }, box) : null;
+  const titleH = officeTitleBand(ctx, chart, w, h, ptToPx).bandH;
   return {
-    ...layout, ...legendSlotPlaces(key, ptToPx),
-    // `box` stays the automatic place, from which the authored one is resolved.
-    ...(sized ? {
-      cells: layoutSizedLegend(input, sized)
-        .map(cell => ({ ...cell, x: box.x + cell.x, y: box.y + cell.y })),
-    } : {}),
+    ...layoutClassicLegend(ctx, chart, texts, lineHeights, key, { w, h, titleH }, ptToPx),
     keyHeights: lineHeights.map(lineH => lineH * OFFICE_LEGEND_KEY_EM),
     // Office cuts markers at 4, 6 and 12 pt beside 8, 10 and 20 pt Arial. A
     // bubble has no size of its own and gets that of a filled key.
@@ -1190,14 +1175,7 @@ export function measuredLegendReserve(
     swatches[index] + (office?.gap ?? LEGEND_SWATCH_TEXT_GAP) + textWidths[index]);
   const pos = chart.legendPos ?? 'r';
   const horizontal = pos === 't' || pos === 'b';
-  const reserve = office ? {
-    side: horizontal || pos === 'l' ? pos as 't' | 'b' | 'l' : 'r' as const,
-    reserveW: office.reserveW,
-    reserveH: office.reserveH,
-    // A legend moved by hand is not above the plot any more (unmeasured).
-    ...(chart.legendManualLayout ? {} : { topH: office.topH, bottomH: office.bottomH }),
-    plotMarginW: OFFICE_LEGEND_PT.plotMargin * ptToPx,
-  } : chartLegendReserve(chart, w, h, {
+  const reserve = office ? classicLegendReserve(chart, office, ptToPx) : chartLegendReserve(chart, w, h, {
     itemWidths,
     // A top/bottom row is as tall as its tallest entry; an entry with authored
     // breaks stacks its lines at one font-size interval.
