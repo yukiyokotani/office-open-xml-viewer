@@ -493,6 +493,55 @@ it('opens a row whose notes exceed a page of narrow columns', () => {
   expect(pages(render(document)).flatMap(({ notes }) => notes).join('')).toBe('M01M02M03N01N02N03N04');
 });
 
+// A table wider than its column lies over the next column, on its notes too:
+// two columns of 136.5pt, tables of 250pt, notes that nearly fill a column.
+it.each<{ name: string; build: (tools: {
+  p: (count: number, references?: readonly number[], after?: number) => DocParagraph;
+  table: (...rows: readonly (readonly [height: number, lines: number, notes: readonly number[]])[]) => DocParagraph;
+}) => { body: DocParagraph[]; notes: Record<number, DocParagraph[]> } }>([
+  { name: 'after a table with notes', build: ({ p, table }) => ({
+    body: [table([45, 3, [12, 13]]), p(4, [21]), table([25, 0, []], [25, 4, [22, 23]], [0, 4, []]), p(6, [29]), p(1, [32])],
+    notes: { 12: [p(6), p(5, [], 5), p(2), p(3, [], 5)], 13: [p(2), p(1)], 21: [p(7)], 22: [p(2)], 23: [p(7, [], 5), p(7)],
+      29: [p(5), p(5), p(2)], 32: [p(4), p(3), p(1)] },
+  }) },
+  { name: 'after paragraphs with notes', build: ({ p, table }) => ({
+    body: [p(6, [17]), p(3, [18, 19, 20]), p(4, [21]), table([25, 0, []], [0, 4, [22, 23]])],
+    notes: { 17: [p(4), p(2)], 18: [p(6)], 19: [p(1), p(1)], 20: [p(7), p(4, [], 5), p(2)], 21: [p(4), p(7)], 22: [p(2)], 23: [p(7), p(7)] },
+  }) },
+])('lays out a table over the notes of the next column ($name)', ({ build }) => {
+  const p = (count: number, references: readonly number[] = [], after = 0): DocParagraph => {
+    const content = paragraph(Array.from({ length: count }, () => 'text'), [], { widowControl: true });
+    return {
+      ...content, spaceAfter: after, lineSpacing: { value: 11.5, rule: 'exact', explicit: true },
+      runs: [...content.runs, ...references.map((id) => textRun(String(id), { noteRef: { kind: 'footnote', id: String(id) } }))],
+    } as unknown as DocParagraph;
+  };
+  const table = (...rows: readonly (readonly [number, number, readonly number[]])[]): DocParagraph => {
+    const one = keptTable(['x']) as unknown as { rows: { cells: object[] }[] };
+    const cell = (content: DocParagraph) => ({ ...one.rows[0]!.cells[0]!, widthPt: 125, content: [content] });
+    return {
+      ...one, colWidths: [125, 125], cellMarginTop: 5, cellMarginBottom: 3,
+      rows: rows.map(([height, count, notes]) => ({
+        ...one.rows[0]!, rowHeight: height || null, rowHeightRule: height ? 'atLeast' : 'auto', cells: [cell(p(0)), cell(p(count, notes))],
+      })),
+    } as unknown as DocParagraph;
+  };
+  const { body, notes } = build({ p, table });
+  const document = withExactSeparator(model(body, []), 11.5);
+  Object.assign(document, {
+    settings: { compatibilityMode: 14 },
+    footnotes: Object.entries(notes).map(([id, content]) => ({ id, content })),
+  });
+  Object.assign(document.section, {
+    pageWidth: 360, pageHeight: 360, marginTop: 36, marginRight: 36, marginBottom: 36, marginLeft: 36,
+    columns: { count: 2, spacePt: 15, equalWidth: true, sep: false, cols: [] },
+  });
+  const layout = render(document);
+  const printed = layout.pages.flatMap(notesOnPage).flatMap((note) => note.story.blocks)
+    .reduce((sum, block) => sum + (block.kind === 'paragraph' ? block.lines.length : 0), 0);
+  expect(printed).toBe(Object.values(notes).flat().reduce((sum, note) => sum + (note.runs.length + 1) / 2, 0));
+});
+
 it('continues a later completing reference of a widow unit under one reserved notice', () => {
   // Reserved separator wire with exact 10pt stories: separator,
   // continuation separator and a 10pt continuation notice. 144pt region:
