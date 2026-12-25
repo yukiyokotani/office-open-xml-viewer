@@ -6,6 +6,7 @@ import { placeNoteSeparatorOccurrence } from './reserved-note-separators.js';
 import { unionLayoutRects } from './rect-union.js';
 import { partitionFootnoteTable } from './footnote-table-fragmentation.js';
 import { noteBlockAcquirer } from './note-block-acquisition.js';
+import { wordFootnoteParagraphLineEnd } from './body-pagination-compatibility.js';
 import type { TableFragmentCursor } from './table-pagination.js';
 import type { NoteLayout, NoteSeparatorLayout, PaintNode, ParagraphLayout, SourceRef, StoryLayout, TableLayout } from './types.js';
 
@@ -26,8 +27,6 @@ export interface FootnoteCursor {
    * holds for that layout only, so the suffix is acquired again from
    * `sourceContinuation` (note-column-acquisition.ts). */
   readonly uprightWrapped?: true;
-  /** The cut paragraph switches §17.3.1.44 widow control off. */
-  readonly widowControlOff?: true;
 }
 
 /** Resolve a shaped cut back to its source run, independent of preceding
@@ -240,7 +239,7 @@ export function createFootnotePartitioner(
     if (acquired.trailing) throw new Error('An acquired note cannot own a continuation notice');
     if (extent === 'minimum') {
       // The minimum is a measured charge, not a claim that this unit fits.
-      return partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge);
+      return partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge, true);
     }
     // Only admission on a fresh band requests overflow after fitting failed.
     const partition = extent === 'overflow'
@@ -293,6 +292,9 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
   /** Most real lines/table units to keep; minimum retains one. */
   lineBudget = Number.POSITIVE_INFINITY,
   charge?: ChargePartitionWork,
+  /** The one line of `lineBudget` grows to the least part widow control
+   * allows; the line kept on overflow does not, it exceeds its band anyway. */
+  minimum = false,
 ): FootnotePartition | null {
   if (!Number.isFinite(capacityPt) || capacityPt < 0) throw new RangeError('Invalid footnote capacity');
   const acquireBlock = recovery ? noteBlockAcquirer(acquired) : undefined;
@@ -350,7 +352,6 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
     Object.freeze({ blockIndex, lineIndex, inlineExtentPt: acquired.flowBounds.widthPt,
       sourcePosition: block.kind === 'table' ? null : lineSourcePosition(block, lineIndex, indexOf(block)),
       ...(acquired.acquisitionSourceStart ? { acquisitionStart: acquired.acquisitionSourceStart } : {}),
-      ...(block.kind === 'paragraph' && block.noteWidowControlOff ? { widowControlOff: true as const } : {}),
       ...(block.kind === 'table' ? { sourceContinuation: Object.freeze({
         blockIndex: block.source.path[0]!, paragraph: Object.freeze({ boundary: null }),
       }) } : {}),
@@ -465,6 +466,10 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
         admitted = end;
         low = end + 1;
       } else high = end - 1;
+    }
+    if (acquired.source.story === 'footnote' && !block.noteWidowControlOff && (minimum || lineBudget !== 1)) {
+      admitted = wordFootnoteParagraphLineEnd(lineStart, admitted, block.lines.length,
+        lineStart > 0 || (sourceReflow && blockIndex === startBlock && resumedSource!.paragraph.boundary !== null), minimum);
     }
     if (admitted === lineStart) {
       nextCursor = cut(block, blockIndex, lineStart);

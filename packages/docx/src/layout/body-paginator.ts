@@ -6057,9 +6057,6 @@ function* paginateBodyPassSteps(
             const rowEndPt = Math.max(minimumPt, heldPt);
             const start = footnoteAdmissionForIds(ids, widthPt,
               startsNote && ids.length > idsBefore.length ? Math.max(0, bandPt - rowEndPt) : undefined);
-            // §17.3.1.44: a note does not start with one line of several.
-            const cut = start.continuations[0]?.cursor;
-            if (cut?.blockIndex === 0 && cut.lineIndex === 1 && !cut.widowControlOff) return null;
             return admittedEndFits(rowEndPt, start.reservePt) ? { acquired: held, notes: start } : null;
           };
           for (const { belowPt } of following) {

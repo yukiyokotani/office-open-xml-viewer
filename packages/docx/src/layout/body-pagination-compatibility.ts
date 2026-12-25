@@ -968,6 +968,36 @@ export function wordParagraphFootnoteMayContinue(input: Readonly<{
  * paragraph also moved the body line after the note head. Extending the same
  * commitment to later reference lines is owner-approved library policy.
  */
+export const WORD_FOOTNOTE_PARAGRAPH_WIDOW_CONTROL = defineCompatibilityRule({
+  id: 'word-footnote-paragraph-widow-control',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'row-minimum-beside-footnote-start',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.44 widow control, on by default, also holds where a footnote continues on the next page: a paragraph of the note leaves at least two lines on the page and takes at least two to the next one, so one of two or three lines stays whole. Where that leaves no line of the note on the page, the line of its reference moves too. Windows Word PDFs of the same page ends with a note of 8 lines, mode 15: as eight paragraphs of one line it breaks 1/7, 2/6, 3/5, 5/3 and 7/1, as one paragraph 2/6, 3/5, 5/3 and 6/2, never 1/7 or 7/1; a note of two lines breaks 1/1 as two paragraphs and stays whole as one. Two Windows Word PDFs of real documents of 17 and 286 pages, modes 14 and none, break notes 3/2, 8/5, 2/8 and 3/3, none with one line on a side. The exact-line controls of word-reference-line-footnote-allocation and word-paragraph-footnote-continuation that keep one line of a note switch widow control off in the note. Library limits: a paragraph of three lines was not measured on its own; endnotes keep their breaks; on a page that cannot hold two lines of a note at all, one line is kept (content-retention policy).',
+});
+
+/** Governed by {@link WORD_FOOTNOTE_PARAGRAPH_WIDOW_CONTROL}: where the lines
+ * `lineStart` to `lineEnd` of a paragraph of `total` lines may end instead,
+ * the nearest place with fewer lines (`lineStart` when there is none) or,
+ * with `grow`, with more. */
+export function wordFootnoteParagraphLineEnd(
+  lineStart: number,
+  lineEnd: number,
+  total: number,
+  continuesFromPrevious: boolean,
+  grow: boolean,
+): number {
+  const legal = (end: number) => end === total
+    || (total - end > 1 && (continuesFromPrevious || end - lineStart > 1));
+  let end = lineEnd;
+  while (end > lineStart && !legal(end)) end += grow ? 1 : -1;
+  return end;
+}
+
 export const WORD_REFERENCE_LINE_FOOTNOTE_ALLOCATION = defineCompatibilityRule({
   id: 'word-reference-line-footnote-allocation',
   evidence: {
