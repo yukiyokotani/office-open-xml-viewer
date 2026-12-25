@@ -621,6 +621,19 @@ export function wordGridPictureLineOriginPt(lineTop: number, paragraphTop: numbe
   return lineTop - (contentStart - paragraphTop);
 }
 
+/** Applied by the parser (parser.rs `vml_word_anchor_wrap`). */
+export const WORD_VML_UNTYPED_WRAP_NONE = defineCompatibilityRule({
+  id: 'word-vml-untyped-wrap-none',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'vml-untyped-wrap-twins',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 Part 4 §19.3.2.6 gives w10:wrap a type and no value for its omission; without the element no text wraps. A w10:wrap without type, which names only the frames of the position (anchorx, anchory), wraps no text either. Evidence: Word writes a floating drawing twice, as wp:anchor and as VML for older readers. In 1,069 such pairs of more than 130 documents every w10:wrap without type stands beside wp:wrapNone, while wp:wrapSquare and wp:wrapTopAndBottom always have a type. In Word for Windows PDFs a document of 24 pages with only VML shapes and such a w10:wrap runs its text through under the shapes, and takes 28 pages if they wrap; a form of one page takes two.',
+});
+
 export const WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH = defineCompatibilityRule({
   id: 'word-text-frame-preceding-text-push',
   evidence: {

@@ -4547,6 +4547,45 @@ fn extracts_math_from_alternatecontent_a14m() {
 }
 
 #[test]
+fn equation_with_one_coloured_term_keeps_the_text_colour() {
+    let math = |second: &str| {
+        let xml = format!(
+            r#"<p xmlns="http://schemas.openxmlformats.org/drawingml/2006/main"
+                xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:oMath>
+              <m:r><rPr sz="2400"><solidFill><srgbClr val="FF0000"/></solidFill></rPr><m:t>x</m:t></m:r>
+              <m:r><rPr sz="2400">{second}</rPr><m:t>y</m:t></m:r></m:oMath></p>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut runs = Vec::new();
+        let om = doc.root_element().first_element_child().unwrap();
+        push_math_runs(om, None, &HashMap::new(), &mut runs, &mut Vec::new());
+        match runs.remove(0) {
+            TextRun::Math {
+                nodes,
+                font_size,
+                color,
+                ..
+            } => (font_size, color, serde_json::to_string(&nodes).unwrap()),
+            other => panic!("expected math run, got {other:?}"),
+        }
+    };
+    let (size, color, nodes) = math("");
+    assert_eq!((size, color), (Some(24.0), None));
+    assert!(
+        nodes.contains(r#""text":"x","style":"italic","__color":"FF0000""#),
+        "{nodes}"
+    );
+    assert!(
+        nodes.contains(r#""text":"y","style":"italic","__color":"currentColor""#),
+        "{nodes}"
+    );
+
+    let (_, color, nodes) = math(r#"<solidFill><srgbClr val="FF0000"/></solidFill>"#);
+    assert_eq!(color.as_deref(), Some("FF0000"));
+    assert!(!nodes.contains("__"), "{nodes}");
+}
+
+#[test]
 fn inline_math_preview_selects_nested_alternatives() {
     for (choices, expected) in [
         (

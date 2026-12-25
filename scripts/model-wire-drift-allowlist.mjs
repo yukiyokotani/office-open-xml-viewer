@@ -50,7 +50,20 @@ const COMMON = {
   'ChartSeriesDataLabels.__percentFormatLocales: missing-in-ts': 'internal ODF separator metadata',
   'ChartSeriesDataLabels.__widthShare: missing-in-ts': 'internal ODF width of label text',
   'SecondaryValueAxis.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'MathNode<kind=array>.__format: missing-in-ts': 'internal channel',
+  'MathNode<kind=box>.__break: missing-in-ts': 'internal channel',
+  'MathNode<kind=box>.__operator: missing-in-ts': 'internal channel',
+  'MathNode<kind=delimiter>.__fixed: missing-in-ts': 'internal channel',
+  'MathNode<kind=delimiter>.__sep: missing-in-ts': 'internal channel',
+  'MathNode<kind=fraction>.__full: missing-in-ts': 'internal channel',
+  'MathNode<kind=fraction>.__skewed: missing-in-ts': 'internal channel',
+  'MathNode<kind=group>.__color: missing-in-ts': 'internal channel',
+  'MathNode<kind=group>.__size: missing-in-ts': 'internal channel',
+  'MathNode<kind=run>.__break: missing-in-ts': 'internal channel',
+  'MathNode<kind=run>.__color: missing-in-ts': 'internal channel',
+  'MathNode<kind=run>.__nor: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__script: missing-in-ts': 'internal channel',
+  'MathNode<kind=run>.__size: missing-in-ts': 'internal channel',
 
   // ---- Intentional: shared TS interfaces ------------------------------------
   // One TS interface serves several Rust shapes (MathScript for sub and sup;

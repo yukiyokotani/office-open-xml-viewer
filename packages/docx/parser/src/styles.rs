@@ -917,6 +917,8 @@ pub struct StyleMap {
     /// contextualSpacing (§17.3.1.9) does not apply to paragraphs in table
     /// cells (`parser::keeps_space_of_same_style_in_tables`).
     pub(crate) keeps_space_of_same_style_in_tables: bool,
+    /// The document's `m:mathPr` (settings part, ECMA-376 §22.1.2.62).
+    pub(crate) math_settings: ooxml_common::math::MathSettings,
 }
 
 /// Library resource policy, not an ECMA-376 rule: §17.7.4.3 `basedOn` chains
@@ -1315,6 +1317,7 @@ impl StyleMap {
             doc_default_frame,
             has_undeclared_font,
             keeps_space_of_same_style_in_tables: false,
+            math_settings: Default::default(),
         }
     }
 
@@ -1330,6 +1333,7 @@ impl StyleMap {
             doc_default_frame: false,
             has_undeclared_font: false,
             keeps_space_of_same_style_in_tables: false,
+            math_settings: Default::default(),
         }
     }
 
@@ -5347,14 +5351,16 @@ mod tests {
         assert_eq!(f.line_spacing_val, Some(1.0));
         let f = para_fmt_from(r#"<w:spacing w:line="12pt" w:lineRule="exact"/>"#);
         assert_eq!(f.line_spacing_val, Some(12.0));
-        // Exponents, decimals and non-finite values are outside the union and
-        // keep the single-spacing fallback rather than a sub-ulp line pitch.
-        for invalid in ["2e-13", "0.5", "NaN", "inf"] {
+        // Exponents and non-finite values are outside the union and keep the
+        // single-spacing fallback rather than a sub-ulp line pitch.
+        for invalid in ["2e-13", "NaN", "inf"] {
             let f = para_fmt_from(&format!(
                 r#"<w:spacing w:line="{invalid}" w:lineRule="exact"/>"#
             ));
             assert_eq!(f.line_spacing_val, Some(12.0), "{invalid:?}");
         }
+        let f = para_fmt_from(r#"<w:spacing w:line="254.4" w:lineRule="auto"/>"#);
+        assert_eq!(f.line_spacing_val, Some(254.4 / 240.0));
         // A valid, representable universal measure stays finite.
         let f = para_fmt_from(&format!(
             r#"<w:spacing w:line="1{}pt" w:lineRule="exact"/>"#,

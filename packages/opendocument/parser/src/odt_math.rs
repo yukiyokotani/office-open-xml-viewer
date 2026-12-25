@@ -63,6 +63,9 @@ fn run(text: String, style: &str) -> MathNode {
         text,
         style: style.to_string(),
         script: None,
+        nor: false,
+        line_break: None,
+        look: Default::default(),
     }
 }
 
@@ -100,6 +103,7 @@ fn element(node: roxmltree::Node<'_, '_>, depth: usize) -> Result<Vec<MathNode>,
         "mrow" | "mstyle" | "mpadded" | "merror" | "math" | "maction" => {
             vec![MathNode::Group {
                 items: children(node, depth)?,
+                look: Default::default(),
             }]
         }
         "mphantom" => vec![MathNode::Phant {
@@ -130,12 +134,21 @@ fn element(node: roxmltree::Node<'_, '_>, depth: usize) -> Result<Vec<MathNode>,
             };
             vec![run(text(node)?, style)]
         }
-        "mtext" => vec![run(text(node)?, "roman")],
+        "mtext" => vec![MathNode::Run {
+            text: text(node)?,
+            style: "roman".to_string(),
+            script: None,
+            nor: true,
+            line_break: None,
+            look: Default::default(),
+        }],
         "mspace" => vec![run("\u{2009}".into(), "roman")],
         "mfrac" => vec![MathNode::Fraction {
             num: argument(node, 0, depth)?,
             den: argument(node, 1, depth)?,
             bar: (node.attribute("linethickness") == Some("0")).then_some(false),
+            skewed: false,
+            full: false,
         }],
         "msqrt" => vec![MathNode::Radical {
             index: Vec::new(),
@@ -252,6 +265,8 @@ fn element(node: roxmltree::Node<'_, '_>, depth: usize) -> Result<Vec<MathNode>,
         "mfenced" => vec![MathNode::Delimiter {
             beg_char: node.attribute("open").unwrap_or("(").to_string(),
             end_char: node.attribute("close").unwrap_or(")").to_string(),
+            sep: None,
+            fixed: false,
             items: {
                 let mut items = Vec::new();
                 for child in node.kids().filter(is_math) {
@@ -291,6 +306,7 @@ fn element(node: roxmltree::Node<'_, '_>, depth: usize) -> Result<Vec<MathNode>,
             vec![MathNode::Array {
                 rows,
                 align: "center".into(),
+                format: Default::default(),
             }]
         }
         _ => children(node, depth)?,
@@ -306,7 +322,7 @@ mod tests {
         let xml = r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mfrac><mi>a</mi><mi>b</mi></mfrac><msqrt><mi>y</mi></msqrt></mrow><annotation>x^2</annotation></semantics></math>"#;
         let doc = roxmltree::Document::parse(xml).unwrap();
         let nodes = convert(doc.root_element()).unwrap();
-        let MathNode::Group { items } = &nodes[0] else {
+        let MathNode::Group { items, .. } = &nodes[0] else {
             panic!()
         };
         assert!(matches!(items[0], MathNode::Sup { .. }));

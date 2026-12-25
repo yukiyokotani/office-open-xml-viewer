@@ -555,7 +555,7 @@ describe('over-long word overflow-wrap (long URLs in a narrow column)', () => {
     expect(pieces.map((event) => event.text)).toEqual([url]);
   });
 
-  it('recognizes URL syntax across a formatting seam in the scheme and authority', async () => {
+  it('breaks a URL after its hyphens across a formatting seam', async () => {
     const url = 'https://example.com/path/a-very-long-document-name.pdf';
     const events = await render([
       textRun('lead '),
@@ -569,12 +569,13 @@ describe('over-long word overflow-wrap (long URLs in a narrow column)', () => {
     const pieces = events
       .filter((event): event is Extract<DrawEvent, { kind: 'fillText' }> => event.kind === 'fillText')
       .filter((event) => event.text !== 'lead ');
-    expect(pieces.map((event) => event.text).join('')).toBe(url);
-    expect(pieces[0]?.x).toBeCloseTo(80);
-    expect(pieces.map((event) => event.text).join('')).toContain('example.com');
+    // The part up to the first hyphen does not fit beside "lead ".
+    expect(pieces.map((event) => [event.x, event.text])).toEqual([
+      [0, 'https'], [80, '://example.com/path/a-'], [0, 'very-long-document-name.pdf'],
+    ]);
   });
 
-  it('uses a URL path boundary in the current line remainder', async () => {
+  it('does not break a URL after a slash (word-dash-line-breaks)', async () => {
     const url = 'https://example.com/path/a-very-long-document-name.pdf';
     const events = await render([
       textRun('lead '),
@@ -583,15 +584,10 @@ describe('over-long word overflow-wrap (long URLs in a narrow column)', () => {
     const texts = events.filter((event) => event.kind === 'fillText');
     const urlPieces = texts.filter((event) => event.text !== 'lead ');
 
-    expect(urlPieces.map((event) => event.text).join('')).toBe(url);
-    // The 80px "lead " leaves exactly 400px: enough for the first complete
-    // path segment. Use that readable boundary instead of leaving a
-    // conspicuous remainder or splitting arbitrarily inside a host.
-    expect(urlPieces[0]?.x).toBeCloseTo(80);
-    expect(urlPieces[0]?.text).toBe('https://example.com/path/');
-    for (const piece of urlPieces) {
-      expect(piece.x + [...piece.text].length * 16).toBeLessThanOrEqual(480 + 1e-6);
-    }
+    // The 80px "lead " leaves exactly 400px, enough for "https://example.com/path/".
+    expect(urlPieces.map((event) => [event.x, event.text])).toEqual([
+      [0, 'https://example.com/path/a-'], [0, 'very-long-document-name.pdf'],
+    ]);
   });
 
   it('keeps opening punctuation with a grapheme-safe prefix instead of overflowing the hyperlink', async () => {

@@ -5402,7 +5402,7 @@ function planMeasuredLines(
       wrapOrigin: (verticalPageFrame || nonHorizontalContainerFlow ? raw.topY !== undefined : raw.wrapAffected === true)
         && !clearOfOtherExclusions(raw),
       hasInlineObject: raw.segments.some((segment) => 'imagePath' in segment && !segment.anchor
-        && (segment.inlinePicture === true || (horizontalExactWordLine && segment.chart === true))),
+        && (segment.chart === true ? horizontalExactWordLine : segment.inlinePicture === true)),
     });
     // Table cells and text boxes apply their own content clips.
     const exactObjectClips = exactObjectClass && source.story !== 'textbox' && source.path.length === 1;

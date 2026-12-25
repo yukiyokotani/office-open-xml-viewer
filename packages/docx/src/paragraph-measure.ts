@@ -598,7 +598,7 @@ export function measureParagraph(
     // a separate story. Preserve the existing document-script/slot selection;
     // changing that policy would change East Asian fallback allocation.
     // Caller-built public objects without private acquisition facts retain
-    // the paragraph-mark fallback. Charts keep their established allocation.
+    // the paragraph-mark fallback.
     const useRunFont = environment.inlineObjectRunLeadingAdmitted === true
       && wordInlineDrawingRunLeadingApplies(compat, paragraph)
       && environment.pageWritingMode === 'horizontal-tb'
@@ -624,12 +624,12 @@ export function measureParagraph(
   }
 
   // WORD_INLINE_PICTURE_AUTO_LEADING owns this source-provenance minimum.
-  // Keep its single-spacing admission separate from automatic multiples above.
+  // An automatic multiple adds its leading (above) to a line of this height.
   // ECMA-376 §17.3.1.33: a line height never specified in the style hierarchy
   // sizes each line automatically from its contents, the same allocation as
   // authored auto single spacing, so both take this minimum.
   if ((context.lineSpacing == null
-    || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value === 1))
+    || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value >= 1))
     && environment.inlineObjectRunLeadingAdmitted === true
     && compat.inlinePictureAutoLeading && !paragraph.numbering && !paragraph.framePr
     && environment.pageWritingMode === 'horizontal-tb'

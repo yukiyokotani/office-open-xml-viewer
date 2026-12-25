@@ -48,6 +48,9 @@ struct CachedParagraphProperties {
     /// True only while the effective alignment still comes from the table
     /// style. A later paragraph-style/direct/list write clears this marker.
     table_alignment: bool,
+    /// Absolute indents of the paragraph style that selects the list
+    /// (sprmPIlfo) and of the styles based on it.
+    list_style_indents: DirectParagraphProperties,
 }
 
 /// Raw MS-DOC 2.9.112 GRFSTD language-compatibility facts. Interpretation is
@@ -77,6 +80,11 @@ struct DirectParagraphProperties {
     bidi: Option<bool>,
     alignment: Option<(u16, u8)>,
     absolute_indents: [Option<(u16, i16)>; 6],
+    /// sprmPIlfo is present or, outside a paragraph style, sprmPIlvl alone: a
+    /// paragraph that states only its level selects that level's formatting,
+    /// as a direct w:numPr with only w:ilvl does. A style based on the list
+    /// style that states only the level keeps the list style's indents.
+    selects_list: bool,
 }
 
 impl DirectParagraphProperties {
@@ -339,23 +347,29 @@ impl<'a> Formatting<'a> {
         } else {
             let mut props = paragraph::Properties::default();
             let mut table_alignment = self.apply_table_paragraph_style(&mut props, table_style)?;
+            let mut list_style_indents = DirectParagraphProperties::default();
             for id in self.chain(style, 1)? {
                 let bytes = self.styles[id].as_ref().expect("validated style").papx;
-                if self
-                    .apply_paragraph_from(
-                        &mut props,
-                        bytes,
-                        paragraph::FrameOrigin::ParagraphStyle(id),
-                    )?
-                    .alignment
-                    .is_some()
-                {
+                let applied = self.apply_paragraph_from(
+                    &mut props,
+                    bytes,
+                    paragraph::FrameOrigin::ParagraphStyle(id),
+                )?;
+                if applied.alignment.is_some() {
                     table_alignment = false;
+                }
+                if applied.selects_list {
+                    list_style_indents = applied;
+                } else if list_style_indents.selects_list {
+                    for indent in applied.absolute_indents.into_iter().flatten() {
+                        list_style_indents.push_absolute_indent(indent);
+                    }
                 }
             }
             let cached = CachedParagraphProperties {
                 properties: props,
                 table_alignment,
+                list_style_indents,
             };
             if self.paragraph_layout_cache.len() >= MAX_TABLE_AWARE_CACHE_ENTRIES {
                 self.paragraph_layout_cache.clear();
@@ -365,6 +379,7 @@ impl<'a> Formatting<'a> {
         };
         let mut props = cached.properties;
         let mut table_alignment = cached.table_alignment;
+        let list_style_indents = cached.list_style_indents;
         let direct = self
             .paragraphs
             .at(fc)
@@ -452,6 +467,15 @@ impl<'a> Formatting<'a> {
                         table_alignment = false;
                     }
                 }
+                // Word does not give a list paragraph the spacing of the
+                // linked style. Observed in Word for Windows PDF output of two
+                // documents where the paragraph has another style (space
+                // before of its own style; no contextual spacing from the
+                // linked one) and of four where direct space before, space
+                // after or line spacing differs from the style that is both.
+                // Direct bidi, alignment and absolute indents are restored
+                // below. Nothing observed tells the other properties apart.
+                props.set_spacing_of(&original);
             }
             if self
                 .apply_paragraph_from(&mut props, level.papx, level_origin)?
@@ -482,6 +506,19 @@ impl<'a> Formatting<'a> {
             // absolute values, explicit zero, and both paragraph directions;
             // this is observed Office precedence, not the literal list-last
             // ordering in MS-DOC 2.4.6.3. No coordinate correction is applied.
+            //
+            // The indents of a style that itself selects the list win over
+            // the level the same way: ECMA-376 Part 1 17.7.2 lets the style's
+            // paragraph properties override the numbering of w:numPr in the
+            // style. Word for Windows PDF output of one document (61
+            // paragraphs, style 408/-204, level 360/-360) shows the style's.
+            // Where the paragraph selects the list, the level overrides the
+            // style (listed List Paragraph text in many documents).
+            if !direct_properties.selects_list {
+                for (code, value) in list_style_indents.absolute_indents.into_iter().flatten() {
+                    props.apply(code, &value.to_le_bytes())?;
+                }
+            }
             for (code, value) in direct_properties.absolute_indents.into_iter().flatten() {
                 props.apply(code, &value.to_le_bytes())?;
             }
@@ -719,6 +756,11 @@ impl<'a> Formatting<'a> {
                 if code == 0x2441 {
                     // Properties::apply validated this Bool8 operand above.
                     direct_properties.bidi = Some(operand[0] == 1);
+                } else if code == 0x460b
+                    || (code == 0x260a
+                        && !matches!(origin, paragraph::FrameOrigin::ParagraphStyle(_)))
+                {
+                    direct_properties.selects_list = true;
                 } else if matches!(code, 0x2403 | 0x2461) {
                     // Properties::apply validated the alignment enum above.
                     direct_properties.alignment = Some((code, operand[0]));
@@ -5161,6 +5203,105 @@ mod tests {
                     .bold
             );
         }
+    }
+
+    #[test]
+    fn a_list_paragraph_keeps_its_own_spacing_beside_the_linked_style() {
+        let style = |base, papx| {
+            Some(Style {
+                kind: 1,
+                base,
+                chpx: &[],
+                papx,
+                table: None,
+                language_compatibility: StyleLanguageCompatibility::default(),
+            })
+        };
+        let spacing = |f: &mut Formatting<'static>, istd, piece: &[u8]| {
+            let paragraph = f.direct_paragraph(istd, None, 0, 1, &[piece]).unwrap();
+            assert!(paragraph.numbering.is_some());
+            let paragraph = paragraph.paragraph;
+            (paragraph.space_before, paragraph.contextual_spacing)
+        };
+        let mut f = empty();
+        f.styles = vec![
+            // Linked: 2 pt before, contextual spacing.
+            style(0xfff, &[0x13, 0xa4, 40, 0, 0x6d, 0x24, 1]),
+            // Another style of the same list: 6 pt before.
+            style(0xfff, &[0x13, 0xa4, 120, 0]),
+        ];
+        f.numbering = one_level_list(0, &[]);
+        assert_eq!(spacing(&mut f, 1, &list_piece(1)).0, 6.0);
+        assert!(!spacing(&mut f, 1, &list_piece(1)).1);
+        // The linked style as the paragraph's own style, with direct 7 pt.
+        let direct = [&list_piece(1)[..], &[0x13, 0xa4, 140, 0]].concat();
+        assert_eq!(spacing(&mut f, 0, &direct).0, 7.0);
+        assert!(spacing(&mut f, 0, &direct).1);
+    }
+
+    #[test]
+    fn indents_of_the_style_that_selects_the_list_override_the_level() {
+        let style = |base, papx| {
+            Some(Style {
+                kind: 1,
+                base,
+                chpx: &[],
+                papx,
+                table: None,
+                language_compatibility: StyleLanguageCompatibility::default(),
+            })
+        };
+        let mut f = empty();
+        f.styles = vec![
+            // Left 408, hanging 204; no list.
+            style(0xfff, &[0x5e, 0x84, 0x98, 1, 0x60, 0x84, 0x34, 0xff]),
+            // The same indents and the list.
+            style(
+                0xfff,
+                &[
+                    0x0b, 0x46, 1, 0, 0x5e, 0x84, 0x98, 1, 0x60, 0x84, 0x34, 0xff,
+                ],
+            ),
+            // Based on the list style: left 600.
+            style(1, &[0x5e, 0x84, 0x58, 2]),
+            // Based on the indented style: the list.
+            style(0, &[0x0b, 0x46, 1, 0]),
+            // Based on the list style: only the level.
+            style(1, &[0x0a, 0x26, 0]),
+        ];
+        // Level: left 360, hanging 360.
+        f.numbering = level_paragraph_formatting(vec![0x5e, 0x84, 0x68, 1, 0x60, 0x84, 0x98, 0xfe]);
+        f.numbering.lists[0].styles = [0xfff; 9];
+        let mut indents = |istd, piece: &[u8]| {
+            let listed = f.direct_paragraph(istd, None, 0, 1, &[piece]).unwrap();
+            assert!(listed.numbering.is_some());
+            (listed.paragraph.indent_left, listed.paragraph.indent_first)
+        };
+        assert_eq!(indents(1, &[]), (20.4, -10.2));
+        assert_eq!(indents(2, &[]), (30.0, -10.2));
+        // Direct indents stay highest, each axis for itself.
+        assert_eq!(indents(1, &[0x5e, 0x84, 0xc8, 0]), (10.0, -10.2));
+        // The level overrides a style below the one that selects the list,
+        // and every style when the paragraph selects it.
+        assert_eq!(indents(3, &[]), (18.0, -18.0));
+        assert_eq!(indents(0, &list_piece(1)), (18.0, -18.0));
+        assert_eq!(indents(1, &list_piece(1)), (18.0, -18.0));
+        // So does a level the paragraph states alone, but not one of a style.
+        assert_eq!(indents(1, &[0x0a, 0x26, 0]), (18.0, -18.0));
+        assert_eq!(indents(4, &[]), (20.4, -10.2));
+
+        // Removing the list drops the indents of all styles, but not those
+        // stated with the removal. Without a list there is nothing to remove.
+        let mut removed = |istd, rest: &[u8]| {
+            let piece = [list_piece(0), rest.to_vec()].concat();
+            let plain = f.direct_paragraph(istd, None, 0, 1, &[&piece]).unwrap();
+            assert!(plain.numbering.is_none());
+            (plain.paragraph.indent_left, plain.paragraph.indent_first)
+        };
+        assert_eq!(removed(1, &[]), (0.0, 0.0));
+        assert_eq!(removed(3, &[]), (0.0, 0.0));
+        assert_eq!(removed(1, &[0x5e, 0x84, 0x68, 1]), (18.0, 0.0));
+        assert_eq!(removed(0, &[]), (20.4, -10.2));
     }
 
     #[test]
