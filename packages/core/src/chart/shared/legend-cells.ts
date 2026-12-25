@@ -125,18 +125,3 @@ export function classicLegendReserve(chart: ChartModel, layout: OfficeLegendLayo
     plotMarginW: OFFICE_LEGEND_PT.plotMargin * ptToPx,
   };
 }
-
-/** Entries of a 3-D chart's legend whose size is authored. Its keys are filled,
- *  also those of lines, and it follows the rule of 2-D charts (30 pie, bar, line
- *  and area charts, Excel). */
-export function layoutThreeDSizedLegend(
-  ctx: CanvasRenderingContext2D, chart: ChartModel, texts: readonly LegendEntryText[],
-  box: { w: number; h: number }, ptToPx: number,
-): LegendCells {
-  const lineHeights = legendLineHeights(ctx, texts);
-  const key = filledLegendKey(lineHeights);
-  return {
-    ...legendSlotPlaces(key, ptToPx),
-    cells: layoutSizedLegend({ ...legendTextInput(ctx, chart, texts, ptToPx), ...key, lineHeights }, box),
-  };
-}

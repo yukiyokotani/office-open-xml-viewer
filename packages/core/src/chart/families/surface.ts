@@ -10,10 +10,8 @@ import { markerPaintComponents } from '../marker-style.js';
 
 import {
   computeChartFrame,
-  catAxisLabelBandH,
   chartLegendBands,
   chartTextFontSizePx,
-  plotBottomPadPx,
 } from '../layout.js';
 import { automaticSurfaceMajorUnit, MAX_AXIS_TICKS } from '../axis-scale.js';
 import { axisLineWidthPx, resolveGridline, isCrossBetween } from '../axis-style.js';
@@ -22,7 +20,6 @@ import { chartFormatSections, formatChartVal, formatChartValWithCode } from '../
 import {
   categoryMinorGridlineFractions,
   categoryLabelAnchorFraction,
-  categoryLabelOffsetPx,
   categoryPositionFraction,
 } from '../category-spacing.js';
 
@@ -46,10 +43,9 @@ import {
   isObservedAutomaticSurfaceCamera,
   scaleHexColor,
   surfaceMaterialFactor,
-  surfacePerspectiveTangentGain,
 } from '../material-color.js';
 import {
-  fitChartThreeDProjectionToWallThickness,
+  threeDSeriesAxisHeightFactor,
   planChartThreeDSurfaceGridSegments,
   planChartThreeDSurfaceGeometry,
   planChartThreeDProjection,
@@ -59,7 +55,11 @@ import {
 import { chartColor } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { strokeAxisSegment, axisTickSideLengthPx, valMinorGridStroke, catMinorGridStroke, catGridlineFractions, valAxisReversed, catAxisReversed, drawValMajorGridlines, planValueAxis, axisLabelPx, axisLabelAscentPx } from '../shared/axis.js';
+import { strokeAxisSegment, axisTickSideLengthPx, valMinorGridStroke, catMinorGridStroke, catGridlineFractions, valAxisReversed, catAxisReversed, drawValMajorGridlines, planValueAxis, axisLabelPx, axisLabelAscentPx, axisLabelBox, horizontalTickLabelY, tickLabelGapPx } from '../shared/axis.js';
+import {
+  screenAnnotationOutward, threeDAxisSteep, threeDFirstCategoryRight, threeDFloorEdgeY, threeDPlotPads,
+  threeDSideWallEdgeX, threeDVerticalAxisDepth,
+} from '../shared/three-d-frame.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { localizedCategoryText } from '../chart-number-format.js';
@@ -79,7 +79,6 @@ const surfaceCellTriangleIndices = (
     : [[0, 1, 3], [1, 2, 3]];
 
 const MAX_SURFACE_PAINT_POLYGONS = 200_000;
-const SURFACE_SCENE_DEPTH_SCALE = 1.25;
 
 function clipSurfacePolygon(
   polygon: SurfaceVertex[],
@@ -154,26 +153,29 @@ export function renderSurfaceChart(
     perspective: chart.threeD?.perspective ?? 30,
   };
   const observedAutomaticSurfaceCamera = isObservedAutomaticSurfaceCamera(surfaceView);
-  const perspectiveTangentGain = surfacePerspectiveTangentGain(surfaceView);
+  // A series is as deep as a category is wide.
+  const box = {
+    depthRatio: rowCount / columnCount,
+    heightFactor: threeDSeriesAxisHeightFactor(columnCount, rowCount, isCrossBetween(chart)),
+    ptToPx,
+  };
 
   // Office bases an omitted Surface major unit on the projected value-axis
   // length. Probe the shared camera before reserving the legend: this is
   // independent of the eventual band count and correctly degenerates to the
   // compact five-interval class for a 90-degree contour view.
-  const axisProbe = planChartThreeDProjection(surfaceView, r, {
-    sceneDepthScale: SURFACE_SCENE_DEPTH_SCALE,
-    perspectiveTangentGain,
-  });
+  const axisProbe = planChartThreeDProjection(surfaceView, r, box);
   let projectedValueAxisLenPt: number | undefined;
+  let steepCategoryAxis = false;
   if (axisProbe) {
-    const probeX = axisProbe.topology.axisX === 'min'
-      ? axisProbe.front.x : axisProbe.front.x + axisProbe.front.w;
-    const probeBottom = axisProbe.project(
-      probeX, axisProbe.front.y + axisProbe.front.h, axisProbe.topology.nearDepth,
+    const { front, topology } = axisProbe;
+    steepCategoryAxis = threeDAxisSteep(
+      axisProbe.project(front.x, front.y + front.h, topology.nearDepth),
+      axisProbe.project(front.x + front.w, front.y + front.h, topology.nearDepth),
     );
-    const probeTop = axisProbe.project(
-      probeX, axisProbe.front.y, axisProbe.topology.nearDepth,
-    );
+    const probeDepth = threeDVerticalAxisDepth(axisProbe, front.x);
+    const probeBottom = axisProbe.project(front.x, front.y + front.h, probeDepth);
+    const probeTop = axisProbe.project(front.x, front.y, probeDepth);
     projectedValueAxisLenPt = Math.hypot(
       probeTop.x - probeBottom.x,
       probeTop.y - probeBottom.y,
@@ -613,18 +615,24 @@ export function renderSurfaceChart(
   const catFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
   const seriesAxis = chart.threeD?.seriesAxis;
   const seriesFontPx = chartTextFontSizePx(seriesAxis?.fontSizeHpt, ptToPx) ?? catFontPx;
-  const padT = titleBand.bandH + legTopH + seriesFontPx / 2;
-  const pad = {
-    t: padT,
-    r: legRightW + seriesFontPx * 3.2 + 12,
-    b: plotBottomPadPx(h, padT, catAxisLabelBandH(catFontPx, chart.catAxisLabelOffsetPercent), legBottomH, ptToPx),
-    l: legLeftW + catFontPx * 1.5,
-  };
+  const valFontPx = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
+  const surfaceValueLabel = (value: number): string => formatChartValWithCode(
+    value, chart.valAxisFormatCode, chart.date1904, chartFormatSections(chart, 'valAxisFormat'), chart.regionalFormat,
+  );
+  // The labels below are painted flat.
+  const { pad, outer } = threeDPlotPads(ctx, { ...chart, catAxisLabelRotation: 0 }, r, ptToPx, titleBand.bandH, {
+    legRightW, legLeftW, legTopH, legBottomH,
+  }, {
+    values: surfaceMajorLines.map(surfaceValueLabel), categories, categoriesNumeric,
+    series: seriesAxis ? rows.map(row => row.name) : [],
+    valuePx: valFontPx, categoryPx: catFontPx, seriesPx: seriesFontPx,
+  }, false, threeDFirstCategoryRight(chart), steepCategoryAxis);
   const frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
     titleBand,
     legendReserve: legend,
     pad,
     honorPlotAreaManualLayout: true,
+    manualOuterInsets: outer,
   });
   const { px0, py0, pw, ph } = frame.plotRect;
   drawChartTitleForLayout(
@@ -639,19 +647,8 @@ export function renderSurfaceChart(
   }
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 
-  let projection = planChartThreeDProjection(surfaceView, { x: px0, y: py0, w: pw, h: ph }, {
-    // Surface rows occupy a real series axis rather than the compact prism
-    // slab used by 3-D columns. The boundary corpus fits that grid with the
-    // same depth occupancy as standard (depth-arranged) cartesian series.
-    sceneDepthScale: SURFACE_SCENE_DEPTH_SCALE,
-    perspectiveTangentGain,
-  });
+  const projection = planChartThreeDProjection(surfaceView, { x: px0, y: py0, w: pw, h: ph }, box);
   if (!projection) return;
-  projection = fitChartThreeDProjectionToWallThickness(
-    projection,
-    chart.threeD ?? {},
-    { x: px0, y: py0, w: pw, h: ph },
-  );
   const useObservedAutomaticMaterial = observedAutomaticSurfaceCamera || (
     Math.abs(surfaceView.rotationX) === 90
     && surfaceView.rotationY === 0
@@ -1292,8 +1289,7 @@ export function renderSurfaceChart(
   const drawSurfaceAxisTick = (
     mode: string | null | undefined,
     point: { x: number; y: number },
-    axisStart: { x: number; y: number },
-    axisEnd: { x: number; y: number },
+    outward: { x: number; y: number },
     color: string,
     lineWidth: number,
     lineHidden: boolean,
@@ -1302,36 +1298,27 @@ export function renderSurfaceChart(
     dash?: string | null,
   ): void => {
     if (lineHidden || mode == null || mode === 'none') return;
-    const dx = axisEnd.x - axisStart.x;
-    const dy = axisEnd.y - axisStart.y;
-    const axisLength = Math.hypot(dx, dy);
-    if (!(axisLength > 1e-6)) return;
-    let normalX = -dy / axisLength;
-    let normalY = dx / axisLength;
-    const midpointX = (axisStart.x + axisEnd.x) / 2;
-    const midpointY = (axisStart.y + axisEnd.y) / 2;
-    if ((midpointX - sceneCenter.x) * normalX
-      + (midpointY - sceneCenter.y) * normalY < 0) {
-      normalX = -normalX;
-      normalY = -normalY;
-    }
     const sideLength = axisTickSideLengthPx(mode, level, lineWidth, ptToPx, labelAscentPx);
     const outer = mode === 'out' || mode === 'cross' ? sideLength : 0;
     const inner = mode === 'in' || mode === 'cross' ? sideLength : 0;
     strokeAxisSegment(
       ctx,
-      point.x + normalX * outer,
-      point.y + normalY * outer,
-      point.x - normalX * inner,
-      point.y - normalY * inner,
+      point.x + outward.x * outer,
+      point.y + outward.y * outer,
+      point.x - outward.x * inner,
+      point.y - outward.y * inner,
       color,
       lineWidth,
       dash,
     );
   };
 
-  const categoryAxisStart = projection.project(front.x, floorY, nearDepth);
-  const categoryAxisEnd = projection.project(front.x + front.w, floorY, nearDepth);
+  const axisFloorY = threeDFloorEdgeY(projection, chart, floorY);
+  const categoryAxisStart = projection.project(front.x, axisFloorY, nearDepth);
+  const categoryAxisEnd = projection.project(front.x + front.w, axisFloorY, nearDepth);
+  const categoryOutward = screenAnnotationOutward(
+    categoryAxisStart, categoryAxisEnd, sceneCenter, steepCategoryAxis ? 'horizontal' : 'vertical',
+  );
   const surfaceCatLineWidth = chart.catAxisLineWidthEmu != null
     ? axisLineWidthPx(chart.catAxisLineWidthEmu, ptToPx)
     : 1;
@@ -1353,9 +1340,8 @@ export function renderSurfaceChart(
   for (let column = 0; column < columnCount; column += categoryTickSkip) {
     drawSurfaceAxisTick(
       chart.catAxisMajorTickMark,
-      projection.project(toX(column), floorY, nearDepth),
-      categoryAxisStart,
-      categoryAxisEnd,
+      projection.project(toX(column), axisFloorY, nearDepth),
+      categoryOutward,
       categoryAxisColor,
       surfaceCatLineWidth,
       categoryAxisSuppressed,
@@ -1372,9 +1358,8 @@ export function renderSurfaceChart(
       ) / 2;
       drawSurfaceAxisTick(
         chart.catAxisMinorTickMark,
-        projection.project(front.x + fraction * front.w, floorY, nearDepth),
-        categoryAxisStart,
-        categoryAxisEnd,
+        projection.project(front.x + fraction * front.w, axisFloorY, nearDepth),
+        categoryOutward,
         categoryAxisColor,
         surfaceCatLineWidth,
         categoryAxisSuppressed,
@@ -1391,7 +1376,10 @@ export function renderSurfaceChart(
     chart.catAxisFontItalic ?? false,
   );
   ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#000000';
-  ctx.textBaseline = 'top';
+  const catBox = axisLabelBox(ctx, chart, 'cat');
+  const catGapPx = tickLabelGapPx(
+    catBox, catFontPx, steepCategoryAxis ? 'beside' : 'below', ptToPx, 0, chart.catAxisLabelOffsetPercent,
+  );
   for (let column = 0; column < columnCount; column++) {
     const anchor = categoryLabelAnchorFraction(
       column,
@@ -1400,13 +1388,15 @@ export function renderSurfaceChart(
       catAxisReversed(chart),
       chart.catAxisLabelAlignment,
     );
-    const point = projection.project(front.x + anchor.fraction * front.w, floorY, nearDepth);
-    ctx.textAlign = anchor.textAlign;
+    const point = projection.project(front.x + anchor.fraction * front.w, axisFloorY, nearDepth);
+    ctx.textAlign = !steepCategoryAxis ? anchor.textAlign : categoryOutward.x < 0 ? 'right' : 'left';
+    if (steepCategoryAxis) ctx.textBaseline = 'middle';
     fillAuthoredText(
       ctx,
       localizedCategoryText(categories[column] ?? '', categoriesNumeric, chart.regionalFormat),
-      point.x,
-      point.y + categoryLabelOffsetPx(8, chart.catAxisLabelOffsetPercent),
+      point.x + categoryOutward.x * catGapPx,
+      steepCategoryAxis ? point.y
+        : horizontalTickLabelY(ctx, catBox, catFontPx, point.y, catGapPx, categoryOutward.y < 0),
       axisLabelLineHeightPx(catFontPx),
     );
   }
@@ -1415,17 +1405,18 @@ export function renderSurfaceChart(
     const seriesAxisWidth = seriesAxis?.lineWidthEmu != null
       ? axisLineWidthPx(seriesAxis.lineWidthEmu, ptToPx)
       : 1;
-    const seriesAxisMinPoint = projection.project(front.x, floorY, 0.5);
-    const seriesAxisMaxPoint = projection.project(front.x + front.w, floorY, 0.5);
+    const seriesAxisMinPoint = projection.project(front.x, axisFloorY, 0.5);
+    const seriesAxisMaxPoint = projection.project(front.x + front.w, axisFloorY, 0.5);
     const seriesAxisX = seriesAxisMinPoint.x >= seriesAxisMaxPoint.x
       ? front.x : front.x + front.w;
-    const seriesStart = projection.project(seriesAxisX, floorY, nearDepth);
-    const seriesEnd = projection.project(seriesAxisX, floorY, farDepth);
+    const seriesStart = projection.project(seriesAxisX, axisFloorY, nearDepth);
+    const seriesEnd = projection.project(seriesAxisX, axisFloorY, farDepth);
     strokeAxisSegment(
       ctx, seriesStart.x, seriesStart.y, seriesEnd.x, seriesEnd.y,
       seriesAxis?.lineColor ? `#${seriesAxis.lineColor}` : '#000000',
       seriesAxisWidth, seriesAxis?.lineDash,
     );
+    const seriesOutward = screenAnnotationOutward(seriesStart, seriesEnd, sceneCenter, 'horizontal');
     const seriesAxisColor = seriesAxis?.lineColor
       ? `#${seriesAxis.lineColor}` : '#000000';
     const seriesLabelAscentPx = axisLabelAscentPx(ctx, chart, seriesAxis, seriesFontPx);
@@ -1433,9 +1424,8 @@ export function renderSurfaceChart(
     for (let row = 0; row < rowCount; row += seriesTickSkip) {
       drawSurfaceAxisTick(
         seriesAxis?.majorTickMark,
-        projection.project(seriesAxisX, floorY, toDepth(row)),
-        seriesStart,
-        seriesEnd,
+        projection.project(seriesAxisX, axisFloorY, toDepth(row)),
+        seriesOutward,
         seriesAxisColor,
         seriesAxisWidth,
         seriesAxis?.lineHidden === true,
@@ -1448,9 +1438,8 @@ export function renderSurfaceChart(
       for (let row = 0; row < rowCount - 1; row++) {
         drawSurfaceAxisTick(
           seriesAxis.minorTickMark,
-          projection.project(seriesAxisX, floorY, (toDepth(row) + toDepth(row + 1)) / 2),
-          seriesStart,
-          seriesEnd,
+          projection.project(seriesAxisX, axisFloorY, (toDepth(row) + toDepth(row + 1)) / 2),
+          seriesOutward,
           seriesAxisColor,
           seriesAxisWidth,
           seriesAxis.lineHidden === true,
@@ -1468,16 +1457,18 @@ export function renderSurfaceChart(
     );
     ctx.fillStyle = seriesAxis?.fontColor ? `#${seriesAxis.fontColor}` : '#000000';
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const seriesGapPx = tickLabelGapPx(axisLabelBox(ctx, chart, seriesAxis), seriesFontPx, 'beside', ptToPx, 0);
     for (let row = 0; row < rowCount; row++) {
-      const point = projection.project(seriesAxisX, floorY, toDepth(row));
-      fillAuthoredText(ctx, rows[row].name, point.x + 8, point.y, axisLabelLineHeightPx(seriesFontPx));
+      const point = projection.project(seriesAxisX, axisFloorY, toDepth(row));
+      fillAuthoredText(ctx, rows[row].name, point.x + seriesGapPx, point.y, axisLabelLineHeightPx(seriesFontPx));
     }
   }
 
   if (!chart.valAxisHidden) {
-    const valueAxisX = projection.topology.axisX === 'min' ? front.x : front.x + front.w;
-    const valueAxisBottom = projection.project(valueAxisX, front.y + front.h, nearDepth);
-    const valueAxisTop = projection.project(valueAxisX, front.y, nearDepth);
+    const valueAxisX = catAxisReversed(chart) ? front.x + front.w : front.x;
+    const valueAxisDepth = threeDVerticalAxisDepth(projection, valueAxisX);
+    const valueAxisBottom = projection.project(valueAxisX, front.y + front.h, valueAxisDepth);
+    const valueAxisTop = projection.project(valueAxisX, front.y, valueAxisDepth);
     if (Math.hypot(valueAxisTop.x - valueAxisBottom.x, valueAxisTop.y - valueAxisBottom.y) > 4) {
       const valueAxisWidth = chart.valAxisLineWidthEmu != null
         ? axisLineWidthPx(chart.valAxisLineWidthEmu, ptToPx)
@@ -1487,7 +1478,6 @@ export function renderSurfaceChart(
         chart.valAxisLineColor ? `#${chart.valAxisLineColor}` : '#000000',
         valueAxisWidth, chart.valAxisLineDash,
       );
-      const valFontPx = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
       ctx.font = chartFontCss(
         valFontPx,
         chartFontFamily(chart, chart.valAxisFontFace, 'minor'),
@@ -1495,16 +1485,25 @@ export function renderSurfaceChart(
         chart.valAxisFontItalic ?? false,
       );
       ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#000000';
-      const left = (valueAxisBottom.x + valueAxisTop.x) / 2 < px0 + pw / 2;
-      ctx.textAlign = left ? 'right' : 'left';
+      const outward = screenAnnotationOutward(valueAxisBottom, valueAxisTop, sceneCenter, 'horizontal');
+      const valueGapPx = tickLabelGapPx(axisLabelBox(ctx, chart, 'val'), valFontPx, 'beside', ptToPx, 0);
+      const valLabelAscentPx = axisLabelAscentPx(ctx, chart, 'val', valFontPx);
+      ctx.textAlign = outward.x < 0 ? 'right' : 'left';
       ctx.textBaseline = 'middle';
       for (const value of surfaceMajorLines) {
-        const point = projection.project(valueAxisX, toValueY(value), nearDepth);
+        const point = projection.project(valueAxisX, toValueY(value), valueAxisDepth);
+        drawSurfaceAxisTick(
+          chart.valAxisMajorTickMark, point, outward, chart.valAxisLineColor ? `#${chart.valAxisLineColor}` : '#000000',
+          valueAxisWidth, chart.valAxisLineHidden === true, 'major', valLabelAscentPx, chart.valAxisLineDash,
+        );
+        const labelPoint = projection.project(
+          threeDSideWallEdgeX(projection, chart, valueAxisX), toValueY(value), valueAxisDepth,
+        );
         fillAuthoredText(
           ctx,
-          formatChartValWithCode(value, chart.valAxisFormatCode, chart.date1904, chartFormatSections(chart, 'valAxisFormat'), chart.regionalFormat),
-          point.x + (left ? -6 : 6),
-          point.y,
+          surfaceValueLabel(value),
+          labelPoint.x + outward.x * valueGapPx,
+          labelPoint.y,
           axisLabelLineHeightPx(valFontPx),
         );
       }

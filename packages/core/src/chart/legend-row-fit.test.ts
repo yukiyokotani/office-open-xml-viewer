@@ -599,8 +599,6 @@ describe('distance from a legend to the chart edge', () => {
     renderChart(ctx, chart, rect, PT_TO_PX, 0, { render: renderSimpleThreeDChart });
     return drawn;
   };
-  /** Text of 3-D bottom legends to the chart edge. */
-  const EDGE = 9.6 * PT_TO_PX;
 
   it.each([300, 800, 1000])('reserves the row of a bottom legend with %i/100 pt text and 6 pt', (hpt) => {
     // The rows have the ascent and descent of the font, without font boxes 1 em.
@@ -614,24 +612,13 @@ describe('distance from a legend to the chart edge', () => {
     expect(at({ showLegend: false }).get('A')!.y - at({}).get('A')!.y).toBeCloseTo(reserve, 0);
   });
 
-  it('keeps 9.6 pt below the bottom legend of a 3-D chart', () => {
-    const row = Math.max(chartTextFontSizePx(1000, PT_TO_PX)! * 1.45, 12);
-    const drawn = recordText(barModel({
-      threeD: { rotationX: 15, rotationY: 20, perspective: 30 }, legendFontSizeHpt: 1000,
-    }, ['Alpha']), RECT);
-    expect(drawn.get('Alpha')!.y).toBeCloseTo(RECT.h - EDGE - row / 2, 9);
-  });
-
-  it('gives the rows of a capped legend precedence over the margin', () => {
-    const metrics = { itemWidths: [400, 400, 400], rowHeight: 20, itemGap: 12, horizontalPadding: 8, verticalPadding: 4 };
-    const reserve = (h: number, side: 'b' | 't' = 'b') => chartLegendReserve(
-      barModel({ legendPos: side }, ONE_ROW), 640, h, { ...metrics, bottomMargin: 10 },
-    )!;
-    expect(reserve(400)).toMatchObject({ reserveH: 74, rowCount: 3, boxH: 64 });
-    expect(reserve(220)).toMatchObject({ reserveH: 66, rowCount: 3, boxH: 64 });
-    expect(reserve(200)).toMatchObject({ reserveH: 60, rowCount: 2 });
-    expect(reserve(200).boxH).toBeUndefined();
-    expect(reserve(400, 't').reserveH).toBe(64);
+  it('places the bottom legend of a 3-D chart as that of a 2-D one', () => {
+    const at = (over: Partial<ChartModel>) => recordText(
+      barModel({ legendPos: 'b', legendFontSizeHpt: 1000, ...over }, ['Alpha']), RECT,
+    ).get('Alpha')!;
+    const threeD = at({ threeD: { rotationX: 15, rotationY: 20, perspective: 30 } });
+    expect(threeD.x).toBeCloseTo(at({}).x, 9);
+    expect(threeD.y).toBeCloseTo(at({}).y, 9);
   });
 
   // See OFFICE_LEGEND_PT; a slot is 0.9 of a 10 pt line wide.

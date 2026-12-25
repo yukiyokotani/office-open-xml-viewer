@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartModel } from '../types/chart.js';
 import {
-  fitChartThreeDProjectionToWallThickness,
-  fitChartThreeDProjectionToPoints,
   pieThreeDThicknessMultiplier,
   planChartThreeDSurfaceGridSegments,
   planChartThreeDSurfaceGeometry,
   planChartThreeDProjection,
   planThreeDBarClusterSlot,
+  threeDBarDepthRatio,
+  threeDSeriesAxisHeightFactor,
   threeDToMaxScale,
 } from './three-d.js';
 import {
@@ -93,7 +93,7 @@ describe('threeDWallGeometry', () => {
     const plan = planChartThreeDProjection({
       rotationX: 15, rotationY: 20, heightPercent: 100,
       depthPercent: 100, perspective: 30,
-    }, PLOT, { sceneDepthScale: 1 });
+    }, PLOT, { depthRatio: 1 });
     if (!plan) throw new Error('projection not planned');
     const walls = threeDWallGeometry(plan);
     expect(walls.floor).toHaveLength(4);
@@ -116,35 +116,36 @@ describe('threeDWallGeometry', () => {
     expect((seriesStart.x + seriesEnd.x) / 2).toBeGreaterThan(sideMidX);
   });
 
-  it('extrudes each CT_Surface outward by a percentage of the largest plot dimension', () => {
+  it('extrudes each CT_Surface outward by a percentage of the height of the box', () => {
     const plan = planChartThreeDProjection({
       rotationX: 15, rotationY: 20, depthPercent: 100, perspective: 30,
-    }, PLOT, { sceneDepthScale: 1 });
+    }, PLOT, { depthRatio: 1 });
     if (!plan) throw new Error('projection not planned');
     const floor = planChartThreeDSurfaceGeometry(plan, 'floor', 25);
     const side = planChartThreeDSurfaceGeometry(plan, 'sideWall', 25);
     const back = planChartThreeDSurfaceGeometry(plan, 'backWall', 25);
-    expect(floor.thickness).toBeCloseTo(90, 12);
-    expect(side.thickness).toBeCloseTo(90, 12);
-    expect(back.thickness).toBeCloseTo(90, 12);
+    // Excel: 25 % of 180 high, not of 360 wide or deep.
+    expect(floor.thickness).toBeCloseTo(45, 12);
+    expect(side.thickness).toBeCloseTo(45, 12);
+    expect(back.thickness).toBeCloseTo(45, 12);
     expect(floor.faces).toHaveLength(6);
     expect(side.faces).toHaveLength(6);
     expect(back.faces).toHaveLength(6);
     expect(floor.pictureStackAspect).toBeGreaterThan(0);
     expect(side.pictureStackAspect).toBeCloseTo(floor.pictureStackAspect as number, 12);
     expect(back.pictureStackAspect).toBeCloseTo(floor.pictureStackAspect as number, 12);
-    expect(Math.abs(floor.outer[0].y - floor.inner[0].y)).toBeCloseTo(90, 12);
-    expect(Math.abs(side.outer[0].x - side.inner[0].x)).toBeCloseTo(90, 12);
+    expect(Math.abs(floor.outer[0].y - floor.inner[0].y)).toBeCloseTo(45, 12);
+    expect(Math.abs(side.outer[0].x - side.inner[0].x)).toBeCloseTo(45, 12);
     expect(
       Math.abs(back.outer[0].depth - back.inner[0].depth) * plan.modelDepth,
-    ).toBeCloseTo(90, 12);
+    ).toBeCloseTo(45, 12);
   });
 
   it('keeps zero-thickness surfaces planar and fits positive slabs inside the plot once', () => {
     const plan = planChartThreeDProjection({
       rotationX: 15, rotationY: 20, heightPercent: 100,
       depthPercent: 100, perspective: 30,
-    }, PLOT, { sceneDepthScale: 1 });
+    }, PLOT, { depthRatio: 1 });
     if (!plan) throw new Error('projection not planned');
     expect(planChartThreeDSurfaceGeometry(plan, 'floor', 0).faces).toHaveLength(1);
     for (const invalid of [-1, Number.POSITIVE_INFINITY, 4_294_967_296]) {
@@ -153,11 +154,13 @@ describe('threeDWallGeometry', () => {
         faces: [expect.any(Array)],
       });
     }
-    const fitted = fitChartThreeDProjectionToWallThickness(plan, {
+    const fitted = planChartThreeDProjection({
+      rotationX: 15, rotationY: 20, heightPercent: 100, depthPercent: 100, perspective: 30,
       floor: { thicknessPercent: 25 },
       sideWall: { thicknessPercent: 25 },
       backWall: { thicknessPercent: 25 },
-    }, PLOT);
+    }, PLOT, { depthRatio: 1 });
+    if (!fitted) throw new Error('projection not planned');
     const points = (['floor', 'sideWall', 'backWall'] as const).flatMap(kind =>
       planChartThreeDSurfaceGeometry(fitted, kind, 25).faces.flat()
         .map(point => fitted.projectUnbounded(point.x, point.y, point.depth))
@@ -171,7 +174,7 @@ describe('threeDWallGeometry', () => {
   it('plans one planar grid rule and four corresponding thick-slab segments', () => {
     const plan = planChartThreeDProjection({
       rotationX: 20, rotationY: 20, depthPercent: 100, perspective: 30,
-    }, PLOT, { sceneDepthScale: 1 });
+    }, PLOT, { depthRatio: 1 });
     if (!plan) throw new Error('projection not planned');
     const planar = planChartThreeDSurfaceGeometry(plan, 'floor', 0);
     const thickFloor = planChartThreeDSurfaceGeometry(plan, 'floor', 25);
@@ -205,7 +208,7 @@ describe('threeDPieSliceAngles', () => {
   it('projects the zero-degree leading ray above the pie centre', () => {
     const plan = planChartThreeDProjection({
       rotationX: 30, rotationY: 0, perspective: 0, depthPercent: 100,
-    }, PLOT, { sceneDepthScale: 1, sceneHeightScale: 0.15 });
+    }, PLOT, { depthRatio: 1, heightFactor: 0.3 });
     if (!plan) throw new Error('projection not planned');
     const angle = threeDPieSliceAngles(0, 0, 0.25).leading;
     const centerX = plan.scene.x + plan.scene.w / 2;
@@ -496,26 +499,71 @@ describe('planChartThreeDProjection', () => {
     ])).not.toBeNull();
   });
 
-  it('reframes the camera around actual mesh vertices without changing depth order', () => {
-    const plan = planChartThreeDProjection({}, PLOT, {
-      sceneDepthScale: 1,
-      sceneHeightScale: 0.15,
-    });
+  it('fits the authored points instead of the box', () => {
+    const fitPoints = Array.from({ length: 32 }, (_, index) => ({
+      x: 0.5 + Math.cos(index * Math.PI / 16) / 2, y: index % 2, depth: 0.5 + Math.sin(index * Math.PI / 16) / 2,
+    }));
+    const box = planChartThreeDProjection({ rotationX: 60 }, PLOT, { depthRatio: 1, heightFactor: 0.2 });
+    const disc = planChartThreeDProjection({ rotationX: 60 }, PLOT, { depthRatio: 1, heightFactor: 0.2, fitPoints });
+    if (!box || !disc) throw new Error('projection not planned');
+    const projected = fitPoints.map(({ x, y, depth }) =>
+      disc.project(disc.scene.x + x * disc.scene.w, disc.scene.y + y * disc.scene.h, depth));
+    const [top, bottom] = [Math.min, Math.max].map(pick => pick(...projected.map(point => point.y)));
+    // 1.4 % of the viewport stays free at each side.
+    expect(top).toBeCloseTo(PLOT.y + 0.014 * PLOT.h, 6);
+    expect(bottom).toBeCloseTo(PLOT.y + 0.986 * PLOT.h, 6);
+    const width = ({ project, scene }: typeof box) =>
+      project(scene.x + scene.w, scene.y, 0.5).x - project(scene.x, scene.y, 0.5).x;
+    expect(width(disc)).toBeGreaterThan(width(box));
+  });
+
+  // Ends of the value, category and series axes in Excel PDFs of charts of 480 x 288 pt
+  // with three categories (data: S1 2, 5, 8 and S2 8, 3, 6; labels of 10 pt).
+  const viewport = { x: 26.2, y: 10.9, w: 442.7, h: 253.3 };
+  const seriesViewport = { ...viewport, w: 429.4 };
+  const wall = { thicknessPercent: 20 };
+  const clustered = { depthRatio: threeDBarDepthRatio(3, 2, 1, 150, null) };
+  const rows = (series: number) => ({
+    depthRatio: threeDBarDepthRatio(3, 1, series, 150, null),
+    heightFactor: threeDSeriesAxisHeightFactor(3, series, true),
+  });
+  const areas = { depthRatio: 5 / 3, heightFactor: threeDSeriesAxisHeightFactor(3, 5, false) };
+  it.each([
+    ['clustered columns', {}, viewport, clustered, [71.5, 216.6], [61.9, 24.9], [405.8, 260.5], null],
+    ['no elevation', { rotationX: 0 }, viewport, clustered, [52.5, 244.1], [52.5, 31.1], [425.9, 260.4], null],
+    ['perspective 60', { perspective: 60 }, viewport, clustered, [72, 204.3], [52.3, 14.5], [410.1, 260.3], null],
+    ['hPercent 200', { heightPercent: 200, heightPercentAuthored: true }, viewport, clustered,
+      [187.9, 245.9], [184, 18.1], [297, 260.9], null],
+    ['depthPercent 50', { depthPercent: 50 }, viewport, clustered, [70.5, 215.7], [60.6, 19.8], [412.6, 260.6], null],
+    ['right-angle axes', { rightAngleAxes: true }, viewport, clustered, [34.8, 262.5], [34.8, 38.1], [427, 262.5], null],
+    ['right-angle axes, hPercent 200', { rightAngleAxes: true, heightPercent: 200, heightPercentAuthored: true },
+      viewport, clustered, [181.3, 263.7], [181.3, 19.4], [303.5, 263.7], null],
+    ['walls of 20 %', { floor: wall, sideWall: wall, backWall: wall }, viewport, clustered,
+      [109.3, 192.5], [103, 29.1], null, null],
+    ['2 series on a series axis', {}, seriesViewport, rows(2), [40.5, 199.9], [32.5, 59.3], [400.9, 245.4], [442.8, 169.9]],
+    ['5 series on a series axis', {}, seriesViewport, rows(5), [104.9, 231.6], [98.4, 62.2], [315.8, 260.2], [393.6, 157.2]],
+    ['5 areas on a series axis', {}, seriesViewport, areas, [76.3, 225.4], [69, 72], [333.1, 259.9], [418, 140.7]],
+  ])('places the box as Excel does: %s', (_, view, plot, options, origin, valueEnd, categoryEnd, seriesEnd) => {
+    const plan = planChartThreeDProjection(
+      { rotationX: 15, rotationY: 20, perspective: 30, ...view }, plot, { ...options, ptToPx: 1 },
+    );
     if (!plan) throw new Error('projection not planned');
-    const points = [
-      { x: plan.scene.x + plan.scene.w * 0.2, y: plan.scene.y, depth: 0.2 },
-      { x: plan.scene.x + plan.scene.w * 0.8, y: plan.scene.y, depth: 0.2 },
-      { x: plan.scene.x + plan.scene.w * 0.8, y: plan.scene.y + plan.scene.h, depth: 0.8 },
-      { x: plan.scene.x + plan.scene.w * 0.2, y: plan.scene.y + plan.scene.h, depth: 0.8 },
+    const { x, y, w, h } = plan.front;
+    const ends: [number[] | null, { x: number; y: number }][] = [
+      [origin, plan.project(x, y + h, 0)], [valueEnd, plan.project(x, y, 0)],
+      [categoryEnd, plan.project(x + w, y + h, 0)], [seriesEnd, plan.project(x + w, y + h, 1)],
     ];
-    const fitted = fitChartThreeDProjectionToPoints(plan, points, PLOT, 0.1);
-    const projected = points.map(point => fitted.project(point.x, point.y, point.depth));
-    expect(Math.min(...projected.map(point => point.x))).toBeGreaterThanOrEqual(PLOT.x - 1e-8);
-    expect(Math.max(...projected.map(point => point.x))).toBeLessThanOrEqual(PLOT.x + PLOT.w + 1e-8);
-    expect(Math.min(...projected.map(point => point.y))).toBeGreaterThanOrEqual(PLOT.y - 1e-8);
-    expect(Math.max(...projected.map(point => point.y))).toBeLessThanOrEqual(PLOT.y + PLOT.h + 1e-8);
-    expect(fitted.cameraDepth(points[0].x, points[0].y, points[0].depth))
-      .toBe(plan.cameraDepth(points[0].x, points[0].y, points[0].depth));
+    for (const [measured, end] of ends) {
+      if (measured) expect(Math.hypot(end.x - measured[0], end.y - measured[1])).toBeLessThan(2.5);
+    }
+  });
+
+  it('keeps the sides of the box up to the next quarter turn', () => {
+    // Excel PDFs at 0, 20, 70, 90, 135, 180, 270 and 340 degrees.
+    expect([0, 20, 70, 90, 135, 180, 270, 340].map((rotationY) => {
+      const { farX, nearDepth } = planChartThreeDProjection({ rotationY }, PLOT)!.topology;
+      return `${farX}${nearDepth}`;
+    })).toEqual(['min0', 'min0', 'min0', 'min1', 'min1', 'max1', 'max0', 'max0']);
   });
 
   it('places clustered series side by side inside one category group', () => {
@@ -550,38 +598,9 @@ describe('planChartThreeDProjection', () => {
     expect(threeDToMaxScale(-40, -100, 100)).toBeCloseTo(0.6, 12);
     expect(threeDToMaxScale(-100, -100, 100)).toBe(0);
   });
-  it('uses the observed compact Office baseline for omitted view fields', () => {
-    const plan = planChartThreeDProjection({}, PLOT);
-    expect(plan).not.toBeNull();
-    expect(plan?.depthX).toBeGreaterThan(0);
-    // The far series plane moves upward/right in the default camera.
-    expect(plan?.depthY).toBeLessThan(0);
-    if (!plan) throw new Error('projection not planned');
-    const slopeAt = (fraction: number) => {
-      const y = plan.front.y + plan.front.h * fraction;
-      const left = plan.project(plan.front.x, y, 1);
-      const right = plan.project(plan.front.x + plan.front.w, y, 1);
-      return (right.y - left.y) / (right.x - left.x);
-    };
-    const topSlope = slopeAt(0);
-    const bottomSlope = slopeAt(1);
-    // A true perspective fans parallel world lines toward one finite X
-    // vanishing point. Office's default back-wall observations are roughly
-    // .053 at the top and .13 at the bottom; equality would be the old affine
-    // surrogate rather than the authored perspective.
-    expect(topSlope).toBeGreaterThan(0.04);
-    expect(topSlope).toBeLessThan(0.1);
-    expect(bottomSlope).toBeGreaterThan(0.1);
-    expect(bottomSlope).toBeLessThan(0.16);
-    expect(bottomSlope).toBeGreaterThan(topSlope);
-    expect(topSlope).toBeCloseTo(0.052, 2);
-    expect(bottomSlope).toBeCloseTo(0.126, 2);
-    expect(plan?.pieScaleY).toBeCloseTo(0.2113, 3);
-  });
-
   it('keeps one camera while chart families select their observed Z occupancy', () => {
-    const bar = planChartThreeDProjection({}, PLOT, { sceneDepthScale: 0.10 });
-    const surface = planChartThreeDProjection({}, PLOT, { sceneDepthScale: 0.40 });
+    const bar = planChartThreeDProjection({}, PLOT, { depthRatio: 0.10 });
+    const surface = planChartThreeDProjection({}, PLOT, { depthRatio: 0.40 });
     if (!bar || !surface) throw new Error('projection not planned');
     expect(surface.modelDepth / bar.modelDepth).toBeCloseTo(4, 12);
     for (const plan of [bar, surface]) {
@@ -597,48 +616,16 @@ describe('planChartThreeDProjection', () => {
     }
   });
 
-  it('uses the normative FOV and measured axis proportions for a standard 3-D bar', () => {
-    // The source chart's authored inner plot is 43.5000531% × 57.3076923%
-    // of a 300.75pt × 196.5pt chart. Excel's projected axes measured
-    // width:height:depth = 8.1:8.1:2.6 for the authored default view.
-    const plot = {
-      x: 0,
-      y: 0,
-      w: 300.75 * 0.4350005310065076,
-      h: 196.5 * 0.573076923076923,
-    };
-    const plan = planChartThreeDProjection({
-      rotationX: 15,
-      rotationY: 20,
-      heightPercent: 100,
-      depthPercent: 100,
-      perspective: 30,
-      rightAngleAxes: false,
-    }, plot, {
-      sceneDepthScale: 0.65,
-      perspectiveTangentGain: 1,
-    });
-    if (!plan) throw new Error('projection not planned');
-    const origin = plan.project(plan.scene.x, plan.scene.y + plan.scene.h, 0);
-    const horizontal = plan.project(plan.scene.x + plan.scene.w, plan.scene.y + plan.scene.h, 0);
-    const vertical = plan.project(plan.scene.x, plan.scene.y, 0);
-    const depth = plan.project(plan.scene.x, plan.scene.y + plan.scene.h, 1);
-    const length = (point: { x: number; y: number }) =>
-      Math.hypot(point.x - origin.x, point.y - origin.y);
-    expect(length(horizontal) / length(vertical)).toBeCloseTo(1, 1);
-    expect(length(depth) / length(vertical)).toBeCloseTo(2.6 / 8.1, 2);
-  });
-
   it('keeps rotation/depth schema boundaries finite and inside the plot budget', () => {
     for (const rotationX of [-90, 0, 90]) {
       for (const rotationY of [0, 90, 180, 270, 360]) {
         for (const perspective of [0, 1, 240]) {
           for (const depthPercent of [20, 2000]) {
             for (const heightPercent of [5, 500]) {
-              for (const sceneDepthScale of [0.10, 0.40]) {
+              for (const depthRatio of [0.10, 0.40]) {
               const plan = planChartThreeDProjection({
                 rotationX, rotationY, perspective, depthPercent, heightPercent,
-              }, PLOT, { sceneDepthScale });
+              }, PLOT, { depthRatio });
               expect(plan).not.toBeNull();
               if (!plan) throw new Error('projection not planned');
               for (const x of [plan.scene.x, plan.scene.x + plan.scene.w]) {
@@ -698,8 +685,8 @@ describe('planChartThreeDProjection', () => {
   });
 
   it('preserves an arbitrary 3-D straight line under both family scene boxes', () => {
-    for (const sceneDepthScale of [0.10, 0.40]) {
-      const plan = planChartThreeDProjection({ perspective: 240 }, PLOT, { sceneDepthScale });
+    for (const depthRatio of [0.10, 0.40]) {
+      const plan = planChartThreeDProjection({ perspective: 240 }, PLOT, { depthRatio });
       if (!plan) throw new Error('projection not planned');
       const point = (t: number) => plan.project(
         plan.scene.x + plan.scene.w * (0.15 + 0.7 * t),
@@ -813,15 +800,6 @@ describe('planChartThreeDProjection', () => {
     expect(centre(reversedView, 0)).toBeLessThan(centre(reversedView, 1));
   });
 
-  it('keeps 3-D pie wall thickness independent of cartesian depthPercent', () => {
-    const ordinary = planChartThreeDProjection({ depthPercent: 100 }, PLOT);
-    const boundary = planChartThreeDProjection({ depthPercent: 2000 }, PLOT);
-    expect(ordinary?.pieThicknessFraction).toBeCloseTo(0.30 * Math.cos(15 * Math.PI / 180), 12);
-    expect(boundary?.pieThicknessFraction).toBe(ordinary?.pieThicknessFraction);
-    const faceOn = planChartThreeDProjection({ rotationX: 89 }, PLOT);
-    expect(faceOn?.pieThicknessFraction).toBeLessThan(0.01);
-  });
-
   it('fits the authored hPercent scene ratio inside the plot', () => {
     for (const heightPercent of [25, 100, 300]) {
       const plan = planChartThreeDProjection({ heightPercent }, PLOT);
@@ -849,27 +827,6 @@ describe('planChartThreeDProjection', () => {
     expect((parserDefault?.scene.h ?? 0) / (parserDefault?.scene.w ?? 1))
       .toBeCloseTo(PLOT.h / PLOT.w, 12);
     expect((authored?.scene.h ?? 0) / (authored?.scene.w ?? 1)).toBeCloseTo(1, 12);
-  });
-
-  it('uses the observed automatic line/area height when hPercent is omitted', () => {
-    const plot = { x: 0, y: 0, w: 738, h: 439 };
-    const view = {
-      rotationX: 20,
-      rotationY: 20,
-      depthPercent: 100,
-      perspective: 30,
-    };
-    const automatic = planChartThreeDProjection(view, plot, {
-      sceneDepthScale: 0.4,
-      sceneHeightScale: 1 / 3,
-    });
-    if (!automatic) throw new Error('projection not planned');
-    const automaticAspect = planChartThreeDSurfaceGeometry(automatic, 'backWall', 0)
-      .pictureStackAspect ?? 0;
-    expect(automatic.scene.h / automatic.scene.w).toBeCloseTo(1 / 3, 12);
-    // The 2:1 source occupies two wall heights: its upper half is clipped,
-    // while the observed 8:1 control repeats twice over the same wall.
-    expect(automaticAspect / 2).toBeCloseTo(2, 2);
   });
 
   it('keeps depthPercent linear in model space and responsive after refitting', () => {
