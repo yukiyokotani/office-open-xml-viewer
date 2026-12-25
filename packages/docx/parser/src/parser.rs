@@ -7398,6 +7398,8 @@ impl BodyParseCursor {
                         };
                         // WORD_COLUMN_BREAK_MARK_NEXT_COLUMN: the shared splitter
                         // and the outgoing line preserve separate line ownership.
+                        // Floating objects behind the last break:
+                        // word-anchor-after-terminal-page-break.
                         let pieces =
                             split_para_on_page_breaks(result, split_pg_break_and_para_mark);
                         if let Some(line) = break_line.as_mut() {

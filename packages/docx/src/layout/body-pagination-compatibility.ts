@@ -1158,3 +1158,15 @@ export const WORD_BALANCE_BESIDE_NOTES = defineCompatibilityRule({
   },
   description: 'ECMA-376 §17.18.77 balances the columns of the section above a continuous section start; it does not say what the footnotes of the page do to the balance. Word balances each section on its own body content: notes of the section itself, of another section of the page or of a later one do not change the height it aims at, and only bound the bottom of a column. Evidence: Word PDF exports of 8 documents with 22 cases each (compatibility modes 14 and 15, two and three columns, one-line and longer paragraphs; notes in the first or the last column, one or several, long ones, in the section itself or a later one, several such sections on a page).',
 });
+
+export const WORD_ANCHOR_AFTER_TERMINAL_PAGE_BREAK = defineCompatibilityRule({
+  id: 'word-anchor-after-terminal-page-break',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'anchor-after-terminal-page-break',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.3.3.1 starts the next page at a page break and does not say where the anchors of floating objects stand that follow the last break of a paragraph with nothing else behind it. Word keeps the paragraph mark on the page of such a break (§17.3.1.27, Part 4 §14.8.3.38 splitPgBreakAndParaMark), and the objects with it: they are drawn on the page before the break. Evidence: Word PDF exports of 5 documents in modes 14 and 15 with text boxes or pictures behind the break. An inline object or text behind the break takes the objects to the next page with it. With splitPgBreakAndParaMark the mark and, unmeasured, the objects stand on the next page.',
+});
