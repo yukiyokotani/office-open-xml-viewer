@@ -50,14 +50,14 @@ const math = (text: string, more = '') => `<m:oMath xmlns:m="${M}"><m:r><m:t>${t
 const note = (id: number) => `<w:r><w:footnoteReference w:id="${id}"/></w:r>`;
 
 /** `section`: the properties of the last section before its page size. */
-function docx(body: string, section = '', footnotes?: readonly string[]): Uint8Array {
+function docx(body: string, section = '', footnotes?: readonly string[], headerContent = ''): Uint8Array {
   const parts = {
     styles: `<w:styles xmlns:w="${W}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"/><w:style w:type="paragraph" w:styleId="H1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>${['Body', 'Head'].map((id) => `<w:style w:type="paragraph" w:styleId="${id}"><w:rPr><w:rFonts w:ascii="${id}Font" w:hAnsi="${id}Font"/></w:rPr></w:style>`).join('')}</w:styles>`,
     numbering: `<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
     footnotes: `<w:footnotes xmlns:w="${W}">${(footnotes ?? [1, 2, 3, 4, 5, 6].map((id) => p(run(`note ${id}`)))).map((content, at) => `<w:footnote w:id="${at + 1}">${content}</w:footnote>`).join('')}</w:footnotes>`,
     endnotes: `<w:endnotes xmlns:w="${W}">${[1, 2, 3].map((id) => `<w:endnote w:id="${id}">${p(run(`endnote ${id}`))}</w:endnote>`).join('')}</w:endnotes>`,
     comments: `<w:comments xmlns:w="${W}"><w:comment w:id="7" w:author="A">${p(run('remark'))}</w:comment></w:comments>`,
-    header: `<w:hdr xmlns:w="${W}">${p(run('Head'), MARK)}${p(run('line'))}</w:hdr>`,
+    header: `<w:hdr xmlns:w="${W}">${p(run('Head'), MARK)}${p(run('line'))}${headerContent}</w:hdr>`,
   };
   return new Uint8Array(storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
@@ -89,8 +89,8 @@ function session(archive: DocxDocumentCursorArchive) {
   worker.open(IDENTITY);
   return createLocalDocumentPullTransport(worker);
 }
-const load = (body: string, section?: string, footnotes?: readonly string[]) =>
-  materializeDocumentPullAdapterSession(session(new DocxArchive(docx(body, section, footnotes))), IDENTITY);
+const load = (body: string, section?: string, footnotes?: readonly string[], headerContent?: string) =>
+  materializeDocumentPullAdapterSession(session(new DocxArchive(docx(body, section, footnotes, headerContent))), IDENTITY);
 
 type Extra = Parameters<typeof createLayoutServices>[1];
 /** What each consumer reads of the two views, from one set of services. */
@@ -206,6 +206,42 @@ describe('final view of deleted paragraph marks and rows', () => {
     const view = read(source, {}, { mathResources: prepared.records, mathDrawables: prepared.drawables });
     expect(view(false).meta.pageCount).toBe(1);
     expect(view(true).meta.pageCount).toBe(1);
+  });
+
+  it('sizes the equation behind an aligned tab, in the body, a cell and the header', async () => {
+    const numbered = (alignment: string, mark = '') => p(
+      `<w:r><w:tab/></w:r>${math('a')}<w:r><w:tab/></w:r>${run('(1)')}`,
+      `<w:tabs><w:tab w:val="${alignment}" w:pos="3000"/><w:tab w:val="right" w:pos="6000"/></w:tabs>${mark}`);
+    const { source, document } = await load(
+      numbered('center') + numbered('right') + numbered('decimal', MARK) + numbered('left')
+        + `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="7000"/></w:tblGrid><w:tr><w:tc>${numbered('center')}</w:tc></w:tr></w:tbl>${p('')}`,
+      `<w:headerReference xmlns:r="${REL}" w:type="default" r:id="header"/>`, undefined, numbered('center'));
+    const prepared = await prepareMathRuns(document, {
+      loadMathJax: async () => {},
+      mathMLToSvg: async () => ({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', widthEm: 3, ascentEm: 1, descentEm: 0,
+      }),
+    });
+    const services = createLayoutServices(source, {
+      measureContext: measureContext(), mathResources: prepared.records, mathDrawables: prepared.drawables,
+    });
+    retainRenderWorkerDocumentLayout(source, services, 0);
+    const placed = (finalView: boolean) => {
+      const { pages } = layoutVariantStoreOf(services)!.layoutFor(normalizeLayoutOptions(0, 0, !finalView));
+      const found: { widthPt: number; xPt: number }[] = [];
+      JSON.stringify(pages[0], (_key, value) => {
+        if (value?.kind === 'resource' && value.resourceKind === 'math') found.push(value.bounds);
+        return value;
+      });
+      return found;
+    };
+    for (const finalView of [false, true]) {
+      const bounds = placed(finalView);
+      expect(bounds.length).toBeGreaterThanOrEqual(6);
+      const { widthPt } = bounds[0]!;
+      expect(widthPt).toBeGreaterThan(0);
+      expect(bounds.map((box) => box.widthPt)).toEqual(bounds.map(() => widthPt));
+    }
   });
 
   it('resolves comment and revision anchors against the laid-out view', async () => {

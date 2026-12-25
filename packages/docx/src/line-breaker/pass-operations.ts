@@ -16,6 +16,7 @@ import { candidateUnit, lineGapModel, type GapSegment } from './line-gaps.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { BreakClear } from '../types';
 import {
+  MATH_LEADING_EM,
   SYNTHETIC_ASCENT_EM,
   SYNTHETIC_DESCENT_EM,
   enumerateGaps,
@@ -200,6 +201,11 @@ export interface PassOperationState extends LineBreakerPassInput {
     s: LayoutTextSeg,
   ) => Readonly<{ width: number; height: number; ascent: number; descent: number }>;
   readonly appendQueuedIdeographicSpaceSegment: (source: LayoutTextSeg) => void;
+  /** Size an equation; its box is the line's. A tab measures the equations of
+   * its cell before they are placed. */
+  readonly measureMath: (
+    seg: LayoutMathSeg, availablePx?: number,
+  ) => Readonly<{ width: number; ascent: number; descent: number }>;
   readonly tabFollowWidth: (q: LayoutSeg) => number;
   readonly decimalAlignmentPoint: (
     segments: readonly LayoutSeg[],
@@ -1094,7 +1100,7 @@ function headUnitLowerBound(operationState: PassOperationState, segment: LayoutS
   if (!segment) return 0;
   if ('text' in segment) return operationState.minimalLegalTextWidth(segment);
   if ('imagePath' in segment) return segment.anchor ? 0 : segment.widthPt * operationState.scale;
-  if ('math' in segment) return segment.measuredWidth;
+  if ('math' in segment) return operationState.measureMath(segment).width;
   return 0;
 }
 
@@ -3499,12 +3505,51 @@ export function performAppendQueuedIdeographicSpaceSegment(
   addToLine(follower, followerBox.width, followerBox.height, followerBox.ascent, followerBox.descent);
 }
 
+/** The box of an equation (WORD_EQUATION_LINE_BOX). */
+export function performMeasureMath(
+  { scale, setMeasureFont, fontFamilyClasses, measurement }: PassOperationState,
+  seg: LayoutMathSeg,
+  availablePx = Infinity,
+): Readonly<{ width: number; ascent: number; descent: number }> {
+  const emPx = seg.fontSize * scale;
+  const render = seg.mathMetadata;
+  let leading = 0;
+  if (!render || render.available === false) {
+    setMeasureFont(buildFont(false, false, emPx, null, fontFamilyClasses));
+    const m = measurement.measureCurrentText(seg.fallbackText);
+    seg.measuredWidth = m.width;
+    seg.mathAscent = m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? emPx * SYNTHETIC_ASCENT_EM;
+    seg.mathDescent = m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? emPx * SYNTHETIC_DESCENT_EM;
+  } else {
+    let drawn = render;
+    while (drawn.broken && !fitsLineWidth(drawn.widthEm * emPx, availablePx)) drawn = drawn.broken;
+    seg.mathResourceKey = drawn.resourceKey;
+    // Ink extents (from the MathJax SVG viewBox) position the rasterized
+    // glyph relative to the baseline when drawing.
+    seg.measuredWidth = drawn.widthEm * emPx;
+    seg.mathAscent = drawn.ascentEm * emPx;
+    seg.mathDescent = drawn.descentEm * emPx;
+    leading = emPx * MATH_LEADING_EM;
+  }
+  // The LINE BOX must reserve at least a normal single line for the
+  // run's font size. A short equation — e.g. a lone "−" — has near-zero ink
+  // height; using that as the line height would collapse the line (and the
+  // table row) and pin the glyph to the very top of the cell. Floor to the
+  // font's natural ascent/descent so math occupies a full line like text
+  // does (tall math — fractions, big operators — keeps its larger ink box).
+  return {
+    width: seg.measuredWidth,
+    ascent: Math.max(seg.mathAscent + leading, emPx * SYNTHETIC_ASCENT_EM),
+    descent: Math.max(seg.mathDescent, emPx * SYNTHETIC_DESCENT_EM),
+  };
+}
+
 export function performTabFollowWidth(operationState: PassOperationState, q: LayoutSeg): number {
   const { segAdvance, scale } = operationState;
 
   if ('isTab' in q) return q.measuredWidth || 0;
   if ('imagePath' in q) return q.widthPt * scale;
-  if ('math' in q) return q.measuredWidth || 0;
+  if ('math' in q) return operationState.measureMath(q).width;
   if ('lineBreak' in q) return 0;
   return segAdvance(q);
 }
