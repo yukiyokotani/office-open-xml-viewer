@@ -846,6 +846,42 @@ pub(crate) fn resolve_picture_shape_properties(
     }
 }
 
+/// Whether a shape's `a:blipFill` repeats its picture: `a:tile`
+/// (ECMA-376 §20.1.8.58), or no fill mode at all. §20.1.8.14 gives the omitted
+/// choice no meaning; PowerPoint paints it as a tile with the default
+/// placement (tests/corpus pptx-025, shapes D and F, Windows and Mac PDFs).
+fn blip_fill_repeats(blip_fill: roxmltree::Node<'_, '_>) -> bool {
+    child(blip_fill, "tile").is_some() || child(blip_fill, "stretch").is_none()
+}
+
+fn parse_repeated_blip_fill(
+    blip_fill: roxmltree::Node<'_, '_>,
+    theme: &HashMap<String, String>,
+    source_part: &str,
+    rels: &HashMap<String, String>,
+    zip: &mut PptxZip,
+) -> Option<Fill> {
+    if !blip_fill_repeats(blip_fill) {
+        return None;
+    }
+    let mut fill = crate::fill::parse_blip_fill(blip_fill, theme, &mut |id| {
+        let path = resolve_path(source_part, rels.get(id)?);
+        read_zip_head(zip, &path, 1).ok()?;
+        Some(path)
+    })?;
+    if let Fill::Image { tile, .. } = &mut fill {
+        tile.get_or_insert_with(|| TileInfo {
+            tx: None,
+            ty: None,
+            sx: None,
+            sy: None,
+            flip: None,
+            algn: None,
+        });
+    }
+    Some(fill)
+}
+
 pub(crate) fn parse_shape(
     sp_node: roxmltree::Node<'_, '_>,
     lph: &LayoutPlaceholders,
@@ -1033,14 +1069,18 @@ pub(crate) fn parse_shape(
     let fill = if sp_pr_has_grp_fill {
         group_fill.cloned()
     } else {
-        // A resolvable p:sp blipFill is emitted as PictureElement by the tree
-        // walker before parse_shape. Reaching this branch with an authored
-        // blipFill means that its image relationship is unavailable. The direct
-        // fill component is still authoritative: leave the interior unpainted
-        // instead of replacing the missing image with fillRef or placeholder
-        // paint (which commonly produces a black rectangle).
-        let own = if sp_pr.and_then(|p| child(p, "blipFill")).is_some() {
-            Some(Fill::None)
+        // A resolvable stretched p:sp blipFill is emitted as PictureElement by
+        // the tree walker before parse_shape. A repeated one is an ordinary
+        // shape fill. Otherwise an authored blipFill here means that its image
+        // relationship is unavailable. The direct fill component is still
+        // authoritative: leave the interior unpainted instead of replacing
+        // the missing image with fillRef or placeholder paint (which commonly
+        // produces a black rectangle).
+        let own = if let Some(blip_fill) = sp_pr.and_then(|p| child(p, "blipFill")) {
+            Some(
+                parse_repeated_blip_fill(blip_fill, theme, source_part, rels, zip)
+                    .unwrap_or(Fill::None),
+            )
         } else {
             sp_pr.and_then(|p| parse_fill(p, theme))
         };
@@ -1551,6 +1591,17 @@ pub(crate) fn parse_picture(
     theme_source: &(impl PptxThemeSource + ?Sized),
     zip: &mut PptxZip,
 ) -> Option<PictureElement> {
+    parse_picture_in_slot(pic_node, None, slide_part, rels, theme_source, zip)
+}
+
+fn parse_picture_in_slot(
+    pic_node: roxmltree::Node<'_, '_>,
+    slot: Option<PlaceholderSlot<'_>>,
+    slide_part: &str,
+    rels: &HashMap<String, String>,
+    theme_source: &(impl PptxThemeSource + ?Sized),
+    zip: &mut PptxZip,
+) -> Option<PictureElement> {
     let theme = theme_source.colors();
     let sp_pr = child(pic_node, "spPr")?;
     let xfrm_node = child(sp_pr, "xfrm")?;
@@ -1647,17 +1698,6 @@ pub(crate) fn parse_ole_preview_picture(
     slide_part: &str,
     rels: &HashMap<String, String>,
     theme: &HashMap<String, String>,
-    zip: &mut PptxZip,
-) -> Option<PictureElement> {
-    parse_picture_in_slot(pic_node, None, slide_part, rels, theme_source, zip)
-}
-
-fn parse_picture_in_slot(
-    pic_node: roxmltree::Node<'_, '_>,
-    slot: Option<PlaceholderSlot<'_>>,
-    slide_part: &str,
-    rels: &HashMap<String, String>,
-    theme_source: &(impl PptxThemeSource + ?Sized),
     zip: &mut PptxZip,
 ) -> Option<PictureElement> {
     if gf.cx == 0 || gf.cy == 0 {
@@ -3080,7 +3120,9 @@ fn parse_sp_node(
     // fillRef could paint a black rectangle instead.
     let sp_pr_node = child(node, "spPr");
     let blip_fill_node = sp_pr_node.and_then(|p| child(p, "blipFill"));
-    let blip_source = blip_fill_node.and_then(|bf| resolve_blip_source(bf, slide_part, rels, zip));
+    let blip_source = blip_fill_node
+        .filter(|bf| !blip_fill_repeats(*bf))
+        .and_then(|bf| resolve_blip_source(bf, slide_part, rels, zip));
     if let Some(BlipSource {
         image_path,
         mime_type,
@@ -5118,7 +5160,7 @@ mod picture_property_resolution_tests {
                            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
               <p:nvSpPr><p:cNvPr id="2" name="Blip shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
               <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
-                <a:blipFill><a:blip r:embed="rIdImg"/></a:blipFill></p:spPr>
+                <a:blipFill><a:blip r:embed="rIdImg"/><a:stretch/></a:blipFill></p:spPr>
               <p:style><a:lnRef idx="1"><a:srgbClr val="FFFFFF"/></a:lnRef>
                 <a:effectRef idx="1"><a:srgbClr val="FFFFFF"/></a:effectRef></p:style>
             </p:sp>"#,
@@ -5171,6 +5213,56 @@ mod picture_property_resolution_tests {
             &body.paragraphs[0].runs[0],
             TextRun::Text(run) if run.text == "MARKER"
         ));
+    }
+
+    /// ECMA-376 §20.1.8.58 `a:tile`, and a blipFill without a fill mode, which
+    /// PowerPoint paints alike: an ordinary shape with a repeated image fill.
+    #[test]
+    fn tiled_blip_fill_stays_a_shape_fill() {
+        for (mode, scale) in [
+            (r#"<a:tile sx="50000" sy="50000" algn="tl"/>"#, Some(0.5)),
+            ("", None),
+        ] {
+            let xml = format!(
+                r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <p:nvSpPr><p:cNvPr id="7" name="Tiled"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                  <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="3000" cy="2000"/></a:xfrm>
+                    <a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>
+                    <a:blipFill><a:blip r:embed="rIdImg"/>{mode}</a:blipFill></p:spPr>
+                </p:sp>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let rels = HashMap::from([("rIdImg".to_owned(), "../media/image1.png".to_owned())]);
+            let mut out = Vec::new();
+            parse_sp_tree_node(
+                doc.root_element(),
+                &LayoutPlaceholders::default(),
+                "ppt/slides/slide1.xml",
+                &rels,
+                &HashMap::new(),
+                &mut image_zip(),
+                &PptxTheme::default(),
+                &mut out,
+                false,
+                None,
+                DepthGuard::root(),
+            );
+            let Some(SlideElement::Shape(shape)) = out.pop() else {
+                panic!("a tiled fill is not a picture: {mode}")
+            };
+            assert_eq!(shape.geometry, "ellipse");
+            let Some(Fill::Image {
+                image_path,
+                tile: Some(tile),
+                stretch: false,
+                ..
+            }) = shape.fill
+            else {
+                panic!("tiled image fill: {mode}")
+            };
+            assert_eq!(image_path, "ppt/media/image1.png");
+            assert_eq!(tile.sx, scale);
+        }
     }
 
     /// A picture placeholder without a geometry of its own is clipped to its
@@ -5714,7 +5806,7 @@ mod picture_property_resolution_tests {
                   <a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">
                     <asvg:svgBlip r:embed="rIdSvg"/>
                   </a:ext>
-                </a:extLst></a:blip></a:blipFill></p:spPr>
+                </a:extLst></a:blip><a:stretch/></a:blipFill></p:spPr>
               <p:style><a:fillRef idx="1"><a:srgbClr val="000000"/></a:fillRef></p:style>
             </p:sp>"#,
         )
