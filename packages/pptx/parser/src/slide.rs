@@ -235,10 +235,12 @@ pub(crate) fn parse_slide(
 
     // ── Layout non-placeholder shapes (rendered BEFORE slide shapes) ──────
     // These are decorative background elements defined in the slide layout
-    // (e.g. coloured bands, logos) that are not placeholder anchors. ECMA-376
-    // §19.3.1.38 scopes showMasterSp to shapes on the master slide, so the
-    // selected layout's own shapes remain visible.
-    {
+    // (e.g. coloured bands, logos) that are not placeholder anchors. For a
+    // slide the attribute is PowerPoint's Hide Background Graphics: PowerPoint
+    // PDF exports then paint neither the master's shapes nor the layout's,
+    // although §19.3.1.38 names only the master slide. The layout's own flag
+    // (§19.3.1.39) still hides the master's shapes alone.
+    if slide_show_master_sp {
         if let Some(lxml) = layout_xml {
             note_layout_master_parse();
             if let Ok(ldoc) = parse_preflighted_pptx_xml(lxml) {

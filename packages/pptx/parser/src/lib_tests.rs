@@ -7106,18 +7106,33 @@ fn master_sptree_hidden_when_layout_show_master_sp_false() {
     );
 }
 
-/// ECMA-376 §19.3.1.38 scopes showMasterSp to shapes on the master slide.
-/// Layout-local decorations remain part of the selected layout.
+/// PowerPoint's Hide Background Graphics (showMasterSp="0" on the slide) hides
+/// the layout's artwork together with the master's.
 #[test]
-fn slide_show_master_sp_false_hides_master_but_keeps_layout_decorations() {
+fn slide_show_master_sp_false_hides_master_and_layout_decorations() {
     let data = build_master_sp_pptx(None, Some(false), true);
     let pres = parse_presentation_from_bytes(&data).expect("parse");
     let slide = &pres.slides[0];
 
-    assert_eq!(slide.elements.len(), 2);
-    assert_eq!(slide.element_sources.len(), 2);
-    assert_eq!(slide.element_sources[0].origin, SlideElementOrigin::Layout);
-    assert_eq!(slide.element_sources[1].origin, SlideElementOrigin::Slide);
+    assert_eq!(slide.elements.len(), 1);
+    assert_eq!(slide.element_sources.len(), 1);
+    assert_eq!(slide.element_sources[0].origin, SlideElementOrigin::Slide);
+}
+
+/// The layout's own showMasterSp="0" leaves its own artwork visible.
+#[test]
+fn layout_show_master_sp_false_keeps_layout_decorations() {
+    let data = build_master_sp_pptx(Some(false), None, true);
+    let pres = parse_presentation_from_bytes(&data).expect("parse");
+    let origins: Vec<_> = pres.slides[0]
+        .element_sources
+        .iter()
+        .map(|source| source.origin)
+        .collect();
+    assert_eq!(
+        origins,
+        [SlideElementOrigin::Layout, SlideElementOrigin::Slide]
+    );
 }
 
 /// showMasterSp="1" (explicit true) on the layout keeps master shapes —
