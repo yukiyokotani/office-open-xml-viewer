@@ -74,7 +74,7 @@ function control({ kind, listed = false, markHalfPoints, noSeparatorStories = fa
       : role === 'continuationSeparator' && continuationParagraph ? continuationParagraph
       : `<w:p><w:pPr>${rPr}</w:pPr><w:r>${runRPr}<w:${mark}/></w:r></w:p>`) + `</w:${kind}>`;
   const stories = noSeparatorStories ? ''
-    : special('separator', listed ? -1 : -2, 'separator') + special('continuationSeparator', listed ? 0 : -3, 'continuationSeparator');
+    : special('separator', -1, 'separator') + special('continuationSeparator', 0, 'continuationSeparator');
   const noticeStory = notice === undefined ? '' : `<w:${kind} w:type="continuationNotice" w:id="3">${notice}</w:${kind}>`;
   const lines = noteParagraphs ?? Array.from({ length: noteLines }, (_, index) => `<w:p><w:r><w:t>N${index}</w:t></w:r></w:p>`).join('');
   const right = Math.round((612 - 72 - textWidthPt) * 20);
@@ -153,8 +153,15 @@ describe('word-note-separator-geometry', () => {
     expect(bare.ruleOffsetPt).toBeCloseTo(bare.heightPt / 2 + 1.25, 5);
     expect(bare.ruleLengthPt).toBe(144);
     expect(bare.ruleWidthPt).toBe(0.5);
-    // An unlisted 20pt story and a missing story change nothing.
+    // An unlisted 20pt story and a missing story change nothing, nor does
+    // the line rule of Normal.
     expect(bands(render(control({ kind, markHalfPoints: 40 })))[0]).toEqual(bare);
+    const exact = '<w:spacing w:line="400" w:lineRule="exact"/>';
+    const separatorParagraph = `<w:p><w:pPr>${exact}</w:pPr><w:r><w:separator/></w:r></w:p>`;
+    expect(bands(render(control({ kind, separatorParagraph })))[0]).toEqual(bare);
+    expect(bands(render(control({ kind, normalPPr: exact })))[0]).toEqual(bare);
+    expect(bands(render(control({ kind, separatorParagraph, listed: true })))[0]!.heightPt).toBeCloseTo(20, 5);
+    expect(bands(render(control({ kind, normalPPr: exact, listed: true })))[0]!.heightPt).toBeCloseTo(20, 5);
     expect(bands(render(control({ kind, noSeparatorStories: true })))[0]).toEqual(bare);
     // A listed 20pt story sizes the band, the rule drop and thickness.
     const listed = bands(render(control({ kind, listed: true, markHalfPoints: 40 })))[0]!;
