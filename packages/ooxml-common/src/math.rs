@@ -329,11 +329,7 @@ impl MathSettings {
     /// operator without `m:limLoc`. Empty is the renderer's default, beside an
     /// integral and over and under the others.
     fn default_limits(self, op: &str) -> &'static str {
-        let integral = op
-            .chars()
-            .next()
-            .is_some_and(|c| matches!(c, '\u{222B}'..='\u{2233}' | '\u{2A0C}'..='\u{2A17}'));
-        match integral {
+        match is_integral(op) {
             true if self.integral_limits_over => "undOvr",
             false if self.nary_limits_beside => "subSup",
             _ => "",
@@ -582,9 +578,14 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 let op = pr
                     .and_then(|p| mval(p, "chr"))
                     .unwrap_or_else(|| "\u{222B}".to_string()); // default ∫
-                let lim_loc = pr
-                    .and_then(|p| mval(p, "limLoc"))
-                    .unwrap_or_else(|| context.settings.default_limits(&op).to_string());
+                                                                // Word and PowerPoint keep the limits of an integral in a line of
+                                                                // text beside it, whatever m:limLoc says (Windows PDFs).
+                let lim_loc = if is_integral(&op) && !context.settings.display {
+                    "subSup".to_string()
+                } else {
+                    pr.and_then(|p| mval(p, "limLoc"))
+                        .unwrap_or_else(|| context.settings.default_limits(&op).to_string())
+                };
                 out.push(MathNode::Nary {
                     op,
                     lim_loc,
@@ -819,6 +820,12 @@ fn symbol(text: &str) -> MathNode {
         line_break: None,
         look: MathLook::default(),
     }
+}
+
+fn is_integral(op: &str) -> bool {
+    op.chars()
+        .next()
+        .is_some_and(|c| matches!(c, '\u{222B}'..='\u{2233}' | '\u{2A0C}'..='\u{2A17}'))
 }
 
 /// Unicode arrow blocks: Arrows, Supplemental Arrows-A and -B.
@@ -1365,20 +1372,25 @@ mod tests {
                 run("x")
             )
         };
-        let limits = |chr, lim_loc, pr| {
-            let json = with_settings(&nary(chr, lim_loc), pr, true);
+        let limits_in = |display, chr, lim_loc, pr| {
+            let json = with_settings(&nary(chr, lim_loc), pr, display);
             // An empty value stays off the wire.
             json.split(r#""limLoc":""#)
                 .nth(1)
                 .map(|rest| rest.split('"').next().unwrap().to_string())
                 .unwrap_or_default()
         };
+        let limits = |chr, lim_loc, pr| limits_in(true, chr, lim_loc, pr);
         let swapped = r#"<m:intLim m:val="undOvr"/><m:naryLim m:val="subSup"/>"#;
         assert_eq!([limits("∑", "", ""), limits("∮", "", "")], ["", ""]);
         assert_eq!(limits("∑", "", swapped), "subSup");
         assert_eq!(limits("∮", "", swapped), "undOvr");
         let authored = r#"<m:limLoc m:val="undOvr"/>"#;
         assert_eq!(limits("∑", authored, swapped), "undOvr");
+        assert_eq!(limits("∫", authored, ""), "undOvr");
+        // In a line of text an integral has them beside it.
+        assert_eq!(limits_in(false, "∫", authored, swapped), "subSup");
+        assert_eq!(limits_in(false, "∑", authored, ""), "undOvr");
     }
 
     #[test]
