@@ -720,6 +720,27 @@ fn a_gutter_does_not_widen_the_page_margin() {
     assert!((document.section.margin_left - 25.0 * 72.0 / 25.4).abs() < 1e-6);
 }
 
+/// A page break before a table starts a page, except where the table is the
+/// document's first block.
+#[test]
+fn a_break_before_the_first_table_starts_no_page() {
+    let automatic = r##"<style:style style:name="T" style:family="table"><style:table-properties fo:break-before="page"/></style:style>"##;
+    let table = r##"<table:table table:style-name="T"><table:table-column/><table:table-row><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>"##;
+    let breaks = |body: &str| {
+        read_fixture(Fixture {
+            automatic,
+            body,
+            ..Fixture::default()
+        })
+        .body
+        .iter()
+        .filter(|element| matches!(element, BodyElement::PageBreak { .. }))
+        .count()
+    };
+    assert_eq!(breaks(&format!("{table}<text:p>a</text:p>")), 0);
+    assert_eq!(breaks(&format!("<text:p>a</text:p>{table}")), 1);
+}
+
 #[test]
 fn maps_line_heights_borders_and_padding() {
     let automatic = r##"<style:style style:name="F" style:family="paragraph"><style:paragraph-properties fo:line-height="20pt"/></style:style><style:style style:name="L" style:family="paragraph"><style:paragraph-properties style:line-height-at-least="30pt"/></style:style><style:style style:name="P" style:family="paragraph"><style:paragraph-properties fo:line-height="150%" fo:margin-left="10pt" fo:border="1pt solid #ff0000" fo:padding="2pt"/></style:style><style:style style:name="Q" style:family="paragraph"><style:paragraph-properties fo:padding-left="5pt"/></style:style>"##;
