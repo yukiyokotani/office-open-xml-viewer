@@ -32,7 +32,7 @@ import {
   cachedTintedMathRaster, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexRgb,
   hexToRgba, drawEaVertRun, eaVertRunAdvance,
   applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent,
-  lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader,
+  lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, getPresetTextRect,
   drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd,
   type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg,
 } from '@silurus/ooxml-core';
@@ -3667,7 +3667,23 @@ function drawShape(
   }
   // Shape text body (ECMA-376 §20.5.2.34 `<xdr:txBody>`). Drawn after
   // fill/stroke so it sits on top of the shape's background.
-  if (!hitStroke && shape.text) {
+  // A box whose insets leave no room (squashed by hidden rows or columns, or by
+  // hand) shows no text. Excel writes `vertOverflow="clip" horzOverflow="clip"`
+  // (§20.1.10.84, §20.1.10.69) on the shapes it makes; the model does not carry
+  // them, and spilling the text would cover the cells around the box.
+  const room = shape.text ? drawingMlTextRect(sw, sh, shape.text, cs / EMU_PER_PX) : null;
+  if (!hitStroke && shape.text && room && room.width > 0 && room.height > 0) {
+    // The preset's own text rectangle (§20.1.9.22 `rect`) holds the text, the
+    // insets within it (Excel's PDFs of preset shapes).
+    const [left, top, right, bottom] = (shape.geom.type === 'preset'
+      && getPresetTextRect(shape.geom.name, sw, sh, shape.geom.adj)) || [0, 0, sw, sh];
+    const drawText = (mirrored: boolean) => {
+      const tw = Math.max(0, right - left);
+      ctx.save();
+      ctx.translate(mirrored ? sw - right : left, top);
+      drawShapeText(ctx, shape.text!, tw, Math.max(0, bottom - top), cs, cjkFallback);
+      ctx.restore();
+    };
     if (shape.flipH || shape.flipV) {
       // ECMA-376 §20.1.7.6 flips the geometry; it says nothing of the text.
       // Excel never mirrors a text body: flipH leaves it as unflipped, and
@@ -3686,10 +3702,13 @@ function drawShape(
       ctx.scale(shape.flipH ? -1 : 1, shape.flipV ? -1 : 1);
       if (shape.flipV) ctx.rotate(Math.PI);
       ctx.translate(-sw / 2, -sh / 2);
-      drawShapeText(ctx, shape.text, sw, sh, cs, cjkFallback);
+      // The rectangle flips with the outline (§20.1.7.6). In this turned frame
+      // its height is where flipV put it, and its side is mirrored when just
+      // one of the flips applies.
+      drawText(shape.flipH !== shape.flipV);
       ctx.restore();
     } else {
-      drawShapeText(ctx, shape.text, sw, sh, cs, cjkFallback);
+      drawText(false);
     }
   }
   ctx.restore();
@@ -3950,11 +3969,6 @@ export function drawShapeText(
   }, cs / EMU_PER_PX);
   const padLeft = rect.left;
   const innerW = rect.width;
-  // Insets that leave no room (a box squashed by hidden rows or columns, or by
-  // hand) show no text. Excel writes `vertOverflow="clip" horzOverflow="clip"`
-  // (§20.1.10.84, §20.1.10.69) on the shapes it makes; the model does not carry
-  // them, and spilling the text would cover the cells around the box.
-  if (innerW <= 0 || rect.height <= 0) return;
 
   // Font string + px size for a text run (math runs have no run-level font).
   /** The CSS family list of a run: its face with the fallbacks for the
@@ -3974,6 +3988,7 @@ export function drawShapeText(
   txt = symbolPaintShapeText(ctx, txt, (run) => textFont(run).font);
 
   if (txt.vert === 'wordArtVert' || txt.vert === 'wordArtVertRtl') {
+    if (innerW <= 0 || rect.height <= 0) return;
     // ECMA-376 §21.1.2.1.3: scale each run's original font size before
     // measuring its stacked cell. An omitted scale means 100%.
     const fontScale = txt.autoFit === 'norm' ? txt.fontScale ?? 1 : 1;
