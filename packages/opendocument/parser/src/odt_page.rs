@@ -1026,7 +1026,7 @@ impl<'a> Reader<'a> {
                     node,
                     width,
                     Rc::from(Vec::new()),
-                    kind == "header" && reader.settings.header_end_margin,
+                    reader.settings.header_end_margin,
                 );
                 reader.scope = saved_scope;
                 let mut body = story?;

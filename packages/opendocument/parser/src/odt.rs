@@ -706,7 +706,7 @@ impl<'a> Reader<'a> {
     /// [`Self::contained_story`] for a story whose paragraphs continue
     /// their property search in `container` (a table cell's or a drawing
     /// shape's styles, §16.2). `end_margin` keeps the last paragraph's bottom
-    /// margin, which LibreOffice drops in frames, footers and notes.
+    /// margin, which LibreOffice drops in frames and notes.
     fn contained_story_in(
         &mut self,
         node: roxmltree::Node<'a, 'a>,

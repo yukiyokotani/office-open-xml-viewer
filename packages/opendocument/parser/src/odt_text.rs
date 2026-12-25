@@ -53,7 +53,7 @@ pub(super) struct LayoutFlags {
     /// means false and a missing set true.
     pub no_cell_end_margin: bool,
     /// HeaderSpacingBelowLastPara (set on documents imported from Word): the
-    /// bottom margin of a header's last paragraph is part of the header.
+    /// bottom margin of the last paragraph of a header or footer is part of it.
     pub header_end_margin: bool,
 }
 

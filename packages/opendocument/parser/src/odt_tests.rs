@@ -683,14 +683,14 @@ fn the_larger_of_two_margins_applies_without_add_para_table_spacing() {
     assert_eq!(read(None), sum);
 }
 
-/// The bottom margin of a cell's or a header's last paragraph takes space
-/// only where the settings say so; a document without settings keeps the
-/// cell's and drops the header's (LibreOffice's PDFs of each case).
+/// The bottom margin of the last paragraph of a cell, a header or a footer
+/// takes space only where the settings say so; a document without settings
+/// keeps the cell's and drops the others' (LibreOffice's PDFs of each case).
 #[test]
 fn the_last_margin_of_a_cell_and_a_header_follow_their_settings() {
     let styles = r##"<style:style style:name="A" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="10pt"/></style:style>"##;
     let body = r##"<table:table><table:table-column/><table:table-row><table:table-cell><text:p text:style-name="A">a</text:p><text:list><text:list-item><text:p text:style-name="A">b</text:p></text:list-item></text:list></table:table-cell></table:table-row></table:table>"##;
-    let master = r##"<style:header><text:p text:style-name="A">h</text:p></style:header>"##;
+    let master = r##"<style:header><text:p text:style-name="A">h</text:p></style:header><style:footer><text:p text:style-name="A">f</text:p></style:footer>"##;
     let read = |items: Option<&str>| {
         let settings = items.map(|items| {
             let items: String = items
@@ -721,8 +721,11 @@ fn the_last_margin_of_a_cell_and_a_header_follow_their_settings() {
                 _ => None,
             })
             .collect();
-        let header = document.headers.default.as_ref().unwrap();
-        (cell, paragraphs(&header.body)[0].space_after)
+        let end = |region: &HeadersFooters| {
+            paragraphs(&region.default.as_ref().unwrap().body)[0].space_after
+        };
+        assert_eq!(end(&document.headers), end(&document.footers));
+        (cell, end(&document.headers))
     };
     assert_eq!(read(None), (vec![0.0, 10.0], 0.0));
     assert_eq!(read(Some("")), (vec![0.0, 0.0], 0.0));
