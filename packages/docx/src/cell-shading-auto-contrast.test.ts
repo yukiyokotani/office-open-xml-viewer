@@ -188,6 +188,20 @@ describe('auto text color folds in table-cell shading (§17.3.2.6)', () => {
     expect(g?.style).toBe('#FF0000');
   });
 
+  // Word's PDF: black from a luma of 60 on. The shared picker (128), which
+  // run shading keeps, would paint all but the last of these white.
+  it.each([
+    ['3B3B3B', '#FFFFFF', '#FFFFFF'], ['3C3C3C', '#000000', '#FFFFFF'],
+    ['C00000', '#FFFFFF', '#FFFFFF'], ['0070C0', '#000000', '#FFFFFF'],
+    ['008000', '#000000', '#FFFFFF'], ['C0C0C0', '#000000', '#000000'],
+  ])('changes automatic text at a luma of 60 on cell and paragraph shading (%s)', async (fill, onShading, onRun) => {
+    const glyphs = await renderGlyphs([
+      cell([cellPara(textRun('C'))], fill), cell([cellPara(textRun('P'), fill)], null),
+      cell([cellPara(textRun('R', { background: fill }))], null),
+    ]);
+    expect(glyphs.map((x) => [x.text, x.style])).toEqual([['C', onShading], ['P', onShading], ['R', onRun]]);
+  });
+
   it('prefers RUN shading over cell shading for the auto contrast (run fill wins)', async () => {
     // A run-level light `<w:shd>` inside a dark cell: the background immediately
     // behind the glyphs is the RUN fill, so auto contrasts against THAT (stays
