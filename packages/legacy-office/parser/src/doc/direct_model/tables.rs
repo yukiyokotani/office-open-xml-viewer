@@ -646,13 +646,20 @@ fn centered_acquired_geometry(plan: &LogicalTable<Blocks>) -> bool {
 /// first row less the left margin of that row's first cell (see
 /// [`PreferredIndent`]). P is the indent of the table, not of the row: a row
 /// with a width before ([MS-DOC] 2.6.3 sprmTWidthBefore) starts that much
-/// further right, the first row too. Every other table keeps its acquired
-/// origin.
+/// further right, the first row too. Rows of different indents give the table
+/// no single one, so it keeps its acquired origin, which holds the edge of
+/// each row; so does every other table.
 fn leading_table_edge(plan: &LogicalTable<Blocks>, leading: bool) -> i32 {
     let row = &plan.rows[0];
     match (row.source.preferred_indent, row.cells.first()) {
         (Some(PreferredIndent::Dxa(indent)), Some(cell))
-            if leading && plan.depth == 1 && !row.source.bidi =>
+            if leading
+                && plan.depth == 1
+                && !row.source.bidi
+                && plan
+                    .rows
+                    .iter()
+                    .all(|other| other.source.preferred_indent == row.source.preferred_indent) =>
         {
             let margin = cell.source.margins[1].unwrap_or(row.source.margins[1]);
             i32::from(indent) - i32::from(margin)
@@ -950,6 +957,20 @@ mod tests {
         assert_eq!(
             indent(&|end| end.row.cells[0].margins[1] = Some(20), 1),
             180.0
+        );
+        // Rows of different indents keep the origin that holds their edges.
+        assert_eq!(
+            indent(
+                &|end| {
+                    end.row.preferred_indent = Some(PreferredIndent::Dxa(if end.row.left == 100 {
+                        208
+                    } else {
+                        148
+                    }))
+                },
+                1
+            ),
+            40.0
         );
         // Without an absolute preference, centered, RTL and nested tables
         // keep the acquired origin.
