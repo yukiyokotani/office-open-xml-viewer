@@ -376,6 +376,8 @@ export interface ProducerDocumentSettings {
   readonly __libreOfficeMsWordGridMetrics?: boolean;
   /** With `__libreOfficeLineBoxes`: AddExternalLeading off (no line gap). */
   readonly __libreOfficeNoExternalLeading?: boolean;
+  /** Part 4 §14.8.3.29 `w:noLeading` (WORD_NO_LEADING_LINE). */
+  readonly __noLeading?: boolean;
   /** A cantSplit row no band holds keeps the band-end clip, and header rows
    *  repeat wherever they fit, those of nested tables included, without
    *  word-over-page-cant-split-clip, word-repeated-header-row-admission,

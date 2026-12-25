@@ -369,6 +369,20 @@ export const WORD_SPACE_LINE_HEIGHT = defineCompatibilityRule({
   description: 'A run of spaces (U+0020, U+2002, U+3000) adds nothing to the height of a line, whatever its size, its face, its w:position and its place in the line; a no-break space counts as a letter. A line that holds nothing else has the height of the character that ends it, the paragraph mark or a manual break. Windows Word controls of 10pt Arial, modes 14 and 15 with equal results, off the grid and on an 18pt lines grid: spaces of 16pt, in Segoe UI Symbol or MS Mincho, at the start, in the middle and at the end of a line and at the end of the paragraph leave lines of 11.5pt, where a no-break space of 16pt takes 17.2pt; beside text raised or lowered by 6pt an unmoved space or tab adds nothing, at 1.15 spacing too, where a letter makes the line 2.1 to 6pt higher. Paragraphs of a 16pt space alone, alone with an 8pt space or a tab, or raised by 6pt take the 11.5pt of their 10pt mark, those of an 8pt space the 18.4pt of a 16pt mark, and a 16pt space before a 10pt break takes 11.5pt. In a vertical section the same spaces add nothing across the line, and text raised between unmoved spaces stays on the axis as if all of it were raised. 12pt Times New Roman words with U+3000 in MS Mincho between them stay 13.8pt apart, where a line of MS Mincho text is 15.6pt (blk-0898-u3000 and justify-1934 sets; compatibility modes unset, 11, 12, 14 and 15 agree). The same documents without compatibilityMode, with 11 and 12, and two of them saved as DOC put every line in the same place. Beside a 5pt inline picture, before or after it, with text on the line or without, a 16pt space adds nothing either (9 orders in each mode); only a space before a picture with no text makes 18.4pt before mode 15, which is not reproduced. Library scope: a line of spaces that a wrap ends keeps the line of the space, which was not measured. LibreOffice line boxes keep the portion\'s own box (LIBREOFFICE_FONT_LINE_BOX).',
 });
 
+/** ECMA-376 Part 4 §14.8.3.29 `w:noLeading` leaves out "the additional
+ * leading" of a line and does not say where it comes from. */
+export const WORD_NO_LEADING_LINE = defineCompatibilityRule({
+  id: 'word-no-leading-line',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'no-leading',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'The leading that w:noLeading leaves out is the hhea line gap of the face: its line is the hhea ascender plus descender, in every line rule, in table cells and on a line grid. Windows Word controls, 10.5 pt, single, 1.5 and at-least spacing: Times New Roman lines go from 12.05 to 11.65 pt and Arial from 12.08 to 11.76 (18.1 to 17.45 and 17.6 at 1.5), while Cambria, whose gap is 0, and the Far East faces MS Mincho, Yu Mincho and Meiryo (1.3 x usWin) keep their lines, as does a line that mixes them. On an 18 pt grid the cells stay and the baseline of a Times New Roman line, centred in its cell, rises by half the gap. Modes 11, 12 and 14, a document without the mode setting, and a Word 97-2003 file saved from the mode 11 control are equal; mode 15 ignores the element.',
+});
+
 export const LIBREOFFICE_FONT_LINE_BOX = defineCompatibilityRule({
   id: 'libreoffice-font-line-box',
   evidence: {

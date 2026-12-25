@@ -1,4 +1,5 @@
 import { recordFinalViewUsages } from './document-content.js';
+import { buildDocxCompatProfile } from './layout/compat-profile.js';
 import { attachFinalViewSource, type FinalViewPlaces, type FinalViewRunPlace } from './layout/final-view-source.js';
 import type { DocParagraph, DocRun, DocxDocumentModel, HeadersFooters } from './types.js';
 import { docxRenderedFontFamilies } from './document-content.js';
@@ -770,7 +771,8 @@ function buildLayoutSourceModelAdapter(
     ...(producerDocumentSettings(privateDocument).__plainFontLineBoxes === true ? { plainLineBoxes: true } : {}),
     ...(producerDocumentSettings(privateDocument).__libreOfficeLineBoxes === true ? { libreOfficeLineBoxes: true } : {}),
     ...(producerDocumentSettings(privateDocument).__libreOfficeMsWordGridMetrics === true ? { libreOfficeMsWordGridMetrics: true } : {}),
-    ...(producerDocumentSettings(privateDocument).__libreOfficeNoExternalLeading === true ? { libreOfficeNoExternalLeading: true } : {}),
+    ...(producerDocumentSettings(privateDocument).__libreOfficeNoExternalLeading === true
+      || buildDocxCompatProfile(producerDocumentSettings(privateDocument)).leavesOutLineGap ? { noExternalLeading: true } : {}),
   };
 
   // Acquire while parser sidecars are still attached. On the builder-owned
