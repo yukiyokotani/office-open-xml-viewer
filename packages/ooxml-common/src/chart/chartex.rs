@@ -1635,6 +1635,12 @@ fn parse_chartex_impl(
             .or_else(|| chartex_cached_number_format(primary_data, &["val"]));
     }
 
+    // Without `cx:numFmt` the value axis shows the format of its cells, as a
+    // classic chart does; bin counts and cumulative shares are not cell values.
+    let source_axis_format = source_number_format
+        .clone()
+        .filter(|_| chartex_histogram_binning.is_none() && chart_type != "paretoLine");
+
     let series_name_for = |node: Node, references: &mut dyn ChartReferenceResolver| {
         node.descendants()
             .find(|child_node| child_node.is_element() && child_node.tag_name().name() == "txData")
@@ -2166,7 +2172,8 @@ fn parse_chartex_impl(
                     (attr(&units, "unit").as_deref() == Some("percentage"))
                         .then_some("0%".to_string())
                 })
-        });
+        })
+        .or(source_axis_format);
     let legend = root
         .descendants()
         .find(|node| node.is_element() && node.tag_name().name() == "legend");
