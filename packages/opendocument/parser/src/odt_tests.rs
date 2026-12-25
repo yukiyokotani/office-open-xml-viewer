@@ -709,6 +709,17 @@ fn contextual_spacing_on_one_paragraph_drops_its_own_margin() {
     assert_eq!(read(true), [12.0, 15.0, 0.0, 12.0]);
 }
 
+/// `loext:margin-gutter` is part of `fo:margin-left` already.
+#[test]
+fn a_gutter_does_not_widen_the_page_margin() {
+    let document = read_fixture(Fixture {
+        page: r##" loext:margin-gutter="10mm""##,
+        body: "<text:p>x</text:p>",
+        ..Fixture::default()
+    });
+    assert!((document.section.margin_left - 25.0 * 72.0 / 25.4).abs() < 1e-6);
+}
+
 #[test]
 fn maps_line_heights_borders_and_padding() {
     let automatic = r##"<style:style style:name="F" style:family="paragraph"><style:paragraph-properties fo:line-height="20pt"/></style:style><style:style style:name="L" style:family="paragraph"><style:paragraph-properties style:line-height-at-least="30pt"/></style:style><style:style style:name="P" style:family="paragraph"><style:paragraph-properties fo:line-height="150%" fo:margin-left="10pt" fo:border="1pt solid #ff0000" fo:padding="2pt"/></style:style><style:style style:name="Q" style:family="paragraph"><style:paragraph-properties fo:padding-left="5pt"/></style:style>"##;

@@ -458,10 +458,9 @@ fn resolve_layout(authored: &Authored<'_, '_>) -> Result<Layout, String> {
             *slot = value.max(0.0);
         }
     }
-    // A gutter (LibreOffice `loext:margin-gutter`) widens the left margin.
-    if let Some(gutter) = get(NS_LOEXT, "margin-gutter").filter(|g| *g > 0.0) {
-        section.margin_left += gutter;
-    }
+    // LibreOffice's `loext:margin-gutter` is already part of the margins: its
+    // text starts at `fo:margin-left`, on mirrored pages and with the
+    // GutterAtTop setting too.
     // §20.183 page border and §20.217 padding: the text sits inside both.
     let border = |side: &str| {
         // (Shorthands are written out as sides when the layers merge.)

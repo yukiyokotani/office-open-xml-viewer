@@ -120,7 +120,7 @@ with an "... is unsupported for this source" error.
   and position mode, bullets, pictures as bullets and LibreOffice's number
   formats (Roman, letters, circled numbers, Asian counting systems, other
   alphabets and digit sets, ordinals and words).
-- Pages: page sizes, margins, gutters, borders and padding, page number
+- Pages: page sizes, margins, borders and padding, page number
   formats and restarts, page columns with separators, layout grids,
   vertical writing, left/right page usage, several page styles in one
   document (each change starts a DOCX section), first-page styles,
