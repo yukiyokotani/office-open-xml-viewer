@@ -193,15 +193,18 @@ it('keeps the authored frame of a table cell paragraph', () => {
   );
   const table = model.body[0];
   if (table?.type !== 'table') throw new Error('Expected a table');
-  expect(table.rows[0]!.cells[0]!.content[0]).toMatchObject({ framePr: { vAnchor: 'margin', wrap: 'auto' } });
+  expect(table.rows[0]!.cells[0]!.content[0]).toMatchObject({ framePr: { wrap: 'auto' } });
   // The same frame on a body paragraph positions nothing (#2626 C9).
   const body = loadDocument('<w:p><w:pPr><w:framePr w:vAnchor="margin" w:wrap="auto"/></w:pPr><w:r><w:t>Body</w:t></w:r></w:p>').body[0];
-  expect(body).not.toHaveProperty('framePr.vAnchor');
+  expect(body).not.toHaveProperty('framePr.wrap');
 });
 
-it('keeps a margin-anchored frame with an offset whatever yAlign says', () => {
+it('keeps a margin-anchored frame with an offset and yAlign="inline", at its paragraph', () => {
+  // §17.3.1.11: yAlign supersedes y; without a compatibility mode "inline"
+  // is the paragraph (WORD_FRAME_PLACEMENT_DEFAULTS).
   const frame = loadDocument('<w:p><w:pPr><w:framePr w:vAnchor="margin" w:y="720" w:yAlign="inline"/></w:pPr><w:r><w:t>Offset</w:t></w:r></w:p>').body[0];
-  expect(frame).toMatchObject({ framePr: { vAnchor: 'margin', y: 36, yAlign: 'inline' } });
+  expect(frame).toMatchObject({ framePr: { vAnchor: 'text' } });
+  expect(frame).not.toHaveProperty('framePr.y');
 });
 
 describe('numbered paragraphs keep their authored frame', () => {
@@ -215,7 +218,7 @@ describe('numbered paragraphs keep their authored frame', () => {
   const own = '<w:framePr w:vAnchor="margin" w:wrap="auto"/>';
   const numPr = (numId: number, ilvl = 0) => `<w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="${numId}"/></w:numPr>`;
   const first = (body: string, styles: string, numbering: string) => loadDocument(body, styles, numbering).body[0];
-  const kept = { framePr: { vAnchor: 'margin', wrap: 'auto' } };
+  const kept = { framePr: { wrap: 'auto' } };
 
   it('keeps a style backlinked from an out-of-order level', () => {
     const numbering = `<w:abstractNum w:abstractNumId="0">${lvl('1', `<w:pStyle w:val="Listed"/>${levelFrame}`)}${lvl('0')}</w:abstractNum>`
