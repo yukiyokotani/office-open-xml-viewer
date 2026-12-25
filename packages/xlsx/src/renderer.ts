@@ -5045,7 +5045,8 @@ function renderBorder(
       // floored-thirds band has a +0.5-device centring bias and no corner
       // handling, which measured ~0.3% further from the Excel references
       // (sample-11) when trialled. These are different conventions, not
-      // duplicated math — keep the Excel-faithful stroke model.
+      // duplicated math — keep the Excel-faithful stroke model. The rails
+      // snap to device pixels like the single lines (crispOffset).
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       ctx.setLineDash([]);
@@ -5058,11 +5059,11 @@ function renderBorder(
         // perpendicular inner lines meet exactly at the inner corner. In the
         // two-pass order each side draws its own double fully (no fill erases
         // it), so no inherited-redraw "swap" is needed.
-        const outerY = isTop ? y - off : y + h + off;
-        const innerY = isTop ? y + off : y + h - off;
+        const outerY = (isTop ? y - off : y + h + off) + crispOffset(y1, 1, dpr);
+        const innerY = (isTop ? y + off : y + h - off) + crispOffset(y1, 1, dpr);
         const rails = doubleBorderRailEndpoints(
-          x,
-          x + w,
+          x + crispOffset(x, 1, dpr),
+          x + w + crispOffset(x + w, 1, dpr),
           !!border.left?.style && border.left.style !== 'none',
           !!border.right?.style && border.right.style !== 'none',
           off,
@@ -5071,11 +5072,11 @@ function renderBorder(
         ctx.moveTo(rails.innerStart, innerY); ctx.lineTo(rails.innerEnd, innerY);
       } else {
         const isLeft = x1 === x;
-        const outerX = isLeft ? x - off : x + w + off;
-        const innerX = isLeft ? x + off : x + w - off;
+        const outerX = (isLeft ? x - off : x + w + off) + crispOffset(x1, 1, dpr);
+        const innerX = (isLeft ? x + off : x + w - off) + crispOffset(x1, 1, dpr);
         const rails = doubleBorderRailEndpoints(
-          y,
-          y + h,
+          y + crispOffset(y, 1, dpr),
+          y + h + crispOffset(y + h, 1, dpr),
           !!border.top?.style && border.top.style !== 'none',
           !!border.bottom?.style && border.bottom.style !== 'none',
           off,
