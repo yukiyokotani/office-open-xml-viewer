@@ -1022,7 +1022,12 @@ impl<'a> Reader<'a> {
                          node: roxmltree::Node<'a, 'a>|
              -> Result<HeaderFooter, String> {
                 let saved_scope = std::mem::replace(&mut reader.scope, Scope::Styles);
-                let story = reader.contained_story(node, width);
+                let story = reader.contained_story_in(
+                    node,
+                    width,
+                    Rc::from(Vec::new()),
+                    kind == "header" && reader.settings.header_end_margin,
+                );
                 reader.scope = saved_scope;
                 let mut body = story?;
                 for element in &mut body {

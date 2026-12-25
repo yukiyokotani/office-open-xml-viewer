@@ -48,6 +48,13 @@ pub(super) struct LayoutFlags {
     /// from Word): of two adjacent vertical margins the larger applies. When
     /// it is true, or the item or the whole set is missing, they add.
     pub larger_margin: bool,
+    /// AddParaSpacingToTableCells false: the bottom margin of a cell's last
+    /// paragraph takes no space. As with the external leading, a missing item
+    /// means false and a missing set true.
+    pub no_cell_end_margin: bool,
+    /// HeaderSpacingBelowLastPara (set on documents imported from Word): the
+    /// bottom margin of a header's last paragraph is part of the header.
+    pub header_end_margin: bool,
 }
 
 pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags, String> {
@@ -66,6 +73,7 @@ pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags
         return Ok(flags);
     };
     let mut external_leading = false;
+    let mut cell_end_margin = false;
     for item in set
         .kids()
         .filter(|n| xml::is(*n, xml::NS_CONFIG, "config-item"))
@@ -80,10 +88,13 @@ pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags
             Some("MsWordCompGridMetrics") => flags.word_grid_metrics = value,
             Some("AddExternalLeading") => external_leading = value,
             Some("AddParaTableSpacing") => flags.larger_margin = !value,
+            Some("AddParaSpacingToTableCells") => cell_end_margin = value,
+            Some("HeaderSpacingBelowLastPara") => flags.header_end_margin = value,
             _ => {}
         }
     }
     flags.no_external_leading = !external_leading;
+    flags.no_cell_end_margin = !cell_end_margin;
     Ok(flags)
 }
 

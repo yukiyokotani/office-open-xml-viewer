@@ -106,8 +106,9 @@ with an "... is unsupported for this source" error.
   kerning, emphasis marks, two lines in one, rotated characters, character
   borders and languages.
 - Paragraph properties: indents including automatic first-line indents,
-  spacing (adjacent margins add, or the larger one applies where the
-  document settings say so, as in LibreOffice), contextual spacing,
+  spacing (whether adjacent margins add or the larger one applies, and
+  whether a cell or a header keeps its last bottom margin, follow the
+  document settings, as in LibreOffice), contextual spacing,
   alignment (start/end follow the writing direction; a justified last
   line), proportional, fixed, minimum and leading line heights, borders
   and padding, backgrounds and area fills, tab stops and leaders,
@@ -201,6 +202,10 @@ The DOCX layout draws some features differently from LibreOffice:
   four fifths of the way down the line; a minimum line's extra space above
   the text) applies only on horizontal pages, to paragraphs that do not snap
   to a layout grid;
+- a line that holds only automatic superscripts or subscripts is as high as
+  their reduced size needs, where LibreOffice keeps the full font size;
+- a proportional height above 100% also counts on the last line of a cell
+  where the settings leave it out (AddParaLineSpacingToTableCells);
 - leading line spacing (`style:line-spacing`) is approximated as a
   proportional height, with the extra space below the text where
   LibreOffice puts it above;

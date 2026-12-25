@@ -710,7 +710,12 @@ impl<'a> Reader<'a> {
         };
         // The cell's content in its own story.
         let inner = (width - margins[1] - margins[3]).max(1.0);
-        let elements = self.contained_story_in(node, inner, container.into())?;
+        let elements = self.contained_story_in(
+            node,
+            inner,
+            container.into(),
+            !self.settings.no_cell_end_margin,
+        )?;
         let mut content = self.finish_cell(elements);
         for element in &mut content {
             if let CellElement::Paragraph(paragraph) = element {

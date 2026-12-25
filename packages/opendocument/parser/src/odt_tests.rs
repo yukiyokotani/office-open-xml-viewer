@@ -683,6 +683,59 @@ fn the_larger_of_two_margins_applies_without_add_para_table_spacing() {
     assert_eq!(read(None), sum);
 }
 
+/// The bottom margin of a cell's or a header's last paragraph takes space
+/// only where the settings say so; a document without settings keeps the
+/// cell's and drops the header's (LibreOffice's PDFs of each case).
+#[test]
+fn the_last_margin_of_a_cell_and_a_header_follow_their_settings() {
+    let styles = r##"<style:style style:name="A" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="10pt"/></style:style>"##;
+    let body = r##"<table:table><table:table-column/><table:table-row><table:table-cell><text:p text:style-name="A">a</text:p><text:list><text:list-item><text:p text:style-name="A">b</text:p></text:list-item></text:list></table:table-cell></table:table-row></table:table>"##;
+    let master = r##"<style:header><text:p text:style-name="A">h</text:p></style:header>"##;
+    let read = |items: Option<&str>| {
+        let settings = items.map(|items| {
+            let items: String = items
+                .split_whitespace()
+                .map(|name| format!(r##"<config:config-item config:name="{name}" config:type="boolean">true</config:config-item>"##))
+                .collect();
+            format!(r##"<office:document-settings {NS} xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><office:settings><config:config-item-set config:name="ooo:configuration-settings">{items}</config:config-item-set></office:settings></office:document-settings>"##)
+        });
+        let files: Vec<(&str, &[u8])> = settings
+            .iter()
+            .map(|text| ("settings.xml", text.as_bytes()))
+            .collect();
+        let document = read_fixture(Fixture {
+            styles,
+            master,
+            body,
+            files: &files,
+            ..Fixture::default()
+        });
+        let Some(BodyElement::Table(table)) = document.body.first() else {
+            panic!("a table");
+        };
+        let cell: Vec<f64> = table.rows[0].cells[0]
+            .content
+            .iter()
+            .filter_map(|element| match element {
+                CellElement::Paragraph(p) => Some(p.space_after),
+                _ => None,
+            })
+            .collect();
+        let header = document.headers.default.as_ref().unwrap();
+        (cell, paragraphs(&header.body)[0].space_after)
+    };
+    assert_eq!(read(None), (vec![0.0, 10.0], 0.0));
+    assert_eq!(read(Some("")), (vec![0.0, 0.0], 0.0));
+    assert_eq!(
+        read(Some("AddParaSpacingToTableCells")),
+        (vec![0.0, 10.0], 0.0)
+    );
+    assert_eq!(
+        read(Some("HeaderSpacingBelowLastPara")),
+        (vec![0.0, 0.0], 10.0)
+    );
+}
+
 /// Contextual spacing on one of two paragraphs of a style: the first alone
 /// drops its bottom margin; the second alone its top margin, where the
 /// larger margin applies (LibreOffice's PDFs of both settings).
