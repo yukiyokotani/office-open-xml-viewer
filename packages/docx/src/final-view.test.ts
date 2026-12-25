@@ -388,9 +388,65 @@ describe('final view of deleted paragraph marks and rows', () => {
     expect(tab.runs.filter((item) => item.inlineContent).map((item) => item.sourceRunIndex)).toEqual([undefined]);
   });
 
-  it('looks each paragraph up once, however many are joined', async () => {
+  it('locates the text after a tab of a joined run', async () => {
+    const words = (text: string) => `<w:t>${text}</w:t>`;
+    const tab = '<w:tab/>';
+    const hyphen = '<w:noBreakHyphen/>';
+    for (const [first, next] of [
+      [words('Item') + tab, hyphen + words('Next')],
+      [tab, hyphen + words('Next')],
+      [tab + words('Item') + tab + tab, hyphen + tab + words('Next')],
+      [hyphen + words('Item') + tab, hyphen + words('Next') + tab + words('Next')],
+    ] as const) {
+      const { runs } = await placesOf(p(`<w:r>${first}</w:r>`, MARK) + p(`<w:r>${next}</w:r>`));
+      const placesOfText = (text: string) => runs.filter((item) => item.text.includes(text)).map(({ source: at }) => at!.path[0]);
+      expect(new Set([...placesOfText('Item'), 0])).toEqual(new Set([0]));
+      expect(new Set(placesOfText('Next'))).toEqual(new Set([1]));
+      const tabs = (xml: string) => xml.split(tab).length - 1;
+      expect(runs.filter(({ inlineContent }) => inlineContent === 'tab').map(({ source: at }) => at!.path[0]))
+        .toEqual([...Array(tabs(first)).fill(0), ...Array(tabs(next)).fill(1)]);
+    }
+  });
+
+  it('opens with a marker between the blocks of a text box', async () => {
+    const box = (content: string) => `<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="1900000" cy="900000"/><wp:docPr id="1" name="b"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1900000" cy="900000"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>${content}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+    const cell = (content: string) => `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>${content}</w:tc></w:tr></w:tbl>`;
+    const joined = p(run('a'), MARK) + p(run('b'));
+    const markers = ['bookmarkStart w:id="9" w:name="n"', 'bookmarkEnd w:id="9"', 'commentRangeStart w:id="8"',
+      'proofErr w:type="spellStart"', 'moveFromRangeEnd w:id="4"', 'moveToRangeEnd w:id="4"', 'permEnd w:id="3"'];
+    for (const name of markers) {
+      const marker = `<w:${name}/>`;
+      const between = p(run('g')) + marker + p(run('kept'));
+      for (const [body, notes, story] of [
+        [joined + p(box(between)), undefined, 'body:body:2.0'],
+        [joined + p(box(marker)), undefined, 'body:body:2.0'],
+        [joined + p(box(p(box(between)))), undefined, 'textbox:body:body:2.0:0.0'],
+        [joined + cell(p(box(between))), undefined, 'body:body:2.0.0.0.0'],
+        [joined + p(note(1)), [p(box(between))], 'footnote:1:0.0'],
+      ] as const) {
+        const { source } = await load(body, '', notes);
+        const view = read(source);
+        const located = (markup: boolean) => view(markup).meta.diagnostics!.filter(({ message }) => message.includes('text-box block'));
+        expect(located(false).map(({ source: at }) => at?.storyInstance)).toEqual([story]);
+        expect(located(false)).toEqual(located(true));
+      }
+      // A box with blocks of its own counts its content anew: no place.
+      const own = read((await load(p(box(p(run('g'), MARK) + marker + p(run('kept')))))).source)(false);
+      expect(own.text).toContain('gkept');
+      expect(own.meta.diagnostics!.filter(({ message }) => message.includes('text-box block')).map(({ source: at }) => at)).toEqual([undefined]);
+      // Markers of the other stories are no content of theirs.
+      for (const story of [cell(between), between]) {
+        const { source } = await load(joined + p(note(1)) + story, '', [between]);
+        expect(read(source)(false).text).toContain('kept');
+      }
+    }
+  }, 20_000);
+
+  it.each([['', (index: number) => run(`w${index} `)], [' that start with a hyphen', (index: number) =>
+    `<w:r><w:noBreakHyphen/><w:t xml:space="preserve">w${index} </w:t></w:r>`],
+  ] as const)('looks each paragraph up once, however many%s are joined', async (_name, word) => {
     const work = async (count: number) => {
-      const { source } = await load(Array.from({ length: count }, (_, index) => p(run(`w${index} `), MARK)).join('') + p(run('end')));
+      const { source } = await load(Array.from({ length: count }, (_, index) => p(word(index), MARK)).join('') + p(run('end')));
       const final = finalViewSourceOf(source)!;
       const { paragraphs } = finalViewPlacesOf(final)!.stories[0] as unknown as { paragraphs: { 2: unknown[] }[] };
       let reads = 0;
@@ -594,7 +650,7 @@ describe('final view of deleted paragraph marks and rows', () => {
       expect(counts.boxes).toBeGreaterThan(50);
       expect(counts.comments).toBeGreaterThan(20);
       if (unique) expect(counts.joined).toBeGreaterThan(20);
-    });
+    }, 20_000);
 
   it('names the header of the section before a deleted one', async () => {
     const section = `<w:sectPr><w:headerReference xmlns:r="${REL}" w:type="default" r:id="header"/></w:sectPr>`;

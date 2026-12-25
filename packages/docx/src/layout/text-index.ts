@@ -633,7 +633,7 @@ const isJoined = (parts: readonly AuthoredRunPart[]): boolean =>
 
 function recordJoinedText(
   paragraph: ParagraphLayout,
-  { sourceRunIndex, range }: SourceOwnedTextGeometry,
+  { sourceRunIndex, range }: Pick<SourceOwnedTextGeometry, 'sourceRunIndex' | 'range'>,
   { locations, joinedText }: ProjectionContext,
 ): void {
   if (!locations || sourceRunIndex === undefined) return;
@@ -722,6 +722,8 @@ function visitParagraph(
         // A tab or an inline object occupies its run's place on the line:
         // readers that mark a range of source runs (comments) cover it, and
         // a paragraph that holds only such content still has geometry.
+        // It counts in the text of a joined run.
+        if (retained.kind === 'tab') recordJoinedText(paragraph, retained, context);
         if (retained.kind === 'tab' || retained.kind === 'resource' || retained.kind === 'drawing') {
           const runIndex = retained.kind === 'drawing'
             ? inlineDrawingRunIndexes.get(retained.drawingId) : retained.sourceRunIndex;

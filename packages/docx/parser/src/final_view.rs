@@ -166,12 +166,16 @@ impl RevisionView {
     }
 }
 
-/// The attribute that names a source element for `docx_model::origins`.
+/// The attribute that names a source element for `docx_model::origins`, in the
+/// namespace of the prefix `xml`: that prefix is always bound, and a document
+/// can have no such attribute of its own (Namespaces in XML 1.0 §3).
 const SOURCE_NAME: &str = "_source";
 
 /// The number of a source element, where its story has such numbers.
 pub(crate) fn source_element(node: Node) -> Option<u64> {
-    node.attribute(SOURCE_NAME)?.parse().ok()
+    node.attribute((roxmltree::NS_XML_URI, SOURCE_NAME))?
+        .parse()
+        .ok()
 }
 
 /// Numbers the source elements that the places of content are made of:
@@ -215,7 +219,7 @@ impl SourceNames {
                 )
             {
                 self.last += 1;
-                out.push_str(&format!(r#" {SOURCE_NAME}="{}""#, self.last));
+                out.push_str(&format!(r#" xml:{SOURCE_NAME}="{}""#, self.last));
             }
             rest = &rest[end..];
         }
@@ -556,7 +560,7 @@ impl Story {
 /// `source`: the source paragraph whose mark this one ends with.
 fn push_paragraph(out: &mut String, properties: &str, source: Option<u64>, content: Moved) {
     let source = source.map_or(String::new(), |source| {
-        format!(r#" {SOURCE_NAME}="{source}""#)
+        format!(r#" xml:{SOURCE_NAME}="{source}""#)
     });
     let scope = vec![(Some("w".to_string()), W_NS.to_string())];
     let mut declarations = String::new();
@@ -1945,6 +1949,19 @@ mod tests {
     }
 
     #[test]
+    fn a_document_may_have_an_attribute_of_any_name() {
+        let name = super::SOURCE_NAME;
+        let own = format!(r#"<w:p {name}="7">"#);
+        let body = (p(0, DEL, &run("a")) + &p(0, "", &run("b"))).replace("<w:p>", &own);
+        assert!(body.contains(&own));
+        let mut zip = open_zip(package(&body, &[])).unwrap();
+        let mut cursor = DocxViewsCursor::start(&mut zip)
+            .map_err(|_| "start")
+            .unwrap();
+        cursor.next_unit(&mut zip, u64::MAX).unwrap();
+    }
+
+    #[test]
     fn source_elements_are_numbered_by_name() {
         let mut names = super::SourceNames::of_part(2);
         let named = names.name(r#"<w:p a="<"/><!-- <w:p> --><w:pPr/><p><w:r>x</w:r></p>"#);
@@ -1952,7 +1969,7 @@ mod tests {
         assert_eq!(
             named,
             format!(
-                r#"<w:p _source="{}" a="<"/><!-- <w:p> --><w:pPr/><p _source="{}"><w:r _source="{}">x</w:r></p>"#,
+                r#"<w:p xml:_source="{}" a="<"/><!-- <w:p> --><w:pPr/><p xml:_source="{}"><w:r xml:_source="{}">x</w:r></p>"#,
                 first + 1,
                 first + 2,
                 first + 3
