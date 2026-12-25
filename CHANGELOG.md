@@ -8,7 +8,7 @@ the corresponding minor release.
 ## 0.92.0 — unreleased
 
 <!-- DRAFT. Covers main up to and including
-cc8e614 (#3021). To extend the section, add the PRs of
+cc8e614 (#3021), and the open PR #3031. To extend the section, add the PRs of
 `git log --first-parent cc8e614..main`. The times and memory under Performance
 were measured at d928c2f3e (#3004) against v0.91.2. The sizes under
 "Download size" must be checked again at the final commit. Before tagging, set
@@ -310,7 +310,9 @@ upgrading.
   the margin (#2664), and very long condensed words no longer fail (#2662).
   Long URLs break only after hyphens, as other text does, and no longer after
   `/`, `?` or `&` (#3015). A `w:br` that stands directly in a paragraph, as
-  some programs write it, breaks the line (#3015, #3020).
+  some programs write it, breaks the line (#3015, #3020). With `w:wordWrap`
+  off, Latin words break at any character. In compatibility mode 15, a
+  justified line can keep a hyphenated word up to one of its hyphens (#3024).
 - **Fitting text to the line:** which spaces and full-width marks give way for
   the last word of a line, and in which order, follows the compatibility mode,
   the alignment, `w:kern` and the default East Asian font (#2557, #2629, #2724,
@@ -344,7 +346,10 @@ upgrading.
   (#3014). A `w:line` value with decimals is read. A line multiple such as 1.5
   no longer multiplies the height of an inline chart, and lines that hold only
   a thin drawing group keep their height (#3015). The line of an equation takes
-  its height from the equation and its math font, as in Word (#3008).
+  its height from the equation and its math font, as in Word (#3008). Below
+  compatibility mode 15, `w:noLeading` leaves the line gap of the font out of
+  the line height, also in DOC files (#3023). Lines with a VML horizontal rule
+  take Word's height (#3024).
 - **Character grid:** the cells of `snapToChars` and balanced `linesAndChars`
   grids take Word's widths, also in text boxes (#2830, #2845, #2915) and with
   web fonts that are loaded in parts (#2980).
@@ -363,7 +368,10 @@ upgrading.
   in Word (#2983). An outline level alone no longer keeps a paragraph with the
   next one (#3015). An empty paragraph at the end of a document no longer opens
   an extra page where Word has none, and a floating object after the last page
-  break of a paragraph stays on the page before the break (#3020).
+  break of a paragraph stays on the page before the break (#3020). The first
+  line of a paragraph with contextual spacing is no longer drawn over the last
+  line of a full page. Paragraphs kept together that are longer than a page
+  start on a new page and then fill the pages (#3029).
 - **Pagination:** blank pages before odd-page and even-page sections follow the
   displayed page numbers (#2658). A paragraph with only a page break, or with
   spaces before one, takes the line it needs (#2617, #2661), and a paragraph
@@ -380,7 +388,8 @@ upgrading.
   rows of a nested table are not repeated (#2611), and a repeated header row
   keeps the page number of its first page (#2606). Before compatibility mode
   15, a single line of a paragraph can stand alone where a table row is
-  divided, except in header rows (#3020).
+  divided, except in header rows (#3020). A repeated header row that does not
+  fit at the end of a page starts whole on the next page (#3026).
 - **Table widths and cells:** grid columns without a width take the width the
   table leaves (#2559), a table wider than the text keeps its width (#2863),
   and AutoFit columns measure tabs, indents, lists and marks beside words
@@ -392,7 +401,11 @@ upgrading.
   The minimum height of a row applies inside its cell margins, so rows with
   such margins are higher. Before compatibility mode 15, a table whose cells
   state a start margin hangs into the page margin as it does with a left margin
-  (#3013).
+  (#3013). Double, triple and thin/thick borders take the room of all their
+  lines, and corner cells take the borders that the table style gives their
+  row. Before compatibility mode 15, a percentage width includes the outer cell
+  margins (#3024). All cells of a row share its largest top and bottom margins,
+  so their texts start at the same height (#3029).
 - **Pictures and floating objects:** lines beside square-wrapped pictures and
   below floating tables, floating tables that must not overlap, and body text
   beside positioned tables in headers and footers are placed as in Word (#2687,
@@ -401,25 +414,32 @@ upgrading.
   the picture (#3002). Before compatibility mode 15, positioned tables hang
   into the margin by one cell margin, and empty paragraphs beside them stand
   where Word puts them (#3020, #3021). A VML shape whose `w10:wrap` names no
-  type no longer pushes the text aside (#3015).
+  type no longer pushes the text aside (#3015). The size of a picture tile
+  follows the resolution of the picture and no longer the `dpi` value of the
+  fill, also in charts (#3022).
 - **Footnotes:** footnotes in rows and lines below tall headers paginate
   without failing (#2651, #2652, #2723), and a `w:keepLines` paragraph with
   several footnotes in columns lays out (#2654). Columns above a continuous
   section are balanced by their own text on pages with footnotes, so they no
   longer come out uneven (#2968). A footnote paragraph that continues on the
   next page leaves at least two lines on each page unless its widow control is
-  off (#3013).
+  off (#3013). The rest of a footnote is printed before any section that starts
+  on a new page, in all compatibility modes and column layouts (#3029).
 - **Vertical sections:** upright tables no longer push the following text away,
   and footnotes and endnotes are placed around them (#2361, #2409, #2465,
   #2510, #2515). List labels are drawn like the text of their line: East Asian
   labels stand upright, other labels and symbol-font text are turned and
   centred, and a larger label widens its line (#2965, #2970). Embedded fonts
-  use their vertical glyphs in Firefox (#2517).
+  use their vertical glyphs in Firefox (#2517). Punctuation in vertical text is
+  compressed only where the line needs the room (#3024).
 - **Text boxes and ruby:** text boxes with `wrap="none"` are not wrapped at the
   box (#2599), and insets start inside an outline that is not painted (#2856).
   `rightVertical` ruby is set as a column to the right of the base, with Word's
   width (#2452, #2508, #2514, #2745). The total number of pages in a text box
-  of a header or footer is shown; it used to be 1 (#3015).
+  of a header or footer is shown; it used to be 1 (#3015). Rectangular text
+  boxes with `wrap="none"` are as wide as their text. Text in other shapes uses
+  the text rectangle of the shape, and a vertical flip of the shape turns its
+  text (#3024).
 - **Right-to-left text:** the digits and symbols of `w:rtl` runs are ordered as
   in Word (#2866), a space at the end of a line stands where Word puts it
   (#2939), and `w:rtl` and `w:cs` runs take their size from `w:szCs` (#2860).
@@ -435,7 +455,9 @@ upgrading.
   a style and its list level state indents, the indents of the style that
   selects the list, and of styles based on it, apply, but those of the styles
   it is based on do not (#3020). A style that switches numbering off keeps its
-  own indents (#3021).
+  own indents (#3021). A frame without a vertical anchor is placed from the top
+  margin, and before compatibility mode 15 a frame without a vertical offset
+  stands at its paragraph (#3024).
 - **Style separators:** a heading and the text behind its style separator stand
   on one line, as in Word. They used to be two paragraphs (#3020, #3021).
 - **Paragraph ids:** `paragraphId` is present again for documents saved by
@@ -492,6 +514,13 @@ upgrading.
   insets from the master, the insets of vertical text stay on the sides of the
   shape, and a tab in a hanging paragraph first stops at the left margin
   (#3010).
+- **PowerPoint lists and alignment:** list markers stand at their indent and
+  never outside the text box, and centred and right-aligned lines keep their
+  marker. Right-to-left paragraphs measure margins and indents from the right.
+  Spaces at the end of a wrapped line no longer shift centred and right-aligned
+  text, also in Excel shapes. The left margin is a tab stop beside the stops of
+  the file, and insets larger than the shape no longer make the text disappear
+  or move it out of place (#3022).
 - **PowerPoint fills, pictures and links:** tiled picture fills repeat instead
   of being stretched. Gradients of two opaque colours blend as in PowerPoint,
   and strongly saturated theme colours, such as those of the Office 2007 theme,
@@ -594,7 +623,9 @@ upgrading.
   #2580, #2581, #2588, #2565, #2628). Even pages use mirrored margins where the
   file asks for them. List paragraphs and numbered headings keep their own
   spacing, a style that selects a list keeps its indents, and note marks take
-  the size and position that the file gives them (#3009).
+  the size and position that the file gives them (#3009). List paragraphs take
+  nothing from the style that their list level is linked to, and text keeps
+  clear of the outline of a shape (#3023).
 - **DOC and PPT fonts:** the family, pitch and character set that the file
   gives for a font, and in DOC also its PANOSE data and alternate name, select
   the fallback of a missing font, as in DOCX and PPTX files (#2946, #2954).
