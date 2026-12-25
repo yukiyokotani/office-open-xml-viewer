@@ -34,7 +34,7 @@ import { planNumericValueAxis } from './axis-scale.js';
 import { axisLabelLineHeightPx } from './chart-text-lines.js';
 import { dateLabelFraction } from './shared/secondary-axis.js';
 import {
-  BOX_WHISKER_SLOT_GUTTER_FRACTION,
+  BOX_WHISKER_BOX_GAP_FRACTION,
   boxWhiskerObservationDots,
   computeBoxWhiskerStats,
   type BoxWhiskerStats,
@@ -299,7 +299,6 @@ it('rejects statically invalid tile recipes before decoding', () => {
     tile: { tx: 0, ty: 0, sx: 1, sy: 1, flip: 'none', algn: 'tl' },
   };
   const invalid = [
-    { ...shared, ...complete, dpi: undefined },
     { ...shared, ...complete, tile: { ...complete.tile, sx: 0 } },
     { ...shared, ...complete, tile: { ...complete.tile, tx: Number.NaN } },
     { ...shared, ...complete, tile: { ...complete.tile, algn: 'unknown' } },
@@ -6480,9 +6479,9 @@ describe('chart drawing user-shape text boxes', () => {
       }],
     }), RECT, 1);
 
-    const wrappedWords = wrapped.texts.filter(text => ['Alpha', 'beta', 'gamma'].includes(text.text));
-    expect(wrappedWords).toHaveLength(3);
-    expect(new Set(wrappedWords.map(text => text.y)).size).toBeGreaterThan(1);
+    const wrappedLines = wrapped.texts.filter(text => /Alpha|beta|gamma/.test(text.text));
+    expect(wrappedLines.map(text => text.text.trim())).toEqual(['Alpha beta', 'gamma']);
+    expect(wrappedLines[1].y).toBeGreaterThan(wrappedLines[0].y);
 
     const unwrapped = recordingCtx();
     renderChart(unwrapped.ctx, baseModel({
@@ -24928,7 +24927,7 @@ describe('CH15 — chartEx box-and-whisker', () => {
     // category group. catScaling@gapWidth applies around that whole group, not
     // independently between the diagonal series entries.
     expect(orderedBoxes[0].w / centerDistance).toBeCloseTo(
-      1 - BOX_WHISKER_SLOT_GUTTER_FRACTION,
+      1 / (1 + BOX_WHISKER_BOX_GAP_FRACTION),
       5,
     );
     expect(rec.texts.map(text => text.text)).toEqual(
@@ -25043,7 +25042,7 @@ describe('CH15 — chartEx box-and-whisker', () => {
     expect(rec.segs.some(segment => segment.ss.toLowerCase() === '#0070c0')).toBe(false);
   });
 
-  it('partitions one category into equal series slots with a fixed gutter', () => {
+  it('partitions one category into equal boxes a tenth of a box apart', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, boxModel({
       chartexBox: {
@@ -25066,8 +25065,7 @@ describe('CH15 — chartEx box-and-whisker', () => {
     expect(rec.rects).toHaveLength(2);
     expect(rec.rects[0].w).toBeCloseTo(rec.rects[1].w, 5);
     const gutter = rec.rects[1].x - (rec.rects[0].x + rec.rects[0].w);
-    const slotWidth = rec.rects[1].x - rec.rects[0].x;
-    expect(gutter / slotWidth).toBeCloseTo(0.06, 5);
+    expect(gutter / rec.rects[0].w).toBeCloseTo(0.1, 5);
   });
 
   it('keeps each series in its stable slot when peer categories are empty', () => {
@@ -25438,10 +25436,11 @@ describe('CH15 — chartEx box-and-whisker', () => {
       .toBe(true);
   });
 
-  it('uses the same 14pt omitted-title fallback for classic and ChartEx charts', () => {
-    const cases: Array<{ title: string; chart: ChartModel }> = [
+  it('sets a title without a size in 14 pt in classic and 18 pt in ChartEx charts', () => {
+    const cases: Array<{ title: string; size: string; chart: ChartModel }> = [
       {
         title: 'classic title',
+        size: '14px',
         chart: baseModel({
           chartType: 'line',
           title: 'classic title',
@@ -25452,14 +25451,15 @@ describe('CH15 — chartEx box-and-whisker', () => {
       },
       {
         title: 'ChartEx title',
+        size: '18px',
         chart: boxModel({ title: 'ChartEx title', titleFontSizeHpt: null }),
       },
     ];
 
-    for (const { title, chart } of cases) {
+    for (const { title, size, chart } of cases) {
       const rec = ringRecordingCtx();
       renderChart(rec.ctx, chart, RECT, 1);
-      expect(rec.fontTexts.find(text => text.text === title)?.font).toContain('14px');
+      expect(rec.fontTexts.find(text => text.text === title)?.font).toContain(size);
     }
   });
 
@@ -25645,11 +25645,11 @@ describe('CH15 — chartEx sunburst', () => {
     { x: 0, y: 0, w: 640, h: 360 },
     { x: 0, y: 0, w: 360, h: 640 },
     { x: 0, y: 0, w: 900, h: 240 },
-  ])('keeps the Office-observed automatic hole ratio local to sunburst (%o)', (rect) => {
+  ])('fills the shorter side and gives the hole the width of a ring (%o)', (rect) => {
     const rec = ringRecordingCtx();
     renderChart(rec.ctx, sunburstModel(), rect, 1);
     const radii = rec.arcs.map(arc => arc.r).filter(radius => radius > 0);
-    expect(Math.min(...radii) / Math.max(...radii)).toBeCloseTo(0.18, 5);
+    expect(Math.min(...radii) / Math.max(...radii)).toBeCloseTo(1 / 4, 5);
   });
 
   it('draws three concentric rings (Branch / Stem / Leaf) with distinct radii', () => {

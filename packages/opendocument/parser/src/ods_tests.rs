@@ -239,6 +239,114 @@ fn calcext_conditions_supersede_style_maps() {
     );
 }
 
+/// `calcext:show-value="false"` leaves the bar or the icon alone in the cell.
+#[test]
+fn bars_and_icon_sets_can_hide_the_value() {
+    let entry = r#"<calcext:formatting-entry calcext:type="percent" calcext:value="0"/>"#;
+    let hidden = |show: &str| {
+        let rules = format!(
+            r#"<calcext:data-bar {show}>{entry}{entry}</calcext:data-bar><calcext:icon-set calcext:icon-set-type="3Arrows" {show}>{entry}{entry}{entry}</calcext:icon-set>"#
+        );
+        let body = format!(
+            r#"<table:table table:name="Sheet1"><table:table-row><table:table-cell office:value-type="float" office:value="3"/></table:table-row><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="Sheet1.A1:Sheet1.A1">{rules}</calcext:conditional-format></calcext:conditional-formats></table:table>"#
+        );
+        let workbook = read_text(&content("", &body), Some(&styles(""))).unwrap();
+        let formats = &workbook.sheets[0].worksheet.conditional_formats;
+        let rules = formats.iter().flat_map(|format| &format.rules);
+        rules
+            .map(|rule| match rule {
+                xlsx_model::CfRule::DataBar { hide_value, .. }
+                | xlsx_model::CfRule::IconSet { hide_value, .. } => *hide_value,
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hidden(r#"calcext:show-value="false""#), [true, true]);
+    assert_eq!(hidden(""), [false, false]);
+}
+
+/// LibreOffice names the style of a conditional format by its display name;
+/// the style element carries the encoded name.
+#[test]
+fn a_conditional_format_finds_its_style_by_display_name() {
+    let common = r##"<style:style style:name="Mark_5f_1" style:display-name="Mark_1" style:family="table-cell" style:parent-style-name="Default"><style:table-cell-properties fo:background-color="#00ff00"/></style:style>"##;
+    let body = r#"<table:table table:name="Sheet1"><table:table-row><table:table-cell office:value-type="float" office:value="3"/></table:table-row><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="Sheet1.A1:Sheet1.A1"><calcext:condition calcext:apply-style-name="Mark_1" calcext:value="&gt;0" calcext:base-cell-address="Sheet1.A1"/></calcext:conditional-format></calcext:conditional-formats></table:table>"#;
+    let workbook = read_text(&content("", body), Some(&styles(common))).unwrap();
+    let fill = workbook.styles.as_ref().unwrap().dxfs[0]
+        .fill
+        .as_ref()
+        .unwrap();
+    assert!(format!("{fill:?}").to_lowercase().contains("00ff00"));
+    // Its encoded name names nothing.
+    let encoded = body.replace(r#""Mark_1""#, r#""Mark_5f_1""#);
+    let workbook = read_text(&content("", &encoded), Some(&styles(common))).unwrap();
+    assert!(workbook.styles.as_ref().unwrap().dxfs[0].fill.is_none());
+}
+
+/// `style:map` names a style by its encoded name, which LibreOffice writes, or
+/// by its display name (LibreOffice's PDF of these five). A `calcext`
+/// condition of another table names it by the display name only.
+#[test]
+fn a_style_map_finds_its_style_by_either_name() {
+    let style = |name: &str, colour: &str| {
+        format!(
+            r##"<style:style style:name={name} style:family="table-cell"><style:table-cell-properties fo:background-color="#{colour}"/></style:style>"##
+        )
+    };
+    let common = [
+        style(r#""Good""#, "ff0000"),
+        style(r#""My_20_Style" style:display-name="My Style""#, "00ff00"),
+        style(r#""Plain""#, "0000ff"),
+        style(r#""Other" style:display-name="Shown""#, "ffff00"),
+    ]
+    .concat();
+    let cases = [
+        ("Good", "ff0000"),
+        ("My_20_Style", "00ff00"),
+        ("My Style", "00ff00"),
+        ("Plain", "0000ff"),
+        ("Other", "ffff00"),
+    ];
+    let (mut automatic, mut cells) = (String::new(), String::new());
+    for (index, (name, _)) in cases.iter().enumerate() {
+        automatic += &format!(
+            r#"<style:style style:name="ce{index}" style:family="table-cell"><style:map style:condition="cell-content()&gt;0" style:apply-style-name="{name}"/></style:style>"#
+        );
+        cells += &format!(
+            r#"<table:table-cell table:style-name="ce{index}" office:value-type="float" office:value="3"/>"#
+        );
+    }
+    let body = format!(
+        r#"<table:table table:name="A"><table:table-row>{cells}</table:table-row></table:table><table:table table:name="B"><table:table-row><table:table-cell office:value-type="float" office:value="3"/></table:table-row><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="B.A1:B.A1"><calcext:condition calcext:apply-style-name="Other" calcext:value="&gt;0" calcext:base-cell-address="B.A1"/></calcext:conditional-format></calcext:conditional-formats></table:table>"#
+    );
+    let workbook = read_text(&content(&automatic, &body), Some(&styles(&common))).unwrap();
+    let dxfs = &workbook.styles.as_ref().unwrap().dxfs;
+    let fill = |sheet: usize, format: usize| {
+        let rule = &workbook.sheets[sheet].worksheet.conditional_formats[format].rules[0];
+        let xlsx_model::CfRule::CellIs { dxf_id, .. } = rule else {
+            panic!("{rule:?}");
+        };
+        let fill = &dxfs[dxf_id.unwrap() as usize].fill;
+        fill.as_ref().map(|fill| format!("{fill:?}").to_lowercase())
+    };
+    for (index, (name, colour)) in cases.iter().enumerate() {
+        assert!(fill(0, index).unwrap().contains(colour), "{name}");
+    }
+    assert_eq!(fill(1, 0), None);
+}
+
+/// `drawooo:display="none"`: LibreOffice draws the object, or the whole
+/// group, nowhere.
+#[test]
+fn hidden_drawings_are_left_out() {
+    let rect = r#"svg:x="0cm" svg:y="0cm" svg:width="2cm" svg:height="2cm"/>"#;
+    let body = format!(
+        r#"<table:table xmlns:drawooo="http://openoffice.org/2010/draw" table:name="Sheet1"><table:shapes><draw:rect drawooo:display="none" {rect}<draw:g drawooo:display="none"><draw:rect {rect}</draw:g><draw:rect drawooo:display="screen" {rect}</table:shapes><table:table-row><table:table-cell/></table:table-row></table:table>"#
+    );
+    let workbook = read_text(&content("", &body), Some(&styles(""))).unwrap();
+    assert_eq!(workbook.sheets[0].worksheet.shape_groups.len(), 1);
+}
+
 /// A conditional formula of the model is relative to the top row and left
 /// column of all its ranges, whichever range is written first.
 #[test]
@@ -929,6 +1037,51 @@ fn charts_take_the_workbook_date_system() {
     .unwrap();
     assert!(workbook.date1904);
     assert!(workbook.sheets[0].worksheet.charts[0].chart.date1904);
+}
+
+/// The members of a group stack at the place of the group by their own
+/// z-index, else in document order: a text box after a chart lies on it.
+#[test]
+fn the_members_of_a_group_stack_within_it() {
+    let chart_content = format!(
+        r#"<office:document-content {NS} office:version="1.3"><office:body><office:chart><chart:chart chart:class="chart:line"/></office:chart></office:body></office:document-content>"#
+    );
+    let place = r#"svg:x="0cm" svg:y="0cm" svg:width="4cm" svg:height="3cm""#;
+    let body = content(
+        "",
+        &format!(
+            r#"<table:table table:name="S"><table:shapes><draw:rect draw:z-index="1" {place}/><draw:g draw:z-index="0"><draw:frame {place}><draw:object xlink:href="./Object 1"/></draw:frame><draw:rect {place}/></draw:g></table:shapes><table:table-row><table:table-cell/></table:table-row></table:table>"#
+        ),
+    );
+    let styles = styles("");
+    let read = |body: &str| {
+        read_files(&[
+            ("content.xml", body.as_bytes()),
+            ("styles.xml", styles.as_bytes()),
+            ("Object 1/content.xml", chart_content.as_bytes()),
+        ])
+        .unwrap()
+    };
+    let workbook = read(&body);
+    let sheet = &workbook.sheets[0].worksheet;
+    let (above, member) = (
+        sheet.shape_groups[0].shapes[0].z_order,
+        sheet.shape_groups[1].shapes[0].z_order,
+    );
+    let chart = sheet.charts[0].z_order;
+    assert!(chart < member && member < above, "{chart} {member} {above}");
+    let raised = body.replace("<draw:frame ", r#"<draw:frame draw:z-index="1" "#);
+    let raised = raised.replace(
+        "</draw:frame><draw:rect ",
+        r#"</draw:frame><draw:rect draw:z-index="0" "#,
+    );
+    let workbook = read(&raised);
+    let sheet = &workbook.sheets[0].worksheet;
+    let (chart, member) = (
+        sheet.charts[0].z_order,
+        sheet.shape_groups[1].shapes[0].z_order,
+    );
+    assert!(member < chart && chart < above, "{member} {chart} {above}");
 }
 
 #[test]

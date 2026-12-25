@@ -11,7 +11,7 @@ use crate::theme::resolve_theme_typeface;
 use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, attr_r, child, children_vec, resolve_path, PptxZip};
 use ooxml_common::blip::mime_from_ext;
-use ooxml_common::math::parse_omath_nodes;
+use ooxml_common::math::{parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::text::{parse_lnspc, SpaceLine};
 use ooxml_common::units::{coordinate32_to_emu, text_point_to_pt};
@@ -1901,27 +1901,45 @@ pub(crate) fn parse_text_body(
 /// Walk `node` for OMML math and push a `TextRun::Math` for each equation,
 /// descending PowerPoint's `mc:AlternateContent` / `mc:Choice` / `a14:m`
 /// wrappers (ECMA-376 §22.1; the a14 markup is from the 2010 drawing ext).
-/// Find the font size (pt) of an equation from the first run property within it
-/// that carries `sz`. PowerPoint puts the size on the math run's `a:rPr` (or
-/// `m:rPr`) rather than the paragraph defRPr, so inline math matches the
-/// surrounding text size. `sz` is in hundredths of a point (ECMA-376 §21.1.2.3.9).
-pub(crate) fn math_run_size(om: roxmltree::Node<'_, '_>) -> Option<f64> {
-    om.descendants()
-        .filter(|n| n.is_element() && n.tag_name().name() == "rPr")
-        .find_map(|rpr| attr_f64(&rpr, "sz"))
-        .map(|v| v / 100.0)
+///
+/// One equation run or control character: PowerPoint puts its size and colour on
+/// the `a:rPr` inside `m:r` and `m:ctrlPr` rather than on the paragraph defRPr.
+/// `sz` is in hundredths of a point (ECMA-376 §21.1.2.3.9).
+fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> MathLook {
+    let properties = |n: &roxmltree::Node<'_, '_>| n.is_element() && n.tag_name().name() == "rPr";
+    MathLook {
+        size: node
+            .children()
+            .filter(properties)
+            .find_map(|rpr| attr_f64(&rpr, "sz"))
+            .map(|v| v / 100.0),
+        color: node
+            .children()
+            .filter(properties)
+            .find_map(|rpr| child(rpr, "solidFill").and_then(|sf| parse_color_node(sf, theme))),
+    }
 }
 
-/// Equation colour: the first run-property solidFill within the equation
-/// (PowerPoint puts the colour on the math run's `a:rPr`, like the size), so
-/// inline math follows the surrounding text colour (e.g. a purple title).
-pub(crate) fn math_run_color(
+/// The run of one `m:oMath`. An equation without a size takes `font_size`; one
+/// without a colour, or with several, follows the text around it.
+fn math_run(
     om: roxmltree::Node<'_, '_>,
+    display: bool,
+    font_size: Option<f64>,
     theme: &HashMap<String, String>,
-) -> Option<String> {
-    om.descendants()
-        .filter(|n| n.is_element() && n.tag_name().name() == "rPr")
-        .find_map(|rpr| child(rpr, "solidFill").and_then(|sf| parse_color_node(sf, theme)))
+) -> Option<TextRun> {
+    let settings = MathSettings {
+        display,
+        ..Default::default()
+    };
+    let math = parse_styled_omath(om, settings, &|node| math_look(node, theme));
+    (!math.nodes.is_empty()).then_some(TextRun::Math {
+        fallback_text: None,
+        nodes: math.nodes,
+        display,
+        font_size: math.size.or(font_size),
+        color: math.color,
+    })
 }
 
 /// Conversion-failure recovery is library policy, but the retained authored
@@ -1999,35 +2017,12 @@ pub(crate) fn push_math_runs(
     fallbacks: &mut Vec<InlineEquationFallback>,
 ) {
     match node.tag_name().name() {
-        "oMath" => {
-            let nodes = parse_omath_nodes(node);
-            if !nodes.is_empty() {
-                runs.push(TextRun::Math {
-                    fallback_text: None,
-                    nodes,
-                    display: false,
-                    font_size: math_run_size(node).or(font_size),
-                    color: math_run_color(node, theme),
-                });
-            }
-        }
-        "oMathPara" => {
-            for om in node
-                .children()
+        "oMath" => runs.extend(math_run(node, false, font_size, theme)),
+        "oMathPara" => runs.extend(
+            node.children()
                 .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
-            {
-                let nodes = parse_omath_nodes(om);
-                if !nodes.is_empty() {
-                    runs.push(TextRun::Math {
-                        fallback_text: None,
-                        nodes,
-                        display: true,
-                        font_size: math_run_size(om).or(font_size),
-                        color: math_run_color(om, theme),
-                    });
-                }
-            }
-        }
+                .filter_map(|om| math_run(om, true, font_size, theme)),
+        ),
         "AlternateContent" => {
             // Part 3 §§9.3–9.4 selects complete alternatives. Keep one preview
             // beside the entire emitted range: a Choice may hold several a14:m
@@ -2671,12 +2666,10 @@ fn resolve_run_properties(
     // fill is reapplied after creating the link. Without hlinkClr="tx", the
     // hyperlink theme colour wins. The extension is scoped to run hyperlinks.
     let hyperlink_uses_text_fill = props.hyperlink_uses_text_fill.unwrap_or(false);
-    // PowerPoint's hyperlink theme colour wins when the run has no authored
-    // fill of its own, even if a list-style defRPr supplies a solid colour.
-    // Preserve run-local solid colours, and hlinkClr="tx" explicitly asks to
-    // keep the inherited text paint. Observed with both list-style links and
-    // directly coloured links in PowerPoint PDF output.
-    let color = if hyperlink.is_some() && !hyperlink_uses_text_fill && !authored.fill_authored {
+    // This holds for a solidFill on the run itself (tx1, accent and sRGB
+    // values alike) as for one a list style supplies: PowerPoint PDF exports
+    // for Windows and Mac paint such links in the theme colour.
+    let color = if hyperlink.is_some() && !hyperlink_uses_text_fill {
         None
     } else {
         color

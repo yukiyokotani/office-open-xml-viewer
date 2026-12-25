@@ -1,6 +1,6 @@
 import type { LayoutSourceStore } from './layout-source-store.js';
 import { mathResourceKey } from './resources.js';
-import type { DeepReadonly, DocumentLayout, MathLayoutResource } from './types.js';
+import type { DeepReadonly, DocumentLayout, MathLayoutResource, SourceRef } from './types.js';
 
 /**
  * The source of the final view (ECMA-376 §17.13.5: tracked changes applied).
@@ -19,9 +19,53 @@ import type { DeepReadonly, DocumentLayout, MathLayoutResource } from './types.j
 const finalViewSources = new WeakMap<LayoutSourceStore, LayoutSourceStore>();
 const markupViewSources = new WeakMap<LayoutSourceStore, LayoutSourceStore>();
 
-export function attachFinalViewSource(markup: LayoutSourceStore, final: LayoutSourceStore): void {
+/** `[run, offset, place]`: from this UTF-16 offset of this run of a final
+ * view's paragraph on, its runs are those of `place`, a paragraph's path and
+ * run in the markup view's story, one for one. Without a place they are in no
+ * other view. */
+export type FinalViewRunPlace = readonly [
+  run: number, offset: number, place: readonly [path: readonly number[], run: number] | null,
+];
+
+/** What stands elsewhere in the markup view, as the parser sends it beside
+ * the final view (`origins.rs` FinalViewPlaces). A paragraph that is not
+ * listed is at the same path there. */
+export interface FinalViewPlaces {
+  /** Body index of a section break in the final view and in the markup view. */
+  readonly sections: readonly (readonly [final: number, markup: number])[];
+  readonly stories: readonly Readonly<{
+    story: SourceRef['story'];
+    storyInstance: string;
+    /** `own`: the paragraph that has its mark. */
+    paragraphs: readonly (readonly [
+      path: readonly number[], own: readonly number[] | null, runs: readonly FinalViewRunPlace[],
+    ])[];
+  }>[];
+  /** Runs of the shapes that notes, named `<kind>:<id>`, give up to the body
+   * (`origins.rs` note_shapes). */
+  readonly noteShapes?: readonly (readonly [note: string, final: number, markup: number | null])[];
+}
+
+interface PlacedFinalView extends FinalViewPlaces {
+  /** Body index in the markup view of each block that is the same there. */
+  readonly blocks: ReadonlyMap<number, number>;
+}
+
+const finalViewPlaces = new WeakMap<LayoutSourceStore, PlacedFinalView>();
+
+export function attachFinalViewSource(
+  markup: LayoutSourceStore,
+  final: LayoutSourceStore,
+  places: PlacedFinalView,
+): void {
   finalViewSources.set(markup, final);
   markupViewSources.set(final, markup);
+  finalViewPlaces.set(final, places);
+}
+
+/** Where the blocks of a final view's own store stand in the markup view. */
+export function finalViewPlacesOf(final: LayoutSourceStore): PlacedFinalView | undefined {
+  return finalViewPlaces.get(final);
 }
 
 /** The final view's own store, where it has one. */

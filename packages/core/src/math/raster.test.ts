@@ -3,6 +3,7 @@ import {
   drawMathJaxSvg,
   rasterizeMathSvg,
   sizeMathSvgForRaster,
+  tintMathRaster,
 } from './raster.js';
 import { MAX_CANVAS_AREA } from '../canvas/clamp.js';
 import { mathMLToSvg } from './engine.js';
@@ -111,6 +112,62 @@ describe('worker-safe math SVG rasterization', () => {
 
     expect(context.fillText).toHaveBeenCalledWith('Ж', 0, 0);
     expect(context.font).toMatch(/italic .*px serif/);
+  });
+
+  it('keeps the extender of an assembled brace inside its own viewport', async () => {
+    const { svg } = await mathMLToSvg(
+      '<math xmlns="http://www.w3.org/1998/Math/MathML"><mover><mrow><mi>a</mi><mo>+</mo><mi>b</mi><mo>+</mo><mi>c</mi></mrow><mo stretchy="true">\u23DE</mo></mover></math>',
+    );
+    const viewports = [...svg.matchAll(
+      /<svg width="([^"]+)" height="([^"]+)" x="([^"]+)" y="([^"]+)" viewBox="(\S+) (\S+) /g,
+    )].map((match) => match.slice(1).map(Number));
+    expect(viewports.length).toBeGreaterThan(0);
+    // Same position within the transform stack: one save per restore, and each
+    // extender clipped to its rectangle and moved by the viewBox origin.
+    let depth = 0;
+    const calls: unknown[][] = [];
+    const context = {
+      save: () => { depth += 1; }, restore: () => { depth -= 1; }, setTransform: vi.fn(),
+      scale: vi.fn(), fill: vi.fn(), beginPath: vi.fn(),
+      rect: (...args: number[]) => { calls.push(['rect', ...args]); },
+      clip: () => { calls.push(['clip']); },
+      translate: (...args: number[]) => { calls.push(['translate', ...args]); },
+      fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1,
+    } as unknown as OffscreenCanvasRenderingContext2D;
+    vi.stubGlobal('Path2D', class { rect = vi.fn(); });
+
+    drawMathJaxSvg(context, svg, 1000, 300);
+
+    expect(depth).toBe(0);
+    for (const [width, height, x, y, boxX, boxY] of viewports) {
+      const at = calls.findIndex((call) => call[0] === 'rect' && call[1] === x);
+      expect(calls.slice(at, at + 3)).toEqual([
+        ['rect', x, y, width, height], ['clip'], ['translate', x - boxX, y - boxY],
+      ]);
+    }
+  });
+
+  it('keeps the colour of a single run when an equation is tinted', async () => {
+    const fills: string[] = [];
+    const context = {
+      save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), drawImage: vi.fn(), fillRect: vi.fn(),
+      fill: () => { fills.push(String(context.fillStyle)); },
+      fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1,
+    } as unknown as OffscreenCanvasRenderingContext2D;
+    vi.stubGlobal('Path2D', class {});
+    vi.stubGlobal('OffscreenCanvas', class {
+      constructor(readonly width: number, readonly height: number) {}
+      getContext() { return context; }
+    });
+    const raster = await rasterizeMathSvg({
+      svg: '<svg viewBox="0 0 1000 1000"><g fill="currentColor"><path d="M0 0Z"/></g><g fill="#ff0000"><path d="M0 0Z"/></g></svg>',
+      widthEm: 1, ascentEm: 0, descentEm: 1,
+    }, '#000000');
+    fills.length = 0;
+
+    tintMathRaster(raster, '#ffffff');
+
+    expect(fills).toEqual(['#ffffff', '#ff0000']);
   });
 
   it('rejects malformed view boxes before painting', () => {

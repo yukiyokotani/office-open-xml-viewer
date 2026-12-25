@@ -141,6 +141,18 @@ describe('mathToMathML', () => {
     expect(ml).toContain('accent="true"');
   });
 
+  it('sets a bar at the gap of a rule and an accent with its own glyph', () => {
+    const base: MathNode[] = [{ kind: 'run', text: 'x', style: 'italic' }];
+    const bar = (pos: 'top' | 'bot') => mathToMathML([{ kind: 'bar', pos, base }], true);
+    expect(bar('bot')).toContain('<munder accentunder="true">');
+    expect(bar('top')).toContain('<mover accent="true">');
+    // The arrow and the hat widen with a long base only in the accent glyphs.
+    for (const char of ['\u20D7', '\u0302', '\u0307']) {
+      expect(mathToMathML([{ kind: 'accent', char, base }], true))
+        .toContain(`<mover accent="true"><mrow><mi>x</mi></mrow><mo stretchy="true">${char}</mo></mover>`);
+    }
+  });
+
   it('escapes XML metacharacters', () => {
     const ml = mathToMathML([{ kind: 'run', text: 'a<b', style: 'italic' }], false);
     expect(ml).toContain('&lt;');
@@ -233,5 +245,101 @@ describe('mathToMathML', () => {
     expect(tokens).not.toContain('right');
     expect(tokens).not.toContain('box');
     expect(tokens).toContain('downdiagonalstrike');
+  });
+
+  // Private parser wire (`__…`), so the literals are typed as plain nodes.
+  const wire = (node: object) => mathToMathML([node as MathNode], true);
+  const italic = (text: string, extra: object = {}) => ({ kind: 'run', text, style: 'italic', ...extra });
+
+  it('maps an ASCII hyphen in math to an operator and keeps it in normal text', () => {
+    expect(wire(italic('a-b'))).toContain('<mi>a</mi><mo>-</mo><mi>b</mi>');
+    expect(wire({ kind: 'run', text: 'real-x = 1', style: 'roman', __nor: true }))
+      .toContain('<mtext mathvariant="normal">real-x\u00A0=\u00A01</mtext>');
+  });
+
+  it('keeps the spaces of a math run', () => {
+    expect(wire(italic('if x'))).toContain('<mi>f</mi><mtext>\u00A0</mtext><mi>x</mi>');
+  });
+
+  it('gives binary operators and relations an operator token, and symbols none', () => {
+    for (const ch of '∪∩∧∨⇔≡:∴⊕⟹⪯−→') expect(wire(italic(ch)), ch).toContain('</mo>');
+    for (const ch of '∀∂∇∞∅∠⊤⋯') expect(wire(italic(ch)), ch).toContain(`<mi>${ch}</mi>`);
+    // A vertical arrow or bar in a row must not grow with its neighbours.
+    for (const ch of '⇕∣∥') expect(wire(italic(ch)), ch).toContain('<mo stretchy="false">');
+  });
+
+  it('spaces a colon like punctuation, as Office does', () => {
+    expect(wire(italic('f:X'))).toContain('<mo data-mjx-texclass="PUNCT">:</mo>');
+  });
+
+  it('sets a skewed fraction beside its bar', () => {
+    expect(wire({ kind: 'fraction', num: [italic('a')], den: [italic('b')], __skewed: true }))
+      .toContain('<mfrac bevelled="true">');
+  });
+
+  it('uses the authored separator and growth of a delimiter', () => {
+    const items = [[italic('a')], [italic('b')]];
+    const d = (extra: object) => wire({ kind: 'delimiter', begChar: '(', endChar: ')', items, ...extra });
+    expect(d({ __sep: '|' })).toContain('<mo separator="true" stretchy="true">|</mo>');
+    expect(d({ __sep: '' })).not.toContain('separator');
+    expect(d({ __sep: '|', __fixed: true })).not.toContain('stretchy="true"');
+  });
+
+  it('stretches a group arrow along its base', () => {
+    expect(wire({ kind: 'groupChr', char: '→', pos: 'top', base: [italic('x+y')] }))
+      .toContain('<mo stretchy="true">→</mo></mover>');
+  });
+
+  it('separates a function name from its argument like an operator', () => {
+    expect(wire({ kind: 'func', name: [italic('f')], arg: [italic('x')] }))
+      .toContain('<mrow data-mjx-texclass="OP"><mi>f</mi></mrow><mo>&#x2061;</mo>');
+  });
+
+  it('keeps a nested display fraction at text size', () => {
+    const f = (extra: object) => wire({ kind: 'fraction', num: [italic('a')], den: [italic('b')], ...extra });
+    expect(f({ __full: true })).toContain('<mfrac><mstyle scriptlevel="0"><mi>a</mi></mstyle>');
+    expect(f({})).not.toContain('mstyle');
+  });
+
+  it('aligns and spaces matrix columns and places the matrix on a row', () => {
+    const rows = [[[italic('a')], [italic('b')]]];
+    const array = (extra: object) => wire({ kind: 'array', align: 'center', rows, ...extra });
+    expect(array({ __format: { gap: 1.5, columns: 'left right', line: -1 } }))
+      .toContain('<mtable columnalign="left right" align="baseline -1" rowspacing="0.3em" columnspacing="1.5em" data-mjx-smallmatrix="true">');
+    // Alignment points leave no gap; the relation keeps its own space.
+    expect(array({ align: 'eq' })).toContain('columnspacing="0em" data-mjx-smallmatrix="true"><mtr><mtd><mi>a</mi></mtd><mtd><mi></mi><mi>b</mi></mtd>');
+  });
+
+  it('spaces an operator emulator as a binary operator', () => {
+    const box = (extra: object) => wire({ kind: 'box', base: [italic('==')], ...extra });
+    expect(box({ __operator: true })).toContain('<mrow data-mjx-texclass="BIN"><mo>=</mo>');
+    expect(box({})).not.toContain('texclass');
+  });
+
+  it('breaks a display equation before an operator', () => {
+    const lines = (nodes: object[], display = true) => mathToMathML(nodes as MathNode[], display);
+    const first = italic('a+b+c');
+    const split = (ml: string) => ml.split('<mtr>').slice(1);
+    const plain = split(lines([first, italic('+d', { __break: 0 }), italic('=e', { __break: 0 })]));
+    expect(plain).toHaveLength(3);
+    expect(plain[1]).toContain('<mtd><mo>+</mo><mi>d</mi></mtd>');
+    // m:alnAt counts the operators of the first line.
+    expect(split(lines([first, italic('+d', { __break: 2 })]))[1])
+      .toContain('<mtd><mphantom><mi>a</mi><mo>+</mo><mi>b</mi></mphantom><mo>+</mo>');
+    // The equation's own look is one group around it.
+    expect(split(lines([{ kind: 'group', items: [first, italic('+d', { __break: 0 })], __color: 'FF0000' }]))).toHaveLength(2);
+    // Word ignores a break before anything else; text lines hold one line.
+    expect(lines([first, italic('d', { __break: 0 })])).not.toContain('mtable');
+    expect(lines([first, italic('+d', { __break: 0 })], false)).not.toContain('mtable');
+  });
+
+  it('states the size and colour of single runs and controls', () => {
+    const ml = wire({
+      kind: 'group', __size: 0.75, __color: 'currentColor',
+      items: [italic('x', { __size: 1, __color: '#00ff00' }), italic('1', { __color: 'FF0000' })],
+    });
+    expect(ml).toContain('<mstyle mathsize="0.75em" mathcolor="currentColor">');
+    expect(ml).toContain('<mi mathsize="1em" mathcolor="#00ff00">x</mi>');
+    expect(ml).toContain('<mn mathcolor="#FF0000">1</mn>');
   });
 });

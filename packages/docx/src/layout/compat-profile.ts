@@ -143,6 +143,17 @@ export interface DocxCompatProfile {
    * @compatRule word-rotated-cell-auto-row-height
    * @compatRule word-rotated-cell-auto-fit-width */
   readonly rotatedTextSizesTable: boolean;
+  /** The minimum of an atLeast row (§17.4.80) lies inside its cell margins.
+   * A model under the producer setting `__plainTableRowPagination` gives the
+   * whole height of the row (OpenDocument style:min-row-height, as
+   * LibreOffice takes it).
+   * @compatRule word-at-least-row-height-cell-margins */
+  readonly rowMinimumInsideCellMargins: boolean;
+  /** Word's page ends beside footnotes: widow control in the paragraphs of a
+   * footnote. Not a model under the producer setting
+   * `__plainTableRowPagination`.
+   * @compatRule word-footnote-paragraph-widow-control */
+  readonly wordFootnotePageEnds: boolean;
   /** The fields of a header row (§17.4.49) repeated on a later page: Word
    * shows the results of the row's first occurrence in every compatibility
    * mode (`first-occurrence`). A model under the producer setting
@@ -480,6 +491,11 @@ export interface DocxCompatProfile {
    * none: compatibility mode omitted, 12, 14 or 15 (mode 11 is unmeasured).
    * @compatRule word-section-mark-page-break */
   readonly loneSectionMarkCollapses: boolean;
+  /** The OpenDocument reader's models only: an empty paragraph that ends a
+   * section keeps its line, as in LibreOffice. In Word documents it is the
+   * section mark, which takes none before a continuous section.
+   * @compatRule word-continuous-section-mark-spacing */
+  readonly sectionEndKeepsEmptyParagraph: boolean;
 }
 
 /** The `w:settings` facts the profile reads, plus the producer (non-DOCX)
@@ -545,6 +561,8 @@ export function buildDocxCompatProfile(
       : mode15 ? 'unclipped' : 'clip',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
     rotatedTextSizesTable: settings?.__plainTableRowPagination === true || mode === 11,
+    rowMinimumInsideCellMargins: settings?.__plainTableRowPagination !== true,
+    wordFootnotePageEnds: settings?.__plainTableRowPagination !== true,
     repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
@@ -610,6 +628,7 @@ export function buildDocxCompatProfile(
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
     loneSectionMarkCollapses: omitted || mode === 12 || mode14 || mode15,
+    sectionEndKeepsEmptyParagraph: settings?.__plainTableRowPagination === true,
   });
 }
 

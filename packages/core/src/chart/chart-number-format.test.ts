@@ -317,3 +317,26 @@ describe('raw category text paints the host decimal separator (#2346)', () => {
     });
   });
 });
+
+// ECMA-376 §18.8.30: `#` shows no insignificant zero, `?` a space for it.
+describe('optional decimals', () => {
+  it.each([
+    [1, '0.##', '1'], [1.5, '0.##', '1.5'], [0.25, '0.##', '0.25'], [1, '0.0#', '1.0'], [12, '#.0#', '12.0'],
+    [8.9, '0.0?', '8.9 '], [1, '0.??', '1.  '], [1200, '#,##0.##', '1,200'], [0.5, '0.#%', '50%'],
+    [1, '#.##E+00', '1E+00'], [1.5, '#.##E+00', '1.5E+00'], [1, '0.??E+00', '1.  E+00'], [9.999, '0.##E+0', '1E+1'],
+  ])('shows %d in %s as %j', (value, code, text) => {
+    expect(formatChartValWithCode(value, code, false, undefined, 'en-US')).toBe(text);
+  });
+});
+
+describe('a zero without a 0 placeholder', () => {
+  it('shows no digit', () => {
+    const accounting = '_(* #,##0.0_);_(* \\(#,##0.0\\);_(* "-"??_);_(@_)';
+    expect(formatChartValWithCode(0, accounting, false, undefined, 'en-US').trim()).toBe('-');
+    expect(formatChartValWithCode(1, accounting, false, undefined, 'en-US').trim()).toBe('1.0');
+    expect(formatChartValWithCode(0, '#,###', false, undefined, 'en-US')).toBe('');
+    // A cell keeps the zero of a mantissa too.
+    expect(formatChartValWithCode(0, '#E+0', false, undefined, 'en-US')).toBe('0E+0');
+    expect(formatChartValWithCode(1234, '#,###', false, undefined, 'en-US')).toBe('1,234');
+  });
+});

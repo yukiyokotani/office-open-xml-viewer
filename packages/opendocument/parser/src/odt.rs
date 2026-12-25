@@ -35,8 +35,8 @@ use crate::style::{
     Cascade, Family, Group, Scope, Style, StyleRef, StyleSheet, LOEXT_GRAPHIC, PARAGRAPH, TEXT,
 };
 use crate::xml::{
-    self, Stepped, NS_DRAW, NS_DRAWOOO, NS_FO, NS_LOEXT, NS_OFFICE, NS_STYLE, NS_SVG, NS_TABLE,
-    NS_TEXT, NS_XLINK,
+    self, Stepped, NS_DRAW, NS_FO, NS_LOEXT, NS_OFFICE, NS_STYLE, NS_SVG, NS_TABLE, NS_TEXT,
+    NS_XLINK,
 };
 use docx_model::owned_cursor::OwnedDocumentResource;
 use docx_model::{
@@ -700,17 +700,19 @@ impl<'a> Reader<'a> {
         node: roxmltree::Node<'a, 'a>,
         width: f64,
     ) -> Result<Vec<BodyElement>, String> {
-        self.contained_story_in(node, width, Rc::from(Vec::new()))
+        self.contained_story_in(node, width, Rc::from(Vec::new()), false)
     }
 
     /// [`Self::contained_story`] for a story whose paragraphs continue
     /// their property search in `container` (a table cell's or a drawing
-    /// shape's styles, §16.2).
+    /// shape's styles, §16.2). `end_margin` keeps the last paragraph's bottom
+    /// margin, which LibreOffice drops in frames and notes.
     fn contained_story_in(
         &mut self,
         node: roxmltree::Node<'a, 'a>,
         width: f64,
         container: Rc<[StyleRef<'a>]>,
+        end_margin: bool,
     ) -> Result<Vec<BodyElement>, String> {
         let saved_container = std::mem::replace(&mut self.container, container);
         let saved_blocks = std::mem::take(&mut self.blocks);
@@ -740,7 +742,7 @@ impl<'a> Reader<'a> {
         let orphans = std::mem::replace(&mut self.pending_anchors, saved_anchors);
         self.list_paragraph = saved_list;
         walked?;
-        let mut elements = self.finish_story(blocks)?;
+        let mut elements = self.finish_story(blocks, end_margin)?;
         if !orphans.is_empty() {
             elements.push(BodyElement::Paragraph(Box::new(anchor_paragraph(orphans))));
         }
@@ -1564,13 +1566,28 @@ impl<'a> Reader<'a> {
     }
 
     /// Paragraph gaps (measured against LibreOffice): the previous block's
-    /// bottom margin and the next one's top margin add; `style:contextual-
-    /// spacing` on two paragraphs of one named style in one content area
-    /// removes the gap (LibreOffice decides by the previous paragraph's
-    /// flag). The gap is emitted as the next paragraph's space before with
+    /// bottom margin and the next one's top margin add, or the larger one
+    /// applies (settings.xml AddParaTableSpacing). `style:contextual-spacing`
+    /// works between paragraphs of one named style in one content area: on
+    /// both it removes the gap, on the first alone its bottom margin, and on
+    /// the second alone its top margin, but only where the larger margin
+    /// applies. The gap is emitted as the next paragraph's space before with
     /// space after 0, so the DOCX max(after, before) rule reproduces it; a
-    /// gap above a table goes to the preceding paragraph's space after.
-    fn finish_blocks(&mut self, blocks: Vec<Block>) -> Result<Vec<Finished>, String> {
+    /// gap above a table goes to the preceding paragraph's space after, as does
+    /// the last paragraph's own bottom margin where `end_margin` keeps it.
+    fn finish_blocks(
+        &mut self,
+        blocks: Vec<Block>,
+        end_margin: bool,
+    ) -> Result<Vec<Finished>, String> {
+        let larger = self.settings.larger_margin;
+        let gap = |bottom: f64, top: f64| {
+            if larger {
+                bottom.max(top)
+            } else {
+                bottom + top
+            }
+        };
         let mut out: Vec<Finished> = Vec::with_capacity(blocks.len());
         // The previous flow block's bottom margin and contextual identity.
         let mut previous: Option<(f64, bool, Option<*const Style>, u32)> = None;
@@ -1590,10 +1607,11 @@ impl<'a> Reader<'a> {
                             let same = area == collected.area
                                 && named.is_some()
                                 && named == collected.named_style;
-                            if same && contextual {
-                                0.0
-                            } else {
-                                bottom + collected.top
+                            match (same && contextual, same && collected.contextual) {
+                                (true, true) => 0.0,
+                                (true, false) => collected.top,
+                                (false, true) if larger => bottom,
+                                _ => gap(bottom, collected.top),
                             }
                         }
                     };
@@ -1650,7 +1668,7 @@ impl<'a> Reader<'a> {
                             .rev()
                             .find(|f| !matches!(f, Finished::Section(_)))
                         {
-                            p.space_after = bottom_before + top;
+                            p.space_after = gap(bottom_before, top);
                         }
                     }
                     break_pending = page_break_after;
@@ -1667,6 +1685,13 @@ impl<'a> Reader<'a> {
                 Block::Section(index) => out.push(Finished::Section(index)),
             }
         }
+        if end_margin {
+            if let (Some((bottom, ..)), Some(Finished::Element(BodyElement::Paragraph(p)))) =
+                (previous, out.last_mut())
+            {
+                p.space_after = bottom;
+            }
+        }
         if break_pending && self.story == Story::Body {
             out.push(Finished::Element(BodyElement::PageBreak {
                 origin: None,
@@ -1681,9 +1706,13 @@ impl<'a> Reader<'a> {
     }
 
     /// A contained story's elements (section marks do not occur there).
-    fn finish_story(&mut self, blocks: Vec<Block>) -> Result<Vec<BodyElement>, String> {
+    fn finish_story(
+        &mut self,
+        blocks: Vec<Block>,
+        end_margin: bool,
+    ) -> Result<Vec<BodyElement>, String> {
         Ok(self
-            .finish_blocks(blocks)?
+            .finish_blocks(blocks, end_margin)?
             .into_iter()
             .filter_map(|finished| match finished {
                 Finished::Element(element) => Some(element),
@@ -1708,7 +1737,7 @@ impl<'a> Reader<'a> {
         &mut self,
         blocks: Vec<Block>,
     ) -> Result<(Vec<BodyElement>, SectionMarks), String> {
-        let finished = self.finish_blocks(blocks)?;
+        let finished = self.finish_blocks(blocks, false)?;
         let mut body = Vec::with_capacity(finished.len());
         // (body index before which a section starts, section index)
         let mut marks = Vec::new();

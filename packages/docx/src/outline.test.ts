@@ -137,6 +137,19 @@ describe('documentOutline (#2355)', () => {
     ]);
   });
 
+  it('keeps every heading of a line with style separators and leaves out its text', () => {
+    const { layout, source } = layOut([
+      para([textRun('One.'), textRun(' Two.'), textRun(' The text.')], {
+        outlineLevel: 0,
+        paragraphId: 'A',
+        __headingParts: [{ end: 1, level: 0, paragraphId: 'A' }, { end: 2, level: 1, paragraphId: 'B' }, { end: 3 }],
+      } as Partial<DocParagraph>),
+      para([textRun('Three.')], { outlineLevel: 0 }),
+    ]);
+    expect(documentOutline(source, layout).map(({ text, level, paragraphId, pageIndex }) => [text, level, paragraphId, pageIndex]))
+      .toEqual([['One.', 1, 'A', 0], ['Two.', 2, 'B', 0], ['Three.', 1, undefined, 0]]);
+  });
+
   it('leaves out a list label that is a run of the heading, as in OpenDocument text', () => {
     const label = (text: string) => textRun(text, { __listLabel: 'start' } as object);
     const { layout, source } = layOut([

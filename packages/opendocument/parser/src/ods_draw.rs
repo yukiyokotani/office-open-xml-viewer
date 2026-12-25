@@ -390,10 +390,12 @@ fn place(
     ))
 }
 
+/// `draw:z-index` (§19.231), else the object's place among the sheet's
+/// drawings. A 32-bit number, as LibreOffice reads it.
 fn z_index(node: roxmltree::Node<'_, '_>, fallback: usize) -> u64 {
     node.attribute((NS_DRAW, "z-index"))
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(fallback as u64)
+        .and_then(|v| v.parse::<u32>().ok())
+        .map_or(fallback as u64, u64::from)
 }
 
 /// The package file an `xlink:href` of `content.xml` names, resolved as a
@@ -490,8 +492,11 @@ pub(crate) fn read_drawings(
         // Links (`draw:a`) and groups (`draw:g`, whose members carry their
         // own absolute geometry) are walked with an explicit stack, in
         // document order: nesting depth costs no call stack.
-        let mut pending = vec![item.node];
-        while let Some(node) = pending.pop() {
+        // The members of a group stack at its place, among themselves by their
+        // own `draw:z-index`; each node is held with that of its group.
+        let mut pending = vec![(item.node, None)];
+        let mut member = 0;
+        while let Some((node, group)) = pending.pop() {
             budget::tick(1)?;
             if node.tag_name().namespace() != Some(NS_DRAW) {
                 continue;
@@ -500,8 +505,15 @@ pub(crate) fn read_drawings(
             if ctx.drawing_count > MAX_DRAWINGS {
                 return Err(super::resource("drawing count"));
             }
+            if xml::hidden_drawing(node) {
+                continue;
+            }
+            let z = group.unwrap_or_else(|| z_index(node, order));
             if matches!(node.tag_name().name(), "a" | "g") {
-                pending.extend(node.children().rev().filter(|n| n.is_element()));
+                let group = group.or_else(|| (node.tag_name().name() == "g").then_some(z));
+                let children = node.children().filter(|n| n.is_element()).collect();
+                let children = xml::stacking_order(children).into_iter().rev();
+                pending.extend(children.map(|child| (child, group)));
                 continue;
             }
             read_drawing(
@@ -512,9 +524,10 @@ pub(crate) fn read_drawings(
                 grid,
                 worksheet,
                 sheet,
-                order,
+                z * MAX_DRAWINGS as u64 + member,
                 &mut charts,
             )?;
+            member += 1;
         }
     }
     Ok(charts)
@@ -530,7 +543,7 @@ fn read_drawing(
     grid: &Grid,
     worksheet: &mut Worksheet,
     sheet: usize,
-    order: usize,
+    z: u64,
     charts: &mut Vec<PendingChart>,
 ) -> Result<(), String> {
     let name = node.tag_name().name();
@@ -556,7 +569,6 @@ fn read_drawing(
     let Some((rect, rotation)) = place(node, cell, grid, &ctx.sheet_names, connector_bounds) else {
         return Ok(());
     };
-    let z = z_index(node, order);
     let style_chain = ctx
         .store
         .chain("graphic", node.attribute((NS_DRAW, "style-name")));

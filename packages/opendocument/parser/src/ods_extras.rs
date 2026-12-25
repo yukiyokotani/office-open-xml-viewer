@@ -630,9 +630,13 @@ fn style_map_formats(
         for map in &found.maps {
             budget::tick(1)?;
             let shift = base_shift(map.base_cell_address.as_deref(), at);
-            let dxf =
-                ctx.xfs
-                    .dxf_for(&ctx.store, &mut ctx.data, &ctx.faces, &map.apply_style_name)?;
+            let dxf = ctx.xfs.dxf_for(
+                &ctx.store,
+                &mut ctx.data,
+                &ctx.faces,
+                &map.apply_style_name,
+                false,
+            )?;
             if let Some(rule) = style_map_rule(&map.condition, Some(dxf), *priority, &anchor, shift)
             {
                 rules.push(rule);
@@ -729,7 +733,7 @@ fn cf_rule(
     let dxf = match style {
         Some(style) => Some(
             ctx.xfs
-                .dxf_for(&ctx.store, &mut ctx.data, &ctx.faces, style)?,
+                .dxf_for(&ctx.store, &mut ctx.data, &ctx.faces, style, true)?,
         ),
         None => None,
     };
@@ -783,6 +787,7 @@ fn cf_rule_with(
                 }),
                 priority,
                 gradient: node.attribute((NS_CALCEXT, "gradient")) != Some("false"),
+                hide_value: node.attribute((NS_CALCEXT, "show-value")) == Some("false"),
                 active_formula: None,
                 ext_threshold_formula: false,
                 stop_if_true: false,
@@ -803,6 +808,7 @@ fn cf_rule_with(
                 reverse: false,
                 priority,
                 custom_icons: None,
+                hide_value: node.attribute((NS_CALCEXT, "show-value")) == Some("false"),
                 active_formula: None,
                 stop_if_true: false,
             })

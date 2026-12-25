@@ -21,6 +21,7 @@ import {
 } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import type { Worksheet, CellFont, CellXf, XlsxLoadedFontSources } from '../types.js';
+import type { FormattedCell } from '../number-format.js';
 import { GridGeometry } from '../internal/grid-geometry.js';
 import { MDW_FALLBACK } from '../internal/grid-metrics.js';
 
@@ -561,9 +562,27 @@ export function cellIndentPx(ctx: CanvasRenderingContext2D, ws: Worksheet, xf: C
 /** The side an indent is taken from: the edge the text is aligned to. A
  *  General number is right-aligned, so its indent is on the right (Excel, the
  *  same control workbook). Any other General value keeps it on the left. */
-export function indentSides(xf: CellXf, alignH: string, indentPx: number): { left: number; right: number } {
+function indentSides(xf: CellXf, alignH: string, indentPx: number): { left: number; right: number } {
   if (alignH === 'right') return { left: 0, right: indentPx };
   return { left: alignH === 'left' || !xf.alignH ? indentPx : 0, right: 0 };
+}
+
+/** What a cell keeps free beside its text: the indent (`authored`) and, on the
+ *  aligned edge, the width that the number format's `_x` pad has beyond the
+ *  space standing for it in a number's text. `ctx.font` is the cell's font. */
+export function cellInsets(
+  ctx: CanvasRenderingContext2D, xf: CellXf, alignH: string, indentPx: number, formatted: FormattedCell,
+): { left: number; right: number; authored: number } {
+  let { left, right } = indentSides(xf, alignH, indentPx);
+  const authored = left + right;
+  const pad = alignH === 'right' ? formatted.pads?.end
+    : alignH === 'center' || alignH === 'centerContinuous' ? undefined : formatted.pads?.start;
+  if (pad) {
+    const width = ctx.measureText(pad).width - (formatted.pads?.inText ? ctx.measureText(' ').width : 0);
+    if (alignH === 'right') right += width;
+    else left += width;
+  }
+  return { left, right, authored };
 }
 
 /** Worksheet-lifetime geometry snapshot. Font loading completes before a

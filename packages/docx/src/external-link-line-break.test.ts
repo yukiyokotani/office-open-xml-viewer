@@ -1,49 +1,55 @@
 import { textBreakWindow } from './line-breaker/text-break-window.js';
 import { describe, expect, it } from 'vitest';
-import { graphemeClusterOffsets } from '@silurus/ooxml-core';
-import { wordExternalLinkSyntaxBreakOffsets } from './layout/line-compatibility.js';
+import { buildSegments } from './line-breaker/segment-builder.js';
+import type { LineLayoutEnvironment } from './line-breaker/model.js';
 import { layoutLines, type LayoutTextSeg } from './line-layout.js';
 
-const breaks = (text: string, protectedOffsets: readonly number[] = []) =>
-  wordExternalLinkSyntaxBreakOffsets(
-    text,
-    new Set(graphemeClusterOffsets(text)),
-    new Set(protectedOffsets),
-  );
+const URL_TEXT = 'https://hyphen-host.example/path/long-name.pdf?part=one&part=two';
 
-describe('Word-observed external-link syntax breaks', () => {
-  it('keeps a hyphenated authority intact and exposes path/query separators', () => {
-    const text = 'https://hyphen-host.example/path/long-name.pdf?part=one&part=two';
-    const authorityHyphen = text.indexOf('-') + 1;
-    const pathSlash = text.indexOf('/', text.indexOf('/path') + 1) + 1;
-    const pathHyphen = text.indexOf('-', text.indexOf('/path')) + 1;
-    expect(breaks(text)).not.toContain(authorityHyphen);
-    expect(breaks(text)).toEqual(expect.arrayContaining([
-      pathSlash,
-      pathHyphen,
-      text.indexOf('?') + 1,
-      text.indexOf('&') + 1,
-    ]));
+/** Characters are 10 px wide in 20 px text. */
+function linesOf(parts: readonly string[], width: number, extra: object = {}): string[] {
+  let font = '10px serif';
+  const ctx = {
+    get font() { return font; },
+    set font(value: string) { font = value; },
+    letterSpacing: '0px',
+    measureText: (value: string) => {
+      const px = parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
+      return { width: [...value].length * px * 0.5, fontBoundingBoxAscent: px * 0.8, fontBoundingBoxDescent: px * 0.2,
+        actualBoundingBoxAscent: px * 0.8, actualBoundingBoxDescent: px * 0.2 } as TextMetrics;
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const runs = parts.map((text, index) => ({
+    type: 'text', text, bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
+    fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: true, background: null,
+    vertAlign: null, hyperlink: URL_TEXT, ...extra,
+  })) as unknown as Parameters<typeof buildSegments>[0];
+  return layoutLines(ctx, buildSegments(runs, {} as LineLayoutEnvironment), width, 0, 1)
+    .map(line => line.segments.map(segment => ('text' in segment ? segment.text : '')).join(''));
+}
+
+// WORD_DASH_LINE_BREAKS: a displayed external URL breaks after its hyphens,
+// those of the host name included, and at no other separator.
+describe('displayed external URL', () => {
+  it('breaks after the hyphens of the host name and the path only', () => {
+    expect(linesOf([URL_TEXT], 260)).toEqual([
+      'https://hyphen-',
+      'host.example/path/long-',
+      'name.pdf?part=one&part=two',
+    ]);
   });
 
-  it('does not split a separator from its combining mark', () => {
-    const text = 'https://example.test/path/a-\u0301combined/next-part';
-    const clusteredHyphen = text.indexOf('-') + 1;
-    expect(breaks(text)).not.toContain(clusteredHyphen);
-    expect(breaks(text)).toContain(text.lastIndexOf('-') + 1);
-  });
-
-  it('excludes an authored noBreakHyphen while retaining other URL breaks', () => {
-    const text = 'https://example.test/path/no-break/ordinary-break';
-    const protectedHyphen = text.indexOf('-') + 1;
-    const ordinaryHyphen = text.lastIndexOf('-') + 1;
-    expect(breaks(text, [protectedHyphen])).not.toContain(protectedHyphen);
-    expect(breaks(text, [protectedHyphen])).toContain(ordinaryHyphen);
+  it('breaks the same way across formatting seams', () => {
+    expect(linesOf(['https://hyphen-ho', 'st.example/pa', 'th/long-name.pdf?part=one&part=two'], 260)).toEqual([
+      'https://hyphen-',
+      'host.example/path/long-',
+      'name.pdf?part=one&part=two',
+    ]);
   });
 
   it('checks every candidate when negative spacing makes prefix widths non-monotone', () => {
     const text = 'https://example.test/path/i-i-W-W-document.pdf';
-    const offsets = breaks(text);
+    const offsets = [...text.matchAll(/-/g)].map(match => match.index + 1);
     const ctx = {
       font: '10px serif',
       letterSpacing: '0px',

@@ -57,17 +57,27 @@ export function paginationFieldDependency(
   return undefined;
 }
 
-function storyHasPaginationFields(elements: readonly (BodyElement | CellElement)[]): boolean {
+function storyHasPaginationFields(
+  elements: readonly (BodyElement | CellElement)[],
+  inTextBox = false,
+): boolean {
   return elements.some((element) => {
     if (element.type === 'paragraph') {
       return element.runs.some((run) => {
+        if (run.type === 'shape') {
+          // §20.4.2.38: the story of the text box, tables included.
+          const content = (run as Readonly<{ textBoxContent?: readonly BodyElement[] }>).textBoxContent;
+          return content !== undefined && storyHasPaginationFields(content, true);
+        }
         if (run.type !== 'field') return false;
-        return paginationFieldDependency(run) !== undefined;
+        const dependency = paginationFieldDependency(run);
+        // A text box is laid out for its page, so only the total is missing.
+        return dependency === 'total-pages' || dependency === 'page' && !inTextBox;
       });
     }
     if (element.type === 'table') {
       return element.rows.some((row) => row.cells.some((cell) =>
-        storyHasPaginationFields(cell.content)));
+        storyHasPaginationFields(cell.content, inTextBox)));
     }
     return false;
   });

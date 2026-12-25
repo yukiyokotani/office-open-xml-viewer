@@ -1300,8 +1300,18 @@ fn parse_chartex_impl(
     // ── chartEx title (MS 2014 chartex ext) ──────────────────────────────────
     // Office may save either DrawingML rich text or the compact
     // `<cx:txData><cx:v>` form used by Excel-authored XLSX chartEx parts.
-    let chartex_title = child(chart_node, "title").and_then(chartex_text);
-    let chartex_title_present = child(chart_node, "title").is_some();
+    let chartex_title_node = child(chart_node, "title");
+    let chartex_title_present = chartex_title_node.is_some();
+    // A title without `<cx:tx>` is automatic. Word, PowerPoint and Excel show
+    // these words for it in every kind of chart, whatever the series are named,
+    // in the language of the application; the file does not record one.
+    let chartex_title_automatic =
+        chartex_title_node.is_some_and(|title| child(title, "tx").is_none());
+    let chartex_title = if chartex_title_automatic {
+        Some("Chart Title".to_owned())
+    } else {
+        chartex_title_node.and_then(chartex_text)
+    };
 
     // Keep chart-local text separate from the associated style part. Core
     // performs the single direct > linked > numeric cascade after both source
@@ -1438,6 +1448,17 @@ fn parse_chartex_impl(
             })
         })
     };
+    // The text properties of the chart do not reach the size of its title: it is
+    // that of the linked style and else 14 pt (corpus specimen xlsx-034).
+    let chart_text_style = extract_chart_space_text_style(root, resolver);
+    let chartex_title_font_size_hpt = chartex_title_font_size_hpt.or_else(|| {
+        chart_text_style.as_ref()?.font_size_hpt?;
+        let linked = chart_style_roles
+            .as_ref()
+            .and_then(|roles| roles.get("title"))
+            .and_then(|title| title.font_size_hpt);
+        chartex_title_present.then_some(linked.unwrap_or(1400))
+    });
     let chartex_data_point_style = chart_style_roles
         .as_ref()
         .and_then(|roles| roles.get("dataPoint"))
@@ -1634,6 +1655,12 @@ fn parse_chartex_impl(
             .clone()
             .or_else(|| chartex_cached_number_format(primary_data, &["val"]));
     }
+
+    // Without `cx:numFmt` the value axis shows the format of its cells, as a
+    // classic chart does; bin counts and cumulative shares are not cell values.
+    let source_axis_format = source_number_format
+        .clone()
+        .filter(|_| chartex_histogram_binning.is_none() && chart_type != "paretoLine");
 
     let series_name_for = |node: Node, references: &mut dyn ChartReferenceResolver| {
         node.descendants()
@@ -2166,7 +2193,8 @@ fn parse_chartex_impl(
                     (attr(&units, "unit").as_deref() == Some("percentage"))
                         .then_some("0%".to_string())
                 })
-        });
+        })
+        .or(source_axis_format);
     let legend = root
         .descendants()
         .find(|node| node.is_element() && node.tag_name().name() == "legend");
@@ -2246,8 +2274,26 @@ fn parse_chartex_impl(
         (categories_are_numbers && labels_carry_decimal_point(&categories)).then_some(true);
     let mut model = ChartModel {
         chart_type: chart_type.clone(),
+        // One run, because the plain title of the public model is bold by default.
+        title_rich_runs: chartex_title
+            .as_ref()
+            .filter(|_| chartex_title_automatic)
+            .map(|text| {
+                vec![ChartTextRun {
+                    text: text.clone(),
+                    font_size_hpt: None,
+                    bold: None,
+                    italic: None,
+                    color: None,
+                    color_paint_authored: None,
+                    color_hidden: None,
+                    font_face: None,
+                    language: None,
+                    baseline: None,
+                    paragraph_align: None,
+                }]
+            }),
         title: chartex_title,
-        title_rich_runs: None,
         title_present: chartex_title_present,
         // chartEx data lives in its structured fields; not asserted here.
         authored_without_series: false,
@@ -2262,7 +2308,7 @@ fn parse_chartex_impl(
         // of), so the flag never applies here.
         vary_colors: None,
         chart_text_boxes: None,
-        chart_text_style: extract_chart_space_text_style(root, resolver),
+        chart_text_style,
         chart_area_style: parse_direct_chart_effect_style(root, resolver),
         plot_area_style: root
             .descendants()

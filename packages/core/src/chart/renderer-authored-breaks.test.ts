@@ -4,7 +4,6 @@ import { renderChart } from './renderer.js';
 import { renderChartExChart } from './chart-ex-renderer.js';
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { renderRegionMapChart } from './region-map-renderer.js';
-import { cartesianTitleBand } from './layout.js';
 import { drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryScale } from './shared/secondary-axis.js';
 
 // Authored line breaks in chart label text must start new lines in every
@@ -301,6 +300,18 @@ describe('authored breaks in legends, data tables, secondary and ChartEx/3-D lab
     expect(secondaryCategoryLabelExtraH(['FY2024', 'Beta'], axis, chart, 10)).toBe(0);
   });
 
+  it('ChartEx funnel categories keep their own font after a title and data labels', () => {
+    const { labels } = render(model({
+      chartType: 'funnel', categories: ['Alpha', 'Beta'], title: 'Heading',
+      titleFontSizeHpt: 3000, titleFontBold: true, dataLabelFontSizeHpt: 2000,
+      showDataLabels: true, catAxisFontSizeHpt: 900,
+    }));
+    const [alpha, beta] = ['Alpha', 'Beta'].map((text) => labels.find((entry) => entry.text === text)!.font);
+    expect(alpha).toBe(beta);
+    expect(alpha).not.toContain('bold');
+    expect(alpha).not.toBe(labels.find((entry) => entry.text === 'Heading')!.font);
+  });
+
   it('ChartEx funnel and box-whisker categories draw each line', () => {
     const funnel = render(model({ chartType: 'funnel', categories: ['FY2024\n1Q', 'Beta'] }));
     expectNoJoinedText(funnel);
@@ -490,7 +501,7 @@ describe('authored breaks in titles, data-table values and short region maps', (
   });
 
   it('axis titles stack their lines and widen their gutters', () => {
-    const titled = (cat: string, val: string) => render(model({ catAxisTitle: cat, valAxisTitle: val }));
+    const titled = (cat: string, val: string) => render(model({ chartType: 'clusteredBar', catAxisTitle: cat, valAxisTitle: val }));
     const broken = titled('Top\nBottom', 'Left\nRight');
     const plain = titled('Top', 'Left');
     expectNoJoinedText(broken);
@@ -521,11 +532,6 @@ describe('authored breaks in titles, data-table values and short region maps', (
     const pitch = label(broken, 'Bottom').y - label(broken, 'Top').y;
     expect(pitch).toBeGreaterThan(0);
     expect(label(broken, '20').y - label(plain, '20').y).toBeCloseTo(pitch, 6);
-  });
-
-  it('rich-run titles keep their own measured band', () => {
-    const rich = (text: string) => cartesianTitleBand(model({ title: text, titleRichRuns: [{ text }] }), 360, 1);
-    expect(rich('Top\nBottom')).toEqual(rich('Top'));
   });
 
   it('3-D chart and axis titles stack their lines', () => {

@@ -1702,6 +1702,10 @@ pub enum CfRule {
         max: CfValue,
         priority: i32,
         gradient: bool,
+        /// `showValue="0"` (§18.3.1.28, §18.3.1.49): the cell shows the bar or
+        /// the icon without its value. Serialized only when set.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        hide_value: bool,
         /// Activity condition: the rule's own formula (`<formula>`, or `xm:f`
         /// in the x14 extension). When present, the rule formats a cell (and
         /// can stop lower rules) only where it evaluates to nonzero; see
@@ -1755,6 +1759,10 @@ pub enum CfRule {
         priority: i32,
         #[serde(skip_serializing_if = "Option::is_none")]
         custom_icons: Option<Vec<CfIcon>>,
+        /// `showValue="0"` (§18.3.1.28, §18.3.1.49): the cell shows the bar or
+        /// the icon without its value. Serialized only when set.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        hide_value: bool,
         /// Activity condition: the rule's own formula (`<formula>`, or `xm:f`
         /// in the x14 extension). When present, the rule formats a cell (and
         /// can stop lower rules) only where it evaluates to nonzero; see

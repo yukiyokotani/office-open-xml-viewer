@@ -386,6 +386,14 @@ fn ramp_fill(r: &Ramp, ramp_stops: &[(f64, String)]) -> Fill {
             for (o, c) in ramp_stops {
                 push(&mut stops, b + (1.0 - b) * o, c.clone());
             }
+            // LibreOffice blends two colours evenly; the presentation renderer
+            // gives a fill of only two stops PowerPoint's curve.
+            if let [from, to] = stops.as_slice() {
+                if let Some(color) = middle_color(&from.color, &to.color) {
+                    let position = (from.position + to.position) / 2.0;
+                    stops.insert(1, GradStop { position, color });
+                }
+            }
             Fill::Gradient {
                 stops,
                 angle: ooxml_angle,
@@ -410,6 +418,19 @@ fn gradient_fill(g: Nd<'_>, _props: &Props<'_>) -> Option<Fill> {
             .map(|s| (s.0, s.2.clone()))
             .collect::<Vec<_>>(),
     ))
+}
+
+/// The even blend of two opaque `RRGGBB` colours.
+fn middle_color(a: &str, b: &str) -> Option<String> {
+    if a.len() != 6 || b.len() != 6 {
+        return None;
+    }
+    let (a, b) = (
+        u32::from_str_radix(a, 16).ok()?,
+        u32::from_str_radix(b, 16).ok()?,
+    );
+    let channel = |shift: u32| (((a >> shift) & 0xff) + ((b >> shift) & 0xff)).div_ceil(2) << shift;
+    Some(format!("{:06X}", channel(16) | channel(8) | channel(0)))
 }
 
 fn same_geometry(a: &Ramp, b: &Ramp) -> bool {
@@ -683,10 +704,8 @@ fn image_fill(
                     *dpi = Some(96);
                     (w / (pw as f64 * 9525.0), h / (ph as f64 * 9525.0))
                 }
-                _ => {
-                    *dpi = resource.dpi.map(|d| d.0.round().max(1.0) as u32);
-                    (1.0, 1.0)
-                }
+                // The renderer reads the resolution of the picture itself.
+                _ => (1.0, 1.0),
             };
             let offset = |name: &str| props.get(NS_DRAW, name).and_then(percent).unwrap_or(0.0);
             let (ox, oy) = (
@@ -1008,6 +1027,24 @@ mod tests {
         assert_eq!(stops[2].color, "FFFFFF");
     }
 
+    /// Two colours alone would take PowerPoint's curve in the renderer.
+    #[test]
+    fn a_two_colour_linear_gradient_states_its_middle() {
+        let xml = r##"<draw:gradient xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" draw:name="g" draw:style="linear" draw:start-color="#000000" draw:end-color="#ff8000"/>"##;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let Some(Fill::Gradient { stops, .. }) = gradient_fill(doc.root_element(), &Props::new())
+        else {
+            panic!()
+        };
+        assert_eq!(
+            stops
+                .iter()
+                .map(|s| (s.position, s.color.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(0.0, "000000"), (0.5, "804000"), (1.0, "FF8000")]
+        );
+    }
+
     #[test]
     fn radial_gradient_puts_end_colour_at_the_centre() {
         let xml = r##"<draw:gradient xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" draw:name="g" draw:style="radial" draw:cx="25%" draw:cy="50%" draw:start-color="#ff0000" draw:end-color="#0000ff"/>"##;
@@ -1025,5 +1062,23 @@ mod tests {
         assert_eq!(stops[0].color, "0000FF");
         assert_eq!(stops.last().unwrap().color, "FF0000");
         assert_eq!(fill_to_rect.unwrap().l, 0.25);
+    }
+
+    /// A stated resolution would replace the picture's own, which the header
+    /// read here does not always give (JPEG) and which can differ by axis.
+    #[test]
+    fn a_bitmap_tile_of_natural_size_leaves_the_resolution_to_the_picture() {
+        let resource = crate::odp_media::Resource {
+            mime: "image/png",
+            pixels: Some((64, 64)),
+            dpi: Some((72.0, 144.0)),
+            frame: None,
+        };
+        let fill = image_fill("p".into(), &resource, &Props::new(), 1.0, (9525.0, 9525.0));
+        let Fill::Image { dpi, tile, .. } = fill else {
+            panic!()
+        };
+        assert_eq!(dpi, None);
+        assert_eq!(tile.unwrap().sx, Some(1.0));
     }
 }

@@ -586,7 +586,9 @@ export interface TableElement {
  * when the frame has that slack or when any row it spans has zero height,
  * and its deficit is then spread evenly over all the rows it spans,
  * positive rows included, so a merge over a zero-height row can grow
- * positive rows without frame slack. In a cell whose rows are all positive,
+ * positive rows without frame slack. The rows are then stretched, in
+ * proportion to their heights, to a frame taller than they are.
+ * In a cell whose rows are all positive,
  * when its text is measured as flat text (the supported rotated and
  * stacked `vert` tokens are measured by their box width instead) and shape
  * autofit (spAutoFit) is off, a line without explicit line spacing is

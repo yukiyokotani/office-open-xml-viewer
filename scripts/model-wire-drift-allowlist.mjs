@@ -50,7 +50,20 @@ const COMMON = {
   'ChartSeriesDataLabels.__percentFormatLocales: missing-in-ts': 'internal ODF separator metadata',
   'ChartSeriesDataLabels.__widthShare: missing-in-ts': 'internal ODF width of label text',
   'SecondaryValueAxis.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'MathNode<kind=array>.__format: missing-in-ts': 'internal channel',
+  'MathNode<kind=box>.__break: missing-in-ts': 'internal channel',
+  'MathNode<kind=box>.__operator: missing-in-ts': 'internal channel',
+  'MathNode<kind=delimiter>.__fixed: missing-in-ts': 'internal channel',
+  'MathNode<kind=delimiter>.__sep: missing-in-ts': 'internal channel',
+  'MathNode<kind=fraction>.__full: missing-in-ts': 'internal channel',
+  'MathNode<kind=fraction>.__skewed: missing-in-ts': 'internal channel',
+  'MathNode<kind=group>.__color: missing-in-ts': 'internal channel',
+  'MathNode<kind=group>.__size: missing-in-ts': 'internal channel',
+  'MathNode<kind=run>.__break: missing-in-ts': 'internal channel',
+  'MathNode<kind=run>.__color: missing-in-ts': 'internal channel',
+  'MathNode<kind=run>.__nor: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__script: missing-in-ts': 'internal channel',
+  'MathNode<kind=run>.__size: missing-in-ts': 'internal channel',
 
   // ---- Intentional: shared TS interfaces ------------------------------------
   // One TS interface serves several Rust shapes (MathScript for sub and sup;
@@ -161,6 +174,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'ChartRun<type=chart>.__anchorAcquisition: missing-in-ts': 'internal channel',
     'ChartRun<type=chart>.__inlinePosition: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__complexFieldBoundaries: missing-in-ts': 'internal channel',
+    'DocParagraph<type=paragraph>.__headingParts: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__indentsFromFloats: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__measuredText: missing-in-ts': 'internal channel',
     'DocParagraph<type=paragraph>.__breakLineSpaces: missing-in-ts': 'internal channel',
@@ -367,6 +381,9 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     ...COMMON,
     'NumFmt.__sectionLocales: missing-in-ts': 'internal ODF separator metadata',
     'Worksheet.__defaultFontScheme: missing-in-ts': 'internal channel',
+    // showValue="0"; read by conditional-format.ts through its own type.
+    'CfRule<type=dataBar>.hideValue: missing-in-ts': 'internal channel',
+    'CfRule<type=iconSet>.hideValue: missing-in-ts': 'internal channel',
     // ---- Intentional: parser-private or stripped values ---------------------
     // UnavailableDrawing runs are parser-private (recovered through a sidecar and
     // typed as layout/text.ts UnavailableDrawingAcquisitionRun); Word rendered-page

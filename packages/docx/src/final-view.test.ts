@@ -16,8 +16,9 @@ import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.
 import { docxRenderedTextUsages } from './document-content.js';
 import { layoutSourceModelAdapterFromOwnedModel } from './layout-source-model-adapter.js';
 import { authoredLocationsOf } from './layout/authored-locations.js';
-import { finalViewSourceOf } from './layout/final-view-source.js';
+import { finalViewPlacesOf, finalViewSourceOf, markFinalViewLayout } from './layout/final-view-source.js';
 import type { LayoutSourceStore } from './layout/layout-source-store.js';
+import { reviewProjectionIndexForDocument, textRunGeometryForPage } from './layout/text-index.js';
 import { normalizeLayoutOptions } from './layout/options.js';
 import { layoutVariantStoreOf } from './layout/runtime-state.js';
 import { collectSelectedDocxElementContexts } from './element-context.js';
@@ -49,11 +50,11 @@ const math = (text: string) => `<m:oMath xmlns:m="${M}"><m:r><m:t>${text}</m:t><
 const note = (id: number) => `<w:r><w:footnoteReference w:id="${id}"/></w:r>`;
 
 /** `section`: the properties of the last section before its page size. */
-function docx(body: string, section = ''): Uint8Array {
+function docx(body: string, section = '', footnotes?: readonly string[]): Uint8Array {
   const parts = {
     styles: `<w:styles xmlns:w="${W}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"/><w:style w:type="paragraph" w:styleId="H1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>${['Body', 'Head'].map((id) => `<w:style w:type="paragraph" w:styleId="${id}"><w:rPr><w:rFonts w:ascii="${id}Font" w:hAnsi="${id}Font"/></w:rPr></w:style>`).join('')}</w:styles>`,
     numbering: `<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
-    footnotes: `<w:footnotes xmlns:w="${W}">${[1, 2, 3, 4, 5, 6].map((id) => `<w:footnote w:id="${id}">${p(run(`note ${id}`))}</w:footnote>`).join('')}</w:footnotes>`,
+    footnotes: `<w:footnotes xmlns:w="${W}">${(footnotes ?? [1, 2, 3, 4, 5, 6].map((id) => p(run(`note ${id}`)))).map((content, at) => `<w:footnote w:id="${at + 1}">${content}</w:footnote>`).join('')}</w:footnotes>`,
     endnotes: `<w:endnotes xmlns:w="${W}">${[1, 2, 3].map((id) => `<w:endnote w:id="${id}">${p(run(`endnote ${id}`))}</w:endnote>`).join('')}</w:endnotes>`,
     comments: `<w:comments xmlns:w="${W}"><w:comment w:id="7" w:author="A">${p(run('remark'))}</w:comment></w:comments>`,
     header: `<w:hdr xmlns:w="${W}">${p(run('Head'), MARK)}${p(run('line'))}</w:hdr>`,
@@ -88,8 +89,8 @@ function session(archive: DocxDocumentCursorArchive) {
   worker.open(IDENTITY);
   return createLocalDocumentPullTransport(worker);
 }
-const load = (body: string, section?: string) =>
-  materializeDocumentPullAdapterSession(session(new DocxArchive(docx(body, section))), IDENTITY);
+const load = (body: string, section?: string, footnotes?: readonly string[]) =>
+  materializeDocumentPullAdapterSession(session(new DocxArchive(docx(body, section, footnotes))), IDENTITY);
 
 type Extra = Parameters<typeof createLayoutServices>[1];
 /** What each consumer reads of the two views, from one set of services. */
@@ -328,64 +329,356 @@ describe('final view of deleted paragraph marks and rows', () => {
       .toEqual(Array.from({ length: 12 }, (_, index) => [`H${index}`, `H${index}`]));
   });
 
-  it.each([['different', (name: string) => name], ['equal', () => 'x']])(
-    'locates what every run of %s texts shows, whatever stands beside it', async (_name, textOf) => {
-      // Generated documents: every run has a colour of its own, which the
-      // locations do not read, and the two views differ in blank runs, breaks,
-      // paragraphs and rows.
-      let seed = 1;
+  /** Of every text run of the final view, `text@path/run` in the document. */
+  async function placesOf(body: string) {
+    const { source, document } = await load(body);
+    const services = createLayoutServices(source, { measureContext: measureContext() });
+    const retained = retainRenderWorkerDocumentLayout(source, services, 0);
+    const { pageCount, commentAnchorRanges } = renderWorkerLayoutMeta(
+      retained, { comments: document.comments ?? [], revisions: document.revisions ?? [] }, 0, false);
+    const pages = Array.from({ length: pageCount }, (_, at) => textRunsForSelectedPage(
+      services, at, { currentDate: 0, defaultCurrentDateMs: 0, showTrackedChanges: false }));
+    const runs = pages.flat();
+    return {
+      document,
+      runs,
+      commentPages: commentAnchorRanges!.flatMap((range) => pages.flatMap((page, at) => (resolveCommentAnchorRuns(range, page).length > 0 ? [at] : []))),
+      places: runs.map(({ text, source: at, sourceRunIndex }) => `${text}@${at?.storyInstance}:${at?.path.join('.')}/${sourceRunIndex}`),
+      commented: commentAnchorRanges!.map((range) => resolveCommentAnchorRuns(range, runs).map(({ text }) => text).join('')),
+    };
+  }
+  const commented = (content: string) =>
+    `<w:commentRangeStart w:id="7"/>${content}<w:commentRangeEnd w:id="7"/><w:r><w:commentReference w:id="7"/></w:r>`;
+
+  const SEPARATOR = '<w:rPr><w:specVanish/></w:rPr>';
+  const PAGE_BREAK = '<w:r><w:br w:type="page"/></w:r>';
+  const anchored = (text: string) => `<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1" distT="0" distB="0" distL="0" distR="0"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="margin"><wp:posOffset>900000</wp:posOffset></wp:positionV><wp:extent cx="900000" cy="400000"/><wp:wrapNone/><wp:docPr id="1" name="b"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="900000" cy="400000"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>${p(run(text))}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+
+  it('locates the text behind a style separator, a break after it and a box in it', async () => {
+    const line = (rest: string) => placesOf(p(run('Pre '), MARK) + p(run('Head'), SEPARATOR) + p(run('text') + rest));
+    for (const [stop, page] of [[PAGE_BREAK, 1], [`<w:del w:id="1" w:author="A">${PAGE_BREAK}</w:del>`, 0]] as const) {
+      const { places, commented: text, commentPages } = await line(stop + commented(run('Name')));
+      expect([text, commentPages]).toEqual([['Name'], [page]]);
+      expect(places).toEqual(['Pre @body:0/0', 'Head@body:1/0', 'text@body:1/1', 'Name@body:3/0']);
+    }
+    expect((await line(anchored('box'))).places).toEqual(['Pre @body:0/0', 'Head@body:1/0', 'text@body:1/1', 'box@body:body:1.3:0/0']);
+    // A heading without runs of its own after a deleted mark.
+    const { places } = await placesOf(p(run('Head'), MARK) + p('', SEPARATOR) + p(run('text')));
+    expect(places).toEqual(['Head@body:0/0', 'text@body:1/0']);
+  });
+
+  it('locates a box that stays on the page of the last break of its paragraph', async () => {
+    const { places } = await placesOf(p(deleted('gone'), MARK) + p(run('first')) + p(run('text') + PAGE_BREAK + anchored('box')));
+    expect(places).toEqual(['first@body:1/0', 'text@body:2/0', 'box@body:body:2.2:0/0']);
+  });
+
+  it('locates the text that a deleted mark joins into one run by the part that is shown', async () => {
+    const { places } = await placesOf(p(run('ABC'), MARK)
+      + p(`<w:r><w:noBreakHyphen/><w:t>123</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve"> next</w:t></w:r>`));
+    expect(places[0]).toMatch(/^ABC.*@body:0\/0$/);
+    expect(places.at(-1)).toBe('next@body:1/1');
+  });
+
+  it('locates each part of a joined run on every page that it goes on to', async () => {
+    const words = (letter: string) => `${letter.repeat(5)} `.repeat(500);
+    const { runs } = await placesOf(p(run(words('a')), MARK) + p(`<w:r><w:noBreakHyphen/><w:t>${words('b')}</w:t></w:r>`));
+    const paragraphsOf = (letter: string, other: string) => [...new Set(runs
+      .filter(({ text }) => text.includes(letter) && !text.includes(other)).map(({ source: at }) => at!.path[0]))];
+    expect([paragraphsOf('a', 'b'), paragraphsOf('b', 'a')]).toEqual([[0], [1]]);
+  });
+
+  it('names the row that stays, not an equal one that is deleted', async () => {
+    const row = (properties = '') => `<w:tr><w:trPr>${properties}</w:trPr><w:tc>${p(run('Yes'))}</w:tc></w:tr>`;
+    const gone = row('<w:del w:id="9" w:author="A"/>');
+    const table = (rows: string) => `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>${rows}</w:tbl>${p('')}`;
+    expect((await placesOf(table(row() + gone))).places).toEqual(['Yes@body:0.0.0.0/0']);
+    expect((await placesOf(table(gone + row() + gone))).places).toEqual(['Yes@body:0.1.0.0/0']);
+  });
+
+  it('keeps a comment on its word beside an object, and off the tab before a deleted break', async () => {
+    const chart = '<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="900000" cy="400000"/><wp:docPr id="1" name="c"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="none"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+    const beside = await placesOf(p(run('Before '), MARK) + p(chart + commented(run('Name')) + run('Next')));
+    expect(beside.commented).toEqual(['Name']);
+    const [name, next] = ['Name', 'Next'].map((text) => {
+      const { source, sourceRunIndex } = beside.runs.find((item) => item.text === text)!;
+      const block = beside.document.body[source!.path[0]!]!;
+      return block.type === 'paragraph' ? (block.runs[sourceRunIndex!] as { text?: string }).text : undefined;
+    });
+    expect([name, next]).toEqual(['Name', 'Next']);
+    const tab = await placesOf(p('<w:r><w:tab/></w:r><w:del w:id="1" w:author="A"><w:r><w:br w:type="page"/></w:r></w:del>'
+      + commented(run('Name'))));
+    expect(tab.commented).toEqual(['Name']);
+    // The markup view drops the tab: it has a paragraph and no run.
+    expect(tab.runs.filter((item) => item.inlineContent).map((item) => item.sourceRunIndex)).toEqual([undefined]);
+  });
+
+  it('locates the text after a tab of a joined run', async () => {
+    const words = (text: string) => `<w:t>${text}</w:t>`;
+    const tab = '<w:tab/>';
+    const hyphen = '<w:noBreakHyphen/>';
+    for (const [first, next] of [
+      [words('Item') + tab, hyphen + words('Next')],
+      [tab, hyphen + words('Next')],
+      [tab + words('Item') + tab + tab, hyphen + tab + words('Next')],
+      [hyphen + words('Item') + tab, hyphen + words('Next') + tab + words('Next')],
+    ] as const) {
+      const { runs } = await placesOf(p(`<w:r>${first}</w:r>`, MARK) + p(`<w:r>${next}</w:r>`));
+      const placesOfText = (text: string) => runs.filter((item) => item.text.includes(text)).map(({ source: at }) => at!.path[0]);
+      expect(new Set([...placesOfText('Item'), 0])).toEqual(new Set([0]));
+      expect(new Set(placesOfText('Next'))).toEqual(new Set([1]));
+      const tabs = (xml: string) => xml.split(tab).length - 1;
+      expect(runs.filter(({ inlineContent }) => inlineContent === 'tab').map(({ source: at }) => at!.path[0]))
+        .toEqual([...Array(tabs(first)).fill(0), ...Array(tabs(next)).fill(1)]);
+    }
+  });
+
+  it('opens with a marker between the blocks of a text box', async () => {
+    const box = (content: string) => `<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="1900000" cy="900000"/><wp:docPr id="1" name="b"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1900000" cy="900000"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>${content}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+    const cell = (content: string) => `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>${content}</w:tc></w:tr></w:tbl>`;
+    const joined = p(run('a'), MARK) + p(run('b'));
+    const markers = ['bookmarkStart w:id="9" w:name="n"', 'bookmarkEnd w:id="9"', 'commentRangeStart w:id="8"',
+      'proofErr w:type="spellStart"', 'moveFromRangeEnd w:id="4"', 'moveToRangeEnd w:id="4"', 'permEnd w:id="3"'];
+    for (const name of markers) {
+      const marker = `<w:${name}/>`;
+      const between = p(run('g')) + marker + p(run('kept'));
+      for (const [body, notes, story] of [
+        [joined + p(box(between)), undefined, 'body:body:2.0'],
+        [joined + p(box(marker)), undefined, 'body:body:2.0'],
+        [joined + p(box(p(box(between)))), undefined, 'textbox:body:body:2.0:0.0'],
+        [joined + cell(p(box(between))), undefined, 'body:body:2.0.0.0.0'],
+        [joined + p(note(1)), [p(box(between))], 'footnote:1:0.0'],
+      ] as const) {
+        const { source } = await load(body, '', notes);
+        const view = read(source);
+        const located = (markup: boolean) => view(markup).meta.diagnostics!.filter(({ message }) => message.includes('text-box block'));
+        expect(located(false).map(({ source: at }) => at?.storyInstance)).toEqual([story]);
+        expect(located(false)).toEqual(located(true));
+      }
+      // A box with blocks of its own counts its content anew: no place.
+      const own = read((await load(p(box(p(run('g'), MARK) + marker + p(run('kept')))))).source)(false);
+      expect(own.text).toContain('gkept');
+      expect(own.meta.diagnostics!.filter(({ message }) => message.includes('text-box block')).map(({ source: at }) => at)).toEqual([undefined]);
+      // Markers of the other stories are no content of theirs.
+      for (const story of [cell(between), between]) {
+        const { source } = await load(joined + p(note(1)) + story, '', [between]);
+        expect(read(source)(false).text).toContain('kept');
+      }
+    }
+  }, 20_000);
+
+  it.each([['', (index: number) => run(`w${index} `)], [' that start with a hyphen', (index: number) =>
+    `<w:r><w:noBreakHyphen/><w:t xml:space="preserve">w${index} </w:t></w:r>`],
+  ] as const)('looks each paragraph up once, however many%s are joined', async (_name, word) => {
+    const work = async (count: number) => {
+      const { source } = await load(Array.from({ length: count }, (_, index) => p(word(index), MARK)).join('') + p(run('end')));
+      const final = finalViewSourceOf(source)!;
+      const { paragraphs } = finalViewPlacesOf(final)!.stories[0] as unknown as { paragraphs: { 2: unknown[] }[] };
+      let reads = 0;
+      // Every span that a lookup looks at.
+      paragraphs[0]![2] = new Proxy(paragraphs[0]![2], {
+        get: (target, name, receiver) => {
+          if (typeof name === 'string' && /^\d+$/.test(name)) reads += 1;
+          return Reflect.get(target, name, receiver);
+        },
+      });
+      const services = createLayoutServices(source, { measureContext: measureContext() });
+      retainRenderWorkerDocumentLayout(source, services, 0);
+      const layout = layoutVariantStoreOf(services)!.layoutFor(normalizeLayoutOptions(0, 0, false));
+      const index = reviewProjectionIndexForDocument(layout);
+      return { reads, pages: [...index.sourcePages.values()].reduce((sum, own) => sum + own.length, 0) };
+    };
+    const [small, large] = [await work(100), await work(800)];
+    expect(large.reads).toBeLessThan(small.reads * 8 * 2);
+    // Each joined paragraph is on the page of its own text, not on all.
+    expect(large.pages).toBeLessThan(801 * 1.1);
+  });
+
+  it('reads each page once for the start of the runs that go on to later pages', async () => {
+    const reads = async (words: number) => {
+      const { source } = await load(p(run('A'), MARK) + p(`<w:r><w:noBreakHyphen/><w:t xml:space="preserve">${'word '.repeat(words)}</w:t></w:r>`));
+      const services = createLayoutServices(source, { measureContext: measureContext() });
+      retainRenderWorkerDocumentLayout(source, services, 0);
+      const layout = layoutVariantStoreOf(services)!.layoutFor(normalizeLayoutOptions(0, 0, false));
+      let count = 0;
+      const counted = { ...layout, pages: new Proxy(layout.pages, {
+        get: (target, name) => {
+          if (typeof name === 'string' && /^\d+$/.test(name)) count += 1;
+          return Reflect.get(target, name);
+        },
+      }) };
+      markFinalViewLayout(counted, finalViewSourceOf(source)!);
+      for (let page = layout.pages.length - 1; page >= 0; page -= 1) textRunGeometryForPage(counted, page);
+      return { count, pages: layout.pages.length };
+    };
+    const [small, large] = [await reads(1500), await reads(4000)];
+    expect(small.pages).toBeGreaterThan(2);
+    expect(large.count / large.pages).toBeLessThanOrEqual((small.count / small.pages) * 1.5);
+  }, 20_000);
+
+  it('names the shapes that notes give up to the body', async () => {
+    const box = (...texts: string[]) => `<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="position:absolute;margin-left:20pt;margin-top:0;width:90pt;height:60pt;mso-position-horizontal-relative:text;mso-position-vertical-relative:text"><v:textbox><w:txbxContent>${texts.map((text) => p(run(text))).join('')}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+    const row = (content: string, properties = '') => `<w:tr><w:trPr>${properties}</w:trPr><w:tc>${content}</w:tc></w:tr>`;
+    const table = (...rows: string[]) => `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>${rows.join('')}</w:tbl>`;
+    const removed = '<w:del w:id="9" w:author="A"/>';
+    const two = box('two', 'more');
+    for (const [body, footnotes] of [
+      // A note whose reference goes with its row.
+      [table(row(p(note(1)), removed), row(p(note(2)))) + p(run('end')), [p(box('one')), p(two)]],
+      // A shape that goes with a row of its note.
+      [p(note(1)) + p(run('end')), [table(row(p(box('one')), removed), row(p(two))) + p(run('note'))]],
+      // Neither: only a mark is deleted, before the shape and elsewhere.
+      [p(run('a'), MARK) + p(note(1) + note(2)), [p(run('b'), MARK) + p(box('one')), p(two)]],
+    ] as const) {
+      const { source, document } = await load(body, '', footnotes);
+      const final = finalViewSourceOf(source)!;
+      const locations = authoredLocationsOf(final)!;
+      // The runs of the paragraph that the public model has after its body.
+      const host = (document as unknown as { body: { runs: { textBoxContent?: { runs: { text: string }[] }[] }[] }[] }).body.at(-1)!;
+      const texts = final.blocks.sources.filter(({ story }) => story === 'textbox').map((at) => {
+        const block = final.blocks.resolve(at) as unknown as { runs: { text: string }[] };
+        const place = locations.locate(at, 0)!;
+        const own = /^body:body:(\d+)\.(\d+)$/.exec(place.source.storyInstance)!;
+        expect(Number(own[1])).toBe(document.body.length - 1);
+        expect(host.runs[Number(own[2])]!.textBoxContent![place.source.path[0]!]!.runs[place.runIndex!]!.text).toBe(block.runs[0]!.text);
+        return block.runs[0]!.text;
+      });
+      expect(texts.slice(-2)).toEqual(['two', 'more']);
+      expect(read(source)(false).text).toContain('two');
+    }
+  });
+
+  it.each([['a text of its own', true], ['the same text', false]])(
+    'locates every run of generated documents, each with %s, by its colour', async (_name, unique) => {
+      // Every run has a colour of its own, which no location reads: the run
+      // that a location names in the public model must have it. Colours keep
+      // runs apart, so the runs that the parser joins have none and are told by
+      // their letters where texts are unique.
+      let seed = 7;
       const below = (limit: number) => {
         seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
         return Math.floor((seed / 2 ** 32) * limit);
       };
+      const pick = <T,>(items: readonly T[]) => items[below(items.length)]!;
+      const several = (limit: number, make: () => string) => Array.from({ length: below(limit) }, make).join('');
       let name = 0;
-      const colored = (content: string) => `<w:r><w:rPr><w:color w:val="${(name += 1).toString(16).padStart(6, '0').toUpperCase()}"/></w:rPr>${content}</w:r>`;
+      const next = () => (name += 1);
+      const colored = (content: string) => `<w:r><w:rPr><w:color w:val="${next().toString(16).padStart(6, '0').toUpperCase()}"/></w:rPr>${content}</w:r>`;
       const removed = (content: string) => `<w:del w:id="5" w:author="A">${colored(content)}</w:del>`;
-      const text = () => `<w:t>${textOf(`t${name}`)}</w:t>`;
-      const kinds = [
-        () => colored(text()), () => colored(`<w:tab/>${text()}`), () => `<w:ins w:id="6" w:author="B">${colored(text())}</w:ins>`,
-        () => colored('<w:tab/>'), () => colored('<w:br/>'), () => math('m'),
-        () => colored('<w:ptab w:alignment="center" w:relativeTo="margin" w:leader="none"/>'),
+      const word = () => (unique ? `t${name}t` : 'x');
+      const text = () => `<w:t>${word()}</w:t>`;
+      const box = (content: string) => `<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="900000" cy="400000"/><wp:docPr id="1" name="b"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="900000" cy="400000"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>${content}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+      const plain = () => (unique ? `p${next()}p` : 'y');
+      // The parser joins such a run to a plain one before it.
+      const joining = () => `<w:r><w:noBreakHyphen/><w:t>${plain()}</w:t></w:r>`;
+      const kinds: (() => string)[] = [
+        () => colored(text()), () => colored(text()), () => colored(`<w:tab/>${text()}`),
+        () => `<w:ins w:id="6" w:author="B">${colored(text())}</w:ins>`,
+        () => run(plain()), () => run(plain()), joining, joining,
+        () => colored('<w:tab/>'), () => colored('<w:br/>'), () => math('m'), () => note(1 + below(6)),
         () => colored('<w:br w:type="page"/>'), () => colored('<w:br w:type="column"/>'),
         () => removed('<w:br w:type="page"/>'), () => removed('<w:br w:type="column"/>'),
         () => removed('<w:delText>gone</w:delText>'), () => removed('<w:tab/>'),
+        () => box(paragraph(false, 0) + paragraph(false, 0)),
       ];
-      const paragraph = (inCell = false) => p(
-        Array.from({ length: below(5) }, () => kinds[below(kinds.length)]!()).join(''),
-        ['', '', LIST, '<w:pageBreakBefore/>'][below(4)]! + ['', '', MARK][below(3)]!
-          + (!inCell && below(12) === 0 ? '<w:sectPr><w:pgSz w:w="8000" w:h="8000"/></w:sectPr>' : ''));
-      const row = () => (below(3) === 0
-        ? `<w:tr><w:trPr><w:del w:id="9" w:author="A"/></w:trPr><w:tc>${p(removed('<w:delText>gone</w:delText>'), MARK)}</w:tc></w:tr>`
-        : `<w:tr><w:tc>${paragraph(true)}${paragraph(true)}</w:tc><w:tc>${paragraph(true)}</w:tc></w:tr>`);
-      const block = () => (below(8) === 0
-        ? `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${row()}${row()}${row()}</w:tbl>` : paragraph());
-      let located = 0;
-      for (let document = 0; document < 16; document += 1) {
-        const { source } = await load(Array.from({ length: 1 + below(12) }, block).join('') + p(colored(text())));
+      const head = () => `<w:headerReference xmlns:r="${REL}" w:type="default" r:id="header"/>`;
+      const section = () => `<w:sectPr>${pick(['', head()])}<w:pgSz w:w="8000" w:h="8000"/></w:sectPr>`;
+      let commentOpen = false;
+      const paragraph = (top: boolean, depth: number): string => {
+        const comment = top && !commentOpen && below(4) === 0;
+        commentOpen ||= comment;
+        const content = several(6, () => pick(depth > 0 ? kinds : kinds.slice(0, -1))());
+        return p(comment ? content + commented(colored(text())) + colored(text()) : content,
+          pick(['', '', LIST, '<w:pageBreakBefore/>']) + pick(['', '', MARK]) + (top && below(8) === 0 ? section() : ''));
+      };
+      const row = (depth: number): string => (below(3) === 0
+        ? `<w:tr><w:trPr><w:del w:id="9" w:author="A"/></w:trPr><w:tc>${p(removed(pick(['<w:delText>gone</w:delText>', '<w:delText>x</w:delText>'])), MARK)}</w:tc></w:tr>`
+        : `<w:tr>${`<w:tc>${paragraph(false, 1)}${depth > 0 && below(4) === 0 ? table(depth - 1) : ''}${paragraph(false, 1)}</w:tc>`}<w:tc>${paragraph(false, 1)}</w:tc></w:tr>`);
+      const table = (depth: number): string =>
+        `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${row(depth)}${row(depth)}${row(depth)}</w:tbl>`;
+      const block = () => (below(7) === 0 ? table(1)
+        // A section deleted as a whole.
+        : below(12) === 0 ? p(removed('<w:delText>gone</w:delText>'), MARK + section()) : paragraph(true, 1));
+
+      type Run = { type: string; text?: string; color?: string; textBoxContent?: Block[]; noteRef?: unknown; revision?: { kind: string } };
+      type Block = { type: string; runs: Run[]; rows: { cells: { content: Block[] }[] }[]; body: Block[]; headers?: { default?: { body: Block[] } } };
+      const counts = { runs: 0, joined: 0, boxes: 0, headers: 0, comments: 0 };
+      for (let number = 0; number < 60; number += 1) {
+        commentOpen = false;
+        const body = Array.from({ length: 2 + below(12) }, block).join('') + p(colored(text()));
+        const { source, document } = await load(body);
         const final = finalViewSourceOf(source);
         if (!final) continue;
-        const runsOf = (store: LayoutSourceStore, at: LayoutSourceStore['blocks']['sources'][number]) => {
-          const found = store.blocks.resolve(at);
-          return found.type === 'paragraph' ? found.runs : [];
+        // The public model by a location, read on its own.
+        const model = document as unknown as Block & Record<'footnotes' | 'endnotes', { id: string; content: Block[] }[]>;
+        const storyBlocks = (story: string, instance: string): Block[] => {
+          if (story === 'body') return model.body;
+          if (story === 'footnote') return model.footnotes.find(({ id }) => id === instance)!.content;
+          if (story === 'endnote') return model.endnotes.find(({ id }) => id === instance)!.content;
+          if (story === 'header') {
+            const section = /^section:(\d+):default$/.exec(instance);
+            return (section ? model.body[Number(section[1])]! : model).headers!.default!.body;
+          }
+          const [, host, at, path] = /^(\w+):(.*):([\d.]+)$/.exec(instance)!;
+          const steps = path!.split('.').map(Number);
+          return runsAt(host!, at!, steps.slice(0, -1))[steps.at(-1)!]!.textBoxContent!;
         };
+        const runsAt = (story: string, instance: string, path: readonly number[]): Run[] => {
+          let blocks = storyBlocks(story, instance);
+          for (let step = 0; step < path.length - 1; step += 3) {
+            blocks = blocks[path[step]!]!.rows[path[step + 1]!]!.cells[path[step + 2]!]!.content;
+          }
+          return blocks[path.at(-1)!]!.runs;
+        };
+        const locations = authoredLocationsOf(final)!;
         for (const at of final.blocks.sources) {
-          runsOf(final, at).forEach((shown, index) => {
-            const kind = 'revision' in shown ? shown.revision?.kind : undefined;
-            if (shown.type !== 'text' || shown.color === undefined || kind === 'deletion' || !shown.text.trim()) return;
-            const place = authoredLocationsOf(final)!.locate(at, index);
-            expect(runsOf(source, place.source)[place.runIndex!]).toMatchObject({ text: shown.text, color: shown.color });
-            located += 1;
+          const shownBlock = final.blocks.resolve(at);
+          if (shownBlock.type !== 'paragraph') continue;
+          // The separators above the notes are no part of the public model.
+          if (/note$/.test(at.story) && !/^\d+$/.test(at.storyInstance)) continue;
+          (shownBlock.runs as unknown as Run[]).forEach((shown, index) => {
+            if (shown.type !== 'text' || shown.revision?.kind === 'deletion') return;
+            const place = locations.locate(at, index);
+            const authored = () => runsAt(place!.source.story, place!.source.storyInstance, place!.source.path)[place!.runIndex!]!;
+            if (shown.color) {
+              // A blank run beside a break may be in this view alone.
+              if (!shown.text!.trim() && place?.runIndex === undefined) return;
+              expect(authored()).toMatchObject({ text: shown.text, color: shown.color });
+              counts.runs += 1;
+              if (at.story === 'textbox') counts.boxes += 1;
+              if (at.storyInstance.startsWith('section:')) counts.headers += 1;
+            } else if (unique) {
+              // Joined runs: the token at each offset is in the run named.
+              for (const token of shown.text!.matchAll(/p\d+p/g)) {
+                const part = locations.locate(at, index, token.index)!;
+                expect(runsAt(part.source.story, part.source.storyInstance, part.source.path)[part.runIndex!]!.text).toContain(token[0]);
+                if (token.index > 0) counts.joined += 1;
+              }
+            }
           });
         }
+        if (!commentOpen) continue;
+        const services = createLayoutServices(source, { measureContext: measureContext() });
+        const retained = retainRenderWorkerDocumentLayout(source, services, 0);
+        const { pageCount, commentAnchorRanges } = renderWorkerLayoutMeta(retained, { comments: document.comments!, revisions: [] }, 0, false);
+        const runs = Array.from({ length: pageCount }, (_, page) => textRunsForSelectedPage(
+          services, page, { currentDate: 0, defaultCurrentDateMs: 0, showTrackedChanges: false })).flat();
+        const color = /<w:commentRangeStart w:id="7"\/><w:r><w:rPr><w:color w:val="(\w+)"/.exec(body)![1]!;
+        const highlighted = commentAnchorRanges!.flatMap((range) => resolveCommentAnchorRuns(range, runs));
+        expect(highlighted.length).toBeGreaterThan(0);
+        for (const { source: at, sourceRunIndex } of highlighted) {
+          expect(runsAt(at!.story, at!.storyInstance, at!.path)[sourceRunIndex!]!.color?.toUpperCase()).toBe(color);
+        }
+        counts.comments += 1;
       }
-      expect(located).toBeGreaterThan(250);
-    });
+      expect(counts.runs).toBeGreaterThan(1000);
+      expect(counts.boxes).toBeGreaterThan(50);
+      expect(counts.comments).toBeGreaterThan(20);
+      if (unique) expect(counts.joined).toBeGreaterThan(20);
+    }, 20_000);
 
   it('names the header of the section before a deleted one', async () => {
     const section = `<w:sectPr><w:headerReference xmlns:r="${REL}" w:type="default" r:id="header"/></w:sectPr>`;
-    const id = (number: number, paragraph: string) =>
-      paragraph.replace('<w:p>', `<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:paraId="0000000${number}">`);
-    const { source } = await load(id(1, p(run('one'), section)) + id(2, p(deleted('gone'), MARK + section)) + id(3, p(run('end'))));
+    const { source } = await load(p(run('one'), section) + p(deleted('gone'), MARK + section) + p(run('end')));
     const services = createLayoutServices(source, { measureContext: measureContext() });
     retainRenderWorkerDocumentLayout(source, services, 0);
     for (const showTrackedChanges of [false, true]) {

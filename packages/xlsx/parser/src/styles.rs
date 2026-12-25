@@ -297,10 +297,13 @@ pub(crate) fn parse_dxf(dxf_node: roxmltree::Node, theme_colors: &[String]) -> D
             "border" => {
                 let mut b = Border::default();
                 for edge_node in child.children() {
-                    let style = edge_node.attribute("style").unwrap_or("").to_string();
-                    if style.is_empty() {
-                        continue;
-                    }
+                    // An edge element without a style (`<left/>`) is an
+                    // explicitly cleared edge: CT_BorderPr's style defaults to
+                    // `none` (§18.8.6). In a differential format it removes the
+                    // border below it: a conditional format the cell's own
+                    // (Excel PDF), a table style element that of an earlier
+                    // element (§18.8.41). An absent element changes nothing.
+                    let style = edge_node.attribute("style").unwrap_or("none").to_string();
                     let color = edge_node
                         .children()
                         .find(|c| c.is_element())
@@ -1152,5 +1155,17 @@ mod dxf_gradient_tests {
         assert_eq!(gradient.degree, 90.0);
         assert_eq!(gradient.stops.len(), 2);
         assert_eq!(gradient.stops[0].color, "#9F2121");
+    }
+
+    /// A `<left/>` without a style clears the edge below a conditional format;
+    /// an absent edge element leaves it.
+    #[test]
+    fn dxf_edges_without_a_style_are_cleared_edges() {
+        let xml = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dxfs count="1"><dxf><border><left/><right style="thin"/></border></dxf></dxfs></styleSheet>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let border = super::parse_dxfs(&doc, &[]).remove(0).border.unwrap();
+        assert_eq!(border.left.unwrap().style, "none");
+        assert_eq!(border.right.unwrap().style, "thin");
+        assert!(border.top.is_none());
     }
 }

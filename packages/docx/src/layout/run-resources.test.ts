@@ -125,6 +125,7 @@ function acquireRuns(
   runs: readonly unknown[],
   pathIndex: number,
   id: string,
+  lineSpacing: ParagraphLayoutContext['lineSpacing'] = null,
 ) {
   const paragraph = {
     alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
@@ -137,7 +138,7 @@ function acquireRuns(
     source: runSource,
     flowDomainId: 'body',
     ordinaryFlow: true,
-    context: sameParagraphContext,
+    context: { ...sameParagraphContext, lineSpacing },
     placement: {
       startYPt: 10,
       paragraphXPt: 10,
@@ -306,6 +307,17 @@ describe('paragraph run resource projection', () => {
     });
     expect(Object.isFrozen(node.drawings[0]?.diagnostics)).toBe(true);
     expect(JSON.stringify(node)).not.toContain('imagePath');
+  });
+
+  it('leaves the leading of the math font above an equation and nothing below it', () => {
+    const math = { type: 'math', nodes: [], display: true, fontSize: 10, resourceKey: 'math:leading' };
+    const [line] = acquireRuns([math], 2, 'math-leading').lines;
+    // The picture is .8em + .2em; the line adds .15em on top.
+    expect(line.advancePt).toBeCloseTo(11.5);
+    expect(line.baselinePt - line.bounds.yPt).toBeCloseTo(9.5);
+    // Double spacing adds one line of the font, not a second equation.
+    const [double] = acquireRuns([math], 2, 'math-double', { rule: 'auto', value: 2 }).lines;
+    expect(double.advancePt).toBeCloseTo(21.5);
   });
 
   it('retains anchored placement and wrap geometry when the drawing resource is unavailable', () => {

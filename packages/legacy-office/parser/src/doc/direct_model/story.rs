@@ -12,6 +12,7 @@ use crate::doc::{
     floating, formatting, numbering, pictures, table, table_context, table_style_condition,
     unsupported, Paragraph, Story, Token,
 };
+use docx_model::origins::ParagraphOrigin;
 use docx_model::paragraph_breaks::visit_para_on_page_breaks;
 use docx_model::{BodyElement, BreakType, DocRun, ImageRun};
 
@@ -316,6 +317,9 @@ pub(super) fn project(
         }
         budget.paragraph(&paragraph)?;
 
+        // No element has the number 0.
+        let element = |cp: usize| Some(cp as u64 + 1);
+        let mut origins = formatting.names_sources.then(Vec::new);
         for (token, cp) in source.tokens {
             let (token, link) = match token {
                 Token::Linked(linked) => {
@@ -326,8 +330,10 @@ pub(super) fn project(
             };
             let link = link.as_ref();
             let first_run = paragraph.runs.len();
+            let is_text = matches!(token, Token::Text(_));
             match token {
                 Token::Text(text) => {
+                    let mut at = cp;
                     super::super::visit_text_runs(
                         &text,
                         cp,
@@ -345,12 +351,19 @@ pub(super) fn project(
                             )
                         },
                         |part, run| {
+                            let first = paragraph.runs.len();
+                            let length = part.encode_utf16().count();
                             if let Some(mut run) = run.flatten() {
                                 let part = crate::doc::character::Properties::direct_run_text(
                                     &mut run, part,
                                 )?;
                                 budget.text(&mut paragraph.runs, &mut run, &part)?;
                             }
+                            if let Some(origins) = &mut origins {
+                                let end = paragraph.runs.len();
+                                ParagraphOrigin::record(origins, element(at), None, first, end);
+                            }
+                            at += length;
                             Ok(())
                         },
                     )?;
@@ -761,6 +774,16 @@ pub(super) fn project(
                 cp,
                 budget,
             )?;
+            if let Some(origins) = origins.as_mut().filter(|_| !is_text) {
+                let end = paragraph.runs.len();
+                ParagraphOrigin::record(origins, element(cp), None, first_run, end);
+            }
+        }
+        if let Some(runs) = origins {
+            // Not charged: a few numbers per charged run, which must not decide
+            // whether the document has room for its final view.
+            let element = source.end_cp as u64 + 1;
+            paragraph.origin = Some(Box::new(ParagraphOrigin { element, runs }));
         }
 
         let mut blocks = Blocks::default();
@@ -789,6 +812,9 @@ pub(super) fn project(
                         if split_pg_break_and_para_mark {
                             paragraph.runs.clear();
                             paragraph.run_revisions.clear();
+                            if let Some(origin) = &mut paragraph.origin {
+                                origin.runs.clear();
+                            }
                             budget.normalized_paragraph(&paragraph)?;
                             budget.push(&mut blocks.0, Block::Paragraph(Box::new(paragraph)))?;
                         }
@@ -1014,9 +1040,8 @@ fn linked_text_run(
 
 /// ECMA-376 17.11.6/7/16/17 as parsed by the DOCX parser: a note mark is a
 /// `TextRun` with the run's properties, its id as fallback text and
-/// `NoteRef { kind, id, custom_mark_follows }`. An automatic mark is forced
-/// superscript; a custom-mark host is not. An empty id is the in-note
-/// number, which the renderer resolves to the enclosing note's number.
+/// `NoteRef { kind, id, custom_mark_follows }`. An empty id is the
+/// in-note number, which the renderer resolves to the enclosing note's number.
 #[allow(clippy::too_many_arguments)]
 fn push_note_mark(
     paragraph: &mut docx_model::DocParagraph,
@@ -1054,13 +1079,14 @@ fn push_note_mark(
             .direct_shown_text_run(style, table_style, fc, piece.prm, &story.prcs)?
             .ok_or_else(|| unsupported("Word note mark without character properties"))?,
     };
+    // The mark keeps the script position and size of its own character
+    // properties; the note reference styles write sprmCIss. Word prints a mark
+    // whose style only raises it (sprmCHpsPos) at its full size.
     if custom {
         // A sprmCSymbol mark resolves its glyph into the run; that glyph is
         // the following literal mark's text, never the host's. The host keeps
         // the mark's effective (symbol) face as its metric-only face.
         run.text.clear();
-    } else {
-        run.vert_align = Some("super".to_string());
     }
     run.note_ref = Some(docx_model::NoteRef {
         kind: kind.tag().to_string(),
@@ -1076,8 +1102,8 @@ fn push_note_mark(
 }
 
 /// The number of a note the reader numbers itself (`notes::note_numbers`), as
-/// superscript text with the properties of the automatic number character it
-/// replaces. Hidden text displays nothing.
+/// text with the properties of the automatic number character it replaces.
+/// Hidden text displays nothing.
 #[allow(clippy::too_many_arguments)]
 fn push_note_text(
     paragraph: &mut docx_model::DocParagraph,
@@ -1107,7 +1133,6 @@ fn push_note_text(
     };
     // A sprmCSymbol glyph belongs to a custom mark, never to a number.
     run.text.clear();
-    run.vert_align = Some("super".to_string());
     budget.text(&mut paragraph.runs, &mut run, mark)
 }
 

@@ -150,6 +150,7 @@ impl Section {
         let geom = self.direct_geometry()?;
         Ok(SectionPlacementWire {
             section_id: format!("section:{ordinal}"),
+            origin: 0,
             section_bidi: self.properties.bidi,
             v_align: self.properties.vertical_alignment().map(str::to_string),
             line_numbering: None,

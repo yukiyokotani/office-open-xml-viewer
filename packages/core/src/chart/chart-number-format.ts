@@ -493,10 +493,10 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
     const places = Math.max(1, (pattern.split('.')[0].match(/[#0?]/g) ?? []).length);
     const [digits, power] = value === 0 ? ['0', '0'] : value.toExponential().split('e');
     let exp = Math.floor(Number(power) / places) * places;
-    let mantissa = formatNumericPattern(Number(`${digits}e${Number(power) - exp}`), pattern, symbols);
+    let mantissa = formatNumericPattern(Number(`${digits}e${Number(power) - exp}`), pattern, symbols, 1);
     if (mantissaValue(mantissa, symbols) >= 10 ** places) {
       exp += places;
-      mantissa = formatNumericPattern(Number(`${digits}e${Number(power) - exp}`), pattern, symbols);
+      mantissa = formatNumericPattern(Number(`${digits}e${Number(power) - exp}`), pattern, symbols, 1);
     }
     const sign = exp < 0 ? '-' : exponent.plus ? '+' : '';
     const exponentText = `E${sign}${String(Math.abs(exp)).padStart(exponent.digits, '0')}`;
@@ -585,7 +585,10 @@ function formatFractionSection(
   }));
 }
 
-function formatNumericPattern(value: number, pattern: string, symbols: NumberSymbols): ChartLabelText {
+/** `leastIntDigits` is 1 for a mantissa, whose zero shows with any placeholder. */
+function formatNumericPattern(
+  value: number, pattern: string, symbols: NumberSymbols, leastIntDigits = 0,
+): ChartLabelText {
   // Detect thousands separator (a `,` between digit placeholders) and the
   // number of decimal places (digit chars after `.`).
   const dotIdx = pattern.indexOf('.');
@@ -594,12 +597,16 @@ function formatNumericPattern(value: number, pattern: string, symbols: NumberSym
   const thousands = /,[#0?]/.test(intPart);
   const fracDigits = (fracPart.match(/[#0?]/g) ?? []).length;
   // Minimum integer digits = count of `0` in integer part.
-  const minIntDigits = (intPart.replace(/,/g, '').match(/0/g) ?? []).length;
+  const minIntDigits = Math.max(leastIntDigits, (intPart.replace(/,/g, '').match(/0/g) ?? []).length);
   // Office rounds a chart label's decimals half-UP on the decimal value
   // (2.675 → "2.68"); `toFixed` would round the binary double down.
   const rounded = roundDecimalHalfUp(value, fracDigits);
   const [ints, fracs = ''] = rounded.split('.');
-  const paddedInts = ints.padStart(minIntDigits, '0');
+  // `#` shows nothing and `?` a space for a zero that is not significant
+  // (§18.8.30), so the zero section `"-"??` is a dash alone.
+  const paddedInts = ints === '0' && minIntDigits === 0
+    ? ' '.repeat((intPart.match(/\?/g) ?? []).length)
+    : ints.padStart(minIntDigits, '0');
   let grouped = paddedInts;
   let heldBreaks = NO_HELD_BREAKS;
   if (thousands) {
@@ -619,8 +626,14 @@ function formatNumericPattern(value: number, pattern: string, symbols: NumberSym
     grouped += paddedInts.slice(from);
     if (positions.length > 0) heldBreaks = positions;
   }
-  if (fracDigits === 0) return { text: grouped, heldBreaks };
-  return { text: `${grouped}${symbols.decimal}${fracs.padEnd(fracDigits, '0')}`, heldBreaks };
+  // Trailing zeros show in the places of a `0`, are a space in those of a `?`
+  // and nothing in those of a `#` (§18.8.30).
+  const places = fracPart.replace(/[^#0?]/g, '');
+  let shown = fracs.length;
+  while (shown > 0 && fracs[shown - 1] === '0' && places[shown - 1] !== '0') shown--;
+  const decimals = fracs.slice(0, shown) + ' '.repeat((places.slice(shown).match(/\?/g) ?? []).length);
+  // As in a cell, a format of `#` alone leaves no separator without a digit.
+  return { text: decimals ? `${grouped}${symbols.decimal}${decimals}` : grouped, heldBreaks };
 }
 
 /** The value of a mantissa {@link formatNumericPattern} painted. */

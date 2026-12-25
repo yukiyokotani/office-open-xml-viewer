@@ -5402,7 +5402,7 @@ function planMeasuredLines(
       wrapOrigin: (verticalPageFrame || nonHorizontalContainerFlow ? raw.topY !== undefined : raw.wrapAffected === true)
         && !clearOfOtherExclusions(raw),
       hasInlineObject: raw.segments.some((segment) => 'imagePath' in segment && !segment.anchor
-        && (segment.inlinePicture === true || (horizontalExactWordLine && segment.chart === true))),
+        && (segment.chart === true ? horizontalExactWordLine : segment.inlinePicture === true)),
     });
     // Table cells and text boxes apply their own content clips.
     const exactObjectClips = exactObjectClass && source.story !== 'textbox' && source.path.length === 1;
@@ -8413,8 +8413,10 @@ function wrapExclusionFloatRects(
       ? {} : { topEdgeInclusiveFromYPt: exclusion.topEdgeInclusiveFromYPt }),
     ...(exclusion.bandStartInclusive === true ? { bandStartInclusive: true as const } : {}),
     ...(exclusion.leastBoundedGapPt !== undefined ? { leastBoundedGapPt: exclusion.leastBoundedGapPt }
-      // A drawing (a frame or a table has no anchor occurrence).
-      : squareWrapGap !== 'fit' && exclusion.wrap === 'square' && exclusion.anchorOccurrenceId !== undefined
+      // A drawing; before mode 15 a positioned table too, which has no anchor
+      // occurrence and, unlike a frame, belongs to the page.
+      : squareWrapGap !== 'fit' && exclusion.wrap === 'square' && (exclusion.anchorOccurrenceId !== undefined
+        || (squareWrapGap === 'sole' && exclusion.verticalOwnership === 'page'))
         ? { leastBoundedGapPt: WORD_SQUARE_WRAP_LEAST_GAP_PT } : {}),
   }));
 }
@@ -10310,9 +10312,10 @@ function projectAcquiredParagraph(
     }
     // An inline shape belongs to the fragment whose kept line owns it; a
     // shape that is not inline stays with the fragment that starts the
-    // paragraph.
+    // paragraph. A deleted shape is on no line of the final view.
     if (run.type === 'shape' && run.inline === true && !run.anchorAcquisitionInput
-      && !options.continuesFromPrevious && !ownedPlacement) {
+      && !options.continuesFromPrevious && !ownedPlacement
+      && !revisionIsOmitted(run.revision?.kind, options.environment.showTrackedChanges)) {
       throw new Error(`Inline shape ${options.id}:drawing:${runIndex} has no retained line placement`);
     }
     if (run.type === 'shape' && !run.anchorAcquisitionInput

@@ -1,5 +1,5 @@
-/** Fixed empty space inside each equal per-series slot. */
-export const BOX_WHISKER_SLOT_GUTTER_FRACTION = 0.06;
+/** Space between two series boxes of one category, as a fraction of a box. */
+export const BOX_WHISKER_BOX_GAP_FRACTION = 0.1;
 
 export interface BoxWhiskerStats {
   q1: number;
@@ -228,7 +228,13 @@ export function boxWhiskerPointCount(
 /**
  * Place a series in a stable equal slot inside a ChartEx category group.
  * Empty peers keep their slots, so the same series never shifts horizontally
- * between categories. The 6% gutter is local to each series slot.
+ * between categories.
+ *
+ * `gapWidth` is relative to the whole group of boxes, as for a single column
+ * (ST_GapWidthRatio), and a tenth of a box separates two boxes. Neither is
+ * specified; Windows PowerPoint and Excel PDFs give group / interval 0.50 for
+ * gapWidth 1 (1, 2 and 3 series, three categories) and 0.74 for 0.35 (6 series,
+ * one category), and a gap of 6 device px beside boxes of 66.
  */
 export function boxWhiskerGeometry(
   plotX: number,
@@ -263,15 +269,9 @@ export function boxWhiskerGeometry(
   // formula-only (one category, many series) box chart into the middle half of
   // the plot.
   const categoryInterval = plotWidth / categoryCount;
-  // `gapWidth` is a percentage of one data-point slot.  A category interval
-  // contains all series slots plus one gap slot, so applying it to the whole
-  // group (`interval / (1 + gap)`) makes a six-series formula chart about 20%
-  // too narrow.  This is the same unit relation used by clustered columns.
-  const seriesSlotWidth = categoryInterval / (seriesCount + gapWidthPercent / 100);
-  const groupWidth = seriesSlotWidth * seriesCount;
-  const gutter = seriesSlotWidth * BOX_WHISKER_SLOT_GUTTER_FRACTION;
-  const boxWidth = seriesSlotWidth - gutter;
+  const groupWidth = categoryInterval / (1 + gapWidthPercent / 100);
+  const boxWidth = groupWidth / (seriesCount + (seriesCount - 1) * BOX_WHISKER_BOX_GAP_FRACTION);
   const groupLeft = plotX + categoryInterval * (categoryIndex + 0.5) - groupWidth / 2;
-  const boxX = groupLeft + seriesIndex * seriesSlotWidth + gutter / 2;
+  const boxX = groupLeft + seriesIndex * boxWidth * (1 + BOX_WHISKER_BOX_GAP_FRACTION);
   return { boxX, boxWidth, centerX: boxX + boxWidth / 2 };
 }

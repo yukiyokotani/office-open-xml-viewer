@@ -106,7 +106,9 @@ with an "... is unsupported for this source" error.
   kerning, emphasis marks, two lines in one, rotated characters, character
   borders and languages.
 - Paragraph properties: indents including automatic first-line indents,
-  spacing (adjacent margins add, as in LibreOffice), contextual spacing,
+  spacing (whether adjacent margins add or the larger one applies, and
+  whether a cell or a header keeps its last bottom margin, follow the
+  document settings, as in LibreOffice), contextual spacing,
   alignment (start/end follow the writing direction; a justified last
   line), proportional, fixed, minimum and leading line heights, borders
   and padding, backgrounds and area fills, tab stops and leaders,
@@ -119,7 +121,7 @@ with an "... is unsupported for this source" error.
   and position mode, bullets, pictures as bullets and LibreOffice's number
   formats (Roman, letters, circled numbers, Asian counting systems, other
   alphabets and digit sets, ordinals and words).
-- Pages: page sizes, margins, gutters, borders and padding, page number
+- Pages: page sizes, margins, borders and padding, page number
   formats and restarts, page columns with separators, layout grids,
   vertical writing, left/right page usage, several page styles in one
   document (each change starts a DOCX section), first-page styles,
@@ -200,6 +202,10 @@ The DOCX layout draws some features differently from LibreOffice:
   four fifths of the way down the line; a minimum line's extra space above
   the text) applies only on horizontal pages, to paragraphs that do not snap
   to a layout grid;
+- a line that holds only automatic superscripts or subscripts is as high as
+  their reduced size needs, where LibreOffice keeps the full font size;
+- a proportional height above 100% also counts on the last line of a cell
+  where the settings leave it out (AddParaLineSpacingToTableCells);
 - leading line spacing (`style:line-spacing`) is approximated as a
   proportional height, with the extra space below the text where
   LibreOffice puts it above;
@@ -348,8 +354,8 @@ What is read:
 - pictures, text boxes and shapes anchored to cells or to the sheet, and
   embedded charts (bar, column, line, area, pie, ring, scatter, bubble,
   radar, filled radar and stock charts and their combinations, with titles,
-  legends, axes, gridlines, data labels, series and point colours) read from
-  the sheet's cells or the chart's own data table.
+  legends, axes, gridlines, data labels, trend lines, error bars, series and
+  point colours) read from the sheet's cells or the chart's own data table.
 
 Column widths are authored lengths; the reader asks the renderer for the
 default cell font's digit width and encodes each width so that the grid is

@@ -288,8 +288,7 @@ pub struct LevelDef {
     pub text: String,     // lvlText val, e.g. "%1." or "•"
     pub indent_left: f64, // pt — w:ind@left ≡ logical START indent (§17.3.1.12)
     /// Whether `indent_left` came from this level's authored `w:ind@left`.
-    /// False means the value is only the legacy depth fallback used when no
-    /// lower style layer supplies an indent.
+    /// Otherwise it is 0 and the lower style layers supply the indent.
     pub indent_left_authored: bool,
     /// pt — w:ind@right ≡ logical END indent (Part 4 §14.11.2). RTL list levels
     /// carry their indent here (the renderer maps it to the physical left side).
@@ -383,34 +382,6 @@ pub struct PicBullet {
     pub natural_size_pt: Option<(f64, f64)>,
 }
 
-impl Default for LevelDef {
-    fn default() -> Self {
-        LevelDef {
-            format: "decimal".to_string(),
-            text: "%1.".to_string(),
-            indent_left: 36.0,
-            indent_left_authored: false,
-            indent_right: None,
-            indent_first: -36.0,
-            indent_left_chars: None,
-            indent_right_chars: None,
-            indent_first_chars: None,
-            tab_stops: None,
-            indent_first_authored: false,
-            tab: 36.0,
-            suff: "tab".to_string(),
-            lvl_jc: "left".to_string(),
-            start: 1,
-            restart: None,
-            legal: false,
-            rpr: RunFmt::default(),
-            pic_bullet: None,
-            p_style: None,
-            frame_pr: None,
-        }
-    }
-}
-
 #[derive(Default, Clone)]
 pub struct NumberingMap {
     /// abstractNumId → declared `w:ilvl` → level. Keyed by the declared ilvl
@@ -466,14 +437,8 @@ pub(crate) struct ResolvedLabel {
 /// Shared by the two places a level definition may appear: inside
 /// `<w:abstractNum>` (§17.9.1) and as the FULL replacement inside a
 /// `<w:num><w:lvlOverride>` (§17.9.7 — "the numbering level formatting which
-/// shall be substituted for the given numbering level"). `depth` is the level's
-/// ilvl, used only for the spec-less fallback indent when the level carries no
-/// `w:ind` at all.
-fn parse_level_def(
-    lvl_node: roxmltree::Node,
-    depth: usize,
-    pic_bullets: &HashMap<u32, PicBullet>,
-) -> LevelDef {
+/// shall be substituted for the given numbering level").
+fn parse_level_def(lvl_node: roxmltree::Node, pic_bullets: &HashMap<u32, PicBullet>) -> LevelDef {
     let start = child_w(lvl_node, "start")
         .and_then(|n| attr_w(n, "val"))
         .and_then(|v| v.parse().ok())
@@ -492,19 +457,14 @@ fn parse_level_def(
         .and_then(|n| attr_w(n, "val"))
         .unwrap_or_else(|| "%1.".to_string());
     let ind_node = child_w(lvl_node, "pPr").and_then(|p| child_w(p, "ind"));
-    // When the level defines a w:ind, a missing @left means "no
-    // start indent from this source" (an RTL level carries its
-    // indent in @right ≡ end instead); the per-level depth default
-    // applies only when no w:ind exists at all.
+    // §17.3.1.12: an indent that no layer defines is zero. A level without
+    // @left (an RTL level carries its indent in @right ≡ end instead) or
+    // without w:ind adds no start indent; §17.9.6 names no default by depth.
     let indent_left_authored = ind_node.and_then(|i| attr_w(i, "left")).is_some();
     let indent_left = ind_node
         .and_then(|i| attr_w(i, "left"))
         .map(|v| twips_to_pt(&v))
-        .unwrap_or(if ind_node.is_some() {
-            0.0
-        } else {
-            720.0 / 20.0 * (depth as f64 + 1.0)
-        });
+        .unwrap_or(0.0);
     let indent_right = ind_node
         .and_then(|i| attr_w(i, "right"))
         .map(|v| twips_to_pt(&v));
@@ -522,11 +482,9 @@ fn parse_level_def(
                 .map(|v| -twips_to_pt(&v))
                 .or_else(|| attr_w(i, "firstLine").map(|v| twips_to_pt(&v)))
         })
-        // §17.3.1.12: an authored w:ind without hanging/firstLine has a zero
-        // first-line indent (Windows Word 16.0 places the marker at @left;
-        // #1883 control A7). The -36pt hanging is only the per-level default
-        // used when the level has no w:ind at all, like indent_left above.
-        .unwrap_or(if ind_node.is_some() { 0.0 } else { -36.0 });
+        // §17.3.1.12: a level without hanging/firstLine has a zero first-line
+        // indent and its marker stands at @left (#1883 control A7).
+        .unwrap_or(0.0);
     let tab = indent_first.abs();
     // §17.9.28: absent <w:suff> means "tab".
     let suff = child_w(lvl_node, "suff")
@@ -745,6 +703,8 @@ impl NumberingMap {
         }
 
         // Parse abstractNum definitions
+        let mut style_definitions = HashMap::new();
+        let mut style_references = Vec::new();
         for abs_node in children_w(root, "abstractNum") {
             let Some(abs_id_s) = attr_w(abs_node, "abstractNumId") else {
                 continue;
@@ -758,9 +718,28 @@ impl NumberingMap {
                 else {
                     continue;
                 };
-                levels.insert(ilvl, parse_level_def(lvl_node, ilvl as usize, &pic_bullets));
+                levels.insert(ilvl, parse_level_def(lvl_node, &pic_bullets));
             }
             map.abstract_nums.insert(abs_id, levels);
+            if let Some(style) = child_w(abs_node, "styleLink").and_then(|n| attr_w(n, "val")) {
+                style_definitions.entry(style).or_insert(abs_id);
+            } else if let Some(style) =
+                child_w(abs_node, "numStyleLink").and_then(|n| attr_w(n, "val"))
+            {
+                style_references.push((abs_id, style));
+            }
+        }
+        // §17.9.21 — a definition that only names a numbering style takes the
+        // levels of the one that defines the style (§17.9.27). It stays a list
+        // of its own, with its own counters.
+        for (abs_id, style) in style_references {
+            let levels = style_definitions
+                .get(&style)
+                .and_then(|definition| map.abstract_nums.get(definition))
+                .cloned();
+            if let Some(levels) = levels {
+                map.abstract_nums.insert(abs_id, levels);
+            }
         }
 
         // Parse num → abstractNum
@@ -789,8 +768,7 @@ impl NumberingMap {
                 // §17.9.7 — a FULL <w:lvl> child substitutes the level's
                 // definition for this numId, without an immediate restart.
                 if let Some(lvl_node) = child_w(lvl_ov, "lvl") {
-                    level_overrides
-                        .insert(ilvl, parse_level_def(lvl_node, ilvl as usize, &pic_bullets));
+                    level_overrides.insert(ilvl, parse_level_def(lvl_node, &pic_bullets));
                 }
             }
             if !overrides.is_empty() {
@@ -1046,6 +1024,24 @@ mod tests {
             &format!("<w:numbering {W}>{body}</w:numbering>"),
             &HashMap::new(),
         )
+    }
+
+    /// §17.9.21, §17.9.27: a definition with only a numbering style takes the
+    /// levels of the definition of that style, before or after it.
+    #[test]
+    fn a_numbering_style_reference_takes_the_levels_of_its_definition() {
+        let mut map = map(r#"
+            <w:abstractNum w:abstractNumId="1"><w:numStyleLink w:val="Clauses"/></w:abstractNum>
+            <w:abstractNum w:abstractNumId="2"><w:styleLink w:val="Clauses"/>
+              <w:lvl w:ilvl="0"><w:start w:val="3"/><w:numFmt w:val="decimal"/><w:lvlText w:val="(%1)"/></w:lvl></w:abstractNum>
+            <w:abstractNum w:abstractNumId="4"><w:numStyleLink w:val="Missing"/></w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+            <w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>
+            <w:num w:numId="4"><w:abstractNumId w:val="4"/></w:num>"#);
+        assert_eq!(map.advance_label(1, 0), Some((0, "(3)".to_string())));
+        assert_eq!(map.advance_label(1, 0), Some((0, "(4)".to_string())));
+        assert_eq!(map.advance_label(2, 0), Some((0, "(3)".to_string())));
+        assert!(map.get_level(4, 0).is_none());
     }
 
     #[test]

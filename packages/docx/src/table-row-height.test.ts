@@ -116,6 +116,34 @@ describe('canonical retained table row height — ST_HeightRule (§17.4.80 / §1
     expect(retainedAdvance(rowWith(600, 'auto'))).toBe(600);
   });
 
+  // Word: the minimum lies inside the cell margins
+  // (WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS), of whichever cell has them.
+  it.each([
+    { name: 'the same margins', margins: [[4, 5], [4, 5]], advance: 609 },
+    { name: 'margins of one cell only', margins: [[4, 5], [0, 0]], advance: 609 },
+  ])('atLeast — the cell margins come on top of @val ($name)', ({ margins, advance }) => {
+    const row = {
+      ...rowWith(600, 'atLeast'),
+      cells: margins.map(([marginTop, marginBottom]) => ({ ...emptyCell(), marginTop, marginBottom })),
+    } as unknown as DocTableRow;
+    expect(layoutBodyTableRowAdvances(
+      { ...t, colWidths: [50, 50], rows: [row] }, SECTION, MEASURE_CONTEXT,
+    )[0]).toBe(advance);
+  });
+
+  it('atLeast — content taller than @val decides with its margins, counted once', () => {
+    // A nested table with one exact 40pt row is the content.
+    const nested = { type: 'table', ...table(), rows: [rowWith(40, 'exact')] };
+    const advance = (rule: string, rowHeight: number | null) => retainedAdvance({
+      ...rowWith(rowHeight, rule),
+      cells: [{ ...emptyCell(), content: [nested], marginTop: 4, marginBottom: 5 }],
+    } as unknown as DocTableRow);
+    const natural = advance('auto', null);
+    expect(natural).toBeGreaterThanOrEqual(49);
+    expect(advance('atLeast', natural - 10)).toBe(natural);
+    expect(advance('atLeast', natural - 5)).toBe(natural + 4);
+  });
+
   it('auto with no @val — has no predetermined minimum', () => {
     expect(retainedAdvance(rowWith(null, 'auto'))).toBe(0);
   });

@@ -429,17 +429,26 @@ export function measureParagraph(
     let markWrapBounds: MeasuredParagraph['markWrapBounds'];
     let markNumberingLeadingEdgePt: number | undefined;
     if (placement.wrap) {
+      const columnBand = { columnXPt: placement.paragraphXPt, columnWidthPt: placement.availableWidthPt };
+      // The mark's indents do not narrow the gap that has to hold it.
+      const gapTopPt = markStartWidthPt > 0 && paragraphWidthPt < placement.availableWidthPt
+        ? placement.wrap.lineWindow({
+            topYPt: markTopPt, minimumStartWidthPt: markStartWidthPt, squareMinimumStartWidthPt: markStartWidthPt,
+            probeHeightPt: markAdvancePt,
+            paragraphXPt: placement.paragraphXPt, maximumWidthPt: placement.availableWidthPt, ...columnBand,
+          }).topYPt
+        : undefined;
+      const leastWidthPt = gapTopPt === undefined ? markStartWidthPt : Math.min(markStartWidthPt, 2 * FLOAT_OVERLAP_EPS);
       const window = placement.wrap.lineWindow({
-        topYPt: markTopPt,
-        minimumStartWidthPt: markStartWidthPt,
-        squareMinimumStartWidthPt: markStartWidthPt,
+        topYPt: gapTopPt ?? markTopPt,
+        minimumStartWidthPt: leastWidthPt,
+        squareMinimumStartWidthPt: leastWidthPt,
         probeHeightPt: markAdvancePt,
         paragraphXPt,
         maximumWidthPt: paragraphWidthPt,
         // §20.4.2.20 / §17.6.4 column scope: the topAndBottom gate sees the raw
         // COLUMN band, not the indented mark band above.
-        columnXPt: placement.paragraphXPt,
-        columnWidthPt: placement.availableWidthPt,
+        ...columnBand,
         ...((paragraph as { readonly __indentsFromFloats?: boolean }).__indentsFromFloats === true
           ? { indentsFromFloats: true } : {}),
       });
@@ -598,7 +607,7 @@ export function measureParagraph(
     // a separate story. Preserve the existing document-script/slot selection;
     // changing that policy would change East Asian fallback allocation.
     // Caller-built public objects without private acquisition facts retain
-    // the paragraph-mark fallback. Charts keep their established allocation.
+    // the paragraph-mark fallback.
     const useRunFont = environment.inlineObjectRunLeadingAdmitted === true
       && wordInlineDrawingRunLeadingApplies(compat, paragraph)
       && environment.pageWritingMode === 'horizontal-tb'
@@ -624,12 +633,12 @@ export function measureParagraph(
   }
 
   // WORD_INLINE_PICTURE_AUTO_LEADING owns this source-provenance minimum.
-  // Keep its single-spacing admission separate from automatic multiples above.
+  // An automatic multiple adds its leading (above) to a line of this height.
   // ECMA-376 §17.3.1.33: a line height never specified in the style hierarchy
   // sizes each line automatically from its contents, the same allocation as
   // authored auto single spacing, so both take this minimum.
   if ((context.lineSpacing == null
-    || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value === 1))
+    || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value >= 1))
     && environment.inlineObjectRunLeadingAdmitted === true
     && compat.inlinePictureAutoLeading && !paragraph.numbering && !paragraph.framePr
     && environment.pageWritingMode === 'horizontal-tb'
