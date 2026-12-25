@@ -968,9 +968,9 @@ export function wordParagraphFootnoteMayContinue(input: Readonly<{
  *
  * Library policy: at each line that first references notes on the page, the
  * paginator takes one immutable note plan from that line's remaining capacity
- * (earlier plans already charged). The notes of one line are planned in turn:
- * each may continue, after the least part of the later ones is reserved (at
- * least one real line, plus any native notice).
+ * (earlier plans already charged; preceding new notes whole, only the last
+ * new note partitionable to at least one real line plus any native notice;
+ * {@link WORD_FOOTNOTES_OF_LINE_WAIT} where that does not fit).
  * Later lines of the paragraph are admitted only beside the committed plans.
  * A later reference line can add reserve but never repartition, shrink or
  * drop an earlier plan; if its own plan does not fit, that line and every
@@ -1025,6 +1025,18 @@ export const WORD_SPLIT_FOOTNOTE_ENDS_TEXT = defineCompatibilityRule({
     platform: 'Windows (PDF export)',
   },
   description: 'ECMA-376 §17.11 does not say what a page holds beside a note that continues on the next page. The widow control of the note can leave a line of the page unused (word-footnote-paragraph-widow-control: a note of four lines breaks 2/2 where three fit). Word leaves that line empty: the paragraph after the reference starts the next page, or the next column where each column has its own notes. Windows Word PDFs of 12 controls, compatibility modes 14 and 15: a note of 4, 5 or 6 lines with room for all but one, widow control stated and by default, also as the second note of the page, after a continued note and as a note of two paragraphs; and mode 14 at the end of a column. A paragraph of nothing but a page break also moves, so the page after the reference holds only the rest of the note (5 controls, both modes); a break after the reference, or before the text of the next paragraph, does not. Known difference: in mode 15 a pageBreakBefore paragraph also starts after the rest of the note (3 controls); here it shares that page. Not measured, and laid out as before: further lines of the paragraph with the reference, vertical sections, and columns that share one note area without compatibility mode 15.',
+});
+
+export const WORD_FOOTNOTES_OF_LINE_WAIT = defineCompatibilityRule({
+  id: 'word-footnotes-of-line-wait',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-two-notes',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §17.11 does not say what happens to the second footnote of a line when the first one continues on the next page. Word prints footnotes in order, one after the other. Windows Word PDFs of two references on one line, 24 cases each in compatibility modes 14 and 15 (notes of 1, 3, 5 and 30 lines, at the top and near the end of a page; in a paragraph, before further text and in a table cell). Mode 14: the first note takes the room that is left and continues; the second starts behind its last line, on a later page than its reference. Mode 15: the line moves to the next page when its last note cannot start on this one; where the notes exceed a page, the first fills that page and the second waits as in mode 14. Both: a first note that fits leaves the second to continue; the line moves when the first cannot start. Not measured, and derived: a first note that just fits before one that cannot start waits likewise. Not measured, and laid out as before: references on different lines of a unit that is kept together. Measured, and laid out as before: table rows whose notes fit one page, which mode 14 cuts like a paragraph line (2 cases; here the row moves). Known difference: on a page that holds only the middle of a note, Word also leaves the line that widow control frees empty (2 cases, mode 14).',
 });
 
 export const WORD_REFERENCE_LINE_FOOTNOTE_ALLOCATION = defineCompatibilityRule({

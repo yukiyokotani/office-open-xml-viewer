@@ -160,6 +160,11 @@ export interface DocxCompatProfile {
    * `__plainTableRowPagination` (`none`).
    * @compatRule word-space-after-above-footnotes */
   readonly spaceAfterAboveFootnotes: 'page' | 'own' | 'none';
+  /** Whether the footnotes that a line refers to behind one that ends the page
+   * start on a later page; otherwise the line moves to the next page. Not a
+   * model under the producer setting `__plainTableRowPagination`.
+   * @compatRule word-footnotes-of-line-wait */
+  readonly footnotesOfLineWait: boolean;
   /** The fields of a header row (§17.4.49) repeated on a later page: Word
    * shows the results of the row's first occurrence in every compatibility
    * mode (`first-occurrence`). A model under the producer setting
@@ -577,6 +582,7 @@ export function buildDocxCompatProfile(
     rowMinimumInsideCellMargins: settings?.__plainTableRowPagination !== true,
     wordFootnotePageEnds: settings?.__plainTableRowPagination !== true,
     spaceAfterAboveFootnotes: settings?.__plainTableRowPagination === true ? 'none' : mode15 ? 'page' : 'own',
+    footnotesOfLineWait: !mode15 && settings?.__plainTableRowPagination !== true,
     repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
