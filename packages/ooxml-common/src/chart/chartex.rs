@@ -1300,8 +1300,18 @@ fn parse_chartex_impl(
     // ── chartEx title (MS 2014 chartex ext) ──────────────────────────────────
     // Office may save either DrawingML rich text or the compact
     // `<cx:txData><cx:v>` form used by Excel-authored XLSX chartEx parts.
-    let chartex_title = child(chart_node, "title").and_then(chartex_text);
-    let chartex_title_present = child(chart_node, "title").is_some();
+    let chartex_title_node = child(chart_node, "title");
+    let chartex_title_present = chartex_title_node.is_some();
+    // A title without `<cx:tx>` is automatic. Word, PowerPoint and Excel show
+    // these words for it in every kind of chart, whatever the series are named,
+    // in the language of the application; the file does not record one.
+    let chartex_title_automatic =
+        chartex_title_node.is_some_and(|title| child(title, "tx").is_none());
+    let chartex_title = if chartex_title_automatic {
+        Some("Chart Title".to_owned())
+    } else {
+        chartex_title_node.and_then(chartex_text)
+    };
 
     // Keep chart-local text separate from the associated style part. Core
     // performs the single direct > linked > numeric cascade after both source
@@ -2253,8 +2263,26 @@ fn parse_chartex_impl(
         (categories_are_numbers && labels_carry_decimal_point(&categories)).then_some(true);
     let mut model = ChartModel {
         chart_type: chart_type.clone(),
+        // One run, because the plain title of the public model is bold by default.
+        title_rich_runs: chartex_title
+            .as_ref()
+            .filter(|_| chartex_title_automatic)
+            .map(|text| {
+                vec![ChartTextRun {
+                    text: text.clone(),
+                    font_size_hpt: None,
+                    bold: None,
+                    italic: None,
+                    color: None,
+                    color_paint_authored: None,
+                    color_hidden: None,
+                    font_face: None,
+                    language: None,
+                    baseline: None,
+                    paragraph_align: None,
+                }]
+            }),
         title: chartex_title,
-        title_rich_runs: None,
         title_present: chartex_title_present,
         // chartEx data lives in its structured fields; not asserted here.
         authored_without_series: false,
