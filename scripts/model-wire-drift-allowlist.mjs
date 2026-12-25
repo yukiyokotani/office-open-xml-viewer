@@ -370,6 +370,8 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     // showValue="0"; read by conditional-format.ts through its own type.
     'CfRule<type=dataBar>.hideValue: missing-in-ts': 'internal channel',
     'CfRule<type=iconSet>.hideValue: missing-in-ts': 'internal channel',
+    // minLength and maxLength; read there in the same way.
+    'CfRule<type=dataBar>.lengths: missing-in-ts': 'internal channel',
     // ---- Intentional: parser-private or stripped values ---------------------
     // UnavailableDrawing runs are parser-private (recovered through a sidecar and
     // typed as layout/text.ts UnavailableDrawingAcquisitionRun); Word rendered-page
