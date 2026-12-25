@@ -269,6 +269,18 @@ describe('the first occurrence of header rows', () => {
     expect(textsOf(layout(body))).toEqual([`${range('P', 1, 5)},G01,G02`, `${range('H', 1, 4)},R3`]);
   });
 
+  it('moves them in mode 15 also where no page holds all of them', () => {
+    const headers = (counts: readonly number[]) => counts.map((count, index) => row(lines('GHIJKLMNOPQR'[index]!, count), HEADER)).join('');
+    const pages = (before: number, counts: readonly number[], rows = '', mode?: 15) =>
+      textsOf(layout(`${lines('P', before)}${table(headers(counts) + rows)}`, mode));
+    const [first, second] = [range('G', 1, 4), range('H', 1, 8)];
+    expect(pages(3, [4, 8], row(para('R3')), 15)).toEqual([range('P', 1, 3), first, `${second},R3`]);
+    expect(pages(3, [4, 8], row(para('R3')))).toEqual([`${range('P', 1, 3)},${first}`, `${second},R3`]);
+    const [filled, rest] = ['G01,H01,I01,J01,K01', 'L01,M01,N01,O01,P01'];
+    expect(pages(5, Array(12).fill(1), '', 15)).toEqual([range('P', 1, 5), `${filled},${rest}`, 'Q01,R01']);
+    expect(pages(5, Array(12).fill(1))).toEqual([`${range('P', 1, 5)},${filled}`, `${rest},Q01,R01`]);
+  });
+
   it('places one that no page holds like a cantSplit row', () => {
     const body = `${lines('P', 5)}${table(row(lines('H', 12), HEADER) + row(para('R2')))}`;
     expect(textsOf(layout(body, 15))).toEqual([range('P', 1, 5), range('H', 1, 10), 'H11,H12,R2']);
