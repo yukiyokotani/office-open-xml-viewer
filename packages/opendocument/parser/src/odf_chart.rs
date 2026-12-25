@@ -276,6 +276,9 @@ struct CellRun {
     end: usize,
     value: CellData,
     text: String,
+    /// The labels of a category with several levels, outermost first, which
+    /// LibreOffice writes as a list after the joined text.
+    levels: Vec<String>,
 }
 
 /// A table repeat count (§19.675 / §19.680, a positive integer; absent or
@@ -362,10 +365,21 @@ impl LocalTable {
                     }
                 }
                 next_col = next_col.saturating_add(repeat);
+                let mut levels = Vec::new();
+                for item in cell
+                    .children()
+                    .filter(|n| xml::is(*n, NS_TEXT, "list"))
+                    .flat_map(|list| list.children())
+                    .filter(|n| xml::is(*n, NS_TEXT, "list-item"))
+                {
+                    budget::tick(1)?;
+                    levels.push(crate::odf_text::paragraph_text(item)?);
+                }
                 cells.push(CellRun {
                     end: next_col,
                     value,
                     text,
+                    levels,
                 });
             }
             // An empty row still occupies its grid rows.
@@ -421,6 +435,36 @@ impl LocalTable {
             let row = row?;
             for col in budget::each(c1, c2) {
                 out.push(self.copy(row as usize - 1, col? as usize - 1));
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// The levels of categories that have several, innermost first as in the
+    /// chart model. An empty outer label continues the one before it.
+    fn levels(&self, address: &str) -> Result<Option<Vec<Vec<String>>>, String> {
+        let Some((_, (r1, c1), (r2, _))) = crate::odf_text::parse_range(address) else {
+            return Ok(None);
+        };
+        let (col, row) = match self.sources.get(address) {
+            Some(place) => *place,
+            None => (c1 as usize - 1, r1 as usize - 1),
+        };
+        let depth = self.get(row, col).map_or(0, |cell| cell.levels.len());
+        if depth < 2 {
+            return Ok(None);
+        }
+        check_points((u64::from(r2 - r1) + 1).saturating_mul(depth as u64))?;
+        let mut out = vec![Vec::new(); depth];
+        for i in budget::each(0, r2 - r1) {
+            let cell = self.get(row.saturating_add(i? as usize), col);
+            for (level, labels) in out.iter_mut().rev().enumerate() {
+                budget::tick(1)?;
+                labels.push(
+                    cell.and_then(|cell| cell.levels.get(level))
+                        .cloned()
+                        .unwrap_or_default(),
+                );
             }
         }
         Ok(Some(out))
@@ -1270,11 +1314,17 @@ impl Reader<'_> {
         {
             return Err(chart_limit("chart series"));
         }
-        let category_points = match plot
+        let category_address = plot
             .descendants()
             .find(|n| xml::is(*n, NS_CHART, "categories"))
-            .and_then(|c| c.attribute((NS_TABLE, "cell-range-address")))
-        {
+            .and_then(|c| c.attribute((NS_TABLE, "cell-range-address")));
+        model.category_levels = match category_address {
+            Some(address) => self.local.levels(address)?,
+            None => None,
+        };
+        let category_points = match category_address {
+            // The range has a cell for each level of a category.
+            _ if model.category_levels.is_some() => Vec::new(),
             Some(address) => self.range(address)?,
             None => tabular
                 .as_mut()
@@ -1282,7 +1332,10 @@ impl Reader<'_> {
                 .unwrap_or_default(),
         };
         model.category_source_hidden = hidden_flags(&category_points);
-        let categories: Vec<String> = category_points.into_iter().map(|p| p.text).collect();
+        let categories: Vec<String> = match &model.category_levels {
+            Some(levels) => levels[0].clone(),
+            None => category_points.into_iter().map(|p| p.text).collect(),
+        };
         let mut series_models = Vec::new();
         let mut series_offsets = Vec::new();
         let three_d = model.three_d.is_some();
@@ -2275,6 +2328,33 @@ mod tests {
         let plot = format!(r##"{place} chart:style-name="p""##);
         assert_eq!(read(&plot, region, automatic), None);
         assert_eq!(read("", "", ""), None);
+    }
+
+
+    #[test]
+    fn categories_of_several_levels_are_read_from_their_list() {
+        let row = |outer: &str, inner: &str| {
+            format!(
+                r##"<table:table-row><table:table-cell office:value-type="string"><text:p>{outer} {inner}</text:p><text:list><text:list-item><text:p>{outer}</text:p></text:list-item><text:list-item><text:p>{inner}</text:p></text:list-item></text:list></table:table-cell><table:table-cell office:value-type="float" office:value="1"><text:p>1</text:p></table:table-cell></table:table-row>"##
+            )
+        };
+        let rows = row("A", "x") + &row("", "y") + &row("B", "x");
+        let body = format!(
+            r##"<chart:chart chart:class="chart:bar"><chart:plot-area><chart:axis chart:dimension="x"><chart:categories table:cell-range-address="Data.A2:Data.B4"/></chart:axis><chart:series chart:values-cell-range-address="Data.C2:Data.C4"/></chart:plot-area><table:table table:name="local-table"><table:table-header-rows><table:table-row><table:table-cell/><table:table-cell/></table:table-row></table:table-header-rows><table:table-rows>{rows}</table:table-rows></table:table></chart:chart>"##
+        )
+        .replacen(
+            "</text:list></table:table-cell>",
+            "</text:list><draw:g><svg:desc>Data.A2:Data.B4</svg:desc></draw:g></table:table-cell>",
+            1,
+        );
+        let model = read_chart_document(&chart(&body, ""), None, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(model.categories, ["x", "y", "x"]);
+        assert_eq!(
+            model.category_levels.unwrap(),
+            [vec!["x", "y", "x"], vec!["A", "", "B"]]
+        );
     }
 
     fn line_series(values: &str, local: &str) -> String {
