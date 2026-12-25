@@ -28,7 +28,7 @@ use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
-use crate::final_view::{BodyBlocks, RevisionView};
+use crate::final_view::{source_element, BodyBlocks, RevisionView};
 use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
     validate_level_definitions, validate_paragraph_ilvls, LevelDef, NumberingMap, ResolvedLabel,
@@ -38,12 +38,13 @@ use crate::ref_bookmark_flow::{
     apply_matching_leading_break, LeadingBreakCollector, RefInstructionCollector,
 };
 use crate::styles::{
-    apply_direct_para, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
+    apply_direct_para, apply_indents, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
     merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt,
     RawTblBorders, RunFmt, StyleMap, UNDECLARED_FONT,
 };
 use crate::types::*;
 use crate::xml_util::*;
+use docx_model::origins::{FinalViewPlaces, OriginIndex, ParagraphOrigin, RunOrigin, SourcePart};
 use docx_model::paragraph_breaks::{
     remove_rendered_page_hints, split_para_on_page_breaks, ParaPiece,
 };
@@ -1503,6 +1504,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
             let root = settings.root_element();
             display_background_shape = bool_prop(root, "displayBackgroundShape").unwrap_or(false);
             color_scheme_mapping = page_background::ColorSchemeMapping::parse(root);
+            style_map.math_settings = crate::math::MathSettings::read(root);
             style_map.keeps_space_of_same_style_in_tables =
                 keeps_space_of_same_style_in_tables(root, document_settings.as_ref());
         }
@@ -1607,7 +1609,7 @@ fn preflight_document_body(
     let mut emitted_section_break_candidates = 0usize;
     let mut ref_instructions = RefInstructionCollector::default();
 
-    while let Some(block) = blocks.next_block()? {
+    while let Some(block) = blocks.next_block(&environment.style_map)? {
         for section in blocks.take_dropped_sections() {
             if let Ok(document) = parse_guarded(&section) {
                 merge_section_refs(
@@ -1720,7 +1722,7 @@ fn preflight_document_body(
         drop(blocks);
         let mut blocks = open_document_body_blocks(zip, environment)?;
         let mut collector = LeadingBreakCollector::new(&ref_instructions.targets);
-        while let Some(block) = blocks.next_block()? {
+        while let Some(block) = blocks.next_block(&environment.style_map)? {
             if block.local_name != "p" {
                 collector.observe_other_block();
                 continue;
@@ -2078,6 +2080,9 @@ pub(crate) struct SourceBlocks {
     /// that is more than this fact (a field, a move, a section).
     sequence_facts: Vec<Option<LogicalBodySequenceFact>>,
     parsed: Vec<ParsedSourceBlock>,
+    /// The body has a deletion that gives the final view other blocks, so both
+    /// views name the source of theirs (`docx_model::origins`).
+    names_sources: bool,
 }
 
 /// One source block of the markup view: where its elements are and all state
@@ -2192,6 +2197,7 @@ impl DocxBodyCursor {
             }
         })?;
         if !final_view {
+            source.names_sources = revision_view.needs_final_view();
             source.paired_moves = preflight.paired_moves;
             source.sequence_facts = preflight.source_sequence_facts;
         }
@@ -2264,12 +2270,15 @@ impl DocxBodyCursor {
             );
         }
 
-        let blocks = open_document_body_blocks(zip, &environment)
+        let mut blocks = open_document_body_blocks(zip, &environment)
             .map_err(|error| DocumentCursorFailure {
                 error,
                 theme: Box::new(degraded_theme.clone()),
             })?
             .with_break_line_classification();
+        if source.names_sources {
+            blocks = blocks.with_source_names();
+        }
         let split_pg_break_and_para_mark = environment
             .document_settings
             .as_ref()
@@ -2359,7 +2368,11 @@ impl DocxBodyCursor {
                 });
             }
 
-            let Some(block) = self.blocks.next_block()? else {
+            let environment = self
+                .environment
+                .as_ref()
+                .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
+            let Some(block) = self.blocks.next_block(&environment.style_map)? else {
                 if self.blocks.plan()? != self.plan {
                     return Err("document body changed between bounded passes".to_string());
                 }
@@ -2553,6 +2566,13 @@ pub(crate) struct DocxViewsCursor {
     final_view: Option<DocxBodyCursor>,
     /// A unit read while a run of unchanged blocks was collected.
     next_final_view_unit: Option<StreamedDocumentUnit>,
+    /// Where the markup view's content is and, of the final view, the number
+    /// of blocks read and what stands elsewhere in it. Nothing is recorded for
+    /// a document without a final view of its own.
+    origins: OriginIndex,
+    markup_blocks: usize,
+    final_blocks: usize,
+    places: FinalViewPlaces,
 }
 
 /// A unit, with its JSON where the cursor had to know its size.
@@ -2568,6 +2588,10 @@ impl DocxViewsCursor {
             markup_document: None,
             final_view: None,
             next_final_view_unit: None,
+            origins: OriginIndex::default(),
+            markup_blocks: 0,
+            final_blocks: 0,
+            places: FinalViewPlaces::default(),
         })
     }
 
@@ -2575,6 +2599,18 @@ impl DocxViewsCursor {
     pub(crate) fn next_unit(&mut self, zip: &mut Zip, room: u64) -> Result<StreamedUnit, String> {
         if self.markup_document.is_none() {
             let unit = self.markup.next_unit(zip)?;
+            if self.markup.needs_final_view() {
+                match &unit {
+                    StreamedDocumentUnit::Body { body } => {
+                        self.origins.read_body(body, self.markup_blocks);
+                        self.markup_blocks += body.len();
+                    }
+                    StreamedDocumentUnit::Complete { document } => {
+                        self.origins.read_document(document);
+                    }
+                    _ => {}
+                }
+            }
             if !matches!(unit, StreamedDocumentUnit::Complete { .. })
                 || !self.markup.needs_final_view()
             {
@@ -2629,9 +2665,13 @@ impl DocxViewsCursor {
                 }
                 (unit, Some((start, count))) => {
                     self.next_final_view_unit = Some(unit);
+                    self.final_blocks += count;
                     return Some(StreamedDocumentUnit::FinalViewUnchanged { start, count });
                 }
                 (StreamedDocumentUnit::Body { body }, None) => {
+                    let (first, places) = (self.final_blocks, &mut self.places);
+                    self.origins.locate_body(&body, first, places);
+                    self.final_blocks += body.len();
                     return Some(StreamedDocumentUnit::FinalViewBody { body });
                 }
                 (StreamedDocumentUnit::Complete { mut document }, None) => {
@@ -2640,7 +2680,9 @@ impl DocxViewsCursor {
                     // markup view's document reports them.
                     document.revisions = Vec::new();
                     document.diagnostics = Vec::new();
-                    return Some(StreamedDocumentUnit::FinalViewComplete { document });
+                    let mut places = std::mem::take(&mut self.places);
+                    self.origins.locate_document(&document, &mut places);
+                    return Some(StreamedDocumentUnit::FinalViewComplete { document, places });
                 }
                 (_, None) => return None,
             }
@@ -3282,7 +3324,8 @@ fn parse_notes(
     let Ok(xml) = read_zip_string(zip, path) else {
         return Default::default();
     };
-    let xml = revision_view.story_part(xml);
+    // The two notes parts are told apart by their stories.
+    let xml = revision_view.story_part(xml, 1);
 
     // Per-part rels for media (e.g. an image inside a footnote). The part lives
     // at e.g. word/footnotes.xml, so its rels are word/_rels/footnotes.xml.rels
@@ -3371,7 +3414,11 @@ fn parse_notes(
         let mut taken = Vec::new();
         take_note_vml_shapes(&mut content, element_name, &mut taken);
         if !taken.is_empty() {
-            let (runs, revisions): (Vec<_>, Vec<_>) = taken.into_iter().unzip();
+            let origins = taken.iter().map(|(_, _, own)| *own).collect();
+            let (runs, revisions): (Vec<_>, Vec<_>) = taken
+                .into_iter()
+                .map(|(run, revision, _)| (run, revision))
+                .unzip();
             let run_revisions = if revisions.iter().any(Option::is_some) {
                 revisions
             } else {
@@ -3384,6 +3431,7 @@ fn parse_notes(
                     id: id.clone(),
                     runs,
                     run_revisions,
+                    origins,
                 });
         }
         out.push(crate::types::DocxNote { id, content });
@@ -3520,16 +3568,16 @@ fn is_absolute_vml_drawing(run: &DocRun) -> bool {
     acquisition.is_some_and(|facts| facts.occurrence_id.starts_with("vml-anchor-"))
 }
 
+/// A run moved out of a note, its revision and where it was authored, in a
+/// part that names its sources.
+type TakenRun = (DocRun, Option<RunRevision>, Option<Option<SourcePart>>);
+
 /// word-note-vml-host-paragraph: move every absolutely positioned VML
 /// drawing of a note (with the anchor host character emitted before it) out
 /// of the note's paragraphs, table cells included. The moved occurrence ids
 /// name the note part, so shapes at the same offset of the footnote and
 /// endnote parts stay distinct in their one host paragraph.
-fn take_note_vml_shapes(
-    content: &mut [BodyElement],
-    part: &str,
-    taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-) {
+fn take_note_vml_shapes(content: &mut [BodyElement], part: &str, taken: &mut Vec<TakenRun>) {
     fn part_id(id: &str, part: &str) -> String {
         match id.strip_prefix("vml-anchor-") {
             Some(rest) => format!("vml-anchor-{part}-{rest}"),
@@ -3560,11 +3608,7 @@ fn take_note_vml_shapes(
     /// character right before each) into `taken`, with their run revisions,
     /// and re-indexes the run-indexed ranges left behind (comment marks,
     /// complex-field boundaries, run revisions) onto the remaining runs.
-    fn take_runs(
-        paragraph: &mut DocParagraph,
-        part: &str,
-        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-    ) {
+    fn take_runs(paragraph: &mut DocParagraph, part: &str, taken: &mut Vec<TakenRun>) {
         if !paragraph.runs.iter().any(is_absolute_vml_drawing) {
             return;
         }
@@ -3601,7 +3645,11 @@ fn take_note_vml_shapes(
                     host.font_family_east_asia = None;
                 }
                 rename(&mut run, part);
-                taken.push((run, revision));
+                let own = paragraph.origin.as_ref().map(|origin| {
+                    let mut own = origin.runs.iter().filter(|own| own.run as usize == index);
+                    own.next().and_then(|own| own.source)
+                });
+                taken.push((run, revision, own));
             } else {
                 paragraph.runs.push(run);
                 kept_revisions.push(revision);
@@ -3609,6 +3657,9 @@ fn take_note_vml_shapes(
         }
         if had_revisions {
             paragraph.run_revisions = kept_revisions;
+        }
+        if let Some(origin) = &mut paragraph.origin {
+            origin.renumber(|run| (!moved[run]).then(|| kept_before[run]));
         }
         let remap = |index: usize| kept_before[index.min(kept_before.len() - 1)];
         for mark in &mut paragraph.comment_marks {
@@ -3618,11 +3669,7 @@ fn take_note_vml_shapes(
             boundary.run_index = remap(boundary.run_index);
         }
     }
-    fn take_cells(
-        table: &mut DocTable,
-        part: &str,
-        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-    ) {
+    fn take_cells(table: &mut DocTable, part: &str, taken: &mut Vec<TakenRun>) {
         for row in &mut table.rows {
             for cell in &mut row.cells {
                 for element in &mut cell.content {
@@ -7180,30 +7227,37 @@ impl BodyParseCursor {
         match block_name {
             "p" => {
                 let starts_in_field = self.field.top().is_some();
-                let mut result = parse_paragraph_with_diagnostics(
-                    child,
-                    style_map,
-                    num_map,
-                    media_map,
-                    chart_map,
-                    rel_map,
-                    theme,
-                    None,
-                    &mut self.field,
-                    &mut child_diagnostics,
-                    // Headers, footers and notes are unmeasured for the
-                    // auto-fill composite; only the main body paints it.
-                    matches!(
-                        self.flow,
-                        StoryFlow::MainBody {
-                            white_paper: true,
-                            ..
-                        }
-                    ),
-                    // Frame cancellation was measured on main-body
-                    // paragraphs only (#2618 / #2626 C5, C9).
-                    matches!(self.flow, StoryFlow::MainBody { .. }),
-                );
+                let mut parse = |paragraph| {
+                    parse_paragraph_with_diagnostics(
+                        paragraph,
+                        style_map,
+                        num_map,
+                        media_map,
+                        chart_map,
+                        rel_map,
+                        theme,
+                        None,
+                        &mut self.field,
+                        &mut child_diagnostics,
+                        // Headers, footers and notes are unmeasured for the
+                        // auto-fill composite; only the main body paints it.
+                        matches!(
+                            self.flow,
+                            StoryFlow::MainBody {
+                                white_paper: true,
+                                ..
+                            }
+                        ),
+                        // Frame cancellation was measured on main-body
+                        // paragraphs only (#2618 / #2626 C5, C9).
+                        matches!(self.flow, StoryFlow::MainBody { .. }),
+                    )
+                };
+                let mut result = parse(child);
+                // The body blocks put the paragraphs after a style separator here.
+                for rest in children_w(child, "p") {
+                    result = join_separated_paragraph(result, parse(rest));
+                }
                 // Only breaks authored in this paragraph end lines, before
                 // REF synthesis copies a bookmarked break into a field result.
                 // Unmeasured containers keep the ignored break: a framed
@@ -7398,6 +7452,8 @@ impl BodyParseCursor {
                         };
                         // WORD_COLUMN_BREAK_MARK_NEXT_COLUMN: the shared splitter
                         // and the outgoing line preserve separate line ownership.
+                        // Floating objects behind the last break:
+                        // word-anchor-after-terminal-page-break.
                         let pieces =
                             split_para_on_page_breaks(result, split_pg_break_and_para_mark);
                         if let Some(line) = break_line.as_mut() {
@@ -8397,6 +8453,7 @@ fn section_placement_wire(
     let Some(sect_pr) = sect_pr else {
         return SectionPlacementWire {
             section_id,
+            origin: 0,
             section_bidi: false,
             v_align: None,
             line_numbering: None,
@@ -8415,6 +8472,7 @@ fn section_placement_wire(
     };
     SectionPlacementWire {
         section_id,
+        origin: source_element(sect_pr).unwrap_or_default(),
         section_bidi: child_w(sect_pr, "bidi").is_some_and(|node| {
             attr_w(node, "val")
                 .as_deref()
@@ -8711,6 +8769,7 @@ fn load_header_footer_set(
 ) -> HeadersFooters {
     let mut out = HeadersFooters::default();
     for (kind, rid) in type_to_rid {
+        let number = relationships.range(..rid.clone()).count() as u32 + 1;
         // ECMA-376 Part 2 §6.5.2.3: the header/footer part is the document
         // relationship's target resolved against `word/document.xml`. A
         // relationship naming no package part is skipped like a missing part.
@@ -8721,7 +8780,7 @@ fn load_header_footer_set(
             continue;
         };
         let xml = match read_zip_string(zip, &path) {
-            Ok(s) => revision_view.story_part(s),
+            Ok(s) => revision_view.story_part(s, number),
             Err(_) => continue,
         };
 
@@ -9225,14 +9284,33 @@ fn resolve_character_unit_indents(
     (indent_left, indent_first, indent_right)
 }
 
+/// The indents of a paragraph whose numbering is switched off (`numId` 0): its
+/// own ones and, unless it has a `w:numPr` itself, those of the nearest style
+/// that has one and of the styles based on it. What lies below is dropped, a
+/// list or not (`word-list-style-indent-scope`).
+fn unnumbered_indents(
+    direct: &ParaFmt,
+    direct_numbering: bool,
+    style_map: &StyleMap,
+    style_id: Option<&str>,
+) -> ParaFmt {
+    let mut indents = if direct_numbering {
+        ParaFmt::default()
+    } else {
+        style_map.resolve_list_style_indents(style_id)
+    };
+    apply_indents(&mut indents, direct);
+    indents
+}
+
 /// The character-unit indents of a numbered paragraph: the level's
 /// `w:ind` joins the cascade at the same layer as in
 /// `resolve_numbered_indent_axes` (above the paragraph style for direct
-/// numbering, below it for style-origin numbering), so its authored zero
+/// numbering, below `list_style` for style-origin numbering), so its zero
 /// cancels a style's character indent (MS-OI29500 note a on §17.3.1.12).
 fn numbered_character_indents(
     direct: &ParaFmt,
-    paragraph_style: &ParaFmt,
+    list_style: &ParaFmt,
     lower_layers: &ParaFmt,
     level: &LevelDef,
     direct_numbering: bool,
@@ -9241,11 +9319,11 @@ fn numbered_character_indents(
         if direct_numbering {
             pick(direct)
                 .or(level_value)
-                .or(pick(paragraph_style))
+                .or(pick(list_style))
                 .or(pick(lower_layers))
         } else {
             pick(direct)
-                .or(pick(paragraph_style))
+                .or(pick(list_style))
                 .or(level_value)
                 .or(pick(lower_layers))
         }
@@ -9262,11 +9340,14 @@ fn numbered_character_indents(
 /// ECMA-376 §§17.7.2, 17.7.8.1 and 17.9.22 place style-origin numbering below
 /// the paragraph style, but place directly selected numbering and its associated
 /// level properties in the final direct-formatting layer. A direct `w:ind`
-/// remains highest in both cases. Keeping this cascade shared prevents the body
-/// paragraph and the stable text-box legacy projection from drifting apart.
+/// remains highest in both cases. `list_style` holds the indents of the style
+/// that selects the list (`StyleMap::resolve_list_style_indents`); those of its
+/// ancestors are part of `lower_layers`, below the level. Keeping this cascade
+/// shared prevents the body paragraph and the stable text-box legacy projection
+/// from drifting apart.
 fn resolve_numbered_indent_axes(
     direct: &ParaFmt,
-    paragraph_style: &ParaFmt,
+    list_style: &ParaFmt,
     lower_layers: &ParaFmt,
     level: &LevelDef,
     direct_numbering: bool,
@@ -9279,19 +9360,19 @@ fn resolve_numbered_indent_axes(
             direct
                 .indent_left
                 .or(level_left)
-                .or(paragraph_style.indent_left)
+                .or(list_style.indent_left)
                 .or(lower_layers.indent_left)
                 .unwrap_or(level.indent_left),
             direct
                 .indent_first
                 .or(level_first)
-                .or(paragraph_style.indent_first)
+                .or(list_style.indent_first)
                 .or(lower_layers.indent_first)
                 .unwrap_or(level.indent_first),
             direct
                 .indent_right
                 .or(level.indent_right)
-                .or(paragraph_style.indent_right)
+                .or(list_style.indent_right)
                 .or(lower_layers.indent_right)
                 .unwrap_or(0.0),
         )
@@ -9299,19 +9380,19 @@ fn resolve_numbered_indent_axes(
         (
             direct
                 .indent_left
-                .or(paragraph_style.indent_left)
+                .or(list_style.indent_left)
                 .or(level_left)
                 .or(lower_layers.indent_left)
                 .unwrap_or(level.indent_left),
             direct
                 .indent_first
-                .or(paragraph_style.indent_first)
+                .or(list_style.indent_first)
                 .or(level_first)
                 .or(lower_layers.indent_first)
                 .unwrap_or(level.indent_first),
             direct
                 .indent_right
-                .or(paragraph_style.indent_right)
+                .or(list_style.indent_right)
                 .or(level.indent_right)
                 .or(lower_layers.indent_right)
                 .unwrap_or(0.0),
@@ -9613,16 +9694,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // the mark glyph. We keep it in a separate `mark_run` used only for the
     // `default_font_*` (empty-paragraph) metrics below.
     let mut mark_run = base_run.clone();
-    // The paragraph's DIRECT indents (vs ones inherited from its style chain). A direct
-    // indent is honored even when numbering is removed (the numId=0 case below); an
-    // inherited indent is not. Captured for all three axes (start/end/first-line) so the
-    // de-list drop is symmetric for LTR and RTL.
     let direct_para = ppr_node.map(parse_para_fmt).unwrap_or_default();
     // Style-chain tabs before the direct layer: a numbering level's tabs enter
     // the cascade between them (see `tab_stops` below).
-    let direct_indent_left = direct_para.indent_left;
-    let direct_indent_first = direct_para.indent_first;
-    let direct_indent_right = direct_para.indent_right;
     if let Some(ppr) = ppr_node {
         // Layer the paragraph's DIRECT pPr over its resolved style. Reuse the
         // canonical style-cascade merge (`apply_para`) so the two paths can never
@@ -9647,14 +9721,6 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         .map(normalize_align)
         .unwrap_or("left")
         .to_string();
-    // A de-listed paragraph (numId=0, see the indent_left/first resolution below) drops
-    // its inherited END indent too, honoring only a direct one — symmetric with the
-    // start side so an RTL list item de-lists consistently.
-    let fallback_indent_right = if base_para.num_id == Some(0) {
-        direct_indent_right.unwrap_or(0.0)
-    } else {
-        base_para.indent_right.unwrap_or(0.0)
-    };
     let space_before = base_para.space_before.unwrap_or(0.0);
     let space_after = base_para.space_after.unwrap_or(0.0);
     let line_spacing = base_para.line_spacing_val.map(|v| LineSpacing {
@@ -9683,6 +9749,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     let level = numbering
         .as_ref()
         .and_then(|num| num_map.get_level(num.num_id, num.level));
+    // Boxed: ParaFmt is large, and this frame recurses.
+    let list_style_indents =
+        level.map(|_| Box::new(style_map.resolve_list_style_indents(explicit_style_id.as_deref())));
 
     // A level's framePr joins the frame cascade at the same layer as its
     // indents and tabs (§17.7.2: style-origin numbering below the paragraph
@@ -9719,57 +9788,50 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // The numbering parser retains a legacy depth fallback for levels without
     // authored w:ind. That non-normative fallback is used only after every real
     // style layer, so it cannot overwrite document/table/paragraph formatting.
-    // When no level resolves, a de-listed paragraph (numId=0) keeps only its direct
-    // ind and a plain paragraph keeps its style/direct (base) ind.
-    let (indent_left, indent_first, indent_right) = if let Some(l) = level {
-        resolve_numbered_indent_axes(
+    // A plain paragraph keeps its style/direct (base) ind.
+    let unnumbered = (base_para.num_id == Some(0)).then(|| {
+        Box::new(unnumbered_indents(
             &direct_para,
-            &paragraph_style,
-            &base_para,
-            l,
             direct_numbering,
-        )
-    } else if base_para.num_id == Some(0) {
-        // `numId=0` explicitly removes numbering (ECMA-376 §17.3.1.19 / §17.9.18). That
-        // drops the NUMBERING LEVEL's indent (handled by `numbering` being None here).
-        // It does NOT, per a literal reading of §17.7.2, drop an indent the paragraph
-        // inherits at the paragraph-STYLE level — "the style's paragraph properties shall
-        // override the numbering level's" — so List Paragraph's `ind left=720` would
-        // survive on a de-listed Heading1. WORD, however, suppresses that list indent too:
-        // it renders a de-listed heading at the bare margin/column like a plain paragraph.
-        // This is UNDOCUMENTED Word runtime behavior (no §x governs it) reconstructed
-        // clean-room from Word's output — sample-12's "1. Introduction" (the doc's only
-        // Heading1, basedOn List Paragraph; numbering cancelled; literal "1.") sits at its
-        // column centre, "1." at x=137.1pt, exactly like the sibling Normal-styled
-        // "2. LITERATURE REVIEW", not shifted right by the 36pt list indent.
-        //
-        // Scope: this honors only the paragraph's DIRECT indent and treats ALL inherited
-        // indent as list-derived (a deliberate over-approximation — a removed-numbering
-        // paragraph relying on a non-list inherited indent is not seen in practice).
-        (
-            direct_indent_left.unwrap_or(0.0),
-            direct_indent_first.unwrap_or(0.0),
-            direct_indent_right.unwrap_or(0.0),
-        )
-    } else {
-        (
-            base_para.indent_left.unwrap_or(0.0),
-            base_para.indent_first.unwrap_or(0.0),
-            fallback_indent_right,
-        )
-    };
-    // A de-listed paragraph keeps only its direct indents (above), its
-    // character-unit ones included.
-    // Owned before the runs are parsed: `level` borrows the numbering map.
-    let numbered_chars = level.map(|l| {
-        numbered_character_indents(
-            &direct_para,
-            &paragraph_style,
-            &base_para,
-            l,
-            direct_numbering,
-        )
+            style_map,
+            explicit_style_id.as_deref(),
+        ))
     });
+    let (indent_left, indent_first, indent_right) =
+        if let Some((l, list_style_indents)) = level.zip(list_style_indents.as_deref()) {
+            resolve_numbered_indent_axes(
+                &direct_para,
+                list_style_indents,
+                &base_para,
+                l,
+                direct_numbering,
+            )
+        } else if let Some(unnumbered) = &unnumbered {
+            // §17.9.18: numId 0 removes the numbering.
+            (
+                unnumbered.indent_left.unwrap_or(0.0),
+                unnumbered.indent_first.unwrap_or(0.0),
+                unnumbered.indent_right.unwrap_or(0.0),
+            )
+        } else {
+            (
+                base_para.indent_left.unwrap_or(0.0),
+                base_para.indent_first.unwrap_or(0.0),
+                base_para.indent_right.unwrap_or(0.0),
+            )
+        };
+    // Owned before the runs are parsed: `level` borrows the numbering map.
+    let numbered_chars = level
+        .zip(list_style_indents.as_deref())
+        .map(|(l, list_style_indents)| {
+            numbered_character_indents(
+                &direct_para,
+                list_style_indents,
+                &base_para,
+                l,
+                direct_numbering,
+            )
+        });
 
     // `shading_over_auto_fill` (styles.rs) paints only on the measured
     // surface: a body-story paragraph, and its runs when the paragraph itself
@@ -9786,6 +9848,8 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     let mut run_revisions = vec![];
     let mut complex_field_boundaries = vec![];
     let mut comment_marks = vec![];
+    let source = source_element(node);
+    let mut origins = source.map(|_| Vec::new());
     parse_para_content(
         node,
         &base_run,
@@ -9799,6 +9863,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         &mut run_revisions,
         &mut complex_field_boundaries,
         &mut comment_marks,
+        &mut origins,
         None,
         None,
         field,
@@ -9815,11 +9880,10 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     }
 
     let (indent_left, indent_first, indent_right) = resolve_character_unit_indents(
-        match &numbered_chars {
-            Some(chars) => chars,
-            None if base_para.num_id == Some(0) => &direct_para,
-            None => &base_para,
-        },
+        numbered_chars
+            .as_ref()
+            .or(unnumbered.as_deref())
+            .unwrap_or(&base_para),
         (indent_left, indent_first, indent_right),
         first_character_font_size_pt(&runs)
             .unwrap_or_else(|| mark_run.font_size.unwrap_or(DEFAULT_FONT_SIZE)),
@@ -9896,7 +9960,11 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         })
         .collect();
 
+    let origin = source
+        .zip(origins)
+        .map(|(element, runs)| Box::new(ParagraphOrigin { element, runs }));
     DocParagraph {
+        origin,
         // [MS-DOCX] §2.6.2.3 — preserve the authored identifier exactly. It is
         // part-local identity, not formatting, so style resolution does not
         // participate and an absent attribute remains absent.
@@ -9921,18 +9989,15 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         complex_field_boundaries,
         measured_text: false,
         break_line_spaces: false,
+        heading_parts: None,
         bookmarks,
         comment_marks,
         shading: base_para.shading.clone(),
         page_break_before: base_para.page_break_before.unwrap_or(false),
         contextual_spacing: base_para.contextual_spacing.unwrap_or(false),
-        // Word's built-in "Heading 1–9" styles carry an implicit keepNext even
-        // when styles.xml doesn't spell it out — demoted heading paragraphs
-        // (outlineLvl 0..8) are pinned to the next paragraph so the heading
-        // never orphans at page bottom. Honor an explicit false to opt out.
-        keep_next: base_para
-            .keep_next
-            .unwrap_or_else(|| base_para.outline_level.is_some()),
+        // ECMA-376 §17.3.1.15: off unless a style or the paragraph turns it on.
+        // An outline level (§17.3.1.20) does not affect the layout.
+        keep_next: base_para.keep_next.unwrap_or(false),
         keep_lines: base_para.keep_lines.unwrap_or(false),
         // ECMA-376 §17.3.1.29 + §17.3.2.41 — the paragraph mark's resolved
         // `w:vanish`. `mark_run` is the mark-glyph run formatting (style chain +
@@ -10009,6 +10074,63 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
             )
             .map(Box::new),
         paragraph_typography_acquisition: base_para.paragraph_typography.clone(),
+    }
+}
+
+/// The paragraph a style separator (§17.3.2.36) makes of two; `head` may be
+/// made of several. The specification only says that the mark does not end the
+/// first one for display; which properties the one paragraph has is
+/// `word-style-separator-paragraph` in the renderer compatibility inventory.
+fn join_separated_paragraph(mut head: DocParagraph, rest: DocParagraph) -> DocParagraph {
+    let runs = head.runs.len();
+    let part = |paragraph: &DocParagraph, end| HeadingPart {
+        end,
+        level: paragraph.outline_level,
+        paragraph_id: paragraph.paragraph_id.clone(),
+    };
+    let mut parts = head
+        .heading_parts
+        .take()
+        .unwrap_or_else(|| vec![part(&head, runs)]);
+    parts.push(part(&rest, runs + rest.runs.len()));
+    head.heading_parts = Some(parts);
+    if !(head.run_revisions.is_empty() && rest.run_revisions.is_empty()) {
+        head.run_revisions.resize(runs, None);
+        head.run_revisions.extend(rest.run_revisions);
+        head.run_revisions.resize(runs + rest.runs.len(), None);
+    }
+    if let (Some(origin), Some(mut added)) = (&mut head.origin, rest.origin) {
+        added.renumber(|run| Some(run + runs));
+        origin.runs.append(&mut added.runs);
+    }
+    head.runs.extend(rest.runs);
+    head.complex_field_boundaries
+        .extend(rest.complex_field_boundaries.into_iter().map(|boundary| {
+            ComplexFieldBoundaryWire {
+                run_index: boundary.run_index + runs,
+                ..boundary
+            }
+        }));
+    head.comment_marks
+        .extend(rest.comment_marks.into_iter().map(|mark| DocxCommentMark {
+            run_index: mark.run_index + runs as u32,
+            ..mark
+        }));
+    head.bookmarks.extend(rest.bookmarks);
+    DocParagraph {
+        line_spacing: rest.line_spacing,
+        space_after: rest.space_after,
+        after_autospacing: rest.after_autospacing,
+        keep_next: rest.keep_next,
+        mark_vanish: rest.mark_vanish,
+        mark_spec_vanish: rest.mark_spec_vanish,
+        default_font_size: rest.default_font_size,
+        default_font_family: rest.default_font_family,
+        default_font_family_east_asia: rest.default_font_family_east_asia,
+        paragraph_mark_font_facts: rest.paragraph_mark_font_facts,
+        top_line_punct_source_excluded: head.top_line_punct_source_excluded
+            || (head.top_line_punct && rest.top_line_punct_source_excluded),
+        ..head
     }
 }
 
@@ -10179,6 +10301,8 @@ fn parse_para_content(
     run_revisions: &mut Vec<Option<RunRevision>>,
     complex_field_boundaries: &mut Vec<ComplexFieldBoundaryWire>,
     comment_marks: &mut Vec<crate::types::DocxCommentMark>,
+    // Where the runs were authored, in a story that names its sources.
+    origins: &mut Option<Vec<RunOrigin>>,
     revision: Option<&RunRevision>,
     // The enclosing §17.16.22 hyperlink, when this content is inside one.
     link: Option<&HyperlinkTarget>,
@@ -10191,6 +10315,13 @@ fn parse_para_content(
     diagnostics: &mut Vec<PendingParseDiagnostic>,
 ) {
     for child in element_children_flat(node) {
+        let before = origins.as_ref().map(|origins| {
+            let text = match runs.last() {
+                Some(DocRun::Text(text)) => text.text.len(),
+                _ => 0,
+            };
+            (origins.len(), runs.len(), text)
+        });
         match child.tag_name().name() {
             "r" if is_w_ns(child.tag_name().namespace()) => {
                 let preserve_comment_boundary = comment_marks
@@ -10215,6 +10346,25 @@ fn parse_para_content(
                     depth,
                     diagnostics,
                 );
+            }
+            // `word-line-break-outside-run` in the renderer compatibility
+            // inventory: a line break without its run (§17.3.3.1). An omitted
+            // type is textWrapping.
+            "br" if is_w_ns(child.tag_name().namespace())
+                && matches!(
+                    attr_w(child, "type").as_deref(),
+                    None | Some("textWrapping")
+                ) =>
+            {
+                runs.push(DocRun::Break {
+                    break_type: BreakType::Line,
+                    clear: None,
+                    font_facts: Some(line_break_font_facts(
+                        base_run,
+                        base_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
+                        theme,
+                    )),
+                });
             }
             "commentRangeStart" | "commentRangeEnd" if is_w_ns(child.tag_name().namespace()) => {
                 // ECMA-376 §17.13.4.4 / §17.13.4.3 — the annotated range's
@@ -10260,6 +10410,7 @@ fn parse_para_content(
                     run_revisions,
                     complex_field_boundaries,
                     comment_marks,
+                    origins,
                     revision,
                     Some(&target),
                     field,
@@ -10317,6 +10468,7 @@ fn parse_para_content(
                     run_revisions,
                     complex_field_boundaries,
                     comment_marks,
+                    origins,
                     Some(&inner),
                     link,
                     field,
@@ -10340,6 +10492,7 @@ fn parse_para_content(
                     run_revisions,
                     complex_field_boundaries,
                     comment_marks,
+                    origins,
                     revision,
                     link,
                     field,
@@ -10364,17 +10517,7 @@ fn parse_para_content(
                     &instr, &fmt, &fallback, theme, revision, link,
                 ));
             }
-            "oMath" => {
-                let nodes = crate::math::parse_omath_nodes(child);
-                if !nodes.is_empty() {
-                    runs.push(DocRun::Math {
-                        nodes,
-                        display: false,
-                        font_size: base_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
-                        jc: None,
-                    });
-                }
-            }
+            "oMath" => runs.extend(math_run(child, base_run, style_map, false, None)),
             "oMathPara" => {
                 // A block math paragraph wraps one or more m:oMath children.
                 // ECMA-376 §22.1.2.88 — `m:oMathParaPr/m:jc@m:val` (math namespace,
@@ -10395,15 +10538,7 @@ fn parse_para_content(
                     .children()
                     .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
                 {
-                    let nodes = crate::math::parse_omath_nodes(om);
-                    if !nodes.is_empty() {
-                        runs.push(DocRun::Math {
-                            nodes,
-                            display: true,
-                            font_size: base_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
-                            jc: para_jc.clone(),
-                        });
-                    }
+                    runs.extend(math_run(om, base_run, style_map, true, para_jc.clone()));
                 }
             }
             _ => {}
@@ -10411,7 +10546,66 @@ fn parse_para_content(
         while run_revisions.len() < runs.len() {
             run_revisions.push(revision.cloned());
         }
+        if let (Some(origins), Some((recorded, first, text))) = (origins.as_mut(), before) {
+            // A wrapper's content has recorded its own runs. A run element can
+            // also add to the text of the run before it (`parse_run_inner`).
+            if origins.len() == recorded {
+                let appended = match first.checked_sub(1).map(|last| &runs[last]) {
+                    Some(DocRun::Text(last)) if last.text.len() > text => {
+                        Some(last.text[..text].encode_utf16().count() as u32)
+                    }
+                    _ => None,
+                };
+                let element = source_element(child);
+                ParagraphOrigin::record(origins, element, appended, first, runs.len());
+            }
+        }
     }
+}
+
+/// One `m:oMath`. Its `m:r` and `m:ctrlPr` carry `w:rPr` (ECMA-376 §22.1.2.87,
+/// §22.1.2.23), so their size and colour resolve like those of a text run. The
+/// colour goes into the nodes because the model's Math run has none.
+fn math_run(
+    om: roxmltree::Node,
+    base_run: &RunFmt,
+    style_map: &StyleMap,
+    display: bool,
+    jc: Option<String>,
+) -> Option<DocRun> {
+    let settings = crate::math::MathSettings {
+        display,
+        ..style_map.math_settings
+    };
+    let math = crate::math::parse_styled_omath(om, settings, &|node| {
+        let fmt = run_formatting(child_w(node, "rPr"), base_run, style_map);
+        crate::math::MathLook {
+            size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
+            color: fmt.color,
+        }
+    });
+    if math.nodes.is_empty() {
+        return None;
+    }
+    let nodes = match math.color {
+        Some(color) => vec![crate::math::MathNode::Group {
+            items: math.nodes,
+            look: crate::math::MathLook {
+                size: None,
+                color: Some(color),
+            },
+        }],
+        None => math.nodes,
+    };
+    Some(DocRun::Math {
+        nodes,
+        display,
+        font_size: math
+            .size
+            .or(base_run.font_size)
+            .unwrap_or(DEFAULT_FONT_SIZE),
+        jc,
+    })
 }
 
 /// Record one ECMA-376 §17.13.4 comment-anchor boundary at the CURRENT run
@@ -13421,6 +13615,7 @@ fn parse_drawing_container(
                         .filter(|degrees| *degrees != 0.0);
                     return vec![DocRun::Shape(Box::new(ShapeRun {
                         inline: true,
+                        inline_object_origin: Some(InlineObjectOrigin::DrawingMl),
                         inline_group_rotation: group_rotation,
                         width_pt,
                         height_pt,
@@ -15964,7 +16159,6 @@ fn extract_simple_paragraph_text(
     if let Some(rpr) = ppr_node.and_then(|ppr| child_w(ppr, "rPr")) {
         apply_run(&mut mark_run, &parse_run_fmt(rpr));
     }
-    let paragraph_style = style_map.resolve_paragraph_style_layer(style_id.as_deref());
     let direct_numbering = ppr_node.and_then(|ppr| child_w(ppr, "numPr")).is_some();
     let resolve_run_fmt = |rpr_node: Option<roxmltree::Node>| -> RunFmt {
         let mut fmt = base_run.clone();
@@ -16278,34 +16472,47 @@ fn extract_simple_paragraph_text(
     let level = numbering
         .as_ref()
         .and_then(|num| num_map.get_level(num.num_id, num.level));
-    let (indent_left, indent_first, indent_right) = if let Some(l) = level {
-        resolve_numbered_indent_axes(
+    // Boxed: ParaFmt is large, and this frame recurses.
+    let list_style_indents =
+        level.map(|_| Box::new(style_map.resolve_list_style_indents(style_id.as_deref())));
+    let unnumbered = (direct_ind.num_id.or(style_para.num_id) == Some(0)).then(|| {
+        Box::new(unnumbered_indents(
             &direct_ind,
-            &paragraph_style,
-            &style_para,
-            l,
             direct_numbering,
-        )
-    } else {
-        (
-            direct_ind
-                .indent_left
-                .or(style_para.indent_left)
-                .unwrap_or(0.0),
-            direct_ind
-                .indent_first
-                .or(style_para.indent_first)
-                .unwrap_or(0.0),
-            direct_ind
-                .indent_right
-                .or(style_para.indent_right)
-                .unwrap_or(0.0),
-        )
-    };
-    let chars = match level {
-        Some(l) => numbered_character_indents(
+            style_map,
+            style_id.as_deref(),
+        ))
+    });
+    let style_indents = unnumbered.as_deref().unwrap_or(&style_para);
+    let (indent_left, indent_first, indent_right) =
+        if let Some((l, list_style_indents)) = level.zip(list_style_indents.as_deref()) {
+            resolve_numbered_indent_axes(
+                &direct_ind,
+                list_style_indents,
+                &style_para,
+                l,
+                direct_numbering,
+            )
+        } else {
+            (
+                direct_ind
+                    .indent_left
+                    .or(style_indents.indent_left)
+                    .unwrap_or(0.0),
+                direct_ind
+                    .indent_first
+                    .or(style_indents.indent_first)
+                    .unwrap_or(0.0),
+                direct_ind
+                    .indent_right
+                    .or(style_indents.indent_right)
+                    .unwrap_or(0.0),
+            )
+        };
+    let chars = match level.zip(list_style_indents.as_deref()) {
+        Some((l, list_style_indents)) => numbered_character_indents(
             &direct_ind,
-            &paragraph_style,
+            list_style_indents,
             &style_para,
             l,
             direct_numbering,
@@ -16314,13 +16521,13 @@ fn extract_simple_paragraph_text(
             let mut chars = ParaFmt::default();
             chars.indent_left_chars = direct_ind
                 .indent_left_chars
-                .or(style_para.indent_left_chars);
+                .or(style_indents.indent_left_chars);
             chars.indent_right_chars = direct_ind
                 .indent_right_chars
-                .or(style_para.indent_right_chars);
+                .or(style_indents.indent_right_chars);
             chars.indent_first_chars = direct_ind
                 .indent_first_chars
-                .or(style_para.indent_first_chars);
+                .or(style_indents.indent_first_chars);
             chars
         }
     };
@@ -17968,16 +18175,13 @@ fn vml_word_anchor_wrap(
     let wrap = shape
         .children()
         .find(|child| child.is_element() && child.tag_name().name() == "wrap");
-    let authored = wrap.and_then(|node| {
-        node.attribute("type")
-            .or_else(|| vml_css_str(style, "mso-wrap-style"))
-    });
-    // Part 4 §19.3.2.6 is explicit: omitting `<w10:wrap>` means that no text
-    // wrapping is performed. When the element exists but omits `type`, Word's
-    // persisted `mso-wrap-style` supplies the value; otherwise its established
-    // VML default is square.
-    let effective = wrap.map(|_| authored.unwrap_or("square"));
-    let kind = match effective {
+    // Part 4 §19.3.2.6: without `<w10:wrap>` no text wrapping is performed.
+    // With the element but without `type`, which the specification leaves
+    // open, neither (`word-vml-untyped-wrap-none` in the renderer
+    // compatibility inventory). The style `mso-wrap-style` (§19.1.2.19) is
+    // about the text inside the shape.
+    let authored = wrap.and_then(|node| node.attribute("type"));
+    let kind = match authored {
         None => AnchorWrapKindWire::None,
         Some("none") => AnchorWrapKindWire::None,
         Some("square") => AnchorWrapKindWire::Square,
@@ -18019,7 +18223,7 @@ fn vml_word_anchor_wrap(
             .map(|value| vec![format!("vml:{value}")])
             .unwrap_or_else(|| {
                 vec![if wrap.is_some() {
-                    "vml:square-default".to_string()
+                    "vml:type-omitted".to_string()
                 } else {
                     "vml:wrap-omitted".to_string()
                 }]
@@ -22259,6 +22463,7 @@ mod tests {
             &mut run_revisions,
             &mut complex_field_boundaries,
             &mut comment_marks,
+            &mut None,
             None,
             None,
             &mut field,
@@ -24642,6 +24847,64 @@ mod math_jc_tests {
         assert_eq!(first_math_jc(&p), Some(&None));
     }
 
+    fn first_math(inner: &str) -> (f64, String) {
+        parse_p(inner)
+            .runs
+            .iter()
+            .find_map(|r| match r {
+                DocRun::Math {
+                    nodes, font_size, ..
+                } => Some((*font_size, serde_json::to_string(nodes).unwrap())),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    // ECMA-376 §22.1.2.87 — a math run carries the w:rPr of a text run.
+    #[test]
+    fn omath_takes_the_size_and_colour_of_its_runs() {
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:r><w:rPr><w:sz w:val="36"/><w:color w:val="808080"/></w:rPr><m:t>x</m:t></m:r></m:oMath>"#,
+        );
+        assert_eq!(size, 18.0);
+        assert!(nodes.starts_with(r#"[{"kind":"group""#), "{nodes}");
+        assert!(nodes.ends_with(r#"],"__color":"808080"}]"#), "{nodes}");
+
+        // Plain equations keep their node list.
+        let (size, nodes) = first_math(r#"<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"#);
+        assert_eq!(size, DEFAULT_FONT_SIZE);
+        assert_eq!(nodes, r#"[{"kind":"run","text":"x","style":"italic"}]"#);
+    }
+
+    // §22.1.2.23 — a control without a size has the paragraph's, not the runs'.
+    #[test]
+    fn omath_control_characters_keep_their_own_size() {
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:d><m:dPr><m:ctrlPr/></m:dPr><m:e><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x</m:t></m:r></m:e></m:d></m:oMath>"#,
+        );
+        assert_eq!(size, 20.0);
+        assert!(nodes.contains(r#""__size":1.0"#), "{nodes}");
+        assert!(nodes.ends_with(r#""__size":0.5}]"#), "{nodes}");
+    }
+
+    #[test]
+    fn omath_objects_without_control_properties_take_the_paragraph_size() {
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:d><m:e><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x</m:t></m:r></m:e></m:d></m:oMath>"#,
+        );
+        assert_eq!(size, 20.0);
+        assert!(nodes.contains(r#""__size":1.0"#), "{nodes}");
+        assert!(nodes.ends_with(r#""__size":0.5}]"#), "{nodes}");
+        // A size of zero is none.
+        let (_, zero) = first_math(
+            r#"<m:oMath><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x</m:t></m:r><m:r><w:rPr><w:sz w:val="0"/></w:rPr><m:t>y</m:t></m:r></m:oMath>"#,
+        );
+        assert!(!zero.contains("__size"), "{zero}");
+        let (_, plain) =
+            first_math(r#"<m:oMath><m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:oMath>"#);
+        assert!(!plain.contains("__size"), "{plain}");
+    }
+
     // ECMA-376 §17.13.6.2 — a `<w:bookmarkStart w:name>` at the head of a
     // paragraph is collected as an internal-link destination name.
     #[test]
@@ -24707,6 +24970,42 @@ mod math_jc_tests {
     }
 
     // ECMA-376 §22.1.2.30 `m:defJc` — document-wide default math justification in
+    // ECMA-376 §22.1.2.62: the settings part's m:mathPr applies to every equation.
+    #[test]
+    fn math_properties_of_the_settings_part_reach_the_equations() {
+        use std::io::{Cursor, Write};
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+        let mut bytes = Vec::new();
+        let mut archive = zip::ZipWriter::new(Cursor::new(&mut bytes));
+        write_test_content_types(&mut archive);
+        for (path, xml) in [
+            (
+                "word/document.xml",
+                format!(
+                    r#"<w:document {NS}><w:body><w:p><m:oMathPara><m:oMath><m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath></m:oMathPara></w:p></w:body></w:document>"#
+                ),
+            ),
+            (
+                "word/settings.xml",
+                format!(
+                    r#"<w:settings {NS}><m:mathPr><m:naryLim m:val="subSup"/></m:mathPr></w:settings>"#
+                ),
+            ),
+        ] {
+            archive
+                .start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            archive.write_all(xml.as_bytes()).unwrap();
+        }
+        archive.finish().unwrap();
+        let document = open_zip(bytes)
+            .unwrap()
+            .run_operation("math-settings", parse)
+            .unwrap();
+        let json = serde_json::to_string(&document.body).unwrap();
+        assert!(json.contains(r#""limLoc":"subSup""#), "{json}");
+    }
+
     // `word/settings.xml` `m:mathPr` surfaces as `math_def_jc`; absent ⇒ None.
     #[test]
     fn settings_defjc_surfaces() {
@@ -27333,6 +27632,100 @@ mod footnote_tests {
         );
     }
 
+    /// `word-list-style-indent-scope`: the indents of the nearest style with a
+    /// `w:numPr` and of the styles based on it beat those of the level, the
+    /// indents of its ancestors do not, each axis by itself, and `numId` 0 drops
+    /// them. Body and text box.
+    #[test]
+    fn only_the_style_that_states_the_list_and_its_descendants_keep_their_indents() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{ns}">
+              <w:docDefaults><w:pPrDefault><w:pPr><w:ind w:right="60"/></w:pPr></w:pPrDefault></w:docDefaults>
+              <w:style w:type="paragraph" w:default="1" w:styleId="Base">
+                <w:pPr><w:ind w:left="100" w:right="200" w:firstLine="720"/></w:pPr>
+              </w:style>
+              <w:style w:type="paragraph" w:styleId="List"><w:basedOn w:val="Base"/>
+                <w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Left"><w:basedOn w:val="Base"/>
+                <w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:ind w:left="400"/></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="LeftChild"><w:basedOn w:val="Left"/>
+                <w:pPr><w:ind w:firstLine="40"/></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="LeftLevel"><w:basedOn w:val="Left"/>
+                <w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="LeftAgain"><w:basedOn w:val="Left"/>
+                <w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Off"><w:basedOn w:val="LeftChild"/>
+                <w:pPr><w:numPr><w:numId w:val="0"/></w:numPr><w:ind w:left="500"/></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="OffChild"><w:basedOn w:val="Off"/>
+                <w:pPr><w:ind w:firstLine="80"/></w:pPr></w:style>
+            </w:styles>"#,
+            ns = W_NS
+        );
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{ns}"><w:abstractNum w:abstractNumId="1">
+              <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1"/>
+                <w:pPr><w:ind w:left="600" w:hanging="300"/></w:pPr></w:lvl>
+              <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/><w:lvlText w:val="%2"/>
+                <w:pPr><w:ind w:left="900" w:hanging="200"/></w:pPr></w:lvl>
+            </w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#,
+            ns = W_NS
+        );
+        // Left, first line and right in twips; no level states a right indent.
+        for (ppr, expected) in [
+            (r#"<w:pStyle w:val="List"/>"#, (600.0, -300.0, 200.0)),
+            (r#"<w:pStyle w:val="Left"/>"#, (400.0, -300.0, 200.0)),
+            (r#"<w:pStyle w:val="LeftChild"/>"#, (400.0, 40.0, 200.0)),
+            (r#"<w:pStyle w:val="LeftLevel"/>"#, (900.0, -200.0, 200.0)),
+            (r#"<w:pStyle w:val="LeftAgain"/>"#, (600.0, -300.0, 200.0)),
+            (
+                r#"<w:pStyle w:val="List"/><w:ind w:firstLine="0"/>"#,
+                (600.0, 0.0, 200.0),
+            ),
+            (
+                r#"<w:pStyle w:val="LeftChild"/><w:numPr><w:ilvl w:val="1"/></w:numPr>"#,
+                (900.0, -200.0, 200.0),
+            ),
+            // Numbering switched off, by the style and by the paragraph.
+            (r#"<w:pStyle w:val="Off"/>"#, (500.0, 0.0, 0.0)),
+            (r#"<w:pStyle w:val="OffChild"/>"#, (500.0, 80.0, 0.0)),
+            (
+                r#"<w:pStyle w:val="OffChild"/><w:ind w:left="70"/>"#,
+                (70.0, 80.0, 0.0),
+            ),
+            (
+                r#"<w:pStyle w:val="OffChild"/><w:numPr><w:numId w:val="0"/></w:numPr><w:ind w:right="90"/>"#,
+                (0.0, 0.0, 90.0),
+            ),
+            (
+                r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#,
+                (0.0, 0.0, 0.0),
+            ),
+        ] {
+            let body = format!("<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>");
+            let paragraph = first_para_with(&body, &styles, &numbering);
+            let xml = body.replacen("<w:p>", &format!(r#"<w:p xmlns:w="{W_NS}">"#), 1);
+            let mut num_map = NumberingMap::parse(&numbering, &HashMap::new());
+            let boxed = super::extract_simple_paragraph_text(
+                &StyleMap::parse(&styles),
+                &mut num_map,
+                roxmltree::Document::parse(&xml).unwrap().root_element(),
+                &ThemeColors::default(),
+                &HashMap::new(),
+            )
+            .unwrap();
+            for (left, first, right) in [
+                (
+                    paragraph.indent_left,
+                    paragraph.indent_first,
+                    paragraph.indent_right,
+                ),
+                (boxed.indent_left, boxed.indent_first, boxed.indent_right),
+            ] {
+                assert_eq!((left * 20.0, first * 20.0, right * 20.0), expected, "{ppr}");
+            }
+        }
+    }
+
     /// ECMA-376 §17.7.2: when `numPr` is direct formatting, the numbering
     /// definition and its associated paragraph properties are applied in the
     /// final direct-formatting layer. Its level indent therefore overrides
@@ -27504,6 +27897,92 @@ mod footnote_tests {
             "a direct hanging (240 twips → −12 pt) overrides the level's −18, got {}",
             direct_hang.indent_first
         );
+    }
+
+    /// §17.3.1.15, §17.3.1.20: an outline level, of a style or of the
+    /// paragraph, does not keep the paragraph with the next one.
+    #[test]
+    fn outline_level_does_not_imply_keep_next() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{ns}">
+              <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr></w:style>
+            </w:styles>"#,
+            ns = W_NS
+        );
+        let keep_next = |ppr: &str| {
+            let para = first_para_with(
+                &format!(r#"<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#),
+                &styles,
+                "",
+            );
+            (para.outline_level.is_some(), para.keep_next)
+        };
+        assert_eq!(keep_next(r#"<w:pStyle w:val="Heading1"/>"#), (true, false));
+        assert_eq!(keep_next(r#"<w:outlineLvl w:val="2"/>"#), (true, false));
+        assert_eq!(keep_next(r#"<w:pStyle w:val="Heading2"/>"#), (true, true));
+    }
+
+    /// A `w:br` that stands directly in the paragraph breaks the line.
+    #[test]
+    fn line_break_outside_a_run_breaks_the_line() {
+        for attributes in ["", r#" w:type="textWrapping""#] {
+            let para = first_para_with(
+                &format!(
+                    "<w:p><w:r><w:t>a</w:t></w:r><w:br{attributes}/><w:r><w:t>b</w:t></w:r></w:p>"
+                ),
+                "",
+                "",
+            );
+            assert!(
+                matches!(
+                    para.runs.as_slice(),
+                    [
+                        DocRun::Text(_),
+                        DocRun::Break {
+                            break_type: BreakType::Line,
+                            ..
+                        },
+                        DocRun::Text(_)
+                    ]
+                ),
+                "{attributes}: {:?}",
+                para.runs
+            );
+        }
+    }
+
+    /// §17.3.1.12: a numbering level without `w:ind` gives its paragraphs no
+    /// indent, whatever its depth, and leaves that of the paragraph style.
+    #[test]
+    fn numbering_level_without_ind_adds_no_indent() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{ns}">
+              <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Clause"><w:name w:val="Clause"/><w:pPr><w:ind w:left="400" w:hanging="200"/></w:pPr></w:style>
+            </w:styles>"#,
+            ns = W_NS
+        );
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{ns}">
+              <w:abstractNum w:abstractNumId="21"><w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%3."/><w:pPr><w:jc w:val="left"/></w:pPr></w:lvl></w:abstractNum>
+              <w:num w:numId="4"><w:abstractNumId w:val="21"/></w:num>
+            </w:numbering>"#,
+            ns = W_NS
+        );
+        let numbered = |style: &str| {
+            let para = first_para_with(
+                &format!(
+                    r#"<w:p><w:pPr>{style}<w:numPr><w:ilvl w:val="2"/><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#
+                ),
+                &styles,
+                &numbering,
+            );
+            (para.indent_left, para.indent_first)
+        };
+        assert_eq!(numbered(""), (0.0, 0.0));
+        assert_eq!(numbered(r#"<w:pStyle w:val="Clause"/>"#), (20.0, -10.0));
     }
 
     /// ECMA-376 §17.3.1.12 — a numbering level's first-line indent keeps its SIGN:
@@ -36068,6 +36547,10 @@ mod inline_wps_shape_tests {
             panic!("expected one inline group flow object, got {runs:?}");
         };
         assert!(group.inline);
+        assert_eq!(
+            group.inline_object_origin,
+            Some(InlineObjectOrigin::DrawingMl)
+        );
         assert_eq!((group.width_pt, group.height_pt), (200.0, 50.0));
         let [TextBoxBlockWire::Body(BodyElement::Paragraph(paragraph))] =
             group.text_box_content.as_slice()
@@ -40112,8 +40595,7 @@ mod vml_pict_tests {
             AnchorAxisChoiceWire::Offset { value_pt: 0.0 }
         ));
         assert_eq!(acquisition.behavior.behind_doc, Some(false));
-        assert_eq!(acquisition.wrap.kind, AnchorWrapKindWire::Square);
-        assert_eq!(acquisition.wrap.side.as_deref(), Some("bothSides"));
+        assert_eq!(acquisition.wrap.kind, AnchorWrapKindWire::None);
         assert_eq!(acquisition.wrap.distances.left_pt, Some(9.0));
         assert_eq!(acquisition.wrap.distances.right_pt, Some(9.0));
         assert_eq!(acquisition.wrap.distances.top_pt, Some(0.0));
@@ -40126,6 +40608,30 @@ mod vml_pict_tests {
         assert_eq!(
             host.anchor_occurrence_id.as_deref(),
             Some(acquisition.occurrence_id.as_str()),
+        );
+    }
+
+    /// A `<w10:wrap>` that only names the position frames does not wrap, also
+    /// where `mso-wrap-style` says how the text inside the shape wraps.
+    #[test]
+    fn vml_wrap_without_type_wraps_no_text() {
+        let kind_for = |style: &str, wrap: &str| {
+            let xml = format!(
+                r##"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word" style="position:absolute{style}">{wrap}</v:shape>"##
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let shape = doc.root_element();
+            vml_word_anchor_wrap(shape, None, shape.attribute("style").unwrap()).kind
+        };
+        let untyped = r#"<w10:wrap anchorx="page" anchory="page"/>"#;
+        assert_eq!(kind_for("", untyped), AnchorWrapKindWire::None);
+        assert_eq!(
+            kind_for(";mso-wrap-style:square", untyped),
+            AnchorWrapKindWire::None
+        );
+        assert_eq!(
+            kind_for("", r#"<w10:wrap type="square" anchorx="page"/>"#),
+            AnchorWrapKindWire::Square
         );
     }
 

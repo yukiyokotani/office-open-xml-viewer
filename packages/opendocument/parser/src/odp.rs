@@ -461,7 +461,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                     .into_iter()
                     .filter(|child| {
                         // A hyperlinked shape is classed by the shape it wraps.
-                        let class = wrapped_shape(*child)
+                        let class = xml::wrapped_shape(*child)
                             .attribute((NS_PRESENTATION, "class"))
                             .unwrap_or("");
                         !is_master_template(class)
@@ -471,7 +471,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                                 .is_none_or(|(_, shown)| *shown)
                     })
                     .collect();
-                for child in stacking_order(shown) {
+                for child in xml::stacking_order(shown) {
                     self.object(child, &ctx, &mut elements, 0)?;
                 }
             }
@@ -511,7 +511,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
             }
             objects.push(child);
         }
-        for child in stacking_order(objects) {
+        for child in xml::stacking_order(objects) {
             self.object(child, &ctx, &mut elements, 0)?;
         }
         sources.extend((master_count..elements.len()).map(|_| SlideElementSource {
@@ -608,6 +608,9 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
         }
         self.visit(1)?;
         if node.tag_name().namespace() != Some(NS_DRAW) {
+            return Ok(());
+        }
+        if crate::xml::hidden_drawing(node) {
             return Ok(());
         }
         // Empty presentation placeholders are not shown in a slide show.
@@ -1279,7 +1282,11 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
             pages: self.page_names,
             payload: &text::TextPayload::new(self.text_work),
         };
-        text::text_body(container, &env, self.media, graphic)
+        let mut body = text::text_body(container, &env, self.media, graphic)?;
+        if let Some(body) = &mut body {
+            text::insets_to_shape_sides(body);
+        }
+        Ok(body)
     }
 
     fn frame(
@@ -1573,40 +1580,6 @@ fn clone_ctx<'a>(ctx: &ObjectContext<'a>) -> ObjectContext<'a> {
         shows: ctx.shows,
         offset: ctx.offset,
     }
-}
-
-/// The shape a drawing object is: the one a hyperlink (`draw:a`) wraps,
-/// else the object itself.
-fn wrapped_shape(node: Nd<'_>) -> Nd<'_> {
-    if xml::is(node, NS_DRAW, "a") {
-        node.children().find(|c| c.is_element()).unwrap_or(node)
-    } else {
-        node
-    }
-}
-
-/// Drawing objects in stacking order (§19.231 `draw:z-index`, ascending
-/// from back to front; document order where it is absent or equal). An
-/// object without a z-index stays right after the object before it.
-fn stacking_order<'a>(nodes: Vec<Nd<'a>>) -> Vec<Nd<'a>> {
-    // A hyperlink (`draw:a`) stacks as the shape it wraps.
-    let z_index = |node: Nd<'a>| -> Option<u64> {
-        wrapped_shape(node)
-            .attribute((NS_DRAW, "z-index"))
-            .and_then(|v| v.trim().parse::<u64>().ok())
-    };
-    let mut previous = 0u64;
-    let mut keyed: Vec<(u64, usize, Nd<'a>)> = nodes
-        .into_iter()
-        .enumerate()
-        .map(|(i, node)| {
-            let key = z_index(node).unwrap_or(previous);
-            previous = key;
-            (key, i, node)
-        })
-        .collect();
-    keyed.sort_by_key(|(key, i, _)| (*key, *i));
-    keyed.into_iter().map(|(_, _, node)| node).collect()
 }
 
 /// In-memory bytes of one slide element: its fixed size, its serialized
@@ -2105,6 +2078,47 @@ mod tests {
         }
     }
 
+    /// LibreOffice's PDF: 1 cm "left" is above the first letter of tb-rl text
+    /// and below that of bt-lr text, in shapes and in turned table cells.
+    #[test]
+    fn padding_of_vertical_text_turns_with_the_text() {
+        const PADDING: &str = r#"fo:padding-left="1cm" fo:padding-top="2cm" fo:padding-right="3cm" fo:padding-bottom="4cm""#;
+        let sides = |body: &TextBody| {
+            [body.l_ins, body.t_ins, body.r_ins, body.b_ins].map(|inset| inset / 360_000)
+        };
+        let shape = |mode: &str| {
+            let deck = deck(
+                "",
+                "",
+                &format!(r#"<style:style style:name="s" style:family="graphic"><style:graphic-properties {PADDING} style:writing-mode="{mode}"/></style:style>"#),
+                r#"<draw:page draw:master-page-name="Default"><draw:custom-shape draw:style-name="s" svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="8cm"><text:p>A</text:p><draw:enhanced-geometry svg:viewBox="0 0 100 100" draw:enhanced-path="M 0 0 L 100 0 100 100 0 100 Z N"/></draw:custom-shape></draw:page>"#,
+            )
+            .unwrap();
+            let SlideElement::Shape(shape) = &model(&deck, 0).elements[0] else {
+                panic!("shape")
+            };
+            sides(shape.text_body.as_ref().unwrap())
+        };
+        assert_eq!(shape("lr-tb"), [1, 2, 3, 4]);
+        assert_eq!(shape("tb-rl"), [4, 1, 2, 3]);
+        assert_eq!(shape("bt-lr"), [2, 3, 4, 1]);
+        let cell = |angle: u32| {
+            let deck = deck(
+                "",
+                "",
+                &format!(r#"<style:style style:name="c" style:family="table-cell"><style:table-cell-properties {PADDING} style:rotation-angle="{angle}"/></style:style>"#),
+                r#"<draw:page draw:master-page-name="Default"><draw:frame svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="8cm"><table:table><table:table-column/><table:table-row><table:table-cell table:style-name="c"><text:p>A</text:p></table:table-cell></table:table-row></table:table></draw:frame></draw:page>"#,
+            )
+            .unwrap();
+            let SlideElement::Table(table) = &model(&deck, 0).elements[0] else {
+                panic!("table")
+            };
+            sides(table.rows[0].cells[0].text_body.as_ref().unwrap())
+        };
+        assert_eq!(cell(270), [4, 1, 2, 3]);
+        assert_eq!(cell(90), [2, 3, 4, 1]);
+    }
+
     #[test]
     fn nameless_styles_and_master_pages_are_skipped() {
         // A nameless style and master page cannot be referenced; a
@@ -2433,6 +2447,99 @@ mod tests {
             (table.rows[0].height, table.rows[1].height),
             (360_000, 720_000)
         );
+    }
+
+    /// Rows without a height of their own keep 0: the renderer gives them the
+    /// height of their content and stretches the table to its frame.
+    #[test]
+    fn rows_without_a_height_of_their_own_keep_zero() {
+        let automatic = r#"<style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="2cm" style:use-optimal-row-height="true"/></style:style>"#;
+        let row = |style: &str| {
+            format!(
+                r#"<table:table-row{style}><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row>"#
+            )
+        };
+        let optimal = row(r#" table:style-name="ro1""#);
+        let body = format!(
+            r#"<draw:frame svg:width="10cm" svg:height="5cm"><table:table><table:table-column/>{optimal}{optimal}{}</table:table></draw:frame>"#,
+            row("")
+        );
+        let deck = deck("", "", automatic, &page(&body)).unwrap();
+        let slide0 = model(&deck, 0);
+        let SlideElement::Table(table) = &slide0.elements[0] else {
+            panic!();
+        };
+        let heights: Vec<_> = table.rows.iter().map(|row| row.height).collect();
+        assert_eq!(heights, [0, 0, 0]);
+    }
+
+    /// LibreOffice gives an empty cell one empty line of the cell's size,
+    /// which the row keeps.
+    #[test]
+    fn an_empty_cell_holds_an_empty_line() {
+        let automatic = r#"<style:style style:name="ce" style:family="table-cell"><style:text-properties fo:font-size="30pt"/></style:style>"#;
+        let cell = r#"<table:table-cell table:style-name="ce"/>"#;
+        let body = format!(
+            r#"<draw:frame svg:width="10cm" svg:height="5cm"><table:table><table:table-column/><table:table-row>{cell}</table:table-row></table:table></draw:frame>"#
+        );
+        let deck = deck("", "", automatic, &page(&body)).unwrap();
+        let slide0 = model(&deck, 0);
+        let SlideElement::Table(table) = &slide0.elements[0] else {
+            panic!();
+        };
+        let line = table.rows[0].cells[0].text_body.as_ref().unwrap();
+        assert_eq!(line.paragraphs.len(), 1);
+        assert!(line.paragraphs[0].runs.is_empty());
+        assert_eq!(line.paragraphs[0].def_font_size, Some(30.0));
+    }
+
+    /// Only the format of a cell without a paragraph counts, and a turned one
+    /// has no line across its row.
+    #[test]
+    fn an_empty_cell_shows_no_stray_text_and_a_turned_one_no_line() {
+        let automatic = r#"<style:style style:name="turned" style:family="table-cell"><style:table-cell-properties style:rotation-angle="90"/></style:style><style:style style:name="vertical" style:family="table-cell"><style:graphic-properties style:writing-mode="tb-rl"/></style:style>"#;
+        let stray = "bare<table:table><table:table-row><table:table-cell><text:p>nested</text:p></table:table-cell></table:table-row></table:table>";
+        let body = format!(
+            r#"<draw:frame svg:width="10cm" svg:height="5cm"><table:table><table:table-column table:number-columns-repeated="3"/><table:table-row><table:table-cell>{stray}</table:table-cell><table:table-cell table:style-name="turned"/><table:table-cell table:style-name="vertical"/></table:table-row></table:table></draw:frame>"#
+        );
+        let deck = deck("", "", automatic, &page(&body)).unwrap();
+        let slide0 = model(&deck, 0);
+        let SlideElement::Table(table) = &slide0.elements[0] else {
+            panic!();
+        };
+        let cells = &table.rows[0].cells;
+        assert!(cells[0].text_body.as_ref().unwrap().paragraphs[0]
+            .runs
+            .is_empty());
+        assert!(cells[1].text_body.is_none());
+        assert!(cells[2].text_body.is_none());
+    }
+
+    /// `drawooo:display="none"` on an object or a group, on the slide and on
+    /// its master page.
+    #[test]
+    fn hidden_objects_are_not_drawn() {
+        let ns = r#"xmlns:drawooo="http://openoffice.org/2010/draw""#;
+        let rect = |name: &str, more: &str| {
+            format!(
+                r#"<draw:rect {ns} draw:name="{name}" {more} svg:width="1cm" svg:height="1cm"/>"#
+            )
+        };
+        let hidden = r#"drawooo:display="none""#;
+        let master = rect("m0", hidden) + &rect("m1", "");
+        let body = format!(
+            r#"{}<draw:g {ns} {hidden}>{}</draw:g>{}"#,
+            rect("s0", hidden),
+            rect("g0", ""),
+            rect("s1", r#"drawooo:display="screen""#)
+        );
+        let deck = deck("", &master, "", &page(&body)).unwrap();
+        let slide0 = model(&deck, 0);
+        let names: Vec<_> = shapes(&slide0)
+            .iter()
+            .map(|s| s.name.clone().unwrap())
+            .collect();
+        assert_eq!(names, ["m1", "s1"]);
     }
 
     #[test]

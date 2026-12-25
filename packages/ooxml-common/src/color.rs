@@ -199,10 +199,15 @@ pub fn apply_color_transforms(hex: &str, node: Node, tint_mode: TintMode) -> Str
             "satMod" => {
                 let val = attr_pct(&t, "val", 100_000.0);
                 let (h, l, s) = rgb_to_hls(rf, gf, bf);
-                let (nr, ng, nb) = hls_to_rgb(h, l, (s * val).clamp(0.0, 1.0));
-                rf = nr;
-                gf = ng;
-                bf = nb;
+                // §20.1.2.3.27 allows more than 100 %. Office does not stop the
+                // product at full saturation: each channel runs on past the
+                // gamut and is clipped by itself, which moves the lightness
+                // (4F81BD shade 51 %, satMod 130 % and the like in the Office
+                // 2007 theme fills, PowerPoint PDF exports).
+                let (nr, ng, nb) = hls_to_rgb(h, l, (s * val).max(0.0));
+                rf = nr.clamp(0.0, 1.0);
+                gf = ng.clamp(0.0, 1.0);
+                bf = nb.clamp(0.0, 1.0);
             }
             "satOff" => {
                 let val = attr_pct(&t, "val", 0.0);
@@ -1087,6 +1092,20 @@ mod tests {
         assert_eq!(
             parse(r#"<a:satMod val="50%"/><a:lumMod val="75%"/><a:tint val="80%"/>"#),
             parse(r#"<a:satMod val="50000"/><a:lumMod val="75000"/><a:tint val="80000"/>"#)
+        );
+    }
+
+    /// `satMod` past full saturation runs each channel out of the gamut and
+    /// clips it alone: the first stop of the Office 2007 subtle theme fill on
+    /// accent 6, as PowerPoint's PDF export writes it.
+    #[test]
+    fn sat_mod_is_not_limited_to_full_saturation() {
+        let xml = format!(
+            r#"<a:solidFill xmlns:a="{NS}"><a:srgbClr val="F79646"><a:tint val="50000"/><a:satMod val="300000"/></a:srgbClr></a:solidFill>"#
+        );
+        assert_eq!(
+            parse(&xml, TintMode::PowerPointLinear).as_deref(),
+            Some("FFBE86")
         );
     }
 

@@ -22,6 +22,11 @@ export async function prepareMathResources(
   const records: MathLayoutResource[] = [];
   const drawables = new Map<string, CanvasImageSource>();
   const seen = new Set<string>();
+  // Equal equations of a document share one conversion and one picture: the
+  // picture takes some milliseconds, and a text repeats its symbols.
+  const prepared = new Map<string, readonly [
+    Awaited<ReturnType<MathRenderer['mathMLToSvg']>>, CanvasImageSource,
+  ]>();
   for (const occurrence of occurrences) {
     if (seen.has(occurrence.resourceKey)) {
       throw new Error(`Duplicate math occurrence: ${occurrence.resourceKey}`);
@@ -29,8 +34,14 @@ export async function prepareMathResources(
     seen.add(occurrence.resourceKey);
     checkpoint?.();
     try {
-      const output = await math.mathMLToSvg(mathToMathML(occurrence.nodes, occurrence.display));
-      const image = await rasterizeMathSvg(output, '#000000');
+      const mathml = mathToMathML(occurrence.nodes, occurrence.display);
+      let equation = prepared.get(mathml);
+      if (!equation) {
+        const svg = await math.mathMLToSvg(mathml);
+        equation = [svg, (await rasterizeMathSvg(svg, '#000000')).source];
+        prepared.set(mathml, equation);
+      }
+      const [output, image] = equation;
       records.push({
         resourceKey: occurrence.resourceKey,
         widthEm: output.widthEm,
@@ -38,7 +49,7 @@ export async function prepareMathResources(
         descentEm: output.descentEm,
         diagnostics: [],
       });
-      drawables.set(occurrence.resourceKey, image.source);
+      drawables.set(occurrence.resourceKey, image);
     } catch {
       records.push({
         resourceKey: occurrence.resourceKey,

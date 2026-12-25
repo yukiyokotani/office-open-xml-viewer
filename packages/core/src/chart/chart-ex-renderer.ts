@@ -876,12 +876,13 @@ function renderFunnelChart(
   );
   const catFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
   ctx.save();
-  ctx.font = chartFontCss(
+  const catFont = chartFontCss(
     catFontPx,
     chartFontFamily(chart, chart.catAxisFontFace, 'minor'),
     chart.catAxisFontBold ?? false,
     chart.catAxisFontItalic ?? false,
   );
+  ctx.font = catFont;
   let labelW = 0;
   if (!chart.catAxisHidden) {
     for (let index = 0; index < Math.min(n, chart.categories.length); index++) {
@@ -954,6 +955,8 @@ function renderFunnelChart(
     const category = rawCategory == null
       ? rawCategory : localizedCategoryText(rawCategory, chart.categoriesNumeric, chart.regionalFormat);
     if (!chart.catAxisHidden && category != null) {
+      // The title and the row's data label set their own font.
+      ctx.font = catFont;
       ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#595959';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';

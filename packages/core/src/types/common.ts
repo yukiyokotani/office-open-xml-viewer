@@ -120,7 +120,9 @@ export interface ImageFill {
   svgImagePath?: string;
   /** MIME type of the blip at {@link ImageFill.imagePath} (e.g. `image/png`). */
   mimeType: string;
-  /** `<a:blipFill@dpi>` used to convert native image pixels to a physical tile size. */
+  /** DPI that converts native image pixels to a physical tile size; without one
+   * the picture's own applies. A PPTX shape, table or background fill has none:
+   * PowerPoint ignores `<a:blipFill@dpi>`. */
   dpi?: number;
   /** `<a:blipFill@rotWithShape>`; absence is preserved because the schema has no default. */
   rotWithShape?: boolean;

@@ -1824,7 +1824,7 @@ pub struct ChartSeries {
 }
 
 /// Mirror of TS `ChartTrendline` — `<c:ser><c:trendline>` (§21.2.2.211).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ChartTrendline {

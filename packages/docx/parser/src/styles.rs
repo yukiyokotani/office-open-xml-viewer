@@ -917,6 +917,8 @@ pub struct StyleMap {
     /// contextualSpacing (§17.3.1.9) does not apply to paragraphs in table
     /// cells (`parser::keeps_space_of_same_style_in_tables`).
     pub(crate) keeps_space_of_same_style_in_tables: bool,
+    /// The document's `m:mathPr` (settings part, ECMA-376 §22.1.2.62).
+    pub(crate) math_settings: ooxml_common::math::MathSettings,
 }
 
 /// Library resource policy, not an ECMA-376 rule: §17.7.4.3 `basedOn` chains
@@ -1315,6 +1317,7 @@ impl StyleMap {
             doc_default_frame,
             has_undeclared_font,
             keeps_space_of_same_style_in_tables: false,
+            math_settings: Default::default(),
         }
     }
 
@@ -1330,6 +1333,7 @@ impl StyleMap {
             doc_default_frame: false,
             has_undeclared_font: false,
             keeps_space_of_same_style_in_tables: false,
+            math_settings: Default::default(),
         }
     }
 
@@ -1510,6 +1514,27 @@ impl StyleMap {
             self.apply_style_chain(id, &mut paragraph, &mut run);
         }
         paragraph
+    }
+
+    /// The indents that beat those of a list level the paragraph style
+    /// selects: the ones of the nearest style that states a `w:numPr`, a
+    /// list or only a level, and of the styles based on it. Its ancestors stay
+    /// below the level (`word-list-style-indent-scope` in the compatibility
+    /// inventory).
+    /// Where no paragraph style states one, all of them count.
+    pub(crate) fn resolve_list_style_indents(&self, style_id: Option<&str>) -> ParaFmt {
+        let chain = style_id
+            .or(self.default_para_style_id.as_deref())
+            .map_or_else(Vec::new, |id| self.style_chain(id));
+        let end = chain
+            .iter()
+            .position(|style| style.para.num_id.is_some() || style.para.num_level.is_some())
+            .map_or(chain.len(), |selecting| selecting + 1);
+        let mut indents = ParaFmt::default();
+        for style in chain[..end].iter().rev() {
+            apply_indents(&mut indents, &style.para);
+        }
+        indents
     }
 
     /// Like [`resolve_para`], but additionally layers a table style's resolved
@@ -1792,17 +1817,8 @@ pub(crate) fn merge_tab_stops(
     out
 }
 
-/// Layer the paragraph format `src` OVER `dst`: every property `src` explicitly
-/// sets replaces `dst`'s. Used both for the style cascade (basedOn parent →
-/// child) and — via parser.rs — for a paragraph's DIRECT pPr over its resolved
-/// style. Keep this the single source of truth for "which paragraph properties
-/// override on merge"; the direct-formatting path reuses it so the two can never
-/// drift (a drift previously dropped direct pBdr / shd / pageBreakBefore — see
-/// `direct_paragraph_ppr_properties_survive_merge`).
-pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
-    if src.alignment.is_some() {
-        dst.alignment = src.alignment.clone();
-    }
+/// The indent half of [`apply_para`] (§17.3.1.12), each attribute by itself.
+pub(crate) fn apply_indents(dst: &mut ParaFmt, src: &ParaFmt) {
     if src.indent_left.is_some() {
         dst.indent_left = src.indent_left;
     }
@@ -1821,6 +1837,20 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     if src.indent_first_chars.is_some() {
         dst.indent_first_chars = src.indent_first_chars;
     }
+}
+
+/// Layer the paragraph format `src` OVER `dst`: every property `src` explicitly
+/// sets replaces `dst`'s. Used both for the style cascade (basedOn parent →
+/// child) and — via parser.rs — for a paragraph's DIRECT pPr over its resolved
+/// style. Keep this the single source of truth for "which paragraph properties
+/// override on merge"; the direct-formatting path reuses it so the two can never
+/// drift (a drift previously dropped direct pBdr / shd / pageBreakBefore — see
+/// `direct_paragraph_ppr_properties_survive_merge`).
+pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
+    if src.alignment.is_some() {
+        dst.alignment = src.alignment.clone();
+    }
+    apply_indents(dst, src);
     if src.space_before.is_some() {
         dst.space_before = src.space_before;
     }
@@ -5347,14 +5377,16 @@ mod tests {
         assert_eq!(f.line_spacing_val, Some(1.0));
         let f = para_fmt_from(r#"<w:spacing w:line="12pt" w:lineRule="exact"/>"#);
         assert_eq!(f.line_spacing_val, Some(12.0));
-        // Exponents, decimals and non-finite values are outside the union and
-        // keep the single-spacing fallback rather than a sub-ulp line pitch.
-        for invalid in ["2e-13", "0.5", "NaN", "inf"] {
+        // Exponents and non-finite values are outside the union and keep the
+        // single-spacing fallback rather than a sub-ulp line pitch.
+        for invalid in ["2e-13", "NaN", "inf"] {
             let f = para_fmt_from(&format!(
                 r#"<w:spacing w:line="{invalid}" w:lineRule="exact"/>"#
             ));
             assert_eq!(f.line_spacing_val, Some(12.0), "{invalid:?}");
         }
+        let f = para_fmt_from(r#"<w:spacing w:line="254.4" w:lineRule="auto"/>"#);
+        assert_eq!(f.line_spacing_val, Some(254.4 / 240.0));
         // A valid, representable universal measure stays finite.
         let f = para_fmt_from(&format!(
             r#"<w:spacing w:line="1{}pt" w:lineRule="exact"/>"#,

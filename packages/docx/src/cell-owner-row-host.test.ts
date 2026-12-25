@@ -181,7 +181,7 @@ function runs(result: DocumentLayout, pageIndex = 0): readonly Box[] {
     text: run.placement.text,
     x: run.placement.bounds.xPt + run.pointToPage.e,
     y: run.placement.bounds.yPt + run.pointToPage.f,
-    path: run.source.path,
+    path: run.source!.path,
   }));
 }
 
@@ -1700,7 +1700,8 @@ describe('cell-owner row host at the production layout boundary', () => {
       paragraph('after') as BodyElement,
     ]);
     const placed = tables(result);
-    expect(placed.map((node) => node.flowBounds.xPt)).toEqual([60, 150]);
+    // Its 5pt cell margin hangs before the offset (word-positioned-table-margin-hang).
+    expect(placed.map((node) => node.flowBounds.xPt)).toEqual([55, 150]);
     expect(placed[1]!.flowBounds.yPt).toBe(250);
   });
 
@@ -2040,7 +2041,7 @@ describe('page placement of positioned tables below table cells and in stories',
     const painted = (result: DocumentLayout): readonly Box[] => textRunGeometryForPage(result, 0).map((run) => {
       const { a, b, c, d, e, f } = run.pointToPage;
       const { xPt, yPt } = run.placement.bounds;
-      return { text: run.placement.text, x: a * xPt + c * yPt + e, y: b * xPt + d * yPt + f, path: run.source.path };
+      return { text: run.placement.text, x: a * xPt + c * yPt + e, y: b * xPt + d * yPt + f, path: run.source!.path };
     });
     const storyContent = () => [nestedIn(positionedParent('page'), [280]), paragraph('tp') as BodyElement];
     const expectAtPageFrame = (result: DocumentLayout, label: string) => {

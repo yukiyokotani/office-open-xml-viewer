@@ -547,6 +547,8 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
     )),
   );
   const markCollapses = acquired.compat.loneSectionMarkCollapses;
+  const markRole = (index: number) => acquired.compat.sectionEndKeepsEmptyParagraph
+    ? undefined : wordSectionMarkRole(acquired.sequence, index, markCollapses);
   const hiddenPageBreaks = wordHiddenParagraphPageBreakEntries(acquired.sequence);
   // The spacing role depends only on the authored section start type, already
   // present in the acquisition sequence. Resolve section owners and roles in
@@ -557,7 +559,7 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
       if (!section) throw new Error(`Missing body section owner: ${entry.section.sectionOccurrenceId}`);
       const mark = acquired.sequence[index - 1];
       if (mark?.kind === 'body-block' && mark.block.kind === 'paragraph' && mark.block.bookmarks
-        && wordSectionMarkRole(acquired.sequence, index - 1, markCollapses) === 'collapse-mark') {
+        && markRole(index - 1) === 'collapse-mark') {
         return Object.freeze({
           ...entry, section: Object.freeze({ ...section, openingBookmarks: mark.block.bookmarks }),
         });
@@ -576,7 +578,7 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
     }
     // Every role belongs to an inkless mark.
     if (entry.kind !== 'body-block' || entry.block.kind !== 'paragraph' || !entry.block.inkless) return entry;
-    const sectionMarkRole = wordSectionMarkRole(acquired.sequence, index, markCollapses);
+    const sectionMarkRole = markRole(index);
     if (sectionMarkRole === undefined) return entry;
     return Object.freeze({
       ...entry,

@@ -209,12 +209,30 @@ export function drawMathJaxSvg(
     const [tag, rawName, attributes = ''] = match;
     const name = rawName.toLowerCase();
     const closing = tag.startsWith('</');
-    if (name === 'svg') continue;
+    // The root viewport is the transform set above; its only child is a <g>.
+    if (name === 'svg' && stack.length === 0) continue;
     if (closing) {
-      if (name === 'g') {
+      if (name === 'g' || name === 'svg') {
         context.restore();
         state = stack.pop() ?? state;
       }
+      continue;
+    }
+    if (name === 'svg') {
+      // MathJax builds a delimiter, brace, bar or arrow larger than its
+      // largest glyph from parts. The repeated extender is a nested viewport:
+      // a stretched glyph clipped to the gap between two parts. The viewBox
+      // has the viewport's size there, so only its origin moves.
+      const [boxX = 0, boxY = 0] = (attribute(attributes, 'viewBox') ?? '')
+        .trim().split(/[\s,]+/).map(Number);
+      const x = numericAttribute(attributes, 'x');
+      const y = numericAttribute(attributes, 'y');
+      stack.push(state);
+      context.save();
+      context.beginPath();
+      context.rect(x, y, numericAttribute(attributes, 'width'), numericAttribute(attributes, 'height'));
+      context.clip();
+      context.translate(x - (boxX || 0), y - (boxY || 0));
       continue;
     }
     if (name === 'g') {
@@ -269,12 +287,23 @@ export function drawMathJaxSvg(
   context.restore();
 }
 
+/** Equations with colours of their own (`mathcolor` on single runs). A
+ * finished raster cannot tell those from the equation's colour, so tinting
+ * draws them again. */
+const ownColors = new WeakMap<RasterizedMathSvg, MathSvg>();
+
 /** Rasterize one MathJax SVG in Window or Worker without DOM-only image
  * decoding. Both realms use the same Canvas path renderer for pixel parity. */
 export async function rasterizeMathSvg(
   output: MathSvg,
   color: string,
 ): Promise<RasterizedMathSvg> {
+  const raster = rasterize(output, color);
+  if (output.svg.includes('currentColor') && / fill="#/.test(output.svg)) ownColors.set(raster, output);
+  return raster;
+}
+
+function rasterize(output: MathSvg, color: string): RasterizedMathSvg {
   const requestedWidth = output.widthEm * MATH_RASTER_PX_PER_EM;
   const requestedHeight = (output.ascentEm + output.descentEm) * MATH_RASTER_PX_PER_EM;
   const { width: widthPx, height: heightPx } = clampCanvasSize(
@@ -327,6 +356,8 @@ export function tintMathRaster(
   raster: RasterizedMathSvg,
   color: string,
 ): CanvasImageSource {
+  const output = ownColors.get(raster);
+  if (output) return rasterize(output, color).source;
   const canvas = createAuxCanvas(raster.widthPx, raster.heightPx);
   if (!canvas) return raster.source;
   const context = canvas.getContext('2d');

@@ -242,6 +242,21 @@ pub fn is(node: roxmltree::Node<'_, '_>, namespace: &str, name: &str) -> bool {
         && node.tag_name().name() == name
 }
 
+/// Whether a drawing object is shown neither on the screen nor in
+/// LibreOffice's PDF: LibreOffice writes `drawooo:display` on an object
+/// (ODF's `draw:display`, Part 3 §19.132, belongs to layers; its importer
+/// accepts that spelling on an object too) and leaves out `none` and
+/// `printer`, alone or on a group, in text, spreadsheet and presentation
+/// documents alike. `screen` is shown.
+pub fn hidden_drawing(node: roxmltree::Node<'_, '_>) -> bool {
+    [NS_DRAWOOO, NS_DRAW].iter().any(|ns| {
+        matches!(
+            node.attribute((*ns, "display")),
+            Some("none") | Some("printer")
+        )
+    })
+}
+
 /// A non-negative integer written in a file (a count, a number of digits):
 /// `None` when absent or not an unsigned integer, the value when it is at
 /// most `max`, and the resource-limit rejection `what` beyond `max`,
@@ -304,6 +319,40 @@ impl<'a, 'i: 'a> Stepped<'a, 'i> for roxmltree::Node<'a, 'i> {
             let _ = crate::budget::tick(1);
         })
     }
+}
+
+/// The shape a drawing object is: the one a hyperlink (`draw:a`) wraps,
+/// else the object itself.
+pub fn wrapped_shape<'a>(node: roxmltree::Node<'a, 'a>) -> roxmltree::Node<'a, 'a> {
+    if is(node, NS_DRAW, "a") {
+        node.children().find(|c| c.is_element()).unwrap_or(node)
+    } else {
+        node
+    }
+}
+
+/// Drawing objects in stacking order (§19.231 `draw:z-index`, ascending
+/// from back to front; document order where it is absent or equal). An
+/// object without a z-index stays right after the object before it.
+pub fn stacking_order<'a>(nodes: Vec<roxmltree::Node<'a, 'a>>) -> Vec<roxmltree::Node<'a, 'a>> {
+    // A hyperlink (`draw:a`) stacks as the shape it wraps.
+    let z_index = |node: roxmltree::Node<'a, 'a>| -> Option<u64> {
+        wrapped_shape(node)
+            .attribute((NS_DRAW, "z-index"))
+            .and_then(|v| v.trim().parse::<u64>().ok())
+    };
+    let mut previous = 0u64;
+    let mut keyed: Vec<(u64, usize, roxmltree::Node<'a, 'a>)> = nodes
+        .into_iter()
+        .enumerate()
+        .map(|(i, node)| {
+            let key = z_index(node).unwrap_or(previous);
+            previous = key;
+            (key, i, node)
+        })
+        .collect();
+    keyed.sort_by_key(|(key, i, _)| (*key, *i));
+    keyed.into_iter().map(|(_, _, node)| node).collect()
 }
 
 #[cfg(test)]

@@ -310,6 +310,13 @@ export function renderTableWithLayoutMemo(
     }
   }
 
+  // LibreOffice stretches the rows of a presentation table, in proportion to
+  // their heights, to the height of its frame (measured).
+  const filled = emuToPx(el.height, scale) / rowHeights.reduce((sum, h) => sum + h, 0);
+  if (producerFixedRows && filled > 1 && Number.isFinite(filled)) {
+    for (let r = 0; r < rowHeights.length; r++) rowHeights[r] *= filled;
+  }
+
   // The extent paint covers, in EMU: hit testing extends the authored frame
   // to it (TableHitExtents).
   const painted: TablePaintedExtent = {

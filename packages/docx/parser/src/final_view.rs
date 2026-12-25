@@ -62,6 +62,7 @@ use roxmltree::{Node, NodeId};
 
 use crate::break_line_source::BreakLineSource;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector, ProjectedBodyBlock};
+use crate::styles::{apply_para, parse_para_fmt, StyleMap};
 use crate::xml_util::{attr_w, bool_prop, child_w, children_w_flat};
 use ooxml_common::ns::wordprocessingml::TRANSITIONAL as W_NS;
 
@@ -136,7 +137,8 @@ impl RevisionView {
     }
 
     /// The text of a story part (header, footer or notes) in this view.
-    pub(crate) fn story_part(&self, xml: String) -> String {
+    /// `part`: a number other than 0 that it has in both views.
+    pub(crate) fn story_part(&self, xml: String, part: u32) -> String {
         if !may_delete_structure(&xml) {
             return xml;
         }
@@ -144,23 +146,86 @@ impl RevisionView {
         let Ok(document) = parse_guarded(&xml) else {
             return xml;
         };
-        let root = document.root_element();
+        if !has_structural_deletion(document.root_element()) {
+            drop(document);
+            return xml;
+        }
+        let xml = SourceNames::of_part(part).name(&xml);
         match self {
             Self::Markup {
                 structural_deletion,
-            } => {
-                if !structural_deletion.get() && has_structural_deletion(root) {
-                    structural_deletion.set(true);
+            } => structural_deletion.set(true),
+            Self::Final { .. } => {
+                if let Ok(document) = parse_guarded(&xml) {
+                    let mut out = String::with_capacity(xml.len());
+                    Source { xml: &xml }.story_part(document.root_element(), &mut out);
+                    return out;
                 }
             }
-            Self::Final { .. } => {
-                let mut out = String::with_capacity(xml.len());
-                Source { xml: &xml }.story_part(root, &mut out);
-                return out;
-            }
         }
-        drop(document);
         xml
+    }
+}
+
+/// The attribute that names a source element for `docx_model::origins`, in the
+/// namespace of the prefix `xml`: that prefix is always bound, and a document
+/// can have no such attribute of its own (Namespaces in XML 1.0 §3).
+const SOURCE_NAME: &str = "_source";
+
+/// The number of a source element, where its story has such numbers.
+pub(crate) fn source_element(node: Node) -> Option<u64> {
+    node.attribute((roxmltree::NS_XML_URI, SOURCE_NAME))?
+        .parse()
+        .ok()
+}
+
+/// Numbers the source elements that the places of content are made of:
+/// paragraphs, sections and what gives runs. Both views read the same text, so
+/// an element has the same number in both, and the number stays with it
+/// wherever `Source` copies its start tag to.
+pub(crate) struct SourceNames {
+    last: u64,
+}
+
+impl SourceNames {
+    /// The body is part 0.
+    pub(crate) fn of_part(part: u32) -> Self {
+        Self {
+            last: u64::from(part) << 32,
+        }
+    }
+
+    /// `xml` with a number on each of these elements. Names count without
+    /// their prefix: on an element of another vocabulary it says nothing.
+    pub(crate) fn name(&mut self, xml: &str) -> String {
+        let mut out = String::with_capacity(xml.len() + xml.len() / 4);
+        let mut rest = xml;
+        while let Some(open) = rest.find('<') {
+            let tag = &rest[open + 1..];
+            let skipped = [("!--", "-->"), ("![CDATA[", "]]>")]
+                .iter()
+                .find(|(start, _)| tag.starts_with(start))
+                .map(|(_, end)| tag.find(end).unwrap_or(tag.len()));
+            let end = skipped.unwrap_or_else(|| {
+                tag.find(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/'))
+                    .unwrap_or(tag.len())
+            });
+            let end = open + 1 + end;
+            out.push_str(&rest[..end]);
+            let name = rest[open + 1..end].rsplit(':').next().unwrap_or_default();
+            if skipped.is_none()
+                && matches!(
+                    name,
+                    "p" | "r" | "sectPr" | "fldSimple" | "oMath" | "oMathPara"
+                )
+            {
+                self.last += 1;
+                out.push_str(&format!(r#" xml:{SOURCE_NAME}="{}""#, self.last));
+            }
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        out
     }
 }
 
@@ -406,6 +471,8 @@ struct Pending {
     shown: bool,
     /// The last such paragraph's `w:pPr`.
     properties: String,
+    /// Its number (`source_element`), or that of the last one before a table.
+    source: Option<u64>,
     /// Set by a paragraph, not by content carried over a table.
     paragraph: bool,
 }
@@ -486,17 +553,21 @@ impl Story {
             StoryEnd::Cell(next) => cell_end_properties(next.as_deref(), &pending.properties),
             StoryEnd::Note => pending.properties,
         };
-        push_paragraph(out, &properties, pending.content);
+        push_paragraph(out, &properties, pending.source, pending.content);
         self.wrote_paragraph(|| properties);
     }
 }
 
-fn push_paragraph(out: &mut String, properties: &str, content: Moved) {
+/// `source`: the source paragraph whose mark this one ends with.
+fn push_paragraph(out: &mut String, properties: &str, source: Option<u64>, content: Moved) {
+    let source = source.map_or(String::new(), |source| {
+        format!(r#" xml:{SOURCE_NAME}="{source}""#)
+    });
     let scope = vec![(Some("w".to_string()), W_NS.to_string())];
     let mut declarations = String::new();
     let content = content.into_children(&scope, Some(&mut declarations));
     out.push_str(&format!(
-        r#"<w:p xmlns:w="{W_NS}"{declarations}>{properties}{content}</w:p>"#
+        r#"<w:p{source} xmlns:w="{W_NS}"{declarations}>{properties}{content}</w:p>"#
     ));
 }
 
@@ -721,6 +792,7 @@ impl Source<'_> {
                 pending.shown |= is_shown(child);
             }
             pending.properties = self.properties(properties);
+            pending.source = source_element(node);
             pending.paragraph = true;
             if let Some(section) = properties.and_then(|properties| child_w(properties, "sectPr")) {
                 let mut own = String::new();
@@ -736,7 +808,12 @@ impl Source<'_> {
             .is_some_and(|styles| pending.shown && styles.break_before(properties));
         if breaks_page {
             let kept = properties_before_page_break(&self.properties(properties));
-            push_paragraph(out, &kept, std::mem::take(&mut pending.content));
+            push_paragraph(
+                out,
+                &kept,
+                pending.source,
+                std::mem::take(&mut pending.content),
+            );
             story.wrote_paragraph(|| kept);
         }
         if pending.content.is_empty() {
@@ -797,7 +874,7 @@ impl Source<'_> {
         if story.pending.shown {
             let pending = std::mem::take(&mut story.pending);
             let properties = properties_before_table(first_cell.as_deref().unwrap_or_default());
-            push_paragraph(out, &properties, pending.content);
+            push_paragraph(out, &properties, pending.source, pending.content);
             story.wrote_paragraph(|| properties);
         }
         story.pending.paragraph = false;
@@ -950,7 +1027,64 @@ fn properties_before_page_break(source: &str) -> String {
 /// builds. In the markup view it is the projector itself.
 pub(crate) struct BodyBlocks<R: BufRead> {
     pub(crate) projector: DocumentBodyProjector<R>,
+    names: Option<SourceNames>,
     resolved: Option<ResolvedBlocks>,
+    /// A block read after a paragraph that it does not join.
+    held: Option<ProjectedBodyBlock>,
+    /// The projector's ordinals of the paragraphs that hold the next one.
+    separated: Vec<usize>,
+}
+
+/// How a paragraph takes part in style separators.
+#[derive(Default)]
+struct SeparatorRole {
+    /// It ends in one, a mark that never ends it for display (§17.3.2.36
+    /// `w:specVanish`; Word writes it directly), and is not framed.
+    ends_in_separator: bool,
+    /// It can run on after one. A paragraph that starts a page or is framed
+    /// cannot: the joined paragraph would lose that.
+    runs_on: bool,
+}
+
+/// The role of the block. A paragraph that ends a section or has a deleted
+/// mark has none.
+fn separator_role(block: &ProjectedBodyBlock, styles: &StyleMap, after: bool) -> SeparatorRole {
+    let none = SeparatorRole::default();
+    let Ok(xml) = std::str::from_utf8(&block.xml) else {
+        return none;
+    };
+    let separator = xml.contains("specVanish");
+    if block.local_name != "p" || !(separator || after) || xml.contains("sectPr") {
+        return none;
+    }
+    let Ok(document) = parse_guarded(xml) else {
+        return none;
+    };
+    let paragraph = document.root_element();
+    if mark_is_deleted(paragraph) {
+        return none;
+    }
+    let properties = child_w(paragraph, "pPr");
+    let ends_in_separator = separator
+        && properties
+            .and_then(|properties| child_w(properties, "rPr"))
+            .and_then(|mark| bool_prop(mark, "specVanish"))
+            == Some(true);
+    if !(ends_in_separator || after) {
+        return none;
+    }
+    let style = properties
+        .and_then(|properties| child_w(properties, "pStyle"))
+        .and_then(|style| attr_w(style, "val"));
+    let mut resolved = styles.resolve_para(style.as_deref(), None).0;
+    if let Some(properties) = properties {
+        apply_para(&mut resolved, &parse_para_fmt(properties));
+    }
+    let framed = resolved.frame_pr.is_some();
+    SeparatorRole {
+        ends_in_separator: ends_in_separator && !framed,
+        runs_on: !framed && resolved.page_break_before != Some(true),
+    }
 }
 
 struct ResolvedBlocks {
@@ -972,6 +1106,9 @@ impl<R: BufRead> BodyBlocks<R> {
         };
         Self {
             projector,
+            names: None,
+            held: None,
+            separated: Vec::new(),
             resolved: page_break_styles.map(|styles| ResolvedBlocks {
                 story: Story {
                     page_break_styles: Some(styles.clone()),
@@ -991,16 +1128,79 @@ impl<R: BufRead> BodyBlocks<R> {
         self
     }
 
-    pub(crate) fn next_block(&mut self) -> Result<Option<ProjectedBodyBlock>, String> {
-        let Some(resolved) = self.resolved.as_mut() else {
-            return self.projector.next_block();
+    /// Number the source elements (`SourceNames`).
+    pub(crate) fn with_source_names(mut self) -> Self {
+        self.names = Some(SourceNames::of_part(0));
+        self
+    }
+
+    /// The next block of the projector, named.
+    fn read_block(&mut self) -> Result<Option<ProjectedBodyBlock>, String> {
+        let mut block = self.projector.next_block()?;
+        if let (Some(names), Some(block)) = (&mut self.names, &mut block) {
+            let xml = std::str::from_utf8(&block.xml)
+                .map_err(|error| format!("projected block is not UTF-8: {error}"))?;
+            block.xml = names.name(xml).into_bytes();
+        }
+        Ok(block)
+    }
+
+    /// The next block of the source. A paragraph that ends in a style
+    /// separator holds the paragraphs that run on after it as its last
+    /// children, for the parser to make one of them
+    /// (`join_separated_paragraph`).
+    fn next_source_block(
+        &mut self,
+        styles: &StyleMap,
+    ) -> Result<Option<ProjectedBodyBlock>, String> {
+        let block = match self.held.take() {
+            Some(block) => Some(block),
+            None => self.read_block()?,
         };
+        let Some(mut block) = block else {
+            return Ok(None);
+        };
+        let mut last = block.ordinal;
+        let mut separated = separator_role(&block, styles, false).ends_in_separator;
+        while separated {
+            let Some(next) = self.read_block()? else {
+                break;
+            };
+            let role = separator_role(&next, styles, true);
+            let end = block.xml.iter().rposition(|byte| *byte == b'<');
+            let (true, Some(end)) = (role.runs_on, end) else {
+                self.held = Some(next);
+                break;
+            };
+            self.separated.push(last);
+            last = next.ordinal;
+            block.xml.splice(end..end, next.xml);
+            block.break_line_source = BreakLineSource::Unmeasured;
+            block.bare_tail = false;
+            separated = role.ends_in_separator;
+        }
+        let before = self.separated.partition_point(|at| *at < block.ordinal);
+        block.ordinal -= before;
+        block.source_ordinal = block.source_ordinal.map(|_| block.ordinal);
+        Ok(Some(block))
+    }
+
+    pub(crate) fn next_block(
+        &mut self,
+        styles: &StyleMap,
+    ) -> Result<Option<ProjectedBodyBlock>, String> {
         loop {
             // The last block waits: the end of the body may add to it.
-            if resolved.source_finished || resolved.ready.len() > 1 {
-                return Ok(resolved.ready.pop_front());
+            if let Some(resolved) = self.resolved.as_mut() {
+                if resolved.source_finished || resolved.ready.len() > 1 {
+                    return Ok(resolved.ready.pop_front());
+                }
             }
-            match self.projector.next_block()? {
+            let block = self.next_source_block(styles)?;
+            let Some(resolved) = self.resolved.as_mut() else {
+                return Ok(block);
+            };
+            match block {
                 Some(block) => resolved.accept(block)?,
                 None => {
                     resolved.source_finished = true;
@@ -1030,7 +1230,11 @@ impl<R: BufRead> BodyBlocks<R> {
     }
 
     pub(crate) fn plan(&self) -> Result<DocumentBodyPlan, String> {
-        let plan = self.projector.plan()?;
+        let mut plan = self.projector.plan()?;
+        // A joined paragraph ends where its last one does.
+        for at in self.separated.iter().rev() {
+            plan.cover_break_after.remove(*at);
+        }
         let Some(resolved) = self.resolved.as_ref() else {
             return Ok(plan);
         };
@@ -1196,6 +1400,8 @@ mod tests {
     struct Views {
         markup: Value,
         finished: Option<Value>,
+        /// What stands elsewhere in the markup view (`docx_model::origins`).
+        places: Value,
         /// The final view's blocks sent as references.
         unchanged: usize,
         markdown: String,
@@ -1242,7 +1448,30 @@ mod tests {
         let mut document = parse_final_view(&mut open_zip(bytes).unwrap()).unwrap();
         document.revisions = Vec::new();
         document.diagnostics = Vec::new();
-        serde_json::to_value(document).unwrap()
+        without_offsets(serde_json::to_value(document).unwrap())
+    }
+
+    /// A nested table's sequence and an anchor are named by their offsets in the
+    /// text they were read from, which is longer where the source elements have
+    /// numbers.
+    fn without_offsets(mut value: Value) -> Value {
+        match &mut value {
+            Value::Object(fields) => {
+                for name in ["logicalSequenceId", "__anchorOccurrenceId", "occurrenceId"] {
+                    fields.remove(name);
+                }
+                for field in fields.values_mut() {
+                    *field = without_offsets(field.take());
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    *item = without_offsets(item.take());
+                }
+            }
+            _ => {}
+        }
+        value
     }
 
     fn views_with(body: &str, parts: &[(&str, &str, &str)], room: u64) -> Views {
@@ -1253,6 +1482,7 @@ mod tests {
             .unwrap();
         let (mut markup, mut finished) = (Vec::new(), Vec::new());
         let mut finished_document = None;
+        let mut places = Value::Null;
         let mut unchanged = 0;
         let markup = loop {
             let unit = match cursor.next_unit(&mut zip, room).unwrap() {
@@ -1273,6 +1503,7 @@ mod tests {
                     let mut document = unit["document"].clone();
                     document["body"] = std::mem::take(&mut finished).into();
                     finished_document = Some(document);
+                    places = unit["places"].clone();
                 }
                 "complete" => {
                     let mut document = unit["document"].clone();
@@ -1283,12 +1514,14 @@ mod tests {
             }
         };
         if let Some(finished) = &finished_document {
-            assert_eq!(*finished, parsed_again(bytes.clone()));
+            let finished = without_offsets(finished.clone());
+            assert_eq!(finished, parsed_again(bytes.clone()));
         }
         let markdown = crate::render_markdown_from_zip(&mut open_zip(bytes).unwrap()).unwrap();
         Views {
             markup,
             finished: finished_document,
+            places,
             unchanged,
             markdown,
         }
@@ -1341,6 +1574,104 @@ mod tests {
         // A deleted run and a mark that stays need no second model.
         let body = p(100, "", &(run("a") + &deleted("b"))) + &p(200, "", &run("c"));
         assert!(views(&body).finished.is_none());
+    }
+
+    /// §17.3.2.36 and word-style-separator-paragraph.
+    #[test]
+    fn a_style_separator_makes_one_paragraph_of_two() {
+        let mark = r#"<w:rPr><w:vanish/><w:specVanish/></w:rPr>"#;
+        let head = format!(
+            r#"<w:p><w:pPr><w:keepNext/>{LIST}<w:spacing w:before="100" w:after="200"/><w:ind w:left="300"/><w:jc w:val="both"/><w:outlineLvl w:val="1"/>{mark}</w:pPr>{}</w:p>"#,
+            run("Head.")
+        );
+        let rest = format!(
+            r#"<w:p><w:pPr><w:spacing w:before="400" w:after="60" w:line="480" w:lineRule="auto"/><w:ind w:left="900"/></w:pPr>{}</w:p>"#,
+            run(" Text") + &deleted("x")
+        );
+        let after = p(500, "", &run("after"));
+        let one = views(&(head.clone() + &rest + &after));
+        let body = &one.markup["body"];
+        assert_eq!(outline(body), ["15.0:1. Head. Text", "25.0: after"]);
+        let joined = &body[0];
+        assert_eq!(joined["spaceBefore"], 5.0);
+        assert_eq!(joined["spaceAfter"], 3.0);
+        assert_eq!(joined["lineSpacing"]["value"], 2.0);
+        assert_eq!(joined["alignment"], "justify");
+        assert_eq!(
+            joined["__headingParts"],
+            serde_json::json!([{ "end": 1, "level": 1 }, { "end": 3 }])
+        );
+        assert!(joined.get("keepNext").is_none());
+        assert!(joined.get("markVanish").is_none());
+        assert_eq!(joined["__runRevisions"][2]["kind"], "deletion");
+        assert_eq!(one.markdown.trim(), "## Head.\n\nText\n\nafter");
+        // Nothing to join: a table, or the end of the body.
+        let cells = table(&row("", &p(200, "", &run("b"))));
+        assert_eq!(
+            outline(&views(&(head.clone() + &cells)).markup["body"]),
+            ["15.0:1. Head.", "[10.0: b]"]
+        );
+        assert_eq!(outline(&views(&head).markup["body"]), ["15.0:1. Head."]);
+        // The blocks after a joined one keep their place, in both views.
+        let changed = p(100, DEL, &run("x")) + &p(200, "", &run("y"));
+        let two = views(&(head + &rest + &after + &changed + &after));
+        assert_eq!(
+            outline(&two.finished.unwrap()["body"]),
+            [
+                "15.0:1. Head. Text",
+                "25.0: after",
+                "10.0: xy",
+                "25.0: after"
+            ]
+        );
+    }
+
+    /// Three headings on one line keep their levels, and a number behind a
+    /// separator is not shown; a paragraph with a page break before or a frame
+    /// starts its own.
+    #[test]
+    fn style_separators_chain_and_leave_out_what_one_paragraph_cannot_hold() {
+        let head = |indent: u32, level: u32, extra: &str, text: &str| {
+            format!(
+                r#"<w:p><w:pPr>{extra}<w:ind w:left="{indent}"/><w:outlineLvl w:val="{level}"/><w:rPr><w:specVanish/></w:rPr></w:pPr>{}</w:p>"#,
+                run(text)
+            )
+        };
+        let after = p(500, "", &run("after"));
+        let chain = head(100, 0, "", "One.")
+            + &head(200, 1, "", " Two.")
+            + &p(300, "", &run(" Text"))
+            + &after;
+        let joined = views(&chain);
+        assert_eq!(
+            outline(&joined.markup["body"]),
+            ["5.0: One. Two. Text", "25.0: after"]
+        );
+        assert_eq!(
+            joined.markup["body"][0]["__headingParts"],
+            serde_json::json!([
+                { "end": 1, "level": 0 }, { "end": 2, "level": 1 }, { "end": 3 }
+            ])
+        );
+        assert_eq!(joined.markdown.trim(), "# One.\n\n## Two.\n\nText\n\nafter");
+        let alone = |extra: &str| {
+            let body = head(100, 0, "", "One.") + &head(200, 1, extra, "Two.") + &after;
+            outline(&views(&body).markup["body"])
+        };
+        assert_eq!(
+            alone("<w:pageBreakBefore/>"),
+            ["5.0: One.", "10.0: Two.after"]
+        );
+        assert_eq!(
+            alone(r#"<w:framePr w:w="900"/>"#),
+            ["5.0: One.", "10.0: Two.", "25.0: after"]
+        );
+        assert_eq!(alone(LIST), ["5.0: One.Two.after"]);
+        let framed = head(100, 0, r#"<w:framePr w:w="900"/>"#, "One.") + &after;
+        assert_eq!(
+            outline(&views(&framed).markup["body"]),
+            ["5.0: One.", "25.0: after"]
+        );
     }
 
     #[test]
@@ -1723,7 +2054,7 @@ mod tests {
             gone("x").repeat(50),
             p(100, "", &run("b"))
         );
-        let out = final_view().story_part(xml.clone());
+        let out = final_view().story_part(xml.clone(), 1);
         assert!(out.len() < xml.len());
     }
 
@@ -1734,5 +2065,158 @@ mod tests {
             p(100, "", &run("b"))
         );
         assert_eq!(final_outline(&body), ["5.0: ab"]);
+    }
+
+    /// The places of the final view's body, one paragraph per line.
+    fn body_places(body: &str) -> Vec<String> {
+        let places = views(body).places;
+        let stories = places["stories"].as_array();
+        stories
+            .into_iter()
+            .flatten()
+            .filter(|story| story["story"] == "body")
+            .flat_map(|story| story["paragraphs"].as_array().unwrap())
+            .map(Value::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn the_places_of_the_final_view_are_where_its_content_was_authored() {
+        // The coalesced text belongs to both of its runs, and the next run is
+        // the one after them.
+        let hyphen = "<w:r><w:noBreakHyphen/><w:t>123</w:t></w:r>";
+        let body = [
+            p(0, DEL, &run("ABC")),
+            p(100, "", &(hyphen.to_string() + &run("next"))),
+        ]
+        .concat();
+        assert_eq!(
+            body_places(&body),
+            ["[[0],[1],[[0,0,[[0],0]],[0,3,[[1],0]]]]"]
+        );
+        // The first of two equal rows stays, and it is the first.
+        let row = |properties: &str| {
+            format!(
+                r#"<w:tr>{properties}<w:tc>{}</w:tc></w:tr>"#,
+                p(0, "", &run("Yes"))
+            )
+        };
+        let gone_row = row(r#"<w:trPr><w:del w:id="3" w:author="A"/></w:trPr>"#);
+        let table = |rows: &str| format!("<w:tbl><w:tblPr/><w:tblGrid/>{rows}</w:tbl>");
+        assert_eq!(
+            body_places(&table(&(row("") + &gone_row))),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            body_places(&table(&(gone_row + &row("")))),
+            ["[[0,0,0,0],[0,1,0,0],[[0,0,[[0,1,0,0],0]]]]"]
+        );
+        // The markup view drops a blank run before a break: no place for it.
+        let leading = format!(
+            r#"<w:r><w:tab/></w:r><w:del w:id="4" w:author="A"><w:r><w:br w:type="page"/></w:r></w:del>{}"#,
+            run("Name")
+        );
+        assert_eq!(
+            body_places(&p(100, "", &leading)),
+            ["[[0],[1],[[0,0,null],[1,0,[[1],0]]]]"]
+        );
+    }
+
+    const PAGE_BREAK: &str = r#"<w:r><w:br w:type="page"/></w:r>"#;
+
+    #[test]
+    fn the_places_of_a_line_with_a_style_separator_are_those_of_its_paragraphs() {
+        let head = |content: &str| {
+            format!(r#"<w:p><w:pPr><w:rPr><w:specVanish/></w:rPr></w:pPr>{content}</w:p>"#)
+        };
+        // The part behind the page break is a block of its own, in both views.
+        let gone_break = format!(r#"<w:del w:id="4" w:author="A">{PAGE_BREAK}</w:del>"#);
+        let broken = run("b") + &gone_break + &run("c");
+        assert_eq!(
+            body_places(&(p(0, DEL, &run("x")) + &head(&run("a")) + &p(0, "", &broken))),
+            ["[[0],[3],[[0,0,[[0],0]],[1,0,[[1],0]],[3,0,[[3],0]]]]"]
+        );
+        assert_eq!(
+            body_places(&(p(0, DEL, &run("x")) + &head("") + &p(0, "", &run("b")))),
+            ["[[0],[1],[[0,0,[[0],0]],[1,0,[[1],0]]]]"]
+        );
+    }
+
+    #[test]
+    fn a_text_box_that_stays_before_the_last_page_break_keeps_its_place() {
+        let text_box = format!(
+            r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="9" cy="9"/><wp:wrapNone/><wp:docPr id="1" name="b"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9" cy="9"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>{}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
+            p(0, DEL, &run("in")) + &p(0, "", &run("box"))
+        );
+        let views = views(&p(0, "", &(run("a") + PAGE_BREAK + &text_box)));
+        let stories = views.places["stories"].as_array().unwrap();
+        let of_box = stories.iter().find(|story| story["story"] == "textbox");
+        assert_eq!(
+            of_box.unwrap()["paragraphs"].to_string(),
+            "[[[0],[1],[[0,0,[[0],0]],[1,0,[[1],0]]]]]"
+        );
+    }
+
+    #[test]
+    fn a_section_after_a_deleted_one_keeps_its_place() {
+        let section = r#"<w:sectPr><w:cols w:space="720"/></w:sectPr>"#;
+        let gone_section = format!(
+            r#"<w:p><w:pPr>{section}{DEL}</w:pPr>{}</w:p>"#,
+            deleted("b")
+        );
+        let kept = |text: &str| p(0, section, &run(text));
+        let end = p(0, "", &run("end")) + section;
+        let sections = |body: String| views(&body).places["sections"].to_string();
+        assert_eq!(
+            sections([kept("a"), gone_section.clone(), end.clone()].concat()),
+            "[]"
+        );
+        assert_eq!(
+            sections([kept("a"), gone_section, kept("c"), end].concat()),
+            "[[3,5]]"
+        );
+    }
+
+    #[test]
+    fn a_document_without_such_a_deletion_names_no_source() {
+        let bytes = package(&(p(0, "", &run("a")) + &p(0, "", &deleted("b"))), &[]);
+        let mut zip = open_zip(bytes).unwrap();
+        let mut cursor = DocxViewsCursor::start(&mut zip)
+            .map_err(|_| "start")
+            .unwrap();
+        let unit = cursor.next_unit(&mut zip, u64::MAX).unwrap();
+        let StreamedUnit::Unit(docx_model::StreamedDocumentUnit::Body { body }) = unit else {
+            panic!("a body unit");
+        };
+        assert!(matches!(&body[0], docx_model::BodyElement::Paragraph(p) if p.origin.is_none()));
+    }
+
+    #[test]
+    fn a_document_may_have_an_attribute_of_any_name() {
+        let name = super::SOURCE_NAME;
+        let own = format!(r#"<w:p {name}="7">"#);
+        let body = (p(0, DEL, &run("a")) + &p(0, "", &run("b"))).replace("<w:p>", &own);
+        assert!(body.contains(&own));
+        let mut zip = open_zip(package(&body, &[])).unwrap();
+        let mut cursor = DocxViewsCursor::start(&mut zip)
+            .map_err(|_| "start")
+            .unwrap();
+        cursor.next_unit(&mut zip, u64::MAX).unwrap();
+    }
+
+    #[test]
+    fn source_elements_are_numbered_by_name() {
+        let mut names = super::SourceNames::of_part(2);
+        let named = names.name(r#"<w:p a="<"/><!-- <w:p> --><w:pPr/><p><w:r>x</w:r></p>"#);
+        let first = 2u64 << 32;
+        assert_eq!(
+            named,
+            format!(
+                r#"<w:p xml:_source="{}" a="<"/><!-- <w:p> --><w:pPr/><p xml:_source="{}"><w:r xml:_source="{}">x</w:r></p>"#,
+                first + 1,
+                first + 2,
+                first + 3
+            )
+        );
     }
 }

@@ -5,8 +5,9 @@ use super::{unsupported, AcquiredDoc, Fields};
 use docx_model::paragraph_breaks::ParaPiece;
 use docx_model::{
     BodyElement, CellElement, DocRun, Document, DocumentSettings, DocumentTypographySettingsWire,
-    HeadersFooters, ParseDiagnostic, PARSE_DIAGNOSTIC_CODE_NESTED_CELL_FRAME_FLOW,
-    PARSE_DIAGNOSTIC_PART_NESTED_CELL_FRAME_FLOW, PARSE_DIAGNOSTIC_SEVERITY_NESTED_CELL_FRAME_FLOW,
+    HeadersFooters, PageLayoutSettingsWire, ParseDiagnostic,
+    PARSE_DIAGNOSTIC_CODE_NESTED_CELL_FRAME_FLOW, PARSE_DIAGNOSTIC_PART_NESTED_CELL_FRAME_FLOW,
+    PARSE_DIAGNOSTIC_SEVERITY_NESTED_CELL_FRAME_FLOW,
 };
 
 #[cfg(test)]
@@ -223,7 +224,10 @@ pub(super) fn build(
             &mut table_sequence,
         )?;
 
-        if let Some(ending) = ending {
+        if let Some(mut ending) = ending {
+            if facts.formatting.names_sources {
+                ending.placement.origin = facts.sections[section_index].end as u64;
+            }
             budget.charge(payload::ending_section(
                 &ending.kind,
                 ending.columns.as_ref(),
@@ -302,6 +306,14 @@ pub(super) fn build(
         footnotes,
         endnotes,
         note_layout_settings,
+        page_layout_settings: facts
+            .document_settings
+            .as_ref()
+            .filter(|settings| settings.mirror_margins)
+            .map(|_| PageLayoutSettingsWire {
+                mirror_margins: Some(true),
+                ..PageLayoutSettingsWire::default()
+            }),
         ..Document::default()
     };
     let font_records = std::mem::take(&mut facts.formatting.font_records);
@@ -2055,6 +2067,11 @@ mod tests {
     }
 
     pub(super) fn passive_special_source(source: &[u8]) -> Vec<u8> {
+        special_source_with_chpx(source, &[])
+    }
+
+    /// Every character special (sprmCFSpec) with the properties `chpx`.
+    pub(super) fn special_source_with_chpx(source: &[u8], chpx: &[u8]) -> Vec<u8> {
         let cfb = CompoundFile::open(source).unwrap();
         let mut word = cfb.stream("WordDocument").unwrap();
         let table = cfb.stream("0Table").unwrap();
@@ -2062,7 +2079,9 @@ mod tests {
         let page_number = u32::from_le_bytes(table[bte + 8..bte + 12].try_into().unwrap()) as usize;
         let page = &mut word[page_number * 512..(page_number + 1) * 512];
         page[8] = 32;
-        page[64..68].copy_from_slice(&[3, 0x55, 0x08, 1]);
+        let chpx = [&[0x55, 0x08, 1], chpx].concat();
+        page[64] = chpx.len() as u8;
+        page[65..65 + chpx.len()].copy_from_slice(&chpx);
         build_scoped_cfb(&[("WordDocument", word), ("0Table", table)])
     }
 
@@ -4777,6 +4796,78 @@ mod field_revision_tests {
             ("two", "\r", after(6), false, false),
         ]));
         assert_eq!(last.unwrap(), ["one[x][y]two after 6"]);
+    }
+
+    /// The places of the final view in the markup view, not what they say:
+    /// the text repeats itself.
+    #[test]
+    fn the_final_view_says_where_its_content_was_authored() {
+        use docx_model::origins::{FinalViewPlaces, OriginIndex};
+        let places = |source: &[u8]| {
+            let cfb = CompoundFile::open(source).unwrap();
+            let result = crate::doc::direct_model(&cfb, 1024 * 1024).unwrap();
+            let mut index = OriginIndex::default();
+            index.read_body(&result.document.body, 0);
+            index.read_document(&result.document);
+            let mut places = FinalViewPlaces::default();
+            let last = result.final_view.unwrap();
+            index.locate_body(&last.body, 0, &mut places);
+            index.locate_document(&last, &mut places);
+            serde_json::to_string(&places).unwrap()
+        };
+        let body = |paragraphs: &str| {
+            format!(
+                r#"{{"sections":[],"stories":[{{"story":"body","storyInstance":"body","paragraphs":[{paragraphs}]}}]}}"#
+            )
+        };
+        let joined = marked_source(&[
+            ("x", &[]),
+            ("\r", DELETED),
+            ("x\r", &[]),
+            ("x\r", DELETED),
+            ("x\r", &[]),
+        ]);
+        // Two joined runs; then the placeholder of the deleted paragraph,
+        // before the run of the one after it.
+        assert_eq!(
+            places(&joined),
+            body("[[0],[1],[[0,0,[[0],0]],[1,0,[[1],0]]]],[[1],[3],[[0,0,[[2],0]],[1,0,[[3],0]]]]")
+        );
+        const C: &str = "\u{7}";
+        let row = |gone| {
+            [
+                ("x", C, cell(1), gone, gone),
+                ("x", C, cell(1), gone, gone),
+                ("", C, row_end(), false, gone),
+            ]
+        };
+        let end = [("x", "\r", vec![0x16, 0x24, 0], false, false)];
+        let table = marked_paragraphs(&[&row(false)[..], &row(true), &row(false), &end].concat());
+        // The row before the deleted one keeps its place. The paragraph after
+        // the table starts with the deleted text of the row.
+        assert_eq!(
+            places(&table),
+            body(concat!(
+                "[[0,1,0,0],[0,2,0,0],[[0,0,[[0,2,0,0],0]]]],",
+                "[[0,1,1,0],[0,2,1,0],[[0,0,[[0,2,1,0],0]]]],",
+                "[[1],[1],[[0,0,[[0,1,0,0],0]],[1,0,[[0,1,1,0],0]],[2,0,[[1],0]]]]"
+            ))
+        );
+        // A section after a deleted one follows its own break.
+        let segments: [(&str, &[u8]); 5] = [
+            ("x", &[]),
+            ("\u{c}", DELETED),
+            ("x\r", &[]),
+            ("\u{c}", &[]),
+            ("x\r", &[]),
+        ];
+        let sections = [
+            (2, 2, 12240, 15840, 1, 720),
+            (5, 2, 10000, 15840, 2, 720),
+            (7, 0, 12240, 15840, 1, 720),
+        ];
+        assert!(places(&marked_sections(&segments, &sections, None))
+            .starts_with(r#"{"sections":[[2,4]],"#));
     }
 
     /// Kept text stays on the page before a paragraph that starts one.

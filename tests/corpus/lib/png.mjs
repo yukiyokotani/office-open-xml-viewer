@@ -35,8 +35,9 @@ function zlibStored(raw) {
 }
 
 /** palette: ['RRGGBB', ...]; rects: [[x, y, w, h, paletteIndex], ...] drawn in
- * order over index 0. Returns PNG bytes (8-bit indexed). */
-export function png(width, height, palette, rects) {
+ * order over index 0; dpi: the resolution to state (pHYs), else none is
+ * stated. Returns PNG bytes (8-bit indexed). */
+export function png(width, height, palette, rects, dpi) {
   const pixels = new Uint8Array(width * height);
   for (const [x, y, w, h, c] of rects) {
     for (let j = Math.max(0, y); j < Math.min(height, y + h); j += 1) {
@@ -53,10 +54,18 @@ export function png(width, height, palette, rects) {
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // bit depth
   ihdr[9] = 3; // indexed colour
+  const phys = Buffer.alloc(9);
+  if (dpi) {
+    const perMetre = Math.round(dpi / 0.0254);
+    phys.writeUInt32BE(perMetre, 0);
+    phys.writeUInt32BE(perMetre, 4);
+    phys[8] = 1; // the unit is the metre
+  }
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr),
     chunk('PLTE', Buffer.from(palette.join(''), 'hex')),
+    ...(dpi ? [chunk('pHYs', phys)] : []),
     chunk('IDAT', zlibStored(raw)),
     chunk('IEND', Buffer.alloc(0)),
   ]);

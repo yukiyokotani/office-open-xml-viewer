@@ -300,6 +300,18 @@ describe('authored breaks in legends, data tables, secondary and ChartEx/3-D lab
     expect(secondaryCategoryLabelExtraH(['FY2024', 'Beta'], axis, chart, 10)).toBe(0);
   });
 
+  it('ChartEx funnel categories keep their own font after a title and data labels', () => {
+    const { labels } = render(model({
+      chartType: 'funnel', categories: ['Alpha', 'Beta'], title: 'Heading',
+      titleFontSizeHpt: 3000, titleFontBold: true, dataLabelFontSizeHpt: 2000,
+      showDataLabels: true, catAxisFontSizeHpt: 900,
+    }));
+    const [alpha, beta] = ['Alpha', 'Beta'].map((text) => labels.find((entry) => entry.text === text)!.font);
+    expect(alpha).toBe(beta);
+    expect(alpha).not.toContain('bold');
+    expect(alpha).not.toBe(labels.find((entry) => entry.text === 'Heading')!.font);
+  });
+
   it('ChartEx funnel and box-whisker categories draw each line', () => {
     const funnel = render(model({ chartType: 'funnel', categories: ['FY2024\n1Q', 'Beta'] }));
     expectNoJoinedText(funnel);

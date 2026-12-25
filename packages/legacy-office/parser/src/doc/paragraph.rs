@@ -138,6 +138,20 @@ impl Properties {
         }
     }
 
+    /// Take over the line spacing, the space before and after and the
+    /// contextual spacing of `source`.
+    pub(super) fn set_spacing_of(&mut self, source: &Self) {
+        self.line = source.line;
+        self.line_authored = source.line_authored;
+        self.before = source.before;
+        self.after = source.after;
+        self.before_lines = source.before_lines;
+        self.after_lines = source.after_lines;
+        self.before_auto = source.before_auto;
+        self.after_auto = source.after_auto;
+        self.contextual_spacing = source.contextual_spacing;
+    }
+
     pub(in crate::doc) fn native_frame(&self) -> Option<NativeFrameFacts> {
         self.frame.native_facts(self.frame_origins)
     }
@@ -196,7 +210,21 @@ impl Properties {
                 }
             }
             0x260a => self.ilvl = operand[0],
-            0x460b => self.ilfo = u16_at(operand, 0)? as i16,
+            0x460b => {
+                let ilfo = u16_at(operand, 0)? as i16;
+                // MS-DOC 2.6.2: 0 removes "any list formatting". Word then
+                // drops the left and first-line indents inherited so far,
+                // also those of a style below the one with the list, and
+                // writes the ones to keep after this property. Observed in
+                // Word for Windows PDF output of two documents.
+                if ilfo == 0 && self.ilfo != 0 {
+                    self.apply(0x845e, &[0, 0])?;
+                    self.first = 0;
+                    self.chars[0] = None;
+                    self.chars[2] = None;
+                }
+                self.ilfo = ilfo;
+            }
             0x6424..=0x6428 => {
                 let side = usize::from(code - 0x6424);
                 self.borders[side] = Some(Border::paragraph(operand, true, side)?);

@@ -524,6 +524,15 @@ describe('measureParagraph', () => {
       measurer, environment());
     expect(result.markWrapBounds).toEqual({ xPt: 0, yPt: 0, widthPt: 40, heightPt: 10 });
   });
+  // WORD_EMPTY_MARK_FLOAT_SIDE_GAP: 10pt mark, gap from 0 to `gapPt`.
+  it.each([[12, 0, 0], [12, 6, 0], [9, 0, 60], [12, 13, 60]])(
+    'measures the gap beside a table without the indent: gap %s, indent %s', (gapPt, indentLeftPt, topPt) => {
+      const table = { ...squareObstacle(gapPt, 200), kind: 'table' } as unknown as FloatRect;
+      const result = measureParagraph(paragraph({ spaceBefore: 0 }), layoutContext({ spaceBeforePt: 0, physicalIndentLeftPt: indentLeftPt }),
+        placement({ paragraphXPt: 0, startYPt: 0, availableWidthPt: 200, wrap: createFloatWrapOracle([table]) }),
+        measurer, environment());
+      expect(result.contentEndYPt).toBe(topPt + 10);
+    });
   it('reserves one paragraph-mark line for an empty paragraph', () => {
     const result = measureParagraph(
       paragraph(), layoutContext(), placement(), measurer, environment(),

@@ -11,6 +11,7 @@ import { applyImageDataTransform, type Duotone } from './duotone.js';
 import { applyBlipPixelEffects, assertBlipPixelEffectsBudget, blipPixelEffectsKey,
   isBlipPixelEffects, blipEffectImageFills, blipPixelEffectWork, type BlipPixelEffects } from './blip-effects.js';
 import { OoxmlError } from '../errors/ooxml-error.js';
+import { blipResolution } from './raster-resolution.js';
 import { EMU_PER_INCH, EMU_PER_PT, EMU_PER_PX } from '../units.js';
 export { dropDuotoneBitmapCache } from './pixel-transform-bitmap-by-path.js';
 
@@ -46,10 +47,14 @@ async function loadEffects(
   if (![opts.widthPt ?? 0, opts.heightPt ?? 0].every(v => Number.isFinite(v) && v >= 0)) {
     throw new OoxmlError('unsupported-image-effect', 'Invalid physical image effect dimensions');
   }
-  const physical = (width?: number, height?: number): BlipPixelEffects => {
+  // Without a frame or a fill DPI the picture's own resolution samples the
+  // chain (§20.1.8.14).
+  const physical = (base?: ImageBitmap): BlipPixelEffects => {
+    const { width, height } = base ?? {};
+    const { dpiX, dpiY } = blipResolution(base);
     const effects = { ...value,
-      emuPerPixelX: opts.widthPt && width ? opts.widthPt * EMU_PER_PT / width : value.emuPerPixelX,
-      emuPerPixelY: opts.heightPt && height ? opts.heightPt * EMU_PER_PT / height : value.emuPerPixelY,
+      emuPerPixelX: opts.widthPt && width ? opts.widthPt * EMU_PER_PT / width : value.emuPerPixelX ?? EMU_PER_INCH / dpiX,
+      emuPerPixelY: opts.heightPt && height ? opts.heightPt * EMU_PER_PT / height : value.emuPerPixelY ?? EMU_PER_INCH / dpiY,
     };
     if (![effects.emuPerPixelX ?? EMU_PER_PX, effects.emuPerPixelY ?? EMU_PER_PX].every(v => Number.isFinite(v) && v > 0)) {
       throw new OoxmlError('unsupported-image-effect', 'Unrepresentable physical image effect sampling');
@@ -60,11 +65,11 @@ async function loadEffects(
   return getCachedPixelTransformBitmapByPath(imagePath, mimeType, {
     key: `fx:${blipPixelEffectsKey(value)}|physical:${JSON.stringify([opts.widthPt ?? 0, opts.heightPt ?? 0])}`,
     strict: true,
-    preflight: (pixels, width, height) => {
-      assertBlipPixelEffectsBudget(physical(width, height), pixels, width && height ? { width, height } : undefined);
+    preflight: (pixels, base) => {
+      assertBlipPixelEffectsBudget(physical(base), pixels, base?.width && base.height ? { width: base.width, height: base.height } : undefined);
     },
     prepare: async base => {
-      const effects = physical(base.width, base.height);
+      const effects = physical(base);
       for (const fill of blipEffectImageFills(effects.effects)) {
         const vector = !fill.blipEffects?.length && preferVectorBlip(fill);
         const path = vector ? fill.svgImagePath as string : fill.imagePath;
@@ -79,7 +84,7 @@ async function loadEffects(
         const nestedOpts = { ...opts, targetWidthPx: undefined, targetHeightPx: undefined,
           widthPt: 0, heightPt: 0 };
         if (fill.tile) {
-          nested.emuPerPixelX = nested.emuPerPixelY = EMU_PER_INCH / (fill.dpi || 96);
+          nested.emuPerPixelX = nested.emuPerPixelY = fill.dpi ? EMU_PER_INCH / fill.dpi : undefined;
         } else {
           const crop = fill.srcRect, rect = fill.fillRect;
           const cw = 1 - (crop?.l ?? 0) - (crop?.r ?? 0), ch = 1 - (crop?.t ?? 0) - (crop?.b ?? 0);
@@ -112,6 +117,6 @@ async function loadEffects(
       if (ledger.work > MAX_IMAGE_EFFECT_PIXEL_WORK) throw new OoxmlDecodedImageLimitError('image-effect-work', MAX_IMAGE_EFFECT_PIXEL_WORK, ledger.work);
     },
     apply: (base, options) => applyImageDataTransform(base,
-      data => applyBlipPixelEffects(data, physical(base.width, base.height), { offscreenFactory: opts.offscreenFactory, images, baseImage: base, workLedger: ledger.execution }), options),
+      data => applyBlipPixelEffects(data, physical(base), { offscreenFactory: opts.offscreenFactory, images, baseImage: base, workLedger: ledger.execution }), options),
   }, fetchImage, opts);
 }

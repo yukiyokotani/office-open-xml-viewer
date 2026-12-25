@@ -601,6 +601,237 @@ fn adds_adjacent_margins_and_removes_them_between_contextual_paragraphs() {
     assert_eq!(spacing, [(6.0, 0.0), (16.0, 0.0), (22.0, 0.0), (0.0, 0.0)]);
 }
 
+/// The settings.xml of a document LibreOffice wrote, with
+/// AddParaTableSpacing `value` (no such item for `None`).
+fn spacing_settings(value: Option<bool>) -> String {
+    let item = value.map_or_else(String::new, |value| {
+        format!(
+            r##"<config:config-item config:name="AddParaTableSpacing" config:type="boolean">{value}</config:config-item>"##
+        )
+    });
+    format!(
+        r##"<office:document-settings {NS} xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><office:settings><config:config-item-set config:name="ooo:configuration-settings">{item}</config:config-item-set></office:settings></office:document-settings>"##
+    )
+}
+
+/// LibreOffice adds two adjacent margins, or keeps the larger one of a
+/// document whose settings say so (every import from Word): between
+/// paragraphs, at tables, in cells, headers and frames alike.
+#[test]
+fn the_larger_of_two_margins_applies_without_add_para_table_spacing() {
+    let styles = r##"<style:style style:name="A" style:family="paragraph"><style:paragraph-properties fo:margin-top="6pt" fo:margin-bottom="10pt"/></style:style><style:style style:name="B" style:family="paragraph"><style:paragraph-properties fo:margin-top="14pt" fo:margin-bottom="2pt"/></style:style>"##;
+    let automatic = r##"<style:style style:name="T" style:family="table"><style:table-properties fo:margin-top="8pt" fo:margin-bottom="9pt"/></style:style>"##;
+    let pair = r##"<text:p text:style-name="A">a</text:p><text:p text:style-name="B">b</text:p>"##;
+    let body = format!(
+        r##"{pair}<text:p text:style-name="A">c</text:p><table:table table:style-name="T"><table:table-column/><table:table-row><table:table-cell>{pair}</table:table-cell></table:table-row></table:table><text:p text:style-name="A">d</text:p>"##
+    );
+    let master = format!("<style:header>{pair}</style:header>");
+    let read = |value: Option<Option<bool>>| {
+        let settings = value.map(spacing_settings);
+        let files: Vec<(&str, &[u8])> = settings
+            .iter()
+            .map(|text| ("settings.xml", text.as_bytes()))
+            .collect();
+        let document = read_fixture(Fixture {
+            styles,
+            automatic,
+            master: &master,
+            body: &body,
+            files: &files,
+            ..Fixture::default()
+        });
+        let spaces = |elements: &[BodyElement]| -> Vec<(f64, f64)> {
+            paragraphs(elements)
+                .iter()
+                .map(|p| (p.space_before, p.space_after))
+                .collect()
+        };
+        let cell = document
+            .body
+            .iter()
+            .find_map(|element| match element {
+                BodyElement::Table(table) => Some(&table.rows[0].cells[0]),
+                _ => None,
+            })
+            .unwrap();
+        let second = cell
+            .content
+            .iter()
+            .filter_map(|element| match element {
+                CellElement::Paragraph(p) => Some(p.space_before),
+                _ => None,
+            })
+            .nth(1)
+            .unwrap();
+        let header = document.headers.default.as_ref().unwrap();
+        (spaces(&document.body), second, spaces(&header.body)[1].0)
+    };
+    let sum = (
+        vec![(6.0, 0.0), (24.0, 0.0), (8.0, 18.0), (15.0, 0.0)],
+        24.0,
+        24.0,
+    );
+    let larger = (
+        vec![(6.0, 0.0), (14.0, 0.0), (6.0, 10.0), (9.0, 0.0)],
+        14.0,
+        14.0,
+    );
+    assert_eq!(read(Some(Some(false))), larger);
+    assert_eq!(read(Some(Some(true))), sum);
+    // LibreOffice adds them too when the item, or settings.xml, is missing.
+    assert_eq!(read(Some(None)), sum);
+    assert_eq!(read(None), sum);
+}
+
+/// The bottom margin of the last paragraph of a cell, a header or a footer
+/// takes space only where the settings say so; a document without settings
+/// keeps the cell's and drops the others' (LibreOffice's PDFs of each case).
+#[test]
+fn the_last_margin_of_a_cell_and_a_header_follow_their_settings() {
+    let styles = r##"<style:style style:name="A" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="10pt"/></style:style>"##;
+    let body = r##"<table:table><table:table-column/><table:table-row><table:table-cell><text:p text:style-name="A">a</text:p><text:list><text:list-item><text:p text:style-name="A">b</text:p></text:list-item></text:list></table:table-cell></table:table-row></table:table>"##;
+    let master = r##"<style:header><text:p text:style-name="A">h</text:p></style:header><style:footer><text:p text:style-name="A">f</text:p></style:footer>"##;
+    let read = |items: Option<&str>| {
+        let settings = items.map(|items| {
+            let items: String = items
+                .split_whitespace()
+                .map(|name| format!(r##"<config:config-item config:name="{name}" config:type="boolean">true</config:config-item>"##))
+                .collect();
+            format!(r##"<office:document-settings {NS} xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><office:settings><config:config-item-set config:name="ooo:configuration-settings">{items}</config:config-item-set></office:settings></office:document-settings>"##)
+        });
+        let files: Vec<(&str, &[u8])> = settings
+            .iter()
+            .map(|text| ("settings.xml", text.as_bytes()))
+            .collect();
+        let document = read_fixture(Fixture {
+            styles,
+            master,
+            body,
+            files: &files,
+            ..Fixture::default()
+        });
+        let Some(BodyElement::Table(table)) = document.body.first() else {
+            panic!("a table");
+        };
+        let cell: Vec<f64> = table.rows[0].cells[0]
+            .content
+            .iter()
+            .filter_map(|element| match element {
+                CellElement::Paragraph(p) => Some(p.space_after),
+                _ => None,
+            })
+            .collect();
+        let end = |region: &HeadersFooters| {
+            paragraphs(&region.default.as_ref().unwrap().body)[0].space_after
+        };
+        assert_eq!(end(&document.headers), end(&document.footers));
+        (cell, end(&document.headers))
+    };
+    assert_eq!(read(None), (vec![0.0, 10.0], 0.0));
+    assert_eq!(read(Some("")), (vec![0.0, 0.0], 0.0));
+    assert_eq!(
+        read(Some("AddParaSpacingToTableCells")),
+        (vec![0.0, 10.0], 0.0)
+    );
+    assert_eq!(
+        read(Some("HeaderSpacingBelowLastPara")),
+        (vec![0.0, 0.0], 10.0)
+    );
+}
+
+/// LibreOffice writes the four files of an embedded family into one face and
+/// their weight and style on each file's URI.
+#[test]
+fn an_embedded_font_file_takes_the_style_on_its_uri() {
+    // A second face list, beside the empty lists of automatic styles.
+    let automatic = r##"</office:automatic-styles><office:font-face-decls><style:font-face style:name="F" svg:font-family="F"><svg:font-face-src><svg:font-face-uri xlink:href="Fonts/r.ttf" loext:font-style="normal" loext:font-weight="normal"/><svg:font-face-uri xlink:href="Fonts/b.ttf" loext:font-style="normal" loext:font-weight="bold"/><svg:font-face-uri xlink:href="Fonts/i.ttf" loext:font-style="italic" loext:font-weight="normal"/><svg:font-face-uri xlink:href="Fonts/z.ttf" loext:font-style="italic" loext:font-weight="bold"/></svg:font-face-src></style:font-face><style:font-face style:name="G" svg:font-family="G" svg:font-weight="bold"><svg:font-face-src><svg:font-face-uri xlink:href="Fonts/g.ttf"/></svg:font-face-src></style:font-face></office:font-face-decls><office:automatic-styles>"##;
+    let document = read_fixture(Fixture {
+        automatic,
+        body: "<text:p>a</text:p>",
+        files: &[
+            ("Fonts/r.ttf", b"r"),
+            ("Fonts/b.ttf", b"b"),
+            ("Fonts/i.ttf", b"i"),
+            ("Fonts/z.ttf", b"z"),
+            ("Fonts/g.ttf", b"g"),
+        ],
+        ..Fixture::default()
+    });
+    let fonts: Vec<(&str, &str)> = document
+        .embedded_fonts
+        .iter()
+        .map(|font| (font.part_path.as_str(), font.style.as_str()))
+        .collect();
+    assert_eq!(
+        fonts,
+        [
+            ("Fonts/r.ttf", "regular"),
+            ("Fonts/b.ttf", "bold"),
+            ("Fonts/i.ttf", "italic"),
+            ("Fonts/z.ttf", "boldItalic"),
+            ("Fonts/g.ttf", "bold"),
+        ]
+    );
+}
+
+/// Contextual spacing on one of two paragraphs of a style: the first alone
+/// drops its bottom margin; the second alone its top margin, where the
+/// larger margin applies (LibreOffice's PDFs of both settings).
+#[test]
+fn contextual_spacing_on_one_paragraph_drops_its_own_margin() {
+    let styles = r##"<style:style style:name="S" style:family="paragraph"/>"##;
+    let automatic = r##"<style:style style:name="P" style:family="paragraph" style:parent-style-name="S"><style:paragraph-properties fo:margin-top="12pt" fo:margin-bottom="5pt"/></style:style><style:style style:name="C" style:family="paragraph" style:parent-style-name="S"><style:paragraph-properties fo:margin-top="10pt" fo:margin-bottom="20pt" style:contextual-spacing="true"/></style:style>"##;
+    let body = r##"<text:p text:style-name="P">a</text:p><text:p text:style-name="C">b</text:p><text:p text:style-name="C">c</text:p><text:p text:style-name="P">d</text:p>"##;
+    let read = |value: bool| {
+        let settings = spacing_settings(Some(value));
+        let document = read_fixture(Fixture {
+            styles,
+            automatic,
+            body,
+            files: &[("settings.xml", settings.as_bytes())],
+            ..Fixture::default()
+        });
+        paragraphs(&document.body)
+            .iter()
+            .map(|p| p.space_before)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(false), [12.0, 5.0, 0.0, 12.0]);
+    assert_eq!(read(true), [12.0, 15.0, 0.0, 12.0]);
+}
+
+/// `loext:margin-gutter` is part of `fo:margin-left` already.
+#[test]
+fn a_gutter_does_not_widen_the_page_margin() {
+    let document = read_fixture(Fixture {
+        page: r##" loext:margin-gutter="10mm""##,
+        body: "<text:p>x</text:p>",
+        ..Fixture::default()
+    });
+    assert!((document.section.margin_left - 25.0 * 72.0 / 25.4).abs() < 1e-6);
+}
+
+/// A page break before a table starts a page, except where the table is the
+/// document's first block.
+#[test]
+fn a_break_before_the_first_table_starts_no_page() {
+    let automatic = r##"<style:style style:name="T" style:family="table"><style:table-properties fo:break-before="page"/></style:style>"##;
+    let table = r##"<table:table table:style-name="T"><table:table-column/><table:table-row><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>"##;
+    let breaks = |body: &str| {
+        read_fixture(Fixture {
+            automatic,
+            body,
+            ..Fixture::default()
+        })
+        .body
+        .iter()
+        .filter(|element| matches!(element, BodyElement::PageBreak { .. }))
+        .count()
+    };
+    assert_eq!(breaks(&format!("{table}<text:p>a</text:p>")), 0);
+    assert_eq!(breaks(&format!("<text:p>a</text:p>{table}")), 1);
+}
+
 #[test]
 fn maps_line_heights_borders_and_padding() {
     let automatic = r##"<style:style style:name="F" style:family="paragraph"><style:paragraph-properties fo:line-height="20pt"/></style:style><style:style style:name="L" style:family="paragraph"><style:paragraph-properties style:line-height-at-least="30pt"/></style:style><style:style style:name="P" style:family="paragraph"><style:paragraph-properties fo:line-height="150%" fo:margin-left="10pt" fo:border="1pt solid #ff0000" fo:padding="2pt"/></style:style><style:style style:name="Q" style:family="paragraph"><style:paragraph-properties fo:padding-left="5pt"/></style:style>"##;
@@ -707,6 +938,29 @@ fn maps_tables_with_spans_and_covered_cells() {
         panic!()
     };
     assert_eq!(texts(c), ["c"]);
+}
+
+/// The first page of a page style has its own regions, not the pages on which
+/// its text sections start.
+#[test]
+fn a_text_section_starts_no_first_page() {
+    let columns = r##"<style:style style:name="S" style:family="section"><style:section-properties><style:columns fo:column-count="2"/></style:section-properties></style:style>"##;
+    let document = read_fixture(Fixture {
+        automatic: columns,
+        master: r##"<style:footer><text:p>f</text:p></style:footer><style:footer-first><text:p>1</text:p></style:footer-first>"##,
+        body: r##"<text:p>a</text:p><text:section text:style-name="S" text:name="s"><text:p>b</text:p></text:section><text:p>c</text:p>"##,
+        ..Fixture::default()
+    });
+    let breaks: Vec<bool> = document
+        .body
+        .iter()
+        .filter_map(|element| match element {
+            BodyElement::SectionBreak { title_page, .. } => Some(*title_page),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(breaks, [true, false]);
+    assert!(!document.section.title_page);
 }
 
 #[test]
@@ -1085,7 +1339,8 @@ fn drawings_hidden_from_display_draw_nothing() {
     };
     assert_eq!(shapes(r#"drawooo:display="none""#), 0);
     assert_eq!(shapes(r#"draw:display="none""#), 0);
-    assert_eq!(shapes(r#"drawooo:display="printer""#), 1);
+    assert_eq!(shapes(r#"drawooo:display="printer""#), 0);
+    assert_eq!(shapes(r#"drawooo:display="screen""#), 1);
     assert_eq!(shapes(r#"drawooo:display="always""#), 1);
     assert_eq!(shapes(""), 1);
 }

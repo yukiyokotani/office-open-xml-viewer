@@ -414,14 +414,26 @@ pub(super) fn project(
 #[cfg(test)]
 mod tests {
     use super::super::tests::{
-        default_note_dop, passive_special_source, source_with_stories, NotesFixture,
+        default_note_dop, passive_special_source, source_with_stories, special_source_with_chpx,
+        NotesFixture,
     };
     use crate::cfb::CompoundFile;
     use docx_model::{BodyElement, DocRun, Document};
 
     const SEPARATORS: [&str; 6] = ["\u{3}\r\r", "\u{4}\r\r", "", "", "", ""];
 
+    /// sprmCIss 1, as the note reference styles of Word write it.
+    const SUPERSCRIPT: &[u8] = &[0x48, 0x2a, 1];
+
     fn document(text: &str, fixture: &NotesFixture<'_>) -> Result<Document, String> {
+        document_with_marks(text, fixture, SUPERSCRIPT)
+    }
+
+    fn document_with_marks(
+        text: &str,
+        fixture: &NotesFixture<'_>,
+        marks: &[u8],
+    ) -> Result<Document, String> {
         let sections = [(text.encode_utf16().count(), 2, 12_240, 15_840, 1, 720)];
         let slots = [None; 6];
         let bytes = source_with_stories(
@@ -434,7 +446,7 @@ mod tests {
             Some(fixture),
         );
         // MS-DOC 2.3.2: note references and numbers are special characters.
-        let bytes = passive_special_source(&bytes);
+        let bytes = special_source_with_chpx(&bytes, marks);
         super::super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
             .map(|result| result.document)
     }
@@ -839,7 +851,12 @@ mod tests {
         assert_eq!(notes_refs, [true, false]);
         assert_eq!(
             runs(&projected.body[0]),
-            ["A", "footnote:1:1:", "\u{2020}BC", "footnote:2:2:super"]
+            [
+                "A",
+                "footnote:1:1:super",
+                "\u{2020}BC",
+                "footnote:2:2:super"
+            ]
         );
         assert_eq!(
             runs(&projected.footnotes[0].content[0]),
@@ -856,7 +873,7 @@ mod tests {
             document("*\u{2020}\r", &fixture(&notes, &[(0, false), (1, false)])).unwrap();
         assert_eq!(
             runs(&projected.body[0]),
-            ["footnote:1:1:", "*", "footnote:2:2:", "\u{2020}"]
+            ["footnote:1:1:super", "*", "footnote:2:2:super", "\u{2020}"]
         );
         // A custom mark must still be a displayed character.
         let reject = |fixture: NotesFixture<'_>, text: &str| document(text, &fixture).unwrap_err();
@@ -936,6 +953,45 @@ mod tests {
     }
 
     #[test]
+    fn a_note_mark_is_superscript_only_by_its_own_character_properties() {
+        let notes = ["\u{2} one\r"];
+        // sprmCHpsPos: raised by 3 pt at full size.
+        let raised = [0x45, 0x48, 6, 0];
+        for (format, body) in [(0, "footnote:1:1:"), (9, "footnote:1:1:")] {
+            let mut properties = fixture(&notes, &[(1, true)]);
+            properties.dop.as_mut().unwrap()[492] = format;
+            let document = document_with_marks("A\u{2}\r", &properties, &raised).unwrap();
+            assert_eq!(runs(&document.body[0])[1], body);
+            for element in [&document.body[0], &document.footnotes[0].content[0]] {
+                let BodyElement::Paragraph(paragraph) = element else {
+                    panic!()
+                };
+                for run in &paragraph.runs {
+                    let DocRun::Text(run) = run else { panic!() };
+                    assert_eq!(run.vert_align, None);
+                    assert_eq!(run.position, Some(3.0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mirrored_margins_reach_the_page_layout_settings() {
+        let settings = |mirror: u8| {
+            with_dop(&["\u{2} one\r"], &[(1, true)], "A\u{2}\r", |dop| {
+                dop[6] |= mirror
+            })
+            .page_layout_settings
+            .map(|settings| serde_json::to_value(settings).unwrap())
+        };
+        assert_eq!(settings(0), None);
+        assert_eq!(
+            settings(1 << 5),
+            Some(serde_json::json!({ "mirrorMargins": true }))
+        );
+    }
+
+    #[test]
     fn symbol_numbering_is_projected_as_the_text_of_each_mark() {
         // nfcFtnRef 9 (chicago): the shared renderer has no such numbering,
         // so the reader numbers the notes.
@@ -945,10 +1001,17 @@ mod tests {
         let document = with_dop(&notes, &references, "A\u{2}B\u{2}\r", |dop| dop[492] = 9);
         assert_eq!(
             runs(&document.body[0]),
-            ["A", "footnote:1:1:", "*", "B", "footnote:2:2:", "\u{2020}"]
+            [
+                "A",
+                "footnote:1:1:super",
+                "*",
+                "B",
+                "footnote:2:2:super",
+                "\u{2020}"
+            ]
         );
         // The reference host is the custom-mark shape; the mark follows as
-        // superscript text, in the body and inside the note.
+        // text with the reference's properties, in the body and inside the note.
         let BodyElement::Paragraph(paragraph) = &document.body[0] else {
             panic!()
         };

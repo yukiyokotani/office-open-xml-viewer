@@ -968,6 +968,36 @@ export function wordParagraphFootnoteMayContinue(input: Readonly<{
  * paragraph also moved the body line after the note head. Extending the same
  * commitment to later reference lines is owner-approved library policy.
  */
+export const WORD_FOOTNOTE_PARAGRAPH_WIDOW_CONTROL = defineCompatibilityRule({
+  id: 'word-footnote-paragraph-widow-control',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'row-minimum-beside-footnote-start',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.44 widow control, on by default, also holds where a footnote continues on the next page: a paragraph of the note leaves at least two lines on the page and takes at least two to the next one, so one of two or three lines stays whole. Where that leaves no line of the note on the page, the line of its reference moves too. Windows Word PDFs of the same page ends with a note of 8 lines, mode 15: as eight paragraphs of one line it breaks 1/7, 2/6, 3/5, 5/3 and 7/1, as one paragraph 2/6, 3/5, 5/3 and 6/2, never 1/7 or 7/1; a note of two lines breaks 1/1 as two paragraphs and stays whole as one. Two Windows Word PDFs of real documents of 17 and 286 pages, modes 14 and none, break notes 3/2, 8/5, 2/8 and 3/3, none with one line on a side. The exact-line controls of word-reference-line-footnote-allocation and word-paragraph-footnote-continuation that keep one line of a note switch widow control off in the note. Library limits: a paragraph of three lines was not measured on its own; endnotes keep their breaks; on a page that cannot hold two lines of a note at all, one line is kept, and so it is in a note that no page took (content-retention policy). Not applied to OpenDocument models.',
+});
+
+/** Governed by {@link WORD_FOOTNOTE_PARAGRAPH_WIDOW_CONTROL}: where the lines
+ * `lineStart` to `lineEnd` of a paragraph of `total` lines may end instead,
+ * the nearest place with fewer lines (`lineStart` when there is none) or,
+ * with `grow`, with more. */
+export function wordFootnoteParagraphLineEnd(
+  lineStart: number,
+  lineEnd: number,
+  total: number,
+  continuesFromPrevious: boolean,
+  grow: boolean,
+): number {
+  const legal = (end: number) => end === total
+    || (total - end > 1 && (continuesFromPrevious || end - lineStart > 1));
+  let end = lineEnd;
+  while (end > lineStart && !legal(end)) end += grow ? 1 : -1;
+  return end;
+}
+
 export const WORD_REFERENCE_LINE_FOOTNOTE_ALLOCATION = defineCompatibilityRule({
   id: 'word-reference-line-footnote-allocation',
   evidence: {
@@ -1157,4 +1187,28 @@ export const WORD_BALANCE_BESIDE_NOTES = defineCompatibilityRule({
     platform: 'Windows (PDF export)',
   },
   description: 'ECMA-376 §17.18.77 balances the columns of the section above a continuous section start; it does not say what the footnotes of the page do to the balance. Word balances each section on its own body content: notes of the section itself, of another section of the page or of a later one do not change the height it aims at, and only bound the bottom of a column. Evidence: Word PDF exports of 8 documents with 22 cases each (compatibility modes 14 and 15, two and three columns, one-line and longer paragraphs; notes in the first or the last column, one or several, long ones, in the section itself or a later one, several such sections on a page).',
+});
+
+export const WORD_ANCHOR_AFTER_TERMINAL_PAGE_BREAK = defineCompatibilityRule({
+  id: 'word-anchor-after-terminal-page-break',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'anchor-after-terminal-page-break',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.3.3.1 starts the next page at a page break and does not say where the anchors of floating objects stand that follow the last break of a paragraph with nothing else behind it. Word keeps the paragraph mark on the page of such a break (§17.3.1.27, Part 4 §14.8.3.38 splitPgBreakAndParaMark), and the objects with it: they are drawn on the page before the break. Evidence: Word PDF exports of 5 documents in modes 14 and 15 with text boxes or pictures behind the break. An inline object or text behind the break takes the objects to the next page with it. With splitPgBreakAndParaMark the mark and, unmeasured, the objects stand on the next page.',
+});
+
+export const WORD_STYLE_SEPARATOR_PARAGRAPH = defineCompatibilityRule({
+  id: 'word-style-separator-paragraph',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'style-separator-paragraph',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.3.2.36 says that a paragraph mark with w:specVanish never ends its paragraph for display; it does not say which properties the resulting paragraph has. In Word it takes the indents, the space before, the tabs, the number, the outline level, the alignment and the borders of the first paragraph, and the line spacing, the space after and the keep with next of the last. Evidence: Word PDF exports of 2 documents with 131 style separators (a run-in heading and its text): a second paragraph with 12pt before leaves no such space; 2pt after and an automatic multiple of 1.15 of the second hold, not the values of the first. The specimen docx-176 varies one property each: the indent, the tab stop, the alignment and the border are those of the first paragraph, and a number of the second is not shown. The heading in an outline is the text of the first paragraph. Joined are neighbouring paragraphs of the main text, as many as separators connect; a paragraph with section properties or a deleted mark, and table cells, headers, footers and notes, keep their blocks. Not measured, and kept as paragraphs of their own rather than losing the property: a second paragraph that starts a page or is framed, or a first one that is framed.',
 });

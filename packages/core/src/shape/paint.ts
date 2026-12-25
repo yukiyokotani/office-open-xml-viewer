@@ -314,9 +314,8 @@ function resolveFillImpl(
       const end = counterRotatedFillTransform({ e: cx + dx * gradLen, f: cy + dy * gradLen }, rotation, x + w / 2, y + h / 2);
       gradient = ctx.createLinearGradient(start.e!, start.f!, end.e!, end.f!);
     }
-    // Two-stop midpoint/transfer behaviour is out of scope (#1599): PowerPoint's
-    // primary-colour exports do not determine a general blend rule, and Word/
-    // Excel are unmeasured. Canvas interpolation of the authored stops remains.
+    // Linear between the authored stops. PowerPoint's own blend of two stops
+    // is given as stops by the PPTX renderer; Word and Excel are unmeasured.
     for (const stop of stops) {
       gradient.addColorStop(Math.min(1, Math.max(0, stop.position)), hexToRgba(stop.color));
     }

@@ -12,6 +12,7 @@ use ooxml_common::blip::{
 };
 use ooxml_common::depth::{parse_guarded, DepthGuard};
 use ooxml_common::drawing::{DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
+use ooxml_common::math::{parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::ns::{attr_ns, is_a_ns, is_xdr_ns, relationships};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::theme::ThemeFormatScheme;
@@ -871,36 +872,52 @@ fn parse_custom_paths(
 /// Sakkal Majalla) design line — the common Japanese encoding sets Meiryo on
 /// `<a:ea>` while leaving `<a:latin>` default. Per-glyph font switching is
 /// still not modeled (a larger change); only the line-box floor uses ea/cs.
-/// Point size for an equation: the first `a:rPr@sz` on an actual math RUN
-/// (`m:r`), in pt. Scoped to `m:r` so the size on `<m:ctrlPr>` (control
-/// properties — structural delimiters, not visible glyphs) is ignored.
-fn math_run_size_shape(om: roxmltree::Node) -> Option<f64> {
-    om.descendants()
-        .filter(|n| n.is_element() && n.tag_name().name() == "r")
-        .find_map(|r| {
-            r.descendants()
-                .filter(|n| n.is_element() && n.tag_name().name() == "rPr")
-                .find_map(|rpr| rpr.attribute("sz").and_then(|s| s.parse::<f64>().ok()))
-        })
-        .map(|v| v / 100.0)
+/// One equation run: Excel puts its size (hundredths of a point) and colour on
+/// the `a:rPr` inside `m:r`.
+fn math_look_shape(node: roxmltree::Node, theme_colors: &[String]) -> MathLook {
+    let properties = |n: &roxmltree::Node| n.is_element() && n.tag_name().name() == "rPr";
+    MathLook {
+        size: node
+            .children()
+            .filter(properties)
+            .find_map(|rpr| rpr.attribute("sz").and_then(|s| s.parse::<f64>().ok()))
+            .map(|v| v / 100.0),
+        color: node.children().filter(properties).find_map(|rpr| {
+            rpr.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "solidFill")
+                .and_then(|sf| parse_solid_fill(&sf, theme_colors))
+        }),
+    }
 }
 
-/// Equation colour: the first `a:rPr/solidFill` on an actual math RUN (`m:r`).
-/// Scoped to `m:r` so a colour on `<m:ctrlPr>` (structural control properties,
-/// which Excel does NOT use as the visible glyph colour) is ignored — equations
-/// with no explicit run colour then fall back to the shape font colour (black).
-fn math_run_color_shape(om: roxmltree::Node, theme_colors: &[String]) -> Option<String> {
-    om.descendants()
-        .filter(|n| n.is_element() && n.tag_name().name() == "r")
-        .find_map(|r| {
-            r.descendants()
-                .filter(|n| n.is_element() && n.tag_name().name() == "rPr")
-                .find_map(|rpr| {
-                    rpr.children()
-                        .find(|n| n.is_element() && n.tag_name().name() == "solidFill")
-                        .and_then(|sf| parse_solid_fill(&sf, theme_colors))
-                })
-        })
+/// The run of one `m:oMath`. Without a size, or with no or several colours, it
+/// follows the shape's text.
+fn math_run_shape(
+    om: roxmltree::Node,
+    display: bool,
+    theme_colors: &[String],
+) -> Option<ShapeTextRun> {
+    let settings = MathSettings {
+        display,
+        ..Default::default()
+    };
+    // The `a:rPr` in `m:ctrlPr` is not read: whether Excel draws an object's
+    // characters with it has not been compared with Excel. They take the look
+    // of the first run.
+    let first = om
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "r");
+    let math = parse_styled_omath(om, settings, &|node| {
+        let run = Some(node).filter(|n| n.tag_name().name() == "r");
+        run.or(first)
+            .map_or_else(MathLook::default, |run| math_look_shape(run, theme_colors))
+    });
+    (!math.nodes.is_empty()).then_some(ShapeTextRun::Math {
+        nodes: math.nodes,
+        display,
+        font_size: math.size,
+        color: math.color,
+    })
 }
 
 /// Emit `ShapeTextRun::Math` runs from an OMML wrapper inside a `<a:p>`. Handles
@@ -915,33 +932,12 @@ fn push_math_runs_shape(
     runs: &mut Vec<ShapeTextRun>,
 ) {
     match node.tag_name().name() {
-        "oMath" => {
-            let nodes = ooxml_common::math::parse_omath_nodes(node);
-            if !nodes.is_empty() {
-                runs.push(ShapeTextRun::Math {
-                    nodes,
-                    display: false,
-                    font_size: math_run_size_shape(node),
-                    color: math_run_color_shape(node, theme_colors),
-                });
-            }
-        }
-        "oMathPara" => {
-            for om in node
-                .children()
+        "oMath" => runs.extend(math_run_shape(node, false, theme_colors)),
+        "oMathPara" => runs.extend(
+            node.children()
                 .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
-            {
-                let nodes = ooxml_common::math::parse_omath_nodes(om);
-                if !nodes.is_empty() {
-                    runs.push(ShapeTextRun::Math {
-                        nodes,
-                        display: true,
-                        font_size: math_run_size_shape(om),
-                        color: math_run_color_shape(om, theme_colors),
-                    });
-                }
-            }
-        }
+                .filter_map(|om| math_run_shape(om, true, theme_colors)),
+        ),
         "AlternateContent" => {
             if let Some(sel) =
                 ooxml_common::mce::select_alternate_content(node, &xlsx_understands_ns)
@@ -2700,6 +2696,43 @@ mod math_tests {
             }
             other => panic!("expected Math run, got {other:?}"),
         }
+    }
+
+    /// Runs that differ keep their own size and colour on the nodes.
+    #[test]
+    fn mixed_math_runs_keep_their_own_size_and_color() {
+        let xml = format!(
+            r#"<xdr:txBody {NS}><a:p><a14:m><m:oMath>
+              <m:r><a:rPr sz="1200"><a:solidFill><a:srgbClr val="7030A0"/></a:solidFill></a:rPr><m:t>x</m:t></m:r>
+              <m:r><a:rPr sz="2400"/><m:t>y</m:t></m:r>
+            </m:oMath></a14:m></a:p></xdr:txBody>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let run = serde_json::to_value(&text.paragraphs[0].runs[0]).unwrap();
+        assert_eq!(run["fontSize"], 12.0);
+        assert!(run["color"].is_null());
+        assert_eq!(run["nodes"][0]["__color"], "#7030A0");
+        assert_eq!(run["nodes"][1]["__size"], 2.0);
+        assert_eq!(run["nodes"][1]["__color"], "currentColor");
+    }
+
+    /// The characters of an object follow the runs, not `m:ctrlPr`.
+    #[test]
+    fn control_properties_leave_the_equation_in_the_look_of_its_runs() {
+        let xml = format!(
+            r#"<xdr:txBody {NS}><a:p><a14:m><m:oMath><m:f>
+              <m:fPr><m:ctrlPr><a:rPr sz="900"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr></m:ctrlPr></m:fPr>
+              <m:num><m:r><a:rPr sz="1200"><a:solidFill><a:srgbClr val="7030A0"/></a:solidFill></a:rPr><m:t>x</m:t></m:r></m:num>
+              <m:den/>
+            </m:f></m:oMath></a14:m></a:p></xdr:txBody>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let run = serde_json::to_value(&text.paragraphs[0].runs[0]).unwrap();
+        assert_eq!(run["fontSize"], 12.0);
+        assert_eq!(run["color"], "#7030A0");
+        assert_eq!(run["nodes"][0]["kind"], "fraction");
     }
 
     /// Text + break + math coexist in one paragraph; the run order is preserved

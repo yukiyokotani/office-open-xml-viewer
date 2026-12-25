@@ -184,6 +184,20 @@ describe('pptx first-line indent: the draw path matches the wrap path for a nega
     expect(texts.find(t => t.text === 'B')?.x).toBeCloseTo(100, 5);
   });
 
+  it('tabs from a hanging first line to the left margin before the default grid', () => {
+    const para = makePara({ runs: [run('A\tB\tC')], indent: emu(-50) });
+    para.marL = emu(50);
+    const positions = (loneTabAtLeftStop: boolean) => {
+      const { ctx, texts } = mockCtx();
+      renderTextBody(ctx, makeBody(para, { lIns: 0, rIns: 0 }), 0, 0, 200, 200, SCALE, null, 0, false, false, '#000000', undefined, { ...RC, loneTabAtLeftStop });
+      return texts.map(t => [t.text, t.x]);
+    };
+    // marL 50 px, then the 1-inch (72 px) default grid.
+    expect(positions(true)).toEqual([['A', 0], ['B', 50], ['C', 72]]);
+    // Input the PPTX parser did not admit has the default grid only.
+    expect(positions(false)).toEqual([['A', 0], ['B', 72], ['C', 144]]);
+  });
+
   it('does not request wrapping when text fits the expanded first-line region', () => {
     const para = makePara({ runs: [run('あ'.repeat(18))], indent: emu(-50) });
     para.marL = emu(50);

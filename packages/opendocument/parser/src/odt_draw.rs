@@ -218,17 +218,7 @@ impl<'a> Reader<'a> {
         node: roxmltree::Node<'a, 'a>,
         _host: Option<(u32, &Inline<'a>)>,
     ) -> Result<Option<DocRun>, String> {
-        // LibreOffice writes a Writer object that is neither visible nor
-        // printable as `drawooo:display="none"` (ODF's `draw:display`,
-        // §19.132, belongs to layers, which a text document lacks; its
-        // importer accepts that spelling on a shape too) and draws it
-        // nowhere. `screen` and `printer` objects are still drawn: this
-        // library paints one page for screen and print alike, so an object
-        // either use shows is kept.
-        if [NS_DRAWOOO, NS_DRAW]
-            .iter()
-            .any(|ns| node.attribute((*ns, "display")) == Some("none"))
-        {
+        if xml::hidden_drawing(node) {
             return Ok(None);
         }
         // §19.758-§19.759: a page-anchored drawing with an explicit physical
@@ -854,7 +844,8 @@ impl<'a> Reader<'a> {
         let inner_width = (width - insets[0] - insets[2] - 2.0 * border_width).max(1.0);
         // The frame's paragraphs continue their property search in its
         // graphic style, like a drawing shape's (§16.2).
-        let content = self.contained_story_in(text_box, inner_width, graphic.chain.clone())?;
+        let content =
+            self.contained_story_in(text_box, inner_width, graphic.chain.clone(), false)?;
         let grows = frame.attribute((NS_FO, "min-height")).is_some()
             || text_box.attribute((NS_FO, "min-height")).is_some()
             || graphic.get(NS_DRAW, "auto-grow-height") == Some("true");
@@ -1248,7 +1239,7 @@ impl<'a> Reader<'a> {
             let inner = (width - insets[0] - insets[2]).max(1.0);
             // The paragraphs of a drawing shape continue their property
             // search in the shape's graphic style (§16.2).
-            let content = self.contained_story_in(node, inner, graphic.chain.clone())?;
+            let content = self.contained_story_in(node, inner, graphic.chain.clone(), false)?;
             shape.text_box_content = content.into_iter().map(TextBoxBlockWire::Body).collect();
             shape.text_inset_l = insets[0];
             shape.text_inset_t = insets[1];
