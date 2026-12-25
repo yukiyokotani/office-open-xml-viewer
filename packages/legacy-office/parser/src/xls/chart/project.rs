@@ -424,7 +424,13 @@ fn paint(format: &Format, palette: &Palette<'_>) -> Paint {
 /// without them has none, and automatic ones carry no paint.
 fn gridlines(axis: &Axis, minor: usize, palette: &Palette<'_>) -> Option<Paint> {
     let xml = axis.format.shape_xml.get(&(minor as u16 + 1));
-    let paint = paint(&Format::of_line(axis.gridlines[minor]?, xml), palette);
+    let mut paint = paint(&Format::of_line(axis.gridlines[minor]?, xml), palette);
+    if paint.line.is_none() && !paint.line_hidden {
+        // A stream without a line is automatic; the record then holds the
+        // colour Excel resolved for it.
+        let record = biff_paint(&Format::of_line(axis.gridlines[minor]?, None), palette);
+        paint.line = record.line;
+    }
     (!paint.line_hidden).then_some(paint)
 }
 

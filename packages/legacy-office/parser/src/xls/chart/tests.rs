@@ -1206,11 +1206,11 @@ fn an_axis_has_the_gridlines_that_its_records_state() {
     assert_eq!(none.val_axis_major_gridlines, Some(false));
 
     // LineFormat alone: color and dash. Shape XML: these and the width.
-    let grey = line_format(1, 0, 22);
-    let valid = checksum::crc(&checksum::line_properties(&grey).unwrap());
+    let dashed = line_format(1, 0, 10);
+    let valid = checksum::crc(&checksum::line_properties(&dashed).unwrap());
     let xml = r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ln w="9525"><a:solidFill><a:srgbClr val="CCCCCC"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></a:spPr>"#;
     let styled = |xml: &str| {
-        let mut lines = line(1, grey.clone()).to_vec();
+        let mut lines = line(1, dashed.clone()).to_vec();
         lines.push(record(0x08a4, shape_props(1, valid, xml)));
         lines
     };
@@ -1241,10 +1241,16 @@ fn an_axis_has_the_gridlines_that_its_records_state() {
     assert_eq!(drawn.val_axis_gridline_dash, text("dashDot"));
     assert_eq!(drawn.val_axis_minor_gridline_dash, text("lgDashDotDot"));
 
-    // An empty stream is an automatic line, whatever LineFormat holds.
+    // An empty stream is an automatic line: LineFormat has its color, but the
+    // dash is not taken.
     let automatic = model(Some(styled("")), None);
+    let recorded = model(Some(line(1, dashed.clone()).to_vec()), None);
     assert_eq!(automatic.cat_axis_major_gridlines, Some(true));
-    assert_eq!(automatic.cat_axis_gridline_color, None);
+    assert!(recorded.cat_axis_gridline_color.is_some());
+    assert_eq!(
+        automatic.cat_axis_gridline_color,
+        recorded.cat_axis_gridline_color
+    );
     assert_eq!(automatic.cat_axis_gridline_dash, None);
     // A line without paint is not drawn.
     let hidden = model(Some(line(1, line_format(5, 0, 8)).to_vec()), None);
