@@ -3,10 +3,10 @@ import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
   attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
 import { bodyLayoutPageLimit } from './resource-budgets.js';
-import { wordNoteNumberFormat } from './line-compatibility.js';
+import { isInlineDrawingRun, wordNoteNumberFormat } from './line-compatibility.js';
 import { registerFootnoteTable, registerFootnoteTableDestination } from './footnote-table-fragmentation.js';
 import { registerNoteBlockAcquisition, registerNoteBlockDestination } from './note-block-acquisition.js';
-import { acquireNoteParagraphWindow, projectNoteParagraphWindow, type NoteParagraphWindow } from './note-paragraph-window.js';
+import { acquireNoteParagraphWindow, projectNoteParagraphWindow, supportsNoteParagraphWindow, type NoteParagraphWindow } from './note-paragraph-window.js';
 import { deepFreezePlainData, deepFreezePlainDataWithFrozenAliases } from './plain-data.js';
 import { quarterTurnMathMetadataService } from './resources.js';
 import { hostWrappingFloatsByLine, pageOwnedAnchorKeysByLine, type HostFloatAnchor } from './anchor-line-deferral.js';
@@ -925,6 +925,7 @@ function acquireBodyStoryLayout(
     workBudget?.sourceUnits(root);
     let hasFields = false;
     let destinationDependent = false;
+    const settledFields = overflowingNote && noteOverflowPolicyOf(services)?.settledFields === true;
     const reusableBlock = (element: LayoutStoryBlock
       | TableLayoutSource['rows'][number]['cells'][number]['content'][number]): boolean => {
       if (element.type === 'paragraph') return !element.framePr
@@ -936,7 +937,8 @@ function acquireBodyStoryLayout(
             // Whole-note callers below still require destination-complete fields.
             return overflowingNote || request.source.story === 'endnote' || services.allowFootnoteContinuation === true;
           }
-          return run.type === 'text';
+          // With settled fields the inline objects of a paragraph are kept too.
+          return run.type === 'text' || (settledFields && isInlineDrawingRun(run));
         });
       // A plain table's cell-relative acquisition is just as independent of
       // the destination as a plain paragraph. Reuse the complete shaped note
@@ -958,7 +960,10 @@ function acquireBodyStoryLayout(
       : root.every(element => element.type === 'paragraph'
         && !element.framePr && element.runs.every(run => run.type === 'text'));
     sourceReuse.set(root, reusableNote);
-    if (overflowingNote && reusableNote && fieldBlocks.size > 0) dependencies.noteFieldBlocks.set(root, fieldBlocks);
+    if (overflowingNote && !settledFields && (fieldBlocks.size > 0 || !reusableNote)) {
+      noteOverflowPolicyOf(services)!.repeatsAcquisition = true;
+      if (reusableNote) dependencies.noteFieldBlocks.set(root, fieldBlocks);
+    }
   }
   // A note wrapped around its page's upright blocks is laid out for that
   // page position alone (StoryLayoutAcquisitionInput.uprightExclusions).
@@ -1077,8 +1082,14 @@ function acquireBodyStoryLayout(
         // must instead resume the source suffix before destination reflow.
         const sourceStart = block.kind === 'paragraph' && fieldBlocks.get(index) ? start : undefined;
         const startKey = JSON.stringify(sourceStart ?? null);
+        const element = root[index]!;
+        // A cut that an ordinary acquisition of this paragraph made names its
+        // segments, not its runs: the paragraph goes on without a window.
+        const windowed = block.kind === 'paragraph' && fieldBlocks.get(index) === true && element.type === 'paragraph'
+          && supportsNoteParagraphWindow(element) && (!sourceStart?.paragraph.boundary || sourceStart.sourceRunCursor === true);
         if (hit && ((block.kind === 'paragraph' && !fieldBlocks.get(index))
-          || (hit.pageIndex === destination.pageIndex && hit.start === startKey && hit.capacityPt === capacityPt && hit.maximumLines === maximumLines))) return hit.block;
+          || (hit.pageIndex === destination.pageIndex && hit.start === startKey
+            && (!windowed || (hit.capacityPt === capacityPt && hit.maximumLines === maximumLines))))) return hit.block;
         const refreshRequest = {
           ...request, pageIndex: destination.pageIndex,
           ...(sourceStart ? { sourceStart } : {}),
@@ -1087,8 +1098,7 @@ function acquireBodyStoryLayout(
         const refresh = (window?: NoteParagraphWindow) => layoutBodyStory(
           dependencies, refreshRequest, root, false, index, window,
         ).blocks[0];
-        const element = root[index]!;
-        const refreshed = block.kind === 'paragraph' && fieldBlocks.get(index) && element.type === 'paragraph'
+        const refreshed = windowed
           ? acquireNoteParagraphWindow(element, sourceStart, capacityPt, maximumLines,
               input => workBudget!.sourceUnits(input), charge, window => {
                 const result = refresh(window);

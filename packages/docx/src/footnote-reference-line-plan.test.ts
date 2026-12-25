@@ -117,15 +117,14 @@ it('keeps a widow-controlled two-line paragraph together beside a continuing not
 
 it.each([
   // §17.3.1.44 widow unit of two lines: B01 references a 20-line note, B02 a
-  // one-line note. 20 + band 6 + fourteen head lines + 10 = 176 fit, so the
-  // first plan must leave B02's note its line instead of orphaning B01.
+  // one-line note. 20 + band 6 + fifteen lines of the first note = 176.
   { name: 'widow-controlled two-line', bodyLines: 2, secondReferenceLine: 1,
-    properties: { widowControl: true }, head: 14 },
+    properties: { widowControl: true }, head: 15 },
   // §17.3.1.14 keepLines unit of ten lines with the second reference on the
-  // final line: 100 + 6 + six head lines + 10 = 176.
+  // final line: 100 + 6 + seven lines = 176.
   { name: 'ten-line keepLines', bodyLines: 10, secondReferenceLine: 9,
-    properties: { keepLines: true }, head: 6 },
-])('reserves a later reference inside the $name body unit before planning the first', ({
+    properties: { keepLines: true }, head: 7 },
+])('starts the note of a later reference of the $name body unit behind the first one', ({
   bodyLines, secondReferenceLine, properties, head,
 }) => {
   const references = Array.from({ length: bodyLines }, (_, line) =>
@@ -137,11 +136,10 @@ it.each([
   const bodyText = lines('B', bodyLines).map((line, index) =>
     (index === 0 ? '1' : index === secondReferenceLine ? '2' : '') + line).join('');
   expect(pages(layout)).toEqual([
-    { body: [bodyText], notes: [lines('N', head).join(''), 'M01'] },
-    { body: [], notes: [lines('N', 20).slice(head).join('')] },
+    { body: [bodyText], notes: [lines('N', head).join('')] },
+    { body: [], notes: [lines('N', 20).slice(head).join(''), 'M01'] },
   ]);
-  expect(notesOnPage(layout.pages[0]!).map(note => note.source.storyInstance)).toEqual(['1', '2']);
-  expect(notesOnPage(layout.pages[0]!).map(note => note.separator.length > 0)).toEqual([true, false]);
+  expect(notesOnPage(layout.pages[1]!).map(note => note.separator.length > 0)).toEqual([true, false]);
 });
 
 it('moves a reference line past pages filled by an earlier note\'s carried lines', () => {

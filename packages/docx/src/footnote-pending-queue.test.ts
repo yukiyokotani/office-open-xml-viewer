@@ -481,6 +481,7 @@ it.each([
   ['mode 15, its own note', mode15, 'own', '', []],
   ['mode 15, no note', mode15, 'none', '', ['Last']],
   ['mode 15, below a kept paragraph', mode15, 'above', keptLine, []],
+  ['mode 14, its own note, below a kept paragraph', mode14, 'own', keptLine, []],
   ['mode 14, below a kept table', mode14, 'own', keptRow, []],
   ['mode 15, below a kept table and paragraph', mode15, 'above', keptRow + keptLine, []],
   ['mode 14, below a kept table and paragraph', mode14, 'above', keptRow + keptLine, ['Row', 'Kept', 'Last']],
@@ -502,4 +503,99 @@ it('moves a table with the paragraph it is kept with and the one after', () => {
     + smallLine(run('Last')) + smallPage, '', mode15));
   const second = bodyByPage(layout)[1]!;
   expect(second.map(smallBlock)).toEqual(['Row', 'Kept', 'Last']);
+});
+
+/** Exact lines of 10pt `L1`, `L2`, …, with the references `refs` gives by line. */
+const linesOf = (count: number, refs: Readonly<Record<number, readonly number[]>>, properties = '', after = 0) => smallLine(
+  Array.from({ length: count }, (_line, i) => `<w:r>${i > 0 ? '<w:br/>' : ''}<w:t>L${i + 1}</w:t></w:r>`
+    + (refs[i + 1] ?? []).map(ref).join('')).join(''), properties, after);
+const textNote = (id: number, count: number, widow = 0) => noteXml(id, smallLine(
+  Array.from({ length: count }, (_line, i) => `<w:r>${i > 0 ? '<w:br/>' : ''}<w:t>n${id}-${i + 1};</w:t></w:r>`).join(''),
+  `<w:widowControl w:val="${widow}"/>`));
+const fillLines = (count: number) => Array.from({ length: count }, () => smallLine(run('x'))).join('');
+/** Of each page: the lines `L…` and the lines of every note as [note, first, last]. */
+const summary = (layout: DocumentLayout) => layout.pages.map(page => ({
+  body: page.layers.body.map(text).join('').match(/L\d(?=\D|\d*L|\d*$)/g)?.join(' ') ?? '',
+  notes: notesOnPage(page).map(note => {
+    const found = [...note.story.blocks.map(text).join('').matchAll(/n(\d+)-(\d+);/g)];
+    return `${found[0]![1]}:${found[0]![2]}-${found.at(-1)![2]}`;
+  }).join(' '),
+}));
+const KEEP = '<w:keepLines/><w:widowControl w:val="0"/>', WIDOW = '<w:widowControl/>', LOOSE = '<w:widowControl w:val="0"/>';
+
+// WORD_SPACE_AFTER_ABOVE_FOOTNOTES: 6pt after, 4pt left below the last line.
+it.each([
+  // lines, line of the reference, widow control, a note above; lines on page 1 in modes 14 and 15
+  [1, [1], 1, 0, 0, 0], [3, [1], 1, 0, 0, 0], [3, [3], 1, 0, 0, 0],
+  [5, [1], 1, 0, 5, 3], [5, [3], 1, 0, 5, 3], [5, [4], 1, 0, 3, 3], [5, [5], 1, 0, 3, 3],
+  [2, [1], 0, 0, 2, 1], [3, [3], 0, 0, 2, 2], [5, [4], 0, 0, 5, 4],
+  [1, [1], 1, 1, 1, 0], [3, [3], 1, 1, 3, 0], [5, [1], 1, 1, 5, 3], [5, [5], 1, 1, 3, 3],
+  [3, [1, 2], 1, 0, 3, 0], [5, [4, 5], 1, 0, 3, 3],
+])('asks room for the space after %i lines with a reference on %j (widow control %i, note above %i)', (count, at, widow, above, in14, in15) => {
+  const notes = at.length + above;
+  const body = (above ? smallLine(run('x') + ref(9)) : '') + fillLines(39 - count - notes - above)
+    + linesOf(count, Object.fromEntries(at.map((line, i) => [line, [i + 1]])), widow ? WIDOW : LOOSE, 6) + smallLine(run('Next')) + smallPage;
+  for (const [settings, expected] of [[mode14, in14], [mode15, in15]] as const) {
+    const page = summary(render(parse(body, textNote(1, 1) + textNote(2, 1) + textNote(9, 1), settings)))[0]!;
+    expect(page.body.split(' ').filter(Boolean)).toHaveLength(expected);
+  }
+});
+
+// WORD_FOOTNOTES_OF_LINE_WAIT. `room` is what the page has for notes, in lines.
+it.each([
+  ['two lines kept by widow control', 2, WIDOW, { 1: [1], 2: [2] }, [30, 1], 6,
+    [['L1 L2', '1:1-6'], ['', '1:7-30 2:1-1']], [['', ''], ['L1 L2', '1:1-30 2:1-1']]],
+  ['a first note that just fits', 2, WIDOW, { 1: [1], 2: [2] }, [5, 3], 5,
+    [['L1 L2', '1:1-5'], ['', '2:1-3']], [['', ''], ['L1 L2', '1:1-5 2:1-3']]],
+  ['separate lines', 2, LOOSE, { 1: [1], 2: [2] }, [30, 1], 5,
+    [['L1', '1:1-6'], ['L2', '1:7-30 2:1-1']], [['L1', '1:1-6'], ['L2', '1:7-30 2:1-1']]],
+  ['lines of keepLines behind a cut note', 3, KEEP, { 1: [1], 3: [2] }, [30, 1], 6,
+    [['L1 L2 L3', '1:1-6'], ['', '1:7-30 2:1-1']], [['', ''], ['L1 L2 L3', '1:1-30 2:1-1']]],
+  ['lines of keepLines behind a note that fits', 3, KEEP, { 1: [1], 3: [2] }, [5, 3], 5,
+    [['', ''], ['L1 L2 L3', '1:1-5 2:1-3']], [['', ''], ['L1 L2 L3', '1:1-5 2:1-3']]],
+  ['two references on line 1 and one on line 2', 2, LOOSE, { 1: [1, 2], 2: [3] }, [7, 3, 1], 5,
+    [['L1', '1:1-6'], ['L2', '1:7-7 2:1-3 3:1-1']], [['', ''], ['L1 L2', '1:1-7 2:1-3 3:1-1']]],
+] as const)('prints the notes of %s in the order of their references', (_, count, properties, refs, notes, room, in14, in15) => {
+  const body = fillLines(39 - count - room) + linesOf(count, refs, properties) + smallPage;
+  for (const [settings, expected] of [[mode14, in14], [mode15, in15]] as const) {
+    const pages = summary(render(parse(body, notes.map((lines, i) => textNote(i + 1, lines)).join(''), settings)));
+    expect(pages.map(page => [page.body, page.notes])).toEqual(expected);
+  }
+});
+
+it.each([['14', mode14], ['15', mode15]])('starts no later note on a page where notes wait, across a continuous section (mode %s)', (_, settings) => {
+  const section = smallPage.replace('<w:sectPr>', '<w:sectPr><w:type w:val="continuous"/>');
+  // Note 1 keeps two of its lines together and leaves a line of page 1 free.
+  const pages = summary(render(parse(linesOf(1, { 1: [1, 2] }) + linesOf(1, {}, section) + linesOf(1, { 1: [3] }) + section,
+    textNote(1, 39, 1) + textNote(2, 2) + textNote(3, 1), settings)));
+  expect(pages.map(page => page.notes)).toEqual(settings === mode15
+    ? ['1:1-37', '1:38-39 2:1-2 3:1-1'] : ['1:1-37', '1:38-39 2:1-2', '3:1-1']);
+});
+
+it('keeps a waiting note from the free line below a carried one', () => {
+  const pages = summary(render(parse(linesOf(1, { 1: [1, 2] }) + smallPage, textNote(1, 78, 1) + textNote(2, 1), mode14)));
+  expect(pages.map(page => page.notes)).toEqual(['1:1-38', '1:39-76', '1:77-78 2:1-1']);
+});
+
+// A note with its own mark, an inline shape and a PAGE field, longer than a page.
+const pageField = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
+  + '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>';
+const inlineShape = '<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="127000" cy="127000"/><wp:docPr id="1" name="s"/>'
+  + '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/>'
+  + '<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="127000" cy="127000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+it.each([
+  ['its mark', 2, 300, '<w:r><w:footnoteRef/></w:r>'],
+  ['an inline shape', 2, 300, inlineShape],
+  ['plain text', 2, 300, ''],
+  ['its mark in a single note', 1, 600, '<w:r><w:footnoteRef/></w:r>'],
+])('opens a table row whose notes exceed a page and hold a PAGE field and %s', (_, count, words, head) => {
+  const wordsOf = (prefix: string) => Array.from({ length: words }, (_word, i) => `${prefix}${String(i).padStart(4, '0')}`).join(' ');
+  const spaced = (value: string) => `<w:r><w:t xml:space="preserve">${value} </w:t></w:r>`;
+  const ids = [1, 2].slice(0, count);
+  const layout = render(parse(
+    `<w:tbl><w:tblPr><w:tblW w:w="3000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc>${
+      smallLine(run('REF') + ids.map(ref).join(''))}</w:tc></w:tr></w:tbl>` + smallLine(run('after')) + smallPage,
+    ids.map(id => noteXml(id, smallLine(head + spaced(wordsOf(`a${id}`)) + pageField + spaced(` ${wordsOf(`b${id}`)}`)))).join(''), mode15));
+  expect(notesByPage(layout).flat().join('').match(/[ab]\d{5}/g))
+    .toEqual(ids.flatMap(id => [...wordsOf(`a${id}`).split(' '), ...wordsOf(`b${id}`).split(' ')]));
 });
