@@ -1,6 +1,5 @@
 //! Direct-model master text style resolution across indent levels and text
-//! types. The byte-conversion path keeps [`Master::levels`]; this resolution
-//! is used only by the direct presentation model.
+//! types.
 //!
 //! MS-PPT 2.9.35 states only that a main master `TextMasterStyleAtom`
 //! inherits from the document one. Three further rules are PowerPoint

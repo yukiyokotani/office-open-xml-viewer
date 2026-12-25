@@ -329,8 +329,8 @@ mod tests {
             payload,
         };
         let defaults = text_style::Master::parse(&[atom(4, &document)], &[], &mut 100).unwrap();
-        let defaults = defaults.levels(4).unwrap();
-        let master = text_style::Master::parse(&[atom(1, &body)], defaults, &mut 100).unwrap();
+        let defaults = defaults.direct_levels(4).unwrap().levels;
+        let master = text_style::Master::parse(&[atom(1, &body)], &defaults, &mut 100).unwrap();
         let mut root = node(1, None);
         root.text_type = Some(1);
         root.base = Some(Rc::new(master));
