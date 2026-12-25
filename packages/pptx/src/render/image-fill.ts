@@ -214,7 +214,7 @@ function tileGrid(
  * `DOMMatrix` translate on the pattern transform.
  *
  * The caller has already clipped to the fill box and set globalAlpha. `dpi`
- * replaces the DPI in the blip where the PPT or ODP reader states one; a
+ * replaces the DPI in the blip where the model states one; a
  * PresentationML fill has none (see `parse_blip_fill`: PowerPoint repeats a
  * 128 px picture of 75 DPI every 122.88 pt whatever `blipFill@dpi` says). A
  * picture that states no resolution is taken at 96. `coverage` can extend beyond this
