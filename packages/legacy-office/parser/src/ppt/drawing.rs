@@ -1159,7 +1159,10 @@ mod tests {
         let slide = project(&drawing(vec![connector(-10800)])).unwrap();
         assert!(matches!(shapes(&slide).as_slice(), [curve]
             if curve.geometry == "curvedConnector3" && curve.adj.is_none() && curve.adj2.is_none()));
-        assert!(project(&drawing(vec![connector(5400)])).is_err());
+        // Any other pair has no mapping either and keeps the defaults.
+        let slide = project(&drawing(vec![connector(5400)])).unwrap();
+        assert!(matches!(shapes(&slide).as_slice(), [curve]
+            if curve.geometry == "curvedConnector3" && curve.adj.is_none() && curve.adj2.is_none()));
     }
 
     #[test]
