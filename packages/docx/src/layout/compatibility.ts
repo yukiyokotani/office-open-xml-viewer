@@ -103,7 +103,7 @@ export const WORD_EMPTY_MARK_FLOAT_SIDE_GAP = defineCompatibilityRule({
     kind: 'regression-test',
     reference: 'packages/docx/src/float-line-start-one-inch.test.ts#keeps an anchor-host metric-only line on the paragraph-mark threshold',
   },
-  description: 'An empty or anchor-only paragraph-mark line may start beside a frame or floating table (word-square-wrap-gap covers drawings) when the available side gap can hold the paragraph mark em; Word controls also admit visible text by its next atom, rather than a universal width. Evidence (observed Office behaviour): issue #676 / PR #696 and PR #1035; the issue #1670 controls of word-float-gap-flow (Word 16.113.2 macOS, Windows Word 16.0.20430) cover the empty-mark threshold.',
+  description: 'An empty or anchor-only paragraph-mark line may start beside a frame or floating table (word-square-wrap-gap covers drawings) when the available side gap can hold the paragraph mark em; Word controls also admit visible text by its next atom, rather than a universal width. The gap is measured in the column, not between the indents of the paragraph, as beside drawings: with 31pt between the column edge and a floating table, 10.5pt marks indented by 26pt stand beside it (Word for Windows PDF export of one document without a compatibility mode). Evidence (observed Office behaviour): issue #676 / PR #696 and PR #1035; the issue #1670 controls of word-float-gap-flow (Word 16.113.2 macOS, Windows Word 16.0.20430) cover the empty-mark threshold.',
 });
 
 export function wordEmptyMarkMinimumStartWidthPx(
