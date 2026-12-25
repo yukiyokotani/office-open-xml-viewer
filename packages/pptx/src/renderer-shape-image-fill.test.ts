@@ -407,7 +407,7 @@ describe('PPTX ordinary-shape image fills', () => {
     });
 
     // §20.1.8.14; PowerPoint's PDF repeats a 75 DPI picture at 72 / 75 pt a pixel.
-    it('sizes a tile by blipFill@dpi, else by the DPI in the blip', async () => {
+    it('sizes a tile by the DPI in the blip, unless the reader states one', async () => {
       const png = new Uint8Array(100);
       png.set(pngHeader(100, 100));
       // pHYs: 9843 x 19685 pixels per metre, 250 x 500 DPI.
