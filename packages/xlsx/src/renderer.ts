@@ -802,13 +802,15 @@ function renderQuadrant(
 
   /** The stronger of a cell's edge and the edge its neighbour above or to the
    *  left has there. A conditional format may have added, replaced or cleared
-   *  the neighbour's edge. */
+   *  the neighbour's edge; a hidden neighbour shows none that it gives. */
   const sharedEdge = (
     own: BorderEdge | null | undefined, row: number, col: number, side: 'bottom' | 'right',
   ): BorderEdge | null => {
     const neighbour = cellMap.get(`${row}:${col}`);
     const over = cfOf(row, col).border?.[side];
-    const facing = over?.style ? over : neighbour
+    const shown = over?.style && (over.style === 'none'
+      || (side === 'bottom' ? rc.rowAxis.sizeOf(row) : rc.colAxis.sizeOf(col)) > 0);
+    const facing = shown ? over : neighbour
       ? resolveXf(styles, effectiveCellStyleIndex(rc.worksheet, neighbour, col)).border[side]
       : null;
     return facing?.style ? pickStrongerEdge(own, facing) : own ?? null;

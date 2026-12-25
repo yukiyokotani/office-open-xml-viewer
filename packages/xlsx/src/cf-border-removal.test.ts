@@ -11,7 +11,7 @@ const RED_BOX: Border = { left: red, right: red, top: red, bottom: red };
  *  `cell` under a conditional format whose dxf carries `border`, in a view that
  *  starts at `from`. */
 function strokes(
-  border: Border, cols = 1, rows = 1, cell = RED_BOX, from = { row: 1, col: 1 },
+  border: Border, cols = 1, rows = 1, cell = RED_BOX, from = { row: 1, col: 1 }, hidden = {},
 ): unknown[] {
   const seen: unknown[] = [];
   const noop = () => {};
@@ -30,7 +30,7 @@ function strokes(
       index: r + 1, height: null,
       cells: Array.from({ length: cols }, (_, i) => ({ row: r + 1, col: i + 1, styleIndex: 1, value: { type: 'number', number: 5 } })),
     })),
-    colWidths: {}, rowHeights: {}, defaultColWidth: 8.43, defaultRowHeight: 15,
+    colWidths: {}, rowHeights: {}, defaultColWidth: 8.43, defaultRowHeight: 15, ...hidden,
     mergeCells: [], freezeRows: 0, freezeCols: 0, images: [], charts: [],
     conditionalFormats: [{
       sqref: [{ top: 1, left: 1, bottom: rows, right: cols }],
@@ -68,6 +68,13 @@ describe('conditional-format borders over the cell border', () => {
       expect(strokes({ ...noEdge, [side]: edge('none') }, cols, rows, cell, from)).toHaveLength(0);
       // An edge that only the conditional format gives the two cells.
       expect(strokes(cell, cols, rows, noEdge, from)).toHaveLength(2);
+      // A hidden first cell adds none, also where the second has a weaker edge.
+      const hidden = side === 'bottom' ? { rowHeights: { 1: 0 } } : { colWidths: { 1: 0 } };
+      expect(strokes(cell, cols, rows, noEdge, from, hidden)).toHaveLength(1);
+      const blue = edge('hair', '#0000FF');
+      const weaker = { ...noEdge, left: blue, top: blue };
+      expect(strokes(cell, cols, rows, weaker, from)).toHaveLength(2);
+      expect(strokes(cell, cols, rows, weaker, { row: 1, col: 1 }, hidden)).toHaveLength(1);
     });
 
   it('evaluates the format of each cell once per paint', () => {
