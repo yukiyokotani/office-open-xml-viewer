@@ -171,9 +171,12 @@ export function paintChartThreeDSurfacePicture(
   // size; the host's next round resolves the real source first (see
   // collectChartFillRenderedSizes).
   if (plan.mode === 'stack' && isChartFillPreparationSource(image)) return false;
-  const drawSource = (source: CanvasImageSource, destination: SurfacePictureQuad) => {
-    const metrics = sourceMetrics(source);
-    drawProjected(source, ctx, metrics.grid.w, metrics.grid.h, destination, 0.5, metrics.sourceRect);
+  /** Draws the lower `visible` part of the picture. */
+  const drawSource = (source: CanvasImageSource, destination: SurfacePictureQuad, visible = 1) => {
+    const { grid, sourceRect } = sourceMetrics(source);
+    const rect = sourceRect ?? { x0: 0, y0: 0, x1: grid.w, y1: grid.h };
+    drawProjected(source, ctx, grid.w, grid.h, destination, 0.5,
+      visible < 1 ? { ...rect, y0: rect.y1 - (rect.y1 - rect.y0) * visible } : sourceRect);
   };
   // Preserve the established planar mapping exactly. Positive-thickness
   // joining faces need their own screen-upright ordering because each face has
@@ -201,6 +204,13 @@ export function paintChartThreeDSurfacePicture(
     project(interpolate(face[2], face[1], lower)),
     project(interpolate(face[3], face[0], lower)),
   ];
+  /** One repetition, cut at the top of the face: a plot seen nearly edge-on makes it many
+   * times higher than the face, and its hidden rest can reach behind the camera. */
+  const drawRepetition = (face: readonly ThreeDScenePoint[], lower: number, upper: number) => {
+    const unit = mapped(face, lower, upper);
+    const top = Math.min(upper, 1);
+    if (unit && top > lower) drawSource(unit, stackQuad(face, lower, top), (top - lower) / (upper - lower));
+  };
   const stackFraction = plan.mode === 'stack'
     ? plainStackFraction(geometry.pictureStackAspect, natural.w, natural.h)
     : null;
@@ -222,8 +232,8 @@ export function paintChartThreeDSurfacePicture(
 
   try {
   if (plan.mode === 'stack') {
-    // The plot is seen edge-on.
-    if (stackFraction == null) return false;
+    // The plot is seen edge-on: a face shows not even one row of the picture's pixels.
+    if (stackFraction == null || stackFraction > natural.h) return false;
     let work = 0;
     let hasFace = false;
     for (const faceIndex of visibleFaceIndices) {
@@ -410,8 +420,7 @@ export function paintChartThreeDSurfacePicture(
         if (stackFraction == null) continue;
         if (surfacePictureFaceUsesStackedMapping(plan, faceIndex)) {
           for (let index = 0; index < Math.ceil(1 / stackFraction); index++) {
-            const unit = mapped(face, index * stackFraction, (index + 1) * stackFraction);
-            if (unit) drawSource(unit, stackQuad(face, index * stackFraction, (index + 1) * stackFraction));
+            drawRepetition(face, index * stackFraction, (index + 1) * stackFraction);
           }
         } else {
           const whole = mapped(face);
@@ -419,10 +428,7 @@ export function paintChartThreeDSurfacePicture(
         }
       } else if (plan.stackUnit != null && surfacePictureFaceUsesValueAxis(plan, faceIndex)) {
         for (let index = 0; index < repetitions; index++) {
-          const lower = index * plan.stackUnit / valueSpan;
-          const upper = (index + 1) * plan.stackUnit / valueSpan;
-          const unit = mapped(face, lower, upper);
-          if (unit) drawSource(unit, stackQuad(face, lower, upper));
+          drawRepetition(face, index * plan.stackUnit / valueSpan, (index + 1) * plan.stackUnit / valueSpan);
         }
       } else if (plan.stackUnit != null) {
         const whole = mapped(face);

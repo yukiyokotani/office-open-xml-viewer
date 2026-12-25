@@ -13,6 +13,7 @@
  */
 
 import type { Vec2 } from './scene3d-camera';
+import { MAX_CANVAS_DIMENSION } from '../canvas/clamp';
 import { createAuxCanvas } from './effects';
 
 type AnyCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -529,12 +530,23 @@ function drawProjectedSupersampled(
   minY = Math.floor(minY) - 1;
   maxX = Math.ceil(maxX) + 1;
   maxY = Math.ceil(maxY) + 1;
+  if (![minX, minY, maxX, maxY].every(Number.isFinite)) return true; // nothing to draw
+  // A quad can reach far beyond the canvas; buffer only what can be seen of it.
+  const target = dst.canvas as { width: number; height: number } | undefined;
+  if (target && target.width > 0 && target.height > 0) {
+    minX = Math.max(minX, -1);
+    minY = Math.max(minY, -1);
+    maxX = Math.min(maxX, target.width + 1);
+    maxY = Math.min(maxY, target.height + 1);
+    if (minX >= maxX || minY >= maxY) return true;
+  }
   const bboxW = maxX - minX;
   const bboxH = maxY - minY;
   if (bboxW <= 0 || bboxH <= 0) return false;
 
   const reqW = Math.max(1, Math.ceil(bboxW * SUPERSAMPLE));
   const reqH = Math.max(1, Math.ceil(bboxH * SUPERSAMPLE));
+  if (reqW > MAX_CANVAS_DIMENSION || reqH > MAX_CANVAS_DIMENSION) return false;
   const aux = createAuxCanvas(reqW, reqH);
   if (!aux) return false;
   // Browsers silently clamp an OffscreenCanvas / <canvas> that exceeds the

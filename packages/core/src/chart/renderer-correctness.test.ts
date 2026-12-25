@@ -2936,6 +2936,36 @@ describe('classic 3-D compatibility projection', () => {
     },
   );
 
+  it.each(['clusteredBar', 'line'])('keeps the buffers of stacked wall pictures of a %s chart in the canvas size', (chartType) => {
+    const sizes: number[] = [];
+    vi.stubGlobal('OffscreenCanvas', class {
+      constructor(readonly width: number, readonly height: number) { sizes.push(width, height); }
+      getContext() { return recordingCtx().ctx; }
+    });
+    try {
+      const wall = {
+        thicknessPercent: 3,
+        style: {
+          fillPaints: [{ fillType: 'image', imagePath: 'xl/media/wall.png', mimeType: 'image/png', stretch: true }],
+          fillPaintAuthored: true,
+        },
+        pictureOptions: { applyToFront: true, applyToSides: true, applyToEnd: true, pictureFormat: 'stack' },
+      };
+      for (const rotationX of [86, 87, 88, 89, 90]) for (const rotationY of [0, 20, 45, 90]) {
+        const { ctx } = recordingCtx();
+        Object.assign(ctx, { canvas: { width: 480, height: 288 } });
+        renderChartCore(ctx, baseModel({
+          chartType, categories: ['A', 'B', 'C'], valMin: 0, valMax: 10,
+          threeD: { rotationX, rotationY, depthPercent: 100, perspective: 30, floor: wall, sideWall: wall, backWall: wall },
+          series: [series({ values: [2, 8, 4], showMarker: false })],
+        } as Partial<ChartModel>), { x: 0, y: 0, w: 480, h: 288 }, 1, 0, testThreeD, undefined,
+        () => ({ width: 80, height: 40 }) as unknown as CanvasImageSource);
+      }
+    } finally { vi.unstubAllGlobals(); }
+    expect(sizes.length).toBeGreaterThan(0);
+    expect(sizes.every(size => size > 0 && size <= 2 * (480 + 2))).toBe(true);
+  });
+
   it('projects bounded DrawingML tile grids across planar and thick Surface faces', () => {
     const tiled = {
       fillType: 'image' as const,
