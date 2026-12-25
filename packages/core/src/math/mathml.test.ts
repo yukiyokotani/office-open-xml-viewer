@@ -141,6 +141,18 @@ describe('mathToMathML', () => {
     expect(ml).toContain('accent="true"');
   });
 
+  it('sets a bar at the gap of a rule and an accent with its own glyph', () => {
+    const base: MathNode[] = [{ kind: 'run', text: 'x', style: 'italic' }];
+    const bar = (pos: 'top' | 'bot') => mathToMathML([{ kind: 'bar', pos, base }], true);
+    expect(bar('bot')).toContain('<munder accentunder="true">');
+    expect(bar('top')).toContain('<mover accent="true">');
+    // The arrow and the hat widen with a long base only in the accent glyphs.
+    for (const char of ['\u20D7', '\u0302', '\u0307']) {
+      expect(mathToMathML([{ kind: 'accent', char, base }], true))
+        .toContain(`<mover accent="true"><mrow><mi>x</mi></mrow><mo stretchy="true">${char}</mo></mover>`);
+    }
+  });
+
   it('escapes XML metacharacters', () => {
     const ml = mathToMathML([{ kind: 'run', text: 'a<b', style: 'italic' }], false);
     expect(ml).toContain('&lt;');

@@ -1,5 +1,4 @@
 import type { MathNode, MathStyle } from '../types/math';
-import { ownValue } from '../internal/own-key';
 
 // Convert the shared OMML AST to MathML for MathJax. MathJax owns the typesetting
 // (spacing, italic/upright, stretchy glyphs), so this layer only maps structure.
@@ -160,11 +159,11 @@ function nodeToMathML(node: MathNode): string {
       return `<${tag}${GROUP_BRACES.has(node.char) ? '' : accent}>${b}<mo stretchy="true">${esc(node.char)}</mo></${tag}>`;
     }
     case 'bar': {
-      // Tight stretchy overline/underline (like \overline). NOTE: accent="true" adds a
-      // gap above the base in MathJax, so we omit it — the stretchy bar hugs the base.
+      // \overline and \underline: MathJax gives an accent bar the gap of a rule,
+      // and one that is no accent the gap of a limit.
       const b = row(node.base);
       const barOp = '<mo stretchy="true">&#x2015;</mo>';
-      return node.pos === 'bot' ? `<munder>${b}${barOp}</munder>` : `<mover>${b}${barOp}</mover>`;
+      return node.pos === 'bot' ? `<munder accentunder="true">${b}${barOp}</munder>` : `<mover accent="true">${b}${barOp}</mover>`;
     }
     case 'accent':
       return accentToMathML(node);
@@ -230,31 +229,14 @@ function borderBoxToMathML(node: Extract<MathNode, { kind: 'borderBox' }>): stri
     : `<mrow>${inner}</mrow>`;
 }
 
-// Map an OMML accent character to a MathJax-friendly accent. Combining marks (zero
-// advance) float when used as <mo> content, so we translate to spacing equivalents.
-const ACCENT_MAP: Record<string, string> = {
-  '̀': '`', // grave
-  '́': '´', // acute
-  '̂': '^', // circumflex / hat
-  '̃': '~', // tilde
-  '̆': '˘', // breve
-  '̇': '˙', // dot above
-  '̈': '¨', // diaeresis
-  '̌': 'ˇ', // caron
-  '⃗': '→', // vector arrow
-  '⃖': '←', // left arrow
-};
-// Overline / macron family → rendered as a tight stretchy bar (\overline), no accent gap.
+// Overline / macron family → a stretchy bar (\overline).
 const OVERLINE_CHARS = new Set(['̅', '̄', '¯', '‾', '̲', '̳']);
 
 function accentToMathML(node: Extract<MathNode, { kind: 'accent' }>): string {
-  const b = row(node.base);
-  if (OVERLINE_CHARS.has(node.char)) {
-    return `<mover>${b}<mo stretchy="true">&#x2015;</mo></mover>`;
-  }
-  const ch = ownValue(ACCENT_MAP, node.char) ?? node.char;
-  const stretchy = ch === '→' || ch === '←' ? 'true' : 'false';
-  return `<mover accent="true">${b}<mo stretchy="${stretchy}">${esc(ch)}</mo></mover>`;
+  // The combining character itself selects the font's accent glyph; its wider
+  // variants cover a long base as in Office, and a dot stays a dot.
+  const ch = OVERLINE_CHARS.has(node.char) ? '―' : node.char;
+  return `<mover accent="true">${row(node.base)}<mo stretchy="true">${esc(ch)}</mo></mover>`;
 }
 
 function limitToMathML(node: Extract<MathNode, { kind: 'limit' }>): string {

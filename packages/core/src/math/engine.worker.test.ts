@@ -42,6 +42,20 @@ describe('MathJax engine outside Window', () => {
     }
   });
 
+  it('pads no box above or below an accent, a bar or a limit', async () => {
+    const extents = async (body: string) =>
+      mathMLToSvg(`<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">${body}</math>`);
+    const sum = await extents('<munderover><mo largeop="true">∑</mo><mn>1</mn><mn>1</mn></munderover>');
+    // The ink of the lower limit ends the box: 1 has no descender.
+    const bottom = Math.min(...[...sum.svg.matchAll(/translate\([-\d.]+,([-\d.]+)\)/g)].map((m) => Number(m[1])));
+    expect(sum.descentEm).toBeCloseTo(-bottom / 1000, 2);
+
+    const under = await extents('<munder accentunder="true"><mi>x</mi><mo stretchy="true">―</mo></munder>');
+    expect(under.descentEm).toBeLessThan(0.3);
+    const arrow = await extents('<mover accent="true"><mi>a</mi><mo stretchy="true">\u20D7</mo></mover>');
+    expect(arrow.widthEm).toBeLessThan(0.6);
+  });
+
   it('uses a synchronous fallback for an excluded range on repeated conversion', async () => {
     const equation = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>Ж</mi></math>';
     for (let attempt = 0; attempt < 2; attempt++) {
