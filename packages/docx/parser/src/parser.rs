@@ -10414,11 +10414,26 @@ fn math_run(
         display,
         ..style_map.math_settings
     };
-    let math = crate::math::parse_styled_omath(om, settings, &|node| {
+    let look = |node: roxmltree::Node| {
         let fmt = run_formatting(child_w(node, "rPr"), base_run, style_map);
         crate::math::MathLook {
             size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
             color: fmt.color,
+        }
+    };
+    // Word draws the characters of all objects at the size of the first one's
+    // control; each keeps its own colour. In its PDF, controls of 12 and 24 pt
+    // are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of 24 pt after
+    // an object without a control is at the size of the paragraph.
+    let control_size = crate::math::first_control(om).and_then(|node| look(node).size);
+    let math = crate::math::parse_styled_omath(om, settings, &|node| {
+        let own = look(node);
+        crate::math::MathLook {
+            size: match node.tag_name().name() {
+                "r" => own.size,
+                _ => control_size,
+            },
+            color: own.color,
         }
     });
     if math.nodes.is_empty() {
@@ -24706,6 +24721,33 @@ mod math_jc_tests {
         assert_eq!(size, 20.0);
         assert!(nodes.contains(r#""__size":1.0"#), "{nodes}");
         assert!(nodes.ends_with(r#""__size":0.5}]"#), "{nodes}");
+    }
+
+    #[test]
+    fn omath_objects_all_have_the_size_of_the_first_control() {
+        let fraction = |control: &str| {
+            format!(
+                r#"<m:f><m:fPr>{control}</m:fPr><m:num><m:r><w:rPr><w:sz w:val="24"/></w:rPr><m:t>a</m:t></m:r></m:num><m:den/></m:f>"#
+            )
+        };
+        let control =
+            |size: u8| format!(r#"<m:ctrlPr><w:rPr><w:sz w:val="{size}"/></w:rPr></m:ctrlPr>"#);
+        let nodes = |first: &str, second: &str| {
+            first_math(&format!(
+                "<m:oMath>{}{}</m:oMath>",
+                fraction(first),
+                fraction(second)
+            ))
+            .1
+        };
+        let (large, small) = (control(48), control(24));
+        let mixed = nodes(&large, &small);
+        assert_eq!(mixed.matches(r#""__size":2.0"#).count(), 2, "{mixed}");
+        let plain = nodes(&small, &large);
+        assert!(!plain.contains("__size"), "{plain}");
+        // Without a control, the size of the paragraph.
+        let paragraph = nodes("", &large);
+        assert!(!paragraph.contains(r#""__size":2.0"#), "{paragraph}");
     }
 
     #[test]

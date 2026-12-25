@@ -724,6 +724,13 @@ fn is_object(n: Node) -> bool {
         )
 }
 
+/// What states the look of the first object of an equation: its `m:ctrlPr`, or
+/// the object itself without one.
+pub fn first_control<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    let object = equation.descendants().find(|n| is_object(*n))?;
+    Some(control(object).unwrap_or(object))
+}
+
 /// The control character properties of an object (§22.1.2.23).
 fn control<'a, 'input>(object: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
     object
