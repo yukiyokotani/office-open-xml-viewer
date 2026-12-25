@@ -918,6 +918,7 @@ export function renderTextBody(
       // inflate lineHeight and push real 24pt runs far below the anchor.
       let maxSizePx = 0;
       const metricRuns: { sizePx: number; face: PowerPointFaceMetrics }[] = [];
+      const equations = { sizePx: 0, ascent: 0, descent: 0 };
       // Measure the fonts Canvas actually resolved (including browser
       // substitutions). A tall live font box is retained for containment under
       // spAutoFit, but PowerPoint does not repeat that box as the implicit
@@ -933,7 +934,14 @@ export function renderTextBody(
           ? Math.max(seg.sizePx, (segmentInk(seg, null).ascent + seg.math.descent) / 1.2)
           : seg.sizePx;
         if (effSize > maxSizePx) maxSizePx = effSize;
-        if (seg.math) metricOk = false;
+        if (seg.math) {
+          const ink = segmentInk(seg, null);
+          equations.sizePx = Math.max(equations.sizePx, seg.sizePx);
+          equations.ascent = Math.max(equations.ascent, ink.ascent);
+          equations.descent = Math.max(equations.descent, ink.descent);
+          // Its place under fontAlgn is not measured.
+          if (para.fontAlgn) metricOk = false;
+        }
         else if (!seg.isTab) {
           if (seg.lineMetric === undefined) metricOk = false;
           else metricRuns.push({ sizePx: seg.sizePx, face: seg.lineMetric });
@@ -1107,11 +1115,19 @@ export function renderTextBody(
         }
       }
       if (metric && metricOk && !(measureOnly && !isSpAutoFit && !measureNaturalLineSpacing && !para.spaceLine)) {
-        const natural = alignedLine ?? (compatOff
+        const emptyLinePx = equations.sizePx > 0 ? equations.sizePx * 1.2 : naturalSingle;
+        const textLine = alignedLine ?? (compatOff
           ? powerPointCompatOffNaturalLine(metricRuns.map((r) => ({ sizePx: r.sizePx, box: r.face.excel! })))
           : metricRuns.length > 0
             ? powerPointNaturalLine(metricRuns.map((r) => ({ sizePx: r.sizePx, share: r.face.share })))
-            : { ascent: naturalSingle * 0.8, descent: naturalSingle * 0.2 });
+            : { ascent: emptyLinePx * 0.8, descent: emptyLinePx * 0.2 });
+        // An equation keeps the line of the text beside it and extends it only
+        // where its own box is taller (PowerPoint's PDFs: the lines of a box
+        // with equations stand as in one without).
+        const natural = {
+          ascent: Math.max(textLine.ascent, equations.ascent),
+          descent: Math.max(textLine.descent, equations.descent),
+        };
         if (compatOff) pctSpacingUnit = natural.ascent + natural.descent;
         const spacing = para.spaceLine?.type === 'pts'
           ? { type: 'pts' as const, val: powerPointExactLinePoints(para.spaceLine.val) }
