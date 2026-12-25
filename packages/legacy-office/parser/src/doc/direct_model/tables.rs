@@ -215,7 +215,15 @@ fn project_table(
     let leading_ordinary_table =
         positioned_tables && plan.depth == 1 && ordinary_flow && alignment == 0;
     let centered_acquired_table = positioned_tables && centered_acquired_geometry(&plan);
-    let origin = leading_table_edge(&plan, ordinary_flow && alignment == 0);
+    // Center and right alignment place a table without its indent (ECMA-376
+    // 17.4.50). The row origin that Word stores for it, as a rule less the
+    // cell margin, is no offset either: Word PDFs of centered tables stored
+    // at -5.4 pt have equal space on both sides.
+    let origin = if ordinary_flow && alignment != 0 {
+        0
+    } else {
+        leading_table_edge(&plan, ordinary_flow)
+    };
     let row_count = plan.rows.len();
     let mut col_widths = Vec::new();
     reserve(&mut col_widths, plan.grid.len() - 1, &mut |n| {
@@ -648,7 +656,7 @@ fn centered_acquired_geometry(plan: &LogicalTable<Blocks>) -> bool {
 /// with a width before ([MS-DOC] 2.6.3 sprmTWidthBefore) starts that much
 /// further right, the first row too. Rows of different indents give the table
 /// no single one, so it keeps its acquired origin, which holds the edge of
-/// each row; so does every other table.
+/// each row; so does every other table that has an indent.
 fn leading_table_edge(plan: &LogicalTable<Blocks>, leading: bool) -> i32 {
     let row = &plan.rows[0];
     match (row.source.preferred_indent, row.cells.first()) {
@@ -972,8 +980,8 @@ mod tests {
             ),
             40.0
         );
-        // Without an absolute preference, centered, RTL and nested tables
-        // keep the acquired origin.
+        // Without an absolute preference, RTL and nested tables keep the
+        // acquired origin; centered and right-aligned ones have no indent.
         assert_eq!(indent(&|end| end.row.preferred_indent = None, 1), 40.0);
         assert_eq!(
             indent(
@@ -982,7 +990,12 @@ mod tests {
             ),
             40.0
         );
-        assert_eq!(indent(&|end| end.row.alignment = (1, false), 1), 40.0);
+        for alignment in [1, 2] {
+            for depth in [1, 2] {
+                let aligned = |end: &mut Properties| end.row.alignment = (alignment, false);
+                assert_eq!(indent(&aligned, depth), 0.0);
+            }
+        }
         assert_eq!(indent(&|end| end.row.bidi = true, 1), 40.0);
         assert_eq!(indent(&|_| {}, 2), 40.0);
     }
