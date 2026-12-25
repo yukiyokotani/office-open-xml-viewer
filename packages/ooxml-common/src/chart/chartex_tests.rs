@@ -3381,7 +3381,10 @@ mod tests {
             Some("0.00")
         );
         assert_eq!(
-            axis_format("<cx:layoutPr><cx:binning intervalClosed=\"r\"/></cx:layoutPr>", ""),
+            axis_format(
+                "<cx:layoutPr><cx:binning intervalClosed=\"r\"/></cx:layoutPr>",
+                ""
+            ),
             None
         );
     }
