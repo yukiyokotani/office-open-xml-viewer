@@ -28,12 +28,12 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
 import {
-  axisLabelAscentPx, axisLabelBox, axisLabelFontCss, clusteredBarsRunUp, horizontalTickLabelY,
+  axisLabelAscentPx, axisLabelBox, axisLabelFontCss, catAxisReversed, clusteredBarsRunUp, horizontalTickLabelY,
   OFFICE_AXIS_PT, percentAxisFormatCode, primaryAxisTitleExtents, tickLabelGapPx, tickLabelWidthsPx,
   turnedLabelRisePx, turnedLabelStartsAtTick,
 } from './shared/axis.js';
 import {
-  projectedAxisTick, screenAnnotationOutward, threeDAxisSteep, threeDAxisTitleCentre, threeDFirstCategoryRight,
+  drawThreeDSeriesNames, projectedAxisTick, screenAnnotationOutward, threeDSeriesAxisLine, threeDAxisSteep, threeDAxisTitleCentre, threeDSeriesAxisX, threeDSteepAxes, type ThreeDSteepAxes,
   threeDFloorEdgeY, threeDSideWallEdgeX, threeDVerticalAxisDepth, threeDPlotPads, type ThreeDPlotPads,
 } from './shared/three-d-frame.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
@@ -1851,10 +1851,6 @@ function drawThreeDSeriesAxis(
   chart: ChartModel,
   chartRect: ChartRect,
   projection: ChartThreeDProjection,
-  axis: NumericValueAxisPlan,
-  categoryCount: number,
-  categoryBetween: boolean,
-  categoryReversed: boolean,
   orientation: 'vertical' | 'horizontal',
   seriesBand: number,
   ptToPx: number,
@@ -1862,32 +1858,9 @@ function drawThreeDSeriesAxis(
   const spec = chart.threeD?.seriesAxis;
   const names = seriesAxisNames(chart);
   if (!spec || spec.hidden || names.length === 0) return;
-  const geometry = threeDAxisGeometry(
-    chart, projection, axis, categoryCount, categoryBetween, categoryReversed, orientation,
-  );
-  const wallGeometry = threeDWallGeometry(projection);
-  // A series axis is the depth edge opposite the visible side wall. In the
-  // default Office view the side wall is on the left and `<c:serAx>` is the
-  // right-hand floor edge; anchoring it to the value-axis corner incorrectly
-  // puts depth ticks and labels on the left.
-  const seriesAxisX = orientation === 'vertical'
-    ? wallGeometry.seriesAxisX : geometry.axisX;
-  const seriesAxisY = orientation === 'horizontal'
-    ? projection.front.y
-    : threeDFloorEdgeY(projection, chart, wallGeometry.floorY);
-  const start = projection.project(
-    seriesAxisX, seriesAxisY, projection.topology.nearDepth,
-  );
-  const end = projection.project(
-    seriesAxisX, seriesAxisY, projection.topology.farDepth,
-  );
-  const length = Math.hypot(end.x - start.x, end.y - start.y);
-  if (!(length > 1e-6)) return;
-  const midpoint = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
-  const right = midpoint.x >= projection.project(
-    projection.front.x + projection.front.w / 2, seriesAxisY, 0.5,
-  ).x;
-  const outward = right ? 1 : -1;
+  const line = threeDSeriesAxisLine(projection, chart, orientation === 'horizontal');
+  const { start, end } = line;
+  if (!(Math.hypot(end.x - start.x, end.y - start.y) > 1e-6)) return;
 
   if (!spec.lineHidden) {
     applyThreeDStroke(ctx, threeDAxisStroke(
@@ -1900,32 +1873,24 @@ function drawThreeDSeriesAxis(
   }
 
   const markSkip = Math.max(1, Math.floor(spec.tickMarkSkip ?? 1));
-  const labelSkip = Math.max(1, Math.floor(spec.tickLabelSkip ?? 1));
   const fontPx = chartTextFontSizePx(spec.fontSizeHpt, ptToPx) ?? 9 * ptToPx;
   const box = axisLabelBox(ctx, chart, spec);
   ctx.font = axisLabelFontCss(chart, spec, fontPx);
   ctx.fillStyle = spec.fontColor ? `#${spec.fontColor}` : '#595959';
-  ctx.textAlign = right ? 'left' : 'right';
-  ctx.textBaseline = 'middle';
   if (!spec.lineHidden) {
     for (let boundary = 0; boundary <= names.length; boundary += markSkip) {
       const authoredDepth = boundary / names.length;
       projectedAxisTick(
-        ctx, spec.majorTickMark ?? 'out', projection.project(
-          seriesAxisX, seriesAxisY, spec.orientation === 'maxMin' ? 1 - authoredDepth : authoredDepth,
-        ), { x: outward, y: 0 }, 'major', box && box.ascent * fontPx, ptToPx,
+        ctx, spec.majorTickMark ?? 'out', line.at(spec.orientation === 'maxMin' ? 1 - authoredDepth : authoredDepth),
+        line.outward, 'major', box && box.ascent * fontPx, ptToPx,
       );
     }
   }
   if (spec.tickLabelPos !== 'none') {
-    const gap = tickLabelGapPx(box, fontPx, 'beside', ptToPx, 0);
-    for (let index = 0; index < names.length; index += labelSkip) {
+    drawThreeDSeriesNames(ctx, chart, line, names, (index) => {
       const authoredDepth = projection.seriesDepth(index, names.length, false);
-      const point = projection.project(
-        seriesAxisX, seriesAxisY, spec.orientation === 'maxMin' ? 1 - authoredDepth : authoredDepth,
-      );
-      fillAuthoredText(ctx, names[index], point.x + outward * gap, point.y, axisLabelLineHeightPx(fontPx));
-    }
+      return spec.orientation === 'maxMin' ? 1 - authoredDepth : authoredDepth;
+    }, fontPx, ptToPx);
   }
   ctx.setLineDash([]);
 
@@ -1936,7 +1901,9 @@ function drawThreeDSeriesAxis(
       spec.title,
       chartRect,
       threeDAxisTitleCentre(
-        start, end, right ? 'right' : 'left', seriesBand, seriesAxisTitleWidth(ctx, chart, ptToPx), ptToPx,
+        start, end, line.side, seriesBand,
+        line.outward.y === 0 ? seriesAxisTitleWidth(ctx, chart, ptToPx) : axisTitleFontPx(spec.titleFontSizeHpt, ptToPx),
+        ptToPx,
       ),
       'horizontal',
       titleFontPx,
@@ -2370,7 +2337,7 @@ export function threeDWallGeometry(
   const xMin = front.x;
   const xMax = front.x + front.w;
   const sideX = projection.topology.farX === 'min' ? xMin : xMax;
-  const seriesAxisX = sideX === xMin ? xMax : xMin;
+  const seriesAxisX = threeDSeriesAxisX(projection);
   const floorY = front.y + front.h;
   const oppositeFloorY = front.y;
   const { nearDepth, farDepth } = projection.topology;
@@ -2899,7 +2866,7 @@ function threeDAxisGeometry(
     : categoryFraction == null ? firstCategoryX : front.x + categoryFraction * front.w;
   const axisY = orientation === 'vertical'
     ? front.y + front.h - numericFraction * front.h
-    : categoryFraction == null ? topologyY : front.y + categoryFraction * front.h;
+    : categoryFraction == null ? (catAxisReversed(chart) ? front.y : topologyY) : front.y + categoryFraction * front.h;
   return {
     axisX,
     axisY: threeDFloorEdgeY(projection, chart, axisY),
@@ -2907,10 +2874,11 @@ function threeDAxisGeometry(
   };
 }
 
-/** The axes at two model coordinates. The vertical one takes the outer edge of the
- *  box, the horizontal one the near one. */
+/** The axes at two model coordinates, each at the outer edge of the box: the
+ *  horizontal one is the near one at the bottom and the far one at the top. */
 function threeDAxisEdges(projection: ChartThreeDProjection, axisX: number, axisY: number) {
-  const { front, topology: { nearDepth: depth } } = projection;
+  const { front, topology: { nearDepth, farDepth } } = projection;
+  const depth = axisY <= front.y ? farDepth : nearDepth;
   const verticalDepth = threeDVerticalAxisDepth(projection, axisX);
   return {
     depth,
@@ -3101,8 +3069,10 @@ function renderCartesian(
   const depthRatio = bars
     ? threeDBarDepthRatio(categoryCount, stacked || depthArranged ? 1 : seriesCount, rows, gapWidth, chart.threeD.gapDepthPercent)
     : rows / categoryCount;
-  const heightFactor = !horizontal && !stacked && (!bars || depthArranged)
-    ? threeDSeriesAxisHeightFactor(categoryCount, seriesCount, categoryBetween) : 1;
+  // Without a series axis only the steps along the category axis count.
+  const heightFactor = !stacked && (!bars || depthArranged)
+    ? threeDSeriesAxisHeightFactor(categoryCount, seriesCount, categoryBetween)
+    : bars || categoryBetween ? 1 : Math.max(1, categoryCount - 1) / categoryCount;
 
   const categoryLabelAt = categoryTickLabeler(chart, categories, categoriesNumeric);
   const formattedCategories = Array.from({ length: categoryCount }, (_, index) =>
@@ -3137,17 +3107,20 @@ function renderCartesian(
   };
   const valueFontPx = chartTextFontSizePx(chart.valAxisFontSizeHpt, ptToPx) ?? 9 * ptToPx;
   const seriesNames = seriesAxisNames(chart);
-  const seriesTitle = seriesAxisTitleWidth(ctx, chart, ptToPx);
+  const seriesTitle = {
+    width: seriesAxisTitleWidth(ctx, chart, ptToPx),
+    height: chart.threeD.seriesAxis?.title ? axisTitleFontPx(chart.threeD.seriesAxis.titleFontSizeHpt, ptToPx) : 0,
+  };
   const orientation = horizontal ? 'horizontal' : 'vertical';
   const scaleFor = (axisLenPt: number): NumericValueAxisPlan =>
     axisPlan(chart, dataMin, dataMax, axisLenPt, percent, orientation);
-  const planScene = (values: string, steep: boolean) => {
+  const planScene = (values: string, steep: ThreeDSteepAxes) => {
     let pads: ThreeDPlotPads | undefined;
     const plot = plotFor((titleH, bands) => pads = threeDPlotPads(ctx, turned, rect, ptToPx, titleH, bands, {
       values: values.split('\n'), categories: formattedCategories, categoriesNumeric: false, series: seriesNames,
       valuePx: valueFontPx, categoryPx: categoryFontPx,
       seriesPx: chartTextFontSizePx(chart.threeD?.seriesAxis?.fontSizeHpt, ptToPx) ?? 9 * ptToPx, seriesTitle,
-    }, horizontal, threeDFirstCategoryRight(chart), steep));
+    }, horizontal, steep));
     const projection = planChartThreeDProjection(chart.threeD!, plot, {
       depthRatio, depthOfHeight: horizontal, heightFactor, ptToPx,
     });
@@ -3155,22 +3128,24 @@ function renderCartesian(
     const { front } = projection;
     const edges = threeDAxisEdges(
       projection, categoryReversed && !horizontal ? front.x + front.w : front.x,
-      front.y + front.h,
+      horizontal && catAxisReversed(chart) ? front.y : front.y + front.h,
     );
     const [start, end] = horizontal
       ? [edges.horizontalStart, edges.horizontalEnd] : [edges.verticalStart, edges.verticalEnd];
     const axis = scaleFor(Math.hypot(end.x - start.x, end.y - start.y) / ptToPx);
-    return { plot, pads, projection, axis, steep: threeDAxisSteep(edges.horizontalStart, edges.horizontalEnd) };
+    return { plot, pads, projection, axis, steep: threeDSteepAxes(projection) };
   };
   // The scale follows from the length of the projected value axis, whose labels take
-  // their width from the box. The scale of an axis of 0.7 of the chart is mostly the
-  // final one; the scene is planned again only when it is not.
+  // their width from the box. The scale of an axis of 0.7 of the chart and the
+  // sides of the labels at the default rotation are mostly the final ones; the scene is
+  // planned again only when they are not.
   const labelsOf = (axis: NumericValueAxisPlan): string => axis.majorTicks.map(valueLabel).join('\n');
   const expected = labelsOf(scaleFor(0.7 * (horizontal ? rect.w : rect.h) / ptToPx));
-  let planned = planScene(expected, false);
+  const level: ThreeDSteepAxes = { category: false, series: true };
+  let planned = planScene(expected, level);
   if (planned) {
     const labels = labelsOf(planned.axis);
-    if (planned.steep || labels !== expected) planned = planScene(labels, planned.steep);
+    if (planned.steep.category || (!planned.steep.series && seriesNames.length > 0) || labels !== expected) planned = planScene(labels, planned.steep);
   }
   if (!planned) return true;
   const { plot, pads, projection, axis } = planned;
@@ -4143,10 +4118,6 @@ function renderCartesian(
     chart,
     rect,
     projection,
-    axis,
-    categoryCount,
-    categoryBetween,
-    categoryReversed,
     orientation,
     pads.seriesBand,
     ptToPx,

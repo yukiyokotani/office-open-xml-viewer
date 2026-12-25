@@ -3,12 +3,13 @@ import type { ChartModel } from '../../types/chart';
 import type { ChartLegendBands, ChartPad } from '../layout.js';
 import { chartThreeDSurfaceThickness, type ChartThreeDProjection, type ThreeDPoint } from '../three-d.js';
 import {
-  axisLabelBox, axisTickSideLengthPx, axisTitleBandPx, axisTitleCentreFromPlotPx, categoryLabelDepth,
+  axisLabelBox, axisTickSideLengthPx, horizontalTickLabelY, axisTitleBandPx, axisTitleCentreFromPlotPx, categoryLabelDepth,
   categoryLabelReachPx, OFFICE_AXIS_PT,
   plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents, tickLabelBandPx, tickLabelGapPx, tickLabelReachPx,
   tickLabelWidthsPx,
 } from './axis.js';
 import { AXIS_OUTER_TEXT_MARGIN_PT } from '../layout.js';
+import { axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
 
 export interface ThreeDFrameLabels {
   values: readonly string[];
@@ -20,8 +21,8 @@ export interface ThreeDFrameLabels {
   valuePx: number;
   categoryPx: number;
   seriesPx: number;
-  /** Width of the title of the series axis. */
-  seriesTitle?: number;
+  /** Extent of the title of the series axis. */
+  seriesTitle?: { width: number; height: number };
 }
 
 export interface ThreeDPlotPads {
@@ -35,18 +36,22 @@ export interface ThreeDPlotPads {
   seriesBand: number;
 }
 
+/** Whether the labels of the two axes at the bottom of the box stand beside them, see
+ *  {@link threeDAxisSteep}. */
+export interface ThreeDSteepAxes {
+  category: boolean;
+  series: boolean;
+}
+
 /** The plot area of a 3-D chart with axes is that of the same 2-D chart
- *  (`OFFICE_AXIS_PT`), whatever the rotation: the labels then follow the axes of
- *  the box inside it. The names of a series axis take a band at the right whose
- *  gap is that of labels below an axis. Labels of a value axis that a rotation
- *  puts at the right (`valueRight`) take no band, nor do labels beside a `steep`
- *  axis at the bottom. Measured in Excel PDFs of 150
- *  charts of 240 to 720 pt with 6 to 20 pt labels; a series axis title and a
- *  series axis of horizontal bars are not measured. */
+ *  (`OFFICE_AXIS_PT`): labels take a band at the side at which the rotation puts them,
+ *  and labels of one side share it. The labels then follow the axes of the box inside.
+ *  Names beside the series axis have the gap of labels below an axis. A vertical axis
+ *  that the rotation turns to the right takes no band. Measured in Excel PDFs of 430
+ *  charts of 240 to 720 pt with 6 to 20 pt labels at 24 rotations. */
 export function threeDPlotPads(
   ctx: CanvasRenderingContext2D, chart: ChartModel, { w, h }: { w: number; h: number }, ptToPx: number,
-  titleH: number, legend: ChartLegendBands, labels: ThreeDFrameLabels, horizontal: boolean, valueRight: boolean,
-  steep: boolean,
+  titleH: number, legend: ChartLegendBands, labels: ThreeDFrameLabels, horizontal: boolean, steep: ThreeDSteepAxes,
 ): ThreeDPlotPads {
   const { valuePx, categoryPx, seriesPx, categories, categoriesNumeric } = labels;
   const seriesAxis = chart.threeD?.seriesAxis;
@@ -71,28 +76,54 @@ export function threeDPlotPads(
       ctx, chart, categories, categoriesNumeric, categoryPx, categoryLineH, h - titleH - legend.legTopH - legend.legBottomH, w,
       () => null,
     ).depth);
-  const seriesBand = !horizontal && seriesAxis && labels.series.length > 0
+  const seriesBand = seriesAxis && labels.series.length > 0
     && shown(seriesAxis.hidden, seriesAxis.tickLabelPos)
     ? tickLabelBandPx(
       tickLabelGapPx(axisLabelBox(ctx, chart, seriesAxis), seriesPx, 'below', ptToPx, 0),
-      widest(seriesAxis, seriesPx, labels.series), ptToPx,
+      steep.series ? widest(seriesAxis, seriesPx, labels.series) : (axisLabelBox(ctx, chart, seriesAxis)?.height ?? 1) * seriesPx,
+      ptToPx,
     ) : 0;
 
   const titles = primaryAxisTitleExtents(ctx, chart, ptToPx, horizontal);
-  const besideBand = horizontal ? categoryBand : valueRight ? 0 : valueBand;
-  const belowBand = steep ? 0 : horizontal ? valueBand : categoryBand;
+  const reversed = chart.catAxisOrientation === 'maxMin';
+  const { turned, seriesRight } = threeDTurn(chart);
+  // The vertical axis stands at the first category, the value axis of bars at the first
+  // category of the vertical axis.
+  const mirrored = !horizontal && reversed;
+  const besideBand = turned ? 0 : horizontal ? categoryBand : valueBand;
+  const belowBand = horizontal ? valueBand : categoryBand;
   const [besidePos, belowPos] = horizontal
     ? [chart.catAxisTickLabelPos, chart.valAxisTickLabelPos] : [chart.valAxisTickLabelPos, chart.catAxisTickLabelPos];
-  const far = besidePos === 'high';
-  const above = belowPos === 'high';
+  const far = (besidePos === 'high') !== mirrored;
+  const above = (belowPos === 'high') !== (horizontal && reversed);
   const reach = horizontal && showsValues && labels.values.length > 0
     ? tickLabelReachPx(ctx, chart, 'val', valuePx, [[0, labels.values[0]], [1, labels.values[labels.values.length - 1]]], w)
     : horizontal || categoryBand === 0 ? [0, 0] as const
       : categoryLabelReachPx(ctx, chart, categories, categoriesNumeric, categoryPx, w);
-  const leftSide = { band: far ? 0 : besideBand, title: horizontal ? titles.cat : titles.val };
-  const rightSide = { band: Math.max(seriesBand, far ? besideBand : 0), title: seriesBand > 0 ? labels.seriesTitle ?? 0 : 0 };
-  const bottomSide = { band: above ? 0 : belowBand, title: horizontal ? titles.val : titles.cat };
-  const topSide = { band: above ? belowBand : 0 };
+  const besideSeries = steep.series ? seriesBand : 0;
+  const flatSeries = steep.series ? 0 : seriesBand;
+  // With categories in reverse order the series axis is at the opposite edge.
+  const namesRight = seriesRight !== mirrored;
+  // Labels of a steep axis at the bottom stand at the other side of the series axis.
+  const besideBelow = steep.category && belowBand > 0
+    ? horizontal ? band('val', valuePx, 'beside', widest('val', valuePx, labels.values))
+      : band('cat', categoryPx, 'beside', widest('cat', categoryPx, categories)) : 0;
+  const besideTitle = turned ? 0 : horizontal ? titles.cat : titles.val;
+  const seriesTitle = seriesBand > 0 ? labels.seriesTitle : undefined;
+  const sideTitle = steep.series ? seriesTitle?.width ?? 0 : 0;
+  const leftSide = {
+    band: Math.max(far ? 0 : besideBand, seriesRight ? besideBelow : 0, namesRight ? 0 : besideSeries),
+    title: Math.max(mirrored ? 0 : besideTitle, namesRight ? 0 : sideTitle),
+  };
+  const rightSide = {
+    band: Math.max(far ? besideBand : 0, seriesRight ? 0 : besideBelow, namesRight ? besideSeries : 0),
+    title: Math.max(mirrored ? besideTitle : 0, namesRight ? sideTitle : 0),
+  };
+  const bottomSide = {
+    band: Math.max(above || steep.category ? 0 : belowBand, mirrored ? 0 : flatSeries),
+    title: Math.max(horizontal ? titles.val : titles.cat, steep.series || mirrored ? 0 : seriesTitle?.height ?? 0),
+  };
+  const topSide = { band: Math.max(above && !steep.category ? belowBand : 0, mirrored ? flatSeries : 0) };
   const [left, right] = plotSideSpacePx(w, ptToPx, [leftSide, rightSide], { reach });
   const vertical = plotVerticalPads(h, ptToPx, {
     bottom: bottomSide, top: topSide, lineH: !horizontal && showsValues ? valueLineH : 0,
@@ -113,11 +144,12 @@ export function threeDPlotPads(
   };
 }
 
-/** Whether the rotation puts the side of the first category at the right. */
-export function threeDFirstCategoryRight(chart: ChartModel): boolean {
+/** Sides at which the rotation puts the axes: whether the first category stands at the
+ *  right, and whether the series axis does, which is opposite the side wall. */
+function threeDTurn(chart: ChartModel): { turned: boolean; seriesRight: boolean } {
   const rotation = (chart.threeD?.rotationY ?? 20) % 360;
-  const turned = chart.threeD?.rightAngleAxes !== true && rotation >= 90 && rotation < 270;
-  return turned !== (chart.catAxisOrientation === 'maxMin');
+  if (chart.threeD?.rightAngleAxes === true) return { turned: false, seriesRight: rotation < 180 };
+  return { turned: rotation >= 90 && rotation < 270, seriesRight: rotation % 180 < 90 };
 }
 
 /** Depth of the vertical axis at the model coordinate `x`: the near edge of the side
@@ -128,21 +160,90 @@ export function threeDVerticalAxisDepth({ front, topology }: ChartThreeDProjecti
   return (x <= front.x) === (topology.farX === 'min') ? topology.nearDepth : topology.farDepth;
 }
 
-/** Whether labels of the axis at the bottom of the box stand beside it because it is
- *  steep on screen. Excel PDFs put them below at 19 degrees and beside at 34, 47
- *  and more; the limit between is not known closer. */
+/** Whether labels of an axis at the bottom of the box stand beside it because it is
+ *  steep on screen. Excel PDFs put those of the category and the series axis below up
+ *  to a slope of 0.66 and beside from 0.67. */
 export function threeDAxisSteep(start: ThreeDPoint, end: ThreeDPoint): boolean {
-  return Math.abs(end.y - start.y) > Math.abs(end.x - start.x) / 2;
+  return Math.abs(end.y - start.y) * 1.5 > Math.abs(end.x - start.x);
+}
+
+/** Model side of the series axis, the edge of the floor opposite the side wall. */
+export function threeDSeriesAxisX({ front, topology }: ChartThreeDProjection): number {
+  return topology.farX === 'min' ? front.x + front.w : front.x;
+}
+
+export interface ThreeDSeriesAxisLine {
+  start: ThreeDPoint;
+  end: ThreeDPoint;
+  at: (depth: number) => ThreeDPoint;
+  /** Side of the names. */
+  side: 'left' | 'right' | 'bottom' | 'top';
+  outward: ThreeDPoint;
+}
+
+/** The series axis on screen. With categories in reverse order the vertical chart has it
+ *  at the opposite edge, at the top of the side wall (four Excel PDFs). */
+export function threeDSeriesAxisLine(projection: ChartThreeDProjection, chart: ChartModel, horizontal: boolean): ThreeDSeriesAxisLine {
+  const { front, topology: { nearDepth, farDepth } } = projection;
+  const opposite = !horizontal && chart.catAxisOrientation === 'maxMin';
+  const x = threeDSeriesAxisX(projection);
+  const modelX = opposite ? 2 * front.x + front.w - x : x;
+  const modelY = opposite ? front.y : threeDFloorEdgeY(projection, chart, front.y + front.h);
+  const at = (depth: number): ThreeDPoint => projection.project(modelX, modelY, depth);
+  const [start, end] = [at(nearDepth), at(farDepth)];
+  const steep = threeDAxisSteep(start, end);
+  const outward = screenAnnotationOutward(
+    start, end, projection.project(front.x + front.w / 2, front.y + front.h / 2, 0.5), steep ? 'horizontal' : 'vertical',
+  );
+  return { start, end, at, outward, side: steep ? outward.x < 0 ? 'left' : 'right' : outward.y < 0 ? 'top' : 'bottom' };
+}
+
+/** Draw the names at the series axis in the current font. Excel leaves names out where
+ *  they would run into each other. */
+export function drawThreeDSeriesNames(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, axis: ThreeDSeriesAxisLine, names: readonly string[],
+  depthOf: (index: number) => number, fontPx: number, ptToPx: number,
+): void {
+  const spec = chart.threeD?.seriesAxis;
+  const box = axisLabelBox(ctx, chart, spec);
+  const beside = axis.outward.y === 0;
+  let skip = Math.max(1, Math.floor(spec?.tickLabelSkip ?? 1));
+  if (spec?.tickLabelSkip == null && names.length > 1) {
+    const [first, second] = [axis.at(depthOf(0)), axis.at(depthOf(1))];
+    const step = beside ? Math.abs(second.y - first.y) : Math.abs(second.x - first.x);
+    const size = beside ? (box?.height ?? 1) * fontPx : Math.max(...tickLabelWidthsPx(ctx, chart, spec ?? 'cat', fontPx, names));
+    skip = Math.max(1, Math.min(names.length, Math.ceil(size / Math.max(step, 1e-6))));
+  }
+  const gap = tickLabelGapPx(box, fontPx, beside ? 'beside' : 'below', ptToPx, 0);
+  ctx.textAlign = !beside ? 'center' : axis.outward.x < 0 ? 'right' : 'left';
+  if (beside) ctx.textBaseline = 'middle';
+  for (let index = 0; index < names.length; index += skip) {
+    const point = axis.at(depthOf(index));
+    const y = beside ? point.y : horizontalTickLabelY(ctx, box, fontPx, point.y, gap, axis.outward.y < 0);
+    fillAuthoredText(ctx, names[index], point.x + axis.outward.x * gap, y, axisLabelLineHeightPx(fontPx));
+  }
+}
+
+/** Slopes of the two axes at the bottom of the box. */
+export function threeDSteepAxes(projection: ChartThreeDProjection): ThreeDSteepAxes {
+  const { front, topology: { nearDepth, farDepth } } = projection;
+  const y = front.y + front.h;
+  const x = threeDSeriesAxisX(projection);
+  return {
+    category: threeDAxisSteep(projection.project(front.x, y, nearDepth), projection.project(front.x + front.w, y, nearDepth)),
+    series: threeDAxisSteep(projection.project(x, y, nearDepth), projection.project(x, y, farDepth)),
+  };
 }
 
 /** Centre of an automatic title beside the axis from `start` to `end`: at the
  *  middle of the axis, and as far from its outermost end as a 2-D title is from
  *  the plot (three Excel PDFs). */
 export function threeDAxisTitleCentre(
-  start: ThreeDPoint, end: ThreeDPoint, side: 'left' | 'right' | 'bottom', band: number, extent: number, ptToPx: number,
+  start: ThreeDPoint, end: ThreeDPoint, side: ThreeDSeriesAxisLine['side'], band: number, extent: number, ptToPx: number,
 ): ThreeDPoint {
   const away = axisTitleCentreFromPlotPx(band, extent, ptToPx);
   const middle = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  if (side === 'top') return { x: middle.x, y: Math.min(start.y, end.y) - away };
   return side === 'bottom' ? { x: middle.x, y: Math.max(start.y, end.y) + away }
     : { x: side === 'left' ? Math.min(start.x, end.x) - away : Math.max(start.x, end.x) + away, y: middle.y };
 }

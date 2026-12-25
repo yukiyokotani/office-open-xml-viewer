@@ -113,6 +113,65 @@ describe('axes of 3-D charts', () => {
     expect(longest(segments, '#800080')).toBeDefined();
   });
 
+  describe('with a series axis', () => {
+    const seriesAxis = { lineColor: '800080', majorTickMark: 'out' };
+    const view = (rotationY: number, chart: Partial<ChartModel> = {}) => draw({
+      chartType: 'line', threeD: { ...VIEW, rotationY, seriesAxis }, ...chart,
+    } as Partial<ChartModel>);
+
+    // Excel PDFs of lines, areas, columns and surfaces at 24 rotations.
+    it.each([
+      [20, 'left', 'left'], [160, 'right', 'right'], [200, 'left', 'right'], [340, 'right', 'left'],
+    ])('puts names and value labels at rotation %d', (rotationY, names, values) => {
+      for (const chartType of ['line', 'surface']) {
+        const { labels } = view(rotationY, { chartType } as Partial<ChartModel>);
+        expect(labels.get('S1')!.align).toBe(names);
+        // `left` text stands at the right of its axis.
+        expect(labels.get('0')!.align).toBe(values === 'left' ? 'right' : 'left');
+      }
+    });
+
+    it('puts the names below a flat series axis', () => {
+      const { segments, labels } = view(60);
+      const axis = longest(segments, '#800080');
+      expect(labels.get('S1')).toMatchObject({ align: 'center', baseline: 'alphabetic' });
+      expect(labels.get('S1')!.y).toBeGreaterThan(Math.min(axis.from[1], axis.to[1]));
+    });
+
+    it('leaves out names that would run into each other', () => {
+      const series = Array.from({ length: 4 }, (_, index) => ({ name: `S${index + 1}`, values: [2, 5, 8], color: '4472C4' }));
+      const small = (threeD: object) => view(20, { series, threeD: { ...VIEW, depthPercent: 20, seriesAxis, ...threeD } } as Partial<ChartModel>).labels;
+      expect(['S1', 'S2', 'S3', 'S4'].filter(name => small({}).has(name)).length).toBeLessThan(4);
+      expect(small({ seriesAxis: { ...seriesAxis, tickLabelSkip: 1 } }).has('S2')).toBe(true);
+    });
+
+    it('moves the series axis to the opposite top edge for reversed categories', () => {
+      const { segments, labels } = view(20, { catAxisOrientation: 'maxMin' });
+      expect(labels.get('S1')!.x).toBeLessThan(200);
+      expect(labels.get('S1')!.y).toBeLessThan(Math.min(...segments
+        .filter(({ color }) => color === '#00AA00').flatMap(({ from, to }) => [from[1], to[1]])));
+    });
+  });
+
+  it('puts the value axis of bars at the first category', () => {
+    const y = (catAxisOrientation: string) => draw({
+      chartType: 'clusteredBarH', threeD: VIEW, catAxisOrientation,
+    } as Partial<ChartModel>).labels.get('4')!.y;
+    expect(y('minMax')).toBeGreaterThan(200);
+    expect(y('maxMin')).toBeLessThan(80);
+  });
+
+  it('makes the box of stacked areas as high as their steps between categories', () => {
+    // Excel PDF of 4 categories: 0.45 of the width of the box, 0.59 for stacked lines.
+    const height = (chartType: string, catAxisCrossBetween: string) => {
+      const { segments } = draw({ chartType, catAxisCrossBetween, threeD: VIEW } as Partial<ChartModel>);
+      const value = longest(segments, '#FF0000');
+      const category = longest(segments, '#00AA00');
+      return Math.abs(value.to[1] - value.from[1]) / Math.abs(category.to[0] - category.from[0]);
+    };
+    expect(height('stackedArea', 'midCat') / height('stackedLine', 'between')).toBeLessThan(0.75);
+  });
+
   it('centres axis titles on the projected axis', () => {
     // Excel PDF: a category title below the middle of the axis.
     const start = { x: 70, y: 210 };
