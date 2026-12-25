@@ -27504,6 +27504,41 @@ mod footnote_tests {
         );
     }
 
+    /// §17.3.1.12: a numbering level without `w:ind` gives its paragraphs no
+    /// indent, whatever its depth, and leaves that of the paragraph style.
+    #[test]
+    fn numbering_level_without_ind_adds_no_indent() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{ns}">
+              <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Clause"><w:name w:val="Clause"/><w:pPr><w:ind w:left="400" w:hanging="200"/></w:pPr></w:style>
+            </w:styles>"#,
+            ns = W_NS
+        );
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{ns}">
+              <w:abstractNum w:abstractNumId="21"><w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%3."/><w:pPr><w:jc w:val="left"/></w:pPr></w:lvl></w:abstractNum>
+              <w:num w:numId="4"><w:abstractNumId w:val="21"/></w:num>
+            </w:numbering>"#,
+            ns = W_NS
+        );
+        let numbered = |style: &str| {
+            let para = first_para_with(
+                &format!(
+                    r#"<w:p><w:pPr>{style}<w:numPr><w:ilvl w:val="2"/><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#
+                ),
+                &styles,
+                &numbering,
+            );
+            (para.indent_left, para.indent_first)
+        };
+        assert_eq!(numbered(""), (0.0, 0.0));
+        assert_eq!(
+            numbered(r#"<w:pStyle w:val="Clause"/>"#),
+            (20.0, -10.0)
+        );
+    }
+
     /// ECMA-376 §17.3.1.12 — a numbering level's first-line indent keeps its SIGN:
     /// `w:firstLine` is a POSITIVE (additional) first-line indent, `w:hanging` a
     /// NEGATIVE one. A level authored with `w:firstLine` must yield a positive
