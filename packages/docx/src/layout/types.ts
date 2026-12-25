@@ -1853,6 +1853,8 @@ export interface FloatingTablePositionInput {
   readonly yPt: number;
   readonly xAlign?: string;
   readonly yAlign?: string;
+  /** WORD_POSITIONED_TABLE_MARGIN_HANG, added to the resolved left edge. */
+  readonly hangPt?: number;
 }
 
 export interface TableCellLayoutInput {
