@@ -102,7 +102,7 @@ import {
 import {
   rasterTargetOptions, type PlannedRasterOptions,
   isUnsupportedBlipEffectError, type BlipHostOrientation, pixelTransform, tiledEffectExtent,
-  imagePlanKey, plannedRasterOptions, paintTiledBackground, shapeFillKey,
+  imagePlanKey, plannedRasterOptions, paintTiledBackground, tileNaturalSize, shapeFillKey,
   shapeImageFillModeIsPaintable,
 } from './render/image-fill.js';
 import { resolveShapeFill, buildCustomPath, applyStroke } from './render/stroke.js';
@@ -519,7 +519,7 @@ async function prepareBackground(
       return { paint: paintBase };
     };
     let bitmap: Awaited<ReturnType<typeof getCachedDuotoneBitmapByPath>>;
-    let sourceInspection: Awaited<ReturnType<typeof inspectCachedRasterSource>> | undefined;
+    let naturalSize: Awaited<ReturnType<typeof tileNaturalSize>>;
     try {
       // Size the metafile raster from the fill box (canvasW/H are CSS px;
       // scale is px-per-EMU, so px/scale = EMU, /PT_TO_EMU = pt).
@@ -529,9 +529,7 @@ async function prepareBackground(
       const planned = imagePlan && !pixelTransform(fill)
         ? plannedRasterOptions(imagePlan, imagePlanKey(fill.imagePath, pixelTransform(fill)))
         : undefined;
-      sourceInspection = fill.tile
-        ? await inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage)
-        : undefined;
+      naturalSize = fill.tile ? await tileNaturalSize(fill, fetchImage) : undefined;
       bitmap = await getCachedDuotoneBitmapByPath(
         fill.imagePath,
         fill.mimeType,
@@ -590,7 +588,7 @@ async function prepareBackground(
                 canvasH,
                 scale,
                 fill.srcRect,
-                sourceInspection?.dimensions ?? undefined,
+                naturalSize,
               );
             } else {
               // §20.1.8.56 stretch into the destination rect from the §20.1.8.30
@@ -2176,8 +2174,7 @@ async function renderSlideLeased(
         const target = vector ? rawTarget : planned;
         try {
           const intrinsicSize = preserveNaturalSize
-            ? (await inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage))
-                .dimensions ?? undefined
+            ? await tileNaturalSize(fill, fetchImage)
             : undefined;
           // A pixel transform (ordered chain or lone duotone) on an SVG-only
           // fill rasterizes through the host decoder first; never omitted.

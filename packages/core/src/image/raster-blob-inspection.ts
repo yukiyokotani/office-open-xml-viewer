@@ -5,6 +5,7 @@ import {
   sniffRasterDimensions,
   type RasterDimensions,
 } from './raster-dimensions.js';
+import { metafileSize } from './metafile.js';
 import { isTiff } from './tiff-contract.js';
 import {
   bmpResolution,
@@ -25,6 +26,8 @@ export interface RasterBlobInspection {
   readonly dimensions: RasterDimensions | null;
   /** Physical resolution declared in the header prefix, when present. */
   readonly resolution?: RasterResolution | null;
+  /** The picture size a metafile states in place of a pixel grid. */
+  readonly metafileSize?: ReturnType<typeof metafileSize>;
 }
 
 /** MIME types whose browser decoder accepts a bounded two-axis resize request.
@@ -287,6 +290,7 @@ export async function inspectRasterBlob(
   );
   const format = rasterFormat(head);
   if (!format) return { format: null, dimensions: null };
+  if (format === 'emf' || format === 'wmf') return { format, dimensions: null, metafileSize: metafileSize(head) };
   const dimensions = sniffRasterDimensions(head);
   // A prefix SOF is insufficient: Chrome also honors EXIF APP1 metadata that
   // follows SOF. Scan every JPEG to the first scan boundary so retained-surface

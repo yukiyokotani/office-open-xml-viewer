@@ -302,6 +302,58 @@ describe('PPTX ordinary-shape image fills', () => {
     expect(state.globalAlpha).toBe(1);
   });
 
+  // ST_Percentage admits these; one of them must not cost the slide.
+  it.each([
+    ['zero scale', { sx: 0, sy: 0 }, undefined, true],
+    ['negative scale', { sx: -1, sy: -0.5 }, undefined, true],
+    ['source rectangle without width', { sx: 1, sy: 1 }, { l: 0.5, t: 0, r: 0.5, b: 0 }, false],
+  ])('does not throw for a tile without extent: %s', (_label, tile, srcRect, painted) => {
+    const allocations: number[][] = [];
+    vi.stubGlobal('OffscreenCanvas', class {
+      constructor(width: number, height: number) { allocations.push([width, height]); }
+      getContext() { return recordingCanvas().ctx; }
+    });
+    const { ctx } = recordingCanvas();
+    ctx.createPattern = () => ({ setTransform() {} }) as unknown as CanvasPattern;
+    expect(paintPreparedShapeImageFill(ctx, {
+      fillType: 'image', imagePath: 'ppt/media/tile.png', mimeType: 'image/png', dpi: 96, srcRect, tile,
+    }, { image: mocks.image }, { x: 0, y: 0, w: 100, h: 100 }, 1 / 9525)).toBe(painted);
+    expect(allocations).toEqual(painted ? [[2, 1]] : []);
+    vi.unstubAllGlobals();
+  });
+
+  it('repeats a metafile at the frame it states, whatever the fill DPI', async () => {
+    // ENHMETAHEADER ([MS-EMF] 2.2.9) with a 6.35 x 12.7 mm (18 x 36 pt) rclFrame.
+    const emf = new Uint8Array(108);
+    const view = new DataView(emf.buffer);
+    view.setUint32(0, 1, true);
+    view.setUint32(4, 108, true);
+    view.setInt32(32, 635, true);
+    view.setInt32(36, 1270, true);
+    view.setUint32(40, 0x464d4520, true);
+    const allocations: number[][] = [];
+    vi.stubGlobal('OffscreenCanvas', class {
+      constructor(width: number, height: number) { allocations.push([width, height]); }
+      getContext() { return recordingCanvas().ctx; }
+    });
+    const { canvas, state } = recordingCanvas();
+    state.createPattern = () => ({ setTransform() {} });
+    // The decoded raster has the size of the shape, not of the picture.
+    mocks.decode.mockResolvedValue({ width: 400, height: 400, close() {} });
+    const fill = {
+      fillType: 'image', imagePath: 'ppt/media/tile.emf', mimeType: 'image/x-emf', dpi: 300,
+      tile: { algn: 'tl', tx: 0, ty: 0, sx: 1, sy: 1, flip: 'none' },
+    };
+    await renderSlide(canvas, {
+      index: 0, slideNumber: 1, background: null, elements: [{ ...shape('ppt/media/tile.emf'), fill }],
+    } as unknown as Slide, 9_144_000, 6_858_000, {
+      width: 960, dpr: 1,
+      fetchImage: vi.fn(async () => new Blob([emf as BlobPart], { type: 'image/x-emf' })),
+    });
+    expect(allocations).toEqual([[24, 48]]);
+    vi.unstubAllGlobals();
+  });
+
   it('preserves in-budget tile sampling and bounds only oversized repeating cells', () => {
     const allocations: Array<[number, number]> = [];
     const patternScales: number[][] = [];

@@ -4,6 +4,7 @@ import {
   type FontSubstituteScript, type MathRenderer, type SvgImageSource, type HyperlinkTarget,
 } from '@silurus/ooxml-core';
 import type { MediaElement, TableElement, TableRowHeightRule, ChartElement } from '../types';
+import type { TileNaturalSize } from './image-fill.js';
 import type { PowerPointFaceMetricsCache } from '../powerpoint-line-metrics.js';
 
 /** Table cell text-column policy (RenderContext.tableCellTextColumns). */
@@ -213,7 +214,7 @@ export interface FontOwners {
 
 export interface PreparedShapeFill {
   image: SvgImageSource;
-  intrinsicSize?: Readonly<{ width: number; height: number }>;
+  intrinsicSize?: TileNaturalSize;
 }
 
 // The lazy image-byte source closure (one stable identity per Presentation, so

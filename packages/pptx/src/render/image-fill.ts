@@ -5,6 +5,7 @@ import {
   imageEffectError, imageEffectOutsetPeriods, imageEffectFrame, stretchedSourceFrame,
   duotoneCacheKey, type BlipPixelEffects, drawImageCropped, sourceRasterTargetSize,
   OoxmlDecodedImageLimitError, MAX_IMAGE_EFFECT_PASSES, MAX_IMAGE_EFFECT_PIXEL_WORK, OoxmlError,
+  inspectCachedRasterSource,
   type SvgImageSource, type DecodedImageTargetPlan,
 } from '@silurus/ooxml-core';
 import { emuToPx, type PreparedShapeFill } from './context.js';
@@ -149,6 +150,19 @@ export function tileSourceExtent(
   };
 }
 
+/** Native pixel extent of a tiled blip; `dpi` replaces the fill's. */
+export type TileNaturalSize = Readonly<{ width: number; height: number; dpi?: number }>;
+
+/** The size §20.1.8.58 repeats: a raster's pixel grid, or the frame a metafile
+ * states, which is physical, so the fill's DPI does not scale it. */
+export async function tileNaturalSize(
+  fill: Pick<ImageFill, 'imagePath' | 'mimeType'>, fetchImage: Parameters<typeof inspectCachedRasterSource>[2],
+): Promise<TileNaturalSize | undefined> {
+  const { dimensions, metafileSize } = await inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage);
+  if (dimensions || !metafileSize) return dimensions ?? undefined;
+  return { width: metafileSize.widthPt * 96 / 72, height: metafileSize.heightPt * 96 / 72, dpi: 96 };
+}
+
 /**
  * Paint a tiled blip background (ECMA-376 §20.1.8.58 CT_TileInfoProperties).
  *
@@ -172,7 +186,7 @@ export function paintTiledBackground(
   canvasH: number,
   scale: number,
   srcRect?: PictureElement['srcRect'],
-  intrinsicSize?: Readonly<{ width: number; height: number }>,
+  intrinsicSize?: TileNaturalSize,
   dpi = 96,
   coverage = { x: 0, y: 0, w: canvasW, h: canvasH },
 ): boolean {
@@ -183,7 +197,7 @@ export function paintTiledBackground(
   // transparent outset through drawImageCropped below.
   // Established shape compatibility defaults remain local to the PPTX shape
   // renderer; the shared model preserves absence for spec-first chart paint.
-  // Without raster header dimensions (SVG, metafile) the authored frame of an
+  // Without a natural size (SVG, metafile that states none) the authored frame of an
   // effect-grown grid, not the grown grid, is the native tile extent.
   const effectFrame = imageEffectFrame(bitmap);
   const source = tileSourceExtent(
@@ -192,12 +206,17 @@ export function paintTiledBackground(
     srcRect,
   );
   // A blip without an authored DPI uses the 96-DPI EMU-per-px basis.
-  const pixelToEmu = EMU_PER_PX * 96 / dpi;
-  const tileW = source.width * pixelToEmu * (tile.sx ?? 1) * scale;
-  const tileH = source.height * pixelToEmu * (tile.sy ?? 1) * scale;
-  if (![tileW, tileH].every(v => Number.isFinite(v) && v > 0)) {
+  const pixelToEmu = EMU_PER_PX * 96 / (intrinsicSize?.dpi ?? dpi);
+  // ST_Percentage admits a zero or negative sx/sy, which gives a tile no
+  // extent: the picture then repeats at its natural size. A source rectangle
+  // without extent has nothing to repeat.
+  const tileScale = (value: number | undefined | null) => value != null && value > 0 ? value : 1;
+  const tileW = source.width * pixelToEmu * tileScale(tile.sx) * scale;
+  const tileH = source.height * pixelToEmu * tileScale(tile.sy) * scale;
+  if (![tileW, tileH].every(Number.isFinite)) {
     throw new OoxmlError('unsupported-image-effect', 'Unrepresentable picture tile size');
   }
+  if (!(tileW > 0) || !(tileH > 0)) return false;
 
   const flipX = tile.flip === 'x' || tile.flip === 'xy';
   const flipY = tile.flip === 'y' || tile.flip === 'xy';
