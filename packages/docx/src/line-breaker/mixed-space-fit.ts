@@ -426,7 +426,7 @@ export function performMixedSpaceRequirement(
   const last = candidate.pieces.at(-1)!;
   const inside = last.text.replace(/ +$/u, '').slice(0, -1);
   return requirementOf(operationState, {
-    pieces: [...candidate.pieces.slice(0, -1), ...(inside.length > 0 ? [{ segment: last.segment, text: inside }] : [])],
+    pieces: [...candidate.pieces.slice(0, -1), { segment: last.segment, text: inside }],
     fitWidth: candidate.fitWidth - hangingPx,
   });
 }
