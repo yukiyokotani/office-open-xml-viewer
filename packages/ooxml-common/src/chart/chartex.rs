@@ -1448,6 +1448,17 @@ fn parse_chartex_impl(
             })
         })
     };
+    // The text properties of the chart do not reach the size of its title: it is
+    // that of the linked style and else 14 pt (corpus specimen xlsx-034).
+    let chart_text_style = extract_chart_space_text_style(root, resolver);
+    let chartex_title_font_size_hpt = chartex_title_font_size_hpt.or_else(|| {
+        chart_text_style.as_ref()?.font_size_hpt?;
+        let linked = chart_style_roles
+            .as_ref()
+            .and_then(|roles| roles.get("title"))
+            .and_then(|title| title.font_size_hpt);
+        chartex_title_present.then_some(linked.unwrap_or(1400))
+    });
     let chartex_data_point_style = chart_style_roles
         .as_ref()
         .and_then(|roles| roles.get("dataPoint"))
@@ -2297,7 +2308,7 @@ fn parse_chartex_impl(
         // of), so the flag never applies here.
         vary_colors: None,
         chart_text_boxes: None,
-        chart_text_style: extract_chart_space_text_style(root, resolver),
+        chart_text_style,
         chart_area_style: parse_direct_chart_effect_style(root, resolver),
         plot_area_style: root
             .descendants()

@@ -907,6 +907,8 @@ pub enum Fill {
         mime_type: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         svg_image_path: Option<String>,
+        /// The resolution that sizes a tile, stated by a reader
+        /// where it is not the picture's own; never `a:blipFill@dpi`.
         #[serde(skip_serializing_if = "Option::is_none")]
         dpi: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
