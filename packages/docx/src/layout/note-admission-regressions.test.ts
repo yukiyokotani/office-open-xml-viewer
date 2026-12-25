@@ -908,11 +908,11 @@ describe('reviewed note admission regressions', () => {
     }
     const layout = render(model);
     expectConserved(layout, { '7': 'tall-7;tail-7;', '8': 'tall-8;tail-8;', '9': 'tall-9;tail-9;' });
-    if (notice) {
-      const first = layout.pages[0]!.layers.notes.filter((node): node is NoteLayout => node.kind === 'note');
-      expect(first.filter(note => note.trailing)).toHaveLength(1);
-      expect(first.at(-1)?.trailing?.role).toBe('continuationNotice');
-    }
+    // The line fills its page, and every note is whole on a page of its own:
+    // none continues, so there is no continuation notice (§17.18.33).
+    const noteNodes = layout.pages.map(page => page.layers.notes.filter((node): node is NoteLayout => node.kind === 'note'));
+    expect(noteNodes.map(nodes => [...new Set(nodes.map(node => node.source.storyInstance))])).toEqual([[], ['7'], ['8'], ['9']]);
+    expect(noteNodes.flat().filter(note => note.trailing)).toHaveLength(0);
   });
 
   it('uses trial capacity for a five-paragraph note with continuation disabled', () => {
