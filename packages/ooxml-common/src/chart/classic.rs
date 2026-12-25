@@ -7,8 +7,12 @@ pub(super) fn parse_classic_impl(
     color_style_xml: Option<&str>,
     references: &mut dyn ChartReferenceResolver,
     image_resolver: &dyn ChartImageResolver,
+    omitted_switches: Option<bool>,
 ) -> Option<ChartModel> {
     let root = chart_root;
+    let switch = |node: Node, name: &str| bool_child(node, name).or(omitted_switches);
+    // Below version 14 an omitted switch is off.
+    let omitted_off = omitted_switches.filter(|on| !on);
     let plot_visible_only = child(root, "chart").and_then(|chart| bool_child(chart, "plotVisOnly"));
     let legacy_chart_style = child(root, "style")
         .and_then(|style| style.attribute("val"))
@@ -456,7 +460,7 @@ pub(super) fn parse_classic_impl(
                 minor_gridline_style: child(axis, "minorGridlines")
                     .and_then(|node| parse_direct_chart_effect_style(node, color_resolver)),
                 title,
-                hidden: axis_is_deleted(axis),
+                hidden: axis_is_deleted(axis, omitted_switches),
                 orientation: extract_axis_orientation(axis),
                 tick_label_pos: extract_axis_tick_label_pos(axis),
                 tick_label_skip: positive_u32("tickLblSkip"),
@@ -639,7 +643,7 @@ pub(super) fn parse_classic_impl(
             perspective_authored: Some(
                 view.is_some_and(|node| child(node, "perspective").is_some()),
             ),
-            right_angle_axes: view.and_then(|node| bool_child(node, "rAngAx")),
+            right_angle_axes: view.and_then(|node| switch(node, "rAngAx")),
             right_angle_axes_authored: Some(
                 view.is_some_and(|node| child(node, "rAngAx").is_some()),
             ),
@@ -976,8 +980,12 @@ pub(super) fn parse_classic_impl(
     });
     let secondary_ax_id = secondary_val_ax.as_ref().and_then(ax_id_of);
     let (val_min, val_max) = val_ax.map(extract_axis_min_max).unwrap_or((None, None));
-    let val_axis_hidden = val_ax.map(axis_is_deleted).unwrap_or(false);
-    let cat_axis_hidden = cat_ax.map(axis_is_deleted).unwrap_or(false);
+    let val_axis_hidden = val_ax
+        .map(|axis| axis_is_deleted(axis, omitted_switches))
+        .unwrap_or(false);
+    let cat_axis_hidden = cat_ax
+        .map(|axis| axis_is_deleted(axis, omitted_switches))
+        .unwrap_or(false);
 
     // Series
     let plot_area = root
@@ -1002,7 +1010,7 @@ pub(super) fn parse_classic_impl(
     if child(plot_area, "dTable").is_some_and(|table| !chart_data_table_paint_within_limit(table)) {
         return None;
     }
-    let data_table = extract_chart_data_table(plot_area, color_resolver);
+    let data_table = extract_chart_data_table(plot_area, color_resolver, omitted_switches);
 
     let classic_group_kind = |name: &str| -> Option<&'static str> {
         match name {
@@ -1234,8 +1242,7 @@ pub(super) fn parse_classic_impl(
                 bar_direction: child(*group, "barDir").and_then(|node| attr(&node, "val")),
                 scatter_style: child(*group, "scatterStyle").and_then(|node| attr(&node, "val")),
                 radar_style: child(*group, "radarStyle").and_then(|node| attr(&node, "val")),
-                vary_colors: child(*group, "varyColors")
-                    .map(|_| bool_child(*group, "varyColors").unwrap_or(true)),
+                vary_colors: switch(*group, "varyColors"),
                 gap_width,
                 overlap,
                 bubble_scale: child(*group, "bubbleScale")
@@ -1247,7 +1254,7 @@ pub(super) fn parse_classic_impl(
                 bubble_size_represents: child(*group, "sizeRepresents")
                     .and_then(|node| attr(&node, "val"))
                     .filter(|value| value == "area" || value == "w"),
-                show_negative_bubbles: bool_child(*group, "showNegBubbles"),
+                show_negative_bubbles: switch(*group, "showNegBubbles"),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -2035,11 +2042,11 @@ pub(super) fn parse_classic_impl(
             let chart_marker_default = group.and_then(|g| bool_child(g, "marker")).unwrap_or(false);
             // §21.2.2.194 states no default for an omitted element: Word,
             // PowerPoint and Excel draw a 2-D line or scatter series without
-            // `<c:smooth>` as a curve, except in files of Office 2007
-            // ([`super::Office2007Omissions`]).
+            // `<c:smooth>` as a curve, except in files below version 14, where
+            // one without `val` is straight, too ([`super::omitted_chart_switches`]).
             let chart_smooth_default = group.and_then(|owner| match owner.tag_name().name() {
-                "lineChart" => Some(bool_child(owner, "smooth").unwrap_or(true)),
-                "scatterChart" => Some(true),
+                "lineChart" => Some(switch(owner, "smooth").unwrap_or(true)),
+                "scatterChart" => Some(omitted_switches.unwrap_or(true)),
                 _ => None,
             });
             let marker_node = child(*ser, "marker");
@@ -2083,6 +2090,7 @@ pub(super) fn parse_classic_impl(
                     color_resolver,
                     &dlbl_range_cache,
                     allow_direct_label_paints,
+                    omitted_switches,
                 );
             let direct_labels_node = child(*ser, "dLbls");
             let group_defaults = group
@@ -2099,6 +2107,7 @@ pub(super) fn parse_classic_impl(
                 group_defaults,
                 direct_series_data_labels,
                 direct_labels_node,
+                omitted_switches,
             );
             let data_label_overrides = direct_data_label_overrides;
             let visible_error_bar_values = (plot_visible_only == Some(true)).then(|| {
@@ -2125,8 +2134,19 @@ pub(super) fn parse_classic_impl(
                 *ser,
                 visible_error_bar_values.as_deref().unwrap_or(&values),
                 color_resolver,
+                omitted_switches,
             );
-            let invert_if_negative = bool_child(*ser, "invertIfNegative");
+            let invert_if_negative = bool_child(*ser, "invertIfNegative").or_else(|| {
+                // Only bars and bubbles have the switch.
+                group
+                    .is_some_and(|owner| {
+                        matches!(
+                            owner.tag_name().name(),
+                            "barChart" | "bar3DChart" | "bubbleChart"
+                        )
+                    })
+                    .then_some(omitted_switches)?
+            });
             let mut automatic_negative_style = None;
             let inverted_format = ser
                 .descendants()
@@ -2149,10 +2169,36 @@ pub(super) fn parse_classic_impl(
                 Some(ChartStylePaint::Unresolved) => (None, None),
                 None => (None, None),
             };
+            // Without the extension Office fills an inverted bar white and gives
+            // it a black line of 0.75 pt, whether the series has a solid fill of
+            // its own or none (Excel PDFs). Other fills are not measured.
+            let shape = child(*ser, "spPr");
+            let plain_inversion = invert_if_negative == Some(true)
+                && inverted_format.is_none()
+                && group.is_some_and(|owner| owner.tag_name().name() == "barChart")
+                && !shape.is_some_and(|shape| {
+                    shape.children().any(|node| {
+                        matches!(
+                            node.tag_name().name(),
+                            "noFill" | "gradFill" | "pattFill" | "blipFill" | "grpFill"
+                        )
+                    })
+                });
+            let inverted_fill = inverted_fill.or_else(|| {
+                plain_inversion.then(|| ChartStyleFill::Solid {
+                    color: "FFFFFF".to_owned(),
+                })
+            });
             let (inverted_line_color, inverted_line_width_emu, inverted_line_no_fill) =
-                inverted_format
-                    .map(|format| extract_sp_pr_ln_style(format, color_resolver))
-                    .unwrap_or((None, None, false));
+                match inverted_format {
+                    Some(format) => extract_sp_pr_ln_style(format, color_resolver),
+                    None if plain_inversion
+                        && shape.is_none_or(|shape| child(shape, "ln").is_none()) =>
+                    {
+                        (Some("000000".to_owned()), Some(9_525), false)
+                    }
+                    None => (None, None, false),
+                };
             let inverted_line_authored = inverted_format.map(|_| {
                 inverted_shape
                     .and_then(|shape| child(shape, "ln"))
@@ -2173,7 +2219,7 @@ pub(super) fn parse_classic_impl(
                     && child(owner, "grouping")
                         .and_then(|node| node.attribute("val"))
                         .is_none_or(|grouping| grouping == "clustered")
-                    && bool_child(owner, "varyColors") == Some(false)
+                    && switch(owner, "varyColors") == Some(false)
             }) && series_count == 1;
             let implicit_outline_only_negative_series = color_resolver
                 .implicit_outline_only_negative_column_style()
@@ -2319,13 +2365,20 @@ pub(super) fn parse_classic_impl(
                 // `<c:ser><c:smooth>` (§21.2.2.194) — line/area spline flag.
                 // Shared with the xlsx parser via ooxml-common so both honor the
                 // CT_Boolean implied-true semantics.
-                smooth: extract_series_smooth(*ser).or(chart_smooth_default),
+                smooth: extract_series_smooth(*ser)
+                    .filter(|_| {
+                        omitted_off.is_none()
+                            || chart_smooth_default.is_none()
+                            || child(*ser, "smooth").is_some_and(|n| n.attribute("val").is_some())
+                    })
+                    .or(chart_smooth_default),
                 // `<c:ser><c:trendline>` (§21.2.2.211) — regression lines. Shared
                 // extractor; the line color resolves through the pptx theme.
                 trend_lines: extract_series_trendlines_with_paint_policy(
                     *ser,
                     color_resolver,
                     allow_direct_label_paints,
+                    omitted_switches,
                 ),
                 // §21.2.2.198 `<c:spPr><a:ln><a:noFill/>` — series connecting line
                 // explicitly off. Only serialized when set, so byte-stable for
@@ -2357,7 +2410,7 @@ pub(super) fn parse_classic_impl(
     // The title's `<a:defRPr cap="all">` is not applied: the model keeps the name
     // verbatim.
     if title.is_none() {
-        let deleted = chart_node.and_then(|c| bool_child(c, "autoTitleDeleted"));
+        let deleted = chart_node.and_then(|c| bool_child(c, "autoTitleDeleted").or(omitted_off));
         let shows_first_series_only = matches!(chart_type.as_str(), "pie" | "pie3D" | "ofPie");
         let only_name = match series.as_slice() {
             [only, more @ ..] if more.is_empty() || shows_first_series_only => {
@@ -2421,7 +2474,7 @@ pub(super) fn parse_classic_impl(
         color_resolver.default_chart_bg()
     };
     let chart_fill = chart_fill_style.fill;
-    let rounded_corners = extract_chart_space_rounded_corners(root);
+    let rounded_corners = extract_chart_space_rounded_corners(root).or(omitted_off);
 
     // <c:legend> + <c:legendPos val> — shared helper.
     let (show_legend, legend_pos) = extract_legend(root);
@@ -2700,7 +2753,7 @@ pub(super) fn parse_classic_impl(
             min,
             max,
             title: t,
-            hidden: axis_is_deleted(ax),
+            hidden: axis_is_deleted(ax, omitted_switches),
             format_code,
             format_divisors: None,
             format_locales: Vec::new(),
@@ -2838,7 +2891,7 @@ pub(super) fn parse_classic_impl(
         plot_area
             .descendants()
             .find(|n| n.is_element() && n.tag_name().name() == "bubbleChart")
-            .and_then(|group| bool_child(group, "showNegBubbles"))
+            .and_then(|group| switch(group, "showNegBubbles"))
     } else {
         None
     };
@@ -2990,12 +3043,13 @@ pub(super) fn parse_classic_impl(
     // `<c:date1904>` (ECMA-376 §21.2.2.38) — direct child of `<c:chartSpace>`
     // (`root`). Shared with the xlsx parser via ooxml-common so both honor the
     // CT_Boolean implied-true semantics.
-    let date1904 = extract_chart_date1904(root);
+    let date1904 = extract_chart_date1904(root)
+        && (omitted_off.is_none() || child(root, "date1904").is_some());
 
     // `<c:chart><c:dispBlanksAs>` (ECMA-376 §21.2.2.42) — null-cell plotting for
     // line/area. Shared with the xlsx parser via ooxml-common.
     let disp_blanks_as = extract_disp_blanks_as(root);
-    let show_data_labels_over_max = extract_show_data_labels_over_max(root);
+    let show_data_labels_over_max = extract_show_data_labels_over_max(root).or(omitted_off);
 
     // ── Chart text font faces (CH10) ────────────────────────────────────────
     // Tick-label faces (`<c:catAx|valAx><c:txPr>…<a:latin>`), data-label face
@@ -3158,9 +3212,10 @@ pub(super) fn parse_classic_impl(
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "legend")
         .and_then(extract_legend_manual_layout);
-    let (legend_overlay, legend_entries) = extract_legend_overrides(root, color_resolver);
+    let (legend_overlay, legend_entries) =
+        extract_legend_overrides(root, color_resolver, omitted_switches);
 
-    let title_overlay = title_node_opt.and_then(|title| bool_child(title, "overlay"));
+    let title_overlay = title_node_opt.and_then(|title| switch(title, "overlay"));
 
     // Chart-title `<c:title><c:layout><c:manualLayout>` (ECMA-376 §21.2.2.88).
     let title_manual_layout = title_node_opt
@@ -3179,13 +3234,13 @@ pub(super) fn parse_classic_impl(
             Some(
                 first_series
                     .and_then(|series| series.parent())
-                    .and_then(|group| bool_child(group, "varyColors"))
+                    .and_then(|group| switch(group, "varyColors"))
                     .unwrap_or(true),
             )
         } else if is_bar_family && series_count == 1 {
             let vary = first_series
                 .and_then(|series| series.parent())
-                .and_then(|g| bool_child(g, "varyColors"));
+                .and_then(|g| switch(g, "varyColors"));
             if vary == Some(true) {
                 Some(true)
             } else {

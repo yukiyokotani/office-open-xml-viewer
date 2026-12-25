@@ -324,8 +324,8 @@ pub(super) fn extract_dpt_explosion(dpt_node: Node) -> Option<u32> {
 /// PDF exports of our controls, in Word whether the chart has no embedded
 /// workbook, a 1900 or a 1904 one. The exports show the labels of date axes;
 /// data labels, value axes and category caches are inferred. The docx and pptx
-/// parsers correct the result for files of Office 2007
-/// ([`super::Office2007Omissions`]), the xlsx parser replaces it by the
+/// parsers read it as 1900 in files below version 14
+/// ([`super::omitted_chart_switches`]), the xlsx parser replaces it by the
 /// date system of the workbook.
 pub(super) fn extract_chart_date1904(chart_space_root: Node) -> bool {
     match child(chart_space_root, "date1904") {
@@ -389,13 +389,14 @@ pub(super) fn extract_series_trendlines(
         .filter_map(|trendline| child(trendline, "trendlineLbl"))
         .filter_map(|label| child(label, "spPr"));
     let allow_label_paints = label_paint_recipes_within_budget(label_shapes);
-    extract_series_trendlines_with_paint_policy(ser_node, resolver, allow_label_paints)
+    extract_series_trendlines_with_paint_policy(ser_node, resolver, allow_label_paints, None)
 }
 
 pub(super) fn extract_series_trendlines_with_paint_policy(
     ser_node: Node,
     resolver: &dyn ColorResolver,
     allow_label_paints: bool,
+    omitted_switches: Option<bool>,
 ) -> Option<Vec<ChartTrendline>> {
     let mut out = Vec::new();
     for tl in ser_node
@@ -502,8 +503,8 @@ pub(super) fn extract_series_trendlines_with_paint_policy(
             forward: f64_val("forward"),
             backward: f64_val("backward"),
             intercept: f64_val("intercept"),
-            disp_r_sqr: bool_child(tl, "dispRSqr"),
-            disp_eq: bool_child(tl, "dispEq"),
+            disp_r_sqr: bool_child(tl, "dispRSqr").or(omitted_switches),
+            disp_eq: bool_child(tl, "dispEq").or(omitted_switches),
             label_manual_layout,
             label_text,
             label_rich_runs,
@@ -566,7 +567,8 @@ pub(super) fn extract_disp_blanks_as(root: Node) -> Option<String> {
 /// `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). The element is a
 /// `CT_Boolean`, so a bare element implies true. Absence remains `None` to
 /// preserve the authored chart-level state. The renderer then shows the labels,
-/// as PowerPoint and Excel do; [`super::Office2007Omissions`] is the exception.
+/// as PowerPoint and Excel do, except in files below version 14
+/// ([`super::omitted_chart_switches`]).
 pub(super) fn extract_show_data_labels_over_max(root: Node) -> Option<bool> {
     root.descendants()
         .find(|node| node.is_element() && node.tag_name().name() == "chart")

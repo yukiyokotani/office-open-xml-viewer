@@ -516,6 +516,7 @@ pub(super) fn extract_legend(root: Node) -> (bool, Option<String>) {
 pub(super) fn extract_legend_overrides(
     root: Node,
     resolver: &dyn ColorResolver,
+    omitted_switches: Option<bool>,
 ) -> (Option<bool>, Option<Vec<ChartLegendEntryOverride>>) {
     let Some(legend) = root
         .descendants()
@@ -523,7 +524,7 @@ pub(super) fn extract_legend_overrides(
     else {
         return (None, None);
     };
-    let overlay = bool_child(legend, "overlay");
+    let overlay = bool_child(legend, "overlay").or(omitted_switches);
     let entries = legend
         .children()
         .filter(|node| node.is_element() && node.tag_name().name() == "legendEntry")

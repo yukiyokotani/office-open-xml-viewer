@@ -8641,12 +8641,7 @@ fn load_chart_map(
             &related_parts.image_relationships,
             &theme.chart_images,
         );
-        let mut omissions = ooxml_common::chart::Office2007Omissions::default();
         let user_shapes_xml = parse_guarded(&xml).ok().and_then(|chart_doc| {
-            omissions = ooxml_common::chart::Office2007Omissions::load(
-                |part| read_zip_string(zip, part).ok(),
-                &chart_doc,
-            );
             ooxml_common::chart::load_chart_user_shapes_xml(
                 |part| read_zip_string(zip, part).ok(),
                 &path,
@@ -8668,8 +8663,10 @@ fn load_chart_map(
             // ChartMap is a parse-time lookup, not a model retained by the
             // returned document. Each emitted DocRun clone is charged below.
             None,
+            Some(ooxml_common::chart::omitted_chart_switches(|part| {
+                read_zip_string(zip, part).ok()
+            })),
         ) {
-            omissions.apply(&mut chart);
             if let (Some(user_shapes_xml), Ok(chart_doc)) =
                 (user_shapes_xml.as_deref(), parse_guarded(&xml))
             {
@@ -19426,6 +19423,7 @@ fn parse_docx_chart_with_style_parts_and_images(
         &mut false,
         None,
         None,
+        None,
     )
 }
 
@@ -19439,6 +19437,7 @@ fn parse_docx_chart_with_provenance(
     exact_chartex_root: &mut bool,
     limit_reporter: Option<&ooxml_common::package_session::PackageLimitReporter>,
     retention_key: Option<ooxml_common::chart::ChartRetentionKey<'_>>,
+    omitted_switches: Option<bool>,
 ) -> Option<ooxml_common::chart::ChartModel> {
     let doc = parse_guarded(chart_xml).ok()?;
     let root = doc.root_element();
@@ -19469,13 +19468,16 @@ fn parse_docx_chart_with_provenance(
     } else {
         let mut chart = ooxml_common::chart::parse_chart_part(
             root,
-            &ooxml_common::chart::ChartParseContext::new(
-                &resolver,
-                style_xml,
-                color_style_xml,
-                Some(image_resolver),
-                None,
-            ),
+            &ooxml_common::chart::ChartParseContext {
+                omitted_switches,
+                ..ooxml_common::chart::ChartParseContext::new(
+                    &resolver,
+                    style_xml,
+                    color_style_xml,
+                    Some(image_resolver),
+                    None,
+                )
+            },
         )?;
         apply_word_classic_chart_space_frame(&mut chart);
         Some(chart)

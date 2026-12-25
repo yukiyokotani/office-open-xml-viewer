@@ -21,7 +21,8 @@ mod tests {
             r#"<c:plotArea xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:dTable><c:txPr><a:p><a:pPr><a:defRPr/></a:pPr></a:p></c:txPr></c:dTable></c:plotArea>"#
         );
         let table_document = root_of(&table_xml);
-        let table = extract_chart_data_table(table_document.root_element(), &StubResolver).unwrap();
+        let table =
+            extract_chart_data_table(table_document.root_element(), &StubResolver, None).unwrap();
         assert_eq!((table.font_bold, table.font_italic), (None, None));
 
         let units_xml = format!(
@@ -48,7 +49,7 @@ mod tests {
             r#"<c:chart xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:legend><c:legendEntry><c:idx val="0"/><c:txPr><a:p><a:pPr><a:defRPr/></a:pPr></a:p></c:txPr></c:legendEntry></c:legend></c:chart>"#
         );
         let legend_document = root_of(&legend_xml);
-        let entry = extract_legend_overrides(legend_document.root_element(), &StubResolver)
+        let entry = extract_legend_overrides(legend_document.root_element(), &StubResolver, None)
             .1
             .unwrap()
             .remove(0);
@@ -1028,7 +1029,12 @@ mod tests {
             </c:errBars></c:ser>"#,
         );
         let error_doc = root_of(&error_xml);
-        let bars = parse_error_bars(error_doc.root_element(), &[Some(1.0)], &FixtureResolver);
+        let bars = parse_error_bars(
+            error_doc.root_element(),
+            &[Some(1.0)],
+            &FixtureResolver,
+            None,
+        );
         assert_eq!(bars[0].hidden, Some(true));
         assert_eq!(bars[0].dash.as_deref(), Some("dashDot"));
 

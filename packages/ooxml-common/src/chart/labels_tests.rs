@@ -65,7 +65,8 @@ mod tests {
             </c:legend>
         </c:chart>"#;
         let document = root_of(xml);
-        let (overlay, entries) = extract_legend_overrides(document.root_element(), &StubResolver);
+        let (overlay, entries) =
+            extract_legend_overrides(document.root_element(), &StubResolver, None);
         assert_eq!(overlay, Some(true));
         assert_eq!(
             entries,
@@ -95,7 +96,7 @@ mod tests {
             r#"<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:legend><c:overlay val="0"/></c:legend></c:chart>"#,
         );
         assert_eq!(
-            extract_legend_overrides(explicit_false.root_element(), &StubResolver).0,
+            extract_legend_overrides(explicit_false.root_element(), &StubResolver, None).0,
             Some(false)
         );
     }

@@ -3572,14 +3572,9 @@ fn parse_graphic_frame(
                                 )
                             })
                     } else {
-                        let mut omissions = ooxml_common::chart::Office2007Omissions::default();
                         let user_shapes_xml = crate::parse_preflighted_pptx_xml(&chart_xml)
                             .ok()
                             .and_then(|chart_doc| {
-                                omissions = ooxml_common::chart::Office2007Omissions::load(
-                                    |part| read_zip_str(zip, part).ok(),
-                                    &chart_doc,
-                                );
                                 ooxml_common::chart::load_chart_user_shapes_xml(
                                     |part| read_zip_str(zip, part).ok(),
                                     &chart_path,
@@ -3594,11 +3589,10 @@ fn parse_graphic_frame(
                             theme,
                             format_scheme,
                             &image_resolver,
+                            Some(ooxml_common::chart::omitted_chart_switches(|part| {
+                                read_zip_str(zip, part).ok()
+                            })),
                         )
-                        .map(|mut element| {
-                            omissions.apply(&mut element.chart);
-                            element
-                        })
                     };
                     if let Some(mut chart) = chart_opt {
                         chart.id = own_cnv_pr(node).and_then(|cnv| attr(&cnv, "id"));

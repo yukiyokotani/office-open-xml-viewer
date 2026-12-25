@@ -1319,7 +1319,7 @@ mod tests {
             </c:ser>"#
         );
         let d = root_of(&xml);
-        let bars = parse_error_bars(d.root_element(), &[Some(1.0)], &FixtureResolver);
+        let bars = parse_error_bars(d.root_element(), &[Some(1.0)], &FixtureResolver, None);
         assert_eq!(bars.len(), 1);
         assert!(bars[0].no_end_cap, "bare <c:noEndCap/> ⇒ true");
     }
@@ -3357,4 +3357,74 @@ mod tests {
         assert!(!value_axes(&at_max).contains(&"secondary".to_string()));
         assert!(at_max.secondary_val_axis.is_none());
     }
+
+    /// A classic chart, its own `<c:chartSpace>` children before `<c:chart>`.
+    fn chart_with(space: &str, chart: &str, groups: &str, omitted: Option<bool>) -> ChartModel {
+        let axes = r#"<c:catAx><c:axId val="1"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:axPos val="l"/><c:majorGridlines/><c:crossAx val="1"/></c:valAx>"#;
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart">{space}<c:chart>{chart}<c:plotArea>{groups}{axes}</c:plotArea></c:chart></c:chartSpace>"#
+        );
+        parse_chart_part(
+            chart_space_of(&xml).root_element(),
+            &ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                omitted_switches: omitted,
+                ..Default::default()
+            },
+        )
+        .expect("chart parses")
+    }
+
+    fn ser(idx: usize, inner: &str) -> String {
+        format!(
+            r#"<c:ser><c:idx val="{idx}"/>{inner}<c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>"#
+        )
+    }
+
+    fn bars(inner: &str) -> String {
+        format!(
+            r#"<c:barChart><c:barDir val="col"/>{}<c:axId val="1"/><c:axId val="2"/></c:barChart>"#,
+            ser(0, inner)
+        )
+    }
+
+    #[test]
+    fn omitted_switches_follow_the_writer() {
+        let labels = "<c:dLbls/>";
+        let title =
+            "<c:title><c:tx><c:rich><a:p><a:r><a:t>T</a:t></a:r></a:p></c:rich></c:tx></c:title>";
+        let parse = |omitted| chart_with("", title, &bars(labels), omitted);
+        let (on, off) = (parse(Some(true)), parse(Some(false)));
+        assert_eq!((on.val_axis_hidden, off.val_axis_hidden), (true, false));
+        assert_eq!(
+            (on.title_overlay, off.title_overlay),
+            (Some(true), Some(false))
+        );
+        assert_eq!(on.series[0].invert_if_negative, Some(true));
+        assert_eq!(
+            on.series[0].inverted_fill,
+            Some(ChartStyleFill::Solid {
+                color: "FFFFFF".to_owned()
+            })
+        );
+        assert_eq!(on.series[0].inverted_line_width_emu, Some(9_525));
+        assert_eq!(off.series[0].inverted_fill, None);
+        assert_ne!(off.series[0].invert_if_negative, Some(true));
+        let shows = |chart: &ChartModel| {
+            chart.series[0]
+                .series_data_labels
+                .as_ref()
+                .is_some_and(|labels| labels.show_val)
+        };
+        assert_eq!((shows(&on), shows(&off)), (true, false));
+        assert_eq!((on.date1904, off.date1904), (true, false));
+        assert_eq!(off.show_data_labels_over_max, Some(false));
+
+        // One that is there counts, whatever the writer.
+        let stated = r#"<c:invertIfNegative/><c:dLbls><c:showVal/></c:dLbls>"#;
+        let stated = chart_with("<c:date1904/>", title, &bars(stated), Some(false));
+        assert_eq!(stated.series[0].invert_if_negative, Some(true));
+        assert!(shows(&stated) && stated.date1904);
+    }
+
 }
