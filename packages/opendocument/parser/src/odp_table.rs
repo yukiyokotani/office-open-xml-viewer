@@ -696,7 +696,11 @@ fn build_cell<'a>(
     let mut body = if covered {
         None
     } else {
-        text::text_body(cell, &env, media, &graphic)?
+        match text::text_body(cell, &env, media, &graphic)? {
+            // The empty line keeps the height of its row.
+            None => Some(text::empty_body(cell, &env, media, &graphic)?),
+            body => body,
+        }
     };
     if let Some(body) = &mut body {
         if let Some(anchor) = cell_props.get(NS_STYLE, "vertical-align") {

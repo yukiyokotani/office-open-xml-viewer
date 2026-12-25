@@ -2428,6 +2428,26 @@ mod tests {
         assert_eq!(heights, [0, 0, 0]);
     }
 
+    /// LibreOffice gives an empty cell one empty line of the cell's size,
+    /// which the row keeps.
+    #[test]
+    fn an_empty_cell_holds_an_empty_line() {
+        let automatic = r#"<style:style style:name="ce" style:family="table-cell"><style:text-properties fo:font-size="30pt"/></style:style>"#;
+        let cell = r#"<table:table-cell table:style-name="ce"/>"#;
+        let body = format!(
+            r#"<draw:frame svg:width="10cm" svg:height="5cm"><table:table><table:table-column/><table:table-row>{cell}</table:table-row></table:table></draw:frame>"#
+        );
+        let deck = deck("", "", automatic, &page(&body)).unwrap();
+        let slide0 = model(&deck, 0);
+        let SlideElement::Table(table) = &slide0.elements[0] else {
+            panic!();
+        };
+        let line = table.rows[0].cells[0].text_body.as_ref().unwrap();
+        assert_eq!(line.paragraphs.len(), 1);
+        assert!(line.paragraphs[0].runs.is_empty());
+        assert_eq!(line.paragraphs[0].def_font_size, Some(30.0));
+    }
+
     /// `drawooo:display="none"` on an object or a group, on the slide and on
     /// its master page.
     #[test]
