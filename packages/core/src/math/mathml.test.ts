@@ -328,7 +328,7 @@ describe('mathToMathML', () => {
       .toContain('<mtd><mphantom><mi>a</mi><mo>+</mo><mi>b</mi></mphantom><mo>+</mo>');
     // The equation's own look is one group around it.
     expect(split(lines([{ kind: 'group', items: [first, italic('+d', { __break: 0 })], __color: 'FF0000' }]))).toHaveLength(2);
-    // Word ignores a break before anything else; text lines hold one line.
+    // Office ignores a break before anything else; text lines hold one line.
     expect(lines([first, italic('d', { __break: 0 })])).not.toContain('mtable');
     expect(lines([first, italic('+d', { __break: 0 })], false)).not.toContain('mtable');
   });
