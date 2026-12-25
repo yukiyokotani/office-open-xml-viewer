@@ -888,6 +888,9 @@ impl Reader<'_> {
         if flag("three-dimensional") {
             model.three_d = Some(ChartThreeD {
                 view_3d_present: Some(true),
+                // `chart:deep`: the series stand one behind another.
+                bar_grouping: (primary == "bar" && grouping == "clustered" && flag("deep"))
+                    .then(|| "standard".into()),
                 ..ChartThreeD::default()
             });
         }
@@ -2405,6 +2408,31 @@ mod tests {
         assert_eq!(model.chart_bg, None);
         assert_eq!(model.chart_border_color, None);
         assert_eq!(model.title_font_bold, Some(true));
+    }
+
+    /// `chart:deep`: LibreOffice draws the bars of the series behind each
+    /// other; stacked bars and flat charts have no such place.
+    #[test]
+    fn a_deep_bar_chart_places_its_series_behind_each_other() {
+        let read = |class: &str, properties: &str| {
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties {properties}/></style:style>"##
+            );
+            let class = format!(r##"chart:class="chart:{class}""##);
+            plotted(&class, r##"chart:style-name="P""##, SALES, &styles)
+                .three_d
+                .map(|view| view.bar_grouping)
+        };
+        let deep = r##"chart:three-dimensional="true" chart:deep="true""##;
+        assert_eq!(read("bar", deep), Some(Some("standard".into())));
+        assert_eq!(read("area", deep), Some(None));
+        assert_eq!(
+            read("bar", r##"chart:three-dimensional="true""##),
+            Some(None)
+        );
+        let stacked = format!(r##"{deep} chart:stacked="true""##);
+        assert_eq!(read("bar", &stacked), Some(None));
+        assert_eq!(read("bar", r##"chart:deep="true""##), None);
     }
 
     #[test]
