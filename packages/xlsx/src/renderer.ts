@@ -864,6 +864,10 @@ function renderQuadrant(
     if (!cell) continue;
     const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
     if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
+    if (cf.hideValue) {
+      paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH, cellHorizontalAlignment(cell, xf, unfitted));
+      continue;
+    }
 
     const fontForDraw = layeredCellFont(font, cf, styleFormat);
     ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
@@ -1294,6 +1298,11 @@ function renderQuadrant(
       if (!cell) continue;
       const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
       if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
+      if (cf.hideValue) {
+        const alignH = cellHorizontalAlignment(cell, xf, unfitted);
+        textTasks.push(() => paintCellIcon(ctx, cf.iconSet, cx, cy, cellW, cellH, alignH));
+        continue;
+      }
 
       textTasks.push(() => {
       // CF is the top layer: a matched rule's toggle, on or off, overrides
@@ -1674,6 +1683,10 @@ function renderQuadrant(
         if (cellVertAlign) {
           ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, paintText);
         }
+        const lineFeeds = breaksLines && paintText.includes('\n');
+        const { baseline, textY } = singleLineVerticalAnchor(cellGeom);
+        ctx.textBaseline = lineFeeds ? 'top' : baseline;
+        const vaYShift = scriptShiftPx(ctx, cellVertAlign, vMetricPx(font.size, cs));
 
         // Measure once for both underline and strike
         let overlayMetrics: TextMetrics | null = null;
@@ -1683,10 +1696,6 @@ function renderQuadrant(
             : Math.min(measureOverlay().width, drawW - indent.right - leftPad - paddingX);
           return {
             x: alignH === 'right' ? cx + textCellW - paddingX - tW
-        const lineFeeds = breaksLines && paintText.includes('\n');
-        const { baseline, textY } = singleLineVerticalAnchor(cellGeom);
-        ctx.textBaseline = lineFeeds ? 'top' : baseline;
-        const vaYShift = scriptShiftPx(ctx, cellVertAlign, vMetricPx(font.size, cs));
               : alignH === 'center' ? cx + cellW / 2 - tW / 2
               : cx + leftPad,
             width: tW,

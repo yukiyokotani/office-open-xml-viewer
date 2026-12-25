@@ -34,9 +34,11 @@ export function cellIconPad(icon: CfResult['iconSet'], cellW: number, cellH: num
   return icon ? Math.max(8, Math.round(Math.min(cellW, cellH) * 0.55)) + 4 : 0;
 }
 
-/** Paints the icon of a cell inside the cell's rectangle. */
+/** Paints the icon of a cell inside the cell's rectangle: at the left, or where
+ *  `align` puts the content of a cell that shows the icon alone. */
 export function paintCellIcon(
   ctx: CanvasRenderingContext2D, icon: CfResult['iconSet'], x: number, y: number, cellW: number, cellH: number,
+  align = 'left',
 ): void {
   const size = cellIconPad(icon, cellW, cellH) - 4;
   if (!icon || size <= 0) return;
@@ -44,7 +46,9 @@ export function paintCellIcon(
   ctx.beginPath();
   ctx.rect(x, y, cellW, cellH);
   ctx.clip();
-  drawCfIcon(ctx, icon.name, icon.index, x + 2, y + (cellH - size) / 2, size);
+  const room = cellW - size - 4;
+  const left = align === 'right' ? room : align === 'center' ? room / 2 : 0;
+  drawCfIcon(ctx, icon.name, icon.index, x + 2 + left, y + (cellH - size) / 2, size);
   ctx.restore();
 }
 

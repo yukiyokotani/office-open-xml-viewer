@@ -783,6 +783,7 @@ fn cf_rule_with(
                 }),
                 priority,
                 gradient: node.attribute((NS_CALCEXT, "gradient")) != Some("false"),
+                hide_value: node.attribute((NS_CALCEXT, "show-value")) == Some("false"),
                 active_formula: None,
                 ext_threshold_formula: false,
                 stop_if_true: false,
@@ -803,6 +804,7 @@ fn cf_rule_with(
                 reverse: false,
                 priority,
                 custom_icons: None,
+                hide_value: node.attribute((NS_CALCEXT, "show-value")) == Some("false"),
                 active_formula: None,
                 stop_if_true: false,
             })

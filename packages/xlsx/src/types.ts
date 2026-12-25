@@ -971,16 +971,17 @@ export interface ConditionalFormat {
  * rules (#1547). `extThresholdFormula` marks an effective linked x14
  * threshold that cannot be admitted. Ambiguous extension IDs use an `other`
  * marker. Its provenance uses fixed bits expression=1, cellIs=2, activity=4,
- * threshold=8; unknown bits have no meaning.
+ * threshold=8; unknown bits have no meaning. `hideValue` is `showValue="0"`:
+ * the cell shows the bar or the icon alone.
  */
 export type CfRule =
   | { type: 'cellIs'; operator: string; formulas: string[]; dxfId: number | null; priority: number; stopIfTrue?: boolean }
   | { type: 'expression'; formula: string; dxfId: number | null; priority: number; stopIfTrue: boolean }
   | { type: 'colorScale'; stops: CfStop[]; priority: number; activeFormula?: string; stopIfTrue?: boolean }
-  | { type: 'dataBar'; color: string; min: CfValue; max: CfValue; priority: number; gradient: boolean; activeFormula?: string; extThresholdFormula?: boolean; stopIfTrue?: boolean }
+  | { type: 'dataBar'; color: string; min: CfValue; max: CfValue; priority: number; gradient: boolean; hideValue?: boolean; activeFormula?: string; extThresholdFormula?: boolean; stopIfTrue?: boolean }
   | { type: 'top10'; top: boolean; percent: boolean; rank: number; dxfId: number | null; priority: number; stopIfTrue?: boolean }
   | { type: 'aboveAverage'; aboveAverage: boolean; equalAverage?: boolean; stdDev?: number; dxfId: number | null; priority: number; stopIfTrue?: boolean }
-  | { type: 'iconSet'; iconSet: string; cfvos: CfValue[]; reverse: boolean; priority: number; customIcons?: CfIcon[]; activeFormula?: string; stopIfTrue?: boolean }
+  | { type: 'iconSet'; iconSet: string; cfvos: CfValue[]; reverse: boolean; priority: number; customIcons?: CfIcon[]; hideValue?: boolean; activeFormula?: string; stopIfTrue?: boolean }
   | { type: 'other'; kind: string; priority: number; unsupportedFormulaPhases?: number; stopIfTrue?: boolean };
 
 export interface CfIcon {

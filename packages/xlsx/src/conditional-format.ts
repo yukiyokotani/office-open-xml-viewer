@@ -93,6 +93,8 @@ export interface CfResult {
   numFmt?: { numFmtId: number; formatCode: string | null; sectionDivisors?: number[] };
   dataBar?: { color: string; ratio: number; gradient: boolean };
   iconSet?: { name: string; index: number };
+  /** A data bar or icon set of `showValue="0"` replaces the value. */
+  hideValue?: boolean;
   /** Per-edge borders from matched CF rules (merged on top of the cell's base
    *  border). Mostly used by `expression` rules whose dxf only sets borders,
    *  e.g. highlighting today's column in a Gantt chart. */
@@ -584,6 +586,7 @@ export function evaluateCf(
       const thresholds = entry.iconThresholds;
       if (!thresholds?.length) continue;
       matched = true;
+      result.hideValue ||= rule.hideValue;
       const n = thresholds.length;
       let iconIdx = 0;
       for (let i = 1; i < n; i++) {
@@ -617,6 +620,7 @@ export function evaluateCf(
       const barMax = entry.barMax;
       if (barMin == null || barMax == null) continue;
       matched = true;
+      result.hideValue ||= rule.hideValue;
       if (!result.dataBar) {
         const range = barMax - barMin;
         const ratio = range === 0 ? 0 : Math.max(0, Math.min(1, (numVal - barMin) / range));

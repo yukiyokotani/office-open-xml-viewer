@@ -80,6 +80,7 @@ impl RetainedBytes for CfRule {
                 gradient,
                 active_formula,
                 ext_threshold_formula,
+                hide_value,
                 stop_if_true,
             } => 0u64
                 .saturating_add(color.heap_bytes())
@@ -89,6 +90,7 @@ impl RetainedBytes for CfRule {
                 .saturating_add(gradient.heap_bytes())
                 .saturating_add(active_formula.heap_bytes())
                 .saturating_add(ext_threshold_formula.heap_bytes())
+                .saturating_add(hide_value.heap_bytes())
                 .saturating_add(stop_if_true.heap_bytes()),
             Self::Top10 {
                 top,
@@ -125,6 +127,7 @@ impl RetainedBytes for CfRule {
                 priority,
                 custom_icons,
                 active_formula,
+                hide_value,
                 stop_if_true,
             } => 0u64
                 .saturating_add(icon_set.heap_bytes())
@@ -133,6 +136,7 @@ impl RetainedBytes for CfRule {
                 .saturating_add(priority.heap_bytes())
                 .saturating_add(custom_icons.heap_bytes())
                 .saturating_add(active_formula.heap_bytes())
+                .saturating_add(hide_value.heap_bytes())
                 .saturating_add(stop_if_true.heap_bytes()),
             Self::Other {
                 kind,
