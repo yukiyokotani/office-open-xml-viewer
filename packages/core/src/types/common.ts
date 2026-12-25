@@ -394,7 +394,8 @@ export interface EquationRun {
   type: 'math';
   /** Parsed OMML node list. */
   nodes: MathNode[];
-  /** True for block (`m:oMathPara`) math, false for inline (`m:oMath`). */
+  /** True for an equation set as a display. In a presentation that is one with
+   *  nothing else on its line; beside text an `m:oMathPara` is set inline. */
   display: boolean;
   /** Paragraph default run size in pt, if declared; absent → renderer inherits. */
   fontSize?: number | null;
