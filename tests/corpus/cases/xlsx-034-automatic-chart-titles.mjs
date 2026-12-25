@@ -52,21 +52,20 @@ function exChart({ layout, titleXml }, i) {
   });
 }
 
-// ── Classic charts: six on the last sheet ───────────────────────────────────
-const CLASSIC = 'Classic charts';
+// ── Classic charts: ten on two sheets, so that no page break cuts one ───────
 const CLASSIC_COLS = [['A', MARGIN_COL], ...['B', 'C', 'D', 'E', 'F', 'G'].map((c) => [c, MODULE])];
 // Two charts per row, three modules wide and 11 rows high under a caption row.
 const ROWS_PER_CHART = 13;
 const FIRST_CHART_ROW = DATA + QUARTERS.length + 1;
 const LAST = DATA + QUARTERS.length - 1;
-const ref = (col) => `'${CLASSIC}'!$${col}$${DATA}:$${col}$${LAST}`;
+const ref = (name, col) => `'${name}'!$${col}$${DATA}:$${col}$${LAST}`;
 const FLAG0 = '<c:autoTitleDeleted val="0"/>';
 const EMPTY_TITLE = '<c:title><c:overlay val="0"/></c:title>';
 const BLANK_TITLE = '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>'
   + `<a:p><a:endParaRPr lang="${LANG.latin}"/></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`;
 const ONE = [SERIES_NAME];
 // `sized: false` leaves the size of the chart text, and so of its title, to Excel.
-const CLASSICS = [
+const COLUMNS = [
   { caption: 'Title without text, two series: "Chart Title"', head: EMPTY_TITLE + FLAG0, names: ONE.concat('Weeks') },
   { caption: 'Title without text, one series without a name', head: EMPTY_TITLE + FLAG0, names: [null] },
   { caption: 'Blank title, one named series', head: BLANK_TITLE + FLAG0, names: ONE },
@@ -74,38 +73,52 @@ const CLASSICS = [
   { caption: 'No title, flag 0, chart text of 8 pt', head: FLAG0, names: ONE },
   { caption: 'No title and no flag: no title', head: '', names: ONE, sized: false },
 ];
-const classicText = (tag, sz) => `<c:${tag}><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr${sz ? ` sz="${sz * 100}"` : ''}>`
-  + `<a:latin typeface="${FONT.latin}"/></a:defRPr></a:pPr><a:endParaRPr lang="${LANG.latin}"/></a:p></c:${tag}>`;
+const PIES_AND_STYLE = [
+  { caption: 'Pie of two series, no title, flag 0', head: FLAG0, names: ONE.concat('Weeks'), group: 'pie' },
+  { caption: 'Pie of two series, title without text', head: EMPTY_TITLE + FLAG0, names: ONE.concat('Weeks'), group: 'pie' },
+  { caption: 'Doughnut of two series, no title, flag 0', head: FLAG0, names: ONE.concat('Weeks'), group: 'doughnut' },
+  { caption: 'No title, flag 0, style: italic on cyan', head: FLAG0, names: ONE, sized: false, linkedStyle: true },
+];
+// Belongs to a title element, which the last chart does not have.
+const STYLE_TITLE = '<cs:title><cs:lnRef idx="0"/><cs:fillRef idx="0"/><cs:effectRef idx="0"/><cs:fontRef idx="minor"><a:schemeClr val="tx1"/></cs:fontRef>'
+  + `<cs:spPr>${fill(COLOR.accent)}</cs:spPr><cs:defRPr sz="1200" b="0" i="1"/></cs:title>`;
+const classicText = (tag, sz, color = '') => `<c:${tag}><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr${sz ? ` sz="${sz * 100}"` : ''}>`
+  + `${color}<a:latin typeface="${FONT.latin}"/></a:defRPr></a:pPr><a:endParaRPr lang="${LANG.latin}"/></a:p></c:${tag}>`;
 const pts = (list) => `<c:ptCount val="${list.length}"/>${list.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}`;
 const WEEKS = [13, 13, 13, 13];
 
-function classicChart({ head, names, sized = true }) {
+function classicChart(sheetName, { head, names, sized = true, group = 'bar' }) {
+  // Slices alternate, with a paper line between them.
+  const slices = QUARTERS.map((_, i) => `<c:dPt><c:idx val="${i}"/><c:bubble3D val="0"/>`
+    + `<c:spPr>${fill(i % 2 ? COLOR.accent : COLOR.ink)}${line(COLOR.paper, 12700)}</c:spPr></c:dPt>`).join('');
   const ser = names.map((name, i) => `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${name ? `<c:tx><c:v>${name}</c:v></c:tx>` : ''}`
-    + `<c:spPr>${fill(i ? COLOR.accent : COLOR.ink)}</c:spPr><c:invertIfNegative val="0"/>`
-    + `<c:cat><c:strRef><c:f>${ref('B')}</c:f><c:strCache>${pts(QUARTERS.map(([k]) => k))}</c:strCache></c:strRef></c:cat>`
-    + `<c:val><c:numRef><c:f>${ref(i ? 'D' : 'C')}</c:f><c:numCache><c:formatCode>General</c:formatCode>`
+    + `${group === 'bar' ? `<c:spPr>${fill(i ? COLOR.accent : COLOR.ink)}</c:spPr><c:invertIfNegative val="0"/>` : slices}`
+    + `<c:cat><c:strRef><c:f>${ref(sheetName, 'B')}</c:f><c:strCache>${pts(QUARTERS.map(([k]) => k))}</c:strCache></c:strRef></c:cat>`
+    + `<c:val><c:numRef><c:f>${ref(sheetName, i ? 'D' : 'C')}</c:f><c:numCache><c:formatCode>General</c:formatCode>`
     + `${pts(i ? WEEKS : QUARTERS.map(([, v]) => v))}</c:numCache></c:numRef></c:val></c:ser>`).join('');
   const axis = `<c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>`
-    + `<c:spPr>${line(COLOR.ink)}</c:spPr>${classicText('txPr', CAP)}`;
-  return XML_DECL + '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
-    + 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-    + `<c:roundedCorners val="0"/><c:chart>${head}<c:plotArea><c:layout/>`
-    + `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>${ser}`
+    + `<c:spPr>${line(COLOR.ink)}</c:spPr>${classicText('txPr', CAP, fill(COLOR.ink))}`;
+  const bars = `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>${ser}`
     + '<c:gapWidth val="50"/><c:axId val="10"/><c:axId val="100"/></c:barChart>'
     + `<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>${axis}`
     + '<c:crossAx val="100"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>'
     + '<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/><c:max val="100"/><c:min val="0"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>'
     + `<c:majorGridlines><c:spPr>${line(COLOR.ink, 3175)}</c:spPr></c:majorGridlines>${axis}`
-    + '<c:crossAx val="10"/><c:crosses val="autoZero"/><c:crossBetween val="between"/><c:majorUnit val="50"/></c:valAx>'
+    + '<c:crossAx val="10"/><c:crosses val="autoZero"/><c:crossBetween val="between"/><c:majorUnit val="50"/></c:valAx>';
+  const plot = group === 'bar' ? bars : `<c:${group}Chart><c:varyColors val="1"/>${ser}<c:firstSliceAng val="0"/>`
+    + `${group === 'doughnut' ? '<c:holeSize val="50"/>' : ''}</c:${group}Chart>`;
+  return XML_DECL + '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+    + 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+    + `<c:roundedCorners val="0"/><c:chart>${head}<c:plotArea><c:layout/>${plot}`
     + '</c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>'
     + `<c:spPr>${fill(COLOR.paper)}${line(COLOR.ink, 3175)}</c:spPr>${classicText('txPr', sized ? CAP : 0)}</c:chartSpace>`;
 }
 
 const at = (i) => ({ col: i % 2 ? 4 : 1, row: FIRST_CHART_ROW + Math.floor(i / 2) * ROWS_PER_CHART });
 const corner = (tag, col, row) => `<xdr:${tag}><xdr:col>${col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${tag}>`;
-const classicDrawing = () => XML_DECL + '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+const classicDrawing = (charts) => XML_DECL + '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
   + 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-  + CLASSICS.map((_, i) => {
+  + charts.map((_, i) => {
     const { col, row } = at(i); // row: the caption's, one-based, so the frame starts under it
     return `<xdr:twoCellAnchor editAs="oneCell">${corner('from', col, row)}${corner('to', col + 3, row + ROWS_PER_CHART - 2)}`
       + `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${i + 2}" name="Chart ${i + 1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>`
@@ -127,6 +140,8 @@ export default {
     'xl/charts/chart1.xml|c:chart>c:autoTitleDeleted',
     'xl/charts/chart3.xml|c:title>c:tx',
     'xl/charts/chart4.xml|c:chart>c:autoTitleDeleted',
+    'xl/charts/chart7.xml|c:pieChart>c:ser',
+    'xl/charts/chart9.xml|c:doughnutChart>c:ser',
   ],
   parts() {
     const s = sheet({ id: ID, title: EX[0].title, verify: EX[0].verify, cols: EX_COLS });
@@ -157,21 +172,36 @@ export default {
       Object.assign(overrides, style.overrides, { [`xl/drawings/drawing${n}.xml`]: DRAWING_CT, [`xl/charts/chartEx${n}.xml`]: CHARTEX_CT });
     });
 
-    const n = EX.length + 1;
-    const api = added(n, CLASSIC, 'Classic charts', 'Verify: the first, fourth and sixth chart have the title that the caption names.', CLASSIC_COLS);
-    quarters(api);
-    api.set(`D${HEAD}`, 'Weeks', headRight);
-    WEEKS.forEach((v, i) => api.set(`D${DATA + i}`, v));
-    CLASSICS.forEach((spec, i) => {
-      const { col, row } = at(i);
-      api.set(`${'ABCDEFG'[col]}${row}`, spec.caption, { font: 'caption' });
-      parts[`xl/charts/chart${i + 1}.xml`] = classicChart(spec);
-      overrides[`xl/charts/chart${i + 1}.xml`] = CHART_CT;
+    let chart = 0;
+    [
+      ['Classic charts', 'Verify: the first, fourth and sixth chart have the title that the caption names.', COLUMNS],
+      ['Pies and style', 'Verify: each chart is complete; its title is the one that Excel gives it.', PIES_AND_STYLE],
+    ].forEach(([name, verify, charts], k) => {
+      const n = EX.length + 1 + k;
+      const api = added(n, name, name, verify, CLASSIC_COLS);
+      quarters(api);
+      api.set(`D${HEAD}`, 'Weeks', headRight);
+      WEEKS.forEach((v, i) => api.set(`D${DATA + i}`, v));
+      const rels = charts.map((spec, i) => {
+        chart += 1;
+        const { col, row } = at(i);
+        api.set(`${'ABCDEFG'[col]}${row}`, spec.caption, { font: 'caption' });
+        parts[`xl/charts/chart${chart}.xml`] = classicChart(name, spec);
+        overrides[`xl/charts/chart${chart}.xml`] = CHART_CT;
+        if (spec.linkedStyle) {
+          const style = chartExStyleParts('xl/charts', EX.length + 1);
+          for (const [part, xml] of Object.entries(style.parts)) {
+            parts[part.replace(`chartEx${EX.length + 1}.`, `chart${chart}.`)] = xml.replace(/<cs:title>.*<\/cs:title>/, STYLE_TITLE);
+          }
+          Object.assign(overrides, style.overrides);
+        }
+        return [`rId${i + 1}`, 'chart', `../charts/chart${chart}.xml`];
+      });
+      api.after('<drawing r:id="rId1"/>').rels([['rId1', 'drawing', `../drawings/drawing${n}.xml`]]);
+      parts[`xl/drawings/drawing${n}.xml`] = classicDrawing(charts);
+      parts[`xl/drawings/_rels/drawing${n}.xml.rels`] = relationships(rels);
+      overrides[`xl/drawings/drawing${n}.xml`] = DRAWING_CT;
     });
-    api.after('<drawing r:id="rId1"/>').rels([['rId1', 'drawing', `../drawings/drawing${n}.xml`]]);
-    parts[`xl/drawings/drawing${n}.xml`] = classicDrawing();
-    parts[`xl/drawings/_rels/drawing${n}.xml.rels`] = relationships(CLASSICS.map((_, i) => [`rId${i + 1}`, 'chart', `../charts/chart${i + 1}.xml`]));
-    overrides[`xl/drawings/drawing${n}.xml`] = DRAWING_CT;
     s.attach({ parts, overrides });
     return s.build();
   },
