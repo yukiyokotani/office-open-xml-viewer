@@ -83,6 +83,19 @@ describe('xlsx shape text line properties (parity with the pre-shared renderer)'
     expect(imageTops[0]).toBeCloseTo(20 * PT * 1.2 + 11 * PT * 1.2, 5);
   });
 
+  it('starts the next paragraph right after the line of a display equation', async () => {
+    const paragraph = () => ({ align: 'l', runs: [{ type: 'math', nodes: equation(), display: true, fontSize: 10 }] });
+    const text = {
+      anchor: 't', wrap: 'square', lIns: 0, tIns: 0, rIns: 0, bIns: 0,
+      paragraphs: [paragraph(), paragraph()],
+    } as ShapeText;
+    await prepare(text);
+    const { ctx, imageTops } = recordingContext();
+    drawShapeText(ctx, text, 300, 300, 1);
+    // One line of the equation and one pending empty line (11pt default).
+    expect(imageTops[1] - imageTops[0]).toBeCloseTo(10 * PT + 11 * PT * 1.2, 5);
+  });
+
   it('sizes a line by a run that paints nothing, such as a trimmed terminal space', () => {
     const text: ShapeText = {
       anchor: 't', wrap: 'square', lIns: 0, tIns: 0, rIns: 0, bIns: 0,

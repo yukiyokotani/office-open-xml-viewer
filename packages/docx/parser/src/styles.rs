@@ -917,6 +917,8 @@ pub struct StyleMap {
     /// contextualSpacing (§17.3.1.9) does not apply to paragraphs in table
     /// cells (`parser::keeps_space_of_same_style_in_tables`).
     pub(crate) keeps_space_of_same_style_in_tables: bool,
+    /// The document's `m:mathPr` (settings part, ECMA-376 §22.1.2.62).
+    pub(crate) math_settings: ooxml_common::math::MathSettings,
 }
 
 /// Library resource policy, not an ECMA-376 rule: §17.7.4.3 `basedOn` chains
@@ -1315,6 +1317,7 @@ impl StyleMap {
             doc_default_frame,
             has_undeclared_font,
             keeps_space_of_same_style_in_tables: false,
+            math_settings: Default::default(),
         }
     }
 
@@ -1330,6 +1333,7 @@ impl StyleMap {
             doc_default_frame: false,
             has_undeclared_font: false,
             keeps_space_of_same_style_in_tables: false,
+            math_settings: Default::default(),
         }
     }
 

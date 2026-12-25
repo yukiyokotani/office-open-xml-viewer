@@ -59,6 +59,17 @@ const svgJax = new SVG({
   displayOverflow: 'overflow',
   linebreaks: { inline: false },
 });
+// MathJax sets limits, accents and braces with the operator spacing of TeX's
+// cmex10. These are the values of the font's own MATH table: UpperLimitGapMin,
+// LowerLimitGapMin, UpperLimitBaselineRiseMin and LowerLimitBaselineDropMin. It
+// has none for the last, TeX's padding outside the limits; Office leaves none.
+Object.assign(svgJax.font.params, {
+  big_op_spacing1: 0.135,
+  big_op_spacing2: 0.135,
+  big_op_spacing3: 0.3,
+  big_op_spacing4: 0.67,
+  big_op_spacing5: 0,
+});
 const doc = mathjax.document('', { InputJax: new MathML(), OutputJax: svgJax });
 
 // Force-load every bundled dynamic glyph range into the font instance up-front.

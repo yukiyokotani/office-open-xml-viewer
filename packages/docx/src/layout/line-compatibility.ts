@@ -18,6 +18,18 @@ export const WORD_STORY_BREAK_LINE_ADVANCE = defineCompatibilityRule({
   description: 'ECMA-376 §17.3.3.1 defines page and column breaks for the main document flow and does not say what one does inside a header or note, and [MS-OI29500] has no note on br. In a header or footnote paragraph Word adds no page or column for such a break but ends the line at it, as a textWrapping break does; the parser (StoryFlow::Fixed breaks_end_lines) turns the break into a textWrapping break there. Evidence: public corpus specimen docx-086 (issue #2274), Word for Windows and Word for Mac PDF exports, both pages: the header paragraph "Header text" + page break + column break, with exact 12pt lines and no text after the breaks, puts the next paragraph 36pt (three lines) below the first line, and the footnote "Note text" + page break + column break + "and after the breaks" puts its second text line 24pt (two lines) below the first. Unmeasured, and kept as ignored characters: footers (the docx-086 footer is missing from both PDFs), endnotes, framed paragraphs (§17.18.4 ignores page breaks in frames), table cells and text boxes. Also unmeasured: the height of the empty line with mixed font sizes or auto line spacing.',
 });
 
+export const WORD_EQUATION_LINE_BOX = defineCompatibilityRule({
+  id: 'word-equation-line-box',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-024-equations',
+    application: 'Microsoft Word',
+    version: '16',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §22.1 does not size the line of an equation. Word makes it from the ink: MathLeading of the math font (OpenType MATH table: white space between formulas, for ink above the ascender) above it, nothing below it, and at least the line of that font. An automatic multiple applies to the line of the font, and the rest of a taller equation is added once, as for a run moved by w:position (WORD_POSITIONED_RUN_LINE_BOX) and an inline picture. Evidence: Windows Word PDFs of public specimen docx-024 and of a document with shaded table rows, both in Cambria Math (MathLeading 0.1465em, line 1.172em). At 12pt, 17 rows of fractions, limits, integrals, delimiters and arrays leave 1.5 to 1.85pt above the ink and 0 to 0.08pt below it, radicals 0.78pt more (RadicalExtraAscender), and short equations take 14.07pt; docx-024 with 9pt control characters leaves 1.2 to 1.4pt. At 1.5 lines, equations of 27.0, 27.1 and 30.0pt take 34.0, 34.3 and 36.9pt: 7.0pt more, half a line of the font. Library scope: the em is that of the equation, not of its control characters; other multiples and lines that mix text and equations were not measured.',
+});
+
 export const WORD_GLUE_CHARACTER_NO_BREAK = defineCompatibilityRule({
   id: 'word-glue-character-no-break',
   evidence: {

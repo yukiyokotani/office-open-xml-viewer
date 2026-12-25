@@ -10,7 +10,7 @@ function textRun(text: string): TextRunData {
   };
 }
 
-it('starts and ends a visual line around a display equation in a PPTX paragraph', () => {
+function lineTexts(runs: Paragraph['runs']): string[] {
   const context = {
     font: '', measureText: (text: string) => ({ width: text.length * 10 }),
   } as unknown as CanvasRenderingContext2D;
@@ -19,12 +19,21 @@ it('starts and ends a visual line around a display equation in a PPTX paragraph'
     spaceBefore: null, spaceAfter: null, spaceLine: null, lvl: 0,
     bullet: { type: 'none' }, defFontSize: null, defColor: null,
     defBold: null, defItalic: null, defFontFamily: null, tabStops: [],
-    eaLnBrk: true,
-    runs: [textRun('before'), { type: 'math', nodes: [], display: true }, textRun('after')],
+    eaLnBrk: true, runs,
   } as Paragraph;
+  return layoutParagraph(context, paragraph, 200, 20, '000000', 1, 0).map((line) =>
+    line.segments.map((segment) => segment.math?.display ? '[equation]' : segment.text).join(''));
+}
 
-  const lines = layoutParagraph(context, paragraph, 200, 20, '000000', 1, 0);
-  expect(lines.map((line) => line.segments.map((segment) =>
-    segment.math?.display ? '[equation]' : segment.text).join('')))
+const equation = { type: 'math', nodes: [], display: true } as unknown as Paragraph['runs'][number];
+
+it('starts and ends a visual line around a display equation in a PPTX paragraph', () => {
+  expect(lineTexts([textRun('before'), equation, textRun('after')]))
     .toEqual(['before', '[equation]', 'after']);
+});
+
+it('adds no empty line after a display equation that ends its paragraph or its line', () => {
+  expect(lineTexts([equation])).toEqual(['[equation]']);
+  expect(lineTexts([equation, { type: 'break' } as Paragraph['runs'][number], textRun('after')]))
+    .toEqual(['[equation]', 'after']);
 });

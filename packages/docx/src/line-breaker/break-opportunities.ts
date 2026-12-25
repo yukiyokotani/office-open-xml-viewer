@@ -606,6 +606,10 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   });
 }
 
+/** WORD_EQUATION_LINE_BOX: MathLeading in the MATH table of STIX Two Math, the
+ * face that draws the equations. */
+const MATH_LEADING_EM = 0.15;
+
 function processMathSegment(context: BreakOpportunityIteratorContext, seg: LayoutMathSeg): void {
   const {
     breakerState,
@@ -652,7 +656,7 @@ function processMathSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // table row) and pin the glyph to the very top of the cell. Floor to the
   // font's natural ascent/descent so math occupies a full line like text
   // does (tall math — fractions, big operators — keeps its larger ink box).
-  const lineAsc = Math.max(asc, emPx * SYNTHETIC_ASCENT_EM);
+  const lineAsc = Math.max(asc + emPx * MATH_LEADING_EM, emPx * SYNTHETIC_ASCENT_EM);
   const lineDesc = Math.max(desc, emPx * SYNTHETIC_DESCENT_EM);
   if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
     && !recordOnDemandFixedUnit(context, w)) {

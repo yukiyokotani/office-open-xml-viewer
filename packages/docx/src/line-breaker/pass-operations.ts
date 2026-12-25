@@ -15,7 +15,15 @@ import { textBreakOffsetAt, textBreakOffsets } from './text-break-window.js';
 import { candidateUnit, lineGapModel, type GapSegment } from './line-gaps.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { BreakClear } from '../types';
-import { enumerateGaps, graphemeClusterOffsets, isCjkBreakChar, kinsokuAdjustedSplit, type LineGap } from '@silurus/ooxml-core';
+import {
+  SYNTHETIC_ASCENT_EM,
+  SYNTHETIC_DESCENT_EM,
+  enumerateGaps,
+  graphemeClusterOffsets,
+  isCjkBreakChar,
+  kinsokuAdjustedSplit,
+  type LineGap,
+} from '@silurus/ooxml-core';
 import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
@@ -526,6 +534,7 @@ function resetPhysicalLineMetrics(operationState: PassOperationState): void {
   const { breakerState } = operationState;
   resetLineExtents(operationState);
   breakerState.lineHasInlinePicture = false;
+  breakerState.lineHasEquation = false;
   breakerState.linePictureMarkSingle = 0;
   breakerState.lineObjectBaselineMinimum = 0;
   breakerState.lineObjectAdvanceMinimum = 0;
@@ -1633,8 +1642,10 @@ export function performFlush(
   // WORD_POSITIONED_RUN_LINE_BOX: what the positions of a horizontal line's
   // items add to the box the same items make unmoved.
   const unmovedSinglePx = breakerState.lineUnmovedAscent + breakerState.lineUnmovedDescent;
-  const positionExtraPx = verticalPositioned || !hasContent ? 0
+  const lineExtraPx = verticalPositioned || !hasContent ? 0
     : Math.max(0, breakerState.lineAscent + breakerState.lineDescent - unmovedSinglePx);
+  // WORD_EQUATION_LINE_BOX: an equation adds to the line, not to its text.
+  const positionExtraPx = breakerState.lineHasEquation ? 0 : lineExtraPx;
   const contentAscent = hasContent
     ? (verticalUniformPx === 0 ? breakerState.lineAscent
       : Math.max(0, breakerState.lineSignedAscent - verticalUniformPx))
@@ -1691,8 +1702,12 @@ export function performFlush(
     && asc + desc > verticalSinglePx
     ? { normalSinglePx: verticalSinglePx, extraPx: asc + desc - verticalSinglePx }
     : undefined;
-  const positionAuto = verticalPositionAuto ?? (positionExtraPx > 0
-    ? { normalSinglePx: Math.max(unmovedSinglePx, breakerState.lineIntendedSingle), extraPx: positionExtraPx }
+  const normalSinglePx = Math.max(unmovedSinglePx, breakerState.lineIntendedSingle);
+  const positionAuto = verticalPositionAuto ?? (lineExtraPx > 0
+    ? {
+      normalSinglePx,
+      extraPx: breakerState.lineHasEquation ? Math.max(0, asc + desc - normalSinglePx) : lineExtraPx,
+    }
     : undefined);
   // Admission-only C0 lines have no retained gap-plan consumer. Accepted
   // contraction still rebuilds from the actual closing members (including
@@ -2287,9 +2302,15 @@ function addLineMetrics(
   }
   if (asc > breakerState.lineAscent) breakerState.lineAscent = asc;
   if (desc > breakerState.lineDescent) breakerState.lineDescent = desc;
-  // The same box without the item's own w:position.
-  if (asc - movedPx > breakerState.lineUnmovedAscent) breakerState.lineUnmovedAscent = asc - movedPx;
-  if (desc + movedPx > breakerState.lineUnmovedDescent) breakerState.lineUnmovedDescent = desc + movedPx;
+  // The same box without the item's own w:position; of an equation, the line
+  // of its font (WORD_EQUATION_LINE_BOX).
+  const equationEm = 'math' in s && s.mathMetadata && s.mathMetadata.available !== false
+    ? s.fontSize * scale : undefined;
+  if (equationEm !== undefined) breakerState.lineHasEquation = true;
+  const unmovedAscent = equationEm === undefined ? asc - movedPx : equationEm * SYNTHETIC_ASCENT_EM;
+  const unmovedDescent = equationEm === undefined ? desc + movedPx : equationEm * SYNTHETIC_DESCENT_EM;
+  if (unmovedAscent > breakerState.lineUnmovedAscent) breakerState.lineUnmovedAscent = unmovedAscent;
+  if (unmovedDescent > breakerState.lineUnmovedDescent) breakerState.lineUnmovedDescent = unmovedDescent;
   if (desc > breakerState.lineSignedDescent) breakerState.lineSignedDescent = desc;
   if (asc > breakerState.lineSignedAscent) breakerState.lineSignedAscent = asc;
   const paintsInlineInk = !('text' in s) || s.metricOnly !== true;
