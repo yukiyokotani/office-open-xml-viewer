@@ -170,6 +170,24 @@ describe('legend key of an automatic marker', () => {
   });
 });
 
+describe('gridlines of a deleted value axis', () => {
+  it.each(['clusteredBar', 'clusteredBarH', 'line', 'area', 'scatter', 'stock'])('stay in a %s chart, without labels', chartType => {
+    const draw = (chart: object) => {
+      const rec = record();
+      renderChart(rec.ctx, model({
+        chartType, categories: ['1', '2'], catAxisHidden: true, valAxisHidden: true, valMin: 0, valMax: 70,
+        series: [10, 30, 60].map(value => series({ values: [value, value], categories: ['1', '2'], showMarker: false })),
+        ...chart,
+      }), RECT, 1);
+      return rec;
+    };
+    const plain = draw({ valAxisMajorGridlines: false });
+    const grid = draw({ valAxisMajorGridlines: true });
+    expect(grid.strokes.length).toBeGreaterThan(plain.strokes.length + 3);
+    expect(grid.texts).toEqual(plain.texts);
+  });
+});
+
 describe('star marker', () => {
   it('is an x with an upright, and the five points of ODF a kind of its own', () => {
     const closed = (markerSymbol: string) => {

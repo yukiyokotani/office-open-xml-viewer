@@ -35,7 +35,7 @@ import { chartDateAxisPlan, drawAxisTitles, drawCategoryTickLabel } from '../sha
 import { categoryPlotSpace } from '../shared/category-plot.js';
 import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, valueGridOrAxisVisible, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines } from '../shared/trendline.js';
 import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, planValueAxisPair, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { chartExTitleBand, drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
@@ -378,7 +378,7 @@ export function renderLineChart(
 
   const valueAxisX = px0 + valueAxis.axis * pw;
   const valueAxisRight = valueAxis.axis === 1;
-  if (!chart.valAxisHidden) {
+  if (valueGridOrAxisVisible(chart)) {
     ctx.font = chartFontCss(
       valAxFontPx,
       chartFontFamily(chart, chart.valAxisFontFace, 'minor'),
@@ -393,11 +393,11 @@ export function renderLineChart(
     // labels. Minor lines are only populated when the file declares them.
     for (const v of plan.minorLines) strokeValueGridlineH(ctx, px0, pw, toY(v), false, minorGrid);
     const drawMajorGrid = drawValMajorGridlines(chart);
-    const drawLabels = chart.valAxisTickLabelPos !== 'none';
+    const drawLabels = !chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none';
     for (const v of plan.majorLines) {
       const gy = toY(v);
       if (drawMajorGrid) strokeValueGridlineH(ctx, px0, pw, gy, v === 0, grid);
-      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', valueAxisX, gy, primaryValTickColor, primaryValTickWidth, valueAxisRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, valLabelAscentPx);
+      if (!chart.valAxisHidden) drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', valueAxisX, gy, primaryValTickColor, primaryValTickWidth, valueAxisRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, valLabelAscentPx);
       if (drawLabels) {
         ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
         ctx.textAlign = valueAxis.labelsFar ? 'left' : 'right';
@@ -408,7 +408,7 @@ export function renderLineChart(
         );
       }
     }
-    if (chart.valAxisMinorTickMark && chart.valAxisMinorTickMark !== 'none') {
+    if (!chart.valAxisHidden && chart.valAxisMinorTickMark && chart.valAxisMinorTickMark !== 'none') {
       for (const value of plan.minorTicks) {
         drawAxisTick(ctx, chart.valAxisMinorTickMark, 'val', valueAxisX, toY(value), primaryValTickColor, primaryValTickWidth, valueAxisRight, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash, valLabelAscentPx);
       }
