@@ -7,7 +7,7 @@ import { p, r } from '../lib/wml.mjs';
 // Widow control (ECMA-376 §17.3.1.44, on by default) in a footnote that
 // continues on the next page: its paragraph leaves two lines and takes two.
 // Each case is a page of its own whose last line has the reference; `room`
-// lines are left for the note below its separator, of one line.
+// lines and a half are left for the note below its separator, of one line.
 //   A. 8 lines, room for 7: 6 lines stay, 2 go on.
 //   B. as A, w:widowControl off in the note: 7 and 1.
 //   C. 8 lines, room for 1: the line with the reference moves too.
@@ -46,7 +46,8 @@ const casePage = ({ name, title, room }, id) => {
   return [
     { kind: 'section', type: 'nextPage' },
     { kind: 'raw', height: NaN, xml: line(`${name}. A note of ${title}`)
-      + Array.from({ length: body - 2 }, (_, i) => line(`filler ${i + 1}`)).join('') },
+      + Array.from({ length: body - 3 }, (_, i) => line(`filler ${i + 1}`)).join('')
+      + p(EXACT.replace(`w:line="${LINE}"`, `w:line="${LINE / 2}"`), '') },
     { kind: 'p', runs: [run('the last line refers to the note'), noteRef(id)] },
     { kind: 'section', type: 'nextPage' },
     { kind: 'p', lines: [`After ${name}.`] },
