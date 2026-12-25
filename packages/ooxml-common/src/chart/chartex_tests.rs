@@ -3493,6 +3493,49 @@ mod tests {
         assert_eq!(title(""), (None, false, None));
     }
 
+    /// Excel PDF of corpus specimen xlsx-034: 14 pt under chart text of 8 pt.
+    #[test]
+    fn a_chartex_title_does_not_take_the_size_of_the_chart_text() {
+        let style = |size: &str| {
+            format!(
+                r#"<cs:chartStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle" xmlns:a="{A_NS}">
+                  <cs:title><cs:fontRef idx="minor"/><cs:defRPr{size}/></cs:title></cs:chartStyle>"#
+            )
+        };
+        for (own, linked, expected) in [
+            ("", None, 1400),
+            ("", Some(style("")), 1400),
+            ("", Some(style(r#" sz="1862""#)), 1862),
+            (r#" sz="1100""#, None, 1100),
+        ] {
+            let xml = format!(
+                r#"<cx:chartSpace xmlns:cx="{CX_NS}" xmlns:a="{A_NS}">
+                  <cx:chartData><cx:data id="0"><cx:numDim type="val"><cx:lvl ptCount="1">
+                    <cx:pt idx="0">1</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData>
+                  <cx:chart><cx:title><cx:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr{own}/></a:pPr></a:p></cx:txPr></cx:title>
+                    <cx:plotArea><cx:plotAreaRegion><cx:series layoutId="waterfall"><cx:dataId val="0"/></cx:series>
+                    </cx:plotAreaRegion></cx:plotArea></cx:chart>
+                  <cx:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="800"/></a:pPr></a:p></cx:txPr>
+                </cx:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            let model = parse_chartex_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    style_xml: linked.as_deref(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                model.title_font_size_hpt,
+                Some(expected),
+                "{own} {linked:?}"
+            );
+        }
+    }
+
     /// A box-and-whisker chart with two series, each referencing its own
     /// `<cx:data>` (via `<cx:dataId>`) of RAW sample points grouped across two
     /// categories. Verifies: (a) categories unique-in-order, (b) each series'
