@@ -251,6 +251,36 @@ describe('repeated header rows', () => {
 });
 
 // Limits of the two rules.
+// word-header-row-kept-whole: a header row of the start of the table breaks
+// only where no page holds it.
+describe('the first occurrence of header rows', () => {
+  const HEADER = '<w:tblHeader/>';
+  const MODES = [['before mode 15', undefined], ['mode 15', 15 as const]] as const;
+
+  it.each(MODES)('starts the next page with a header row that does not fit (%s)', (_name, mode) => {
+    const body = (trPr: string) => `${lines('P', 7)}${table(row(lines('H', 5), trPr) + row(para('R2')))}`;
+    expect(textsOf(layout(body(HEADER), mode))).toEqual([range('P', 1, 7), `${range('H', 1, 5)},R2`]);
+    expect(textsOf(layout(body(''), mode))).toEqual([`${range('P', 1, 7)},${range('H', 1, 3)}`, 'H04,H05,R2']);
+  });
+
+  it('moves the header rows before it too in mode 15 only', () => {
+    const body = `${lines('P', 5)}${table(row(lines('G', 2), HEADER) + row(lines('H', 4), HEADER) + row(para('R3')))}`;
+    expect(textsOf(layout(body, 15))).toEqual([range('P', 1, 5), `G01,G02,${range('H', 1, 4)},R3`]);
+    expect(textsOf(layout(body))).toEqual([`${range('P', 1, 5)},G01,G02`, `${range('H', 1, 4)},R3`]);
+  });
+
+  it('places one that no page holds like a cantSplit row', () => {
+    const body = `${lines('P', 5)}${table(row(lines('H', 12), HEADER) + row(para('R2')))}`;
+    expect(textsOf(layout(body, 15))).toEqual([range('P', 1, 5), range('H', 1, 10), 'H11,H12,R2']);
+    expect(textsOf(layout(body))).toEqual([range('P', 1, 5), range('H', 1, 12), 'R2']);
+  });
+
+  it.each(MODES)('breaks a body row below one that fits (%s)', (_name, mode) => {
+    const body = `${lines('P', 5)}${table(row(lines('H', 2), HEADER) + row(lines('B', 5)))}`;
+    expect(textsOf(layout(body, mode))).toEqual([`${range('P', 1, 5)},H01,H02,${range('B', 1, 3)}`, 'H01,H02,B04,B05']);
+  });
+});
+
 describe('unmeasured or excluded inputs', () => {
   const HEADER = '<w:tblHeader/>';
   const exact = (pt: number) => `<w:trHeight w:val="${pt * 20}" w:hRule="exact"/>`;
