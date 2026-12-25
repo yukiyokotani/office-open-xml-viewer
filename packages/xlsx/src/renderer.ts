@@ -28,7 +28,7 @@ import { blipEffectsMayExtendCoverage, blipPixelEffectsKey, imageEffectFrame, st
 import { usesPathShade, trackPaintPath, currentStrokeBounds, chartImageFillStoreLookup, paintOptionalImagePlaceholder, pathFillModeOverlay, withDrawingMLShapeTransform, buildPresetGeometryFillPath } from '@silurus/ooxml-core';
 import {
   resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape,
-  createAuxCanvas, PT_TO_PX, EMU_PER_INCH, EMU_PER_PX, mathToMathML, rasterizeMathSvg,
+  createAuxCanvas, PT_TO_PX, EMU_PER_INCH, EMU_PER_PX, mathToMathML, rasterizeMathSvg, drawMathRaster,
   cachedTintedMathRaster, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexRgb,
   hexToRgba, drawEaVertRun, eaVertRunAdvance,
   applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent,
@@ -4060,7 +4060,7 @@ export function drawShapeText(
       const width = render.widthEm * pxSize;
       const height = (render.ascentEm + render.descentEm) * pxSize;
       return { width, height, draw: (x, y) => {
-        if (width > 0 && height > 0) ctx.drawImage(cachedTintedMathRaster(render, run.color ?? '#000000'), x, y, width, height);
+        if (width > 0 && height > 0) drawMathRaster(ctx, cachedTintedMathRaster(render, run.color ?? '#000000'), x, y, width, height);
       } };
     });
     return;
@@ -4544,7 +4544,7 @@ export function drawShapeText(
           paintText(seg, penX, baseline);
         } else if (seg.kind === 'math') {
           const img = cachedTintedMathRaster(seg.render, seg.color);
-          ctx.drawImage(img, penX, baseline - seg.ascent, seg.w, seg.ascent + seg.descent);
+          drawMathRaster(ctx, img, penX, baseline - seg.ascent, seg.w, seg.ascent + seg.descent);
         }
       });
     } else if (line.metric) {

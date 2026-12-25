@@ -125,6 +125,50 @@ describe.skipIf(!skia)('Node math option', () => {
     expect(await pptxInk(boxEngine())).toBeGreaterThan(0);
   });
 
+  it('keeps a thin rule at every position of a small equation', async () => {
+    vi.stubGlobal('Path2D', Path2D);
+    // An overline of .047 em, the thinnest of STIX Two Math, over 2 em. At 10
+    // px/em it is worth half a pixel; a picture reduced in one step lost it.
+    const rule: MathRenderer = {
+      loadMathJax: async () => {},
+      mathMLToSvg: async () => ({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -1000 2000 1000"><path d="M0 -600H2000V-553H0Z"/></svg>',
+        widthEm: 2, ascentEm: 1, descentEm: 0,
+      }),
+    };
+    /** Darkness of the darkest column, in pixels of black. */
+    const thickness = (canvas: unknown) => {
+      const { width, height } = canvas as { width: number; height: number };
+      const { data } = (canvas as InstanceType<typeof Canvas>).getContext('2d').getImageData(0, 0, width, height);
+      let most = 0;
+      for (let x = 0; x < width; x += 1) {
+        let sum = 0;
+        for (let y = 0; y < height; y += 1) sum += (data[(y * width + x) * 4 + 3]! / 255) * (1 - data[(y * width + x) * 4]! / 255);
+        most = Math.max(most, sum);
+      }
+      return most;
+    };
+    const document = await openDocxDocument(
+      docx(`<w:p><m:oMathPara ${M}>${oMath}</m:oMathPara></w:p>`), { factory, math: rule, currentDate: 0 });
+    const presentation = await openPptxPresentation(pptx, { math: rule });
+    try {
+      // 10 pt on a page of 200 pt, and 18 pt on a slide of 200 pt.
+      for (let width = 180; width < 240; width += 3) {
+        expect(thickness(await document.renderPage(0, { width, dpr: 1 }))).toBeGreaterThan(0.25);
+      }
+      for await (const slide of presentation) {
+        for (let width = 100; width < 160; width += 3) {
+          const canvas = new Canvas(width, width);
+          await presentation.renderSlide(canvas as never, slide, { width, dpr: 1, factory });
+          expect(thickness(canvas)).toBeGreaterThan(0.25);
+        }
+      }
+    } finally {
+      await document.close();
+      await presentation.close();
+    }
+  });
+
   it('leaves equations out without the option', async () => {
     vi.stubGlobal('Path2D', Path2D);
     expect((await docxInk(inlineAndDisplay)).ink).toBe(0);
