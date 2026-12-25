@@ -131,9 +131,17 @@ describe('canonical retained table row height — ST_HeightRule (§17.4.80 / §1
     )[0]).toBe(advance);
   });
 
-  it('atLeast — text taller than @val decides with its margins, not with both', () => {
-    const cell = { ...emptyCell(), marginTop: 4, marginBottom: 5 };
-    expect(retainedAdvance({ ...rowWith(0, 'atLeast'), cells: [cell] } as unknown as DocTableRow)).toBe(9);
+  it('atLeast — content taller than @val decides with its margins, counted once', () => {
+    // A nested table with one exact 40pt row is the content.
+    const nested = { type: 'table', ...table(), rows: [rowWith(40, 'exact')] };
+    const advance = (rule: string, rowHeight: number | null) => retainedAdvance({
+      ...rowWith(rowHeight, rule),
+      cells: [{ ...emptyCell(), content: [nested], marginTop: 4, marginBottom: 5 }],
+    } as unknown as DocTableRow);
+    const natural = advance('auto', null);
+    expect(natural).toBeGreaterThanOrEqual(49);
+    expect(advance('atLeast', natural - 10)).toBe(natural);
+    expect(advance('atLeast', natural - 5)).toBe(natural + 4);
   });
 
   it('auto with no @val — has no predetermined minimum', () => {
