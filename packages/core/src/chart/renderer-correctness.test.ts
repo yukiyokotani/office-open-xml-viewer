@@ -34,7 +34,7 @@ import { planNumericValueAxis } from './axis-scale.js';
 import { axisLabelLineHeightPx } from './chart-text-lines.js';
 import { dateLabelFraction } from './shared/secondary-axis.js';
 import {
-  BOX_WHISKER_SLOT_GUTTER_FRACTION,
+  BOX_WHISKER_BOX_GAP_FRACTION,
   boxWhiskerObservationDots,
   computeBoxWhiskerStats,
   type BoxWhiskerStats,
@@ -24928,7 +24928,7 @@ describe('CH15 — chartEx box-and-whisker', () => {
     // category group. catScaling@gapWidth applies around that whole group, not
     // independently between the diagonal series entries.
     expect(orderedBoxes[0].w / centerDistance).toBeCloseTo(
-      1 - BOX_WHISKER_SLOT_GUTTER_FRACTION,
+      1 / (1 + BOX_WHISKER_BOX_GAP_FRACTION),
       5,
     );
     expect(rec.texts.map(text => text.text)).toEqual(
@@ -25043,7 +25043,7 @@ describe('CH15 — chartEx box-and-whisker', () => {
     expect(rec.segs.some(segment => segment.ss.toLowerCase() === '#0070c0')).toBe(false);
   });
 
-  it('partitions one category into equal series slots with a fixed gutter', () => {
+  it('partitions one category into equal boxes a tenth of a box apart', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, boxModel({
       chartexBox: {
@@ -25066,8 +25066,7 @@ describe('CH15 — chartEx box-and-whisker', () => {
     expect(rec.rects).toHaveLength(2);
     expect(rec.rects[0].w).toBeCloseTo(rec.rects[1].w, 5);
     const gutter = rec.rects[1].x - (rec.rects[0].x + rec.rects[0].w);
-    const slotWidth = rec.rects[1].x - rec.rects[0].x;
-    expect(gutter / slotWidth).toBeCloseTo(0.06, 5);
+    expect(gutter / rec.rects[0].w).toBeCloseTo(0.1, 5);
   });
 
   it('keeps each series in its stable slot when peer categories are empty', () => {
