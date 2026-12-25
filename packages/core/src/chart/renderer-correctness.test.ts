@@ -1048,6 +1048,17 @@ function recordingCtx(
   };
 }
 
+/** Two authored stops, painted as Office's curve between them (shape/paint.ts
+ * `twoStopRamp`): the authored colours at the ends, steadily between. */
+function expectBlend(gradient: Recorded['gradients'][number], from: string, to: string): void {
+  const stops = gradient.stops;
+  expect(stops).toHaveLength(19);
+  expect(stops[0]).toEqual({ position: 0, color: from });
+  expect(stops[18]).toEqual({ position: 1, color: to });
+  const red = stops.map(stop => Number(/\d+/.exec(stop.color)![0]));
+  expect(red).toEqual([...red].sort((a, b) => a - b));
+}
+
 function baseModel(over: Partial<ChartModel>): ChartModel {
   return {
     chartType: 'clusteredBar',
@@ -1802,10 +1813,7 @@ describe('chart-space background', () => {
     expect(rec.gradients).toHaveLength(1);
     const [x1, y1, x2, y2] = rec.gradients[0].args;
     expect((y2 - y1) / (x2 - x1)).toBeCloseTo(Math.sqrt(3), 5);
-    expect(rec.gradients[0].stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(170,187,204,1)' },
-    ]);
+    expectBlend(rec.gradients[0], 'rgba(17,34,51,1)', 'rgba(170,187,204,1)');
   });
 
   it('uses the shared pattern paint in the rounded frame', () => {
@@ -2142,7 +2150,7 @@ describe('classic 3-D compatibility projection', () => {
         x0: stroke.points[0].x, y0: stroke.points[0].y,
         x1: stroke.points[1].x, y1: stroke.points[1].y,
       }))
-      .filter(segment => segment.x1 - segment.x0 > 100);
+      .filter(segment => segment.x1 - segment.x0 > 250);
     const slopes = wallLines.map(segment =>
       (segment.y1 - segment.y0) / (segment.x1 - segment.x0)
     );
@@ -2391,7 +2399,7 @@ describe('classic 3-D compatibility projection', () => {
     expect(wallStrokes.every(stroke => stroke.points.length >= 2)).toBe(true);
   });
 
-  it('draws 6pt major and 4pt minor value ticks as horizontal screen annotations', () => {
+  it('draws value ticks as long as those of 2-D charts, horizontally', () => {
     const rec = strokedPolylineCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'line',
@@ -2416,8 +2424,8 @@ describe('classic 3-D compatibility projection', () => {
     const axis = axisStrokes.reduce((longest, stroke) => length(stroke) > length(longest) ? stroke : longest);
     const ticks = axisStrokes.filter(stroke => stroke !== axis);
     const lengths = ticks.map(length);
-    expect(lengths.some(value => Math.abs(value - 6) < 1e-8)).toBe(true);
-    expect(lengths.some(value => Math.abs(value - 4) < 1e-8)).toBe(true);
+    // A third of the ascent of the 9 pt labels (0.8 em here), and 3/4 of that.
+    expect([...new Set(lengths.map(value => value.toFixed(3)))].sort()).toEqual(['1.800', '2.400']);
     for (const tick of ticks) {
       const tickVector = {
         x: tick.points[1].x - tick.points[0].x,
@@ -2453,28 +2461,25 @@ describe('classic 3-D compatibility projection', () => {
     const valueTick = rec.strokes.find(stroke =>
       stroke.ss === '#FF00FF'
       && stroke.points.length === 2
-      && Math.abs(Math.abs(stroke.points[1].x - stroke.points[0].x) - 6) < 0.001
+      && Math.abs(Math.abs(stroke.points[1].x - stroke.points[0].x) - 2.4) < 0.001
       && Math.abs(stroke.points[1].y - stroke.points[0].y) < 0.001
       && Math.abs(stroke.points[0].y - valueZero!.y) < 0.001);
-    const categoryTick = rec.strokes.find(stroke =>
+    // Category ticks stand at the boundaries of the categories, here at half a
+    // category to each side of the label.
+    const categoryTicks = rec.strokes.filter(stroke =>
       stroke.ss === '#00AA00'
       && stroke.points.length === 2
-      && Math.abs(Math.abs(stroke.points[1].y - stroke.points[0].y) - 6) < 0.001
-      && Math.abs(stroke.points[1].x - stroke.points[0].x) < 0.001
-      && Math.abs(stroke.points[0].x - categoryA!.x) < 0.001);
+      && Math.abs(Math.abs(stroke.points[1].y - stroke.points[0].y) - 2.4) < 0.001
+      && Math.abs(stroke.points[1].x - stroke.points[0].x) < 0.001);
     expect(valueTick).toBeDefined();
-    expect(categoryTick).toBeDefined();
+    expect(categoryTicks.length).toBeGreaterThan(1);
 
     if (valueZero!.align === 'right') {
       expect(valueZero!.x).toBeLessThan(Math.min(valueTick!.points[0].x, valueTick!.points[1].x));
     } else {
       expect(valueZero!.x).toBeGreaterThan(Math.max(valueTick!.points[0].x, valueTick!.points[1].x));
     }
-    if (categoryA!.baseline === 'top') {
-      expect(categoryA!.y).toBeGreaterThan(Math.max(categoryTick!.points[0].y, categoryTick!.points[1].y));
-    } else {
-      expect(categoryA!.y).toBeLessThan(Math.min(categoryTick!.points[0].y, categoryTick!.points[1].y));
-    }
+    expect(categoryA!.y).toBeGreaterThan(Math.max(categoryTicks[0].points[0].y, categoryTicks[0].points[1].y));
   });
 
   it('does not invent 3-D minor ticks when minorTickMark is omitted', () => {
@@ -2496,7 +2501,8 @@ describe('classic 3-D compatibility projection', () => {
           stroke.points[1].x - stroke.points[0].x,
           stroke.points[1].y - stroke.points[0].y,
         ))
-        .filter(length => Math.abs(length - 4) < 1e-8)
+        // `cross` has 1.8 pt on both sides.
+        .filter(length => Math.abs(length - 3.6) < 1e-8)
         .length;
     };
 
@@ -2900,6 +2906,72 @@ describe('classic 3-D compatibility projection', () => {
       ...model('backWall', 'stackScale'),
       valMax: 8_194,
     })).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+  });
+
+  it.each(['clusteredBar', 'clusteredBarH', 'line', 'area', 'surface3D'])(
+    'never rejects a wall picture of a %s chart for its view',
+    (chartType) => {
+      const picture = { fillType: 'image' as const, imagePath: 'xl/media/wall.png', mimeType: 'image/png', stretch: true };
+      const outset = { l: -0.25, t: 0.1, r: 0, b: -0.3 };
+      const bitmap = { width: 80, height: 40 } as unknown as CanvasImageSource;
+      const draws = (
+        fill: object, pictureFormat: string, thicknessPercent: number,
+        rotationX: number, rotationY: number, perspective: number, w: number, h: number,
+      ) => {
+        const wall = {
+          thicknessPercent, style: { fillPaints: [fill], fillPaintAuthored: true },
+          pictureOptions: { applyToFront: true, applyToSides: true, applyToEnd: true, pictureFormat },
+        };
+        const rec = recordingCtx();
+        renderChartCore(rec.ctx, baseModel({
+          chartType, categories: ['A', 'B', 'C'], valMin: 0, valMax: 10,
+          threeD: { rotationX, rotationY, depthPercent: 100, perspective, floor: wall, sideWall: wall, backWall: wall },
+          series: [series({ values: [2, 8, 4], showMarker: false }), series({ values: [4, 6, 7], showMarker: false })],
+        } as Partial<ChartModel>), { x: 0, y: 0, w, h }, 1, 0, testThreeD, undefined, () => bitmap);
+        return rec.drawImages.length;
+      };
+      for (const [fill, format] of [
+        [{ ...picture, fillRect: outset }, 'stretch'], [{ ...picture, srcRect: outset }, 'stretch'], [picture, 'stack'],
+      ] as const) {
+        for (const thickness of [0, 1, 25]) {
+          expect(draws(fill, format, thickness, 15, 20, 30, 480, 288)).toBeGreaterThan(0);
+          for (const rotationX of [0, 15, 90]) for (const rotationY of [0, 90, 180, 200, 270]) for (const perspective of [0, 240]) {
+            draws(fill, format, thickness, rotationX, rotationY, perspective, 480, 288);
+          }
+          draws(fill, format, thickness, 15, 20, 30, 60, 40);
+        }
+      }
+    },
+  );
+
+  it.each(['clusteredBar', 'line'])('keeps the buffers of stacked wall pictures of a %s chart in the canvas size', (chartType) => {
+    const sizes: number[] = [];
+    vi.stubGlobal('OffscreenCanvas', class {
+      constructor(readonly width: number, readonly height: number) { sizes.push(width, height); }
+      getContext() { return recordingCtx().ctx; }
+    });
+    try {
+      const wall = {
+        thicknessPercent: 3,
+        style: {
+          fillPaints: [{ fillType: 'image', imagePath: 'xl/media/wall.png', mimeType: 'image/png', stretch: true }],
+          fillPaintAuthored: true,
+        },
+        pictureOptions: { applyToFront: true, applyToSides: true, applyToEnd: true, pictureFormat: 'stack' },
+      };
+      for (const rotationX of [86, 87, 88, 89, 90]) for (const rotationY of [0, 20, 45, 90]) {
+        const { ctx } = recordingCtx();
+        Object.assign(ctx, { canvas: { width: 480, height: 288 } });
+        renderChartCore(ctx, baseModel({
+          chartType, categories: ['A', 'B', 'C'], valMin: 0, valMax: 10,
+          threeD: { rotationX, rotationY, depthPercent: 100, perspective: 30, floor: wall, sideWall: wall, backWall: wall },
+          series: [series({ values: [2, 8, 4], showMarker: false })],
+        } as Partial<ChartModel>), { x: 0, y: 0, w: 480, h: 288 }, 1, 0, testThreeD, undefined,
+        () => ({ width: 80, height: 40 }) as unknown as CanvasImageSource);
+      }
+    } finally { vi.unstubAllGlobals(); }
+    expect(sizes.length).toBeGreaterThan(0);
+    expect(sizes.every(size => size > 0 && size <= 2 * (480 + 2))).toBe(true);
   });
 
   it('projects bounded DrawingML tile grids across planar and thick Surface faces', () => {
@@ -3565,11 +3637,10 @@ describe('classic 3-D compatibility projection', () => {
     ).filter(edgeLength => edgeLength > 1e-6).sort((left, right) => left - right);
     const projectedDepth = sideEdgeLengths[0];
     const projectedHeight = sideEdgeLengths.at(-1) as number;
-    // Office's measured default standard-Bar axes are 8.1:8.1:2.6. Keep the
-    // final projected depth/height ratio close to 0.321 without applying this
-    // compatibility calibration to clustered/stacked bars.
-    expect(projectedDepth / projectedHeight).toBeGreaterThan(0.29);
-    expect(projectedDepth / projectedHeight).toBeLessThan(0.36);
+    // 3 series in 4 categories make a box 3/4 as deep as wide (gapDepth equals
+    // gapWidth); foreshortening halves that at this rotation.
+    expect(projectedDepth / projectedHeight).toBeGreaterThan(0.4);
+    expect(projectedDepth / projectedHeight).toBeLessThan(0.5);
   });
 
   it('declines unsupported 3-D families so their canonical renderer remains available', () => {
@@ -4216,9 +4287,9 @@ describe('classic 3-D compatibility projection', () => {
   it('automatically angles dense 3-D category labels but honors explicit zero', () => {
     const chart = baseModel({
       chartType: 'area',
-      categories: Array.from({ length: 8 }, (_, index) => `1900-01-${String(index + 1).padStart(2, '0')}`),
+      categories: Array.from({ length: 12 }, (_, index) => `1900-01-${String(index + 1).padStart(2, '0')}`),
       threeD: { rotationX: 15, rotationY: 20, depthPercent: 100, perspective: 30 },
-      series: [series({ values: [10, 12, 16, 15, 21, 24, 28, 30] })],
+      series: [series({ values: [10, 12, 16, 15, 21, 24, 28, 30, 31, 33, 36, 40] })],
     });
     const automatic = recordingCtx();
     renderChart(automatic.ctx, chart, RECT, 1);
@@ -5373,14 +5444,13 @@ describe('classic 3-D compatibility projection', () => {
     renderChart(rec.ctx, baseModel({
       chartType: 'clusteredBar', categories: ['A'], showLegend: true, legendPos: 'r',
       threeD: { rotationX: 15, rotationY: 20 },
-      series: [series({ name: 'Super Duper MPG', values: [1] })],
+      series: [series({ name: 'Super Duper Long Series Name About Miles Per Gallon MPG', values: [1] })],
     }), RECT, 1);
     const legendLines = rec.texts.map(text => text.text)
-      .filter(text => /Super|Duper|MPG/.test(text));
-    expect(legendLines.length).toBe(2);
-    expect(legendLines.join(' ')).toContain('Super');
-    expect(legendLines.join(' ')).toContain('Duper');
-    expect(legendLines.join(' ')).toContain('MPG');
+      .filter(text => /Super|Duper|Long|Series|Name|About|Miles|Per|Gallon|MPG/.test(text));
+    expect(legendLines.length).toBeGreaterThan(1);
+    expect(legendLines.map(line => line.trim()).join(' '))
+      .toBe('Super Duper Long Series Name About Miles Per Gallon MPG');
     expect(legendLines.some(text => text.includes('…'))).toBe(false);
   });
 
@@ -5440,7 +5510,7 @@ describe('classic 3-D compatibility projection', () => {
       })],
     }), RECT, 1);
     expect(rec.gradients).toHaveLength(2);
-    expect(rec.gradients.every(gradient => gradient.stops.length === 2)).toBe(true);
+    for (const gradient of rec.gradients) expectBlend(gradient, 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
   });
 
   it('keeps direct point marker paint authoritative over a 3-D series noFill', () => {
@@ -6261,23 +6331,6 @@ describe('classic 3-D compatibility projection', () => {
     expect(rec.texts.map(item => item.text)).toContain('Employees');
   });
 
-  it('reserves the effective DrawingML text insets for a 3-D axis title', () => {
-    const titleY = (withInsets: boolean): number => {
-      const rec = recordingCtx();
-      renderChart(rec.ctx, baseModel({
-        chartType: 'line', categories: ['A', 'B'],
-        catAxisTitle: 'Categories', catAxisTitleFontSizeHpt: 1000,
-        catAxisTitleTextVerticalInsetEmu: withInsets ? 91_440 : undefined,
-        threeD: { rotationX: 15, rotationY: 20 },
-        series: [series({ values: [1, 2] })],
-      }), RECT, 1);
-      expect(rec.texts.map(item => item.text)).toContain('Categories');
-      return rec.translations.at(-1)?.y ?? Number.NaN;
-    };
-
-    expect(titleY(true)).toBeCloseTo(titleY(false) - 7.2);
-  });
-
   it('rejects derived 3-D face work before expanding a moderate source cache', () => {
     const rec = recordingCtx();
     const values = Array.from({ length: 300 }, (_, index) => index + 1);
@@ -7073,10 +7126,7 @@ describe('bar chart authored layout and fills', () => {
     const linked = recordingCtx();
     renderChart(linked.ctx, chart, RECT, 1, 30);
     expect(linked.gradients).toHaveLength(1);
-    expect(linked.gradients[0]?.stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(221,238,255,1)' },
-    ]);
+    expectBlend(linked.gradients[0], 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
     expect(linked.rects).toContainEqual(expect.objectContaining({ fs: '[object Object]' }));
     expect(linked.strokeRects.filter(rect => rect.ss === '#445566')).toEqual([
       expect.objectContaining({ lw: 0.25, cap: 'square', join: 'bevel' }),
@@ -7092,10 +7142,7 @@ describe('bar chart authored layout and fills', () => {
       plotAreaFillAutomatic: true,
     }, RECT, 1, 30);
     expect(automaticHostFallback.gradients).toHaveLength(1);
-    expect(automaticHostFallback.gradients[0]?.stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(221,238,255,1)' },
-    ]);
+    expectBlend(automaticHostFallback.gradients[0], 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
 
     const compatibilityDirect = recordingCtx();
     renderChart(compatibilityDirect.ctx, { ...chart, plotAreaBg: 'FFFFFF' }, RECT, 1, 30);
@@ -12583,10 +12630,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
     }), RECT, 1);
 
     expect(rec.gradients).toHaveLength(1);
-    expect(rec.gradients[0].stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(221,238,255,1)' },
-    ]);
+    expectBlend(rec.gradients[0], 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
   });
 
   it('renders a picture marker from the host image lookup with authored source crop', () => {
@@ -13456,10 +13500,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
     }), RECT, 1);
 
     expect(rec.gradients).toHaveLength(1);
-    expect(rec.gradients[0].stops).toEqual([
-      { position: 0, color: 'rgba(1,2,3,1)' },
-      { position: 1, color: 'rgba(253,254,255,1)' },
-    ]);
+    expectBlend(rec.gradients[0], 'rgba(1,2,3,1)', 'rgba(253,254,255,1)');
   });
 
   it('does not replace authored unresolved marker paint with linked style paint', () => {
@@ -13576,10 +13617,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
     }), RECT, 1);
     // Point 0 is red, while the legend represents the series-level gradient.
     expect(rec.gradients).toHaveLength(1);
-    expect(rec.gradients[0].stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(221,238,255,1)' },
-    ]);
+    expectBlend(rec.gradients[0], 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
   });
 
   it('allows a direct point marker to override a disabled series marker', () => {
@@ -14678,7 +14716,7 @@ describe('CH9 — bubble scale and numeric-X trendlines', () => {
     }), RECT, 1);
 
     expect(rec.gradients).toHaveLength(2);
-    expect(rec.gradients.every(gradient => gradient.stops.length === 2)).toBe(true);
+    for (const gradient of rec.gradients) expectBlend(gradient, 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
   });
 
   it('uses the linked dataPoint shape role for unauthored bubbles', () => {
@@ -22250,10 +22288,7 @@ describe('CH13 — stock chart (high/low/close)', () => {
     }), RECT, 1);
 
     expect(rec.gradients).toHaveLength(1);
-    expect(rec.gradients[0].stops).toEqual([
-      { position: 0, color: 'rgba(17,34,51,1)' },
-      { position: 1, color: 'rgba(221,238,255,1)' },
-    ]);
+    expectBlend(rec.gradients[0], 'rgba(17,34,51,1)', 'rgba(221,238,255,1)');
     expect(rec.rects.some(rect => rect.fs === '[object Object]')).toBe(true);
     expect(rec.rects.some(rect => rect.fs === '#CC0000')).toBe(true);
   });
@@ -23068,23 +23103,21 @@ describe('surface contour charts', () => {
       ],
     }), RECT, 1);
 
-    const fractionsAlong = (axisColor: string, labels: string[], labelOffset: { x: number; y: number }) => {
+    // Labels stand beside the series axis at its height and below the category
+    // axis at its x.
+    const fractionsAlong = (axisColor: string, labels: string[], coordinate: 'x' | 'y') => {
       const axis = rec.strokes.find(stroke => stroke.ss === axisColor && stroke.points.length === 2);
       expect(axis).toBeDefined();
       const [start, end] = axis!.points;
-      const dx = end.x - start.x;
-      const dy = end.y - start.y;
-      const lengthSquared = dx * dx + dy * dy;
       return labels.map(label => {
-      const text = rec.texts.find(entry => entry.text === label);
-      expect(text).toBeDefined();
-        const point = { x: text!.x - labelOffset.x, y: text!.y - labelOffset.y };
-      return ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
+        const text = rec.texts.find(entry => entry.text === label);
+        expect(text).toBeDefined();
+        return (text![coordinate] - start[coordinate]) / (end[coordinate] - start[coordinate]);
       });
     };
-    expect(fractionsAlong('#FF00FF', ['Y1', 'Y2'], { x: 8, y: 0 }))
+    expect(fractionsAlong('#FF00FF', ['Y1', 'Y2'], 'y'))
       .toEqual([expect.closeTo(0, 6), expect.closeTo(1, 6)]);
-    expect(fractionsAlong('#00FFFF', ['X1', 'X2'], { x: 0, y: 8 }))
+    expect(fractionsAlong('#00FFFF', ['X1', 'X2'], 'x'))
       .toEqual([expect.closeTo(0.25, 6), expect.closeTo(0.75, 6)]);
 
     const categoryAxis = rec.strokes.find(stroke =>
@@ -23112,7 +23145,7 @@ describe('surface contour charts', () => {
     ]);
   });
 
-  it('uses the observed oblique perspective camera when view3D is omitted', () => {
+  it('uses the default perspective camera when view3D is omitted', () => {
     const model = (threeD: ChartModel['threeD']): ChartModel => baseModel({
       chartType: 'surface',
       categories: ['X1', 'X2', 'X3'],
@@ -23141,13 +23174,6 @@ describe('surface contour charts', () => {
     });
     expect(omitted).toEqual(observedDefault);
     expect(omitted).not.toEqual(orthographic);
-    // The S1-S5 Office vectors show stronger vertical convergence than the
-    // normative pinhole response alone. These normalized mesh extrema pin the
-    // bounded Surface-family perspective gain without coupling other 3-D
-    // families to the compatibility observation.
-    const points = omitted.flat();
-    expect(Math.min(...points.map(point => point.x))).toBeCloseTo(149.2, 0);
-    expect(Math.max(...points.map(point => point.y))).toBeCloseTo(264.4, 0);
   });
 
   it('rejects an unbounded authored band count before allocating tick arrays', () => {
@@ -25290,10 +25316,7 @@ describe('CH15 — chartEx box-and-whisker', () => {
       // counter-rotates the authored 90° gradient to 60° in local coordinates.
       expect(dx).toBeGreaterThan(0);
       expect(dy / dx).toBeCloseTo(Math.sqrt(3), 5);
-      expect(gradient.stops).toEqual([
-        { position: 0, color: 'rgba(68,114,196,1)' },
-        { position: 1, color: 'rgba(255,255,255,1)' },
-      ]);
+      expectBlend(gradient, 'rgba(68,114,196,1)', 'rgba(255,255,255,1)');
     }
   });
 

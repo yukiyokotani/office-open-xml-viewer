@@ -424,6 +424,62 @@ function bandRowSpans(corners: Point[], y: number): Array<[number, number]> {
   return spans;
 }
 
+/** The shade of a plain box toward a point inside it, without solving pixels:
+ * one linear gradient each way, last stop at both edges and first stop at the
+ * focus; the horizontal one paints the triangles on the left and right edge.
+ * Both have the same colour where the triangles meet, so no seam shows. The
+ * first runs a pixel past the box and the triangles two, so that no antialiased
+ * clip lies on the edge or shows the first one; the rest is the last stop. */
+function paintPyramid(
+  target: CanvasRenderingContext2D, stops: readonly GradientStop[], boxToTarget: Matrix,
+  ox: number, oy: number, width: number, height: number,
+): void {
+  const css = (stop: GradientStop) => `#${stop.color.replace(/^#/, '')}`;
+  const gradient = (at: number, x1: number, y1: number) => {
+    const out = target.createLinearGradient(0, 0, x1, y1);
+    const add = (stop: GradientStop, end: 0 | 1) => out.addColorStop(
+      Math.min(1, Math.max(0, at + (end - at) * Math.min(1, Math.max(0, stop.position)))), css(stop));
+    // A focus on an edge leaves no room for one half: the first stop goes on.
+    if (at > 0) [...stops].reverse().forEach(stop => add(stop, 0));
+    if (at < 1) stops.forEach(stop => add(stop, 1));
+    return out;
+  };
+  target.fillStyle = css(stops[stops.length - 1]);
+  target.fillRect(0, 0, width, height);
+  target.globalCompositeOperation = 'copy';
+  target.setTransform(...boxToTarget);
+  const px = 1 / Math.hypot(boxToTarget[0], boxToTarget[1]); const py = 1 / Math.hypot(boxToTarget[2], boxToTarget[3]);
+  target.save();
+  target.beginPath();
+  target.rect(-px, -py, 1 + 2 * px, 1 + 2 * py);
+  target.clip();
+  target.fillStyle = gradient(oy, 0, 1);
+  target.fillRect(-px, -py, 1 + 2 * px, 1 + 2 * py);
+  target.restore();
+  target.beginPath();
+  for (const edge of [0, 1]) {
+    if (edge === ox) continue;
+    const reach = 1 + 2 * px / Math.abs(edge - ox); const x = ox + (edge - ox) * reach;
+    const top = oy > 0 ? oy : -py; const bottom = oy < 1 ? oy : 1 + py;
+    target.moveTo(ox, top); target.lineTo(x, oy > 0 ? oy - oy * reach : top);
+    target.lineTo(x, oy < 1 ? oy + (1 - oy) * reach : bottom); target.lineTo(ox, bottom); target.closePath();
+  }
+  target.clip();
+  target.fillStyle = gradient(ox, 1, 0);
+  target.fillRect(-1, -1, 3, 3);
+}
+
+/** Whether the outline is the box itself: one polygon with only its corners. */
+function isBox(polygons: readonly Point[][], box: ShadeBox): boolean {
+  const near = (value: number, edge: number, size: number) => Math.abs(value - edge) <= size * 1e-6;
+  const corners = new Set<number>();
+  return polygons.length === 1 && polygons[0].every(([x, y]) => {
+    const right = near(x, box.x + box.w, box.w); const bottom = near(y, box.y + box.h, box.h);
+    corners.add((right ? 1 : 0) + (bottom ? 2 : 0));
+    return (right || near(x, box.x, box.w)) && (bottom || near(y, box.y, box.h));
+  }) && corners.size === 4;
+}
+
 /**
  * Untiled path shade for `path="rect"` and `path="shape"` (ECMA-376 §20.1.8.46).
  *
@@ -441,7 +497,7 @@ function bandRowSpans(corners: Point[], y: number): Array<[number, number]> {
  * For degenerate point foci, measured export bands paint in path order,
  * later bands winning. For area foci the complete inscribed copy is painted
  * last: point-focus export order cannot override the center-shade contract.
- * Rect point foci and one-axis segment foci retain native paint (see the
+ * Rect point foci (except on a plain box) and one-axis segment foci retain native paint (see the
  * support gate below). The center-kernel predicate applies to both path types
  * and is a library support boundary, not an Office brush classifier.
  * Unsupported outlines keep the previous path-specific native resolver;
@@ -464,18 +520,22 @@ export function resolvePathShade(
   // and corner foci on plus/star outlines and translucent ellipse controls.
   // ECMA-376 §20.1.8.31 specifies a point focus but does not settle the band
   // mapping for those hosts. Retain the previous native brush for ALL rect
-  // point foci rather than fitting individual outlines or stop colours.
+  // point foci rather than fitting individual outlines or stop colours, except
+  // where the outline is the shape box itself: there rect and shape paths are
+  // the same shade, and the PDF exports of PowerPoint, Word and Excel show the
+  // pyramid for centred and corner foci.
   // A one-axis segment has a singular affine image: collinear bands can
   // compete at its collapsed contour. The area evidence does not establish
   // segment shading (rect/roundRect shape paths and plus/star rect paths).
   // Keep the previous midpoint brush for both segment orientations until
   // Office boundary evidence settles the mapping; no partial segment shader.
   const [fw, fh] = focus.size;
-  if ((fw === 0) !== (fh === 0) || (fill.path === 'rect' && fw === 0 && fh === 0)) return null;
+  if ((fw === 0) !== (fh === 0)) return null;
   if (![frame, shapeBox].every(box => [box.x, box.y, box.w, box.h].every(Number.isFinite)
     && box.w > 0 && box.h > 0)) return null;
   if (typeof ctx.getTransform !== 'function' || fill.stops.length === 0) return null;
   const outlinePolygons = outline ? flattenFillOutline(outline, ctx, shapeBox) : [];
+  if (fill.path === 'rect' && fw === 0 && fh === 0 && !isBox(outlinePolygons, shapeBox)) return null;
   const coverage = outlinePolygons.length > 0 ? outlinePolygons : [rectangle(shapeBox)];
   // Host topology constrains rect shades too: rect only changes the field,
   // not the evidence boundary. Non-kernel outlines (arrows, chevrons, holes,
@@ -531,6 +591,20 @@ export function resolvePathShade(
   const surface = createAuxCanvasForContext(ctx, bw, bh);
   const target = surface?.getContext('2d') as CanvasRenderingContext2D | null | undefined;
   const stops = [...fill.stops].sort((a, b) => a.position - b.position);
+  const brush = (): CanvasPattern | null => {
+    const pattern = ctx.createPattern(surface as CanvasImageSource, 'no-repeat');
+    if (!pattern || typeof pattern.setTransform !== 'function') return brushSurfaceUnavailable();
+    const auxToUser = multiply(userInverse, auxToDevice);
+    pattern.setTransform(counterRotatedFillTransform({
+      a: auxToUser[0], b: auxToUser[1], c: auxToUser[2], d: auxToUser[3], e: auxToUser[4], f: auxToUser[5],
+    }, rotation, shapeBox.x + shapeBox.w / 2, shapeBox.y + shapeBox.h / 2));
+    return pattern;
+  };
+  const [ox, oy] = focus.origin;
+  if (surface && target && fw === 0 && fh === 0 && Math.min(ox, oy) >= 0 && Math.max(ox, oy) <= 1 && isBox(outlinePolygons, fieldFrame)) {
+    paintPyramid(target, stops, normToAux, ox, oy, bw, bh);
+    return brush();
+  }
   const ramp = colorTable(ctx, stops);
   if (!surface || !target || !ramp || typeof target.createImageData !== 'function') return brushSurfaceUnavailable();
   const first = rgba(stops[0].color);
@@ -661,13 +735,7 @@ export function resolvePathShade(
     }
   }
   target.putImageData(pixels, 0, 0);
-  const pattern = ctx.createPattern(surface, 'no-repeat');
-  if (!pattern || typeof pattern.setTransform !== 'function') return brushSurfaceUnavailable();
-  const auxToUser = multiply(userInverse, auxToDevice);
-  pattern.setTransform(counterRotatedFillTransform({
-    a: auxToUser[0], b: auxToUser[1], c: auxToUser[2], d: auxToUser[3], e: auxToUser[4], f: auxToUser[5],
-  }, rotation, shapeBox.x + shapeBox.w / 2, shapeBox.y + shapeBox.h / 2));
-  return pattern;
+  return brush();
 }
 
 /** Conservative peak of this painter's bounded raster workspace: backing +

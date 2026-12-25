@@ -6,8 +6,10 @@ import { esc } from '../lib/xml.mjs';
 // Run properties inside equations and the defaults of properties Word leaves
 // out. The math runs and control properties here carry their own w:rPr, so the
 // case writes them itself instead of through the module-wide size of omml.mjs.
-const look = (rPr) => (rPr ? `<w:rPr>${rPr}</w:rPr>` : '');
-const r = (text, rPr = '', mRPr = '') => `<m:r>${mRPr ? `<m:rPr>${mRPr}</m:rPr>` : ''}${look(rPr)}<m:t xml:space="preserve">${esc(text)}</m:t></m:r>`;
+// As Word writes them, all name the math font, and math text is italic.
+const FONT = '<w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/>';
+const look = (rPr, italic = '<w:i/>') => (rPr ? `<w:rPr>${FONT}${italic}${rPr}</w:rPr>` : '');
+const r = (text, rPr = '', mRPr = '') => `<m:r>${mRPr ? `<m:rPr>${mRPr}</m:rPr>` : ''}${look(rPr, mRPr ? '' : undefined)}<m:t xml:space="preserve">${esc(text)}</m:t></m:r>`;
 const v = (name, val) => `<m:${name} m:val="${val}"/>`;
 const ctrl = (rPr) => `<m:ctrlPr>${look(rPr)}</m:ctrlPr>`;
 const obj = (name, props, args) => `<m:${name}>${props ? `<m:${name}Pr>${props}</m:${name}Pr>` : ''}${args}</m:${name}>`;
@@ -25,17 +27,19 @@ const roots = (size, control = size) => obj('d', ctrl(sz(control)), e(frac(r('a-
 const arrow = (props) => obj('groupChr', v('chr', '→') + props, e(r('yields', sz(24))));
 
 const BLOCKS = [
-  ['Run size: w:sz 9, 12 and 24 pt on every run and control', [
+  ['Run size: w:sz 9, 12 and 24 pt; all brackets and bars have the first control size, 9 pt', [
     line(roots(18), r(SP), roots(24), r(SP), roots(48)),
   ]],
-  ['Control size: runs 12 pt, m:ctrlPr 9 pt, 12 pt and 24 pt', [
-    line(...[18, 24, 48].flatMap((control) => [roots(24, control), r(SP), sum(sz(24), sz(control)), r(SP)])),
+  // Word draws every object of an equation at the size of its first control.
+  ['First control size: runs 12 pt, m:ctrlPr 9 then 12 then 24 pt; 24 then 12 then 9 pt', [
+    ...[[18, 24, 48], [48, 24, 18]].map((controls) =>
+      line(...controls.flatMap((control) => [roots(24, control), r(SP), sum(sz(24), sz(control)), r(SP)]))),
   ]],
   ['Run colour: one term; a whole fraction; the bar alone; a character style', [
     line(r('x+', sz(24)), r('y', ACCENT + sz(24)), r('=1', sz(24)), r(SP),
       r('1+', sz(24)), frac(r('a', ACCENT + sz(24)), r('b', ACCENT + sz(24)), ctrl(ACCENT + sz(24))), r(SP),
       frac(r('a', sz(24)), r('b', sz(24)), ctrl(ACCENT + sz(24)))),
-    line(r('Type equation here.', '<w:rStyle w:val="Hint"/>', plain)),
+    line(`<m:r><m:rPr>${plain}</m:rPr><w:rPr><w:rStyle w:val="Hint"/>${FONT}</w:rPr><m:t>Type equation here.</m:t></m:r>`),
   ]],
   ['Spaces and hyphens: math run, then m:nor', [
     line(r('x if x - 1 > 0', sz(24)), r(SP), r(' for non-zero x - 1 only', sz(24), '<m:nor/>')),
@@ -73,8 +77,8 @@ export default {
       title: 'Equation run properties',
       verify: [
         'Verify: each run has its own size and colour; bars, brackets',
-        'and sums have those of the control; spaces are kept; a label',
-        'on an arrow is in script size.',
+        'and sums have the size of the first control and their own',
+        'colour; spaces are kept; a label on an arrow is in script size.',
       ],
     }),
     ...BLOCKS.flatMap(([title, lines]) => [caption(title), ...lines]),

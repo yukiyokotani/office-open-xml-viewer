@@ -172,7 +172,8 @@ export function formatCellValueWithColor(
   // original text. Cells without a 4-section format pass through unchanged.
   if (cell.value.type !== 'number') {
     const text = cellValueText(cell.value);
-    return effectiveFmt ? applyTextSection(text, effectiveFmt) : { text };
+    const code = effectiveFmt || BUILTIN_NUMERIC_FMT[effectiveFmtId];
+    return code ? applyTextSection(text, code) : { text };
   }
 
   // Library policy: cell values are rendered from the cached `<v>` only
@@ -300,7 +301,7 @@ const BUILTIN_DATE_FMT: Record<number, string> = {
 };
 
 // Built-in numeric numFmtIds with a well-defined pattern (§18.8.30 p.1776
-// "All Languages" table), formatted by the same grammar engine as custom codes.
+// "All Languages" table, and 41 and 43), formatted by the same grammar engine as custom codes.
 const BUILTIN_NUMERIC_FMT: Record<number, string> = {
   1: '0',
   2: '0.00',
@@ -313,6 +314,12 @@ const BUILTIN_NUMERIC_FMT: Record<number, string> = {
   38: '#,##0 ;[Red](#,##0)',
   39: '#,##0.00;(#,##0.00)',
   40: '#,##0.00;[Red](#,##0.00)',
+  // Accounting without a currency symbol. The table leaves out 41 to 44, but
+  // Excel reports this code for a cell of format 41 whose file has none; 43 is
+  // the same with decimals. 42 and 44 carry the currency of Excel's region,
+  // which a file without the code does not tell, and stay General.
+  41: '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)',
+  43: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)',
   48: '##0.0E+0',
 };
 
@@ -968,6 +975,7 @@ interface LexedSection {
   commaScale: number; // trailing commas after the last integer placeholder
   grouping: boolean;  // a grouping comma inside the integer placeholders
   exp?: { plus: boolean; width: number };
+  barePoint: boolean; // the point shows also where no decimal does
   fraction?: {
     /** Placeholder run for the whole-number part (`#` in `# ?/?`), or '' when
      *  the format is a pure fraction (`?/?` with no leading whole group). */
@@ -1001,6 +1009,7 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
   let inFrac = false;   // past the decimal point
   let exp: LexedSection['exp'];
   let sawSlash = false;
+  let barePoint = true;
   // For fractions: the length of `intSpec` at the most recent gap (a literal
   // between integer placeholders). The numerator run is everything after it, so
   // `# ?/?` splits into whole `#` and numerator `?`.
@@ -1037,6 +1046,8 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
         const rest = inner.slice(1);
         const dash = rest.indexOf('-');
         pushLit(dash >= 0 ? rest.slice(0, dash) : rest);
+      } else if (inner === '.') {
+        barePoint = false;
       }
       i = end < 0 ? body.length : end + 1;
     } else if (ch === '_') {
@@ -1122,7 +1133,7 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
     };
   }
 
-  return { parts, intSpec: intPlaceholders, fracSpec, hasPercent, commaScale, grouping, exp, fraction };
+  return { parts, intSpec: intPlaceholders, fracSpec, hasPercent, commaScale, grouping, exp, fraction, barePoint };
 }
 
 // ── Numeric rendering primitives ────────────────────────────────────────────
@@ -1349,16 +1360,14 @@ function assembleFixed(lex: LexedSection, intText: string, fracText: string, exp
     fracAssign.set(fracPhIndices[k], fracChars[k] ?? '');
   }
 
-  // A dot is only shown when there is fraction content or a forced `0`/`?`.
-  const showDot = lex.fracSpec.length > 0 && (fracText.length > 0 || /[0?]/.test(lex.fracSpec));
-
   let out = '';
   for (let idx = 0; idx < lex.parts.length; idx++) {
     const p = lex.parts[idx];
     if (p.kind === 'lit') out += p.text;
     else if (p.kind === 'intph') out += intAssign.get(idx) ?? '';
     else if (p.kind === 'fracph') out += fracAssign.get(idx) ?? '';
-    else if (p.kind === 'dot') out += showDot ? decimal : '';
+    // Excel's 1 under `0.##` is `1.` (Windows PDF).
+    else if (p.kind === 'dot') out += lex.barePoint || fracText ? decimal : '';
     else if (p.kind === 'percent') out += '%';
     else if (p.kind === 'exp') out += expText;
   }

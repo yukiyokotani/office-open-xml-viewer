@@ -1407,6 +1407,9 @@ pub enum TextRun {
         fallback_text: Option<String>,
         nodes: Vec<MathNode>,
         display: bool,
+        /// §22.1.2.88 `m:jc` of the display equation; private wire.
+        #[serde(rename = "__jc", default, skip_serializing_if = "Option::is_none")]
+        jc: Option<String>,
         /// Paragraph default run size (pt) if declared; None → renderer inherits.
         #[serde(skip_serializing_if = "Option::is_none")]
         font_size: Option<f64>,

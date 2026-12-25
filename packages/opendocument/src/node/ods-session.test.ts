@@ -328,8 +328,10 @@ describe('ODS through the XLSX Node session', () => {
     type Fill = { fillType: string; gradType?: string; path?: string; angle?: number; stops?: Array<{ position: number; color: string }>; lines?: number; background?: string; imagePath?: string; mimeType?: string };
     const fills = (sheets[0] as unknown as { shapeGroups: Array<{ shapes: Array<{ fill?: Fill }> }> })
       .shapeGroups.map(g => g.shapes[0]!.fill!);
+    // The middle stop states LibreOffice's even blend: two stops alone would
+    // take Office's curve in the renderer.
     expect(fills[0]).toMatchObject({ fillType: 'gradient', gradType: 'radial', path: 'circle',
-      stops: [{ position: 0, color: 'FFFFFF' }, { position: 1, color: '000000' }] });
+      stops: [{ position: 0, color: 'FFFFFF' }, { position: 0.5, color: '808080' }, { position: 1, color: '000000' }] });
     expect(fills[1]).toMatchObject({ fillType: 'gradient', gradType: 'linear', angle: 0 });
     expect(fills[2]).toMatchObject({ fillType: 'hatch', color: '#0000FF', background: '#FFFF00', angle: 45, lines: 2 });
     expect(fills[3]).toMatchObject({ fillType: 'image', imagePath: 'Pictures/p.svg', mimeType: 'image/svg+xml', layout: 'stretch' });

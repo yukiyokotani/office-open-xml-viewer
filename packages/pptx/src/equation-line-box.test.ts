@@ -8,21 +8,23 @@ vi.mock('@silurus/ooxml-core', async (load) => ({
   tintMathRaster: () => ({}),
 }));
 
-it('keeps tall equations inside their own lines', async () => {
+/** Draw paragraphs of one equation each in a 300 px box; the boxes [x, top, bottom] of the equations. */
+async function drawEquations(...paragraphs: object[]): Promise<number[][]> {
   // A 20 pt fraction: 40 px above the baseline and 30 px below it.
   const math = {
     loadMathJax: async () => {},
     mathMLToSvg: async () => ({ svg: '<svg/>', widthEm: 1, ascentEm: 2, descentEm: 1.5 }),
   };
-  const equation = (): Paragraph => ({
+  const equation = (extra: object): Paragraph => ({
     alignment: 'l', marL: 0, marR: 0, indent: 0,
     spaceBefore: null, spaceAfter: null, spaceLine: null, lvl: 0,
     bullet: { type: 'none' }, defFontSize: null, defColor: null,
     defBold: null, defItalic: null, defFontFamily: null, tabStops: [], eaLnBrk: true,
-    runs: [{ type: 'math', nodes: [{ kind: 'run', text: 'x', style: 'italic' }], display: true, fontSize: 20 }],
+    runs: [{ type: 'math', nodes: [{ kind: 'run', text: 'x', style: 'italic' }], display: true, fontSize: 20, ...extra }],
+    ...extra,
   } as unknown as Paragraph);
   const body = {
-    verticalAnchor: 't', paragraphs: [equation(), equation()], defaultFontSize: 20,
+    verticalAnchor: 't', paragraphs: paragraphs.map(equation), defaultFontSize: 20,
     defaultBold: null, defaultItalic: null, lIns: 0, rIns: 0, tIns: 0, bIns: 0,
     wrap: 'square', vert: 'horz', autoFit: 'none', numCol: 1, spcCol: 0,
   } as unknown as TextBody;
@@ -31,11 +33,28 @@ it('keeps tall equations inside their own lines', async () => {
   const context = new Proxy({
     canvas: { style: {} }, font: '20px serif',
     measureText: (text: string) => ({ width: text.length * 10, actualBoundingBoxAscent: 14, actualBoundingBoxDescent: 0 }),
-    drawImage: (_image: unknown, _x: number, y: number, _w: number, h: number) => { boxes.push([y, y + h]); },
+    drawImage: (_image: unknown, x: number, y: number, _w: number, h: number) => { boxes.push([x, y, y + h].map(Math.round)); },
   } as Record<string, unknown>, {
     get: (target, key) => key in target ? target[key as string] : () => undefined,
   }) as unknown as CanvasRenderingContext2D;
   renderTextBody(context, body, 0, 0, 300, 300, 1 / 12700, null, 0, false, false, '#000000', undefined,
     { themeMajorFont: null, themeMinorFont: null, dpr: 1, math } as never);
-  expect(boxes.map((box) => box.map(Math.round))).toEqual([[0, 70], [70, 140]]);
+  return boxes;
+}
+
+it('keeps tall equations inside their own lines, with the leading of the math font', async () => {
+  const boxes = await drawEquations({}, {});
+  expect(boxes.map((box) => box.slice(1))).toEqual([[3, 73], [76, 146]]);
+});
+
+it('centres a display equation unless m:jc says otherwise', async () => {
+  // 20 px wide; a margin of 40 px counts once, and keeps the equation out.
+  const margin = { marL: 40 * 12700 };
+  const starts = async (...paragraphs: object[]) => (await drawEquations(...paragraphs)).map(([x]) => x);
+  expect(await starts({}, { alignment: 'r' }, { __jc: 'left' }, { __jc: 'right', alignment: 'l' }))
+    .toEqual([140, 140, 0, 280]);
+  expect(await starts(margin, { ...margin, __jc: 'left' }, { ...margin, __jc: 'right' }, { marL: 250 * 12700 }))
+    .toEqual([120, 40, 240, 250]);
+  // An equation in a line of text follows the paragraph.
+  expect(await starts({ display: false })).toEqual([0]);
 });

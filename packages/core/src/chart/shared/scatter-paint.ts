@@ -302,8 +302,7 @@ export function drawScatterSeriesLayer(
         const xv = scatterXValue(cats, ci, useIndexX);
         if (xv == null) continue;
         const dpt = pointOverrides.get(ci);
-        const defaultSymbol = isBubble ? 'circle' : (s.automaticMarkerSymbol ?? 'circle');
-        const symbol = effectiveMarkerSymbol(s, dpt, defaultSymbol, seriesMarkersVisible);
+        const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
         if (symbol === 'none' || (!isBubble
           && (leavesPlot(toY(yv), py0, ph) || leavesPlot(toX(xv), px0, pw)))) continue;
         let sizePt = dpt?.markerSize ?? s.markerSize ?? 5;

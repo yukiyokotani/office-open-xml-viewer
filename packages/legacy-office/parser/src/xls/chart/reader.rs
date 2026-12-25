@@ -157,6 +157,27 @@ pub(crate) struct ThreeD {
     pub flags: u16,
 }
 
+impl ThreeD {
+    /// The chain of View 3-D properties (CrtMlFrt, 2.4.70, with xmltkParent
+    /// 0x0037). For horizontal bars Chart3d holds only right-angle axes turned
+    /// by 0 to 44 degrees; Excel stores any other view here. MS-XLS 2.5.326 has
+    /// XmlTkRAngAxOffFrt repeat fPerspective = 1, but the files Excel writes
+    /// have it beside fPerspective = 0, which it overrides.
+    /// XmlTkHeightPercent only repeats an automatic pcHeight.
+    fn apply_overrides(&mut self, data: &[u8]) {
+        for (tag, value) in chain_tokens(data, 0x37) {
+            let signed = value as i32;
+            match tag {
+                0x4d if value <= 200 => self.perspective = value as u16,
+                0x4e if (-90..=90).contains(&signed) => self.rotation_x = signed as i16,
+                0x4f if value <= 360 => self.rotation_y = value as u16,
+                0x50 if value != 0 => self.flags |= 1,
+                _ => {}
+            }
+        }
+    }
+}
+
 fn three_d(data: &[u8]) -> Result<ThreeD, String> {
     if data.len() != 14 {
         return Err(unsupported("invalid BIFF Chart3d size"));
@@ -352,12 +373,12 @@ impl DateUnits {
     }
 }
 
-/// The tags of the tokens in the chain of an axis (CrtMlFrt, 2.4.70, with
-/// xmltkParent 0x0004), and the first byte of each value.
-fn axis_tokens(data: &[u8]) -> Vec<(u16, u8)> {
+/// The tags of the tokens in a chain with the given xmltkParent (CrtMlFrt,
+/// 2.4.70), and each value: a DWORD in full, of the others the first byte.
+fn chain_tokens(data: &[u8], parent: u8) -> Vec<(u16, u32)> {
     let mut tokens = Vec::new();
     // FrtHeader, cb, recordVersion and unused, xmltkParent.
-    if data.get(18..20) != Some(&[4, 0][..]) {
+    if data.get(18..20) != Some(&[parent, 0][..]) {
         return tokens;
     }
     let mut at = 20usize;
@@ -378,10 +399,12 @@ fn axis_tokens(data: &[u8]) -> Vec<(u16, u8)> {
             },
             _ => break,
         };
-        let Some(&first) = value.get(..length).and_then(|value| value.first()) else {
-            break;
+        let number = match (value.get(..length), kind) {
+            (Some(&[a, b, c, d]), 4) => u32::from_le_bytes([a, b, c, d]),
+            (Some(&[first, ..]), _) => first.into(),
+            _ => break,
         };
-        tokens.push((u16::from_le_bytes([low, high]), first));
+        tokens.push((u16::from_le_bytes([low, high]), number));
         at = at.saturating_add(4).saturating_add(length);
     }
     tokens
@@ -1232,7 +1255,7 @@ pub(crate) fn read(
             id::CRT_ML_FRT => {
                 // It follows the AxcExt of its axis.
                 if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
-                    for (tag, value) in axis_tokens(record.data) {
+                    for (tag, value) in chain_tokens(record.data, 0x04) {
                         match tag {
                             // XmlTkNoMultiLvlLbl, a Boolean.
                             0x2e => axis.no_multi_level = value != 0,
@@ -1244,6 +1267,14 @@ pub(crate) fn read(
                             _ => {}
                         }
                     }
+                }
+                // It follows the Chart3d of its chart group.
+                if let Some(view) = stack
+                    .last_mut()
+                    .and_then(|b| b.group.as_mut())
+                    .and_then(|group| group.three_d.as_mut())
+                {
+                    view.apply_overrides(record.data);
                 }
             }
             id::VALUE_RANGE => {

@@ -10,7 +10,7 @@ import {
 import {
   usesPathShade, measurePaintBounds, resolveFill as resolveFillCore, EMU_PER_INCH,
   EMU_PER_PT as PT_TO_EMU, peekCachedBitmapByPath, isSymbolFontFamily, hasTextWarp,
-  justifiedPiecePositions, drawEaVertRun,
+  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM,
 } from '@silurus/ooxml-core';
 import { segmentsHaveRtl, computeLineVisualOrder, type LineVisualOrder } from '../bidi-line';
 import { justifyLine, type Justified } from '../text-justify';
@@ -25,7 +25,7 @@ import {
   renderStackedText, type StackedPaintFrame, type StackedParagraphInput,
 } from '../stacked-text.js';
 import {
-  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
+  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
   drawingMlBlockTop, drawingMlTextRect, type DrawingMlLineSpacing,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
@@ -493,10 +493,13 @@ function renderStackedTextBody(
   }
 }
 
-/** The ink of one segment in the font Canvas resolved: an equation's box,
- * or the glyphs' actual bounding box (0 where the canvas reports none). */
+/** The ink of one segment in the font Canvas resolved: an equation's box with
+ * the leading above it, or the glyphs' actual bounding box (0 where the canvas reports none). */
 function segmentInk(seg: LayoutSegment, metrics: TextMetrics | null): { ascent: number; descent: number } {
-  if (seg.math) return { ascent: seg.math.ascent, descent: seg.math.descent };
+  if (seg.math) {
+    const leading = seg.math.render ? seg.sizePx * MATH_LEADING_EM : 0;
+    return { ascent: seg.math.ascent + leading, descent: seg.math.descent };
+  }
   return {
     ascent: metrics && metrics.actualBoundingBoxAscent > 0 ? metrics.actualBoundingBoxAscent : 0,
     descent: metrics && metrics.actualBoundingBoxDescent > 0 ? metrics.actualBoundingBoxDescent : 0,
@@ -915,6 +918,7 @@ export function renderTextBody(
       // inflate lineHeight and push real 24pt runs far below the anchor.
       let maxSizePx = 0;
       const metricRuns: { sizePx: number; face: PowerPointFaceMetrics }[] = [];
+      const equations = { sizePx: 0, ascent: 0, descent: 0 };
       // Measure the fonts Canvas actually resolved (including browser
       // substitutions). A tall live font box is retained for containment under
       // spAutoFit, but PowerPoint does not repeat that box as the implicit
@@ -927,10 +931,17 @@ export function renderTextBody(
         // tight ink box), AND tall enough for its visual box (fractions, norms,
         // big operators) to fit inside the 1.2× leading.
         const effSize = seg.math
-          ? Math.max(seg.sizePx, (seg.math.ascent + seg.math.descent) / 1.2)
+          ? Math.max(seg.sizePx, (segmentInk(seg, null).ascent + seg.math.descent) / 1.2)
           : seg.sizePx;
         if (effSize > maxSizePx) maxSizePx = effSize;
-        if (seg.math) metricOk = false;
+        if (seg.math) {
+          const ink = segmentInk(seg, null);
+          equations.sizePx = Math.max(equations.sizePx, seg.sizePx);
+          equations.ascent = Math.max(equations.ascent, ink.ascent);
+          equations.descent = Math.max(equations.descent, ink.descent);
+          // Its place under fontAlgn is not measured.
+          if (para.fontAlgn) metricOk = false;
+        }
         else if (!seg.isTab) {
           if (seg.lineMetric === undefined) metricOk = false;
           else metricRuns.push({ sizePx: seg.sizePx, face: seg.lineMetric });
@@ -1104,11 +1115,19 @@ export function renderTextBody(
         }
       }
       if (metric && metricOk && !(measureOnly && !isSpAutoFit && !measureNaturalLineSpacing && !para.spaceLine)) {
-        const natural = alignedLine ?? (compatOff
+        const emptyLinePx = equations.sizePx > 0 ? equations.sizePx * 1.2 : naturalSingle;
+        const textLine = alignedLine ?? (compatOff
           ? powerPointCompatOffNaturalLine(metricRuns.map((r) => ({ sizePx: r.sizePx, box: r.face.excel! })))
           : metricRuns.length > 0
             ? powerPointNaturalLine(metricRuns.map((r) => ({ sizePx: r.sizePx, share: r.face.share })))
-            : { ascent: naturalSingle * 0.8, descent: naturalSingle * 0.2 });
+            : { ascent: emptyLinePx * 0.8, descent: emptyLinePx * 0.2 });
+        // An equation keeps the line of the text beside it and extends it only
+        // where its own box is taller (PowerPoint's PDFs: the lines of a box
+        // with equations stand as in one without).
+        const natural = {
+          ascent: Math.max(textLine.ascent, equations.ascent),
+          descent: Math.max(textLine.descent, equations.descent),
+        };
         if (compatOff) pctSpacingUnit = natural.ascent + natural.descent;
         const spacing = para.spaceLine?.type === 'pts'
           ? { type: 'pts' as const, val: powerPointExactLinePoints(para.spaceLine.val) }
@@ -1151,7 +1170,16 @@ export function renderTextBody(
       const topGap  = isFirst && (respectEdges || paraIdx > 0) ? lineSpaceBeforePx : 0;
       // Preserve the signed first-line indent in draw, wrapping and spAutoFit
       // measurement alike. Continuation lines remain at marL.
-      const textXOffset = isFirst ? firstLineIndentPx : 0;
+      let textXOffset = isFirst ? firstLineIndentPx : 0;
+      let alignment = para.alignment;
+      // A display equation follows its own justification; a centred paragraph
+      // centres it as it does text. Right-to-left paragraphs are not measured.
+      const equation = line.segments.length === 1 && !para.rtl ? line.segments[0].math : undefined;
+      if (equation?.display
+        && !(alignment === 'ctr' && equation.jc !== 'left' && equation.jc !== 'right')) {
+        alignment = 'l';
+        textXOffset = drawingMlEquationX(equation.jc, colWidth, marLPx + textXOffset, equation.width) - marLPx;
+      }
 
       // Picture bullets, like char/number markers, are drawn only on the
       // paragraph's first line and only when that line carries content (an
@@ -1172,7 +1200,7 @@ export function renderTextBody(
         bulletFont, bulletColor, bulletFollowsText, markerPx, markerWidth,
         bulletImage: entryBulletImage,
         textX, textMaxW,
-        alignment: para.alignment,
+        alignment,
         isLastLine: isLast,
         para,
         useResolvedFontMetrics: metricAscent === undefined && useResolvedFontMetrics,
@@ -1553,13 +1581,20 @@ export function renderTextBody(
           return measureTextAdvance(ctx, text, seg.letterSpacingPx ?? 0) + (seg.leadingLetterSpacingPx ?? 0);
         }) : 0;
     const contentWidth = lineWidth - hangingSpace;
+    // rPr@spc also follows the last glyph of a line, which moves a centred or
+    // right-aligned line off its edge (PowerPoint's PDFs). The application
+    // whose table rows follow their own rule does so at a wrap only.
+    // A right-to-left line has it at the right edge too, beside its first glyph.
+    const endSpacing = alignment !== 'l' && !hasTab
+      && !(sourceLineEnds && (paraNeedsBidi || isLastLine || hangingSpace === 0))
+      ? (baseRtl ? line.segments : [...line.segments].reverse()).find((seg) => seg.text.trim())?.letterSpacingPx ?? 0 : 0;
     // An rtl line that is not stretched stays at its leading, right edge.
     const alignedRight = alignment === 'r' || (baseRtl && alignment !== 'l' && alignment !== 'ctr');
     // Tab stops are absolute from the leading text-inset edge; paragraph
     // alignment must not add a second offset (#913/#916).
     const contentX = hasTab
       ? baseRtl ? regionLeft + regionWidth - lineWidth : regionLeft
-      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth, false, true);
+      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth + endSpacing, false, true);
     let penX = baseRtl ? contentX - hangingSpace : contentX;
     // The marker keeps its distance to the text wherever the alignment puts it.
     const { markerPx, markerWidth } = entry;
@@ -1605,8 +1640,6 @@ export function renderTextBody(
       const after = line.segments[Math.max(previousLi, currentLi)];
       if (
         before.isTab || before.math || after.isTab || after.math
-        || before.sourceRunId == null
-        || before.sourceRunId !== after.sourceRunId
       ) return 0;
       // `after` owns the logical boundary metadata. Place that advance between
       // the two segments in VISUAL order, even when bidi reverses them.

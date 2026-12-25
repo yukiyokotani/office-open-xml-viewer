@@ -10,6 +10,7 @@ import { docDefaultFontSizePt } from './layout/measurement-environment.js';
 import {
   normalizeInternalDocumentModel,
   normalizeOwnedInternalDocumentModel,
+  paragraphsOfMarkupOnly,
   noteShapeHostRuns,
   documentTypographySettingsInput,
   paragraphAcquisitionInput,
@@ -174,6 +175,14 @@ function ownedFinalView(finalView: FinalViewModel, markup: DocxDocumentModel): O
     hostIndices: [body.length, markupBody.length],
     places: withNoteShapePlaces(finalView.places ?? { sections: [], stories: [] }, document, markup),
   };
+}
+
+/** Record which blocks of the graph that becomes the markup view's store the
+ * final view does not share. */
+function recordMarkupOnly({ body }: DocxDocumentModel, final: OwnedFinalView | undefined): void {
+  if (!final) return;
+  const shared = new Set(final.markupIndices.values());
+  body.forEach((element, index) => { if (!shared.has(index)) paragraphsOfMarkupOnly.add(element); });
 }
 
 /** Pair the store of the final view with the markup view's. */
@@ -616,6 +625,7 @@ export function layoutSourceModelAdapterFromOwnedModel(
   const cached = adapters.get(publicInput);
   if (cached) return cached;
   const ownedFinal = finalView && ownedFinalView(finalView, publicInput);
+  recordMarkupOnly(ownedLayoutInput, ownedFinal);
   const normalizedPublic = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(publicInput));
   const normalizedPrivate = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(ownedLayoutInput));
   const adapter = buildLayoutSourceModelAdapter(normalizedPublic, normalizedPrivate, true, publicInput, capabilities);
@@ -634,6 +644,7 @@ export function layoutSourceStoreFromOwnedModel(
   finalView?: FinalViewModel,
 ): LayoutSourceStore {
   const ownedFinal = finalView && ownedFinalView(finalView, ownedLayoutInput);
+  recordMarkupOnly(ownedLayoutInput, ownedFinal);
   const source = sealedOwnedModel(ownedLayoutInput);
   if (ownedFinal) attachOwnedFinalView(source, ownedFinal);
   return source;

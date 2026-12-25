@@ -1215,6 +1215,14 @@
     "source": "39869909ec627ee9886fd73439b4f48eb461107b895810878c9daa47a37afc48",
     "pdf": "ad03c1b3f06e62a18f5178e9f018dc0e7ab42cf097009ab7ea1e33cbc8596c04"
   },
+  "docx-171-equation-run-properties.mac.pdf": {
+    "source": "5b577225e3e7d26a97f238d8250a791d5eb37ae32e9ef489e6ba08f03c55cea7",
+    "pdf": "96830cae899b77b081bbf1ecfc6b30448fd81a42f7dbb432c8389451c5302707"
+  },
+  "docx-171-equation-run-properties.win.pdf": {
+    "source": "5b577225e3e7d26a97f238d8250a791d5eb37ae32e9ef489e6ba08f03c55cea7",
+    "pdf": "4bb628f84f56c87e8d77e4d454eb8e37a262c6f1f73e806f5195b2c55dec4fb4"
+  },
   "docx-172-row-minimum-cell-margins.mac.pdf": {
     "source": "078a08b225fb243cbfdc4bada4c4049c7fa3ec1564cc6dc5b1934fbff05e9175",
     "pdf": "d0d97d24e602870765ff18402df00fb53a6daed34133c8b5b1d3a98a6f3d16e7"
@@ -1535,6 +1543,14 @@
     "source": "76f8e501dc1280e9ae630c7dbe7ae537f0acd7e68d9a51cd414ffce0c34fbe15",
     "pdf": "82461a1b76a69453df2a0a061af2a3a61f80120bbc3f58feed83b428b310b42c"
   },
+  "pptx-033-gradient-lines-paths.mac.pdf": {
+    "source": "f0648c9d745026ee3d1ef0bdc1b90f62da9d6da16ae7c15dd8498e925276e3d6",
+    "pdf": "a24772493da45a55c6064bbeddab7abdc4c12a7f48c704add0014ea0ee9752ef"
+  },
+  "pptx-033-gradient-lines-paths.win.pdf": {
+    "source": "f0648c9d745026ee3d1ef0bdc1b90f62da9d6da16ae7c15dd8498e925276e3d6",
+    "pdf": "bbe455e064524d767b857c0524fda0fb278eea88cfb10afba1a6810cab377f66"
+  },
   "xlsx-009-chart.mac.pdf": {
     "source": "f549094c713f82e7a8dc1140f46c69e468291051e6f5239e800a9ecbb8af3aa3",
     "pdf": "327a2e865ce85ccf2d0fa3b4e5ddf09f7b6505dcf74035fd4abdf13b3c2b599f"
@@ -1606,5 +1622,21 @@
   "xlsx-034-automatic-chart-titles.win.pdf": {
     "source": "4c227366dc2e88cec3743d2cfb2808f4db1e35d2430992492fd780043711aebb",
     "pdf": "e859b21ffe5be6e697c659aa2fe1e69782fa94941fc01ca07f4b47e28753f335"
+  },
+  "xlsx-035-three-d-charts.mac.pdf": {
+    "source": "d8c95dc38f761acd6d280608f7d356df2c3d27921b5c7f984ea407b3faa10cb7",
+    "pdf": "fd9a7078acebdf09fcc2533e50430b426da1e7065f025615a1da08a1b39f1d08"
+  },
+  "xlsx-035-three-d-charts.win.pdf": {
+    "source": "d8c95dc38f761acd6d280608f7d356df2c3d27921b5c7f984ea407b3faa10cb7",
+    "pdf": "4af1ecdd88aa149e9ddbd51b1e664d96f8c51593df80d0600f0a262987a78194"
+  },
+  "xlsx-037-omitted-chart-switches.mac.pdf": {
+    "source": "abe8b6da761a4b3a1b9771310cc1aab8eb8b5c1d547af446ef571ec80c79aebc",
+    "pdf": "d77b5e7deb3db6f91992c7f663bad660b993e698c1cac20da13bc24cd00897e7"
+  },
+  "xlsx-037-omitted-chart-switches.win.pdf": {
+    "source": "abe8b6da761a4b3a1b9771310cc1aab8eb8b5c1d547af446ef571ec80c79aebc",
+    "pdf": "3bfc9d7d60e6eb8268f51771747b235f254fdb2bf4e02e6eea4e13ae02fbabdf"
   }
 }

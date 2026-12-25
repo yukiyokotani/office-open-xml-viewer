@@ -945,6 +945,13 @@ export function moveOuterAxisInsets(
 }
 
 
+/** A deleted value axis (`<c:delete val="1"/>`, §21.2.2.40) keeps its gridlines:
+ * Excel draws those that its axis states, without the labels, ticks and rule. */
+export function valueGridOrAxisVisible(chart: ChartModel): boolean {
+  return !chart.valAxisHidden
+    || chart.valAxisMajorGridlines === true || chart.valAxisMinorGridlines === true;
+}
+
 /** Whether to draw value-axis MAJOR gridlines. Office writes `<c:majorGridlines>`
  *  on the value axis by default, so the historical always-on behavior maps to
  *  "draw unless the model explicitly says the element is absent". `undefined`
