@@ -929,6 +929,7 @@ fn direct_shape(
         // WrapText msowrapNone is DrawingML bodyPr wrap="none" (ECMA-376
         // 21.1.2.1.1); square wrapping is that attribute's default.
         text_wrap: text.filter(|text| text.no_wrap).map(|_| "none".to_owned()),
+        text_vert: text.and_then(|text| text.vertical).map(str::to_owned),
         text_inset_l: text.map_or(0.0, |text| pt(text.insets[0])),
         text_inset_t: text.map_or(0.0, |text| pt(text.insets[1])),
         text_inset_r: text.map_or(0.0, |text| pt(text.insets[2])),

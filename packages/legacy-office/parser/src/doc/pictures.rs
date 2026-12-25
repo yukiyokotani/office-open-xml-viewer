@@ -245,7 +245,7 @@ fn read_with_limit<'a>(
     placeholder: &mut bool,
     raster: crate::officeart::raster::Raster,
 ) -> Result<Option<Picture<'a>>, String> {
-    // MS-ODRAW 2.2.40: groups, deleted shapes, OLE and connectors are not
+    // MS-ODRAW 2.2.40: groups, deleted shapes and connectors are not
     // passive picture frames, and the inline consumer admits only the
     // msosptPictureFrame (75) class. Do not dereference other BLIPs.
     let Some(frame) = read_frame(data, offset, budget, remaining_bytes, raster, |shape| {
@@ -342,7 +342,9 @@ fn read_frame<'a>(
                 }
                 props.shape = Some(record.instance);
                 let flags = u32_at(record.payload, 4)?;
-                props.passive_picture = flags & 0x11d == 0;
+                // fOleShape (0x10) only says that an object belongs to the
+                // frame, as for a floating picture; the object is not read.
+                props.passive_picture = flags & 0x10d == 0;
                 props.flip = [flags & 0x40 != 0, flags & 0x80 != 0];
             }
             _ => {} // No client data, OLE, script, or external resources executed.
@@ -836,13 +838,24 @@ mod tests {
     fn non_picture_and_external_only_shapes_are_not_fabricated() {
         let data = fixture(&[(0x0106, 2)], &[]);
         assert!(read(&data, 0, &mut 100).unwrap().is_none());
-        for flag in [1u32, 4, 8, 16, 256] {
+        for flag in [1u32, 4, 8, 256] {
             let mut data = fixture(&[(0x104, 1)], &[record(0xf01e, 0, &[])]);
             data[88..92].copy_from_slice(&flag.to_le_bytes());
-            // A malformed BLIP is deliberately not dereferenced on an OLE,
+            // A malformed BLIP is deliberately not dereferenced on a
             // deleted, group, patriarch or connector shape.
             assert!(read(&data, 0, &mut 100).unwrap().is_none());
         }
+    }
+    #[test]
+    fn the_picture_of_an_embedded_object_is_shown() {
+        let mut data = fixture(&[(0x104, 1)], &[raster()]);
+        data[88..92].copy_from_slice(&0xa10u32.to_le_bytes());
+        let picture = read(&data, 0, &mut 100).unwrap().expect("OLE picture");
+        assert_eq!(picture.image.bytes, png());
+        // An object without one shows nothing.
+        let mut data = fixture(&[], &[]);
+        data[88..92].copy_from_slice(&0xa10u32.to_le_bytes());
+        assert!(read(&data, 0, &mut 100).unwrap().is_none());
     }
     #[test]
     fn ranges_dimensions_and_work_are_bounded() {

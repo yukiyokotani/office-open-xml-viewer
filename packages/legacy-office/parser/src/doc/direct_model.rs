@@ -2051,20 +2051,25 @@ mod tests {
     }
 
     #[test]
-    fn foreign_textbox_owner_fails_closed() {
+    fn a_shape_shows_the_text_it_names_whatever_shape_owns_it() {
         let bytes = drawing_shape_source(Some("Inside\r"), false);
         let cfb = CompoundFile::open(&bytes).unwrap();
         let word = cfb.stream("WordDocument").unwrap();
         let mut table = cfb.stream("0Table").unwrap();
-        // Point the FTXBXS at another shape identifier.
+        // Point the FTXBXS at another shape identifier, as for the second of
+        // two header shapes that share one text.
         let ftxbxs = u32::from_le_bytes(word[0x25a..0x25e].try_into().unwrap()) as usize;
         table[ftxbxs + 12 + 14] = 3;
         let foreign = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
-        assert!(
-            super::super::direct_model(&CompoundFile::open(&foreign).unwrap(), 1024 * 1024)
-                .unwrap_err()
-                .contains("another shape")
-        );
+        let body = |bytes: &[u8]| {
+            let cfb = CompoundFile::open(bytes).unwrap();
+            let document = super::super::direct_model(&cfb, 1024 * 1024)
+                .unwrap()
+                .document;
+            serde_json::to_value(&document.body).unwrap()
+        };
+        assert!(body(&bytes).to_string().contains("Inside"));
+        assert_eq!(body(&foreign), body(&bytes));
     }
 
     pub(super) fn passive_special_source(source: &[u8]) -> Vec<u8> {

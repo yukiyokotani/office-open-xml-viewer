@@ -194,7 +194,10 @@ impl<'a> Store<'a> {
             store_seen = true;
             self.entries = records(child.payload, &mut self.budget)?;
             if self.entries.len() != usize::from(child.instance) {
-                return Err(unsupported("Word floating image store count mismatch"));
+                // MS-ODRAW 2.2.20: the instance repeats the number of the
+                // framed entries. LibreOffice can state fewer when both the
+                // header and the main document have pictures.
+                crate::rejection::ignored_value("Word floating image store count mismatch");
             }
         }
         let mut seen = [false; 2];
@@ -366,7 +369,10 @@ impl<'a> Store<'a> {
             return Ok(None);
         };
         if anchor_index.is_some_and(|anchor_index| anchor_index != index) {
-            return Err(unsupported("Word shape/anchor index mismatch"));
+            // The lid of the Spa names its shape (MS-DOC 2.9.253). The index
+            // in the client anchor restates that; LibreOffice writes 0 for
+            // every shape.
+            crate::rejection::ignored_value("Word shape/anchor index mismatch");
         }
         if shape.kind == 0xf003 {
             // A top-level OfficeArt group, resolved in `group`.
@@ -476,8 +482,8 @@ impl<'a> Store<'a> {
         }
         let align = direct_alignment(anchor, &placement);
         // An authored tight/through contour is projected as the drawing's
-        // wrap polygon; one this reader does not decode keeps the gate. The
-        // implicit full-envelope contour stands only for an absent one.
+        // wrap polygon. The implicit full-envelope contour stands for an
+        // absent one and for one this reader does not decode.
         let wrap_polygon = if matches!(anchor.wrapping, 4 | 5) && picture.authored_wrap_contour {
             ContourOptions {
                 vertices: contour_vertices,
@@ -487,6 +493,12 @@ impl<'a> Store<'a> {
         } else {
             None
         };
+        if matches!(anchor.wrapping, 4 | 5)
+            && picture.authored_wrap_contour
+            && wrap_polygon.is_none()
+        {
+            crate::rejection::approximated("Word picture wrap contour is not decoded", ());
+        }
         if kind != Some(75)
             // MS-ODRAW 2.2.40 identifies fOleShape (0x10) as shape
             // metadata, not permission to execute or inspect an OLE payload.
@@ -495,9 +507,6 @@ impl<'a> Store<'a> {
             || flags & 0x10f != 0
             || placement.hidden
             || placement.script
-            || (matches!(anchor.wrapping, 4 | 5)
-                && picture.authored_wrap_contour
-                && wrap_polygon.is_none())
         {
             self.omitted = true;
             return Ok(None);
@@ -1807,6 +1816,33 @@ mod tests {
         assert!(resources(store).is_empty());
     }
     #[test]
+    fn restated_shape_and_picture_numbers_do_not_reject_a_drawing() {
+        let (word, table) = drawing_input(0xa00, 0);
+        let expected = {
+            let mut store = Store::read(&word, &table, 20).unwrap();
+            picture(&mut store).unwrap().unwrap().image.width_pt
+        };
+        let patched = |header: &[u8], at: usize, value: &[u8]| {
+            let mut table = table.clone();
+            let offset = table
+                .windows(header.len())
+                .position(|bytes| bytes == header)
+                .unwrap();
+            table[offset + at..offset + at + value.len()].copy_from_slice(value);
+            table
+        };
+        for table in [
+            // OfficeArtClientAnchor naming another anchor.
+            patched(&[0, 0, 0x10, 0xf0, 4, 0, 0, 0], 8, &7u32.to_le_bytes()),
+            // OfficeArtBStoreContainer counting other pictures than it has.
+            patched(&[31, 0, 1, 0xf0], 0, &47u16.to_le_bytes()),
+        ] {
+            let mut store = Store::read(&word, &table, 20).unwrap();
+            let picture = picture(&mut store).unwrap().unwrap();
+            assert_eq!(picture.image.width_pt, expected);
+        }
+    }
+    #[test]
     fn delayed_pictures_use_word_stream_and_share_resources_across_occurrences() {
         let (word, table) = drawing_input(0xa00, 0);
         let mut store = Store::read(&word, &table, 20).unwrap();
@@ -2216,10 +2252,13 @@ mod tests {
             table[28..30].copy_from_slice(&flags.to_le_bytes());
             let mut store = Store::read(&word, &table, 20).unwrap();
             let picture = store.direct_picture(12, &mut usize::MAX.clone()).unwrap();
-            let polygon = picture.map(|picture| {
+            // None for the implicit contour of the frame.
+            let polygon = picture.and_then(|picture| {
                 let wrap = picture.image.anchor_acquisition.unwrap().wrap;
                 let polygon = wrap.polygon.unwrap();
-                assert!(polygon.edited);
+                if !polygon.edited {
+                    return None;
+                }
                 assert_eq!(
                     (
                         polygon.coordinate_space.width,
@@ -2227,11 +2266,13 @@ mod tests {
                     ),
                     (21600, 21600)
                 );
-                polygon
-                    .points
-                    .iter()
-                    .map(|point| (point.x.unwrap(), point.y.unwrap()))
-                    .collect::<Vec<_>>()
+                Some(
+                    polygon
+                        .points
+                        .iter()
+                        .map(|point| (point.x.unwrap(), point.y.unwrap()))
+                        .collect::<Vec<_>>(),
+                )
             });
             (polygon, store.omitted)
         };
@@ -2287,7 +2328,7 @@ mod tests {
         assert!(!omitted);
         // Compact POINTs, fewer than three vertices, an empty array or one
         // whose size disagrees with its header are not guessed: the picture
-        // stays omitted as before.
+        // keeps its implicit contour.
         let mut short = points(8, &[[0, 0], [1, 1], [2, 0]]);
         short[0] = 4;
         let mut compact = points(0xfff0, &[]);
@@ -2302,14 +2343,13 @@ mod tests {
             Vec::new(),
         ] {
             let (polygon, omitted) = project(&[(0xc383, contour.len() as u32)], &contour);
-            assert!(polygon.is_none() && omitted, "{contour:?}");
+            assert!(polygon.is_none() && !omitted, "{contour:?}");
         }
     }
 
     #[test]
-    fn an_empty_authored_wrap_contour_keeps_tight_and_through_pictures_gated() {
-        // A pWrapPolygonVertices without data has no contour to project:
-        // only an absent property takes the implicit full envelope.
+    fn an_empty_authored_wrap_contour_leaves_tight_and_through_pictures_their_frame() {
+        // A pWrapPolygonVertices without data has no contour to project.
         for wrapping in [2u16, 4, 5] {
             let (word, mut table) = drawing_with_options(0xa00, 0, &[(0xc383, 0)]);
             let flags = (1 << 1) | (1 << 3) | (wrapping << 5);
@@ -2317,8 +2357,7 @@ mod tests {
             let mut store = Store::read(&word, &table, 20).unwrap();
             let mut budget = usize::MAX;
             let picture = store.direct_picture(12, &mut budget).unwrap();
-            assert_eq!(picture.is_some(), wrapping == 2, "{wrapping}");
-            assert_eq!(store.omitted, wrapping != 2, "{wrapping}");
+            assert!(picture.is_some() && !store.omitted, "{wrapping}");
         }
     }
 
