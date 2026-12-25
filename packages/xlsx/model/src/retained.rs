@@ -76,6 +76,7 @@ impl RetainedBytes for CfRule {
                 color,
                 min,
                 max,
+                lengths,
                 priority,
                 gradient,
                 active_formula,
@@ -86,6 +87,7 @@ impl RetainedBytes for CfRule {
                 .saturating_add(color.heap_bytes())
                 .saturating_add(min.heap_bytes())
                 .saturating_add(max.heap_bytes())
+                .saturating_add(lengths.heap_bytes())
                 .saturating_add(priority.heap_bytes())
                 .saturating_add(gradient.heap_bytes())
                 .saturating_add(active_formula.heap_bytes())

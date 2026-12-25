@@ -781,6 +781,7 @@ fn cf_rule_with(
                     kind: "max".into(),
                     value: None,
                 }),
+                lengths: None,
                 priority,
                 gradient: node.attribute((NS_CALCEXT, "gradient")) != Some("false"),
                 hide_value: node.attribute((NS_CALCEXT, "show-value")) == Some("false"),

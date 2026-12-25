@@ -84,9 +84,21 @@ pub(crate) fn x14_cf_containers<'a, 'input>(
 
 pub(crate) struct X14DataBarFacts {
     pub(crate) gradient: Option<bool>,
+    pub(crate) lengths: (Option<u8>, Option<u8>),
     pub(crate) activity_formula: Option<String>,
     pub(crate) cfvos: Vec<(String, Option<String>)>,
     pub(crate) malformed: bool,
+}
+
+/// `minLength` and `maxLength` of a data bar, in percent.
+pub(crate) fn data_bar_lengths(bar: roxmltree::Node<'_, '_>) -> (Option<u8>, Option<u8>) {
+    let percent = |name| {
+        bar.attribute(name)?
+            .parse::<u8>()
+            .ok()
+            .filter(|v| *v <= 100)
+    };
+    (percent("minLength"), percent("maxLength"))
 }
 
 pub(crate) fn x14_formula_phases(rule: roxmltree::Node<'_, '_>, kind: &str) -> u8 {
