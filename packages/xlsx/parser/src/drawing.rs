@@ -909,15 +909,14 @@ fn math_run_shape(
         drawing_ml: true,
         ..Default::default()
     };
-    // The `a:rPr` in `m:ctrlPr` is not read: whether Excel draws an object's
-    // characters with it has not been compared with Excel. They take the look
-    // of the first run.
+    // An object without control properties takes the look of the first run
+    // (Excel's PDF).
     let first = om
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "r");
     let math = parse_styled_omath(om, settings, &|node| {
-        let run = Some(node).filter(|n| n.tag_name().name() == "r");
-        run.or(first)
+        let own = Some(node).filter(|n| matches!(n.tag_name().name(), "r" | "ctrlPr"));
+        own.or(first)
             .map_or_else(MathLook::default, |run| math_look_shape(run, theme_colors))
     });
     (!math.nodes.is_empty()).then_some(ShapeTextRun::Math {
@@ -3175,6 +3174,28 @@ mod math_tests {
             v.get("fontFaceCs").is_none(),
             "fontFaceCs omitted when absent"
         );
+    }
+
+    #[test]
+    fn equation_controls_have_their_own_size_and_colour() {
+        let nodes = |control: &str| {
+            let xml = format!(
+                r#"<xdr:txBody {NS}><a:p><a14:m><m:oMathPara><m:oMath><m:d><m:dPr>{control}</m:dPr><m:e><m:r>
+                  <a:rPr sz="2000"/><m:t>n</m:t></m:r></m:e></m:d></m:oMath></m:oMathPara></a14:m></a:p></xdr:txBody>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let text = parse_tx_body(&doc.root_element(), &[]).unwrap();
+            serde_json::to_string(&text.paragraphs[0].runs[0]).unwrap()
+        };
+        let own = nodes(
+            r#"<m:ctrlPr><a:rPr sz="1000"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr></m:ctrlPr>"#,
+        );
+        assert!(
+            own.contains(r##""__size":0.5,"__color":"#FF0000""##),
+            "{own}"
+        );
+        let none = nodes("");
+        assert!(!none.contains("__size"), "{none}");
     }
 
     /// Companion to the Text-run case: the `Math` variant's `font_size` must
