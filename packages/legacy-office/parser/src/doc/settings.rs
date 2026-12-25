@@ -33,6 +33,9 @@ pub(super) struct Properties {
     /// ECMA-376 Part 1 17.15.1.18 characterSpacingControl from MS-DOC 2.7.16
     /// DopTypography.iJustification; `None` when the DOP predates Dop97.
     pub character_spacing_control: Option<&'static str>,
+    /// ECMA-376 Part 1 17.15.1.57 mirrorMargins from MS-DOC 2.7.2
+    /// DopBase.fMirrorMargins.
+    pub mirror_margins: bool,
     /// MS-DOC 2.7.2 DopBase fRMView / fRMPrint.
     pub revision_markup: RevisionMarkup,
 }
@@ -180,8 +183,9 @@ pub(super) fn read(
     } else {
         None
     };
-    // DopBase second flag word (offset 4): h = fRMView (bit 27), i = fRMPrint
-    // (bit 28), counting from the least significant bit as for fpc above.
+    // DopBase second flag word (offset 4): b = fMirrorMargins (bit 21),
+    // h = fRMView (bit 27), i = fRMPrint (bit 28), counting from the least
+    // significant bit as for fpc above.
     let flags = u32_at(dop, 4)?;
     let revision_markup = RevisionMarkup {
         on_screen: flags & (1 << 27) != 0,
@@ -190,6 +194,7 @@ pub(super) fn read(
     };
     // MS-DOC 2.7.3 DopBase.fFacingPages explicitly maps to evenAndOddHeaders.
     Ok(Some(Properties {
+        mirror_margins: flags & (1 << 21) != 0,
         revision_markup,
         default_tab_twips: interval,
         even_and_odd_headers: dop[0] & 1 != 0,
@@ -270,6 +275,16 @@ mod tests {
                 let (word, table) = fixture(size, interval);
                 assert_eq!(default_tab_twips(&word, &table).unwrap(), Some(interval));
             }
+        }
+    }
+
+    #[test]
+    fn mirror_margins_come_from_dopbase() {
+        for (flags, mirror) in [(0u32, false), (1 << 21, true), (!(1 << 21), false)] {
+            let (word, mut table) = fixture(84, 720);
+            table[7 + 4..7 + 8].copy_from_slice(&flags.to_le_bytes());
+            let settings = read(&word, &table).unwrap().unwrap();
+            assert_eq!(settings.mirror_margins, mirror, "{flags:#x}");
         }
     }
 

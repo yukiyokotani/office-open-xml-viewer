@@ -5,8 +5,9 @@ use super::{unsupported, AcquiredDoc, Fields};
 use docx_model::paragraph_breaks::ParaPiece;
 use docx_model::{
     BodyElement, CellElement, DocRun, Document, DocumentSettings, DocumentTypographySettingsWire,
-    HeadersFooters, ParseDiagnostic, PARSE_DIAGNOSTIC_CODE_NESTED_CELL_FRAME_FLOW,
-    PARSE_DIAGNOSTIC_PART_NESTED_CELL_FRAME_FLOW, PARSE_DIAGNOSTIC_SEVERITY_NESTED_CELL_FRAME_FLOW,
+    HeadersFooters, PageLayoutSettingsWire, ParseDiagnostic,
+    PARSE_DIAGNOSTIC_CODE_NESTED_CELL_FRAME_FLOW, PARSE_DIAGNOSTIC_PART_NESTED_CELL_FRAME_FLOW,
+    PARSE_DIAGNOSTIC_SEVERITY_NESTED_CELL_FRAME_FLOW,
 };
 
 #[cfg(test)]
@@ -302,6 +303,14 @@ pub(super) fn build(
         footnotes,
         endnotes,
         note_layout_settings,
+        page_layout_settings: facts
+            .document_settings
+            .as_ref()
+            .filter(|settings| settings.mirror_margins)
+            .map(|_| PageLayoutSettingsWire {
+                mirror_margins: Some(true),
+                ..PageLayoutSettingsWire::default()
+            }),
         ..Document::default()
     };
     let font_records = std::mem::take(&mut facts.formatting.font_records);

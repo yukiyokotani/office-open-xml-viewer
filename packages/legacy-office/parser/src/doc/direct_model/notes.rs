@@ -936,6 +936,22 @@ mod tests {
     }
 
     #[test]
+    fn mirrored_margins_reach_the_page_layout_settings() {
+        let settings = |mirror: u8| {
+            with_dop(&["\u{2} one\r"], &[(1, true)], "A\u{2}\r", |dop| {
+                dop[6] |= mirror
+            })
+            .page_layout_settings
+            .map(|settings| serde_json::to_value(settings).unwrap())
+        };
+        assert_eq!(settings(0), None);
+        assert_eq!(
+            settings(1 << 5),
+            Some(serde_json::json!({ "mirrorMargins": true }))
+        );
+    }
+
+    #[test]
     fn symbol_numbering_is_projected_as_the_text_of_each_mark() {
         // nfcFtnRef 9 (chicago): the shared renderer has no such numbering,
         // so the reader numbers the notes.
