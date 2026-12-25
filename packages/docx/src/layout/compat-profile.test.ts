@@ -74,6 +74,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     compressedSpaceLineFitMode: mode !== undefined && mode < 15,
     firstOwnerClosingPairAdvance: ([undefined, 11, 12, 14, 15] as (number | undefined)[]).includes(mode),
     closedPairSurvivesLineEnd: mode === undefined || mode < 15,
+    runDirectionUnauthored: false,
     gridRightIndentPitchAlignment: mode === undefined || mode < 15,
     snapToCharsCellsFillWidth: mode === 15,
     paragraphOffJapaneseLineEdges: mode === undefined || mode === 11 || mode === 12 || mode === 14 || mode === 15,

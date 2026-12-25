@@ -854,8 +854,13 @@ impl<'a> Reader<'a> {
         let style = Some(style_name.to_string());
         if let Some(BodyElement::Paragraph(first)) = content.first_mut() {
             let mut runs = Vec::new();
-            let mark =
-                self.note_mark_run(kind, style.as_deref(), paragraph_chain, label.as_deref())?;
+            let mark = self.note_mark_run(
+                kind,
+                style.as_deref(),
+                paragraph_chain,
+                label.as_deref(),
+                first.bidi == Some(true),
+            )?;
             runs.extend(mark);
             if first.indent_first < 0.0 {
                 let mut tab = match runs.last() {
@@ -909,6 +914,7 @@ impl<'a> Reader<'a> {
         style: Option<&str>,
         paragraph_chain: Vec<StyleRef<'a>>,
         label: Option<&str>,
+        rtl: bool,
     ) -> Result<Vec<DocRun>, String> {
         // The citation style's search continues in the note paragraph's
         // styles (§16.2), like a span's.
@@ -942,7 +948,13 @@ impl<'a> Reader<'a> {
             )?,
             None => None,
         };
-        let base = properties.text_run();
+        let mut base = properties.text_run();
+        // The number of a note in right-to-left text takes the complex font
+        // as the text does (`emit_runs`).
+        if rtl {
+            self.run_properties(&contexts, context, ScriptClass::Complex)?
+                .fill_complex_slot(&mut base);
+        }
         // The mark run, and the custom label run when there is one, each own
         // a copy of the base properties.
         let mut runs = Vec::new();
@@ -1108,10 +1120,17 @@ impl<'a> Reader<'a> {
         let mut cache: HashMap<(u32, ScriptClass), RunProperties> = HashMap::new();
         // Class languages of items whose text is not of their position's class.
         let mut languages: HashMap<(u32, ScriptClass), Option<String>> = HashMap::new();
-        // The last emitted text run's key and direction, for merging.
-        let mut current: Option<(u32, ScriptClass, bool)> = None;
+        // The last emitted text run's key, for merging.
+        let mut current: Option<(u32, ScriptClass)> = None;
         let mut previous_class = ScriptClass::Latin;
-        let mut previous_rtl = false;
+        // Marks and digits beside right-to-left text take the complex font in
+        // LibreOffice. Which ones do is known where the text is ordered (the
+        // renderer's rule libreoffice-paragraph-bidi), so in a paragraph with
+        // such text every run carries that font in its complex-script slot.
+        let mut complex_slots = paragraph.bidi == Some(true);
+        for token in &tokens {
+            complex_slots |= matches!(*token, Token::Char(c, _) if right_to_left(c));
+        }
         // Whether the previous character starts a word (capitalize).
         let mut word_start = true;
         for (index, &token) in tokens.iter().enumerate() {
@@ -1183,13 +1202,28 @@ impl<'a> Reader<'a> {
                         Item::Run(_) | Item::NoteReference { .. } => None,
                     };
                     let properties = &cache[&key];
-                    let run = self.item_run(
+                    let mut run = self.item_run(
                         &mut inline.items[item as usize],
                         properties,
                         language,
                         contexts,
                         context,
                     )?;
+                    if complex_slots && key.1 != ScriptClass::Complex {
+                        let complex = self.complex_properties(&mut cache, contexts, context)?;
+                        for run in &mut run {
+                            match run {
+                                DocRun::Text(run) => complex.fill_complex_slot(run),
+                                DocRun::Field(run) => {
+                                    run.font_family_cs = Some(complex.family.to_string());
+                                    run.font_size_cs = Some(complex.size);
+                                    run.bold_cs = Some(complex.bold);
+                                    run.italic_cs = Some(complex.italic);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
                     paragraph.runs.extend(run);
                     current = None;
                     continue;
@@ -1201,10 +1235,7 @@ impl<'a> Reader<'a> {
             let class = table_22(c)
                 .or_else(|| weak.get(index).copied().flatten())
                 .unwrap_or(previous_class);
-            let rtl = class == ScriptClass::Complex
-                && (strong_rtl(c) || (!c.is_alphanumeric() && previous_rtl));
             previous_class = class;
-            previous_rtl = rtl;
             let key = (context, class);
             if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry(key) {
                 entry.insert(self.run_properties(contexts, context, class)?);
@@ -1240,7 +1271,7 @@ impl<'a> Reader<'a> {
             let advance = balanced.get(index).copied().flatten();
             let continues = match (current, paragraph.runs.last_mut()) {
                 (Some(last), Some(DocRun::Text(run)))
-                    if last == (context, class, rtl) && run.space_advance_pt == advance =>
+                    if last == (context, class) && run.space_advance_pt == advance =>
                 {
                     push(&mut run.text);
                     true
@@ -1252,18 +1283,34 @@ impl<'a> Reader<'a> {
                 let mut run = properties.text_run();
                 push(&mut run.text);
                 run.space_advance_pt = advance;
-                if rtl {
-                    run.rtl = Some(true);
+                if complex_slots && class != ScriptClass::Complex {
+                    self.complex_properties(&mut cache, contexts, context)?
+                        .fill_complex_slot(&mut run);
                 }
                 self.apply_context(&mut run, contexts, context)?;
                 paragraph.runs.push(DocRun::Text(Box::new(run)));
             }
-            current = Some((context, class, rtl));
+            current = Some((context, class));
         }
         for name in std::mem::take(&mut inline.bookmarks) {
             paragraph.bookmarks.push(name);
         }
         Ok(())
+    }
+
+    /// The properties of `context` for the complex script class.
+    fn complex_properties<'c>(
+        &mut self,
+        cache: &'c mut HashMap<(u32, ScriptClass), RunProperties>,
+        contexts: &[TextContext<'a>],
+        context: u32,
+    ) -> Result<&'c RunProperties, String> {
+        Ok(match cache.entry((context, ScriptClass::Complex)) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(self.run_properties(contexts, context, ScriptClass::Complex)?)
+            }
+        })
     }
 
     /// The hyperlink of a context, on a run (each run owns its copy of the
@@ -1549,12 +1596,13 @@ fn portion_character(c: char) -> bool {
     )
 }
 
-/// Strong right-to-left characters (Hebrew, Arabic, Syriac, Thaana, NKo and
-/// their presentation forms).
-fn strong_rtl(c: char) -> bool {
+/// Characters that make text run from right to left (Hebrew, Arabic, Syriac,
+/// Thaana, NKo and their presentation forms, and the marks U+200F, U+202B,
+/// U+202E and U+2067): those of core `hasStrongRtl`.
+fn right_to_left(c: char) -> bool {
     matches!(u32::from(c),
-        0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF
-        | 0x1E800..=0x1EFFF)
+        0x0590..=0x08FF | 0x200F | 0x202B | 0x202E | 0x2067 | 0xFB1D..=0xFDFF
+        | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)
 }
 
 /// LibreOffice's class for weak characters outside Table 22 (measured;
@@ -1972,6 +2020,15 @@ impl RunProperties {
             lang_script_class: self.class_language_fact(self.script_language.as_deref()),
             ..TextRun::default()
         }
+    }
+
+    /// Gives `run`, a run of another class, these properties of the complex
+    /// class in its complex-script slot.
+    pub fn fill_complex_slot(&self, run: &mut TextRun) {
+        run.font_family_cs = Some(self.family.to_string());
+        run.font_size_cs = Some(self.size);
+        run.bold_cs = Some(self.bold);
+        run.italic_cs = Some(self.italic);
     }
 
     /// The model's script-class language for text of these properties whose

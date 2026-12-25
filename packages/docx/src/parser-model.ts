@@ -378,7 +378,8 @@ export interface ProducerDocumentSettings {
   /** Unsnapped lines take each face's own normal line with its line gap
    *  below the baseline, and a proportional line's extra space may hang
    *  below a page's bottom, as LibreOffice lays lines out
-   *  (LIBREOFFICE_FONT_LINE_BOX, LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT). */
+   *  (LIBREOFFICE_FONT_LINE_BOX, LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT);
+   *  its runs name no direction (LIBREOFFICE_PARAGRAPH_BIDI). */
   readonly __libreOfficeLineBoxes?: boolean;
   /** With `__libreOfficeLineBoxes`: lines in a Far East face keep Word's
    *  projection (LibreOffice's MsWordCompGridMetrics). */

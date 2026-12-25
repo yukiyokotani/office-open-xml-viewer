@@ -23,6 +23,10 @@ export interface SegmentLineBidiOptions {
    * inside a UAX #9 directional isolate. Objects and tabs return undefined and
    * terminate the span; 'own' is a left-to-right isolate of one segment. */
   isolateDirection?: (segment: unknown) => IsolateDirection | undefined;
+  /** Two strong characters: the text around a line of a paragraph that is
+   * resolved whole, as the paragraph has it before the line and after it.
+   * Spaces that end the line take the direction of the paragraph (L1). */
+  lineContext?: (segments: readonly unknown[]) => string | undefined;
 }
 
 export interface SegmentLineVisualOrder {
@@ -84,7 +88,7 @@ export function certifyNativeSegmentLineOrder(
 ): SegmentLineVisualOrder | undefined {
   if (!baseRtl || !options.directionFromAnyOdd) return undefined;
   const engine = getDefaultBidiEngine();
-  if (!isUnmodifiedNativeBidiEngine(engine)) return undefined;
+  if (!isUnmodifiedNativeBidiEngine(engine) || options.lineContext?.(segments)) return undefined;
   // Private tags preserve real tab barriers until space certification. Reuse
   // this backing store as the level vector only after those checks finish.
   const SPACE = 0, RIGHT = 1, LEFT = 2, TAB = 3;
@@ -263,7 +267,8 @@ function computeSegmentLineOrder(
   if (count === 0 && projection) return { view: 'cells', order: [], rtl: [], anchorLevels: new Uint8Array(0) };
   if (count === 0) return retainAnchorLevels
     ? { order: [], rtl: [], anchorLevels: new Uint8Array(0) } : { order: [], rtl: [] };
-  let full = '';
+  const context = options.lineContext?.(segments);
+  let full = context ? context[0]! : '';
   const start = new Array<number>(count);
   const end = new Array<number>(count);
   // The UAX#9 engine treats a missing entry as no override, so only authored
@@ -297,9 +302,12 @@ function computeSegmentLineOrder(
     }
     if (isolate !== undefined && (isolates![i + 1] !== isolate || isolate === 'own')) full += '\u2069';
   }
+  const lineEnd = full.length;
+  if (context) full += context[1]!;
   const { levels, paragraphLevel } = getDefaultBidiEngine().computeLevels(
     full, baseRtl ? 'rtl' : 'ltr', override,
   );
+  if (context) for (let k = lineEnd - 1; k > 0 && full[k] === ' '; k--) levels[k] = paragraphLevel;
   if (retainNativeUnits) {
     const units: SegmentNativeLevelUnit[] = [];
     for (let parentIndex = 0; parentIndex < count; parentIndex++) {
