@@ -70,6 +70,20 @@ Object.assign(svgJax.font.params, {
   big_op_spacing4: 0.67,
   big_op_spacing5: 0,
 });
+// A bar fraction in a line of text: FractionNumeratorShiftUp and
+// FractionDenominatorShiftDown of the same table, where MathJax keeps .394 and
+// .345 of cmsy10. Word and PowerPoint draw it with the values of Cambria Math,
+// .586 and .497. The display shifts stay: .676 and .686 are nearer to theirs,
+// .757 and .669, than the .64 of the font.
+Object.assign(svgJax.font.params, { num2: 0.585, denom2: 0.585 });
+// MathJax takes denom2 for a stack without a bar too. This is StackTopShiftUp
+// and StackBottomShiftDown.
+const mfrac = svgJax.factory.getNodeClass('mfrac').prototype;
+const { getUVQ } = mfrac;
+mfrac.getUVQ = function (display) {
+  const params = { ...this.font.params, num3: 0.47, denom2: 0.385 };
+  return getUVQ.call({ childNodes: this.childNodes, font: { params } }, display);
+};
 const doc = mathjax.document('', { InputJax: new MathML(), OutputJax: svgJax });
 
 // Force-load every bundled dynamic glyph range into the font instance up-front.
