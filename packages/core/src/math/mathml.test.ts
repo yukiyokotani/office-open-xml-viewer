@@ -297,7 +297,8 @@ describe('mathToMathML', () => {
 
   it('keeps a nested display fraction at text size', () => {
     const f = (extra: object) => wire({ kind: 'fraction', num: [italic('a')], den: [italic('b')], ...extra });
-    expect(f({ __full: true })).toContain('<mfrac><mstyle scriptlevel="0"><mi>a</mi></mstyle>');
+    expect(f({ __level: 0 })).toContain('<mfrac><mstyle scriptlevel="0"><mi>a</mi></mstyle>');
+    expect(f({ __level: 1 })).toContain('<mstyle scriptlevel="1"><mi>b</mi></mstyle></mfrac>');
     expect(f({})).not.toContain('mstyle');
   });
 
@@ -306,6 +307,7 @@ describe('mathToMathML', () => {
     const array = (extra: object) => wire({ kind: 'array', align: 'center', rows, ...extra });
     expect(array({ __format: { gap: 1.5, columns: 'left right', line: -1 } }))
       .toContain('<mtable columnalign="left right" align="baseline -1" rowspacing="0.3em" columnspacing="1.5em" data-mjx-smallmatrix="true">');
+    expect(array({ __format: { display: true } })).toContain('<mtable columnalign="center" displaystyle="true" ');
     // Alignment points leave no gap; the relation keeps its own space.
     expect(array({ align: 'eq' })).toContain('columnspacing="0em" data-mjx-smallmatrix="true"><mtr><mtd><mi>a</mi></mtd><mtd><mi></mi><mi>b</mi></mtd>');
   });

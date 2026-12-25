@@ -45,6 +45,9 @@ pub struct ArrayFormat {
     /// equation, -1 when the last one does; absent when the array is centred.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<i8>,
+    /// The cells are in display style, as the equation is.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub display: bool,
 }
 
 // `Deserialize` is derived for symmetry with the pptx/xlsx parser type trees
@@ -80,9 +83,10 @@ pub enum MathNode {
         /// `m:type` `skw`: numerator and denominator beside a slanted bar.
         #[serde(rename = "__skewed", default, skip_serializing_if = "is_false")]
         skewed: bool,
-        /// A nested fraction of a display keeps the text size (`m:smallFrac` off).
-        #[serde(rename = "__full", default, skip_serializing_if = "is_false")]
-        full: bool,
+        /// The script level of numerator and denominator (0 text, 1 script)
+        /// where it is not the one TeX gives them.
+        #[serde(rename = "__level", default, skip_serializing_if = "Option::is_none")]
+        level: Option<u8>,
     },
     Sup {
         base: Vec<MathNode>,
@@ -281,7 +285,8 @@ pub fn parse_omath_nodes(el: Node) -> Vec<MathNode> {
             depth: DepthGuard::root(),
             looks: None,
             settings: MathSettings::default(),
-            nested: false,
+            display: false,
+            level: 0,
         },
     )
 }
@@ -425,7 +430,8 @@ pub fn parse_styled_omath(el: Node, settings: MathSettings, read: LookReader) ->
                 depth: DepthGuard::root(),
                 looks: Some(&context),
                 settings,
-                nested: false,
+                display: settings.display,
+                level: 0,
             },
         ),
         size,
@@ -448,15 +454,36 @@ struct Context<'a> {
     depth: DepthGuard,
     looks: Option<&'a Looks<'a>>,
     settings: MathSettings,
-    /// Inside the numerator or denominator of a fraction, at text size.
-    nested: bool,
+    /// In display style, which a fraction and a script end.
+    display: bool,
+    /// 0 for text size, 1 for script, 2 for a script of a script.
+    level: u8,
 }
 
 impl Context<'_> {
-    /// Below an object whose content the renderer sets smaller than a display.
-    fn reduced(mut self) -> Self {
-        self.settings.display = false;
+    /// A script, limit or degree `levels` smaller.
+    fn script(mut self, levels: u8) -> Self {
+        self.display = false;
+        self.level = std::cmp::min(self.level + levels, 2);
         self
+    }
+
+    /// Inside a bar or noBar fraction, with the level the wire has to state. TeX
+    /// sets the parts of every fraction but a display's one level smaller.
+    /// Office makes them smaller once: in a display not at all, unless
+    /// `m:smallFrac` is on ([MS-OI29500] §22.1.2.98), and in a line of text or a
+    /// script never below script size. Measured in Word and PowerPoint PDFs.
+    fn fraction(mut self) -> (Self, Option<u8>) {
+        let tex = match self.display {
+            true => self.level,
+            false => std::cmp::min(self.level + 1, 2),
+        };
+        let text = self.display || self.settings.display && !self.settings.small_fractions;
+        if self.level > 0 || !text {
+            self.level = std::cmp::max(self.level, 1);
+        }
+        self.display = false;
+        (self, (self.level != tex).then_some(self.level))
     }
 
     /// The font size in points of an object's control characters.
@@ -516,8 +543,14 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
             }
             "f" => {
                 let kind = mchild(child, "fPr").and_then(|pr| mval(pr, "type"));
-                let num = nodes_in(child, "num", context);
-                let den = nodes_in(child, "den", context);
+                let (parts, level) = match kind.as_deref() {
+                    Some("lin") => (context, None),
+                    Some("skw") if !context.display => (context.script(1), None),
+                    Some("skw") => (context.script(0), None),
+                    _ => context.fraction(),
+                };
+                let num = nodes_in(child, "num", parts);
+                let den = nodes_in(child, "den", parts);
                 if kind.as_deref() == Some("lin") {
                     // §22.1.2.36: numerator, slash and denominator on one line.
                     out.push(group(vec![group(num), symbol("/"), group(den)]));
@@ -527,12 +560,7 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                         den,
                         bar: (kind.as_deref() == Some("noBar")).then_some(false),
                         skewed: kind.as_deref() == Some("skw"),
-                        // [MS-OI29500] §22.1.2.98: only this setting reduces
-                        // a bar or noBar fraction inside another in a display.
-                        full: context.nested
-                            && context.settings.display
-                            && !context.settings.small_fractions
-                            && kind.as_deref() != Some("skw"),
+                        level,
                     });
                 }
             }
@@ -604,8 +632,8 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 lower: Vec::new(),
                 upper: nodes_in(child, "lim", context),
             }),
-            "m" => out.push(parse_matrix(child, context.reduced())),
-            "eqArr" => out.push(parse_eqarr(child, context.reduced())),
+            "m" => out.push(parse_matrix(child, context)),
+            "eqArr" => out.push(parse_eqarr(child, context)),
             "groupChr" => {
                 let pr = mchild(child, "groupChrPr");
                 let pos = pr
@@ -991,6 +1019,7 @@ fn parse_matrix(el: Node, context: Context) -> MathNode {
                 .then(|| columns.join(" ")),
             gap: Some(column_gap),
             line: base_line(pr),
+            display: context.display,
         }),
     }
 }
@@ -1010,10 +1039,12 @@ fn parse_eqarr(el: Node, context: Context) -> MathNode {
     MathNode::Array {
         rows,
         align: "eq".to_string(),
-        format: base_line(mchild(el, "eqArrPr")).map(|line| ArrayFormat {
-            line: Some(line),
+        format: Some(ArrayFormat {
+            line: base_line(mchild(el, "eqArrPr")),
+            display: context.display,
             ..Default::default()
-        }),
+        })
+        .filter(|format| *format != ArrayFormat::default()),
     }
 }
 
@@ -1085,12 +1116,11 @@ fn split_align_cells(nodes: Vec<MathNode>) -> Vec<Vec<MathNode>> {
 
 /// Parse the math content of the named child element (`m:<name>`).
 fn nodes_in(parent: Node, name: &str, context: Context) -> Vec<MathNode> {
-    let mut context = match name {
-        // Scripts, limits and a degree are never at text size.
-        "sub" | "sup" | "lim" | "deg" => context.reduced(),
+    let context = match name {
+        "sub" | "sup" | "lim" => context.script(1),
+        "deg" => context.script(2),
         _ => context,
     };
-    context.nested |= matches!(name, "num" | "den");
     match mchild(parent, name) {
         Some(n) => parse_omath_nodes_d(n, context),
         None => Vec::new(),
@@ -1169,7 +1199,8 @@ mod tests {
                 depth: DepthGuard::with_limit(1),
                 looks: None,
                 settings: MathSettings::default(),
-                nested: false,
+                display: false,
+                level: 0,
             },
         );
         let error = governor
@@ -1353,24 +1384,35 @@ mod tests {
     #[test]
     fn nested_fractions_of_a_display_keep_the_text_size() {
         let f = |num: &str| format!("<m:f><m:num>{num}</m:num><m:den>{}</m:den></m:f>", run("b"));
-        let full = |body: &str, pr: &str, display| {
-            with_settings(body, pr, display).matches("__full").count()
+        let levels = |body: &str, pr: &str, display| {
+            let json = with_settings(body, pr, display);
+            [r#""__level":0"#, r#""__level":1"#].map(|level| json.matches(level).count())
         };
         let three = f(&f(&f(&run("a"))));
-        assert_eq!(full(&three, "", true), 2);
-        assert_eq!(full(&three, "", false), 0);
-        assert_eq!(full(&three, "<m:smallFrac/>", true), 0);
-        // A fraction in a script stays small.
+        assert_eq!(levels(&three, "", true), [2, 0]);
+        // In text and with m:smallFrac the parts have script size, and those of
+        // the inner fractions are no smaller.
+        assert_eq!(levels(&three, "", false), [0, 2]);
+        assert_eq!(levels(&three, "<m:smallFrac/>", true), [0, 1]);
+        // A fraction in a script has the size of the script.
         let script = format!(
             "<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>",
             run("x"),
             f(&run("a"))
         );
-        assert_eq!(full(&f(&script), "", true), 0);
-        // So does one in a cell, whose own size is not a display's.
-        let cell = f(&f(&run("a")));
-        let matrix = format!("<m:m><m:mr><m:e>{cell}</m:e></m:mr></m:m>");
-        assert_eq!(full(&matrix, "", true), 0);
+        assert_eq!(levels(&script, "", true), [0, 1]);
+        // The cells of an array have the style of the equation around it.
+        for array in [
+            "<m:m><m:mr><m:e>F</m:e></m:mr></m:m>",
+            "<m:eqArr><m:e>F</m:e></m:eqArr>",
+        ] {
+            let array = array.replace('F', &f(&f(&run("a"))));
+            assert_eq!(levels(&array, "", true), [1, 0]);
+            let display = r#""display":true"#;
+            assert!(with_settings(&array, "", true).contains(display));
+            assert!(!with_settings(&array, "", false).contains(display));
+            assert!(!with_settings(&f(&array), "", true).contains(display));
+        }
     }
 
     #[test]
@@ -1385,7 +1427,7 @@ mod tests {
         };
         let plain = m("");
         assert!(
-            plain.ends_with(r#""align":"center","__format":{"gap":1.0}}]"#),
+            plain.ends_with(r#""align":"center","__format":{"gap":1.0,"display":true}}]"#),
             "{plain}"
         );
         let columns = m(

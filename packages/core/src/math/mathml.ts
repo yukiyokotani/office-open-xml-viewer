@@ -18,10 +18,10 @@ type MathLook = Readonly<{ __size?: number; __color?: string }>;
 type InternalMathRun = Extract<MathNode, { kind: 'run' }>
   & Readonly<{ __script?: MathScriptVariant; __nor?: boolean; __break?: number }> & MathLook;
 type InternalFraction = Extract<MathNode, { kind: 'fraction' }>
-  & Readonly<{ __skewed?: boolean; __full?: boolean }>;
+  & Readonly<{ __skewed?: boolean; __level?: number }>;
 type InternalBox = Extract<MathNode, { kind: 'box' }> & Readonly<{ __operator?: boolean }>;
 type InternalArray = Extract<MathNode, { kind: 'array' }>
-  & Readonly<{ __format?: Readonly<{ columns?: string; gap?: number; line?: number }> }>;
+  & Readonly<{ __format?: Readonly<{ columns?: string; gap?: number; line?: number; display?: boolean }> }>;
 type InternalDelimiter = Extract<MathNode, { kind: 'delimiter' }>
   & Readonly<{ __sep?: string; __fixed?: boolean }>;
 
@@ -139,11 +139,11 @@ function nodeToMathML(node: MathNode): string {
       return look ? `<mstyle${look}>${seq(node.items)}</mstyle>` : row(node.items);
     }
     case 'fraction': {
-      const { __skewed, __full } = node as InternalFraction;
+      const { __skewed, __level } = node as InternalFraction;
       // Word keeps the glyphs of a nested display fraction at text size but
       // stacks them as tightly as in a line of text (docx-024 in its PDF).
       const part = (nodes: MathNode[]): string =>
-        __full ? `<mstyle scriptlevel="0">${seq(nodes)}</mstyle>` : row(nodes);
+        __level === undefined ? row(nodes) : `<mstyle scriptlevel="${__level}">${seq(nodes)}</mstyle>`;
       return `<mfrac${node.bar === false ? ' linethickness="0"' : ''}${__skewed ? ' bevelled="true"' : ''}>${part(node.num)}${part(node.den)}</mfrac>`;
     }
     case 'sup':
@@ -272,7 +272,7 @@ function limitToMathML(node: Extract<MathNode, { kind: 'limit' }>): string {
 }
 
 function arrayToMathML(node: InternalArray): string {
-  const { columns, gap = 0.3, line } = node.__format ?? {};
+  const { columns, gap = 0.3, line, display } = node.__format ?? {};
   const cols = Math.max(1, ...node.rows.map((r) => r.length));
   const eq = node.align === 'eq';
   // An equation array aligns its rows at every odd `&`: cells alternate
@@ -297,7 +297,7 @@ function arrayToMathML(node: InternalArray): string {
       `<mtd>${eq && i % 2 ? '<mi></mi>' : ''}${seq(c)}${i === 0 ? strut(r) : ''}</mtd>`).join('')}</mtr>`)
     .join('');
   // m:baseJc: the row whose baseline continues the equation's (-1 the last).
-  const align = line ? ` align="baseline ${line}"` : '';
+  const align = (line ? ` align="baseline ${line}"` : '') + (display ? ' displaystyle="true"' : '');
   return `<mtable columnalign="${colalign}"${align} rowspacing="0.3em" columnspacing="${eq ? 0 : gap}em" data-mjx-smallmatrix="true">${rows}</mtable>`;
 }
 
