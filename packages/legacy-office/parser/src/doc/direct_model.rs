@@ -5,8 +5,9 @@ use super::{unsupported, AcquiredDoc, Fields};
 use docx_model::paragraph_breaks::ParaPiece;
 use docx_model::{
     BodyElement, CellElement, DocRun, Document, DocumentSettings, DocumentTypographySettingsWire,
-    HeadersFooters, ParseDiagnostic, PARSE_DIAGNOSTIC_CODE_NESTED_CELL_FRAME_FLOW,
-    PARSE_DIAGNOSTIC_PART_NESTED_CELL_FRAME_FLOW, PARSE_DIAGNOSTIC_SEVERITY_NESTED_CELL_FRAME_FLOW,
+    HeadersFooters, PageLayoutSettingsWire, ParseDiagnostic,
+    PARSE_DIAGNOSTIC_CODE_NESTED_CELL_FRAME_FLOW, PARSE_DIAGNOSTIC_PART_NESTED_CELL_FRAME_FLOW,
+    PARSE_DIAGNOSTIC_SEVERITY_NESTED_CELL_FRAME_FLOW,
 };
 
 #[cfg(test)]
@@ -305,6 +306,14 @@ pub(super) fn build(
         footnotes,
         endnotes,
         note_layout_settings,
+        page_layout_settings: facts
+            .document_settings
+            .as_ref()
+            .filter(|settings| settings.mirror_margins)
+            .map(|_| PageLayoutSettingsWire {
+                mirror_margins: Some(true),
+                ..PageLayoutSettingsWire::default()
+            }),
         ..Document::default()
     };
     let font_records = std::mem::take(&mut facts.formatting.font_records);
@@ -2058,6 +2067,11 @@ mod tests {
     }
 
     pub(super) fn passive_special_source(source: &[u8]) -> Vec<u8> {
+        special_source_with_chpx(source, &[])
+    }
+
+    /// Every character special (sprmCFSpec) with the properties `chpx`.
+    pub(super) fn special_source_with_chpx(source: &[u8], chpx: &[u8]) -> Vec<u8> {
         let cfb = CompoundFile::open(source).unwrap();
         let mut word = cfb.stream("WordDocument").unwrap();
         let table = cfb.stream("0Table").unwrap();
@@ -2065,7 +2079,9 @@ mod tests {
         let page_number = u32::from_le_bytes(table[bte + 8..bte + 12].try_into().unwrap()) as usize;
         let page = &mut word[page_number * 512..(page_number + 1) * 512];
         page[8] = 32;
-        page[64..68].copy_from_slice(&[3, 0x55, 0x08, 1]);
+        let chpx = [&[0x55, 0x08, 1], chpx].concat();
+        page[64] = chpx.len() as u8;
+        page[65..65 + chpx.len()].copy_from_slice(&chpx);
         build_scoped_cfb(&[("WordDocument", word), ("0Table", table)])
     }
 
