@@ -696,12 +696,13 @@ fn build_cell<'a>(
     let mut body = if covered {
         None
     } else {
-        match text::text_body(cell, &env, media, &graphic)? {
-            // The empty line keeps the height of its row.
-            None => Some(text::empty_body(cell, &env, media, &graphic)?),
-            body => body,
-        }
+        text::text_body(cell, &env, media, &graphic)?
     };
+    // The empty line keeps the height of its row.
+    let empty = body.is_none() && !covered;
+    if empty {
+        body = Some(text::empty_body(cell, &env, media, &graphic)?);
+    }
     if let Some(body) = &mut body {
         if let Some(anchor) = cell_props.get(NS_STYLE, "vertical-align") {
             body.vertical_anchor = match anchor {
@@ -757,6 +758,9 @@ fn build_cell<'a>(
             body.b_ins = v;
         }
     }
+    // An empty line across the row has no length: LibreOffice gives the row the
+    // height of its other cells.
+    let body = body.filter(|b| !empty || b.vert == "horz");
     Ok(TableCell {
         text_body: body,
         horz_overflow: None,

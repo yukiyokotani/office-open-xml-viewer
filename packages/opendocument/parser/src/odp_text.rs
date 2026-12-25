@@ -970,7 +970,10 @@ fn paragraph<'a>(
         env,
         runs: &mut runs,
     };
-    walk_paragraph(node, &mut sink, &mut Collapse::default(), 0)?;
+    // A cell stands for its own empty line (empty_body): only its format counts.
+    if !xml::is(node, xml::NS_TABLE, "table-cell") {
+        walk_paragraph(node, &mut sink, &mut Collapse::default(), 0)?;
+    }
     let end_run = base_run.clone();
     // A label's colour/size follow the first run when the list does not set them.
     let paragraph = Paragraph {

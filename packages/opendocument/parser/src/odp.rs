@@ -2448,6 +2448,28 @@ mod tests {
         assert_eq!(line.paragraphs[0].def_font_size, Some(30.0));
     }
 
+    /// Only the format of a cell without a paragraph counts, and a turned one
+    /// has no line across its row.
+    #[test]
+    fn an_empty_cell_shows_no_stray_text_and_a_turned_one_no_line() {
+        let automatic = r#"<style:style style:name="turned" style:family="table-cell"><style:table-cell-properties style:rotation-angle="90"/></style:style><style:style style:name="vertical" style:family="table-cell"><style:graphic-properties style:writing-mode="tb-rl"/></style:style>"#;
+        let stray = "bare<table:table><table:table-row><table:table-cell><text:p>nested</text:p></table:table-cell></table:table-row></table:table>";
+        let body = format!(
+            r#"<draw:frame svg:width="10cm" svg:height="5cm"><table:table><table:table-column table:number-columns-repeated="3"/><table:table-row><table:table-cell>{stray}</table:table-cell><table:table-cell table:style-name="turned"/><table:table-cell table:style-name="vertical"/></table:table-row></table:table></draw:frame>"#
+        );
+        let deck = deck("", "", automatic, &page(&body)).unwrap();
+        let slide0 = model(&deck, 0);
+        let SlideElement::Table(table) = &slide0.elements[0] else {
+            panic!();
+        };
+        let cells = &table.rows[0].cells;
+        assert!(cells[0].text_body.as_ref().unwrap().paragraphs[0]
+            .runs
+            .is_empty());
+        assert!(cells[1].text_body.is_none());
+        assert!(cells[2].text_body.is_none());
+    }
+
     /// `drawooo:display="none"` on an object or a group, on the slide and on
     /// its master page.
     #[test]
