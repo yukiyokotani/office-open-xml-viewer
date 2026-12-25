@@ -2,12 +2,34 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
 import type { ParagraphLayout, TableLayout } from './layout/types.js';
-import { canvas, initParser, parseBody, r } from './test-support/one-paragraph-layout.test-support.js';
+import { canvas, initParser, paragraphLayouts, parse, parseBody, r } from './test-support/one-paragraph-layout.test-support.js';
 
 // Controls of Windows Word 16.0.20625 (public specimen docx-179). Every
 // character is 10 pt wide here.
 
 beforeAll(initParser);
+
+describe('wordPunctuationOnDemand on vertical lines', () => {
+  // Ideographs 1 em wide; the ink of the marks fills their first half.
+  const cjk = () => {
+    const context = canvas();
+    const measure = context.measureText.bind(context);
+    return Object.defineProperty(context, 'measureText', { value: (text: string) => {
+      const metrics = measure(text);
+      const width = metrics.width * 2;
+      return { ...metrics, width, actualBoundingBoxRight: /[、。」]$/u.test(text) ? width - metrics.width / [...text].length : width };
+    } });
+  };
+  it.each([[14, 'both'], [15, 'left'], [15, 'both']] as const)('keeps the cells of a line that fits (mode %d, %s)', (mode, jc) => {
+    const [paragraph] = paragraphLayouts(parse(r('甲乙。丙丁、戊', '<w:lang w:eastAsia="ja-JP"/>'), {
+      widthPt: 600, compatibilityMode: mode, eastAsia: 'ja-JP', paragraphProperties: `<w:jc w:val="${jc}"/>`,
+      settings: '<w:characterSpacingControl w:val="compressPunctuation"/>', sectionProperties: '<w:textDirection w:val="tbRl"/>',
+    }), cjk());
+    const advances = paragraph!.lines[0]!.placements.flatMap((placement) =>
+      placement.kind === 'text' ? placement.clusters.map((cluster) => cluster.advancePt) : []);
+    expect(advances).toEqual(Array(7).fill(expect.closeTo(20, 6)));
+  });
+});
 
 const table = (rows: number, tblPr: string, gridTwips: number) => `<w:tbl><w:tblPr>${tblPr}</w:tblPr><w:tblGrid><w:gridCol w:w="${gridTwips}"/></w:tblGrid>${
   `<w:tr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="pct"/></w:tcPr><w:p>${r('x')}</w:p></w:tc></w:tr>`.repeat(rows)}</w:tbl><w:p>${r('after')}</w:p>`;
