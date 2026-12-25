@@ -83,7 +83,7 @@ import {
   generalHorizontalAlignment, type RichCellGeom, breaksAtLineFeedsOnly, singleLineVerticalAnchor,
   drawResolvedRichLine, fitNumberToCell, condenseToCell, numberPaintRoom, drawHashFill,
   drawNonWrapRichText, drawWrappedPlainText, drawWrappedRichText,
-  cellHorizontalAlignment, shrinksToFit, shrinkToCell,
+  cellHorizontalAlignment, shrinksToFit, shrinkToCell, scriptShiftPx,
 } from './render/cell-text.js';
 import {
   drawStackedText, stackedAutoHeightPx, stackedBreaks, stackedIndentPx, stackedSlots,
@@ -1665,14 +1665,9 @@ function renderQuadrant(
       } else {
         // ECMA-376 §18.4.14 vertAlign / ST_VerticalAlignRun §22.9.2.17 —
         // cell-level super/subscript: render the glyphs at ~65% size, shifted
-        // off the baseline so the cell still reads at the right vertical band.
-        // §18.4.14 mandates the size reduction; the exact ratio/offset is
-        // implementation-defined (ratios match Office's visual output).
+        // off the baseline. §18.4.14 mandates the size reduction; the exact
+        // ratio/offset is implementation-defined.
         const cellVertAlign = paintFont.vertAlign;
-        const baseSizePxOrig = vMetricPx(font.size, cs);
-        let vaYShift = 0;
-        if (cellVertAlign === 'superscript') vaYShift = -Math.round(baseSizePxOrig * 0.35);
-        else if (cellVertAlign === 'subscript') vaYShift = Math.round(baseSizePxOrig * 0.10);
         const drawFont: CellFont = cellVertAlign
           ? { ...paintFont, size: paintFont.size * 0.65 }
           : paintFont;
@@ -1688,6 +1683,10 @@ function renderQuadrant(
             : Math.min(measureOverlay().width, drawW - indent.right - leftPad - paddingX);
           return {
             x: alignH === 'right' ? cx + textCellW - paddingX - tW
+        const lineFeeds = breaksLines && paintText.includes('\n');
+        const { baseline, textY } = singleLineVerticalAnchor(cellGeom);
+        ctx.textBaseline = lineFeeds ? 'top' : baseline;
+        const vaYShift = scriptShiftPx(ctx, cellVertAlign, vMetricPx(font.size, cs));
               : alignH === 'center' ? cx + cellW / 2 - tW / 2
               : cx + leftPad,
             width: tW,
@@ -1721,7 +1720,7 @@ function renderQuadrant(
           ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + tW, sy); ctx.stroke();
           ctx.restore();
         }
-        if (breaksLines && paintText.includes('\n')) {
+        if (lineFeeds) {
           // A plain text of explicit breaks without Wrap Text (an
           // OpenDocument cell of paragraphs): its lines, in the cell's font
           // as resolved above. The cell-level super/subscript size and
@@ -1733,13 +1732,10 @@ function renderQuadrant(
           const startY = alignV === 'top' ? cy + paddingY
             : alignV === 'center' ? cy + (cellH - totalTextH) / 2
             : cy + cellH - totalTextH - paddingY;
-          ctx.textBaseline = 'top';
           for (let li = 0; li < lines.length; li++) {
             ctx.fillText(lines[li], textX, startY + li * lineH + vaYShift);
           }
         } else {
-          const { baseline, textY } = singleLineVerticalAnchor(cellGeom);
-          ctx.textBaseline = baseline;
           ctx.fillText(painted.paint(drawText), textX, textY + vaYShift);
         }
       }
