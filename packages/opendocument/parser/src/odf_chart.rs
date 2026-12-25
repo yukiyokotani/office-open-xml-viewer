@@ -26,7 +26,8 @@ use crate::package::OdfPackage;
 use crate::xml::{self, NS_OFFICE, NS_TABLE, NS_TEXT};
 use ooxml_common::chart::{
     canonical_chart_type, ChartDataPointOverride, ChartErrBars, ChartManualLayout, ChartModel,
-    ChartPlotGroup, ChartSeries, ChartSeriesDataLabels, ChartThreeD,
+    ChartPlotGroup, ChartSeries, ChartSeriesDataLabels, ChartThreeD, ChartTrendline,
+    SecondaryValueAxis,
 };
 use std::collections::HashMap;
 
@@ -1242,28 +1243,29 @@ impl Reader<'_> {
                     }
                 }
                 ("y", true) => {
-                    let value = serde_json::json!({
-                        "hidden": !visible,
-                        "majorTickMark": major_tick,
-                        "minorGridlines": grid("minor").is_some(),
-                        "majorGridlines": grid("major").is_some(),
-                        "lineHidden": paint.line_hidden,
-                        "min": number("minimum"),
-                        "max": number("maximum"),
-                        "majorUnit": number("interval-major"),
-                        "title": title.as_ref().map(|(t, _)| t.clone()),
-                        "fontColor": font.color,
-                        "fontSizeHpt": font.size,
-                        "fontBold": font.bold,
-                        "lineColor": paint.line,
-                        "formatCode": format_code,
-                        "formatDivisors": format_divisors,
-                        "__formatLocales": format_locales,
-                        "orientation": (prop("reverse-direction") == Some("true")).then_some("maxMin"),
-                        "logBase": (prop("logarithmic") == Some("true")).then_some(10.0),
-                        "tickLabelPos": label_position,
+                    model.secondary_val_axis = Some(SecondaryValueAxis {
+                        hidden: !visible,
+                        major_tick_mark: major_tick,
+                        minor_gridlines: grid("minor").is_some(),
+                        major_gridlines: grid("major").is_some(),
+                        line_hidden: paint.line_hidden,
+                        min: number("minimum"),
+                        max: number("maximum"),
+                        major_unit: number("interval-major"),
+                        title: title.map(|(t, _)| t),
+                        font_color: font.color,
+                        font_size_hpt: font.size,
+                        font_bold: font.bold,
+                        line_color: paint.line,
+                        format_code,
+                        format_divisors,
+                        format_locales,
+                        orientation: (prop("reverse-direction") == Some("true"))
+                            .then(|| "maxMin".into()),
+                        log_base: (prop("logarithmic") == Some("true")).then_some(10.0),
+                        tick_label_pos: label_position,
+                        ..SecondaryValueAxis::default()
                     });
-                    model.secondary_val_axis = serde_json::from_value(value).ok();
                 }
                 _ => {}
             }
@@ -1628,7 +1630,7 @@ impl Reader<'_> {
                 series.err_bars = Some(error_bars);
             }
             // Regression curves (§11.16) as trendlines.
-            let trendlines: Vec<ooxml_common::chart::ChartTrendline> = node
+            let trendlines: Vec<ChartTrendline> = node
                 .children()
                 .filter(|n| xml::is(*n, NS_CHART, "regression-curve"))
                 // LibreOffice draws none for bubbles, though it keeps them.
@@ -1657,34 +1659,29 @@ impl Reader<'_> {
                         )
                         .and_then(|v| v.parse::<f64>().ok())
                     };
-                    let mut value = serde_json::json!({
-                        "trendlineType": kind,
-                        "forward": extended("forward"),
-                        "backward": extended("backward"),
-                        "dispEq": equation("display-equation").then_some(true),
-                        "dispRSqr": equation("display-r-square").then_some(true),
-                        "labelFontSizeHpt": font.size,
-                        "labelFontBold": font.bold,
-                        "labelFontColor": font.color,
-                        "labelFontFace": font.face,
-                        "lineColor": paint.line,
-                        "lineWidthEmu": paint.line_width,
-                        "lineDash": paint.dash,
-                        "lineHidden": paint.line_hidden.then_some(true),
-                    });
-                    if let Some(order) = get(&chain, "chart:chart:regression-max-degree")
-                        .or_else(|| get(&chain, "chart:loext:regression-max-degree"))
-                        .and_then(|v| v.trim().parse::<u32>().ok())
-                    {
-                        value["order"] = order.into();
-                    }
-                    if let Some(period) = get(&chain, "chart:chart:regression-period")
-                        .or_else(|| get(&chain, "chart:loext:regression-period"))
-                        .and_then(|v| v.parse::<u32>().ok())
-                    {
-                        value["period"] = period.into();
-                    }
-                    serde_json::from_value(value).ok()
+                    let count = |name: &str| {
+                        get(&chain, &format!("chart:chart:regression-{name}"))
+                            .or_else(|| get(&chain, &format!("chart:loext:regression-{name}")))
+                            .and_then(|v| v.trim().parse::<u32>().ok())
+                    };
+                    Some(ChartTrendline {
+                        trendline_type: kind.into(),
+                        order: count("max-degree"),
+                        period: count("period"),
+                        forward: extended("forward"),
+                        backward: extended("backward"),
+                        disp_eq: equation("display-equation").then_some(true),
+                        disp_r_sqr: equation("display-r-square").then_some(true),
+                        label_font_size_hpt: font.size,
+                        label_font_bold: font.bold,
+                        label_font_color: font.color,
+                        label_font_face: font.face,
+                        line_color: paint.line,
+                        line_width_emu: paint.line_width,
+                        line_dash: paint.dash.map(str::to_string),
+                        line_hidden: paint.line_hidden.then_some(true),
+                        ..ChartTrendline::default()
+                    })
                 })
                 .collect();
             if !trendlines.is_empty() {
