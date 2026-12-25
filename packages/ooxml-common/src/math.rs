@@ -349,7 +349,8 @@ pub type LookReader<'a> = &'a dyn Fn(Node) -> MathLook;
 /// Parse one `m:oMath` with its font sizes and colours. Office draws each run
 /// with its own properties and the characters an object adds (fraction bar,
 /// radical, delimiters, n-ary operator, group character) with the object's
-/// `m:ctrlPr`; verified in a Word PDF with 12 pt runs and 9 pt controls. The
+/// `m:ctrlPr`; verified in a Word PDF with 20 pt runs and controls of 8, 14, 20
+/// and 36 pt, in displays and in text, with and without a font or a colour. The
 /// equation takes the size of its first run. When everything has one size and
 /// one colour the nodes carry nothing; otherwise every run and control states
 /// its own, so that a run never inherits from the object around it.
