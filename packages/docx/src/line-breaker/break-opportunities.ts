@@ -95,6 +95,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'availW'
   | 'setMeasureFont'
   | 'fontFamilyClasses'
+  | 'measureMath'
   | 'measurement'
   | 'textSegmentBox'
   | 'prospectiveSnapAdvance'
@@ -606,65 +607,15 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   });
 }
 
-/** WORD_EQUATION_LINE_BOX: MathLeading in the MATH table of STIX Two Math, the
- * face that draws the equations. */
-const MATH_LEADING_EM = 0.15;
-
 function processMathSegment(context: BreakOpportunityIteratorContext, seg: LayoutMathSeg): void {
-  const {
-    breakerState,
-    flush,
-    addToLine,
-    scale,
-    availW,
-    setMeasureFont,
-    fontFamilyClasses,
-    measurement,
-  } = context;
-
-  const render = seg.mathMetadata;
-  if (!render || render.available === false) {
-    const emPx = seg.fontSize * scale;
-    setMeasureFont(buildFont(false, false, emPx, null, fontFamilyClasses));
-    const m = measurement.measureCurrentText(seg.fallbackText);
-    const w = m.width;
-    const asc = m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? emPx * SYNTHETIC_ASCENT_EM;
-    const desc = m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? emPx * SYNTHETIC_DESCENT_EM;
-    seg.measuredWidth = w;
-    seg.mathAscent = asc;
-    seg.mathDescent = desc;
-    if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
-      && !recordOnDemandFixedUnit(context, w)) {
-      flush(undefined, false, seg.src);
-    }
-    if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
-    addToLine(seg, w, seg.fontSize, Math.max(asc, emPx * SYNTHETIC_ASCENT_EM), Math.max(desc, emPx * SYNTHETIC_DESCENT_EM));
-    return;
-  }
-  const emPx = seg.fontSize * scale;
-  const w = render.widthEm * emPx;
-  const asc = render.ascentEm * emPx;
-  const desc = render.descentEm * emPx;
-  seg.measuredWidth = w;
-  // Ink extents (from the MathJax SVG viewBox) position the rasterized
-  // glyph relative to the baseline when drawing.
-  seg.mathAscent = asc;
-  seg.mathDescent = desc;
-  // …but the LINE BOX must reserve at least a normal single line for the
-  // run's font size. A short equation — e.g. a lone "−" — has near-zero ink
-  // height; using that as the line height would collapse the line (and the
-  // table row) and pin the glyph to the very top of the cell. Floor to the
-  // font's natural ascent/descent so math occupies a full line like text
-  // does (tall math — fractions, big operators — keeps its larger ink box).
-  const lineAsc = Math.max(asc + emPx * MATH_LEADING_EM, emPx * SYNTHETIC_ASCENT_EM);
-  const lineDesc = Math.max(desc, emPx * SYNTHETIC_DESCENT_EM);
+  const { breakerState, flush, addToLine, availW, measureMath } = context;
+  const { width: w, ascent, descent } = measureMath(seg, availW());
   if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
     && !recordOnDemandFixedUnit(context, w)) {
     flush(undefined, false, seg.src);
   }
   if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
-  addToLine(seg, w, seg.fontSize, lineAsc, lineDesc);
-  return;
+  addToLine(seg, w, seg.fontSize, ascent, descent);
 }
 
 function processImageSegment(context: BreakOpportunityIteratorContext, seg: LayoutImageSeg): void {
@@ -722,7 +673,8 @@ function commitAlignedTabCell(context: BreakOpportunityIteratorContext): void {
       );
       addToLine(q, w, q.heightPt, ascentPx, descentPx);
     } else if ('math' in q) {
-      addToLine(q, q.measuredWidth || 0, q.fontSize, q.mathAscent || 0, q.mathDescent || 0);
+      const box = context.measureMath(q);
+      addToLine(q, box.width, q.fontSize, box.ascent, box.descent);
     } else {
       // The advance and line box every other placement of text commits: its
       // face's own sides, never the Canvas sides Chromium rounds to pixels.
@@ -885,7 +837,7 @@ function paragraphRestWidth(context: BreakOpportunityIteratorContext): number {
     }
     if ('lineBreak' in item) break;
     visited.push([item, 'text' in item ? context.segAdvance(item)
-      : 'math' in item ? item.measuredWidth
+      : 'math' in item ? context.measureMath(item).width
         : 'imagePath' in item && !item.anchor ? item.widthPt * scale : 0]);
   }
   for (let index = visited.length - 1; index >= 0; index -= 1) {

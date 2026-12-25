@@ -13,3 +13,9 @@
  */
 export const SYNTHETIC_ASCENT_EM = 0.8;
 export const SYNTHETIC_DESCENT_EM = 0.2;
+
+/** MathLeading in the MATH table of STIX Two Math, the face that draws the
+ * equations: the space above the ink of an equation in its line. Word
+ * (WORD_EQUATION_LINE_BOX) and PowerPoint keep it for every equation line that
+ * is taller than a line of text. */
+export const MATH_LEADING_EM = 0.15;

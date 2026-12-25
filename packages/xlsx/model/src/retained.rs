@@ -673,6 +673,7 @@ impl RetainedBytes for ShapeTextRun {
             Self::Math {
                 nodes,
                 color,
+                jc,
                 display: _,
                 font_size: _,
             } => {
@@ -682,7 +683,7 @@ impl RetainedBytes for ShapeTextRun {
                 // RetainedBytes resource policy; parsing, rendering and
                 // serialization do not use this estimate to reject math.
                 if nodes.is_empty() {
-                    color.heap_bytes()
+                    color.heap_bytes().saturating_add(jc.heap_bytes())
                 } else {
                     u64::MAX
                 }

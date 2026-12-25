@@ -1907,6 +1907,11 @@ pub(crate) fn parse_text_body(
 /// `sz` is in hundredths of a point (ECMA-376 §21.1.2.3.9).
 fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> MathLook {
     let properties = |n: &roxmltree::Node<'_, '_>| n.is_element() && n.tag_name().name() == "rPr";
+    let toggle = |name: &str| {
+        node.children()
+            .filter(properties)
+            .any(|rpr| matches!(attr(&rpr, name).as_deref(), Some("1" | "true")))
+    };
     MathLook {
         size: node
             .children()
@@ -1917,6 +1922,8 @@ fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> 
             .children()
             .filter(properties)
             .find_map(|rpr| child(rpr, "solidFill").and_then(|sf| parse_color_node(sf, theme))),
+        bold: toggle("b"),
+        italic: toggle("i"),
     }
 }
 
@@ -1925,11 +1932,13 @@ fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> 
 fn math_run(
     om: roxmltree::Node<'_, '_>,
     display: bool,
+    jc: Option<String>,
     font_size: Option<f64>,
     theme: &HashMap<String, String>,
 ) -> Option<TextRun> {
     let settings = MathSettings {
         display,
+        plain_matrices: true,
         ..Default::default()
     };
     let math = parse_styled_omath(om, settings, &|node| math_look(node, theme));
@@ -1937,6 +1946,7 @@ fn math_run(
         fallback_text: None,
         nodes: math.nodes,
         display,
+        jc,
         font_size: math.size.or(font_size),
         color: math.color,
     })
@@ -2017,12 +2027,18 @@ pub(crate) fn push_math_runs(
     fallbacks: &mut Vec<InlineEquationFallback>,
 ) {
     match node.tag_name().name() {
-        "oMath" => runs.extend(math_run(node, false, font_size, theme)),
-        "oMathPara" => runs.extend(
-            node.children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
-                .filter_map(|om| math_run(om, true, font_size, theme)),
-        ),
+        "oMath" => {
+            let display = ooxml_common::math::is_alone_in_paragraph(node, false);
+            runs.extend(math_run(node, display, None, font_size, theme));
+        }
+        "oMathPara" => {
+            let jc = ooxml_common::math::justification(node);
+            runs.extend(
+                node.children()
+                    .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
+                    .filter_map(|om| math_run(om, true, jc.clone(), font_size, theme)),
+            );
+        }
         "AlternateContent" => {
             // Part 3 §§9.3–9.4 selects complete alternatives. Keep one preview
             // beside the entire emitted range: a Choice may hold several a14:m

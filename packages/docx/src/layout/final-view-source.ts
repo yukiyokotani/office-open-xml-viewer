@@ -1,4 +1,6 @@
 import type { LayoutSourceStore } from './layout-source-store.js';
+import { mathDrawingKeys, withMathKey } from './math-drawings.js';
+import { mathFallbackText } from './math-fallback-text.js';
 import { mathResourceKey } from './resources.js';
 import type { DeepReadonly, DocumentLayout, MathLayoutResource, SourceRef } from './types.js';
 
@@ -106,8 +108,12 @@ export function finalViewMathResources(
 ): { mathResources: MathLayoutResource[]; mathDrawables: Map<string, CanvasImageSource> } {
   type Occurrence = LayoutSourceStore['mathOccurrences'][number];
   const key = ({ source, display }: Occurrence) => mathResourceKey(source, display ? 'display' : 'inline');
-  const same = (left: Occurrence, right: Occurrence) => left.display === right.display
-    && JSON.stringify(left.nodes) === JSON.stringify(right.nodes);
+  // An equation alone in its paragraph is displayed in one view only when the
+  // paragraph joins another in the final view; it keeps its drawing, but one
+  // in a line of text has no narrower ones.
+  const same = (left: Occurrence, right: Occurrence) => (left.display === right.display
+    ? JSON.stringify(left.nodes) === JSON.stringify(right.nodes)
+    : mathFallbackText(left.nodes) === mathFallbackText(right.nodes));
   const recordsByKey = new Map(records.map((record) => [record.resourceKey, record]));
   const mathResources: MathLayoutResource[] = [];
   const mathDrawables = new Map<string, CanvasImageSource>();
@@ -121,9 +127,13 @@ export function finalViewMathResources(
     if (!record) continue;
     next = at + 1;
     const resourceKey = key(occurrence);
-    mathResources.push({ ...record, resourceKey });
-    const drawable = drawables?.get(record.resourceKey);
-    if (drawable) mathDrawables.set(resourceKey, drawable);
+    const renamed = withMathKey(occurrence.broken ? record : { ...record, broken: undefined }, resourceKey);
+    mathResources.push(renamed);
+    const from = mathDrawingKeys(record);
+    mathDrawingKeys(renamed).forEach((to, index) => {
+      const drawable = drawables?.get(from[index]!);
+      if (drawable) mathDrawables.set(to, drawable);
+    });
   }
   return { mathResources, mathDrawables };
 }

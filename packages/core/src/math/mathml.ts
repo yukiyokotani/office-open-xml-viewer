@@ -13,18 +13,21 @@ type MathLook = Readonly<{ __size?: number; __color?: string }>;
 // Issue #1037 keeps the published MathNode declaration byte-for-byte compatible.
 // The parser therefore carries ECMA-376 m:scr and the other `__` fields as an internal wire until that API
 // parity gate is lifted; they are consumed only at the MathML resource boundary.
+/** `__break`: a manual line break before the run (`m:brk`); its value is the
+ *  1-based operator of the first line to align with, 0 for the line's start.
+ *  `__indent`: the indent of that line in em, instead. */
 type InternalMathRun = Extract<MathNode, { kind: 'run' }>
-  & Readonly<{ __script?: MathScriptVariant; __nor?: boolean }> & MathLook;
+  & Readonly<{ __script?: MathScriptVariant; __nor?: boolean; __break?: number; __indent?: number }> & MathLook;
 type InternalFraction = Extract<MathNode, { kind: 'fraction' }>
-  & Readonly<{ __skewed?: boolean; __full?: boolean }>;
-/** `__break`: a manual line break before the node (`m:brk`); its value is the
- *  1-based operator of the first line to align with, 0 for the line's start. */
-type InternalBreak = Readonly<{ __break?: number }>;
+  & Readonly<{ __skewed?: boolean; __level?: number }>;
 type InternalBox = Extract<MathNode, { kind: 'box' }> & Readonly<{ __operator?: boolean }>;
 type InternalArray = Extract<MathNode, { kind: 'array' }>
-  & Readonly<{ __format?: Readonly<{ columns?: string; gap?: number; line?: number }> }>;
+  & Readonly<{ __format?: Readonly<{ columns?: string; gap?: number; line?: number; display?: boolean }> }>;
 type InternalDelimiter = Extract<MathNode, { kind: 'delimiter' }>
   & Readonly<{ __sep?: string; __fixed?: boolean }>;
+
+/** The run that stands for a line break (`w:br`). */
+const LINE_BREAK = '\u2028';
 
 function lookAttributes({ __size, __color }: MathLook): string {
   const color = __color && /^[\da-f]{6}/i.test(__color) ? `#${__color}` : __color;
@@ -86,9 +89,10 @@ function runToMathML(node: InternalMathRun): string {
   const mv = variant(node.style, node.__script);
   const look = lookAttributes(node);
   const mvAttr = (mv ? ` mathvariant="${mv}"` : '') + look;
+  if (text === LINE_BREAK) return '';
   // MathML collapses spaces; Word keeps every space in m:t whatever xml:space
   // says ([MS-OI29500] §22.1.2.116).
-  if (node.__nor) return `<mtext${mvAttr}>${esc(text.replaceAll(' ', '\u00A0'))}</mtext>`;
+  if (node.__nor) return `<mtext${mv ? '' : ' mathvariant="italic"'}${mvAttr}>${esc(text.replaceAll(' ', '\u00A0'))}</mtext>`;
   let out = '';
   let numBuf = '';
   const flushNum = () => {
@@ -140,11 +144,11 @@ function nodeToMathML(node: MathNode): string {
       return look ? `<mstyle${look}>${seq(node.items)}</mstyle>` : row(node.items);
     }
     case 'fraction': {
-      const { __skewed, __full } = node as InternalFraction;
+      const { __skewed, __level } = node as InternalFraction;
       // Word keeps the glyphs of a nested display fraction at text size but
       // stacks them as tightly as in a line of text (docx-024 in its PDF).
       const part = (nodes: MathNode[]): string =>
-        __full ? `<mstyle scriptlevel="0">${seq(nodes)}</mstyle>` : row(nodes);
+        __level === undefined ? row(nodes) : `<mstyle scriptlevel="${__level}">${seq(nodes)}</mstyle>`;
       return `<mfrac${node.bar === false ? ' linethickness="0"' : ''}${__skewed ? ' bevelled="true"' : ''}>${part(node.num)}${part(node.den)}</mfrac>`;
     }
     case 'sup':
@@ -273,7 +277,7 @@ function limitToMathML(node: Extract<MathNode, { kind: 'limit' }>): string {
 }
 
 function arrayToMathML(node: InternalArray): string {
-  const { columns, gap = 0.3, line } = node.__format ?? {};
+  const { columns, gap = 0.3, line, display } = node.__format ?? {};
   const cols = Math.max(1, ...node.rows.map((r) => r.length));
   const eq = node.align === 'eq';
   // An equation array aligns its rows at every odd `&`: cells alternate
@@ -298,7 +302,7 @@ function arrayToMathML(node: InternalArray): string {
       `<mtd>${eq && i % 2 ? '<mi></mi>' : ''}${seq(c)}${i === 0 ? strut(r) : ''}</mtd>`).join('')}</mtr>`)
     .join('');
   // m:baseJc: the row whose baseline continues the equation's (-1 the last).
-  const align = line ? ` align="baseline ${line}"` : '';
+  const align = (line ? ` align="baseline ${line}"` : '') + (display ? ' displaystyle="true"' : '');
   return `<mtable columnalign="${colalign}"${align} rowspacing="0.3em" columnspacing="${eq ? 0 : gap}em" data-mjx-smallmatrix="true">${rows}</mtable>`;
 }
 
@@ -345,12 +349,13 @@ function delimiterToMathML(node: InternalDelimiter): string {
   return `<mrow>${fence(node.begChar)}${inner}${fence(node.endChar)}</mrow>`;
 }
 
-/** The line break before a node. Word ignores one that does not stand before an
- *  operator ([MS-OI29500] §22.1.2.15). */
+/** The line break before a node. A line break run always is one; Office ignores
+ *  an m:brk that does not stand before an operator ([MS-OI29500] §22.1.2.15). */
 function breakBefore(node: MathNode): number | undefined {
+  if (node.kind === 'run' && node.text === LINE_BREAK) return 0;
   const operator = node.kind === 'run' ? OPERATOR.test(node.text[0] ?? '')
     : node.kind === 'box' && (node as InternalBox).__operator;
-  return operator ? (node as InternalBreak).__break : undefined;
+  return operator ? (node as InternalMathRun).__break : undefined;
 }
 
 /** The part of a line before its nth operator, or nothing without one. */
@@ -379,7 +384,11 @@ function linesToMathML(nodes: MathNode[]): string {
   const first = nodes.slice(0, starts[0]);
   const lines = starts.map((start, i) => {
     const indent = beforeOperator(first, breakBefore(nodes[start])!);
-    return (indent.length ? `<mphantom>${seq(indent)}</mphantom>` : '') + seq(nodes.slice(start, starts[i + 1]));
+    const { __indent } = nodes[start] as InternalMathRun;
+    return (__indent ? `<mspace width="${__indent}em"/>` : indent.length ? `<mphantom>${seq(indent)}</mphantom>` : '')
+      // Without a left operand the engine sets no space after a binary operator;
+      // Word and PowerPoint keep it (Windows PDFs of both).
+      + seq(nodes.slice(start, starts[i + 1])).replace(/^<mo(?=[^>]*>[-+\u2212\u00B1\u2213\u00D7\u22C5\u2217\u00F7])/, '<mo rspace="0.222em"');
   });
   return `<mtable columnalign="left" displaystyle="true" rowspacing="0.2em">${[seq(first), ...lines]
     .map((line) => `<mtr><mtd>${line}</mtd></mtr>`).join('')}</mtable>`;

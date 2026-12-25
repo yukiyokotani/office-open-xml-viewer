@@ -565,6 +565,8 @@ export interface PlanLineInput {
   readonly decimalAutoTabPt?: number;
   /** Effective m:jc for a one-display-math line. Absolute, never bidi-flipped. */
   readonly displayMathJustification?: string;
+  /** WORD_EQUATION_LINE_GROUP: the width of the widest `centerGroup` line. */
+  readonly displayMathGroupWidthPt?: number;
   readonly line: MeasuredLinePlanInput;
 }
 
@@ -576,6 +578,12 @@ function displayMathEdge(justification: string): 'left' | 'right' | 'center' {
     case 'centerGroup':
     default: return 'center';
   }
+}
+
+/** The first equation of a line that holds nothing but display equations. */
+function displayMathOf({ segments }: Pick<LayoutLine, 'segments'>): LayoutMathSeg | undefined {
+  return segments.length > 0 && segments.every((segment) => 'math' in segment && segment.display)
+    ? segments[0] as LayoutMathSeg : undefined;
 }
 
 function segmentWidth(segment: MeasuredLinePlanSegment): number {
@@ -2031,7 +2039,11 @@ export function planLine(input: PlanLineInput): LineLayout {
   const effectiveAvailableWidthPt = input.baseRtl
     ? availableWidthPt - logicalStartOffsetPt
     : availableWidthPt;
-  let lineSlackPt = effectiveAvailableWidthPt - physicalStartOffsetPt - naturalWidthPt;
+  let lineSlackPt = effectiveAvailableWidthPt - physicalStartOffsetPt
+    - Math.max(naturalWidthPt, input.displayMathGroupWidthPt ?? 0);
+  // Library policy: an equation wider than its line runs out at its end only,
+  // so that its start can be read.
+  if (input.displayMathJustification !== undefined) lineSlackPt = Math.max(0, lineSlackPt);
   const edge = input.displayMathJustification === undefined
     ? resolveAlignEdge(input.alignment, input.baseRtl)
     : displayMathEdge(input.displayMathJustification);
@@ -5371,6 +5383,7 @@ function planMeasuredLines(
   const exactWordLineBoxes = exactLineBaselinePt !== undefined
     && (textService?.libreOfficeLineBoxes !== true
       || keepsWordLineBoxes(paragraph.runs as readonly import('./text.js').ParagraphLayoutRun[]));
+  let mathGroupWidthPt: number | undefined;
   return retainPhysicalLines(measured.lines.map((measuredLine, lineIndex) => {
     const raw = measuredLine.layout;
     // The measured allocation's first-line marker union (paragraph-measure.ts):
@@ -5755,9 +5768,12 @@ function planMeasuredLines(
       }
       sourceOffset = Math.max(sourceOffset, segmentOffset + occurrenceLength);
     }
-    const onlyMath = raw.segments.length === 1 && 'math' in (raw.segments[0] ?? {} as object)
-      ? raw.segments[0] as LayoutMathSeg
-      : undefined;
+    const onlyMath = displayMathOf(raw);
+    const mathJc = onlyMath && (onlyMath.jc ?? context.mathDefJc ?? 'centerGroup');
+    if (mathJc === 'centerGroup' && measured.lines.length > 1) {
+      mathGroupWidthPt ??= Math.max(...measured.lines.map(({ layout }) => (displayMathOf(layout)
+        ? layout.segments.reduce((sum, segment) => sum + (segment as LayoutMathSeg).measuredWidth, 0) : 0)));
+    }
     const planned = planLine({
       paragraphXPt, availableWidthPt, alignment: paragraph.alignment,
       baseRtl: context.baseRtl,
@@ -5786,8 +5802,9 @@ function planMeasuredLines(
         ? { numbering: { bodyOffsetPt: raw.numberingFirstLine?.lineStartOffsetPx ?? numberingPlan.bodyOffsetPt } }
         : {}),
       ...(decimalAutoTabPt === undefined ? {} : { decimalAutoTabPt }),
-      ...(onlyMath?.display ? {
-        displayMathJustification: onlyMath.jc ?? context.mathDefJc ?? 'centerGroup',
+      ...(onlyMath ? {
+        displayMathJustification: mathJc,
+        ...(mathJc === 'centerGroup' ? { displayMathGroupWidthPt: mathGroupWidthPt } : {}),
       } : {}),
       line: {
         range: {

@@ -37,6 +37,7 @@ import {
   mathResourceKey,
   type MathLayoutResource,
 } from './resources.js';
+import { mathDrawingKeys } from './math-drawings.js';
 import {
   attachPaintResourceRegistry,
   attachPrivateResourceLookup,
@@ -696,7 +697,7 @@ export function createProductionLayoutServices(
     services,
     options.mathDrawables ?? new Map(),
     mathResources.filter((resource) => resource.available !== false)
-      .map((resource) => resource.resourceKey),
+      .flatMap(mathDrawingKeys),
   );
   attachPaintResourceRegistry(
     services,

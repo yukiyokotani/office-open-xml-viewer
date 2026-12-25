@@ -91,6 +91,8 @@ export type LayoutSegment = {
     /** The converted equation; absent when `unavailable` or without an engine. */
     render?: MathRender;
     display: boolean;
+    /** `m:jc` of the display equation. */
+    jc?: string;
     width: number;
     ascent: number;
     descent: number;

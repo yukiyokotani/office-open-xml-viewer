@@ -27,6 +27,26 @@ export async function prepareMathResources(
   const prepared = new Map<string, readonly [
     Awaited<ReturnType<MathRenderer['mathMLToSvg']>>, CanvasImageSource,
   ]>();
+  // Not inside the loop: a closure for each equation doubled the time of a load
+  // on a canvas without a GPU.
+  const draw = async (
+    { nodes, resourceKey, broken }: Pick<MathOccurrence, 'nodes' | 'resourceKey' | 'broken'>,
+    display: boolean,
+  ): Promise<MathLayoutResource> => {
+    const mathml = mathToMathML(nodes, display);
+    let equation = prepared.get(mathml);
+    if (!equation) {
+      const svg = await math.mathMLToSvg(mathml);
+      equation = [svg, (await rasterizeMathSvg(svg, '#000000')).source];
+      prepared.set(mathml, equation);
+    }
+    const [{ widthEm, ascentEm, descentEm }, image] = equation;
+    drawables.set(resourceKey, image);
+    const record = { resourceKey, widthEm, ascentEm, descentEm, diagnostics: [] };
+    if (!broken || widthEm <= (broken.beyondEm ?? 0)) return record;
+    checkpoint?.();
+    return { ...record, broken: await draw(broken, display) };
+  };
   for (const occurrence of occurrences) {
     if (seen.has(occurrence.resourceKey)) {
       throw new Error(`Duplicate math occurrence: ${occurrence.resourceKey}`);
@@ -34,23 +54,13 @@ export async function prepareMathResources(
     seen.add(occurrence.resourceKey);
     checkpoint?.();
     try {
-      const mathml = mathToMathML(occurrence.nodes, occurrence.display);
-      let equation = prepared.get(mathml);
-      if (!equation) {
-        const svg = await math.mathMLToSvg(mathml);
-        equation = [svg, (await rasterizeMathSvg(svg, '#000000')).source];
-        prepared.set(mathml, equation);
-      }
-      const [output, image] = equation;
-      records.push({
-        resourceKey: occurrence.resourceKey,
-        widthEm: output.widthEm,
-        ascentEm: output.ascentEm,
-        descentEm: output.descentEm,
-        diagnostics: [],
-      });
-      drawables.set(occurrence.resourceKey, image);
+      records.push(await draw(occurrence, occurrence.display));
     } catch {
+      // A cancelled load stops between the drawings as well.
+      checkpoint?.();
+      for (let drawing: MathOccurrence['broken'] = occurrence; drawing; drawing = drawing.broken) {
+        drawables.delete(drawing.resourceKey);
+      }
       records.push({
         resourceKey: occurrence.resourceKey,
         widthEm: 0,

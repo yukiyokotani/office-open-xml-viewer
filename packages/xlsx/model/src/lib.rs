@@ -1309,6 +1309,9 @@ pub enum ShapeTextRun {
     Math {
         nodes: Vec<ooxml_common::math::MathNode>,
         display: bool,
+        /// §22.1.2.88 `m:jc` of the display equation; private wire.
+        #[serde(rename = "__jc", skip_serializing_if = "Option::is_none")]
+        jc: Option<String>,
         /// Point size for the equation, when the run carries an explicit
         /// `rPr@sz`; otherwise the renderer inherits the surrounding size.
         #[serde(skip_serializing_if = "Option::is_none")]

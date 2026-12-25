@@ -61,6 +61,7 @@ import {
   performFitLatinSpaces,
   performTextSegmentBox,
   performAppendQueuedIdeographicSpaceSegment,
+  performMeasureMath,
   performTabFollowWidth,
   performDecimalAlignmentPoint,
   performDecimalAlignmentPrefixWidth,
@@ -371,6 +372,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     performAppendQueuedIdeographicSpaceSegment(operationState, source);
 
   // Width of a queued segment, for right/center tab look-ahead.
+  const measureMath = (seg: LayoutMathSeg, availablePx?: number) => performMeasureMath(operationState, seg, availablePx);
   const tabFollowWidth = (q: LayoutSeg): number => performTabFollowWidth(operationState, q);
 
   /** Resolve the registered decimal alignment point independently of run/style
@@ -492,6 +494,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     markMixedSpacesCompressed,
     textSegmentBox,
     appendQueuedIdeographicSpaceSegment,
+    measureMath,
     tabFollowWidth,
     decimalAlignmentPoint,
     decimalAlignmentPrefixWidth,

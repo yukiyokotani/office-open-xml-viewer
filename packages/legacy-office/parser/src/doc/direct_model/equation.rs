@@ -421,7 +421,7 @@ impl Reader<'_> {
                 den: next(),
                 bar: None,
                 skewed: false,
-                full: false,
+                level: None,
             }),
             'r' => {
                 let first = next();

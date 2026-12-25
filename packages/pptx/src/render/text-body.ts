@@ -10,7 +10,7 @@ import {
 import {
   usesPathShade, measurePaintBounds, resolveFill as resolveFillCore, EMU_PER_INCH,
   EMU_PER_PT as PT_TO_EMU, peekCachedBitmapByPath, isSymbolFontFamily, hasTextWarp,
-  justifiedPiecePositions, drawEaVertRun,
+  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM,
 } from '@silurus/ooxml-core';
 import { segmentsHaveRtl, computeLineVisualOrder, type LineVisualOrder } from '../bidi-line';
 import { justifyLine, type Justified } from '../text-justify';
@@ -25,7 +25,7 @@ import {
   renderStackedText, type StackedPaintFrame, type StackedParagraphInput,
 } from '../stacked-text.js';
 import {
-  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
+  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
   drawingMlBlockTop, drawingMlTextRect, type DrawingMlLineSpacing,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
@@ -493,10 +493,13 @@ function renderStackedTextBody(
   }
 }
 
-/** The ink of one segment in the font Canvas resolved: an equation's box,
- * or the glyphs' actual bounding box (0 where the canvas reports none). */
+/** The ink of one segment in the font Canvas resolved: an equation's box with
+ * the leading above it, or the glyphs' actual bounding box (0 where the canvas reports none). */
 function segmentInk(seg: LayoutSegment, metrics: TextMetrics | null): { ascent: number; descent: number } {
-  if (seg.math) return { ascent: seg.math.ascent, descent: seg.math.descent };
+  if (seg.math) {
+    const leading = seg.math.render ? seg.sizePx * MATH_LEADING_EM : 0;
+    return { ascent: seg.math.ascent + leading, descent: seg.math.descent };
+  }
   return {
     ascent: metrics && metrics.actualBoundingBoxAscent > 0 ? metrics.actualBoundingBoxAscent : 0,
     descent: metrics && metrics.actualBoundingBoxDescent > 0 ? metrics.actualBoundingBoxDescent : 0,
@@ -927,7 +930,7 @@ export function renderTextBody(
         // tight ink box), AND tall enough for its visual box (fractions, norms,
         // big operators) to fit inside the 1.2× leading.
         const effSize = seg.math
-          ? Math.max(seg.sizePx, (seg.math.ascent + seg.math.descent) / 1.2)
+          ? Math.max(seg.sizePx, (segmentInk(seg, null).ascent + seg.math.descent) / 1.2)
           : seg.sizePx;
         if (effSize > maxSizePx) maxSizePx = effSize;
         if (seg.math) metricOk = false;
@@ -1151,7 +1154,16 @@ export function renderTextBody(
       const topGap  = isFirst && (respectEdges || paraIdx > 0) ? lineSpaceBeforePx : 0;
       // Preserve the signed first-line indent in draw, wrapping and spAutoFit
       // measurement alike. Continuation lines remain at marL.
-      const textXOffset = isFirst ? firstLineIndentPx : 0;
+      let textXOffset = isFirst ? firstLineIndentPx : 0;
+      let alignment = para.alignment;
+      // A display equation follows its own justification; a centred paragraph
+      // centres it as it does text. Right-to-left paragraphs are not measured.
+      const equation = line.segments.length === 1 && !para.rtl ? line.segments[0].math : undefined;
+      if (equation?.display
+        && !(alignment === 'ctr' && equation.jc !== 'left' && equation.jc !== 'right')) {
+        alignment = 'l';
+        textXOffset = drawingMlEquationX(equation.jc, colWidth, marLPx + textXOffset, equation.width) - marLPx;
+      }
 
       // Picture bullets, like char/number markers, are drawn only on the
       // paragraph's first line and only when that line carries content (an
@@ -1172,7 +1184,7 @@ export function renderTextBody(
         bulletFont, bulletColor, bulletFollowsText, markerPx, markerWidth,
         bulletImage: entryBulletImage,
         textX, textMaxW,
-        alignment: para.alignment,
+        alignment,
         isLastLine: isLast,
         para,
         useResolvedFontMetrics: metricAscent === undefined && useResolvedFontMetrics,

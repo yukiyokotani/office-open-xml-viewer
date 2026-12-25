@@ -391,6 +391,7 @@ export function paragraphInputRuns(
         underline: false, strikethrough: false,
         math: {
           nodes: run.nodes, render, display: run.display, width,
+          jc: (run as { __jc?: string }).__jc,
           ascent: render ? render.ascentEm * emPx : unavailable ? emPx : 0,
           descent: render ? render.descentEm * emPx : 0,
           fallbackText, unavailable,

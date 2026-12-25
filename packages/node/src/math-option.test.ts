@@ -15,7 +15,9 @@ const docx = (body: string) => minimalDocx(`<?xml version="1.0" encoding="UTF-8"
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}
 <w:sectPr><w:pgSz w:w="4000" w:h="4000"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400"/></w:sectPr>
 </w:body></w:document>`);
-const inlineAndDisplay = docx(`<w:p>${oMath}</w:p><w:p><m:oMathPara ${M}>${oMath}</m:oMathPara></w:p>`);
+// Alone in its paragraph the first would be a display equation too, and equal
+// equations share one conversion.
+const inlineAndDisplay = docx(`<w:p><w:r><w:tab/></w:r>${oMath}</w:p><w:p><m:oMathPara ${M}>${oMath}</m:oMathPara></w:p>`);
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const relationships = (...targets: [string, string][]) =>

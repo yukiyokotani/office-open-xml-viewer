@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { storedZip } from '@silurus/ooxml-core/testing';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   materializeDocumentPullAdapterSession,
   materializeDocumentPullLayoutSession,
@@ -31,6 +31,13 @@ import { retainRenderWorkerDocumentLayout } from './render-worker-layout.js';
 import { textRunsForSelectedPage } from './text-run-projection.js';
 import init, { DocxArchive } from './wasm/docx_parser.js';
 
+// Node has no canvas for the picture of an equation; without it the layout
+// falls back to text.
+vi.mock('@silurus/ooxml-core', async (load) => ({
+  ...await load<typeof import('@silurus/ooxml-core')>(),
+  rasterizeMathSvg: async () => ({ source: {} }),
+}));
+
 // ECMA-376 §17.13.5.15 / §17.13.5.12: a deleted paragraph mark joins its
 // paragraph to the next one and a deleted row is gone in the view without
 // markup. The parser resolves the blocks (final_view.rs); these tests hold
@@ -46,18 +53,18 @@ const deleted = (text: string) =>
 const MARK = '<w:rPr><w:del w:id="1" w:author="A"/></w:rPr>';
 const p = (content: string, properties = '') => `<w:p><w:pPr>${properties}</w:pPr>${content}</w:p>`;
 const LIST = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
-const math = (text: string) => `<m:oMath xmlns:m="${M}"><m:r><m:t>${text}</m:t></m:r></m:oMath>`;
+const math = (text: string, more = '') => `<m:oMath xmlns:m="${M}"><m:r><m:t>${text}</m:t></m:r>${more}</m:oMath>`;
 const note = (id: number) => `<w:r><w:footnoteReference w:id="${id}"/></w:r>`;
 
 /** `section`: the properties of the last section before its page size. */
-function docx(body: string, section = '', footnotes?: readonly string[]): Uint8Array {
+function docx(body: string, section = '', footnotes?: readonly string[], headerContent = ''): Uint8Array {
   const parts = {
     styles: `<w:styles xmlns:w="${W}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"/><w:style w:type="paragraph" w:styleId="H1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>${['Body', 'Head'].map((id) => `<w:style w:type="paragraph" w:styleId="${id}"><w:rPr><w:rFonts w:ascii="${id}Font" w:hAnsi="${id}Font"/></w:rPr></w:style>`).join('')}</w:styles>`,
     numbering: `<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
     footnotes: `<w:footnotes xmlns:w="${W}">${(footnotes ?? [1, 2, 3, 4, 5, 6].map((id) => p(run(`note ${id}`)))).map((content, at) => `<w:footnote w:id="${at + 1}">${content}</w:footnote>`).join('')}</w:footnotes>`,
     endnotes: `<w:endnotes xmlns:w="${W}">${[1, 2, 3].map((id) => `<w:endnote w:id="${id}">${p(run(`endnote ${id}`))}</w:endnote>`).join('')}</w:endnotes>`,
     comments: `<w:comments xmlns:w="${W}"><w:comment w:id="7" w:author="A">${p(run('remark'))}</w:comment></w:comments>`,
-    header: `<w:hdr xmlns:w="${W}">${p(run('Head'), MARK)}${p(run('line'))}</w:hdr>`,
+    header: `<w:hdr xmlns:w="${W}">${p(run('Head'), MARK)}${p(run('line'))}${headerContent}</w:hdr>`,
   };
   return new Uint8Array(storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
@@ -89,8 +96,8 @@ function session(archive: DocxDocumentCursorArchive) {
   worker.open(IDENTITY);
   return createLocalDocumentPullTransport(worker);
 }
-const load = (body: string, section?: string, footnotes?: readonly string[]) =>
-  materializeDocumentPullAdapterSession(session(new DocxArchive(docx(body, section, footnotes))), IDENTITY);
+const load = (body: string, section?: string, footnotes?: readonly string[], headerContent?: string) =>
+  materializeDocumentPullAdapterSession(session(new DocxArchive(docx(body, section, footnotes, headerContent))), IDENTITY);
 
 type Extra = Parameters<typeof createLayoutServices>[1];
 /** What each consumer reads of the two views, from one set of services. */
@@ -191,7 +198,9 @@ describe('final view of deleted paragraph marks and rows', () => {
   it('places equations under the source keys of the final view', async () => {
     const { source, document } = await load(p(math('a'), MARK) + p(math('b') + run(' t'))
       + '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr><w:del w:id="9" w:author="A"/></w:trPr><w:tc>'
-      + p(math('c')) + '</w:tc></w:tr></w:tbl>' + p(math('d')));
+      + p(math('c')) + '</w:tc></w:tr></w:tbl>'
+      // A display equation with a manual break has two drawings.
+      + p(`<m:oMathPara xmlns:m="${M}">${math('d', '<m:r><m:rPr><m:brk/></m:rPr><m:t>+1</m:t></m:r>')}</m:oMathPara>`));
     const prepared = await prepareMathRuns(document, {
       loadMathJax: async () => {},
       mathMLToSvg: async (mathml: string) => ({
@@ -204,6 +213,70 @@ describe('final view of deleted paragraph marks and rows', () => {
     const view = read(source, {}, { mathResources: prepared.records, mathDrawables: prepared.drawables });
     expect(view(false).meta.pageCount).toBe(1);
     expect(view(true).meta.pageCount).toBe(1);
+  });
+
+  it.each([
+    ['a deleted paragraph', p(deleted('gone'), MARK), '', [6, 6]],
+    ['a paragraph with a deleted mark', p(run('kept '), MARK), '', [60, 6]],
+    ['deleted text after its deleted mark', '', deleted('gone'), [6, 6]],
+    ['kept text after its deleted mark', '', run(' kept'), [60, 6]],
+  ])('opens a wide equation with a manual break joined with %s', async (_name, before, after, widths) => {
+    const wide = math('a', '<m:r><m:rPr><m:brk/></m:rPr><m:t>+b</m:t></m:r>');
+    const { source, document } = await load(before + (after ? p(wide, MARK) + p(after) : p(wide)));
+    const prepared = await prepareMathRuns(document, {
+      loadMathJax: async () => {},
+      mathMLToSvg: async (mathml: string) => ({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', widthEm: mathml.includes('<mtable') ? 6 : 60, ascentEm: 1, descentEm: 0,
+      }),
+    });
+    const services = createLayoutServices(source, {
+      measureContext: measureContext(), mathResources: prepared.records, mathDrawables: prepared.drawables,
+    });
+    retainRenderWorkerDocumentLayout(source, services, 0);
+    expect([false, true].map((showTrackedChanges) => {
+      const found = new Set<number>();
+      JSON.stringify(layoutVariantStoreOf(services)!.layoutFor(normalizeLayoutOptions(0, 0, showTrackedChanges)).pages, (_key, value) => {
+        if (value?.kind === 'resource' && value.resourceKind === 'math') found.add(value.bounds.widthPt / 10);
+        return value;
+      });
+      return [...found];
+    })).toEqual(widths.map((width) => [width]));
+  });
+
+  it('sizes the equation behind an aligned tab, in the body, a cell and the header', async () => {
+    const numbered = (alignment: string, mark = '') => p(
+      `<w:r><w:tab/></w:r>${math('a')}<w:r><w:tab/></w:r>${run('(1)')}`,
+      `<w:tabs><w:tab w:val="${alignment}" w:pos="3000"/><w:tab w:val="right" w:pos="6000"/></w:tabs>${mark}`);
+    const { source, document } = await load(
+      numbered('center') + numbered('right') + numbered('decimal', MARK) + numbered('left')
+        + `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="7000"/></w:tblGrid><w:tr><w:tc>${numbered('center')}</w:tc></w:tr></w:tbl>${p('')}`,
+      `<w:headerReference xmlns:r="${REL}" w:type="default" r:id="header"/>`, undefined, numbered('center'));
+    const prepared = await prepareMathRuns(document, {
+      loadMathJax: async () => {},
+      mathMLToSvg: async () => ({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', widthEm: 3, ascentEm: 1, descentEm: 0,
+      }),
+    });
+    const services = createLayoutServices(source, {
+      measureContext: measureContext(), mathResources: prepared.records, mathDrawables: prepared.drawables,
+    });
+    retainRenderWorkerDocumentLayout(source, services, 0);
+    const placed = (finalView: boolean) => {
+      const { pages } = layoutVariantStoreOf(services)!.layoutFor(normalizeLayoutOptions(0, 0, !finalView));
+      const found: { widthPt: number; xPt: number }[] = [];
+      JSON.stringify(pages[0], (_key, value) => {
+        if (value?.kind === 'resource' && value.resourceKind === 'math') found.push(value.bounds);
+        return value;
+      });
+      return found;
+    };
+    for (const finalView of [false, true]) {
+      const bounds = placed(finalView);
+      expect(bounds.length).toBeGreaterThanOrEqual(6);
+      const { widthPt } = bounds[0]!;
+      expect(widthPt).toBeGreaterThan(0);
+      expect(bounds.map((box) => box.widthPt)).toEqual(bounds.map(() => widthPt));
+    }
   });
 
   it('resolves comment and revision anchors against the laid-out view', async () => {
