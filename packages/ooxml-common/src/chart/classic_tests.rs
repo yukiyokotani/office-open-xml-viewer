@@ -3427,6 +3427,14 @@ mod tests {
         };
         assert_eq!((shows(&on), shows(&off)), (true, false));
         assert_eq!((on.date1904, off.date1904), (true, false));
+
+        // A bar has no percentage and only a bubble a size to show.
+        let on = on.series[0].series_data_labels.as_ref().unwrap();
+        assert!(on.show_legend_key && !on.show_percent && !on.show_bubble_size);
+        let pie = r#"<c:pieChart><c:ser><c:dLbls/><c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:pieChart>"#;
+        let pie = chart_with("", "", pie, Some(true));
+        let pie = pie.series[0].series_data_labels.as_ref().unwrap();
+        assert!(pie.show_percent && !pie.show_bubble_size);
         assert_eq!(off.show_data_labels_over_max, Some(false));
 
         // One that is there counts, whatever the writer.

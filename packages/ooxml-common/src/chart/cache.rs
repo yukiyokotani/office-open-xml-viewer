@@ -1374,8 +1374,25 @@ pub(super) fn parse_data_labels_node_with_paint_policy(
     // CT_Boolean show-flag: element present ⇒ true unless `val` explicitly
     // disables it (§21.2.2, dml-chart.xsd `val` default `true`); an absent one
     // is as the writer of the file leaves it out. `<c:delete>` stands for all.
+    // Left out, a percentage or bubble size counts only where the chart has one.
     let omitted_flag = omitted_switches.unwrap_or(false) && child(d_lbls, "delete").is_none();
-    let bool_attr = |n: Node, name: &str| bool_child(n, name).unwrap_or(omitted_flag);
+    let group = d_lbls
+        .ancestors()
+        .map(|node| node.tag_name().name())
+        .find(|name| name.ends_with("Chart"));
+    let bool_attr = |n: Node, name: &str| {
+        bool_child(n, name).unwrap_or(
+            omitted_flag
+                && match name {
+                    "showPercent" => matches!(
+                        group,
+                        Some("pieChart" | "pie3DChart" | "doughnutChart" | "ofPieChart")
+                    ),
+                    "showBubbleSize" => group == Some("bubbleChart"),
+                    _ => true,
+                },
+        )
+    };
 
     let position = child(d_lbls, "dLblPos")
         .and_then(|n| n.attribute("val"))
