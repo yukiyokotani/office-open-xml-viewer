@@ -178,7 +178,9 @@ and sufficient, no decoration.
   (である体) only where East Asian layout is the feature. No lorem ipsum, no
   placeholder words, no quoted or copyrighted material.
 - **Minimal XML.** No rsids, no unused styles, no document properties; only
-  the parts a consumer needs to open the file without repair.
+  the parts a consumer needs to open the file without repair. A specimen whose
+  subject depends on the writer states its name and version in
+  `docProps/app.xml`.
 
 ## Where specimens leave the grid on purpose
 

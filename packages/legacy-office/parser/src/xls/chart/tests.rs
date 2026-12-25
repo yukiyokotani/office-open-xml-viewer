@@ -612,6 +612,51 @@ fn chart3d_projects_camera_and_bar_depth_grouping() {
 }
 
 #[test]
+fn horizontal_chart3d_bars_take_the_view_chart3d_cannot_hold() {
+    // CrtMlFrt with xmltkParent 0x0037, as Excel writes it: right-angle axes
+    // off, field of view, both rotations and the automatic height.
+    let tokens: [&[u16]; 5] = [
+        &[2, 0x50, 1],
+        &[4, 0x4d, 60, 0],
+        &[4, 0x4f, 200, 0],
+        &[4, 0x4e, (-30i16) as u16, 0xffff],
+        &[3, 0x65, 0, 0, 0, 0, 0x4073],
+    ];
+    let view = |parent: u16, tokens: &[&[u16]]| {
+        let mut chain = u16s(&[0, parent]);
+        tokens.iter().for_each(|token| chain.extend(u16s(token)));
+        chain.extend(u16s(&[0, 0]));
+        let mut data = u16s(&[0x089e, 0, 0, 0, 0, 0]);
+        data.extend((chain.len() as u32).to_le_bytes());
+        data.extend(chain);
+        let mut owned = bar_chart(true, None);
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at].1 = u16s(&[0, 150, 1]);
+        owned.insert(
+            at + 1,
+            record(0x103a, u16s(&[20, 15, 30, 305, 100, 150, 0x16])),
+        );
+        owned.insert(at + 2, record(0x089e, data));
+        let raw = read(&as_records(&owned)).unwrap();
+        let model = project(&raw, &palette(), &|_| None).unwrap();
+        assert_eq!(model.chart_type, "clusteredBarH");
+        let view = model.three_d.unwrap();
+        assert_eq!(view.height_percent, None);
+        (
+            view.right_angle_axes.unwrap(),
+            view.perspective.unwrap(),
+            view.rotation_x.unwrap(),
+            view.rotation_y.unwrap(),
+        )
+    };
+    assert_eq!(view(0x37, &tokens[..1]), (false, 30, 15, 20));
+    assert_eq!(view(0x37, &tokens), (false, 60, -30, 200));
+    assert_eq!(view(0x37, &tokens[4..]), (true, 30, 15, 20));
+    // The chain of another chart element.
+    assert_eq!(view(0x04, &tokens), (true, 30, 15, 20));
+}
+
+#[test]
 fn chart3d_bar_shapes_follow_series_format_and_ignore_2d_shapes() {
     for (riser, taper, expected) in [
         (0, 0, "box"),
@@ -1547,6 +1592,20 @@ fn data_labels_take_the_font_of_their_text() {
         (overrides[0].font_bold, overrides[0].font_italic),
         (Some(false), Some(true))
     );
+}
+
+#[test]
+fn markers_are_stroked_with_one_point() {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+    owned[at] = record(0x1018, u16s(&[0]));
+    let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+    let mut marker = vec![0; 20];
+    marker[8] = 4;
+    owned.insert(at, record(0x1009, marker));
+    let model = project_formats(&owned, &|_| None);
+    assert_eq!(model.series[0].marker_symbol.as_deref(), Some("x"));
+    assert_eq!(model.series[0].marker_line_width_emu, Some(12_700));
 }
 
 /// MarkerFormat (2.4.160) belongs to line, radar and scatter groups. Excel

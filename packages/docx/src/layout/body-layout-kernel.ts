@@ -72,6 +72,9 @@ export interface BodyParagraphAcquisitionInput {
   readonly location: BodyAcquisitionLocation;
   readonly availableInlineExtentPt: number;
   readonly suppressSpaceBefore: boolean;
+  /** WORD_AUTOMATIC_COLUMN_TOP_SPACING: the part of the space before that the
+   * space after left in the column above already gave. */
+  readonly foldedSpaceBeforePt?: number;
   readonly continuation: ParagraphFragmentCursor;
   /** WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL: host-float keys (HostFloatAnchor)
    * whose anchor line moves on; acquired without their text wrap. */

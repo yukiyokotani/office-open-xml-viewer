@@ -10,6 +10,48 @@ import { brushSurfaceUnavailable } from '../canvas/strict-brush-surface';
 
 const MAX_GRADIENT_TILE_EDGE = 512;
 
+/** Places and weights of {@link twoStopRamp}: a normal distribution's
+ * cumulative weight (mean 0.5, deviation 0.25) over [0, 1]. The places close to
+ * the ends keep a ramp from black within 1/255 of the curve. */
+const RAMP: readonly (readonly [number, number])[] = [
+  [0, 0], [1 / 256, 0.0009], [1 / 64, 0.0038], [1 / 32, 0.008], [1 / 12, 0.0262], [1 / 6, 0.0717], [1 / 4, 0.1424],
+  [1 / 3, 0.2407], [5 / 12, 0.3632], [1 / 2, 0.5],
+];
+const ramps = new WeakMap<GradientFill, GradientFill>();
+
+/**
+ * Office does not blend a gradient of exactly two opaque stops at 0 % and
+ * 100 % (ECMA-376 §20.1.8.33) evenly: the PDF exports of PowerPoint, Word and
+ * Excel, charts included, sample a normal cumulative weight applied at gamma
+ * 2.2 for linear and path gradients (within 0.82/255 over 410 functions
+ * PowerPoint exported, #1599). Every other stop list is exported as linear
+ * segments and is returned unchanged, as are stops with alpha. Canvas
+ * interpolates linearly, so the curve is given as more stops.
+ */
+function twoStopRamp(fill: GradientFill): GradientFill {
+  if (fill.stops.length !== 2) return fill;
+  const [from, to] = fill.stops;
+  if (from.position !== 0 || to.position !== 1 || from.color.length !== 6 || to.color.length !== 6) return fill;
+  let ramp = ramps.get(fill);
+  if (!ramp) {
+    const light = (color: string) => [0, 2, 4].map((at) => (parseInt(color.slice(at, at + 2), 16) / 255) ** 2.2);
+    const a = light(from.color);
+    const b = light(to.color);
+    const stop = (position: number, weight: number) => ({
+      position,
+      color: a.map((value, i) => Math.round(255 * (value + (b[i] - value) * weight) ** (1 / 2.2))
+        .toString(16).padStart(2, '0')).join(''),
+    });
+    ramp = {
+      ...fill,
+      stops: [...RAMP.map(([place, weight]) => stop(place, weight)),
+        ...RAMP.slice(0, -1).reverse().map(([place, weight]) => stop(1 - place, 1 - weight))],
+    };
+    ramps.set(fill, ramp);
+  }
+  return ramp;
+}
+
 /** ECMA-376 §20.1.8.59: tileRect offsets are relative to the shape box;
  * CT_RelativeRect defaults each omitted edge to zero. An empty/all-zero
  * rectangle therefore covers the entire shape, just like an omitted tileRect.
@@ -257,6 +299,7 @@ function resolveFillImpl(
     // Reflection reverses the local rotation sign, while retaining the flip.
     const ctm = ctx.getTransform?.();
     if (ctm && ctm.a * ctm.d - ctm.b * ctm.c < 0) shapeRotationDeg = -shapeRotationDeg;
+    fill = twoStopRamp(fill);
     const stops = fill.stops;
     if (stops.length === 0) return null;
     if (stops.length === 1) return hexToRgba(stops[0].color);
@@ -314,8 +357,6 @@ function resolveFillImpl(
       const end = counterRotatedFillTransform({ e: cx + dx * gradLen, f: cy + dy * gradLen }, rotation, x + w / 2, y + h / 2);
       gradient = ctx.createLinearGradient(start.e!, start.f!, end.e!, end.f!);
     }
-    // Linear between the authored stops. PowerPoint's own blend of two stops
-    // is given as stops by the PPTX renderer; Word and Excel are unmeasured.
     for (const stop of stops) {
       gradient.addColorStop(Math.min(1, Math.max(0, stop.position)), hexToRgba(stop.color));
     }

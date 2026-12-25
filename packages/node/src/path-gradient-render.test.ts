@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   paintDrawingMLShape, resolveFill,
-  type GradientFill, type DrawingMLShapeGeometry,
+  type GradientFill, type DrawingMLShapeGeometry, type Stroke,
 } from '@silurus/ooxml-core';
 import type { Presentation, ShapeElement } from '@silurus/ooxml-pptx';
 import type { Styles, Worksheet } from '@silurus/ooxml-xlsx';
@@ -19,6 +19,7 @@ const fill: GradientFill = {
   stops: [{ position: 0, color: '000000' }, { position: .5, color: '808080' },
     { position: 1, color: 'FFFFFF' }],
 };
+const twoColours = [{ position: 0, color: 'FF0000' }, { position: .5, color: '800080' }, { position: 1, color: '0000FF' }];
 const twoStop = [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }];
 
 /** Independent reference: triangle fan from the focus over the outline edges
@@ -262,12 +263,84 @@ describe.skipIf(!skia)('DrawingML path-gradient pixels', () => {
     expect(pixel(omitted, 120, 60)[0]).toBeLessThan(6);
   });
 
-  it('keeps Canvas interpolation for two-stop gradients', () => {
-    const { ctx } = canvas(400, 10);
-    ctx.fillStyle = resolveFill({ fillType: 'gradient', gradType: 'linear', angle: 0, stops: twoStop },
-      ctx, 0, 0, 400, 10) as CanvasGradient;
-    ctx.fillRect(0, 0, 400, 10);
-    expect(Math.abs(pixel(ctx, 200, 5)[0] - 128)).toBeLessThanOrEqual(1);
+  it("blends two opaque stops with Office's curve along linear, circle and box shades", () => {
+    const at = (gradient: Partial<GradientFill>, x: number) => {
+      const { ctx } = canvas(400, 400);
+      ctx.fillStyle = resolveFill({ fillType: 'gradient', gradType: 'radial', angle: 0, stops: twoStop, ...gradient },
+        ctx, 0, 0, 400, 400, 0, undefined, undefined, (c, bx, by, bw, bh) => c.rect(bx, by, bw, bh)) as CanvasGradient;
+      ctx.fillRect(0, 0, 400, 400);
+      return pixel(ctx, x, 200)[0];
+    };
+    // Weight 0.1424 at 25 % and 0.5 at 50 %, both to the power 1 / 2.2.
+    const centre = { l: .5, t: .5, r: .5, b: .5 };
+    for (const [gradient, quarter, half] of [
+      [{ gradType: 'linear' }, 100, 200],
+      [{ path: 'shape', fillToRect: centre }, 250, 300],
+      [{ path: 'rect', fillToRect: centre }, 250, 300],
+      // The radius of a circle shade reaches the corners.
+      [{ path: 'circle', fillToRect: centre }, 200 + 50 * Math.SQRT2, 200 + 100 * Math.SQRT2],
+    ] as const) {
+      expect(Math.abs(at(gradient, Math.round(quarter)) - 105), JSON.stringify(gradient)).toBeLessThanOrEqual(3);
+      expect(Math.abs(at(gradient, Math.round(half)) - 186), JSON.stringify(gradient)).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('shades a plain box alike for rect and shape paths with point foci', () => {
+    for (const fillToRect of [undefined, { l: .5, t: .5, r: .5, b: .5 }, { l: 1, t: 1, r: 0, b: 0 }]) {
+      const [rect, shape] = (['rect', 'shape'] as const).map((path) => {
+        const { ctx } = canvas();
+        ctx.fillStyle = resolveFill({ ...fill, path, fillToRect }, ctx, 0, 0, 240, 120, 0, undefined, undefined,
+          (c, x, y, w, h) => c.rect(x, y, w, h)) as CanvasPattern;
+        ctx.fillRect(0, 0, 240, 120);
+        return Buffer.from(ctx.getImageData(0, 0, 240, 120).data);
+      });
+      expect(rect.equals(shape)).toBe(true);
+    }
+  });
+
+  it('draws the shade of a plain box as the solved one, translucent stops too', () => {
+    const translucent = [{ position: 0, color: 'FF000080' }, { position: .3, color: '00FF00FF' }, { position: 1, color: '0000FF40' }];
+    for (const stops of [fill.stops, translucent]) for (const [l, t] of [[.5, .5], [1, 1], [0, 1], [.25, .4]]) {
+      // A corner more, on the top edge, sends the same box to the solver.
+      const [box, solved] = [[], [120]].map((extra) => {
+        const { ctx } = canvas();
+        ctx.fillStyle = resolveFill({ ...fill, stops, path: 'shape', fillToRect: { l, t, r: 1 - l, b: 1 - t } }, ctx, 0, 0, 240, 120, 0, undefined, undefined,
+          (c) => { c.moveTo(0, 0); for (const x of extra) c.lineTo(x, 0); c.lineTo(240, 0); c.lineTo(240, 120); c.lineTo(0, 120); c.closePath(); }) as CanvasPattern;
+        ctx.fillRect(0, 0, 240, 120);
+        return ctx.getImageData(0, 0, 240, 120).data;
+      });
+      let worst = 0;
+      for (let y = 2; y < 118; y++) for (let x = 2; x < 238; x++) for (let k = 0; k < 4; k++) {
+        const i = (y * 240 + x) * 4 + k;
+        worst = Math.max(worst, Math.abs(box[i] - solved[i]));
+      }
+      expect(worst, JSON.stringify([l, t])).toBeLessThanOrEqual(6);
+    }
+  });
+
+  it('leaves no line along the edge of a plain box', () => {
+    const paint = (box: [number, number, number, number], fillToRect: GradientFill['fillToRect'], turn: number) => {
+      const { ctx } = canvas(120, 120);
+      const [x, y, w, h] = box;
+      ctx.translate(x + w / 2, y + h / 2); ctx.rotate(turn * Math.PI / 180); ctx.translate(-x - w / 2, -y - h / 2);
+      ctx.fillStyle = resolveFill({ ...fill, stops: twoColours, fillToRect, rotWithShape: turn === 0 }, ctx,
+        ...box, turn, undefined, undefined, c => c.rect(...box)) as CanvasPattern;
+      ctx.fillRect(...box);
+      return (px: number, py: number) => pixel(ctx, px, py);
+    };
+    // A turned box whose shade stays upright: the edges of the shade cross it,
+    // with the last colour on both sides.
+    const turned = paint([30.4, 30.3, 60, 60], { l: .5, t: .5, r: .5, b: .5 }, 45);
+    for (let along = 50; along < 71; along++) for (const at of [29, 30, 31, 89, 90, 91]) {
+      expect(turned(at, along)[0], `${at},${along}`).toBeLessThanOrEqual(20);
+      expect(turned(along, at)[0], `${along},${at}`).toBeLessThanOrEqual(20);
+    }
+    // Focus on the top left corner: no last colour beside the first.
+    const corner = paint([10.4, 10.3, 100.3, 100.4], { l: 0, t: 0, r: 1, b: 1 }, 0);
+    for (let along = 12; along < 108; along++) {
+      expect(Math.abs(corner(11, along)[2] - corner(13, along)[2]), `y ${along}`).toBeLessThanOrEqual(12);
+      expect(Math.abs(corner(along, 11)[2] - corner(along, 13)[2]), `x ${along}`).toBeLessThanOrEqual(12);
+    }
   });
 
   it('follows star-shaped outlines with a focus fan in path order', () => {
@@ -695,6 +768,33 @@ describe.skipIf(!skia)('DrawingML path-gradient pixels', () => {
         expect(work).toEqual({ ...before, surfaces: before.surfaces + 2 });
       }
     } finally { vi.unstubAllGlobals(); vi.restoreAllMocks(); }
+  });
+
+  it.each([
+    { gradType: 'linear', angle: 25 },
+    { gradType: 'radial', path: 'circle', angle: 0, fillToRect: { l: .1, r: .9, t: .5, b: .5 } },
+  ] as const)('continues the $gradType gradient of a turned line in its arrowhead', gradient => {
+    const line = (tailEnd?: Stroke['tailEnd']) => {
+      const { ctx } = canvas(300, 300);
+      paintDrawingMLShape(ctx, {
+        rect: { x: 50, y: 150, w: 200, h: 0 }, geometry: { kind: 'preset', name: 'line', adjustments: [] }, fill: null,
+        stroke: {
+          color: 'FF0000', width: 20, tailEnd,
+          fill: { fillType: 'gradient', ...gradient,
+            stops: [{ position: 0, color: '000000' }, { position: .5, color: '808080' }, { position: 1, color: 'FFFFFF' }] },
+        }, transform: { rotationDeg: 30, flipH: false, flipV: false },
+      }, 1);
+      return ctx;
+    };
+    const plain = line(); const headed = line({ type: 'triangle', w: 'med', len: 'med' });
+    // The last 60 px are the head; the plain line runs through its middle.
+    for (const at of [45, 60, 75, 90]) {
+      const x = Math.round(150 + at * Math.cos(Math.PI / 6)); const y = Math.round(150 + at * Math.sin(Math.PI / 6));
+      const [a, b] = [pixel(plain, x, y), pixel(headed, x, y)];
+      expect(a[3]).toBe(255);
+      expect(b[3]).toBe(255);
+      expect(Math.abs(a[0] - b[0]), `${at} px`).toBeLessThanOrEqual(2);
+    }
   });
 
   it('covers affine strokes and large line decorations from their painted geometry', () => {

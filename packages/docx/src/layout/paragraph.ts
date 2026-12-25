@@ -88,7 +88,7 @@ import {
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { numberTrackChangeMarkup, runRules, trackChangeMarkup, type TrackChangeMarkup } from './track-changes.js';
-import { WORD_FLIPPED_SHAPE_TEXT, WORD_PARAGRAPH_BOX_SIDE_REACH_PT, wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
+import { WORD_FLIPPED_SHAPE_TEXT, WORD_PARAGRAPH_BOX_SIDE_REACH_PT, wordAutoTextColor, wordAutoTextOnShading, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
 import type { BreakRunLayoutFacts, DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -565,6 +565,8 @@ export interface PlanLineInput {
   readonly decimalAutoTabPt?: number;
   /** Effective m:jc for a one-display-math line. Absolute, never bidi-flipped. */
   readonly displayMathJustification?: string;
+  /** WORD_EQUATION_LINE_GROUP: the width of the widest `centerGroup` line. */
+  readonly displayMathGroupWidthPt?: number;
   readonly line: MeasuredLinePlanInput;
 }
 
@@ -576,6 +578,12 @@ function displayMathEdge(justification: string): 'left' | 'right' | 'center' {
     case 'centerGroup':
     default: return 'center';
   }
+}
+
+/** The first equation of a line that holds nothing but display equations. */
+function displayMathOf({ segments }: Pick<LayoutLine, 'segments'>): LayoutMathSeg | undefined {
+  return segments.length > 0 && segments.every((segment) => 'math' in segment && segment.display)
+    ? segments[0] as LayoutMathSeg : undefined;
 }
 
 function segmentWidth(segment: MeasuredLinePlanSegment): number {
@@ -2031,7 +2039,11 @@ export function planLine(input: PlanLineInput): LineLayout {
   const effectiveAvailableWidthPt = input.baseRtl
     ? availableWidthPt - logicalStartOffsetPt
     : availableWidthPt;
-  let lineSlackPt = effectiveAvailableWidthPt - physicalStartOffsetPt - naturalWidthPt;
+  let lineSlackPt = effectiveAvailableWidthPt - physicalStartOffsetPt
+    - Math.max(naturalWidthPt, input.displayMathGroupWidthPt ?? 0);
+  // Library policy: an equation wider than its line runs out at its end only,
+  // so that its start can be read.
+  if (input.displayMathJustification !== undefined) lineSlackPt = Math.max(0, lineSlackPt);
   const edge = input.displayMathJustification === undefined
     ? resolveAlignEdge(input.alignment, input.baseRtl)
     : displayMathEdge(input.displayMathJustification);
@@ -4114,21 +4126,17 @@ function retainEffectiveTextBackground(
   paragraphShading: string | null | undefined,
   containerShading: string | null | undefined,
 ): readonly LineLayout[] {
-  const paragraphBackground = retainedHexColor(paragraphShading);
-  const containerBackground = retainedHexColor(containerShading);
+  // `word-auto-text-contrast-effective-background`
+  const behind = retainedHexColor(paragraphShading) ?? retainedHexColor(containerShading);
+  const contrast = (own: string | undefined): TextPlacement['color'] => own
+    ? { kind: 'auto', background: own }
+    : { kind: 'explicit', color: wordAutoTextOnShading(behind!) };
   return lines.map((line) => {
     let changed = false;
     const placements = line.placements.map((placement) => {
       if (placement.kind !== 'text') return placement;
-      // `word-auto-text-contrast-effective-background`
-      // The highlight paints over the run shading, so it is the visible colour.
-      const effectiveBackground = placement.highlight
-        ?? placement.background
-        ?? paragraphBackground
-        ?? containerBackground;
       if (placement.paintSpans) {
         // Each stretch of the piece contrasts with what is behind it.
-        const behind = paragraphBackground ?? containerBackground;
         if (!placement.paintSpans.some((span) => (span.background ?? behind) && span.color.kind !== 'explicit')) {
           return placement;
         }
@@ -4136,16 +4144,15 @@ function retainEffectiveTextBackground(
         return {
           ...placement,
           paintSpans: placement.paintSpans.map((span) => (span.background ?? behind) && span.color.kind !== 'explicit'
-            ? { ...span, color: { kind: 'auto' as const, background: (span.background ?? behind)! } }
+            ? { ...span, color: contrast(span.background) }
             : span),
         } satisfies TextPlacement;
       }
-      if (!effectiveBackground || placement.color.kind === 'explicit') return placement;
+      // The highlight paints over the run shading, so it is the visible colour.
+      const own = placement.highlight ?? placement.background;
+      if (!(own ?? behind) || placement.color.kind === 'explicit') return placement;
       changed = true;
-      return {
-        ...placement,
-        color: { kind: 'auto', background: effectiveBackground },
-      } satisfies TextPlacement;
+      return { ...placement, color: contrast(own) } satisfies TextPlacement;
     });
     // An unchanged line keeps its identity: planLine sealed it as a deeply
     // frozen root, which the paragraph freeze walk skips. A copy would make
@@ -5371,6 +5378,7 @@ function planMeasuredLines(
   const exactWordLineBoxes = exactLineBaselinePt !== undefined
     && (textService?.libreOfficeLineBoxes !== true
       || keepsWordLineBoxes(paragraph.runs as readonly import('./text.js').ParagraphLayoutRun[]));
+  let mathGroupWidthPt: number | undefined;
   return retainPhysicalLines(measured.lines.map((measuredLine, lineIndex) => {
     const raw = measuredLine.layout;
     // The measured allocation's first-line marker union (paragraph-measure.ts):
@@ -5755,9 +5763,12 @@ function planMeasuredLines(
       }
       sourceOffset = Math.max(sourceOffset, segmentOffset + occurrenceLength);
     }
-    const onlyMath = raw.segments.length === 1 && 'math' in (raw.segments[0] ?? {} as object)
-      ? raw.segments[0] as LayoutMathSeg
-      : undefined;
+    const onlyMath = displayMathOf(raw);
+    const mathJc = onlyMath && (onlyMath.jc ?? context.mathDefJc ?? 'centerGroup');
+    if (mathJc === 'centerGroup' && measured.lines.length > 1) {
+      mathGroupWidthPt ??= Math.max(...measured.lines.map(({ layout }) => (displayMathOf(layout)
+        ? layout.segments.reduce((sum, segment) => sum + (segment as LayoutMathSeg).measuredWidth, 0) : 0)));
+    }
     const planned = planLine({
       paragraphXPt, availableWidthPt, alignment: paragraph.alignment,
       baseRtl: context.baseRtl,
@@ -5786,8 +5797,9 @@ function planMeasuredLines(
         ? { numbering: { bodyOffsetPt: raw.numberingFirstLine?.lineStartOffsetPx ?? numberingPlan.bodyOffsetPt } }
         : {}),
       ...(decimalAutoTabPt === undefined ? {} : { decimalAutoTabPt }),
-      ...(onlyMath?.display ? {
-        displayMathJustification: onlyMath.jc ?? context.mathDefJc ?? 'centerGroup',
+      ...(onlyMath ? {
+        displayMathJustification: mathJc,
+        ...(mathJc === 'centerGroup' ? { displayMathGroupWidthPt: mathGroupWidthPt } : {}),
       } : {}),
       line: {
         range: {

@@ -145,7 +145,7 @@ describe('table format acquisition adapter', () => {
     ]);
   });
 
-  it('resolves cell, exception, and table margins per edge including bidi start/end', () => {
+  it('resolves cell, exception, and table margins per edge, with start/end left/right in a bidi table too', () => {
     const exception = {
       preferredWidth: null, layout: null, justification: null, indent: null,
       borders: null, cellSpacing: null,
@@ -174,8 +174,9 @@ describe('table format acquisition adapter', () => {
     expect(make(false).rows[0]?.cells[0]?.marginsPt).toEqual({
       top: 5, bottom: 4, left: 10, right: 7,
     });
+    // WORD_TABLE_MARGIN_HANG_SCOPE: bidiVisual does not exchange the sides.
     expect(make(true).rows[0]?.cells[0]?.marginsPt).toEqual({
-      top: 5, bottom: 4, left: 7, right: 10,
+      top: 5, bottom: 4, left: 10, right: 7,
     });
   });
 
@@ -244,7 +245,7 @@ describe('table format acquisition adapter', () => {
     expect(tableFormatInput(table([styled], directTableWire)).rows[0]?.cellSpacingPt).toBe(1);
   });
 
-  it('maps table and style start/end margins after bidi direction is known', () => {
+  it('maps table and style start/end margins to left/right in either table direction', () => {
     const tableWire = {
       effectiveStyleId: null,
       grid: { authored: false, columns: [], requiredColumnCount: 1 },
@@ -265,7 +266,7 @@ describe('table format acquisition adapter', () => {
     ], tableWire, bidi)).rows[0]?.cells[0]?.marginsPt;
 
     expect(make(false)).toEqual({ top: 1, bottom: 2, left: 5, right: 0 });
-    expect(make(true)).toEqual({ top: 1, bottom: 2, left: 0, right: 5 });
+    expect(make(true)).toEqual({ top: 1, bottom: 2, left: 5, right: 0 });
   });
 
   it('maps row-conditional style margins below direct table margins', () => {
@@ -287,7 +288,7 @@ describe('table format acquisition adapter', () => {
     )).rows[0]?.cells[0]?.marginsPt;
 
     expect(make(false)).toEqual({ top: 1, bottom: 2, left: 2, right: 1 });
-    expect(make(true)).toEqual({ top: 1, bottom: 2, left: 1, right: 2 });
+    expect(make(true)).toEqual({ top: 1, bottom: 2, left: 2, right: 1 });
   });
 
   it('lets percent-sign syntax override a contradictory table margin type', () => {

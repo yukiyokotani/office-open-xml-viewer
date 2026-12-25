@@ -1,12 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TextRunData } from '@silurus/ooxml-core';
 import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/internal/font-sources';
-import { layoutParagraph, renderTextBody, type RenderContext } from './renderer.js';
+import { layoutParagraph, prepareSlideMath, renderTextBody, type RenderContext } from './renderer.js';
 import type { Paragraph, TextBody } from './types.js';
 
 // The line metric of a run is the box of the face that paints its text in the
 // stack the renderer builds, proven with the route sentinels; the Far East
 // class applies only to the face recorded by the DrawingML charset.
+
+vi.mock('@silurus/ooxml-core', async (load) => ({
+  ...await load<typeof import('@silurus/ooxml-core')>(),
+  rasterizeMathSvg: async () => ({ source: {} }),
+  tintMathRaster: () => ({}),
+}));
 
 const SENTINEL_NAMES: readonly string[] = SENTINELS.map((s) => s.family);
 const GENERIC = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui']);
@@ -319,4 +325,38 @@ describe('PowerPoint line metric of the painting face', () => {
       expect(metric?.excel).toEqual({ ascent: 0.7, descent: 0.3 });
     }
   });
+});
+
+it('keeps the lines of a body with an equation, but for the height of a tall one', async () => {
+  const baselines = async (ascentEm?: number) => {
+    const math = {
+      loadMathJax: async () => {},
+      mathMLToSvg: async () => ({ svg: '<svg/>', widthEm: 1, ascentEm, descentEm: 0.1 }),
+    };
+    const paragraphs = ['One', 'Two', 'End'].map((text) => paragraph(text, 'Latin Face'));
+    if (ascentEm) {
+      paragraphs[1]!.runs.push({ type: 'math', nodes: [{ kind: 'run', text: 'x', style: 'italic' }], display: false, fontSize: 24 } as never);
+    }
+    const body = {
+      verticalAnchor: 't', paragraphs, defaultFontSize: 24, defaultBold: null, defaultItalic: null,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'sp', numCol: 1, spcCol: 0,
+    } as unknown as TextBody;
+    await prepareSlideMath({ elements: [{ type: 'shape', textBody: body }] } as never, math as never);
+    // The font box is taller than 1.2 em, which the ordinary spAutoFit rule follows.
+    const ys: number[] = [];
+    const ctx = new Proxy(realm('Latin Face', '__served', true, [1.2, 0.3]), {
+      get: (target, key) => (key === 'fillText'
+        ? (_text: string, _x: number, y: number) => { ys.push(Math.round(y * 10) / 10); }
+        : target[key as keyof typeof target]),
+    });
+    renderTextBody(ctx, body, 0, 0, 300, 300, 1 / 12700, null, 0, false, false, '#000000', undefined,
+      { themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'], math } as never);
+    return ys;
+  };
+  // 1.2 em lines split at 80 % (1.2 of 1.5 em).
+  const plain = await baselines();
+  expect(plain).toEqual([23, 51.8, 80.6]);
+  expect(await baselines(0.7)).toEqual(plain);
+  // 1.5 em and the leading of .15 em stand above the baseline instead of .96 em.
+  expect(await baselines(1.5)).toEqual([23, 68.4, 97.2]);
 });

@@ -424,17 +424,19 @@ describe('Word table origin and occupied grid', () => {
       expect(layoutTable(own(xml), 15).flowBounds.xPt).toBeCloseTo(unhung, 8);
     }
   });
+  // WORD_TABLE_MARGIN_HANG_SCOPE
+  it.each([14, 15])('reads the start margin as the left one in a right-to-left table (mode %i)', (mode) => {
+    const xml = table(`<w:tr>${cell(2160, 540)}${cell(3600)}</w:tr>`, indent + '<w:bidiVisual/>');
+    const logical = xml.replace(/<w:tcMar>.*?<\/w:tcMar>/g, (m) => m.replaceAll('w:left ', 'w:start ').replaceAll('w:right ', 'w:end '));
+    expect(logical).toContain('<w:start ');
+    const boxes = (source: string) => layoutTable(source, mode).rows[0]!.cells.map((c) => [c.flowBounds, c.contentBounds]);
+    expect(boxes(logical)).toEqual(boxes(xml));
+  });
   it('preserves the previous origin for unresolved missing-margin and spaced classes', () => {
     // A right table with omitted margins drops its indent
     // (WORD_TABLE_NONLEADING_INDENT_SCOPE) but keeps the unhung origin.
     const missing = table(row, indent + '<w:jc w:val="right"/>').replace(margins(), '');
     expect(layoutTable(missing).flowBounds.xPt).toBeCloseTo(252, 8);
-    // Under bidiVisual the start margin is the right one; the hang by it was
-    // not measured.
-    const logicalRow = `<w:tr>${cell(2160, 540).replaceAll('w:left ', 'w:end ').replaceAll('w:right ', 'w:start ')}${cell(3600)}</w:tr>`;
-    const physical = table(`<w:tr>${cell(2160, 540)}${cell(3600)}</w:tr>`, indent + '<w:bidiVisual/>');
-    expect(layoutTable(table(logicalRow, indent + '<w:bidiVisual/>')).flowBounds.xPt)
-      .not.toBeCloseTo(layoutTable(physical).flowBounds.xPt, 8);
     // WORD_TABLE_MARGIN_HANG_SCOPE: auto cell widths hang the 18pt margin.
     const unpreferred = table(row.replaceAll('w:type="dxa"', 'w:type="auto"'), indent);
     expect(layoutTable(unpreferred).flowBounds.xPt).toBeCloseTo(59.4, 8);

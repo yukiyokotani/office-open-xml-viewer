@@ -889,6 +889,7 @@ struct Marker {
     size_pt: Option<f64>,
     fill: Option<String>,
     line: Option<String>,
+    line_width_emu: u32,
 }
 
 fn marker(format: &Format, palette: &Palette<'_>) -> Option<Marker> {
@@ -903,6 +904,7 @@ fn marker(format: &Format, palette: &Palette<'_>) -> Option<Marker> {
         .shape_xml
         .get(&1)
         .and_then(|xml| xml_paint(xml, palette));
+    let line_width_emu = xml.as_ref().and_then(|paint| paint.line_width_emu);
     let (fill, line) = match xml {
         Some(paint) => (paint.fill, paint.line),
         None => (
@@ -921,6 +923,8 @@ fn marker(format: &Format, palette: &Palette<'_>) -> Option<Marker> {
         size_pt: (size > 0).then(|| f64::from(size) / 20.0),
         fill,
         line,
+        // MarkerFormat has no width; Excel's PDFs stroke every symbol with 1 pt.
+        line_width_emu: line_width_emu.unwrap_or(12_700),
     })
 }
 
@@ -1038,7 +1042,7 @@ pub(crate) fn project_bounded(
         // specifies thickness, not OOXML's default-thickness multiplier, so
         // keep the shared painter's automatic pie thickness until that unit
         // conversion is supported. fWalls2D has no shared scene-model slot;
-        // CrtMlFrt/XmlTk view overrides remain outside the BIFF projection.
+        // `ThreeD::apply_overrides` has read the view overrides of CrtMlFrt.
         let authored_height = !pie && view.flags & 4 == 0;
         let bar_grouping = match primary.kind {
             GroupKind::Bar {
@@ -1446,6 +1450,7 @@ pub(crate) fn project_bounded(
             model_series.marker_size = marker.size_pt;
             model_series.marker_fill = marker.fill;
             model_series.marker_line = marker.line;
+            model_series.marker_line_width_emu = Some(marker.line_width_emu);
         }
         if let Some(mut labels) = series
             .series_format

@@ -5,7 +5,8 @@ import type { FillOutline } from '../../core/src/shape/path-gradient';
 import { loadSkiaForTests } from './test-imports';
 
 const skia = await loadSkiaForTests();
-const stops = [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }];
+// The middle stop keeps the oracle's even blend (two stops alone take Office's curve).
+const stops = [{ position: 0, color: '000000' }, { position: .5, color: '808080' }, { position: 1, color: 'FFFFFF' }];
 const area = { l: .2, r: .2, t: .2, b: .2 };
 const segment = { l: .2, r: .2, t: .5, b: .5 };
 const preset = (name: string): FillOutline => (ctx, x, y, w, h) => {

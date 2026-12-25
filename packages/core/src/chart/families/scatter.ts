@@ -17,7 +17,7 @@ import {
   primaryAxisTitleExtents, tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx,
 } from '../shared/axis.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx, horizontalLabelRoomPx, horizontalTickLabels } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, valueGridOrAxisVisible, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx, horizontalLabelRoomPx, horizontalTickLabels } from '../shared/axis.js';
 import { drawSecondaryValueAxis, secondaryAxisSpace, secondaryLabelLinePt } from '../shared/secondary-axis.js';
 import type { SecondaryAxisScale } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
@@ -430,7 +430,7 @@ export function renderScatterChart(
   // Y-axis gridlines + labels + major tick marks. Scatter has no baseline
   // special-case, so it strokes every gridline in the resolved color/width.
   const grid = valGridStroke(chart, ptToPx);
-  if (!chart.valAxisHidden) {
+  if (valueGridOrAxisVisible(chart)) {
     const yTickFontPx = chart.valAxisFontSizeHpt != null
       ? axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx)
       : Math.max(8, Math.min(11, ph / 20));
@@ -459,7 +459,7 @@ export function renderScatterChart(
         ctx.beginPath(); ctx.moveTo(px0, gy); ctx.lineTo(px0 + pw, gy); ctx.stroke();
         if (grid.dash.length > 0) ctx.setLineDash(previousDash);
       }
-      if (chart.valAxisTickLabelPos !== 'none') {
+      if (!chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none') {
         ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
         const nextTo = (chart.valAxisTickLabelPos ?? 'nextTo') === 'nextTo';
         ctx.textAlign = yLabelsRight ? 'left' : 'right';
@@ -470,9 +470,9 @@ export function renderScatterChart(
       // Scatter keeps its own undefined colour default (→ drawAxisTick's '#888'),
       // so only the width formula is shared. `axisLineWidthPx`'s 1 px fallback is
       // equivalent to undefined here (drawAxisTick treats both as a hairline).
-      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', yAxisX, gy, yAxisLineColor, yAxisLineWidth, yAxisFar, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, yLabelAscentPx);
+      if (!chart.valAxisHidden) drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', yAxisX, gy, yAxisLineColor, yAxisLineWidth, yAxisFar, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, yLabelAscentPx);
     }
-    if (chart.valAxisMinorTickMark && chart.valAxisMinorTickMark !== 'none') {
+    if (!chart.valAxisHidden && chart.valAxisMinorTickMark && chart.valAxisMinorTickMark !== 'none') {
       for (const value of yMinorTicks) {
         drawAxisTick(ctx, chart.valAxisMinorTickMark, 'val', yAxisX, toY(value), yAxisLineColor, yAxisLineWidth, yAxisFar, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash, yLabelAscentPx);
       }

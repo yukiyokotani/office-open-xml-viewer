@@ -2187,6 +2187,7 @@ impl DocxBodyCursor {
                 page_break_styles: environment.style_map.page_break_styles(),
             });
             environment.style_map.add_final_view_cell_end_style();
+            environment.style_map.final_view = true;
         }
         let revision_view = Rc::clone(&environment.revision_view);
         if let Some(error) = environment.word_ilvl_error.take() {
@@ -8707,12 +8708,7 @@ fn load_chart_map(
             &related_parts.image_relationships,
             &theme.chart_images,
         );
-        let mut omissions = ooxml_common::chart::Office2007Omissions::default();
         let user_shapes_xml = parse_guarded(&xml).ok().and_then(|chart_doc| {
-            omissions = ooxml_common::chart::Office2007Omissions::load(
-                |part| read_zip_string(zip, part).ok(),
-                &chart_doc,
-            );
             ooxml_common::chart::load_chart_user_shapes_xml(
                 |part| read_zip_string(zip, part).ok(),
                 &path,
@@ -8734,8 +8730,10 @@ fn load_chart_map(
             // ChartMap is a parse-time lookup, not a model retained by the
             // returned document. Each emitted DocRun clone is charged below.
             None,
+            Some(ooxml_common::chart::omitted_chart_switches(|part| {
+                read_zip_string(zip, part).ok()
+            })),
         ) {
-            omissions.apply(&mut chart);
             if let (Some(user_shapes_xml), Ok(chart_doc)) =
                 (user_shapes_xml.as_deref(), parse_guarded(&xml))
             {
@@ -10529,28 +10527,23 @@ fn parse_para_content(
                     &instr, &fmt, &fallback, theme, revision, link,
                 ));
             }
-            "oMath" => runs.extend(math_run(child, base_run, style_map, false, None)),
+            "oMath" => {
+                let display = crate::math::is_alone_in_paragraph(child, style_map.final_view);
+                push_math(runs, child, base_run, style_map, theme, display, None);
+            }
             "oMathPara" => {
                 // A block math paragraph wraps one or more m:oMath children.
                 // ECMA-376 §22.1.2.88 — `m:oMathParaPr/m:jc@m:val` (math namespace,
                 // bare `val` fallback) is the per-instance justification of the
                 // display equation. Document-default (`m:defJc`) resolution is the
                 // renderer's job; we only surface the explicit per-instance value.
-                let para_jc = child
-                    .children()
-                    .find(|n| n.is_element() && n.tag_name().name() == "oMathParaPr")
-                    .and_then(|pr| {
-                        pr.children()
-                            .find(|n| n.is_element() && n.tag_name().name() == "jc")
-                    })
-                    .and_then(|jc| {
-                        attr_ns(&jc, math::TRANSITIONAL, math::STRICT, "val").map(|s| s.to_string())
-                    });
+                let para_jc = crate::math::justification(child);
                 for om in child
                     .children()
                     .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
                 {
-                    runs.extend(math_run(om, base_run, style_map, true, para_jc.clone()));
+                    let jc = para_jc.clone();
+                    push_math(runs, om, base_run, style_map, theme, true, jc);
                 }
             }
             _ => {}
@@ -10575,6 +10568,74 @@ fn parse_para_content(
     }
 }
 
+/// The `w:rPr` of an `m:r` or `m:ctrlPr`; that of a tracked control is in its
+/// `w:ins` or `w:del`.
+fn math_properties<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    let tracked = || child_w(node, "ins").or_else(|| child_w(node, "del"));
+    child_w(node, "rPr").or_else(|| math_properties(tracked()?))
+}
+
+/// The runs of one `m:oMath`. A `w:br` in it starts a new line of the paragraph,
+/// in a display and in a line of text (Word's Windows PDF).
+fn push_math(
+    runs: &mut Vec<DocRun>,
+    om: roxmltree::Node,
+    base_run: &RunFmt,
+    style_map: &StyleMap,
+    theme: &ThemeColors,
+    display: bool,
+    jc: Option<String>,
+) {
+    use crate::math::{is_line_break, MathNode};
+    let Some(run) = math_run(om, base_run, style_map, display, jc) else {
+        return;
+    };
+    let DocRun::Math {
+        nodes,
+        font_size,
+        jc,
+        ..
+    } = &run
+    else {
+        return;
+    };
+    let (look, items) = match nodes.as_slice() {
+        [MathNode::Group { items, look }] => (Some(look), items),
+        _ => (None, nodes),
+    };
+    if !items.iter().any(is_line_break) {
+        runs.push(run);
+        return;
+    }
+    for (index, line) in items.split(is_line_break).enumerate() {
+        if index > 0 {
+            runs.push(DocRun::Break {
+                break_type: BreakType::Line,
+                clear: None,
+                font_facts: Some(line_break_font_facts(base_run, *font_size, theme)),
+            });
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let nodes = match look {
+            Some(look) => vec![MathNode::Group {
+                items: line.to_vec(),
+                look: look.clone(),
+            }],
+            None => line.to_vec(),
+        };
+        runs.push(DocRun::Math {
+            nodes,
+            display,
+            font_size: *font_size,
+            jc: jc.clone(),
+        });
+    }
+}
+
 /// One `m:oMath`. Its `m:r` and `m:ctrlPr` carry `w:rPr` (ECMA-376 §22.1.2.87,
 /// §22.1.2.23), so their size and colour resolve like those of a text run. The
 /// colour goes into the nodes because the model's Math run has none.
@@ -10587,13 +10648,32 @@ fn math_run(
 ) -> Option<DocRun> {
     let settings = crate::math::MathSettings {
         display,
+        box_breaks: true,
+        wrap_indent: style_map.math_settings.wrap_indent.or(Some(1440)),
         ..style_map.math_settings
     };
-    let math = crate::math::parse_styled_omath(om, settings, &|node| {
-        let fmt = run_formatting(child_w(node, "rPr"), base_run, style_map);
+    let look = |node: roxmltree::Node| {
+        let fmt = run_formatting(math_properties(node), base_run, style_map);
         crate::math::MathLook {
             size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
             color: fmt.color,
+            bold: fmt.bold == Some(true),
+            italic: fmt.italic == Some(true),
+        }
+    };
+    // Word draws the characters of all objects at the size of the first one's
+    // control; each keeps its own colour. In its PDF, controls of 12 and 24 pt
+    // are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of 24 pt after
+    // an object without a control is at the size of the paragraph.
+    let control_size = crate::math::first_control(om).and_then(|node| look(node).size);
+    let math = crate::math::parse_styled_omath(om, settings, &|node| {
+        let own = look(node);
+        crate::math::MathLook {
+            size: match node.tag_name().name() {
+                "r" => own.size,
+                _ => control_size,
+            },
+            ..own
         }
     });
     if math.nodes.is_empty() {
@@ -10603,8 +10683,8 @@ fn math_run(
         Some(color) => vec![crate::math::MathNode::Group {
             items: math.nodes,
             look: crate::math::MathLook {
-                size: None,
                 color: Some(color),
+                ..Default::default()
             },
         }],
         None => math.nodes,
@@ -19637,6 +19717,7 @@ fn parse_docx_chart_with_style_parts_and_images(
         &mut false,
         None,
         None,
+        None,
     )
 }
 
@@ -19650,6 +19731,7 @@ fn parse_docx_chart_with_provenance(
     exact_chartex_root: &mut bool,
     limit_reporter: Option<&ooxml_common::package_session::PackageLimitReporter>,
     retention_key: Option<ooxml_common::chart::ChartRetentionKey<'_>>,
+    omitted_switches: Option<bool>,
 ) -> Option<ooxml_common::chart::ChartModel> {
     let doc = parse_guarded(chart_xml).ok()?;
     let root = doc.root_element();
@@ -19680,13 +19762,16 @@ fn parse_docx_chart_with_provenance(
     } else {
         let mut chart = ooxml_common::chart::parse_chart_part(
             root,
-            &ooxml_common::chart::ChartParseContext::new(
-                &resolver,
-                style_xml,
-                color_style_xml,
-                Some(image_resolver),
-                None,
-            ),
+            &ooxml_common::chart::ChartParseContext {
+                omitted_switches,
+                ..ooxml_common::chart::ChartParseContext::new(
+                    &resolver,
+                    style_xml,
+                    color_style_xml,
+                    Some(image_resolver),
+                    None,
+                )
+            },
         )?;
         apply_word_classic_chart_space_frame(&mut chart);
         Some(chart)
@@ -24871,6 +24956,74 @@ mod math_jc_tests {
         assert_eq!(first_math_jc(&p), Some(&None));
     }
 
+    #[test]
+    fn omath_alone_in_its_paragraph_is_a_display() {
+        let display = |around: &str| {
+            let om = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+            parse_p(&around.replace("OM", om))
+                .runs
+                .iter()
+                .find_map(|r| match r {
+                    DocRun::Math { display, .. } => Some(*display),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!(display("OM"));
+        assert!(display(
+            r#"<w:pPr><w:jc w:val="left"/></w:pPr><w:bookmarkStart w:id="1" w:name="a"/>OM<w:bookmarkEnd w:id="1"/><w:r><w:rPr><w:b/></w:rPr></w:r>"#
+        ));
+        assert!(!display(
+            r#"OM<w:r><w:t xml:space="preserve"> </w:t></w:r>"#
+        ));
+        assert!(!display("<w:r><w:tab/></w:r>OM"));
+        assert!(display("OMOM"));
+        assert!(display(r#"<w:ins w:id="2" w:author="A">OM</w:ins>"#));
+        assert!(!display(r#"<w:hyperlink w:anchor="a">OM</w:hyperlink>"#));
+    }
+
+    #[test]
+    fn deleted_content_beside_an_equation_shows_only_with_markup() {
+        let paragraph = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:del w:id="1" w:author="A"><w:r><w:delText>gone</w:delText></w:r></w:del><m:oMath/></w:p>"#;
+        let document = roxmltree::Document::parse(paragraph).unwrap();
+        let equation = document.root_element().last_element_child().unwrap();
+        assert!(!crate::math::is_alone_in_paragraph(equation, false));
+        assert!(crate::math::is_alone_in_paragraph(equation, true));
+    }
+
+    #[test]
+    fn a_line_break_in_an_equation_starts_a_line_of_the_paragraph() {
+        let kinds = |inner: &str| {
+            let run = |r: &DocRun| match r {
+                DocRun::Math { nodes, .. } => crate::math::nodes_to_text(nodes),
+                DocRun::Break {
+                    break_type: BreakType::Line,
+                    ..
+                } => "/".to_string(),
+                _ => "?".to_string(),
+            };
+            parse_p(inner).runs.iter().map(run).collect::<String>()
+        };
+        let r = |x: &str| format!("<m:r>{x}</m:r>");
+        let (x, y, br) = (r("<m:t>x</m:t>"), r("<m:t>y</m:t>"), r("<w:br/>"));
+        let display =
+            format!("<m:oMathPara><m:oMath>{x}{br}</m:oMath><m:oMath>{y}</m:oMath></m:oMathPara>");
+        assert_eq!(kinds(&display), "x/y");
+        assert_eq!(
+            kinds(&format!("<m:oMath>{x}{br}{br}{y}{br}</m:oMath>")),
+            "x//y/"
+        );
+        assert_eq!(kinds(&format!("<m:oMath>{x}{y}</m:oMath>")), "xy");
+    }
+
+    #[test]
+    fn normal_text_in_an_equation_takes_bold_and_italic_of_its_run() {
+        let (_, nodes) = first_math(
+            r#"<m:oMath><m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:b/><w:i/></w:rPr><m:t>if</m:t></m:r></m:oMath>"#,
+        );
+        assert!(nodes.contains(r#""style":"boldItalic""#), "{nodes}");
+    }
+
     fn first_math(inner: &str) -> (f64, String) {
         parse_p(inner)
             .runs
@@ -24909,6 +25062,46 @@ mod math_jc_tests {
         assert_eq!(size, 20.0);
         assert!(nodes.contains(r#""__size":1.0"#), "{nodes}");
         assert!(nodes.ends_with(r#""__size":0.5}]"#), "{nodes}");
+    }
+
+    #[test]
+    fn omath_objects_all_have_the_size_of_the_first_control() {
+        let fraction = |control: &str| {
+            format!(
+                r#"<m:f><m:fPr>{control}</m:fPr><m:num><m:r><w:rPr><w:sz w:val="24"/></w:rPr><m:t>a</m:t></m:r></m:num><m:den/></m:f>"#
+            )
+        };
+        let control =
+            |size: u8| format!(r#"<m:ctrlPr><w:rPr><w:sz w:val="{size}"/></w:rPr></m:ctrlPr>"#);
+        let nodes = |first: &str, second: &str| {
+            first_math(&format!(
+                "<m:oMath>{}{}</m:oMath>",
+                fraction(first),
+                fraction(second)
+            ))
+            .1
+        };
+        let (large, small) = (control(48), control(24));
+        let mixed = nodes(&large, &small);
+        assert_eq!(mixed.matches(r#""__size":2.0"#).count(), 2, "{mixed}");
+        let plain = nodes(&small, &large);
+        assert!(!plain.contains("__size"), "{plain}");
+        // Without a control, the size of the paragraph.
+        let paragraph = nodes("", &large);
+        assert!(!paragraph.contains(r#""__size":2.0"#), "{paragraph}");
+    }
+
+    #[test]
+    fn omath_objects_read_a_tracked_control() {
+        for (open, close) in [
+            (r#"<w:ins w:id="1" w:author="A">"#, "</w:ins>"),
+            (r#"<w:del w:id="1" w:author="A">"#, "</w:del>"),
+        ] {
+            let (size, _) = first_math(&format!(
+                r#"<m:oMath><m:f><m:fPr><m:ctrlPr>{open}<w:rPr><w:sz w:val="48"/></w:rPr>{close}</m:ctrlPr></m:fPr><m:num/><m:den/></m:f></m:oMath>"#
+            ));
+            assert_eq!(size, 24.0);
+        }
     }
 
     #[test]
@@ -31291,7 +31484,7 @@ mod anchor_image_relative_from_tests {
         let document_xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="4000000" cy="3000000"/><wp:docPr id="1" name="Chart 1"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rIdChart"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#;
         let document_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/></Relationships>"#;
         let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"#;
-        let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#;
+        let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Microsoft Office Word</Application><AppVersion>12.0000</AppVersion></Properties>"#;
         let read = |office_2007: bool| {
             let mut bytes = Vec::new();
             let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));

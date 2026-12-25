@@ -649,7 +649,7 @@ fn integer_digits(
 fn decimals(node: roxmltree::Node<'_, '_>) -> Result<String, String> {
     let places = attr_u32(node, "decimal-places")?.unwrap_or(0);
     // §19.344 `number:decimal-replacement=""`: an integer shows no decimal
-    // places, which LibreOffice reads as optional decimals (`0.##`).
+    // places, which LibreOffice reads as optional decimals.
     let optional = attr(node, "decimal-replacement") == Some("");
     let min = attr_u32(node, "min-decimal-places")?
         .unwrap_or(if optional { 0 } else { places })
@@ -661,6 +661,11 @@ fn decimals(node: roxmltree::Node<'_, '_>) -> Result<String, String> {
     let mut out = String::from(".");
     for i in 0..places {
         out.push(if i < min { '0' } else { '#' });
+    }
+    if min == 0 {
+        // LibreOffice shows 1 as `1` under two optional places, not as `1.`:
+        // the formatters hide a bare point where the section has this bracket.
+        out.push_str("[.]");
     }
     Ok(out)
 }
@@ -1002,9 +1007,9 @@ mod tests {
         let mut code = |name: &str| data.code(name).unwrap().0.code;
         assert_eq!(code("G"), "General");
         assert_eq!(code("CG"), "$General");
-        assert_eq!(code("R"), "0.##");
+        assert_eq!(code("R"), "0.##[.]");
         assert_eq!(code("E"), "#-#0.00");
-        assert_eq!(code("X"), "##0.##E+0");
+        assert_eq!(code("X"), "##0.##[.]E+0");
         assert_eq!(code("F1"), "# ?/##?");
         assert_eq!(code("F2"), "??/?");
         assert_eq!(code("F3"), "0 ?/##");

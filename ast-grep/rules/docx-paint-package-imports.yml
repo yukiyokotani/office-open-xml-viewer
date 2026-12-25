@@ -96,6 +96,8 @@ utils:
       # Math engine output is decoded before layout; paint consumes only the
       # resulting CanvasImageSource keyed by the immutable resource record.
       - regex: "^rasterizeMathSvg$"
+      # Draws that picture into retained bounds without losing thin rules.
+      - regex: "^drawMathRaster$"
       - regex: "^metafileRasterSize$"
       # Paint-time image admission uses the completed layout box and effective
       # DPR to choose a retained decode. These resource-policy primitives neither
