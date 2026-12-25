@@ -43,7 +43,7 @@ export async function prepareMathResources(
     const [{ widthEm, ascentEm, descentEm }, image] = equation;
     drawables.set(resourceKey, image);
     const record = { resourceKey, widthEm, ascentEm, descentEm, diagnostics: [] };
-    if (!broken) return record;
+    if (!broken || widthEm <= (broken.beyondEm ?? 0)) return record;
     checkpoint?.();
     return { ...record, broken: await draw(broken, display) };
   };

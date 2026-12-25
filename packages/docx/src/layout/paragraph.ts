@@ -2041,6 +2041,9 @@ export function planLine(input: PlanLineInput): LineLayout {
     : availableWidthPt;
   let lineSlackPt = effectiveAvailableWidthPt - physicalStartOffsetPt
     - Math.max(naturalWidthPt, input.displayMathGroupWidthPt ?? 0);
+  // Library policy: an equation wider than its line runs out at its end only,
+  // so that its start can be read.
+  if (input.displayMathJustification !== undefined) lineSlackPt = Math.max(0, lineSlackPt);
   const edge = input.displayMathJustification === undefined
     ? resolveAlignEdge(input.alignment, input.baseRtl)
     : displayMathEdge(input.displayMathJustification);

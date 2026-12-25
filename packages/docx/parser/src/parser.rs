@@ -2187,6 +2187,7 @@ impl DocxBodyCursor {
                 page_break_styles: environment.style_map.page_break_styles(),
             });
             environment.style_map.add_final_view_cell_end_style();
+            environment.style_map.final_view = true;
         }
         let revision_view = Rc::clone(&environment.revision_view);
         if let Some(error) = environment.word_ilvl_error.take() {
@@ -10530,7 +10531,7 @@ fn parse_para_content(
                 ));
             }
             "oMath" => {
-                let display = crate::math::is_alone_in_paragraph(child);
+                let display = crate::math::is_alone_in_paragraph(child, style_map.final_view);
                 push_math(runs, child, base_run, style_map, theme, display, None);
             }
             "oMathPara" => {
@@ -24977,6 +24978,15 @@ mod math_jc_tests {
         assert!(display("OMOM"));
         assert!(display(r#"<w:ins w:id="2" w:author="A">OM</w:ins>"#));
         assert!(!display(r#"<w:hyperlink w:anchor="a">OM</w:hyperlink>"#));
+    }
+
+    #[test]
+    fn deleted_content_beside_an_equation_shows_only_with_markup() {
+        let paragraph = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:del w:id="1" w:author="A"><w:r><w:delText>gone</w:delText></w:r></w:del><m:oMath/></w:p>"#;
+        let document = roxmltree::Document::parse(paragraph).unwrap();
+        let equation = document.root_element().last_element_child().unwrap();
+        assert!(!crate::math::is_alone_in_paragraph(equation, false));
+        assert!(crate::math::is_alone_in_paragraph(equation, true));
     }
 
     #[test]

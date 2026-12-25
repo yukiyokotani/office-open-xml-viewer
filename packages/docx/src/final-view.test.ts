@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { storedZip } from '@silurus/ooxml-core/testing';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   materializeDocumentPullAdapterSession,
   materializeDocumentPullLayoutSession,
@@ -30,6 +30,13 @@ import { paginateRenderWorkerDocumentProgressively } from './render-worker-progr
 import { retainRenderWorkerDocumentLayout } from './render-worker-layout.js';
 import { textRunsForSelectedPage } from './text-run-projection.js';
 import init, { DocxArchive } from './wasm/docx_parser.js';
+
+// Node has no canvas for the picture of an equation; without it the layout
+// falls back to text.
+vi.mock('@silurus/ooxml-core', async (load) => ({
+  ...await load<typeof import('@silurus/ooxml-core')>(),
+  rasterizeMathSvg: async () => ({ source: {} }),
+}));
 
 // ECMA-376 §17.13.5.15 / §17.13.5.12: a deleted paragraph mark joins its
 // paragraph to the next one and a deleted row is gone in the view without
@@ -206,6 +213,34 @@ describe('final view of deleted paragraph marks and rows', () => {
     const view = read(source, {}, { mathResources: prepared.records, mathDrawables: prepared.drawables });
     expect(view(false).meta.pageCount).toBe(1);
     expect(view(true).meta.pageCount).toBe(1);
+  });
+
+  it.each([
+    ['a deleted paragraph', p(deleted('gone'), MARK), '', [6, 6]],
+    ['a paragraph with a deleted mark', p(run('kept '), MARK), '', [60, 6]],
+    ['deleted text after its deleted mark', '', deleted('gone'), [6, 6]],
+    ['kept text after its deleted mark', '', run(' kept'), [60, 6]],
+  ])('opens a wide equation with a manual break joined with %s', async (_name, before, after, widths) => {
+    const wide = math('a', '<m:r><m:rPr><m:brk/></m:rPr><m:t>+b</m:t></m:r>');
+    const { source, document } = await load(before + (after ? p(wide, MARK) + p(after) : p(wide)));
+    const prepared = await prepareMathRuns(document, {
+      loadMathJax: async () => {},
+      mathMLToSvg: async (mathml: string) => ({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', widthEm: mathml.includes('<mtable') ? 6 : 60, ascentEm: 1, descentEm: 0,
+      }),
+    });
+    const services = createLayoutServices(source, {
+      measureContext: measureContext(), mathResources: prepared.records, mathDrawables: prepared.drawables,
+    });
+    retainRenderWorkerDocumentLayout(source, services, 0);
+    expect([false, true].map((showTrackedChanges) => {
+      const found = new Set<number>();
+      JSON.stringify(layoutVariantStoreOf(services)!.layoutFor(normalizeLayoutOptions(0, 0, showTrackedChanges)).pages, (_key, value) => {
+        if (value?.kind === 'resource' && value.resourceKind === 'math') found.add(value.bounds.widthPt / 10);
+        return value;
+      });
+      return [...found];
+    })).toEqual(widths.map((width) => [width]));
   });
 
   it('sizes the equation behind an aligned tab, in the body, a cell and the header', async () => {

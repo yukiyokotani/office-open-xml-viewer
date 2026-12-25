@@ -359,11 +359,12 @@ impl MathSettings {
 /// or in Word several side by side. Word and PowerPoint then draw it like one
 /// in an `m:oMathPara` without properties, although §22.1.2.77 calls it inline;
 /// a space, a tab or a hyperlink around it makes it inline. Measured in their
-/// Windows PDFs.
-pub fn is_alone_in_paragraph(equation: Node) -> bool {
+/// Windows PDFs. `without_deletions`: tracked deletions show nothing.
+pub fn is_alone_in_paragraph(equation: Node, without_deletions: bool) -> bool {
     let empty = |n: &Node| match n.tag_name().name() {
         "pPr" | "oMath" | "endParaRPr" | "bookmarkStart" | "bookmarkEnd" | "proofErr"
         | "commentRangeStart" | "commentRangeEnd" => true,
+        "del" | "moveFrom" | "moveFromRangeStart" | "moveFromRangeEnd" => without_deletions,
         "r" => n.children().filter(|n| n.is_element()).all(|n| {
             n.tag_name().name() == "rPr" || n.tag_name().name() == "t" && n.text().is_none()
         }),

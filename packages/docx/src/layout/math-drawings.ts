@@ -44,6 +44,17 @@ export function mathOccurrence(
   };
 }
 
+/** The occurrence with the width that every line has for it: up to there its
+ * narrower drawings are not converted. */
+export function withLineRoom(occurrence: MathOccurrence, beyondEm: number): MathOccurrence {
+  const { broken } = occurrence;
+  if (!broken) return occurrence;
+  return {
+    ...occurrence,
+    broken: { ...broken, beyondEm, ...(broken.broken ? { broken: { ...broken.broken, beyondEm } } : {}) },
+  };
+}
+
 type Drawings = Readonly<{ resourceKey: string; broken?: Drawings }>;
 
 /** The keys of the drawings of an equation. */

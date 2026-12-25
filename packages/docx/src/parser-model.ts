@@ -47,7 +47,8 @@ import {
   documentPageObjects,
   type PageObjectStoryWire,
 } from './page-object-wire.js';
-import { mathOccurrence } from './layout/math-drawings.js';
+import { mathOccurrence, withLineRoom } from './layout/math-drawings.js';
+import { computeSectionColumns } from './layout-context.js';
 import { anchorOccurrenceKey, chartResourceKey, mathResourceKey, sourceKey } from './layout/source-key.js';
 import { mathFallbackText } from './layout/math-fallback-text.js';
 import type {
@@ -2907,6 +2908,40 @@ function withNoteShapeHostParagraph(doc: DocxDocumentModel): DocxDocumentModel {
   } as DocxDocumentModel;
 }
 
+/** Whether anything in the model can narrow the lines beside it. */
+function hasWrappedObject(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  const { wrapMode, framePr, tblpPr } = value as { wrapMode?: string; framePr?: unknown; tblpPr?: unknown };
+  return isWrapFloat(wrapMode) || framePr != null || tblpPr != null
+    || (Array.isArray(value) ? value : Object.values(value)).some(hasWrappedObject);
+}
+
+/** Each conversion takes the math engine long, so an equation with manual
+ * breaks states the room that it has in any section (MathOccurrence.broken).
+ * It is known in the body where the equation is alone in a paragraph without a
+ * number and nothing wraps text. */
+function withEquationRoom(
+  occurrences: readonly MathOccurrence[], doc: InternalDocxDocumentModel, sections: () => BodySectionIndexInput,
+): readonly MathOccurrence[] {
+  if (!occurrences.some(({ broken }) => broken)) return occurrences;
+  if ([doc.body, doc.headers, doc.footers, sections().occurrences.map(({ headers, footers }) => [headers, footers]), doc.__pageObjects]
+    .some(hasWrappedObject)) return occurrences;
+  const columnPt = Math.min(...sections().occurrences.map(({ geometry, columns, gutterPt, textDirection, sectionFlow }) => (
+    sectionFlow || (textDirection ?? 'lrTb') !== 'lrTb' ? 0
+      : Math.min(...computeSectionColumns({ ...doc.section, ...geometry, columns }).map(({ wPt }) => wPt)) - gutterPt)));
+  return occurrences.map((occurrence) => {
+    const { source: { story, path }, broken } = occurrence;
+    const paragraph = story === 'body' && path.length === 2 ? doc.body[path[0]!] : undefined;
+    if (!broken || paragraph?.type !== 'paragraph' || paragraph.numbering
+      || !paragraph.runs.every(({ type }) => type === 'math' || type === 'break')) return occurrence;
+    const run = paragraph.runs.find((candidate) => (candidate as InternalMathRun).resourceKey === occurrence.resourceKey);
+    if (run?.type !== 'math') return occurrence;
+    const roomPt = columnPt - paragraph.indentLeft - paragraph.indentRight - Math.max(0, paragraph.indentFirst);
+    // Less one em: a document grid can shorten a line by a character.
+    return Object.freeze(withLineRoom(occurrence, roomPt / run.fontSize - 1));
+  });
+}
+
 function normalizeInternalDocumentModelWithOwnership(
   doc: DocxDocumentModel,
   consumeOwned: boolean,
@@ -3308,7 +3343,7 @@ function normalizeInternalDocumentModelWithOwnership(
   const acquisitionInputs = documentScopedBodyAcquisitionInputProjections(retainedInput);
   return Object.freeze({
     document,
-    mathOccurrences: Object.freeze(occurrences),
+    mathOccurrences: Object.freeze(withEquationRoom(occurrences, document, () => acquiredBodyLayout().sectionIndex)),
     fontFamilyCharsets: Object.freeze({ ...(internalDocumentModel(document).fontFamilyCharsets ?? {}) }),
     get bodyLayoutInput() {
       return projectBodyLayoutInput(acquiredBodyLayout());

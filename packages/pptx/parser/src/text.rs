@@ -2028,7 +2028,7 @@ pub(crate) fn push_math_runs(
 ) {
     match node.tag_name().name() {
         "oMath" => {
-            let display = ooxml_common::math::is_alone_in_paragraph(node);
+            let display = ooxml_common::math::is_alone_in_paragraph(node, false);
             runs.extend(math_run(node, display, None, font_size, theme));
         }
         "oMathPara" => {

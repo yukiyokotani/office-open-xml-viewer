@@ -144,6 +144,31 @@ describe('an equation with a manual break (m:brk)', () => {
     expect(await layoutAt(60, true, 20)).toEqual([60, 20]);
   });
 
+  it('starts at the left where nothing makes it fit', async () => {
+    for (const jc of [undefined, 'center', 'right']) {
+      expect(await layoutEquations([equation('x', { jc })], 100, () => 12)).toEqual([[[0, 120, 10]]]);
+    }
+  });
+
+  it('is converted once where every line has room for it', async () => {
+    const conversions = async (pageWidth: number, more = {}, widthEm = 10) => {
+      let count = 0;
+      const nodes = [{ kind: 'run', text: 'a', style: 'italic' }, { kind: 'run', text: '+b', style: 'italic', __break: 20 }];
+      await layoutEquations([equation('', { nodes }), ...(more as { runs?: object[] }).runs ?? []], pageWidth, (mathml) => {
+        count += 1;
+        return mathml.includes('<mtable') ? 5 : widthEm;
+      });
+      return count;
+    };
+    expect(await conversions(200)).toBe(1);
+    // Broken with the indent it fits, so the drawing without it is not needed.
+    expect(await conversions(80)).toBe(2);
+    expect(await conversions(40)).toBe(3);
+    // A picture beside the equation can narrow its line.
+    const picture = { type: 'image', imagePath: 'a', mimeType: 'image/png', widthPt: 10, heightPt: 10, anchor: true, wrapMode: 'square' };
+    expect(await conversions(200, { runs: [picture] })).toBe(3);
+  });
+
   it('is not broken in a line of text', async () => {
     expect(await layoutAt(99, false)).toEqual([100, 10]);
   });

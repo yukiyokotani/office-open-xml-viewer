@@ -36,7 +36,10 @@ export interface MathOccurrence {
   readonly source: SourceRef;
   readonly resourceKey: string;
   /** The next, narrower drawing (math-drawings.ts). */
-  readonly broken?: Pick<MathOccurrence, 'nodes' | 'resourceKey' | 'broken'>;
+  readonly broken?: Pick<MathOccurrence, 'nodes' | 'resourceKey' | 'broken'> & Readonly<{
+    /** Only an equation wider than this can need the narrower drawing. */
+    beyondEm?: number;
+  }>;
 }
 
 export interface ImageMetadataService {

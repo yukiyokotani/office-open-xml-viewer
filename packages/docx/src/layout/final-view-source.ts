@@ -109,7 +109,8 @@ export function finalViewMathResources(
   type Occurrence = LayoutSourceStore['mathOccurrences'][number];
   const key = ({ source, display }: Occurrence) => mathResourceKey(source, display ? 'display' : 'inline');
   // An equation alone in its paragraph is displayed in one view only when the
-  // paragraph joins another in the final view; it keeps its drawing.
+  // paragraph joins another in the final view; it keeps its drawing, but one
+  // in a line of text has no narrower ones.
   const same = (left: Occurrence, right: Occurrence) => (left.display === right.display
     ? JSON.stringify(left.nodes) === JSON.stringify(right.nodes)
     : mathFallbackText(left.nodes) === mathFallbackText(right.nodes));
@@ -126,12 +127,12 @@ export function finalViewMathResources(
     if (!record) continue;
     next = at + 1;
     const resourceKey = key(occurrence);
-    const renamed = withMathKey(record, resourceKey);
+    const renamed = withMathKey(occurrence.broken ? record : { ...record, broken: undefined }, resourceKey);
     mathResources.push(renamed);
-    const keys = mathDrawingKeys(renamed);
-    mathDrawingKeys(record).forEach((from, index) => {
-      const drawable = drawables?.get(from);
-      if (drawable) mathDrawables.set(keys[index]!, drawable);
+    const from = mathDrawingKeys(record);
+    mathDrawingKeys(renamed).forEach((to, index) => {
+      const drawable = drawables?.get(from[index]!);
+      if (drawable) mathDrawables.set(to, drawable);
     });
   }
   return { mathResources, mathDrawables };
