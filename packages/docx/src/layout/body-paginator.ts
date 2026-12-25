@@ -160,7 +160,7 @@ import {
   sectionContentFirstAppearancePageIndices,
 } from './section-page-identity.js';
 import {
-  libreOfficeProportionalLineRetainedSpaceAfterPt,
+  regionRetainedSpaceAfterPt,
   wordFinalParagraphAdmissionExtentPt,
   wordGridLineAdmissionExtentPt,
   wordVerticalRlFinalLineAdmissionExtentPt,
@@ -172,7 +172,8 @@ import {
   wordPreBreakInlineDrawingResource,
   wordPerColumnFootnoteBandsApply,
   wordContinuousSectionMayShareFootnotePage,
-  wordNextPageSectionDrainsFootnoteTails,
+  wordPageSectionDrainsFootnoteTails,
+  startsOnNewPage,
 } from './body-pagination-compatibility.js';
 import {
   wordContinuousSectionRestartDisplayNumber,
@@ -2074,25 +2075,14 @@ function* paginateBodyPassSteps(
   let growPageStartBand = () => {};
   let resetNotePage = () => {};
   let placePendingFootnoteContinuations: () => void = () => {};
-  // Note layout facts of each section (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS):
-  // the sections whose w15:footnoteColumns overrides the automatic note
-  // columns, and those that began on a
-  // page of their own (the first section, or a nextPage start).
-  const footnoteColumnsOverrideBySection = new Set<string>();
+  // The sections that began on a page of their own: the first one and those
+  // with a page start (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS).
   const sectionsOnOwnPages = new Set<string>([input.initialSection.sectionOccurrenceId]);
-  {
-    const overrides = input.noteLayoutSettings?.sectionFootnoteColumnsOverride;
-    [input.initialSection, ...input.sequence.flatMap((entry) =>
-      entry.kind === 'begin-section' ? [entry.section] : [])].forEach((section, index) => {
-      if (overrides?.[index]) footnoteColumnsOverrideBySection.add(section.sectionOccurrenceId);
-      if (index > 0 && section.startType === 'nextPage') sectionsOnOwnPages.add(section.sectionOccurrenceId);
-    });
+  for (const entry of input.sequence) {
+    if (entry.kind === 'begin-section' && startsOnNewPage(entry.section.startType)) {
+      sectionsOnOwnPages.add(entry.section.sectionOccurrenceId);
+    }
   }
-  const footnoteColumnsOf = (sectionOccurrenceId: string, section: Readonly<{ columns: readonly unknown[] }>) => ({
-    footnoteColumnsOverride: footnoteColumnsOverrideBySection.has(sectionOccurrenceId),
-    bodyColumnCount: section.columns.length,
-    beganOnOwnPage: sectionsOnOwnPages.has(sectionOccurrenceId),
-  });
   // `word-vertical-section-upright-block-table`: the upright block tables of
   // the live page placed ahead of the flow reaching them, by table source key.
   //
@@ -3608,6 +3598,9 @@ function* paginateBodyPassSteps(
     state.flow.pageHasContent || (state.footnoteReservePt > 0
       && !(noteController?.hasForcedHeads && incomingTailSourceIds.size === 0))
   );
+  /** Whether a page may end within a paragraph of so many lines. */
+  const canBeCut = (paragraph: BodyParagraphSourceInput, lineCount: number): boolean =>
+    !paragraph.keepLines && lineCount >= (paragraph.widowControl ? 4 : 2);
   /** WORD_KEEP_NEXT_BEFORE_TABLE: the column of the page holds nothing above
    * the entry but the paragraphs kept with it: the page starts with them. */
   const startsColumnWithKept = (entryIndex: number): boolean => {
@@ -4587,20 +4580,16 @@ function* paginateBodyPassSteps(
       const effectiveStartType = keptHostFloatEndsPage || continuousFrameChanges
         ? 'nextPage' : entry.section.startType;
       keptHostFloatEndsPage = false;
-      // WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS: a nextPage section (authored
-      // or by the §17.6.22 default) whose implicit note column count differs
-      // from that of an outgoing section that began on a page of its own
-      // waits until the outgoing section's note tails end; their pages keep
-      // the outgoing section's geometry and hold no body text.
+      // WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS: a section with a page start
+      // waits until the note tails of the outgoing section end; their pages
+      // keep the outgoing section's geometry and hold no body text.
       if (pendingFootnotes.size > 0
         && effectiveStartType === entry.section.startType
-        && wordNextPageSectionDrainsFootnoteTails(
+        && wordPageSectionDrainsFootnoteTails(
           compat,
           entry.section.startType,
-          { ...footnoteColumnsOf(state.flow.section.sectionOccurrenceId, activeRegion(state).section),
-            horizontal: currentWritingMode === 'horizontal-tb' },
-          { ...footnoteColumnsOf(entry.section.sectionOccurrenceId, incomingContext),
-            horizontal: incomingWritingMode === 'horizontal-tb' },
+          sectionsOnOwnPages.has(state.flow.section.sectionOccurrenceId),
+          currentWritingMode === 'horizontal-tb' && incomingWritingMode === 'horizontal-tb',
         )) {
         // A replayed tail page re-enters here with what is left of the queue.
         const recorded = drainedFootnotesBySection.get(entryIndex);
@@ -4692,7 +4681,7 @@ function* paginateBodyPassSteps(
       // paragraph collapses its spacing against the text before the frames
       // (WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH).
       // Space after left inside the last fragment's flow charge, when the
-      // region bottom cut part of it (LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT).
+      // region bottom cut part of it.
       let cutSpaceAfterPt = 0;
       // WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL: the paragraph's last accepted
       // line starts its region and keeps a crossing float, so the page ends
@@ -4889,6 +4878,10 @@ function* paginateBodyPassSteps(
           let startsFreshPage = false;
           // Measured in horizontal text only.
           const cutsKeptParagraphs = compat.keepNextSplit !== 'none' && !collectsKeepSetDrawings;
+          // WORD_LONG_KEEP_NEXT_RUN: the run up to here and what it is kept
+          // with are paragraphs, none of which can be cut.
+          let plainRun = cutsKeptParagraphs && !block.textFrameMember && !canBeCut(block, acquired.layout.lines.length);
+          let runExceedsFreshPage = false;
           const awaitsLaterCut = cutsKeptParagraphs && canRecoverOnPage && !movesWholeWithNext.has(keptRunKey(entryIndex));
           let laterCutEntryIndex: number | undefined;
           let bridgeSuccessor = wordEmptyKeepNextBridgesSuccessor({
@@ -5015,7 +5008,7 @@ function* paginateBodyPassSteps(
                 location.availableBounds.heightPt);
               if (fitsHere(following.fullExtentPt - nextBlock.spaceAfterPt, following.fullFootnoteReferenceIds)) {
                 if (compat.keepNextSplit === 'last-lines'
-                  && (following.lineCount ?? 1) >= (nextBlock.widowControl ? 4 : 2)) laterCutEntryIndex = nextIndex;
+                  && canBeCut(nextBlock, following.lineCount ?? 1)) laterCutEntryIndex = nextIndex;
               } else if (fitsHere(freshKeptLeadExtentPt ?? following.reservedLeadContentExtentPt
                 ?? following.leadContentExtentPt, following.keptLeadFootnoteReferenceIds ?? following.leadFootnoteReferenceIds)) {
                 laterCutEntryIndex = nextIndex;
@@ -5042,6 +5035,9 @@ function* paginateBodyPassSteps(
               terminalStartsFreshRegion ||= following.startsFreshRegion === true
                 || (nextBlock.kind !== 'paragraph' && uprightReleasedHere(sourceKey(nextBlock.source)));
             }
+            if (nextBlock.kind !== 'paragraph' || nextBlock.textFrameMember || (continues ? canBeCut(nextBlock, following.lineCount ?? 1) : nextBlock.keepLines)) {
+              plainRun = false;
+            }
             if (!continues || keepSetBlockedByDeferral) {
               hasTerminalBlock = true;
               break;
@@ -5051,7 +5047,10 @@ function* paginateBodyPassSteps(
             // still consume the preceding space after. Once the rest exceeds
             // the bound, stop re-measuring the shared tail of a long chain.
             if (!atMostWithinLayoutPrecision(
-              keepSetExtentPt - previousKeepParagraph.spaceAfterPt, freshPageExtent(state))) break;
+              keepSetExtentPt - previousKeepParagraph.spaceAfterPt, freshPageExtent(state))) {
+              runExceedsFreshPage = true;
+              break;
+            }
           }
           // A table that nothing follows ends the set.
           if (lastMemberIsTable) hasTerminalBlock = true;
@@ -5100,14 +5099,27 @@ function* paginateBodyPassSteps(
           )) terminalStartsFreshRegion = true;
           if (startsFreshPage) laterCutEntryIndex = undefined;
           if (laterCutEntryIndex !== undefined) awaitCut(entryIndex, laterCutEntryIndex);
+          const exceedsFreshPage = hasTerminalBlock
+            ? !atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt, freshPageExtent(state))
+            : runExceedsFreshPage;
+          // WORD_LONG_KEEP_NEXT_RUN: a run that no page holds starts the next
+          // column, and one that starts its column fills it. Its length counts
+          // from there, with its own notes where the page holds nothing else.
+          const runFillsColumn = plainRun && cursor.boundary === null && startsColumnWithKept(entryIndex)
+            && (exceedsFreshPage || !atMostWithinLayoutPrecision(
+              location.cursorPt.yPt - state.flow.regionStartBlockPt
+                + (region.section.columns.length <= 1 && incomingTailSourceIds.size === 0 ? state.footnoteReservePt : 0)
+                + keepSetAdmissionPt + terminalFreshExtraPt,
+              freshPageExtent(state)));
           if (
-            hasTerminalBlock && !partsPageStart && laterCutEntryIndex === undefined
+            (hasTerminalBlock || (plainRun && exceedsFreshPage)) && !partsPageStart && laterCutEntryIndex === undefined
             && (!atMostWithinLayoutPrecision(keepSetAdmissionPt, location.availableBounds.heightPt)
               || keepSetBlockedByDeferral
               // `word-vertical-section-upright-block-table`: the table the
               // keep set ends with starts a fresh region from here.
               || terminalStartsFreshRegion)
-            && atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt, freshPageExtent(state))
+            && (exceedsFreshPage ? plainRun && !runFillsColumn
+              : !runFillsColumn || keepSetBlockedByDeferral || terminalStartsFreshRegion)
           ) {
             keepNextCut = cutsKeptParagraphs && !startsFreshPage
               && !block.keepLines && acquired.fragmentation.kind === 'splittable' && acquired.layout.lines.length > 1;
@@ -5534,9 +5546,7 @@ function* paginateBodyPassSteps(
           pendingFrameRun = null;
         }
         const chargePt = Math.min(selected.admittedBlockExtentPt, location.availableBounds.heightPt);
-        const retainedSpaceAfterPt = libreOfficeProportionalLineRetainedSpaceAfterPt(
-          selected.fragment, chargePt, noteFreeBodyBottom && selected.additionalReservePt === 0,
-        );
+        const retainedSpaceAfterPt = regionRetainedSpaceAfterPt(selected.fragment, chargePt);
         cutSpaceAfterPt = selected.fragment.spacing.afterPt - retainedSpaceAfterPt;
         state = acceptPageNode(
           state,

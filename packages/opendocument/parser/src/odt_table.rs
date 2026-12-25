@@ -61,7 +61,10 @@ fn dxa(points: f64) -> TableWidthAcquisitionWire {
 }
 
 /// A cell border (§20.183) in DOCX terms. LibreOffice holds border widths in
-/// whole twips, rounded half up (measured: 0.02 pt draws nothing).
+/// whole twips, rounded half up (measured: 0.02 pt draws nothing). An ODF
+/// width is the whole border; the model states one line of it
+/// ([`border_band`]), so a double border keeps its sum as two equal lines and
+/// a gap of the same width.
 fn cell_border(value: &str, line_width: Option<&str>) -> Option<BorderSpec> {
     let spec = parse_border(value, line_width)?;
     let twips = (spec.width * 20.0 + 0.5).floor();
@@ -69,10 +72,16 @@ fn cell_border(value: &str, line_width: Option<&str>) -> Option<BorderSpec> {
         return None;
     }
     Some(BorderSpec {
-        width: twips / 20.0,
+        width: twips / 20.0 / if spec.style == "double" { 3.0 } else { 1.0 },
         color: spec.color,
         style: spec.style.to_string(),
     })
+}
+
+/// The room a table border takes, all its lines and gaps
+/// (`word-table-compound-border-band` in the DOCX layout).
+fn border_band(border: &BorderSpec) -> f64 {
+    border.width * if border.style == "double" { 3.0 } else { 1.0 }
 }
 
 /// A grid column (§9.1.6): its authored width or share and its default cell
@@ -460,7 +469,7 @@ impl<'a> Reader<'a> {
                 continue;
             }
             for (upper, lower) in above[index - 1].cells.iter().zip(&mut below[0].cells) {
-                let width = |side: &Option<BorderSpec>| side.as_ref().map_or(0.0, |b| b.width);
+                let width = |side: &Option<BorderSpec>| side.as_ref().map_or(0.0, border_band);
                 if width(&upper.borders.bottom) > width(&lower.borders.top) {
                     lower.borders.top = upper.borders.bottom.clone();
                 }

@@ -230,13 +230,47 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     const rotated = makeMatrixCtx();
     const shape = richTextbox([run('A')]);
     acquireAndPaintShapeTextBox(shape, 10, 20, 200, 100, original.ctx, 1, {});
-    acquireAndPaintShapeTextBox({ ...shape, rotation: -90, flipH: true, flipV: true },
+    acquireAndPaintShapeTextBox({ ...shape, rotation: -90, flipH: true },
       10, 20, 200, 100, rotated.ctx, 1, {});
     const before = original.glyphs.find((g) => g.text === 'A')!;
     const after = rotated.glyphs.find((g) => g.text === 'A')!;
     expect(after.devX).toBeCloseTo(110 + before.devY - 70);
     expect(after.devY).toBeCloseTo(70 - before.devX + 110);
     expect(norm(after.angleDeg)).toBeCloseTo(-90);
+    // Word (issue #1668, and preset shapes since) turns the text of a
+    // vertically flipped shape by half a turn.
+    const flipped = makeMatrixCtx();
+    acquireAndPaintShapeTextBox({ ...shape, flipV: true }, 10, 20, 200, 100, flipped.ctx, 1, {});
+    const turned = flipped.glyphs.find((g) => g.text === 'A')!;
+    expect(turned.devX).toBeCloseTo(220 - before.devX);
+    expect(turned.devY).toBeCloseTo(140 - before.devY);
+    expect(Math.abs(norm(turned.angleDeg))).toBeCloseTo(180);
+  });
+
+  // ECMA-376 §20.1.9.22: the rect of the preset holds the text.
+  it('sets text within the text rectangle of its preset, flipped with the shape', () => {
+    const at = (extra: object) => {
+      const { ctx, glyphs } = makeMatrixCtx();
+      acquireAndPaintShapeTextBox(Object.assign(richTextbox([run('A')]), extra), 0, 0, 200, 100, ctx, 1, {});
+      return glyphs.find((g) => g.text === 'A')!;
+    };
+    const plain = at({ presetGeometry: 'rect' });
+    const inset = (1 - Math.SQRT1_2) / 2;
+    const ellipse = at({ presetGeometry: 'ellipse' });
+    expect(ellipse.devX - plain.devX).toBeCloseTo(200 * inset);
+    expect(ellipse.devY - plain.devY).toBeCloseTo(100 * inset);
+    // homePlate: from the left edge to the middle of the point, which adj
+    // takes 50 pt from the right.
+    const mirrored = at({ presetGeometry: 'homePlate', flipH: true });
+    expect(mirrored.devX - plain.devX).toBeCloseTo(25);
+    expect(at({ presetGeometry: 'homePlate', adjValues: [100000], flipH: true }).devX - plain.devX).toBeCloseTo(50);
+    // The text rectangle of a triangle is the middle of its lower half. Turned
+    // over, the text begins at the lower right end of that same place.
+    const turned = at({ presetGeometry: 'triangle', flipV: true });
+    expect(turned.devX).toBeCloseTo(150 - plain.devX);
+    expect(turned.devY).toBeCloseTo(100 - plain.devY);
+    // A VML shape states its own text rectangle.
+    expect(at({ presetGeometry: 'ellipse', vmlTextBox: true }).devX).toBeCloseTo(plain.devX);
   });
 
   it('keeps upright stacked text independent of the shape rotation and vertical flip', () => {
@@ -407,9 +441,8 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
   });
 
   // Issue #2563: ECMA-376 §21.1.2.1.1 bodyPr@wrap / §20.1.10.85 — `none`
-  // keeps every text body unwrapped, not only stacked WordArt. The inset
-  // rectangle stays the alignment band (library policy, unmeasured), so an
-  // overflowing line keeps its start (left), centre or end (right) on it.
+  // keeps every text body unwrapped, not only stacked WordArt. A horizontal
+  // box takes the width of its widest line (WORD_UNWRAPPED_TEXT_BOX_EXTENT).
   // Fixed (noAutofit) boxes keep the inline-axis question of spAutoFit out of
   // these tests; the recorder sees glyph draws whatever the clip.
   describe('bodyPr wrap="none" in ordinary text boxes (#2563)', () => {
@@ -439,7 +472,7 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       expect(glyphs.at(-1)!.devX).toBeGreaterThan(60);
     });
 
-    it('aligns an overflowing line against the inset rectangle', () => {
+    it('keeps the left edge of a box that takes the width of its line, whatever the alignment', () => {
       const left = draw('none', 'left');
       const center = draw('none', 'center');
       const right = draw('none', 'right');
@@ -447,8 +480,8 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       const end = (glyphs: GlyphCall[]) => glyphs.at(-1)!.devX + 10 * [...glyphs.at(-1)!.text].length;
       const width = end(left) - left[0]!.devX;
       expect(width).toBeCloseTo(10 * TEXT.length);
-      expect(center[0]!.devX).toBeCloseTo((60 - width) / 2);
-      expect(end(right)).toBeCloseTo(60);
+      expect(center[0]!.devX).toBeCloseTo(0);
+      expect(end(right)).toBeCloseTo(width);
       for (const glyphs of [center, right]) {
         expect(glyphs.every((g) => Math.abs(g.devY - glyphs[0]!.devY) < 0.001)).toBe(true);
       }
@@ -483,7 +516,7 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       expect(acquire({ textHorzOverflow: 'overflow', textVertOverflow: 'overflow' }).clipBounds).toBeUndefined();
       const horizontal = acquire({ textHorzOverflow: 'clip' }).clipBounds!;
       expect(horizontal.xPt).toBeCloseTo(5);
-      expect(horizontal.widthPt).toBeCloseTo(50);
+      expect(horizontal.widthPt).toBeCloseTo(10 * TEXT.length);
       expect(horizontal.heightPt).toBeGreaterThan(1e5);
       const vertical = acquire({ textVertOverflow: 'clip' }).clipBounds!;
       expect(vertical.widthPt).toBeGreaterThan(1e5);
@@ -511,12 +544,23 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       const turned = acquire({ textAutofit: 'sp' }, 'vert');
       expect(turned.flowBounds.heightPt).toBeCloseTo(10 * TEXT.length);
       expect(turned.flowBounds.widthPt).toBeCloseTo(10.35 + 10); // the vert line box (above)
-      // A box already wide enough keeps its extent.
-      const short = Object.assign(richTextbox([run('AB')], null), {
-        textWrap: 'none', textAutofit: 'sp', textInsetL: 5, textInsetR: 5,
-      });
-      const { ctx } = makeMatrixCtx();
-      expect(acquireShapeTextBoxForTest(short, 0, 0, 60, 100, ctx, 1)!.flowBounds.widthPt).toBeCloseTo(60);
+    });
+
+    it.each(['none', 'norm', 'sp'])('narrows a box wider than its text and keeps the stored height unless spAutoFit (%s)', (textAutofit) => {
+      const place = (textVert: string | null, extra: object = {}) => {
+        const short = Object.assign(richTextbox([run('AB'), run('CD')], textVert, 'center'), {
+          textWrap: 'none', textAutofit, textInsetL: 5, textInsetR: 5,
+        }, extra);
+        const { ctx } = makeMatrixCtx();
+        return acquireShapeTextBoxForTest(short, 0, 0, 60, 100, ctx, 1)!;
+      };
+      const box = place(null);
+      expect(box.flowBounds.xPt).toBeCloseTo(0);
+      expect(box.flowBounds.widthPt).toBeCloseTo(50);
+      expect(box.flowBounds.heightPt).toBeCloseTo(textAutofit === 'sp' ? 10 : 100);
+      expect(lines(box)[0]!.bounds.xPt).toBeCloseTo(5);
+      // Not measured: a turned box keeps its stored width.
+      expect(place(null, { rotation: 90 }).flowBounds.widthPt).toBeCloseTo(60);
     });
 
     // The fitted extent is the text band plus both insets, also when the
@@ -577,7 +621,7 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       expect(fitted.flowBounds.widthPt).toBeCloseTo(120);
       const fixed = acquire({}, null, container);
       expect(lines(fixed)).toHaveLength(2);
-      expect(fixed.flowBounds.widthPt).toBeCloseTo(60);
+      expect(fixed.flowBounds.widthPt).toBeCloseTo(120);
       // A container the line fits leaves it unbroken.
       expect(lines(acquire({}, null, { widthPt: 400, heightPt: 10 }))).toHaveLength(1);
     });
@@ -604,9 +648,22 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       }
     });
 
-    // The container bounds the lines, not the authored band: lines that fit
-    // the container keep the box's inset band and their alignment in it.
-    it('keeps the inset band of a box wider than its container when the lines fit', () => {
+    it('takes the extent of its text only where its outline is a rectangle', () => {
+      const { ctx } = makeMatrixCtx();
+      const widthPt = (outline: object) => acquireShapeTextBoxForTest(Object.assign(richTextbox([run('AB')], null),
+        { textWrap: 'none', textAutofit: 'none' }, outline), 0, 0, 300, 100, ctx, 1, {}, shapeAcquisitionState(ctx, {}))!.flowBounds.widthPt;
+      const path = (...points: [number, number][]) => ({ presetGeometry: null, subpaths: [[
+        ...points.map(([x, y], index) => ({ cmd: index ? 'lineTo' : 'moveTo', x, y })), { cmd: 'close' }]] });
+      expect(widthPt({})).toBeCloseTo(20);
+      // The path of the VML text box type (o:spt 202).
+      expect(widthPt(path([0, 0], [0, 1], [1, 1], [1, 0]))).toBeCloseTo(20);
+      for (const outline of [{ presetGeometry: 'ellipse' }, { presetGeometry: 'rightArrow' }, path([0, 0], [0, 1], [1, 1]),
+        path([0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5])]) expect(widthPt(outline)).toBeCloseTo(300);
+    });
+
+    // The container bounds the lines, not the box: lines that fit it are set
+    // as they are without a container.
+    it('sets lines that fit the container as without one', () => {
       const { ctx } = makeMatrixCtx();
       const place = (alignment: string, parentContainer?: { widthPt: number; heightPt: number }) => {
         const shape = Object.assign(richTextbox([run('AB')], null, alignment), { textWrap: 'none', textAutofit: 'none' });
@@ -619,10 +676,6 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
         expect(contained).toHaveLength(1);
         expect(contained[0]!.bounds.xPt).toBeCloseTo(free[0]!.bounds.xPt);
       }
-      // 300pt box, 20pt line, right-aligned: the line ends at the box's end.
-      const right = place('right', { widthPt: 120, heightPt: 400 })[0]!;
-      expect(right.bounds.xPt + right.bounds.widthPt).toBeCloseTo(300);
-      expect(right.bounds.xPt).toBeCloseTo(280);
     });
 
     // Each paragraph decides for itself: one that must break at the container
@@ -637,11 +690,11 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
       };
       const container = { widthPt: 120, heightPt: 400 };
       for (const alignment of ['left', 'center', 'right']) {
-        const alone = lines(place([['AB', alignment]], container))[0]!;
         const mixed = place([['AB', alignment], [TEXT, 'left']], container);
         const [short, long] = mixed.story.blocks.flatMap((block) => block.kind === 'paragraph' ? [block] : []);
         expect(short!.lines).toHaveLength(1);
-        expect(short!.lines[0]!.bounds.xPt).toBeCloseTo(alone.bounds.xPt);
+        // The box, which a broken paragraph leaves as it is, is 300pt wide.
+        expect(short!.lines[0]!.bounds.xPt).toBeCloseTo({ left: 0, center: 140, right: 280 }[alignment]!);
         // The 170pt paragraph breaks at the 120pt container.
         expect(long!.lines).toHaveLength(2);
         expect(long!.lines[0]!.bounds.xPt).toBeCloseTo(0);
@@ -1470,11 +1523,11 @@ it('lays out a fitting numbered paragraph of an unwrapped text box once', () => 
 // cure, so it asks for no growth; a centred or end-aligned line does move
 // with the growing band.
 it.each([
-  ['left', -10, 0, 'AB', 60],
+  ['left', -10, 0, 'AB', 20],
   ['left', -10, 0, 'ABCDEFGHIJ', 90], // -10..90: the end passes the 60pt band by 30pt
   ['center', 0, 0, 'ABCDEFGHIJ', 100],
   ['right', 0, 0, 'ABCDEFGHIJ', 100],
-  ['right', 0, -10, 'AB', 60],
+  ['right', 0, -10, 'AB', 20],
   ['center', -10, 0, 'ABCDEFGHIJ', 110], // centred 5pt left of the band's centre
 ] as const)('fits an inline unwrapped spAutoFit box once (%s, indents %d/%d, %s)', (
   alignment, indentLeft, indentRight, text, widthPt,

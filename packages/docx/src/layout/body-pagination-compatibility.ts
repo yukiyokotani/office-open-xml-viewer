@@ -176,6 +176,19 @@ export const WORD_KEEP_NEXT_SPLIT = defineCompatibilityRule({
   description: 'ECMA-376 §17.3.1.15 asks that a paragraph with w:keepNext is at least partly on the page of the next paragraph, so a page may end within it. Word does that in 20 cases per mode (12, 14, 15) and 19 more in modes 14 and 15, of 1 to 32 lines on a page of 32: a kept paragraph that does not fit is cut where any paragraph is, by its own widow control, and the paragraphs kept before it stay above it. One that fits, with a next paragraph that does not, moves whole in modes 12 and 14; in mode 15 only its last line moves, or the last lines its widow control asks for (5 lines: 3 and 2). In a run of kept paragraphs mode 15 cuts the last one above the end of the page that can be cut, and everything after the cut moves (a kept line between it and the next paragraph, or a kept paragraph of 3 lines, which widow control does not cut). A next paragraph that moves on because a float it anchors crosses the page end counts as one that does not fit (mode 15, square and top-and-bottom floats of 60 and 200 pt, 18 cases), and the same cuts hold at automatic 1.15 and 2.0 spacing, on and off an 18 pt line grid. The same holds above an empty paragraph, a table, a paragraph kept whole and at the end of a column. The lines that come to the next column of the same page are judged there again as a paragraph of their own: mode 15 cuts them once more, or moves them on where they are too few to cut, even past an empty column to the next page, and modes 12 and 14 move them whole (two and three columns of 4 and 6 lines below other text, 4 to 10 kept lines, with and without floats of 60 pt: 166 of 168 cases in mode 15; 116 of 168 in mode 14, where most of the others have a top-and-bottom float, or balanced columns, on the page after the cut; mode 12 is taken as mode 14). With w:keepLines, or too few lines to cut, the run moves whole as before. Not applied: in mode 15 to a kept paragraph that starts its page and fills it, or before text that no page holds with it (Word cuts the former too), where nothing moved before either; above rows that start the next page rather than the next column (word-keep-next-row); in vertical text, not measured.',
 });
 
+/** Consumed by the keep set of body-paginator.ts (DocxCompatProfile.keepNextSplit). */
+export const WORD_LONG_KEEP_NEXT_RUN = defineCompatibilityRule({
+  id: 'word-long-keep-next-run',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'kept-run-longer-than-a-page',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.15 keeps a paragraph on the page of the next one and does not say what a run of such paragraphs does that no page holds. In Word it starts a new page where the rest of its page cannot hold it, as a run does that fits, and from there fills the pages as ordinary text: no later paragraph of the run moves on for the sake of what is left of it. Windows Word PDFs of 64 controls in compatibility modes 14 and 15: runs of 6 to 83 one-line paragraphs after 2, 5 or 10 lines of text on pages of 10 and 38 paragraphs, with and without a footnote above, in or after the run. Applied to paragraphs that a page cannot end within (one line, w:keepLines, or fewer lines than widow control cuts) before a paragraph; runs with a longer paragraph follow word-keep-next-split and those with a table word-keep-next-row. Not measured, and left alone: a next paragraph with w:keepLines, and vertical text.',
+});
+
 export const WORD_AUTOMATIC_KEEP_NEXT_START_SPACING = defineCompatibilityRule({
   id: 'word-automatic-keep-next-start-spacing',
   evidence: {
@@ -571,22 +584,13 @@ export function libreOfficeProportionalLineAdmittedExtentPt(
   return Math.min(admittedBlockExtentPt, Math.max(admissionExtentPt, availableBlockExtentPt - reservePt));
 }
 
-/** {@link LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT} and
- * {@link WORD_AUTO_MULTIPLE_LINE_PAGE_FIT}: the part of a fragment's
- * retained space after that remains inside a flow charge shorter than its
- * advance. The space after follows the last line's extra space, so the region
- * bottom (margin or footnote area) cuts it first: content-owned bounds keep
- * the hanging line, and a following paragraph's spacing collapse cannot rewind
- * the cursor into that line. Fragments without an admitted overhang keep their
- * whole retained space after. */
-export function libreOfficeProportionalLineRetainedSpaceAfterPt(
-  fragment: ParagraphLayout,
-  chargePt: number,
-  pageBottomIsNoteFree: boolean,
-): number {
+/** The part of a fragment's retained space after that remains inside a flow
+ * charge shorter than its advance. The space after follows the last line, so
+ * the region bottom (margin or footnote area) cuts it first: a line that hangs
+ * over the bottom keeps its bounds, and the spacing collapse or contextual
+ * spacing of the next paragraph cannot rewind the cursor into the last line. */
+export function regionRetainedSpaceAfterPt(fragment: ParagraphLayout, chargePt: number): number {
   const afterPt = fragment.spacing.afterPt;
-  const overhangPt = terminalPageEdgeOverhangPt(fragment, pageBottomIsNoteFree);
-  if (!(overhangPt > 0)) return afterPt;
   return Math.max(0, Math.min(afterPt, afterPt - (fragment.advancePt - chargePt)));
 }
 
@@ -1121,24 +1125,23 @@ export const WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS = defineCompatibilityRule({
     version: 'Microsoft 365',
     platform: 'Windows and macOS (PDF export)',
   },
-  description: 'ECMA-376 section17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. In the docx-077 public specimen (compatibility mode 15, no section footnotePr, no w15:footnoteColumns) a two-column section ends on a page whose long note 4 continues, and an authored nextPage one-column section follows. Windows and Mac Word PDFs both give the tail the following page in the outgoing section (laid out in its two note columns), with no body text above it although half the page is free, and start the new section on the page after. Handled case only: compatibility mode 15, where the note area follows the body columns (WORD_PAGE_WIDE_FOOTNOTE_AREA); a nextPage section break, whether w:type says nextPage or is omitted (section17.6.22 makes nextPage the default, and the two are one value, so the rule does not ask which); an outgoing section that began on a page of its own (the first section, or a nextPage start), so every page that laid out the waiting tails is its page; neither section overriding the automatic note columns with w15:footnoteColumns, read after Markup Compatibility processing (Part 3 section9; MS-DOCX section2.5.1.8 makes a value of 0 automatic, as an absent element); and horizontal text (lrTb) in both sections; and a different body column count on the two sides. The waiting tails are then laid out on pages of the outgoing section until none is left. A note laid out this way was printed whole before the section, so no later reference to it prints it again (Word rejects a second reference to one note as corrupt; library policy). Not verified, and left to the earlier behaviour (the incoming page takes the waiting tails): an omitted compatibility mode, whose one page band does not change with the body columns, and modes 11 to 14; the same column count; oddPage and evenPage breaks (any section padding before nextPage, oddPage or evenPage carries no notes); a continuous break promoted to a new page; an outgoing section that began continuously or at a column break, including one between a multi-column section and the nextPage break; a section whose w15:footnoteColumns is not 0; a vertical section (docx-074: the Word PDFs of its two-column to one-column tbRl break show no tail page); a change of footnotePr position or numbering alone. Continuous and nextColumn sections keep their own note policies.',
+  description: 'ECMA-376 §17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. Word prints the rest of the note first, on pages of the outgoing section with its columns and without body text, and starts a nextPage, oddPage or evenPage section on the page after (an omitted w:type is nextPage, §17.6.22); the empty page of a parity start comes after the note. Windows Word PDFs of 32 controls: compatibility modes 14 and 15, each start type and the omitted one, one and two columns on either side in all four combinations; and the public specimens docx-077 (two columns to one, also Mac Word) and docx-173 (one to one). The number of columns makes no difference, so w15:footnoteColumns is not asked. A note laid out this way was printed whole before the section, so no later reference to it prints it again (Word rejects a second reference to one note as corrupt; library policy). Left to the earlier behaviour, where the incoming page takes the waiting tails: a vertical section (docx-074: the Word PDFs of its two-column to one-column tbRl break show no tail page). Not measured, and left there too: an outgoing section that began continuously or at a column break, and a continuous break promoted to a new page. Continuous and nextColumn sections keep their own note policies, and OpenDocument models are left out.',
 });
+
+/** Whether a section of this start type begins on a new page (§17.18.77). */
+export function startsOnNewPage(startType: string): boolean {
+  return startType === 'nextPage' || startType === 'oddPage' || startType === 'evenPage';
+}
 
 /** Gate of {@link WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS}: whether a section
  * start drains the waiting note tails first. */
-export function wordNextPageSectionDrainsFootnoteTails(
-  compat: Pick<DocxCompatProfile, 'pageWideFootnoteArea'>,
-  effectiveStartType: string,
-  outgoing: Readonly<{
-    footnoteColumnsOverride: boolean; bodyColumnCount: number; beganOnOwnPage: boolean; horizontal: boolean;
-  }>,
-  incoming: Readonly<{ footnoteColumnsOverride: boolean; bodyColumnCount: number; horizontal: boolean }>,
+export function wordPageSectionDrainsFootnoteTails(
+  compat: Pick<DocxCompatProfile, 'wordFootnotePageEnds'>,
+  startType: string,
+  outgoingBeganOnOwnPage: boolean,
+  horizontal: boolean,
 ): boolean {
-  return compat.pageWideFootnoteArea && effectiveStartType === 'nextPage'
-    && outgoing.horizontal && incoming.horizontal
-    && outgoing.beganOnOwnPage
-    && !outgoing.footnoteColumnsOverride && !incoming.footnoteColumnsOverride
-    && outgoing.bodyColumnCount !== incoming.bodyColumnCount;
+  return compat.wordFootnotePageEnds && horizontal && outgoingBeganOnOwnPage && startsOnNewPage(startType);
 }
 
 export const WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME = defineCompatibilityRule({
@@ -1199,6 +1202,14 @@ export const WORD_ANCHOR_AFTER_TERMINAL_PAGE_BREAK = defineCompatibilityRule({
     platform: 'Windows (ExportAsFixedFormat)',
   },
   description: 'ECMA-376 §17.3.3.1 starts the next page at a page break and does not say where the anchors of floating objects stand that follow the last break of a paragraph with nothing else behind it. Word keeps the paragraph mark on the page of such a break (§17.3.1.27, Part 4 §14.8.3.38 splitPgBreakAndParaMark), and the objects with it: they are drawn on the page before the break. Evidence: Word PDF exports of 5 documents in modes 14 and 15 with text boxes or pictures behind the break. An inline object or text behind the break takes the objects to the next page with it. With splitPgBreakAndParaMark the mark and, unmeasured, the objects stand on the next page.',
+});
+
+/** Applied by the parser (`FramePrFacts::resolve`). */
+export const WORD_FRAME_PLACEMENT_DEFAULTS = defineCompatibilityRule({
+  id: 'word-frame-placement-defaults',
+  evidence: { kind: 'office-observation', syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word', version: '16.0.20625', platform: 'Windows' },
+  description: 'ECMA-376 §17.3.1.11 gives a frame without w:vAnchor the page as its vertical base, and [MS-OI29500] §2.1.43 names the text. Windows Word places such a frame from the top margin (modes 14 and 15). Before mode 15 a frame whose w:y is 0 or missing, with w:yAlign absent or inline, stands at its paragraph whatever its w:vAnchor; in mode 15 it takes 0 as the position. Drop caps (w:dropCap) stand at their text and were not part of the controls.',
 });
 
 export const WORD_STYLE_SEPARATOR_PARAGRAPH = defineCompatibilityRule({

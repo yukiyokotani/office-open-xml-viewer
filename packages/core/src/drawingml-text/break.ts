@@ -87,6 +87,8 @@ export interface DrawingMlBreakOptions<T> {
   nonMonotoneMeasure?: boolean;
   /** Leave a fitting line-leading left tab alone if the next glyph cannot fit. */
   loneTabAtLeftStop?: boolean;
+  /** Keep the U+0020 spaces that end the paragraph (`wrap="none"`). */
+  keepTerminalSpaces?: boolean;
 }
 
 /** A text atom is one grapheme cluster (UAX #29) of one style. */
@@ -302,11 +304,10 @@ export function breakDrawingMlText<T>(
     regionFirstLine.push(lines.length);
     // Office C05/C06: paragraph-terminal U+0020 spaces do not create a
     // continuation line, even across authored runs. An authored <a:br> is a
-    // line ending inside the paragraph: preserve its preceding spaces because
-    // they still advance a centred/right-aligned line (observed in an Office
-    // PDF with a space before <a:br>).
+    // line ending inside the paragraph: its preceding spaces stay in the line,
+    // and the format decides whether they advance an aligned one.
     // NBSP stays in either case.
-    if (regionIndex === regions.length - 1) {
+    if (regionIndex === regions.length - 1 && !options.keepTerminalSpaces) {
       while (atoms.length > 0 && isSpace(atoms.at(-1)!)) atoms.pop();
     }
 

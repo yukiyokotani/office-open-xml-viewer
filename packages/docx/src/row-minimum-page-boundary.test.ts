@@ -215,8 +215,9 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
       expect(starts([...paras('p', 16), ...units(2), para('z')], mode)).toEqual(['p16', 'k2,a2,b2,z1']);
       expect(starts([...paras('p', 13), ...units(2), para('z')], mode)).toEqual(['p13,k2,a2,b2,z1']);
       expect(starts([...paras('p', 16), ...units(2)], mode)).toEqual(['p16', 'k2,a2,b2']);
-      // Thirty lines: the part that one page holds moves there, as with paragraphs alone.
-      expect(starts([...Array.from({ length: 30 }, () => kept('k')), para('z')], mode)).toEqual(['k11', 'k19,z1']);
+      // Thirty paragraphs alone fill the page (WORD_LONG_KEEP_NEXT_RUN); with
+      // tables, the part that one page holds moves there.
+      expect(starts([...Array.from({ length: 30 }, () => kept('k')), para('z')], mode)).toEqual(['k20', 'k10,z1']);
       expect(starts([...units(10), para('z')], mode)).toEqual(['k4,a4,b4', 'k6,a6,b6,z1']);
       expect(starts([...units(20), para('z')], mode)).toEqual(['k6,a6,b6', 'k6,a6,b6', 'k2,a2,b2', 'k6,a6,b6,z1']);
     });

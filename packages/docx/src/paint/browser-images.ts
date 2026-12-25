@@ -121,24 +121,19 @@ export function paintImageDecodeKey(descriptor: DeepReadonly<ImagePaintResourceD
 }
 
 /** Physical resolution declared by each decoded tile source's own bytes
- * (§20.1.8.14: an absent or zero `blipFill@dpi` uses "the DPI in the blip").
+ * (§20.1.8.14 "the DPI in the blip"; the parser drops the authored attribute).
  * Keyed by the decoded surface that the brush repeats. */
 const embeddedTileDpi = new WeakMap<object, BlipDpi>();
 
 export interface BlipDpi { readonly x: number; readonly y: number }
 
-/** Library policy when neither the blip fill nor the blip states a DPI (GIF,
- * WebP, SVG, metafiles, unitless headers): the 96-DPI image-coordinate
- * convention every format painter already uses. */
+/** Library policy when the blip states no DPI (GIF, WebP, SVG, metafiles,
+ * unitless headers): the 96-DPI image-coordinate convention every format
+ * painter already uses. */
 const DEFAULT_BLIP_DPI = 96;
 
-/** Effective §20.1.8.14 DPI of a tile source: the authored positive
- * `blipFill@dpi`, else the blip's declared resolution, else 96. */
-export function drawingMLTileDpi(
-  descriptor: DeepReadonly<ImagePaintResourceDescriptor>,
-  source: object,
-): BlipDpi {
-  if (descriptor.blipDpi !== undefined) return { x: descriptor.blipDpi, y: descriptor.blipDpi };
+/** Effective DPI of a tile source: the blip's declared resolution, else 96. */
+export function drawingMLTileDpi(source: object): BlipDpi {
   return embeddedTileDpi.get(source) ?? { x: DEFAULT_BLIP_DPI, y: DEFAULT_BLIP_DPI };
 }
 
@@ -487,11 +482,10 @@ function imageDecodeRequests(
     // frame: the srcRect window stretched over the (fillRect-inset) extent.
     // A tiled fill instead samples its source at the fill DPI (§20.1.8.58).
     const tileDpi = image.blipEffects?.length ? image.effectHost?.tileDpi : undefined;
-    // §20.1.8.14: without an authored DPI the blip's own resolution samples
-    // a tiled chain's physical effects.
+    // The blip's own resolution samples a tiled chain's physical effects.
     const sampledDpi = tileDpi === undefined
       ? undefined
-      : image.tile && image.blipDpi === undefined
+      : image.tile
         ? embeddedDpi.get(image.resourceKey) ?? { x: tileDpi, y: tileDpi }
         : { x: tileDpi, y: tileDpi };
     const raster = tileDpi !== undefined
@@ -674,13 +668,13 @@ export async function preloadPaintImages(
         workerDecoder: svgDecoder,
       })
     : getCachedSvgImageByPath(path, fetchImage);
-  // §20.1.8.14: a tile without a positive authored `blipFill@dpi` uses the
-  // DPI declared by the blip's own header (read from the cached source).
+  // A tile uses the DPI declared by the blip's own header (read from the
+  // cached source).
   const demanded = new Set(rasterPaintOccurrences.map((occurrence) => occurrence.resourceKey));
   const embeddedDpi = new Map<string, BlipDpi>();
   await Promise.all(descriptors.map(async (descriptor) => {
     if ((descriptor.kind !== 'image' && descriptor.kind !== 'picture-bullet') || !descriptor.tile
-      || descriptor.blipDpi !== undefined || !demanded.has(descriptor.resourceKey)) return;
+      || !demanded.has(descriptor.resourceKey)) return;
     const inspection = await inspectCachedRasterSource(descriptor.partPath, descriptor.mimeType, fetchImage)
       .catch((error: unknown) => {
         if (error instanceof OoxmlResourceLimitError || isOoxmlDecodedImageLimitError(error)) throw error;

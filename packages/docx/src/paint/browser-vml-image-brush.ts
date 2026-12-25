@@ -59,7 +59,7 @@ export function acquireDrawingMLTileBrush(
   if (!tile) throw new Error('Missing DrawingML tile acquisition facts');
   const geometry = drawingMLTileGeometry(descriptor, source);
   if (!geometry) return null;
-  const dpi = drawingMLTileDpi(descriptor, source as object);
+  const dpi = drawingMLTileDpi(source as object);
   const tileWidthPt = geometry.windowWidth * 72 / dpi.x * (tile.sx ?? 1);
   const tileHeightPt = geometry.windowHeight * 72 / dpi.y * (tile.sy ?? 1);
   const offsetXPt = (tile.tx ?? 0) / 12700;

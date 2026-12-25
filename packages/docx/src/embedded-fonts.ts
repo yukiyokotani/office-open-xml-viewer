@@ -219,6 +219,7 @@ export async function loadEmbeddedFonts(
                 lineHeightRatio: line.lineHeightRatio,
                 designAscentRatio: line.designAscentRatio,
                 designDescentRatio: line.designDescentRatio,
+                lineGapRatio: openType!.hheaLineGap / openType!.unitsPerEm,
               } : libreOfficeOnly ?? {}),
               ...(openType?.averageCharWidthRatio == null ? {} : {
                 averageCharWidthRatio: openType.averageCharWidthRatio,

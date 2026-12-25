@@ -76,6 +76,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     snapToCharsCellsFillWidth: mode === 15,
     paragraphOffJapaneseLineEdges: mode === undefined || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     paragraphOffThaiLineEdges: !(mode !== undefined && mode !== 11 && mode !== 12 && mode !== 14),
+    leavesOutLineGap: false,
     adjustLineHeightInTable: s.adjustLineHeightInTable === true,
     useFeLayout: s.useFeLayout === true,
     balanceSingleByteDoubleByteWidth: s.balanceSingleByteDoubleByteWidth === true,
@@ -200,6 +201,15 @@ describe('DocxCompatProfile', () => {
             || (settings.footnoteLayoutLikeWW8 === true && !hasColumnBands));
       }
     }
+  });
+
+  it('leaves out the line gap under w:noLeading before mode 15', () => {
+    const leaves = (settings: DocxCompatSettingsInput) => buildDocxCompatProfile(settings).leavesOutLineGap;
+    for (const compatibilityMode of [undefined, 11, 12, 14]) {
+      expect(leaves({ compatibilityMode, __noLeading: true })).toBe(true);
+      expect(leaves({ compatibilityMode })).toBe(false);
+    }
+    expect(leaves({ compatibilityMode: 15, __noLeading: true })).toBe(false);
   });
 
   it('gives a Latin line end its room before mode 15 with an East Asian default font or w:wpJustification', () => {
