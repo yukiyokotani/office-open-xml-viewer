@@ -2095,12 +2095,18 @@ function cellCanGrowAutomaticRow(
  * ECMA-376 Part 1 §18.3.1.73 defines `customHeight` only as the fact that a row
  * was manually sized and defines `ht` as the point height; it does not specify
  * an auto-fit formula. Office behavior therefore supplies the limited
- * compatibility contract here: explicit/hidden heights and a manually set
- * sheet default win, merged cells do not drive auto-fit, and unmerged cells use
+ * compatibility contract here: explicit/hidden heights win, merged cells do not
+ * drive auto-fit, and unmerged cells use
  * the exact same Canvas wrapping, rich-run line metrics, font fallback, and
  * rotation geometry as cell paint. Only text that breaks lines
- * (cellBreaksLines) has more than one: a number is one line. The sheet-default distinction was verified
- * with an Office boundary workbook that varied only sheetFormatPr@customHeight.
+ * (cellBreaksLines) has more than one: a number is one line. A cell without a
+ * value counts with its font.
+ *
+ * A manually set default (`sheetFormatPr@customHeight`) is the height of the
+ * rows without a `<row>` element only. Excel fits the others to their cells, one
+ * line of the Normal font at least, be the default lower or higher (PDFs of
+ * Windows Excel with defaults of 12 and 24 pt, and of the chart specimens
+ * xlsx-009 and xlsx-016 on both systems).
  * The function mutates only a viewer/render-owned worksheet projection.
  * Standalone calls default to the calling realm’s regional format.
  */
@@ -2112,10 +2118,6 @@ export function applyAutoRowHeights(
   regionalFormat = resolveRegionalFormat(),
 ): boolean {
   if (autoRowHeightState.has(worksheet) || worksheet.isChartSheet) return false;
-  if (worksheet.defaultRowHeightCustom === true) {
-    autoRowHeightState.set(worksheet, { derived: new Map() });
-    return false;
-  }
   // One numFmt index, built at the first formatted cell, for the rest of
   // this pass (`styles` is library-owned parsed data; see indexStyleNumFmts).
   let numFmtIndex: StyleNumFmtIndex | undefined;
@@ -2129,6 +2131,9 @@ export function applyAutoRowHeights(
     1,
     1.2,
   );
+  // A default that is not manual is kept unless it is lower than the text.
+  const leastHeightPx = worksheet.defaultRowHeightCustom === true || defaultHeightPx < defaultFontLineHeightPx
+    ? defaultFontLineHeightPx + 2 : defaultHeightPx;
   const { cfContext, mergeAnchorSet, mergeSkipSet, structuredStyleMap } =
     getSheetRenderCache(worksheet, styles);
   beginCfPass(cfContext);
@@ -2148,15 +2153,16 @@ export function applyAutoRowHeights(
         rowResizeContains(rowResizeRanges(worksheet), row.index) ||
         Object.hasOwn(worksheet.rowHeights, row.index)
       ) continue;
-      let requiredPx = defaultHeightPx;
+      let requiredPx = leastHeightPx;
       for (const cell of row.cells) {
         const key = `${row.index}:${cell.col}`;
-        if (
-          cell.value.type === 'empty' ||
-          mergeAnchorSet.has(key) ||
-          mergeSkipSet.has(key)
-        ) continue;
+        if (mergeAnchorSet.has(key) || mergeSkipSet.has(key)) continue;
         const { font, xf } = resolveXf(styles, cell.styleIndex ?? 0);
+        if (cell.value.type === 'empty') {
+          const lineHeightPx = vMetricPx(font.size, 1, 1.2);
+          if (lineHeightPx > defaultFontLineHeightPx) requiredPx = Math.max(requiredPx, lineHeightPx + 2);
+          continue;
+        }
         // The common spreadsheet case (ordinary unwrapped default-font cells)
         // cannot exceed the default row. Avoid number formatting, CF lookup,
         // and Canvas measurement for those cells so one-time auto-fit remains
@@ -2174,7 +2180,7 @@ export function applyAutoRowHeights(
         ));
       }
       const roundedPx = Math.ceil(requiredPx);
-      if (roundedPx > defaultHeightPx) {
+      if (roundedPx !== defaultHeightPx) {
         const pointHeight = pxToRowHeight(roundedPx);
         worksheet.rowHeights[row.index] = pointHeight;
         derived.set(row.index, pointHeight);
