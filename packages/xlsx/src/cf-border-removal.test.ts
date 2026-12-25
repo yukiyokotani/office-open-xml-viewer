@@ -71,11 +71,70 @@ describe('conditional-format borders over the cell border', () => {
       // A hidden first cell adds none, also where the second has a weaker edge.
       const hidden = side === 'bottom' ? { rowHeights: { 1: 0 } } : { colWidths: { 1: 0 } };
       expect(strokes(cell, cols, rows, noEdge, from, hidden)).toHaveLength(1);
+      // Nor does its own edge show.
+      const bare = { ...noEdge };
+      expect(strokes(bare, cols, rows, cell, from, hidden)).toHaveLength(1);
       const blue = edge('hair', '#0000FF');
       const weaker = { ...noEdge, left: blue, top: blue };
       expect(strokes(cell, cols, rows, weaker, from)).toHaveLength(2);
       expect(strokes(cell, cols, rows, weaker, { row: 1, col: 1 }, hidden)).toHaveLength(1);
     });
+
+  // Windows Excel PDF of a clearing cell on each side of its neighbour.
+  it.each([
+    ['top', 'bottom', 2, 1], ['bottom', 'top', 1, 1], ['left', 'right', 1, 2], ['right', 'left', 1, 1],
+  ] as const)('hides the own %s border of the neighbour of a cleared edge', (side, facing, row, col) => {
+    const across = side === 'left' || side === 'right';
+    const [rows, cols] = across ? [1, 2] : [2, 1];
+    const none = { left: null, right: null, top: null, bottom: null };
+    const at = (cell: Border, rules: { row: number; col: number; border: Border }[]): number => {
+      const seen: unknown[] = [];
+      const target: Record<string | symbol, unknown> = {
+        canvas: { width: 300, height: 100 }, measureText: () => ({ width: 7 }),
+        stroke: () => { seen.push(target.strokeStyle); },
+      };
+      const ctx = new Proxy(target, {
+        get: (t, key) => key in t ? t[key] : () => {},
+        set: (t, key, value) => { t[key] = value; return true; },
+      }) as unknown as CanvasRenderingContext2D;
+      const own = (r: number, c: number) => (r === row && c === col ? 0 : 1);
+      renderViewport(ctx, {
+        name: 'Sheet1',
+        rows: Array.from({ length: rows }, (_, r) => ({
+          index: r + 1, height: null,
+          cells: Array.from({ length: cols }, (_, c) => ({
+            row: r + 1, col: c + 1, styleIndex: own(r + 1, c + 1), value: { type: 'number', number: 5 },
+          })),
+        })),
+        colWidths: {}, rowHeights: {}, defaultColWidth: 8.43, defaultRowHeight: 15,
+        mergeCells: [], freezeRows: 0, freezeCols: 0, images: [], charts: [],
+        conditionalFormats: rules.map(({ row: r, col: c }, i) => ({
+          sqref: [{ top: r, left: c, bottom: r, right: c }],
+          rules: [{ type: 'expression', formula: 'TRUE', dxfId: i, priority: i + 1 }],
+        })),
+      } as unknown as Worksheet, {
+        fonts: [{ name: 'Arial', size: 11, bold: false, italic: false, underline: false, strike: false, color: null }],
+        fills: [], borders: [none, cell], numFmts: [],
+        dxfs: rules.map(({ border }) => ({ font: null, fill: null, border })),
+        cellXfs: [0, 1].map(borderId => ({ fontId: 0, fillId: 0, borderId, numFmtId: 0, alignH: null })),
+      } as unknown as Styles, { row: 1, col: 1, rows, cols });
+      return seen.filter(color => color === 'rgba(255,0,0,1)').length;
+    };
+    const cell = { ...none, [facing]: red };
+    const neighbour = { row: across ? 1 : 3 - row, col: across ? 3 - col : 1 };
+    expect(at(cell, [])).toBe(1);
+    expect(at(cell, [{ row, col, border: { ...none, [side]: edge('none') } }])).toBe(0);
+    // Not where the format clears another edge or gives the neighbour its edge.
+    expect(at(cell, [{ row, col, border: { ...none, [facing]: edge('none') } }])).toBe(1);
+    const clearing = { row, col, border: { ...none, [side]: edge('none') } };
+    const giving = { ...neighbour, border: cell };
+    expect(at(none, [clearing, giving])).toBe(1);
+    expect(at(none, [giving, clearing])).toBe(1);
+    // A given edge replaces the neighbour's own, even a stronger one.
+    const black = edge('hair', '#000000');
+    expect(at({ ...none, [facing]: edge('medium', '#FF0000') }, [{ row, col, border: { ...none, [side]: black } }]))
+      .toBe(0);
+  });
 
   it('evaluates the format of each cell once per paint', () => {
     let read = 0;
@@ -109,6 +168,7 @@ describe('conditional-format borders over the cell border', () => {
     paint();
     read = 0;
     paint();
-    expect(read).toBe(9);
+    // And one look whether any dxf has a border.
+    expect(read).toBe(9 + 1);
   });
 });

@@ -800,20 +800,38 @@ function renderQuadrant(
   // remains). Mirrors docx PR #545 and the pptx renderer's two-pass order.
   const borderTasks: Array<() => void> = [];
 
-  /** The stronger of a cell's edge and the edge its neighbour above or to the
-   *  left has there. A conditional format may have added, replaced or cleared
-   *  the neighbour's edge; a hidden neighbour shows none that it gives. */
+  // Conditional formats that give or clear an edge; the dxfs are asked first,
+  // as few have a border at all.
+  const formatsEdges = (styles.dxfs ?? []).some(({ border: b }) =>
+    b && (b.left?.style || b.right?.style || b.top?.style || b.bottom?.style));
+
+  /** A cell's edge as the neighbour across it leaves it. A conditional format
+   *  that gives or clears the edge of either cell stands above the own edges of
+   *  both, whatever their weight, and one that gives it above one that clears
+   *  it (Windows Excel PDFs of 22 cases on all four sides). Two given edges,
+   *  and two own ones where the neighbour would not draw its own (`adopts`),
+   *  leave the stronger. A hidden neighbour takes no part. */
   const sharedEdge = (
-    own: BorderEdge | null | undefined, row: number, col: number, side: 'bottom' | 'right',
+    own: BorderEdge | null | undefined, format: BorderEdge | null | undefined,
+    row: number, col: number, facingSide: 'left' | 'right' | 'top' | 'bottom', adopts: boolean,
   ): BorderEdge | null => {
+    const edge = own ?? null;
+    if (!(facingSide === 'top' || facingSide === 'bottom' ? rc.rowAxis.sizeOf(row) : rc.colAxis.sizeOf(col))) {
+      return edge;
+    }
+    const over = formatsEdges ? cfOf(row, col).border?.[facingSide] : undefined;
+    const given = over?.style && over.style !== 'none' ? over : null;
+    const givenHere = format?.style && format.style !== 'none';
+    // The neighbour draws the edge it is given; here it only hides this one.
+    if (given && !givenHere) return adopts ? given : null;
+    if (over?.style && !given && !givenHere) return null;
+    if (given) return pickStrongerEdge(edge, given);
+    if (format?.style || !adopts) return edge;
     const neighbour = cellMap.get(`${row}:${col}`);
-    const over = cfOf(row, col).border?.[side];
-    const shown = over?.style && (over.style === 'none'
-      || (side === 'bottom' ? rc.rowAxis.sizeOf(row) : rc.colAxis.sizeOf(col)) > 0);
-    const facing = shown ? over : neighbour
-      ? resolveXf(styles, effectiveCellStyleIndex(rc.worksheet, neighbour, col)).border[side]
+    const facing = neighbour
+      ? resolveXf(styles, effectiveCellStyleIndex(rc.worksheet, neighbour, col)).border[facingSide]
       : null;
-    return facing?.style ? pickStrongerEdge(own, facing) : own ?? null;
+    return facing?.style ? pickStrongerEdge(own, facing) : edge;
   };
 
   // Pre-pass: merge cells whose anchor lies outside this viewport quadrant but whose
@@ -1261,15 +1279,33 @@ function renderQuadrant(
       // neighbour's edge even when our own side is unset, so a boundary authored
       // only as the neighbour's bottom/right still shows at the viewport edge.
       if (ri === 0 || mergedBorder.top?.style) {
-        mergedBorder = { ...mergedBorder, top: sharedEdge(mergedBorder.top, rowIndex - 1, colIndex, 'bottom') };
+        mergedBorder = {
+          ...mergedBorder, top: sharedEdge(mergedBorder.top, cf.border?.top, rowIndex - 1, colIndex, 'bottom', true),
+        };
       }
-      if (!suppressLeftGridCol.has(ci)) {
-        // Skip when the left edge was deliberately suppressed for a
-        // centerContinuous run (ECMA-376 §18.18.40) — otherwise the
-        // neighbour's xf.right re-introduces the internal vertical we just hid.
-        if (leftCulled || mergedBorder.left?.style) {
-          mergedBorder = { ...mergedBorder, left: sharedEdge(mergedBorder.left, rowIndex, colIndex - 1, 'right') };
-        }
+      // Skip when the left edge was deliberately suppressed for a
+      // centerContinuous run (ECMA-376 §18.18.40) — otherwise the
+      // neighbour's xf.right re-introduces the internal vertical we just hid.
+      if (!suppressLeftGridCol.has(ci) && (leftCulled || mergedBorder.left?.style)) {
+        mergedBorder = {
+          ...mergedBorder, left: sharedEdge(mergedBorder.left, cf.border?.left, rowIndex, colIndex - 1, 'right', true),
+        };
+      }
+      // The neighbours to the right and below draw their own edges; only what a
+      // conditional format gives or clears there reaches this cell's.
+      if (formatsEdges && mergedBorder.right?.style) {
+        mergedBorder = {
+          ...mergedBorder,
+          right: sharedEdge(
+            mergedBorder.right, cf.border?.right, rowIndex, (mergeInfo?.right ?? colIndex) + 1, 'left', false),
+        };
+      }
+      if (formatsEdges && mergedBorder.bottom?.style) {
+        mergedBorder = {
+          ...mergedBorder,
+          bottom: sharedEdge(
+            mergedBorder.bottom, cf.border?.bottom, (mergeInfo?.bottom ?? rowIndex) + 1, colIndex, 'top', false),
+        };
       }
       const drawArrow = rc.autoFilterCells.has(key);
       // The AutoFilter arrow paints above the cell border, whether this runs
