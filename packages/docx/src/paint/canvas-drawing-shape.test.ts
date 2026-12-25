@@ -29,8 +29,11 @@ function shapeDrawing(): DrawingLayout {
   };
 }
 
-function recordingContext(): { context: CanvasPaintContext; operations: string[] } {
+function recordingContext(): {
+  context: CanvasPaintContext; operations: string[]; colorStops: Array<[number, string]>;
+} {
   const operations: string[] = [];
+  const colorStops: Array<[number, string]> = [];
   const ctx = {
     fillStyle: '', strokeStyle: '', lineWidth: 1, lineCap: 'butt',
     globalAlpha: 1, font: '', textAlign: 'left', textBaseline: 'alphabetic',
@@ -50,13 +53,17 @@ function recordingContext(): { context: CanvasPaintContext; operations: string[]
     scale: () => operations.push('scale'),
     createLinearGradient: () => {
       operations.push('createLinearGradient');
-      return { addColorStop: () => operations.push('addColorStop') };
+      return { addColorStop: (offset: number, color: string) => {
+        operations.push('addColorStop');
+        colorStops.push([offset, color]);
+      } };
     },
     fillText: () => operations.push('fillText'),
     measureText: () => { throw new Error('retained drawing paint must not measure'); },
   } as unknown as CanvasRenderingContext2D;
   return {
     operations,
+    colorStops,
     context: {
       ctx,
       scale: 4,
@@ -264,7 +271,7 @@ describe('retained DrawingML shape painting', () => {
   });
 
   it('retains gradient fill semantics and skips no-fill text without measuring', () => {
-    const { context, operations } = recordingContext();
+    const { context, operations, colorStops } = recordingContext();
     const bounds = { xPt: 10, yPt: 20, widthPt: 100, heightPt: 50 };
     const command = {
       kind: 'watermark-text' as const, rect: bounds, text: 'DRAFT',
@@ -289,7 +296,9 @@ describe('retained DrawingML shape painting', () => {
       stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
     }), context);
     expect(operations.filter(operation => operation === 'createLinearGradient')).toHaveLength(1);
-    expect(operations).toContain('addColorStop');
+    // Two stops follow Office's blend curve (core `twoStopRamp`), end to end.
+    expect(colorStops).toHaveLength(19);
+    expect([colorStops[0], colorStops[18]]).toEqual([[0, 'rgba(0,0,0,1)'], [1, 'rgba(255,255,255,1)']]);
     expect(operations.filter(operation => operation === 'fillText')).toHaveLength(1);
   });
 
