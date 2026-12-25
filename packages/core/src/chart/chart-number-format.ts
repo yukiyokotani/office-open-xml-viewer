@@ -626,8 +626,14 @@ function formatNumericPattern(
     grouped += paddedInts.slice(from);
     if (positions.length > 0) heldBreaks = positions;
   }
-  if (fracDigits === 0) return { text: grouped, heldBreaks };
-  return { text: `${grouped}${symbols.decimal}${fracs.padEnd(fracDigits, '0')}`, heldBreaks };
+  // Trailing zeros show in the places of a `0`, are a space in those of a `?`
+  // and nothing in those of a `#` (§18.8.30).
+  const places = fracPart.replace(/[^#0?]/g, '');
+  let shown = fracs.length;
+  while (shown > 0 && fracs[shown - 1] === '0' && places[shown - 1] !== '0') shown--;
+  const decimals = fracs.slice(0, shown) + ' '.repeat((places.slice(shown).match(/\?/g) ?? []).length);
+  // As in a cell, a format of `#` alone leaves no separator without a digit.
+  return { text: decimals ? `${grouped}${symbols.decimal}${decimals}` : grouped, heldBreaks };
 }
 
 /** The value of a mantissa {@link formatNumericPattern} painted. */
