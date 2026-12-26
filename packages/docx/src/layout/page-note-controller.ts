@@ -217,7 +217,17 @@ export class PageNoteController {
 
   beforePageClose(): void {
     const search = this.search;
-    if (!search) return;
+    if (!search) {
+      // A later group that the page turned down can end the body before a
+      // reference whose note the area already has. The note goes with it.
+      const lost = this.required.filter(id => !this.actual.has(id));
+      if (lost.length === 0) return;
+      lost.forEach(id => this.blocked.add(id));
+      this.sources = this.sources.filter(source => !lost.includes(source.id));
+      this.required = this.required.filter(id => !lost.includes(id));
+      this.retained = this.evaluate(this.retained.heightPt, false);
+      throw new PageNoteReplay();
+    }
     // The body can flow differently in the balanced area than in the trial
     // that this area was chosen from: around floats, or where a lower reserve
     // lets a row take a reference more.
