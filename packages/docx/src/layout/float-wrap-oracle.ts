@@ -36,6 +36,8 @@ export interface WrapOracle {
     readonly sweepHints?: LineSweepHints;
     /** LineFloatReference.keepsHead of this line. */
     readonly keepsHead?: boolean;
+    /** LineFloatReference.drawingHead of this line. */
+    readonly drawingHead?: boolean;
   }): {
     readonly topYPt: number;
     readonly xOffsetPt: number;
@@ -81,6 +83,7 @@ export function createFloatWrapOracle(
       admitsWindow,
       sweepHints,
       keepsHead,
+      drawingHead,
     }) => {
       const lineReference = reference ?? {
         xLeftPt: paragraphXPt,
@@ -96,7 +99,7 @@ export function createFloatWrapOracle(
         prepared,
         columnXPt,
         columnXPt + columnWidthPt,
-        keepsHead ? { ...lineReference, keepsHead } : lineReference,
+        keepsHead || drawingHead ? { ...lineReference, keepsHead, drawingHead } : lineReference,
         squareMinimumStartWidthPt ?? minimumStartWidthPt,
         admitsWindow,
         sweepHints,

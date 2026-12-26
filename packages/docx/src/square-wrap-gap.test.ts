@@ -127,10 +127,28 @@ describe('a word wider than the gap', () => {
     expect(lines('ab', [picture(40, 200)], 14, { indentLeft: -10 })).toEqual([['ab', -10, 20]]);
   });
 
-  it.each(ALL)('sets a wider inline picture below the drawing in mode %s', (mode) => {
+  it.each(ALL)('keeps a wider inline picture on its line before mode 15 only (mode %s)', (mode) => {
+    // The column is 200pt wide; an anchor in the same paragraph takes no line.
     const inline = picture(0, 60, { anchor: false, inlinePicture: true });
-    const [line] = paragraphs([para([picture(40, 200), inline])], mode)[0]!.lines;
-    expect(Math.round(line!.bounds.yPt)).toBe(BOTTOM);
+    const line = (...drawings: Run[]) =>
+      Math.round(paragraphs([para([...drawings, inline])], mode)[0]!.lines[0]!.bounds.yPt);
+    const y = mode === 15 ? BOTTOM : 20;
+    expect(line(picture(40, 200))).toBe(y);
+    expect(line(picture(0, 160))).toBe(y);
+    // The first of two gaps, though the second one holds it.
+    expect(line(picture(40, 100))).toBe(20);
+    expect(line(picture(40, 160))).toBe(y);
+  });
+
+  it.each(ALL)('sets a picture wider than the column on the line of the anchor before it in mode %s', (mode) => {
+    const wide = picture(0, 260, { anchor: false, inlinePicture: true });
+    // The parser puts the anchor character of a drawing before it.
+    const anchor = { type: 'anchorHost', fontSize: 10, __anchorOccurrenceId: 'drawing' } as unknown as Run;
+    const [host, next] = paragraphs([para([anchor, picture(40, 100, { wrapMode: 'none' }), wide]), para([text('z')])], mode);
+    expect(host!.lines).toHaveLength(1);
+    expect(Math.round(host!.lines[0]!.bounds.yPt)).toBe(20);
+    // As far below as without the anchor.
+    expect(next!.lines[0]!.bounds.yPt).toBe(paragraphs([para([wide]), para([text('z')])], mode)[1]!.lines[0]!.bounds.yPt);
   });
 
   it('starts at the only gap where the paragraph lies outside it, before mode 15', () => {

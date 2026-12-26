@@ -417,9 +417,12 @@ export interface LineFloatReference {
   readonly stepThroughPolygons?: boolean;
   /** WORD_SQUARE_WRAP_GAP before mode 15 (`soleGapWindow`). */
   readonly soleGapHoldsLine?: boolean;
-  /** The line starts with an object, follows a clearing break or belongs to a
+  /** The line starts with an equation, follows a clearing break or belongs to a
    * paragraph with a tab: `soleGapHoldsLine` does not apply. */
   readonly keepsHead?: boolean;
+  /** The line starts with a drawing that a gap did not hold: with
+   * `soleGapHoldsLine` it takes the first gap in reading order. */
+  readonly drawingHead?: boolean;
 }
 
 function effectiveWrapSide(
@@ -1102,8 +1105,9 @@ function soleGapWindow(
   columnXRightPt: number,
   reference: LineFloatReference,
 ): { topY: number; xOffset: number; maxWidth: number } | null {
-  if (gaps?.length !== 1) return null;
-  const { l, r } = gaps[0]!;
+  const gap = gaps?.at(reference.drawingHead && reference.readingDirection === 'rtl' ? -1 : 0);
+  if (!gap || (gaps!.length > 1 && !reference.drawingHead)) return null;
+  const { l, r } = gap;
   // A paragraph may reach out of its column.
   const left = l === columnXLeftPt ? paraXLeft : Math.max(l, paraXLeft);
   const right = r === columnXRightPt ? paraXRight : Math.min(r, paraXRight);

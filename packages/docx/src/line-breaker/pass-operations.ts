@@ -349,7 +349,7 @@ export class LineGapRejection extends Error {
     /** Complete units precede the forced unit: end the fragment before it. */
     readonly stopBefore?: LineBoundary,
     /** The forced unit is an object, which no gap can break. */
-    readonly object?: boolean,
+    readonly object?: 'drawing' | 'math',
   ) {
     super('A narrowed float gap cannot admit the line-head unit');
     this.name = 'LineGapRejection';
@@ -871,7 +871,8 @@ function placeLineWindow(
         squareMinimumStartWidthPt: requiredWidth, probeHeightPt: height,
         paragraphXPt: x, maximumWidthPt: width,
         columnXPt: wrapCtx.columnXPt, columnWidthPt: wrapCtx.columnWidthPt,
-        ...(transaction.objectHead || clear !== undefined || wrapCtx.keepsHead ? { keepsHead: true } : {}),
+        ...(transaction.objectHead === 'math' || clear !== undefined || wrapCtx.keepsHead ? { keepsHead: true }
+          : transaction.objectHead ? { drawingHead: true } : {}),
         ...(admits ? { admitsWindow: admits } : {}),
         ...(hints ? { sweepHints: hints } : {}),
       });
@@ -1094,7 +1095,7 @@ export function performForcedPlacement(
   const lead = committed ? breakerState.currentLine[unitStart] : undefined;
   const unit = breakerState.inHand;
   throw new LineGapRejection(requiredWidth, lead?.src ? { ...lead.src } : undefined,
-    unit !== undefined && ('imagePath' in unit || 'math' in unit));
+    unit === undefined ? undefined : 'imagePath' in unit ? 'drawing' : 'math' in unit ? 'math' : undefined);
 }
 
 /** Lower bound of a queued unit's line-head advance, from placement's measures. */
@@ -1137,7 +1138,7 @@ export function performRejectGap(
     return;
   }
   transaction.stopBefore = null;
-  if (rejection.object) transaction.objectHead = true;
+  if (rejection.object) transaction.objectHead = rejection.object;
   const rejected = transaction.window;
   const numbering = breakerState.isFirst ? operationState.wrapCtx?.numberingFirstLine : undefined;
   if (numbering && transaction.cursor === null) {
