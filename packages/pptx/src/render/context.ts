@@ -201,6 +201,8 @@ export interface RenderLineFaces {
   readonly metrics: PowerPointFaceMetricsCache;
   /** Whether a face draws East Asian letters, by its Canvas font. */
   readonly farEast: Map<string, boolean>;
+  /** Whether an owning family is the authored one, by both names. */
+  readonly authored: Map<string, boolean>;
   /** Whether these faces can judge ownership at all (core sentinelsWork),
    *  once asked. */
   judgeable?: boolean;

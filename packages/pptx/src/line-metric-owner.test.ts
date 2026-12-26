@@ -8,6 +8,10 @@ import type { Paragraph, TextBody } from './types.js';
 // stack the renderer builds, proven with the route sentinels; the Far East
 // class applies only to the face recorded by the DrawingML charset.
 
+vi.mock('@silurus/ooxml-core/internal/font-sources', async (load) => {
+  const actual = await load<typeof import('@silurus/ooxml-core/internal/font-sources')>();
+  return { ...actual, fontFamilyKey: vi.fn(actual.fontFamilyKey) };
+});
 vi.mock('@silurus/ooxml-core', async (load) => ({
   ...await load<typeof import('@silurus/ooxml-core')>(),
   rasterizeMathSvg: async () => ({ source: {} }),
@@ -188,6 +192,29 @@ describe('PowerPoint line metric of the painting face', () => {
     // Each further character costs its own advance at most.
     const few = measurements('ab');
     expect(measurements('abcdefghijklmnopqrstuvwxyz') - few).toBeLessThanOrEqual(24);
+  });
+
+  it('compares the names of a painting face once per render in bodies of natural lines', async () => {
+    const compared = async (bodies: number, natural: boolean, charset?: string) => {
+      const { fontFamilyKey } = await import('@silurus/ooxml-core/internal/font-sources');
+      const calls = vi.mocked(fontFamilyKey).mock.calls;
+      const before = calls.length;
+      const [ctx, rc] = [realm('Latin Face', '__served'), renderContext()];
+      const body = {
+        verticalAnchor: 't', paragraphs: Array.from({ length: 5 }, () => paragraph('Some words of text', 'Latin Face', charset)),
+        defaultFontSize: 24, defaultBold: null, defaultItalic: null,
+        lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none',
+        ...(natural && { compatLnSpc: false }),
+      } as TextBody;
+      for (let i = 0; i < bodies; i += 1) {
+        renderTextBody(ctx, body, 0, 0, 4000, 400, 1 / 12700, null, 0, false, false, '#000000', undefined, rc);
+      }
+      return calls.length - before;
+    };
+    for (const charset of [undefined, '-128']) {
+      const extra = await compared(20, true, charset) - await compared(20, false, undefined);
+      expect(extra).toBeLessThanOrEqual(2);
+    }
   });
 
   it('proves a named face once for all renders while the realm\'s faces are unchanged', () => {

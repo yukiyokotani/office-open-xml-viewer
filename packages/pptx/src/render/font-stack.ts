@@ -285,7 +285,7 @@ const PRINTABLE_ASCII_RE = /^[ -~]+$/u;
  *  asked one stay with their render, as does a generic's box. */
 const lineFacesByRealm = new WeakMap<object, RenderLineFaces>();
 
-export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), farEast: new Map(), size: 0 });
+export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), farEast: new Map(), authored: new Map(), size: 0 });
 
 function renderLineFaces(rc: RenderContext): RenderLineFaces {
   return rc.lineFaces ??= createLineFaces();
@@ -397,6 +397,22 @@ function drawsFarEast(ctx: CanvasFontBoxProbeContext, font: string, faces: Rende
   return draws;
 }
 
+/** Whether `owner` is the face of the authored `family`: the family itself or
+ *  the private one a source serves it under. Asked for every cluster of a body
+ *  of natural lines, so kept with the render, whose sources do not change. */
+function ownsAuthored(owner: string, family: string, rc: RenderContext): boolean {
+  const { authored } = renderLineFaces(rc);
+  const name = normalizeFontFamily(family, rc);
+  const pair = `${name}\0${owner}`;
+  let owns = authored.get(pair);
+  if (owns === undefined) {
+    const key = fontFamilyKey(name);
+    owns = fontFamilyKey(owner) === key || owner === rc.fontSources?.families.get(key);
+    authored.set(pair, owns);
+  }
+  return owns;
+}
+
 /** A one-family Canvas font re-sized to the face-metrics probe size. */
 function atProbeSize(font: string): string {
   return font.replace(/\d*\.?\d+px(?=\s)/u, `${FACE_METRICS_PROBE_PX}px`);
@@ -448,12 +464,8 @@ export function lineMetricFor(
     if (!owner) return undefined;
     // A served or embedded alias identifies the same face. A generic or
     // substitute owns its measured box but has no claim to this charset.
-    let ownerFarEast = farEast && !owner.generic;
-    if (ownerFarEast) {
-      const key = fontFamilyKey(normalizeFontFamily(family, rc));
-      ownerFarEast = (fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key))
-        && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner.font, kept)));
-    }
+    const ownerFarEast = farEast && !owner.generic && ownsAuthored(owner.family, family, rc)
+      && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner.font, kept)));
     return powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
