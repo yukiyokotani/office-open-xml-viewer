@@ -2512,37 +2512,10 @@ fn blend_white(color: &str, opacity: f64) -> String {
 }
 
 /// The colour LibreOffice paints automatic text in over an opaque
-/// `background` (hex rrggbb): white when `Color::IsDark()`, else black
-/// (`SwDrawTextInfo::ApplyAutoColor`, sw/source/core/txtnode/fntcache.cxx).
-/// `IsDark()` (tools/source/generic/color.cxx, LibreOffice 25.2 to 26.8):
-/// the WCAG relative luminance scaled to 255 and truncated, at most 87;
-/// LibreOffice's default shape fill #729fcf instead uses the integer
-/// luminance (76 R + 151 G + 29 B) >> 8, at most 62. Measured identical on
-/// 953 backgrounds. The DOCX automatic colour uses another threshold, so the
-/// reader writes the resolved colour.
+/// `background` (hex rrggbb). The DOCX automatic colour uses another
+/// threshold, so the reader writes the resolved colour.
 pub(super) fn libreoffice_automatic_color(background: &str) -> &'static str {
-    let channel = |at: usize| {
-        background
-            .get(at..at + 2)
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-            .unwrap_or(255)
-    };
-    let (r, g, b) = (channel(0), channel(2), channel(4));
-    let dark = if (r, g, b) == (0x72, 0x9f, 0xcf) {
-        (29 * u32::from(b) + 151 * u32::from(g) + 76 * u32::from(r)) >> 8 <= 62
-    } else {
-        let linear = |c: u8| {
-            let v = f64::from(c) / 255.0;
-            if v < 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        let luminance = linear(r) * 0.2126 + linear(g) * 0.7152 + linear(b) * 0.0722;
-        (luminance * 255.0) as u8 <= 87
-    };
-    if dark {
+    if crate::odf_props::is_dark(background) {
         "ffffff"
     } else {
         "000000"

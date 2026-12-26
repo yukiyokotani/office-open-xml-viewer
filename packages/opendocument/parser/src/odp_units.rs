@@ -79,13 +79,6 @@ pub fn intensity(color: &str, factor: f64) -> String {
     hex(r * factor, g * factor, b * factor)
 }
 
-/// LibreOffice's `Color::IsDark` luminance test, used for automatic font
-/// colours (`style:use-window-font-color`): luminance at or below 62.
-pub fn is_dark(color: &str) -> bool {
-    let (r, g, b) = rgb(color);
-    (b * 29.0 + g * 151.0 + r * 76.0) / 256.0 <= 62.0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,6 +97,5 @@ mod tests {
         assert!((angle_degrees("3.14159265rad").unwrap() - 180.0).abs() < 1e-5);
         assert_eq!(color("#b13dc8").as_deref(), Some("B13DC8"));
         assert_eq!(with_alpha("FF0000", 0.5), "FF000080");
-        assert!(is_dark("000000") && !is_dark("FFFFFF"));
     }
 }

@@ -386,6 +386,19 @@ impl FillDefs {
             .map(|(name, (d, view_box))| (name.as_str(), d.as_str(), *view_box))
     }
 
+    /// The colour behind text on the area of a chain, for its automatic
+    /// colour (`odf_props::text_ground`).
+    pub fn text_ground(&self, chain: &[&Style]) -> Option<String> {
+        crate::odf_props::text_ground(
+            |key| get(chain, &format!("graphic:draw:{key}")),
+            |name| {
+                let def = self.gradients.get(name)?;
+                Some((def.start.clone(), def.end.clone()))
+            },
+            |name| self.hatches.get(name).map(|def| def.color.clone()),
+        )
+    }
+
     /// The fill of a graphic style chain (`graphic:` properties), with its
     /// opacity.
     pub fn resolve(&self, chain: &[&Style]) -> Fill {
