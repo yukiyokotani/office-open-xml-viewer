@@ -747,7 +747,8 @@ export interface ShapeParagraph {
   /** The list marker (ECMA-376 §21.1.2.4), `char` or `autoNum`, from the
    *  paragraph or its level in the body's `a:lstStyle`. `color` is a CSS
    *  colour, as in the runs; `lvl` is `<a:pPr@lvl>`, the level the numbers
-   *  count on, omitted when 0. Omitted (undefined) without a marker. */
+   *  count on, omitted when 0. Without a marker it is omitted (undefined) on
+   *  the first level and `none` with its `lvl` on a deeper one. */
   bullet?: Bullet & { lvl?: number };
   runs: ShapeTextRun[];
 }

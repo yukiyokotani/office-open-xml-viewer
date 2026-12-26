@@ -1184,7 +1184,12 @@ pub(crate) fn parse_tx_body(
                             lvl: (lvl > 0).then_some(lvl),
                         })
                     }
-                    _ => None,
+                    // The level of a paragraph without a marker decides which
+                    // numbers go on after it.
+                    _ => (lvl > 0).then_some(ShapeBullet {
+                        bullet: Bullet::None,
+                        lvl: Some(lvl),
+                    }),
                 };
                 let indent = emu("indent").filter(|v| !picture || *v > 0);
                 let tab_stops: Vec<ShapeTabStop> = element("tabLst")
@@ -1258,7 +1263,9 @@ pub(crate) fn parse_tx_body(
                     // the right; a stated `l` stays left (Excel's PDF).
                     align: align.unwrap_or(if rtl { "r" } else { "l" }).to_owned(),
                     rtl,
-                    mar_l: emu("marL"),
+                    // Excel sets a level that states no margin half an inch
+                    // further in than the one above it (its PDF).
+                    mar_l: emu("marL").or((lvl > 0).then_some(i64::from(lvl) * 457_200)),
                     mar_r: emu("marR"),
                     indent,
                     def_tab_sz: emu("defTabSz"),
@@ -3329,7 +3336,8 @@ mod math_tests {
                <a:p><a:pPr lvl="1"/><a:r><a:t>x</a:t></a:r></a:p>
                <a:p><a:pPr><a:buNone/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>
                <a:p><a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>
-               <a:p><a:pPr><a:buBlip/></a:pPr><a:r><a:t>x</a:t></a:r></a:p></xdr:txBody>"#
+               <a:p><a:pPr><a:buBlip/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>
+               <a:p><a:pPr lvl="2"/><a:r><a:t>x</a:t></a:r></a:p></xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
         let text = parse_tx_body(&doc.root_element(), &[], (Some("Cambria"), None)).unwrap();
@@ -3347,11 +3355,20 @@ mod math_tests {
                 serde_json::Value::Null,
                 serde_json::json!({"type": "autoNum", "numType": "arabicPeriod", "startAt": null, "color": "#00B050", "sizePct": null, "fontFamily": "Cambria"}),
                 serde_json::Value::Null,
+                serde_json::json!({"type": "none", "lvl": 2}),
             ]
         );
         assert_eq!(
             text.paragraphs.iter().map(|p| p.mar_l).collect::<Vec<_>>(),
-            [Some(20), Some(7), Some(40), Some(20), Some(20), Some(20)]
+            [
+                Some(20),
+                Some(7),
+                Some(40),
+                Some(20),
+                Some(20),
+                Some(20),
+                Some(914_400)
+            ]
         );
         let ShapeTextRun::Text { size, bold, .. } = &text.paragraphs[0].runs[0] else {
             panic!("text run");

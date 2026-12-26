@@ -41,14 +41,19 @@ describe('list markers of shape text', () => {
     ]);
   });
 
-  it('takes size, colour and face of the first run, not its weight, unless it states its own', () => {
+  it('takes the look of the first run unless it states its own, a bullet not its weight', () => {
     const look = (bullet: ShapeParagraph['bullet']) => {
       const marker = paint([{ ...H, bullet, runs: [run('ab', { bold: true, italic: true, color: '#C00000', fontFace: 'Arial' })] }])[1];
       return [marker.font.split(',')[0], marker.color];
     };
     expect(look(char())).toEqual([expect.stringMatching(/^10px .*Arial/u), '#C00000']);
     expect(look(char({ sizePct: 150, color: '#00B050' }))).toEqual([expect.stringMatching(/^15px /u), '#00B050']);
-    expect(look(number({ sizePts: 6, fontFamily: 'Georgia' }))).toEqual([expect.stringMatching(/^8px .*Georgia/u), '#C00000']);
+    expect(look(number({ sizePts: 6, fontFamily: 'Georgia' }))).toEqual([expect.stringMatching(/^italic bold 8px .*Georgia/u), '#C00000']);
+  });
+
+  it('moves with a positive indent, the text directly behind it', () => {
+    const calls = paint([{ marL: 20 * PX, indent: 10 * PX, bullet: char(), runs: [run('ab cd')] }], 60);
+    expect(calls.map(({ text, x }) => [text.trim(), x])).toEqual([['ab', 40], ['\u2022', 30], ['cd', 20]]);
   });
 
   it('does not raise the line', () => {
@@ -65,6 +70,10 @@ describe('list markers of shape text', () => {
     expect(labels(item(), { runs: [run('x')] }, item(), { bullet: char(), runs: [run('x')] }, item(),
       item({ numType: 'alphaLcParenR' }), item({ startAt: 5 }), item({ startAt: 5 })))
       .toEqual(['1.', '1.', '\u2022', '1.', 'a)', '5.', '6.']);
+    // A bullet or a plain paragraph of a deeper level does not end the list.
+    expect(labels(item(), item({ lvl: 1 }), { bullet: char({ lvl: 1 }), runs: [run('x')] }, item({ lvl: 1 }), item(),
+      { bullet: { type: 'none', lvl: 1 }, runs: [run('x')] }, item()))
+      .toEqual(['1.', '1.', '\u2022', '1.', '2.', '3.']);
   });
 
   it('stands at the right of a right-to-left paragraph', () => {

@@ -4285,8 +4285,8 @@ export function drawShapeText(
   const listNumbers = new Map<number, number>();
   const listMarkers = new Map<number, string>();
   /** The list marker of a paragraph (§21.1.2.4). It takes the size, colour and
-   * face of the first text run where it states none, but not its weight and
-   * slant, and does not raise the line (Excel's PDF). */
+   * face of the first text run where it states none, a number also its weight
+   * and slant, and does not raise the line (Excel's PDF). */
   const listMarker = (p: import('./types.js').ShapeParagraph): Seg[] => {
     const { bullet } = p;
     const lvl = bullet?.lvl ?? 0;
@@ -4299,12 +4299,20 @@ export function drawShapeText(
       listMarkers.set(lvl, list);
       for (const level of listNumbers.keys()) if (level > lvl) listNumbers.delete(level);
     }
-    const text = drawingMlListLabel(bullet, lvl, hasContent, listNumbers);
+    let text = '';
+    if (bullet?.type === 'autoNum') text = drawingMlListLabel(bullet, lvl, hasContent, listNumbers);
+    else {
+      // Any other paragraph ends the lists of its level and those below it; the
+      // numbers of the levels above go on (Excel's PDF).
+      for (const level of listNumbers.keys()) if (level >= lvl) listNumbers.delete(level);
+      if (bullet?.type === 'char' && hasContent) text = bullet.char;
+    }
     if (!text || (bullet?.type !== 'char' && bullet?.type !== 'autoNum')) return [];
     const first = p.runs.find((run) => run.type === 'text' && run.text !== '') as ShapeTextRunPiece | undefined;
     const size = first && first.size > 0 ? first.size : DEFAULT_FONT_SIZE;
     const run: ShapeTextRunPiece = {
-      type: 'text', text, bold: false, italic: false,
+      type: 'text', text,
+      bold: bullet.type === 'autoNum' && first?.bold === true, italic: bullet.type === 'autoNum' && first?.italic === true,
       size: bullet.sizePts ?? size * (bullet.sizePct ?? 100) / 100,
       color: bullet.color ?? first?.color,
       fontFace: bullet.fontFamily ?? (first?.symbolSource ?? first)?.fontFace,
@@ -4327,7 +4335,9 @@ export function drawShapeText(
     const indentPx = ((p.indent ?? 0) / EMU_PER_PX) * cs;
     const markerSegs = listMarker(p);
     const markerWidth = markerSegs.reduce((w, seg) => w + seg.w, 0);
-    const firstLine = drawingMlFirstLine(marLpx, indentPx, markerSegs.length > 0 ? markerWidth : undefined);
+    // A positive indent moves the marker, and the text follows it (Excel's PDF).
+    const markerIndent = markerSegs.length > 0 ? Math.max(0, indentPx) : 0;
+    const firstLine = drawingMlFirstLine(marLpx + markerIndent, indentPx - markerIndent, markerSegs.length > 0 ? markerWidth : undefined);
     const firstLineIndent = firstLine.text - marLpx;
     const rtl = p.rtl === true;
     const tabStops: DrawingMlTabStop[] = (p.tabStops ?? []).map((tab) => ({

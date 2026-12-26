@@ -40,7 +40,7 @@ const drawing = () => {
       + item(r('Of 6 pt'), `<a:buSzPts val="600"/>${CHAR}`)
       + item(r('Own font'), `<a:buFont typeface="${FONT.latin}"/><a:buChar char="–"/>`)),
     box(1, ROWS.upper, 12, item(r('One'), auto()) + item('', auto()) + item(r('Two'), auto())
-      + item(r('Level 2, a'), auto('alphaLcParenR'), 1) + item(r('Level 2, b'), auto('alphaLcParenR'), 1)
+      + item(r('Level 2, a'), auto('alphaLcParenR'), 1) + item(r('Bullet on level 2'), CHAR, 1)
       + item(r('Three'), auto()) + plain(r('Plain')) + item(r('One again'), auto())),
     box(2, ROWS.upper, 12, item(r('Four'), auto('romanUcPeriod', 4)) + item(r('Five'), auto('romanUcPeriod', 4))
       + item(r('Another scheme'), auto('alphaUcPeriod')) + item(r('Wide number'), auto('arabicPeriod', 30000))),

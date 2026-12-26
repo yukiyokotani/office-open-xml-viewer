@@ -1248,13 +1248,14 @@ pub struct ShapeParagraph {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_after: Option<SpaceLine>,
     /// The list marker (ECMA-376 §21.1.2.4), from the paragraph or its level in
-    /// the body's `a:lstStyle`. Omitted from JSON without one.
+    /// the body's `a:lstStyle`. Without one, `none` on a deeper level and
+    /// omitted from JSON on the first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bullet: Option<ShapeBullet>,
     pub runs: Vec<ShapeTextRun>,
 }
 
-/// A paragraph's `char` or `autoNum` marker and the list level it counts on.
+/// A paragraph's `char`, `autoNum` or absent (`none`) marker and the list level it counts on.
 /// `color` is a CSS colour, as in the runs.
 #[derive(Debug, Serialize, Clone)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
