@@ -74,9 +74,9 @@ function paragraph(text: string, ...drawings: Run[]): BodyElement {
   } as BodyElement;
 }
 
-function tops(header: BodyElement[], compatibilityMode: number, marginTop = 40) {
-  const model: DocxDocumentModel = {
-    body: [paragraph('body')],
+function modelOf(header: BodyElement[], compatibilityMode: number, marginTop: number, texts: readonly string[]): DocxDocumentModel {
+  return {
+    body: texts.map((text) => paragraph(text)),
     section: {
       pageWidth: 400, pageHeight: 300, marginTop, marginRight: 40, marginBottom: 40, marginLeft: 40,
       headerDistance: 10, footerDistance: 10, titlePage: false, evenAndOddHeaders: false,
@@ -86,11 +86,25 @@ function tops(header: BodyElement[], compatibilityMode: number, marginTop = 40) 
     footers: { default: null, first: null, even: null },
     footnotes: [], endnotes: [], fontFamilyClasses: {},
   };
+}
+
+function tops(header: BodyElement[], compatibilityMode: number, marginTop = 40, texts = ['body']) {
+  const model = modelOf(header, compatibilityMode, marginTop, texts);
   const services = createLayoutServices(model, { measureContext: measureContext() });
-  const [page] = layoutDocument(model, services, { currentDateMs: 0 }).pages;
+  const { pages } = layoutDocument(model, services, { currentDateMs: 0 });
+  const page = pages[0];
   const of = (nodes: readonly PaintNode[]) => nodes.flatMap((node) => node.kind === 'paragraph'
     ? node.lines.map((line) => Math.round(line.bounds.yPt)) : []);
   return { header: of(page!.layers.header), body: of(page!.layers.body) };
+}
+
+/** Per page, the left and top edge of each body line. */
+function bodyLines(header: BodyElement[], compatibilityMode: number, texts: string[]) {
+  const model = modelOf(header, compatibilityMode, 40, texts);
+  const services = createLayoutServices(model, { measureContext: measureContext() });
+  return layoutDocument(model, services, { currentDateMs: 0 }).pages.map((page) => page.layers.body.flatMap((node) => (
+    node.kind === 'paragraph' ? node.lines.map((line) => [
+      Math.round(line.placements?.[0]?.bounds?.xPt ?? line.bounds.xPt), Math.round(line.bounds.yPt)]) : [])));
 }
 
 describe('a topAndBottom drawing of a header', () => {
@@ -120,5 +134,22 @@ describe('a topAndBottom drawing of a header', () => {
 
   it('moves the body below it under an exact top margin', () => {
     expect(tops([paragraph('h', logo('paragraph', 60, 0, -10))], 15, -40).body).toEqual([60]);
+  });
+
+  // As in the Word PDFs of the control header-square, in both modes.
+  it.each([14, 15])('wraps each line of the body around a square drawing (mode %i)', (mode) => {
+    const five = ['aa', 'bb', 'cc', 'dd', 'ee'];
+    // From 60 to 85 and up to x 240: two lines above it, three beside it.
+    expect(bodyLines([paragraph('', logo('page', 25, 40, 60, 200, 'square'))], mode, five))
+      .toEqual([[[40, 40], [40, 50], [240, 60], [240, 70], [240, 80]]]);
+    // Over the column: the lines that meet it stand below it.
+    expect(bodyLines([paragraph('', logo('page', 25, 40, 55, 320, 'square'))], mode, five))
+      .toEqual([[[40, 40], [40, 80], [40, 90], [40, 100], [40, 110]]]);
+    expect(bodyLines([paragraph('', logo('page', 25, 40, 55, 320, 'topAndBottom'))], mode, five))
+      .toEqual([[[40, 40], [40, 80], [40, 90], [40, 100], [40, 110]]]);
+  });
+
+  it('leaves out a drawing that covers the body to its end', () => {
+    expect(bodyLines([paragraph('', logo('page', 280, 0, 20, 400, 'square'))], 15, ['aa', 'bb'])).toEqual([[[40, 40], [40, 50]]]);
   });
 });

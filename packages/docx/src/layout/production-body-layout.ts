@@ -30,7 +30,7 @@ import {
   pushFloatRect,
   registerFrameFloat,
 } from '../frame-geometry.js';
-import type { PageStoryTableExclusion } from './header-footer-reserve.js';
+import type { PageStoryDrawingExclusion, PageStoryTableExclusion } from './header-footer-reserve.js';
 import { translateTableLayout } from './retained-geometry-translation.js';
 import { resolveFloatingTableBoxPt } from '../float-table-geometry.js';
 import { xContainer, yContainer, resolveAnchorX, resolveAnchorY } from '../anchor-geometry.js';
@@ -3869,18 +3869,22 @@ const pageStoryTableEntries = new WeakSet<FloatRegistryEntryPt>();
 function registerBodyPageStoryTables(
   context: BodySessionDependencies,
   tables: readonly PageStoryTableExclusion[],
+  drawings: readonly PageStoryDrawingExclusion[] = [],
 ): void {
   const { sessionState } = context;
   const firstParagraphId = sessionState.floatRegistry.nextParagraphId;
   const { headerFooterTextWrapsTables } = context.state.layoutSettings.compat;
-  const entries = tables.map(({ id, bounds, exclusionBounds, overlap }, index): FloatRegistryEntryPt => Object.freeze({
+  const tableEntries = tables.map(({ id, bounds, exclusionBounds, overlap }, index): FloatRegistryEntryPt => Object.freeze({
     kind: 'table', occurrenceId: id, exclusionId: id, paragraphId: firstParagraphId + index,
     bounds, exclusionBounds,
     // WORD_BODY_TABLE_AT_STORY_TABLE: before mode 15 only the body table's
     // own tblOverlap="never" keeps the two apart.
     overlap: headerFooterTextWrapsTables ? overlap : 'overlap',
   }));
-  for (const entry of entries) pageStoryTableEntries.add(entry);
+  for (const entry of tableEntries) pageStoryTableEntries.add(entry);
+  const entries = [...tableEntries, ...drawings.map((drawing, index): FloatRegistryEntryPt => Object.freeze({
+    ...drawing, paragraphId: firstParagraphId + tables.length + index,
+  }))];
   const { coordinateSpace, flowDomainId, entries: baseEntries } = sessionState.floatRegistry;
   commitBodyFlowRegistryDelta(context, {
     floats: {
@@ -4757,7 +4761,7 @@ function openConcreteBodyLayoutSession(
     ): ReturnType<NonNullable<BodyLayoutSession['resetPageAcquisition']>> {
       return resetBodyPageAcquisition(sessionDependencies, next);
     },
-    registerPageStoryTables: (tables) => registerBodyPageStoryTables(sessionDependencies, tables),
+    registerPageStoryTables: (tables, drawings) => registerBodyPageStoryTables(sessionDependencies, tables, drawings),
     capturePageAcquisition: () => captureBodyPageAcquisition(sessionDependencies),
     moveAcquisitionCursor: (next) =>
       setBodyAcquisitionLocation(services, state, sessionState, next),

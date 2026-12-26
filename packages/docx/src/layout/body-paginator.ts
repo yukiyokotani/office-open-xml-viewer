@@ -194,6 +194,7 @@ import {
   DEFAULT_RESERVE_PASS_LIMIT,
   headerStoryBodyReserveExtentPt,
   headerFooterOverflowReservePt,
+  type PageStoryDrawingExclusion,
   type PageStoryTableExclusion,
   reservedBodyInterval,
   selectedHeaderFooterStory,
@@ -1570,6 +1571,8 @@ function* paginateBodyPassSteps(
   const openedReserves = new Map<number, HeaderFooterReserve>();
   // The positioned header and footer tables of each opened page.
   const openedStoryTables = new Map<number, readonly PageStoryTableExclusion[]>();
+  // The wrapped drawings of its header.
+  const openedStoryDrawings = new Map<number, readonly PageStoryDrawingExclusion[]>();
   const reserveForOpening: typeof measureReserveForOpening = (owner, pageIndex, ...rest) => {
     const reserve = measureReserveForOpening(owner, pageIndex, ...rest);
     const attempt = bodiesAtStoryTables.get(input);
@@ -1578,6 +1581,10 @@ function* paginateBodyPassSteps(
       openedStoryTables.set(pageIndex, reserve.tableExclusions);
       if (!attempt) bodiesAtStoryTables.set(input, 'met');
     } else openedStoryTables.delete(pageIndex);
+    if (reserve.drawingExclusions && attempt !== 'ignored') {
+      openedStoryDrawings.set(pageIndex, reserve.drawingExclusions);
+      if (!attempt) bodiesAtStoryTables.set(input, 'met');
+    } else openedStoryDrawings.delete(pageIndex);
     return reserve;
   };
   const initialReserve = reserveForOpening(input.initialSection, 0);
@@ -1679,7 +1686,8 @@ function* paginateBodyPassSteps(
   reserveSession = session;
   const registerPageStoryTables = () => {
     const tables = openedStoryTables.get(state.flow.pageIndex);
-    if (tables) session.registerPageStoryTables?.(tables);
+    const drawings = openedStoryDrawings.get(state.flow.pageIndex);
+    if (tables || drawings) session.registerPageStoryTables?.(tables ?? [], drawings);
   };
   registerPageStoryTables();
   const recoveredFreshReserves = new Map<string, HeaderFooterReserve>();
@@ -6947,23 +6955,33 @@ function layoutBandStory(
   return { story, translation, extentPt: story.advancePt };
 }
 
-/** WORD_HEADER_ANCHOR_WRAP: where the body starts below the drawings of a
- * header that leave no room for text beside them and reach `startPt`, the page
- * position where it starts without them. One that reaches the end of the body
- * moves nothing: the page would hold no text. */
-function bodyStartBelowHeaderDrawings(
-  story: StoryLayout, bandYPt: number, startPt: number, endPt: number, column: FootnoteInlineSpan,
-): number {
-  const bounds = story.blocks.flatMap((block) => (block.kind !== 'paragraph' ? [] : block.anchorFrames ?? [])
-    .flatMap((frame) => {
-      if (frame.status !== 'resolved' || frame.geometry.wrap.kind === 'none' || !frame.geometry.wrapBounds) return [];
-      const { xPt, yPt, widthPt, heightPt } = frame.geometry.wrapBounds;
-      const least = frame.geometry.wrap.kind === 'topAndBottom' ? column.widthPt : WORD_SQUARE_WRAP_LEAST_GAP_PT;
-      if (xPt - column.xPt >= least || column.xPt + column.widthPt - xPt - widthPt >= least) return [];
-      const topPt = yPt + (anchorAxisOwnership(frame, 'vertical') === 'page' ? 0 : bandYPt);
-      return [{ topPt, bottomPt: topPt + heightPt }];
-    })).sort((a, b) => a.topPt - b.topPt);
-  return bounds.reduce((atPt, { topPt, bottomPt }) => (topPt <= atPt && bottomPt < endPt ? Math.max(atPt, bottomPt) : atPt), startPt);
+/** WORD_HEADER_ANCHOR_WRAP: the wrapped drawings of a header that reach the
+ * body, `interval` of the page. Those that leave no text beside them from the
+ * start of the body to its end are left out: no page could hold a line. */
+function headerDrawingExclusions(
+  story: StoryLayout, bandYPt: number, interval: Readonly<{ blockStartPt: number; blockEndPt: number }>, column: FootnoteInlineSpan,
+): readonly PageStoryDrawingExclusion[] {
+  const exclusions = story.blocks.flatMap((block) => (block.kind !== 'paragraph' ? [] : block.anchorFrames ?? [])
+    .flatMap((frame): PageStoryDrawingExclusion[] => {
+      if (frame.status !== 'resolved') return [];
+      const { wrap, wrap: { kind }, wrapBounds, objectFrame } = frame.geometry;
+      if (kind === 'none' || !wrapBounds) return [];
+      const yPt = anchorAxisOwnership(frame, 'vertical') === 'page' ? 0 : bandYPt;
+      const exclusionBounds = { ...wrapBounds, yPt: wrapBounds.yPt + yPt };
+      return exclusionBounds.yPt < interval.blockEndPt && exclusionBounds.yPt + exclusionBounds.heightPt > interval.blockStartPt ? [{
+        kind: 'shape', occurrenceId: frame.occurrenceId, exclusionId: frame.occurrenceId,
+        bounds: { ...objectFrame, yPt: objectFrame.yPt + yPt }, exclusionBounds,
+        wrap: kind, wrapSide: wrap.side ?? 'bothSides',
+        ...(wrap.polygon ? { wrapPolygon: wrap.polygon.points.map((point) => ({ ...point, yPt: point.yPt + yPt })) } : {}),
+      }] : [];
+    }));
+  const wide = exclusions.filter(({ wrap, exclusionBounds: { xPt, widthPt } }) => {
+    const least = wrap === 'topAndBottom' ? column.widthPt : WORD_SQUARE_WRAP_LEAST_GAP_PT;
+    return xPt - column.xPt < least && column.xPt + column.widthPt - xPt - widthPt < least;
+  }).sort((a, b) => a.exclusionBounds.yPt - b.exclusionBounds.yPt);
+  const coveredPt = wide.reduce((atPt, { exclusionBounds: { yPt, heightPt } }) => (
+    yPt <= atPt ? Math.max(atPt, yPt + heightPt) : atPt), interval.blockStartPt);
+  return coveredPt < interval.blockEndPt ? exclusions : exclusions.filter((exclusion) => !wide.includes(exclusion));
 }
 
 function solveBandStory(
@@ -7295,14 +7313,11 @@ function measurePageHeaderFooterReserve(
       section.geometry.footerDistance,
     ),
   };
-  if (header.story) {
-    const startPt = Math.abs(section.geometry.marginTop) + reserve.top;
-    reserve.top += bodyStartBelowHeaderDrawings(header.story, header.bandYPt, startPt,
-      section.geometry.pageHeight - Math.abs(section.geometry.marginBottom) - reserve.bottom,
-      { xPt: Math.abs(section.geometry.marginLeft), widthPt: inlineExtentPt }) - startPt;
-  }
-  // Only a table that reaches the body interval costs the body another pass.
+  // Only a table or drawing that reaches the body interval costs the body
+  // another pass.
   const interval = reservedBodyInterval(section.geometry, reserve);
+  const drawingExclusions = header.story ? headerDrawingExclusions(header.story, header.bandYPt, interval,
+    { xPt: Math.abs(section.geometry.marginLeft), widthPt: inlineExtentPt }) : [];
   const tableExclusions = [...header.tables, ...footer.tables].filter(({ exclusionBounds }) => (
     exclusionBounds.yPt < interval.blockEndPt
     && exclusionBounds.yPt + exclusionBounds.heightPt > interval.blockStartPt
@@ -7329,6 +7344,7 @@ function measurePageHeaderFooterReserve(
     bottom: reserve.bottom + (noteLift === 'apply' ? interval.blockEndPt - endPt : 0),
     ...(endPt < interval.blockEndPt ? { noteLift: { extentPt: interval.blockEndPt - endPt, applied: noteLift === 'apply' } } : {}),
     ...(tableExclusions.length === 0 ? {} : { tableExclusions: Object.freeze(tableExclusions) }),
+    ...(drawingExclusions.length === 0 ? {} : { drawingExclusions: Object.freeze(drawingExclusions) }),
   });
 }
 
