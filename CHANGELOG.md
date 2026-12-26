@@ -13,7 +13,9 @@ and memory under Performance were measured at d928c2f3e (#3004) against v0.91.2,
 the time of 400 equations at 8eae2727a, before #3067 and #3072.
 The sizes under "Download size" must be checked again at the final commit.
 Entries written before the merge, from the PR texts: #3059, #3061, #3068,
-#3073, #3075, #3080 to #3082 and #3100.
+#3073, #3075, #3080 to #3082, #3085, #3091, #3093, #3095, #3098, #3100, #3102,
+#3104, #3106, #3108 to #3112, #3114 and #3116. #3080 and #3102 were still being
+corrected when their entries were written.
 Each of the PRs with entries has bullets of its own, with no other number in
 them. If one drops out, delete the bullets with its number, and its paragraph
 in the announcement. #3068 is also described in
@@ -224,6 +226,11 @@ change; read the next section before upgrading.
 - **Vertical text in shapes:** Excel shapes render `vert`, `vert270`, `eaVert`
   and `mongolianVert` text, and PowerPoint renders `mongolianVert` (#2532,
   #2535, #2536, #2539).
+- **Lists in Excel shapes:** text in shapes shows its bullets and numbers with
+  their colour, size and font, on all levels. Margins, alignment and text
+  defaults also come from the list styles of the shape. Pictures as bullets are
+  not drawn. In the model, a paragraph has the new optional field
+  `ShapeParagraph.bullet` (#3109).
 - **Excel conditional-format formulas:** many more are evaluated from the
   cached cell values: lookup functions such as MATCH, INDEX and VLOOKUP;
   SUMPRODUCT, RANK, PERCENTILE, COUNTIFS, SUMIFS and related functions; date
@@ -413,6 +420,9 @@ change; read the next section before upgrading.
   wider than its space, for example with a wide picture, starts at the edge of
   the text and runs out at its end only, as in Word. It used to run out at both
   sides or at the start. Right-to-left lines are unchanged (#3097).
+- **Distributed lines of one character:** below compatibility mode 15, a
+  distributed line that holds one character is centred. The character used to
+  stand at the start of the line (#3098).
 - **Spaces between scripts:** the automatic gap between East Asian and Latin
   text takes its width from the character before it (#2873, #2916). With
   `w:balanceSingleByteDoubleByteWidth`, a single space beside East Asian text
@@ -445,12 +455,22 @@ change; read the next section before upgrading.
 - **Character grid in headers and footers:** the character grid of a section no
   longer changes the spacing of its headers and footers, as in Word.
   Right-aligned lines there stand at the margin again (#3069).
+- **Line ends on a document grid:** one closing mark can hang past the end of a
+  line, but no longer a pair such as `。）`. Spaces after a full line stay on
+  that line instead of starting a new one. They are underlined, struck through
+  or shaded only where the document asks for underlined trailing spaces
+  (#3093).
 - **Tabs, borders and decoration:** tabs whose stop lies at or past the end of
   the line are placed as in Word (#2887). Paragraph borders and fills end where
   Word ends them, and the space between two paragraphs of one box is painted
   (#2823, #2867). Backgrounds, strikes, thick underlines, raised text and
   change bars are corrected (#2689, #2710). Text of automatic colour turns
   white only on darker cell and paragraph shading than before (#3032).
+- **Tabs beside pictures and text boxes:** in compatibility mode 15, a tab in
+  the gap beside a floating object moves on together with the word after it
+  when the gap cannot hold both. The text used to be squeezed into the
+  following lines, which pushed the page down. In all modes, an anchored object
+  before a tab no longer moves the tab to a line of its own (#3116).
 - **Page ends:** the last line of a page or column is kept when only its extra
   line spacing or the free space of its grid cell does not fit, on pages
   without footnotes, also above a tall footer and in vertical sections (#2656,
@@ -490,6 +510,11 @@ change; read the next section before upgrading.
   paragraph that ends a section and holds only floating drawings takes no line
   before a continuous section. The next section starts in its place, as in
   Word, so a document can have fewer pages (#3081).
+- **Empty paragraphs between sections:** an empty paragraph that is all its
+  section shows keeps its line before a continuous section. In compatibility
+  mode 15, so does an empty paragraph that ends a section below a table. The
+  text after it used to stand one line too high, so a document can have one
+  page more (#3102).
 - **Tables across pages:** rows, header rows, merged cells and nested tables
   are split, moved, kept whole or cut according to the compatibility mode, and
   no longer fail to lay out (#2500, #2504, #2605, #2608, #2614, #2615, #2640,
@@ -510,6 +535,9 @@ change; read the next section before upgrading.
   used to move to the next page as a whole. In compatibility mode 15, "Allow
   row to break across pages" has no effect in a floating table, as in Word
   (#3084).
+- **Floating tables that move to the next page:** a floating table of which no
+  row fits on the page keeps its distance from its paragraph on the next page.
+  It used to start at the top of the text there (#3085).
 - **Table widths and cells:** grid columns without a width take the width the
   table leaves (#2559), a table wider than the text keeps its width (#2863),
   and AutoFit columns measure tabs, indents, lists and marks beside words
@@ -594,10 +622,15 @@ change; read the next section before upgrading.
   boxes with `wrap="none"` are as wide as their text. Text in other shapes uses
   the text rectangle of the shape, and a vertical flip of the shape turns its
   text (#3024).
+- **Line height with ruby:** only the line that holds the ruby text is raised.
+  All lines of the paragraph used to be as high as the tallest one (#3104).
 - **Lowered drop caps:** the text beside a drop cap that is lowered or raised
   starts where it would without the drop cap. The lowering used to push the
   paragraph and everything after it down, so page breaks after such a drop cap
   can move (#3090).
+- **Drop caps in the margin:** a drop cap in the margin stands beside the text.
+  In files saved by Word, which place it relative to the page, it used to be
+  drawn off the page (#3108).
 - **Right-to-left text:** the digits and symbols of `w:rtl` runs are ordered as
   in Word (#2866), a space at the end of a line stands where Word puts it
   (#2939), and `w:rtl` and `w:cs` runs take their size from `w:szCs` (#2860).
@@ -734,6 +767,14 @@ change; read the next section before upgrading.
 - **PowerPoint text wider than its box:** in a right-aligned paragraph, a
   character that is wider than its text box, where the box wraps its text,
   starts at the left edge of the box and no longer outside it (#3062).
+- **PowerPoint text columns:** each column is filled to the foot of the text
+  box before the next one starts. The lines used to be divided evenly over the
+  columns. If the text does not fit, the columns grow by as little as holds it
+  (#3091).
+- **PowerPoint lines with symbols:** a character of a symbol font, such as the
+  arrow that PowerPoint writes for `-->`, counts for the height of its line
+  with the size of that font. In a box that grows with its text, such a
+  character used to move all lines up (#3095).
 - **PowerPoint placeholders:** a property that the layout placeholder of a slide
   placeholder does not state, such as the vertical anchor, bold or the
   alignment, comes from the master. It used to come from the first layout
@@ -836,6 +877,10 @@ change; read the next section before upgrading.
   missing, and no longer with a string (#3064).
 - **Memory of `PptxScrollViewer`:** a closed viewer releases its slides and
   their canvases. The loading animation used to keep them in memory (#3073).
+- **Letter spacing in Node:** slides rendered with skia-canvas measure text
+  with letter spacing as a browser does. The text used to be laid out too wide,
+  so centred, right-aligned and justified text moved and lines could break
+  early (#3112).
 - **Safari and Firefox:** in Safari and other WebKit browsers, shadows, glows
   and soft edges are blurred; they were painted sharp. A reflection stays sharp
   there. Strikes in Word documents were a thick bar down to the baseline in
@@ -885,6 +930,10 @@ change; read the next section before upgrading.
   series if the file sets `c:autoTitleDeleted` to 0. A pie chart shows the name
   of its first series in both cases. The words "Chart Title" are always
   English, because the file does not record a language (#3018).
+- **Places of titles:** a chart title or axis title that was moved by hand
+  stands where Office puts it. It used to be 3 pt too far left and slightly too
+  high. The lines of a wrapped title are centred without the space at the line
+  break (#3114).
 - **Data labels:** the order and separators of their parts, moved labels,
   percentage formats and scaling commas follow Office (#2758, #2765, #2837,
   #2890). Optional digits of a number format are no longer filled with zeros in
@@ -908,6 +957,9 @@ change; read the next section before upgrading.
 - **Waterfall labels:** data labels outside the bars of a waterfall chart stand
   closer to their bars, at the text inset that the file gives, as in Excel
   (#3078).
+- **Waterfall labels at the edge of the plot:** a label without enough room
+  beyond its bar stays inside the plot. It used to be drawn across the axis and
+  over the category names (#3110).
 - **Text boxes in charts:** italic text is drawn in italics, and lines wrap as
   in shapes (#3012).
 - **Lines, ticks and error bars:** gradient and pattern lines on axes and
@@ -1027,6 +1079,16 @@ change; read the next section before upgrading.
   labels show their legend key where the file asks for it, and in charts of
   bars only, a bar that is cut off by the end of the axis keeps its label
   (#3087).
+- **ODF chart parts:** scatter and bubble series on the secondary value axis,
+  3-D line charts, the range lines and bars of stock charts and the lines
+  between stacked bars are drawn. The legend of a bubble chart with one series
+  names the series. Short Japanese eras in cell dates show their letter, such
+  as M32 (#3111).
+- **OpenDocument shapes and second axes:** in ODT files, shapes that
+  LibreOffice wrote for a Word file have their full size, and their text stands
+  in the text area of the shape. In ODS files, ellipses and arcs from Excel are
+  drawn. In charts of ODP and ODS files, horizontal bars on two value axes have
+  a scale for each, and a line over columns has its own category axis (#3106).
 - **ODS cells:** text runs over the empty cells beside it unless the style of
   the cell asks for wrapping. LibreOffice writes wrapping into the default cell
   style of every file and does not apply it. Fills, borders and alignments of
