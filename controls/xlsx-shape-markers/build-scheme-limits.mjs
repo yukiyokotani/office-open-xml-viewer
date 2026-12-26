@@ -18,3 +18,10 @@ const slides = ['ja-JP', 'zh-CN', 'zh-TW', 'ko-KR'].map((lang) => [
   'ea1ChsPeriod', 'ea1ChtPeriod', 'ea1JpnKorPeriod', 'ea1JpnChsDbPeriod', 'circleNumDbPlain', 'circleNumWdWhitePlain', 'arabicDbPeriod', 'alphaLcPeriod',
 ].map((scheme, i) => box(scheme, [1, 9, 10, 11, 20, 21, 100, 101], lang, i)));
 writeFileSync(new URL('p3-scheme-limits.pptx', import.meta.url), zipStored(pptxPackage(limits, { slides })));
+
+// p4: PowerPoint wrote 779 (19 rounds of the 41 Thai letters) with 20 letters, not 19. The last numbers of the rounds.
+const rounds = (size) => [size - 1, size, size + 1, 2 * size - 1, 2 * size, 2 * size + 1, 3 * size, 4 * size, 10 * size];
+const ROUNDS = [['thaiAlphaPeriod', 41], ['thaiAlphaParenR', 41], ['thaiAlphaParenBoth', 41], ['hindiAlphaPeriod', 16], ['hindiAlpha1Period', 34],
+  ['alphaUcPeriod', 26], ['arabic1Minus', 28], ['hebrew2Minus', 22]];
+writeFileSync(new URL('p4-scheme-rounds.pptx', import.meta.url),
+  zipStored(pptxPackage(ROUNDS.map(([scheme, size], i) => box(scheme, [...rounds(size), 738, 779].filter((v, k) => k < 9 || size === 41), 'en-GB', i)))));
