@@ -168,7 +168,7 @@ export interface PptxTextRunInfo {
  *  `w` along it whatever their widths. Only the overlays read it. */
 export type InternalTextRunInfo = PptxTextRunInfo & Readonly<{ __upright?: true }>;
 
-export type TextRunCallback = (run: InternalTextRunInfo) => void;
+export type TextRunCallback = (run: PptxTextRunInfo) => void;
 
 /**
  * Convert EMU to canvas pixels.
