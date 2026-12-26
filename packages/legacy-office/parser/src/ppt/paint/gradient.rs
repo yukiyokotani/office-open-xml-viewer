@@ -35,10 +35,11 @@ impl Paint {
         };
         let mut projection = shade.projection;
         let mut alphas = shade.alphas;
-        // PowerPoint 16 has no hard edge in a linear binary shade: of the
-        // colours at one position it draws the first, and shades on to the
-        // next position. Its concentric shades keep the edge (its PDFs of
-        // shapes and backgrounds saved from hard-edged DrawingML).
+        // PowerPoint 16 for Windows has no hard edge in a linear binary shade:
+        // of the colours at one position it draws the first, and shades on to
+        // the next position. Its concentric shades keep the edge (its PDFs of
+        // shapes and backgrounds saved from hard-edged DrawingML). PowerPoint
+        // for Mac draws the edges: its PDF of the same file differs here.
         if shade.path.is_none() {
             let mut index = 1;
             while index < projection.stops.len() {
