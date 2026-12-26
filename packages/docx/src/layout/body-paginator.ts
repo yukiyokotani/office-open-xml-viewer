@@ -6106,7 +6106,9 @@ function* paginateBodyPassSteps(
         // row below them.
         void WORD_FOOTNOTED_LINE_KEPT;
         const footnotedLineKept = (table: typeof acquired) => {
-          if (!compat.wordFootnotePageEnds || candidateUprightEnd || noteController || notes.band
+          // The rows of a positioned table lie outside the text: they leave its
+          // notes no room that this could give away.
+          if (!compat.wordFootnotePageEnds || candidateUprightEnd || flowChargePt(table) <= 0 || noteController || notes.band
             || services.allowFootnoteContinuation !== true) return null;
           const { heightPt: bandPt, widthPt } = location.availableBounds;
           const { lines, count } = linesWithWholeNotes(table, []);
@@ -6119,7 +6121,8 @@ function* paginateBodyPassSteps(
             const below = table.layout.rows[own + 1];
             const endsPt = own < 0 ? [line.belowPt] : [line.belowPt, rowEndPt(table.layout.rows[own]!),
               ...(below ? [below.flowBounds.yPt - topPt + firstLineExtentPt(below), rowEndPt(below)] : [])];
-            for (let at = 0; at < endsPt.length; at += 1) {
+            // An upright cell has no lines that a cut could divide between pages.
+            for (let at = own >= 0 && line.besideUprightCell ? 1 : 0; at < endsPt.length; at += 1) {
               const endPt = endsPt[at]!;
               if (endPt > bandPt) return null;
               const held = requestAt(Math.min(bandPt, endPt + endRulesPt(table)));
@@ -6168,15 +6171,17 @@ function* paginateBodyPassSteps(
           // WORD_FOOTNOTED_LINE_KEPT: the lines above the reference stay. Before
           // mode 15 the rule below a cut row has no room beside the last of
           // them where the page has room for the line of the reference.
-          if (next && compat.wordFootnotePageEnds && (whole > 0 || state.flow.pageHasContent)) {
-            const keepsAll = compat.rowStaysAboveFootnoteStart || next.abovePt <= next.aboveRowPt + 1e-6
+          if (next && compat.wordFootnotePageEnds && flowChargePt(table) > 0 && (whole > 0 || state.flow.pageHasContent)) {
+            const topPt = next.besideUprightCell ? next.aboveRowPt : next.abovePt;
+            const keepsAll = compat.rowStaysAboveFootnoteStart || topPt <= next.aboveRowPt + 1e-6
               || next.belowPt > (whole > 0 ? extentPt : bandPt);
-            const abovePt = Math.min(bandPt, next.abovePt + (keepsAll ? 1 : -1) * endRulesPt(table));
+            const abovePt = Math.min(whole > 0 ? extentPt : bandPt, topPt + (keepsAll ? 1 : -1) * endRulesPt(table));
             // A row that no page holds is cut in what its whole note leaves.
             return keepsAll && whole === 0 && next.belowPt > extentPt ? Math.max(extentPt, abovePt) : abovePt;
           }
-          if (whole > 0 && next) return next.belowPt <= extentPt || lines[count - 1]!.belowPt > extentPt
-            ? Math.min(bandPt, next.abovePt) : extentPt;
+          const after = lines[count];
+          if (after) return after.belowPt <= extentPt || lines[count - 1]!.belowPt > extentPt
+            ? Math.min(bandPt, after.abovePt) : extentPt;
           // The rows above the only reference stay on a page that its note does not fit.
           return first.belowPt > extentPt && (state.flow.pageHasContent || !atStoryNarrowedPageStart)
             ? Math.max(extentPt, Math.min(bandPt, first.aboveRowPt)) : extentPt;

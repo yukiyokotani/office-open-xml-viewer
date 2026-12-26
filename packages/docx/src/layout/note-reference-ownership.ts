@@ -417,6 +417,8 @@ interface FootnoteReferenceLineExtent {
   readonly aboveRowPt: number;
   readonly abovePt: number;
   readonly belowPt: number;
+  /** The row has a rotated cell with text, which a cut there would not divide. */
+  readonly besideUprightCell: boolean;
 }
 
 /** Where the lines that refer to footnotes stand in a table fragment, from its
@@ -427,10 +429,11 @@ export function footnoteReferenceLineExtents(
   table: TableLayout,
 ): FootnoteReferenceLineExtent[] {
   const extents: FootnoteReferenceLineExtent[] = [];
-  const visit = (current: TableLayout, topPt: number, marginsPt: number, outerRowPt?: number) => {
+  const visit = (current: TableLayout, topPt: number, marginsPt: number, outerRowPt?: number, outerUpright = false) => {
     if (!refersToFootnote(current)) return;
-    for (const cell of current.rows.flatMap((row) => 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells)) {
+    for (const row of current.rows) for (const cell of 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells) {
       if (cell.verticalText) continue;
+      const besideUprightCell = outerUpright || row.cells.some((other) => other.verticalText && other.blocks.length > 0);
       const cellTopPt = topPt + cell.flowBounds.yPt;
       const bottomPt = marginsPt + Math.max(0, cell.flowBounds.yPt + cell.flowBounds.heightPt
         - (cell.contentBounds.yPt + cell.contentBounds.heightPt));
@@ -438,7 +441,7 @@ export function footnoteReferenceLineExtents(
       for (const { layout, offsetPt } of cell.blocks) {
         const dyPt = cellTopPt + offsetPt;
         if (layout.kind === 'table') {
-          visit(layout, dyPt, bottomPt, aboveRowPt);
+          visit(layout, dyPt, bottomPt, aboveRowPt, besideUprightCell);
           continue;
         }
         layout.lines.forEach((line, index) => {
@@ -452,6 +455,7 @@ export function footnoteReferenceLineExtents(
             // `offsetPt` is below the space before the paragraph.
             belowPt: (index === layout.lines.length - 1 ? dyPt + layout.advancePt - layout.spacing.beforePt
               : lineTopPt + line.advancePt) + bottomPt,
+            besideUprightCell,
           }));
         });
       }
