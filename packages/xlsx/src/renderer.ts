@@ -28,7 +28,7 @@ import { blipEffectsMayExtendCoverage, blipPixelEffectsKey, imageEffectFrame, st
 import { usesPathShade, trackPaintPath, currentStrokeBounds, chartImageFillStoreLookup, paintOptionalImagePlaceholder, pathFillModeOverlay, withDrawingMLShapeTransform, buildPresetGeometryFillPath } from '@silurus/ooxml-core';
 import {
   resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape,
-  createAuxCanvas, PT_TO_PX, EMU_PER_INCH, EMU_PER_PX, mathToMathML, rasterizeMathSvg, drawMathRaster,
+  createAuxCanvas, MATH_LEADING_EM, PT_TO_PX, EMU_PER_INCH, EMU_PER_PX, mathToMathML, rasterizeMathSvg, drawMathRaster,
   cachedTintedMathRaster, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexRgb,
   hexToRgba, drawEaVertRun, eaVertRunAdvance,
   applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent,
@@ -4130,6 +4130,21 @@ export function drawShapeText(
     return a > 0 ? a : px * 0.85;
   };
 
+  // Offset from a 'middle' paint position to that run's alphabetic baseline.
+  const middleToAlphabetic = (seg: { font: string; text: string }): number => {
+    const prevFont = ctx.font;
+    const prevBaseline = ctx.textBaseline;
+    ctx.font = seg.font;
+    ctx.textBaseline = 'alphabetic';
+    const alphabetic = ctx.measureText(seg.text).actualBoundingBoxAscent;
+    ctx.textBaseline = 'middle';
+    const middle = ctx.measureText(seg.text).actualBoundingBoxAscent;
+    ctx.font = prevFont;
+    ctx.textBaseline = prevBaseline;
+    const offset = alphabetic - middle;
+    return Number.isFinite(offset) ? offset : 0;
+  };
+
   // Wrap each paragraph into lines (segments preserve run order).
   const wrap = txt.wrap !== 'none';
   const lines: Line[] = [];
@@ -4179,7 +4194,6 @@ export function drawShapeText(
     const lineRatios = (style: ShapeStyle, text: string): ShapeRunLineRatios | undefined =>
       textLineRatios(style.source, style.font, text);
     const input: DrawingMlInputRun<ShapeStyle>[] = [];
-    let lastTextPt = 0;
     // The fallback stack follows the scripts of the text a run paints
     // (fontStackFor). UAX #29 puts the extenders that open a run (combining
     // marks, variation selectors, joiners: GB9-GB9b, GB11) into the previous
@@ -4247,7 +4261,8 @@ export function drawShapeText(
       if (run.type === 'math') {
         const render = mathRenders.get(run.nodes);
         if (!render) return;
-        const pxSize = (run.fontSize ?? (lastTextPt || DEFAULT_FONT_SIZE)) * PT_TO_PX * cs;
+        if ((run as { __continues?: boolean }).__continues && input.at(-1)?.type === 'object') input.push({ type: 'break' });
+        const pxSize = (run.fontSize ?? DEFAULT_FONT_SIZE) * PT_TO_PX * cs;
         const ascent = render.ascentEm * pxSize;
         const descent = render.descentEm * pxSize;
         const style: ShapeStyle = {
@@ -4255,10 +4270,9 @@ export function drawShapeText(
           render, ascent, descent, display: run.display === true,
           jc: (run as { __jc?: string }).__jc,
         };
-        input.push({ type: 'object', width: render.widthEm * pxSize, style, payload: style, display: run.display });
+        input.push({ type: 'object', width: render.widthEm * pxSize, style, payload: style });
         return;
       }
-      lastTextPt = run.size > 0 ? run.size : DEFAULT_FONT_SIZE;
       const piece = (text: string, family: string): void => {
         const { font, px } = textFont(run, 1, family);
         input.push({ type: 'text', text,
@@ -4269,6 +4283,9 @@ export function drawShapeText(
       if (lead > 0) piece(run.text.slice(0, lead), restFamily(leadBase[index], run));
       if (lead < run.text.length || run.text === '') piece(run.text.slice(lead), restFamily(index, run));
     });
+    // A break after a display equation ends its line and opens no empty one.
+    const beforeLast = input.at(-2);
+    if (input.at(-1)?.type === 'break' && beforeLast?.type === 'object' && beforeLast.style.display) input.pop();
     const broken = breakDrawingMlText(input, {
       maxWidth: wrap ? paraW : Infinity,
       firstLineIndent,
@@ -4292,25 +4309,6 @@ export function drawShapeText(
       defaultTabSize: (p.defTabSz ?? EMU_PER_INCH) / EMU_PER_PX * cs,
       tabStartPen: (index) => marLpx + (index === 0 ? firstLineIndent : 0),
     });
-    // A display equation always closes the pending line first. When nothing
-    // is pending (paragraph start, after <a:br>, a line feed or another display
-    // equation) that closed line is empty but still reserves one line height.
-    // An empty run is already a (blank) line of its own in the break phase.
-    const blankBeforeDisplay: boolean[] = [];
-    let pending = false;
-    for (const item of input) {
-      if (item.type === 'break') { pending = false; continue; }
-      if (item.type === 'object') {
-        if (item.display) { blankBeforeDisplay.push(!pending); pending = false; } else pending = true;
-        continue;
-      }
-      if (item.text === '') { pending = true; continue; }
-      item.text.split('\n').forEach((piece, s) => {
-        if (s > 0) pending = false;
-        if (piece.replace(/\r/gu, '') !== '') pending = true;
-      });
-    }
-    let displayIndex = 0;
     // Empty lines take the nearest preceding text run's size and face.
     const runIndexOf = new Map<ShapeStyle, number>();
     input.forEach((item, idx) => { if (item.type === 'text') runIndexOf.set(item.style, idx); });
@@ -4320,9 +4318,10 @@ export function drawShapeText(
       const idx = runIndexOf.get(style) ?? -1;
       if (idx >= fallbackIndex) { fallback = style; fallbackIndex = idx; }
     };
+    const fallbackFont = (pxSize: number): string => `${pxSize}px ${contextScoped(ctx,
+      fontStackFor(fallback?.face, undefined, '', contextSubstitutions(ctx), contextRegularAlias(ctx, fallback?.face)))}`;
     const emptyLineBox = (): { height: number; ascent: number } => {
       const pxSize = fallback?.pxSize ?? DEFAULT_FONT_SIZE * PT_TO_PX * cs;
-      const face = fallback?.face;
       const ratios = fallback ? lineRatios(fallback, ' ') : undefined;
       if (ratios) {
         return {
@@ -4330,11 +4329,7 @@ export function drawShapeText(
           ascent: pxSize * ratios.ascentRatio,
         };
       }
-      return {
-        height: pxSize * 1.2,
-        ascent: measuredAscent(`${pxSize}px ${contextScoped(ctx, fontStackFor(face, undefined, '',
-          contextSubstitutions(ctx), contextRegularAlias(ctx, face)))}`, pxSize),
-      };
+      return { height: pxSize * 1.2, ascent: measuredAscent(fallbackFont(pxSize), pxSize) };
     };
     const reduction = txt.autoFit === 'norm' ? txt.lnSpcReduction ?? 0 : 0;
     const spaceLine = excelShapeSpacing(p.spaceLine);
@@ -4348,15 +4343,26 @@ export function drawShapeText(
       return { height: box.ascent + box.descent, ascent: box.ascent };
     };
     const firstLineIndex = lines.length;
+    const equationGroup: Line[] = [];
+    let displayFirst = false;
     for (const [index, brokenLine] of broken.entries()) {
       const segs: Seg[] = [];
       let naturalHeight = 0;
       let ascent = 0;
       let metricAscent = 0;
       let metricDescent = 0;
-      let hasMath = false;
-      let displayMath = false;
-      let equationInset = marLpx;
+      // The line box of a line with an equation. Its text stands where the
+      // ordinary line box seats it, and the equation claims the text line of
+      // its size and the leading Office keeps above it (Excel's PDF).
+      let mathAscent = 0;
+      let mathDescent = 0;
+      const addText = (font: string, pxSize: number): void => {
+        const textAscent = pxSize * 0.6 + middleToAlphabetic({ font, text: 'M' });
+        mathAscent = Math.max(mathAscent, textAscent);
+        mathDescent = Math.max(mathDescent, pxSize * 1.2 - textAscent);
+      };
+      let display: ShapeStyle | undefined;
+      const hasMath = brokenLine.segments.some((part) => part.type === 'object');
       // A stretch without a metric box puts this line on the ordinary model.
       let ordinaryLine = false;
       const addMetric = (style: ShapeStyle, text: string): void => {
@@ -4373,24 +4379,19 @@ export function drawShapeText(
         if (part.type === 'object') {
           const style = part.style;
           if (!style.render) continue;
-          const mathAscent = style.ascent ?? 0;
-          const mathDescent = style.descent ?? 0;
-          segs.push({ kind: 'math', render: style.render, color: style.color,
-            w: part.width, ascent: mathAscent, descent: mathDescent });
-          naturalHeight = Math.max(naturalHeight, mathAscent + mathDescent);
-          ascent = Math.max(ascent, mathAscent);
-          hasMath = true;
-          if (style.display) {
-            displayMath = true;
-            equationInset = drawingMlEquationX(style.jc, innerW, marLpx, part.width);
-          }
+          const equation = { ascent: style.ascent ?? 0, descent: style.descent ?? 0 };
+          segs.push({ kind: 'math', render: style.render, color: style.color, w: part.width, ...equation });
+          addText(fallbackFont(style.pxSize), style.pxSize);
+          mathAscent = Math.max(mathAscent, equation.ascent + style.pxSize * MATH_LEADING_EM);
+          mathDescent = Math.max(mathDescent, equation.descent);
+          if (style.display) display ??= style;
           continue;
         }
         const style = part.style;
         segs.push({ kind: 'text', text: part.text, font: style.font,
           color: style.color, w: part.width });
         naturalHeight = Math.max(naturalHeight, style.pxSize * 1.2);
-        ascent = Math.max(ascent, measuredAscent(style.font, style.pxSize));
+        if (hasMath) addText(style.font, style.pxSize);
         // Coalesced runs share the paint font; each stretch is sized by its
         // own run (its authored face's Far East class, say).
         if (metricBody) {
@@ -4401,18 +4402,12 @@ export function drawShapeText(
         }
         noteText(style);
       }
-      if (displayMath && blankBeforeDisplay[displayIndex++]) {
-        const blank = emptyLineBox();
-        lines.push({ segs: [], align, height: lineHeightOf(blank.height), ascent: blank.ascent,
-          hasMath: false, leftInset: marLpx, availW: paraW, gapBefore: 0 });
-        naturalHeights.push(blank.height);
-      }
       // Runs that paint nothing (trimmed or wrapped spaces) still size their line.
       for (const idx of brokenLine.hiddenRuns ?? []) {
         const item = input[idx];
         if (item.type !== 'text') continue;
         naturalHeight = Math.max(naturalHeight, item.style.pxSize * 1.2);
-        ascent = Math.max(ascent, measuredAscent(item.style.font, item.style.pxSize));
+        if (hasMath) addText(item.style.font, item.style.pxSize);
         // It paints nothing here: the face that paints a space (the first
         // face of its stack) sizes it.
         if (metricBody) addMetric(item.style, ' ');
@@ -4420,7 +4415,10 @@ export function drawShapeText(
       }
       let height: number;
       const metric = metricBody && !ordinaryLine;
-      if (metric) {
+      if (hasMath) {
+        naturalHeight = mathAscent + mathDescent;
+        ({ height, ascent } = metricLine(mathAscent, mathDescent));
+      } else if (metric) {
         // Office shares one baseline across the runs of a line and unions their
         // ascents and descents (#1604 controls: Arial+Meiryo, Arial+MS Gothic,
         // 11+40 pt runs in one line).
@@ -4438,25 +4436,34 @@ export function drawShapeText(
       // Classify this line by its own equation: an inline equation on a
       // paragraph's first line keeps the first-line indent even when a later
       // equation in the paragraph is display math.
-      const isDisplayMath = displayMath;
-      lines.push({
-        segs, align: isDisplayMath ? 'l' : align, height, ascent, hasMath, metric,
-        leftInset: isDisplayMath ? equationInset : marLpx + (index === 0 ? firstLineIndent : 0),
-        availW: isDisplayMath ? paraW : paraW - (index === 0 ? firstLineIndent : 0),
-        gapBefore: 0,
-      });
+      const indent = !display && index === 0 ? firstLineIndent : 0;
+      const line: Line = {
+        segs, align: display ? 'l' : align, height, ascent, hasMath, metric,
+        leftInset: marLpx + indent, availW: paraW - indent, gapBefore: 0,
+      };
+      if (display) {
+        line.leftInset = drawingMlEquationX(display.jc, innerW, marLpx, segs.reduce((w, seg) => w + seg.w, 0));
+        if (index === 0) displayFirst = true;
+        if (display.jc === undefined || display.jc === 'centerGroup') equationGroup.push(line);
+      }
+      lines.push(line);
       naturalHeights.push(naturalHeight);
     }
+    // The equations of a paragraph start together, the widest one centred
+    // (Excel's PDF, with an a:br or in one m:oMathPara).
+    const groupInset = equationGroup.reduce((inset, line) => Math.min(inset, line.leftInset), Infinity);
+    for (const line of equationGroup) line.leftInset = groupInset;
     // §21.1.2.2.10 spcBef / §21.1.2.2.9 spcAft. Excel adds the previous
     // paragraph's spcAft and this paragraph's spcBef (#1604: 12 + 18 pt gave
     // 30 pt), and ignores spcBef on the body's first paragraph. A percentage
     // refers to the natural single-line height of the adjacent line. Each
-    // value is first rounded to a whole unit (excelShapeSpacing).
+    // value is first rounded to a whole unit (excelShapeSpacing). A paragraph
+    // that starts with a display equation has no space before (Excel's PDF).
     if (lines.length > firstLineIndex) {
       if (previousParagraph && firstLineIndex > 0) {
         lines[firstLineIndex].gapBefore = drawingMlParagraphSpacing(
           excelShapeSpacing(previousParagraph.spaceAfter), previousParagraph.lastNaturalHeight, PT_TO_PX * cs,
-        ) + drawingMlParagraphSpacing(excelShapeSpacing(p.spaceBefore), naturalHeights[firstLineIndex], PT_TO_PX * cs);
+        ) + (displayFirst ? 0 : drawingMlParagraphSpacing(excelShapeSpacing(p.spaceBefore), naturalHeights[firstLineIndex], PT_TO_PX * cs));
       }
       previousParagraph = { spaceAfter: p.spaceAfter, lastNaturalHeight: naturalHeights[lines.length - 1] };
     }
@@ -4464,20 +4471,6 @@ export function drawShapeText(
 
   // Canvas px size of a CSS font string built by textFont.
   const fontPx = (font: string): number => Number(/(\d+(?:\.\d+)?)px/u.exec(font)?.[1] ?? 0);
-  // Offset from a 'middle' paint position to that run's alphabetic baseline.
-  const middleToAlphabetic = (seg: { font: string; text: string }): number => {
-    const prevFont = ctx.font;
-    const prevBaseline = ctx.textBaseline;
-    ctx.font = seg.font;
-    ctx.textBaseline = 'alphabetic';
-    const alphabetic = ctx.measureText(seg.text).actualBoundingBoxAscent;
-    ctx.textBaseline = 'middle';
-    const middle = ctx.measureText(seg.text).actualBoundingBoxAscent;
-    ctx.font = prevFont;
-    ctx.textBaseline = prevBaseline;
-    const offset = alphabetic - middle;
-    return Number.isFinite(offset) ? offset : 0;
-  };
 
   // Total text block height
   const blockH = lines.reduce((s, l) => s + l.gapBefore + l.height, 0);
@@ -4520,12 +4513,8 @@ export function drawShapeText(
       // on the same baseline as adjacent text. (Pure-text lines keep the
       // simpler 'middle' baseline below.)
       //
-      // For a lone display equation in a top-anchored box (anchor="t", tIns=0),
-      // line.ascent === seg.ascent, so `baseline - seg.ascent === lineTop` and
-      // the raster is drawn TOP-FLUSH to the box — matching how Excel autofits
-      // the box to the equation and top-anchors it (issue #877). Any size
-      // residual against the authored spAutoFit box is NOT a downward shift and
-      // is NOT fixable here: it is a construct-specific difference between the
+      // A size residual of the equation itself is NOT fixable here: it is a
+      // construct-specific difference between the
       // two math typesetting systems (MathJax + STIX Two Math vs Office +
       // Cambria Math MATH-table constants — display-operator variant ladders,
       // limit/fraction shift minima). Measured Office/ours ink-height ratios

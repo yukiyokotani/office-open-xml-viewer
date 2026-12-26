@@ -2,12 +2,12 @@ use super::*;
 use crate::archive::*;
 use crate::chart::{parse_chartex, parse_legacy_chart};
 use crate::comments::*;
-use crate::markdown::render_presentation_md;
+use crate::markdown::{render_presentation_md, render_runs_md, MarkdownWriter};
 use crate::slide::*;
 use crate::text::*;
 use ooxml_common::depth::xml_dom_complexity_exceeds;
 use ooxml_common::json_measurement::measure_json;
-use ooxml_common::math::nodes_to_text;
+use ooxml_common::math::{display_equations, nodes_to_text};
 use ooxml_common::resource::{
     HardResourceLimitKind, HARD_MAX_PPTX_SLIDE_JSON_BYTES, HARD_MAX_PPTX_SLIDE_XML_BYTES,
     HARD_MAX_PPTX_SLIDE_XML_DOM_COMPLEXITY, HARD_MAX_XML_DOM_COMPLEXITY,
@@ -4546,7 +4546,14 @@ fn extracts_math_from_alternatecontent_a14m() {
     let theme = HashMap::new();
     let mut runs = Vec::new();
     let mut fallbacks = Vec::new();
-    push_math_runs(ac, Some(18.0), &theme, &mut runs, &mut fallbacks);
+    push_math_runs(
+        ac,
+        &display_equations(doc.root_element()),
+        Some(18.0),
+        &theme,
+        &mut runs,
+        &mut fallbacks,
+    );
     assert_eq!(runs.len(), 1, "exactly one math run, fallback ignored");
     match &runs[0] {
         TextRun::Math {
@@ -4569,28 +4576,64 @@ fn extracts_math_from_alternatecontent_a14m() {
 }
 
 #[test]
-fn omath_alone_in_its_paragraph_is_a_display() {
-    let display = |around: &str| {
+fn equation_alone_on_its_line_is_a_display() {
+    let lines = |content: &str| -> Vec<(bool, bool)> {
+        let om = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
         let xml = format!(
             r#"<p xmlns="http://schemas.openxmlformats.org/drawingml/2006/main"
                 xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                 xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"
                 xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{}</p>"#,
-            around.replace("OM", r#"<mc:AlternateContent><mc:Choice Requires="a14"><a14:m><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></a14:m></mc:Choice><mc:Fallback><r><t>x</t></r></mc:Fallback></mc:AlternateContent>"#)
+            content
+                .replace("ALT", r#"<mc:AlternateContent><mc:Choice Requires="a14">OM</mc:Choice><mc:Fallback><r><t>x</t></r></mc:Fallback></mc:AlternateContent>"#)
+                .replace("OM", &format!("<a14:m>{om}</a14:m>"))
+                .replace("PARA2", &format!("<a14:m><m:oMathPara>{om}{om}</m:oMathPara></a14:m>"))
+                .replace("PARA", &format!("<a14:m><m:oMathPara>{om}</m:oMathPara></a14:m>"))
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
+        let displays = display_equations(doc.root_element());
         let mut runs = Vec::new();
-        let content = doc
-            .root_element()
-            .children()
-            .find(|n| n.tag_name().name() == "AlternateContent")
-            .unwrap();
-        push_math_runs(content, None, &HashMap::new(), &mut runs, &mut Vec::new());
-        matches!(runs[0], TextRun::Math { display: true, .. })
+        for node in doc.root_element().children() {
+            push_math_runs(
+                node,
+                &displays,
+                None,
+                &HashMap::new(),
+                &mut runs,
+                &mut Vec::new(),
+            );
+        }
+        let mut markdown = MarkdownWriter::new(1000);
+        render_runs_md(&runs, &mut markdown);
+        let lines = if content.contains("PARA2") { 2 } else { 1 };
+        assert_eq!(markdown.into_string().lines().count(), lines, "{content}");
+        runs.iter()
+            .map(|run| match run {
+                TextRun::Math {
+                    display, continues, ..
+                } => (*display, *continues),
+                other => panic!("expected math run, got {other:?}"),
+            })
+            .collect()
     };
-    assert!(display("<pPr/>OM<endParaRPr/>"));
-    assert!(!display("<r><t>In text </t></r>OM"));
-    assert!(!display("OM<br/>"));
+    let (own, beside, next) = ((true, false), (false, false), (true, true));
+    for (content, expected) in [
+        ("<pPr/>ALT<endParaRPr/>", vec![own]),
+        ("<r><t/></r>PARA<r><rPr/><t></t></r>", vec![own]),
+        ("OMOM", vec![own, own]),
+        (
+            "<r><t>In text</t></r><br/>OM<br/><r><t>In text</t></r>",
+            vec![own],
+        ),
+        ("<r><t>In text </t></r>ALT", vec![beside]),
+        ("PARA<r><t> </t></r>", vec![beside]),
+        ("<fld><t>1</t></fld>PARA", vec![beside]),
+        ("PARA2", vec![own, next]),
+        ("<r><t>In text </t></r>PARA2", vec![beside, next]),
+        ("PARA2<r><t>In text</t></r>", vec![own, (false, true)]),
+    ] {
+        assert_eq!(lines(content), expected, "{content}");
+    }
 }
 
 #[test]
@@ -4605,7 +4648,14 @@ fn equation_with_one_coloured_term_keeps_the_text_colour() {
         let doc = roxmltree::Document::parse(&xml).unwrap();
         let mut runs = Vec::new();
         let om = doc.root_element().first_element_child().unwrap();
-        push_math_runs(om, None, &HashMap::new(), &mut runs, &mut Vec::new());
+        push_math_runs(
+            om,
+            &display_equations(doc.root_element()),
+            None,
+            &HashMap::new(),
+            &mut runs,
+            &mut Vec::new(),
+        );
         match runs.remove(0) {
             TextRun::Math {
                 nodes,
@@ -4669,6 +4719,7 @@ fn inline_math_preview_selects_nested_alternatives() {
         let mut fallbacks = Vec::new();
         push_math_runs(
             doc.root_element(),
+            &display_equations(doc.root_element()),
             None,
             &HashMap::new(),
             &mut runs,
@@ -4725,7 +4776,14 @@ fn inline_math_preview_applies_inherited_ignorable_and_process_content() {
         let ac = doc.root_element().first_element_child().unwrap();
         let mut runs = Vec::new();
         let mut fallbacks = Vec::new();
-        push_math_runs(ac, None, &HashMap::new(), &mut runs, &mut fallbacks);
+        push_math_runs(
+            ac,
+            &display_equations(doc.root_element()),
+            None,
+            &HashMap::new(),
+            &mut runs,
+            &mut fallbacks,
+        );
         assert_eq!(runs.len(), 1);
         assert_eq!(fallbacks.len(), 1);
         assert_eq!(
@@ -4771,6 +4829,7 @@ fn inline_math_retains_one_fallback_for_the_complete_choice_range() {
         // A preceding run makes the retained range paragraph-relative.
         push_math_runs(
             doc.descendants().find(|n| n.has_tag_name("oMath")).unwrap(),
+            &display_equations(doc.root_element()),
             None,
             &HashMap::new(),
             &mut runs,
@@ -4778,6 +4837,7 @@ fn inline_math_retains_one_fallback_for_the_complete_choice_range() {
         );
         push_math_runs(
             doc.root_element(),
+            &display_equations(doc.root_element()),
             None,
             &HashMap::new(),
             &mut runs,
@@ -4804,7 +4864,7 @@ fn inline_math_retains_one_fallback_for_the_complete_choice_range() {
 
 /// PowerPoint also stores INLINE math as a bare `a14:m` (local name "m")
 /// directly under `a:p` — not wrapped in AlternateContent — holding an
-/// `m:oMath` (not oMathPara). It must extract as inline (display:false) and
+/// `m:oMath` (not oMathPara). It must
 /// pick up its run size from the math run's rPr `sz` (hundredths of a pt).
 #[test]
 fn extracts_inline_bare_a14m_with_run_size() {
@@ -4820,17 +4880,22 @@ fn extracts_inline_bare_a14m_with_run_size() {
     let doc = roxmltree::Document::parse(xml).unwrap();
     let theme = HashMap::new();
     let mut runs = Vec::new();
-    push_math_runs(doc.root_element(), None, &theme, &mut runs, &mut Vec::new());
+    push_math_runs(
+        doc.root_element(),
+        &display_equations(doc.root_element()),
+        None,
+        &theme,
+        &mut runs,
+        &mut Vec::new(),
+    );
     assert_eq!(runs.len(), 1);
     match &runs[0] {
         TextRun::Math {
-            display,
             font_size,
             nodes,
             color,
             ..
         } => {
-            assert!(!*display, "bare a14:m with m:oMath → inline");
             assert_eq!(*font_size, Some(28.0), "size read from math run rPr sz");
             assert_eq!(
                 color.as_deref(),

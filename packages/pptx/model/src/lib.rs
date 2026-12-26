@@ -1398,7 +1398,7 @@ pub enum TextRun {
     },
     /// An OMML equation embedded in the paragraph (ECMA-376 §22.1). PowerPoint
     /// stores these as `a14:m` inside `mc:AlternateContent`. `display` is true
-    /// for `m:oMathPara` (block) math, false for inline `m:oMath`.
+    /// for an equation alone on its line, false for one beside text.
     #[serde(rename_all = "camelCase")]
     Math {
         /// Legacy per-equation preview; newly parsed inline MCE alternatives use
@@ -1410,6 +1410,14 @@ pub enum TextRun {
         /// §22.1.2.88 `m:jc` of the display equation; private wire.
         #[serde(rename = "__jc", default, skip_serializing_if = "Option::is_none")]
         jc: Option<String>,
+        /// Not the first equation of its `m:oMathPara`, so a line starts here;
+        /// private wire.
+        #[serde(
+            rename = "__continues",
+            default,
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        continues: bool,
         /// Paragraph default run size (pt) if declared; None → renderer inherits.
         #[serde(skip_serializing_if = "Option::is_none")]
         font_size: Option<f64>,
