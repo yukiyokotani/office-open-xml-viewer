@@ -981,13 +981,23 @@ impl<'a> Reader<'a> {
         };
         let (mut x, mut x_spec) = offset(&placement.horizontal.1);
         let mut horz_anchor = anchor(&placement.horizontal.0);
-        // A floating table has no page margin to be placed from.
-        let margin = match placement.horizontal.0.as_str() {
-            "leftMargin" => Some((0.0, page.left)),
-            "rightMargin" => Some((page_width - page.right, page.right)),
-            _ => None,
+        // The frame is aligned, not the table in it.
+        let aligned_inset = match x_spec.as_deref() {
+            Some("center") => spare / 2.0,
+            Some("right" | "outside") => spare,
+            _ => inset,
         };
-        if let Some((start, extent)) = margin {
+        // Where an offset takes the place of the alignment, and from what: a
+        // floating table has no page margin to be placed from.
+        let region = match placement.horizontal.0.as_str() {
+            "leftMargin" => Some((0.0, page.left, "page")),
+            "rightMargin" => Some((page_width - page.right, page.right, "page")),
+            _ if aligned_inset == inset => None,
+            "page" => Some((0.0, page_width, "page")),
+            "margin" => Some((0.0, page_width - page.left - page.right, "margin")),
+            _ => Some((0.0, self.text_width, "text")),
+        };
+        if let Some((start, extent, frame)) = region {
             x = start
                 + match x_spec.take().as_deref() {
                     None => x,
@@ -995,7 +1005,7 @@ impl<'a> Reader<'a> {
                     Some("right" | "outside") => extent - width,
                     Some(_) => 0.0,
                 };
-            horz_anchor = "page".into();
+            horz_anchor = frame.into();
         }
         let (y, y_spec) = offset(&placement.vertical.1);
         // A floating table has text on both sides: where the frame has none,

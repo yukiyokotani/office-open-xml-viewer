@@ -3065,6 +3065,32 @@ fn a_breaking_frame_in_a_page_margin_is_placed_from_the_page() {
     );
 }
 
+/// LibreOffice aligns the frame, and the table lies where it does within it:
+/// here 50pt from the left edge of a frame of 200pt.
+#[test]
+fn a_breaking_frame_wider_than_its_table_is_aligned_itself() {
+    let place = |position: &str, relative: &str| {
+        let graphic = format!(
+            r##"style:wrap="parallel" style:horizontal-pos="{position}" style:horizontal-rel="{relative}""##
+        );
+        let document = read_breaking_frame("", &graphic, FRAME_TABLE);
+        let place = floating_table(&document).tblp_pr.clone().unwrap();
+        (place.horz_anchor, place.tblp_x_spec, place.tblp_x.round())
+    };
+    let section = read_breaking_frame("", "", FRAME_TABLE).section;
+    let text = section.page_width - section.margin_left - section.margin_right;
+    for (relative, anchor, extent) in [
+        ("page", "page", section.page_width),
+        ("page-content", "margin", text),
+        ("paragraph", "text", text),
+    ] {
+        let expected = (anchor.to_string(), None, (extent - 150.0).round());
+        assert_eq!(place("right", relative), expected);
+        // The middle of the table is that of the frame.
+        assert_eq!(place("center", relative).1.as_deref(), Some("center"));
+    }
+}
+
 #[test]
 fn a_breaking_frame_that_text_runs_through_stays_a_shape() {
     let document = read_breaking_frame("", r##"style:wrap="run-through""##, FRAME_TABLE);
