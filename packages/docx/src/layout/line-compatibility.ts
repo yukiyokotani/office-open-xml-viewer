@@ -2850,6 +2850,23 @@ export function wordSpecifiedTextLineMetrics(input: Readonly<{
   };
 }
 
+export const WORD_WIDE_LINE_STARTS_AT_EDGE = defineCompatibilityRule({
+  id: 'word-wide-line-starts-at-edge',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'wide-line-alignment-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.18.44 aligns a centred or right-aligned line between the text extents and does not say where a line wider than them stands. Word starts it where a left-aligned line starts, so that it runs out at its end only. Windows Word controls in modes 14 and 15, without a grid and on a linesAndChars grid: an inline shape 280, 298.5, 310 and 340pt wide in a line of 300pt, centred, right and left, with indents of 20pt at both sides, at the right, on the first line and hanging, and in a table cell 300pt wide. A closing mark that hangs past a centred line (WORD_JUSTIFICATION_PUNCTUATION_HANG) counts as part of the line: the full line before it stays at the edge. Right-to-left lines are not measured and keep running out at both sides.',
+});
+
+/** {@link WORD_WIDE_LINE_STARTS_AT_EDGE}: no line starts before `startPt`. */
+export function wordAlignedLineOffsetPt(alignedPt: number, startPt: number): number {
+  return Math.max(alignedPt, startPt);
+}
+
 /** How {@link WORD_LINE_END_JUSTIFICATION} justifies a line of a justified paragraph:
  * at its gaps ('word'), by an equal advance after every character
  * ('character'), at its gaps or else centred ('word-or-centre'), or not at all.
