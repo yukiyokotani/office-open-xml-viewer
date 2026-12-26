@@ -38,18 +38,25 @@ export const SRCCOPY = 0x00cc0020;
 export const BLACKNESS = 0x00000042;
 export const WHITENESS = 0x00ff0062;
 
-/** Packed DIB of 1 bit per pixel, bottom-up; at(x, y) is true where the pixel
- * (from the top left) takes the second colour. */
-export function packedDib(width, height, [first, second], at) {
-  const stride = Math.ceil(width / 32) * 4;
+/** Packed DIB, bottom-up; at(x, y) is true where the pixel (from the top left)
+ * takes the second colour. 1 bit per pixel with a colour table, or 16 bits
+ * (BI_RGB: 5 bits each of red, green and blue). */
+export function packedDib(width, height, colors, at, bitCount = 1) {
+  const stride = Math.ceil((width * bitCount) / 32) * 4;
   const bits = new Array(stride * height).fill(0);
+  const rgb = colors.map((hex) => [0, 2, 4].map((o) => parseInt(hex.slice(o, o + 2), 16)));
+  const words = rgb.map(([r, g, b]) => ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
   for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) if (at(x, y)) bits[(height - 1 - y) * stride + (x >> 3)] |= 0x80 >> (x & 7);
+    const row = (height - 1 - y) * stride;
+    for (let x = 0; x < width; x++) {
+      if (bitCount === 16) bits.splice(row + 2 * x, 2, ...i16(words[at(x, y) ? 1 : 0]));
+      else if (at(x, y)) bits[row + (x >> 3)] |= 0x80 >> (x & 7);
+    }
   }
-  const rgbQuad = (hex) => [4, 2, 0].map((o) => parseInt(hex.slice(o, o + 2), 16)).concat(0);
   return [
-    ...u32(40), ...u32(width), ...u32(height), ...i16(1, 1), ...u32(0), ...u32(bits.length),
-    ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...rgbQuad(first), ...rgbQuad(second), ...bits,
+    ...u32(40), ...u32(width), ...u32(height), ...i16(1, bitCount), ...u32(0), ...u32(bits.length),
+    ...u32(0), ...u32(0), ...u32(0), ...u32(0),
+    ...(bitCount === 1 ? rgb.flatMap(([r, g, b]) => [b, g, r, 0]) : []), ...bits,
   ];
 }
 
@@ -82,13 +89,19 @@ export const R = {
   intersectClipRect: ([left, top, right, bottom]) => rec(0x0416, i16(bottom, right, top, left)),
   /** META_SELECTCLIPREGION; index 0 where no region was selected (NULL). */
   selectClipRegion: (index) => rec(0x012c, i16(index)),
+  /** META_DIBCREATEPATTERNBRUSH (MS-WMF 2.3.4.8): BS_DIBPATTERNPT,
+   *  DIB_RGB_COLORS and the packed DIB of the pattern. */
+  createDibPatternBrush: (dib) => rec(0x0142, [...i16(6, 0), ...dib]),
   /** META_PATBLT (MS-WMF 2.3.3.12): ROP, Height, Width, YLeft, XLeft. */
   patBlt: (rop, x, y, cx, cy) => rec(0x061d, [...u32(rop), ...i16(cy, cx, y, x)]),
   /** META_DIBBITBLT (MS-WMF 2.3.1.2): ROP, YSrc, XSrc, Height, Width, YDest,
    *  XDest and the packed DIB; without a DIB a reserved word precedes Height. */
-  dibBitBlt: (rop, x, y, cx, cy, dib) => rec(0x0940, [...u32(rop), ...i16(0, 0, ...(dib ? [] : [0]), cy, cx, y, x), ...(dib ?? [])]),
-  /** META_DIBSTRETCHBLT (MS-WMF 2.3.1.3) of a whole srcCx × srcCy packed DIB. */
-  dibStretchBlt: (rop, x, y, cx, cy, srcCx, srcCy, dib) => rec(0x0b41, [...u32(rop), ...i16(srcCy, srcCx, 0, 0, cy, cx, y, x), ...dib]),
+  dibBitBlt: (rop, x, y, cx, cy, dib, [srcX, srcY] = [0, 0]) => rec(0x0940, [...u32(rop), ...i16(srcY, srcX, ...(dib ? [] : [0]), cy, cx, y, x), ...(dib ?? [])]),
+  /** META_DIBSTRETCHBLT (MS-WMF 2.3.1.3) of the source rectangle
+   *  [srcX, srcY, srcCx, srcCy] of a packed DIB. */
+  dibStretchBlt: (rop, x, y, cx, cy, [srcX, srcY, srcCx, srcCy], dib) => rec(0x0b41, [...u32(rop), ...i16(srcCy, srcCx, srcY, srcX, cy, cx, y, x), ...dib]),
+  /** META_RECTANGLE: Bottom, Right, Top, Left. */
+  rectangle: ([left, top, right, bottom]) => rec(0x041b, i16(bottom, right, top, left)),
   moveTo: (x, y) => rec(0x0214, i16(y, x)),
   lineTo: (x, y) => rec(0x0213, i16(y, x)),
   /** META_EXTTEXTOUT without rectangle (MS-WMF 2.3.3.5); dx: the optional Dx

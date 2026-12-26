@@ -22,7 +22,7 @@
 // POLYPOLYGON, RECTANGLE, MOVETO, LINETO, TEXTOUT and EXTTEXTOUT (with
 // SETBKCOLOR/SETBKMODE/SETTEXTCHAREXTRA/SETTEXTJUSTIFICATION; see ./wmf-text.ts),
 // STRETCHDIBITS, DIBBITBLT and DIBSTRETCHBLT (embedded raster DIB via the
-// shared decoder in ./dib.ts), PATBLT, EOF.
+// shared decoder in ./dib.ts), PATBLT, DIBCREATEPATTERNBRUSH, EOF.
 // Ignored (no-op, skipped by size): SETSTRETCHBLTMODE and any unrecognized
 // record.
 //
@@ -32,9 +32,9 @@
 // by the sibling player {@link ./emf.ts}#renderEmfToBitmap, routed from the
 // shared admission boundary in `raster-or-metafile.ts`.
 
-import { decodePackedDib, blitDibToCtx, type DecodedDib } from './dib.js';
+import { decodePackedDib, blitDibToCtx, dibToCanvas, type DecodedDib } from './dib.js';
 import { createAuxCanvas } from '../canvas/aux-canvas.js';
-import { MAX_METAFILE_CLIP_COMMANDS, OoxmlDecodedImageLimitError } from './pixel-budget.js';
+import { MAX_METAFILE_CLIP_COMMANDS, OoxmlDecodedImageLimitError, isOoxmlDecodedImageLimitError } from './pixel-budget.js';
 import { drawWmfText, parseWmfFont, ETO_CLIPPED, ETO_OPAQUE, TA_UPDATECP, type SymbolCoverageCache, type WmfFont } from './wmf-text.js';
 
 // WMF record function codes (the subset we act on; others are skipped by size).
@@ -161,7 +161,9 @@ interface Pen {
 }
 interface Brush {
   kind: 'brush';
-  fill: string | null; // null = BS_NULL / hollow (no fill)
+  /** null = BS_NULL / hollow (no fill); a function makes the pattern of a
+   *  pattern brush, null where its bitmap cannot be read. */
+  fill: string | null | ((s: PlayState) => CanvasPattern | null);
 }
 type Font = WmfFont;
 /** An object a record creates but this player does not interpret (palette,
@@ -596,16 +598,26 @@ function strokeLineTo(s: PlayState, x: number, y: number): void {
   s.drew = true;
 }
 
+/** The paint of the selected brush, null for none. */
+function brushFill(s: PlayState): string | CanvasPattern | null {
+  const fill = s.curBrush ? s.curBrush.fill : null;
+  if (typeof fill !== 'function') return fill;
+  const pattern = fill(s);
+  if (!pattern) s.unsupported.add('WMF pattern brush (unreadable bitmap)');
+  return pattern;
+}
+
 /** Fill and stroke under the current playback DC clip. */
 function fillStrokePolygon(s: PlayState, pts: Array<[number, number]>): void {
   if (s.rop2 !== 13 || pts.length < 2) return;
   const { ctx } = s;
-  if (s.curBrush && s.curBrush.fill != null) {
+  const fill = brushFill(s);
+  if (fill !== null) {
     ctx.beginPath();
     ctx.moveTo(pts[0][0], pts[0][1]);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
     ctx.closePath();
-    ctx.fillStyle = s.curBrush.fill;
+    ctx.fillStyle = fill;
     ctx.fill(s.fillRule);
     s.drew = true;
   }
@@ -645,8 +657,9 @@ function fillStrokePolyPolygon(s: PlayState, c: Cursor): void {
     any = true;
   }
   if (!any) return;
-  if (s.curBrush && s.curBrush.fill != null) {
-    ctx.fillStyle = s.curBrush.fill;
+  const fill = brushFill(s);
+  if (fill !== null) {
+    ctx.fillStyle = fill;
     ctx.fill(s.fillRule);
     s.drew = true;
   }
@@ -682,6 +695,29 @@ function createBrush(c: Cursor): Brush {
   // BS_NULL / BS_HOLLOW (1) → no fill. SOLID (0) and HATCHED (2) fill solid.
   const fill = style === 1 ? null : colorRefToCss(color);
   return { kind: 'brush', fill };
+}
+
+/** META_DIBCREATEPATTERNBRUSH (MS-WMF 2.3.4.8): u16 Style, u16 ColorUsage and
+ * a packed DIB, repeated from the top left of the picture. Word sets one pixel
+ * of it to one logical unit and smooths nothing (docx-182, picture H). Read at
+ * the first fill. */
+function createDibPatternBrush(dv: DataView, dibOffset: number, recEnd: number): Brush {
+  let pattern: CanvasPattern | null | undefined;
+  return {
+    kind: 'brush',
+    fill: (s) => {
+      if (pattern === undefined) {
+        const dib = readDib(s, dv, dibOffset, recEnd);
+        const tile = dib && dibToCanvas(dib);
+        pattern = tile ? s.ctx.createPattern(tile, 'repeat') : null;
+      }
+      const a = Math.abs(s.vpW / s.extX);
+      const d = Math.abs(s.vpH / s.extY);
+      pattern?.setTransform({ a, b: 0, c: 0, d, e: 0, f: 0 });
+      s.ctx.imageSmoothingEnabled = Math.min(a, d) < 1;
+      return pattern;
+    },
+  };
 }
 
 /** META_TEXTOUT / META_EXTTEXTOUT through the shared text model. */
@@ -762,13 +798,32 @@ const STATE_NEUTRAL_RECORDS: ReadonlySet<number> = new Set([
 /** Ternary raster operations (MS-WMF 2.1.1.31). */
 const Rop = { BLACKNESS: 0x000042, WHITENESS: 0xff0062, PATCOPY: 0xf00021, SRCCOPY: 0xcc0020, D: 0xaa0029 } as const;
 
-/** Draws a bitmap as the stretch modes of GDI do (MS-WMF 2.1.1.30): enlarging
- * repeats its pixels, none of them blends neighbours. Word exports the bitmap
- * the same way (docx-182, picture E). Only shrinking is smoothed. */
-function stretchDib(s: PlayState, dib: DecodedDib, x0: number, y0: number, x1: number, y1: number): void {
+const UNREADABLE_BITMAP = 'WMF bitmap (unsupported format or size)';
+
+/** The packed DIB of a record, or null and a report. A bitmap past the size
+ * limits of the library costs only its record. */
+function readDib(s: PlayState, dv: DataView, offset: number, recEnd: number): DecodedDib | null {
+  let dib: DecodedDib | null = null;
+  try {
+    dib = decodePackedDib(dv, offset, recEnd - offset);
+  } catch (error) {
+    if (!isOoxmlDecodedImageLimitError(error)) throw error;
+  }
+  if (!dib) s.unsupported.add(UNREADABLE_BITMAP);
+  return dib;
+}
+
+/** Draws a bitmap, or its source rectangle [x, y, width, height], as the
+ * stretch modes of GDI do (MS-WMF 2.1.1.30): enlarging repeats its pixels,
+ * none of them blends neighbours. Word exports the bitmap the same way
+ * (docx-182, picture E). Only shrinking is smoothed. */
+function stretchDib(
+  s: PlayState, dib: DecodedDib, x0: number, y0: number, x1: number, y1: number,
+  source: readonly [number, number, number, number] = [0, 0, dib.width, dib.height],
+): void {
   const smooth = s.ctx.imageSmoothingEnabled;
-  s.ctx.imageSmoothingEnabled = Math.abs(x1 - x0) < dib.width || Math.abs(y1 - y0) < dib.height;
-  if (blitDibToCtx(s.ctx, dib, x0, y0, x1, y1)) s.drew = true;
+  s.ctx.imageSmoothingEnabled = Math.abs(x1 - x0) < Math.abs(source[2]) || Math.abs(y1 - y0) < Math.abs(source[3]);
+  if (blitDibToCtx(s.ctx, dib, x0, y0, x1, y1, source)) s.drew = true;
   s.ctx.imageSmoothingEnabled = smooth;
 }
 
@@ -778,7 +833,8 @@ function stretchDib(s: PlayState, dib: DecodedDib, x0: number, y0: number, x1: n
  * SrcWidth (stretch only), YSrc and XSrc (not PATBLT), Height, Width, YDest and
  * XDest, then the packed DIB. A DIB record whose operation needs no source has
  * no bitmap and a reserved word before Height instead; the record is then no
- * longer than its fixed part.
+ * longer than its fixed part. XSrc and YSrc count from the top left of the
+ * bitmap, whichever row it stores first (docx-182, picture G).
  */
 function blt(s: PlayState, fn: number, c: Cursor, dv: DataView, paramStart: number, recEnd: number): void {
   const stretch = fn === META.DIBSTRETCHBLT;
@@ -787,18 +843,20 @@ function blt(s: PlayState, fn: number, c: Cursor, dv: DataView, paramStart: numb
   const bitmap = fn !== META.PATBLT && recEnd - dibOffset > 2;
   if (c.remaining < 4 + sourceBytes + 8) { s.unsupported.add('WMF block transfer malformed'); return; }
   const rop = c.u32() & 0xffffff;
-  c.skip(sourceBytes);
+  const srcHeight = stretch ? c.i16() : 0; const srcWidth = stretch ? c.i16() : 0;
+  const srcY = sourceBytes ? c.i16() : 0; const srcX = sourceBytes ? c.i16() : 0;
   if (fn !== META.PATBLT && !bitmap && c.remaining >= 10) c.skip(2);
   if (rop === Rop.D) return;
   const height = c.i16(); const width = c.i16(); const y = c.i16(); const x = c.i16();
   const x0 = mapX(s, x); const x1 = mapX(s, x + width);
   const y0 = mapY(s, y); const y1 = mapY(s, y + height);
   if (bitmap && rop === Rop.SRCCOPY) {
-    const dib = decodePackedDib(dv, dibOffset, recEnd - dibOffset);
-    if (dib) stretchDib(s, dib, x0, y0, x1, y1);
+    const dib = readDib(s, dv, dibOffset, recEnd);
+    // META_DIBBITBLT copies as many pixels as its destination has units.
+    if (dib) stretchDib(s, dib, x0, y0, x1, y1, [srcX, srcY, stretch ? srcWidth : width, stretch ? srcHeight : height]);
     return;
   }
-  const fill = rop === Rop.PATCOPY ? s.curBrush && s.curBrush.fill
+  const fill = rop === Rop.PATCOPY ? brushFill(s)
     : rop === Rop.BLACKNESS ? '#000000' : rop === Rop.WHITENESS ? '#ffffff' : undefined;
   if (fill === undefined) { s.unsupported.add('WMF block transfer (unsupported raster operation)'); return; }
   if (fill === null) return;
@@ -1111,11 +1169,18 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
         s.breakErrorPx = s.breakCount > 0 && Number.isFinite(breakExtraPx) ? breakExtraPx - s.breakQuotientPx * s.breakCount : 0;
         break;
       }
-      case META.CREATEPALETTE:
-      case META.CREATEPATTERNBRUSH:
-      case META.DIBCREATEPATTERNBRUSH: {
+      case META.CREATEPALETTE: {
         // MS-WMF 3.1.4.1: every object record takes the lowest free slot.
         insertObject(s, { kind: 'other' });
+        break;
+      }
+      case META.DIBCREATEPATTERNBRUSH: {
+        insertObject(s, createDibPatternBrush(dv, paramStart + 4, recEnd));
+        break;
+      }
+      case META.CREATEPATTERNBRUSH: {
+        // A device-dependent bitmap (MS-WMF 2.3.4.4), which is not decoded.
+        insertObject(s, { kind: 'brush', fill: () => null });
         break;
       }
       case META.CREATEPENINDIRECT: {
@@ -1280,7 +1345,8 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
         const dibOff = paramStart + 22;
         const dibLen = recEnd - dibOff;
         const dib = decodePackedDib(dv, dibOff, dibLen);
-        if (dib) {
+        if (!dib) s.unsupported.add(UNREADABLE_BITMAP);
+        else {
           const x0 = mapX(s, xDest);
           const y0 = mapY(s, yDest);
           const x1 = mapX(s, xDest + destWidth);

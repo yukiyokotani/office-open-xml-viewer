@@ -18,6 +18,12 @@ import {
 // E: META_DIBSTRETCHBLT with SRCCOPY: a bitmap of 4 × 4 pixels, enlarged.
 // F: META_DIBBITBLT without a bitmap: BLACKNESS, WHITENESS within it, and
 //    PATCOPY within that.
+// G: META_DIBSTRETCHBLT of a part: 3 × 2 pixels from (1, 0) of a 4 × 4 bitmap
+//    of 16 bits per pixel that is cyan where x = y. The part has one cyan
+//    pixel, at its lower left; counted from the lower left of the bitmap, the
+//    part would have two.
+// H: META_DIBCREATEPATTERNBRUSH selected after a solid brush, 8 × 8 pixels of
+//    2 × 2 fields, for META_PATBLT and, in the lower half, META_RECTANGLE.
 const { span, gutterAfter, emu, LINE } = DOCX;
 const TW_PER_MM = 1440 / 25.4;
 const W = Math.round((span(1, 1) / TW_PER_MM) * UNITS_PER_MM);
@@ -69,11 +75,24 @@ const PICTURES = [
     R.dibBitBlt(SRCCOPY, ...box(SIDE), packedDib(SIDE, SIDE, [COLOR.ink, COLOR.accent], (x, y) => ((Math.floor(x / DOT) + Math.floor(y / DOT)) % 2) === 0)),
   )],
   ['E. DibStretchBlt', '4 × 4 fields', withBrush(
-    R.dibStretchBlt(SRCCOPY, ...box(SIDE), 4, 4, packedDib(4, 4, [COLOR.ink, COLOR.accent], (x, y) => ((x + y) % 2) === 0)),
+    R.dibStretchBlt(SRCCOPY, ...box(SIDE), [0, 0, 4, 4], packedDib(4, 4, [COLOR.ink, COLOR.accent], (x, y) => ((x + y) % 2) === 0)),
   )],
   ['F. DibBitBlt, no bitmap', 'black, white, brush', withBrush(
     R.dibBitBlt(BLACKNESS, ...box(SIDE)), R.dibBitBlt(WHITENESS, ...box(INNER)), R.dibBitBlt(PATCOPY, ...box(DOT)),
   )],
+  ['G. DibStretchBlt, a part', '3 × 2 fields, one cyan', withBrush(
+    R.dibStretchBlt(SRCCOPY, ...box(SIDE), [1, 0, 3, 2], packedDib(4, 4, [COLOR.ink, COLOR.accent], (x, y) => x === y, 16)),
+  )],
+  ['H. Pattern brush', 'PatBlt above Rectangle', wmf({
+    width: W, height: H, objects: 3,
+    records: [
+      R.createBrush(COLOR.ink), R.select(0),
+      R.createDibPatternBrush(packedDib(8, 8, [COLOR.paper, COLOR.accent], (x, y) => ((x >> 2) + (y >> 2)) % 2 === 0)), R.select(1),
+      R.createPen(4, COLOR.ink), R.select(2),
+      R.patBlt(PATCOPY, ...box(SIDE).slice(0, 2), SIDE, DOT),
+      R.rectangle([square(SIDE)[0], square(SIDE)[1] + INNER, ...square(SIDE).slice(2)]),
+    ],
+  })],
 ].map(([title, note, bytes], i) => ({ title, note, rId: `rId${3 + i}`, file: `media/image${i + 1}.wmf`, bytes }));
 
 function inline(id, { title, rId }) {
@@ -117,7 +136,8 @@ export default {
       verify: [
         'Verify: A shows a cross and the word "Text",',
         'B and C a cyan square, D and E cyan and black fields,',
-        'F three squares: black, white, cyan.',
+        'F three squares: black, white, cyan;',
+        'G one cyan field, H two patterned rectangles.',
       ],
     }),
     { kind: 'raw', at: DOCX.rowLine(2), xml: TABLE },

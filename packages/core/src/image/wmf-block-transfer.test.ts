@@ -18,19 +18,35 @@ const greenBrush = [record(0x02fc, [...u16(0), ...u32(0x0000ff00), ...u16(0)]), 
 const PATCOPY = 0x00f00021;
 const SRCCOPY = 0x00cc0020;
 
-/** A 1x1 24-bit packed DIB. */
-const pixel = [
-  ...u32(40), ...u32(1), ...u32(1), ...u16(1), ...u16(24), ...u32(0), ...u32(4), ...u32(0), ...u32(0), ...u32(0), ...u32(0),
-  1, 2, 3, 0,
+const dib = (width: number, height: number, bitCount: number, bits: number[]) => [
+  ...u32(40), ...u32(width), ...u32(height), ...u16(1), ...u16(bitCount), ...u32(0), ...u32(bits.length),
+  ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...bits,
 ];
+/** A 1x1 24-bit packed DIB. */
+const pixel = dib(1, 1, 24, [1, 2, 3, 0]);
 
-function play(bytes: Uint8Array) {
+let decoded: number[][] = [];
+/** Canvases that keep the pixels put on them. */
+function stubCanvas(): void {
+  decoded = [];
+  vi.stubGlobal('OffscreenCanvas', class {
+    getContext() {
+      return {
+        createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+        putImageData: (image: { data: Uint8ClampedArray }) => { decoded.push([...image.data]); },
+      };
+    }
+  });
+}
+
+function play(bytes: Uint8Array, pattern?: object) {
   const calls: unknown[][] = [];
   const target: Record<string, unknown> = {};
-  for (const op of ['fillRect', 'fillText', 'clip', 'rect', 'save', 'restore', 'drawImage']) {
-    target[op] = (...args: unknown[]) => { calls.push(op === 'fillRect' ? [op, target.fillStyle, ...args]
+  for (const op of ['fillRect', 'fillText', 'clip', 'rect', 'save', 'restore', 'drawImage', 'fill']) {
+    target[op] = (...args: unknown[]) => { calls.push(op === 'fillRect' || op === 'fill' ? [op, target.fillStyle, ...args]
       : op === 'drawImage' ? [op, target.imageSmoothingEnabled, ...args.slice(1)] : [op, ...args]); };
   }
+  target.createPattern = () => pattern;
   target.measureText = (text: string) => ({ width: text.length * 5, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2 });
   const ctx = new Proxy(target, { get: (t, p) => Reflect.get(t, p) ?? (() => undefined) }) as unknown as CanvasRenderingContext2D;
   let unsupported: readonly string[] = [];
@@ -55,18 +71,43 @@ describe('WMF block transfers', () => {
   });
 
   it('draws the bitmap of META_DIBBITBLT and META_DIBSTRETCHBLT into the destination, enlarged without smoothing', () => {
-    vi.stubGlobal('OffscreenCanvas', class {
-      getContext() {
-        return { createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} };
-      }
-    });
+    stubCanvas();
     const { calls, drew } = play(picture(
       record(0x0940, [...u32(SRCCOPY), ...words(0, 0, 10, 20, 30, 40), ...pixel]),
       record(0x0b41, [...u32(SRCCOPY), ...words(1, 1, 0, 0, 98, 191, 0, 2), ...pixel]),
     ));
     expect(drew).toBe(true);
     expect(calls.filter((call) => call[0] === 'drawImage').map((call) => call.slice(1)))
-      .toEqual([[false, 80, 60, 40, 20], [false, 4, 0, 382, 196]]);
+      .toEqual([[false, 0, 0, 20, 10, 80, 60, 40, 20], [false, 0, 0, 1, 1, 4, 0, 382, 196]]);
+  });
+
+  it('copies only the source rectangle of the bitmap', () => {
+    stubCanvas();
+    const bitmap = dib(100, 100, 1, new Array(16 * 100 + 8).fill(0));
+    const { calls } = play(picture(
+      record(0x0940, [...u32(SRCCOPY), ...words(50, 40, 10, 20, 0, 0), ...bitmap]),
+      record(0x0b41, [...u32(SRCCOPY), ...words(12, 11, 50, 40, 100, 100, 0, 0), ...bitmap]),
+    ));
+    expect(calls.filter((call) => call[0] === 'drawImage').map((call) => call.slice(2, 6)))
+      .toEqual([[40, 50, 20, 10], [40, 50, 11, 12]]);
+  });
+
+  it('reads a bitmap of 16 bits per pixel, and reports one it cannot read', () => {
+    stubCanvas();
+    const { drew } = play(picture(record(0x0b41, [...u32(SRCCOPY), ...words(1, 2, 0, 0, 10, 10, 0, 0), ...dib(2, 1, 16, words(0x7c1f, 0x03e0))])));
+    expect(drew).toBe(true);
+    expect(decoded).toEqual([[255, 0, 255, 255, 0, 255, 0, 255]]);
+    expect(play(picture(record(0x0b41, [...u32(SRCCOPY), ...words(1, 2, 0, 0, 10, 10, 0, 0), ...dib(2, 1, 7, words(0, 0))]))))
+      .toMatchObject({ drew: false, unsupported: ['WMF bitmap (unsupported format or size)'] });
+  });
+
+  it('leaves out only the record of a bitmap past the size limits', () => {
+    const { fills, unsupported } = play(picture(
+      record(0x0940, [...u32(SRCCOPY), ...words(0, 0, 10, 10, 0, 0), ...dib(40000, 1, 1, new Array(5000 + 8).fill(0))]),
+      ...greenBrush, record(0x061d, [...u32(PATCOPY), ...words(10, 10, 0, 0)]),
+    ));
+    expect(unsupported).toEqual(['WMF bitmap (unsupported format or size)']);
+    expect(fills).toHaveLength(1);
   });
 
   it('paints nothing for D, and reports an operation it cannot combine', () => {
@@ -74,6 +115,35 @@ describe('WMF block transfers', () => {
       .toMatchObject({ drew: false, unsupported: [], fills: [] });
     expect(play(picture(record(0x0b41, [...u32(0x00ee0086), ...words(1, 1, 0, 0, 10, 10, 0, 0), ...pixel]))))
       .toMatchObject({ drew: false, unsupported: ['WMF block transfer (unsupported raster operation)'] });
+  });
+});
+
+describe('WMF pattern brushes', () => {
+  const setTransform = vi.fn();
+  const PATTERN = { setTransform };
+  const fillAll = [record(0x061d, [...u32(PATCOPY), ...words(10, 10, 0, 0)]), record(0x041b, words(20, 20, 0, 0))];
+
+  it('fills with the bitmap of META_DIBCREATEPATTERNBRUSH, not with the brush before it', () => {
+    stubCanvas();
+    const { fills, calls, unsupported } = play(picture(
+      ...greenBrush, record(0x0142, [...words(5, 0), ...pixel]), record(0x012d, u16(1)), ...fillAll,
+    ), PATTERN);
+    expect(unsupported).toEqual([]);
+    expect(fills.map((call) => call[1])).toEqual([PATTERN]);
+    expect(calls.filter((call) => call[0] === 'fill').map((call) => call[1])).toEqual([PATTERN]);
+    expect(decoded).toEqual([[3, 2, 1, 255]]);
+    // One pixel of the pattern is one logical unit, here 2 x 2 px.
+    expect(setTransform).toHaveBeenLastCalledWith({ a: 2, b: 0, c: 0, d: 2, e: 0, f: 0 });
+  });
+
+  it.each([
+    ['META_CREATEPATTERNBRUSH', record(0x01f9, new Array(34).fill(0))],
+    ['a META_DIBCREATEPATTERNBRUSH without a readable bitmap', record(0x0142, words(5, 0))],
+  ])('fills nothing for %s, and reports it', (_name, brush) => {
+    const { fills, calls, unsupported } = play(picture(...greenBrush, brush, record(0x012d, u16(1)), ...fillAll));
+    expect(fills).toEqual([]);
+    expect(calls.filter((call) => call[0] === 'fill')).toEqual([]);
+    expect(unsupported).toContain('WMF pattern brush (unreadable bitmap)');
   });
 });
 
