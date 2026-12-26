@@ -91,7 +91,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     doNotExpandShiftReturn: s.doNotExpandShiftReturn === true,
     doNotSuppressIndentation: s.doNotSuppressIndentation === true,
     ww11IndentRules: s.ww11IndentRules === true,
-    doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true,
+    doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true && !(mode !== undefined && mode >= 15),
     noTabHangInd: s.noTabHangInd === true,
     loneSectionMarkCollapses: mode === undefined || [12, 14, 15].includes(mode),
     // The OpenDocument reader's models only, never a Word document's.

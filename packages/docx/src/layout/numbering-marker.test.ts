@@ -415,6 +415,36 @@ describe('resolveNumberingMarkerGeometry', () => {
     expect(geometry.bodyOffsetPt).toBe(2);
   });
 
+  // Windows Word 16.0.20625 controls, modes 11, 14 and 15: the text after a
+  // number that starts at 0, with automatic stops of 42 pt.
+  it.each([
+    [14, false, 120, [], 120],
+    [14, false, 120, [60], 60],
+    [14, false, 120, [145], 120],
+    [14, true, 120, [], 42],
+    [14, true, 120, [60], 60],
+    [14, true, 120, [145], 145],
+    [14, true, 36, [], 36],
+    [14, true, 36, [61], 61],
+    [11, true, 120, [], 42],
+    [15, true, 120, [], 120],
+    [15, true, 120, [145], 120],
+  ])('ends the tab of a number inside a hanging indent (mode %s, ignoring the indent %s, indent %s, stops %s)', (mode, setting, indentPt, stops, textPt) => {
+    const geometry = resolveNumberingMarkerGeometry(
+      { numId: 1, level: 0, format: 'decimal', text: '1.', indentLeft: indentPt, tab: indentPt, suff: 'tab', jc: 'left' },
+      { fontSizePt: 10, fonts: { ascii: 'serif', eastAsia: 'serif' }, weight: 400, style: 'normal', complexScript: false },
+      {
+        authoredFirstIndentPt: -indentPt,
+        leadingIndentPt: indentPt,
+        tabStops: stops.map((pos) => ({ pos, alignment: 'left' as const, leader: 'none' as const })),
+        defaultTabPt: 42,
+        compat: compatProfile({ compatibilityMode: mode, doNotUseIndentAsNumberingTabStop: setting }),
+      },
+      textService(10),
+    );
+    expect(indentPt + geometry.bodyOffsetPt).toBeCloseTo(textPt, 10);
+  });
+
   it('keeps ordinary coincident tabs strictly forward', () => {
     expect(geometryAtCoincidentStop('left').bodyOffsetPt).toBeCloseTo(24.55, 10);
   });

@@ -516,7 +516,9 @@ export interface DocxCompatProfile {
   readonly doNotSuppressIndentation: boolean;
   /** @compatRule word-numbered-window-frame */
   readonly ww11IndentRules: boolean;
-  /** @compatSetting ECMA-376 Part 4 §14.8.3.16 */
+  /** Before compatibility mode 15.
+   * @compatSetting ECMA-376 Part 4 §14.8.3.16
+   * @compatRule word-numbering-suffix-stop-inside-hanging-indent */
   readonly doNotUseIndentAsNumberingTabStop: boolean;
   /** @compatSetting ECMA-376 Part 4 §14.8.3.31 */
   readonly noTabHangInd: boolean;
@@ -573,7 +575,7 @@ export function buildDocxCompatProfile(
   const lineWrapLikeWord6 = flag(settings?.lineWrapLikeWord6);
   const doNotSuppressIndentation = flag(settings?.doNotSuppressIndentation);
   const ww11IndentRules = flag(settings?.ww11IndentRules);
-  const doNotUseIndentAsNumberingTabStop = flag(settings?.doNotUseIndentAsNumberingTabStop);
+  const doNotUseIndentAsNumberingTabStop = preMode15 && flag(settings?.doNotUseIndentAsNumberingTabStop);
   const noTabHangInd = flag(settings?.noTabHangInd);
   return Object.freeze({
     pageWideFootnoteArea: mode15,

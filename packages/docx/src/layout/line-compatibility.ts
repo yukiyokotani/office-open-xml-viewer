@@ -2164,6 +2164,18 @@ export const WORD_NUMBERING_MARKER_OVERFLOW_TAB_ADVANCE = defineCompatibilityRul
   description: 'When a numbering marker overruns its hanging-indent budget, advance the body to the next reachable tab stop beyond the marker edge. Classification: normative, ECMA-376 §17.9.28 suff tab with §17.3.1.37 tab stops; Word PDF of a corpus document in PR #555.',
 });
 
+export const WORD_NUMBERING_SUFFIX_STOP_INSIDE_HANGING_INDENT = defineCompatibilityRule({
+  id: 'word-numbering-suffix-stop-inside-hanging-indent',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'numbering-suffix-tab',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'The suffix tab of a number that ends inside its hanging indent advances to the next custom tab stop before the indent, else to the indent, the custom stop §17.9.28 describes. With doNotUseIndentAsNumberingTabStop (ECMA-376 Part 4 §14.8.3.16) it advances to the next custom stop also past the indent, and without one to the next automatic stop, but not past the indent, a limit the section does not state. Compatibility mode 15 ignores the setting. Controls: 152 numbers with the setting on and off in modes 11, 14 and 15: hanging indents of 120 and 36 pt, stops of the level and the paragraph before, at and past the indent, stops cleared by the paragraph, left-to-right and right-to-left. DOC files Word saves carry the setting: Word PDFs of specimens docx-008 and docx-039 saved in the 97-2003 format start the text at the first automatic stop.',
+});
+
 export const WORD_NUMBERING_SUFFIX_COINCIDENT_LIST_TAB = defineCompatibilityRule({
   id: 'word-numbering-suffix-coincident-list-tab',
   evidence: {
