@@ -191,7 +191,8 @@ describe('renderPresetShape (core preset-geometry engine)', () => {
           .flatMap((value) => (typeof value === 'object' ? Object.values(value ?? {}) : [value]))
           .filter((value) => typeof value === 'number');
         expect(values.length, label).toBeGreaterThan(4);
-        for (const value of values) expect(Math.abs(value), label).toBeLessThanOrEqual(200);
+        // Bézier control points, those of the heart above all, lie outside the box.
+        for (const value of values) expect(Math.abs(value), label).toBeLessThanOrEqual(300);
         expect(getPresetTextRect(name, w, h), label).toBeNull();
       }
     }
