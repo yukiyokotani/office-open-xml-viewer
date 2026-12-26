@@ -57,8 +57,8 @@ export interface PowerPointFaceMetrics {
   /** #1604 natural box (`excelMeasuredLineRatios`), used under an explicit
    * compatLnSpc="0" (see `powerPointCompatOffNaturalLine`). */
   readonly excel: ExcelLineBox | undefined;
-  /** The same face standing in for one whose natural box is not known: its
-   * line is 1.2 × size under compatLnSpc="0" too. */
+  /** The same face standing in for an absent one in fitted text
+   * (font-stack lineMetricFor): its line is 1.2 × size. */
   readonly unknown?: PowerPointFaceMetrics;
   /** This is such a stand-in (`powerPointCompatOffNaturalLine`). */
   readonly standIn?: true;
@@ -222,8 +222,8 @@ export function powerPointExactLinePoints(points: number): number {
  * the export's 1/100 in unit (3 sit within 0.005 unit of a rounding tie).
  * fontAlgn t/ctr/b are outside this rule (tracked separately).
  *
- * A face that stands in for an absent one tells the line where its glyphs
- * reach, not how high the line of the absent face is. So such runs share a
+ * In fitted text a face that stands in for an absent one (`standIn`) tells the
+ * line where its glyphs reach, not how high it is. So such runs share a
  * line of 1.2 × the largest of their sizes, as in `powerPointNaturalLine`, and
  * beside known boxes the line is as high as the higher of the two, not as
  * their union.

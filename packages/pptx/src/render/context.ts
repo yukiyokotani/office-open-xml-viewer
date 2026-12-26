@@ -44,8 +44,10 @@ export interface RenderContext {
    *  painting context. Absent: the 0.89 conversion subset. */
   symbolFaces?: SymbolFaceOracle;
   /** The body in layout takes the natural boxes of its faces
-   *  (compatLnSpc="0"), so their Far East class is asked (lineMetricFor). */
-  naturalLines?: true;
+   *  (compatLnSpc="0"), so their Far East class is asked (lineMetricFor).
+   *  `fitted`: PowerPoint chose the size of the text, as SmartArt's, so that
+   *  these lines fill its box. */
+  naturalLines?: true | 'fitted';
   /** Line-metric answers of this render (lineMetricFor): which family of a
    *  stack paints a text, and the measured box of that face. Both depend on
    *  the faces of the painting canvas's document at render time. Created by
