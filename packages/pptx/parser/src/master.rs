@@ -36,7 +36,8 @@ use crate::{
     PptxZip,
 };
 use ooxml_common::blip::{
-    mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_src_rect, Duotone, SrcRect,
+    mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_stretched_src_rect, Duotone,
+    SrcRect,
 };
 use ooxml_common::custom_geometry::CustomTextRectangle;
 use ooxml_common::rels::relationship_part_path;
@@ -2387,7 +2388,7 @@ pub(crate) fn parse_layout_placeholders(
             Some(InheritedBlipFill {
                 image_path,
                 mime_type,
-                src_rect: parse_src_rect(bf),
+                src_rect: parse_stretched_src_rect(bf),
                 alpha: None, /* alpha is baked by the ordered blip chain */
                 // §20.1.8.23 duotone on the layout placeholder blipFill, resolved
                 // through the theme; inherited onto the slide picture placeholder.
