@@ -17534,7 +17534,9 @@ fn parse_vml_shape(
         anchor_x_pt,
         anchor_y_pt,
         anchor_x_from_margin: true,
-        anchor_y_from_para: !behind_doc,
+        // §19.1.2.19: mso-position-vertical-relative is `text` when it is
+        // omitted, in front of and behind the text.
+        anchor_y_from_para: true,
         anchor_x_align,
         anchor_y_align,
         anchor_x_relative_from,
@@ -18499,6 +18501,10 @@ fn vml_word_z_order(style: &str) -> (bool, Option<u32>, AnchorValueStatusWire) {
     // DrawingML §20.4.2.3 defines unsigned relativeHeight separately. Word
     // numbers both alike: where it writes one shape in both forms, z-index
     // equals relativeHeight, less 0x1E000000 for a shape behind the text.
+    // Word stacks by these numbers across both forms, with one exception that
+    // is not modelled: in some documents every VML shape lies over every
+    // DrawingML object on its side of the text (a lone VML shape behind the
+    // text; numbers repeated in front of and behind it).
     (
         signed < 0,
         Some(if signed < 0 {
@@ -41228,6 +41234,23 @@ mod vml_pict_tests {
         assert_eq!(shapes.len(), 2);
         assert!(shapes.iter().all(|shape| shape.text_path.is_some()));
         assert!(shapes.iter().all(|shape| shape.inline));
+    }
+
+    /// ECMA-376 Part 4 §19.1.2.19: an omitted vertical frame is `text`, also for
+    /// a shape behind the text.
+    #[test]
+    fn vml_shape_without_a_vertical_frame_counts_from_its_paragraph() {
+        for z_index in [5, -5] {
+            let shapes = shape_runs(
+                &format!(
+                    r#"<w:document{ns}><w:body><w:p><w:r><w:pict><v:rect style="position:absolute;margin-top:12pt;width:10pt;height:10pt;z-index:{z_index}"/></w:pict></w:r></w:p></w:body></w:document>"#,
+                    ns = VML_NS
+                ),
+                &HashMap::new(),
+            );
+            assert_eq!(shapes[0].behind_doc, z_index < 0);
+            assert!(shapes[0].anchor_y_from_para);
+        }
     }
 
     /// Older Word files state no `mso-position-*-relative`; the z-index of such
