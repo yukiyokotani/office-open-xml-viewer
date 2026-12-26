@@ -2902,6 +2902,58 @@ mod worksheet_reference_tests {
     }
 
     #[test]
+    fn value_axis_of_a_percent_stacked_group_keeps_its_own_code() {
+        // Column C has #,##0. The axis code is the 0% that writers state.
+        let group = |kind: &str, grouping: &str, index: usize, axes: [u32; 2]| {
+            format!(
+                r#"<c:{kind}><c:grouping val="{grouping}"/><c:ser><c:idx val="{index}"/><c:order val="{index}"/><c:val><c:numRef><c:f>'التقرير'!$C$2:$C$4</c:f></c:numRef></c:val></c:ser><c:axId val="{}"/><c:axId val="{}"/></c:{kind}>"#,
+                axes[0], axes[1],
+            )
+        };
+        let codes = |groups: &str, code: &str| {
+            let model = load_model(&format!(
+                r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea>{groups}<c:catAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="100"/></c:catAx><c:valAx><c:axId val="100"/><c:axPos val="l"/><c:numFmt formatCode="{code}" sourceLinked="1"/><c:crossAx val="10"/></c:valAx><c:catAx><c:axId val="11"/><c:delete val="1"/><c:axPos val="b"/><c:crossAx val="101"/></c:catAx><c:valAx><c:axId val="101"/><c:axPos val="r"/><c:numFmt formatCode="{code}" sourceLinked="1"/><c:crossAx val="11"/><c:crosses val="max"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#,
+            ));
+            [
+                model.val_axis_format_code,
+                model.secondary_val_axis.and_then(|axis| axis.format_code),
+            ]
+        };
+        let (left, right) = ([10, 100], [11, 101]);
+        let (own, cells) = (Some("0%".to_string()), Some("#,##0".to_string()));
+        for kind in ["barChart", "lineChart", "areaChart", "bar3DChart"] {
+            let percent = group(kind, "percentStacked", 0, left);
+            assert_eq!(codes(&percent, "0%")[0], own, "{kind}");
+            assert_eq!(codes(&percent, "General")[0], None, "{kind}");
+            assert_eq!(codes(&group(kind, "stacked", 0, left), "0%")[0], cells);
+        }
+        // Each axis follows its own group, and a shared one its first group.
+        let pair = |first: (&str, [u32; 2]), second: (&str, [u32; 2])| {
+            codes(
+                &[
+                    group("barChart", first.0, 0, first.1),
+                    group("lineChart", second.0, 1, second.1),
+                ]
+                .concat(),
+                "0%",
+            )
+        };
+        assert_eq!(
+            pair(("percentStacked", left), ("standard", right)),
+            [own.clone(), cells.clone()],
+        );
+        assert_eq!(
+            pair(("clustered", left), ("percentStacked", right)),
+            [cells.clone(), own.clone()],
+        );
+        assert_eq!(pair(("percentStacked", left), ("standard", left))[0], own);
+        assert_eq!(
+            pair(("clustered", left), ("percentStacked", left))[0],
+            cells
+        );
+    }
+
+    #[test]
     fn linked_axis_uses_first_literal_series_instead_of_later_worksheet_source() {
         let chart = |literal_code: &str, linked: bool| {
             let linkage = if linked { "1" } else { "0" };
