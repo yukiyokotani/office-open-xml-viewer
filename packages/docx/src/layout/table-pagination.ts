@@ -134,10 +134,10 @@ const wrappedParagraphs = new WeakSet<ParagraphLayout | TableLayout>();
 /** The row a continuation cursor goes on with. A line count holds in the lines
  * it was taken in only: in others it skips or repeats text, or lies past the
  * end and the table never advances. A paragraph that was cut while it wrapped
- * around a floating table, or whose PAGE fields give it another number of lines
- * here, therefore keeps the lines it was cut in, with their width and page
- * number (library choice: a cell cursor holds no text position to lay the rest
- * out from). */
+ * around a floating table, or whose PAGE fields can break its lines elsewhere
+ * here, in as many lines too, therefore keeps the lines it was cut in, with
+ * their width and page number (library choice: a cell cursor holds no text
+ * position to lay the rest out from). */
 function rowAtCursor(row: TableRowLayoutInput, cursor: TableFragmentCursor): TableRowLayoutInput {
   if (!cursor.cells.some((cell) => cell.cutParagraph)) return row;
   return {
@@ -145,8 +145,7 @@ function rowAtCursor(row: TableRowLayoutInput, cursor: TableFragmentCursor): Tab
     cells: row.cells.map((cell, index) => {
       const { blockIndex, cutParagraph } = cursor.cells[index] ?? emptyCellCursor();
       const layout = cell.blocks[blockIndex]?.layout;
-      if (!cutParagraph || layout?.kind !== 'paragraph' || (!wrappedParagraphs.has(cutParagraph)
-        && layout.lines.length === cutParagraph.lines.length)) return cell;
+      if (!cutParagraph || layout?.kind !== 'paragraph') return cell;
       return {
         ...cell,
         blocks: cell.blocks.map((block, at) => (at === blockIndex ? { ...block, layout: cutParagraph } : block)),

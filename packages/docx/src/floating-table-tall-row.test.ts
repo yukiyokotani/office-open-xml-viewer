@@ -204,6 +204,15 @@ it('goes on with a paragraph whose PAGE fields give it fewer lines on the next p
   expect(pages.flat()).toEqual(text);
 });
 
+// On page ix the paragraph has as many lines as on page viii, broken elsewhere.
+it('goes on with a paragraph whose PAGE field breaks as many lines elsewhere on the next page', () => {
+  const text = names('L', 10, 90);
+  const p = `<w:p><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple><w:r><w:t xml:space="preserve"> ${text.join(' ')}</w:t></w:r></w:p>`;
+  const pages = tableBodies(0, 'text', 0, 15, `<w:tr><w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/></w:tcPr>${p}</w:tc></w:tr>`,
+    undefined, '<w:pgNumType w:fmt="lowerRoman" w:start="8"/>').map(wordsOf);
+  expect(pages.flat()).toEqual(text);
+});
+
 // The second table is cut two lines high at the page end, moves above the
 // nested table that lies over its place, is cut longer there, no longer fits
 // above it and moves back. It settles on the cut that stays on the page.
