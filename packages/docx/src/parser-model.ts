@@ -2449,10 +2449,11 @@ export function paragraphAcquisitionInput(
         __inlineGroupRotation: privateGroupRotation,
         __vmlHorizontalRule: privateHorizontalRule,
         __outline: _privateOutline,
+        __geometry: _privateGeometry,
         ...publicRun
       } = run as typeof run & InternalAnchorRunWire & Pick<InternalNoBreakHyphenWire, '__listLabel'>
         & { __inlineObjectFontFacts?: InternalRunFontFacts; __inlineObjectOrigin?: string; __inlineGroupRotation?: number;
-          __vmlHorizontalRule?: unknown; __outline?: unknown };
+          __vmlHorizontalRule?: unknown; __outline?: unknown; __geometry?: unknown };
       const inlineFont = inlineObjectShapeInput(originalRun);
       const inlinePositionPt = inlineObjectPositionPt(originalRun);
       const inlineOrigin = privateInlineOrigin === 'drawingml' || privateInlineOrigin === 'vmlStaticTextbox'

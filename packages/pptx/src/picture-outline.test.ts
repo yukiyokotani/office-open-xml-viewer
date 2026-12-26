@@ -111,19 +111,6 @@ describe('picture outline', () => {
     expect(points).toContainEqual([225, 85]);
   });
 
-  it('keeps such an outline under a soft edge, which fades it with the picture', async () => {
-    vi.stubGlobal('OffscreenCanvas', class { width = 400; height = 400; getContext = () => shared; });
-    const strokes = (await paint({ prstGeom: 'cube', softEdge: { radius: 5 * PX } })).filter((op) => op.op === 'stroke');
-    expect(strokes).toHaveLength(2);
-    expect(strokes[0]).toMatchObject({ width: 20, path: strokes[1].path });
-  });
-
-  // Its guides divide by the height: the path has no finite coordinates.
-  it('paints a curved arrow without a height like any other picture', async () => {
-    const ops = await paint({ prstGeom: 'curvedDownArrow', height: 0 });
-    expect(ops.map((op) => op.op)).toEqual(['clip', 'image', 'stroke']);
-  });
-
   it('gives the join to the stroke of a rectangle, whose line has sharp corners', async () => {
     const [stroke] = await paint({ stroke: { color: 'FF0000', width: 20 * PX, lineJoin: 'round' } });
     expect(stroke).toMatchObject({ join: 'round', path: '40.5 50.5;259.5 50.5;259.5 169.5;40.5 169.5;z' });

@@ -1,5 +1,10 @@
 import { drawingMLTileOrigin, isDrawingMLTileBrush, isVmlImageBrush } from './vml-image-brush.js';
-import { drawImageCropped, paintDrawingMLShape, paintOptionalImagePlaceholder } from '@silurus/ooxml-core';
+import {
+  buildCustomPath, buildPresetGeometryFillPath, clipDrawingMLShape, drawImageCropped, paintDrawingMLShape,
+  paintOptionalImagePlaceholder, withDrawingMLShapeTransform,
+} from '@silurus/ooxml-core';
+import type { DrawingMLShapePaintPlan, PathCmd } from '@silurus/ooxml-core';
+import { outsetOutline, presetOutlinePaths } from '@silurus/ooxml-core/internal/outset-outline';
 import type { ImagePaintResourceDescriptor, LayoutRect } from '../layout/types.js';
 import { isUnavailablePaintResourceHandle, type ResolvedPaintResource } from './resource-session.js';
 import type { PaintCanvas2D } from './types.js';
@@ -33,6 +38,10 @@ function paintPictureOutline(
   const matrix = ctx.getTransform?.();
   const seam = !matrix || outline.dashStyle || outline.customDash
     ? 0 : 1 / Math.hypot(matrix.a, matrix.b);
+  if (descriptor.geometry) {
+    paintSilhouetteOutline(ctx as CanvasRenderingContext2D, picturePlan(descriptor, descriptor.geometry, bounds), outline, seam);
+    return;
+  }
   const outset = (outline.width - seam) / 2;
   paintDrawingMLShape(ctx as CanvasRenderingContext2D, {
     rect: {
@@ -46,6 +55,75 @@ function paintPictureOutline(
       rotationDeg: descriptor.rotation ?? 0, flipH: descriptor.flipH ?? false, flipV: descriptor.flipV ?? false,
     },
   }, 1);
+}
+
+function picturePlan(
+  descriptor: ImagePaintResourceDescriptor,
+  geometry: NonNullable<ImagePaintResourceDescriptor['geometry']>,
+  bounds: LayoutRect,
+): DrawingMLShapePaintPlan {
+  return {
+    rect: { x: bounds.xPt, y: bounds.yPt, w: bounds.widthPt, h: bounds.heightPt },
+    geometry, fill: null, stroke: null,
+    transform: {
+      rotationDeg: descriptor.rotation ?? 0, flipH: descriptor.flipH ?? false, flipV: descriptor.flipV ?? false,
+    },
+  };
+}
+
+/** The outline of a picture that its geometry cuts. A solid line is the outer
+ * half of a stroke of twice its width, and `seam` inside; a dashed one runs
+ * along the parallel line half its width outside, which sets its dashes. */
+function paintSilhouetteOutline(
+  ctx: CanvasRenderingContext2D,
+  picture: DrawingMLShapePaintPlan,
+  outline: NonNullable<ImagePaintResourceDescriptor['outline']>,
+  seam: number,
+): void {
+  const { x, y, w, h } = picture.rect;
+  const { geometry } = picture;
+  const trace = (target: CanvasRenderingContext2D, tx: number, ty: number, tw: number, th: number): void => {
+    if (geometry.kind === 'custom') {
+      buildCustomPath(target, geometry.subpaths.filter((_, i) => geometry.paint?.[i]?.fill !== 'none'), tx, ty, tw, th);
+    } else if (!buildPresetGeometryFillPath(target, geometry.name, tx, ty, tw, th, [...geometry.adjustments])) {
+      target.rect(tx, ty, tw, th);
+    }
+  };
+  if (outline.dashStyle || outline.customDash) {
+    const parallel = outsetOutline(ctx, trace, { x, y, w, h }, outline.width / 2);
+    if (parallel) {
+      const line: PathCmd[] = [];
+      parallel({
+        moveTo: (px: number, py: number) => { line.push({ cmd: 'moveTo', x: (px - x) / w, y: (py - y) / h }); },
+        lineTo: (px: number, py: number) => { line.push({ cmd: 'lineTo', x: (px - x) / w, y: (py - y) / h }); },
+        closePath: () => { line.push({ cmd: 'close' }); },
+      } as CanvasRenderingContext2D, outline.width / 2, outline.lineJoin ?? 'round');
+      paintDrawingMLShape(ctx, {
+        ...picture, geometry: { kind: 'custom', subpaths: [line] },
+        stroke: { ...outline, lineJoin: 'miter', miterLimit: 10 },
+      }, 1);
+      return;
+    }
+  }
+  withDrawingMLShapeTransform(ctx, picture, () => {
+    const upright = { ...picture, transform: { rotationDeg: 0, flipH: false, flipV: false } };
+    for (const inside of [false, true]) {
+      const width = inside ? seam : outline.width;
+      if (!width) continue;
+      ctx.save();
+      if (inside) clipDrawingMLShape(ctx, upright);
+      else {
+        // Twice the width reaches as far as its mitres, up to a limit of 10.
+        const pad = width * 11;
+        ctx.beginPath();
+        ctx.rect(x - pad, y - pad, w + 2 * pad, h + 2 * pad);
+        trace(ctx, x, y, w, h);
+        ctx.clip('evenodd');
+      }
+      paintDrawingMLShape(ctx, { ...upright, stroke: { ...outline, width: 2 * width } }, 1);
+      ctx.restore();
+    }
+  });
 }
 
 /** Thin canonical image adapter. The shared core primitive owns crop and
@@ -101,10 +179,25 @@ export function paintImageResource(
   const placeholder = isUnavailablePaintResourceHandle(resource.handle) ? resource.handle.placeholder : undefined;
   if (!image && !placeholder) return;
   const options = { transform: { rotation: descriptor.rotation, flipH: descriptor.flipH, flipV: descriptor.flipV, alpha: descriptor.alpha } };
-  if (descriptor.outline) paintPictureOutline(descriptor, descriptor.outline, bounds, ctx);
+  const { geometry, outline } = descriptor;
+  // A preset with outline paths of its own, such as a cube, is stroked on them, over the picture.
+  const ownOutline = outline && geometry?.kind === 'preset' && presetOutlinePaths(
+    geometry.name, 0, 0, bounds.widthPt, bounds.heightPt, [...geometry.adjustments]);
+  if (outline && !ownOutline) paintPictureOutline(descriptor, outline, bounds, ctx);
   if (image) {
-    drawImageCropped(ctx as CanvasRenderingContext2D, image, descriptor.srcRect,
-      bounds.xPt, bounds.yPt, bounds.widthPt, bounds.heightPt, options);
+    const draw = (projection: typeof options): void => drawImageCropped(ctx as CanvasRenderingContext2D, image,
+      descriptor.srcRect, bounds.xPt, bounds.yPt, bounds.widthPt, bounds.heightPt, projection);
+    if (descriptor.geometry) {
+      // §20.1.9.18: the geometry of a picture cuts it.
+      const plan = picturePlan(descriptor, descriptor.geometry, bounds);
+      withDrawingMLShapeTransform(ctx as CanvasRenderingContext2D, plan, () => {
+        clipDrawingMLShape(ctx as CanvasRenderingContext2D, plan);
+        draw({ transform: { alpha: descriptor.alpha } } as typeof options);
+      });
+    } else draw(options);
+    if (ownOutline) {
+      paintDrawingMLShape(ctx as CanvasRenderingContext2D, { ...picturePlan(descriptor, geometry, bounds), stroke: outline }, 1);
+    }
   } else if (placeholder === 'tiff') {
     paintOptionalImagePlaceholder(ctx as CanvasRenderingContext2D, 'tiff', {
       x: bounds.xPt, y: bounds.yPt, width: bounds.widthPt, height: bounds.heightPt,

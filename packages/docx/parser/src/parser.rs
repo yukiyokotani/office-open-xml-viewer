@@ -13064,6 +13064,7 @@ struct InlineBlip {
     flip_h: bool,
     flip_v: bool,
     outline: Option<Box<PictureOutline>>,
+    geometry: Option<Box<PictureGeometry>>,
 }
 
 /// Resolve a single picture drawing: the first `<a:blip>` of the container's
@@ -13120,6 +13121,7 @@ fn resolve_inline_blip(
         flip_h,
         flip_v,
         outline: picture.and_then(|pic| picture_outline(pic, theme)),
+        geometry: picture.and_then(picture_geometry),
     })
 }
 
@@ -13789,6 +13791,7 @@ fn parse_drawing_container(
             flip_h,
             flip_v,
             outline,
+            geometry,
         } = match resolve_inline_blip(container, media_map, theme) {
             Some(b) => b,
             None => {
@@ -13839,6 +13842,7 @@ fn parse_drawing_container(
             anchor_acquisition: None,
             list_label: None,
             outline,
+            geometry,
         }))];
     }
 
@@ -14054,6 +14058,7 @@ fn parse_drawing_container(
         flip_h,
         flip_v,
         outline,
+        geometry,
     } = match resolve_inline_blip(container, media_map, theme) {
         Some(b) => b,
         None => {
@@ -14111,6 +14116,7 @@ fn parse_drawing_container(
         anchor_acquisition: Some(anchor_acquisition),
         list_label: None,
         outline,
+        geometry,
     }))]
 }
 
@@ -15288,6 +15294,7 @@ fn parse_group_pic(
         }),
         list_label: None,
         outline: picture_outline(pic, theme),
+        geometry: picture_geometry(pic),
     })
 }
 
@@ -15694,28 +15701,7 @@ fn parse_wsp_shape(
     let anchor_x_pt = anchor_pos_x + local_x_pt;
     let anchor_y_pt = anchor_pos_y + local_y_pt;
 
-    let (subpaths, subpath_paint, preset_geometry, adj_values) = if let Some(cg) = cust_geom {
-        let (subpaths, paint) = parse_custom_geometry_with_paint(cg, cx, cy);
-        (subpaths, paint, None, Vec::new())
-    } else {
-        // Defer prstGeom rendering to core's buildShapePath. Carry the preset
-        // name + adjustment values so the renderer can call into the shared
-        // catalog (matches pptx coverage: ellipse, roundRect, triangles,
-        // arrows, callouts, ribbons, …). Unknown presets are still passed
-        // through; buildShapePath falls back to rect for anything it doesn't
-        // recognize.
-        let prst_node = sp_pr
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "prstGeom");
-        let prst = prst_node
-            .and_then(|n| n.attribute("prst"))
-            .unwrap_or("rect")
-            .to_string();
-        let adj_values = prst_node
-            .map(ooxml_common::preset_geometry::parse_preset_adj)
-            .unwrap_or_default();
-        (Vec::new(), Vec::new(), Some(prst), adj_values)
-    };
+    let (subpaths, subpath_paint, preset_geometry, adj_values) = drawing_geometry(sp_pr, cx, cy);
     if subpaths.is_empty() && preset_geometry.is_none() {
         return None;
     }
@@ -18882,6 +18868,7 @@ fn vml_image_run(
         anchor_acquisition,
         list_label: None,
         outline: None,
+        geometry: None,
     };
     // Every VML picture path shares the effective imagedata effects.
     vml_image::apply_effects(&mut picture, shape, definition);
@@ -19209,6 +19196,63 @@ fn effective_drawing_line(
                 .map_or_else(|| local.clone(), |style| local.with_fallback(style))
         })
         .or(style_line)
+}
+
+/// The paths of a `spPr` with `a:custGeom`, else its preset (a rectangle when it
+/// states none) and adjustments.
+fn drawing_geometry(sp_pr: roxmltree::Node, cx: f64, cy: f64) -> DrawingGeometry {
+    let child = |name: &str| {
+        sp_pr
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == name)
+    };
+    if let Some(cg) = child("custGeom") {
+        let (subpaths, paint) = parse_custom_geometry_with_paint(cg, cx, cy);
+        return (subpaths, paint, None, Vec::new());
+    }
+    // The renderer reads the name and adjustments with the preset engine shared
+    // with PPTX, which draws a preset it does not know as a rectangle.
+    let prst_node = child("prstGeom");
+    let prst = prst_node
+        .and_then(|n| n.attribute("prst"))
+        .unwrap_or("rect")
+        .to_string();
+    let adj_values = prst_node
+        .map(ooxml_common::preset_geometry::parse_preset_adj)
+        .unwrap_or_default();
+    (Vec::new(), Vec::new(), Some(prst), adj_values)
+}
+
+type DrawingGeometry = (
+    Vec<Vec<PathCmd>>,
+    Vec<PathPaint>,
+    Option<String>,
+    Vec<Option<f64>>,
+);
+
+/// The geometry that cuts a `pic:pic`, or `None` for its whole box.
+fn picture_geometry(pic: roxmltree::Node) -> Option<Box<PictureGeometry>> {
+    let sp_pr = pic
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "spPr")?;
+    let size = |name: &str| {
+        sp_pr
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "ext" && n.has_attribute("cx"))
+            .and_then(|ext| ext.attribute(name)?.parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    let (subpaths, subpath_paint, preset_geometry, adj_values) =
+        drawing_geometry(sp_pr, size("cx"), size("cy"));
+    if subpaths.is_empty() && preset_geometry.as_deref().is_none_or(|name| name == "rect") {
+        return None;
+    }
+    Some(Box::new(PictureGeometry {
+        subpaths,
+        subpath_paint,
+        preset_geometry,
+        adj_values,
+    }))
 }
 
 /// The painted outline of a `pic:pic`. Word draws it outside the picture and
@@ -24017,6 +24061,7 @@ mod tests {
             anchor_acquisition: None,
             list_label: None,
             outline: None,
+            geometry: None,
         };
         let cases: Vec<(DocRun, &str)> = vec![
             (DocRun::Text(Box::default()), "text"),
@@ -28678,6 +28723,7 @@ mod svg_blip_tests {
             anchor_acquisition: None,
             list_label: None,
             outline: None,
+            geometry: None,
         };
         let json = serde_json::to_string(&run).expect("serialize");
         assert!(
@@ -30467,12 +30513,13 @@ mod anchor_image_relative_from_tests {
         }
     }
 
-    /// Inline, anchored and grouped pictures all carry their outline.
+    /// Inline, anchored and grouped pictures all carry their outline and
+    /// geometry.
     #[test]
     fn every_drawingml_picture_carries_its_outline() {
         let picture = r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="7" name="p"/><pic:cNvPicPr/></pic:nvPicPr>
             <pic:blipFill><a:blip r:embed="rIdPng"/></pic:blipFill>
-            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/></a:xfrm><a:prstGeom prst="rect"/>
+            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 8594"/></a:avLst></a:prstGeom>
             <a:ln><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln></pic:spPr></pic:pic>"#;
         let group = format!(
             r#"<wpg:wgp><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/><a:chOff x="0" y="0"/><a:chExt cx="508000" cy="254000"/></a:xfrm></wpg:grpSpPr>{picture}</wpg:wgp>"#
@@ -30491,6 +30538,12 @@ mod anchor_image_relative_from_tests {
             let json = serde_json::to_string(&doc.body).unwrap();
             assert!(
                 json.contains(r#""__outline":{"stroke":"00FF00","strokeWidth":0.75}"#),
+                "{container}: {json}"
+            );
+            assert!(
+                json.contains(
+                    r#""__geometry":{"presetGeometry":"roundRect","adjValues":[8594.0]}"#
+                ),
                 "{container}: {json}"
             );
         }
@@ -36485,6 +36538,31 @@ mod shape_preset_geometry_tests {
         ] {
             assert_eq!(outline(line, style), None, "{line}");
         }
+    }
+
+    /// §20.1.9: a picture is cut by its preset or its own paths; its box and a
+    /// geometry that is absent cut nothing.
+    #[test]
+    fn picture_geometry_is_absent_for_a_whole_box() {
+        let geometry = |xml: &str| {
+            let xml = format!(
+                r#"<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="200" cy="100"/></a:xfrm>{xml}</pic:spPr></pic:pic>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            picture_geometry(doc.root_element()).map(|cut| serde_json::to_value(cut).unwrap())
+        };
+        assert_eq!(geometry(""), None);
+        assert_eq!(geometry(r#"<a:prstGeom prst="rect"/>"#), None);
+        assert_eq!(
+            geometry(r#"<a:prstGeom prst="ellipse"/>"#),
+            Some(serde_json::json!({ "presetGeometry": "ellipse" }))
+        );
+        let custom = geometry(
+            r#"<a:custGeom><a:pathLst><a:path w="10" h="10"><a:moveTo><a:pt x="5" y="0"/></a:moveTo><a:lnTo><a:pt x="10" y="10"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"#,
+        )
+        .unwrap();
+        assert_eq!(custom["subpaths"][0][1]["y"], 1.0);
     }
 
     #[test]

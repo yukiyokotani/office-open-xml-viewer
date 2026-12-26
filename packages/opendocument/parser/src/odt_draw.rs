@@ -132,6 +132,7 @@ pub(super) fn inline_image(
         anchor_acquisition: None,
         list_label,
         outline: None,
+        geometry: None,
     }
 }
 

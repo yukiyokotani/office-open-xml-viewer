@@ -301,22 +301,16 @@ export function resolvePresetGeometryPaths(
 }
 
 /**
- * Whether a preset strokes none of its filled paths, such as the faces of a
- * cube, but unfilled paths of their own.
+ * The outline of a preset that strokes none of its filled paths, such as the
+ * faces of a cube, but unfilled paths of their own. Null for any other.
  */
-export function hasPresetOwnOutline(geom: string): boolean {
-  const stroked = ownValue(PRESETS, geom.toLowerCase())?.paths.filter((path) => path.stroke);
-  return !!stroked?.length && stroked.every((path) => path.fill === 'none');
-}
-
-/** Trace the stroked paths of such a preset. The caller owns beginPath. */
-export function buildPresetOwnOutline(
-  ctx: PresetGeometryPathSink, geom: string, x: number, y: number, w: number, h: number,
-  adj: (number | null | undefined)[],
-): void {
-  const def = PRESETS[geom.toLowerCase()];
-  const evaluator = evaluatorForDef(def, w, h, adj);
-  for (const path of def.paths) if (path.stroke) applyPresetPath(ctx, path, evaluator, x, y, w, h);
+export function presetOutlinePaths(
+  geom: string, x: number, y: number, w: number, h: number, adj: (number | null | undefined)[],
+): readonly GeometryPath[] | null {
+  const paths = ownValue(PRESETS, geom.toLowerCase())?.paths;
+  if (!paths?.some((path) => path.stroke) || paths.some((path) => path.stroke && path.fill !== 'none')) return null;
+  return resolvePresetGeometryPaths(geom, w, h, adj, undefined, x, y)!
+    .filter((path) => path.stroke).map(({ path }) => path);
 }
 
 /**

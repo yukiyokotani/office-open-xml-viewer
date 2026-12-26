@@ -463,6 +463,7 @@ impl Store<'_> {
             anchor_acquisition: Some(acquisition),
             list_label: None,
             outline: None,
+            geometry: None,
         };
         let required = image_payload(&image)?;
         *remaining_bytes = remaining_bytes

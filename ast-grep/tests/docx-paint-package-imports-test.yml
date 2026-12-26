@@ -6,6 +6,7 @@ valid:
   - "import { type HyperlinkTarget, type MathRenderer } from '@silurus/ooxml-core';"
   - "import { withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';"
   - "import { restoreCanvasLanguage, saveCanvasState, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';"
+  - "import { outsetOutline, presetOutlinePaths } from '@silurus/ooxml-core/internal/outset-outline';"
   - "import { paintLayoutPage } from './canvas-page.js';"
 invalid:
   # Unreviewed bindings and packages.
@@ -31,6 +32,7 @@ invalid:
   - "import type { withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';"
   - "import { crispOffset } from '@silurus/ooxml-core/internal/canvas-language';"
   - "import type { selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';"
+  - "import { appendGeometryPath } from '@silurus/ooxml-core/internal/outset-outline';"
   - "import { readFile } from 'node:fs';"
   - "import type /* erased */ { crispOffset } from '@silurus/ooxml-core';"
   - "import { /* erased */ crispOffset } from '@silurus/ooxml-core';"

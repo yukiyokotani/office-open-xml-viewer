@@ -106,7 +106,7 @@ import {
   shapeImageFillModeIsPaintable,
 } from './render/image-fill.js';
 import { resolveShapeFill, buildCustomPath, applyStroke } from './render/stroke.js';
-import { buildPresetOwnOutline, hasPresetOwnOutline, outsetOutline } from '@silurus/ooxml-core/internal/outset-outline';
+import { appendGeometryPath, outsetOutline, presetOutlinePaths } from '@silurus/ooxml-core/internal/outset-outline';
 import {
   transformedEffectBounds, type EffectPaint, authoredAlignmentAnchor, projectedEffectGeometry,
   cacheDevicePaint, paintWithRasterEffects,
@@ -976,15 +976,9 @@ function paintResolvedPicture(
     // before applyBevelShading; the contour approximates the extruded side
     // edge OUTSIDE the front face and must stay out of the lip's distance
     // transform, so it is painted after.
-    const ownOutline = el.stroke && !el.custGeom?.length && el.prstGeom && hasPresetOwnOutline(el.prstGeom)
-      ? el.prstGeom : null;
-    const traceCentredOutline = (
-      target: CanvasRenderingContext2D, ox: number, oy: number, ow: number, oh: number,
-    ): void => {
-      if (!ownOutline) return tracePictureSilhouette(target, ox, oy, ow, oh);
-      target.beginPath();
-      buildPresetOwnOutline(target, ownOutline, ox, oy, ow, oh, el.prstAdjust ?? []);
-    };
+    const ownOutline = (ox: number, oy: number, ow: number, oh: number) =>
+      el.stroke && el.prstGeom && !el.custGeom?.length
+        ? presetOutlinePaths(el.prstGeom, ox, oy, ow, oh, el.prstAdjust ?? []) : null;
     const strokeLnBorder = (
       target: CanvasRenderingContext2D,
       ox: number,
@@ -997,7 +991,13 @@ function paintResolvedPicture(
       if (el.stroke) {
         if (usesPathShade(el.stroke?.fill)) target = trackPaintPath(target);
         target.save();
-        traceCentredOutline(target, ox, oy, ow, oh);
+        const paths = ownOutline(ox, oy, ow, oh);
+        if (paths) {
+          target.beginPath();
+          for (const path of paths) appendGeometryPath(target, path);
+        } else {
+          tracePictureSilhouette(target, ox, oy, ow, oh);
+        }
         applyStroke(target, el.stroke, scale, { x: ox, y: oy, w: ow, h: oh }, el.rotation);
         target.stroke();
         target.restore();
@@ -1011,7 +1011,7 @@ function paintResolvedPicture(
     // `ctr`. The outside border is painted before the bitmap and reaches one
     // device pixel under it, so that no background shows between the two
     // antialiased edges.
-    const outsideBorder = !el.sp3d && el.stroke?.alignment !== 'ctr' && !ownOutline;
+    const outsideBorder = !el.sp3d && el.stroke?.alignment !== 'ctr' && !ownOutline(0, 0, w, h);
     //
     // A solid border is the outer half of a stroke of twice its width. Dashes
     // and a rectangle follow the parallel line half the width outside, but not
@@ -1265,7 +1265,7 @@ function paintResolvedPicture(
 
     // Flat unbeveled pictures retain their opaque clip mask. Rasterized 3-D
     // bodies supply full mesh geometry to the dedicated coverage pass below.
-    // A soft edge fades the picture and the border beyond its silhouette as one.
+    // A soft edge fades the picture and the border outside it as one.
     const paintMaskAt = (
       target: CanvasRenderingContext2D,
       color: string,
@@ -1276,16 +1276,14 @@ function paintResolvedPicture(
     ): void => {
       target.save();
       target.fillStyle = color;
-      if (el.softEdge && el.stroke && (outsideBorder || ownOutline)) {
+      if (el.softEdge && el.stroke && outsideBorder) {
         // Not clipped to the outside: a seam to the fill, however thin, would
         // be an edge of its own and fade.
         applyStroke(target, { ...el.stroke, fill: undefined }, scale);
-        if (outsideBorder) {
-          squareDashes(target);
-          target.lineWidth *= 2;
-        }
+        squareDashes(target);
         target.strokeStyle = color;
-        traceCentredOutline(target, ox, oy, ow, oh);
+        target.lineWidth *= 2;
+        tracePictureSilhouette(target, ox, oy, ow, oh);
         target.stroke();
       }
       applyClipAt(target, ox, oy, ow, oh);
