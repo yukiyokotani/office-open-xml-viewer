@@ -530,12 +530,13 @@ export function paragraphInputRuns(
     // would without a metric (wholeFontMetrics settles which metric they keep).
     const splitShare = (share: PowerPointFaceMetrics | undefined) => share?.partial ? undefined : share;
     let groupFamily = family;
+    let groupSymbol = false;
     const latinShare = lineMetricFor(family, bold, italic, rc, measureCtx, fontDataFor('latin', family)) ?? null;
     const emitGroup = () => {
       if (group) {
         input.push({ type: 'text', text: group,
           style: { ...baseStyle, font: groupFont, lineMetric: groupShare,
-            lineMetricLatin: latinShare, faceFamily: groupFamily, faceFamilyLatin: family,
+            lineMetricLatin: groupSymbol ? undefined : latinShare, faceFamily: groupFamily, faceFamilyLatin: family,
             fontLatin: stackFontFor('latin', family, '') } });
       }
       group = '';
@@ -569,6 +570,7 @@ export function paragraphInputRuns(
       let font = eaSymbol ? stackFontFor('ea', familyEa, cluster)
         : eaGlyph ? eaFont : csGlyph ? csFontFor(csFace, cluster) : stackFontFor('latin', family, cluster);
       let face = eaGlyph ? familyEa : csFace;
+      let symbolGlyph = false;
       // Measured in the stack that paints the cluster (`font` above).
       let share = lineMetricFor(face, bold, italic, eaGlyph ? eaRc : rc, measureCtx,
         fontDataFor(eaGlyph ? eaSlot : csGlyph ? csSlot : 'latin', face), cluster, font, within);
@@ -589,9 +591,11 @@ export function paragraphInputRuns(
           glyph = segments.map((part) => part.text).join('') + cluster.slice(ch.length);
           font = buildFont(bold, italic, drawSizePx,
             converted ? 'sans-serif' : symbolFamily, rc, glyph);
-          // The symbol font sizes the line beside the run's latin face, whether
-          // the host paints it or its converted text (PowerPoint's PDF of a
-          // Wingdings arrow in lines of Calibri).
+          symbolGlyph = true;
+          // The symbol font sizes the line, whether the host paints it or its
+          // converted text, and the run's latin face does not beside it
+          // (PowerPoint's PDFs of 20 and 32 pt symbols of five fonts between
+          // runs of 20 pt Arial).
           share = converted ? convertedSymbolMetrics(authoredFamilyOf(symbolFamily, rc))
             : lineMetricFor(symbolFamily, bold, italic, rc, measureCtx, undefined, glyph, font);
           face = converted ? 'sans-serif' : symbolFamily;
@@ -612,6 +616,7 @@ export function paragraphInputRuns(
       groupShare = !group || groupShare === share ? share : undefined;
       group += glyph;
       groupFont = font;
+      groupSymbol = symbolGlyph;
       groupFamily = face;
       lastCluster = cluster;
     }

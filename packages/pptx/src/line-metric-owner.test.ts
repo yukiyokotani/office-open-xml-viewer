@@ -161,7 +161,7 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(metricOf(realm('Latin Face', 'Wingdings'), arrow('Wingdings'), kept, '\uf0df')?.glyph)
       .toEqual({ ascent: 0.9, descent: 0.3 });
     // An arrow in the second line does not move the first one.
-    const firstBaseline = (second: Paragraph) => {
+    const baselines = (second: Paragraph, context = rc) => {
       const ctx = realm('Latin Face', '__served');
       const at: number[] = [];
       ctx.fillText = (_text: string, _x: number, y: number) => { at.push(y); };
@@ -169,10 +169,20 @@ describe('PowerPoint line metric of the painting face', () => {
         verticalAnchor: 't', paragraphs: [paragraph('Ab', 'Latin Face'), second],
         defaultFontSize: 24, defaultBold: null, defaultItalic: null,
         lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'none', vert: 'horz', autoFit: 'sp',
-      } as unknown as TextBody, 0, 0, 400, 100, 1 / 12700, null, 0, false, false, '#000000', undefined, rc);
-      return at[0];
+      } as unknown as TextBody, 0, 0, 400, 100, 1 / 12700, null, 0, false, false, '#000000', undefined, context);
+      return at;
     };
-    expect(firstBaseline(arrow('Wingdings'))).toBeCloseTo(firstBaseline(paragraph('Ab', 'Latin Face'))!, 6);
+    expect(baselines(arrow('Wingdings'))[0]).toBeCloseTo(baselines(paragraph('Ab', 'Latin Face'))[0]!, 6);
+    // A larger symbol between runs opens the line by the symbol font alone:
+    // the descent of a 24 pt line and the ascent of a 38.4 pt line of Symbol.
+    const large = arrow('Symbol');
+    const text = large.runs[0]!;
+    large.runs = [text, { ...large.runs[1]!, fontSize: 38.4 } as TextRunData, text];
+    const convert = { ...rc, symbolFaces: {
+      draws: () => false, segments: () => [{ text: '⇓', mapped: true }],
+    } } as unknown as RenderContext;
+    const [first, second] = baselines(large, convert);
+    expect(second! - first!).toBeCloseTo(1.2 * (24 * 0.2 + 38.4 * (2059 / 2509)), 4);
   });
 
   it('keeps answers per render, so another canvas or replaced faces are measured afresh', () => {
