@@ -773,6 +773,9 @@ function renderWaterfallChart(
           negative: rawVal < 0,
           position,
           gapPx: 0,
+          // An outside label moves into the plot, down to its axis and across to
+          // its sides (Excel's PDFs of xlsx-018).
+          held: !['ctr', 'inEnd', 'inBase'].includes(position),
         },
         { x: px0, y: py0, w: pw, h: ph },
         dataLabelFontPx,
