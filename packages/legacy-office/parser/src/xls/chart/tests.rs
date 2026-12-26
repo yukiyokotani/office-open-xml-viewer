@@ -611,6 +611,21 @@ fn chart3d_projects_camera_and_bar_depth_grouping() {
     }
 }
 
+/// Excel writes a c:overlap of -20 as a pcOverlap of 20, and the 100 of stacked
+/// bars as -100.
+#[test]
+fn bars_take_the_gap_and_the_overlap_of_their_record() {
+    let model = |overlap: i16, flags: u16| {
+        let mut owned = bar_chart(true, None);
+        let bars = owned.iter_mut().find(|r| r.0 == 0x1017).unwrap();
+        bars.1 = u16s(&[overlap as u16, 40, flags]);
+        let model = project_formats(&owned, &|_| None);
+        (model.bar_gap_width, model.bar_overlap)
+    };
+    assert_eq!(model(20, 1), (Some(40), Some(-20)));
+    assert_eq!(model(-100, 2), (Some(40), Some(100)));
+}
+
 #[test]
 fn horizontal_chart3d_bars_take_the_view_chart3d_cannot_hold() {
     // CrtMlFrt with xmltkParent 0x0037, as Excel writes it: right-angle axes

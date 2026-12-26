@@ -99,6 +99,7 @@ pub(crate) enum GroupKind {
         stacked: bool,
         percent: bool,
         gap: u16,
+        /// As c:overlap counts: pcOverlap (MS-XLS 2.4.15) with the other sign.
         overlap: i16,
     },
     Line {
@@ -1404,7 +1405,7 @@ fn group_kind(record: Record<'_>) -> Result<GroupKind, String> {
         id::BAR => {
             let flags = u16_at(data, 4)?;
             GroupKind::Bar {
-                overlap: u16_at(data, 0)? as i16,
+                overlap: (u16_at(data, 0)? as i16).saturating_neg(),
                 gap: u16_at(data, 2)?,
                 horizontal: flags & 1 != 0,
                 stacked: flags & 2 != 0,
