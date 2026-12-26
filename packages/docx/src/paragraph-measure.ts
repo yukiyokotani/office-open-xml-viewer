@@ -846,20 +846,24 @@ export function measureParagraph(
       // §20.4.2.8: wp:inline objects affect their line's height like glyphs.
       // §17.6.5 / §17.3.1.32 govern grid participation and the exact override.
       // WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION reuses text grid allocation
-      // and the existing centered baseline for pictures/charts/shapes;
-      // retain the separate atLeast path and floating-anchor origin rules.
+      // and the existing centered baseline for pictures/charts/shapes. An
+      // atLeast minimum is a floor of those cells and not rounded itself; a
+      // minimum of zero leaves the grid (WORD_GRID_SPECIFIED_LINE_CELLS).
       void WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION;
       if (context.lineGrid.active
-        && (context.lineSpacing == null || context.lineSpacing.rule === 'auto')
+        && (context.lineSpacing == null || context.lineSpacing.rule === 'auto'
+          || (context.lineSpacing.rule === 'atLeast' && context.lineSpacing.value > 0))
         // Only an object supplying the line's ascent owns this allocation.
         // A small object beside taller text must retain that text's grid policy.
         && line.ascent + line.descent >= line.intendedSingle
         && (line.segments.some((segment) => 'imagePath' in segment && !segment.anchor
-          && segment.heightPt >= line.ascent)
+          && segment.heightPt + Math.max(0, segment.positionPt ?? 0) >= line.ascent)
           // A picture-bullet marker on the first line is that inline object
           // (WORD_PICTURE_BULLET_LINE_PARTICIPATION).
           || (firstPhysicalLine && pictureMarkerHeightPt! >= line.ascent))) {
-        advancePt = snapParagraphLineToGrid(advancePt, grid);
+        advancePt = context.lineSpacing?.rule === 'atLeast'
+          ? Math.max(advancePt, snapParagraphLineToGrid(line.ascent + line.descent, grid))
+          : snapParagraphLineToGrid(advancePt, grid);
       }
       allocations.push({ layout: line, advancePt });
     }
