@@ -104,7 +104,7 @@ import {
 import { drawSideCategoryLevels, planSideCategoryLevels, type SideCategoryLevels } from '../shared/side-category-levels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
-import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
+import { drawLineGroupDecorations, markersAboveUpDownBars, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
 import { drawCategoryErrorBars, errorBarCapHalfPx, errorBarLineWidthPx, scaledErrorBars } from '../shared/error-bars.js';
 import { drawsLinesOverHorizontalBars, usesVisibleSecondaryCategories } from '../plot-groups.js';
 import { axisPairPitchPx, axisPairTitlePx, joinedPlotSide, paintHorizontalBarPairs, type BarPairPart } from './horizontal-bar-pair.js';
@@ -3029,6 +3029,7 @@ function* paintBarChart(
   }
 
   if (lineSeries.length > 0 && (!isH || linesOverBars)) {
+    const markersAboveBars: Array<() => void> = [];
     const drawDecorations = (phase: 'background' | 'foreground'): void => {
       // No control shows them over horizontal bars.
       if (isH) return;
@@ -3145,35 +3146,39 @@ function* paintBarChart(
       const seriesMarkersVisible = s.showMarker !== false && s.markerSymbol !== 'none';
       const drawMarkers = seriesMarkersVisible || hasVisiblePointMarkerOverride(s);
       const hasMarkerDetail = seriesHasResolvedMarkerDetail(chart, s, sourceIndex);
-      if (drawMarkers) {
-        for (let ci = 0; ci < lineCount; ci++) {
-          if (s.sourceHidden?.[ci] === true) continue;
-          const v = s.values[ci];
-          if (v == null) continue;
-          const lx = lineX(ci);
-          const ly = yOf(plotted(ci));
-          if (leavesPlot(ly, py0, ph) || leavesPlot(lx, px0, pw)) continue;
-          const point = pointOverrides.get(ci);
-          const symbol = effectiveMarkerSymbol(s, point, 'circle', seriesMarkersVisible);
-          if (symbol === 'none') continue;
-          if (hasMarkerDetail || pointHasMarkerDetail(point)) {
-            const lineWidthEmu = point?.markerLineWidthEmu ?? s.markerLineWidthEmu;
-            drawChartMarker(
-              ctx, chart, s, point, ci, lx, ly, symbol,
-              point?.markerSize ?? s.markerSize ?? 5,
-              markerFillColorFor(s, point, ci, color),
-              point?.markerLine ?? s.markerLine ?? null,
-              ptToPx,
-              lineWidthEmu != null ? axisLineWidthPx(lineWidthEmu, ptToPx) : undefined,
-              markerFillPaintFor(s, point, ci),
-              shapeRotationDeg,
-            );
-          } else {
-            ctx.fillStyle = color;
-            ctx.beginPath(); ctx.arc(lx, ly, 3, 0, Math.PI * 2); ctx.fill();
+      const paintMarkers = (): void => {
+        if (drawMarkers) {
+          for (let ci = 0; ci < lineCount; ci++) {
+            if (s.sourceHidden?.[ci] === true) continue;
+            const v = s.values[ci];
+            if (v == null) continue;
+            const lx = lineX(ci);
+            const ly = yOf(plotted(ci));
+            if (leavesPlot(ly, py0, ph) || leavesPlot(lx, px0, pw)) continue;
+            const point = pointOverrides.get(ci);
+            const symbol = effectiveMarkerSymbol(s, point, 'circle', seriesMarkersVisible);
+            if (symbol === 'none') continue;
+            if (hasMarkerDetail || pointHasMarkerDetail(point)) {
+              const lineWidthEmu = point?.markerLineWidthEmu ?? s.markerLineWidthEmu;
+              drawChartMarker(
+                ctx, chart, s, point, ci, lx, ly, symbol,
+                point?.markerSize ?? s.markerSize ?? 5,
+                markerFillColorFor(s, point, ci, color),
+                point?.markerLine ?? s.markerLine ?? null,
+                ptToPx,
+                lineWidthEmu != null ? axisLineWidthPx(lineWidthEmu, ptToPx) : undefined,
+                markerFillPaintFor(s, point, ci),
+                shapeRotationDeg,
+              );
+            } else {
+              ctx.fillStyle = color;
+              ctx.beginPath(); ctx.arc(lx, ly, 3, 0, Math.PI * 2); ctx.fill();
+            }
           }
         }
-      }
+      };
+      if (!isH && markersAboveUpDownBars(chart, s, styleIndex)) markersAboveBars.push(paintMarkers);
+      else paintMarkers();
       // Trendlines (`<c:trendline>`, §21.2.2.211) for the combo line series.
       drawSeriesTrendlines(
         ctx, s, color,
@@ -3194,6 +3199,7 @@ function* paintBarChart(
       }
     }
     drawDecorations('foreground');
+    for (const paintMarkers of markersAboveBars) paintMarkers();
     if (clipLineToDatePlot) ctx.restore();
   }
   for (const drawLabels of deferredOverlayLabels) drawLabels();
