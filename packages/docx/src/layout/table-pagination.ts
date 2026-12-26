@@ -252,7 +252,8 @@ export interface TableFragmentContext {
   readonly placement: FlowBlockPlacement;
   readonly services: LayoutServices;
   readonly compatibility: 'word' | 'standard';
-  /** Deterministic policy for floating rows taller than a fresh page band. */
+  /** `atomic`: a floating table, whose merged cells are not cut between the
+   * rows (wordCutsMergedCellsBetweenRows). Its rows are cut like any other. */
   readonly oversizedRowPolicy?: 'split' | 'atomic';
   /** Note admission may measure/retain the first indivisible cell unit even
    * beyond a fresh band. Following cell content still gets a continuation. */
@@ -376,7 +377,7 @@ export interface TableFragmentContext {
    * - body-table-measurement.ts adjacent table group: clipped;
    * - body-table-measurement.ts floating table, its probe and the table
    *   owned by a cell (`oversizedRowPolicy: 'atomic'`): `floating-table`,
-   *   an over-band row is emitted once, intact;
+   *   a unit that no band holds is emitted once, intact;
    * - footnote-table-fragmentation.ts: `note`, note admission retains the
    *   first unit beyond the band (`oversizedCellPolicy`);
    * - emptyBodyBandRowContext: `empty-body-band`, one whole row a page in
@@ -4794,24 +4795,6 @@ function takeTableFragmentPass(
       }
       if (selected.some((item) => item.ownership === 'source')) break;
       return passOf({ fragment: null, ...minimumRow, nextCursor: cursor, requiresFreshPage: true });
-    }
-
-    // Floating overflow is not defined by §17.4.57. The retained floating
-    // adapter preserves the established row-boundary policy: after relocation
-    // to a fresh band, one over-band row is emitted once instead of being
-    // converted into synthetic line fragments. Ordinary tables keep the
-    // specification-backed default split policy above.
-    if (context.oversizedRowPolicy === 'atomic'
-      && selected.every((item) => item.ownership === 'repeated-header')
-      && context.availableHeightPt + EPSILON_PT >= context.freshPageHeightPt
-      && wholeHeightPt > context.freshPageHeightPt + EPSILON_PT) {
-      selected.push(selectedWholeRow(row, 'source', 0, false, preparedRow.resolved));
-      floatRegistry = preparedRow.registry;
-      floatParagraphId = preparedRow.nextParagraphId;
-      nextCursor = rowIndex + 1 < source.input.rows.length
-        ? Object.freeze({ rowIndex: rowIndex + 1, rowFragmentIndex: 0, cells: Object.freeze([]) })
-        : null;
-      break;
     }
 
     const canGainPageSpace = context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt

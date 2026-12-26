@@ -1,0 +1,54 @@
+import { readFileSync } from 'node:fs';
+import { storedZip } from '@silurus/ooxml-core/testing';
+import { beforeAll, expect, it } from 'vitest';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
+import { normalizeInternalDocumentModel } from './parser-model.js';
+import { initSync, parse_docx } from './wasm/docx_parser.js';
+
+// A row of a floating table (§17.4.57) goes on over the page end like any
+// other (§17.4.6): a page of 100pt of text, lines of 10pt, a row of 25 lines.
+
+const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+beforeAll(() => {
+  initSync({ module: readFileSync(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
+});
+
+const para = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+const names = (prefix: string, from: number, to: number) => (
+  Array.from({ length: to - from }, (_, index) => `${prefix}${from + index}`));
+const context = {
+  font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
+  measureText: (text: string) => ({
+    width: text.length * 5, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,
+    actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
+  }),
+} as unknown as CanvasRenderingContext2D;
+
+/** The lines of the row on each page, below `before` lines of text. */
+function rowLines(before: number, vertAnchor: string, tblpY: number, mode: number): string[][] {
+  const bytes = storedZip([
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
+    ['word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>'],
+    ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${names('B', 0, before).map(para).join('')}<w:tbl><w:tblPr>
+      <w:tblpPr w:vertAnchor="${vertAnchor}" w:horzAnchor="margin" w:tblpX="0" w:tblpY="${tblpY}"/><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+      </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${names('L', 0, 25).map(para).join('')}</w:tc></w:tr></w:tbl>${para('AFTER')}
+      <w:sectPr><w:pgSz w:w="6000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`],
+    ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`],
+    ['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat></w:settings>`],
+  ]);
+  const { document } = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes))));
+  const { pages } = layoutDocument(document, createLayoutServices(document, { measureContext: context }), { currentDateMs: 0 });
+  return pages.map((page) => [...JSON.stringify(page.layers.body).matchAll(/"kind":"text"[^{}]*?"text":"(L\d+)"/g)].map((match) => match[1]!));
+}
+
+it.each([14, 15].flatMap((mode) => [
+  [mode, 'at the page top', 0, 'text', 0, [10, 20]],
+  [mode, 'below six lines', 6, 'text', 0, [4, 14, 24]],
+  [mode, '60pt down the page', 1, 'page', 1200, [6, 16]],
+] as const))('goes on over the pages once (mode %s, %s)', (mode, _name, before, anchor, y, cuts) => {
+  const edges = [0, ...cuts, 25];
+  expect(rowLines(before, anchor, y, mode).slice(0, edges.length - 1))
+    .toEqual(cuts.map((cut, index) => names('L', edges[index]!, cut)).concat([names('L', cuts.at(-1)!, 25)]));
+});

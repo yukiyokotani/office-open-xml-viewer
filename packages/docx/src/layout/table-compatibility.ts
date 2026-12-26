@@ -839,7 +839,7 @@ export const WORD_MERGED_CELL_PAGE_CUT = defineCompatibilityRule({
 });
 
 /** Whether a table context cuts merged cells by WORD_MERGED_CELL_PAGE_CUT:
- * the flow of a page. A floating table keeps its rows whole, an empty body
+ * the flow of a page. A floating table keeps its merged cells whole, an empty body
  * interval takes one row a page, and notes admit their own units. */
 export function wordCutsMergedCellsBetweenRows(context: Readonly<{
   compatibility: 'word' | 'standard';

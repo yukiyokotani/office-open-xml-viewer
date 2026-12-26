@@ -419,14 +419,14 @@ const outcome = (run: () => ReturnType<typeof layout>, fragments = true): string
 // with it: the row under the margin is selected as it was before the
 // over-band policy, not deferred to a page with more room. The numbers of
 // each page are the occurrences of FRAMED, INNER and AFTER and the count of
-// in-flow tables, as laid out before the policy existed.
+// in-flow tables. The row of the floating table goes on over the pages.
 it.each([undefined, 15 as const].flatMap((mode) => [
-  [mode, true, 86, '3/0/0/1 3/3/0/1 0/0/3/0'],
-  [mode, true, 100, '0/0/0/0 3/3/0/1 0/0/3/0'],
-  [mode, true, 150, '0/0/0/0 3/3/0/1 0/0/3/0'],
-  [mode, false, 86, '0/0/0/0 0/3/0/1 0/0/3/0'],
-  [mode, false, 100, '0/0/0/0 0/3/0/1 0/0/3/0'],
-  [mode, false, 150, '0/0/0/0 0/3/0/1 0/0/3/0'],
+  [mode, true, 86, '3/0/0/1 0/0/0/1 0/3/3/1'],
+  [mode, true, 100, '3/0/0/1 0/0/0/1 0/3/3/1'],
+  [mode, true, 150, '0/0/0/0 3/0/0/1 0/3/3/1'],
+  [mode, false, 86, '0/0/0/0 0/0/0/1 0/3/3/1'],
+  [mode, false, 100, '0/0/0/0 0/0/0/1 0/3/3/1'],
+  [mode, false, 150, '0/0/0/0 0/0/0/1 0/3/3/1'],
 ] as const))('lays a floating table out as before the policy (mode %s, framed %s, %i pt margin)', (mode, framed, marginPt, expected) => {
   const pages = layout(floating(marginPt, framed), mode);
   expect(pages.map((page) => [

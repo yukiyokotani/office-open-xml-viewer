@@ -1433,7 +1433,7 @@ describe('headers and footers taller than the body area before compatibility mod
     }), headerThenRows],
     ['a floating table with an auto header row taller than every band', () => ({
       body: [floating([autoHeader(), ...sourceRows(15)]), paragraph('p')],
-    }), wholeThenRows],
+    }), twelveThenRows],
     // The nested table's fresh band is its cell's band on a fresh page.
     ['a nested table with an auto header row taller than every band', () => ({
       body: [nested([autoHeader(), ...sourceRows(15)]), paragraph('p')],
