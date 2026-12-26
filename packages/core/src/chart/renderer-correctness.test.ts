@@ -9798,14 +9798,14 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
 
   // Excel's PDFs: labels stand 0, 1.5, 3.6 and 10 pt from the bar with these insets.
   it('separates waterfall labels from their bars by the inset of the text body alone', () => {
-    const labelY = (body: ChartSeries['seriesDataLabels'], value = 50) => {
+    const labelY = (body: Partial<ChartSeriesDataLabels>, value = 50) => {
       const rec = recordingCtx();
       renderChart(rec.ctx, baseModel({
         chartType: 'waterfall', categories: ['A', 'B'],
-        series: [series({ values: [value === 50 ? 50 : 100, value], seriesDataLabels: { showVal: true, ...body } })],
+        series: [series({ values: [value === 50 ? 50 : 100, value], seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, ...body } })],
         valMin: 0, valMax: 200, dataLabelFontSizeHpt: 800,
       }), RECT, 1);
-      return rec.texts.findLast(text => text.text === String(value))!.y;
+      return rec.texts.filter(text => text.text === String(value)).at(-1)!.y;
     };
     const authored = labelY({ textBodyAuthored: true });
     expect(labelY({ textBodyAuthored: true, textBInsEmu: 0 })).toBe(authored);
