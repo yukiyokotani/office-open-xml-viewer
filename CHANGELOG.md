@@ -7,11 +7,11 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including the merge of #3057. To extend the
+<!-- DRAFT. Covers main up to and including the merge of #3076. To extend the
 section, add the PRs of `git log --first-parent <that merge>..main`. The times
 and memory under Performance were measured at d928c2f3e (#3004) against v0.91.2,
-the time of 400 equations at 8eae2727a (#3057). The sizes under "Download size"
-must be checked again at the final commit.
+the time of 400 equations at 8eae2727a, whose equation code is that of #3076.
+The sizes under "Download size" must be checked again at the final commit.
 Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
@@ -806,9 +806,8 @@ change; read the next section before upgrading.
   no empty page, and embedded bold and italic fonts are used (#3011). In text
   with Hebrew or Arabic, commas, full stops, brackets and digits stand on the
   correct side of their words, and all characters of right-to-left text take
-  the complex font, size and weight, as in LibreOffice (#3045). Text frames that
-  may break between pages, such as the floating tables of a converted DOCX
-  file, continue on the next page; their lower part used to be lost (#3054).
+  the complex font, size and weight, as in LibreOffice. Fields, note numbers
+  and list labels follow the same rules (#3045).
 - **ODP and ODS:** objects that are hidden, or visible on the printer only, are
   left out. Table rows on slides are as high as their content and fill the
   frame of the table. Straight lines stored as paths keep their length.
