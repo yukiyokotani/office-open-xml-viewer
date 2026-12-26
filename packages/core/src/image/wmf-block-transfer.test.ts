@@ -83,11 +83,15 @@ describe('WMF block transfers', () => {
 
   it('smooths a bitmap enlarged by less than two', () => {
     stubCanvas();
-    // Two canvas pixels for a unit: 1.8 and 2 times ten pixels.
-    const bitmap = dib(10, 10, 1, new Array(4 * 10 + 8).fill(0));
-    const { calls } = play(picture(...[[10, 9], [9, 10], [10, 10]].map(([height, width]) => (
-      record(0x0b41, [...u32(SRCCOPY), ...words(10, 10, 0, 0, height!, width!, 0, 0), ...bitmap])))));
-    expect(calls.filter((call) => call[0] === 'drawImage').map((call) => call[1])).toEqual([true, true, false]);
+    // Two canvas pixels for a unit. Source height and width, then destination.
+    const bitmap = dib(20, 20, 1, new Array(4 * 20 + 8).fill(0));
+    const smoothed = (...sizes: number[][]) => play(picture(...sizes.map(([sh, sw, height, width]) => (
+      record(0x0b41, [...u32(SRCCOPY), ...words(sh!, sw!, 0, 0, height!, width!, 0, 0), ...bitmap])))))
+      .calls.filter((call) => call[0] === 'drawImage').map((call) => call[1]);
+    expect(smoothed([10, 10, 9, 9], [10, 10, 10, 10], [20, 10, 19, 20], [10, 20, 4, 20])).toEqual([true, false, true, true]);
+    // Bands of one picture, whose heights are rounded, are drawn alike.
+    expect(smoothed([7, 20, 7, 20], [7, 20, 6, 20], [6, 20, 7, 20])).toEqual([false, false, false]);
+    expect(smoothed([7, 20, 7, 19], [7, 20, 6, 19], [6, 20, 7, 19])).toEqual([true, true, true]);
   });
 
   it('copies only the source rectangle of the bitmap', () => {
