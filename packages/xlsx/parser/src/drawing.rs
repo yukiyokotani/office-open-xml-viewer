@@ -1017,6 +1017,7 @@ fn shape_text_run(
     level: Option<roxmltree::Node>,
     text: &str,
     theme_colors: &[String],
+    theme_fonts: ThemeLatinFonts<'_>,
 ) -> ShapeTextRun {
     let attr = |name: &str| {
         [r_pr, level]
@@ -1035,7 +1036,19 @@ fn shape_text_run(
                 .rfind(|n| n.is_element() && n.tag_name().name() == name)
         })
     };
-    let face = |name: &str| child(name).and_then(|n| n.attribute("typeface").map(String::from));
+    // `+mj-lt` and `+mn-lt` name the theme faces. An empty face, or one of the
+    // theme's East Asian and complex-script faces, which are not in the model,
+    // counts as unstated.
+    let face = |name: &str| {
+        let face = child(name)?.attribute("typeface")?;
+        match face {
+            "+mj-lt" => theme_fonts.0,
+            "+mn-lt" => theme_fonts.1,
+            "" | "+mj-ea" | "+mn-ea" | "+mj-cs" | "+mn-cs" => None,
+            _ => Some(face),
+        }
+        .map(String::from)
+    };
     ShapeTextRun::Text {
         text: text.to_owned(),
         bold: attr("b") == Some("1"),
@@ -1227,6 +1240,7 @@ pub(crate) fn parse_tx_body(
                                     def_r_pr,
                                     text,
                                     theme_colors,
+                                    theme_fonts,
                                 ));
                             }
                         }
@@ -1257,7 +1271,13 @@ pub(crate) fn parse_tx_body(
                     let mark = c
                         .children()
                         .find(|n| n.is_element() && n.tag_name().name() == "endParaRPr");
-                    runs.push(shape_text_run(mark, def_r_pr, "", theme_colors));
+                    runs.push(shape_text_run(
+                        mark,
+                        def_r_pr,
+                        "",
+                        theme_colors,
+                        theme_fonts,
+                    ));
                 }
                 paragraphs.push(ShapeParagraph {
                     // Without `algn` a right-to-left paragraph stands at
@@ -1509,13 +1529,15 @@ pub(crate) fn collect_shapes(
                         .find(|n| n.is_element() && n.tag_name().name() == "fillRef")
                 })
                 .and_then(|n| resolve_xlsx_fill_ref(n, theme_colors, theme_format_scheme));
-            let style_text_color = style_node
-                .as_ref()
-                .and_then(|s| {
-                    s.children()
-                        .find(|n| n.is_element() && n.tag_name().name() == "fontRef")
-                })
-                .and_then(|n| parse_solid_fill(&n, theme_colors));
+            let font_ref = style_node.and_then(|s| xml_child(s, "fontRef"));
+            let style_text_color = font_ref.and_then(|n| parse_solid_fill(&n, theme_colors));
+            // It also names the theme face of runs without `<a:latin>`
+            // (§20.1.4.1.17). Excel's own text boxes state only this one; a
+            // shape without a style takes the minor face too.
+            let style_face = match font_ref.and_then(|n| n.attribute("idx")) {
+                Some("major") => theme_fonts.0,
+                _ => theme_fonts.1,
+            };
             if !has_direct_fill && !has_no_fill {
                 fill = style_fill;
             }
@@ -1563,17 +1585,19 @@ pub(crate) fn collect_shapes(
                 .children()
                 .find(|n| n.is_element() && n.tag_name().name() == "txBody")
                 .and_then(|tb| parse_tx_body(&tb, theme_colors, theme_fonts));
-            if let (Some(t), Some(default_color)) = (text.as_mut(), style_text_color) {
-                for p in t.paragraphs.iter_mut() {
-                    for r in p.runs.iter_mut() {
-                        match r {
-                            ShapeTextRun::Text { color, .. } | ShapeTextRun::Math { color, .. } => {
-                                if color.is_none() {
-                                    *color = Some(default_color.clone());
-                                }
-                            }
-                            ShapeTextRun::Break { .. } => {}
-                        }
+            for run in text
+                .iter_mut()
+                .flat_map(|t| &mut t.paragraphs)
+                .flat_map(|p| &mut p.runs)
+            {
+                if let ShapeTextRun::Text { font_face, .. } = run {
+                    if font_face.is_none() {
+                        *font_face = style_face.map(String::from);
+                    }
+                }
+                if let ShapeTextRun::Text { color, .. } | ShapeTextRun::Math { color, .. } = run {
+                    if color.is_none() {
+                        color.clone_from(&style_text_color);
                     }
                 }
             }
@@ -3770,6 +3794,45 @@ mod style_lnref_tests {
             "",
         );
         assert_eq!(color.as_deref(), Some("#FF0000"), "sp still captured");
+    }
+
+    /// §20.1.4.1.17: runs without `<a:latin>` take the theme face that
+    /// `<a:fontRef>` names; without a style, the minor one.
+    #[test]
+    fn a_run_without_a_face_takes_the_theme_face_of_the_shape_style() {
+        let face_of = |style: &str, latin: &str| {
+            let xml = format!(
+                r#"<xdr:wsDr {NS}><xdr:oneCellAnchor>
+                  <xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+                  <xdr:ext cx="914400" cy="457200"/>
+                  <xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="S"/><xdr:cNvSpPr/></xdr:nvSpPr>
+                    <xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9" cy="9"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>
+                    {style}
+                    <xdr:txBody><a:bodyPr/><a:p><a:r><a:rPr>{latin}</a:rPr><a:t>x</a:t></a:r></a:p></xdr:txBody>
+                  </xdr:sp><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>"#
+            );
+            let fonts = (Some("Cambria"), Some("Calibri"));
+            let scheme = ThemeFormatScheme::default();
+            let anchors = parse_shape_anchors(&xml, &theme(), &scheme, fonts, &HashMap::new());
+            let text = anchors[0].shapes[0].text.as_ref().expect("text");
+            match &text.paragraphs[0].runs[0] {
+                ShapeTextRun::Text { font_face, .. } => font_face.clone(),
+                _ => panic!("expected a text run"),
+            }
+        };
+        let style = |idx: &str| format!(r#"<xdr:style><a:fontRef idx="{idx}"/></xdr:style>"#);
+        assert_eq!(face_of(&style("minor"), "").as_deref(), Some("Calibri"));
+        assert_eq!(face_of(&style("major"), "").as_deref(), Some("Cambria"));
+        assert_eq!(face_of("", "").as_deref(), Some("Calibri"));
+        let own = r#"<a:latin typeface="Arial"/>"#;
+        assert_eq!(face_of(&style("minor"), own).as_deref(), Some("Arial"));
+        // The theme aliases name a face too, whatever the style says.
+        let alias = r#"<a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/>"#;
+        assert_eq!(face_of(&style("major"), alias).as_deref(), Some("Calibri"));
+        let alias = r#"<a:latin typeface="+mj-lt"/>"#;
+        assert_eq!(face_of(&style("minor"), alias).as_deref(), Some("Cambria"));
+        let empty = r#"<a:latin typeface=""/>"#;
+        assert_eq!(face_of(&style("major"), empty).as_deref(), Some("Cambria"));
     }
 
     /// ECMA-376 §20.5.2.24: a true `oneCellAnchor` records its anchor-level
