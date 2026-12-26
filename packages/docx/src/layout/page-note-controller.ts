@@ -42,6 +42,8 @@ export class PageNoteController {
   private readonly blocked = new Set<string>();
   /** The references of a unit that the page keeps whatever room it leaves. */
   private readonly held = new Set<string>();
+  /** Held references that the body beside their notes no longer reached. */
+  private readonly missed = new Set<string>();
   private readonly incoming: ReadonlySet<string>;
   private search: NoteAreaSearch | undefined;
   private evaluations = 0;
@@ -158,7 +160,11 @@ export class PageNoteController {
    * on the next page, and one that cannot start in it waits for that page.
    * Over the body or past the end of the page their text would be lost. */
   hold(ids: readonly string[], roomPt: number): void {
-    const capacityPt = Math.min(this.maximumPt, Math.max(0, roomPt));
+    // The body reached references that it had missed beside their notes. The
+    // notes then get no more room than that body left them, so it stays as it is.
+    const base = this.search?.baseArea ?? this.retained;
+    const capacityPt = Math.min(this.maximumPt, Math.max(0, roomPt),
+      ids.some(id => this.missed.has(id)) ? base.heightPt : Infinity);
     if (this.holds(ids) && atMostWithinLayoutPrecision(this.retained.heightPt, capacityPt)) return;
     // The references of a trial that did not end are not on the page yet.
     if (this.search) {
@@ -222,7 +228,12 @@ export class PageNoteController {
       // reference whose note the area already has. The note goes with it.
       const lost = this.required.filter(id => !this.actual.has(id));
       if (lost.length === 0) return;
-      lost.forEach(id => this.blocked.add(id));
+      for (const id of lost) {
+        this.blocked.add(id);
+        // It is held only with its note in the queue: held without it, its
+        // reference would be kept and its note be on no page.
+        if (this.held.delete(id)) this.missed.add(id);
+      }
       this.sources = this.sources.filter(source => !lost.includes(source.id));
       this.required = this.required.filter(id => !lost.includes(id));
       this.retained = this.evaluate(this.retained.heightPt, false);

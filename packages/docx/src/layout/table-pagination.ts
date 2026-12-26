@@ -4864,7 +4864,7 @@ function takeTableFragmentPass(
       const transactionInputs = selectedOccurrenceKeys(source, partial.selected);
       const ownershipState = JSON.stringify([...transactionInputs].sort());
       if (visitedOwnershipStates.has(ownershipState)) {
-        throw new Error('Floating table selected ownership did not converge');
+        throw new LayoutInvariantError('NON_CONVERGENCE', 'Floating table selected ownership did not converge');
       }
       visitedOwnershipStates.add(ownershipState);
       selectedPrepared = finalFrameRow(
@@ -4897,7 +4897,7 @@ function takeTableFragmentPass(
       selectedPrepared = null;
     }
     if (partial.selected && selectedPrepared === null) {
-      throw new Error('Floating table selected ownership did not converge');
+      throw new LayoutInvariantError('NON_CONVERGENCE', 'Floating table selected ownership did not converge');
     }
     if (partial.selected) {
       const ownedResolved = selectedPrepared?.resolved ?? [];
