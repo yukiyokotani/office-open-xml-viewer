@@ -173,5 +173,7 @@ describe('insets larger than the box', () => {
 it('ends the blur of a run shadow at its blurRad (§20.1.8.45)', () => {
   // Three deviations reach 6 pt and Canvas shadowBlur is two of them.
   const shadow = { color: '000000', alpha: 1, blur: 6 * PT, dist: 0, dir: 0 };
-  expect(paint({ text: [{ text: 'ab', shadow }] }).map(({ shadowBlur }) => shadowBlur)).toEqual([4]);
+  const blur = (dpr: number) => paint({ text: [{ text: 'ab', shadow }] }, {}, { dpr }).map(({ shadowBlur }) => shadowBlur);
+  expect(blur(1)).toEqual([4]);
+  expect(blur(2)).toEqual([8]); // device pixels
 });

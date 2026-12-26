@@ -2026,10 +2026,12 @@ export function renderTextBody(
       // shadow of its already-mirrored pixels.
       if (segShadow && !seg.noFill) {
         const dirRad = (segShadow.dir * Math.PI) / 180;
-        const dist = emuToPx(segShadow.dist, scale);
+        // Canvas takes shadow lengths in device pixels, whatever the transform.
+        const deviceScale = scale * rc.dpr;
+        const dist = emuToPx(segShadow.dist, deviceScale);
         ctx.save();
         ctx.shadowColor = hexToRgba(segShadow.color, segShadow.alpha);
-        ctx.shadowBlur = 2 * shadowBlurDeviation(emuToPx(segShadow.blur, scale));
+        ctx.shadowBlur = 2 * shadowBlurDeviation(emuToPx(segShadow.blur, deviceScale));
         ctx.shadowOffsetX = Math.cos(dirRad) * dist;
         ctx.shadowOffsetY = Math.sin(dirRad) * dist;
       }
