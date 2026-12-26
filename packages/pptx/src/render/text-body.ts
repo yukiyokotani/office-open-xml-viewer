@@ -2096,6 +2096,7 @@ export function renderTextBody(
           shapeH: bh,
           rotation: shapeRotation,
           hyperlink: seg.hyperlink,
+          ...(seg.uprightDigits ? { __upright: true } : {}),
         });
       }
 

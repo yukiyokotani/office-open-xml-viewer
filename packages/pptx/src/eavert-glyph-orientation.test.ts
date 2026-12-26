@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { renderTextBody } from './renderer.js';
 import { drawEaVertRun, drawEaVertRunWithCapability } from '@silurus/ooxml-core';
 import type { TextBody, Paragraph } from './types';
+import type { InternalTextRunInfo, TextRunCallback } from './render/context.js';
 import type { TextRunData } from '@silurus/ooxml-core';
 
 // ECMA-376 §20.1.10.83 ST_TextVerticalType `eaVert` ("East Asian Vertical"):
@@ -505,12 +506,12 @@ describe('pptx mongolianVert — eaVert lines reflected across the inset rectang
 });
 
 describe('pptx upright digits of vertical table text', () => {
-  const paint = (text: string, vert: string, cell = true, boxH = 400, letterSpacing?: number) => {
+  const paint = (text: string, vert: string, cell = true, boxH = 400, letterSpacing?: number, onRun?: TextRunCallback) => {
     const { ctx, calls } = mockCtx();
     const body = { ...eaVertBody(text), vert, wrap: 'square' } as TextBody;
     if (letterSpacing) (body.paragraphs[0].runs[0] as { letterSpacing?: number }).letterSpacing = letterSpacing;
     renderTextBody(ctx, body, 0, 0, 200, boxH, SCALE, null, 0, false, false, '#000000', undefined, undefined,
-      undefined, false, undefined, false, false, cell ? {} : undefined);
+      onRun, false, undefined, false, false, cell ? {} : undefined);
     return calls;
   };
   const digits = (calls: DrawCall[]) => calls.filter((c) => /[0-9]/.test(c.text));
@@ -526,6 +527,13 @@ describe('pptx upright digits of vertical table text', () => {
     expect(at('12') - at('第')).toBeCloseTo(20, 5);
     expect(at('3') - at('12')).toBeCloseTo(20, 5);
     expect(at('章') - at('3')).toBeCloseTo(20, 5);
+  });
+
+  it('reports the painted advance of upright digits to the overlays', () => {
+    const runs: InternalTextRunInfo[] = [];
+    paint('章12', 'eaVert', true, 400, undefined, (run) => { runs.push(run); });
+    expect(runs.map((run) => [run.text, run.__upright])).toEqual([['章', undefined], ['12', true]]);
+    expect(runs[1].w).toBeCloseTo(20, 5);
   });
 
   it('never breaks a line inside a pair', () => {
