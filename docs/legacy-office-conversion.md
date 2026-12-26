@@ -347,14 +347,13 @@ and their content remain in the presentation. Display follows the existing
 `PptxViewer` `hiddenSlideMode` option, whose default remains `'show'`.
 
 An embedded or linked OLE object is drawn from the presentation picture the
-file stores for it; the object itself is never read or activated. Some OLE
-structures, for example an OLE group shape, reject the document.
+file stores for it; the object itself is never read or activated. Without a
+readable picture a frame is drawn.
 
 Some modern Office-saved PPT files also store DrawingML for a shape in an
 alternative shape XML part. Depending on how it compares with the binary
-shape, the reader draws the alternative or the binary projection, and some
-disagreements reject the load. The comparison rules are documented in the
-reader source (`packages/legacy-office/parser/src/ppt/metro.rs`).
+shape, the reader draws the alternative or the binary projection. The
+comparison rules are documented in the reader source (`packages/legacy-office/parser/src/ppt/metro.rs`).
 
 ## Experimental direct XLS source
 

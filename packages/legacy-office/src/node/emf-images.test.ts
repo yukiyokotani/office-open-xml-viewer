@@ -133,19 +133,22 @@ it.each(['doc', 'ppt'] as const)('retains a %s WMF whose declared size includes 
   expect(extract(pictures[0].imagePath)).toEqual(tailed);
 });
 
-it.each(['doc', 'ppt'] as const)('rejects malformed WMF data before EOF through %s', async family => {
+// The PowerPoint reader leaves out a picture it cannot read; the Word reader rejects the file.
+it.each(['doc', 'ppt'] as const)('does not show malformed WMF data before EOF through %s', async family => {
   const malformed = new Uint8Array(wmf); malformed[malformed.length - 2] = 1;
   const bytes = blip('wmf', malformed, false, false);
-  await expect(family === 'doc' ? docPictures(doc(bytes)) : pptPictures(ppt(bytes, false, 'wmf'))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: family, reason: 'source-subset' } });
+  if (family === 'ppt') expect((await pptPictures(ppt(bytes, false, 'wmf'))).pictures).toEqual([]);
+  else await expect(docPictures(doc(bytes))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: family, reason: 'source-subset' } });
 });
 
 // The cap is charged by produced bytes: a declaration alone never admits or
 // rejects a picture. A tiny stream declaring 0xffffffff bytes is a structural
 // size mismatch, while a stream that actually inflates past the 32 MiB policy
 // is a resource limit.
-it.each(['doc', 'ppt'] as const)('rejects a tiny EMF stream declaring an oversized expansion through %s as a size mismatch', async family => {
+it.each(['doc', 'ppt'] as const)('does not show a tiny EMF stream declaring an oversized expansion through %s: a size mismatch, not a limit', async family => {
   const bytes = blip('emf', emf, true, false, 0xffffffff);
-  await expect(family === 'doc' ? docPictures(doc(bytes)) : pptPictures(ppt(bytes, true, 'emf'))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: family, reason: 'source-subset' } });
+  if (family === 'ppt') expect((await pptPictures(ppt(bytes, true, 'emf'))).pictures).toEqual([]);
+  else await expect(docPictures(doc(bytes))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: family, reason: 'source-subset' } });
 });
 
 it.each(['doc', 'ppt'] as const)('rejects an EMF stream whose actual inflation exceeds the cap through %s', async family => {
