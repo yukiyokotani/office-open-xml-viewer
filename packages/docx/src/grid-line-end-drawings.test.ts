@@ -1,0 +1,44 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { initParser, paintedDocument } from './test-support/painted-glyphs.test-support.js';
+
+// WORD_GRID_LINE_CONTENT_FIT_ADMISSION for lines that hold a picture or only
+// anchors: on a grid, half of the cells' spare room may hang below the page.
+beforeAll(() => initParser());
+
+const EMU = 12700;
+const graphic = (cx: number, cy: number) => '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+  + '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="1" name="P"/><pic:cNvPicPr/></pic:nvPicPr>'
+  + `<pic:blipFill><a:blip r:embed="rIdP"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`
+  + '<a:prstGeom prst="rect"/></pic:spPr></pic:pic></a:graphicData></a:graphic>';
+const inline = (heightPt: number) => '<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+  + `<wp:extent cx="${20 * EMU}" cy="${heightPt * EMU}"/><wp:docPr id="1" name="P"/>${graphic(20 * EMU, heightPt * EMU)}</wp:inline></w:drawing>`;
+const anchored = '<w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+  + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+  + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+  + `<wp:extent cx="${20 * EMU}" cy="${5 * EMU}"/><wp:wrapNone/><wp:docPr id="1" name="P"/>${graphic(20 * EMU, 5 * EMU)}</wp:anchor></w:drawing>`;
+
+/** Whether the paragraph of `drawing` stays on a page with `leftPt` left. */
+async function stays(drawing: string, leftPt: number): Promise<boolean> {
+  const { pictures } = await paintedDocument(
+    `<w:p><w:pPr><w:spacing w:line="${(648 - leftPt) * 20}" w:lineRule="exact"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>`
+    + `<w:p><w:pPr><w:rPr><w:sz w:val="22"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr>${drawing}</w:r></w:p><w:p><w:r><w:t>b</w:t></w:r></w:p>`, {
+      section: '<w:docGrid w:type="lines" w:linePitch="360"/>',
+      parts: { 'word/media/p.png': 'x' },
+      relationships: '<Relationship Id="rIdP" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/p.png"/>',
+      contentTypes: '<Default Extension="png" ContentType="image/png"/>',
+    });
+  return pictures.length > 0;
+}
+
+describe('the last grid line of a page', () => {
+  // Cells of 72, 54 and 36pt: the line needs (cells + picture) / 2.
+  it.each([[56, 64], [40, 47], [20, 28]])('holds a %dpt picture with %dpt left', async (heightPt, needPt) => {
+    expect(await stays(inline(heightPt), needPt - 1)).toBe(false);
+    expect(await stays(inline(heightPt), needPt)).toBe(true);
+  });
+
+  it('holds a paragraph of one anchor as it holds an empty one', async () => {
+    expect(await stays(anchored, 13)).toBe(false);
+    expect(await stays(anchored, 17)).toBe(true);
+  });
+});
