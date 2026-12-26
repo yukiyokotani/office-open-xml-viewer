@@ -6565,7 +6565,8 @@ describe('bar chart authored layout and fills', () => {
     }), RECT, 1);
     const title = rec.texts.find(text => text.text === 'Readiness score');
     expect(title).toBeDefined();
-    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + (title?.width ?? 0) / 2, 4);
+    // 3 pt between the frame and the text.
+    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + 3 + (title?.width ?? 0) / 2, 4);
     expect(title?.x).toBeLessThan(RECT.w / 2);
   });
 
@@ -6581,7 +6582,8 @@ describe('bar chart authored layout and fills', () => {
 
     const title = rec.texts.find(text => text.text === 'Readiness score by pillar');
     expect(title).toBeDefined();
-    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + (title?.width ?? 0) / 2, 4);
+    // 3 pt between the frame and the text.
+    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + 3 + (title?.width ?? 0) / 2, 4);
   });
 
   it('uses a series pattern fill for bars and legend swatches', () => {
