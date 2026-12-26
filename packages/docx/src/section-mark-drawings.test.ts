@@ -31,12 +31,12 @@ const box = (wrap = '<wp:wrapNone/>') => `<w:r><w:drawing><wp:anchor distT="0" d
   <wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="381000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
 
 /** The tops of the text line after the section mark and of the drawing. */
-function tops(mode: number, mark: string, { next = 'continuous', before = para(run('before')), pPr = '' } = {}) {
+function tops(mode: number, mark: string, { next = 'continuous', before = para(run('before')), pPr = '', after = para(run('after')) } = {}) {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>'],
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body>
-      ${before}${para(mark, pPr + section('nextPage'))}${para(run('after'))}${section(next)}</w:body></w:document>`],
+      ${before}${para(mark, pPr + section('nextPage'))}${after}${section(next)}</w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="20"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`],
     ['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat></w:settings>`],
   ]);
@@ -44,7 +44,7 @@ function tops(mode: number, mark: string, { next = 'continuous', before = para(r
   const { pages } = layoutDocument(document, createLayoutServices(document, { measureContext: context }), { currentDateMs: 0 });
   const paragraphs = pages.at(-1)!.layers.body.filter((node) => node.kind === 'paragraph');
   const drawings = pages.flatMap((page) => page.layers.body).flatMap((node) => node.kind === 'paragraph' ? node.drawings : []);
-  return { pages: pages.length, after: paragraphs.at(-1)!.lines[0]!.bounds.yPt, drawing: drawings[0]?.inkBounds.yPt };
+  return { pages: pages.length, drawingPage: pages.findIndex((page) => page.layers.body.some((node) => node.kind === 'paragraph' && node.drawings.length > 0)) + 1, after: paragraphs.at(-1)!.lines[0]!.bounds.yPt, drawing: drawings[0]?.inkBounds.yPt };
 }
 
 it.each([
@@ -52,7 +52,7 @@ it.each([
   [14, 'wrapTopAndBottom', '<wp:wrapTopAndBottom/>', 70],
   [15, 'wrapNone', '<wp:wrapNone/>', 60],
 ])('mode %s: places the next section after a mark that holds a %s drawing', (mode, _name, wrap, after) => {
-  expect(tops(mode, box(wrap))).toEqual({ pages: 1, after, drawing: 40 });
+  expect(tops(mode, box(wrap))).toMatchObject({ pages: 1, after, drawing: 40 });
 });
 
 it('drops the spacing of such a mark', () => {
@@ -61,6 +61,26 @@ it('drops the spacing of such a mark', () => {
 
 it('keeps the line of a mark with text, after a page break and before a new page', () => {
   expect(tops(14, box() + run(' ')).after).toBe(60);
-  expect(tops(14, box(), { before: para('<w:r><w:br w:type="page"/></w:r>') })).toEqual({ pages: 2, after: 40, drawing: 20 });
-  expect(tops(14, box(), { next: 'nextPage' })).toEqual({ pages: 2, after: 20, drawing: 40 });
+  expect(tops(14, box(), { before: para('<w:r><w:br w:type="page"/></w:r>') })).toMatchObject({ pages: 2, after: 40, drawing: 20 });
+  expect(tops(14, box(), { next: 'nextPage' })).toMatchObject({ pages: 2, after: 20, drawing: 40 });
+});
+
+it.each([
+  ['folds the space after of the mark into the space before of the next section', 200, 400, 50],
+  ['drops a space before that is smaller', 400, 200, 40],
+])('%s', (_name, after, before, top) => {
+  const spacing = (value: string) => `<w:spacing ${value} w:line="400" w:lineRule="exact"/>`;
+  expect(tops(14, box(), {
+    pPr: spacing(`w:after="${after}"`), after: para(run('after'), spacing(`w:before="${before}"`)),
+  }).after).toBe(top);
+});
+
+const VANISH = '<w:rPr><w:vanish/></w:rPr>';
+it.each([
+  [14, 'stays past the text', '', undefined, { drawingPage: 1, drawing: 280 }],
+  [14, 'moves on with square wrap', '', '<wp:wrapSquare wrapText="bothSides"/>', { drawingPage: 2, drawing: 20 }],
+  [14, 'moves on with a hidden mark', VANISH, undefined, { drawingPage: 2, drawing: 20 }],
+  [15, 'moves on with a hidden mark', VANISH, undefined, { drawingPage: 2, drawing: 20 }],
+])('mode %s: a drawing at the mark of a full page %s', (mode, _name, pPr, wrap, expected) => {
+  expect(tops(mode, box(wrap), { pPr, before: para(run('before')).repeat(13) })).toMatchObject({ pages: 2, after: 20, ...expected });
 });

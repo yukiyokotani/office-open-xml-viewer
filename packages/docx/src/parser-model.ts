@@ -1374,6 +1374,13 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     pageBreakBefore: ownsPageBreak && paragraph.pageBreakBefore === true && !joinsNext,
     keepLines: paragraph.keepLines === true,
     keepNext: paragraph.keepNext === true || joinsNext,
+    ...(joinsNext ? { joinsNext: Object.freeze({
+      spaceAfterPt: paragraph.spaceAfter ?? 0,
+      movesWithNext: paragraph.markVanish === true || paragraph.runs.some((run) => {
+        const wrap = (run as Readonly<InternalAnchorRunWire>).__anchorAcquisition?.wrap.kind;
+        return wrap !== undefined && wrap !== 'none';
+      }),
+    }) } : {}),
     widowControl: paragraph.widowControl !== false,
     ...(paragraph.framePr?.vAnchor === 'text' && paragraph.framePr.dropCap === 'none'
       ? { textFrameMember: true as const } : {}),
@@ -3285,7 +3292,7 @@ function normalizeInternalDocumentModelWithOwnership(
     // before any of them is replaced.
     const joins = body.map((element, elementIndex) => element.type === 'paragraph'
       && (hiddenAnchorParagraphJoinsNext(element, body, elementIndex)
-        || (flow === 'body' && markDrawingsJoin && sectionMarkDrawingsJoinNext(body, elementIndex, doc.section?.sectionStart))));
+        || (flow === 'body' && (markDrawingsJoin || element.markVanish === true) && sectionMarkDrawingsJoinNext(body, elementIndex, doc.section?.sectionStart))));
     const recordJoin = (element: BodyElement, elementIndex: number): BodyElement => {
       if (element.type === 'paragraph') {
         if (joins[elementIndex]) joinsNextParagraphs.add(element);
