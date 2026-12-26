@@ -2779,7 +2779,7 @@ function* paginateBodyPassSteps(
     // Notes start in reference order: while a note that has not started
     // waits for the next page (admitPageStartNotes), no later note starts
     // on this one. Its reference moves to the next page with it.
-    if (ids.length > 0 && deferredNoteHeadPending() && !noteController?.holds(ids)) {
+    if (ids.length > 0 && deferredNoteHeadPending() && !noteController?.has(ids)) {
       return Object.freeze({ ids: Object.freeze(ids), layouts: Object.freeze([]),
         continuations: Object.freeze([]), reservePt: Number.MAX_VALUE });
     }

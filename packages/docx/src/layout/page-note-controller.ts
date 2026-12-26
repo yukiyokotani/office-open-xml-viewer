@@ -184,7 +184,14 @@ export class PageNoteController {
   }
 
   /** Whether the page keeps these references whatever room is left for the notes. */
-  holds(ids: readonly string[]): boolean { return ids.every(id => this.held.has(id)); }
+  private holds(ids: readonly string[]): boolean { return ids.every(id => this.held.has(id)); }
+
+  /** Whether the page has these references' notes, planned or kept: one that
+   * waits for the next page holds back only the references after it. */
+  has(ids: readonly string[]): boolean {
+    const heads = new Set(this.retained.chunks.map(chunk => chunk.layout.source.storyInstance));
+    return ids.every(id => this.held.has(id) || heads.has(id));
+  }
 
   /** The first line of the body on the page does not fit beside the notes. A
    * trial of the area ends; otherwise the area gives up its last lines. */
@@ -223,7 +230,9 @@ export class PageNoteController {
     if (!search) {
       // A later group that the page turned down can end the body before a
       // reference whose note the area already has. The note goes with it.
-      const lost = this.required.filter(id => !this.actual.has(id));
+      // Of notes that a kept unit deferred (hold), too: none prints without its
+      // reference.
+      const lost = this.sources.map(source => source.id).filter(id => !this.incoming.has(id) && !this.actual.has(id));
       if (lost.length === 0) return;
       lost.forEach(id => this.blocked.add(id));
       this.sources = this.sources.filter(source => !lost.includes(source.id));
