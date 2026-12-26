@@ -1091,6 +1091,8 @@ impl Reader<'_> {
             let font = self.font(&chain);
             let paint = self.paint(&chain);
             let visible = prop("visible") != Some("false");
+            // chart:axis-position: where the axis crosses the other one.
+            let at_end = prop("axis-position") == Some("end");
             // §20.5 chart:axis-label-position: outside the coordinate system
             // at its start or its end instead of beside the axis line.
             let label_position = if prop("display-label") == Some("false") {
@@ -1255,10 +1257,13 @@ impl Reader<'_> {
                         model.val_axis_minor_gridline_color = grid.line;
                     }
                 }
-                ("y", true) => {
+                // A second x axis beside the first one repeats its categories
+                // there (LibreOffice prints the labels twice on one spot).
+                ("x", true) if !visible || !at_end => {}
+                (_, true) => {
                     let (title, title_font) = title.unzip();
                     let title_font = title_font.unwrap_or_default();
-                    model.secondary_val_axis = Some(SecondaryValueAxis {
+                    let second = SecondaryValueAxis {
                         hidden: !visible,
                         major_tick_mark: major_tick,
                         minor_gridlines: grid("minor").is_some(),
@@ -1284,8 +1289,14 @@ impl Reader<'_> {
                             .then(|| "maxMin".into()),
                         log_base: (prop("logarithmic") == Some("true")).then_some(10.0),
                         tick_label_pos: label_position,
+                        crosses: at_end.then(|| "max".into()),
                         ..SecondaryValueAxis::default()
-                    });
+                    };
+                    if dimension == "x" {
+                        model.secondary_cat_axis = Some(second);
+                    } else {
+                        model.secondary_val_axis = Some(second);
+                    }
                 }
                 _ => {}
             }
@@ -1799,8 +1810,19 @@ impl Reader<'_> {
         // Combinations are carried per series (`series_type`,
         // `use_secondary_axis`), which the renderer's classic path draws on
         // the shared category axis, and per group where that path would leave
-        // series out.
-        if model.three_d.is_none() && !fits_one_group(primary, &series_models) {
+        // series or an axis out.
+        let line_axis = line_on_second_categories(model, &series_models);
+        if !line_axis {
+            model.secondary_cat_axis = None;
+        } else if let Some(axis) = &mut model.secondary_val_axis {
+            // One row of categories for both: the points stand over the columns.
+            axis.cross_between = Some(model.cat_axis_cross_between.clone());
+        }
+        if model.three_d.is_none()
+            && (line_axis
+                || bars_on_two_scales(model, &series_models)
+                || !fits_one_group(primary, &series_models))
+        {
             model.plot_groups = Some(plot_groups(model, &mut series_models));
         }
         if primary == "stock" {
@@ -2248,6 +2270,55 @@ fn fits_one_group(primary: &str, series: &[ChartSeries]) -> bool {
     }
 }
 
+fn is_kind(series: &ChartSeries, kind: &str) -> bool {
+    series.series_type.as_deref() == Some(kind)
+}
+
+fn on_second_axis(series: &ChartSeries) -> bool {
+    series.use_secondary_axis == Some(true)
+}
+
+/// Whether the bars of a plot run across the page (`chart:vertical`).
+fn bars_run_across(model: &ChartModel) -> bool {
+    model.chart_type.contains("BarH")
+}
+
+/// Whether horizontal bars stand on two value axes with a scale each: the
+/// renderer draws the second scale of such bars from plot groups only. Bars on
+/// a hidden second axis share the first one's.
+fn bars_on_two_scales(model: &ChartModel, series: &[ChartSeries]) -> bool {
+    bars_run_across(model)
+        && model.secondary_val_axis.as_ref().is_some_and(|a| !a.hidden)
+        && series.iter().all(|s| is_kind(s, "bar"))
+        && series.iter().any(on_second_axis)
+        && !series.iter().all(on_second_axis)
+}
+
+/// Whether the second category axis is drawn: for one run of lines on the
+/// second value axis over columns on the first, the mix compared with
+/// LibreOffice's PDF. Columns and areas on the second axis pair keep the first
+/// row only. LibreOffice runs the line with a reversed first axis; the renderer
+/// would leave it in file order over the turned columns.
+fn line_on_second_categories(model: &ChartModel, series: &[ChartSeries]) -> bool {
+    let reversed = |axis: &SecondaryValueAxis| axis.orientation.is_some();
+    let runs = series
+        .chunk_by(|a, b| on_second_axis(a) == on_second_axis(b))
+        .filter(|run| on_second_axis(&run[0]))
+        .count();
+    model.three_d.is_none()
+        && !bars_run_across(model)
+        && model.cat_axis_orientation.is_none()
+        && model
+            .secondary_cat_axis
+            .as_ref()
+            .is_some_and(|a| !reversed(a))
+        && runs == 1
+        && !series.iter().all(on_second_axis)
+        && series
+            .iter()
+            .all(|s| is_kind(s, if on_second_axis(s) { "line" } else { "bar" }))
+}
+
 /// One plot group for each run of series of one class on one value axis.
 /// LibreOffice stacks the series of the first one's class only (its PDFs of
 /// stacked mixed charts).
@@ -2255,6 +2326,9 @@ fn plot_groups(model: &ChartModel, series: &mut [ChartSeries]) -> Vec<ChartPlotG
     let first = series.first().and_then(|s| s.series_type.clone());
     let percent = model.chart_type.ends_with("Pct");
     let stacked = model.chart_type.starts_with("stacked");
+    // Set for a line on it only (`line_on_second_categories`).
+    let second_categories = model.secondary_cat_axis.is_some();
+    let direction = if bars_run_across(model) { "bar" } else { "col" };
     let mut groups: Vec<ChartPlotGroup> = Vec::new();
     for (index, series) in series.iter_mut().enumerate() {
         let kind = series.series_type.clone().unwrap_or_default();
@@ -2286,12 +2360,12 @@ fn plot_groups(model: &ChartModel, series: &mut [ChartSeries]) -> Vec<ChartPlotG
                 kind,
                 series_start: index,
                 series_count: 1,
-                category_axis: "primary".into(),
+                category_axis: if second_categories { axis } else { "primary" }.into(),
                 value_axis: axis.into(),
                 series_axis: "none".into(),
                 axis_ids: None,
                 grouping: Some(grouping.into()),
-                bar_direction: bar.then(|| "col".into()),
+                bar_direction: bar.then(|| direction.into()),
                 scatter_style: None,
                 radar_style: None,
                 vary_colors: None,
@@ -3179,6 +3253,139 @@ mod tests {
         for alone in [r#"fo:wrap-option="no-wrap""#, ""] {
             assert_eq!(share("circle", outside, alone), Some(0.0));
             assert_eq!(share("bar", center, alone), Some(0.0));
+        }
+    }
+
+    /// A chart of `kinds` (`line2` is a line on the second value axis), whose
+    /// second x and y axes have the given chart properties.
+    fn two_axis_pairs(plot: &str, kinds: &str, x2: &str, y2: &str) -> ChartModel {
+        let series: String = kinds
+            .split(' ')
+            .map(|kind| {
+                let class = kind.trim_end_matches('2');
+                let axis = if class == kind { "y1" } else { "y2" };
+                format!(
+                    r##"<chart:series chart:class="chart:{class}" chart:attached-axis="{axis}" chart:values-cell-range-address="S.B1:S.B2"/>"##
+                )
+            })
+            .collect();
+        let body = format!(
+            r##"<chart:chart chart:class="chart:bar"><chart:plot-area chart:style-name="plot"><chart:axis chart:dimension="x" chart:name="x1"/><chart:axis chart:dimension="x" chart:name="x2" chart:style-name="x2"><chart:title><text:p>Top</text:p></chart:title></chart:axis><chart:axis chart:dimension="y" chart:name="y1"/><chart:axis chart:dimension="y" chart:name="y2" chart:style-name="y2"/>{series}</chart:plot-area></chart:chart>"##
+        );
+        let styles: String = [("plot", plot), ("x2", x2), ("y2", y2)]
+            .iter()
+            .map(|(name, properties)| {
+                format!(
+                    r##"<style:style style:name="{name}" style:family="chart"><style:chart-properties {properties}/></style:style>"##
+                )
+            })
+            .collect();
+        read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+            .unwrap()
+            .unwrap()
+    }
+
+    fn group_axes(model: &ChartModel) -> Vec<String> {
+        let groups = model.plot_groups.iter().flatten();
+        groups
+            .map(|g| {
+                let direction = g.bar_direction.as_deref().unwrap_or("-");
+                format!(
+                    "{}@{}+{} {direction} {} {}",
+                    g.kind, g.series_start, g.series_count, g.category_axis, g.value_axis
+                )
+            })
+            .collect()
+    }
+
+    const END: &str = r##"chart:axis-position="end""##;
+
+    #[test]
+    fn horizontal_bars_keep_both_value_scales() {
+        let across = r##"chart:vertical="true""##;
+        // As LibreOffice writes a chart of two axis pairs from PowerPoint: the
+        // second value axis at the top, here reversed, the second categories
+        // hidden or on the first ones.
+        let y2 =
+            r##"chart:axis-position="end" chart:reverse-direction="true" chart:maximum="240""##;
+        for x2 in [r##"chart:visible="false""##, r##"chart:axis-position="0""##] {
+            let model = two_axis_pairs(across, "bar bar bar2", x2, y2);
+            assert_eq!(
+                group_axes(&model),
+                [
+                    "bar@0+2 bar primary primary",
+                    "bar@2+1 bar primary secondary"
+                ]
+            );
+            let axis = model.secondary_val_axis.unwrap();
+            assert_eq!(axis.crosses.as_deref(), Some("max"));
+            assert_eq!(axis.orientation.as_deref(), Some("maxMin"));
+            assert_eq!(axis.max, Some(240.0));
+            assert!(model.secondary_cat_axis.is_none());
+        }
+        // One scale, another class or columns: the classic path draws them.
+        let hidden = r##"chart:axis-position="end" chart:visible="false""##;
+        for (plot, kinds, y2) in [
+            (across, "bar bar", END),
+            (across, "bar bar2", hidden),
+            (across, "bar line2", END),
+            ("", "bar bar2", END),
+        ] {
+            let model = two_axis_pairs(plot, kinds, "", y2);
+            assert_eq!(group_axes(&model), [""; 0], "{plot} {kinds}");
+        }
+    }
+
+    #[test]
+    fn a_line_over_columns_has_its_own_category_axis() {
+        let model = two_axis_pairs("", "bar line2 line2", END, END);
+        assert_eq!(
+            group_axes(&model),
+            [
+                "bar@0+1 col primary primary",
+                "line@1+2 - secondary secondary"
+            ]
+        );
+        let axis = model.secondary_cat_axis.unwrap();
+        assert_eq!(axis.title.as_deref(), Some("Top"));
+        assert_eq!(axis.crosses.as_deref(), Some("max"));
+        // The points stand over the columns, not on the edges of the plot.
+        assert_eq!(
+            model.secondary_val_axis.unwrap().cross_between.as_deref(),
+            Some("between")
+        );
+        // The first axis reversed: the line follows it in LibreOffice.
+        let (mut column, mut line) = (ChartSeries::default(), ChartSeries::default());
+        column.series_type = Some("bar".into());
+        line.series_type = Some("line".into());
+        line.use_secondary_axis = Some(true);
+        let series = [column, line];
+        let mut turned = ChartModel {
+            secondary_cat_axis: Some(SecondaryValueAxis::default()),
+            ..ChartModel::default()
+        };
+        assert!(line_on_second_categories(&turned, &series));
+        turned.cat_axis_orientation = Some("maxMin".into());
+        assert!(!line_on_second_categories(&turned, &series));
+        // Nothing of it where the axis is hidden, stands on the first one or is
+        // reversed, or for another mix.
+        let reversed = r##"chart:axis-position="end" chart:reverse-direction="true""##;
+        let hidden = r##"chart:axis-position="end" chart:visible="false""##;
+        for (plot, kinds, x2) in [
+            ("", "bar line2", hidden),
+            ("", "bar line2", r##"chart:axis-position="0""##),
+            ("", "bar line2", reversed),
+            ("", "bar line", END),
+            ("", "bar bar2", END),
+            ("", "line line2", END),
+            ("", "bar area2", END),
+            ("", "line2 bar line2", END),
+            (r##"chart:vertical="true""##, "bar line2", END),
+            (r##"chart:three-dimensional="true""##, "bar line2", END),
+        ] {
+            let model = two_axis_pairs(plot, kinds, x2, END);
+            assert!(model.secondary_cat_axis.is_none(), "{plot} {kinds} {x2}");
+            assert_eq!(group_axes(&model), [""; 0], "{plot} {kinds} {x2}");
         }
     }
 
