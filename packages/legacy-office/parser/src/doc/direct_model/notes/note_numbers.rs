@@ -272,8 +272,9 @@ fn model_format(format: u16, default: u16) -> Option<&'static str> {
             .and_then(|value| number_format::name(value).ok())
     };
     match name(format) {
-        // No number at all, or a list bullet: not a note numbering.
-        Some("chicago" | "none" | "bullet") => None,
+        // Symbols, or no number at all. A bullet stays: the layout counts it
+        // in Arabic numbers, as Word does.
+        Some("chicago" | "none") => None,
         Some(name) => Some(name),
         None => {
             crate::rejection::ignored_value("invalid Word note number format");
@@ -512,8 +513,13 @@ mod tests {
             assign(&notes, &[false; 2], 0x0101, &dop(0, 1, 0), &[first, second]).unwrap()
         };
         crate::rejection::take_best_effort();
-        // The format of the second section: Arabic, or the one of the first.
-        for (format, stated) in [(None, "decimal"), (Some(3), "upperLetter")] {
+        // The format of the second section: Arabic, the one of the first, or
+        // a bullet, which keeps the restart of the first section.
+        for (format, stated) in [
+            (None, "decimal"),
+            (Some(3), "upperLetter"),
+            (Some(23), "bullet"),
+        ] {
             let numbering = numbered(sections::NoteProperties {
                 footnote_format: format,
                 ..Default::default()
