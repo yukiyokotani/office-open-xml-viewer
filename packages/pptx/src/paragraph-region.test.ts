@@ -128,6 +128,17 @@ describe('letter spacing after the last glyph of an aligned line (rPr@spc, §21.
     expect(xs(paint({ text: [spaced('ab'), { text: 'cd' }], alignment: 'r' })).at(-1)).toEqual(['cd', 180]);
   });
 
+  // PowerPoint's PDF: a right-aligned 'H' of 13 pt with 6 pt spacing in 16 pt.
+  it('does not push a right-aligned line past the left edge of a wrapping body', () => {
+    const word = [spaced('a'.repeat(13))]; // 190 without the last spacing, 195 with it
+    const x = (alignment: Paragraph['alignment'], rIns: number, body = {}) =>
+      starts(paint({ text: word, alignment }, { rIns: rIns * PT, ...body }))[0];
+    expect(x('r', 0)).toBe(5);
+    expect(x('r', 8)).toBe(0);
+    expect(x('ctr', 8)).toBe(-1.5);
+    expect(x('r', 8, { wrap: 'none' })).toBe(-3);
+  });
+
   it('counts at a wrap only in a source with its own row rule', () => {
     expect(starts(paint({ text, alignment: 'r' }, {}, { tableRowHeightRule: 'fixedUnlessSlack' }))).toEqual([65, 25]);
   });
