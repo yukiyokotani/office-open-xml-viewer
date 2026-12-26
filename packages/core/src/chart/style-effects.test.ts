@@ -110,10 +110,10 @@ describe('chart style effect painting', () => {
       innerShadow: { ...SHADOW, blur: 4 * 12_700, dist: 3 * 12_700 },
     }, { x: 100.25, y: 100.25, w: 100, h: 100 }, 1 / 12_700, 400, 400);
     // Existing soft-edge work allowance: 32px per side, three surfaces.
-    // Inner shadow: 17px per side, two surfaces. Coverage uses their source
-    // union (17px), for both canvas and RGBA readback.
+    // Inner shadow: 9px per side, two surfaces. Coverage uses their source
+    // union (the soft edge's 12px), for both canvas and RGBA readback.
     // Fractional origins require ceil(end) - floor(start), not ceil(width).
-    expect(work).toBe(165 * 165 * 3 + 135 * 135 * 2 + 135 * 135 * 2);
+    expect(work).toBe(165 * 165 * 3 + 119 * 119 * 2 + 125 * 125 * 2);
   });
 
   it('charges a reflection as one full-canvas surface', () => {
@@ -260,7 +260,7 @@ describe('chart style effect painting', () => {
 
   it('composites only allocation-free outer effects behind a completed 3-D scene', () => {
     const ctx = recordingContext();
-    const observations: Array<[string, string]> = [];
+    const observations: Array<[string, string, number]> = [];
     paintChartStyleOuterEffectBehind(
       ctx,
       undefined,
@@ -270,9 +270,11 @@ describe('chart style effect painting', () => {
       target => observations.push([
         target.globalCompositeOperation,
         target.shadowColor as string,
+        target.shadowBlur,
       ]),
     );
-    expect(observations).toEqual([['destination-over', 'rgba(17,34,51,0.5)']]);
+    // The 1 pt blurRad is three deviations; Canvas shadowBlur is two.
+    expect(observations).toEqual([['destination-over', 'rgba(17,34,51,0.5)', 2 / 3]]);
     expect(ctx.globalCompositeOperation).toBe('source-over');
 
     const rasterOnlyBody = vi.fn();

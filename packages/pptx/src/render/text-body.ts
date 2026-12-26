@@ -10,7 +10,7 @@ import {
 import {
   usesPathShade, measurePaintBounds, resolveFill as resolveFillCore, EMU_PER_INCH,
   EMU_PER_PT as PT_TO_EMU, peekCachedBitmapByPath, isSymbolFontFamily, hasTextWarp,
-  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM,
+  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM, shadowBlurDeviation,
 } from '@silurus/ooxml-core';
 import { segmentsHaveRtl, computeLineVisualOrder, type LineVisualOrder } from '../bidi-line';
 import { justifyLine, type Justified } from '../text-justify';
@@ -2031,10 +2031,12 @@ export function renderTextBody(
       // shadow of its already-mirrored pixels.
       if (segShadow && !seg.noFill) {
         const dirRad = (segShadow.dir * Math.PI) / 180;
-        const dist = emuToPx(segShadow.dist, scale);
+        // Canvas takes shadow lengths in device pixels, whatever the transform.
+        const deviceScale = scale * rc.dpr;
+        const dist = emuToPx(segShadow.dist, deviceScale);
         ctx.save();
         ctx.shadowColor = hexToRgba(segShadow.color, segShadow.alpha);
-        ctx.shadowBlur = emuToPx(segShadow.blur, scale);
+        ctx.shadowBlur = 2 * shadowBlurDeviation(emuToPx(segShadow.blur, deviceScale));
         ctx.shadowOffsetX = Math.cos(dirRad) * dist;
         ctx.shadowOffsetY = Math.sin(dirRad) * dist;
       }
