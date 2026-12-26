@@ -403,19 +403,20 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(kept(50, 14, [[5, [4]], [1, []]], [8], { borders: ruled })).toEqual([[2, 0], [4, 8]]);
       });
 
-      it.each([14, 15])('does not cut a row beside an upright cell (mode %d)', (mode) => {
+      it.each([12, 14, 15])('cuts a row beside an upright cell like any other row (mode %d)', (mode) => {
         const upright = { ...cell([para('u1 u2')]), textDirection: 'btLr' };
-        const body = (left: number) => {
-          const lines = paras('l', 6);
-          lines[0] = { ...lines[0]!, runs: [...lines[0]!.runs, noteRef] };
-          return [...paras('p', 20 - left / 10), table({ ...row([lines]), cells: [upright, cell(lines)] }), para('z')];
-        };
-        for (const [left, first] of [[110, 6], [50, 0]] as const) {
-          const { pages: laid } = layout(body(left), mode, [{ id: 'n1', text: '', content: paras('n', 6) }], { allowFootnoteContinuation: true });
+        const pages = (left: number, count: number, refs: readonly number[], noteLines: readonly number[]) => {
+          const lines = paras('l', count).map((entry, index) => (refs.includes(index + 1)
+            ? { ...entry, runs: [...entry.runs, referring(`n${refs.indexOf(index + 1) + 1}`)] } : entry));
+          const { pages: laid } = layout([...paras('p', 20 - left / 10), table({ ...row([lines]), cells: [upright, cell(lines)] }), para('z')], mode,
+            noteLines.map((size, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', size) })), { allowFootnoteContinuation: true });
           const texts = laid.map((page) => page.layers.body.flatMap((node) => textOf(node as Block)));
-          expect(texts[0]!.filter((text) => text.startsWith('l'))).toHaveLength(first);
-          expect(texts.flat().join(' ')).toContain('u1 u2');
-        }
+          expect(texts.flat().filter((text) => text.startsWith('u')).join(' ')).toBe('u1 u2');
+          return texts.map((page) => page.filter((text) => text.startsWith('l')).length);
+        };
+        expect(pages(110, 6, [3], [8])).toEqual([3, 3]);
+        // The next page has to cut the row too: this one is not left empty.
+        expect(pages(180, 23, [2, 14], [2, 9])[0]).toBeGreaterThan(12);
       });
 
       it.each([14, 15])('cuts a row that starts a page above its second reference (mode %d)', (mode) => {
@@ -439,6 +440,24 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(kept(40, 14, [[1, [1]], [1, [1]], [1, []]], [1, 8])).toEqual([[2, 1], [1, 8]]);
         expect(kept(50, 14, [[5, [1, 3]], [1, []]], [1, 8])).toEqual([[3, 1], [3, 8]]);
         expect(kept(40, 15, [[1, [1]], [1, [1]], [1, []]], [1, 8])[0]).toEqual([1, 1]);
+        // Also in a table that starts the page.
+        expect(kept(200, 15, [[22, [10, 13]]], [6, 3])[0]).toEqual([12, 6]);
+        expect(kept(200, 14, [[22, [10, 13]]], [6, 3])[0]).toEqual([13, 6]);
+      });
+
+      it.each([14, 15])('starts the note where the rule of the cut takes its last line (mode %d)', (mode) => {
+        const rows = Array.from({ length: 12 }, (_, index) => [1, index === 3 ? [1] : []] as const);
+        expect(kept(200, mode, rows, [15], { borders: ruled })[0]).toEqual([4, 14]);
+      });
+
+      it('keeps the line of the left cell and moves the note of a line above it in the right one', () => {
+        // Windows Word, modes 12 to 15: the notes come in the order of the cells.
+        const at = (name: string, line: number, id: string) => paras(name, 8).map((entry, index) => (
+          index + 1 === line ? { ...entry, runs: [...entry.runs, referring(id)] } : entry));
+        const { pages: laid } = layout([...paras('p', 9), table(row([at('l', 5, 'n1'), at('r', 1, 'n2')])), para('z')], 14,
+          [14, 3].map((count, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', count) })), { allowFootnoteContinuation: true });
+        expect(laid.map((page) => page.layers.body.flatMap((node) => textOf(node as Block)).filter((text) => text.startsWith('l')).length))
+          .toEqual([5, 3]);
       });
 
       it.each([14, 15])('leaves a positioned table and its notes as they are (mode %d)', (mode) => {

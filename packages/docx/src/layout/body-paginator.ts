@@ -6122,8 +6122,7 @@ function* paginateBodyPassSteps(
             const below = table.layout.rows[own + 1];
             const endsPt = own < 0 ? [line.belowPt] : [line.belowPt, rowEndPt(table.layout.rows[own]!),
               ...(below ? [below.flowBounds.yPt - topPt + firstLineExtentPt(below), rowEndPt(below)] : [])];
-            // An upright cell has no lines that a cut could divide between pages.
-            for (let at = own >= 0 && line.besideUprightCell ? 1 : 0; at < endsPt.length; at += 1) {
+            for (let at = 0; at < endsPt.length; at += 1) {
               const endPt = endsPt[at]!;
               if (endPt > bandPt) return null;
               const held = requestAt(Math.min(bandPt, endPt + endRulesPt(table)));
@@ -6140,7 +6139,7 @@ function* paginateBodyPassSteps(
               if (atRowEnd && at === 0) return null;
               const start = admitFootnotesInOrder(ids, widthPt, Math.max(0, bandPt - flowChargePt(held)));
               const cut = start.continuations[0];
-              if (atRowEnd && !cut) return null;
+              if (cut ? !cut.cursor && compat.rowStaysAboveFootnoteStart : atRowEnd) return null;
               // The notes of the lines above stay whole. §17.3.1.44: a note
               // does not start with one line of several.
               if (cut && (lines.slice(0, index).some((above) => above.ids.includes(cut.id))
@@ -6150,7 +6149,11 @@ function* paginateBodyPassSteps(
             return null;
           };
           // The note fits below its line, but not below the row that is not cut.
-          return keep(count, false) ?? keep(count - 1, true);
+          const kept = keep(count, false) ?? keep(count - 1, true);
+          if (kept) return kept;
+          // The rule that ends the cut takes the room of the last line of its note.
+          const last = keep(count - 1, false);
+          return last?.notes.continuations.length ? last : null;
         };
         /** The extent that is left for the lines of `table` that fit the page
          * with the notes they refer to: less of the table, fewer notes. */
@@ -6173,10 +6176,9 @@ function* paginateBodyPassSteps(
           // mode 15 the rule below a cut row has no room beside the last of
           // them where the page has room for the line of the reference.
           if (next && compat.wordFootnotePageEnds && flowChargePt(table) > 0 && (whole > 0 || state.flow.pageHasContent)) {
-            const topPt = next.besideUprightCell ? next.aboveRowPt : next.abovePt;
-            const keepsAll = compat.rowStaysAboveFootnoteStart || topPt <= next.aboveRowPt + 1e-6
+            const keepsAll = compat.rowStaysAboveFootnoteStart || next.abovePt <= next.aboveRowPt + 1e-6
               || next.belowPt > (whole > 0 ? extentPt : bandPt);
-            const abovePt = Math.min(whole > 0 ? extentPt : bandPt, topPt + (keepsAll ? 1 : -1) * endRulesPt(table));
+            const abovePt = Math.min(whole > 0 ? extentPt : bandPt, next.abovePt + (keepsAll ? 1 : -1) * endRulesPt(table));
             // A row that no page holds is cut in what its whole note leaves.
             return keepsAll && whole === 0 && next.belowPt > extentPt ? Math.max(extentPt, abovePt) : abovePt;
           }
