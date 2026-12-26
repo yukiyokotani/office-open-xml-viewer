@@ -503,3 +503,42 @@ describe('pptx mongolianVert — eaVert lines reflected across the inset rectang
     }
   });
 });
+
+describe('pptx upright digits of vertical table text', () => {
+  const paint = (text: string, vert: string, cell = true, boxH = 400, letterSpacing?: number) => {
+    const { ctx, calls } = mockCtx();
+    const body = { ...eaVertBody(text), vert, wrap: 'square' } as TextBody;
+    if (letterSpacing) (body.paragraphs[0].runs[0] as { letterSpacing?: number }).letterSpacing = letterSpacing;
+    renderTextBody(ctx, body, 0, 0, 200, boxH, SCALE, null, 0, false, false, '#000000', undefined, undefined,
+      undefined, false, undefined, false, false, cell ? {} : undefined);
+    return calls;
+  };
+  const digits = (calls: DrawCall[]) => calls.filter((c) => /[0-9]/.test(c.text));
+
+  it.each(['eaVert', 'mongolianVert'])('sets the digits of a %s cell upright, two at a time', (vert) => {
+    const calls = paint('第123章v1', vert);
+    expect(digits(calls).map((c) => c.text)).toEqual(['12', '3', '1']);
+    for (const call of digits(calls)) expect(norm(call.rot)).toBeCloseTo(UPRIGHT, 5);
+    // Letters stay sideways.
+    expect(norm(calls.find((c) => c.text === 'v')!.rot)).toBeCloseTo(SIDEWAYS, 5);
+    // 第 at 0-20 px; each group is as long as its font's line is high (16 + 4 px).
+    const at = (text: string) => calls.find((c) => c.text === text)!.tx;
+    expect(at('12') - at('第')).toBeCloseTo(20, 5);
+    expect(at('3') - at('12')).toBeCloseTo(20, 5);
+    expect(at('章') - at('3')).toBeCloseTo(20, 5);
+  });
+
+  it('never breaks a line inside a pair', () => {
+    // 45 px hold two groups of 20 px.
+    const calls = digits(paint('123456', 'eaVert', true, 45));
+    expect(calls.map((c) => c.text)).toEqual(['12', '34', '56']);
+    expect(calls[2].tx).toBeCloseTo(calls[0].tx, 5);
+    expect(calls[1].tx - calls[0].tx).toBeCloseTo(20, 5);
+  });
+
+  it('leaves the digits of a shape and of vert and vert270 cells on their side', () => {
+    for (const calls of [paint('第12章', 'eaVert', false), paint('第12章', 'vert'), paint('第12章', 'vert270')]) {
+      expect(digits(calls).every((c) => Math.abs(norm(c.rot)) > 1)).toBe(true);
+    }
+  });
+});
