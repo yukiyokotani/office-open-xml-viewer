@@ -460,6 +460,8 @@ export interface FieldAcquisitionContext {
   readonly footnoteNumbering?: FootnoteNumberingFeedback;
   /** Computed texts of the PAGEREF fields (reference-fields.ts). */
   readonly references?: ReferenceResults;
+  /** STYLEREF texts of the page stories, by physical page of the pass before. */
+  readonly pageStoryReferences?: readonly ReferenceResults[];
 }
 
 /** Computed results of reference fields by field instruction or, for a result
@@ -467,6 +469,10 @@ export interface FieldAcquisitionContext {
 export type ReferenceResults = Readonly<Record<string, string>>;
 
 const referenceResults = new WeakMap<object, ReferenceResults>();
+
+export function attachReferenceResults(owner: object, results: ReferenceResults): void {
+  referenceResults.set(owner, results);
+}
 
 export function referenceResultsOf(owner: object): ReferenceResults | undefined {
   return referenceResults.get(owner);

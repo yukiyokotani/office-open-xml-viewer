@@ -23,6 +23,7 @@ mod numbering;
 mod parser;
 mod picture_bullet;
 mod ref_bookmark_flow;
+mod style_references;
 mod styles;
 mod types;
 mod xml_util;

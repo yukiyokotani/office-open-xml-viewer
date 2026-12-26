@@ -71,7 +71,9 @@ import {
 import type { LayoutOptions } from './options.js';
 import { createStoryLayoutCache, type StoryLayoutCache } from './story-layout-cache.js';
 import {
+  attachReferenceResults,
   createLayoutServicesRuntimeView,
+  referenceResultsOf,
   layoutSourceStoreOf,
   fieldAcquisitionContextOf,
   footnoteAcquisitionWorkBudgetOf,
@@ -1002,6 +1004,7 @@ function acquireBodyStoryLayout(
     pageFrames: sharedAcquisition ? null : request.pageFrames ?? null,
     sourceStart: request.sourceStart ?? null,
     upright: request.uprightExclusions?.length ? request.uprightExclusions : null,
+    ...(request.references ? { references: request.references } : {}),
     fields: separatorFields ? [field.totalPages, pageField ?? null, dependencies.state.pageNumberFormat ?? null] : null,
   });
   const pageStoryCache = (request.source.story === 'header' || request.source.story === 'footer')
@@ -1040,7 +1043,7 @@ function acquireBodyStoryLayout(
     // Note numbers/settings are source-fixed in headerFooterContext; a header,
     // footer or text-box root has no numbered-note reference of its own.
     pageField ?? null, dependencies.state.pageNumberFormat ?? null,
-    // PAGEREF texts of this pass.
+    // PAGEREF texts of this pass (request.references has the page's own).
     field.references ?? null,
   ]) : placement;
   return (pageStoryCache ?? dependencies.storyLayoutCache).layout({
@@ -1225,6 +1228,9 @@ function layoutBodyStory(
     ...(recoveryPolicy ? { text: recoveryPolicy.textServiceFor(request.source, services.text) } : {}),
   });
   if (recoveryPolicy) attachNoteRecoveryOwner(storyServices, request.source);
+  if (request.references) {
+    attachReferenceResults(storyServices, Object.freeze({ ...fieldContext.references, ...request.references }));
+  }
   candidate.layoutServices = storyServices;
   // Content only a page position places (header/footer root hosts, the
   // positioned tables of story tables) resolves against the destination
@@ -4495,12 +4501,13 @@ function reacquireBodyTableBlock(
   );
 }
 
-/** Bound acquirers per session callback, owner section context and page. The
+/** Bound acquirers per session callback, owner section context, page
+ * and results of reference fields. The
  * paragraph acquisition cache keys on the acquirer's identity, so equal
  * authority must yield the identical function. */
 const boundCompleteStoryAcquirers = new WeakMap<
   NonNullable<BodyAcquisitionState['acquireCompleteTextBoxStory']>,
-  WeakMap<SectionLayoutContext, Map<number, CompleteTextBoxStoryAcquirer>>
+  WeakMap<SectionLayoutContext, Map<string, CompleteTextBoxStoryAcquirer>>
 >();
 
 /** Bind nested complete-story acquisition to the section and page of the exact
@@ -4522,11 +4529,13 @@ function completeTextBoxStoryAcquirerFor(
     byPage = new Map();
     bySection.set(sectionLayout, byPage);
   }
-  let bound = byPage.get(pageIndex);
+  const references = owner.layoutServices && referenceResultsOf(owner.layoutServices);
+  const key = references ? `${pageIndex}${JSON.stringify(references)}` : `${pageIndex}`;
+  let bound = byPage.get(key);
   if (!bound) {
-    const authority = Object.freeze({ sectionLayout, pageIndex });
+    const authority = Object.freeze({ sectionLayout, pageIndex, ...(references ? { references } : {}) });
     bound = (request) => acquire(authority, request);
-    byPage.set(pageIndex, bound);
+    byPage.set(key, bound);
   }
   return bound;
 }
@@ -4562,12 +4571,14 @@ function acquireCompleteBodyTextBoxStory(
           textDirection: 'lrTb',
         }
       : owner.sectionLayout;
+  const { references } = owner;
   return acquireBodyStoryLayout(storyAcquisitionContext, {
     source: request.source,
     pageIndex: owner.pageIndex,
     section,
     container: request.container,
     ...(request.pageFrames ? { pageFrames: request.pageFrames } : {}),
+    ...(references ? { references } : {}),
   });
 }
 

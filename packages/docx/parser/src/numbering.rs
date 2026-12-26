@@ -384,6 +384,8 @@ pub struct PicBullet {
 
 #[derive(Default, Clone)]
 pub struct NumberingMap {
+    /// Each label also gives its `reference_numbers`.
+    pub(crate) records_references: bool,
     /// abstractNumId → declared `w:ilvl` → level. Keyed by the declared ilvl
     /// (§17.9.6), not by the `<w:lvl>` element's position: an abstractNum may
     /// list its levels in any order or leave some out. Ordered by ilvl so walks
@@ -537,6 +539,10 @@ fn parse_level_def(lvl_node: roxmltree::Node, pic_bullets: &HashMap<u32, PicBull
         frame_pr,
     }
 }
+
+/// Stands for a text that is not the one of a level: every counter in it, the
+/// one of the paragraph's own level too, is then read live.
+const MARKED_LEVEL: u32 = 9;
 
 impl NumberingMap {
     /// Count one paragraph and give the level that shows its label with the
@@ -913,7 +919,7 @@ impl NumberingMap {
     /// whose level 0 only exists to prefix subsection numbers with a fixed
     /// `start`) still resolves to its start value.
     pub fn resolve_text(&self, num_id: u32, level: u32, counter: u32) -> String {
-        self.resolve_text_with_zero_mode(num_id, level, counter, false)
+        self.resolve_text_with_zero_mode(num_id, level, counter, false, None)
     }
 
     /// Word's malformed paragraph reference can display level 8 with a
@@ -922,7 +928,37 @@ impl NumberingMap {
     /// level-8 text were measured with Word 16.113; a reset placeholder also
     /// displays its format's synthetic zero until its counter becomes live.
     pub(crate) fn resolve_text_word_zero(&self, num_id: u32, level: u32) -> String {
-        self.resolve_text_with_zero_mode(num_id, level, 0, true)
+        self.resolve_text_with_zero_mode(num_id, level, 0, true, None)
+    }
+
+    /// `NumberingInfo::reference_numbers` of the paragraph just counted.
+    pub(crate) fn reference_numbers(&self, num_id: u32, level: u32) -> Vec<String> {
+        (0..=level)
+            .map(|index| {
+                let Some(own) = self.get_level(num_id, index) else {
+                    return String::new();
+                };
+                if own.format == "bullet" {
+                    return String::new();
+                }
+                let mut text = own.text.clone();
+                for placeholder in 1..=index + 1 {
+                    let mark = char::from(placeholder as u8);
+                    text = text.replace(
+                        &format!("%{placeholder}"),
+                        &format!("{mark}%{placeholder}\0"),
+                    );
+                }
+                let marked = LevelFacts {
+                    start: 0,
+                    restart: None,
+                    format: "",
+                    text: &text,
+                    legal: own.legal,
+                };
+                self.resolve_text_with_zero_mode(num_id, MARKED_LEVEL, 0, false, Some(marked))
+            })
+            .collect()
     }
 
     fn resolve_text_with_zero_mode(
@@ -931,17 +967,20 @@ impl NumberingMap {
         level: u32,
         counter: u32,
         word_zero: bool,
+        marked: Option<LevelFacts>,
     ) -> String {
         let identity = counter_identity(&self.num_to_abstract, num_id);
         let start_at = |index| self.get_start(num_id, index);
         let facts = |index| {
-            level_facts(
-                &self.abstract_nums,
-                &self.num_level_overrides,
-                &self.num_to_abstract,
-                num_id,
-                index,
-            )
+            marked.filter(|_| index == level).or_else(|| {
+                level_facts(
+                    &self.abstract_nums,
+                    &self.num_level_overrides,
+                    &self.num_to_abstract,
+                    num_id,
+                    index,
+                )
+            })
         };
         self.counters.resolve_text_with_formatter(
             identity,

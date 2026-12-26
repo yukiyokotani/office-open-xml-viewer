@@ -1292,6 +1292,7 @@ impl ChartMap {
 }
 
 struct DocumentParseEnvironment {
+    style_references: Vec<[String; 3]>,
     rels_xml: String,
     rel_map: HashMap<String, String>,
     /// `word/_rels/document.xml.rels` with TargetMode retained, for resolving
@@ -1363,8 +1364,16 @@ fn is_story_relationship_type(kind: &str) -> bool {
 /// Every referenced story uses the same paragraph number parser. Validate its
 /// selected MC content before any story loader can turn a bad lexical value
 /// into the level-0 fallback. A textbox is nested inside one of those parts.
-fn validate_referenced_story_ilvls(zip: &mut Zip, rels_xml: &str) -> Option<String> {
+///
+/// The same read tells whether a header or footer has a STYLEREF field
+/// (`style_references`).
+fn validate_referenced_story_ilvls(
+    zip: &mut Zip,
+    rels_xml: &str,
+    names_styles: &mut bool,
+) -> Option<String> {
     let mut visited = HashSet::new();
+    let mut error = None;
     for rel in parse_opc_rels(rels_xml).into_values() {
         if rel.mode != TargetMode::Internal
             || !rel
@@ -1383,18 +1392,19 @@ fn validate_referenced_story_ilvls(zip: &mut Zip, rels_xml: &str) -> Option<Stri
         let Ok(xml) = read_zip_string(zip, &path) else {
             continue;
         };
-        if !xml.contains("ilvl") {
+        *names_styles |= xml.contains("STYLEREF")
+            && rel
+                .relationship_type
+                .as_deref()
+                .is_some_and(|kind| kind.ends_with("/header") || kind.ends_with("/footer"));
+        if error.is_some() || !xml.contains("ilvl") {
             continue;
         }
-        let Some(error) = parse_guarded(&xml)
+        error = parse_guarded(&xml)
             .ok()
-            .and_then(|document| validate_paragraph_ilvls(document.root_element()).err())
-        else {
-            continue;
-        };
-        return Some(error);
+            .and_then(|document| validate_paragraph_ilvls(document.root_element()).err());
     }
-    None
+    error
 }
 
 /// Load document-wide package dependencies once. Both the compatibility
@@ -1437,10 +1447,17 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
                 .err()
         });
     }
-    if word_ilvl_error.is_none() {
-        word_ilvl_error = validate_referenced_story_ilvls(zip, &rels_xml);
-    }
+    let mut names_styles = false;
+    let story_error = validate_referenced_story_ilvls(zip, &rels_xml, &mut names_styles);
+    word_ilvl_error = word_ilvl_error.or(story_error);
     let mut num_map = NumberingMap::parse(&numbering_xml, &numbering_media_map);
+    let style_references = if names_styles {
+        crate::style_references::styles(&styles_xml)
+    } else {
+        Vec::new()
+    };
+    style_map.referenced = !style_references.is_empty();
+    num_map.records_references = style_map.referenced;
     // Picture bullets are sized from their picture's natural size
     // (`picture_bullet`); read each distinct media part once.
     let mut natural_sizes: HashMap<String, Option<(f64, f64)>> = HashMap::new();
@@ -1560,6 +1577,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
         display_background_shape,
         color_scheme_mapping,
         page_background: None,
+        style_references,
         word_ilvl_error,
         revision_view: Rc::new(RevisionView::markup()),
     }
@@ -3041,6 +3059,7 @@ fn finish_document_in_final_section(
         // WordprocessingML has no physical-page anchor (a producer-only wire).
         page_objects: Vec::new(),
         page_background: environment.page_background,
+        style_references: environment.style_references,
     })
 }
 
@@ -9541,6 +9560,11 @@ fn resolve_numbering_marker(
         pic_bullet_height_pt,
         pic_bullet_transform: None,
         abstract_num_id: num_map.abstract_num_id(num_id),
+        reference_numbers: if num_map.records_references {
+            num_map.reference_numbers(num_id, marker_level)
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -10326,6 +10350,7 @@ fn parse_para_content(
                 let preserve_comment_boundary = comment_marks
                     .last()
                     .is_some_and(|mark| mark.run_index as usize == runs.len());
+                let first = runs.len();
                 handle_run_in_para(
                     child,
                     base_run,
@@ -10345,6 +10370,9 @@ fn parse_para_content(
                     depth,
                     diagnostics,
                 );
+                if style_map.referenced {
+                    crate::style_references::mark_character_style(child, &mut runs[first..]);
+                }
             }
             // `word-line-break-outside-run` in the renderer compatibility
             // inventory: a line break without its run (§17.3.3.1). An omitted
@@ -10875,8 +10903,30 @@ fn end_complex_field(
                     link
                 },
             ));
-        } else if frame.past_separate && !frame.legacy_checkbox_nested {
-            complex_field_boundaries.push(complex_field_boundary(&frame, "end", runs.len()));
+        } else if !frame.legacy_checkbox_nested {
+            let start = complex_field_boundaries
+                .iter()
+                .rev()
+                .find(|start| start.occurrence_id == frame.occurrence_id)
+                .map(|start| start.run_index);
+            if frame.past_separate {
+                complex_field_boundaries.push(complex_field_boundary(&frame, "end", runs.len()));
+            }
+            // A STYLEREF whose stored result is absent or empty still shows
+            // the text of its style: a run without text holds its place.
+            if (!frame.past_separate || start == Some(runs.len()))
+                && frame.instruction.trim_start().starts_with("STYLEREF")
+            {
+                let fmt = frame.fmt.as_ref().unwrap_or(base_run);
+                runs.push(make_field_run(
+                    &frame.instruction,
+                    fmt,
+                    "",
+                    theme,
+                    revision,
+                    link,
+                ));
+            }
         }
     }
 }
@@ -12069,6 +12119,7 @@ fn parse_run_inner(
                 if !text.is_empty() {
                     let this = TextRun {
                         text,
+                        character_style_id: None,
                         no_break_before: false,
                         no_break_after: false,
                         no_break_hyphen_offsets: Vec::new(),
@@ -12172,6 +12223,7 @@ fn parse_run_inner(
                 PARSED_SEPARATOR_MARKERS.with(|markers| markers.borrow_mut().push((kind, omitted)));
                 let this = TextRun {
                     text: String::new(),
+                    character_style_id: None,
                     no_break_before: false,
                     no_break_after: false,
                     no_break_hyphen_offsets: Vec::new(),
@@ -12266,6 +12318,7 @@ fn parse_run_inner(
                         .or_else(|| font_family.clone());
                     runs.push(DocRun::Text(Box::new(TextRun {
                         text: c.to_string(),
+                        character_style_id: None,
                         no_break_before: false,
                         no_break_after: false,
                         no_break_hyphen_offsets: Vec::new(),
@@ -12340,6 +12393,7 @@ fn parse_run_inner(
                 // w:tab emits a horizontal tab character; layout handles tab stop alignment.
                 runs.push(DocRun::Text(Box::new(TextRun {
                     text: "\t".to_string(),
+                    character_style_id: None,
                     no_break_before: false,
                     no_break_after: false,
                     no_break_hyphen_offsets: Vec::new(),
@@ -12477,6 +12531,7 @@ fn parse_run_inner(
                 // collapses to one run and the boundary vanishes entirely.
                 let optional = child.tag_name().name() == "softHyphen";
                 let this = TextRun {
+                    character_style_id: None,
                     text: if optional {
                         String::new()
                     } else {
@@ -12735,6 +12790,7 @@ fn parse_run_inner(
                 let id_str = attr_w(child, "id").unwrap_or_default();
                 runs.push(DocRun::Text(Box::new(TextRun {
                     text: id_str.clone(),
+                    character_style_id: None,
                     no_break_before: false,
                     no_break_after: false,
                     no_break_hyphen_offsets: Vec::new(),

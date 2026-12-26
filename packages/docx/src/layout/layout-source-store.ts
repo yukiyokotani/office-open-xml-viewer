@@ -1,4 +1,5 @@
 import { japaneseOffOrdinarySource } from './kinsoku-off-edges.js';
+import type { StyleReference } from './reference-fields.js';
 import type {
   BodyElement,
   DocNote,
@@ -162,6 +163,8 @@ export interface LayoutSourceStoreInput {
   /** Paragraphs with a reference field (reference-fields.ts); absent when the
    * document has none. */
   readonly referenceParagraphs?: readonly SourceRef[];
+  /** The styles that a STYLEREF field of a header or footer can name. */
+  readonly styleReferences?: readonly StyleReference[];
   readonly fatalParse: FatalParseFact | null;
 }
 
@@ -718,6 +721,7 @@ function sealLayoutSourceStoreWithBody(
     requiresDomVerticalGlyphLayout: input.requiresDomVerticalGlyphLayout,
     ...(input.carriesRunLanguage !== undefined ? { carriesRunLanguage: input.carriesRunLanguage } : {}),
     ...(input.referenceParagraphs ? { referenceParagraphs: input.referenceParagraphs } : {}),
+    ...(input.styleReferences ? { styleReferences: input.styleReferences } : {}),
     fatalParse: input.fatalParse,
     acquisition,
     paintResources: indexSealedPaintResourceDescriptors(input.paintDescriptors),

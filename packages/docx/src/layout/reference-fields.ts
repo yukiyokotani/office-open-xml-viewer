@@ -1,6 +1,7 @@
 import { formatOrdinalNumber, parseFieldFormatSwitch, type NumberFormat } from '@silurus/ooxml-core';
 import type { FlowFragment } from './flow-fragment.js';
 import type { LayoutSourceStore } from './layout-source-store.js';
+import { WORD_STYLEREF_TEXT_UNITS } from './body-pagination-compatibility.js';
 import { deriveRetainedPageBookmarkStarts } from './page-factory.js';
 import { referenceResultsOf, type ReferenceResults } from './runtime-state.js';
 import { sourceKey } from './source-key.js';
@@ -33,7 +34,8 @@ interface ReferenceField {
   readonly text: string;
 }
 
-const REFERENCE = /^\s*PAGEREF\s/i;
+const REFERENCE = /^\s*(?:PAGEREF|STYLEREF)\s/i;
+const STYLE_REFERENCE = /^\s*STYLEREF\s/i;
 
 /** Whether a paragraph holds a reference field with a stored result. */
 export function hasReferenceField(paragraph: ParagraphLayoutSource): boolean {
@@ -159,10 +161,11 @@ function settlingTexts<T>(compute: (layout: Pick<DocumentLayout, 'pages'>) => T)
   };
 }
 
-function placedFields(source: LayoutSourceStore | undefined): readonly PlacedReferenceField[] {
+function placedFields(source: LayoutSourceStore | undefined, style: boolean): readonly PlacedReferenceField[] {
   return source?.referenceParagraphs?.flatMap((ref): PlacedReferenceField[] => {
     const paragraph = source.blocks.resolve(ref);
     return paragraph.type !== 'paragraph' ? [] : referenceFields(paragraph)
+      .filter((field) => STYLE_REFERENCE.test(field.instruction) === style)
       .map((field) => ({ ...field, source: ref }));
   }) ?? NONE as readonly PlacedReferenceField[];
 }
@@ -175,7 +178,7 @@ export function createPageReferences(source: LayoutSourceStore | undefined): Rea
   /** Whether the first pass shows a text that is not the one of its page. */
   changed(layout: Pick<DocumentLayout, 'pages'>): boolean;
 }> | undefined {
-  const fields = placedFields(source);
+  const fields = placedFields(source, false);
   if (fields.length === 0) return undefined;
   const next = settlingTexts((layout) => pageReferenceTexts(fields, layout.pages));
   return {
@@ -257,4 +260,180 @@ function bodyOrder(pages: readonly LayoutPage[]) {
     }
   }
   return { bookmarks, paragraphs };
+}
+
+interface StyleHit {
+  /** The paragraph; its first piece where a page break divides it. */
+  readonly paragraph: ParagraphLayoutSource;
+  readonly runs: ParagraphLayoutSource['runs'];
+}
+
+interface StyleQuery {
+  readonly instruction: string;
+  readonly style: StyleReference;
+  /** Switch letters, lower case. */
+  readonly switches: string;
+  readonly format?: string;
+}
+
+/** Type, id and names (`w:name`, then `w:aliases`, after commas) of a style
+ * that a STYLEREF field can name (parser: style_references.rs). */
+export type StyleReference = readonly [type: string, id: string, names: string];
+
+/**
+ * The style that a STYLEREF instruction names (WORD_STYLEREF_RESULT).
+ *
+ * A program writes a built-in style with its local name in the field but with
+ * its English one in the styles part. It makes the style id from the local
+ * name without spaces and letters outside ASCII, so that id finds the style of
+ * a local name that no style has.
+ */
+function styleNamed(name: string, styles: readonly StyleReference[]): StyleReference | undefined {
+  const wanted = (/^[1-9]$/.test(name) ? `heading ${name}` : name).toLowerCase();
+  const id = name.replace(/[^a-z0-9]/gi, '');
+  return styles.find(([, , names]) => `,${names},`.toLowerCase().includes(`,${wanted},`))
+    ?? styles.find((style) => id !== name && id !== '' && style[1] === id);
+}
+
+function styleQuery(instruction: string, styles: readonly StyleReference[]): StyleQuery | undefined {
+  const [, quoted, bare, rest = ''] = /^\s*STYLEREF\s+(?:["\u201c]([^"\u201d]*)["\u201d]|([^\s\\]+))(.*)$/is.exec(instruction) ?? [];
+  const style = styleNamed((quoted ?? bare ?? '').trim(), styles);
+  const format = /\\\*\s*(\w+)/.exec(rest)?.[1]?.toLowerCase();
+  const letters = rest.replace(/\\\*\s*\w+/g, '').toLowerCase();
+  // Another argument, switch or format is not computed. `\p` shows the text in
+  // a header, as without it.
+  if (!style || !/^(?:\s*\\[lnprstw])*\s*$/.test(letters)
+    || !/^(?:upper|lower|mergeformat|charformat)?$/.test(format ?? '')) return undefined;
+  return { instruction, style, switches: letters, ...(format ? { format } : {}) };
+}
+
+/**
+ * The STYLEREF texts (§17.16.5.59) of the headers and footers of each page:
+ * the first paragraph or run of the style on the page (`\l`: the last one),
+ * else the last one before the page, else the first one after it. A style
+ * without text keeps the stored result. A field in the body keeps its stored
+ * result as well.
+ */
+export function createStyleReferences(source: LayoutSourceStore | undefined): Readonly<{
+  next(layout: Pick<DocumentLayout, 'pages'>): readonly ReferenceResults[];
+  of(layout: Pick<DocumentLayout, 'pages'>): readonly ReferenceResults[];
+}> | undefined {
+  if (!source?.styleReferences) return undefined;
+  const queries = [...new Set(placedFields(source, true)
+    .filter(({ source: { story, storyInstance } }) => /^(?:header|footer)$/.test(story)
+      || (story === 'textbox' && /^(?:header|footer):/.test(storyInstance)))
+    .map(({ instruction }) => instruction))]
+    .flatMap((instruction) => styleQuery(instruction, source.styleReferences!) ?? []);
+  if (queries.length === 0) return undefined;
+  const of = (layout: Pick<DocumentLayout, 'pages'>) => styleReferenceTexts(queries, source, layout.pages);
+  return { of, next: settlingTexts(of) };
+}
+
+/** The STYLEREF texts of one page. */
+export function storyReferencesOf(
+  texts: readonly ReferenceResults[] | undefined,
+  pageIndex: number,
+): ReferenceResults | undefined {
+  return texts?.[Math.min(pageIndex, texts.length - 1)];
+}
+
+function styleReferenceTexts(
+  queries: readonly StyleQuery[],
+  source: LayoutSourceStore,
+  pages: readonly LayoutPage[],
+): readonly ReferenceResults[] {
+  // One entry more than pages, for the pages that notes add behind the body
+  // and those that a pass opens anew (storyReferencesOf).
+  const texts: Record<string, string>[] = [...pages, 0].map(() => ({}));
+  const hits = new Map<StyleReference, StyleHit[][]>(queries.map(({ style }) => [style, texts.map(() => [])]));
+  let whole: { paragraph: ParagraphLayoutSource; runs: ParagraphLayoutSource['runs'][number][] } | undefined;
+  let piece: ParagraphLayoutSource | undefined;
+  pages.forEach((page, index) => {
+    for (const layout of bodyParagraphs(page.layers.body)) {
+      const paragraph = source.blocks.find(layout.source);
+      if (paragraph?.type !== 'paragraph') continue;
+      if (paragraph !== piece) {
+        if (whole && paragraph.continuesParagraph === true) whole.runs.push(...paragraph.runs);
+        else whole = { paragraph, runs: [...paragraph.runs] };
+        piece = paragraph;
+      }
+      for (const [style, byPage] of hits) {
+        if (style[0] === 'character') byPage[index]!.push(...characterHits(paragraph, layout, style[1]));
+        else if (paragraph.styleId === style[1]) byPage[index]!.push(whole!);
+      }
+    }
+  });
+  for (const query of queries) {
+    const byPage = hits.get(query.style)!;
+    const following = byPage.flat()[0];
+    let before: StyleHit | undefined;
+    byPage.forEach((own, index) => {
+      const hit = (query.switches.includes('l') ? own.at(-1) : own[0]) ?? before ?? following;
+      before = own.at(-1) ?? before;
+      const text = hit && styleText(hit, query);
+      if (text !== undefined) texts[index]![query.instruction] = text;
+    });
+  }
+  return texts;
+}
+
+type StyledRun = ParagraphLayoutSource['runs'][number] & Readonly<{ __characterStyleId?: string }>;
+
+interface Owner { readonly sourceRunIndex?: number; readonly sourceRuns?: readonly Owner[] }
+
+/** The stretches of runs in a character style that stand on this page. */
+function characterHits(paragraph: ParagraphLayoutSource, layout: ParagraphLayout, id: string): StyleHit[] {
+  const styled = (run: StyledRun | undefined) => run?.__characterStyleId === id;
+  const runs = paragraph.runs as readonly StyledRun[];
+  if (!runs.some(styled)) return [];
+  // A placement can hold the text of several runs.
+  const shown = new Set((layout.lines as readonly { placements: readonly Owner[] }[]).flatMap(({ placements }) =>
+    placements.flatMap((placement) => [placement, ...placement.sourceRuns ?? []].map(({ sourceRunIndex }) => sourceRunIndex))));
+  const found: StyleHit[] = [];
+  for (let start = 0; start < runs.length; start += 1) {
+    if (!styled(runs[start])) continue;
+    let end = start;
+    let onPage = false;
+    for (; styled(runs[end]); end += 1) onPage ||= shown.has(end);
+    if (onPage) found.push({ paragraph, runs: runs.slice(start, end) });
+    start = end;
+  }
+  return found;
+}
+
+function styleText({ paragraph, runs }: StyleHit, { switches, format }: StyleQuery): string | undefined {
+  const text = /[nrstw]/.test(switches) ? styleNumber(paragraph, switches) : runs.map((run) => {
+    const kind = (run as { revision?: { kind?: string } | null }).revision?.kind;
+    if (kind === 'deletion' || kind === 'moveFrom') return '';
+    if (run.type === 'field') return run.fallbackText;
+    if (run.type === 'break') return ' ';
+    return run.type === 'text' && !run.noteRef ? run.text : '';
+  }).join('').slice(0, WORD_STYLEREF_TEXT_UNITS);
+  return format === 'upper' ? text?.toUpperCase() : format === 'lower' ? text?.toLowerCase() : text;
+}
+
+/**
+ * The paragraph number that `\n`, `\w`, `\r`, `\t` and `\s` show
+ * (WORD_STYLEREF_RESULT). `__referenceNumbers` has the text of each level with
+ * the number of level N between the character N and a NUL.
+ */
+function styleNumber({ numbering }: ParagraphLayoutSource, switches: string): string | undefined {
+  if (!numbering) return '0';
+  const levels = (numbering as { __referenceNumbers?: readonly string[] }).__referenceNumbers ?? [];
+  const digits = /[st]/.test(switches);
+  const shown = (level: string) => (digits
+    ? level.replace(/([\x01-\x09][^\0]*\0)|\p{L}+/gu, (_all, number: string | undefined) => number ?? '') : level)
+    .replace(/[\0-\x08]|\x09(?=[^\0]*\0)/g, '').trim();
+  let own = levels.at(-1) ?? '';
+  let text = shown(own).replace(/\.+$/, '');
+  if (switches.includes('s')) return text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '') || '0';
+  // Before the number stands the one of the nearest level that its text does
+  // not include, and so on.
+  while (/[rw]/.test(switches) && own) {
+    own = levels[(/[\x01-\x09]/.exec(own)?.[0].charCodeAt(0) ?? 1) - 2] ?? '';
+    const outer = shown(own);
+    text = (/^[\p{L}\p{N}]/u.test(text) ? outer : outer.replace(/\.+$/, '')) + text;
+  }
+  // A bullet keeps the stored result: its sign belongs to its font.
+  return text || undefined;
 }

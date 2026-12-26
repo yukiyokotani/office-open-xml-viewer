@@ -796,6 +796,7 @@ function buildLayoutSourceModelAdapter(
   const tableFacts: LayoutTableAcquisitionFact[] = [];
   const textBoxStories: { source: SourceRef; body: BodyElement[] }[] = [];
   const referenceParagraphs: SourceRef[] = [];
+  const styleReferences = (privateDocument as import('./parser-model.js').InternalDocxDocumentModel).__styleReferences;
   traverseParagraphSources(privateDocument, privateProjections, (paragraph, source, retained) => {
     const key = sourceKey(source);
     if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
@@ -1084,6 +1085,7 @@ function buildLayoutSourceModelAdapter(
     hasPaginationFields,
     requiresDomVerticalGlyphLayout,
     carriesRunLanguage,
+    ...(styleReferences ? { styleReferences: deepFreezePlainData(structuredClone(styleReferences)) as typeof styleReferences } : {}),
     ...(referenceParagraphs.length > 0 ? { referenceParagraphs: Object.freeze(referenceParagraphs) } : {}),
     fatalParse: fatalParse === null ? null : deepFreezePlainData(fatalParse),
   });

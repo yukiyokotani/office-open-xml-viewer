@@ -85,3 +85,136 @@ describe('PAGEREF', () => {
     expect((await texts(`${cell(`<w:p>${field('PAGEREF a')}</w:p>`)}${BREAK}${target('a')}`))[0]).toBe('2');
   });
 });
+
+const head = (text: string, more = '') => `<w:p><w:pPr><w:pStyle w:val="H1"/>${more}</w:pPr>${text && run(text)}</w:p>`;
+const STYLES = [
+  '<w:style w:type="paragraph" w:styleId="H1"><w:name w:val="heading 1"/></w:style>',
+  '<w:style w:type="paragraph" w:styleId="X9"><w:name w:val="Kapitel Titel"/><w:aliases w:val="Two,Three"/></w:style>',
+  '<w:style w:type="paragraph" w:styleId="berschrift2"><w:name w:val="heading 2"/></w:style>',
+  '<w:style w:type="character" w:styleId="Tm"><w:name w:val="Term"/></w:style>',
+].join('');
+const term = (text: string) => `<w:r><w:rPr><w:rStyle w:val="Tm"/></w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
+const level = (n: number, format: string, text: string) => `<w:lvl w:ilvl="${n}"><w:start w:val="1"/><w:numFmt w:val="${format}"/><w:lvlText w:val="${text}"/></w:lvl>`;
+const NUMBERING = '<w:abstractNum w:abstractNumId="0">' + level(0, 'decimal', 'Chapter %1:') + level(1, 'decimal', '%1.%2.')
+  + level(2, 'lowerLetter', '(%3)') + level(3, 'bullet', '*') + '</w:abstractNum><w:abstractNum w:abstractNumId="1">'
+  + level(0, 'upperRoman', 'Article %1.') + level(1, 'decimalZero', 'Section %1.%2') + level(2, 'lowerLetter', '%3)')
+  + '</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>';
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+const numbered = (list: number, ilvl: number) => `<w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="${list}"/></w:numPr>`;
+
+const KINDS = ['header', 'styles', 'numbering', 'endnotes'];
+
+/** Header of each page, for a header paragraph with the given content. */
+async function headers(content: string, body: string, own = (text: string) => text.split('§')[1]!): Promise<string[]> {
+  const part = (kind: string) => `application/vnd.openxmlformats-officedocument.wordprocessingml.${kind}+xml`;
+  const { layout } = await withAdvances(() => 0.5, () => paintedDocument(body, {
+    section: `<w:headerReference w:type="default" r:id="h"/>`,
+    relationships: KINDS.map((kind, index) =>
+      `<Relationship Id="${'hsne'[index]}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${kind}" Target="${kind}.xml"/>`).join(''),
+    contentTypes: KINDS.map((kind) =>
+      `<Override PartName="/word/${kind}.xml" ContentType="${part(kind)}"/>`).join(''),
+    parts: {
+      'word/header.xml': `<w:hdr ${W}><w:p>${run('§')}${content}${run('§')}</w:p></w:hdr>`,
+      'word/styles.xml': `<w:styles ${W}>${STYLES}</w:styles>`,
+      'word/endnotes.xml': `<w:endnotes ${W}><w:endnote w:id="1">${`<w:p>${run('note')}</w:p>`.repeat(90)}</w:endnote></w:endnotes>`,
+      'word/numbering.xml': `<w:numbering ${W}>${NUMBERING}</w:numbering>`,
+    },
+  }));
+  return layout.pages.map((_page, index) => textRunsForPage(layout, index, { scale: 1 })
+    .map((item) => item.text).join('')).map(own);
+}
+const styleref = (argument: string) => field(`STYLEREF ${argument}`, run('stored'));
+
+describe('STYLEREF in a header', () => {
+  const PAGES = `<w:p/>${BREAK}${head('A')}${head('B')}${BREAK}<w:p/>${BREAK}${head('')}${head('C')}`;
+  it.each([
+    ['first', '"heading 1"', ['A', 'A', 'B', '']],
+    ['last', '1 \\l', ['A', 'B', 'B', 'C']],
+    ['position', '1 \\p', ['A', 'A', 'B', '']],
+    ['unused style', '"heading 2"', ['stored', 'stored', 'stored', 'stored']],
+  ])('names the %s paragraph of the style on each page', async (_name, argument, expected) => {
+    expect(await headers(styleref(argument), PAGES)).toEqual(expected);
+  });
+
+  it('shows a field without stored result, a simple field and one in a table cell', async () => {
+    const bare = `${mark('begin')}<w:r><w:instrText> STYLEREF 1 </w:instrText></w:r>`;
+    const cell = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr/>${head('A')}</w:tc></w:tr></w:tbl><w:p/>`;
+    expect(await headers(`${bare}${mark('end')}${run('|')}${bare}${mark('separate')}${mark('end')}${run('|')}`
+      + `<w:fldSimple w:instr="STYLEREF 1">${run('stored')}</w:fldSimple>`, cell)).toEqual(['A|A|A']);
+  });
+
+  it.each([
+    ['"HEADING 1"', 'A'], ['"1"', 'A'], ['\u201cheading 1\u201d', 'A'], ['Heading 1', 'stored'], ['H1', 'stored'],
+    ['"kapitel titel"', 'K'], ['Three', 'K'], ['X9', 'stored'], ['"Überschrift 2"', 'U'], ['1 \\* Upper', 'A'], ['1 \\* Caps', 'stored'],
+  ])('reads the style name %s', async (argument, expected) => {
+    const body = `${head('A')}<w:p><w:pPr><w:pStyle w:val="X9"/></w:pPr>${run('K')}</w:p><w:p><w:pPr><w:pStyle w:val="berschrift2"/></w:pPr>${run('U')}</w:p>`;
+    expect(await headers(styleref(argument.replaceAll('"', '&quot;')), body)).toEqual([expected]);
+  });
+
+  it('is computed in a text box of the header', async () => {
+    const box = '<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape style="width:200pt;height:40pt" type="#_x0000_t202"><v:textbox><w:txbxContent>'
+      + `<w:p>${styleref('1')}</w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+    const shown = await headers(box, `${head('A')}${BREAK}${head('B')}`, (text) => text);
+    expect(shown.map((text) => text.replace(/[^AB]/g, ''))).toEqual(['AA', 'BB']);
+    expect(shown.join('')).not.toContain('stored');
+  });
+
+  it('names the last paragraph on the pages that endnotes add', async () => {
+    const shown = await headers(styleref('1'), `${head('A')}${head('B')}<w:p>${run('x')}<w:r><w:endnoteReference w:id="1"/></w:r></w:p>`);
+    expect(new Set(shown.slice(1))).toEqual(new Set(['B']));
+    expect(shown.length).toBeGreaterThan(1);
+  });
+
+  it('adds nothing to the model of a document without such a header field', async () => {
+    const { model } = await laidOut(`${head('A', numbered(1, 0))}<w:p>${styleref('1')}${term('t')}</w:p>`);
+    expect(JSON.stringify(model)).not.toMatch(/__(?:styleReferences|referenceNumbers|characterStyleId)/);
+  });
+
+  it('shows the page of a bookmark in a header', async () => {
+    expect(await headers(field('PAGEREF a'), `<w:p/>${BREAK}${target('a')}`)).toEqual(['2', '2']);
+  });
+
+  it('shows a paragraph with a page break in it whole', async () => {
+    const body = `<w:p><w:pPr><w:pStyle w:val="H1"/></w:pPr>${run('a')}<w:r><w:br w:type="page"/></w:r>${run('b')}</w:p>`;
+    expect(await headers(styleref('1'), body)).toEqual(['ab', 'ab']);
+  });
+
+  it('joins the runs of one character style', async () => {
+    const body = `<w:p>${run('x ')}${term('ter')}${term('m A')}${run(' y ')}${term('term B')}</w:p>${BREAK}<w:p/>`;
+    expect(await headers(`${styleref('Term')}|${styleref('Term \\l')}`.replace('|', run('|')), body)).toEqual(['term A|term B', 'term B|term B']);
+  });
+
+  it('takes the text without deletions and hidden text, cut at 255 characters', async () => {
+    const body = `<w:p><w:pPr><w:pStyle w:val="H1"/></w:pPr>${run('a')}<w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden</w:t></w:r>`
+      + `<w:del w:id="1" w:author="x"><w:r><w:delText>gone</w:delText></w:r></w:del><w:r><w:br/></w:r>${run('b'.repeat(300))}</w:p>`;
+    expect((await headers(styleref('1'), body))[0]).toBe(`a ${'b'.repeat(253)}`);
+  });
+
+  it.each([
+    [1, 0, ['Chapter 1:', 'Chapter 1:', 'Chapter 1:', '1', '1:', '1:']],
+    [1, 1, ['1.1', '1.1', '1.1', '1.1', '1.1', '1.1']],
+    [1, 2, ['(a)', '1.1(a)', '1.1(a)', 'a', '(a)', '1.1(a)']],
+    [2, 0, ['Article I', 'Article I', 'Article I', 'I', 'I', 'I']],
+    [2, 1, ['Section I.01', 'Section I.01', 'Section I.01', 'I.01', 'I.01', 'I.01']],
+    [2, 2, ['a)', 'Section I.01a)', 'Section I.01a)', 'a', 'a)', 'I.01a)']],
+    [1, 3, ['stored', 'stored', 'stored', '0', 'stored', 'stored']],
+    [0, 0, ['0', '0', '0', '0', '0', '0']],
+  ])('shows the number of list %i, level %i', async (list, ilvl, expected) => {
+    const body = Array.from({ length: ilvl + 1 }, (_, at) => at === ilvl ? head('T', list ? numbered(list, at) : '')
+      : `<w:p><w:pPr>${numbered(list, at)}</w:pPr>${run('o')}</w:p>`).join('');
+    const switches = ['\\n', '\\r', '\\w', '\\s', '\\n \\t', '\\w \\t'];
+    expect((await headers(switches.map((name) => styleref(`1 ${name}`)).join(run('|')), body))[0]!.split('|')).toEqual(expected);
+  });
+
+  it('reserves the height of the shown text, and ends where that moves the text away', async () => {
+    const large = field('STYLEREF 1 \\l', '<w:r><w:rPr><w:sz w:val="72"/></w:rPr><w:t>stored</w:t></w:r>');
+    const seen = new Set<string>();
+    for (let filler = 44; filler < 70; filler += 2) {
+      const body = `${head('A')}${`<w:p>${run('x')}</w:p>`.repeat(filler)}${head('long '.repeat(20))}<w:p/>`;
+      const first = await headers(large, body);
+      expect(await headers(large, body)).toEqual(first);
+      seen.add(first.map((text) => text[0]).join(''));
+    }
+    expect(seen).toEqual(new Set(['l', 'll', 'A', 'Al']));
+  });
+});

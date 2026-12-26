@@ -808,6 +808,21 @@ export const WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT = defineCompatibilityRule({
   description: 'A vanished paragraph mark (§17.3.2.41) joins its paragraph to the next one; ECMA-376 does not say where floating drawings (§20.4.2.3) anchored in the joined paragraph go. Public corpus specimen docx-073-hidden-anchor-paragraph (a paragraph whose mark is vanished and whose only content is a wrapNone rectangle positioned 0 from the paragraph, Word for Microsoft 365 PDF exports on Windows and macOS): before an ordinary paragraph the hidden paragraph takes no line, the following text keeps its position and the rectangle stands beside its first line; when that paragraph (keepLines, two lines) moves to the next page by an automatic break, the rectangle moves with it; inside a splittable table row the hidden paragraphs take no line and the rectangle before the page-final cell line stays beside it on that page. Before a paragraph that starts with a column break, or that has pageBreakBefore (§17.3.1.23), the rectangle stays before the break. So a hidden paragraph whose only content is floating drawings, followed by a paragraph it can join, owns no line, spacing or page of its own and is kept with that paragraph; where it cannot join (a table, a framed paragraph, an explicit break, pageBreakBefore, the end of the story or cell) it keeps its own layout. Hidden empty paragraphs between them join too. Not measured: wrapping drawings (library choice: they join as well and keep their own wrap), numbered, framed, bordered or shaded hidden paragraphs (they keep their layout), hidden paragraphs that also hold text, and paragraph spacing around the joined pair (the joining paragraph takes none; the previous and next paragraphs keep their own spacing rather than folding with each other).',
 });
 
+export const WORD_STYLEREF_RESULT = defineCompatibilityRule({
+  id: 'word-styleref-result',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-180-page-and-style-references',
+    application: 'Microsoft Word for Microsoft 365',
+    version: '16.0',
+    platform: 'Windows 11',
+  },
+  description: 'What a STYLEREF field (ECMA-376 §17.16.5.59) in a header or footer shows where the specification is silent. Measured in Word for Microsoft 365 PDF exports of synthetic probes. Search: a style that occurs only after the page shows its first paragraph of the document; paragraphs in table cells count, those in text boxes and footnotes do not; an empty paragraph counts and shows nothing; a paragraph that goes on from the page before counts. Name: compared without regard to case; w:name and each of w:aliases count, the style id does not; 1 to 9, quoted or not, always name the built-in headings; an unquoted name ends at the first space. Text: at most 255 characters, with tabs, without note references, hidden text and deletions, in the format of the field; consecutive runs of one character style are one text. Number: \\r is the full context as \\w; the full context puts the number of each level that the level text leaves out before it; trailing periods are dropped, at the end and before punctuation; \\t removes the words of the level text; \\s removes the punctuation around the rest as well; a paragraph without a number shows 0. \\p shows the text. Where Word prints an error the stored result stays. Library choices: a built-in style under its name in another language is found by the style id that such a program makes from the name; a line break is shown as a space (Word breaks the line); a period between two numbers stays (not measured); a bullet keeps the stored result.',
+});
+
+/** The longest text that {@link WORD_STYLEREF_RESULT} shows. */
+export const WORD_STYLEREF_TEXT_UNITS = 255;
+
 /** One flow item for {@link wordHiddenParagraphRetainedBreaks}: a hidden
  * (swallowed) paragraph, or any other item, which may block the join. */
 export type WordHiddenParagraphRunFact =

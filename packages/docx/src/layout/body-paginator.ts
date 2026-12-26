@@ -69,6 +69,7 @@ import {
   layoutSourceStoreOf,
   layoutViewServices,
   createFieldAcquisitionServicesView,
+  fieldAcquisitionContextOf,
   createParagraphAcquisitionCacheServicesView,
 } from './runtime-state.js';
 import { sectionPhysicalPageExtent, withPageBackground } from './page-background.js';
@@ -227,7 +228,7 @@ import {
   convergeExactStateSteps,
 } from './convergence.js';
 import { paginationFieldPageContexts } from './pagination-fields.js';
-import { createPageReferences } from './reference-fields.js';
+import { createPageReferences, createStyleReferences, storyReferencesOf } from './reference-fields.js';
 import type { ReferenceResults } from './runtime-state.js';
 import { solveExactTranslation } from './story-page-frames.js';
 
@@ -1495,6 +1496,7 @@ function* paginateBodyPassSteps(
     return firstOwnedDisplayNumber(owner, firstOwnedPageIndex, precedingDisplayNumber, firstContent)
       + (pageIndex - firstOwnedPageIndex);
   };
+  const storyReferences = fieldAcquisitionContextOf(services).pageStoryReferences;
   const measuredOpeningReserves = new Map<number, HeaderFooterReserve>();
   // ECMA-376 §17.6.11: when a repeat pass opens an unseen physical page,
   // measure its selected story with that page's owner/slot/number. Discovery
@@ -1555,7 +1557,8 @@ function* paginateBodyPassSteps(
     if (matching) return observed!;
     if (!reserveSession) throw new Error('Unobserved page reserve requires an open story session');
     const reserve = Object.freeze({
-      ...measurePageHeaderFooterReserve(reserveSession, context, compat.headerFooterDisplayedExtent, liftsFootnotes(input) ? 'measure' : undefined),
+      ...measurePageHeaderFooterReserve(reserveSession, context, compat.headerFooterDisplayedExtent, liftsFootnotes(input) ? 'measure' : undefined,
+        storyReferencesOf(storyReferences, pageIndex)),
       observedPage: { owner: owner.sectionOccurrenceId, firstPageOfSection, parityBlank, pageNumber,
         ...(context.firstContentPageIndex === undefined ? {}
           : { firstContentPageIndex: context.firstContentPageIndex }) },
@@ -1627,7 +1630,7 @@ function* paginateBodyPassSteps(
     let narrowed = false;
     if (owner && previousPageContext && !previousPageContext.parityBlank) {
       const interval = pageBodyInterval(owner, pageIndex, measurePageHeaderFooterReserve(
-        session, previousPageContext, compat.headerFooterDisplayedExtent,
+        session, previousPageContext, compat.headerFooterDisplayedExtent, undefined, storyReferencesOf(storyReferences, pageIndex),
       ));
       narrowed = storyNarrowsBodyInterval(sectionContextForPage(owner, pageIndex), interval.blockStartPt, interval.blockEndPt);
     }
@@ -1703,7 +1706,8 @@ function* paginateBodyPassSteps(
         context.firstPageOfSection, context.firstContentPageIndex, context.pageNumber]);
       reserve = recoveredFreshReserves.get(key);
       if (!reserve) {
-        reserve = measurePageHeaderFooterReserve(session, context, compat.headerFooterDisplayedExtent, liftsFootnotes(input) ? 'measure' : undefined);
+        reserve = measurePageHeaderFooterReserve(session, context, compat.headerFooterDisplayedExtent, liftsFootnotes(input) ? 'measure' : undefined,
+          storyReferencesOf(storyReferences, nextPageIndex));
         recoveredFreshReserves.set(key, reserve);
       }
     }
@@ -7156,6 +7160,8 @@ function measurePageHeaderFooterReserve(
   /** Where footnotes keep above footer tables: whether to only measure the
    * lift or to end the body of this page there. */
   noteLift?: 'measure' | 'apply',
+  /** STYLEREF texts of this page (reference-fields.ts). */
+  references?: ReferenceResults,
 ): HeaderFooterReserve {
   const { owner, pageIndex, firstPageOfSection, pageNumber } = context;
   // Vertical stories paint in physical page space; their overflow must not
@@ -7223,6 +7229,7 @@ function measurePageHeaderFooterReserve(
       },
       ...(band ? { bandTranslationPt: band } : {}),
       ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
+      ...(references ? { references } : {}),
     }), displayedExtentPt), kind, section.geometry);
     return {
       extentPt: kind === 'header' ? headerStoryBodyReserveExtentPt(story) : extentPt,
@@ -7290,6 +7297,7 @@ function headerFooterReserves(
    * footer tables. A page stays in it, so that a note which the shorter body
    * moves on does not come back. */
   notePages?: Set<number>,
+  references?: readonly ReferenceResults[],
 ): readonly HeaderFooterReserve[] {
   return Object.freeze(pass.layout.pages.map((page, pageIndex) => {
     if (page.parityBlank) return Object.freeze({ top: 0, bottom: 0 });
@@ -7307,7 +7315,7 @@ function headerFooterReserves(
     if (notePages && (pass.footnoteLayoutsByPage.get(page.pageIndex)?.length ?? 0) > 0) notePages.add(pageIndex);
     return Object.freeze({
       ...measurePageHeaderFooterReserve(pass.session, context, displayedExtentMode,
-        notePages && (notePages.has(pageIndex) ? 'apply' : 'measure')),
+        notePages && (notePages.has(pageIndex) ? 'apply' : 'measure'), storyReferencesOf(references, pageIndex)),
       ...(footnoteTopsPt ? { footnoteTopsPt } : {}),
       observedPage: { owner: context.owner.sectionOccurrenceId,
         firstPageOfSection: context.firstPageOfSection,
@@ -7328,6 +7336,7 @@ function composePageStories(
   pageObjects: BodyLayoutInput['pageObjects'] = undefined,
   backgroundStory: SourceRef | null = null,
   headerFooterDisplayedExtent: HeaderFooterDisplayedExtentMode = DEFAULT_DOCX_COMPAT_PROFILE.headerFooterDisplayedExtent,
+  references?: readonly ReferenceResults[],
 ): DocumentLayout {
   const storyDiagnostics: LayoutDiagnostic[] = [];
   const pageObjectSources = new Map<number, SourceRef[]>();
@@ -7424,6 +7433,7 @@ function composePageStories(
         },
         ...(band ? { bandTranslationPt: band } : {}),
         ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
+        ...(references ? { references: storyReferencesOf(references, pageIndex)! } : {}),
       }), displayedExtentPt), kind, geometry);
       return translateStoryLayout(story, translation);
     };
@@ -8363,6 +8373,8 @@ type ReserveRepaginationCarry = Readonly<{
   footnoteNumbering?: FootnoteNumberingFeedback;
   /** PAGEREF texts of the next pass (reference-fields.ts). */
   references?: ReferenceResults;
+  /** STYLEREF texts of the pages, for a page that the next pass opens anew. */
+  pageStoryReferences?: readonly ReferenceResults[];
 }>;
 
 /** An unseeded run's second anchor pass, already advanced while the first
@@ -9221,6 +9233,7 @@ function composeBodyPaginationResult(
   owners: ReadonlyMap<string, BodySectionLayoutInput>,
   options: LayoutOptions,
   includeDocumentEndnotes: boolean,
+  references?: readonly ReferenceResults[],
 ): DocumentLayout {
   const bodyComposed = composeCanonicalSectionFlow(
     pass.layout,
@@ -9241,6 +9254,7 @@ function composeBodyPaginationResult(
     input.pageObjects,
     input.pageBackground?.story ?? null,
     (input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE).headerFooterDisplayedExtent,
+    references,
   );
   // Section-scoped beneathText is supported outside per-column note bands.
   // Each retained footnote is
@@ -9347,6 +9361,7 @@ export function* paginateBodySteps(
     const services = createParagraphAcquisitionCacheServicesView(documentServices);
     attachNoteOverflowPolicy(services, policy);
     const owners = ownerMap(input);
+    const styleReferences = createStyleReferences(layoutSourceStoreOf(services));
     let publishedPages = 0;
     let publicationFailed = false;
     const publisher: BodyPagePublisher | undefined = observer
@@ -9363,7 +9378,8 @@ export function* paginateBodySteps(
             const count = pass.layout.pages.findIndex((page) => page.pageIndex >= limit);
             if (count <= publishedPages) return;
             try {
-              const composed = composeBodyPaginationResult(pass, input, owners, options, false);
+              const composed = composeBodyPaginationResult(pass, input, owners, options, false,
+                styleReferences?.of(pass.layout));
               // This publication is deliberately provisional: header/footer and
               // pagination-field convergence may replace it, and consumers
               // receive `exact:false`.
@@ -9397,7 +9413,8 @@ export function* paginateBodySteps(
       number,
       ReserveRepaginationCarry
     >(seed, {
-      measure: (pass) => headerFooterReserves(pass, compat.headerFooterDisplayedExtent, notePages),
+      measure: (pass) => headerFooterReserves(pass, compat.headerFooterDisplayedExtent, notePages,
+        styleReferences?.next(pass.layout)),
       // A repagination reads only these facts of the pass before it (besides
       // the measured reserves). Carrying them, rather than the pass, lets that
       // pass's whole layout and pagination session be collected while the next
@@ -9406,6 +9423,7 @@ export function* paginateBodySteps(
         fieldContexts: paginationFieldPageContexts(pass.layout),
         footnoteNumbering: footnoteNumbering?.feedback,
         references: references?.next(pass.layout),
+        pageStoryReferences: styleReferences?.next(pass.layout),
         // Page-owned tables need one geometry-discovery pass and one exclusion
         // pass. Reuse the accepted geometry for this later reserve iteration
         // when stable; changed ownership still runs exact convergence anew.
@@ -9419,6 +9437,7 @@ export function* paginateBodySteps(
           resolveDestinationPage: (pageIndex) => contexts[pageIndex],
           ...(carried.footnoteNumbering ? { footnoteNumbering: carried.footnoteNumbering } : {}),
           ...(carried.references ? { references: carried.references } : {}),
+          ...(carried.pageStoryReferences ? { pageStoryReferences: carried.pageStoryReferences } : {}),
         });
         const refine = function* (pageScoped: boolean) {
           let observed = reserves;
@@ -9473,7 +9492,8 @@ export function* paginateBodySteps(
     });
     seed = null;
     const converged = (yield* convergence).result;
-    const layout = composeBodyPaginationResult(converged, input, owners, options, true);
+    const layout = composeBodyPaginationResult(converged, input, owners, options, true,
+      styleReferences?.next(converged.layout));
     return finalView ? finalViewLayout(layout, finalView) : layout;
   };
   // Moving placed lines for a float feeds the placement of the floats that
