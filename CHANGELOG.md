@@ -15,16 +15,18 @@ The sizes under "Download size" must be checked again at the final commit.
 Entries written before the merge, from the PR texts: #3059, #3061, #3068,
 #3073, #3075, #3080 to #3082, #3085, #3091, #3093, #3095, #3098, #3100, #3102,
 #3104, #3106, #3108 to #3112, #3114, #3116, #3120 to #3123, #3125, #3130, #3131,
-#3133, #3139 and #3144. #3127 has no entry: no release had its defect. #3139
+#3133 and #3139. #3127 has no entry: no release had its defect. #3139
 has one for footnotes only, for the same reason.
-Waiting for the merge as well, added after those: #3124, #3128, #3129, #3138,
-#3132, #3134, #3135, #3140 to #3143, #3145 to #3152, #3154 and #3157. #3129
-replaces a part of #3120. The parser sizes of #3121 are left for the final
-measurement. If one of them drops out, delete the bullets with its number, and
-its paragraph in the announcement. Some bullets hold two of these PRs: #3073
-and #3133, #3080 and #3131, #3108 and #3130, #3120 and #3129, #3149 and #3151,
-#3142 and #3154, #3109 and #3157; delete only the sentences of one there. #3110
-and #3111 also have a sentence in a bullet of a merged PR.
+Waiting for the merge as well, added after those: #3118, #3119, #3124, #3128,
+#3129, #3138, #3132, #3134, #3135, #3137, #3140 to #3143, #3145 to #3152, #3154
+and #3157. #3144 is not in a batch, and it is not certain that 0.92.0 will have
+it. #3129 replaces a part of #3120. The parser sizes of #3121 are left for the
+final measurement. If one of them drops out, delete the bullets with its
+number, and its paragraph in the announcement. Some bullets hold two of these
+PRs: #3073 and #3133, #3080 and #3131, #3120 and #3129, #3149 and #3151, #3142
+and #3154, #3109 and #3157; one holds #3108, #3118, #3119 and #3130; delete
+only the sentences of one there. #3110 and #3111 also have a sentence in a
+bullet of a merged PR.
 #3068 is also described in
 docs/legacy-office-conversion.md (footnotes that restart on each page) and in
 the DOC row of site/src/pages/legacy-office.astro; without it, a restart per
@@ -689,7 +691,10 @@ change; read the next section before upgrading.
   beside the text. In files saved by Word, which place it relative to the page,
   it used to be drawn off the page (#3108). In compatibility mode 15, a drop
   cap moves to the next column or page together with its paragraph and no
-  longer stays behind alone (#3130).
+  longer stays behind alone (#3130). In sections with several columns, a drop
+  cap anchored to the margin stands in its own column and no longer over the
+  first one (#3119). Before compatibility mode 15, a paragraph whose lines are
+  kept together and that is longer than its drop cap starts below it (#3118).
 - **Right-to-left text:** the digits and symbols of `w:rtl` runs are ordered as
   in Word (#2866), a space at the end of a line stands where Word puts it
   (#2939), and `w:rtl` and `w:cs` runs take their size from `w:szCs` (#2860).
@@ -1152,6 +1157,10 @@ change; read the next section before upgrading.
   are drawn as such, and text in newer preset shapes stands in the text
   rectangle of the shape. Compact shape paths, numbered paragraphs that state
   no numbering scheme, and links in every text shape are read (#3068).
+- **Corners of lines in DOC, XLS and PPT files:** where a shape states no
+  corner, the type of the shape decides, as in Office. Rectangles, triangles,
+  text boxes, pictures and elbow connectors get sharp corners instead of round
+  ones (#3137).
 - **PPT freeform text:** text in a freeform that PowerPoint saved from a preset
   shape stands in the text rectangle of that preset. The `geometry` of such a
   shape names the preset and is no longer `custGeom` (#3099).
