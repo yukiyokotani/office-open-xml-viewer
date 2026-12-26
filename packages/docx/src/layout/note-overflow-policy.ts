@@ -8,19 +8,11 @@ import type { TextLayoutService } from './text.js';
 
 type NoteKind = 'footnote' | 'endnote';
 
-export const NOTE_REFRESH_PREFIX_WORK_MULTIPLIER = 4;
-
-/** Resource policy, not an Office fit rule. A destination's geometrically
- * growing paragraph prefixes may spend at most four times its final prefix
- * (see note-paragraph-window.ts). Allocate two acquisition roles (template /
- * destination refresh), two uses (admission / retained placement) and two
- * convergence states (discovery / confirmation): 2 * 2 * 2 * 4 = 32.
- * These eight equivalent source sweeps are finite operational allowances,
- * not a claim that every input needs only two field passes: further passes,
- * reserve trials and replay compete for the same pool. Exhaustion preserves
- * the original rejection. Each note has its own allowance; unrelated source
- * buys no work. */
-export const NOTE_RECOVERY_WORK_MULTIPLIER = 8 * NOTE_REFRESH_PREFIX_WORK_MULTIPLIER;
+/** Resource policy, not an Office fit rule: how many times the source of a
+ * recovered note may be acquired and its lines be read, over all pages,
+ * trials, field passes and replays. Exhaustion preserves the original
+ * rejection. Each note has its own allowance; unrelated source buys no work. */
+export const NOTE_RECOVERY_WORK_MULTIPLIER = 32;
 /** The same sweeps for the table of a note, in copies of its whole layout:
  * each of them cuts the table at the end of a column by at most eight trials. */
 export const NOTE_TABLE_CUT_WORK_MULTIPLIER = 8 * NOTE_RECOVERY_WORK_MULTIPLIER;
@@ -49,13 +41,6 @@ export class NoteOverflowPolicy {
   private readonly sourceTraversalSizes = new WeakMap<object, number>();
   private readonly textViews = new WeakMap<TextLayoutService, Map<string, TextLayoutService>>();
   private originalFailure: Error | undefined;
-  /** `settledFields`: the second attempt of a body whose recovery failed. Its
-   * overflowing notes keep the field results of their first acquisition, so
-   * no paragraph is acquired again on each page. A PAGE result behind a cut
-   * may then name the note's first page, but the document opens. */
-  constructor(readonly settledFields = false) {}
-  /** Set once a note is laid out again on each page, whole or by its fields. */
-  repeatsAcquisition = false;
   /** True only after this execution reached an established rejection gate. */
   get recovering(): boolean { return this.originalFailure !== undefined; }
   /** The transaction includes all convergence, composition and final validation.

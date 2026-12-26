@@ -15,7 +15,7 @@ import {
 } from './image-fill.js';
 import { resolveShapeFill, buildCustomPath, drawCompoundLine, applyStroke, strokeFrame } from './stroke.js';
 import {
-  applyGlow, clearShadow, transformedEffectBounds, type EffectPaint, authoredAlignmentAnchor,
+  clearShadow, transformedEffectBounds, type EffectPaint, authoredAlignmentAnchor,
   projectedEffectGeometry, cacheDevicePaint, paintWithRasterEffects,
 } from './effects.js';
 import {
@@ -321,13 +321,6 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
     : undefined;
   const hasPreparedImageFill = Boolean(imageFill && preparedImageFill);
 
-  // The Canvas API exposes a single shadow slot, so when both an outer shadow
-  // and a glow are configured we let the outer shadow win (visually dominant)
-  // and fall back to the glow only when no outer shadow is present. The outer
-  // shadow itself is composited from the complete fill+stroke silhouette below;
-  // applying native shadow state here makes each path cast a separate shadow.
-  if (!el.shadow) applyGlow(ctx, el.glow ?? null, scale);
-
   // Connector / callout leaders and their head/tail decorations follow the
   // shared core policy (preset-line-ends.ts): a retractable (straight / bent /
   // callout) leader is always re-stroked from its vertices, trimmed at its
@@ -517,7 +510,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
   // geometry bounds so those protrusions participate in the shadow/reflection
   // instead of being clipped before compositing.
   const needsRasterEffectBounds = Boolean(
-    el.shadow || el.reflection || el.softEdge || el.innerShadow,
+    el.shadow || el.glow || el.reflection || el.softEdge || el.innerShadow,
   );
   const adjustedGeometryBounds = needsRasterEffectBounds
     ? usePresetEngine

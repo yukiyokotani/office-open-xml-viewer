@@ -113,15 +113,18 @@ export function layoutClassicLegend(
   };
 }
 
-/** Space that such a legend takes beside, above or below the plot. */
+/** Space that such a legend takes beside, above or below the plot. A manual
+ *  layout moves only the legend: in the PDFs of PowerPoint, Excel and Word the
+ *  automatic plot of a column, line or bar chart is the same for every place
+ *  and size of its legend, for each c:legendPos. */
 export function classicLegendReserve(chart: ChartModel, layout: OfficeLegendLayout, ptToPx: number): ChartLegendReserve {
   const { legendPos: pos } = chart;
   return {
     side: pos === 't' || pos === 'b' || pos === 'l' ? pos : 'r',
     reserveW: layout.reserveW,
     reserveH: layout.reserveH,
-    // A legend moved by hand is not above the plot any more (unmeasured).
-    ...(chart.legendManualLayout ? {} : { topH: layout.topH, bottomH: layout.bottomH }),
+    topH: layout.topH,
+    bottomH: layout.bottomH,
     plotMarginW: OFFICE_LEGEND_PT.plotMargin * ptToPx,
   };
 }
