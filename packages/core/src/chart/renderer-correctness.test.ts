@@ -7009,7 +7009,7 @@ describe('bar chart authored layout and fills', () => {
     expect(rec.rects).toContainEqual({ x: 64, y: 72, w: 320, h: 108, fs: '#FFFFFF' });
     expect(rec.strokeRects).toContainEqual({
       x: 64.25, y: 72.25, w: 319.5, h: 107.5,
-      ss: '#808080', lw: 0.5, dash: [0.75, 1.5], cap: 'round', join: 'round',
+      ss: '#808080', lw: 0.5, dash: [0, 2], cap: 'round', join: 'round',
     });
   });
 
@@ -16224,7 +16224,7 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
     }), RECT, 1);
 
     expect(rec.strokes).toContainEqual(expect.objectContaining({
-      ss: '#ED7D31', lw: 2.5, dash: [15, 7.5],
+      ss: '#ED7D31', lw: 2.5, dash: [10, 7.5],
     }));
   });
 
@@ -18397,7 +18397,7 @@ describe('CH6 — axis scale model', () => {
     }), RECT, 1);
     expect(direct.segs.some(segment =>
       segment.ss === '#112233' && segment.dash.length === 2
-        && segment.dash[0] === 1 && segment.dash[1] === 2
+        && segment.dash[0] === 1 && segment.dash[1] === 1
     )).toBe(true);
     expect(direct.segs.some(segment => segment.ss === '#AABBCC')).toBe(false);
 
@@ -19784,7 +19784,7 @@ describe('radar value-axis planning', () => {
       valAxisMajorGridlines: false,
     }), RECT, 1);
     expect(styled.strokes).toContainEqual(expect.objectContaining({
-      ss: '#2468AC', lw: 2, dash: [12, 6], cap: 'round', join: 'bevel',
+      ss: '#2468AC', lw: 2, dash: [6, 8], cap: 'round', join: 'bevel',
     }));
 
     const markers = recordingCtx();

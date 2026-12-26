@@ -288,7 +288,8 @@ impl FillDefs {
                     },
                 );
             } else if xml::is(node, NS_DRAW, "stroke-dash") {
-                self.dashes.insert(name.to_string(), dash_preset(node));
+                self.dashes
+                    .insert(name.to_string(), crate::odf_props::dash_preset(node, 0.75));
             } else if xml::is(node, NS_DRAW, "marker") {
                 if let Some(d) = node.attribute((NS_SVG, "d")) {
                     let view_box = node
@@ -384,6 +385,19 @@ impl FillDefs {
         self.markers
             .iter()
             .map(|(name, (d, view_box))| (name.as_str(), d.as_str(), *view_box))
+    }
+
+    /// The colour behind text on the area of a chain, for its automatic
+    /// colour (`odf_props::text_ground`).
+    pub fn text_ground(&self, chain: &[&Style]) -> Option<String> {
+        crate::odf_props::text_ground(
+            |key| get(chain, &format!("graphic:draw:{key}")),
+            |name| {
+                let def = self.gradients.get(name)?;
+                Some((def.start.clone(), def.end.clone()))
+            },
+            |name| self.hatches.get(name).map(|def| def.color.clone()),
+        )
     }
 
     /// The fill of a graphic style chain (`graphic:` properties), with its
@@ -627,58 +641,6 @@ fn translucent(fill: Fill, opacity: Opacity) -> Fill {
             opacity: uniform(&opacity),
             ..picture
         }),
-    }
-}
-
-/// A `draw:stroke-dash` (§16.41): dot runs and distance relative to the
-/// line width, matched to the DrawingML preset with the same pattern
-/// (ECMA-376 §20.1.10.48).
-pub(crate) fn dash_preset(node: roxmltree::Node<'_, '_>) -> &'static str {
-    let length = |key: &str| -> f64 {
-        node.attribute((NS_DRAW, key))
-            .and_then(|v| percent(v).or_else(|| length_pt(v).map(|pt| pt / 0.75)))
-            .unwrap_or(1.0)
-    };
-    let count = |key: &str| -> u32 {
-        node.attribute((NS_DRAW, key))
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
-    };
-    let (d1, l1, d2, l2) = (
-        count("dots1"),
-        length("dots1-length"),
-        count("dots2"),
-        length("dots2-length"),
-    );
-    let gap = length("distance");
-    match (d1, d2) {
-        (_, 0) | (0, _) => {
-            let dash = if d1 > 0 { l1 } else { l2 };
-            if dash <= 1.5 {
-                "sysDot"
-            } else if dash >= 6.0 {
-                "lgDash"
-            } else if gap <= 1.5 {
-                "sysDash"
-            } else {
-                "dash"
-            }
-        }
-        (_, n) => {
-            let long = l1.max(l2);
-            match (long >= 6.0, n >= 2 || d1 >= 2) {
-                (true, true) => "lgDashDotDot",
-                (true, false) => "lgDashDot",
-                (false, true) => "sysDashDotDot",
-                (false, false) => {
-                    if gap <= 1.5 {
-                        "sysDashDot"
-                    } else {
-                        "dashDot"
-                    }
-                }
-            }
-        }
     }
 }
 

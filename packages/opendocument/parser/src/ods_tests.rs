@@ -1573,6 +1573,38 @@ fn line_ends_take_their_size_from_the_marker_width() {
 }
 
 #[test]
+fn a_shape_keeps_the_line_join_its_style_states() {
+    let style = |name: &str, join: &str| {
+        format!(
+            r##"<style:style style:name="{name}" style:family="graphic"><style:graphic-properties draw:stroke="solid" svg:stroke-width="0.2cm"{join}/></style:style>"##
+        )
+    };
+    let automatic = style("g1", r#" draw:stroke-linejoin="miter""#)
+        + &style("g2", "")
+        + &style("g3", r#" draw:stroke-linejoin="none""#);
+    let shape = |name: &str| {
+        format!(r#"<draw:rect draw:style-name="{name}" svg:width="2cm" svg:height="1cm"/>"#)
+    };
+    let body = content(
+        &automatic,
+        &table(&format!(
+            "<table:table-row><table:table-cell>{}{}{}</table:table-cell></table:table-row>",
+            shape("g1"),
+            shape("g2"),
+            shape("g3")
+        )),
+    );
+    let workbook = read_text(&body, Some(&styles(""))).unwrap();
+    let joins: Vec<_> = workbook.sheets[0]
+        .worksheet
+        .shape_groups
+        .iter()
+        .map(|group| group.shapes[0].stroke_line_join.as_deref())
+        .collect();
+    assert_eq!(joins, [Some("miter"), None, Some("bevel")]);
+}
+
+#[test]
 fn white_space_is_read_as_libreoffice_reads_it() {
     let automatic = r#"<style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>"#;
     let body = content(
@@ -1686,4 +1718,70 @@ fn a_mirror_reverses_the_turn_of_a_custom_shape() {
         let difference = (rot - degrees).rem_euclid(360.0);
         assert!(!(0.01..359.99).contains(&difference), "{mirror}: {rot}");
     }
+}
+
+#[test]
+fn automatic_text_contrasts_with_the_fill_of_its_shape() {
+    let named = concat!(
+        r##"<draw:gradient draw:name="G" draw:style="linear" draw:start-color="#000000" draw:end-color="#a0a0a0"/>"##,
+        r##"<draw:hatch draw:name="H" draw:style="single" draw:color="#ffff00" draw:distance="0.1cm"/>"##,
+    );
+    let color = |fill: &str, text: &str| {
+        let automatic = format!(
+            r#"<style:style style:name="g" style:family="graphic"><style:graphic-properties {fill}/><style:text-properties {text}/></style:style>"#
+        );
+        let body = content(
+            &automatic,
+            r#"<table:table table:name="Sheet1"><table:shapes><draw:rect draw:style-name="g" svg:x="0cm" svg:y="0cm" svg:width="4cm" svg:height="2cm"><text:p>Text</text:p></draw:rect></table:shapes></table:table>"#,
+        );
+        let workbook = read_text(&body, Some(&styles(named))).unwrap();
+        let text = workbook.sheets[0].worksheet.shape_groups[0].shapes[0]
+            .text
+            .clone();
+        match &text.unwrap().paragraphs[0].runs[0] {
+            xlsx_model::ShapeTextRun::Text { color, .. } => color.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let window = r#"style:use-window-font-color="true""#;
+    let white = Some("#FFFFFF".to_string());
+    // As LibreOffice paints them.
+    for (fill, expected) in [
+        (r##"draw:fill="none" draw:fill-color="#000000""##, None),
+        (
+            r##"draw:fill="solid" draw:fill-color="#0070c0""##,
+            white.clone(),
+        ),
+        (r##"draw:fill="solid" draw:fill-color="#a0a0a0""##, None),
+        (
+            r##"draw:fill="solid" draw:fill-color="#000000" draw:opacity="50%""##,
+            white.clone(),
+        ),
+        (
+            r##"draw:fill="solid" draw:fill-color="#000000" draw:opacity="30%""##,
+            None,
+        ),
+        (
+            r##"draw:fill="gradient" draw:fill-gradient-name="G""##,
+            white.clone(),
+        ),
+        (
+            r##"draw:fill="hatch" draw:fill-color="#000000" draw:fill-hatch-name="H""##,
+            None,
+        ),
+        (
+            r##"draw:fill="hatch" draw:fill-color="#000000" draw:fill-hatch-name="H" draw:fill-hatch-solid="true""##,
+            white.clone(),
+        ),
+    ] {
+        assert_eq!(color(fill, window), expected, "{fill}");
+        assert_eq!(color(fill, ""), expected, "{fill}, no colour");
+    }
+    assert_eq!(
+        color(
+            r##"draw:fill="solid" draw:fill-color="#000000""##,
+            r##"fo:color="#ff0000""##
+        ),
+        Some("#FF0000".into())
+    );
 }

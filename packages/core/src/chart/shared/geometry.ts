@@ -80,9 +80,22 @@ export function appendCurve(
 }
 
 
-export function dashPatternForPreset(preset: string | undefined, lineWidth = 1): number[] {
+export function dashPatternForPreset(
+  preset: string | undefined, lineWidth = 1, cap?: string | null,
+): number[] {
   const scale = Number.isFinite(lineWidth) && lineWidth > 0 ? lineWidth : 1;
-  return pptxPresetDashArray(preset ?? 'solid', scale);
+  return pptxPresetDashArray(preset ?? 'solid', scale, cap);
+}
+
+
+/** Set the dash and the cap of one line together, for its `lineWidth`. A line
+ * without a cap has flat ends: never those of the series drawn before it, whose
+ * round caps (Office's default for a series line) would close the gaps. */
+export function setPresetLineDash(
+  ctx: CanvasRenderingContext2D, preset: string | null | undefined, cap?: string | null,
+): void {
+  ctx.setLineDash(dashPatternForPreset(preset ?? undefined, ctx.lineWidth, cap));
+  ctx.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt';
 }
 
 
@@ -90,7 +103,8 @@ export function dashPatternForLine(
   customDash: ChartModel['chartBorderCustomDash'],
   preset: string | null | undefined,
   lineWidth = 1,
+  cap?: string | null,
 ): number[] {
   const scale = Number.isFinite(lineWidth) && lineWidth > 0 ? lineWidth : 1;
-  return drawingmlLineDashArray(customDash, preset, scale);
+  return drawingmlLineDashArray(customDash, preset, scale, cap);
 }

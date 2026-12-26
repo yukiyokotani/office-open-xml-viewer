@@ -24,7 +24,7 @@ import {
 } from '../stacked-text.js';
 import {
   drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlFirstLine, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
-  drawingMlBlockTop, drawingMlListLabel, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type Justified,
+  drawingMlBlockTop, drawingMlListLabel, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type DrawingMlListNumbers, type Justified,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
   type RenderContext, type TextRunCallback, emuToPx, hexToRgba, type FetchImage,
@@ -37,7 +37,7 @@ import {
 import { paintEquation } from './math.js';
 import {
   paragraphFirstLine, paragraphHasBullet, lineOverflowsWidth, naturalWidthExceedsBbox,
-  codePointCount, hasNativeLetterSpacing, measureTextAdvance, paragraphInputRuns, paragraphTabStops,
+  codePointCount, hasNativeLetterSpacing, measureTextAdvance, paragraphInputRuns, paragraphTabStops, segmentAdvance,
 } from './text-layout.js';
 import {
   paintHighlight, paintRunUnderline, paintRunStrike, paintRunDecorations, type GlyphGradientFrame,
@@ -115,7 +115,7 @@ export function paragraphHasRenderableContent(para: Paragraph): boolean {
 /** {@link drawingMlListLabel} of a paragraph: '' for `none`/`inherit`/`blip`
  * bullets and for empty paragraphs. The authored code: paragraphBullet converts
  * it against the selected face (symbolFaceSegments). */
-export function resolveBulletLabel(para: Paragraph, autoNumCounters: Map<number, number>): string {
+export function resolveBulletLabel(para: Paragraph, autoNumCounters: DrawingMlListNumbers): string {
   return drawingMlListLabel(para.bullet, para.lvl, paragraphHasRenderableContent(para), autoNumCounters);
 }
 
@@ -123,7 +123,7 @@ export function resolveBulletLabel(para: Paragraph, autoNumCounters: Map<number,
  * Layout owns placement; the marker's authored properties do not depend on
  * whether its paragraph advances horizontally or down a stacked column. */
 function paragraphBullet(body: TextBody, para: Paragraph, paraDefaultColor: string,
-  scale: number, fontScale: number, rc: RenderContext, autoNumCounters: Map<number, number>) {
+  scale: number, fontScale: number, rc: RenderContext, autoNumCounters: DrawingMlListNumbers) {
   // Per ECMA-376 §21.1.2.4.13: when no buSz* is declared, the bullet takes
   // the first run's font size. Using paraDefaultFontSizePx here (the layout
   // lvl1pPr defRPr fallback, typically 18pt) oversizes the bullet so a
@@ -313,7 +313,7 @@ function renderStackedTextBody(
   const bodyDefaultBold = body.defaultBold ?? false;
   const bodyDefaultItalic = body.defaultItalic ?? false;
   let sameStyle: ((a: LayoutSegment, b: LayoutSegment) => boolean) | undefined;
-  const autoNumCounters = new Map<number, number>();
+  const autoNumCounters: DrawingMlListNumbers = new Map();
   const markers: ReturnType<typeof paragraphBullet>[] = [];
   const paragraphs: StackedParagraphInput<LayoutSegment>[] = body.paragraphs.map((para) => {
     const sizePx = para.defFontSize != null ? para.defFontSize * pxPerPt : bodyDefaultFontSizePx;
@@ -556,8 +556,8 @@ export function renderTextBody(
   // inside the +90°-rotated `eaVert` frame (below), so the run-draw loop applies
   // per-glyph UAX#50 orientation via `drawEaVertRun`. False for `horz` and for
   // `vert`/`vert270` (whose spec meaning IS to rotate every glyph), keeping those
-  // paths byte-identical.
-  eaVertUpright = false,
+  // paths byte-identical. `tableCell` also sets digits upright (layoutParagraph).
+  eaVertUpright: boolean | 'tableCell' = false,
   // Table rows measure with the painted line box (when lnSpc is omitted,
   // 1.2 × size per line, or the natural box of an explicit
   // compatLnSpc="0"). Only cells that keep renderTable's earlier rule pass
@@ -663,7 +663,7 @@ export function renderTextBody(
       ? { lIns: bIns, tIns: lIns, rIns: tIns, bIns: rIns }
       : { lIns: tIns, tIns: rIns, rIns: bIns, bIns: lIns };
     renderTextBody(ctx, { ...body, ...turned, vert: 'horz' }, -bh / 2, -bw / 2, bh, bw, scale, shapeDefaultTextColor, 0, false, false, themeDefaultColor, slideNumber, rc, wrappedOnTextRun, false, fetchImage,
-      body.vert === 'eaVert' || mongolian, false, undefined, mongolian);
+      (body.vert === 'eaVert' || mongolian) && (rc.tableRowHeightRule !== 'fixedUnlessSlack' && tableCell ? 'tableCell' : true), false, undefined, mongolian);
     ctx.restore();
     return;
   }
@@ -708,11 +708,10 @@ export function renderTextBody(
   let tPad = emuToPx(body.tIns, scale);
   let bPad = emuToPx(body.bIns, scale);
   // Insets that together exceed the box (drawingMlTextRect), a box of no
-  // height included, unless its spAutoFit gives it the height of the content
-  // (below). Table cells are not measured.
+  // height included. Table cells are not measured.
   if (!tableCell && !measureOnly) {
     if (lPad + rPad > bw) { lPad = textRect.left; rPad = bw - lPad; }
-    if ((bh > 0 || body.autoFit !== 'sp') && tPad + bPad > bh) { tPad = textRect.top; bPad = bh - tPad; }
+    if (tPad + bPad > bh) { tPad = textRect.top; bPad = bh - tPad; }
   }
   // ECMA-376 §20.1.10.5 spAutoFit: "the shape's height and width should resize
   // to accommodate the text". The bbox is no longer a wrap boundary in that
@@ -745,7 +744,7 @@ export function renderTextBody(
   // spaces before a line break in the line (its PDFs of centred and
   // right-aligned paragraphs), unlike those at a wrap.
   const sourceLineEnds = rc.tableRowHeightRule === 'fixedUnlessSlack';
-  const naturalCounters = new Map<number, number>();
+  const naturalCounters: DrawingMlListNumbers = new Map();
   const doWrap = isSpAutoFit && !paintedLineBox
     ? (baseDoWrap && naturalWidthExceedsBbox(ctx, body, bw, lPad, rPad, scale, rc, slideNumber,
       (para) => markerAdvance(ctx, paragraphBullet(body, para, '', scale, 1, rc, naturalCounters), rc, fetchImage)))
@@ -821,7 +820,7 @@ export function renderTextBody(
   let metricOk = metric;
 
   // AutoNum counters per list level
-  const autoNumCounters = new Map<number, number>();
+  const autoNumCounters: DrawingMlListNumbers = new Map();
 
   for (let paraIdx = 0; paraIdx < body.paragraphs.length; paraIdx++) {
     const para = body.paragraphs[paraIdx];
@@ -861,7 +860,7 @@ export function renderTextBody(
     // (continuation lines keep the full width), in lockstep with the draw-side
     // `textXOffset` (§below) and the naturalWidthExceedsBbox measurement.
     const lines = tableParagraphLayout(tableLayouts, callLayouts, ctx, para, maxW, paraDefaultFontSizePx, paraDefaultColor, scale, marLPx, bodyDefaultBold, bodyDefaultItalic, fontScale, slideNumber, rc, firstLineIndentPx,
-      !sourceLineEnds && body.wrap === 'none' && para.alignment !== 'l');
+      !sourceLineEnds && body.wrap === 'none' && para.alignment !== 'l', eaVertUpright === 'tableCell');
 
     // spaceBefore/After are in hundredths of a point → convert to canvas px.
     // Percentage forms (ECMA-376 §21.1.2.3.11 spcPct) are resolved per line
@@ -1291,25 +1290,13 @@ export function renderTextBody(
       : requiredHeight) + bPad;
   }
 
-  // ── anchor="b" with bh=0: auto-height growing upward from by ────────────
-  // When cy=0 and anchor="b", off_y is the bottom anchor; shape grows upward.
+  // spAutoFit (§21.1.2.1.4) asks the editor to resize the shape to its text,
+  // and PowerPoint writes the resized extents when it saves. Rendering and
+  // PDF export keep the authored extents (#1610 controls: 60 pt and 300 pt
+  // boxes holding 100 pt text, anchor t and ctr, are laid out exactly as
+  // with noAutofit; a centred block overflows both edges). A height of 0 is
+  // kept likewise: the text hangs from it, is centred on it or stands on it.
   const anchor = body.verticalAnchor ?? 't';
-  let effectiveBy = by;
-  let effectiveBh: number;
-  if (bh === 0 && anchor === 'b') {
-    effectiveBh = tPad + requiredHeight + bPad;
-    effectiveBy = by - effectiveBh;
-  } else {
-    // spAutoFit (§21.1.2.1.4) asks the editor to resize the shape to its text,
-    // and PowerPoint writes the resized extents when it saves. Rendering and
-    // PDF export keep the authored extents (#1610 controls: 60 pt and 300 pt
-    // boxes holding 100 pt text, anchor t and ctr, are laid out exactly as
-    // with noAutofit; a centred block overflows both edges). Only a zero
-    // height, which has no box to anchor in, still takes the content height.
-    effectiveBh = body.autoFit === 'sp' && bh === 0
-      ? tPad + requiredHeight + bPad
-      : bh;
-  }
 
   // ── Vertical anchor ─────────────────────────────────────────────────────
   // PowerPoint anchors the metric block by its last line's natural descent,
@@ -1320,20 +1307,20 @@ export function renderTextBody(
   const lastMetric = allLines[allLines.length - 1];
   // The lines of a body with text columns. Without a height to fill, as in a
   // box that grows with its text, one column holds all.
-  const columns = distributeTextColumns(allLines, bh === 0 ? 1 : numCol, Math.max(0, effectiveBh - tPad - bPad),
+  const columns = distributeTextColumns(allLines, bh === 0 ? 1 : numCol, Math.max(0, bh - tPad - bPad),
     body.shrinkOnOverflow ? 0.5 : 0);
   const anchorHeight = numCol > 1 && bh !== 0
     ? columns.height : metricBlockAnchorHeight(allLines, requiredHeight);
   let cursorY: number;
-  const contentH = Math.max(0, effectiveBh - tPad - bPad);
+  const contentH = Math.max(0, bh - tPad - bPad);
   if (anchor === 'ctr') {
-    cursorY = effectiveBy + drawingMlBlockTop('ctr', {
+    cursorY = by + drawingMlBlockTop('ctr', {
       left: lPad, top: tPad, width: bw - lPad - rPad, height: contentH,
     }, anchorHeight);
   } else if (anchor === 'b') {
-    cursorY = effectiveBy + effectiveBh - bPad - anchorHeight;
+    cursorY = by + bh - bPad - anchorHeight;
   } else {
-    cursorY = effectiveBy + tPad;
+    cursorY = by + tPad;
   }
 
   // ── Pass 2: render ───────────────────────────────────────────────────────
@@ -1375,7 +1362,7 @@ export function renderTextBody(
     // insets where eaVert has them. The axis is the midpoint of the two inset
     // edges as authored, even when insets wider than the box cross.
     const lineTop = linesReflected
-      ? (effectiveBy + tPad) + (effectiveBy + effectiveBh - bPad) - cursorY - lineHeight
+      ? (by + tPad) + (by + bh - bPad) - cursorY - lineHeight
       : cursorY;
     // §21.1.2.1.1 bodyPr@rtlCol: columns fill right-to-left — mirror the
     // visual column index. LTR bodies (rtlCol false/absent) are unchanged.
@@ -1410,11 +1397,10 @@ export function renderTextBody(
         if (seg.isTab) return { isTab: true, width: 0 };
         if (seg.math) return { isTab: false, width: (seg.leadingLetterSpacingPx ?? 0) + seg.math.width };
         ctx.font = seg.font;
-        const ls = seg.letterSpacingPx ?? 0;
         return {
           isTab: false,
           width: seg.text
-            ? (seg.leadingLetterSpacingPx ?? 0) + measureTextAdvance(ctx, seg.text, ls)
+            ? (seg.leadingLetterSpacingPx ?? 0) + segmentAdvance(ctx, seg)
             : 0,
         };
       });
@@ -1455,9 +1441,8 @@ export function renderTextBody(
       }
       ctx.font = seg.font;
       const m = ctx.measureText(seg.text || FONT_BASELINE_SENTINEL);
-      const ls = seg.letterSpacingPx ?? 0;
       lineWidth += seg.leadingLetterSpacingPx ?? 0;
-      lineWidth += seg.text ? measureTextAdvance(ctx, seg.text, ls) : 0;
+      lineWidth += seg.text ? segmentAdvance(ctx, seg) : 0;
       maxAscent = Math.max(maxAscent, segmentInk(seg, m).ascent);
       if (useResolvedFontMetrics) {
         const fontAscent = m.fontBoundingBoxAscent ?? 0;
@@ -1514,7 +1499,7 @@ export function renderTextBody(
       && !(sourceLineEnds && line.endsWithBreak)
       ? drawingMlHangingSpace(line.segments, (seg) => seg.isTab || seg.math ? undefined : seg.text, (seg, text) => {
           ctx.font = seg.font;
-          return measureTextAdvance(ctx, text, seg.letterSpacingPx ?? 0) + (seg.leadingLetterSpacingPx ?? 0);
+          return segmentAdvance(ctx, seg, text) + (seg.leadingLetterSpacingPx ?? 0);
         }) : 0;
     const contentWidth = lineWidth - hangingSpace;
     // rPr@spc also follows the last glyph of a line, which moves a centred or
@@ -1610,13 +1595,12 @@ export function renderTextBody(
           continue;
         }
         ctx.font = seg.font;
-        const ls = seg.letterSpacingPx ?? 0;
-        const width = seg.math?.width ?? measureTextAdvance(ctx, seg.text, ls);
+        const width = seg.math?.width ?? segmentAdvance(ctx, seg);
         const trimmed = seg.text.trimEnd();
         const stretch = (seg.splitBefore?.length ?? 0) * (seg.perGap ?? 0);
         if (seg.math || trimmed) {
           const contentWidth = trimmed === seg.text || seg.math
-            ? width : measureTextAdvance(ctx, trimmed, ls);
+            ? width : segmentAdvance(ctx, seg, trimmed);
           const trailing = width - contentWidth;
           const start = penX + advance + (visual?.rtl[li] ? trailing : 0);
           left = Math.min(left, start);
@@ -1800,8 +1784,22 @@ export function renderTextBody(
           // Partial `just` distribution (mixed Latin/CJK pieces) is a rare eaVert
           // edge and is not redistributed here.
           const eaPitch = fullyDistributed ? ls + segPerGap : ls;
-          const drawVertical = (destination: CanvasRenderingContext2D) =>
-            drawEaVertRun(destination, seg.text, penX, segBaseline, drawSizePx, eaPitch, op);
+          const drawVertical = (destination: CanvasRenderingContext2D) => {
+            if (!seg.uprightDigits) {
+              drawEaVertRun(destination, seg.text, penX, segBaseline, drawSizePx, eaPitch, op);
+              return;
+            }
+            const { ascent, descent } = seg.uprightDigits;
+            const aboveMiddle = (ascent - descent) / 2;
+            destination.save();
+            destination.translate(penX + (ascent + descent) / 2, segBaseline - aboveMiddle);
+            destination.rotate(-Math.PI / 2);
+            destination.textAlign = 'center';
+            destination.textBaseline = 'alphabetic';
+            if (op === 'fill') destination.fillText(seg.text, 0, aboveMiddle);
+            else destination.strokeText(seg.text, 0, aboveMiddle);
+            destination.restore();
+          };
           if (paint !== undefined && seg.gradientFill
             && (op === 'fill' || (!seg.outline?.color && !seg.outline?.fill))) {
             paintTransformedGradientText(target, drawVertical, paint);
@@ -1858,7 +1856,7 @@ export function renderTextBody(
       // Box advance = glyph measure + letter spacing + justification stretch
       // (internal CJK pitch + trailing `jext`).
       if (seg.highlight && seg.text) {
-        const hlW = measureTextAdvance(ctx, seg.text, ls)
+        const hlW = segmentAdvance(ctx, seg)
           + internalStretch
           + jext;
         paintHighlight(ctx, penX, segBaseline, hlW, drawSizePx, seg.highlight, glyphPaint, seg.lineMetric);
@@ -1952,7 +1950,7 @@ export function renderTextBody(
       if (segShadow && !seg.noFill) ctx.restore();
 
       ctx.font = seg.font;
-      const segW = measureTextAdvance(ctx, seg.text, ls) + internalStretch;
+      const segW = segmentAdvance(ctx, seg) + internalStretch;
 
       // Run-level text outline (rPr > a:ln). Strokes each glyph in addition
       // to the fill so the text reads as a thin lined character. ECMA-376
@@ -1992,6 +1990,7 @@ export function renderTextBody(
           shapeH: bh,
           rotation: shapeRotation,
           hyperlink: seg.hyperlink,
+          ...(seg.uprightDigits ? { __upright: true } : {}),
         });
       }
 

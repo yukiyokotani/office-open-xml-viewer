@@ -169,6 +169,10 @@ export interface PptxTextRunInfo {
   hyperlink?: HyperlinkTarget;
 }
 
+/** `__upright`: digits side by side across a line of turned text, which take
+ *  `w` along it whatever their widths. Only the overlays read it. */
+export type InternalTextRunInfo = PptxTextRunInfo & Readonly<{ __upright?: true }>;
+
 export type TextRunCallback = (run: PptxTextRunInfo) => void;
 
 /**

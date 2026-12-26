@@ -1244,6 +1244,8 @@ fn frames_become_anchored_pictures_and_text_boxes() {
         panic!()
     };
     assert_eq!((shape.anchor_x_pt, shape.anchor_y_pt), (5.0, 6.0));
+    // LibreOffice draws the corners of a border square.
+    assert_eq!(shape.stroke_join.as_deref(), Some("miter"));
     assert_eq!(shape.wrap_mode.as_deref(), Some("topAndBottom"));
     assert_eq!(shape.text_inset_l, 4.0);
     assert_eq!(shape.text_autofit.as_deref(), Some("sp"));
@@ -1603,6 +1605,51 @@ fn line_ends_follow_their_marker_outline_and_size() {
     // An undefined marker: LibreOffice's plain arrow at its 0.3 cm default
     // (4.25 e on a hairline's 2 pt base).
     assert_eq!(end(&shapes[2].tail_end), triple("triangle", "lg", "lg"));
+}
+
+#[test]
+fn a_dashed_shape_line_takes_the_preset_of_its_pattern() {
+    // The last one is not defined.
+    let cases = [
+        (
+            r#"draw:dots1="1" draw:dots1-length="100%" draw:distance="100%""#,
+            "sysDot",
+        ),
+        (
+            r#"draw:dots1="1" draw:dots1-length="100%" draw:distance="300%""#,
+            "dot",
+        ),
+        (
+            r#"draw:dots1="1" draw:dots1-length="300%" draw:distance="100%""#,
+            "sysDash",
+        ),
+        (
+            r#"draw:dots1="1" draw:dots1-length="800%" draw:dots2="1" draw:dots2-length="100%" draw:distance="300%""#,
+            "lgDashDot",
+        ),
+        ("", "dash"),
+    ];
+    for (pattern, preset) in cases {
+        let styles = if pattern.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<draw:stroke-dash draw:name="d" draw:style="rect" {pattern}/>"#)
+        };
+        let document = read_fixture(Fixture {
+            styles: &styles,
+            automatic: r##"<style:style style:name="gr1" style:family="graphic"><style:graphic-properties draw:stroke="dash" draw:stroke-dash="d" draw:fill="none" style:wrap="run-through" style:run-through="background"/></style:style>"##,
+            body: r##"<text:p><draw:rect draw:style-name="gr1" text:anchor-type="paragraph" svg:x="1pt" svg:y="2pt" svg:width="50pt" svg:height="50pt"/>x</text:p>"##,
+            ..Fixture::default()
+        });
+        let dash = paragraphs(&document.body)[0]
+            .runs
+            .iter()
+            .find_map(|run| match run {
+                DocRun::Shape(shape) => shape.stroke_dash.clone(),
+                _ => None,
+            });
+        assert_eq!(dash.as_deref(), Some(preset), "{pattern}");
+    }
 }
 
 #[test]
