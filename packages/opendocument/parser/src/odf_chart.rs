@@ -25,9 +25,10 @@ use crate::ods_number::{DataStyles, FormatCode};
 use crate::package::OdfPackage;
 use crate::xml::{self, NS_OFFICE, NS_TABLE, NS_TEXT};
 use ooxml_common::chart::{
-    canonical_chart_type, ChartDataPointOverride, ChartErrBars, ChartManualLayout, ChartModel,
-    ChartPlotGroup, ChartSeries, ChartSeriesDataLabels, ChartThreeD, ChartTrendline,
-    SecondaryValueAxis,
+    canonical_chart_type, ChartBarGroupDecorations, ChartDataPointOverride,
+    ChartDecorationLineStyle, ChartErrBars, ChartManualLayout, ChartModel, ChartPlotGroup,
+    ChartSeries, ChartSeriesDataLabels, ChartStockBarPaint, ChartStockUpDownBarStyle, ChartThreeD,
+    ChartTrendline, SecondaryValueAxis,
 };
 use std::collections::HashMap;
 
@@ -1162,7 +1163,11 @@ impl Reader<'_> {
                     // LibreOffice puts the categories of a line or an area
                     // between the tick marks where the first tick stands half
                     // a category before them (it writes `loext:major-origin`).
-                    if get(&chain, "chart:loext:major-origin") == Some("0.5") {
+                    // So it does with those of a stock chart, but not with dates.
+                    if get(&chain, "chart:loext:major-origin") == Some("0.5")
+                        || primary == "stock"
+                            && axis.attribute((NS_CHARTOOO, "axis-type")) == Some("text")
+                    {
                         model.cat_axis_cross_between = "between".into();
                     }
                     model.cat_axis_line_hidden = paint.line_hidden;
@@ -1479,6 +1484,17 @@ impl Reader<'_> {
             let line_drawn = matches!(kind, "line" | "scatter")
                 || kind == "radar" && series_class != "filled-radar";
             let mut paint = self.series_paint(&chain, line_drawn);
+            // The line of a 3-D chart is a band: LibreOffice paints it with the
+            // fill, and writes no stroke.
+            if three_d && kind == "line" && paint.fill.is_some() {
+                paint = Paint {
+                    line: paint.fill.clone(),
+                    line_hidden: false,
+                    line_width: None,
+                    dash: None,
+                    ..paint
+                };
+            }
             // The colour of LibreOffice for a style that names none.
             let styled = node.attribute((NS_CHART, "style-name")).is_some();
             if line_drawn && styled && !paint.line_hidden {
@@ -1844,8 +1860,41 @@ impl Reader<'_> {
         }
         if primary == "stock" {
             model.stock_hi_low_lines = Some(true);
+            let paint = |name: &str| {
+                let node = plot.children().find(|n| xml::is(*n, NS_CHART, name));
+                self.paint(&node.map(|n| self.chain(n)).unwrap_or_default())
+            };
+            // `chart:stock-range-line`, black like every line of
+            // LibreOffice that names no colour.
+            let range = paint("stock-range-line");
+            model.stock_hi_low_line_style = Some(ChartDecorationLineStyle {
+                hidden: range.line_hidden.then_some(true),
+                color: range.line.or(Some("000000".into())),
+                width_emu: range.line_width,
+                dash: range.dash.map(str::to_string),
+                ..Default::default()
+            });
             if get(plot_chain, "chart:chart:japanese-candle-stick") == Some("true") {
                 model.stock_up_down_bars = Some(true);
+                // The bars of a gain and of a loss, white and black where the
+                // chart does not say (LibreOffice 26.8).
+                let bar = |name: &str, fill: &str| {
+                    let paint = paint(name);
+                    ChartStockBarPaint {
+                        fill_hidden: paint.fill_hidden.then_some(true),
+                        fill_color: paint.fill.or(Some(fill.into())),
+                        line_hidden: paint.line_hidden.then_some(true),
+                        line_color: paint.line.or(Some("000000".into())),
+                        line_width_emu: paint.line_width,
+                        line_dash: paint.dash.map(str::to_string),
+                        ..Default::default()
+                    }
+                };
+                model.stock_up_down_bar_style = Some(ChartStockUpDownBarStyle {
+                    gap_width_percent: 150.0,
+                    up: bar("stock-gain-marker", "FFFFFF"),
+                    down: bar("stock-loss-marker", "000000"),
+                });
             }
         }
         if primary == "doughnut" {
@@ -1854,6 +1903,28 @@ impl Reader<'_> {
             let widths = series_models.len() + 1;
             let hole = (100.0 / widths as f64).round() as u32;
             model.hole_size.get_or_insert(hole);
+        }
+        if get(plot_chain, "chart:chart:connect-bars") == Some("true")
+            && matches!(
+                model.chart_type.as_str(),
+                "stackedBar" | "stackedBarPct" | "stackedBarH" | "stackedBarHPct"
+            )
+        {
+            // LibreOffice 26.8 draws these lines in the default of its lines,
+            // whatever stroke the series states; 24.2 takes that stroke.
+            model.bar_group_decorations = Some(vec![ChartBarGroupDecorations {
+                group_index: 0,
+                series_lines: Some(vec![ChartDecorationLineStyle {
+                    color: Some("3465A4".into()),
+                    width_emu: Some(0),
+                    ..Default::default()
+                }]),
+            }]);
+        }
+        if primary == "bubble" {
+            // The legend of LibreOffice names the series; OOXML's default for a
+            // single one is a colour and an entry for each bubble.
+            model.vary_colors = Some(false);
         }
         // `show_data_labels` stays false: it is the fallback of every series
         // without labels, and ODF states labels per series.
@@ -2279,6 +2350,11 @@ fn smooth(kind: &str, series: &[&Style], (class, plot): (&str, &[&Style])) -> Op
 /// area painter lines and the areas before them.
 fn fits_one_group(primary: &str, series: &[ChartSeries]) -> bool {
     let is = |s: &ChartSeries, kind: &str| s.series_type.as_deref() == Some(kind);
+    // The x values of every series are on the one x axis, also where its
+    // y values are on the secondary one.
+    if series.iter().all(|s| is(s, "scatter") || is(s, "bubble")) {
+        return series.iter().all(|s| s.use_secondary_axis != Some(true));
+    }
     if !series
         .iter()
         .all(|s| is(s, "bar") || is(s, "line") || is(s, "area"))
@@ -2385,6 +2461,7 @@ fn plot_groups(model: &ChartModel, series: &mut [ChartSeries]) -> Vec<ChartPlotG
                 group.series_count += 1;
             }
             _ => groups.push(ChartPlotGroup {
+                vary_colors: (kind == "bubble").then_some(false),
                 kind,
                 series_start: index,
                 series_count: 1,
@@ -2396,7 +2473,6 @@ fn plot_groups(model: &ChartModel, series: &mut [ChartSeries]) -> Vec<ChartPlotG
                 bar_direction: bar.then(|| direction.into()),
                 scatter_style: None,
                 radar_style: None,
-                vary_colors: None,
                 gap_width: None,
                 overlap: None,
                 bubble_scale: None,
@@ -3672,6 +3748,99 @@ mod tests {
     }
 
     #[test]
+    fn a_stock_chart_has_its_range_line_and_its_markers() {
+        let read = |candle: &str, range: &str, markers: &str| {
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties chart:japanese-candle-stick="{candle}"/></style:style><style:style style:name="g" style:family="chart"><style:graphic-properties draw:fill-color="#00ff00"/></style:style><style:style style:name="l" style:family="chart"><style:graphic-properties svg:stroke-color="#b3b3b3" draw:fill-color="#ff0000"/></style:style><style:style style:name="r" style:family="chart"><style:graphic-properties {range}/></style:style>"##
+            );
+            let body = format!(
+                r##"<chart:chart chart:class="chart:stock"><chart:plot-area chart:style-name="P"><chart:axis chart:dimension="x" xmlns:co="http://openoffice.org/2010/chart" co:axis-type="text"/><chart:series chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/>{markers}<chart:stock-range-line chart:style-name="r"/></chart:plot-area></chart:chart>"##
+            );
+            read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap()
+        };
+        let both = r#"<chart:stock-gain-marker chart:style-name="g"/><chart:stock-loss-marker chart:style-name="l"/>"#;
+        let model = read("false", r#"svg:stroke-width="1pt""#, both);
+        let range = model.stock_hi_low_line_style.unwrap();
+        assert_eq!(range.color.as_deref(), Some("000000"));
+        assert_eq!((range.width_emu, range.hidden), (Some(12_700), None));
+        assert_eq!(model.cat_axis_cross_between, "between");
+        assert!(model.stock_up_down_bar_style.is_none());
+        let model = read("true", r#"draw:stroke="none""#, both);
+        assert_eq!(model.stock_hi_low_line_style.unwrap().hidden, Some(true));
+        let bars = model.stock_up_down_bar_style.unwrap();
+        assert_eq!(bars.up.fill_color.as_deref(), Some("00FF00"));
+        assert_eq!(bars.up.line_color.as_deref(), Some("000000"));
+        assert_eq!(bars.down.fill_color.as_deref(), Some("FF0000"));
+        assert_eq!(bars.down.line_color.as_deref(), Some("B3B3B3"));
+        let bars = read("true", "", "").stock_up_down_bar_style.unwrap();
+        assert_eq!(bars.up.fill_color.as_deref(), Some("FFFFFF"));
+        assert_eq!(bars.down.fill_color.as_deref(), Some("000000"));
+    }
+
+    #[test]
+    fn connected_bars_have_lines_when_they_are_stacked() {
+        let lines = |own: &str| {
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties chart:connect-bars="true" {own}/></style:style><style:style style:name="S" style:family="chart"><style:graphic-properties draw:stroke="solid" svg:stroke-color="#ff0000"/></style:style>"##
+            );
+            let body = r##"<chart:chart chart:class="chart:bar"><chart:plot-area chart:style-name="P"><chart:series chart:style-name="S" chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/></chart:plot-area></chart:chart>"##;
+            read_chart_document(&chart(body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap()
+                .bar_group_decorations
+                .map(|groups| groups[0].series_lines.as_ref().unwrap()[0].color.clone())
+        };
+        let drawn = Some(Some("3465A4".to_string()));
+        assert_eq!(lines(""), None);
+        assert_eq!(lines(r#"chart:stacked="true""#), drawn);
+        assert_eq!(
+            lines(r#"chart:percentage="true" chart:vertical="true""#),
+            drawn
+        );
+    }
+
+    #[test]
+    fn scatter_series_on_the_secondary_axis_keep_the_x_axis() {
+        let axes = |axis: &str| {
+            let body = format!(
+                r##"<chart:chart chart:class="chart:scatter"><chart:plot-area><chart:axis chart:dimension="x" chart:name="primary-x"/><chart:axis chart:dimension="y" chart:name="primary-y"/><chart:axis chart:dimension="y" chart:name="secondary-y"/><chart:series chart:attached-axis="primary-y" chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/><chart:series chart:attached-axis="{axis}" chart:values-cell-range-address="Sheet1.Y2:Sheet1.Y3"/></chart:plot-area></chart:chart>"##
+            );
+            let model = read_chart_document(&chart(&body, ""), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            let groups = model.plot_groups.unwrap_or_default().into_iter();
+            groups
+                .map(|g| (g.kind, g.category_axis, g.value_axis))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(axes("primary-y"), []);
+        let group = |axis: &str| ("scatter".into(), "primary".into(), axis.into());
+        assert_eq!(axes("secondary-y"), [group("primary"), group("secondary")]);
+    }
+
+    #[test]
+    fn a_3d_line_has_the_colour_of_its_fill() {
+        for (three_d, hidden) in [("true", None), ("false", Some(true))] {
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties chart:three-dimensional="{three_d}"/></style:style><style:style style:name="S" style:family="chart"><style:graphic-properties draw:stroke="none" draw:fill-color="#0000ff"/></style:style>"##
+            );
+            let body = r##"<chart:chart chart:class="chart:line"><chart:plot-area chart:style-name="P"><chart:series chart:style-name="S" chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/></chart:plot-area></chart:chart>"##;
+            let model = read_chart_document(&chart(body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            let series = &model.series[0];
+            assert_eq!(series.line_hidden, hidden);
+            assert_eq!(series.color.as_deref(), Some("0000FF"));
+            assert_eq!(
+                series.line_color.as_deref(),
+                hidden.is_none().then_some("0000FF")
+            );
+        }
+    }
+
+    #[test]
     fn labels_have_their_keys_and_bars_theirs_beyond_the_axis() {
         let read = |classes: [&str; 2], number: &str, symbol: &str| {
             let [a, b] = classes;
@@ -3954,6 +4123,7 @@ mod tests {
         let model = read_chart_document(&chart(&bubble, ""), None, Some(&Fixed))
             .unwrap()
             .unwrap();
+        assert_eq!(model.vary_colors, Some(false));
         assert_eq!(model.series[0].values, [Some(3.0), Some(4.0)]);
         assert_eq!(
             model.series[0].bubble_sizes,
