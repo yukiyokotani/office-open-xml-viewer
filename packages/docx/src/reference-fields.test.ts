@@ -44,7 +44,7 @@ describe('PAGEREF', () => {
     const rows = (last: string) => table(plain.repeat(90) + last + plain);
     it.each([
       ['between two paragraphs', `${BREAK}${start}${paragraph('T')}${end}`, 1],
-      ['before a paragraph that goes on in the next page', `${BREAK}${start}${paragraph('T '.repeat(9000))}`, 1],
+      ['before a paragraph that goes on in the next page', `${BREAK}${start}${paragraph('T '.repeat(4000))}`, 1],
       ['in a block content control', `${BREAK}<w:sdt><w:sdtContent>${start}${paragraph('T')}</w:sdtContent></w:sdt>`, 1],
       ['before a table', `${BREAK}${start}${table(plain)}`, 1],
       ['between two rows', rows(start + row(cell(paragraph('T')) + cell(paragraph('x')))), undefined],
