@@ -373,27 +373,33 @@ export function uprightBlockPaginates(physical: PhysicalAnchorFrame): boolean {
   return physical.writingMode === 'vertical-rl' || physical.writingMode === 'vertical-lr';
 }
 
-/** The acquisition with every row kept whole: an upright table breaks only
- * between rows (`word-vertical-section-upright-block-table`), as §17.4.6
- * cantSplit rows do. */
-const wholeRowAcquisitions = new WeakMap<RetainedTableAcquisition, RetainedTableAcquisition>();
-function wholeRowAcquisition(retained: RetainedTableAcquisition): RetainedTableAcquisition {
-  let whole = wholeRowAcquisitions.get(retained);
-  if (!whole) {
-    if (retained.input.rows.every((row) => row.cantSplit === true)) {
-      wholeRowAcquisitions.set(retained, retained);
-      return retained;
-    }
-    whole = Object.freeze({
+/** The acquisition with `cantSplit` (§17.4.6) of every row set to one value.
+ * One result per acquisition, so that caches keyed by it hold over the pages. */
+const cantSplitAcquisitions = {
+  kept: new WeakMap<RetainedTableAcquisition, RetainedTableAcquisition>(),
+  cut: new WeakMap<RetainedTableAcquisition, RetainedTableAcquisition>(),
+};
+function acquisitionWithCantSplit(retained: RetainedTableAcquisition, cantSplit: boolean): RetainedTableAcquisition {
+  if (retained.input.rows.every((row) => row.cantSplit === cantSplit)) return retained;
+  const cache = cantSplitAcquisitions[cantSplit ? 'kept' : 'cut'];
+  let changed = cache.get(retained);
+  if (!changed) {
+    changed = Object.freeze({
       ...retained,
       input: Object.freeze({
         ...retained.input,
-        rows: Object.freeze(retained.input.rows.map((row) => Object.freeze({ ...row, cantSplit: true }))),
+        rows: Object.freeze(retained.input.rows.map((row) => Object.freeze({ ...row, cantSplit }))),
       }),
     });
-    wholeRowAcquisitions.set(retained, whole);
+    cache.set(retained, changed);
   }
-  return whole;
+  return changed;
+}
+
+/** The acquisition with every row kept whole: an upright table breaks only
+ * between rows (`word-vertical-section-upright-block-table`). */
+function wholeRowAcquisition(retained: RetainedTableAcquisition): RetainedTableAcquisition {
+  return acquisitionWithCantSplit(retained, true);
 }
 
 /** The translation an upright block's fragment is laid out with when its
@@ -1724,7 +1730,6 @@ function takeUprightTableRows(
     services,
     compatibility: 'word',
     ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
-    oversizedRowPolicy: 'atomic',
     keepsOverBandFragment: 'floating-table',
     page: {
       physicalPageIndex: request.location.pageIndex,
@@ -2690,7 +2695,10 @@ function measurePositionedTable(
   frame: PositionedTableFrame,
 ): TableMeasureResult {
   const { state, sessionState } = context;
-  const { table, retained, cursor, pageHeightPt, authoredPositioning } = frame;
+  const { table, cursor, pageHeightPt, authoredPositioning } = frame;
+  // WORD_FLOATING_TABLE_CANT_SPLIT
+  const retained = floatingTallRowPolicy(state) === 'continue'
+    ? acquisitionWithCantSplit(frame.retained, false) : frame.retained;
 
   const positioning =
     request.cursor?.kind === 'table' && request.cursor.floatingContinuationFrame === 'fresh-text'
@@ -3138,7 +3146,6 @@ function convergeFloatingParentTransaction(
           services,
           compatibility: 'word',
           ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
-          oversizedRowPolicy: 'atomic',
           floatingTallRow: floatingTallRowPolicy(state),
           keepsOverBandFragment: 'floating-table',
           page: {
@@ -3588,7 +3595,6 @@ function measureOwnerHost(
       services,
       compatibility: 'word',
       ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
-      oversizedRowPolicy: 'atomic',
       keepsOverBandFragment: 'floating-table',
       page: {
         physicalPageIndex: request.location.pageIndex,

@@ -835,20 +835,19 @@ export const WORD_MERGED_CELL_PAGE_CUT = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'The rows of a vertical merge stay on a page as long as their own cells fit it, however long the merged cell is. The merged cell runs on beside them and is cut where the page ends, or where its last row on the page ends when the next row moves whole. The last row of the merge holds what the cell has left below the rows above: it is cut there, goes on over further pages, and moves whole with cantSplit. A merge that ends on the page takes no more of it than its rows. A merged cell also stands on the rules between its rows: its last row grows only by what its content exceeds the rows and those rules. Windows Word, modes 14 and 15 with equal results: 20 cases, a merged cell of 6 to 45 lines of 20pt beside two or four rows of one, two or six lines, 1 to 8 lines left on the page: auto and atLeast rows (40 and 60pt), cantSplit on every row and on the last one, a second merge over the first two rows, a repeated header row, vAlign center, one paragraph of ten lines, a row after the merge; and merges of 3 to 20 rows with 4 to 30 lines, alone, one after another and with 40 or 60 rows after them, rules of 0.5 and 3pt. Library limits: a merge with an exact row, cell spacing, rotated text, a nested or positioned table or a page field in the merged cell keeps the cut of the row that opens it, and such a merge is charged in that row also where it ends on the page.',
+  description: 'The rows of a vertical merge stay on a page as long as their own cells fit it, however long the merged cell is. The merged cell runs on beside them and is cut where the page ends, or where its last row on the page ends when the next row moves whole. The last row of the merge holds what the cell has left below the rows above: it is cut there, goes on over further pages, and moves whole with cantSplit. A merge that ends on the page takes no more of it than its rows. A merged cell also stands on the rules between its rows: its last row grows only by what its content exceeds the rows and those rules. Windows Word, modes 14 and 15 with equal results: 20 cases, a merged cell of 6 to 45 lines of 20pt beside two or four rows of one, two or six lines, 1 to 8 lines left on the page: auto and atLeast rows (40 and 60pt), cantSplit on every row and on the last one, a second merge over the first two rows, a repeated header row, vAlign center, one paragraph of ten lines, a row after the merge; and merges of 3 to 20 rows with 4 to 30 lines, alone, one after another and with 40 or 60 rows after them, rules of 0.5 and 3pt. The same 20 cases as floating tables (§17.4.57) in both modes are cut alike, but for cantSplit in mode 15 (word-floating-table-cant-split). Library limits: a merge with an exact row, cell spacing, rotated text, a nested or positioned table or a page field in the merged cell keeps the cut of the row that opens it, and such a merge is charged in that row also where it ends on the page.',
 });
 
 /** Whether a table context cuts merged cells by WORD_MERGED_CELL_PAGE_CUT:
- * the flow of a page. A floating table keeps its merged cells whole, an empty body
- * interval takes one row a page, and notes admit their own units. */
+ * the flow of a page and floating tables. An empty body interval takes one row
+ * a page, and notes admit their own units. */
 export function wordCutsMergedCellsBetweenRows(context: Readonly<{
   compatibility: 'word' | 'standard';
-  oversizedRowPolicy?: 'split' | 'atomic';
   oversizedCellPolicy?: 'overflow-first-unit';
   noteContinuation?: boolean;
   emptyBodyBand?: true;
 }>): boolean {
-  return context.compatibility === 'word' && context.oversizedRowPolicy !== 'atomic'
+  return context.compatibility === 'word'
     && context.oversizedCellPolicy === undefined && context.noteContinuation !== true
     && context.emptyBodyBand !== true;
 }
@@ -1308,6 +1307,20 @@ export function wordOverPageCantSplitRow(input: Readonly<{
     && ((input.freshPageHeightPt <= input.epsilonPt && input.refersToFootnote()) || !input.hasSelectableUnit())) return 'clip';
   return input.policy ?? 'clip';
 }
+
+/** ECMA-376 §17.4.6 keeps a cantSplit row on one page and does not except a
+ * floating table (§17.4.57). */
+export const WORD_FLOATING_TABLE_CANT_SPLIT = defineCompatibilityRule({
+  id: 'word-floating-table-cant-split',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'floating-table-cant-split',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'In compatibility mode 15 a row of a floating table is cut at the page end as if it had no cantSplit; before mode 15, and in a table of the text in both modes, cantSplit moves the row to the next page. Windows Word, eight tables each floating (w:vertAnchor="text") and in the text, modes 14 and 15: two or four lines of 20pt left on the page, a first or second row of 6 lines, automatic or at least 40pt high, the last row of a vertical merge with 3 lines beside a merged cell of 2 or 9 lines, and a row of 36 lines, taller than a page. Not measured: the other earlier modes and an omitted mode, which follow mode 14; vertical sections, which keep cantSplit; other anchors, which are cut alike (word-floating-table-tall-row measured a tall row on a page anchor).',
+});
 
 export const WORD_FLOATING_TABLE_TALL_ROW = defineCompatibilityRule({
   id: 'word-floating-table-tall-row',
