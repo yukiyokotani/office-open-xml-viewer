@@ -98,6 +98,21 @@ describe('picture outline', () => {
     expect(pointsOf(stroke.path)).toHaveLength(6);
   });
 
+  it('draws a solid outline thinner than the seam no wider than it is', async () => {
+    const ops = await paint({ prstGeom: 'heart', stroke: { color: 'FF0000', width: 0.6 * PX } });
+    expect(ops.filter((op) => op.op === 'stroke').map((op) => op.width)).toEqual([1.2, 1.2]);
+  });
+
+  it.each(['solid', 'dash'])('leaves the open side of a free form without outline, %s', async (dashStyle) => {
+    const custGeom = [[
+      { cmd: 'moveTo', x: 0, y: 0 }, { cmd: 'lineTo', x: 1, y: 0 }, { cmd: 'lineTo', x: 1, y: 1 }, { cmd: 'lineTo', x: 0, y: 1 },
+    ]] as PictureElement['custGeom'];
+    const strokes = (await paint({ custGeom, stroke: { color: 'FF0000', width: 20 * PX, dashStyle } }))
+      .filter((op) => op.op === 'stroke');
+    expect(strokes).toHaveLength(2);
+    for (const { path } of strokes) expect(path).toBe('50 60;250 60;250 160;50 160;');
+  });
+
   it('strokes a solid outline at twice its width, outside the silhouette', async () => {
     const ops = await paint({ prstGeom: 'heart' });
     // The seam runs over both sides of the silhouette.

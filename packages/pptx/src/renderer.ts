@@ -1060,7 +1060,10 @@ function paintResolvedPicture(
       const half = (el.stroke.width * scale) / 2;
       const seam = 1 / ctxDevScale;
       const box = { x: ox, y: oy, w: ow, h: oh };
-      const outset = !el.softEdge
+      // The parallel line is closed; an open side has no outline.
+      const open = el.custGeom?.some((path) => path.some(({ cmd }, i) =>
+        cmd !== 'close' && cmd !== 'moveTo' && (path[i + 1]?.cmd ?? 'moveTo') === 'moveTo'));
+      const outset = !el.softEdge && !open
         && (isRect || (el.stroke.dashStyle ?? 'solid') !== 'solid' || el.stroke.customDash?.length)
         ? outsetOutline(target, tracePictureSilhouetteSubpath, box, half) : null;
       const trace = (distance: number): void => {
@@ -1104,7 +1107,7 @@ function paintResolvedPicture(
             target.clip('evenodd');
           }
           tracePictureSilhouette(target, ox, oy, ow, oh);
-          target.lineWidth = 2 * (inside ? seam : width);
+          target.lineWidth = 2 * (inside ? Math.min(seam, width) : width);
           target.stroke();
           target.restore();
         }
