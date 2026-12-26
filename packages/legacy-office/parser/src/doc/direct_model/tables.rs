@@ -195,7 +195,7 @@ fn project_table(
                 "direct DOC model cannot position a table outside the main story",
             ));
         }
-        first.position.check_direct_floating()?;
+        first.position.note_unestablished();
     }
     let cell_frame = if tap_positioned { None } else { cell_frame };
     let ordinary_flow = !tap_positioned && cell_frame.is_none();
@@ -1424,23 +1424,24 @@ mod tests {
     }
 
     #[test]
-    fn positioned_tables_without_established_doc_display_fail_closed() {
+    fn positioned_tables_without_established_doc_display_keep_their_stated_position() {
         // sprmTDyaAbs zero is the inline vertical alignment value.
-        let error = positioned(&[(0x360d, &[0x50]), (0x940e, &721i16.to_le_bytes())])
-            .err()
-            .unwrap();
-        assert!(error.contains("inline vertical"), "{error}");
+        let table = positioned(&[(0x360d, &[0x50]), (0x940e, &721i16.to_le_bytes())]).unwrap();
+        let position = table.tblp_pr.unwrap();
+        assert_eq!((position.tblp_x, position.tblp_y), (36.0, 0.0));
+        assert_eq!(position.tblp_y_spec.as_deref(), Some("inline"));
         // The DOC counterpart of the MS-OI29500 2.1.162 ignored tblpPr.
         for x in [0i16, 1] {
-            let error = positioned(&[
+            let table = positioned(&[
                 (0x360d, &[0x10]),
                 (0x940e, &x.to_le_bytes()),
                 (0x940f, &1i16.to_le_bytes()),
                 (0x9410, &180u16.to_le_bytes()),
             ])
-            .err()
             .unwrap();
-            assert!(error.contains("zero-offset"), "{error}");
+            let position = table.tblp_pr.unwrap();
+            assert_eq!(position.vert_anchor, "page");
+            assert_eq!((position.tblp_x, position.tblp_y), (0.0, 0.0));
         }
         // A paragraph-relative vertical anchor is outside that exception.
         assert!(positioned(&[(0x360d, &[0x20]), (0x940f, &1i16.to_le_bytes())]).is_ok());

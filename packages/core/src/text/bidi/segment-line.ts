@@ -23,7 +23,24 @@ export interface SegmentLineBidiOptions {
    * inside a UAX #9 directional isolate. Objects and tabs return undefined and
    * terminate the span; 'own' is a left-to-right isolate of one segment. */
   isolateDirection?: (segment: unknown) => IsolateDirection | undefined;
+  /** Where the text of a segment stands in a paragraph resolved whole. A line
+   * that holds such a segment is not resolved again: it takes its stretch of
+   * those levels, and L1 and L2 alone are applied to the line. */
+  paragraphLevels?: (segment: unknown) => ParagraphLevelSpan | undefined;
 }
+
+/** The resolved UAX #9 levels of a paragraph's text (UTF-16 units) and the
+ * unit at which a segment starts in it. */
+export interface ParagraphLevelSpan {
+  readonly levels: Uint8Array;
+  /** By unit: the level of an edge before it that keeps the text on its two
+   * sides from being reversed as one run, though their levels are the same. */
+  readonly edges?: ReadonlyMap<number, number>;
+  readonly start: number;
+}
+
+/** The level of a character that UAX #9 removes (X9). */
+const REMOVED_LEVEL = 255;
 
 export interface SegmentLineVisualOrder {
   order: number[];
@@ -84,7 +101,8 @@ export function certifyNativeSegmentLineOrder(
 ): SegmentLineVisualOrder | undefined {
   if (!baseRtl || !options.directionFromAnyOdd) return undefined;
   const engine = getDefaultBidiEngine();
-  if (!isUnmodifiedNativeBidiEngine(engine)) return undefined;
+  if (!isUnmodifiedNativeBidiEngine(engine)
+    || segments.some((segment) => options.paragraphLevels?.(segment))) return undefined;
   // Private tags preserve real tab barriers until space certification. Reuse
   // this backing store as the level vector only after those checks finish.
   const SPACE = 0, RIGHT = 1, LEFT = 2, TAB = 3;
@@ -183,8 +201,45 @@ export function certifyNativeSegmentLineOrder(
 export function segmentLineHasRtl(
   segments: readonly unknown[], options: SegmentLineBidiOptions = {},
 ): boolean {
-  return segments.some((segment) => options.isRtlMarked?.(segment)
-    || hasStrongRtl(textOf(segment) ?? ''));
+  return segments.some((segment) => {
+    const text = textOf(segment) ?? '';
+    if (options.isRtlMarked?.(segment) || hasStrongRtl(text)) return true;
+    // Numbers and marks of right-to-left text can stand on a line alone.
+    const span = options.paragraphLevels?.(segment);
+    return span !== undefined && span.levels.subarray(span.start, span.start + text.length)
+      .some((level) => level !== REMOVED_LEVEL && (level & 1) === 1);
+  });
+}
+
+/** The levels of a line whose paragraph was resolved whole: undefined where no
+ * segment has its place in one. Tabs are segment separators (S); an object
+ * takes the level of the one unit it is between the texts beside it. */
+function lineOfParagraphLevels(
+  segments: readonly unknown[], full: string, start: readonly number[], end: readonly number[],
+  paragraphLevel: number, options: SegmentLineBidiOptions,
+): Uint8Array | undefined {
+  const spans = options.paragraphLevels && segments.map(options.paragraphLevels);
+  const first = spans?.findIndex((span) => span !== undefined) ?? -1;
+  if (first < 0) return undefined;
+  const levels = new Uint8Array(full.length).fill(paragraphLevel);
+  // UAX #9 L1: spaces before a separator and at the end of the line.
+  const resetSpaces = (from: number): void => {
+    for (let at = from; at >= 0 && full[at] === ' '; at -= 1) levels[at] = paragraphLevel;
+  };
+  let source = spans![first]!.levels;
+  let next = spans![first]!.start - first;
+  for (const [index, span] of spans!.entries()) {
+    if (span) ({ levels: source, start: next } = span);
+    const edge = span?.edges?.get(span.start);
+    if (edge !== undefined) levels[start[index]! - 1] = edge;
+    if (options.isTab?.(segments[index])) resetSpaces(start[index]! - 1);
+    else for (let at = start[index]!; at < end[index]!; at += 1) {
+      levels[at] = source[next + at - start[index]!] ?? levels[at - 1] ?? paragraphLevel;
+    }
+    next += end[index]! - start[index]!;
+  }
+  resetSpaces(full.length - 1);
+  return levels;
 }
 
 /**
@@ -283,6 +338,9 @@ function computeSegmentLineOrder(
       full += isolate === 'rtl' ? '\u2067' : '\u2066';
     }
     const digitsAsAN = options.digitsAsAN?.(segment) === true;
+    // An edge is one more character (its level: lineOfParagraphLevels).
+    const span = options.paragraphLevels?.(segment);
+    if (span?.edges?.has(span.start)) full += OBJECT_PLACEHOLDER;
     start[i] = full.length;
     full += value.length > 0 ? value : OBJECT_PLACEHOLDER;
     end[i] = full.length;
@@ -297,9 +355,9 @@ function computeSegmentLineOrder(
     }
     if (isolate !== undefined && (isolates![i + 1] !== isolate || isolate === 'own')) full += '\u2069';
   }
-  const { levels, paragraphLevel } = getDefaultBidiEngine().computeLevels(
-    full, baseRtl ? 'rtl' : 'ltr', override,
-  );
+  const known = lineOfParagraphLevels(segments, full, start, end, baseRtl ? 1 : 0, options);
+  const { levels, paragraphLevel } = known ? { levels: known, paragraphLevel: baseRtl ? 1 : 0 }
+    : getDefaultBidiEngine().computeLevels(full, baseRtl ? 'rtl' : 'ltr', override);
   if (retainNativeUnits) {
     const units: SegmentNativeLevelUnit[] = [];
     for (let parentIndex = 0; parentIndex < count; parentIndex++) {
@@ -359,7 +417,7 @@ function projectResolvedLine(
     let firstEven = -1;
     for (let k = start[i]; k < scanEnd; k++) {
       const level = levels[k];
-      if (level === 255) continue;
+      if (level === REMOVED_LEVEL) continue;
       if ((level & 1) === 1 && firstOdd < 0) firstOdd = k;
       else if ((level & 1) === 0 && firstEven < 0) firstEven = k;
     }

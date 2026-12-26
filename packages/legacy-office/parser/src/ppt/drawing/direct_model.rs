@@ -646,26 +646,31 @@ impl Context<'_> {
             ),
             None => local_geometry,
         };
-        // PowerPoint leaves these LibreOffice freeforms blank. With a
-        // header in the data, keep any decodable path and propagate errors.
-        if shape.kind == 4095 && shape.props.vertex_header == super::VertexHeader::Absent {
-            return Ok(());
-        }
-        let custom = if shape.kind == 75 {
+        // LibreOffice writes type 4095 for a shape without a type of its own.
+        let untyped = matches!(shape.kind, 0 | 4095);
+        let headerless =
+            shape.kind == 4095 && shape.props.vertex_header == super::VertexHeader::Absent;
+        let decoded = if shape.kind == 75 || headerless {
             None
         } else {
             geometry
                 .decode(self.work_budget)?
-                .as_ref()
-                .map(|g| direct_geometry::project(g, self.model_budget))
-                .transpose()?
+                .filter(|decoded| untyped || !decoded.emu())
         };
-        if shape.kind == 4095
-            && shape.props.vertex_header == super::VertexHeader::ExcludedFromLength
-            && custom.is_none()
-        {
-            return Ok(());
-        }
+        let marginless = shape.kind == 4095 && decoded.as_ref().is_none_or(|decoded| decoded.emu());
+        let custom = decoded
+            .as_ref()
+            .map(|g| direct_geometry::project(g, local_extent, self.model_budget))
+            .transpose()?;
+        // PowerPoint shows no outline for such a shape without a readable
+        // path, and its text in the shape's box (its PDFs of LibreOffice's
+        // files).
+        let custom = custom.or_else(|| {
+            (shape.kind == 4095).then(|| {
+                crate::rejection::skipped("PowerPoint freeform without a readable path");
+                direct_geometry::ModelGeometry::invisible()
+            })
+        });
         if shape.is_ole() && !self.admit_ole_picture(&shape)? {
             let scheme = self.presentation.schemes[self.index].as_ref();
             let (_, stroke) = paint.model_with_custom_geometry(scheme, false, true, None);
@@ -807,6 +812,15 @@ impl Context<'_> {
             &mut direct_size_authored,
             metro_blob.as_ref().map(|_| &deferred_effect),
         )?;
+        // PowerPoint keeps no margin in the box of such a shape, whatever
+        // the margins and the text rectangle it states (its PDF of four
+        // shapes with margins of 12 pt).
+        let text = text.map(|mut text| {
+            if marginless {
+                (text.l_ins, text.t_ins, text.r_ins, text.b_ins) = (0, 0, 0, 0);
+            }
+            text
+        });
         // Shape types map to presets as PowerPoint converts them; an unmapped
         // type is rejected rather than dropped or drawn as an unfilled box.
         // Adjust values convert on the shape's own (pre-group) extent, where
@@ -842,7 +856,16 @@ impl Context<'_> {
                 values,
                 local_extent.0,
                 local_extent.1,
-            )?;
+            )
+            // As in the DOC and XLS readers: an adjust value without a rule
+            // leaves the preset's defaults. LibreOffice writes DrawingML
+            // guide values as they are, whatever the shape type.
+            .unwrap_or_else(|_| {
+                crate::rejection::approximated(
+                    "PowerPoint shape adjust values without a mapping use the preset defaults",
+                    None,
+                )
+            });
             if metro_blob.is_some() {
                 // One master unit, the resolution of the anchor the extent
                 // was read from (rounded up to whole EMU).
@@ -852,7 +875,8 @@ impl Context<'_> {
                     local_extent.0,
                     local_extent.1,
                     1588,
-                )?;
+                )
+                .unwrap_or_default();
             }
             (Some(name), adjust)
         };

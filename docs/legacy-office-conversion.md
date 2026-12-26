@@ -28,10 +28,10 @@ legacy input continues to reject with
 `OoxmlError.code === 'legacy-binary-format'`, so no migration is required for
 applications that do not opt in.
 
-These readers are experimental and deliberately narrow. Many structures they
-cannot map still reject the whole document. Some details without a model
-equivalent are left out of an otherwise complete document instead; the
-sections below give examples. None of the readers executes macros, fields,
+These readers are experimental and deliberately narrow. Most details without
+a model equivalent are left out of an otherwise complete document or drawn as
+the nearest equivalent; some structures they cannot map still reject the whole
+document. The sections below give examples. None of the readers executes macros, fields,
 formulas, actions or embedded objects.
 
 ## Enabling a source
@@ -159,7 +159,7 @@ modes and Node. Background failures use the same error through `onError`.
 
 The two optional reader packages currently follow different policies. The
 legacy readers reject the whole document with `unsupported-content` when they
-meet many structures they cannot map. The OpenDocument readers
+meet some structures they cannot map. The OpenDocument readers
 (`@silurus/ooxml-opendocument`, see [opendocument.md](./opendocument.md))
 render every feature they read and reject only corrupt, encrypted or unsafe
 input, or input over a resource limit. Keep a conversion fallback for legacy
@@ -243,9 +243,9 @@ Both browser rendering modes and progressive layout use the same retained
 layout pipeline. The native source remains alive for image reads until the
 document is destroyed; finishing a model cursor does not dispose it.
 
-This is a narrow experimental reader, not full DOC support. Unsupported
-formatting, fields, numbering, notes and other unimplemented structures may
-reject the entire document.
+This is a narrow experimental reader, not full DOC support. Formatting and
+drawings it cannot map are left out and the text stays; some unsupported
+fields, notes and other structures still reject the entire document.
 
 Tracked insertions and deletions are read with their author and date, and
 shown as for a DOCX: the default view leaves deleted content out, and
@@ -295,7 +295,7 @@ pages. A custom reference mark shows its own text and uses no number.
 Section text flow is read per section. Horizontal-in-vertical runs are
 rendered only in body paragraphs of sections with upright East Asian vertical
 text (`tbRl`); in other sections, in table cells and in headers or footers
-they reject the document. For upward-flowing sections, the
+their characters are shown without that arrangement. For upward-flowing sections, the
 placement of headers, footers, notes, anchored drawings and upright tables
 follows the library's general vertical placement, without a claim of
 matching Word.

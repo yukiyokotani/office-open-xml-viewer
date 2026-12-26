@@ -136,6 +136,19 @@ fn with_piece_prc_and_prm(source: &[u8], prc: &[u8], data: &[u8], prm: u16) -> V
     ])
 }
 
+const FORMATTING_LEFT_OUT: (crate::rejection::BestEffort, &str) = (
+    crate::rejection::BestEffort::Skipped,
+    "direct DOC model encountered unsupported formatting",
+);
+
+/// The document opens, without a property that has no projection.
+pub(super) fn assert_formatting_left_out(bytes: &[u8]) {
+    crate::rejection::take_best_effort();
+    let result = super::super::direct_model(&CompoundFile::open(bytes).unwrap(), 1_000_000);
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert!(crate::rejection::take_best_effort().contains(&FORMATTING_LEFT_OUT));
+}
+
 #[test]
 fn full_cfb_piece_alignment_applies_after_direct_table_props_data() {
     let text = "a\u{7}\u{7}\r";
@@ -373,9 +386,7 @@ fn full_cfb_table_keeps_tdxacol_ranges_across_a_later_same_count_definition() {
             (7, units, Vec::new()),
         ],
     );
-    let error =
-        super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000).unwrap_err();
-    assert!(error.contains("unsupported formatting"), "{error}");
+    assert_formatting_left_out(&bytes);
 
     let alignment_before_definition = [
         cell(),
@@ -470,7 +481,7 @@ fn full_cfb_alignment_persists_before_appended_piece_paragraph_properties() {
 }
 
 #[test]
-fn full_cfb_variable_vertical_merge_length_keeps_the_native_gate_closed() {
+fn full_cfb_variable_vertical_merge_length_is_left_out_when_malformed() {
     let text = "a\u{7}\u{7}\r";
     let units = text.encode_utf16().count();
     let source = source_with_typography(
@@ -499,9 +510,7 @@ fn full_cfb_variable_vertical_merge_length_keeps_the_native_gate_closed() {
     assert!(matches!(document.body.first(), Some(BodyElement::Table(_))));
 
     let malformed = build(sprm(0xd62b, &[0], true));
-    let error = super::super::direct_model(&CompoundFile::open(&malformed).unwrap(), 1_000_000)
-        .unwrap_err();
-    assert!(error.contains("unsupported formatting"), "{error}");
+    assert_formatting_left_out(&malformed);
 }
 
 #[test]
@@ -740,10 +749,8 @@ fn conditional_diagonal_none_preserves_complete_native_document_and_resources() 
         true,
     );
     let no_presence = with_table_style_sets(&source, &tapx, &[]);
-    assert!(
-        super::super::direct_model(&CompoundFile::open(&no_presence).unwrap(), 1_000_000).is_err(),
-        "NONE alone must refuse at native document admission"
-    );
+    // NONE alone is not projected.
+    assert_formatting_left_out(&no_presence);
 }
 
 fn cell_border_source(mut row_properties: Vec<u8>, styled: bool) -> Vec<u8> {
@@ -939,18 +946,17 @@ fn cell_border_superseded_tistd_resets_only_the_prepared_direct_layer() {
         serde_json::to_value(control).unwrap()
     );
 
-    // TC80 is outside that resettable layer; the existing styled-TC80 gate
-    // and unrelated malformed property refusals cannot be cleared by TIstd.
-    assert!(cell_border_document(
+    // TC80 is outside that resettable layer; the styled TC80 stays
+    // left out, and unrelated malformed property refusals cannot be cleared by TIstd.
+    assert_formatting_left_out(&cell_border_source(
         [
             cell_border_tc80_row([8, 1, 6, 0]),
             unresolved.clone(),
             reset.clone(),
         ]
         .concat(),
-        true
-    )
-    .is_err());
+        true,
+    ));
     let mut undefined_row_border = vec![48];
     for _ in 0..6 {
         undefined_row_border.extend([0, 0, 0, 0, 8, 2, 0, 0]);
@@ -989,7 +995,6 @@ fn cell_border_superseded_does_not_excuse_invalid_earlier_operands() {
     for (operand, reason) in [
         (range, "cell range outside row"),
         (reversed, "cell range outside row"),
-        (sides, "unsupported formatting"),
         (cb.clone(), "truncated Word integer"),
         (color, "invalid Word COLORREF"),
         (kind, "undefined Word border type 0x02"),
@@ -1001,6 +1006,11 @@ fn cell_border_superseded_does_not_excuse_invalid_earlier_operands() {
         .expect_err("invalid earlier assignment must refuse");
         assert!(error.contains(reason), "{reason}: {error}");
     }
+    // An undefined side only leaves its assignment out.
+    assert_formatting_left_out(&cell_border_source(
+        [row(1000), sprm(0xd62f, &sides, false), later].concat(),
+        false,
+    ));
     // A truncated operand needs its own acquisition boundary: concatenating
     // another Prl could supply its missing bytes from that Prl's opcode.
     let mut direct = crate::doc::table::Row::default();
@@ -1923,8 +1933,11 @@ fn the_frame_of_a_header_row_without_a_position_places_the_table() {
     .concat();
     // A special X value was not observed, and a row's own position is not
     // replaced by a different frame.
-    assert!(project(-4, &allowed).is_err());
-    assert!(project(9130, &stated).is_err());
+    for (x, position) in [(-4, &allowed), (9130, &stated)] {
+        crate::rejection::take_best_effort();
+        assert!(project(x, position).is_ok());
+        assert!(crate::rejection::take_best_effort().contains(&FORMATTING_LEFT_OUT));
+    }
 }
 
 /// Main-story projection through the production story producer (context
@@ -2169,14 +2182,12 @@ fn nested_rows_use_their_own_depth_first_paragraph_frames() {
 }
 
 #[test]
-fn whole_model_keeps_refusing_framed_unpositioned_cell_paragraphs() {
+fn whole_model_leaves_out_framed_unpositioned_cell_paragraphs() {
     for bytes in [
         two_row_source(frame(-4), frame(1441)),
         two_row_source(frame(-4), frame(-4)),
     ] {
-        let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
-            .expect_err("framed cell paragraphs are refused");
-        assert!(error.contains("unsupported formatting"), "{error}");
+        assert_formatting_left_out(&bytes);
     }
 }
 
@@ -2412,13 +2423,11 @@ fn nested_cell_frames_keep_source_facts_and_native_row_identity() {
             [nested_owner_frame(-4), extra].concat(),
             nested_owner_frame(-4),
         );
-        assert!(
-            super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000).is_err()
-        );
+        assert_formatting_left_out(&bytes);
     }
     let root_frame = [nested_owner_frame(-4), sprm(0x2430, &[0], false)].concat();
     let root = two_row_source(root_frame.clone(), root_frame);
-    assert!(super::super::direct_model(&CompoundFile::open(&root).unwrap(), 1_000_000).is_err());
+    assert_formatting_left_out(&root);
 }
 
 /// Two root tables separated by a body paragraph. Each root's outer cell opens
@@ -2811,14 +2820,12 @@ fn nested_cell_offsets_without_other_frame_sprms_are_ordinary_flow() {
         sprm(0x8419, &(-4i16).to_le_bytes(), false),
     ] {
         let bytes = nested_frame_source(frame.clone(), frame);
-        let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
-            .expect_err("authored nested frame stays refused");
-        assert!(error.contains("unsupported formatting"), "{error}");
+        assert_formatting_left_out(&bytes);
     }
 }
 
 #[test]
-fn nested_row_terminator_offsets_stay_refused() {
+fn nested_row_terminator_offsets_stay_unprojected() {
     // The Word controls cover nested cell paragraphs only. A depth-2 row
     // terminator (sprmPFInnerTtp) with the same offsets keeps the gate.
     let row = |frame: Vec<u8>| {
@@ -2831,9 +2838,7 @@ fn nested_row_terminator_offsets_stay_refused() {
     for frame in [offset(0x8418, 2880), offset(0x8419, 1440)] {
         let bytes =
             nested_frame_source_with_rows(Vec::new(), Vec::new(), row(frame.clone()), row(frame));
-        let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
-            .expect_err("framed nested row terminator stays refused");
-        assert!(error.contains("unsupported formatting"), "{error}");
+        assert_formatting_left_out(&bytes);
     }
 }
 
@@ -2896,9 +2901,7 @@ fn body_offsets_without_sprmppc_use_the_default_anchor() {
         .concat(),
     ] {
         let bytes = body(frame);
-        let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
-            .expect_err("unmeasured frame without sprmPPc stays refused");
-        assert!(error.contains("unsupported formatting"), "{error}");
+        assert_formatting_left_out(&bytes);
     }
 }
 
@@ -2922,7 +2925,7 @@ fn anchorless_y() -> Vec<u8> {
 }
 
 #[test]
-fn frames_without_sprmppc_stay_refused_outside_the_main_story() {
+fn frames_without_sprmppc_stay_unprojected_outside_the_main_story() {
     // A header paragraph: main 0..2, separator 2..3, header 3..5.
     let slots = [None, Some("h\r"), None, None, None, None];
     let source = source_with_typography(
@@ -2942,16 +2945,14 @@ fn frames_without_sprmppc_stay_refused_outside_the_main_story() {
             (5, end, Vec::new()),
         ],
     );
-    let error = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000)
-        .expect_err("header frame without sprmPPc stays refused");
-    assert!(error.contains("unsupported formatting"), "{error}");
+    assert_formatting_left_out(&bytes);
     // The same PAPX on the main-story paragraph is admitted.
     let bytes = with_papx(&source, &[(0, 2, anchorless_y()), (2, end, Vec::new())]);
     super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1_000_000).unwrap();
 }
 
 #[test]
-fn nested_offsets_that_split_rows_stay_refused() {
+fn nested_offsets_that_split_rows_stay_unprojected() {
     let unframed = nested_frame_source(Vec::new(), Vec::new());
     let unframed = super::super::direct_model(&CompoundFile::open(&unframed).unwrap(), 1_000_000)
         .unwrap()
@@ -2969,7 +2970,5 @@ fn nested_offsets_that_split_rows_stay_refused() {
     // Different offsets split the rows into adjacent tables ([MS-DOC]
     // 2.4.3), which no control covers.
     let split = nested_frame_source(offset(0x8418, 35), offset(0x8418, 2880));
-    let error = super::super::direct_model(&CompoundFile::open(&split).unwrap(), 1_000_000)
-        .expect_err("split nested rows stay refused");
-    assert!(error.contains("unsupported formatting"), "{error}");
+    assert_formatting_left_out(&split);
 }
