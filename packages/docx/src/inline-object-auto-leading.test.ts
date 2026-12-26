@@ -20,9 +20,10 @@ const group = (heightPt: number) => {
 const chart = (heightPt: number) => inline(heightPt, CHART, `<c:chart xmlns:c="${CHART}" r:id="rIdC"/>`);
 
 /** Height of the line of `object`, in a paragraph with `line` 240ths. */
-async function lineHeight(object: string, line: number): Promise<number> {
+async function lineHeight(object: string, line: number, after = ''): Promise<number> {
   const { runs } = await withAdvances(() => 0.5, () => paintedDocument(
-    `<w:p><w:pPr><w:spacing w:line="${line}" w:lineRule="auto"/></w:pPr>${object}</w:p><w:p><w:r><w:t>x</w:t></w:r></w:p>`, {
+    `<w:p><w:pPr><w:spacing w:line="${line}" w:lineRule="auto"/></w:pPr>${object}</w:p><w:p><w:r><w:t>x</w:t></w:r></w:p>${after}`, {
+      eastAsianBoxEm: 1.5,
       parts: { 'word/charts/chart1.xml': `<c:chartSpace xmlns:c="${CHART}"><c:chart><c:plotArea><c:layout/><c:barChart>`
         + '<c:barDir val="col"/><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>'
         + '<c:axId val="1"/><c:axId val="2"/></c:barChart></c:plotArea></c:chart></c:chartSpace>' },
@@ -37,6 +38,12 @@ describe('automatic multiples and inline objects', () => {
     // The run is 20pt high: a line of 20pt in the stand-in's metrics.
     expect(await lineHeight(group(1), 240)).toBeCloseTo(20, 3);
     expect(await lineHeight(group(1), 480)).toBeCloseTo(40, 3);
+  });
+
+  it('takes the Latin face of its run in a document with East Asian text', async () => {
+    const fonts = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="MS Mincho"/>';
+    const object = group(1).replace('<w:rPr>', `<w:rPr>${fonts}`);
+    expect(await lineHeight(object, 240, '<w:p><w:r><w:t>あ</w:t></w:r></w:p>')).toBeCloseTo(await lineHeight(object, 240), 3);
   });
 
   it.each([['group', group], ['chart', chart]])('adds the leading of the text to a high %s, not its own height again', async (_name, object) => {

@@ -58,16 +58,19 @@ function shapedAdvancesEm(text: string): number[] {
   return characters.map((character, index) => advanceEm(character)
     - (kernedPairs[character + (characters[index + 1] ?? '')] ?? 0));
 }
+/** Font box of an East Asian character, in ems; 1 unless a test sets it. */
+let eastAsianBoxEm = 1;
 const fontPx = (font: string): number => Number.parseFloat(/([\d.]+)px/u.exec(font)?.[1] ?? '10');
 
 function measure(font: string, text: string, baseline: string): TextMetrics {
   const size = fontPx(font);
   const width = shapedAdvancesEm(text).reduce((sum, advance) => sum + advance, 0) * size;
-  const ascent = baseline === 'middle' ? size * 0.5 : size * 0.8;
+  const box = size * (/[\u2e80-\uffef]/u.test(text) ? eastAsianBoxEm : 1);
+  const ascent = baseline === 'middle' ? box * 0.5 : box * 0.8;
   return {
     width,
-    fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: size - ascent,
-    actualBoundingBoxAscent: ascent, actualBoundingBoxDescent: size - ascent,
+    fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: box - ascent,
+    actualBoundingBoxAscent: ascent, actualBoundingBoxDescent: box - ascent,
     actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
   } as TextMetrics;
 }
@@ -276,6 +279,8 @@ export async function paintedDocument(body: string, options: Readonly<{
   section?: string;
   /** Kerned pairs, by the ems the first character's advance loses. */
   kerning?: Readonly<Record<string, number>>;
+  /** Font box of East Asian characters, in ems. */
+  eastAsianBoxEm?: number;
   /** Further package parts by name, with the relationships of the main
    * document part to them and their content-type declarations. */
   parts?: Readonly<Record<string, string | Uint8Array>>;
@@ -316,6 +321,7 @@ export async function paintedDocument(body: string, options: Readonly<{
   } finally { archive.free(); }
   const model = parsed.document;
   kernedPairs = options.kerning ?? {};
+  eastAsianBoxEm = options.eastAsianBoxEm ?? 1;
   try {
     const layout = layoutDocument(model, createLayoutServices(model, { measureContext: oracleMeasureContext() }), { currentDateMs: 0 });
     const { canvas, glyphs, pictures, resources } = glyphRecordingCanvas();
@@ -323,6 +329,7 @@ export async function paintedDocument(body: string, options: Readonly<{
     return { layout, model, runs: textRunsForPage(layout, 0, { scale: 1 }), glyphs, pictures };
   } finally {
     kernedPairs = {};
+    eastAsianBoxEm = 1;
   }
 }
 

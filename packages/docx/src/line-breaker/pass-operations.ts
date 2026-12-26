@@ -1101,7 +1101,8 @@ export function performForcedPlacement(
 function headUnitLowerBound(operationState: PassOperationState, segment: LayoutSeg | undefined): number {
   if (!segment) return 0;
   if ('text' in segment) return operationState.minimalLegalTextWidth(segment);
-  if ('imagePath' in segment) return segment.anchor ? 0 : segment.widthPt * operationState.scale;
+  if ('imagePath' in segment) return segment.anchor ? 0
+    : (segment.lineFitWidthPt ?? segment.widthPt) * operationState.scale;
   if ('math' in segment) return operationState.measureMath(segment).width;
   return 0;
 }

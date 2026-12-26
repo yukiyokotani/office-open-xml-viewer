@@ -661,7 +661,9 @@ export function measureParagraph(
       if (!run || (run.type !== 'shape' && run.type !== 'image' && run.type !== 'unavailableDrawing')
         || !run.inlineObjectShapeInput) continue;
       if (run.inlineObjectOrigin !== 'drawingml' && !(run.inlineObjectOrigin === 'vmlStaticTextbox' && boxOnly)) continue;
-      const minimum = paragraphMarkLineMetrics(paragraph, 1, undefined, false, markUsesEastAsianGrid,
+      // The object is no East Asian character: its run gives the Latin face
+      // whatever the scripts of the document.
+      const minimum = paragraphMarkLineMetrics(paragraph, 1, undefined, false, false,
         measurer.context, fontFamilyClasses, null, environment.resolvedLocalFonts,
         environment.layoutServices?.text, run.inlineObjectShapeInput).advancePx;
       if (run.inlineObjectOrigin === 'drawingml') segment.objectRunBaselineMinimumPx = minimum;
