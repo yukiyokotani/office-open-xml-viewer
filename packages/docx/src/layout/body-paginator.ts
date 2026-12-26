@@ -4108,6 +4108,25 @@ function* paginateBodyPassSteps(
       keptAbove: [...(awaitedCut?.flowDomainId === flowDomainId ? awaitedCut.keptAbove : []), keptRunKey(entryIndex)],
     });
   };
+  // WORD_DROP_CAP_MOVES_WITH_PARAGRAPH: the cap placed last, and the caps that
+  // leave their column with the paragraph after them.
+  let placedDropCap: Readonly<{ entryIndex: number; key: string; startsColumn: boolean }> | null = null;
+  const movingDropCaps = new Set<string>();
+  /** Before the paragraph leaves a column that has no line of it: lays the
+   * page out again with its drop cap leaving too. */
+  const takeDropCapAlong = (entryIndex: number): void => {
+    if (!compat.dropCapMovesWithParagraph || !canRecoverOnPage || !placedDropCap || placedDropCap.startsColumn) return;
+    let first = entryIndex;
+    for (let at = entryIndex - 1; at >= placedDropCap.entryIndex; at -= 1) {
+      const entry = input.sequence[at];
+      if (entry?.kind === 'body-block' && entry.block.kind === 'paragraph' && entry.block.framed === 'drop-cap') first = at;
+      else if (entry?.kind !== 'consume-source') return;
+    }
+    if (first !== placedDropCap.entryIndex || placedDropCap.key !== keptRunKey(first)) return;
+    movingDropCaps.add(placedDropCap.key);
+    placedDropCap = null;
+    throw new PinnedTablePageReplay();
+  };
   settleAwaitedCutBeforeColumnClose = () => {
     if (awaitedCut?.flowDomainId !== acquisitionLocation(state).flowDomainId) return;
     awaitedCut.keptAbove.forEach((key) => movesWholeWithNext.add(key));
@@ -4768,6 +4787,14 @@ function* paginateBodyPassSteps(
             );
             continue;
           }
+          if (block.framed === 'drop-cap' && acquired.relocationBlockExtentPt !== undefined) {
+            const key = keptRunKey(entryIndex);
+            if (movingDropCaps.has(key)) {
+              yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
+              continue;
+            }
+            placedDropCap = Object.freeze({ entryIndex, key, startsColumn: !pageCanGainSpaceByRelocating() });
+          }
           if (acquired.frameCarry && frameRunDeferred(acquired.frameCarry.runKey)) {
             yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
             continue;
@@ -5141,6 +5168,7 @@ function* paginateBodyPassSteps(
             keepNextCut = cutsKeptParagraphs && !startsFreshPage
               && !block.keepLines && acquired.fragmentation.kind === 'splittable' && acquired.layout.lines.length > 1;
             if (!keepNextCut) {
+              if (cursor.boundary === null) takeDropCapAlong(entryIndex);
               yield* commitTransition(
                 startsFreshPage
                   ? advanceToPage(state.flow, state.flow.section, 'overflow')
@@ -5404,6 +5432,7 @@ function* paginateBodyPassSteps(
           if (compat.keepNextSplit === 'last-lines') {
             ({ selected, notePlans } = selectFragment(acquired, acquired.layout.lines.length - 1));
           } else {
+            if (cursor.boundary === null) takeDropCapAlong(entryIndex);
             yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex, true);
             continue;
           }
@@ -5527,6 +5556,7 @@ function* paginateBodyPassSteps(
           session.moveAcquisitionCursor(location);
         }
         if (selected.requiresFreshFlowRegion) {
+          if (cursor.boundary === null) takeDropCapAlong(entryIndex);
           yield* commitTransition(
             advanceColumnOrPage(state.flow, 'overflow'),
             entryIndex,
