@@ -17364,7 +17364,7 @@ fn parse_vml_shape(
         .and_then(|node| parse_vml_textpath(node, inherited_text_path_node, text_path_ok));
 
     // §19.1.2.19 style `rotation` — degrees clockwise (default 0).
-    let rotation = vml_css_length_pt(style, "rotation").unwrap_or(0.0);
+    let rotation = vml_css_rotation_deg(style);
 
     // §19.1.2.19 style positioning. `mso-position-horizontal/vertical` give the
     // alignment (absolute|left|center|right|inside|outside); their `-relative`
@@ -17378,6 +17378,7 @@ fn parse_vml_shape(
     // §19.1.2.19 style `z-index` — a negative value places the shape BEHIND the
     // document text (a watermark), matching wp:anchor behindDoc semantics.
     let behind_doc = vml_css_length_pt(style, "z-index").is_some_and(|z| z < 0.0);
+    let z_order = vml_word_z_order(style).1.unwrap_or(0);
 
     // Body blocks from <v:textbox><w:txbxContent>. VML and WPS share the same
     // CT_TxbxContent parser/wire; textPath still suppresses only the legacy
@@ -17524,13 +17525,15 @@ fn parse_vml_shape(
         anchor_x_pt,
         anchor_y_pt,
         anchor_x_from_margin: true,
-        anchor_y_from_para: !behind_doc,
+        // §19.1.2.19: mso-position-vertical-relative is `text` when it is
+        // omitted, in front of and behind the text.
+        anchor_y_from_para: true,
         anchor_x_align,
         anchor_y_align,
         anchor_x_relative_from,
         anchor_y_relative_from,
         behind_doc,
-        z_order: 0,
+        z_order,
         subpaths,
         subpath_paint,
         preset_geometry,
@@ -18066,6 +18069,19 @@ fn vml_css_length_pt(style: &str, prop: &str) -> Option<f64> {
     vml_css_str(style, prop).and_then(parse_vml_length_pt)
 }
 
+/// The style property `rotation` in degrees clockwise, 0 when absent
+/// (§19.1.2.19). Word writes a turn that is not a whole number of degrees
+/// with the suffix `fd`, in 1/65536 degree.
+fn vml_css_rotation_deg(style: &str) -> f64 {
+    let Some(raw) = vml_css_str(style, "rotation") else {
+        return 0.0;
+    };
+    match raw.strip_suffix("fd") {
+        Some(fixed) => fixed.trim().parse::<f64>().map_or(0.0, |n| n / 65536.0),
+        None => parse_vml_length_pt(raw).unwrap_or(0.0),
+    }
+}
+
 /// Return the last authored declaration for a VML style property. VML uses a
 /// CSS declaration list, and Word follows the CSS cascade for duplicates:
 /// MS-OE376 §2.1.1692(eee) ignores every declaration except the last one.
@@ -18485,10 +18501,10 @@ fn vml_word_z_order(style: &str) -> (bool, Option<u32>, AnchorValueStatusWire) {
     };
     // ECMA-376 Part 4 §19.1.2.19 defines signed VML z-index ordering;
     // DrawingML §20.4.2.3 defines unsigned relativeHeight separately. Word
-    // writes comparable positive values for shapes in the same foreground
-    // layer, so retain those values for the shared page sorter. Negative VML
-    // shapes belong to its separate behind-document layer; bias only that
-    // range into u32 to preserve order within that layer.
+    // stacks both alike by these numbers in front of the text. Behind it, z-index
+    // is relativeHeight less 0x1E000000 where Word writes one shape in both
+    // forms, but documents with few shapes show every VML shape over every
+    // DrawingML one: bias the range to stand above it, in its own order.
     (
         signed < 0,
         Some(if signed < 0 {
@@ -18669,27 +18685,86 @@ fn vml_word_anchor_acquisition_in_frames(
 
 /// Resolve a VML color value (ECMA-376 Part 4 §19.1.2 — `fillcolor` /
 /// `strokecolor`, or a CSS color word) to the renderer's 6-hex form WITHOUT a
-/// leading `#`. Accepts `#rrggbb` / `rrggbb` hex and the CSS/VML named colors
-/// (`silver`, `black`, `red`, …) resolved through the shared
-/// `ooxml_common::theme::preset_color` table. `None` for an unrecognized value
-/// (e.g. `windowText`, a palette-relative token we don't model here).
+/// leading `#`. Accepts `#rrggbb` / `rrggbb` hex, the forms Office adds in
+/// MS-OI29500 §2.1.1893 — `#rgb` (d), `rgb(r,g,b)` (b) and the system palette
+/// entries (a) — and the CSS/VML named colors (`silver`, `black`, `red`, …)
+/// resolved through the shared `ooxml_common::theme::preset_color` table.
+/// `None` for an unrecognized value.
 ///
 /// Part 4 §20.1.2.3 ST_ColorType: "An optional index can be stored in square
 /// brackets following the color and a space" (Word writes e.g.
 /// `#4f81bd [3204]`). The index is application palette metadata; the colour
 /// before it is the value.
 fn vml_color_hex6(c: &str) -> Option<String> {
-    let c = match c.trim().split_once(' ') {
-        Some((color, index)) if index.trim().starts_with('[') && index.trim().ends_with(']') => {
-            color
-        }
+    let c = match c.trim().rsplit_once(' ') {
+        Some((color, index)) if index.starts_with('[') && index.ends_with(']') => color,
         _ => c,
     };
-    let s = c.trim().trim_start_matches('#');
-    if s.len() == 6 && s.chars().all(|ch| ch.is_ascii_hexdigit()) {
+    let c = c.trim();
+    let is_hex = |s: &str| s.chars().all(|ch| ch.is_ascii_hexdigit());
+    if let Some(short) = c.strip_prefix('#').filter(|s| s.len() == 3 && is_hex(s)) {
+        return Some(
+            short
+                .chars()
+                .flat_map(|digit| [digit.to_ascii_lowercase(); 2])
+                .collect(),
+        );
+    }
+    let s = c.trim_start_matches('#').trim();
+    if s.len() == 6 && is_hex(s) {
         return Some(s.to_ascii_lowercase());
     }
-    ooxml_common::theme::preset_color(s.trim()).map(|hex| hex.to_ascii_lowercase())
+    let lower = s.to_ascii_lowercase();
+    if let Some(channels) = lower
+        .strip_prefix("rgb(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let channels = channels
+            .split(',')
+            .map(|channel| channel.trim().parse::<u8>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        let [red, green, blue] = channels[..] else {
+            return None;
+        };
+        return Some(format!("{red:02x}{green:02x}{blue:02x}"));
+    }
+    // Colour names are matched without regard to case.
+    vml_system_color(&lower)
+        .map(str::to_string)
+        .or_else(|| ooxml_common::theme::preset_color(s))
+        .or_else(|| ooxml_common::theme::preset_color(&lower))
+        .map(|hex| hex.to_ascii_lowercase())
+}
+
+/// The palette entries of MS-OI29500 §2.1.1893(a), by lower-case name. The
+/// value belongs to the desktop of whoever opens the file; these are the
+/// defaults of Windows 10 and 11.
+fn vml_system_color(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "window" | "highlighttext" | "buttonhighlight" | "threedhighlight" => "ffffff",
+        "windowtext"
+        | "captiontext"
+        | "inactivecaptiontext"
+        | "buttontext"
+        | "infotext"
+        | "menutext"
+        | "background" => "000000",
+        "buttonface" | "threedface" | "menu" => "f0f0f0",
+        "buttonshadow" | "threedshadow" => "a0a0a0",
+        "threedlightshadow" => "e3e3e3",
+        "threeddarkshadow" => "696969",
+        "infobackground" => "ffffe1",
+        "highlight" => "0078d7",
+        "graytext" => "6d6d6d",
+        "activecaption" => "99b4d1",
+        "inactivecaption" => "bfcddb",
+        "activeborder" => "b4b4b4",
+        "inactiveborder" => "f4f7fc",
+        "appworkspace" => "ababab",
+        "scrollbar" => "c8c8c8",
+        "windowframe" => "646464",
+        _ => return None,
+    })
 }
 
 /// Parse a VML `<v:fill opacity>` value (§19.1.2.5). The opacity is a number in
@@ -18860,7 +18935,7 @@ fn vml_image_run(
         src_rect: vml_image_crop(imagedata),
         width_pt,
         height_pt,
-        rotation: vml_css_length_pt(style, "rotation").unwrap_or(0.0),
+        rotation: vml_css_rotation_deg(style),
         flip_h: vml_css_str(style, "flip").is_some_and(|value| value.contains('x')),
         flip_v: vml_css_str(style, "flip").is_some_and(|value| value.contains('y')),
         anchor,
@@ -40397,6 +40472,19 @@ mod ole_object_tests {
         assert!(vml_word_z_order("z-index:251668000").1 < Some(251669000));
     }
 
+    /// In front of the text `z-index` and `relativeHeight` count alike; behind
+    /// it VML shapes stand above DrawingML ones and keep their own order.
+    #[test]
+    fn vml_z_index_shares_the_numbering_of_relative_height_in_front() {
+        let order = |z_index: i32| vml_word_z_order(&format!("z-index:{z_index}"));
+        assert_eq!(
+            (order(251_659_264).0, order(251_659_264).1),
+            (false, Some(251_659_264))
+        );
+        assert!(order(-251_658_240).0 && order(-251_658_240).1 > Some(0x1E00_0000));
+        assert!(order(-251_658_240).1 < order(-251_657_216).1);
+    }
+
     /// When the `<v:shape>` carries no CSS `style` dimensions, the size falls
     /// back to `<w:object w:dxaOrig / w:dyaOrig>` (twentieths of a point,
     /// §17.3.3.19), so the image is never zero-sized.
@@ -41362,6 +41450,87 @@ mod vml_pict_tests {
         assert_eq!(shapes.len(), 2);
         assert!(shapes.iter().all(|shape| shape.text_path.is_some()));
         assert!(shapes.iter().all(|shape| shape.inline));
+    }
+
+    #[test]
+    fn rotation_reads_degrees_and_fixed_degrees() {
+        for (style, degrees) in [
+            ("rotation:45", 45.0),
+            ("rotation:-90", -90.0),
+            ("rotation:4751360fd", 72.5),
+            ("rotation:-2949120fd", -45.0),
+            ("rotation:fd", 0.0),
+            ("width:4pt", 0.0),
+        ] {
+            assert_eq!(vml_css_rotation_deg(style), degrees, "{style}");
+        }
+    }
+
+    #[test]
+    fn color_forms_of_office_are_read() {
+        for (value, expected) in [
+            ("#ffc", Some("ffffcc")),
+            ("#F30 [2]", Some("ff3300")),
+            ("#4f81bd [3204]", Some("4f81bd")),
+            ("rgb(95,39,38)", Some("5f2726")),
+            ("rgb(95, 39, 38) [5]", Some("5f2726")),
+            ("rgb(95,39)", None),
+            ("Red", Some("ff0000")),
+            ("black [3213]", Some("000000")),
+            ("darkSeaGreen", Some("8fbc8f")),
+            ("window", Some("ffffff")),
+            ("buttonFace [67]", Some("f0f0f0")),
+            ("infoBackground", Some("ffffe1")),
+            ("#ff", None),
+        ] {
+            assert_eq!(vml_color_hex6(value).as_deref(), expected, "{value}");
+        }
+    }
+
+    /// ECMA-376 Part 4 §19.1.2.19: an omitted vertical frame is `text`, also for
+    /// a shape behind the text.
+    #[test]
+    fn vml_shape_without_a_vertical_frame_counts_from_its_paragraph() {
+        for z_index in [5, -5] {
+            let shapes = shape_runs(
+                &format!(
+                    r#"<w:document{ns}><w:body><w:p><w:r><w:pict><v:rect style="position:absolute;margin-top:12pt;width:10pt;height:10pt;z-index:{z_index}"/></w:pict></w:r></w:p></w:body></w:document>"#,
+                    ns = VML_NS
+                ),
+                &HashMap::new(),
+            );
+            assert_eq!(shapes[0].behind_doc, z_index < 0);
+            assert!(shapes[0].anchor_y_from_para);
+        }
+    }
+
+    /// Older Word files state no `mso-position-*-relative`; the z-index of such
+    /// a shape still orders it among all anchors of the page.
+    #[test]
+    fn a_shape_without_relative_frames_keeps_its_z_index() {
+        let body = format!(
+            r##"<w:document{ns}><w:body><w:p><w:r><w:pict>
+              <v:rect id="a" style="position:absolute;margin-left:5pt;margin-top:5pt;width:40pt;height:20pt;z-index:251666432"/>
+            </w:pict></w:r><w:r><w:pict>
+              <v:rect id="b" style="position:absolute;margin-left:5pt;margin-top:5pt;width:40pt;height:20pt;z-index:-251658240"/>
+            </w:pict></w:r></w:p></w:body></w:document>"##,
+            ns = VML_NS,
+        );
+        let shapes = shape_runs(&body, &HashMap::new());
+        let stacking = shapes
+            .iter()
+            .map(|shape| {
+                (
+                    shape.anchor_acquisition.is_none(),
+                    shape.behind_doc,
+                    shape.z_order,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            stacking,
+            [(true, false, 251_666_432), (true, true, 1_895_825_408)]
+        );
     }
 
     fn vml_docx(document_xml: &str) -> Vec<u8> {

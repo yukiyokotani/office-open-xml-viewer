@@ -281,7 +281,7 @@ impl Builder {
             }
             return Some(());
         }
-        for a in a.chunks_exact(arity) {
+        for (set, a) in a.chunks_exact(arity).enumerate() {
             let relative = matches!(cmd, "t" | "r" | "v");
             let p = |i: usize| {
                 (
@@ -346,7 +346,10 @@ impl Builder {
                         } else {
                             sweep
                         },
-                        matches!(cmd, "at" | "wa"),
+                        // The implied moveto of `ar`/`wr` belongs to the
+                        // command: Word draws its curved arrows, whose `wr`
+                        // has two sets of parameters, as one closed outline.
+                        set > 0 || matches!(cmd, "at" | "wa"),
                     )?;
                 }
                 "qx" | "qy" => {
@@ -357,7 +360,11 @@ impl Builder {
                         self.line_to(end);
                         continue;
                     }
-                    let center = if cmd == "qx" {
+                    // One command with several points draws a smooth curve, so
+                    // the axis of the first tangent alternates: Word's smiley
+                    // is a circle of one `qx` with four points.
+                    let along_x = (cmd == "qx") == (set % 2 == 0);
+                    let center = if along_x {
                         (self.cp.0, end.1)
                     } else {
                         (end.0, self.cp.1)
@@ -365,7 +372,7 @@ impl Builder {
                     let start = ((self.cp.1 - center.1) / dy.abs())
                         .atan2((self.cp.0 - center.0) / dx.abs())
                         .to_degrees();
-                    let sweep = 90.0 * (dx * dy).signum() * if cmd == "qx" { 1.0 } else { -1.0 };
+                    let sweep = 90.0 * (dx * dy).signum() * if along_x { 1.0 } else { -1.0 };
                     self.arc(center, (dx.abs(), dy.abs()), start, sweep, true)?;
                 }
                 _ => return None,
@@ -373,6 +380,34 @@ impl Builder {
         }
         Some(())
     }
+}
+
+/// The `adj` list. A shape states only what it changes: an omitted value, in
+/// the list or after its end, keeps the one of the shape type. Word writes an
+/// arc of another end angle as `adj=",2132962"` over the five values of the
+/// type, whose formulas read all five.
+fn adjustments(shape: roxmltree::Node, definition: Option<roxmltree::Node>) -> Option<Vec<f64>> {
+    let list = |node: roxmltree::Node| -> Option<Vec<Option<f64>>> {
+        let Some(raw) = node.attribute("adj") else {
+            return Some(Vec::new());
+        };
+        raw.split(',')
+            .map(|value| match value.trim() {
+                "" => Some(None),
+                value => value.parse().ok().map(Some),
+            })
+            .collect()
+    };
+    let own = list(shape)?;
+    let inherited = definition.map_or(Some(Vec::new()), list)?;
+    Some(
+        (0..own.len().max(inherited.len()))
+            .map(|i| {
+                let value = |list: &[Option<f64>]| list.get(i).copied().flatten();
+                value(&own).or_else(|| value(&inherited)).unwrap_or(0.0)
+            })
+            .collect(),
+    )
 }
 
 type GeometryContext = (Values, (f64, f64), (f64, f64));
@@ -393,17 +428,7 @@ fn context(
         .unwrap_or((0.0, 0.0));
     let mut values = Values {
         guides: Vec::new(),
-        adjustments: attr(shape, definition, "adj")
-            .unwrap_or("")
-            .split(',')
-            .map(|v| {
-                if v.trim().is_empty() {
-                    Some(0.0)
-                } else {
-                    v.trim().parse().ok()
-                }
-            })
-            .collect::<Option<_>>()?,
+        adjustments: adjustments(shape, definition)?,
         named: HashMap::from([
             ("width", size.0),
             ("height", size.1),
@@ -691,7 +716,10 @@ pub(super) fn shadow(
             .and_then(|n| n.attribute(name))
             .or_else(|| inherited.and_then(|n| n.attribute(name)))
     };
-    if attr("on").and_then(parse_vml_true_false) == Some(false)
+    // Word paints no shadow where `on` is omitted: it writes a bare
+    // `<v:shadow color="#868686"/>` on every shape without one. ECMA-376 Part 4
+    // §19.1.2.18 names true as the default.
+    if attr("on").and_then(parse_vml_true_false) != Some(true)
         || path_attr(shape, definition, "shadowok").and_then(parse_vml_true_false) == Some(false)
     {
         return None;
@@ -1279,7 +1307,7 @@ pub(super) fn incomplete_leaf(
     }
     effective("shadow").is_some()
         && vml_decoration_attr(shape, definition, "shadow", "on").and_then(parse_vml_true_false)
-            != Some(false)
+            == Some(true)
         && path_attr(shape, definition, "shadowok").and_then(parse_vml_true_false) != Some(false)
         && shadow(shape, definition).is_none()
 }
@@ -1353,6 +1381,96 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    fn arcs(path: &[PathCmd]) -> Vec<(f64, f64)> {
+        path.iter()
+            .filter_map(|command| match command {
+                PathCmd::ArcTo { st_ang, sw_ang, .. } => Some((*st_ang, *sw_ang)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The smiley's circle and the tip of a brace.
+    #[test]
+    fn quadrants_of_one_command_alternate_their_first_tangent() {
+        let g = geometry("m50,qx,50,50,100,100,50,50,xe");
+        assert_eq!(
+            arcs(&g.paths[0]),
+            [(-90.0, -90.0), (180.0, -90.0), (90.0, -90.0), (0.0, -90.0)]
+        );
+        let g = geometry("m50,20qy100,50,50,80e");
+        assert_eq!(arcs(&g.paths[0]), [(180.0, -90.0), (-90.0, -90.0)]);
+    }
+
+    #[test]
+    fn arc_parameter_sets_of_one_command_stay_in_one_subpath() {
+        for command in ["wr", "wa", "ar", "at"] {
+            let sets = "0,0,60,100,0,50,30,0,40,0,100,100,70,0,100,50";
+            let g = geometry(&format!("{command}{sets}xe"));
+            assert_eq!(g.paths.len(), 1);
+            assert!(matches!(
+                g.paths[0][..],
+                [
+                    PathCmd::MoveTo { .. },
+                    PathCmd::ArcTo { .. },
+                    PathCmd::LineTo { .. },
+                    PathCmd::ArcTo { .. },
+                    PathCmd::Close
+                ]
+            ));
+            // A second command decides again whether it starts a subpath.
+            let g = geometry(&format!("{command}{sets}{command}{sets}xe"));
+            let starts = g.paths[0]
+                .iter()
+                .filter(|part| matches!(part, PathCmd::MoveTo { .. }))
+                .count();
+            assert_eq!(starts, if command.ends_with('r') { 2 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn a_shadow_is_painted_only_where_it_is_switched_on() {
+        let xml = r##"<v:g xmlns:v="urn:schemas-microsoft-com:vml">
+          <v:shape><v:shadow color="#868686"/></v:shape><v:shape><v:shadow on="f"/></v:shape><v:shape><v:shadow on="t"/></v:shape>
+        </v:g>"##;
+        let doc = XmlDoc::parse(xml).unwrap();
+        let painted: Vec<_> = doc
+            .root_element()
+            .children()
+            .filter(|n| n.is_element())
+            .map(|shape| {
+                assert!(!incomplete_leaf(shape, None, true));
+                shadow(shape, None).is_some()
+            })
+            .collect();
+        assert_eq!(painted, [false, false, true]);
+    }
+
+    #[test]
+    fn omitted_adjustments_keep_the_values_of_the_shape_type() {
+        let xml = r##"<v:g xmlns:v="urn:schemas-microsoft-com:vml">
+          <v:shapetype coordsize="100,100" adj="10,,30,40" path="m#0,#1l#2,#3e"><v:formulas><v:f eqn="val #3"/></v:formulas></v:shapetype>
+          <v:shape adj=",20"/><v:shape/><v:shape adj="1,2,3,4"/>
+        </v:g>"##;
+        let doc = XmlDoc::parse(xml).unwrap();
+        let mut nodes = doc.root_element().children().filter(|n| n.is_element());
+        let definition = nodes.next();
+        let lists: Vec<_> = nodes
+            .map(|shape| {
+                assert!(acquire(shape, definition, 10.0, 10.0).is_some());
+                adjustments(shape, definition).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            lists,
+            [
+                [10.0, 20.0, 30.0, 40.0],
+                [10.0, 0.0, 30.0, 40.0],
+                [1.0, 2.0, 3.0, 4.0]
+            ]
+        );
     }
 
     #[test]
