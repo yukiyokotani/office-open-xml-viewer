@@ -85,6 +85,12 @@ export interface DocxCompatProfile {
    * @compatRule word-over-page-cant-split-clip
    * @compatRule libreoffice-kept-row-over-page */
   readonly overBandCantSplitRow: 'continue' | 'whole';
+  /** A leading header row that no page holds starts on a fresh page as a
+   * cantSplit row does; under the producer setting
+   * `__plainTableRowPagination` it is cut where it stands.
+   * @compatRule word-header-row-kept-whole
+   * @compatRule libreoffice-kept-row-over-page */
+  readonly overBandHeaderRowMoves: boolean;
   /** When the header rows of a continued table (§17.4.49) are repeated on a
    * page: compatibility mode 15 (and any later mode) repeats them only when
    * the next unit of the table fits below them (`next-unit`). An omitted
@@ -592,6 +598,7 @@ export function buildDocxCompatProfile(
     headerFooterTextWrapsTables: settings?.__wholeHeaderFooterStories === true || !preMode15,
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
     overBandCantSplitRow: preMode15 && settings?.__plainTableRowPagination !== true ? 'whole' : 'continue',
+    overBandHeaderRowMoves: settings?.__plainTableRowPagination !== true,
     repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true ? 'header-rows'
       : omitted ? 'whole-row' : preMode15 ? 'header-rows' : 'next-unit',
     keptRowsLeaveHeading: mode15 && settings?.__plainTableRowPagination !== true,

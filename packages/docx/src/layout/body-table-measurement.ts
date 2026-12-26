@@ -1903,14 +1903,15 @@ type InFlowTableFragment =
  * that holds a section of several columns keeps the band-end clip. Floating tables and
  * tables in notes are placed by their own rules and are given none. */
 function wordTableRowPolicies(
-  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'>,
+  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'overBandHeaderRowMoves' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'>,
   request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage'>,
-): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
+): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'overBandHeaderRowMoves' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
   // WORD_OVER_BAND_CELL_UNIT is measured on pages of one column without a
   // footnote reserve; elsewhere the band-end clip is kept.
   const cellUnitOff = request.multiColumnPage === true || request.footnoteReservePage === true;
   return {
     overBandCantSplitRow: compat.overBandCantSplitRow,
+    overBandHeaderRowMoves: compat.overBandHeaderRowMoves,
     // #2505 measured whole-row admission only on single-column pages.
     repeatedHeaderRowAdmission: request.multiColumnPage && compat.repeatedHeaderRowAdmission === 'whole-row'
       ? 'header-rows' : compat.repeatedHeaderRowAdmission,
@@ -1928,7 +1929,7 @@ function inFlowTableRowRules(
   request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage' | 'freshPageBlockExtentPt' | 'pageHasContent'
     | 'followsKeepWithNext' | 'startsFullRegion' | 'breakBeforeRowIndex'>,
 ): Pick<TableFragmentContext, 'clipsOverBandTrack' | 'clipsNestedOverBandTrack' | 'pageBandBoundPt' | 'keepNextRows' | 'breakBeforeRowIndex'
-  | 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
+  | 'overBandCantSplitRow' | 'overBandHeaderRowMoves' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
   return {
     // A row whose authored exact or atLeast track exceeds a fresh band is
     // clipped at the band end (TableFragmentContext.clipsOverBandTrack).

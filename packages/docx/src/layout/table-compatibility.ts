@@ -634,7 +634,7 @@ export const LIBREOFFICE_KEPT_ROW_OVER_PAGE = defineCompatibilityRule({
     version: '26.8.2.2',
     platform: 'macOS (headless PDF export)',
   },
-  description: 'A producer whose rows keep together (ProducerDocumentSettings.__plainTableRowPagination) keeps a table row on one page, and its format does not say what happens when no page holds it. LibreOffice moves the row to the next page and cuts it there between its lines, below repeated header rows too: after 20 lines and a row, a row of 100 lines of 10pt on a page of 742pt holds 74 of them on the page after and 26 on the next one. In docx-146 converted by LibreOffice a row of 63 lines leaves 60 on the first page and 3 below the header of the second. A row of a floating table keeps the clip.',
+  description: 'A producer whose rows keep together (ProducerDocumentSettings.__plainTableRowPagination) keeps a table row on one page, and its format does not say what happens when no page holds it. LibreOffice moves the row to the next page and cuts it there between its lines, below repeated header rows too: after 20 lines and a row, a row of 100 lines of 10pt on a page of 742pt holds 74 of them on the page after and 26 on the next one. In docx-146 converted by LibreOffice a row of 63 lines leaves 60 on the first page and 3 below the header of the second. A header row that no page holds and that may break is not moved first: after 20 lines, one of 100 lines holds 52 on that page and 48 on the next. A row of a floating table keeps the clip.',
 });
 
 export const WORD_OVER_PAGE_CANT_SPLIT_CLIP = defineCompatibilityRule({

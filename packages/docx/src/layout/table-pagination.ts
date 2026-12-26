@@ -287,6 +287,9 @@ export interface TableFragmentContext {
    * charging the band; what the page does not show is on no page. Absent
    * (every other table context, unmeasured): clipped at the band end. */
   readonly overBandCantSplitRow?: 'continue' | 'whole';
+  /** DocxCompatProfile.overBandHeaderRowMoves; absent where
+   * `overBandCantSplitRow` is. */
+  readonly overBandHeaderRowMoves?: boolean;
   /** Set by nestedTableFragmentContext under `overBandCantSplitRow:
    * 'continue'`: a selection that cannot advance from a fresh band returns
    * no fragment instead of failing, so the parent row decides. */
@@ -4724,7 +4727,9 @@ function takeTableFragmentPass(
     // context carries the measured over-band policy.
     const keptHeaderRow = !row.cantSplit && row.repeatedHeader && row.heightRule !== 'exact'
       && context.overBandCantSplitRow !== undefined && !emptyBand
-      && rowIndex < leadingHeaderCountOf(source.input);
+      && rowIndex < leadingHeaderCountOf(source.input)
+      && (context.overBandHeaderRowMoves === true
+        || wholeHeightPt + context.availableHeightPt - availablePt <= context.freshPageHeightPt + EPSILON_PT);
     if ((row.cantSplit || keptHeaderRow) && canTakeWhole) {
       const selectedSourceRows = selected.some((item) => item.ownership === 'source');
       if (selectedSourceRows) break;

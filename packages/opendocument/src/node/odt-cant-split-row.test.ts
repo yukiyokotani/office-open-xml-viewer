@@ -43,4 +43,20 @@ describe('an ODT keep-together row taller than the page band', () => {
       expect(body.at(-1)).toContain('"text":"after"');
     }
   });
+
+  it('moves a header row that may break only where the next page holds it', async () => {
+    const paragraphs = (prefix: string, count: number) => Array.from(
+      { length: count }, (_, index) => `<text:p text:style-name="L">${prefix}${index + 1}</text:p>`).join('');
+    const countsOf = async (lines: number) => {
+      const model = await materializeDocxDocument(buildOdtFixture({
+        styles: '<style:style style:name="L" style:family="paragraph"><style:paragraph-properties fo:line-height="10pt" fo:margin-top="0pt" fo:margin-bottom="0pt"/></style:style>',
+        body: `${paragraphs('b', 20)}<table:table xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" table:name="T"><table:table-column/><table:table-header-rows><table:table-row><table:table-cell office:value-type="string">${paragraphs('r', lines)}</table:table-cell></table:table-row></table:table-header-rows><table:table-row><table:table-cell office:value-type="string">${paragraphs('s', 1)}</table:table-cell></table:table-row></table:table>`,
+      }), { odt: testOdtSource() }) as unknown as DocxDocumentModel;
+      const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
+      return pages.map((page) => new Set([...JSON.stringify(page.layers.body).matchAll(/"text":"(r\d+)"/g)].map((match) => match[1])).size);
+    };
+    // The page holds 72 lines, 52 of them below the 20 before the table.
+    expect(await countsOf(60)).toEqual([0, 60]);
+    expect((await countsOf(100)).slice(0, 2)).toEqual([52, 48]);
+  });
 });
