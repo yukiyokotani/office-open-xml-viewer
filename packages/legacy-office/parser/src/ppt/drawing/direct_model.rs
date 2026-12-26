@@ -1601,7 +1601,7 @@ impl Context<'_> {
         for atom in parse_record_spans(self.backing, textbox.payload_span(), self.work_budget)? {
             let view = atom.view(self.backing)?;
             match view.kind {
-                0x0ff2 if shape.props.metro.is_some() => {
+                0x0ff2 => {
                     // [MS-PPT] 2.6.8-10: a click (instance 0, 2.9.56) or
                     // mouse-over (instance 1, 2.9.58) action immediately
                     // precedes its text-range atom of the same instance
@@ -1625,7 +1625,7 @@ impl Context<'_> {
                         action.payload[10],
                     ));
                 }
-                0x0fdf if shape.props.metro.is_some() => {
+                0x0fdf => {
                     if view.version != 0 || view.instance > 1 || view.payload.len() != 8 {
                         return Err(unsupported("invalid PowerPoint text link range"));
                     }
@@ -2335,7 +2335,7 @@ mod tests {
     }
 
     /// A text box with one interaction (MS-PPT 2.6.8-10) on its first two
-    /// characters, in a shape that carries a checksum-only metroBlob.
+    /// characters.
     fn interactive_text(
         instance: u16,
         action: u8,
@@ -2343,22 +2343,6 @@ mod tests {
         range_instance: u16,
         range: (u8, u8),
     ) -> Result<Slide, String> {
-        use std::io::Write;
-        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        zip.start_file("_rels/.rels", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="downrev" Type="http://schemas.microsoft.com/office/2006/relationships/downRev" Target="downrev.xml"/></Relationships>"#).unwrap();
-        let blob = zip.finish().unwrap().into_inner();
-        let property = record(
-            0x13,
-            0xf122,
-            &[
-                0x83a9u16.to_le_bytes().as_slice(),
-                &(blob.len() as u32).to_le_bytes(),
-                &blob,
-            ]
-            .concat(),
-        );
         let mut info = [0u8; 16];
         info[4..8].copy_from_slice(&7u32.to_le_bytes());
         info[8] = action;
@@ -2393,13 +2377,7 @@ mod tests {
                 &record(
                     15,
                     0xf002,
-                    &shape(
-                        202,
-                        0x200,
-                        0xf010,
-                        [0, 0, 100, 100],
-                        vec![property, textbox],
-                    ),
+                    &shape(202, 0x200, 0xf010, [0, 0, 100, 100], vec![textbox]),
                 ),
             ),
         );
