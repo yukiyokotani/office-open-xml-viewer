@@ -64,7 +64,7 @@ describe('text that crosses its shape (ECMA-376 §20.1.10.84, §20.1.10.69)', ()
 
   it('marks the cut of `ellipsis`', () => {
     expect(paint({ vertOverflow: 'ellipsis' }).texts).toEqual(['Zz1', 'Zz2\u2026']);
-    expect(paint({ vertOverflow: 'ellipsis', lIns: 176 * PX }).texts.at(-1)).not.toContain('\u2026');
+    expect(paint({ vertOverflow: 'ellipsis', lIns: 180 * PX }).texts.at(-1)).not.toContain('\u2026');
   });
 
   it('is not cut without clip, or in a box that has the size of its text', () => {
