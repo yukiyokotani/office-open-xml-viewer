@@ -6,7 +6,7 @@ import type { CjkLang } from '@silurus/ooxml-core';
 import {
   breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight,
   drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlEquationX, drawingMlFirstLine, drawingMlHangingSpace, drawingMlLineX, drawingMlListLabel, justifyLine, paintDrawingMlLine,
-  type DrawingMlInputRun, type DrawingMlTabStop,
+  type DrawingMlInputRun, type DrawingMlListNumbers, type DrawingMlTabStop,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { graphemeClusterOffsets, justifiedPiecePositions } from '@silurus/ooxml-core';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
@@ -4282,9 +4282,7 @@ export function drawShapeText(
     }
     return width;
   };
-  // The last number of each list level, and the marker it belongs to.
-  const listNumbers = new Map<number, number>();
-  const listMarkers = new Map<number, string>();
+  const listNumbers: DrawingMlListNumbers = new Map();
   /** The list marker of a paragraph (§21.1.2.4). It takes the size, colour and
    * face of the first text run where it states none, a number also its weight
    * and slant, and does not raise the line (Excel's PDF). */
@@ -4292,22 +4290,7 @@ export function drawShapeText(
     const { bullet } = p;
     const lvl = bullet?.lvl ?? 0;
     const hasContent = p.runs.some((run) => run.type === 'text' ? run.text !== '' : run.type === 'math' && mathRenders.has(run.nodes));
-    if (bullet?.type === 'autoNum' && hasContent) {
-      // Another scheme or start is another list (Excel's PDF), and a number
-      // starts the levels below it anew.
-      const list = `${bullet.numType} ${bullet.startAt ?? 1}`;
-      if (listMarkers.get(lvl) !== list) listNumbers.delete(lvl);
-      listMarkers.set(lvl, list);
-      for (const level of listNumbers.keys()) if (level > lvl) listNumbers.delete(level);
-    }
-    let text = '';
-    if (bullet?.type === 'autoNum') text = drawingMlListLabel(bullet, lvl, hasContent, listNumbers);
-    else {
-      // Any other paragraph ends the lists of its level and those below it; the
-      // numbers of the levels above go on (Excel's PDF).
-      for (const level of listNumbers.keys()) if (level >= lvl) listNumbers.delete(level);
-      if (bullet?.type === 'char' && hasContent) text = bullet.char;
-    }
+    const text = drawingMlListLabel(bullet, lvl, hasContent, listNumbers);
     if (!text || (bullet?.type !== 'char' && bullet?.type !== 'autoNum')) return [];
     const first = p.runs.find((run) => run.type === 'text' && run.text !== '') as ShapeTextRunPiece | undefined;
     const size = first && first.size > 0 ? first.size : DEFAULT_FONT_SIZE;

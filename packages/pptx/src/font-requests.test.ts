@@ -180,8 +180,20 @@ describe('scoped-substitute script prefilter', () => {
     expect(facts('\u0661\u0662\u060c')).toEqual({});
     expect(facts('abc \u0639')).toEqual({ 'sakkal majalla': ['arabic'], arial: ['arabic'] });
     expect(facts('x', { type: 'char', char: '\u0639', fontFamily: 'Tahoma' })).toEqual({ tahoma: ['arabic'] });
-    // Every auto-number scheme labels in Latin or full-width characters.
     expect(facts('x', { type: 'autoNum', numType: 'arabicPeriod', fontFamily: 'Tahoma' })).toEqual({});
+    expect(facts('x', { type: 'autoNum', numType: 'arabic1Minus', fontFamily: 'Tahoma' })).toEqual({ tahoma: ['arabic'] });
+  });
+
+  it('requests a face for the script of the list numbers', () => {
+    const names = (numType: string) => {
+      const accumulator = new PptxFontPreloadAccumulator('Arial', 'Arial');
+      accumulator.addSlide({ elements: [{ type: 'shape', textBody: { paragraphs: [{ bullet: { type: 'autoNum', numType },
+        runs: [{ type: 'text', text: 'Latin', fontFamily: 'Arial' }] }] } }] } as unknown as Slide);
+      return accumulator.names();
+    };
+    const latin = names('arabicPeriod');
+    expect(names('thaiNumPeriod')).toEqual([...latin, 'Noto Sans Thai']);
+    expect(names('hebrew2Minus').length).toBeGreaterThan(latin.length);
   });
 });
 

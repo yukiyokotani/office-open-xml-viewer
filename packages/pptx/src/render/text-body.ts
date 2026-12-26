@@ -24,7 +24,7 @@ import {
 } from '../stacked-text.js';
 import {
   drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlFirstLine, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
-  drawingMlBlockTop, drawingMlListLabel, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type Justified,
+  drawingMlBlockTop, drawingMlListLabel, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type DrawingMlListNumbers, type Justified,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
   type RenderContext, type TextRunCallback, emuToPx, hexToRgba, type FetchImage,
@@ -115,7 +115,7 @@ export function paragraphHasRenderableContent(para: Paragraph): boolean {
 /** {@link drawingMlListLabel} of a paragraph: '' for `none`/`inherit`/`blip`
  * bullets and for empty paragraphs. The authored code: paragraphBullet converts
  * it against the selected face (symbolFaceSegments). */
-export function resolveBulletLabel(para: Paragraph, autoNumCounters: Map<number, number>): string {
+export function resolveBulletLabel(para: Paragraph, autoNumCounters: DrawingMlListNumbers): string {
   return drawingMlListLabel(para.bullet, para.lvl, paragraphHasRenderableContent(para), autoNumCounters);
 }
 
@@ -123,7 +123,7 @@ export function resolveBulletLabel(para: Paragraph, autoNumCounters: Map<number,
  * Layout owns placement; the marker's authored properties do not depend on
  * whether its paragraph advances horizontally or down a stacked column. */
 function paragraphBullet(body: TextBody, para: Paragraph, paraDefaultColor: string,
-  scale: number, fontScale: number, rc: RenderContext, autoNumCounters: Map<number, number>) {
+  scale: number, fontScale: number, rc: RenderContext, autoNumCounters: DrawingMlListNumbers) {
   // Per ECMA-376 §21.1.2.4.13: when no buSz* is declared, the bullet takes
   // the first run's font size. Using paraDefaultFontSizePx here (the layout
   // lvl1pPr defRPr fallback, typically 18pt) oversizes the bullet so a
@@ -313,7 +313,7 @@ function renderStackedTextBody(
   const bodyDefaultBold = body.defaultBold ?? false;
   const bodyDefaultItalic = body.defaultItalic ?? false;
   let sameStyle: ((a: LayoutSegment, b: LayoutSegment) => boolean) | undefined;
-  const autoNumCounters = new Map<number, number>();
+  const autoNumCounters: DrawingMlListNumbers = new Map();
   const markers: ReturnType<typeof paragraphBullet>[] = [];
   const paragraphs: StackedParagraphInput<LayoutSegment>[] = body.paragraphs.map((para) => {
     const sizePx = para.defFontSize != null ? para.defFontSize * pxPerPt : bodyDefaultFontSizePx;
@@ -744,7 +744,7 @@ export function renderTextBody(
   // spaces before a line break in the line (its PDFs of centred and
   // right-aligned paragraphs), unlike those at a wrap.
   const sourceLineEnds = rc.tableRowHeightRule === 'fixedUnlessSlack';
-  const naturalCounters = new Map<number, number>();
+  const naturalCounters: DrawingMlListNumbers = new Map();
   const doWrap = isSpAutoFit && !paintedLineBox
     ? (baseDoWrap && naturalWidthExceedsBbox(ctx, body, bw, lPad, rPad, scale, rc, slideNumber,
       (para) => markerAdvance(ctx, paragraphBullet(body, para, '', scale, 1, rc, naturalCounters), rc, fetchImage)))
@@ -820,7 +820,7 @@ export function renderTextBody(
   let metricOk = metric;
 
   // AutoNum counters per list level
-  const autoNumCounters = new Map<number, number>();
+  const autoNumCounters: DrawingMlListNumbers = new Map();
 
   for (let paraIdx = 0; paraIdx < body.paragraphs.length; paraIdx++) {
     const para = body.paragraphs[paraIdx];
