@@ -31,6 +31,33 @@ pub(crate) struct Details {
     miter: Option<u32>,
 }
 
+/// Whether a shape of this type (MSOSPT, MS-ODRAW 2.4.24) that states no
+/// lineJoinStyle has mitered corners. MS-ODRAW 2.3.8.26 gives round as the
+/// default of the property, but Office applies a default per shape type:
+/// PowerPoint, Word and Excel draw an unstated join on a rectangle, triangle,
+/// elbow connector and picture frame mitered and on a freeform round, and
+/// leave a join out of the file when it is the default of the type. These
+/// types are the ones whose miter join PowerPoint leaves out while it writes
+/// their round join (every preset saved with each join); the text box and the
+/// Word-converted type 100 follow from shapes saved with their DrawingML. The
+/// types without such a record (8, 12, 14, 17-19, 23-31, 57, 74, 76, 83,
+/// 89-91, 93, 95, 99, 101, 136-175, 178-182, 201) keep the documented round.
+#[cfg(any(
+    test,
+    feature = "direct-ppt",
+    feature = "direct-doc",
+    feature = "direct-xls"
+))]
+#[rustfmt::skip]
+fn mitered_by_default(kind: u16) -> bool {
+    matches!(
+        kind,
+        1 | 4..=7 | 9..=11 | 13 | 15 | 16 | 21 | 33..=36 | 41..=52 | 55 | 56 | 58..=63
+            | 66..=73 | 75 | 77..=82 | 84 | 92 | 94 | 100 | 102..=105 | 109..=119 | 121 | 122
+            | 125..=131 | 134 | 135 | 176 | 177 | 183 | 184 | 187..=200 | 202
+    )
+}
+
 /// A resolved arrowhead for the direct-model projections.
 #[cfg(any(
     test,
@@ -85,7 +112,7 @@ impl Details {
         self.miter.is_some() || self.values.iter().any(Option::is_some)
     }
     pub fn cap(&self) -> &'static str {
-        // MS-ODRAW defaults: flat cap and round join.
+        // MS-ODRAW default: flat cap.
         ["rnd", "sq", "flat"][usize::from(self.values[7].unwrap_or(2))]
     }
     #[cfg(any(
@@ -101,14 +128,19 @@ impl Details {
             _ => "butt",
         }
     }
+    #[cfg(any(test, feature = "direct-ppt"))]
+    pub fn states_join(&self) -> bool {
+        self.values[6].is_some()
+    }
     #[cfg(any(
         test,
         feature = "direct-ppt",
         feature = "direct-doc",
         feature = "direct-xls"
     ))]
-    pub fn join(&self) -> (&'static str, Option<f64>) {
-        match self.values[6].unwrap_or(2) {
+    pub fn join(&self, kind: u16) -> (&'static str, Option<f64>) {
+        let default = if mitered_by_default(kind) { 1 } else { 2 };
+        match self.values[6].unwrap_or(default) {
             0 => ("bevel", None),
             1 => (
                 "miter",
@@ -216,12 +248,31 @@ mod tests {
                 d.property(0x1d6, join as u32).unwrap();
                 d.property(0x1cc, 0x18000).unwrap();
                 assert_eq!(d.cap(), *name);
-                assert_eq!(d.join(), expected);
+                // A stated join holds on types of either default.
+                assert_eq!(d.join(1), expected);
+                assert_eq!(d.join(0), expected);
             }
         }
         let d = Details::default();
         assert_eq!(d.cap(), "flat");
-        assert_eq!(d.join(), ("round", None));
+    }
+
+    #[test]
+    fn an_unstated_join_follows_the_shape_type() {
+        let mut d = Details::default();
+        for kind in [1, 5, 34, 75, 100, 109, 200, 202] {
+            assert_eq!(d.join(kind), ("miter", Some(8.0)), "type {kind}");
+        }
+        // Freeforms, types PowerPoint rounds, and types without a record.
+        for kind in [0, 4095, 2, 3, 20, 32, 38, 53, 85, 106, 120, 185, 8, 136] {
+            assert_eq!(d.join(kind), ("round", None), "type {kind}");
+        }
+        d.property(0x1cc, 0x18000).unwrap();
+        assert_eq!(d.join(1), ("miter", Some(1.5)));
+        // A join the parent states precedes the default of the type.
+        let mut parent = Details::default();
+        parent.property(0x1d6, 2).unwrap();
+        assert_eq!(d.inherit(&parent).join(1), ("round", None));
     }
 
     #[test]
@@ -231,9 +282,9 @@ mod tests {
         let mut d = Details::default();
         d.property(0x1d6, 1).unwrap();
         d.property(0x1cc, maximum).unwrap();
-        assert_eq!(d.join(), ("miter", Some(f64::from(maximum) / 65536.0)));
+        assert_eq!(d.join(1), ("miter", Some(f64::from(maximum) / 65536.0)));
         assert!(d.property(0x1cc, maximum + 1).is_err());
         d.property(0x1cc, 0).unwrap();
-        assert_eq!(d.join(), ("miter", Some(0.0)));
+        assert_eq!(d.join(1), ("miter", Some(0.0)));
     }
 }
