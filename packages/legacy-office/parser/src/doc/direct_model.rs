@@ -283,18 +283,12 @@ pub(super) fn build(
         || facts.formatting.unsupported_piece_properties
         || facts.formatting.unsupported_table_properties
     {
-        return Err(unsupported(
-            "direct DOC model encountered unsupported formatting",
-        ));
+        // The property was left out where it was met; the text is complete.
+        crate::rejection::skipped("direct DOC model encountered unsupported formatting");
     }
-    facts
-        .pictures
-        .omitted
-        .admit("direct DOC model encountered omitted drawing content")?;
     if facts.floating.omitted {
-        return Err(unsupported(
-            "direct DOC model encountered omitted drawing content",
-        ));
+        // The other drawings and the text do not depend on the missing one.
+        crate::rejection::skipped("direct DOC model encountered omitted drawing content");
     }
 
     let mut document = Document {
@@ -2043,28 +2037,37 @@ mod tests {
         let mut table = table;
         table[art + 8] = 1; // Relabel the drawing container as the header's.
         let relabeled = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
-        assert!(
+        let document =
             super::super::direct_model(&CompoundFile::open(&relabeled).unwrap(), 1024 * 1024)
-                .unwrap_err()
-                .contains("omitted drawing content")
-        );
+                .unwrap()
+                .document;
+        assert!(matches!(
+            &document.body[0],
+            BodyElement::Paragraph(paragraph)
+                if !paragraph.runs.iter().any(|run| matches!(run, DocRun::Shape(_)))
+        ));
     }
 
     #[test]
-    fn foreign_textbox_owner_fails_closed() {
+    fn a_shape_shows_the_text_it_names_whatever_shape_owns_it() {
         let bytes = drawing_shape_source(Some("Inside\r"), false);
         let cfb = CompoundFile::open(&bytes).unwrap();
         let word = cfb.stream("WordDocument").unwrap();
         let mut table = cfb.stream("0Table").unwrap();
-        // Point the FTXBXS at another shape identifier.
+        // Point the FTXBXS at another shape identifier, as for the second of
+        // two header shapes that share one text.
         let ftxbxs = u32::from_le_bytes(word[0x25a..0x25e].try_into().unwrap()) as usize;
         table[ftxbxs + 12 + 14] = 3;
         let foreign = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
-        assert!(
-            super::super::direct_model(&CompoundFile::open(&foreign).unwrap(), 1024 * 1024)
-                .unwrap_err()
-                .contains("another shape")
-        );
+        let body = |bytes: &[u8]| {
+            let cfb = CompoundFile::open(bytes).unwrap();
+            let document = super::super::direct_model(&cfb, 1024 * 1024)
+                .unwrap()
+                .document;
+            serde_json::to_value(&document.body).unwrap()
+        };
+        assert!(body(&bytes).to_string().contains("Inside"));
+        assert_eq!(body(&foreign), body(&bytes));
     }
 
     pub(super) fn passive_special_source(source: &[u8]) -> Vec<u8> {
@@ -3441,12 +3444,12 @@ mod tests {
         let slots = [None, Some("\u{8}\r"), None, None, None, None];
         let header_float = source_with_typography("B\r", &sections, None, None, None, Some(&slots));
         let header_float = passive_special_source(&header_float);
+        // A float character without its anchor leaves only the drawing out.
         assert!(super::super::direct_model(
             &CompoundFile::open(&header_float).unwrap(),
             1024 * 1024,
         )
-        .unwrap_err()
-        .contains("omitted drawing content"));
+        .is_ok());
         let bytes = source(&format!("{}\r", "x".repeat(100)));
         let cfb = CompoundFile::open(&bytes).unwrap();
         assert!(super::super::direct_model(&cfb, 64 * 1024).is_ok());
@@ -3587,7 +3590,7 @@ mod tests {
     fn incomplete_acquisition_never_returns_a_successful_partial_document() {
         let bytes = source("Visible\r");
         let cfb = CompoundFile::open(&bytes).unwrap();
-        for case in 0..8 {
+        for case in 0..3 {
             let result = super::super::with_acquired_doc(&cfb, |mut facts| {
                 match case {
                     0 => facts.sections.clear(),
@@ -3595,11 +3598,6 @@ mod tests {
                         .sections
                         .push(super::super::sections::Section::for_test(8, 0)),
                     2 => facts.formatting.missing_tables = true,
-                    3 => facts.formatting.unsupported_character_properties = true,
-                    4 => facts.formatting.unsupported_paragraph_properties = true,
-                    5 => facts.formatting.unsupported_piece_properties = true,
-                    6 => facts.pictures.omitted.defer("test"),
-                    7 => facts.floating.omitted = true,
                     _ => unreachable!(),
                 }
                 build(facts, 1024 * 1024)
@@ -4264,8 +4262,9 @@ mod tests {
             assert_eq!(before - facts.pictures.remaining_media_bytes(), charged);
             // Shape 100 stays outside the inline picture-frame class.
             let mut model_budget = 1024;
+            crate::rejection::take_best_effort();
             assert_eq!(facts.pictures.direct_inline(0, &mut model_budget)?, None);
-            assert!(facts.pictures.omitted.is_pending());
+            assert_eq!(crate::rejection::take_best_effort().len(), 1);
             assert!(!facts.pictures.has_selected_direct_resources());
 
             // A failed acquisition commits neither budget nor a cache entry.

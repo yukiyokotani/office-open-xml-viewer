@@ -111,7 +111,8 @@ impl Position {
         (position, self.no_overlap.then(|| "never".into()))
     }
 
-    /// Reject the active positions whose DOC display is not established.
+    /// Record the active positions whose DOC display is not established. They
+    /// are projected as they are stated, as the same values of a DOCX are.
     ///
     /// * A vertical position of zero is the ST_YAlign `inline` value
     ///   ([MS-DOC] 2.6.3 sprmTDyaAbs). Its meaning for an absolutely
@@ -121,21 +122,22 @@ impl Position {
     ///   2.1.162). Whether Word's DOC reader applies the same exception to the
     ///   equivalent DOC values (left or zero X, zero Y, column and margin/page
     ///   anchors) has not been observed.
-    pub(in crate::doc) fn check_direct_floating(&self) -> Result<(), String> {
+    pub(in crate::doc) fn note_unestablished(&self) {
         let Some((horizontal, vertical)) = self.active_anchors() else {
-            return Ok(());
+            return;
         };
         if self.y == 0 {
-            return Err(super::unsupported(
+            crate::rejection::approximated(
                 "direct DOC model cannot position a table with inline vertical alignment",
-            ));
+                (),
+            );
         }
         if horizontal == 0 && vertical != 2 && matches!(self.x, 0 | 1) && self.y == 1 {
-            return Err(super::unsupported(
+            crate::rejection::approximated(
                 "direct DOC model cannot classify a zero-offset positioned table",
-            ));
+                (),
+            );
         }
-        Ok(())
     }
 
     /// True when a table paragraph's frame properties (MS-DOC 2.6.2) repeat

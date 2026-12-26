@@ -111,6 +111,9 @@ pub(super) fn project(
     let mut cf12_left: Option<(usize, (u16, u16), usize)> = None;
     // A CFEx with fIsCF12 waiting for its CF12: (format, anchor).
     let mut extension: Option<(usize, (u16, u16))> = None;
+    // LibreOffice writes the CondFmt of a rule BIFF8 cannot hold (a data bar,
+    // a colour scale, an icon set) without its CF.
+    const MISSING_RULES: &str = "XLS conditional format lacks its rules";
     let incomplete = |classic: &usize, cf12: &Option<(usize, (u16, u16), usize)>| {
         *classic != 0 || cf12.is_some_and(|(_, _, left)| left != 0)
     };
@@ -121,7 +124,7 @@ pub(super) fn project(
         match *kind {
             0x01b0 | 0x0879 => {
                 if incomplete(&classic_left, &cf12_left) {
-                    return Err(unsupported("XLS conditional format lacks its rules"));
+                    crate::rejection::skipped(MISSING_RULES);
                 }
                 let (format, ccf, id, anchor) = if *kind == 0x01b0 {
                     cond_fmt(data)?
@@ -171,7 +174,7 @@ pub(super) fn project(
             }
             0x087b => {
                 if incomplete(&classic_left, &cf12_left) {
-                    return Err(unsupported("XLS conditional format lacks its rules"));
+                    crate::rejection::skipped(MISSING_RULES);
                 }
                 if u16_at(data, 0)? != 0x087b {
                     return Err(unsupported("invalid XLS CFEx header"));
@@ -205,7 +208,7 @@ pub(super) fn project(
         return Err(unsupported("XLS CFEx lacks its CF12 record"));
     }
     if incomplete(&classic_left, &cf12_left) {
-        return Err(unsupported("XLS conditional format lacks its rules"));
+        crate::rejection::skipped(MISSING_RULES);
     }
     if classics
         .iter()
@@ -238,6 +241,11 @@ fn classic_rules(
     let mut priority = 0;
     for classic in classics {
         for rule in classic.rules.into_iter().flatten() {
+            if !matches!(rule.ct, 1 | 2) {
+                // LibreOffice writes 0 for a rule BIFF8 has no type for.
+                crate::rejection::skipped("invalid XLS conditional formatting rule type");
+                continue;
+            }
             priority += 1;
             let dxf_id = push_dxf(dxfs, rule.dxf)?;
             // icfTemplate names the plain rules after ct: cell value 0,
@@ -491,7 +499,8 @@ fn condition(
             crate::rejection::ignored_value(TEMPLATE);
             expression(cp, rgce1, rgce2, &formula, dxf_id, priority, stop_if_true)
         }
-        // CF 2.4.42 ct is 1 or 2; `cf12` projects its other types.
+        // CF 2.4.42 ct is 1 or 2; `cf12` projects its other types and
+        // `classic_rules` leaves an undefined one out.
         _ => Err(unsupported("invalid XLS conditional formatting rule type")),
     }
 }
@@ -1808,6 +1817,24 @@ mod tests {
         ));
     }
 
+    /// LibreOffice writes the CondFmt of a data bar, a colour scale or an icon
+    /// set without a CF, and a CF of type 0 for some other rules.
+    #[test]
+    fn rules_biff8_cannot_hold_leave_the_others() {
+        let formula = [0x1d, 1];
+        let formats = project_records(&[
+            (0x01b0, cond_fmt(1, 1)),
+            (0x01b0, cond_fmt(2, 1)),
+            (0x01b1, cf(0, 0, &[])),
+            (0x01b0, cond_fmt(3, 1)),
+            (0x01b1, cf(2, 0, &formula)),
+            (0x0879, cond_fmt12(2)),
+        ])
+        .unwrap();
+        let rules: Vec<_> = formats.iter().map(|format| format.rules.len()).collect();
+        assert_eq!(rules, [0, 0, 1, 0]);
+    }
+
     #[test]
     fn unprojected_rules_are_rejected() {
         let valid = cf12(6, 4, 0, &[], &icon_set(0, 1));
@@ -1830,10 +1857,9 @@ mod tests {
                 (0x0879, cond_fmt12(1)),
                 (0x087a, cf12(6, 3, 0, &[], &icon_set(0, 1))),
             ],
-            // Missing and orphan rules.
-            vec![(0x0879, cond_fmt12(2)), (0x087a, valid.clone())],
+            // An orphan rule.
             vec![(0x087a, valid.clone())],
-            // A CondFmt without rules; a formula rule without a formula.
+            // A truncated CondFmt; a formula rule without a formula.
             vec![(0x01b0, vec![0; 20])],
             vec![(0x0879, cond_fmt12(1)), (0x087a, cf12(2, 1, 0, &[], &[]))],
         ] {

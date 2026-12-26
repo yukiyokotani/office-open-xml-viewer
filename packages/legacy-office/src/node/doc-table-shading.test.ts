@@ -35,8 +35,9 @@ it.each([
   expect(table.rows.map(row => row.cells.map(c => c.background))).toEqual([[background, null]]);
 });
 
-it('direct rejects a cell shading pattern without an ST_Shd counterpart', async () => {
-  await expect(load(tableFixture(0xd612, concat(new Uint8Array([10]), modern(0x23))))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'doc', reason: 'source-subset' } });
+it('leaves out a cell shading pattern without an ST_Shd counterpart', async () => {
+  const table = await tableOf(tableFixture(0xd612, concat(new Uint8Array([10]), modern(0x23))));
+  expect(table.rows.map(row => row.cells.map(c => c.background))).toEqual([[null, null]]);
 });
 
 it('shades no cell for table-wide shading', async () => {
