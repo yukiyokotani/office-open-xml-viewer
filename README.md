@@ -232,6 +232,11 @@ const canvas = await session.renderPage(0, { width: 800 });
 await session.close();
 ```
 
+In TypeScript, such a factory type-checks with `@napi-rs/canvas` 1.2 and `skia-canvas`
+2.0 and 3.0. `skia-canvas` 4.0, which a plain `npm install` gives, also works, but its
+context type differs: write `const factory = { … } as NodeCanvasFactory;`, with the type
+from `@silurus/ooxml/node`.
+
 Without `math`, equations are not drawn and the engine is not loaded, as in the browser.
 With `math` but without a global `Path2D`, nothing fails: the place of an equation stays
 blank on a DOCX page, and a PPTX slide shows the authored preview of the equation or a
@@ -642,6 +647,10 @@ document.destroy(); // release it yourself when every pane is gone
 
 `PptxViewer` and `PptxScrollViewer` use `fromPresentation(...)`; `XlsxViewer`
 and `XlsxSheetViewer` use `fromWorkbook(...)`.
+
+Every open OOXML, ODF or legacy document holds its own WASM memory until
+`destroy()`; the browser limits how many a page can hold (about 124 in
+Chrome 159).
 
 An engine load can be cancelled with `signal` (`LoadSignalOptions`), accepted
 by `DocxDocument.load`, `PptxPresentation.load` and `XlsxWorkbook.load` only.

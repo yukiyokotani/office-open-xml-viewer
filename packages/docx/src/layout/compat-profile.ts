@@ -146,15 +146,14 @@ export interface DocxCompatProfile {
   readonly pageAnchoredTableCut: 'none' | 'margin' | 'page';
   /** Whether the text of a rotated table cell can make its row taller and
    * its AutoFit column wider. In Word it cannot (compatibility modes 14 and
-   * 15 measured); mode 11, which the DOC reader uses, is unmeasured, and the
+   * 15 measured); mode 11 is unmeasured, and the
    * producer setting `__plainTableRowPagination` fits the row to the text.
    * @compatRule word-rotated-cell-auto-row-height
    * @compatRule word-rotated-cell-auto-fit-width */
   readonly rotatedTextSizesTable: boolean;
   /** The minimum of an atLeast row (§17.4.80) lies inside its cell margins.
    * A model under the producer setting `__plainTableRowPagination` gives the
-   * whole height of the row (OpenDocument style:min-row-height, as
-   * LibreOffice takes it).
+   * whole height of the row.
    * @compatRule word-at-least-row-height-cell-margins */
   readonly rowMinimumInsideCellMargins: boolean;
   /** Word's page ends beside footnotes: widow control in the paragraphs of a
@@ -232,6 +231,12 @@ export interface DocxCompatProfile {
    * @compatRule word-autofit-content-resolution
    */
   readonly tableMode15Geometry: boolean;
+  /** A positioned table stands with the content of its first cell at its
+   * position: before compatibility mode 15 and without a mode. Under the
+   * producer setting `__plainTableRowPagination` its edge does.
+   * @compatRule word-positioned-table-margin-hang
+   * @compatRule libreoffice-breaking-frame */
+  readonly positionedTableMarginHang: boolean;
   /**
    * Compatibility mode omitted, 14 or 15.
    * @compatRule word-autofit-leading-indent-band
@@ -336,8 +341,8 @@ export interface DocxCompatProfile {
    */
   readonly justifiesWordSpacesOnly: boolean;
   /**
-   * Off for a producer setting `__plainTableRowPagination` (the OpenDocument
-   * reader), whose text keeps its breaks between Hangul syllables.
+   * Off for the producer setting `__plainTableRowPagination`, whose text keeps
+   * its breaks between Hangul syllables.
    * @compatRule word-korean-word-breaks
    */
   readonly keepsKoreanWords: boolean;
@@ -440,9 +445,8 @@ export interface DocxCompatProfile {
    * Dashes a line may break after inside a word: every one, U+2013 alone
    * (compatibility mode 14 with a compressing characterSpacingControl) or none
    * (an omitted or other mode below 15 with it). A model under the producer
-   * setting `__plainTableRowPagination` (the OpenDocument reader) keeps the
-   * breaks of UAX #14 around U+2014, before it too, and none between two
-   * dashes it holds together (LibreOffice 24.2 PDF exports).
+   * setting `__plainTableRowPagination` keeps the breaks of UAX #14 around
+   * U+2014, before it too, and none between two dashes it holds together.
    * @compatRule word-dash-line-breaks
    */
   readonly dashLineBreaks: DashLineBreaks;
@@ -525,8 +529,8 @@ export interface DocxCompatProfile {
    * none: compatibility mode omitted, 12, 14 or 15 (mode 11 is unmeasured).
    * @compatRule word-section-mark-page-break */
   readonly loneSectionMarkCollapses: boolean;
-  /** The OpenDocument reader's models only: an empty paragraph that ends a
-   * section keeps its line, as in LibreOffice. In Word documents it is the
+  /** Under a producer setting only, never for a DOCX file: an empty paragraph
+   * that ends a section keeps its line. In Word documents it is the
    * section mark, which takes none before a continuous section.
    * @compatRule word-continuous-section-mark-spacing */
   readonly sectionEndKeepsEmptyParagraph: boolean;
@@ -613,6 +617,7 @@ export function buildDocxCompatProfile(
     tableOriginMeasuredMode: measuredMode,
     tableOriginPlacementMode: omitted || measuredMode,
     tableMode15Geometry: mode15,
+    positionedTableMarginHang: !mode15 && settings?.__plainTableRowPagination !== true,
     autofitLeadingIndentBandMode: omitted || mode14 || mode15,
     autofitOuterMarginsHangOutsideBand: omitted || mode14,
     textMarkerKeepsBodyDescent: omitted || measuredMode,

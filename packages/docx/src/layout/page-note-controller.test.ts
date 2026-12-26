@@ -14,7 +14,7 @@ describe('PageNoteController', () => {
     replays(() => controller.discover(['n'], false));
     // The trial at full capacity holds the reference; the balanced layout of
     // the page does not reach it.
-    replays(() => controller.committed(['n']));
+    replays(() => controller.committed(['n'], 90));
     let failure: unknown;
     for (let step = 0; step < 200 && !failure; step += 1) {
       controller.resetActual();
@@ -28,13 +28,13 @@ describe('PageNoteController', () => {
     const controller = new PageNoteController([], 100, (_sources, _capacityPt, balanced) => area(balanced ? 8 : 10), true);
     const replays = (step: () => void) => expect(step).toThrow(PageNoteReplay);
     replays(() => controller.discover(['n'], false));
-    replays(() => controller.committed(['n']));
+    replays(() => controller.committed(['n'], 90));
     expect(controller.area.heightPt).toBe(8);
     controller.resetActual();
     replays(() => controller.beforePageClose());
     expect(controller.area.heightPt).toBe(10);
     controller.resetActual();
-    controller.committed(['n']);
+    controller.committed(['n'], 90);
     controller.beforePageClose();
   });
 });

@@ -431,6 +431,20 @@ describe('canonical physical-page numbering', () => {
     expect(layout.pages.map((page) => page.pageNumber.displayNumber)).toEqual([1, 2]);
   });
 
+  it.each([['page', 'authored', 51], ['pageBreakBefore', undefined, 50]] as const)(
+    'anchors a continuous restart to the page a leading %s break stands on: %s, %i', (kind, origin, second) => {
+      const incoming = owner('section:incoming', {
+        startType: 'continuous', pageNumbering: { start: 50, format: null },
+      });
+      const layout = paginate(owner('section:outgoing'), [
+        bodyBlock(0),
+        { kind: 'begin-section', source: bodySource(10), section: incoming },
+        { kind: 'authored-break', source: bodySource(1), break: kind, ...(origin ? { origin } : {}) },
+        bodyBlock(2),
+      ], new Map([[0, 20], [2, 20]]));
+      expect(layout.pages.map((page) => page.pageNumber.displayNumber)).toEqual([1, second]);
+    });
+
   it('does not consume a continuous restart on an empty shared region before pageBreakBefore', () => {
     const outgoing = owner('section:outgoing');
     const incoming = owner('section:incoming', {

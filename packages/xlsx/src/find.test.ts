@@ -256,6 +256,31 @@ describe('the cost of a search', () => {
     expect([asked, read]).toEqual([1, 2]);
   });
 
+  it('looks up the number format of each cell without reading the others', () => {
+    // One format per cell: a search of the format list per cell reads
+    // cells × formats / 2 ids.
+    const count = 500;
+    let reads = 0;
+    const styles: Styles = {
+      fonts: [], fills: [], borders: [], dxfs: [],
+      cellXfs: Array.from({ length: count }, (_, i) => (
+        { fontId: 0, fillId: 0, borderId: 0, numFmtId: 164 + i, alignH: null, alignV: null, wrapText: false }
+      )),
+      numFmts: Array.from({ length: count }, (_, i) => ({
+        get numFmtId() { reads++; return 164 + i; },
+        formatCode: `0"u${i}"`,
+      })),
+    };
+    const hook = XlsxWorkbook.prototype[xlsxCellDisplayTexts] as
+      (this: unknown, ws: Worksheet) => (cell: Worksheet['rows'][number]['cells'][number]) => CellDisplayTexts;
+    const display = hook.call({ parsedWorkbook: { styles }, regionalFormat: 'en-US' }, {} as Worksheet);
+    const texts = Array.from({ length: count }, (_, i) => (
+      display({ row: i + 1, col: 1, styleIndex: i, value: { type: 'number', number: i } } as never).text
+    ));
+    expect([texts[0], texts[count - 1]]).toEqual(['0u0', '499u499']);
+    expect(reads).toBeLessThan(10 * count);
+  });
+
   it('reads every form of a large sheet in bounded time', () => {
     // 150 000 numbers under a text format, as a search without a match reads
     // them: every form of every cell. Producing each form from a fresh pass

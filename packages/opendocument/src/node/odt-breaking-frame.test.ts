@@ -24,8 +24,8 @@ function measureContext(): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D;
 }
 
-const row = (text: string, style = 'R') => (
-  `<table:table-row table:style-name="${style}"><table:table-cell office:value-type="string"><text:p text:style-name="L">${text}</text:p></table:table-cell></table:table-row>`
+const row = (text: string, style = 'R', cell = '') => (
+  `<table:table-row table:style-name="${style}"><table:table-cell table:style-name="${cell}" office:value-type="string"><text:p text:style-name="L">${text}</text:p></table:table-cell></table:table-row>`
 );
 const table = (rows: string) => `<table:table><table:table-column/>${rows}</table:table>`;
 
@@ -33,13 +33,13 @@ const LOEXT = 'urn:org:documentfoundation:names:experimental:office:xmlns:loext:
 
 /** The texts of a frame (each "r<n>") on each page, and the tops of its parts.
  * The page is 842pt high with margins of 56.7pt. */
-async function pagesOf(content: string, y: string, verticalRel: string, { other = '', before = 'before', tabOverMargin }: { other?: string; before?: string | null; tabOverMargin?: boolean } = {}) {
+async function pagesOf(content: string, y: string, verticalRel: string, { other = '', before = 'before', tabOverMargin, position = 'from-left', frame = 'fo:border="none" fo:padding="0pt"' }: { other?: string; before?: string | null; tabOverMargin?: boolean; position?: string; frame?: string } = {}) {
   const model = await materializeDocxDocument(buildOdtFixture({
     ...(tabOverMargin === undefined ? {} : {
       extraFiles: [['settings.xml', `<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" office:version="1.3"><office:settings><config:config-item-set config:name="ooo:configuration-settings"><config:config-item config:name="TabOverMargin" config:type="boolean">${tabOverMargin}</config:config-item></config:config-item-set></office:settings></office:document-settings>`] as const],
     }),
     styles: '<style:style style:name="P" style:family="paragraph" style:parent-style-name="L"><style:paragraph-properties fo:break-before="page"/></style:style><style:style style:name="L" style:family="paragraph"><style:paragraph-properties fo:line-height="10pt" fo:margin-top="0pt" fo:margin-bottom="0pt"/></style:style>',
-    automaticStyles: `<style:style style:name="R" style:family="table-row"><style:table-row-properties style:min-row-height="20pt"/></style:style><style:style style:name="X" style:family="table-row"><style:table-row-properties style:row-height="300pt"/></style:style><style:style style:name="F" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="from-left" style:horizontal-rel="page" style:vertical-pos="from-top" style:vertical-rel="${verticalRel}" fo:border="none" fo:padding="0pt" loext:allow-overlap="${other ? 'false' : 'true'}" xmlns:loext="${LOEXT}"/></style:style>`,
+    automaticStyles: `<style:style style:name="W" style:family="table"><style:table-properties style:width="200pt" table:align="left" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"/></style:style><style:style style:name="WC" style:family="table-column"><style:table-column-properties style:column-width="200pt"/></style:style><style:style style:name="M" style:family="table-cell"><style:table-cell-properties fo:padding="6pt" fo:border="none"/></style:style><style:style style:name="R" style:family="table-row"><style:table-row-properties style:min-row-height="20pt"/></style:style><style:style style:name="X" style:family="table-row"><style:table-row-properties style:row-height="300pt"/></style:style><style:style style:name="F" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="${position}" style:horizontal-rel="page" style:vertical-pos="from-top" style:vertical-rel="${verticalRel}" ${frame} loext:allow-overlap="${other ? 'false' : 'true'}" xmlns:loext="${LOEXT}"/></style:style>`,
     body: `${before === null ? '' : `<text:p text:style-name="L">${other}${before}</text:p>`}<text:p text:style-name="${before === null ? 'P' : 'L'}"><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:loext="${LOEXT}" draw:style-name="F" text:anchor-type="paragraph" svg:x="100pt" svg:y="${y}" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>${content}</draw:text-box></draw:frame>anchor</text:p>`,
   }), { odt: testOdtSource() }) as unknown as DocxDocumentModel;
   const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
@@ -48,6 +48,7 @@ async function pagesOf(content: string, y: string, verticalRel: string, { other 
     return {
       texts: [...JSON.stringify(tables).matchAll(/"text":"(r\d+)"/g)].map((match) => match[1]!)
         .filter((text, index, all) => all.indexOf(text) === index),
+      lefts: tables.map((node) => Math.round(node.flowBounds.xPt)),
       tops: tables.map((node) => Math.round(node.flowBounds.yPt)),
     };
   });
@@ -118,5 +119,15 @@ describe('a text frame that may break between pages', () => {
     expect(pages[0]!.tops).toEqual([577]);
     expect(pages[1]!.texts.length).toBeGreaterThan(0);
     expect(pages.flatMap((page) => page.texts)).toEqual(names(0, 20));
+  });
+
+  // The page is 595pt wide, the frame 200pt.
+  it.each([['from-left', 100], ['left', 0], ['center', 198], ['right', 395]])('has its edge at the place of the frame (%s)', async (position, left) => {
+    // Cells with a margin of their own, in a frame with none and in one with a border and padding.
+    const wide = '<table:table table:style-name="W"><table:table-column table:style-name="WC"/>' + row('r0', 'R', 'M') + '</table:table>';
+    for (const frame of ['fo:border="none" fo:padding="0pt"', 'fo:border="1pt solid #000000" fo:padding="8pt"']) {
+      const [page] = await pagesOf(wide, '200pt', 'page', { position, frame });
+      expect(page!.lefts).toEqual([left]);
+    }
   });
 });

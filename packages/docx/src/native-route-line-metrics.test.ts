@@ -328,6 +328,24 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
       ?.lineHeightRatio).toBe(1.8824);
   });
 
+  it('keeps the line of slices of one web font that overlap on Latin text', () => {
+    // Only the slice whose cmap has East Asian characters names an East Asian
+    // line; it equals the ordinary line of both.
+    const slice = { family: 'Served Face', sourceIdentity: 'font-source:served face', weight: 400, style: 'normal' as const,
+      farEastCodePage: true, lineHeightRatio: 1.8824, designAscentRatio: 1.3772, designDescentRatio: 0.5052, lineGapRatio: 0 };
+    const kana = { ...slice, eastAsianLineHeightRatio: 1.8824, unicodeRanges: [[0x31, 0x7a], [0x3041, 0x3093]] };
+    const latin = { ...slice, unicodeRanges: [[0x20, 0x7e]] };
+    const select = (...metrics: object[]) => selectResourceMetric(
+      indexedFontMetrics(Object.fromEntries(metrics.entries()) as unknown as Record<string, ResolvedFontMetric>),
+      createFontResolver([{ requestedFamily: 'Served Face', resolvedFamily: 'Served Face', source: 'source',
+        resourceIdentity: 'font-source:served face', weight: 400, style: 'normal' }]).resolve({ requestedFamily: 'Served Face' }),
+      'x', false);
+    expect(select(kana, latin)?.lineHeightRatio).toBe(1.8824);
+    expect(select(latin, kana)?.lineHeightRatio).toBe(1.8824);
+    // Files whose East Asian lines do differ still lend none.
+    expect(select(latin, { ...kana, eastAsianLineHeightRatio: 1.5 })).toBeUndefined();
+  });
+
   it('applies the multiplier of a code-page record only to the native family that actually paints', () => {
     const request = { requestedFamily: 'Missing Face' };
     const list = createFontResolver([]).resolve(request).route.familyList;

@@ -685,7 +685,7 @@ impl Properties {
                 // Bullet Pictures document; 2.9.176 PbiGrfOperand fPicBullet
                 // enables it. Both are retained as typed facts. A clear
                 // fPicBullet leaves the text bullet in place; an enabled one
-                // is displayed or refused by its consumer (see
+                // is displayed or left out by its consumer (see
                 // `picture_bullet`).
                 return Ok(self
                     .picture_bullet

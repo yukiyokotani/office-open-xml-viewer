@@ -1923,6 +1923,10 @@ fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> 
             .children()
             .filter(properties)
             .find_map(|rpr| child(rpr, "solidFill").and_then(|sf| parse_color_node(sf, theme))),
+        spacing: node
+            .children()
+            .filter(properties)
+            .find_map(|rpr| attr(&rpr, "spc").and_then(|v| text_point_to_pt(&v))),
         bold: toggle("b"),
         italic: toggle("i"),
     }
@@ -1944,11 +1948,7 @@ fn math_run(
         ..Default::default()
     };
     let read = |node: roxmltree::Node<'_, '_>| math_look(node, theme);
-    let math = parse_styled_omath(
-        om,
-        settings,
-        &ooxml_common::math::one_object_size(om, &read),
-    );
+    let math = parse_styled_omath(om, settings, &ooxml_common::math::drawing_look(om, &read));
     (!math.nodes.is_empty()).then_some(TextRun::Math {
         fallback_text: None,
         nodes: math.nodes,

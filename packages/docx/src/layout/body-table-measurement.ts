@@ -802,7 +802,7 @@ function uprightBlockTooWide(request: BodyTableRequest, boxBlockExtentPt: number
 const uprightTableFootnoteIdsByAcquisition = new WeakMap<RetainedTableAcquisition, readonly string[]>();
 function uprightTableFootnoteIds(retained: RetainedTableAcquisition): readonly string[] {
   let ids = uprightTableFootnoteIdsByAcquisition.get(retained);
-  if (!ids) uprightTableFootnoteIdsByAcquisition.set(retained, ids = footnoteIdsInRetainedSlice(retained.layout, true));
+  if (!ids) uprightTableFootnoteIdsByAcquisition.set(retained, ids = footnoteIdsInRetainedSlice(retained.layout));
   return ids;
 }
 
@@ -1173,7 +1173,7 @@ function planUprightRun(
         Object.freeze({ xPt: 0, yPt: 0 }), context.state, startTableFragmentCursor(),
         bandEndPt - inlineEndPt, bandEndPt - request.location.cursorPt.xPt,
       ).fragment;
-      if (kept) for (const id of footnoteIdsInRetainedSlice(kept, true)) footnoteReferenceIds.push(id);
+      if (kept) for (const id of footnoteIdsInRetainedSlice(kept)) footnoteReferenceIds.push(id);
     }
     return Object.freeze({
       kind: 'placed' as const, slots, box, lastSourceIndex: members[at + wholeCount - 1]!.lastSourceIndex,

@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
+  applyGlow,
+  applyInnerShadow,
   applyOuterShadow,
   applySoftEdge,
   applyReflection,
@@ -45,11 +47,14 @@ class RecordingCtx {
   rotate(angle: number) { this.ops.push({ op: 'rotate', args: [angle] }); }
   transform(...a: number[]) { this.ops.push({ op: 'transform', args: a }); }
   setTransform(...a: number[]) { this.ops.push({ op: 'setTransform', args: a }); }
+  clearRect(...a: number[]) { this.ops.push({ op: 'clearRect', args: a }); }
   fillRect(...a: number[]) { this.ops.push({ op: 'fillRect', args: a }); }
   fill(...a: unknown[]) { this.ops.push({ op: 'fill', args: a }); }
   clip(...a: unknown[]) { this.ops.push({ op: 'clip', args: a }); }
   beginPath() { this.ops.push({ op: 'beginPath' }); }
   rect(...a: number[]) { this.ops.push({ op: 'rect', args: a }); }
+  getImageData(_x: number, _y: number, w: number, h: number) { return { data: new Uint8ClampedArray(w * h * 4) }; }
+  putImageData() {}
   drawImage(...a: unknown[]) { this.ops.push({ op: 'drawImage', args: a }); }
   createLinearGradient() {
     this.ops.push({ op: 'createLinearGradient' });
@@ -89,9 +94,9 @@ describe('raster effect coverage allocation', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
   it.each([
-    { width: 4096, height: 4096, bbox: { x: 10, y: 10, w: 4076, h: 4076 } },
-    { width: 32767, height: 1, bbox: { x: 10, y: 0, w: 32747, h: 1 } },
-  ])('keeps coverage available at the supported $width × $height boundary', ({ width, height, bbox }) => {
+    { width: 4096, height: 4096, bbox: { x: 10, y: 10, w: 4076, h: 4076 }, rows: 0 },
+    { width: 32767, height: 1, bbox: { x: 10, y: 0, w: 32747, h: 1 }, rows: 10 }, // the outline outside the canvas
+  ])('keeps coverage available at the supported $width × $height boundary', ({ width, height, bbox, rows }) => {
     const allocations: number[][] = [];
     vi.stubGlobal('OffscreenCanvas', class {
       constructor(w: number, h: number) { allocations.push([w, h]); }
@@ -113,10 +118,10 @@ describe('raster effect coverage allocation', () => {
     const coverage = createRasterCoveragePaint(() => {}, bounds);
 
     expect(coverage).toBeTypeOf('function');
-    expect(allocations).toEqual([[width, height]]);
+    expect(allocations).toEqual([[width, height + 2 * rows]]);
     const live = new RecordingCtx();
     coverage?.(live as never);
-    expect(live.ops.find(op => op.op === 'drawImage')?.args?.slice(1)).toEqual([0, 0]);
+    expect(live.ops.find(op => op.op === 'drawImage')?.args?.slice(1)).toEqual([0, 0 - rows]);
   });
 
   it('rejects an oversized source before allocation and warns once about omitted effects', () => {
@@ -206,10 +211,11 @@ describe('applyOuterShadow (ECMA-376 §20.1.8.45)', () => {
       op: 'setTransform',
       args: [1, 0, 0, 1, 0, 0],
     });
-    expect(live.usedBlurFilters).toEqual(['blur(4px)']);
+    // 38,100 EMU is 4 px; the falloff ends there, three deviations out.
+    expect(live.usedBlurFilters).toEqual([`blur(${4 / 3}px)`]);
     const finalBlit = live.ops.filter(o => o.op === 'drawImage');
     expect(finalBlit).toHaveLength(1);
-    expect(finalBlit[0].args?.slice(1)).toEqual([84, 34]);
+    expect(finalBlit[0].args?.slice(1)).toEqual([92, 42]);
     expect(live.ops.filter(o => o.op === 'translate')[0].args?.[1]).toBeCloseTo(2, 6);
   });
 
@@ -293,64 +299,107 @@ describe('applySoftEdge (ECMA-376 §20.1.8.53)', () => {
     expect(live.ops.some(o => o.op === 'drawImage')).toBe(false);
   });
 
-  it('builds an edge-clamp colour layer, replaces alpha with a blurred silhouette, then blits once', () => {
+  it('paints the body once and takes the blurred outside of its mask out of it', () => {
     const live = new RecordingCtx();
     const paint = vi.fn((c: unknown) => { (c as RecordingCtx).ops.push({ op: 'paintShape' }); });
     const mask = vi.fn((c: unknown) => { (c as RecordingCtx).ops.push({ op: 'paintMask' }); });
-    const se: SoftEdge = { radius: 28575 }; // 3 px (radius/3 = 1px blur)
+    const se: SoftEdge = { radius: 28575 }; // 3 px
     applySoftEdge(live as never, paint as never, BBOX, se, SCALE, DEVICE_W, DEVICE_H, mask as never);
 
-    // THREE aux canvases: the sharp image, the silhouette mask, and the compose
-    // layer. PowerPoint's soft edge feathers symmetrically (outward + inward), so
-    // we cannot just mask the hard-clipped image (that feathers inward only and
-    // leaves a hard outer step). Build an opaque colour layer that extends past
-    // the geometry, then replace its alpha with the blurred silhouette.
-    expect(fake.auxCtxs).toHaveLength(3);
-    const [imageAux, maskAux, composeAux] = fake.auxCtxs;
+    expect(paint).toHaveBeenCalledTimes(1);
+    expect(mask).toHaveBeenCalledTimes(1);
+    const [body, coverage, blurred] = fake.auxCtxs;
+    expect(coverage.ops.some(o => o.op === 'paintMask')).toBe(true);
+    expect(body.usedCompositeOps).toEqual(['destination-out']);
+    expect(blurred.usedBlurFilters).toEqual(['blur(1px)']);
+    // The crop is the bbox and ceil(radius) + 2 px on every side.
+    const blits = live.ops.filter(o => o.op === 'drawImage');
+    expect(blits.map(o => o.args?.slice(1))).toEqual([[BBOX.x - 5, BBOX.y - 5]]);
+  });
+});
 
-    // Sharp image: one full-shape paint. Mask layer: one silhouette paint.
-    expect(imageAux.ops.filter(o => o.op === 'paintShape')).toHaveLength(1);
-    expect(maskAux.ops.filter(o => o.op === 'paintMask')).toHaveLength(1);
-    expect(maskAux.ops.some(o => o.op === 'paintShape')).toBe(false);
+describe('blur on a context without filter (WebKit)', () => {
+  /** Records the shadow state, transform and composite operation of each blit. */
+  class NoFilterCtx {
+    draws: Array<{ source: unknown; x: number; op: string; blur: number; color: string; paintedX: number }> = [];
+    source: unknown;
+    fillStyle: unknown = '#000';
+    globalCompositeOperation = 'source-over';
+    shadowBlur = 0; shadowColor = 'transparent'; shadowOffsetX = 0; shadowOffsetY = 0;
+    tx = 0;
+    #saved: Array<Partial<NoFilterCtx>> = [];
+    save() {
+      const { shadowBlur, shadowColor, shadowOffsetX, shadowOffsetY, tx, globalCompositeOperation } = this;
+      this.#saved.push({ shadowBlur, shadowColor, shadowOffsetX, shadowOffsetY, tx, globalCompositeOperation });
+    }
+    restore() { Object.assign(this, this.#saved.pop()); }
+    translate(x: number) { this.tx += x; }
+    rotate() {} transform() {} fillRect() {} putImageData() {}
+    canvas = { width: 1, height: 1 };
+    getImageData(_x: number, _y: number, w: number, h: number) { return { data: new Uint8ClampedArray(w * h * 4) }; }
+    setTransform() { this.tx = 0; }
+    drawImage(source: unknown, x: number) {
+      this.draws.push({
+        source, x: x + this.tx, op: this.globalCompositeOperation,
+        blur: this.shadowBlur, color: this.shadowColor, paintedX: x + this.tx + this.shadowOffsetX,
+      });
+    }
+  }
+  let canvases: Array<{ ctx: NoFilterCtx }>;
+  beforeEach(() => {
+    canvases = [];
+    vi.stubGlobal('OffscreenCanvas', class {
+      ctx = new NoFilterCtx();
+      constructor() { canvases.push(this); }
+      getContext() { return this.ctx; }
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
 
-    // Compose layer: the edge-clamp STRETCH is a 9-arg drawImage (src bbox →
-    // dst bbox expanded by radius on every side), followed by the sharp image
-    // drawn 1:1 (3-arg) to keep the interior crisp.
-    const composeDraws = composeAux.ops.filter(o => o.op === 'drawImage');
-    expect(composeDraws.length).toBeGreaterThanOrEqual(3); // 2 colour-layer draws + mask draw
-    const stretch = composeDraws[0];
-    expect(stretch.args).toHaveLength(9);
-    // The aux canvases are cropped to bbox+margin (perf: A4), so coordinates are
-    // in the CROPPED canvas's LOCAL space. radius=3px → margin=ceil(3)+2=5, so
-    // crop origin = (bbox.x−5, bbox.y−5) = (95, 45); bbox in local space is
-    // (bx,by)=(5,5). The stretch dst is the local bbox grown by `radius` on all
-    // sides = (bx−3, by−3, w+6, h+6) = (2, 2, 206, 86).
-    const CROP_MARGIN = 5;            // ceil(radius)+2 = ceil(3)+2
-    // When the crop is unclamped, crop.x = bbox.x − margin, so bbox in local
-    // space sits exactly `margin` in from the crop edge: bx = by = CROP_MARGIN.
-    const bx = CROP_MARGIN;
-    const by = CROP_MARGIN;
-    expect(stretch.args?.[5]).toBeCloseTo(bx - 3, 6);       // dx (local)
-    expect(stretch.args?.[6]).toBeCloseTo(by - 3, 6);       // dy (local)
-    expect(stretch.args?.[7]).toBeCloseTo(BBOX.w + 6, 6);   // dWidth (unchanged)
-    expect(stretch.args?.[8]).toBeCloseTo(BBOX.h + 6, 6);   // dHeight (unchanged)
-    const sharp = composeDraws[1];
-    expect(sharp.args).toHaveLength(3);
-    // The final live blit is at the crop origin (95, 45), not (0, 0).
-    const liveBlit = live.ops.find(o => o.op === 'drawImage');
-    expect(liveBlit?.args?.[1]).toBeCloseTo(BBOX.x - CROP_MARGIN, 6);
-    expect(liveBlit?.args?.[2]).toBeCloseTo(BBOX.y - CROP_MARGIN, 6);
+  // Canvas defines a shadow's Gaussian deviation as shadowBlur / 2.
+  const shadow: Shadow = { color: '102030', alpha: 0.38, blur: 114_300, dist: 19_050, dir: 0 };
 
-    // Then the alpha is replaced by the blurred silhouette: a destination-in
-    // pass and a blur(...) filter were used on the compose layer.
-    expect(composeAux.usedCompositeOps).toContain('destination-in');
-    expect(composeAux.usedBlurFilters.length).toBeGreaterThan(0);
-    // Soft-edge `rad` spans ~3σ, so the blur std-dev is radius/3 = 1px.
-    expect(composeAux.usedBlurFilters[0]).toBe('blur(1px)');
+  it('casts the outer shadow alone, blurred and at its own place', () => {
+    const live = new NoFilterCtx();
+    expect(applyOuterShadow(live as never, () => {}, BBOX, shadow, SCALE, DEVICE_W, DEVICE_H)).toBe(true);
+    expect(live.draws).toHaveLength(1);
+    const [draw] = live.draws;
+    expect(draw.blur).toBe(8);
+    // The silhouette already carries the shadow's alpha.
+    expect(draw.color).toBe('rgba(16,32,48,1)');
+    expect(draw.x + DEVICE_W).toBeLessThan(0);
+    expect(draw.paintedX).toBeCloseTo(84 + 2, 6);
+    expect(live.shadowBlur).toBe(0);
+  });
 
-    // The compose layer is blitted onto live exactly once; the image/mask auxes
-    // are not blitted directly.
-    expect(live.ops.filter(o => o.op === 'drawImage')).toHaveLength(1);
+  it('places a scaled shadow before it blurs it', () => {
+    const live = Object.assign(new NoFilterCtx(), {
+      getTransform: () => ({ a: 1, b: 0, c: 0, d: 0.25, e: 2, f: 97.5 }),
+    });
+    applyOuterShadow(live as never, () => {}, BBOX, { ...shadow, sy: 0.25 }, SCALE, DEVICE_W, DEVICE_H);
+    const [silhouette, placed] = canvases;
+    expect(placed.ctx.draws).toMatchObject([{ source: silhouette, blur: 0 }]);
+    expect(live.draws).toMatchObject([{ source: placed, blur: 8 }]);
+    expect(live.draws[0].paintedX).toBeCloseTo(84 + 2, 6);
+  });
+
+  it('carves the inner shadow with the blurred mask and clips it with the sharp one', () => {
+    const live = new NoFilterCtx();
+    applyInnerShadow(live as never, () => {}, BBOX, shadow, SCALE, DEVICE_W, DEVICE_H);
+    const passes = canvases[0].ctx.draws.map(({ op, blur }) => [op, blur]);
+    expect(passes).toEqual([['source-over', 0], ['destination-out', 8], ['destination-in', 0]]);
+  });
+
+  it.each([
+    ['soft edge', () => applySoftEdge(new NoFilterCtx() as never, () => {}, BBOX, { radius: 28_575 }, SCALE, DEVICE_W, DEVICE_H)],
+    ['glow', () => applyGlow(new NoFilterCtx() as never, () => {}, BBOX,
+      { color: '102030', alpha: 0.5, radius: 57_150 }, SCALE, DEVICE_W, DEVICE_H)],
+  ])('blurs the grown coverage of a %s', (_name, apply) => {
+    apply();
+    const [source, result] = canvases.slice(-2);
+    expect(result.ctx.draws).toMatchObject([{ source, blur: 2, paintedX: 0 }]);
+    expect(result.ctx.draws[0].x).toBeLessThan(-DEVICE_W);
+    expect(result.ctx.shadowBlur).toBe(0);
   });
 });
 
