@@ -197,13 +197,17 @@ describe('insets larger than the box', () => {
     expect(at(90, 70) - at(80, 80)).toBeCloseTo(10, 5);
   });
 
-  it('put the lower edge of bottom-anchored text there in a box of no height', () => {
-    const at = (tIns: number, bIns: number, autoFit = 'none') =>
-      paint({ text: 'ab' }, { verticalAnchor: 'b', autoFit, tIns: tIns * PT, bIns: bIns * PT }, {}, 0)[0].y;
-    expect(at(0, 0) - at(10, 10)).toBeCloseTo(0, 5);
-    expect(at(0, 0) - at(4, 30)).toBeCloseTo(13, 5);
-    // A box that takes the height of its text keeps its insets around it.
-    expect(at(0, 0, 'sp') - at(4, 30, 'sp')).toBeCloseTo(30, 5);
+  it.each(['none', 'sp'])('anchor the text there in a box of no height (autofit %s)', (autoFit) => {
+    const at = (verticalAnchor: string, tIns: number, bIns: number) =>
+      paint({ text: 'ab' }, { verticalAnchor, autoFit, tIns: tIns * PT, bIns: bIns * PT }, {}, 0)[0].y;
+    for (const anchor of ['t', 'ctr', 'b']) {
+      expect(at(anchor, 0, 0) - at(anchor, 10, 10)).toBeCloseTo(0, 5);
+      expect(at(anchor, 0, 0) - at(anchor, 4, 30)).toBeCloseTo(13, 5);
+    }
+    // One line hangs from the edge, is centred on it or stands on it.
+    const line = at('t', 0, 0) - at('b', 0, 0);
+    expect(line).toBeGreaterThan(10);
+    expect(at('t', 0, 0) - at('ctr', 0, 0)).toBeCloseTo(line / 2, 5);
   });
 
   it('start the text there for every alignment', () => {
