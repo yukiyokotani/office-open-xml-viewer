@@ -7904,7 +7904,8 @@ function pageOwnedDrawingFlowPositions(layout: DocumentLayout) {
   return positions;
 }
 
-function pageAnchorDestinationPlan(layout: DocumentLayout) {
+/** `regionTables`: tables registered where their section region opens. */
+function pageAnchorDestinationPlan(layout: DocumentLayout, regionTables?: ReadonlySet<string>) {
   const destinations = new Map<string, PageWrapDestination>();
   for (const page of layout.pages) {
     for (const node of page.layers.body) {
@@ -7927,10 +7928,10 @@ function pageAnchorDestinationPlan(layout: DocumentLayout) {
             tableSource: node.source,
             bounds: Object.freeze({ ...node.flowBounds }),
             pageIndex: page.pageIndex,
-            // word-page-anchor-region-registration: as for drawings below. A
-            // table registered in the column that reaches it lets the text it
-            // moved there return to the column before, and the passes alternate.
-            flowDomainId: regionFlowDomainOpening(page, node.flowDomainId),
+            // word-page-anchor-region-registration: only a table that would
+            // otherwise alternate between columns (see the cycle recovery).
+            flowDomainId: regionTables?.has(`table:${sourceKey(node.source)}`)
+              ? regionFlowDomainOpening(page, node.flowDomainId) : node.flowDomainId,
           }));
         continue;
       }
@@ -8788,6 +8789,8 @@ function* paginateBodyWithAnchorConvergenceSteps(
       }),
     });
   }
+  // Tables that this run registers where their section region opens.
+  const regionTables = new Set<string>();
   // The plan the most recent converge step observed; at a fixed point it is
   // the plan its returned pass applied.
   let convergedPlan: ReadonlyMap<string, PageWrapDestination> = new Map();
@@ -8860,7 +8863,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
                   publish ? anchorPassObserver(appliedPlan) : undefined,
                   appliedDeferrals.size > 0 ? appliedDeferrals : null,
                 );
-            const observed = pageAnchorDestinationPlan(pass.layout);
+            const observed = pageAnchorDestinationPlan(pass.layout, regionTables);
             for (const [key, destination] of keptHostAnchorCarries(appliedPlan, pass.layout)) {
               observed.set(key, destination);
             }
@@ -8946,7 +8949,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
         // host-drawing fallback. Only an otherwise-fatal source-order cycle
         // enters recovery, so successful retry paths retain their output.
         leadingSecond = null;
-        if (initialPlan !== null || !publish || !(error instanceof ExactConvergenceError)
+        if ((initialPlan !== null && publish) || !(error instanceof ExactConvergenceError)
           || latest.carry === null) throw error;
         // §17.4.57 defines page-relative geometry but not this solver's cycle
         // recovery. `word-page-table-later-yields`: pin only the last
@@ -8958,6 +8961,27 @@ function* paginateBodyWithAnchorConvergenceSteps(
         const repeated = error.states.at(-1)!;
         const cycle = (error.reason === 'limit' ? error.states : error.states.slice(error.states.indexOf(repeated), -1))
           .map((state) => new Map(JSON.parse(state.split('\u0004')[0]!) as Array<[string, PageWrapDestination]>));
+        // A table that covers the column its text stood in moves the text to
+        // the next column. Registered there it frees the first column again,
+        // and the passes alternate between columns of one page. Such a table
+        // is registered where its region opens instead.
+        if (error.reason === 'cycle') {
+          const columns = new Map<string, Set<string>>();
+          for (const plan of cycle) for (const [key, destination] of plan) {
+            if (destination.kind !== 'floating-table' || regionTables.has(key)) continue;
+            const at = `${key}|${destination.pageIndex}`;
+            columns.set(at, (columns.get(at) ?? new Set()).add(destination.flowDomainId));
+          }
+          const alternating = [...columns].filter(([, domains]) => domains.size > 1);
+          if (alternating.length > 0) {
+            for (const [at] of alternating) regionTables.add(at.slice(0, at.lastIndexOf('|')));
+            remainingPasses -= error.passes;
+            if (remainingPasses < 2) throw new ExactConvergenceError('limit', error.states, anchorPassLimit);
+            restart = latest.carry;
+            continue;
+          }
+        }
+        if (!publish) throw error;
         const changed = new Set<string>();
         const later = new Map<string, number>();
         const earliest = new Map<string, number>();
@@ -9119,7 +9143,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
   const hostPlan = hostAnchorCarryPlan(settled.layout);
   let carried = settled;
   if (hostPlan.size > 0) {
-    const carriedPlan = new Map<string, PageWrapDestination>(pageAnchorDestinationPlan(settled.layout));
+    const carriedPlan = new Map<string, PageWrapDestination>(pageAnchorDestinationPlan(settled.layout, regionTables));
     for (const [key, destination] of hostPlan) carriedPlan.set(key, destination);
     anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + hostPlan.size);
     try {
