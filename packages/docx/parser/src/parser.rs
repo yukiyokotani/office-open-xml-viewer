@@ -17373,7 +17373,7 @@ fn parse_vml_shape(
         .and_then(|node| parse_vml_textpath(node, inherited_text_path_node, text_path_ok));
 
     // §19.1.2.19 style `rotation` — degrees clockwise (default 0).
-    let rotation = vml_css_length_pt(style, "rotation").unwrap_or(0.0);
+    let rotation = vml_css_rotation_deg(style);
 
     // §19.1.2.19 style positioning. `mso-position-horizontal/vertical` give the
     // alignment (absolute|left|center|right|inside|outside); their `-relative`
@@ -18078,6 +18078,19 @@ fn vml_css_length_pt(style: &str, prop: &str) -> Option<f64> {
     vml_css_str(style, prop).and_then(parse_vml_length_pt)
 }
 
+/// The style property `rotation` in degrees clockwise, 0 when absent
+/// (§19.1.2.19). Word writes a turn that is not a whole number of degrees
+/// with the suffix `fd`, in 1/65536 degree.
+fn vml_css_rotation_deg(style: &str) -> f64 {
+    let Some(raw) = vml_css_str(style, "rotation") else {
+        return 0.0;
+    };
+    match raw.strip_suffix("fd") {
+        Some(fixed) => fixed.trim().parse::<f64>().map_or(0.0, |n| n / 65536.0),
+        None => parse_vml_length_pt(raw).unwrap_or(0.0),
+    }
+}
+
 /// Return the last authored declaration for a VML style property. VML uses a
 /// CSS declaration list, and Word follows the CSS cascade for duplicates:
 /// MS-OE376 §2.1.1692(eee) ignores every declaration except the last one.
@@ -18679,27 +18692,86 @@ fn vml_word_anchor_acquisition_in_frames(
 
 /// Resolve a VML color value (ECMA-376 Part 4 §19.1.2 — `fillcolor` /
 /// `strokecolor`, or a CSS color word) to the renderer's 6-hex form WITHOUT a
-/// leading `#`. Accepts `#rrggbb` / `rrggbb` hex and the CSS/VML named colors
-/// (`silver`, `black`, `red`, …) resolved through the shared
-/// `ooxml_common::theme::preset_color` table. `None` for an unrecognized value
-/// (e.g. `windowText`, a palette-relative token we don't model here).
+/// leading `#`. Accepts `#rrggbb` / `rrggbb` hex, the forms Office adds in
+/// MS-OI29500 §2.1.1893 — `#rgb` (d), `rgb(r,g,b)` (b) and the system palette
+/// entries (a) — and the CSS/VML named colors (`silver`, `black`, `red`, …)
+/// resolved through the shared `ooxml_common::theme::preset_color` table.
+/// `None` for an unrecognized value.
 ///
 /// Part 4 §20.1.2.3 ST_ColorType: "An optional index can be stored in square
 /// brackets following the color and a space" (Word writes e.g.
 /// `#4f81bd [3204]`). The index is application palette metadata; the colour
 /// before it is the value.
 fn vml_color_hex6(c: &str) -> Option<String> {
-    let c = match c.trim().split_once(' ') {
-        Some((color, index)) if index.trim().starts_with('[') && index.trim().ends_with(']') => {
-            color
-        }
+    let c = match c.trim().rsplit_once(' ') {
+        Some((color, index)) if index.starts_with('[') && index.ends_with(']') => color,
         _ => c,
     };
-    let s = c.trim().trim_start_matches('#');
-    if s.len() == 6 && s.chars().all(|ch| ch.is_ascii_hexdigit()) {
+    let c = c.trim();
+    let is_hex = |s: &str| s.chars().all(|ch| ch.is_ascii_hexdigit());
+    if let Some(short) = c.strip_prefix('#').filter(|s| s.len() == 3 && is_hex(s)) {
+        return Some(
+            short
+                .chars()
+                .flat_map(|digit| [digit.to_ascii_lowercase(); 2])
+                .collect(),
+        );
+    }
+    let s = c.trim_start_matches('#').trim();
+    if s.len() == 6 && is_hex(s) {
         return Some(s.to_ascii_lowercase());
     }
-    ooxml_common::theme::preset_color(s.trim()).map(|hex| hex.to_ascii_lowercase())
+    let lower = s.to_ascii_lowercase();
+    if let Some(channels) = lower
+        .strip_prefix("rgb(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let channels = channels
+            .split(',')
+            .map(|channel| channel.trim().parse::<u8>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        let [red, green, blue] = channels[..] else {
+            return None;
+        };
+        return Some(format!("{red:02x}{green:02x}{blue:02x}"));
+    }
+    // Colour names are matched without regard to case.
+    vml_system_color(&lower)
+        .map(str::to_string)
+        .or_else(|| ooxml_common::theme::preset_color(s))
+        .or_else(|| ooxml_common::theme::preset_color(&lower))
+        .map(|hex| hex.to_ascii_lowercase())
+}
+
+/// The palette entries of MS-OI29500 §2.1.1893(a), by lower-case name. The
+/// value belongs to the desktop of whoever opens the file; these are the
+/// defaults of Windows 10 and 11.
+fn vml_system_color(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "window" | "highlighttext" | "buttonhighlight" | "threedhighlight" => "ffffff",
+        "windowtext"
+        | "captiontext"
+        | "inactivecaptiontext"
+        | "buttontext"
+        | "infotext"
+        | "menutext"
+        | "background" => "000000",
+        "buttonface" | "threedface" | "menu" => "f0f0f0",
+        "buttonshadow" | "threedshadow" => "a0a0a0",
+        "threedlightshadow" => "e3e3e3",
+        "threeddarkshadow" => "696969",
+        "infobackground" => "ffffe1",
+        "highlight" => "0078d7",
+        "graytext" => "6d6d6d",
+        "activecaption" => "99b4d1",
+        "inactivecaption" => "bfcddb",
+        "activeborder" => "b4b4b4",
+        "inactiveborder" => "f4f7fc",
+        "appworkspace" => "ababab",
+        "scrollbar" => "c8c8c8",
+        "windowframe" => "646464",
+        _ => return None,
+    })
 }
 
 /// Parse a VML `<v:fill opacity>` value (§19.1.2.5). The opacity is a number in
@@ -18870,7 +18942,7 @@ fn vml_image_run(
         src_rect: vml_image_crop(imagedata),
         width_pt,
         height_pt,
-        rotation: vml_css_length_pt(style, "rotation").unwrap_or(0.0),
+        rotation: vml_css_rotation_deg(style),
         flip_h: vml_css_str(style, "flip").is_some_and(|value| value.contains('x')),
         flip_v: vml_css_str(style, "flip").is_some_and(|value| value.contains('y')),
         anchor,
@@ -41228,6 +41300,41 @@ mod vml_pict_tests {
         assert_eq!(shapes.len(), 2);
         assert!(shapes.iter().all(|shape| shape.text_path.is_some()));
         assert!(shapes.iter().all(|shape| shape.inline));
+    }
+
+    #[test]
+    fn rotation_reads_degrees_and_fixed_degrees() {
+        for (style, degrees) in [
+            ("rotation:45", 45.0),
+            ("rotation:-90", -90.0),
+            ("rotation:4751360fd", 72.5),
+            ("rotation:-2949120fd", -45.0),
+            ("rotation:fd", 0.0),
+            ("width:4pt", 0.0),
+        ] {
+            assert_eq!(vml_css_rotation_deg(style), degrees, "{style}");
+        }
+    }
+
+    #[test]
+    fn color_forms_of_office_are_read() {
+        for (value, expected) in [
+            ("#ffc", Some("ffffcc")),
+            ("#F30 [2]", Some("ff3300")),
+            ("#4f81bd [3204]", Some("4f81bd")),
+            ("rgb(95,39,38)", Some("5f2726")),
+            ("rgb(95, 39, 38) [5]", Some("5f2726")),
+            ("rgb(95,39)", None),
+            ("Red", Some("ff0000")),
+            ("black [3213]", Some("000000")),
+            ("darkSeaGreen", Some("8fbc8f")),
+            ("window", Some("ffffff")),
+            ("buttonFace [67]", Some("f0f0f0")),
+            ("infoBackground", Some("ffffe1")),
+            ("#ff", None),
+        ] {
+            assert_eq!(vml_color_hex6(value).as_deref(), expected, "{value}");
+        }
     }
 
     /// Older Word files state no `mso-position-*-relative`; the z-index of such

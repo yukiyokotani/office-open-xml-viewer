@@ -281,7 +281,7 @@ impl Builder {
             }
             return Some(());
         }
-        for a in a.chunks_exact(arity) {
+        for (set, a) in a.chunks_exact(arity).enumerate() {
             let relative = matches!(cmd, "t" | "r" | "v");
             let p = |i: usize| {
                 (
@@ -346,7 +346,10 @@ impl Builder {
                         } else {
                             sweep
                         },
-                        matches!(cmd, "at" | "wa"),
+                        // The implied moveto of `ar`/`wr` belongs to the
+                        // command: Word draws its curved arrows, whose `wr`
+                        // has two sets of parameters, as one closed outline.
+                        set > 0 || matches!(cmd, "at" | "wa"),
                     )?;
                 }
                 "qx" | "qy" => {
@@ -357,7 +360,11 @@ impl Builder {
                         self.line_to(end);
                         continue;
                     }
-                    let center = if cmd == "qx" {
+                    // One command with several points draws a smooth curve, so
+                    // the axis of the first tangent alternates: Word's smiley
+                    // is a circle of one `qx` with four points.
+                    let along_x = (cmd == "qx") == (set % 2 == 0);
+                    let center = if along_x {
                         (self.cp.0, end.1)
                     } else {
                         (end.0, self.cp.1)
@@ -365,7 +372,7 @@ impl Builder {
                     let start = ((self.cp.1 - center.1) / dy.abs())
                         .atan2((self.cp.0 - center.0) / dx.abs())
                         .to_degrees();
-                    let sweep = 90.0 * (dx * dy).signum() * if cmd == "qx" { 1.0 } else { -1.0 };
+                    let sweep = 90.0 * (dx * dy).signum() * if along_x { 1.0 } else { -1.0 };
                     self.arc(center, (dx.abs(), dy.abs()), start, sweep, true)?;
                 }
                 _ => return None,
@@ -1353,6 +1360,53 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    fn arcs(path: &[PathCmd]) -> Vec<(f64, f64)> {
+        path.iter()
+            .filter_map(|command| match command {
+                PathCmd::ArcTo { st_ang, sw_ang, .. } => Some((*st_ang, *sw_ang)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The smiley's circle and the tip of a brace.
+    #[test]
+    fn quadrants_of_one_command_alternate_their_first_tangent() {
+        let g = geometry("m50,qx,50,50,100,100,50,50,xe");
+        assert_eq!(
+            arcs(&g.paths[0]),
+            [(-90.0, -90.0), (180.0, -90.0), (90.0, -90.0), (0.0, -90.0)]
+        );
+        let g = geometry("m50,20qy100,50,50,80e");
+        assert_eq!(arcs(&g.paths[0]), [(180.0, -90.0), (-90.0, -90.0)]);
+    }
+
+    #[test]
+    fn arc_parameter_sets_of_one_command_stay_in_one_subpath() {
+        for command in ["wr", "wa", "ar", "at"] {
+            let sets = "0,0,60,100,0,50,30,0,40,0,100,100,70,0,100,50";
+            let g = geometry(&format!("{command}{sets}xe"));
+            assert_eq!(g.paths.len(), 1);
+            assert!(matches!(
+                g.paths[0][..],
+                [
+                    PathCmd::MoveTo { .. },
+                    PathCmd::ArcTo { .. },
+                    PathCmd::LineTo { .. },
+                    PathCmd::ArcTo { .. },
+                    PathCmd::Close
+                ]
+            ));
+            // A second command decides again whether it starts a subpath.
+            let g = geometry(&format!("{command}{sets}{command}{sets}xe"));
+            let starts = g.paths[0]
+                .iter()
+                .filter(|part| matches!(part, PathCmd::MoveTo { .. }))
+                .count();
+            assert_eq!(starts, if command.ends_with('r') { 2 } else { 1 });
+        }
     }
 
     #[test]
