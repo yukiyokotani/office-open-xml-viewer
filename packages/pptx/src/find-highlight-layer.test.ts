@@ -67,6 +67,19 @@ const W = 7;
 const measureForFont = () => (s: string) => s.length * W;
 
 describe('buildPptxHighlightLayer', () => {
+  it('gives a match in a frame without height the height of its line, unclipped', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    // Two lines hanging from a rule: the second begins below the first.
+    const runs = [0, 12].map((inShapeY) => run({ inShapeY, shapeY: 200, shapeH: 0 }));
+    buildPptxHighlightLayer(layer as unknown as HTMLDivElement, runs,
+      runs.map((_, runIndex) => ({ slices: [{ runIndex, start: 0, end: 1 }], active: false })) as PptxHighlightMatch[],
+      400, 400, () => (text) => text.length * 10);
+    const [frame] = layer.children;
+    expect(frame.style).toMatchObject({ top: '48.5%', height: '3%', overflow: 'visible' });
+    expect(frame.children.map((box) => [box.style.top, box.style.height])).toEqual([['50%', '100%'], ['150%', '100%']]);
+  });
+
   it('places a box inside the shape div at inShapeX + slice extent', () => {
     vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
     const layer = makeEl('div');

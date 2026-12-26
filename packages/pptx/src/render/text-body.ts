@@ -741,11 +741,10 @@ export function renderTextBody(
   let tPad = emuToPx(body.tIns, scale);
   let bPad = emuToPx(body.bIns, scale);
   // Insets that together exceed the box (drawingMlTextRect), a box of no
-  // height included, unless its spAutoFit gives it the height of the content
-  // (below). Table cells are not measured.
+  // height included. Table cells are not measured.
   if (!tableCell && !measureOnly) {
     if (lPad + rPad > bw) { lPad = textRect.left; rPad = bw - lPad; }
-    if ((bh > 0 || body.autoFit !== 'sp') && tPad + bPad > bh) { tPad = textRect.top; bPad = bh - tPad; }
+    if (tPad + bPad > bh) { tPad = textRect.top; bPad = bh - tPad; }
   }
   // ECMA-376 §20.1.10.5 spAutoFit: "the shape's height and width should resize
   // to accommodate the text". The bbox is no longer a wrap boundary in that
@@ -1333,25 +1332,13 @@ export function renderTextBody(
       : requiredHeight) + bPad;
   }
 
-  // ── anchor="b" with bh=0: auto-height growing upward from by ────────────
-  // When cy=0 and anchor="b", off_y is the bottom anchor; shape grows upward.
+  // spAutoFit (§21.1.2.1.4) asks the editor to resize the shape to its text,
+  // and PowerPoint writes the resized extents when it saves. Rendering and
+  // PDF export keep the authored extents (#1610 controls: 60 pt and 300 pt
+  // boxes holding 100 pt text, anchor t and ctr, are laid out exactly as
+  // with noAutofit; a centred block overflows both edges). A height of 0 is
+  // kept likewise: the text hangs from it, is centred on it or stands on it.
   const anchor = body.verticalAnchor ?? 't';
-  let effectiveBy = by;
-  let effectiveBh: number;
-  if (bh === 0 && anchor === 'b') {
-    effectiveBh = tPad + requiredHeight + bPad;
-    effectiveBy = by - effectiveBh;
-  } else {
-    // spAutoFit (§21.1.2.1.4) asks the editor to resize the shape to its text,
-    // and PowerPoint writes the resized extents when it saves. Rendering and
-    // PDF export keep the authored extents (#1610 controls: 60 pt and 300 pt
-    // boxes holding 100 pt text, anchor t and ctr, are laid out exactly as
-    // with noAutofit; a centred block overflows both edges). Only a zero
-    // height, which has no box to anchor in, still takes the content height.
-    effectiveBh = body.autoFit === 'sp' && bh === 0
-      ? tPad + requiredHeight + bPad
-      : bh;
-  }
 
   // ── Vertical anchor ─────────────────────────────────────────────────────
   // PowerPoint anchors the metric block by its last line's natural descent,
@@ -1378,15 +1365,15 @@ export function renderTextBody(
   })();
   const anchorHeight = columnedHeight ?? metricBlockAnchorHeight(allLines, requiredHeight);
   let cursorY: number;
-  const contentH = Math.max(0, effectiveBh - tPad - bPad);
+  const contentH = Math.max(0, bh - tPad - bPad);
   if (anchor === 'ctr') {
-    cursorY = effectiveBy + drawingMlBlockTop('ctr', {
+    cursorY = by + drawingMlBlockTop('ctr', {
       left: lPad, top: tPad, width: bw - lPad - rPad, height: contentH,
     }, anchorHeight);
   } else if (anchor === 'b') {
-    cursorY = effectiveBy + effectiveBh - bPad - anchorHeight;
+    cursorY = by + bh - bPad - anchorHeight;
   } else {
-    cursorY = effectiveBy + tPad;
+    cursorY = by + tPad;
   }
 
   // ── Pass 2: render ───────────────────────────────────────────────────────
@@ -1427,8 +1414,8 @@ export function renderTextBody(
   const colWidthShift = numCol > 1
     ? (bw - lPad - rPad - (numCol - 1) * spcColPx) / numCol + spcColPx
     : 0;
-  const colHeightCapacity = Math.max(0, effectiveBh - tPad - bPad);
-  // When `bh === 0` (caller relies on auto-height) the capacity is unbounded
+  const colHeightCapacity = Math.max(0, bh - tPad - bPad);
+  // In a box of no height (`bh === 0`) the capacity counts as unbounded
   // and content always fits, so a multi-col directive collapses to single col.
   // `spcAft` is spacing AFTER a paragraph. On the final line there is no
   // following content, so that trailing gap cannot by itself fill the column
@@ -1469,7 +1456,7 @@ export function renderTextBody(
     // insets where eaVert has them. The axis is the midpoint of the two inset
     // edges as authored, even when insets wider than the box cross.
     const lineTop = linesReflected
-      ? (effectiveBy + tPad) + (effectiveBy + effectiveBh - bPad) - cursorY - lineHeight
+      ? (by + tPad) + (by + bh - bPad) - cursorY - lineHeight
       : cursorY;
     // §21.1.2.1.1 bodyPr@rtlCol: columns fill right-to-left — mirror the
     // visual column index. LTR bodies (rtlCol false/absent) are unchanged.

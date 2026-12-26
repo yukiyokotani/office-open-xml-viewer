@@ -115,11 +115,23 @@ export function applyPresetPath(
         // Back-solve center from pen & start angle (canvas-scaled radii).
         const cx = penX - wR * Math.cos(stP);
         const cy = penY - hR * Math.sin(stP);
-        if (Math.abs(wR) > 1e-6 && Math.abs(hR) > 1e-6) {
+        const flat = Math.abs(wR) <= 1e-6 || Math.abs(hR) <= 1e-6;
+        if (!flat) {
           ctx.ellipse(
             cx, cy, Math.abs(wR), Math.abs(hR),
             0, stP, endP, swDeg < 0,
           );
+        } else if (Math.abs(wR) > 1e-6 || Math.abs(hR) > 1e-6) {
+          // A flat ellipse is a line there and back, turning at its axes.
+          const quarter = Math.PI / 2;
+          const step = Math.sign(endP - stP);
+          for (let at = step * (Math.floor(step * stP / quarter + 1e-6) + 1);
+            step * (endP - at * quarter) > 1e-6; at += step) {
+            ctx.lineTo(cx + wR * Math.cos(at * quarter), cy + hR * Math.sin(at * quarter));
+          }
+          ctx.lineTo(cx + wR * Math.cos(endP), cy + hR * Math.sin(endP));
+        }
+        if (Math.abs(wR) > 1e-6 || Math.abs(hR) > 1e-6) {
           penX = cx + wR * Math.cos(endP);
           penY = cy + hR * Math.sin(endP);
         }

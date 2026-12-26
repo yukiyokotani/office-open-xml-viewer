@@ -8,6 +8,8 @@ import {
   getConnectorAnchors,
   getPresetTextRect,
 } from './index';
+import { resolvePresetGeometryPaths } from './geometry';
+import { hasPresetLineEnds } from '../preset-line-ends';
 import presets from './presets.json';
 
 /**
@@ -163,6 +165,55 @@ describe('renderPresetShape (core preset-geometry engine)', () => {
   // buildPresetGeometryPath — the geometry-only entry used for picture clip
   // silhouettes (ECMA-376 §20.1.9.18). It emits each preset path as a subpath
   // of the current path with no fill/stroke.
+  // Quarter sweeps turn at the ends of the line, a half sweep passes one.
+  it.each([
+    ['ellipse', 100, 0, [[0, 0], [50, 0], [100, 0], [50, 0], [0, 0]]],
+    ['ellipse', 0, 100, [[0, 50], [0, 0], [0, 50], [0, 100], [0, 50]]],
+    ['ellipse', 0, 0, [[0, 0]]],
+    ['can', 100, 0, [[0, 0], [50, 0], [100, 0]]],
+  ])('draws the arcs of a flat %s of %i x %i as lines', (name, w, h, expected) => {
+    const points: number[][] = [];
+    const add = (x: number, y: number) => { points.push([x, y].map((v) => +v.toFixed(6) + 0)); };
+    const ctx = { moveTo: add, lineTo: add, closePath() {}, ellipse() { throw new Error('ellipse'); } };
+    expect(buildPresetGeometryPath(ctx as never, name, 0, 0, w, h, [])).toBe(true);
+    expect(points.slice(0, expected.length)).toEqual(expected);
+  });
+
+  it('keeps the outline, bounds and line ends of every flat preset finite and near the shape', () => {
+    for (const name of Object.keys(presets)) {
+      for (const [w, h] of [[100, 0], [0, 100], [0, 0]]) {
+        const label = `${name} ${w} x ${h}`;
+        const paths = resolvePresetGeometryPaths(name, w, h, [])!;
+        const bounds = getPresetGeometryBounds(name, 0, 0, w, h)!;
+        const ends = hasPresetLineEnds(name) ? getConnectorAnchors(name, 0, 0, w, h, []) : null;
+        const values = [...paths.flatMap(({ path }) => path.flatMap((command) => Object.values(command))),
+          ...Object.values(bounds), ends?.start, ends?.end]
+          .flatMap((value) => (typeof value === 'object' ? Object.values(value ?? {}) : [value]))
+          .filter((value) => typeof value === 'number');
+        expect(values.length, label).toBeGreaterThan(4);
+        // Bézier control points, those of the heart above all, lie outside the box.
+        for (const value of values) expect(Math.abs(value), label).toBeLessThanOrEqual(300);
+        expect(getPresetTextRect(name, w, h), label).toBeNull();
+      }
+    }
+  });
+
+  // The angles of these come from guides that divide by the short side.
+  it.each([
+    ['blockArc', 100, 0], ['noSmoking', 0, 100], ['gear6', 0, 100], ['gear9', 0, 100],
+    ['moon', 0, 100], ['circularArrow', 100, 0], ['halfFrame', 100, 0], ['funnel', 0, 100],
+  ])('keeps a flat %s of %i x %i inside its box', (name, w, h) => {
+    const bounds = getPresetGeometryBounds(name, 0, 0, w, h)!;
+    expect(Math.min(bounds.x, bounds.y)).toBeGreaterThanOrEqual(-1e-3);
+    expect(Math.max(bounds.x + bounds.w, bounds.y + bounds.h)).toBeLessThanOrEqual(100.001);
+    expect(Math.max(bounds.w, bounds.h)).toBeGreaterThan(40);
+  });
+
+  it('draws the upper half of an arc without width', () => {
+    const bounds = getPresetGeometryBounds('arc', 0, 0, 0, 100)!;
+    expect([bounds.y, bounds.h].map((v) => +v.toFixed(3) + 0)).toEqual([0, 50]);
+  });
+
   describe('buildPresetGeometryPath (picture clip silhouette)', () => {
     it('builds an ellipse spanning the full box for prst="ellipse"', () => {
       const { ctx, points } = makeRecorder();

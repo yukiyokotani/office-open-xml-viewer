@@ -1,7 +1,7 @@
 import { overlayPercent, type HyperlinkTarget } from '@silurus/ooxml-core';
 import type { PptxTextRunInfo } from './renderer';
 import { pptxRunFrameKey, pptxRunFrameTransform } from './run-frame-transform.js';
-import { createPptxRunFrame } from './run-frame-dom.js';
+import { createPptxRunFrame, type PptxRunFrame } from './run-frame-dom.js';
 import { setSelectionData } from '@silurus/ooxml-core/internal/selection-data';
 
 /**
@@ -53,7 +53,7 @@ export function buildPptxTextLayer(
   setSelectionData(layer, 'slideIndex', slideIndex === undefined ? undefined : String(slideIndex));
 
   // Group runs by shape (same shapeX/shapeY/rotation)
-  const shapeMap = new Map<string, { div: HTMLDivElement; w: number; h: number }>();
+  const shapeMap = new Map<string, PptxRunFrame>();
 
   const ownerDocument = layer.ownerDocument ?? document;
   for (const [runIndex, run] of runs.entries()) {
@@ -93,7 +93,7 @@ export function buildPptxTextLayer(
     // must track the canvas (byte-identical to the prior overlay at 100% scale).
     span.style.cssText =
       `position:absolute;` +
-      `left:${overlayPercent(run.inShapeX, shape.w)};top:${overlayPercent(run.inShapeY, shape.h)};` +
+      `left:${overlayPercent(run.inShapeX + shape.x, shape.w)};top:${overlayPercent(run.inShapeY + shape.y, shape.h)};` +
       `font:${run.font};line-height:${run.h}px;letter-spacing:0;` +
       `white-space:pre;color:transparent;cursor:${link ? 'pointer' : 'text'};`;
     if (link && onHyperlinkClick) {
