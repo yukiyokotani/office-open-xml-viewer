@@ -3,8 +3,8 @@ import type { ChartExElementStyle } from '../types/chart.js';
 import { MAX_CANVAS_AREA } from '../canvas/clamp.js';
 import { hexToRgba, withInheritedPatternScope } from '../shape/paint.js';
 import {
-  applyInnerShadow,
   createRasterCoveragePaint,
+  innerShadowPainter,
   rasterEffectCoverageBounds,
   applyOuterShadow,
   shadowBlurDeviation,
@@ -191,10 +191,13 @@ export function chartEffectRasterWorkUpperBound(
     + (effects.shadow ? rasterCost(bbox, outerReach, 1) : 0)
     + (effects.softEdge ? rasterCost(bbox, softReach, 3) : 0)
     + (effects.innerShadow ? rasterCost(bbox, innerReach, 2) : 0)
-    // One shared geometric mask plus its transient readback buffer. Charge the
-    // complete effect-source domain (already padded by the consumer), not
-    // just the mark's geometry; outlines and joins may extend past that box.
-    + (effects.softEdge || effects.innerShadow ? rasterCost(coverageBounds, 0, 2) : 0);
+    // Outlines that a later fill covers, in the reflection and in the body.
+    + (effects.innerShadow ? rasterCost(bbox, 0, effects.reflection ? 2 : 1) : 0)
+    // A geometric mask for each of the two, plus its transient readback buffer.
+    // Charge the complete effect-source domain (already padded by the consumer),
+    // not just the mark's geometry; outlines and joins may extend past that box.
+    + (effects.softEdge ? rasterCost(coverageBounds, 0, 2) : 0)
+    + (effects.innerShadow ? rasterCost(coverageBounds, 0, 2) : 0);
 }
 
 function nativeShadow(
@@ -295,7 +298,7 @@ export function paintChartStyleEffects(
   const effectScale = Math.max(0, ptToPx * transformScale / EMU_PER_PT);
   const [deviceW, deviceH] = canvasExtent(ctx);
   const haveDeviceCanvas = deviceW > 0 && deviceH > 0;
-  const devicePaint: PaintShape = target => {
+  const paintMark: PaintShape = target => {
     withInheritedPatternScope(ctx, target as CanvasRenderingContext2D, () => {
       target.setTransform(transform as DOMMatrix2DInit);
       paintBody(target as CanvasRenderingContext2D);
@@ -313,10 +316,18 @@ export function paintChartStyleEffects(
 
   // Marks can be translucent too. Use the same geometric coverage boundary
   // as shapes/pictures rather than treating a colored body as an effect mask.
-  const coverage = rasterAllowed && (effects.softEdge || effects.innerShadow)
-    ? createRasterCoveragePaint(devicePaint, rasterEffectCoverageBounds(
-        transformedBBox, effects, effectScale, deviceW, deviceH,
-      )) : null;
+  const coverageBounds = rasterAllowed && (effects.softEdge || effects.innerShadow)
+    ? rasterEffectCoverageBounds(transformedBBox, effects, effectScale, deviceW, deviceH) : null;
+  const coverage = coverageBounds && effects.softEdge
+    ? createRasterCoveragePaint(paintMark, coverageBounds) : null;
+  const fillCoverage = coverageBounds && effects.innerShadow
+    ? createRasterCoveragePaint(paintMark, coverageBounds, true) : null;
+  const { innerShadow } = effects;
+  const devicePaint: PaintShape = fillCoverage && innerShadow
+    ? innerShadowPainter(
+        paintMark, fillCoverage, transformedBBox, innerShadow, effectScale, deviceW, deviceH,
+      )
+    : paintMark;
 
   let shadowRasterized = false;
   if (rasterAllowed && effects.shadow) {
@@ -324,7 +335,7 @@ export function paintChartStyleEffects(
     resetToDevice();
     shadowRasterized = applyOuterShadow(
       ctx as never,
-      devicePaint,
+      paintMark,
       transformedBBox,
       effects.shadow,
       effectScale,
@@ -386,22 +397,7 @@ export function paintChartStyleEffects(
       if ('radius' in nativeEffect) nativeGlow(ctx, nativeEffect, ptToPx);
       else nativeShadow(ctx, nativeEffect, ptToPx);
     }
-    paintBody(ctx);
+    if (fillCoverage) devicePaint(ctx as never); else paintBody(ctx);
     ctx.restore();
-  }
-
-  if (rasterAllowed && effects.innerShadow && coverage) {
-      ctx.save();
-      resetToDevice();
-      applyInnerShadow(
-        ctx as never,
-        coverage,
-        transformedBBox,
-        effects.innerShadow,
-        effectScale,
-        deviceW,
-        deviceH,
-      );
-      ctx.restore();
   }
 }

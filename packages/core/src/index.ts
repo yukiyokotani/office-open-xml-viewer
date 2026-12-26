@@ -571,7 +571,7 @@ export {
   rasterEffectCoverageBounds,
   applyOuterShadow,
   applyGlow,
-  applyInnerShadow,
+  innerShadowPainter,
   applySoftEdge,
   applyReflection,
   shadowBlurDeviation,
