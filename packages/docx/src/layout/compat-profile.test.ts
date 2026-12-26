@@ -184,7 +184,7 @@ describe('DocxCompatProfile', () => {
         plain.overBandCantSplitRow, plain.repeatedHeaderRowAdmission, plain.nestedTableHeaderRows,
         plain.repeatedHeaderRowFields, plain.overBandExactRow, plain.overBandCellUnit, plain.squareWrapGap,
         plain.rotatedTextSizesTable,
-      ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true]);
+      ]).toEqual(['continue', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true]);
       expect([plain.rowMinimumInsideCellMargins, plain.wordFootnotePageEnds]).toEqual([false, false]);
       expect(plain.keepsKoreanWords).toBe(false);
       expect(plain.sectionEndKeepsEmptyParagraph).toBe(true);

@@ -1910,7 +1910,7 @@ function wordTableRowPolicies(
   // footnote reserve; elsewhere the band-end clip is kept.
   const cellUnitOff = request.multiColumnPage === true || request.footnoteReservePage === true;
   return {
-    overBandCantSplitRow: compat.overBandCantSplitRow === 'clip' ? undefined : compat.overBandCantSplitRow,
+    overBandCantSplitRow: compat.overBandCantSplitRow,
     // #2505 measured whole-row admission only on single-column pages.
     repeatedHeaderRowAdmission: request.multiColumnPage && compat.repeatedHeaderRowAdmission === 'whole-row'
       ? 'header-rows' : compat.repeatedHeaderRowAdmission,

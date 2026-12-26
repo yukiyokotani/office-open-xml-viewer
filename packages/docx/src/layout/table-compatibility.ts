@@ -625,6 +625,18 @@ export function wordCellContentClipEscapesInlinePicture(input: Readonly<{
   return !input.chart && !input.listLabel && input.inlineObjectOrigin === undefined;
 }
 
+export const LIBREOFFICE_KEPT_ROW_OVER_PAGE = defineCompatibilityRule({
+  id: 'libreoffice-kept-row-over-page',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'odt-kept-row-over-page',
+    application: 'LibreOffice',
+    version: '26.8.2.2',
+    platform: 'macOS (headless PDF export)',
+  },
+  description: 'ODF 1.3 fo:keep-together="always" keeps a table row on one page and does not say what happens when no page holds it. LibreOffice moves the row to the next page and cuts it there between its lines, below repeated header rows too: after 20 lines and a row, a row of 100 lines of 10pt on a page of 742pt holds 74 of them on the page after and 26 on the next one. In the ODT of docx-146 a row of 63 lines leaves 60 on the first page and 3 below the header of the second. A row of a floating table keeps the clip.',
+});
+
 export const WORD_OVER_PAGE_CANT_SPLIT_CLIP = defineCompatibilityRule({
   id: 'word-over-page-cant-split-clip',
   evidence: {

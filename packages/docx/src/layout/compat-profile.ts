@@ -80,11 +80,11 @@ export interface DocxCompatProfile {
   /** A cantSplit row of automatic or atLeast height that no page band
    * holds: compatibility mode 15 (and any later mode) fragments it as a row
    * without cantSplit (`continue`); an earlier or omitted mode places it
-   * whole, once, past the band end (`whole`). Word only: under a producer
-   * setting (`__plainTableRowPagination`, the OpenDocument reader) the row
-   * keeps the band-end clip (`clip`).
-   * @compatRule word-over-page-cant-split-clip */
-  readonly overBandCantSplitRow: 'continue' | 'whole' | 'clip';
+   * whole, once, past the band end (`whole`). Under the producer setting
+   * `__plainTableRowPagination` it is fragmented too.
+   * @compatRule word-over-page-cant-split-clip
+   * @compatRule libreoffice-kept-row-over-page */
+  readonly overBandCantSplitRow: 'continue' | 'whole';
   /** When the header rows of a continued table (§17.4.49) are repeated on a
    * page: compatibility mode 15 (and any later mode) repeats them only when
    * the next unit of the table fits below them (`next-unit`). An omitted
@@ -591,8 +591,7 @@ export function buildDocxCompatProfile(
       : preMode15 ? 'pre-mode15' : 'mode15',
     headerFooterTextWrapsTables: settings?.__wholeHeaderFooterStories === true || !preMode15,
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
-    overBandCantSplitRow: settings?.__plainTableRowPagination === true ? 'clip'
-      : preMode15 ? 'whole' : 'continue',
+    overBandCantSplitRow: preMode15 && settings?.__plainTableRowPagination !== true ? 'whole' : 'continue',
     repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true ? 'header-rows'
       : omitted ? 'whole-row' : preMode15 ? 'header-rows' : 'next-unit',
     keptRowsLeaveHeading: mode15 && settings?.__plainTableRowPagination !== true,

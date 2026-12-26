@@ -1,8 +1,5 @@
-// word-over-page-cant-split-clip and word-repeated-header-row-admission are
-// Word rules, measured in Word documents. An ODT row with
-// fo:keep-together="always" maps to cantSplit, and the reader keeps both
-// rules off (__plainTableRowPagination): a row no page band holds keeps the
-// band-end clip.
+// libreoffice-kept-row-over-page: an ODT row with fo:keep-together="always"
+// that no page holds is cut between its lines (__plainTableRowPagination).
 import { describe, expect, it } from 'vitest';
 import { buildOdtFixture } from '../odt-fixture.js';
 import { testOdtSource } from '../test-sources.js';
@@ -28,18 +25,22 @@ function measureContext(): CanvasRenderingContext2D {
 }
 
 describe('an ODT keep-together row taller than the page band', () => {
-  it('keeps the band-end clip', async () => {
-    const lines = Array.from({ length: 76 }, (_, index) => `<text:p text:style-name="L">L${index + 1}</text:p>`).join('');
-    const model = await materializeDocxDocument(buildOdtFixture({
-      styles: '<style:style style:name="L" style:family="paragraph"><style:paragraph-properties fo:line-height="10pt" fo:margin-top="0pt" fo:margin-bottom="0pt"/></style:style>',
-      automaticStyles: '<style:style style:name="R" style:family="table-row"><style:table-row-properties fo:keep-together="always"/></style:style>',
-      body: `<table:table xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" table:name="T"><table:table-column/><table:table-row table:style-name="R"><table:table-cell office:value-type="string">${lines}</table:table-cell></table:table-row></table:table><text:p>after</text:p>`,
-    }), { odt: testOdtSource() }) as unknown as DocxDocumentModel;
-    expect((model.settings as { __plainTableRowPagination?: boolean }).__plainTableRowPagination).toBe(true);
-    const pages = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 }).pages;
-    const table = pages[0]!.layers.body.find((node) => node.kind === 'table')!;
-    // 76 lines of 10pt are 760pt; the row ends with its page band.
-    expect(table.flowBounds.heightPt).toBeLessThan(760);
-    expect(table.clipBounds?.heightPt).toBe(table.flowBounds.heightPt);
+  it('goes on on the next page, below a header that covers the page too', async () => {
+    const paragraphs = (prefix: string, count: number) => Array.from(
+      { length: count }, (_, index) => `<text:p text:style-name="L">${prefix}${index + 1}</text:p>`).join('');
+    // The page body is 728pt high; its first page has no header.
+    for (const [header, counts] of [['', [72, 4]], [paragraphs('H', 72), [71, 1, 1, 1, 1, 1]]] as const) {
+      const model = await materializeDocxDocument(buildOdtFixture({
+        styles: '<style:style style:name="L" style:family="paragraph"><style:paragraph-properties fo:line-height="10pt" fo:margin-top="0pt" fo:margin-bottom="0pt"/></style:style>',
+        automaticStyles: '<style:style style:name="R" style:family="table-row"><style:table-row-properties fo:keep-together="always"/></style:style>',
+        ...(header ? { masterContent: `<style:header>${header}</style:header><style:header-first><text:p text:style-name="L"/></style:header-first>` } : {}),
+        body: `<table:table xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" table:name="T"><table:table-column/><table:table-row table:style-name="R"><table:table-cell office:value-type="string">${paragraphs('r', 76)}</table:table-cell></table:table-row></table:table><text:p text:style-name="L">after</text:p>`,
+      }), { odt: testOdtSource() }) as unknown as DocxDocumentModel;
+      const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
+      const body = pages.map((page) => JSON.stringify(page.layers.body));
+      const counted = body.map((page) => new Set([...page.matchAll(/"text":"(r\d+)"/g)].map((match) => match[1])).size);
+      expect(counted.filter((count) => count > 0)).toEqual(counts);
+      expect(body.at(-1)).toContain('"text":"after"');
+    }
   });
 });
