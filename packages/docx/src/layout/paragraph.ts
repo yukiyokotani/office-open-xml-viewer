@@ -8494,6 +8494,7 @@ function wrapExclusionFloatRects(
       : squareWrapGap !== 'fit' && exclusion.wrap === 'square' && (exclusion.anchorOccurrenceId !== undefined
         || (squareWrapGap === 'sole' && exclusion.verticalOwnership === 'page'))
         ? { leastBoundedGapPt: WORD_SQUARE_WRAP_LEAST_GAP_PT } : {}),
+    ...(exclusion.dropCap === true ? { dropCap: true as const } : {}),
   }));
 }
 
@@ -8821,6 +8822,7 @@ function exclusionSetState(exclusions: readonly WrapExclusion[]): string {
     ...(exclusion.wordMode14TightAnchor === true ? { wordMode14TightAnchor: true } : {}),
     ...(exclusion.bandStartInclusive === true ? { bandStartInclusive: true } : {}),
     ...(exclusion.leastBoundedGapPt === undefined ? {} : { leastBoundedGapPt: exclusion.leastBoundedGapPt }),
+    ...(exclusion.dropCap === true ? { dropCap: true } : {}),
   })));
 }
 
