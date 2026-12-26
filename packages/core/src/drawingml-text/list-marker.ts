@@ -1,5 +1,6 @@
-// Auto-number bullet labels, shared by the renderer (paint) and the font
-// requests (which scripts a marker's text proves for its family).
+// List marker labels (ECMA-376 §21.1.2.4), shared by the renderers (paint) and
+// the PPTX font requests (which scripts a marker's text proves for its family).
+import type { Bullet } from '../types/common.js';
 
 /**
  * Format an autoNum bullet label from a counter value and OOXML numType.
@@ -62,4 +63,26 @@ function toRoman(n: number): string {
     while (n >= vals[i]) { result += syms[i]; n -= vals[i]; }
   }
   return result;
+}
+
+/**
+ * The marker label of a paragraph, advancing `counters` (the last number of
+ * each list level). '' without a character or number marker, and for a
+ * paragraph without content: PowerPoint and Excel draw no marker there and do
+ * not count it, so a blank line between "1." and "2." keeps the sequence
+ * going. A character marker and a paragraph without one start all numbers anew.
+ * ECMA-376 states none of this; the applications' output is the reference.
+ */
+export function drawingMlListLabel(
+  bullet: Bullet | undefined, lvl: number, hasContent: boolean, counters: Map<number, number>,
+): string {
+  if (bullet?.type !== 'autoNum') {
+    counters.clear();
+    return bullet?.type === 'char' && hasContent ? bullet.char : '';
+  }
+  if (!hasContent) return '';
+  const last = counters.get(lvl);
+  const number = last === undefined ? bullet.startAt ?? 1 : last + 1;
+  counters.set(lvl, number);
+  return formatAutoNum(number, bullet.numType);
 }

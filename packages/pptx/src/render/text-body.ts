@@ -2,7 +2,6 @@
 import {
   FONT_BASELINE_SENTINEL, FONT_SPACE_SENTINEL,
 } from '@silurus/ooxml-core/internal/font-measurement-sentinels';
-import { formatAutoNum } from '../autonum-label.js';
 import { bulletMarkerFamily } from '../bullet-marker-family.js';
 import {
   type ShapeElement, type TextBody, type Paragraph, type BlipBullet, asBullet,
@@ -25,7 +24,7 @@ import {
 } from '../stacked-text.js';
 import {
   drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlFirstLine, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
-  drawingMlBlockTop, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type Justified,
+  drawingMlBlockTop, drawingMlListLabel, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type Justified,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
   type RenderContext, type TextRunCallback, emuToPx, hexToRgba, type FetchImage,
@@ -112,46 +111,11 @@ export function paragraphHasRenderableContent(para: Paragraph): boolean {
   return false;
 }
 
-/**
- * Resolve the bullet/number marker *label string* for a paragraph, mutating
- * the per-level autoNum counter map as a side effect. Returns '' (= no marker)
- * for `none`/`inherit` bullets and for empty paragraphs.
- *
- * Empty-paragraph handling (PowerPoint reference behaviour, see
- * `paragraphHasRenderableContent`): when the paragraph has no renderable
- * content we draw no marker AND do not advance the autoNum counter, so a blank
- * line between numbered items keeps the sequence going (… "1." / "" / "2." …).
- *
- * The counter-reset semantics (clear on char bullets / non-list paragraphs)
- * are intentionally kept here so the same map walk the renderer relied on is
- * exercised by the unit tests. Font and colour resolution stay in the renderer
- * because they depend on canvas/theme context.
- */
-export function resolveBulletLabel(
-  para: Paragraph,
-  autoNumCounters: Map<number, number>,
-): string {
-  const hasContent = paragraphHasRenderableContent(para);
-  if (para.bullet.type === 'char') {
-    // Reset counters when switching to char bullets.
-    autoNumCounters.clear();
-    // The authored code; paragraphBullet converts it against the selected
-    // face (symbolFaceSegments), which needs the render context.
-    return hasContent ? para.bullet.char : '';
-  }
-  if (para.bullet.type === 'autoNum') {
-    if (!hasContent) return '';
-    const lvl = para.lvl;
-    if (!autoNumCounters.has(lvl)) {
-      autoNumCounters.set(lvl, para.bullet.startAt ?? 1);
-    } else {
-      autoNumCounters.set(lvl, autoNumCounters.get(lvl)! + 1);
-    }
-    return formatAutoNum(autoNumCounters.get(lvl)!, para.bullet.numType);
-  }
-  // none / inherit — not a list paragraph; reset autoNum counters.
-  autoNumCounters.clear();
-  return '';
+/** {@link drawingMlListLabel} of a paragraph: '' for `none`/`inherit`/`blip`
+ * bullets and for empty paragraphs. The authored code: paragraphBullet converts
+ * it against the selected face (symbolFaceSegments). */
+export function resolveBulletLabel(para: Paragraph, autoNumCounters: Map<number, number>): string {
+  return drawingMlListLabel(para.bullet, para.lvl, paragraphHasRenderableContent(para), autoNumCounters);
 }
 
 /** Shared marker content, font, color and size resolution (§21.1.2.4).
