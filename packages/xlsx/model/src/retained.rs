@@ -675,6 +675,7 @@ impl RetainedBytes for ShapeTextRun {
                 color,
                 jc,
                 display: _,
+                continues: _,
                 font_size: _,
             } => {
                 // Nonempty OMML trees cannot receive a bounded-copy admission

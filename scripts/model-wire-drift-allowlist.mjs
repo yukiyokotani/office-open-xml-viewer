@@ -380,6 +380,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
   },
   xlsx: {
     ...COMMON,
+    'ShapeTextRun<type=math>.__continues: missing-in-ts': 'internal channel',
     'ShapeTextRun<type=math>.__jc: missing-in-ts': 'internal channel',
     'NumFmt.__sectionLocales: missing-in-ts': 'internal ODF separator metadata',
     'Worksheet.__defaultFontScheme: missing-in-ts': 'internal channel',
