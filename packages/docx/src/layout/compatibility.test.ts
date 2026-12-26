@@ -641,7 +641,7 @@ describe('layout compatibility inventory', () => {
       pageBottomIsUnreserved: true,
       pageBottomIsFootnoteFree: true,
       physicalRegionBottomIsActive: true,
-      endsPageSection: false,
+      markStaysOnPage: false,
       markExtentPt: 12,
       markOnLineGrid: false,
     };
@@ -649,10 +649,10 @@ describe('layout compatibility inventory', () => {
     expect(wordTrailingEmptyMarkAdmissionAllowancePt(trailingMark)).toBe(0);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
       ...trailingMark,
-      endsPageSection: true,
+      markStaysOnPage: true,
     })).toBe(12);
     // Neither what moved the body edge nor keepNext matters there.
-    const beforePageSection = { ...trailingMark, endsPageSection: true };
+    const beforePageSection = { ...trailingMark, markStaysOnPage: true };
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({ ...beforePageSection, pageBottomIsUnreserved: false })).toBe(12);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
       ...beforePageSection, pageBottomIsUnreserved: false, pageBottomIsFootnoteFree: false,

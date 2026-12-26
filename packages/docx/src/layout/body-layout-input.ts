@@ -542,7 +542,8 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
   );
   const markCollapses = acquired.compat.loneSectionMarkCollapses;
   const markRole = (index: number) => acquired.compat.sectionEndKeepsEmptyParagraph
-    ? undefined : wordSectionMarkRole(acquired.sequence, index, markCollapses);
+    ? undefined : wordSectionMarkRole(
+      acquired.sequence, index, markCollapses, acquired.compat.sectionMarkBelowTableKeepsLine);
   const hiddenPageBreaks = wordHiddenParagraphPageBreakEntries(acquired.sequence);
   // The spacing role depends only on the authored section start type, already
   // present in the acquisition sequence. Resolve section owners and roles in
