@@ -2219,7 +2219,7 @@ fn stroke_dashes(root: roxmltree::Node<'_, '_>) -> HashMap<String, &'static str>
         let Some(name) = node.attribute((draw, "name")) else {
             continue;
         };
-        let preset = crate::odf_fill::dash_preset(node);
+        let preset = crate::odf_props::dash_preset(node);
         out.insert(name.to_string(), preset);
     }
     out
