@@ -707,11 +707,12 @@ export function renderTextBody(
   let rPad = emuToPx(body.rIns, scale);
   let tPad = emuToPx(body.tIns, scale);
   let bPad = emuToPx(body.bIns, scale);
-  // Insets that together exceed the box (drawingMlTextRect). Table cells are
-  // not measured.
+  // Insets that together exceed the box (drawingMlTextRect), a box of no
+  // height included, unless its spAutoFit gives it the height of the content
+  // (below). Table cells are not measured.
   if (!tableCell && !measureOnly) {
     if (lPad + rPad > bw) { lPad = textRect.left; rPad = bw - lPad; }
-    if (bh > 0 && tPad + bPad > bh) { tPad = textRect.top; bPad = bh - tPad; }
+    if ((bh > 0 || body.autoFit !== 'sp') && tPad + bPad > bh) { tPad = textRect.top; bPad = bh - tPad; }
   }
   // ECMA-376 §20.1.10.5 spAutoFit: "the shape's height and width should resize
   // to accommodate the text". The bbox is no longer a wrap boundary in that
