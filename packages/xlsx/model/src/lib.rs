@@ -882,6 +882,10 @@ pub enum DrawingAnchorTag {
     /// `<xdr:twoCellAnchor>` (§20.5.2.33): `from` + `to` (+ `editAs`).
     #[serde(rename = "twoCellAnchor")]
     TwoCellAnchor,
+    /// `<xdr:absoluteAnchor>` (§20.5.2.1): `pos` + anchor-level `<xdr:ext>`,
+    /// stored as `from`/`to` offsets from the corner of cell A1.
+    #[serde(rename = "absoluteAnchor")]
+    AbsoluteAnchor,
 }
 
 /// A grouped-shape anchor (ECMA-376 §20.5.2.17, `<xdr:grpSp>` inside a
@@ -1546,8 +1550,7 @@ pub struct ImageAnchor {
     /// regardless of this value (ECMA-376 Part 1 §20.5.3.2).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit_as: Option<String>,
-    /// XML anchor element kind (normative fact; OOXML pictures parsed here are
-    /// `twoCellAnchor` or `oneCellAnchor`). `None` = not recorded (old models,
+    /// XML anchor element kind (normative fact). `None` = not recorded (old models,
     /// OLE/VML previews, producers without DrawingML anchors).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor_tag: Option<DrawingAnchorTag>,

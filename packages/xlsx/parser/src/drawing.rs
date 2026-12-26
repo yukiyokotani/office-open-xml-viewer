@@ -113,6 +113,37 @@ fn resolve_drawing_media_path(
     Some(media_path)
 }
 
+/// The kind of a DrawingML anchor element (ECMA-376 §20.5.2), or `None` for
+/// any other node.
+fn drawing_anchor_tag(node: roxmltree::Node<'_, '_>) -> Option<DrawingAnchorTag> {
+    let tag = match node.tag_name().name() {
+        "twoCellAnchor" => DrawingAnchorTag::TwoCellAnchor,
+        "oneCellAnchor" => DrawingAnchorTag::OneCellAnchor,
+        "absoluteAnchor" => DrawingAnchorTag::AbsoluteAnchor,
+        _ => return None,
+    };
+    is_xdr_ns(node.tag_name().namespace()).then_some(tag)
+}
+
+/// The rectangle of an `<xdr:absoluteAnchor>` (ECMA-376 §20.5.2.1: `<xdr:pos>`
+/// §20.5.2.26 and `<xdr:ext>`) as `(x, y, right, bottom)` EMU from the sheet's
+/// top-left corner. The anchor models store it as offsets of both markers from
+/// cell A1, whose corner no column or row change moves. A missing or
+/// unparsable attribute is 0.
+pub(crate) fn absolute_anchor_rect(anchor: roxmltree::Node<'_, '_>) -> (i64, i64, i64, i64) {
+    let read = |element: &str, attribute: &str| -> i64 {
+        anchor
+            .children()
+            .find(|n| n.tag_name().name() == element && is_xdr_ns(n.tag_name().namespace()))
+            .and_then(|n| n.attribute(attribute))
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
+    };
+    let (x, y) = (read("pos", "x"), read("pos", "y"));
+    let (cx, cy) = (read("ext", "cx"), read("ext", "cy"));
+    (x, y, x.saturating_add(cx), y.saturating_add(cy))
+}
+
 // ECMA-376 Part 3 §§9.3–9.4: the selected branch replaces its wrapper.
 // Both picture and shape acquisition must use the same namespace capability policy.
 fn selected_anchor_content<'a, 'input>(
@@ -125,7 +156,7 @@ fn selected_anchor_content<'a, 'input>(
         .unwrap_or(anchor)
 }
 
-/// Parse `<xdr:twoCellAnchor>` and `<xdr:oneCellAnchor>` pictures from a drawing
+/// Parse `twoCellAnchor`, `oneCellAnchor` and `absoluteAnchor` pictures from a drawing
 /// XML and resolve embedded pictures into data URLs. `drawing_path` is the OPC
 /// source part.
 #[cfg(test)]
@@ -155,15 +186,13 @@ fn parse_drawing_doc_anchors(
     let mut anchors: Vec<ImageAnchor> = Vec::new();
 
     for anchor in doc.descendants() {
-        // ECMA-376 §20.5.2: a picture is anchored with either `twoCellAnchor`
-        // (from+to) or `oneCellAnchor` (from + an anchor-level `<xdr:ext>` size).
-        let anchor_name = anchor.tag_name().name();
-        if (anchor_name != "twoCellAnchor" && anchor_name != "oneCellAnchor")
-            || !is_xdr_ns(anchor.tag_name().namespace())
-        {
+        // ECMA-376 §20.5.2: a picture is anchored with `twoCellAnchor`
+        // (from+to), `oneCellAnchor` (from + an anchor-level `<xdr:ext>` size)
+        // or `absoluteAnchor` (a position on the sheet + `<xdr:ext>`).
+        let Some(tag) = drawing_anchor_tag(anchor) else {
             continue;
-        }
-        let one_cell = anchor_name == "oneCellAnchor";
+        };
+        let one_cell = tag == DrawingAnchorTag::OneCellAnchor;
         let (mut from_col, mut from_col_off, mut from_row, mut from_row_off) =
             (0u32, 0i64, 0u32, 0i64);
         let (mut to_col, mut to_col_off, mut to_row, mut to_row_off) = (0u32, 0i64, 0u32, 0i64);
@@ -201,14 +230,17 @@ fn parse_drawing_doc_anchors(
             anchor.attribute("editAs").map(|s| s.to_string())
         };
 
-        // One-cell pictures have one owner even after MCE branch substitution.
-        // Anchor markers/ext stay on the original anchor; selected pic content
-        // needs no child xfrm. Two-cell MCE handling is unchanged here.
-        let content = if one_cell {
-            selected_anchor_content(anchor)
-        } else {
+        // One-cell and absolute pictures have one owner even after MCE branch
+        // substitution. Anchor markers/ext stay on the original anchor; selected
+        // pic content needs no child xfrm. Two-cell MCE handling is unchanged here.
+        let content = if tag == DrawingAnchorTag::TwoCellAnchor {
             anchor
+        } else {
+            selected_anchor_content(anchor)
         };
+        if tag == DrawingAnchorTag::AbsoluteAnchor {
+            (from_col_off, from_row_off, to_col_off, to_row_off) = absolute_anchor_rect(anchor);
+        }
         for child in anchor
             .children()
             .chain(content.children().filter(|_| content != anchor))
@@ -367,11 +399,7 @@ fn parse_drawing_doc_anchors(
             to_row_off,
             edit_as,
             // Normative fact: the XML element this picture was anchored with.
-            anchor_tag: Some(if one_cell {
-                DrawingAnchorTag::OneCellAnchor
-            } else {
-                DrawingAnchorTag::TwoCellAnchor
-            }),
+            anchor_tag: Some(tag),
             anchor_ext_cx,
             anchor_ext_cy,
             native_ext_cx,
@@ -1721,16 +1749,14 @@ fn parse_shape_doc_anchors(
     let mut anchors: Vec<ShapeAnchor> = Vec::new();
 
     for anchor in doc.descendants() {
-        let anchor_tag = anchor.tag_name().name();
-        // ECMA-376 §20.5.2: a drawing shape is anchored with either
-        // `twoCellAnchor` (from+to) or `oneCellAnchor` (from + a saved `<ext>`
-        // size). Excel authors equation text boxes as oneCellAnchor, so we must
-        // accept both or those shapes (and their math) are silently dropped.
-        if (anchor_tag != "twoCellAnchor" && anchor_tag != "oneCellAnchor")
-            || !is_xdr_ns(anchor.tag_name().namespace())
-        {
+        // ECMA-376 §20.5.2: a drawing shape is anchored with `twoCellAnchor`
+        // (from+to), `oneCellAnchor` (from + a saved `<ext>` size; Excel's
+        // equation text boxes) or `absoluteAnchor` (a position on the sheet +
+        // `<ext>`).
+        let Some(xml_anchor_tag) = drawing_anchor_tag(anchor) else {
             continue;
-        }
+        };
+        let one_cell = xml_anchor_tag == DrawingAnchorTag::OneCellAnchor;
 
         // Parse from/to anchor rect (shared between grpSp and stand-alone sp paths)
         let (mut from_col, mut from_col_off, mut from_row, mut from_row_off) =
@@ -1742,12 +1768,7 @@ fn parse_shape_doc_anchors(
         // ext. The parser keeps its established compatibility value
         // `editAs="oneCell"` for untagged consumers. Tagged consumers size from
         // `anchor_ext_*` (recorded below) and never from the child ext.
-        let xml_anchor_tag = if anchor_tag == "oneCellAnchor" {
-            DrawingAnchorTag::OneCellAnchor
-        } else {
-            DrawingAnchorTag::TwoCellAnchor
-        };
-        let edit_as = if anchor_tag == "oneCellAnchor" {
+        let edit_as = if one_cell {
             Some("oneCell".to_string())
         } else {
             anchor.attribute("editAs").map(|s| s.to_string())
@@ -1756,16 +1777,16 @@ fn parse_shape_doc_anchors(
         let native_ext_cy: i64;
         let mut anchor_ext_cx: Option<i64> = None;
         let mut anchor_ext_cy: Option<i64> = None;
+        if xml_anchor_tag == DrawingAnchorTag::AbsoluteAnchor {
+            (from_col_off, from_row_off, to_col_off, to_row_off) = absolute_anchor_rect(anchor);
+        }
         for c in anchor.children() {
             if !c.is_element() {
                 continue;
             }
             // §20.5.2.24 anchor-level `<xdr:ext>` of a oneCellAnchor, recorded
             // raw with no reconciliation against the child xfrm.
-            if anchor_tag == "oneCellAnchor"
-                && c.tag_name().name() == "ext"
-                && is_xdr_ns(c.tag_name().namespace())
-            {
+            if one_cell && c.tag_name().name() == "ext" && is_xdr_ns(c.tag_name().namespace()) {
                 anchor_ext_cx = c.attribute("cx").and_then(|v| v.trim().parse().ok());
                 anchor_ext_cy = c.attribute("cy").and_then(|v| v.trim().parse().ok());
                 continue;
@@ -1885,7 +1906,7 @@ fn parse_shape_doc_anchors(
             // `ws.images` — WITH its `<a:srcRect>` crop, svgBlip vector original,
             // and anchor size. Capturing it here too would draw the picture a
             // second time (the sample-27 regression), so it is owned solely by
-            // `ws.images`, including a oneCellAnchor picture selected by MCE.
+            // `ws.images`, including a one-cell or absolute picture selected by MCE.
             // Group image leaves remain owned by collect_shapes below.
             t == "sp" || t == "cxnSp"
         }) {
@@ -3619,6 +3640,54 @@ mod style_lnref_tests {
         assert!(json.contains("\"anchorExtCy\":685800"), "{json}");
     }
 
+    /// ECMA-376 §20.5.2.1: an `absoluteAnchor` shape stands at `xdr:pos` on the
+    /// sheet with the `xdr:ext` size, whatever its own xfrm says.
+    #[test]
+    fn absoluteanchor_shape_and_group_stand_at_pos_with_ext() {
+        let sp = |id: u32| {
+            format!(
+                r#"<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="{id}" name="S"/><xdr:cNvSpPr/></xdr:nvSpPr>
+                <xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm>
+                  <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp>"#
+            )
+        };
+        let absolute = |content: &str| {
+            format!(
+                r#"<xdr:absoluteAnchor><xdr:pos x="1000" y="-2000"/><xdr:ext cx="30000" cy="40000"/>{content}<xdr:clientData/></xdr:absoluteAnchor>"#
+            )
+        };
+        let group = format!(
+            r#"<xdr:grpSp><xdr:nvGrpSpPr/><xdr:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/><a:chOff x="0" y="0"/><a:chExt cx="914400" cy="457200"/></a:xfrm></xdr:grpSpPr>{}</xdr:grpSp>"#,
+            sp(3)
+        );
+        let xml = format!(
+            r#"<xdr:wsDr {NS}>{}{}</xdr:wsDr>"#,
+            absolute(&sp(2)),
+            absolute(&group)
+        );
+        let anchors = parse_shape_anchors(
+            &xml,
+            &theme(),
+            &ThemeFormatScheme::default(),
+            &HashMap::new(),
+        );
+        assert_eq!(anchors.len(), 2);
+        for a in &anchors {
+            assert_eq!(a.anchor_tag, Some(DrawingAnchorTag::AbsoluteAnchor));
+            assert_eq!(
+                (a.from_col, a.from_col_off, a.from_row, a.from_row_off),
+                (0, 1000, 0, -2000)
+            );
+            assert_eq!(
+                (a.to_col, a.to_col_off, a.to_row, a.to_row_off),
+                (0, 31000, 0, 38000)
+            );
+            assert_eq!((a.shapes[0].w, a.shapes[0].h), (1.0, 1.0));
+        }
+        let json = serde_json::to_string(&anchors[0]).unwrap();
+        assert!(json.contains("\"anchorTag\":\"absoluteAnchor\""), "{json}");
+    }
+
     /// A twoCellAnchor `sp` is tagged from the actual XML element, carries no
     /// anchor-level ext, and keeps its raw xfrm ext. (The twoCellAnchor `pic`
     /// dedupe is covered by `standalone_twocellanchor_pic_is_not_a_shape_anchor`.)
@@ -4180,6 +4249,24 @@ mod blip_svg_tests {
 
     /// Part 3 §9.3 substitutes the selected MCE branch before §20.5.2.24.
     /// A selected picture has the same optional child xfrm as a direct picture.
+    /// §20.5.2.1: a picture in an `absoluteAnchor` takes its position and size.
+    #[test]
+    fn absolute_anchor_picture_is_emitted_at_pos_with_ext() {
+        let png = [0x89u8, 0x50, 0x4e, 0x47];
+        let rels = HashMap::from([("rId1".to_string(), "../media/image1.png".to_string())]);
+        let mut archive = crate::XlsxZip::new(Cursor::new(build_media_zip(&png, &png))).unwrap();
+        let xml = r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:absoluteAnchor><xdr:pos x="1000" y="2000"/><xdr:ext cx="30000" cy="40000"/><xdr:pic><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic><xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"#;
+        let anchors =
+            parse_drawing_anchors(xml, &rels, "xl/drawings/drawing1.xml", &mut archive, &[]);
+        assert_eq!(anchors.len(), 1);
+        let a = &anchors[0];
+        assert_eq!(a.anchor_tag, Some(DrawingAnchorTag::AbsoluteAnchor));
+        assert_eq!(
+            (a.from_col_off, a.from_row_off, a.to_col_off, a.to_row_off),
+            (1000, 2000, 31000, 42000)
+        );
+    }
+
     #[test]
     fn one_cell_anchor_selected_mce_picture_without_child_transform() {
         let pic = r#"<xdr:pic>

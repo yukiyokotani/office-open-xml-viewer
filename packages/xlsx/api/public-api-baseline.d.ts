@@ -1279,7 +1279,7 @@ export interface DefinedName {
     name: string;
     formula: string;
 }
-type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor';
+type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor' | 'absoluteAnchor';
 export interface DrawingMLCustomDashSegment {
     dash: number;
     space: number;
