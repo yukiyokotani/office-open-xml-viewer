@@ -153,8 +153,9 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
       innerShadow: { color: '000000', alpha: .5, blur: 5 * 9525, dist: 5 * 9525, dir: 45 } }))).toEqual(plain);
   });
 
-  // Faces that overlap, tight inner corners, and a hole.
-  it.each(['can', 'cube', 'curvedDownArrow', 'cloud', 'heart', 'donut'])('surrounds a %s picture with its outline', async (prstGeom) => {
+  // Faces that overlap, tight inner corners, and a hole. The outline of a preset
+  // that has paths of its own for it is centred on them, others stand outside.
+  it.each([['can', .5], ['cube', .5], ['curvedDownArrow', .5], ['cloud', 1], ['heart', 1], ['donut', 1]] as const)('surrounds a %s picture with its outline', async (prstGeom, outside) => {
     const picture = (extra: Partial<PictureElement>) => render({
       type: 'picture', x: 130 * 9525, y: 130 * 9525, width: 140 * 9525, height: 140 * 9525,
       rotation: 0, flipH: false, flipV: false, imagePath: 'a.png', mimeType: 'image/png', prstGeom, ...extra,
@@ -173,9 +174,9 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
         }
         const [r, g, b] = pixel(drawn, x, y);
         const red = r > 200 && g < 128 && b < 128;
-        if (near < width - 1) { band++; painted += +red; }
+        if (near < width * outside - 1) { band++; painted += +red; }
         // A right-angled mitre reaches 1.42 widths, that of a face of the cube more.
-        if (near > width * 1.45 && red) beyond++;
+        if (near > width * outside * 1.45 && red) beyond++;
       }
       if (dashStyle === 'solid') expect(painted / band).toBeGreaterThan(0.99);
       else expect(painted / band).toBeGreaterThan(0.4);
