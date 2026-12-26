@@ -1,6 +1,7 @@
 // Classic chart line decorations helpers.
 import type { ChartModel, ChartSeries, ChartStockUpDownBarStyle } from '../../types/chart';
 import { axisLineWidthPx } from '../axis-style.js';
+import { classicDataPointLineStyle } from '../classic-data-point-style.js';
 import { paintChartStyleEffects } from '../style-effects.js';
 import { valueAxisUnitInRendererSpace } from './axis.js';
 import { paintClassicDataPointRect } from './chartex-style.js';
@@ -96,6 +97,20 @@ export function drawUpDownBars(
       paintBar,
     );
   }
+}
+
+
+/** Whether the markers of a line series lie above the up/down bars of its group.
+ * The bars cover the line of a series and the markers on it; the markers of a
+ * series without a line lie above them (Excel control export, each series on its
+ * own). */
+export function markersAboveUpDownBars(
+  chart: ChartModel, series: ChartSeries, styleIndex: number,
+): boolean {
+  return chart.lineGroupDecorations?.some(decoration => (
+    decoration.upDownBars != null && decoration.groupIndex === (series.lineGroupIndex ?? 0)
+  )) === true
+    && classicDataPointLineStyle(chart, 'dataPointLine', series, undefined, styleIndex).paint === null;
 }
 
 

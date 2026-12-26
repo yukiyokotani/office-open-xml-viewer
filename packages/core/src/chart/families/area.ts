@@ -49,7 +49,7 @@ import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { categoryLabelSkip, linedCategoryLabels, planCategoryLabels } from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
-import { categoryAxisCrossingValue, drawLineGroupDecorations } from '../shared/line-decorations.js';
+import { categoryAxisCrossingValue, drawLineGroupDecorations, markersAboveUpDownBars } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { appendCurve, datesLeavePlot, leavesPlot, markRect, paintWithin } from '../shared/geometry.js';
 import { dateOrder } from '../date-axis.js';
@@ -755,6 +755,7 @@ export function renderAreaChart(
     ));
   };
   drawLineDecorations('background');
+  const markersAboveBars: Array<() => void> = [];
   for (const { series: s, chartIndex } of lineSeries) {
     const pointOverrides = indexPointOverrides(s.dataPointOverrides);
     const color = chartColor(chartIndex, s);
@@ -804,25 +805,29 @@ export function renderAreaChart(
     }
     const seriesMarkersVisible = (s.showMarker === true || seriesHasMarkerDetail(s))
       && s.markerSymbol !== 'none';
-    if (seriesMarkersVisible || hasVisiblePointMarkerOverride(s)) {
-      for (let ci = 0; ci < n; ci++) {
-        if (s.sourceHidden?.[ci] === true) continue;
-        const value = s.values[ci];
-        if (value == null) continue;
-        const dpt = pointOverrides.get(ci);
-        const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
-        if (symbol === 'none' || leavesPlot(yOf(plottedOf(ci)), py0, ph) || leavesPlot(toX(ci), px0, pw)) continue;
-        drawChartMarker(
-          ctx, chart, s, dpt, ci, toX(ci), yOf(plottedOf(ci)), symbol, dpt?.markerSize ?? s.markerSize ?? 5,
-          markerFillColorFor(s, dpt, ci, stroke),
-          dpt?.markerLine ?? s.markerLine ?? null, ptToPx,
-          (dpt?.markerLineWidthEmu ?? s.markerLineWidthEmu) != null
-            ? axisLineWidthPx((dpt?.markerLineWidthEmu ?? s.markerLineWidthEmu) as number, ptToPx)
-            : undefined,
-          markerFillPaintFor(s, dpt, ci), shapeRotationDeg,
-        );
+    const paintMarkers = (): void => {
+      if (seriesMarkersVisible || hasVisiblePointMarkerOverride(s)) {
+        for (let ci = 0; ci < n; ci++) {
+          if (s.sourceHidden?.[ci] === true) continue;
+          const value = s.values[ci];
+          if (value == null) continue;
+          const dpt = pointOverrides.get(ci);
+          const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
+          if (symbol === 'none' || leavesPlot(yOf(plottedOf(ci)), py0, ph) || leavesPlot(toX(ci), px0, pw)) continue;
+          drawChartMarker(
+            ctx, chart, s, dpt, ci, toX(ci), yOf(plottedOf(ci)), symbol, dpt?.markerSize ?? s.markerSize ?? 5,
+            markerFillColorFor(s, dpt, ci, stroke),
+            dpt?.markerLine ?? s.markerLine ?? null, ptToPx,
+            (dpt?.markerLineWidthEmu ?? s.markerLineWidthEmu) != null
+              ? axisLineWidthPx((dpt?.markerLineWidthEmu ?? s.markerLineWidthEmu) as number, ptToPx)
+              : undefined,
+            markerFillPaintFor(s, dpt, ci), shapeRotationDeg,
+          );
+        }
       }
-    }
+    };
+    if (markersAboveUpDownBars(chart, s, styleIndex)) markersAboveBars.push(paintMarkers);
+    else paintMarkers();
     drawCategoryDataLabels(
       ctx, s, cats, n, toX, yOf, plottedOf, ph, ptToPx, chart.date1904 ?? false, false,
       chartFontFamily(chart, chart.dataLabelFontFace, 'minor'), chart.dataLabelPosition ?? 'r',
@@ -852,6 +857,7 @@ export function renderAreaChart(
     );
   }
   drawLineDecorations('foreground');
+  for (const paintMarkers of markersAboveBars) paintMarkers();
 
   // Value-axis tick marks + labels. The gridlines themselves were already laid
   // down UNDER the series (above the fill loop); here we only add the tick marks

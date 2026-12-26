@@ -440,6 +440,34 @@ describe('area, column and line groups', () => {
     });
   });
 
+  // Excel control export with hidden, visible and mixed lines in one group.
+  it.each([
+    ['alone', []],
+    ['with columns', [{ kind: 'bar', series: [{ values: [5, 5, 5] }] }]],
+    ['with an area', [{ kind: 'area', series: [{ values: [5, 5, 5] }] }]],
+  ] as [string, Group[]][])('paints markers above up/down bars where the series has no line, %s', (_, others) => {
+    const marker = { showMarker: true, markerSymbol: 'circle' };
+    const { marks } = render(model([
+      {
+        kind: 'line',
+        series: [
+          { values: [10, 20, 30], ...marker, markerFill: 'BB0001', lineHidden: true },
+          { values: [40, 50, 60], ...marker, markerFill: 'BB0002' },
+        ],
+      },
+      ...others,
+    ] as unknown as Group[], {
+      ...(others.length === 0 ? { chartType: 'line' } : {}),
+      lineGroupDecorations: [{ groupIndex: 0, upDownBars: { gapWidthPercent: 100, up: { fillColor: 'BB0005' }, down: {} } }],
+    } as unknown as Partial<ChartModel>));
+    const at = (color: string): number[] => marks
+      .flatMap((mark, index) => mark.op === 'fill' && mark.color === color ? [index] : []);
+    const [hidden, visible, bars] = ['BB0001', 'BB0002', 'BB0005'].map(at);
+    expect([hidden.length, visible.length, bars.length]).toEqual([3, 3, 3]);
+    expect(Math.min(...hidden)).toBeGreaterThan(Math.max(...bars));
+    expect(Math.max(...visible)).toBeLessThan(Math.min(...bars));
+  });
+
   it('places a stacked secondary area by its own axis', () => {
     const lineGroup: Group = { kind: 'line', series: [{ values: [1000, 900, 1000] }] };
     const stack: Group = { kind: 'area', axis: 'secondary', grouping: 'stacked', series: [{ values: [10, 10, 10] }, { values: [10, 10, 10] }] };
