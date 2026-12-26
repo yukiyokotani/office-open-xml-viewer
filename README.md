@@ -54,10 +54,7 @@ pnpm add @silurus/ooxml
 > and fetched (streaming-compiled) at load time. Verified to work with zero
 > config: **webpack 5**, **Next.js** (Turbopack, dev and build), **Vite 8**
 > (dev and build), **Vite 7 production builds**, and a plain
-> `<script type="module">` with no bundler at all. This does not cover the opt-in
-> [`@silurus/ooxml/math`](#rendering-equations) entry in webpack 5 and Next.js: in
-> webpack the import throws, and in Next.js (Turbopack and webpack) the engine file
-> cannot be loaded. Two setups need extra configuration:
+> `<script type="module">` with no bundler at all. Two setups need extra configuration:
 >
 > - **Vite 7 dev server**: the dependency optimizer rewrites the asset reference
 >   into its own cache path and the load fails (fixed in Vite 8). Add
