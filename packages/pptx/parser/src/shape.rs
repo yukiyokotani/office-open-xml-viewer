@@ -786,11 +786,20 @@ pub(crate) fn resolve_picture_shape_properties(
     } else {
         inherited.stroke
     };
-    let stroke = merge_local_stroke(
+    let mut stroke = merge_local_stroke(
         sp_pr.and_then(|node| child(node, "ln")),
         style_stroke,
         theme,
     );
+    // PowerPoint ignores a:ln@algn here: the outline of a flat p:pic lies
+    // outside the picture, that of a p:sp filled with a picture is centred on
+    // its edge. A picture element's `ctr` therefore marks the p:sp.
+    if let Some(stroke) = &mut stroke {
+        let filled_shape = sp_pr
+            .and_then(|node| node.parent())
+            .is_some_and(|node| node.tag_name().name() == "sp");
+        stroke.alignment = filled_shape.then(|| "ctr".to_owned());
+    }
 
     let effect_ref = style_node.and_then(|style| child(style, "effectRef"));
     let style_effects = effect_ref
@@ -5351,6 +5360,39 @@ mod picture_property_resolution_tests {
         );
         assert_eq!(text.placeholder_idx, Some(4));
         assert!(text.fill.is_none());
+    }
+
+    /// Only the outline of a p:sp filled with a picture is centred, whatever
+    /// a:ln@algn says.
+    #[test]
+    fn a_picture_outline_is_centred_for_a_filled_shape_only() {
+        let blip = r#"<a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>"#;
+        for algn in ["", r#" algn="ctr""#, r#" algn="in""#] {
+            let sp_pr = |fill: &str| {
+                format!(
+                    r#"<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>{fill}<a:ln w="12700"{algn}><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr>"#
+                )
+            };
+            let ns = r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+            let shape = format!(
+                r#"<p:sp {ns}><p:nvSpPr><p:cNvPr id="3" name="Card"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>{}</p:sp>"#,
+                sp_pr(&format!("<a:blipFill>{blip}</a:blipFill>"))
+            );
+            let picture = format!(
+                r#"<p:pic {ns}><p:nvPicPr><p:cNvPr id="4" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill>{blip}</p:blipFill>{}</p:pic>"#,
+                sp_pr("")
+            );
+            for (xml, expected) in [(shape, Some("ctr")), (picture, None)] {
+                let element = run_tree_child(
+                    &xml,
+                    &LayoutPlaceholders::default(),
+                    &PptxTheme::default(),
+                    &mut image_zip(),
+                );
+                let stroke = element.stroke.expect("the outline");
+                assert_eq!(stroke.alignment.as_deref(), expected, "{algn}");
+            }
+        }
     }
 
     /// The text frame follows the group transform that maps the picture.
