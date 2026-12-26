@@ -1918,6 +1918,9 @@ export interface TableRowLayoutInput {
    * margins (WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS). */
   readonly heightPt: number | null;
   readonly heightRule: 'auto' | 'atLeast' | 'exact';
+  /** Not DocxCompatProfile.rowMinimumInsideCellMargins: the least height
+   * counts once for a row that is cut, not for each of its parts. */
+  readonly minimumOfWholeRow?: true;
   /** Effective §17.4.43/.44/.45 dxa spacing for this row. */
   readonly cellSpacingPt: number;
   /** §17.4.39 table-level border exception for this row, if authored. */

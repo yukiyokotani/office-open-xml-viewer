@@ -159,7 +159,8 @@ export interface DocxCompatProfile {
   readonly rotatedTextSizesTable: boolean;
   /** The minimum of an atLeast row (§17.4.80) lies inside its cell margins.
    * A model under the producer setting `__plainTableRowPagination` gives the
-   * whole height of the row.
+   * whole height of the row, and once for all parts of a row that is cut
+   * (TableRowLayoutInput.minimumOfWholeRow).
    * @compatRule word-at-least-row-height-cell-margins */
   readonly rowMinimumInsideCellMargins: boolean;
   /** Word's page ends beside footnotes: widow control in the paragraphs of a
