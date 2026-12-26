@@ -893,6 +893,9 @@ export interface LayoutLine {
   inlinePictureTextSingle?: number;
   /** Admitted Latin design height; native fallback boxes do not establish grid cells. */
   latinGridCountSingle?: number;
+  /** pt — the whole grid cells of a line whose height an inline object gives
+   * (WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION). */
+  objectGridCellsPt?: number;
   /** What the w:position of the line's items adds to its single line: an
    * automatic multiple applies to the single line alone
    * (WORD_POSITIONED_RUN_LINE_BOX). */
