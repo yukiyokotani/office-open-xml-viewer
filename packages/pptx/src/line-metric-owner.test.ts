@@ -4,6 +4,7 @@ import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/in
 import { layoutParagraph, prepareSlideMath, renderTextBody, type RenderContext } from './renderer.js';
 import type { Paragraph, TextBody } from './types.js';
 import { powerPointCompatOffNaturalLine } from './powerpoint-line-metrics.js';
+import { renderShape } from './render/shape.js';
 
 // The line metric of a run is the box of the face that paints its text in the
 // stack the renderer builds, proven with the route sentinels; the Far East
@@ -260,10 +261,10 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(asked()).toEqual({ farEast: true, probed: true });
   });
 
-  it('takes a natural line from the authored face or its declared substitute, not from another of the stack', () => {
+  it('takes a fitted line from the authored face or its declared substitute, not from another of the stack', () => {
     const line = (family: string, charset?: string, substitutions = new Map(), natural = true) => metricOf(
       realm('Latin Face', '__served'), paragraph('Ab', family, charset), renderContext({
-        officeInstalledFamilies: ['latin face'], ...(natural ? { naturalLines: true as const } : {}),
+        officeInstalledFamilies: ['latin face'], ...(natural ? { naturalLines: 'fitted' as const } : {}),
         fontSources: { substitutions, families: new Map([['served face', '__served']]) } as never,
       }), 'A')!.excel!;
     const height = (box: { ascent: number; descent: number }) => +(box.ascent + box.descent).toFixed(6);
@@ -275,6 +276,8 @@ describe('PowerPoint line metric of the painting face', () => {
       const box = line('Absent Face', charset);
       expect(height(box)).toBe(1.2);
       const measured = line('Absent Face', charset, new Map(), false);
+      expect(metricOf(realm('Latin Face', '__served'), paragraph('Ab', 'Absent Face', charset),
+        renderContext({ naturalLines: true }), 'A')!.excel).toEqual(measured);
       expect(height(measured)).not.toBe(1.2);
       expect(box.ascent / 1.2).toBeCloseTo(measured.ascent / height(measured), 6);
     }
@@ -308,10 +311,32 @@ describe('PowerPoint line metric of the painting face', () => {
       defaultFontSize: 24, defaultBold: null, defaultItalic: null, compatLnSpc: false,
       lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none',
     } as unknown as TextBody;
-    renderTextBody(ctx, body, 0, 0, 4000, 400, 1 / 12700, null, 0, false, false, '#000000', undefined, renderContext());
+    renderTextBody(ctx, body, 0, 0, 4000, 400, 1 / 12700, null, 0, false, false, '#000000', undefined, renderContext({ naturalLines: 'fitted' }));
     expect(tops).toHaveLength(3);
     expect(tops[1]! - tops[0]!).toBeCloseTo(1.2 * 24, 5);
     expect(tops[2]! - tops[1]!).toBeCloseTo(1.2 * 24, 5);
+  });
+
+  // `textRect` is dsp:txXfrm, which only SmartArt drawings have.
+  it('keeps the assumed line to SmartArt text; another body takes the line of the painting face', () => {
+    const pitch = (textRect?: object) => {
+      const ctx = Object.assign(realm('Latin Face', '__served'), { getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }) });
+      const tops: number[] = [];
+      ctx.fillText = (_text: string, _x: number, y: number) => { tops.push(y); };
+      const px = 12700;
+      renderShape(ctx, {
+        type: 'shape', x: 0, y: 0, width: 400 * px, height: 200 * px, rotation: 0, flipH: false, flipV: false,
+        geometry: 'rect', fill: null, stroke: null, custGeom: null, textRect,
+        textBody: {
+          verticalAnchor: 't', paragraphs: [paragraph('Ab', 'Absent Face'), paragraph('Ab', 'Absent Face')],
+          defaultFontSize: 24, defaultBold: null, defaultItalic: null, compatLnSpc: false,
+          lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none',
+        },
+      } as never, 1 / px, '#000000', undefined, renderContext());
+      return tops[1]! - tops[0]!;
+    };
+    expect(pitch({ x: 0, y: 0, width: 400 * 12700, height: 200 * 12700 })).toBeCloseTo(1.2 * 24, 5);
+    expect(pitch()).not.toBeCloseTo(1.2 * 24, 1);
   });
 
   it('asks an installed face for East Asian letters once in the process, with one measurement', () => {
