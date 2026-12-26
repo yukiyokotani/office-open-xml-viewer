@@ -301,6 +301,19 @@ export function resolvePresetGeometryPaths(
 }
 
 /**
+ * The outline of a preset that strokes none of its filled paths, such as the
+ * faces of a cube, but unfilled paths of their own. Null for any other.
+ */
+export function presetOutlinePaths(
+  geom: string, x: number, y: number, w: number, h: number, adj: (number | null | undefined)[],
+): readonly GeometryPath[] | null {
+  const paths = ownValue(PRESETS, geom.toLowerCase())?.paths;
+  if (!paths?.some((path) => path.stroke) || paths.some((path) => path.stroke && path.fill !== 'none')) return null;
+  return resolvePresetGeometryPaths(geom, w, h, adj, undefined, x, y)!
+    .filter((path) => path.stroke).map(({ path }) => path);
+}
+
+/**
  * For connector AND callout presets, return the canvas-space tip points and
  * outgoing tangent angles at the two ends of the geometry's *leader line*
  * (its last `<path>`). Used by the renderer to place line-end decorations

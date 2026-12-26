@@ -106,7 +106,7 @@ import {
   shapeImageFillModeIsPaintable,
 } from './render/image-fill.js';
 import { resolveShapeFill, buildCustomPath, applyStroke } from './render/stroke.js';
-import { outsetOutline } from '@silurus/ooxml-core/internal/outset-outline';
+import { appendGeometryPath, outsetOutline, presetOutlinePaths } from '@silurus/ooxml-core/internal/outset-outline';
 import {
   transformedEffectBounds, type EffectPaint, authoredAlignmentAnchor, projectedEffectGeometry,
   cacheDevicePaint, paintWithRasterEffects,
@@ -976,6 +976,9 @@ function paintResolvedPicture(
     // before applyBevelShading; the contour approximates the extruded side
     // edge OUTSIDE the front face and must stay out of the lip's distance
     // transform, so it is painted after.
+    const ownOutline = (ox: number, oy: number, ow: number, oh: number) =>
+      el.stroke && el.prstGeom && !el.custGeom?.length
+        ? presetOutlinePaths(el.prstGeom, ox, oy, ow, oh, el.prstAdjust ?? []) : null;
     const strokeLnBorder = (
       target: CanvasRenderingContext2D,
       ox: number,
@@ -988,18 +991,27 @@ function paintResolvedPicture(
       if (el.stroke) {
         if (usesPathShade(el.stroke?.fill)) target = trackPaintPath(target);
         target.save();
-        tracePictureSilhouette(target, ox, oy, ow, oh);
+        const paths = ownOutline(ox, oy, ow, oh);
+        if (paths) {
+          target.beginPath();
+          for (const path of paths) appendGeometryPath(target, path);
+        } else {
+          tracePictureSilhouette(target, ox, oy, ow, oh);
+        }
         applyStroke(target, el.stroke, scale, { x: ox, y: oy, w: ow, h: oh }, el.rotation);
         target.stroke();
         target.restore();
       }
     };
     // The border of a picture without a:sp3d lies wholly outside the
-    // silhouette, for every preset geometry, rotated, under a camera or not.
-    // That of a p:sp filled with a picture is centred; the parser marks it with `ctr`. It is painted
-    // before the bitmap and reaches one device pixel under it, so that no
-    // background shows between the two antialiased edges.
-    const outsideBorder = !el.sp3d && el.stroke?.alignment !== 'ctr';
+    // silhouette, rotated, under a camera or not. The one exception are presets
+    // whose filled paths have no stroke (cube, can, bevel): their outline is
+    // paths of its own, inner edges included, and centred on them.
+    // That of a p:sp filled with a picture is centred; the parser marks it with
+    // `ctr`. The outside border is painted before the bitmap and reaches one
+    // device pixel under it, so that no background shows between the two
+    // antialiased edges.
+    const outsideBorder = !el.sp3d && el.stroke?.alignment !== 'ctr' && !ownOutline(0, 0, w, h);
     //
     // A solid border is the outer half of a stroke of twice its width. Dashes
     // and a rectangle follow the parallel line half the width outside, but not
@@ -1034,7 +1046,8 @@ function paintResolvedPicture(
       const trace = (distance: number): void => {
         if (!outset) return tracePictureSilhouette(target, ox, oy, ow, oh);
         target.beginPath();
-        outset(target, distance, el.stroke?.lineJoin ?? target.lineJoin);
+        // The line of a rectangle has sharp corners and its stroke the join.
+        outset(target, distance, isRect ? 'miter' : el.stroke?.lineJoin ?? target.lineJoin);
       };
       target.save();
       if (el.stroke.fill) trace(half);
@@ -1043,8 +1056,10 @@ function paintResolvedPicture(
       const width = target.lineWidth;
       if (outset) {
         trace((width - seam) / 2);
-        target.lineJoin = 'miter';
-        target.miterLimit = 10;
+        if (!isRect) {
+          target.lineJoin = 'miter';
+          target.miterLimit = 10;
+        }
         target.lineWidth = width + seam;
         target.stroke();
       } else {
