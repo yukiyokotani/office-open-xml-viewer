@@ -3708,6 +3708,10 @@ function prescanBodyPageAnchors(
         publicParagraphs.add(paragraph);
         return publicEntries;
       }
+      // A drawing of the public model without a wrap has no bridge
+      // (publicAnchorBridge) and excludes nothing: a VML shape that states only
+      // one of its two reference frames.
+      if (/^public-(?:shape|anchor):/.test(anchor.occurrenceId)) return [];
       throw new Error(
         `Page-anchor prescan occurrence acquisition mismatch: ${anchor.occurrenceId}`,
       );
