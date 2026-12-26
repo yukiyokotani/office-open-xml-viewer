@@ -372,6 +372,17 @@ describe('blur on a context without filter (WebKit)', () => {
     expect(live.shadowBlur).toBe(0);
   });
 
+  it('places a scaled shadow before it blurs it', () => {
+    const live = Object.assign(new NoFilterCtx(), {
+      getTransform: () => ({ a: 1, b: 0, c: 0, d: 0.25, e: 2, f: 97.5 }),
+    });
+    applyOuterShadow(live as never, () => {}, BBOX, { ...shadow, sy: 0.25 }, SCALE, DEVICE_W, DEVICE_H);
+    const [silhouette, placed] = canvases;
+    expect(placed.ctx.draws).toMatchObject([{ source: silhouette, blur: 0 }]);
+    expect(live.draws).toMatchObject([{ source: placed, blur: 8 }]);
+    expect(live.draws[0].paintedX).toBeCloseTo(84 + 2, 6);
+  });
+
   it('carves the inner shadow with the blurred mask and clips it with the sharp one', () => {
     const live = new NoFilterCtx();
     applyInnerShadow(live as never, () => {}, BBOX, shadow, SCALE, DEVICE_W, DEVICE_H);

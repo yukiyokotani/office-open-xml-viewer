@@ -136,6 +136,8 @@ function get2d(canvas: AuxCanvas): AuxContext | null {
   return (canvas.getContext('2d') as AuxContext | null) ?? null;
 }
 
+const hasFilter = (ctx: object): boolean => 'filter' in ctx;
+
 /** Far enough left of any canvas (at most 32767 px wide) that a source moved
  * here never paints itself, and small enough for single-precision transforms. */
 const SHADOW_ONLY_OFFSET_PX = 100_000;
@@ -149,14 +151,14 @@ const SHADOW_ONLY_OFFSET_PX = 100_000;
  * itself is drawn outside the canvas; the shadow offset, which the transform
  * does not affect, brings back the shadow alone.
  *
- * `ctx` must be at the identity transform, inside a save/restore of the caller.
+ * `ctx` may be translated but not scaled, inside a save/restore of the caller.
  * The offscreen source still takes part in the composite operation, so this is
  * only for operations that leave the canvas alone where the source is empty
  * (not `destination-in`).
  */
 function blurSilhouetteDraws(ctx: AuxContext, sigma: number, color: string): void {
   if (sigma <= 0) return;
-  if ('filter' in ctx) {
+  if (hasFilter(ctx)) {
     ctx.filter = `blur(${sigma}px)`;
     return;
   }
@@ -382,7 +384,6 @@ export function applyOuterShadow(
   c.restore();
 
   liveCtx.save();
-  blurSilhouetteDraws(liveCtx, shadowBlurDeviation(blur), shadow.color);
   // ECMA-376 defines the order as alignment origin, scale/skew, then offset.
   // The source aux is already in absolute device coordinates; compose the
   // page-space offset separately so it is not itself scaled or skewed.
@@ -403,7 +404,32 @@ export function applyOuterShadow(
   liveCtx.transform(sx, ky, kx, sy, 0, 0);
   if (effectRotation !== 0) liveCtx.rotate((-effectRotation * Math.PI) / 180);
   liveCtx.translate(-anchorX, -anchorY);
-  liveCtx.drawImage(aux as CanvasImageSource, crop.x, crop.y);
+  let source = aux, area = crop;
+  // `filter` blurs what the transform has placed; WebKit's canvas shadow blurs
+  // along the transformed axes. Place a scaled or skewed silhouette first.
+  if (blur > 0 && !hasFilter(liveCtx) && (sx !== 1 || sy !== 1 || kx !== 0 || ky !== 0)) {
+    const m = (liveCtx as CanvasRenderingContext2D).getTransform();
+    const w = Math.abs(m.a) * crop.w + Math.abs(m.c) * crop.h;
+    const h = Math.abs(m.b) * crop.w + Math.abs(m.d) * crop.h;
+    const box = {
+      x: m.a * (crop.x + crop.w / 2) + m.c * (crop.y + crop.h / 2) + m.e - w / 2,
+      y: m.b * (crop.x + crop.w / 2) + m.d * (crop.y + crop.h / 2) + m.f - h / 2, w, h,
+    };
+    const placedArea = computeCrop(box, 0, deviceW, deviceH, margin);
+    const placed = createAuxCanvas(placedArea.w, placedArea.h);
+    const p = placed ? get2d(placed) : null;
+    if (!placed || !p) {
+      liveCtx.restore();
+      return false;
+    }
+    offsetPaintCtx(p, placedArea).setTransform(m);
+    p.drawImage(aux as CanvasImageSource, crop.x, crop.y);
+    liveCtx.setTransform(1, 0, 0, 1, 0, 0);
+    source = placed;
+    area = placedArea;
+  }
+  blurSilhouetteDraws(liveCtx, shadowBlurDeviation(blur), shadow.color);
+  liveCtx.drawImage(source as CanvasImageSource, area.x, area.y);
   liveCtx.restore();
   return true;
 }
