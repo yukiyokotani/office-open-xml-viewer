@@ -507,11 +507,17 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(pages(true, 1, 1, 9, 10)).toEqual([[10, 0], [2, 9], [0, 9]]);
       });
 
-      it.each([14, 15])('leaves a positioned table and its notes as they are (mode %d)', (mode) => {
-        // Its rows take no room of the text: the start of the note would print over them.
+      it.each([14, 15])('keeps the lines of a positioned table like those of another table in mode 15 only (mode %d)', (mode) => {
+        // Its rows add no flow advance, but the start of the note is laid out below them.
+        // Mode 14 does not divide its note (WORD_FOOTNOTED_LINE_KEPT).
         const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
           horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
-        expect(kept(50, mode, [[1, [1]], [1, []], [1, []], [1, []]], [8], { tblpPr: at })).toEqual([[0, 0], [4, 8]]);
+        const rows: Parameters<typeof kept>[2] = [[1, [1]], [1, []], [1, []], [1, []]];
+        expect(kept(50, mode, rows, [8], { tblpPr: at })).toEqual(mode === 15 ? [[1, 3], [3, 5]] : [[0, 0], [4, 8]]);
+        expect(kept(50, mode, rows, [8])).toEqual([[1, 3], [3, 5]]);
+        // The whole note leaves the table two lines, also with rules.
+        const long: typeof rows = [[5, [3]], [1, []]];
+        expect(kept(50, 14, long, [2], { tblpPr: at, borders: ruled })).toEqual([[2, 0], [4, 2]]);
       });
 
       it('does not cut the note of an earlier line', () => {

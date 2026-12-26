@@ -21,10 +21,12 @@ type Mode = 0 | 14 | 15;
  *
  * A paragraph is its number of words; `@3:20+5` is a note after word 3 with
  * paragraphs of 20 and 5 words, `@3:20t` one that ends in a table, `@3:20n+5n`
- * one whose paragraphs end with `#` and a PAGE field; `b`/`a` is
+ * one whose paragraphs end with `#` and a PAGE field, `20w` one with widow
+ * control; `b`/`a` is
  * its space before/after in twips. `T1450` is a table with columns of that
  * width: `/` separates rows (`H` repeats, `C` cannot split), `|` cells and
- * `;` paragraphs. `=` ends a section with its type and number of columns. */
+ * `;` paragraphs; `T1450@text,margin,0,600` positions it (w:vertAnchor,
+ * w:horzAnchor, w:tblpX, w:tblpY). `=` ends a section with its type and number of columns. */
 const CASES: ReadonlyArray<readonly [string, Mode, 'small' | 'a4', readonly string[]]> = [
   ['a row with a long note', 14, 'small', [
     'T3100 8 | 8@8:242 a200 ; 4',
@@ -111,12 +113,69 @@ const CASES: ReadonlyArray<readonly [string, Mode, 'small' | 'a4', readonly stri
     'T1400 C 40@40:150 | 15@15:80 / 40@40:150 | 1 / 40 | 1',
     '= nextPage 3',
   ]],
+  // Positioned tables in columns (w:tblpPr), whose rows add no flow advance.
+  ['a positioned table with a note below its rows', 14, 'small', [
+    'T1100@text,text,100,60 20 / 20@13:2',
+    '= continuous 2',
+  ]],
+  ['a page-placed table that is cut in the room its notes leave', 0, 'small', [
+    'T2200@page,text,1,600 20 / 20 / 10 / 20 / 5@5:12 / 5 / 2 / 2 / 5',
+    '= continuous 2',
+  ]],
+  ['a first row that fits beside fewer notes than the table has', 15, 'small', [
+    'T2200@text,margin,1,600 20@10:120@20:40 / 5@2:80@5:120',
+    '= continuous 2',
+  ]],
+  ['a page-placed table whose notes the page turns down', 15, 'small', [
+    '90',
+    '90',
+    'T2200@page,margin,1,3000 2@1:120@1:200',
+    '= continuous 2',
+  ]],
+  ['a margin-placed table whose notes would take the whole page', 15, 'small', [
+    'T2200@margin,margin,1,600 5@3:120@5:200@5:120',
+    '= continuous 2',
+  ]],
+  ['notes that grow up to a positioned table of the other column', 0, 'small', [
+    'T2200@text,text,1,1 20 / 5@2:120@5:120',
+    '= continuous 2',
+  ]],
+  ['a first row of a positioned table above the notes of its next rows', 15, 'small', [
+    'T2200@text,text,1,3000 20 / 5@5:200 / 5@5:80 / 5@5:6',
+    '= continuous 2',
+  ]],
+  ['a page-placed table with more notes than a page holds', 15, 'small', [
+    'T2700@page,text,1,1 2@1:2@1:2 / 20@20:200 / 5@5:200 / 10@3:120@10:12 / 20 / 20@20:80 / 20@10:25@20:25 / 20@10:6@20:40',
+    '= continuous 2',
+  ]],
+  ['a positioned row with a note that no page holds whole', 15, 'small', [
+    '5',
+    'T1100@margin,margin,1,1 40 | 10@10:12',
+    '= continuous 2',
+  ]],
+  ['a positioned table that comes back to the page that gave up its note', 15, 'small', [
+    'T1450@text,margin,1850,51 8@7:242 ; 1 | 3 ; 2@2:1',
+    '= nextPage 2',
+  ]],
+  ['a positioned table whose notes take its own room', 15, 'small', [
+    'T1450@text,margin,500,1551 15@12:9@14:138 ; 11 | 11 / 1 | 11@11:1 ; 12',
+    '= nextPage 2',
+  ]],
+  ['a positioned table whose later row takes the room of the notes before', 15, 'small', [
+    'T1450@text,margin,500,1551 15@12:22+22@14:138 keepLines ; 11 b360 a200 keepLines | 11@6:129 b240 a100 / 1@1:87+87 pageBreakBefore | 11@7:128 ; 12@1:146 b120 a300',
+    '= nextPage 2',
+  ]],
 ];
 
 /** Their table is wider than its column and lies over the neighbouring one,
  * which has its own notes at the end of the page. */
 const WIDE_TABLES = ['a row with a long note', 'a table wider than its column beside the note of the other column',
   'a table after a row that is taller than its page'];
+/** Their table is placed on the page, also over the notes of the page
+ * (w:vertAnchor page or margin). */
+const PAGE_PLACED_TABLES = ['a page-placed table with more notes than a page holds',
+  'a page-placed table whose notes the page turns down',
+  'a margin-placed table whose notes would take the whole page'];
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -148,7 +207,7 @@ function documentXml(page: 'small' | 'a4', blocks: readonly string[]): { body: s
     } else {
       let from = 0;
       lengths.split('+').forEach((length, index) => {
-        inner += `<w:p><w:pPr>${SPACING}</w:pPr>${index === 0 ? mark : ''}${noteRun(words(name, from, from += parseInt(length, 10)))}${length.endsWith('n') ? PAGE_FIELD : ''}</w:p>`;
+        inner += `<w:p><w:pPr>${length.endsWith('w') ? '<w:widowControl/>' : ''}${SPACING}</w:pPr>${index === 0 ? mark : ''}${noteRun(words(name, from, from += parseInt(length, 10)))}${length.endsWith('n') ? PAGE_FIELD : ''}</w:p>`;
       });
     }
     notes += `<w:footnote w:id="${id}">${inner}</w:footnote>`;
@@ -171,9 +230,11 @@ function documentXml(page: 'small' | 'a4', blocks: readonly string[]): { body: s
     return `<w:p><w:pPr>${flags}${options.includes('widowControl') ? '<w:widowControl w:val="0"/>' : ''}`
       + `<w:spacing w:before="${space('b')}" w:after="${space('a')}" w:line="240" w:lineRule="auto"/>${section}</w:pPr>${runs}</w:p>`;
   };
-  const table = (width: string, rows: string): string => {
+  const table = (width: string, position: string | undefined, rows: string): string => {
     const cells = rows.split(' / ').map((row) => row.replace(/^(?:[HC] )*/, '').split(' | '));
-    return `<w:tbl><w:tblPr><w:tblW w:w="${Number(width) * cells[0]!.length}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar></w:tblPr>`
+    const [vertical, horizontal, x, y] = position?.split(',') ?? [];
+    const positioned = position ? `<w:tblpPr w:leftFromText="142" w:rightFromText="142" w:vertAnchor="${vertical}" w:horzAnchor="${horizontal}" w:tblpX="${x}" w:tblpY="${y}"/>` : '';
+    return `<w:tbl><w:tblPr>${positioned}<w:tblW w:w="${Number(width) * cells[0]!.length}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar></w:tblPr>`
       + `<w:tblGrid>${`<w:gridCol w:w="${width}"/>`.repeat(cells[0]!.length)}</w:tblGrid>`
       + rows.split(' / ').map((row, index) => `<w:tr><w:trPr>${/^(?:H )?C /.test(row) ? '<w:cantSplit/>' : ''}${row.startsWith('H ') ? '<w:tblHeader/>' : ''}</w:trPr>`
         + cells[index]!.map((cell) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${cell.split(' ; ').map((value) => paragraph(value)).join('')}</w:tc>`).join('')
@@ -185,8 +246,8 @@ function documentXml(page: 'small' | 'a4', blocks: readonly string[]): { body: s
   };
   const body = blocks.map((block) => {
     if (block.startsWith('=')) return section(block.slice(1));
-    const at = /^T(\d+) (.*)$/.exec(block);
-    if (at) return table(at[1]!, at[2]!);
+    const at = /^T(\d+)(?:@(\S+))? (.*)$/.exec(block);
+    if (at) return table(at[1]!, at[2], at[3]!);
     const [value, end] = block.split('=');
     return paragraph(value!, end ? section(end) : '');
   }).join('');
@@ -288,11 +349,40 @@ describe('notes that no page holds beside their references', () => {
       expect(bottomPt, word).toBeLessThanOrEqual(heightPt - marginPt + 1);
       expect(topPt, word).toBeGreaterThanOrEqual(marginPt - 1);
     }
-    if (WIDE_TABLES.includes(name)) return;
+    if (WIDE_TABLES.includes(name) || PAGE_PLACED_TABLES.includes(name)) return;
     const covered = placedNotes.filter((note) => placedBody.some((text) => text.page === note.page
       && Math.min(text.bottomPt, note.bottomPt) - Math.max(text.topPt, note.topPt) > 2
       && Math.min(text.rightPt, note.rightPt) - Math.max(text.leftPt, note.leftPt) > 1));
     expect(covered.map(({ word }) => word)).toEqual([]);
+  });
+});
+
+describe('a note longer than a page', () => {
+  /** The pages that hold words of a layer; the second of two columns is a half more. */
+  const regions = (words: readonly Word[], columns: number) =>
+    words.map(({ word, page, leftPt }) => ({ word, at: page + (columns === 2 && leftPt > 200 ? 0.5 : 0) }));
+
+  // Windows Word: 48 cases per mode, notes of 18 to 45 lines on pages of 19.
+  it.each([[14, 1], [15, 1], [14, 2]] as const)('has the pages alone that hold only its middle (mode %i, %i columns)', (mode, columns) => {
+    let middles = 0;
+    // The last lines of the note move from page to page.
+    const [from, step] = columns === 1 ? [620, 7] : [250, 3];
+    for (let length = from; length < from + 20 * step; length += step) {
+      const { pages } = render(mode, 'small', [...Array(20).fill('2'), `3@3:${length}w`, ...Array(12).fill('2'), `= continuous ${columns}`]);
+      const notes = regions(wordsOf(pages, 'notes'), columns).map(({ at }) => at);
+      const body = new Set(regions(wordsOf(pages, 'body'), columns).map(({ at }) => at));
+      for (const at of new Set(notes)) if (at > notes[0]! && at < notes.at(-1)!) { middles += 1; expect(body.has(at), `${length} ${at}`).toBe(false); }
+    }
+    expect(middles).toBeGreaterThan(5);
+  });
+
+  // Windows Word, mode 14: rows at the end of the first of two columns.
+  it('starts beside the line of its reference in the next column', () => {
+    const { pages } = render(14, 'small', [...Array(27).fill('1'), 'T1450 1@1:700 | 1 / 1 | 1 / 1 | 1', '1', '= continuous 2']);
+    const body = regions(wordsOf(pages, 'body'), 2).filter(({ word }) => Number(/^b(\d+)/.exec(word)![1]) >= 27);
+    const notes = regions(wordsOf(pages, 'notes'), 2);
+    expect(notes[0]!.at).toBe(0.5);
+    expect(body.map(({ at }) => at)).toEqual([0.5, 0.5, ...Array(5).fill(notes.at(-1)!.at)]);
   });
 });
 

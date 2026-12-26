@@ -426,9 +426,11 @@ interface FootnoteReferenceLineExtent {
  * line is in. `aboveRowPt` ends it above the table row of the line. An
  * exact row is not cut, so both extents of its lines are those of the row,
  * or of the outermost exact row around it.
- * `opensRow`: no line of the row is above. Rotated cells (§17.4.72) have no such line. */
+ * `opensRow`: no line of the row is above. Rotated cells (§17.4.72) have no such line.
+ * `originPt`: where the fragment starts in the extent that is measured. */
 export function footnoteReferenceLineExtents(
   table: TableLayout,
+  originPt = 0,
 ): FootnoteReferenceLineExtent[] {
   const extents: FootnoteReferenceLineExtent[] = [];
   const visit = (current: TableLayout, topPt: number, marginsPt: number, outerRowPt?: number, outerExactRowPt?: number) => {
@@ -469,7 +471,7 @@ export function footnoteReferenceLineExtents(
       }
     }
   };
-  visit(table, -table.flowBounds.yPt, 0);
+  visit(table, originPt - table.flowBounds.yPt, 0);
   return extents;
 }
 

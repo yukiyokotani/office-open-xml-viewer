@@ -37,4 +37,38 @@ describe('PageNoteController', () => {
     controller.committed(['n'], 90);
     controller.beforePageClose();
   });
+
+  it('keeps the area of the last trial where the first line does not fit beside the balanced one', () => {
+    const controller = new PageNoteController([], 100, (_sources, _capacityPt, balanced) => area(balanced ? 8 : 10), true);
+    const replays = (step: () => void) => expect(step).toThrow(PageNoteReplay);
+    replays(() => controller.discover(['n'], false));
+    replays(() => controller.committed(['n'], 90));
+    expect(controller.area.heightPt).toBe(8);
+    controller.resetActual();
+    // Cutting the balanced area would start the same search again without end.
+    replays(() => controller.covered(['n']));
+    expect(controller.area.heightPt).toBe(10);
+    controller.resetActual();
+    controller.committed(['n'], 90);
+    controller.beforePageClose();
+  });
+
+  it('gives a reference its note again after the page has dropped the held one', () => {
+    const controller = new PageNoteController([], 100, (sources) => ({
+      heightPt: 10 * sources.length, remaining: [], chunks: sources.map(({ id }) => ({ layout: { source: { storyInstance: id } } })),
+    }) as unknown as PageNoteFlow, true);
+    const replays = (step: () => void) => expect(step).toThrow(PageNoteReplay);
+    replays(() => controller.hold(['n'], 50));
+    controller.resetActual();
+    // The body of this pass ends before the reference.
+    replays(() => controller.beforePageClose());
+    expect(controller.area.chunks).toEqual([]);
+    controller.resetActual();
+    // The next one has it: without its note the reference would lose the text.
+    replays(() => controller.committed(['n'], 50));
+    expect(controller.area.chunks).toHaveLength(1);
+    controller.resetActual();
+    controller.committed(['n'], 50);
+    controller.beforePageClose();
+  });
 });

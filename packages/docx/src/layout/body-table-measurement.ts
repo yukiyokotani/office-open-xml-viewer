@@ -2778,16 +2778,20 @@ function measurePositionedTable(
   // A page- or margin-anchored table is admitted against the page, as it is
   // clamped (resolveFloatingTableBoxPt); leaving the text area is decided
   // below, after placement (`word-page-anchored-table-text-area-move`).
+  // Its notes leave a table that is split less than the band
+  // (`availableBlockExtentPt`).
+  const bandEndPt = request.location.availableBounds.yPt
+    + Math.min(request.location.availableBounds.heightPt, request.availableBlockExtentPt);
   const keptRowEndAt = (topPt: number) => {
     const endPt = firstRowContentFits(context, retained, cursor, topPt, cutBottomAt(topPt));
     return endPt !== null && endPt > cutBottomAt(topPt) + FLOAT_OVERLAP_EPS ? endPt : null;
   };
   const raisedRowTopPt = raisedFloatingRowTopPt(context, request, retained, cursor, positioning, raw.y, frames);
   const admissionBlockEndPt = raisedRowTopPt !== null ? pageBottomPt : absoluteAnchorMustSplit || cutsPageAnchored
-    ? request.location.availableBounds.yPt + request.location.availableBounds.heightPt
+    ? bandEndPt
     : positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin'
       ? frames.page.yPt + frames.page.heightPt
-      : request.location.availableBounds.yPt + request.location.availableBounds.heightPt;
+      : bandEndPt;
   const freshAdmissionHeightPt = absoluteAnchorMustSplit
     ? request.freshPageBlockExtentPt
     : positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin'
@@ -2872,8 +2876,6 @@ function measurePositionedTable(
   const { result, fragment, resolved, nestedEntries } = transaction;
   const isFloatingContinuation =
     request.cursor?.kind === 'table' && request.cursor.floatingContinuationFrame !== undefined;
-  const admittedBlockEndPt =
-    request.location.availableBounds.yPt + request.location.availableBounds.heightPt;
   const hostFlowPlacements = [
     ...(fragment.resolvedFloatingTables ?? []),
     resolved.placement,
@@ -2883,7 +2885,7 @@ function measurePositionedTable(
     firstRowEndPt === null &&
     hostFlowPlacements.some(
       (placement) =>
-        placement.exclusionBounds.yPt + placement.exclusionBounds.heightPt > admittedBlockEndPt,
+        placement.exclusionBounds.yPt + placement.exclusionBounds.heightPt > bandEndPt,
     )
   ) {
     return Object.freeze({
@@ -2945,6 +2947,10 @@ function measurePositionedTable(
         resolved.transaction.nextParagraphId,
       ),
     }),
+    // The table adds no flow advance, but its notes start below it. The place
+    // that an earlier pass registered has the height of that pass.
+    ...((positioning.vertAnchor === 'text' || (absoluteAnchorMustSplit && !passesMargin)) && footnoteIdsInRetainedSlice(fragment).length > 0
+      ? { relocationBlockExtentPt: Math.max(0, box.yPt + fragment.advancePt - request.location.cursorPt.yPt) } : {}),
     placement: Object.freeze({
       coordinateSpace: 'logical-body' as const,
       xPt: resolved.placement.xPt,
@@ -3170,6 +3176,7 @@ function convergeFloatingParentTransaction(
     freshAdmissionHeightPt,
   } = frame;
   let transaction: FloatingParentTransactionPass;
+  const candidates: Extract<FloatingParentTransactionPass, { kind: 'candidate' }>[] = [];
   try {
     transaction = convergeExactState<FloatingParentTransactionPass>({
       step: (previous) => {
@@ -3282,7 +3289,7 @@ function convergeFloatingParentTransaction(
           nestedEntries,
           resolvedBounds: resolved.placement.bounds,
         });
-        return Object.freeze({
+        const candidate = Object.freeze({
           kind: 'candidate' as const,
           parentFrame: Object.freeze({
             xPt: parentFrame.xPt,
@@ -3294,6 +3301,8 @@ function convergeFloatingParentTransaction(
           nestedEntries,
           fingerprint,
         });
+        candidates.push(candidate);
+        return candidate;
       },
       stateOf: (value) =>
         value.kind === 'fresh-flow-region' ? 'fresh-flow-region' : value.fingerprint,
@@ -3301,11 +3310,19 @@ function convergeFloatingParentTransaction(
     }).value;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {
+      // A fragment cut for one place is moved to another (away from a table
+      // already there), where more rows fit, which are moved back, and so on.
+      // The cycle settles on its state that ends highest on the page: its rows
+      // are inside the page and the rest continues on the next one.
+      if (error.reason === 'cycle') {
+        const bottomPt = ({ resolved: { placement: { bounds } } }: (typeof candidates)[number]) =>
+          bounds.yPt + bounds.heightPt;
+        return candidates.slice(error.states.indexOf(error.states.at(-1)!))
+          .reduce((best, candidate) => (bottomPt(candidate) < bottomPt(best) ? candidate : best));
+      }
       throw new LayoutInvariantError(
         'NON_CONVERGENCE',
-        error.reason === 'cycle'
-          ? 'Floating table parent/child transaction repeated an exact-state cycle'
-          : 'Floating table parent/child transaction reached the operational pass limit 16',
+        'Floating table parent/child transaction reached the operational pass limit 16',
       );
     }
     throw error;
