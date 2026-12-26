@@ -10,7 +10,7 @@ import { hasOwnKey, ownValue } from '../../internal/own-key';
  */
 
 import presetsJson from './presets.json';
-import { createEvaluator, compileFormula, type CompiledFormula } from './evaluator';
+import { createEvaluator, compileFormula, type CompiledFormula, type Evaluator } from './evaluator';
 import { applyPresetPath, type PresetPath, type PresetGeometryPathSink } from './path-executor';
 
 interface PresetDef {
@@ -63,6 +63,10 @@ function compiledDefFor(def: PresetDef): CompiledDef {
   return c;
 }
 
+/** The last evaluator, which no caller can change: a picture traces its
+ * silhouette several times in a row, for its clips and lines. */
+let last: { def: PresetDef; w: number; h: number; adj: (number | null | undefined)[]; evaluator: Evaluator } | undefined;
+
 /**
  * Build an evaluator for a def, drawing its adjust/guide formulas from the
  * compiled cache. The single choke point every `createEvaluator` call goes
@@ -75,8 +79,12 @@ function evaluatorForDef(
   h: number,
   adj: (number | null | undefined)[],
 ) {
+  if (last?.def === def && last.w === w && last.h === h
+    && last.adj.length === adj.length && last.adj.every((value, i) => value === adj[i])) return last.evaluator;
   const c = compiledDefFor(def);
-  return createEvaluator({ w, h, adj }, c.adj, c.gd);
+  const evaluator = createEvaluator({ w, h, adj }, c.adj, c.gd);
+  last = { def, w, h, adj: [...adj], evaluator };
+  return evaluator;
 }
 
 /**

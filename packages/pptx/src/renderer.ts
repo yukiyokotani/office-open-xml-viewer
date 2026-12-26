@@ -1075,12 +1075,14 @@ function paintResolvedPicture(
         { x: ox - half, y: oy - half, w: ow + 2 * half, h: oh + 2 * half }, el.rotation);
       const width = target.lineWidth;
       if (outset) {
-        trace((width - seam) / 2);
+        // A line thinner than the seam runs along the silhouette itself.
+        const at = Math.max(0, (width - seam) / 2);
+        trace(at);
         if (!isRect) {
           target.lineJoin = 'miter';
           target.miterLimit = 10;
         }
-        target.lineWidth = width + seam;
+        target.lineWidth = 2 * (width - at);
         target.stroke();
       } else {
         squareDashes(target);

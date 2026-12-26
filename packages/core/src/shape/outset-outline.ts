@@ -41,7 +41,9 @@ export function outsetOutline(
   if (holes.some((hole) => parallel(hole, side, distance, 'miter').length < 3)) return null;
   return (target, at, join) => {
     for (const polygon of polygons) {
-      parallel(polygon, side, at, join).forEach(([x, y], i) => (i ? target.lineTo(x, y) : target.moveTo(x, y)));
+      // Below a rounding error the line is the outline, whose own points
+      // `clearOf` would drop.
+      (at > least ? parallel(polygon, side, at, join) : polygon).forEach(([x, y], i) => (i ? target.lineTo(x, y) : target.moveTo(x, y)));
       target.closePath();
     }
   };
@@ -105,6 +107,9 @@ function crossing(a: Point, b: Point, c: Point, d: Point): Point | null {
   return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [a[0] + t * ux, a[1] + t * uy] : null;
 }
 
+/** How many edges in a row share a box that rules them out for a point at once. */
+const RUN = 8;
+
 /** Which points are farther than `distance` from every edge of the polygon. */
 function clearOf(polygon: readonly Point[], points: readonly Point[], distance: number): boolean[] {
   const count = polygon.length;
@@ -114,14 +119,27 @@ function clearOf(polygon: readonly Point[], points: readonly Point[], distance: 
     const ux = next[0] - x, uy = next[1] - y;
     edges.set([x, y, ux, uy, 1 / (ux * ux + uy * uy)], i * 5);
   });
+  // Wider than `distance` by more than rounding, so that no box hides an edge.
+  const reach = distance * 1.001;
+  const boxes = new Float64Array(Math.ceil(count / RUN) * 4);
+  for (let i = 0; i < count; i += RUN) {
+    const run = Array.from({ length: Math.min(RUN, count - i) + 1 }, (_, k) => polygon[(i + k) % count]);
+    const xs = run.map((p) => p[0]), ys = run.map((p) => p[1]);
+    boxes.set([Math.min(...xs) - reach, Math.min(...ys) - reach, Math.max(...xs) + reach, Math.max(...ys) + reach],
+      i / RUN * 4);
+  }
   const least = distance * distance;
   return points.map(([x, y]) => {
-    for (let i = 0; i < edges.length; i += 5) {
-      const px = x - edges[i], py = y - edges[i + 1];
-      const ux = edges[i + 2], uy = edges[i + 3];
-      const t = Math.min(1, Math.max(0, (px * ux + py * uy) * edges[i + 4]));
-      const dx = px - t * ux, dy = py - t * uy;
-      if (dx * dx + dy * dy <= least) return false;
+    for (let box = 0; box < boxes.length; box += 4) {
+      if (x < boxes[box] || y < boxes[box + 1] || x > boxes[box + 2] || y > boxes[box + 3]) continue;
+      const end = Math.min(edges.length, (box / 4 + 1) * RUN * 5);
+      for (let i = box / 4 * RUN * 5; i < end; i += 5) {
+        const px = x - edges[i], py = y - edges[i + 1];
+        const ux = edges[i + 2], uy = edges[i + 3];
+        const t = Math.min(1, Math.max(0, (px * ux + py * uy) * edges[i + 4]));
+        const dx = px - t * ux, dy = py - t * uy;
+        if (dx * dx + dy * dy <= least) return false;
+      }
     }
     return true;
   });

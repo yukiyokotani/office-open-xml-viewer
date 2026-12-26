@@ -91,6 +91,13 @@ describe('picture outline', () => {
     expect(bounds(1)[1]).toBeCloseTo(160 + 9.5, 0);
   });
 
+  // Lines of one device pixel and less run along the silhouette.
+  it.each([1, 0.75])('keeps a dashed outline %s px wide around inner corners', async (width) => {
+    const [stroke] = await paint({ prstGeom: 'chevron', stroke: { color: 'FF0000', width: width * PX, dashStyle: 'dash' } });
+    expect(stroke).toMatchObject({ op: 'stroke', width: 2 * width });
+    expect(pointsOf(stroke.path)).toHaveLength(6);
+  });
+
   it('strokes a solid outline at twice its width, outside the silhouette', async () => {
     const ops = await paint({ prstGeom: 'heart' });
     // The seam runs over both sides of the silhouette.

@@ -69,4 +69,9 @@ describe('outsetOutline', () => {
     expect(trace([[[0, 0], [0, 100], [100, 100], [100, 0], [80, 0], [50, 30], [20, 0]]], 5)[0])
       .toContainEqual([50, +(30 - 5 * Math.SQRT2).toFixed(3)]);
   });
+
+  it('is the outline itself at no distance, inner corners included', () => {
+    const arrow: [number, number][] = [[0, 0], [100, 0], [100, 100], [50, 50], [0, 100]];
+    for (const distance of [0, 1e-9]) expect(trace([arrow], distance)).toEqual([arrow]);
+  });
 });
