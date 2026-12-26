@@ -1074,11 +1074,11 @@ file without uploading it.
 | | Row / column sizing (custom widths and heights) | ✅ |
 | | Hidden rows / columns | ✅ |
 | | Row / column outline grouping (`outlineLevel` / `collapsed` §18.3.1.73 / .13, `<outlinePr>` — gutter brackets, +/− collapse, numbered level buttons; view-only) | ✅ |
-| **Elements** | Images (`<xdr:twoCellAnchor>` / `<xdr:oneCellAnchor>`, with adaptive display-sized decoding for oversized rasters) | ✅ |
+| **Elements** | Images (`<xdr:twoCellAnchor>` / `<xdr:oneCellAnchor>` / `<xdr:absoluteAnchor>`, with adaptive display-sized decoding for oversized rasters) | ✅ |
 | | TIFF images (opt-in `@silurus/ooxml/tiff`; bounded bilevel, grayscale, RGB(A) and process-CMYK, uncompressed, PackBits or LZW, plus CCITT Group 4) | ✅ |
 | | OLE embedded objects (`<oleObjects>` — the legacy VML `v:imagedata` preview keyed by `oleObject@shapeId` is drawn; an image-typed `objectPr` target is preferred when present, and the embedded app is not run) | ✅ |
 | | SVG images (`asvg:svgBlip` MS-2016 extension — vector drawn from the embedded `.svg`, raster fallback) | ✅ |
-| | Drawing shapes / text boxes (`xdr:sp`, `xdr:txBody` — 186 preset geometries via the shared engine, with `avLst` adjust handles; vertical text `bodyPr@vert` — vert / vert270 / eaVert / mongolianVert / wordArtVert / wordArtVertRtl) | ✅ |
+| | Drawing shapes / text boxes (`xdr:sp`, `xdr:txBody` — 186 preset geometries via the shared engine, with `avLst` adjust handles; vertical text `bodyPr@vert` — vert / vert270 / eaVert / mongolianVert / wordArtVert / wordArtVertRtl; text overflow `vertOverflow` / `horzOverflow`) | ✅ |
 | | Math equations in shapes (OMML `m:oMath` / `m:oMathPara` in `xdr:txBody`, incl. `a14:m` / `mc:AlternateContent`; rendered via MathJax — opt-in `@silurus/ooxml/math`) | ✅ |
 | | Charts (bar, line, area, pie, doughnut, pie-of-pie, bar-of-pie, radar, scatter / bubble, stock, surface) | ✅ |
 | | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
