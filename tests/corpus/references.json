@@ -1383,6 +1383,14 @@
     "source": "75a0fe641c023f40aadd661fd29efd3f7078fbea75f8b7b89166e4fc14d35182",
     "pdf": "308f99620431726cf5482491fb4ca5a46c8b27c22810abcfe206754028a41206"
   },
+  "docx-192-vml-shapes.mac.pdf": {
+    "source": "90250b16c542f59f45abb5f455f46e6c1c8d117d45681e7a6ca164c4cf4c76c8",
+    "pdf": "f3d7676a998ee8876c30bbc446c7a74ef8d31da80a66f71a131637f4d9ac10e6"
+  },
+  "docx-192-vml-shapes.win.pdf": {
+    "source": "90250b16c542f59f45abb5f455f46e6c1c8d117d45681e7a6ca164c4cf4c76c8",
+    "pdf": "68c40ac9ca8277afc61eae93684c73d8824ff601ec9faf8cf9056f7b4d51487f"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
