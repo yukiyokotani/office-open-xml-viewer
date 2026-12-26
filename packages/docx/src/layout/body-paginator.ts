@@ -6292,15 +6292,7 @@ function* paginateBodyPassSteps(
               while (count < lines.length && lines[count]!.aboveRowPt === aboveRowPt && lines[count]!.belowPt <= roomPt + 1e-6) count += 1;
               if (count === start) return roomPt;
               const isFirstRow = start === 0 && aboveRowPt < flowOffsetPt(table) + table.layout.rows[0]!.flowBounds.heightPt;
-              let besidePt = bandPt - reserveOf(count);
-              // Library policy, not measured: a row at the top of a page's column
-              // gains nothing by moving. It takes the lines whose whole notes the
-              // page holds, else those above its first reference, where the notes of
-              // the lines that go on would leave page after page only a line.
-              if (isFirstRow && whole < count && besidePt > 0
-                && state.flow.cursorBlockPt <= state.flow.pageContentStartBlockPt + 1e-6) {
-                besidePt = Math.max(besidePt, Math.min(whole > 0 ? bandPt - reserveOf(whole) : bandPt, lines[whole]!.abovePt));
-              }
+              const besidePt = bandPt - reserveOf(count);
               if (besidePt <= aboveRowPt) return isFirstRow ? besidePt : Math.min(roomPt, aboveRowPt);
               roomPt = besidePt;
               // What is left of the row goes on.
@@ -6363,11 +6355,22 @@ function* paginateBodyPassSteps(
           const held = last.layout.clipBounds === undefined && flowChargePt(last) > bandPt ? requestAt(bandPt) : last;
           return { acquired: held, notes: deferredFootnotes(footnoteIdsInRetainedSlice(held.layout)) };
         };
+        /** Whether the page or column starts with a row that it does not hold
+         * beside the whole notes of the row's lines on it. */
+        const startsWithRowPastNotes = (table: typeof acquired): boolean => {
+          const row = table.layout.rows[0];
+          if (!row || state.flow.cursorBlockPt > state.flow.pageContentStartBlockPt + 1e-6) return false;
+          const endPt = flowOffsetPt(table) + row.flowBounds.yPt + row.flowBounds.heightPt - table.layout.flowBounds.yPt;
+          const ids = noteLinesOf(table).flatMap((line) => (line.aboveRowPt < endPt ? line.ids : []));
+          return ids.length > 0 && !admittedEndFits(endPt, footnoteAdmissionForIds(ids, location.availableBounds.widthPt).reservePt);
+        };
         // Mode 14 does not divide the note of a positioned table: the table gets
-        // what the whole note leaves (WORD_FOOTNOTED_LINE_KEPT).
+        // what the whole note leaves (WORD_FOOTNOTED_LINE_KEPT). Library policy,
+        // not measured: a row that starts the page, which gains nothing by
+        // moving, is cut like one of any other table.
         const notesStayWhole = acquired.placement?.coordinateSpace === 'logical-body'
           && acquired.placement.sectionFlowOwnership === 'host-flow' && compat.wordFootnotePageEnds
-          && !compat.rowStaysAboveFootnoteStart;
+          && !compat.rowStaysAboveFootnoteStart && !startsWithRowPastNotes(acquired);
         const keptLine = !acquired.requiresFreshFlowRegion && !notesStayWhole
           && (notes.continuations.length > 0 || !admittedEndFits(flowChargePt(acquired), notes.reservePt))
           ? footnotedLineKept(offered) : null;

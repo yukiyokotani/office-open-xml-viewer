@@ -524,11 +524,23 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(positioned(40, [[8, [5]]], [8])[0]).toEqual([4, 0]);
       });
 
-      it('does not take a line a page up to the reference of a positioned table in mode 14', () => {
+      it('cuts a row at the top of a page like one of another table where the page does not hold it with its notes (mode 14)', () => {
         const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
           horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
-        const positioned = (rows: Parameters<typeof kept>[2], notes: number[]) => kept(20, 14, rows, notes, { tblpPr: at }).map(([lines]) => lines);
-        expect(positioned([[14, [12]]], [18])).toEqual([2, 9, 1, 2]);
+        // Beside the whole note, page after page would take one line.
+        const cases: [Parameters<typeof kept>[2], number[]][] = [
+          [[[14, [12]]], [18]], [[[30, [12]]], [18]], [[[30, [25]]], [18]], [[[14, [3, 12]]], [9, 9]],
+          [[[40, [10, 20, 30]]], [15, 15, 15]], [[[14, [12]], [6, [3]]], [18, 8]],
+        ];
+        for (const [rows, notes] of cases) for (const leftPt of [20, 200]) {
+          const pages = kept(leftPt, 14, rows, notes, { tblpPr: at });
+          const lines = rows.reduce((sum, [size]) => sum + size, 0);
+          const units = lines + notes.reduce((sum, count) => sum + count, 0);
+          expect(pages.reduce((sum, [count]) => sum + count!, 0)).toBe(lines);
+          expect(pages.length, JSON.stringify([rows, leftPt, pages])).toBeLessThanOrEqual(Math.ceil(units / 16) + 1);
+        }
+        // The line of the reference stays with the start of its note.
+        expect(kept(20, 14, [[14, [12]]], [18], { tblpPr: at }).map(([lines]) => lines)).toEqual([2, 10, 2]);
       });
 
       it.each([14, 15])('keeps the rows above an exact row of a nested table (mode %d)', (mode) => {
