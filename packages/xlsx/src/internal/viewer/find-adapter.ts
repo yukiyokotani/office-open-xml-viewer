@@ -150,6 +150,10 @@ export class FindAdapter {
     const other = findHighlightOverlayStyle(false, colors);
     const active = findHighlightOverlayStyle(true, colors);
 
+    // The geometry reads the live scroll extents, so a box attached between
+    // two matches would make the browser lay out every box attached so far,
+    // once per match. Read every rect first, then attach the boxes.
+    const boxes: HTMLElement[] = [];
     for (const hl of this.controller.sheetHighlights(this.host.currentSheet())) {
       const rect = this.host.cellRect(hl.row, hl.col);
       if (!rect) continue;
@@ -169,8 +173,9 @@ export class FindAdapter {
         `position:absolute;` +
         `left:${screenLeft}px;top:${y}px;width:${w}px;height:${h}px;` +
         `box-sizing:border-box;border:${border};background:${background};pointer-events:none;`;
-      overlayHost.appendFind(box);
+      boxes.push(box);
     }
+    for (const box of boxes) overlayHost.appendFind(box);
   }
 
   /** Search every sheet and highlight the matches (see XlsxViewer.findText). */
