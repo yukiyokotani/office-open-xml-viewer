@@ -7,7 +7,7 @@ import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
 import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx, rubyUsesVerticalLine } from '../line-breaker/ruby-cell.js';
 import { verticalGlyphFlow } from '../line-breaker/segment-builder.js';
 import { symbolTextCenterPt, symbolTextTurns } from '../line-breaker/vertical-text.js';
-import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
+import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordAlignedLineOffsetPt, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
 import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import {
   countedSpacingAdvance,
@@ -2456,7 +2456,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   }
   const drawnWidthPt = naturalWidthPt + distributedWidthPt;
   const alignmentSlackPt = lineSlackPt - distributedWidthPt + trailingSeparatorPt;
-  const naturalAlignmentOffsetPt = edge === 'right'
+  const authoredAlignmentOffsetPt = edge === 'right'
     ? alignmentSlackPt + looseRightPt
     : edge === 'center' || centreUnjustified
       ? (alignmentSlackPt + looseRightPt - looseLeftPt) / 2
@@ -2468,6 +2468,8 @@ export function planLine(input: PlanLineInput): LineLayout {
         // keeps it (blk-0898-kfit6 final lines keep their space inside).
         ? alignmentSlackPt + rtlRightHangPt
         : -looseLeftPt;
+  const naturalAlignmentOffsetPt = input.baseRtl ? authoredAlignmentOffsetPt
+    : wordAlignedLineOffsetPt(authoredAlignmentOffsetPt, -looseLeftPt);
   const lineStartPt = lineLeftPt + physicalStartOffsetPt;
   const alignmentOffsetPt = input.decimalAutoTabPt === undefined
     ? naturalAlignmentOffsetPt
