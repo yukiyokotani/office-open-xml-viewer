@@ -111,6 +111,22 @@ export function dataLabelInsets(
   };
 }
 
+/** The style of a waterfall label with its insets resolved. In Excel's PDFs the
+ * inset alone separates a label from its bar: the authored one (0, 1.5, 3.6 and
+ * 10 pt), none where the text body leaves it out, and the default of
+ * `a:bodyPr` where neither the labels nor the chart have a text body. */
+export function waterfallLabelStyle(style: DataLabelTextStyle): DataLabelTextStyle {
+  const horizontal = style.textBodyAuthored === true ? 0 : DEFAULT_TEXT_INSET_LR_EMU;
+  const vertical = style.textBodyAuthored === true ? 0 : DEFAULT_TEXT_INSET_TB_EMU;
+  return {
+    ...style,
+    textLInsEmu: style.textLInsEmu ?? horizontal,
+    textTInsEmu: style.textTInsEmu ?? vertical,
+    textRInsEmu: style.textRInsEmu ?? horizontal,
+    textBInsEmu: style.textBInsEmu ?? vertical,
+  };
+}
+
 /** Resolve DrawingML body rotation for chart labels. ECMA-376 Part 1
  * §20.1.10.83 defines `vert` as 90° clockwise and `vert270` as 270°
  * clockwise. Other vertical modes require per-glyph layout and are retained in
