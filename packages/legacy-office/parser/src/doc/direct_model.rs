@@ -2360,7 +2360,7 @@ mod tests {
         assert_eq!(header_markers, ["1.", "1."]);
     }
 
-    const INLINE_PICTURE_RUN: &str = r#"{"allowOverlap":true,"anchor":false,"anchorXFromMargin":false,"anchorXPt":0.0,"anchorYFromPara":false,"anchorYPt":0.0,"colorReplaceFrom":null,"flipH":true,"flipV":true,"heightPt":72.0,"imagePath":"legacy-doc/image/0","mimeType":"image/png","rotation":90.0,"srcRect":{"b":0.25,"l":0.375,"r":0.5,"t":0.125},"type":"image","widthPt":36.0}"#;
+    const INLINE_PICTURE_RUN: &str = r#"{"__inlineObjectOrigin":"drawingml","allowOverlap":true,"anchor":false,"anchorXFromMargin":false,"anchorXPt":0.0,"anchorYFromPara":false,"anchorYPt":0.0,"colorReplaceFrom":null,"flipH":true,"flipV":true,"heightPt":36.0,"imagePath":"legacy-doc/image/0","mimeType":"image/png","rotation":90.0,"srcRect":{"b":0.25,"l":0.375,"r":0.5,"t":0.125},"type":"image","widthPt":72.0}"#;
 
     fn image_runs(document: &Document) -> Vec<&docx_model::ImageRun> {
         document
@@ -2438,7 +2438,7 @@ mod tests {
         assert_eq!(result.resources.len(), 1);
         assert_eq!(images[0].image_path, result.resources[0].key);
         assert_eq!(images[0].mime_type, "image/png");
-        assert_eq!((images[0].width_pt, images[0].height_pt), (36.0, 72.0));
+        assert_eq!((images[0].width_pt, images[0].height_pt), (72.0, 36.0));
         assert_eq!(images[0].rotation, 90.0);
         assert!(images[0].flip_h && images[0].flip_v);
         assert_eq!(images[0].src_rect.as_ref().unwrap().l, 0.375);

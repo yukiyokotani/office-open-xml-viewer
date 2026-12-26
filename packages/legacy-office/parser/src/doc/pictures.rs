@@ -265,9 +265,17 @@ fn read_with_limit<'a>(
     if props.crop[0] + props.crop[1] >= 100000 || props.crop[2] + props.crop[3] >= 100000 {
         return Err(unsupported("empty Word picture crop"));
     }
+    // The PICF states the box in the line, which holds the turned bounds as
+    // an anchor rectangle does: Word writes a picture of 108 x 36 pt turned
+    // by 90 degrees as 36 x 108 pt.
+    let (unturned, _) = super::floating::oriented(
+        [0.0, 0.0, frame.extent[0] as f64, frame.extent[1] as f64],
+        props.rotation as f64 / 60_000.0,
+        [false; 2],
+    );
     Ok(Some(Picture {
         image,
-        extent: frame.extent,
+        extent: [unturned[2] as i64, unturned[3] as i64],
         crop: props.crop,
         flip: props.flip,
         rotation: props.rotation,
@@ -573,7 +581,8 @@ mod tests {
             let second = store.direct_inline(0, &mut model_budget).unwrap().unwrap();
             assert_eq!(first, second);
             assert_eq!(first.mime_type, mime);
-            assert_eq!((first.width_pt, first.height_pt), (36.0, 72.0));
+            // The unturned size of a 36 x 72 pt box in the line.
+            assert_eq!((first.width_pt, first.height_pt), (72.0, 36.0));
             assert_eq!(first.rotation, 90.0);
             assert!(first.flip_h && first.flip_v);
             let crop = first.crop.unwrap();
