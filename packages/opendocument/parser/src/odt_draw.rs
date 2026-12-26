@@ -1694,20 +1694,25 @@ impl<'a> Reader<'a> {
                 })
             }),
         };
-        let anchored = self.group_anchor.is_none() && anchor.is_some();
+        // Text that wraps the contour of a group runs between its members.
+        let boxed = self.group_anchor.is_none()
+            && anchor
+                .as_ref()
+                .is_some_and(|group| group.graphic.get(NS_STYLE, "wrap-contour") != Some("true"));
         let saved = std::mem::replace(&mut self.group_anchor, anchor);
         self.group_depth += 1;
-        let result = self.group_members(node, anchored);
+        let result = self.group_members(node, boxed);
         self.group_depth -= 1;
         self.group_anchor = saved;
         result
     }
 
-    /// `anchored`: the group is the anchored object, not a member itself.
+    /// `boxed`: the group is the anchored object, not a member itself, and
+    /// text wraps the box around it.
     fn group_members(
         &mut self,
         node: roxmltree::Node<'a, 'a>,
-        anchored: bool,
+        boxed: bool,
     ) -> Result<Option<DocRun>, String> {
         let mut runs = Vec::new();
         for child in node.kids().filter(|n| n.is_element()) {
@@ -1719,7 +1724,7 @@ impl<'a> Reader<'a> {
             runs.extend(self.pending_anchors.drain(before..));
             runs.extend(run);
         }
-        if anchored {
+        if boxed {
             wrap_as_one(&mut runs);
         }
         // Later members paint over earlier ones, and all share the group's
@@ -1752,7 +1757,7 @@ fn gradient_ends(node: Option<roxmltree::Node<'_, '_>>) -> (String, String) {
 }
 
 /// Text wraps an anchored group as one object: around the box of all its
-/// members, never between them. One member's distances cover that box, and
+/// members, not between them. One member's distances cover that box, and
 /// the others leave the text alone.
 fn wrap_as_one(runs: &mut [DocRun]) {
     // The place of each member that text wraps, and whether it is turned.

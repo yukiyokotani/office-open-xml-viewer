@@ -2772,6 +2772,11 @@ fn text_wraps_a_group_as_one_object() {
         ]
     );
     assert!(read("run-through").iter().all(|member| *member == none()));
+    // Around its contour the text runs between them.
+    let contour = read(r##"parallel" style:wrap-contour="true"##);
+    assert!(contour
+        .iter()
+        .all(|(mode, distances, _)| mode == "square" && *distances == none().1));
 }
 
 #[test]
