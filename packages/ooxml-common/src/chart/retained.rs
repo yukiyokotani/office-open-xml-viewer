@@ -6,12 +6,34 @@
 //! cannot wrap into an accepted value.
 
 use super::model::*;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::BuildHasher;
 
 /// Heap storage retained by an owned value, excluding the value's inline size.
 pub trait RetainedBytes {
     fn heap_bytes(&self) -> u64;
+}
+
+thread_local! {
+    static WITHOUT_SPARE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The [`RetainedBytes::heap_bytes`] of a clone of `value`, without making it:
+/// a cloned string or vector has no spare capacity.
+pub fn cloned_heap_bytes(value: &impl RetainedBytes) -> u64 {
+    WITHOUT_SPARE.set(true);
+    let bytes = value.heap_bytes();
+    WITHOUT_SPARE.set(false);
+    bytes
+}
+
+/// The slots of a string or vector that count as retained. Not inlined: every
+/// field of the model asks for it, which grew each parser by about 1 KB gzip.
+#[inline(never)]
+fn retained_slots(len: usize, capacity: usize) -> u64 {
+    let slots = if WITHOUT_SPARE.get() { len } else { capacity };
+    u64::try_from(slots).unwrap_or(u64::MAX)
 }
 
 macro_rules! zero_retained {
@@ -44,14 +66,13 @@ zero_retained!(
 
 impl RetainedBytes for String {
     fn heap_bytes(&self) -> u64 {
-        u64::try_from(self.capacity()).unwrap_or(u64::MAX)
+        retained_slots(self.len(), self.capacity())
     }
 }
 
 impl<T: RetainedBytes> RetainedBytes for Vec<T> {
     fn heap_bytes(&self) -> u64 {
-        let inline = u64::try_from(self.capacity())
-            .unwrap_or(u64::MAX)
+        let inline = retained_slots(self.len(), self.capacity())
             .saturating_mul(u64::try_from(std::mem::size_of::<T>()).unwrap_or(u64::MAX));
         self.iter().fold(inline, |total, value| {
             total.saturating_add(value.heap_bytes())
@@ -1474,5 +1495,29 @@ impl RetainedBytes for crate::text::SpaceLine {
         match self {
             Self::Pct { val: _ } | Self::Pts { val: _ } => 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bytes_of_a_clone_leave_out_spare_capacity() {
+        let mut categories = Vec::with_capacity(64);
+        categories.push(String::with_capacity(100) + "Q1");
+        let mut values = Vec::with_capacity(1000);
+        values.push(Some(1.0));
+        let chart = ChartModel {
+            categories,
+            series: vec![ChartSeries {
+                values,
+                ..ChartSeries::default()
+            }],
+            ..ChartModel::default()
+        };
+
+        assert_eq!(cloned_heap_bytes(&chart), chart.clone().heap_bytes());
+        assert!(cloned_heap_bytes(&chart) + 10_000 < chart.heap_bytes());
     }
 }

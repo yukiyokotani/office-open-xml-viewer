@@ -32,6 +32,7 @@ use pptx_model::{
 };
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub const MEDIA_TYPES: [&str; 2] = [
     "application/vnd.oasis.opendocument.presentation",
@@ -197,7 +198,7 @@ fn read_documents<'a>(
     let mut marker_paths = HashMap::new();
     // Masters whose theme was already searched (one scan each).
     let mut themes_searched: Vec<roxmltree::NodeId> = Vec::new();
-    let mut charts: HashMap<String, Option<pptx_model::ChartModel>> = HashMap::new();
+    let mut charts: HashMap<String, Option<Arc<pptx_model::ChartModel>>> = HashMap::new();
     let mut slides = Vec::with_capacity(pages.len());
     #[cfg(test)]
     let mut models = Vec::new();
@@ -302,7 +303,7 @@ struct SlideReader<'a, 'r, 'p> {
     master_frames: &'r mut HashMap<roxmltree::NodeId, HashMap<&'a str, Nd<'a>>>,
     /// Chart objects read so far by package path (`None`: not a chart),
     /// so a chart a master shows on every slide is read once.
-    charts: &'r mut HashMap<String, Option<pptx_model::ChartModel>>,
+    charts: &'r mut HashMap<String, Option<Arc<pptx_model::ChartModel>>>,
     /// Model bytes left for this slide (see [`MAX_SLIDE_MODEL_BYTES`]).
     slide_model: usize,
     /// Parsed marker paths by their definition's `svg:d` (address, length).
@@ -1396,7 +1397,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                     // replacement; a resource limit or package failure
                     // rejects the deck.
                     let read = match read {
-                        Ok(read) => read,
+                        Ok(read) => read.map(Arc::new),
                         Err(error) if crate::error::is_invalid(&error) => None,
                         Err(error) => return Err(error),
                     };
