@@ -440,6 +440,22 @@ fn text_box(
     })
 }
 
+/// The place of an axis title and its turn as `a:bodyPr@rot`. Text.trot (MS-XLS
+/// 2.4.324) counts the degrees counterclockwise up to 90, and from 91 those above
+/// 90 clockwise. 255 is stacked text.
+fn axis_title_place(raw: &RawChart, key: (usize, u16)) -> (Option<ChartManualLayout>, Option<i32>) {
+    let Some((layout, turn)) = raw.axis_title_places.get(&key) else {
+        return (None, None);
+    };
+    let degrees = match i32::from(*turn) {
+        turn @ 0..=90 => Some(-turn),
+        turn @ 91..=180 => Some(turn - 90),
+        _ => None,
+    };
+    let layout = layout.as_ref().map(manual_layout);
+    (layout, degrees.map(|degrees| degrees * 60_000))
+}
+
 /// The frame around a title. An automatic paint has none.
 fn frame_style(frame: Option<&Format>, palette: &Palette<'_>) -> Option<ChartExElementStyle> {
     let paint = paint(frame?, palette);
@@ -840,6 +856,7 @@ fn secondary_axis(
         model.title_font_face = Some(font.name);
     }
     model.title_style = frame_style(raw.axis_title_frames.get(&(1, link)), palette);
+    (model.title_manual_layout, model.title_rotation) = axis_title_place(raw, (1, link));
     model
 }
 
@@ -1950,6 +1967,7 @@ pub(crate) fn project_bounded(
             let line_authored = axis_paint.line_hidden || axis_paint.line.is_some();
             // Excel keeps the title of a deleted axis.
             let title = raw.axis_titles.get(&(0, 7)).cloned();
+            let (title_manual_layout, title_rotation) = axis_title_place(raw, (0, 7));
             let deleted = axis_deleted(axis);
             let ticks = axis.ticks.filter(|_| !deleted);
             let absent = if deleted { "none" } else { "out" };
@@ -1977,6 +1995,8 @@ pub(crate) fn project_bounded(
                 title_font_color: title_font.as_ref().and_then(color),
                 title_font_face: title_font.map(|f| f.name),
                 title_style: frame_style(raw.axis_title_frames.get(&(0, 7)), palette),
+                title_manual_layout,
+                title_rotation,
                 line_color: axis_paint.line,
                 line_hidden: axis_paint.line_hidden,
                 line_width_emu: axis_paint.line_width_emu,
@@ -2024,6 +2044,14 @@ pub(crate) fn project_bounded(
             model.cat_axis_font_face = face;
         }
     }
+    (
+        model.val_axis_title_manual_layout,
+        model.val_axis_title_rotation,
+    ) = axis_title_place(raw, (0, 2));
+    (
+        model.cat_axis_title_manual_layout,
+        model.cat_axis_title_rotation,
+    ) = axis_title_place(raw, (0, 3));
     model.val_axis_title = raw.axis_titles.get(&(0, 2)).cloned();
     model.cat_axis_title = raw.axis_titles.get(&(0, 3)).cloned();
     let title_font = |link: u16| {
