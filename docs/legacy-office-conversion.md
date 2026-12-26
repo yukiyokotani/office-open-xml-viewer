@@ -288,8 +288,9 @@ Footnotes and endnotes become DOCX notes. Word numbers notes per section;
 when that numbering is not what the document-wide model produces, the reader
 writes each automatic mark as text, and in those marks number formats other
 than Arabic, Roman, letters and Chicago symbols are written as Arabic
-numbers. A per-page restart counts continuously across pages. A custom
-reference mark shows its own text and uses no number.
+numbers. Footnotes that restart on each page do so, except where the reader
+writes the marks as text or only some sections restart; those count on across
+pages. A custom reference mark shows its own text and uses no number.
 
 Section text flow is read per section. Horizontal-in-vertical runs are
 rendered only in body paragraphs of sections with upright East Asian vertical
