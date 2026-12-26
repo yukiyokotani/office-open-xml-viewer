@@ -13,7 +13,6 @@ import {
   justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM,
 } from '@silurus/ooxml-core';
 import { segmentsHaveRtl, computeLineVisualOrder, type LineVisualOrder } from '../bidi-line';
-import { justifyLine, type Justified } from '../text-justify';
 import { isSmartArtFallbackShape } from '../smartart-fallback-contrast';
 import { resolveTabWidths } from '../tab-layout.js';
 import {
@@ -26,7 +25,7 @@ import {
 } from '../stacked-text.js';
 import {
   drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlFirstLine, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
-  drawingMlBlockTop, drawingMlTextRect, type DrawingMlLineSpacing,
+  drawingMlBlockTop, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type Justified,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
   type RenderContext, type TextRunCallback, emuToPx, hexToRgba, type FetchImage,
