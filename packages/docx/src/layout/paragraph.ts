@@ -521,6 +521,9 @@ export interface PlanLineInput {
   readonly availableWidthPt: number;
   readonly alignment?: string;
   readonly baseRtl: boolean;
+  /** The line of an unwrapped text box (ParagraphPlacement.noWrap), whose band
+   * does not hold its lines: WORD_WIDE_LINE_STARTS_AT_EDGE is not for it. */
+  readonly unwrapped?: boolean;
   readonly isFirstLine: boolean;
   /** Width an end- or centre-aligned list label starts before the label
    * position on this line (LayoutLine.listLabelShiftPx). */
@@ -2473,7 +2476,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         // keeps it (blk-0898-kfit6 final lines keep their space inside).
         ? alignmentSlackPt + rtlRightHangPt
         : -looseLeftPt;
-  const naturalAlignmentOffsetPt = input.baseRtl ? authoredAlignmentOffsetPt
+  const naturalAlignmentOffsetPt = input.baseRtl || input.unwrapped ? authoredAlignmentOffsetPt
     : wordAlignedLineOffsetPt(authoredAlignmentOffsetPt, -looseLeftPt);
   const lineStartPt = lineLeftPt + physicalStartOffsetPt;
   const alignmentOffsetPt = input.decimalAutoTabPt === undefined
@@ -5324,6 +5327,7 @@ function planMeasuredLines(
   uprightTableWrapExclusions?: readonly WrapExclusion[],
   /** {@link wordAutoMultipleOverhangScope} of the acquisition. */
   wordOverhangScope = false,
+  unwrapped = false,
 ): readonly LineLayout[] {
   const { ulTrailSpace, doNotExpandShiftReturn } = compat;
   const clearOfOtherExclusions = (raw: MeasuredParagraph['lines'][number]['layout']): boolean => {
@@ -5786,7 +5790,7 @@ function planMeasuredLines(
     }
     const planned = planLine({
       paragraphXPt, availableWidthPt, alignment: paragraph.alignment,
-      baseRtl: context.baseRtl,
+      baseRtl: context.baseRtl, unwrapped,
       // A list label's lines keep the first-line indent through the body's
       // first line (LayoutLine.listLabelFirstIndent).
       isFirstLine: lineIndex === 0 || raw.listLabelFirstIndent === true,
@@ -10196,6 +10200,7 @@ function projectAcquiredParagraphLines(
     underlinesOverSide(options.environment),
     options.uprightTableWrapExclusions,
     wordAutoMultipleOverhangScope(paragraph, options),
+    options.placement.noWrap === true,
   );
   if (options.sourceRangeStart !== undefined) {
     lines = rebaseMeasuredLineRanges(lines, options.sourceRangeStart);
