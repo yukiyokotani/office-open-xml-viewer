@@ -404,7 +404,8 @@ pub(super) struct Options {
     pub crop: [i64; 4],
     flip: [bool; 2],
     pub rotation: i64,
-    pseudo_inline: bool,
+    /// fPseudoInline of the Diagram Boolean Properties (MS-ODRAW).
+    pub pseudo_inline: bool,
     /// MS-ODRAW 2.3.4.7 pWrapPolygonVertices (0x0383) is present: the
     /// authored tight/through contour.
     pub authored_wrap_contour: bool,

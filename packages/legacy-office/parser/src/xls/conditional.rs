@@ -169,8 +169,8 @@ pub(super) fn project(
                     *left -= 1;
                     (*format, *anchor)
                 };
-                let rule = cf12(data, context, anchor, dxfs)?;
-                output[format].rules.push(rule);
+                let rule = with_text(cf12(data, context, anchor, dxfs))?;
+                output[format].rules.extend(rule);
             }
             0x087b => {
                 if incomplete(&classic_left, &cf12_left) {
@@ -188,9 +188,8 @@ pub(super) fn project(
                     .ok_or_else(|| unsupported("duplicate XLS CondFmt identifier"))?;
                 match is_cf12 {
                     0 => {
-                        if let Some(rule) = cfex(data, classic, context, dxfs)? {
-                            output[classic.format].rules.push(rule);
-                        }
+                        let rule = with_text(cfex(data, classic, context, dxfs))?;
+                        output[classic.format].rules.extend(rule.flatten());
                     }
                     1 => {
                         if data.len() != 18 {
@@ -217,6 +216,18 @@ pub(super) fn project(
         classic_rules(classics, context, &mut output, dxfs)?;
     }
     Ok(output)
+}
+
+/// A rule, or `None` for one with a formula the decompiler has no text for:
+/// the workbook opens without it.
+fn with_text<T>(rule: Result<T, String>) -> Result<Option<T>, String> {
+    match rule {
+        Err(error) if formula::without_text(&error) => {
+            crate::rejection::skipped("XLS conditional formatting formula without a projection");
+            Ok(None)
+        }
+        rule => rule.map(Some),
+    }
 }
 
 /// CF rules of a worksheet without CFEx records, as Excel 2003 and other
@@ -251,7 +262,7 @@ fn classic_rules(
             // icfTemplate names the plain rules after ct: cell value 0,
             // formula 1 (2.4.43 CF12).
             let template = u16::from(rule.ct == 2);
-            output[classic.format].rules.push(condition(
+            let rule = condition(
                 rule.ct,
                 rule.cp,
                 rule.rgce1,
@@ -263,7 +274,8 @@ fn classic_rules(
                 true,
                 dxf_id,
                 context,
-            )?);
+            );
+            output[classic.format].rules.extend(with_text(rule)?);
         }
     }
     Ok(())
@@ -1833,6 +1845,42 @@ mod tests {
         .unwrap();
         let rules: Vec<_> = formats.iter().map(|format| format.rules.len()).collect();
         assert_eq!(rules, [0, 0, 1, 0]);
+    }
+
+    /// A formula rule naming a defined name the workbook lacks, or an add-in
+    /// function, is left out of its format; the rule beside it stays.
+    #[test]
+    fn rules_whose_formula_has_no_text_are_left_out() {
+        let name = [0x43, 1, 0, 0, 0];
+        let function = [0x59, 0, 0, 1, 0, 0, 0];
+        let known = [0x1d, 1];
+        for unknown in [&name[..], &function] {
+            let formats = project_records(&[
+                (0x01b0, cond_fmt(1, 2)),
+                (0x01b1, cf(2, 0, unknown)),
+                (0x01b1, cf(2, 0, &known)),
+            ])
+            .unwrap();
+            assert!(matches!(
+                formats[0].rules[..],
+                [xlsx_model::CfRule::Expression { priority: 2, .. }]
+            ));
+            let formats = project_records(&[
+                (0x01b0, cond_fmt(1, 1)),
+                (0x01b1, cf(2, 0, unknown)),
+                (0x087b, cf_ex(1, 0, 1, 0, &[])),
+                (0x0879, cond_fmt12(2)),
+                (0x087a, cf12(6, 4, 0, unknown, &icon_set(0, 1))),
+                (0x087a, cf12(6, 4, 0, &known, &icon_set(0, 1))),
+            ])
+            .unwrap();
+            let rules: Vec<_> = formats.iter().map(|format| format.rules.len()).collect();
+            assert_eq!(rules, [0, 1]);
+        }
+        // A formula that cannot be read still rejects.
+        assert!(
+            project_records(&[(0x01b0, cond_fmt(1, 1)), (0x01b1, cf(2, 0, &name[..3])),]).is_err()
+        );
     }
 
     #[test]
