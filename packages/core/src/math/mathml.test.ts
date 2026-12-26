@@ -304,12 +304,16 @@ describe('mathToMathML', () => {
       { kind: 'borderBox', base: a }, { kind: 'array', align: 'center', rows: [[a]] },
     ]) expect(wire(node), node.kind).not.toContain(inner);
     const group = { kind: 'group', items: a };
-    const linear = { kind: 'group', items: [group, { kind: 'run', text: '/', style: 'roman' }, group] };
-    expect(parens(linear)).toContain(`<mrow ${inner}><mrow><mi>a</mi></mrow><mo>/</mo>`);
+    const slash = { kind: 'run', text: '/', style: 'roman' };
+    const linear = { kind: 'group', items: [group, { kind: 'group', items: [slash] }, group] };
+    expect(parens(linear)).toContain(`<mrow ${inner}><mrow><mi>a</mi></mrow><mrow><mo>/</mo></mrow>`);
+    // {a} / {a} of an OpenDocument formula is no linear fraction.
+    expect(parens({ kind: 'group', items: [group, slash, group] })).not.toContain(inner);
     // MathJax gives it to a row between two fences and to nothing else.
     expect(parens(...a)).toContain('<mrow><mspace/><mo fence');
     expect(parens(fraction)).toContain('<mrow><mo fence');
     expect(parens({ kind: 'sup', base: [fraction], sup: a })).toContain('<mrow><mo fence');
+    expect(parens({ kind: 'sup', base: a, sup: [fraction] })).toContain('<mrow><mo fence');
   });
 
   it('sets a skewed fraction beside its bar', () => {

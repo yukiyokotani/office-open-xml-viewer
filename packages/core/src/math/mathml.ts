@@ -146,7 +146,9 @@ const isTall = (nodes: MathNode[]): boolean => nodes.some((node) => {
     case 'radical': return isTall(node.radicand);
     case 'func': return isTall([...node.name, ...node.arg]);
     case 'run': return false;
-    case 'sPre': case 'sup': case 'sub': case 'subSup': case 'bar': case 'accent':
+    case 'sPre': case 'sup': case 'sub': case 'subSup':
+      return isTall([...node.base, ...(node.sub ?? []), ...(node.sup ?? [])]);
+    case 'bar': case 'accent':
     case 'phant': case 'box': case 'borderBox': return isTall(node.base);
   }
 });
@@ -169,7 +171,7 @@ function nodeToMathML(node: MathNode): string {
       // A linear fraction, as the parser writes it.
       const [num, slash, den] = node.items;
       const linear = node.items.length === 3 && num.kind === 'group' && den.kind === 'group'
-        && slash.kind === 'run' && slash.text === '/';
+        && slash.kind === 'group' && slash.items[0]?.kind === 'run' && slash.items[0].text === '/';
       const inner = linear ? `<mrow${INNER}>${seq(node.items)}</mrow>` : '';
       return look ? `<mstyle${look}>${inner || seq(node.items)}</mstyle>` : inner || row(node.items);
     }

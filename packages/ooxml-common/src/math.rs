@@ -660,7 +660,9 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 let den = nodes_in(child, "den", parts);
                 if kind.as_deref() == Some("lin") {
                     // §22.1.2.36: numerator, slash and denominator on one line.
-                    out.push(group(vec![group(num), symbol("/"), group(den)]));
+                    // The slash has a group of its own, which mathml.ts knows it by.
+                    let slash = group(vec![symbol("/")]);
+                    out.push(group(vec![group(num), slash, group(den)]));
                 } else {
                     out.push(MathNode::Fraction {
                         num,
