@@ -110,10 +110,11 @@ describe('chart style effect painting', () => {
       innerShadow: { ...SHADOW, blur: 4 * 12_700, dist: 3 * 12_700 },
     }, { x: 100.25, y: 100.25, w: 100, h: 100 }, 1 / 12_700, 400, 400);
     // Existing soft-edge work allowance: 32px per side, three surfaces.
-    // Inner shadow: 9px per side, two surfaces. Coverage uses their source
-    // union (the soft edge's 12px), for both canvas and RGBA readback.
+    // Inner shadow: 9px per side, two surfaces. Each has a coverage raster of
+    // their source union (the soft edge's 12px), canvas and RGBA readback.
+    // One surface of the box holds outlines that a later fill covers.
     // Fractional origins require ceil(end) - floor(start), not ceil(width).
-    expect(work).toBe(165 * 165 * 3 + 119 * 119 * 2 + 125 * 125 * 2);
+    expect(work).toBe(165 * 165 * 3 + 119 * 119 * 2 + 101 * 101 + 125 * 125 * 2 * 2);
   });
 
   it('charges a reflection as one full-canvas surface', () => {
