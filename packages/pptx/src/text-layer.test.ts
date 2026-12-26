@@ -63,6 +63,18 @@ function run(p: Partial<PptxTextRunInfo>): PptxTextRunInfo {
 }
 
 describe('buildPptxTextLayer (extracted from PptxViewer._buildTextLayer)', () => {
+  it('places the text of a frame without height by a box of its own', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    // Centred on a rule at y = 200 that is turned by 30 degrees.
+    buildPptxTextLayer(layer as unknown as HTMLDivElement,
+      [run({ inShapeX: 10, inShapeY: -6, shapeX: 100, shapeY: 200, shapeW: 200, shapeH: 0, rotation: 30 })], 400, 400);
+    const [frame] = layer.children;
+    // 12 px high around the same centre, the point it turns about.
+    expect(frame.style).toMatchObject({ left: '25%', top: '48.5%', width: '50%', height: '3%', transform: 'rotate(30deg)' });
+    expect(frame.children[0].style).toMatchObject({ left: '5%', top: '0%' });
+  });
+
   it('sizes the layer and groups two runs of the same shape under one div', () => {
     vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
     const layer = makeEl('div');

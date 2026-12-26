@@ -70,25 +70,6 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
     ? (run) => onTextRun({ ...run, shapeId: el.id })
     : onTextRun;
 
-  // anchor="b" + h=0: shape grows upward from y; render stroke as bottom border,
-  // then let renderTextBody handle positioning.
-  if (h === 0 && el.textBody?.verticalAnchor === 'b') {
-    if (el.stroke) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + w, y);
-      applyStroke(ctx, el.stroke, scale, { x, y, w, h: 0 }, el.rotation);
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (el.textBody) {
-      const defaultTextColor = shapeDefaultTextColor(el, rc);
-      renderTextBody(ctx, el.textBody, x, y, w, h, scale, defaultTextColor, el.rotation, el.flipH, el.flipV, themeDefaultColor, slideNumber, rc, shapeTextRunCallback, false, fetchImage);
-    }
-    return;
-  }
-
   // ── scene3d camera projection for p:sp (ECMA-376 §20.1.5.5, Phase B) ──────
   // A text-bearing shape with a non-identity 3-D camera uses local offscreens:
   // the body is bevel-shaded and text is painted unshaded onto
