@@ -1609,7 +1609,8 @@ impl Context<'_> {
                     // read is left out; its text stays.
                     pending_action = None;
                     for child in
-                        parse_record_spans(self.backing, atom.payload_span(), self.work_budget)?
+                        parse_record_spans(self.backing, atom.payload_span(), self.work_budget)
+                            .unwrap_or_default()
                     {
                         let action = child.view(self.backing)?;
                         if action.kind == 0x0ff3 && action.payload.len() == 16 {
@@ -1808,12 +1809,18 @@ impl Context<'_> {
         if !text_links.is_empty() {
             // Click and mouse-over ranges are independent run properties
             // and may cover the same characters. LibreOffice counts the end of
-            // the last paragraph in a range.
-            let units = blocks[0].encode_utf16().count();
+            // the last paragraph in a range. An edge inside a surrogate pair
+            // moves before its character, so adjacent ranges stay adjacent.
+            let units: Vec<_> = blocks[0].encode_utf16().collect();
+            let edge = |at: usize| match units.get(at) {
+                Some(0xdc00..=0xdfff) => at - 1,
+                Some(_) => at,
+                None => units.len(),
+            };
             for over in [false, true] {
                 let mut links: Vec<_> = text_links
                     .iter()
-                    .map(|&(begin, end, link)| (begin, end.min(units), link))
+                    .map(|&(begin, end, link)| (edge(begin), edge(end), link))
                     .filter(|(_, _, link)| link.over() == over)
                     .collect();
                 links.sort_by_key(|link| link.0);
@@ -2352,12 +2359,17 @@ mod tests {
     /// A text box of three characters with the interaction `records`; the
     /// document lists a link target with the number 7.
     fn interactive_records(records: &[u8]) -> Result<Slide, String> {
+        interactive_text_records("abc", records)
+    }
+
+    fn interactive_text_records(text: &str, records: &[u8]) -> Result<Slide, String> {
+        let text: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let textbox = record(
             15,
             0xf00d,
             &[
                 record(0, 3999, &4u32.to_le_bytes()),
-                record(0, TEXT_CHARS_ATOM, &[b'a', 0, b'b', 0, b'c', 0]),
+                record(0, TEXT_CHARS_ATOM, &text),
                 records.to_vec(),
                 // An origin ruler: left margin and indent 0 at level 0.
                 record(
@@ -2536,6 +2548,61 @@ mod tests {
             links(interactive_records(&[program, range(0, 0, 2)].concat()).unwrap()),
             [[None, None, None]]
         );
+        // A damaged action: a child record longer than its container, and a
+        // cut record header.
+        let mut long = record(0, 0x0ff3, &info);
+        long[4] = 0xff;
+        for children in [long, vec![1, 2, 3]] {
+            let damaged = record(15, 0x0ff2, &children);
+            assert_eq!(
+                links(interactive_records(&[damaged, range(0, 0, 2)].concat()).unwrap()),
+                [[None, None, None]]
+            );
+        }
+    }
+
+    #[test]
+    fn a_text_link_that_cuts_a_character_ends_before_it() {
+        let linked = |ranges: &[(u8, u8)]| {
+            let records: Vec<u8> = ranges
+                .iter()
+                .flat_map(|&(begin, end)| {
+                    [
+                        interaction(0, 4, 0, 7),
+                        record(0, 0x0fdf, &[begin, 0, 0, 0, end, 0, 0, 0]),
+                    ]
+                    .concat()
+                })
+                .collect();
+            let slide = interactive_text_records("a\u{1f600}b", &records).unwrap();
+            let SlideElement::Shape(shape) = &slide.elements[0] else {
+                panic!("shape expected")
+            };
+            shape.text_body.as_ref().unwrap().paragraphs[0]
+                .runs
+                .iter()
+                .map(|run| match run {
+                    TextRun::Text(data) => (data.text.clone(), data.hyperlink.is_some()),
+                    _ => panic!("text run expected"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let run = |text: &str, link: bool| (text.to_string(), link);
+        // The character is the second and third code unit.
+        assert_eq!(
+            linked(&[(0, 2)]),
+            [run("a", true), run("\u{1f600}b", false)]
+        );
+        assert_eq!(
+            linked(&[(2, 4)]),
+            [run("a", false), run("\u{1f600}b", true)]
+        );
+        assert_eq!(
+            linked(&[(0, 2), (2, 4)]),
+            [run("a", true), run("\u{1f600}b", true)]
+        );
+        // Half of the character only: no link is left.
+        assert_eq!(linked(&[(1, 2)]), [run("a\u{1f600}b", false)]);
     }
 
     #[test]
