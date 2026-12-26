@@ -979,13 +979,23 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const report = vi.fn();
     playEmf(symbolTextFile('Symbol', 2, '\uf061\uf0ae'), full.ctx, 100, 100, { onUnsupported: report, fontFamilies: served });
     expect(full.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['\uf061\uf0ae', 20, 30]]);
-    expect(full.ctx.font).toBe('12px "served-symbol", "Symbol"');
+    expect(full.ctx.font).toBe('12px "served-symbol", "Symbol", sans-serif');
     expect(report).not.toHaveBeenCalled();
     // One draw per record: a record with an undrawn code converts every code.
     const partial = makeRecordingCtx(draws);
     playEmf(symbolTextFile('Symbol', 2, '\uf061\uf062'), partial.ctx, 100, 100, { fontFamilies: served });
     expect(partial.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['αβ', 20, 30]]);
     expect(partial.ctx.font).toBe('12px sans-serif');
+  });
+
+  it.each([
+    [0, 'sans-serif'], // FF_DONTCARE
+    [0x12, 'serif'], // FF_ROMAN | VARIABLE_PITCH
+    [0x31, 'monospace'], // FF_MODERN | FIXED_PITCH
+  ])('ends the font of a named face with the generic of its PitchAndFamily (%i)', (pitchAndFamily, generic) => {
+    const m = makeRecordingCtx();
+    playEmf(symbolTextFile('Absent Face', 0, 'A', 0, [], pitchAndFamily), m.ctx, 100, 100);
+    expect(m.ctx.font).toBe(`12px "Absent Face", ${generic}`);
   });
 
   it.each([true, false])('validates route sentinels once for all 256 codes (available: %s)', (available) => {

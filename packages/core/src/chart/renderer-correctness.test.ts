@@ -13141,19 +13141,29 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
     }
   });
 
-  it('rejects oversized public chart models before picture-prefetch traversal', () => {
+  /** Only the chart itself is refused: it paints its note, and collecting its
+   *  pictures neither finds one nor fails the page around it. */
+  function expectNoteWithoutPictures(model: ChartModel): void {
+    expect(collectChartMarkerImageFills(model)).toEqual([]);
+    const rec = recordingCtx();
+    renderChart(rec.ctx, model, RECT, 1);
+    expect(rec.texts.map(text => text.text)).toEqual(['(too many data points)']);
+  }
+
+  it('collects no picture of an oversized chart and keeps those of its peers', () => {
     const picture = {
       fillType: 'image' as const, stretch: true,
       imagePath: 'xl/media/oversized.png', mimeType: 'image/png',
     };
-    const model = baseModel({
+    const model = (points: number) => baseModel({
       chartType: 'line',
       series: [series({
-        values: Array.from({ length: 10_001 }, () => 1),
+        values: Array.from({ length: points }, () => 1),
         showMarker: true, markerSymbol: 'picture', markerFillPaint: picture,
       })],
     });
-    expect(() => collectChartMarkerImageFills(model)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(model(10_001));
+    expect(collectChartMarkerImageFillsForCharts([model(10_001), model(1)])).toEqual([picture]);
   });
 
   it('rejects oversized public chart models before effect-site traversal', () => {
@@ -13185,7 +13195,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
         values: [], showMarker: true, markerSymbol: 'picture',
       })),
     });
-    expect(() => collectChartMarkerImageFills(manySeries)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(manySeries);
 
     const manyLabels = baseModel({
       chartType: 'line', categories: ['A'],
@@ -13196,7 +13206,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
         })),
       })],
     });
-    expect(() => collectChartMarkerImageFills(manyLabels)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(manyLabels);
 
     let legendIndexReads = 0;
     const boundedLegend = baseModel({
@@ -13218,7 +13228,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
         trendLines: Array.from({ length: 101 }, () => ({ trendlineType: 'linear' })),
       })],
     });
-    expect(() => collectChartMarkerImageFills(trendlineWork)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(trendlineWork);
 
     const errorBar = {
       dir: 'y', barType: 'both', plus: values, minus: values, noEndCap: false,
@@ -13227,7 +13237,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
       chartType: 'line',
       series: [series({ values, errBars: Array.from({ length: 101 }, () => errorBar) })],
     });
-    expect(() => collectChartMarkerImageFills(errorBarWork)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(errorBarWork);
     const emptyErrorBars = baseModel({
       chartType: 'line',
       series: [series({
@@ -13237,7 +13247,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
         })),
       })],
     });
-    expect(() => collectChartMarkerImageFills(emptyErrorBars)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(emptyErrorBars);
   });
 
   it('matches ChartEx box marker visibility and fill-layer precedence during prefetch', () => {

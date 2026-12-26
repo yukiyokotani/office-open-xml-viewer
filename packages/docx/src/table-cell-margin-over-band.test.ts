@@ -419,15 +419,14 @@ const outcome = (run: () => ReturnType<typeof layout>, fragments = true): string
 // with it: the row under the margin is selected as it was before the
 // over-band policy, not deferred to a page with more room. The numbers of
 // each page are the occurrences of FRAMED, INNER and AFTER and the count of
-// in-flow tables, as laid out without the policy.
+// in-flow tables. The row of the floating table goes on over the pages.
 it.each([undefined, 15 as const].flatMap((mode) => [
-  // The page after the cut holds the rest of the row: FRAMED is not repeated.
   [mode, true, 86, '3/0/0/1 0/0/0/1 0/3/3/1'],
-  [mode, true, 100, '0/0/0/0 3/3/0/1 0/0/3/0'],
-  [mode, true, 150, '0/0/0/0 3/3/0/1 0/0/3/0'],
-  [mode, false, 86, '0/0/0/0 0/3/0/1 0/0/3/0'],
-  [mode, false, 100, '0/0/0/0 0/3/0/1 0/0/3/0'],
-  [mode, false, 150, '0/0/0/0 0/3/0/1 0/0/3/0'],
+  [mode, true, 100, '3/0/0/1 0/0/0/1 0/3/3/1'],
+  [mode, true, 150, '0/0/0/0 3/0/0/1 0/3/3/1'],
+  [mode, false, 86, '0/0/0/0 0/0/0/1 0/3/3/1'],
+  [mode, false, 100, '0/0/0/0 0/0/0/1 0/3/3/1'],
+  [mode, false, 150, '0/0/0/0 0/0/0/1 0/3/3/1'],
 ] as const))('lays a floating table out as before the policy (mode %s, framed %s, %i pt margin)', (mode, framed, marginPt, expected) => {
   const pages = layout(floating(marginPt, framed), mode);
   expect(pages.map((page) => [
@@ -441,16 +440,17 @@ it.each([undefined, 15 as const].flatMap((mode) => [
 });
 
 it.each([
-  ['before mode 15', undefined],
-  ['mode 15', 15 as const],
-])('charges the hidden overflow of a floating cantSplit row as before the policy (%s)', (_name, mode) => {
-  const body = `${para('ANCHOR')}${gridTable(1, gridRow([{ content: nested(1), margins: top(300) }], '<w:cantSplit/>'), FLOATING)}${para('AFTER')}`;
-  const withPolicy = outcome(() => layout(body, mode));
-  expect(withPolicy).toContain('"unpaintedOverflowPt":210');
-  policy.disabled = true;
-  try {
-    expect(outcome(() => layout(body, mode)) === withPolicy).toBe(true);
-  } finally { policy.disabled = false; }
+  ['before mode 15', undefined, 310],
+  ['mode 15', 15 as const, 300],
+])('places a floating cantSplit row over the band as WORD_FLOATING_TABLE_TALL_ROW has it (%s)', (_name, mode, heightPt) => {
+  // Whole before mode 15, and in mode 15 as the same row without cantSplit.
+  const body = (properties: string) => `${para('ANCHOR')}${gridTable(1, gridRow([{ content: nested(1), margins: top(300) }], properties), FLOATING)}${para('AFTER')}`;
+  const run = outcome(() => layout(body('<w:cantSplit/>'), mode));
+  expect(run).not.toContain('"unpaintedOverflowPt":210');
+  expect(tablesOf(layout(body('<w:cantSplit/>'), mode))[1]![0]!.flowBounds.heightPt).toBe(heightPt);
+  if (mode === 15) {
+    expect(tablesOf(layout(body(''), mode))[1]![0]!.flowBounds.heightPt).toBe(heightPt);
+  }
 });
 
 it.each([

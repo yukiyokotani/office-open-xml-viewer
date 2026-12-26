@@ -66,7 +66,7 @@ import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions, X
 import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
 import { xlsxWorksheetShapeLineFamilies } from './font-requests.js';
-import { cellDisplayTexts, formatCellValue } from './number-format.js';
+import { cellDisplayTexts, formatCellValue, indexStyleNumFmts } from './number-format.js';
 import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import {
   addWorksheetUsage,
@@ -1630,9 +1630,12 @@ export class XlsxWorkbook {
     const cf = ws.conditionalFormats?.length ? compileCf(ws, undefined, dxfs) : null;
     if (cf) beginCfPass(cf);
     const rules = cf ? textRules(cf, dxfs) : [];
+    // One lookup table for the whole sheet: a search per cell would cost
+    // cells × number formats.
+    const numFmtIndex = indexStyleNumFmts(styles.numFmts);
     return (cell) => {
       const numFmt = cf ? evaluateCf(cell, cell.row, cell.col, cf, dxfs, rules).numFmt : null;
-      return cellDisplayTexts(cell, styles, numFmt, ws.date1904, this.regionalFormat);
+      return cellDisplayTexts(cell, styles, numFmt, ws.date1904, this.regionalFormat, numFmtIndex);
     };
   }
 

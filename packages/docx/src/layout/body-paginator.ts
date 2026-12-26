@@ -54,6 +54,7 @@ import { balancePageNoteArea, flowPageNoteArea, type PageNoteSource, type PageNo
 import { createFloatLineBandPredicate, type FloatRect } from './float-wrap.js';
 import {
   commitPageFlowTransition,
+  recordPageBreakContent,
   createBodyPaginationState,
   createCanonicalPageDraft,
   addPageFootnoteReserves,
@@ -1096,7 +1097,10 @@ function sectionContentPage(draft: CanonicalPageDraft) {
       flowDomainIds: (region.columnIndexes ?? region.section.columns.map((_, index) => index))
         .map((columnIndex) => bodyFlowDomainId(draft.accumulator.pageIndex, region.id, columnIndex)),
     })),
-    contentFlowDomainIds: draft.accumulator.readingOrder.map((node) => node.flowDomainId),
+    contentFlowDomainIds: [
+      ...draft.accumulator.readingOrder.map((node) => node.flowDomainId),
+      ...draft.breakFlowDomainIds ?? [],
+    ],
   };
 }
 
@@ -1142,7 +1146,8 @@ function firstOwnedDisplayNumber(
  * opening and final observation/composition. §17.6.12, §17.10.1/.6.
  * Compatibility rule: word-continuous-section-page-number-restart anchors
  * a restart to retained section content,
- * including shared pages, but excludes transition-only empty regions. */
+ * including shared pages and an authored page break, but excludes
+ * transition-only empty regions. */
 function resolvePageStoryContext(
   owner: BodySectionLayoutInput,
   pageIndex: number,
@@ -4496,6 +4501,10 @@ function* paginateBodyPassSteps(
       if (entry.sectionStartReplacesBreak || lineApplies && typeof successor === 'number' && input.sequence[successor - 1]?.kind === 'begin-section') continue;
       const pageIndexBeforeBreak = state.flow.pageIndex;
       const region = activeRegion(state);
+      if (entry.break === 'page' && entry.origin === 'authored'
+        && owners.get(region.sectionOccurrenceId)!.pageNumbering.start !== null) {
+        state = recordPageBreakContent(state, bodyFlowDomainId(state.flow.pageIndex, region.id, state.flow.columnIndex));
+      }
       if (entry.leadingLine && compat.leadingColumnBreakLine && !keptHostFloatEndsPage
         && session.measureLeadingColumnBreakLine
         && followingColumnIndex(state.flow) !== undefined
