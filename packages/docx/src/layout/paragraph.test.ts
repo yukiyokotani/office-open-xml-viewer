@@ -3557,6 +3557,28 @@ describe('planLine visual geometry', () => {
     expect(line.placements[0]).toMatchObject({ origin: { xPt: expectedX, yPt: 10 } });
   });
 
+  // WORD_EQUATION_NO_FIRST_LINE_INDENT; the text line is the control.
+  it.each([
+    [undefined, 118, 88],
+    ['left', 100, 100],
+    ['centerGroup', 140, 140],
+    ['right', 180, 180],
+  ] as const)('places a display equation (%s) without the first-line or hanging indent', (
+    displayMathJustification, firstLineX, hangingX,
+  ) => {
+    const x = (firstLineIndentPt: number) => planLine({
+      paragraphXPt: 100, availableWidthPt: 100, alignment: 'left', baseRtl: false,
+      isFirstLine: true, isLastLine: true, stretchLastLine: false, firstLineIndentPt,
+      ...(displayMathJustification ? { displayMathJustification } : {}),
+      line: {
+        range: { start: 0, end: 2 }, topPt: 0, baselinePt: 10, advancePt: 12,
+        xOffsetPt: 0, availableWidthPt: 100, endsWithBreak: false,
+        segments: [measuredText('aa', 0, 20)],
+      },
+    }).placements[0]!.origin.xPt;
+    expect([x(18), x(-12)]).toEqual([firstLineX, hangingX]);
+  });
+
   it('does not insert slack across a style boundary that continues a shaped grapheme', () => {
     const first = measuredText('か', 0, 10);
     const combining = {

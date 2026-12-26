@@ -2030,7 +2030,8 @@ export function planLine(input: PlanLineInput): LineLayout {
       // A nothing or space suffix can start the body inside the hanging
       // region (§17.9.28), so the offset may be negative like a first indent.
       ? finitePt(input.numbering.bodyOffsetPt, 'numbering.bodyOffsetPt')
-      : input.firstLineIndentPt ?? 0)
+      // WORD_EQUATION_NO_FIRST_LINE_INDENT
+      : input.displayMathJustification === undefined ? input.firstLineIndentPt ?? 0 : 0)
     // An end- or centre-aligned list label starts before its position.
     - (input.listLabelShiftPt ?? 0)
     // A line-start opening mark loses its leading half cell: the line starts

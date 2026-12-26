@@ -54,6 +54,18 @@ export const WORD_EQUATION_LINE_GROUP = defineCompatibilityRule({
   description: 'A w:br in an equation starts a new line of its paragraph. The lines take the line spacing of the paragraph and break over pages like its other lines. With m:jc centerGroup (ECMA-376 §22.1.2.88) the widest line is centred and the others start at its left edge; with center and right each line is placed by itself. Evidence: Windows Word PDFs of 2 to 60 lines in Cambria Math at 11pt: a pitch of 12.84pt at single and 19.44pt at 1.5 lines, a group of 60 lines continues on the next page, and a w:br in an equation within text ends that text line.',
 });
 
+export const WORD_EQUATION_NO_FIRST_LINE_INDENT = defineCompatibilityRule({
+  id: 'word-equation-no-first-line-indent',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'math-indent-word',
+    application: 'Microsoft Word',
+    version: '16',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.12 indents the first line of a paragraph by w:firstLine or w:hanging. Word places a line of display equations between the left and right indents and applies neither, for every m:jc. Evidence: Windows Word PDF with a first line of 72pt and a hanging indent of 36pt, in the body and in a cell, for m:jc absent, left, center and right, with a second line after a w:br, with text after one, and in a right-aligned paragraph. Library scope: a numbered paragraph keeps the offset of its body.',
+});
+
 export const WORD_GLUE_CHARACTER_NO_BREAK = defineCompatibilityRule({
   id: 'word-glue-character-no-break',
   evidence: {
