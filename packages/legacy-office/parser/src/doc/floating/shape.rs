@@ -1206,14 +1206,17 @@ fn normalized(decoded: &Decoded, budget: &mut usize) -> Result<Vec<Vec<PathCmd>>
                         x: x as f64 / width,
                         y: y as f64 / height,
                     },
-                    // The shared OfficeArt decoder admits only the proven
-                    // quarter-ellipse ArcTo escape ([MS-ODRAW] §2.4.31); retain its radii and
-                    // angles in the same normalized geometry as PPT.
-                    DecodedCommand::Arc { wr, hr, start, .. } => PathCmd::ArcTo {
-                        wr: wr as f64 / width,
-                        hr: hr as f64 / height,
-                        st_ang: start as f64,
-                        sw_ang: -90.0,
+                    DecodedCommand::Arc {
+                        wr,
+                        hr,
+                        start,
+                        sweep,
+                        ..
+                    } => PathCmd::ArcTo {
+                        wr: wr / width,
+                        hr: hr / height,
+                        st_ang: start,
+                        sw_ang: sweep,
                     },
                     DecodedCommand::Close => PathCmd::Close,
                 })

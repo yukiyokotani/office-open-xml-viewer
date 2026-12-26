@@ -48,6 +48,10 @@ impl Stops {
             .collect()
     }
 
+    pub fn clear_list_tabs(&mut self) {
+        self.0.retain(|_, (alignment, _)| *alignment != "num");
+    }
+
     pub fn apply(&mut self, b: &[u8], close: bool) -> Result<(), String> {
         let cb = byte(b, 0)? as usize;
         if cb < 2 || (!(close && cb == 255) && cb + 1 != b.len()) {

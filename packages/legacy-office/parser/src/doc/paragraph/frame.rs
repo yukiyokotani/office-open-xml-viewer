@@ -299,9 +299,9 @@ pub(in crate::doc) enum FrameGap {
     MissingAnchor,
     /// PositionCodeOperand value 3: "not absolutely positioned".
     UnpositionedAnchor,
-    /// sprmPDyaAbs 0 (inline). The DOCX renderer resolves ST_YAlign inline
-    /// as the band start; Word's inline frame placement is not documented.
-    InlineVerticalPosition,
+    /// The position of a frame left of the text (`Frame::is_left_of_text`)
+    /// with a size, wrap or drop cap outside that class.
+    LeftOfText,
     /// sprmPFNoAllowOverlap = 1 or sprmPFrameTextFlow: no DOCX model field.
     UnrepresentableProperty,
 }
@@ -363,7 +363,7 @@ impl Frame {
         // MS-DOC 2.9.208: bits 4-5 pcVert, bits 6-7 pcHorz.
         let vertical = (code >> 4) & 3;
         let horizontal = (code >> 6) & 3;
-        let v_anchor = match vertical {
+        let mut v_anchor = match vertical {
             // 0: relative to the top page margin; 1: the page top edge;
             // 2: the bottom of the preceding paragraph, i.e. the frame
             // paragraph's own flow position (ST_VAnchor text).
@@ -433,7 +433,14 @@ impl Frame {
         // the undocumented inline placement irrelevant.
         let (y, y_align) = match self.dya_abs {
             0 if kind != 0 => (None, None),
-            0 => return Err(FrameGap::InlineVerticalPosition),
+            // Inline: the frame starts where its paragraph stands in the
+            // text, as a Word PDF of frames anchored to the text shows; the
+            // other anchors follow from the meaning of the value.
+            0 if horizontal == 2 && self.dxa_abs == 0 => return Err(FrameGap::LeftOfText),
+            0 => {
+                v_anchor = "text";
+                (Some(0.0), None)
+            }
             -4 => (None, Some("top")),
             -8 => (None, Some("center")),
             -12 => (None, Some("bottom")),
@@ -699,10 +706,24 @@ mod tests {
         paragraph.frame_pr = left(1200, 0).direct().unwrap().map(Box::new);
         let mut section = vec![docx_model::BodyElement::Paragraph(Box::new(paragraph))];
         assert!(!keep_left_frames_on_page(&mut section, None));
-        assert_eq!(
-            left(0, 240).direct().unwrap_err(),
-            FrameGap::InlineVerticalPosition
-        );
+        assert_eq!(left(0, 240).direct().unwrap_err(), FrameGap::LeftOfText);
+    }
+
+    #[test]
+    fn an_inline_frame_starts_at_its_paragraph() {
+        // pcVert margin and text, and no sprmPPc at all.
+        for code in [Some([0x40u8]), Some([0x60]), None] {
+            let mut entries = vec![(0x8418u16, &[37u8, 0][..]), (0x841a, &[0xb7, 0x11])];
+            if let Some(code) = &code {
+                entries.push((0x261b, code));
+            }
+            let value = frame(&entries).direct().unwrap().unwrap();
+            assert_eq!(
+                (value.v_anchor.as_str(), value.y, value.x),
+                ("text", Some(0.0), Some(1.8)),
+                "{code:?}"
+            );
+        }
     }
 
     #[test]
@@ -751,11 +772,6 @@ mod tests {
                 "{unmeasured:?}"
             );
         }
-        // The default anchor does not make an inline Y placeable.
-        assert_eq!(
-            frame(&[(0x8418, &36i16.to_le_bytes())]).direct().err(),
-            Some(FrameGap::InlineVerticalPosition)
-        );
         for code in [0x30u8, 0xc0] {
             assert_eq!(
                 frame(&[(0x261b, &[code]), (0x8419, &2i16.to_le_bytes())])
@@ -764,10 +780,6 @@ mod tests {
                 Some(FrameGap::UnpositionedAnchor)
             );
         }
-        assert_eq!(
-            frame(&[(0x261b, &[0x20])]).direct().err(),
-            Some(FrameGap::InlineVerticalPosition)
-        );
         assert_eq!(
             frame(&[
                 (0x261b, &[0x20]),

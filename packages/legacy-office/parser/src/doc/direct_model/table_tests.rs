@@ -2888,21 +2888,16 @@ fn body_offsets_without_sprmppc_use_the_default_anchor() {
         (frame.x_align.as_deref(), frame.y),
         (Some("left"), Some(72.0))
     );
-    // sprmPDxaAbs alone has an inline Y, and an unmeasured wrap (through)
-    // has no measured placement: both stay refused.
-    for frame in [
-        offset(0x8418, 2880),
+    // An unmeasured wrap (through) has no measured placement: it stays
+    // refused.
+    let frame = [
+        offset(0x8419, 1440),
+        sprm(0x2423, &[5], false),
         // sprmPFKeepFollow 0 keeps the PAPX grpprl length odd.
-        [
-            offset(0x8419, 1440),
-            sprm(0x2423, &[5], false),
-            sprm(0x2406, &[0], false),
-        ]
-        .concat(),
-    ] {
-        let bytes = body(frame);
-        assert_formatting_left_out(&bytes);
-    }
+        sprm(0x2406, &[0], false),
+    ]
+    .concat();
+    assert_formatting_left_out(&body(frame));
 }
 
 /// The CP after the last paragraph the fixture's PAPX FKP covers.

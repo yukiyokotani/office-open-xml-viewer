@@ -121,19 +121,12 @@ const MAX_HYPERLINK_TEXT_BYTES: usize = 1 << 20;
 #[derive(Clone, Debug, Default)]
 pub(super) struct HyperlinkCatalog {
     targets: BTreeMap<u32, Option<String>>,
-    error: Option<String>,
 }
 
 impl HyperlinkCatalog {
-    pub fn get(&self, id: u32) -> Result<&str, String> {
-        if let Some(error) = &self.error {
-            return Err(error.clone());
-        }
-        match self.targets.get(&id) {
-            Some(Some(target)) => Ok(target.as_str()),
-            Some(None) => Err(unsupported("ambiguous PowerPoint hyperlink reference")),
-            None => Err(unsupported("unresolved PowerPoint hyperlink reference")),
-        }
+    /// The target of an identifier the catalog holds once with a target.
+    pub fn get(&self, id: u32) -> Option<&str> {
+        self.targets.get(&id)?.as_deref()
     }
 }
 
@@ -143,9 +136,8 @@ pub(super) fn hyperlink_catalog(
     budget: &mut usize,
 ) -> HyperlinkCatalog {
     let mut catalog = HyperlinkCatalog::default();
-    if let Err(error) = read_hyperlink_catalog(document, children, budget, &mut catalog.targets) {
+    if read_hyperlink_catalog(document, children, budget, &mut catalog.targets).is_err() {
         catalog.targets.clear();
-        catalog.error = Some(error);
     }
     catalog
 }
@@ -686,8 +678,8 @@ mod tests {
         let link = record(EX_HYPERLINK, 0x0f, &[atom, target].concat());
         let document = record(EX_OBJ_LIST, 0x0f, &link);
         let catalog = hyperlink_catalog(&document, &[spanned(&document, 0)], &mut 100);
-        assert_eq!(catalog.get(7).unwrap(), url);
-        assert!(catalog.get(8).is_err());
+        assert_eq!(catalog.get(7), Some(url));
+        assert_eq!(catalog.get(8), None);
     }
 
     /// Admit the single catalog entry `entry` through the session store, with
