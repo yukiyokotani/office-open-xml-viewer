@@ -29,6 +29,8 @@ async function paint(extra: Partial<PictureElement>): Promise<Op[]> {
     setLineDash: (value: number[]) => { dash = value; },
     save: () => { stack.push([base.lineWidth as number, dash]); },
     restore: () => { const top = stack.pop(); if (top) [base.lineWidth, dash] = top; },
+    getImageData: (_x: number, _y: number, width: number, height: number) =>
+      ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
     drawImage: () => { ops.push({ op: 'image', path: '', width: 0, dash: [] }); },
     clip: () => { ops.push({ op: 'clip', path, width: 0, dash: [] }); },
     fill: () => { ops.push({ op: 'fill', path, width: 0, dash: [] }); },
@@ -116,13 +118,21 @@ describe('picture outline', () => {
     expect(points).toHaveLength(3);
   });
 
-  it('fades with the picture under one soft edge', async () => {
-    const aux = vi.fn();
-    vi.stubGlobal('OffscreenCanvas', class { width = 400; height = 400; getContext = () => (aux(), shared); });
-    const ops = await paint({ softEdge: { radius: 20 * PX } });
-    expect(aux).toHaveBeenCalled();
-    // One outline belongs to the picture, one to its mask.
-    expect(ops.filter((op) => op.op === 'stroke').map((op) => op.width)).toEqual([21, 21]);
+  it.each(['solid', 'dash'])('fades with the picture under one soft edge, %s', async (dashStyle) => {
+    vi.stubGlobal('OffscreenCanvas', class { width = 400; height = 400; getContext = () => shared; });
+    const ops = await paint({ softEdge: { radius: 20 * PX }, stroke: { color: 'FF0000', width: 20 * PX, dashStyle } });
+    // The mask comes first. Its outline is not clipped to the outside, so no
+    // seam to the picture can fade; the painted one is, with the same dashes.
+    const [mask, clip, outline] = ops.filter((op) => op.op !== 'image');
+    expect(mask).toMatchObject({ op: 'stroke', path: 'rect 50 60 200 100;', width: 40 });
+    expect(clip.op).toBe('clip');
+    expect(outline).toEqual(mask);
+    expect(mask.dash.length > 0).toBe(dashStyle === 'dash');
+  });
+
+  it('gives an outline of many points the clipped stroke, dashed or not', async () => {
+    const ops = await paint({ prstGeom: 'cloud', stroke: { color: 'FF0000', width: 20 * PX, dashStyle: 'dash' } });
+    expect(ops.filter((op) => op.op === 'stroke').map((op) => op.width)).toEqual([40, 2]);
   });
 
   it('lies outside a picture under a camera without a bevel', async () => {
