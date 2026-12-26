@@ -610,6 +610,8 @@ impl<'a> Reader<'a> {
                 && self.story == Story::Body
                 && self.group_depth == 0
                 && placement.anchored_to_text
+                // Text runs under or over the frame, not around it.
+                && graphic.get(NS_STYLE, "wrap") != Some("run-through")
                 && rotation == 0.0;
             if breaks {
                 let table = self.breaking_frame(text_box, &graphic, &placement, width, height)?;
@@ -931,13 +933,15 @@ impl<'a> Reader<'a> {
         let inner = (width - left - right - 2.0 * border_width).max(1.0);
         let mut content = self.contained_story_in(text_box, inner, graphic.chain.clone(), false)?;
         let bare = border.is_none() && fill.is_none() && left + top + right + bottom == 0.0;
-        // Where the table lies within the frame.
+        // Where the table lies within the frame, and the room it leaves there:
+        // text wraps around the frame.
         let mut inset = 0.0;
+        let mut spare = 0.0;
         let mut table = match content.as_mut_slice() {
             [] => return Ok(None),
             [BodyElement::Table(table)] if bare => {
                 let table = std::mem::take(&mut **table);
-                let spare = width - table.width_pt.unwrap_or(width);
+                spare = width - table.width_pt.unwrap_or(width);
                 inset = match table.jc.as_str() {
                     "center" => spare / 2.0,
                     "right" => spare,
@@ -960,6 +964,8 @@ impl<'a> Reader<'a> {
         if !placement.allow_overlap {
             table.overlap = Some("never".into());
         }
+        let page = self.pages.geometry(&self.current_master);
+        let page_width = self.pages.page_size(&self.current_master).0;
         let anchor = |frame: &str| {
             match frame {
                 "page" => "page",
@@ -973,23 +979,39 @@ impl<'a> Reader<'a> {
             AnchorAxisChoiceWire::Align { value } => (0.0, Some(value.clone())),
             _ => (0.0, None),
         };
-        let (x, x_spec) = offset(&placement.horizontal.1);
+        let (mut x, mut x_spec) = offset(&placement.horizontal.1);
+        let mut horz_anchor = anchor(&placement.horizontal.0);
+        // A floating table has no page margin to be placed from.
+        let margin = match placement.horizontal.0.as_str() {
+            "leftMargin" => Some((0.0, page.left)),
+            "rightMargin" => Some((page_width - page.right, page.right)),
+            _ => None,
+        };
+        if let Some((start, extent)) = margin {
+            x = start
+                + match x_spec.take().as_deref() {
+                    None => x,
+                    Some("center") => (extent - width) / 2.0,
+                    Some("right" | "outside") => extent - width,
+                    Some(_) => 0.0,
+                };
+            horz_anchor = "page".into();
+        }
         let (y, y_spec) = offset(&placement.vertical.1);
         // A floating table has text on both sides: where the frame has none,
         // a distance leaves it no room.
-        let room = self.pages.page_size(&self.current_master).0;
         let none = placement.wrap == AnchorWrapKindWire::TopAndBottom;
         let closed = |side: &str| match placement.side {
-            _ if none => room,
-            Some(open @ ("left" | "right")) if open != side => room,
+            _ if none => page_width,
+            Some(open @ ("left" | "right")) if open != side => page_width,
             _ => 0.0,
         };
         table.tblp_pr = Some(TblpPr {
             top_from_text: placement.distances[0],
-            right_from_text: placement.distances[1] + closed("right"),
+            right_from_text: placement.distances[1] + (spare - inset).max(0.0) + closed("right"),
             bottom_from_text: placement.distances[2],
-            left_from_text: placement.distances[3] + closed("left"),
-            horz_anchor: anchor(&placement.horizontal.0),
+            left_from_text: placement.distances[3] + inset.max(0.0) + closed("left"),
+            horz_anchor,
             horz_specified: true,
             vert_anchor: anchor(&placement.vertical.0),
             tblp_x: x + inset,

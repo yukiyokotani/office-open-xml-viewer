@@ -12,6 +12,9 @@ beforeAll(async () => {
   await init({ module_or_path: await readFile(new URL('./wasm/docx_parser_bg.wasm', import.meta.url)) });
 });
 
+/** The compatibility mode; 0 leaves the setting out. */
+type Mode = 0 | 14 | 15;
+
 /** Notes that no page holds beside their references (library policy: a page
  * gives up room or a page is added before text is lost). Reduced from random
  * documents; every word is on a page once, in the order of the note.
@@ -22,7 +25,7 @@ beforeAll(async () => {
  * its space before/after in twips. `T1450` is a table with columns of that
  * width: `/` separates rows (`H` repeats, `C` cannot split), `|` cells and
  * `;` paragraphs. `=` ends a section with its type and number of columns. */
-const CASES: ReadonlyArray<readonly [string, 14 | 15, 'small' | 'a4', readonly string[]]> = [
+const CASES: ReadonlyArray<readonly [string, Mode, 'small' | 'a4', readonly string[]]> = [
   ['a row with a long note', 14, 'small', [
     'T3100 8 | 8@8:242 a200 ; 4',
     '= continuous 2',
@@ -103,6 +106,10 @@ const CASES: ReadonlyArray<readonly [string, 14 | 15, 'small' | 'a4', readonly s
   ['the note of a header row that repeats on later pages', 14, 'small', [
     `T3100 H 4@4:30 | 5${' / 8 | 40'.repeat(16)}`,
     '= continuous 1',
+  ]],
+  ['a row that has no room beside the notes of an earlier column', 0, 'a4', [
+    'T1400 C 40@40:150 | 15@15:80 / 40@40:150 | 1 / 40 | 1',
+    '= nextPage 3',
   ]],
 ];
 
@@ -186,7 +193,7 @@ function documentXml(page: 'small' | 'a4', blocks: readonly string[]): { body: s
   return { body, notes };
 }
 
-function render(mode: 14 | 15, page: 'small' | 'a4', blocks: readonly string[], kind: 'footnote' | 'endnote' = 'footnote') {
+function render(mode: Mode, page: 'small' | 'a4', blocks: readonly string[], kind: 'footnote' | 'endnote' = 'footnote') {
   const { body, notes } = documentXml(page, blocks);
   const separator = (id: number, type: string) => `<w:footnote w:type="${type}" w:id="${id}"><w:p><w:pPr>${SPACING}</w:pPr><w:r><w:${type}/></w:r></w:p></w:footnote>`;
   const override = (part: string, type = part) =>
@@ -198,7 +205,7 @@ function render(mode: 14 | 15, page: 'small' | 'a4', blocks: readonly string[], 
     '_rels/.rels': `<Relationships xmlns="${PACKAGE}/relationships">${relationship('d', 'officeDocument', 'word/document.xml')}</Relationships>`,
     'word/_rels/document.xml.rels': `<Relationships xmlns="${PACKAGE}/relationships">${['settings', 'styles', 'footnotes'].map((part) => relationship(part, part, `${part}.xml`)).join('')}</Relationships>`,
     'word/document.xml': `<w:document xmlns:w="${W}"><w:body>${body}</w:body></w:document>`,
-    'word/settings.xml': `<w:settings xmlns:w="${W}"><w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat></w:settings>`,
+    'word/settings.xml': `<w:settings xmlns:w="${W}"><w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>${mode ? `<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat>` : ''}</w:settings>`,
     'word/styles.xml': `<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Face" w:hAnsi="Face" w:eastAsia="Face" w:cs="Face"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>`,
     'word/footnotes.xml': `<w:footnotes xmlns:w="${W}">${separator(-1, 'separator')}${separator(0, 'continuationSeparator')}${notes}</w:footnotes>`,
   };
