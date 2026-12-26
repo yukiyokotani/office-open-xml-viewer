@@ -27,13 +27,13 @@ const context = {
 } as unknown as CanvasRenderingContext2D;
 
 /** The body of each page: the row, with `trPr`, below `before` lines of text. */
-function bodies(before: number, vertAnchor: string, tblpY: number, mode: number, trPr = '', vMerge = ''): string[] {
+function bodies(before: number, vertAnchor: string, tblpY: number, mode: number, trPr = '', vMerge = '', content = names('L', 0, 25).map(para).join('')): string[] {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>'],
     ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${names('B', 0, before).map(para).join('')}<w:tbl><w:tblPr>
       <w:tblpPr w:vertAnchor="${vertAnchor}" w:horzAnchor="margin" w:tblpX="0" w:tblpY="${tblpY}"/><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
-      </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr>${trPr}</w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${vMerge}</w:tcPr>${names('L', 0, 25).map(para).join('')}</w:tc></w:tr></w:tbl>${para('AFTER')}
+      </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr>${trPr}</w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${vMerge}</w:tcPr>${content}</w:tc></w:tr></w:tbl>${para('AFTER')}
       <w:sectPr><w:pgSz w:w="6000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`],
     ['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat></w:settings>`],
@@ -83,3 +83,16 @@ it('raises a page-anchored cantSplit row before mode 15 and cuts it in mode 15',
 it('cuts a tall cantSplit row that opens a vertical merge', () => {
   expect(rowLines(0, 'text', 0, 14, '<w:cantSplit/>', '<w:vMerge w:val="restart"/>').map((lines) => lines.length)).toEqual([10, 10, 5]);
 });
+
+// The nested floating table fills the cell, so the text after it goes below
+// it, past the page end: the row is cut above that text, which takes the
+// nested table to the next page with it.
+it.each([14, 15].flatMap((mode) => [[mode, 0], [mode, 6]] as const))(
+  'cuts a row above a nested floating table taller than the page (mode %s, below %s lines)', (mode, before) => {
+    const nested = `<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="0" w:tblpY="0"/><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+      <w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${names('N', 0, 12).map(para).join('')}</w:tc></w:tr></w:tbl>`;
+    const content = `${para('L0')}${para('L1')}${nested}${para('L2')}${para('L3')}`;
+    const pages = bodies(before, 'text', 0, mode, '', '', content);
+    expect(pages.map(linesOf)).toEqual([['L0', 'L1'], ['L2'], ['L3']]);
+    expect(pages.map((body) => body.includes('"text":"N0"'))).toEqual([false, true, false]);
+  });
