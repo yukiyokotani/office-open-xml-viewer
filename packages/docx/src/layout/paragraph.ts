@@ -5426,7 +5426,7 @@ function planMeasuredLines(
     // centres text when the exact line is taller than its content).
     const exactTextLine = exactWordLineBoxes && !nonHorizontalContainerFlow
       && (!verticalPageFrame || (flow.verticalCJK === true && compat.verticalExactLineAxisMode15))
-      && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
+      && (!verticalPageFrame || raw.wrapAffected !== true || clearOfOtherExclusions(raw))
       && !raw.segments.some((segment) => 'math' in segment);
     const horizontalExactWordLine = exactTextLine && !verticalPageFrame;
     const exactObjectClass = wordInlineObjectExactLineApplies({
@@ -5439,8 +5439,7 @@ function planMeasuredLines(
     // Table cells and text boxes apply their own content clips.
     const exactObjectClips = exactObjectClass && source.story !== 'textbox' && source.path.length === 1;
     // WORD_EXACT_LINE_BASELINE: the baseline or centred vertical axis sits
-    // four fifths down an exact line. Float-conditioned lines keep their
-    // partition (WORD_SPECIFIED_TEXT_LINE_BOX's side-gap counterexample). Fixed lines of
+    // four fifths down an exact line, beside a float too. Fixed lines of
     // a LibreOffice producer (`libreOfficeLineBoxes`) take their own placement
     // (`__lineExtraAbove` below, else the centred box); only their
     // inline-object lines retain WORD_INLINE_OBJECT_EXACT_LINE.

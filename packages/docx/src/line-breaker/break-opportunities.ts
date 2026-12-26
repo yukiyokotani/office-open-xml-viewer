@@ -663,15 +663,15 @@ function processImageSegment(context: BreakOpportunityIteratorContext, seg: Layo
     seg.heightPt * scale, (seg.positionPt ?? 0) * scale,
   );
   seg.measuredWidth = w;
-    const fitW = (seg.lineFitWidthPt ?? seg.widthPt) * scale;
-    // Anchor characters before the picture are part of the line it starts
-    // (WORD_OVERLONG_HEAD_AFTER_ANCHOR, for a picture WORD_SQUARE_WRAP_GAP).
-    const startsLine = breakerState.currentLine.every(isInklessLineItem);
-    if (!startsLine && !fitsLineWidth(breakerState.currentWidth + fitW, availW())
-      && !recordOnDemandFixedUnit(context, w)) {
-      flush(undefined, false, seg.src);
-    }
-    if (breakerState.currentLine.every(isInklessLineItem) && !fitsLineWidth(fitW, availW())) context.forcedPlacement(w);
+  const fitW = (seg.lineFitWidthPt ?? seg.widthPt) * scale;
+  // Anchor characters before the picture are part of the line it starts
+  // (WORD_OVERLONG_HEAD_AFTER_ANCHOR, for a picture WORD_SQUARE_WRAP_GAP).
+  const startsLine = breakerState.currentLine.every(isInklessLineItem);
+  if (!startsLine && !fitsLineWidth(breakerState.currentWidth + fitW, availW())
+    && !recordOnDemandFixedUnit(context, w)) {
+    flush(undefined, false, seg.src);
+  }
+  if (breakerState.currentLine.every(isInklessLineItem) && !fitsLineWidth(fitW, availW())) context.forcedPlacement(w);
   addToLine(seg, w, h, asc, desc);
   return;
 }
