@@ -189,7 +189,7 @@ pub(super) fn project(
             // The Word controls for frames without sprmPPc are main-story
             // paragraphs. Notes and other stories place no margin or page
             // frame (the DOCX story layout does so only in headers and
-            // footers), and header placement is unobserved: keep refusing.
+            // footers), and header placement is unobserved.
             formatting.unsupported_paragraph_properties = true;
         }
         if !main_story
@@ -228,7 +228,7 @@ pub(super) fn project(
                     // unframed paragraph; the cell and the nested grid do not
                     // move. The frame facts still segment rows ([MS-DOC]
                     // 2.4.3); rows split by them into adjacent tables are
-                    // unobserved and keep the gate below, as do frames with
+                    // unobserved and recorded below, as are frames with
                     // any other frame SPRM and depth-2 row terminators
                     // (sprmPFInnerTtp), which no control covers.
                     crate::rejection::skipped("Word nested cell frame offsets without sprmPPc");
@@ -287,8 +287,7 @@ pub(super) fn project(
             // MS-DOC 2.6.1 sprmCPbiIBullet/sprmCPbiGrf: the marker is the
             // Bullet Pictures document's picture (bookmark, PICF and BLIP),
             // displayed in the box `picture_bullet_display_box` establishes.
-            // A box it cannot establish keeps the model atomically
-            // unsupported. A document without a Bullet Pictures document
+            // Without such a box the marker has no picture. A document without a Bullet Pictures document
             // has no picture to display: Word then draws the level's text
             // bullet (Word control).
             let mut numbering_info =

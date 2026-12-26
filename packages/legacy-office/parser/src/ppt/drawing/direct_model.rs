@@ -842,7 +842,16 @@ impl Context<'_> {
                 values,
                 local_extent.0,
                 local_extent.1,
-            )?;
+            )
+            // As in the DOC and XLS readers: an adjust value without a rule
+            // leaves the preset's defaults. LibreOffice writes DrawingML
+            // guide values as they are, whatever the shape type.
+            .unwrap_or_else(|_| {
+                crate::rejection::approximated(
+                    "PowerPoint shape adjust values without a mapping use the preset defaults",
+                    None,
+                )
+            });
             if metro_blob.is_some() {
                 // One master unit, the resolution of the anchor the extent
                 // was read from (rounded up to whole EMU).
@@ -852,7 +861,8 @@ impl Context<'_> {
                     local_extent.0,
                     local_extent.1,
                     1588,
-                )?;
+                )
+                .unwrap_or_default();
             }
             (Some(name), adjust)
         };

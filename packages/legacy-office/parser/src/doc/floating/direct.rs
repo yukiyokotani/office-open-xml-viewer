@@ -468,7 +468,30 @@ impl Store<'_> {
             .checked_sub(required)
             .ok_or("OUTPUT_TOO_LARGE")?;
         self.selected_images.insert(image_index);
-        Ok(image)
+        Ok(if facts.inline && placed.group.is_none() {
+            // As an inline shape (`direct_shape`).
+            ImageRun {
+                inline_object_origin: inline_origin(facts),
+                anchor: false,
+                anchor_x_pt: 0.0,
+                anchor_y_pt: 0.0,
+                anchor_x_from_margin: false,
+                anchor_y_from_para: false,
+                wrap_mode: None,
+                dist_top: 0.0,
+                dist_bottom: 0.0,
+                dist_left: 0.0,
+                dist_right: 0.0,
+                wrap_side: None,
+                allow_overlap: true,
+                anchor_x_relative_from: None,
+                anchor_y_relative_from: None,
+                anchor_acquisition: None,
+                ..image
+            }
+        } else {
+            image
+        })
     }
 
     pub(in crate::doc) fn append_referenced_direct_resources(
@@ -929,6 +952,7 @@ fn direct_shape(
         // WrapText msowrapNone is DrawingML bodyPr wrap="none" (ECMA-376
         // 21.1.2.1.1); square wrapping is that attribute's default.
         text_wrap: text.filter(|text| text.no_wrap).map(|_| "none".to_owned()),
+        text_vert: text.and_then(|text| text.vertical).map(str::to_owned),
         text_inset_l: text.map_or(0.0, |text| pt(text.insets[0])),
         text_inset_t: text.map_or(0.0, |text| pt(text.insets[1])),
         text_inset_r: text.map_or(0.0, |text| pt(text.insets[2])),
@@ -1041,6 +1065,7 @@ fn direct_shape(
         // its extent, with no anchor, wrap or stacking facts.
         ShapeRun {
             inline: true,
+            inline_object_origin: inline_origin(facts),
             anchor_x_pt: 0.0,
             anchor_y_pt: 0.0,
             anchor_x_from_margin: false,
@@ -1066,6 +1091,13 @@ fn direct_shape(
         text: text.map(|text| text.index),
         spid,
     })
+}
+
+/// The line box of a turned pseudo-inline drawing is its anchor rectangle,
+/// which `oriented` exchanged for the unrotated frame. That is the box of a
+/// turned `wp:inline`, as which Word's own DOCX writes such a drawing.
+fn inline_origin(facts: &ResolvedDrawing) -> Option<docx_model::InlineObjectOrigin> {
+    (facts.rotation != 0.0).then_some(docx_model::InlineObjectOrigin::DrawingMl)
 }
 
 /// The passive BLIP reader admits PNG/JPEG rasters and validated EMF/WMF

@@ -3,7 +3,7 @@
 //!
 //! The textbox document follows the endnote document; the header textbox
 //! document follows it. `PlcftxbxTxt`/`PlcfHdrtxbxTxt` give one FTXBXS per
-//! textbox (its `lid` is the owning shape's spid) and the text range that
+//! textbox (its `lid` is the spid of a shape that shows it) and the text range that
 //! ends in the textbox's final paragraph mark. The last FTXBXS, and every
 //! entry flagged fReusable, is a spare structure whose range is ignored.
 //! `PlcfTxbxBkd`/`PlcfTxbxHdrBkd` break an FTXBXS range into one range per
@@ -109,7 +109,11 @@ impl<'a> Textboxes<'a> {
             .and_then(Option::as_ref)
             .ok_or_else(|| unsupported("Word shape text references no textbox"))?;
         if textbox.lid != spid {
-            return Err(unsupported("Word textbox belongs to another shape"));
+            // The index of the shape names the text; the lid of the FTXBXS
+            // restates it for one shape. LibreOffice gives the text box of a
+            // header it repeats (first page, even pages) one text and names
+            // only the first of the shapes.
+            crate::rejection::ignored_value("Word textbox belongs to another shape");
         }
         let text = &self.story.text[textbox.bytes.clone()];
         // MS-DOC 2.8.32: each range ends with a 0x0D that separates it from
@@ -158,7 +162,9 @@ fn boxes(
         }
         // MS-DOC 2.9.106: an actual textbox spans more than one CP and its
         // range ends with its final paragraph mark inside the story.
-        if start + 1 >= end || end > length {
+        // LibreOffice writes an empty textbox as that mark alone, which is
+        // its one empty paragraph.
+        if end > length {
             return Err(unsupported("invalid Word textbox text range"));
         }
         ranges.push(Some((u32_at(entry, 14)?, start..end)));
@@ -380,10 +386,26 @@ mod tests {
                 .unwrap(),
         };
         assert_eq!(story.text(1, 7).unwrap(), ("ab\r", 0));
-        // Spare, out-of-range and foreign-shape references fail closed.
+        // Spare and out-of-range references fail closed.
         assert!(story.text(3, 0).is_err());
         assert!(story.text(0, 7).is_err());
         assert!(story.text(2, 7).is_err());
+        // Two shapes can name one text; its lid is only one of them.
+        assert_eq!(story.text(1, 8).unwrap(), ("ab\r", 0));
+        // An empty textbox can be its final paragraph mark alone.
+        let text = "\rab\r\r";
+        let table = plc(
+            &[0, 1, 4, 5],
+            &[ftxbxs(false, 7), ftxbxs(false, 8), ftxbxs(false, 0)],
+        );
+        let breaks = plc(&[0, 1, 4, 5], &[tbkd(0), tbkd(1), tbkd(-1)]);
+        let ranges: Vec<_> = super::boxes(text, 5, &table, &breaks)
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .map(|textbox| textbox.bytes)
+            .collect();
+        assert_eq!(ranges, [0..1, 1..4]);
     }
 
     #[test]
