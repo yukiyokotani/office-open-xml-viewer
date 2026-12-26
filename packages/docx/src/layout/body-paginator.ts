@@ -6107,8 +6107,10 @@ function* paginateBodyPassSteps(
         void WORD_FOOTNOTED_LINE_KEPT;
         const footnotedLineKept = (table: typeof acquired) => {
           // The rows of a positioned table lie outside the text: they leave its
-          // notes no room that this could give away.
+          // notes no room that this could give away. Notes that run through the
+          // columns of the page keep the earlier cut.
           if (!compat.wordFootnotePageEnds || candidateUprightEnd || flowChargePt(table) <= 0 || noteController || notes.band
+            || (activeRegion(state).columns.length > 1 && !perColumnFootnoteBands())
             || services.allowFootnoteContinuation !== true) return null;
           const { heightPt: bandPt, widthPt } = location.availableBounds;
           const { lines, count } = linesWithWholeNotes(table, []);
@@ -6175,7 +6177,7 @@ function* paginateBodyPassSteps(
           // mode 15 the rule below a cut row has no room beside the last of
           // them where the page has room for the line of the reference.
           if (next && compat.wordFootnotePageEnds && flowChargePt(table) > 0 && (whole > 0 || state.flow.pageHasContent)) {
-            const keepsAll = compat.rowStaysAboveFootnoteStart || next.abovePt <= next.aboveRowPt + 1e-6
+            const keepsAll = compat.rowStaysAboveFootnoteStart || next.opensRow
               || next.belowPt > (whole > 0 ? extentPt : bandPt);
             const abovePt = Math.min(whole > 0 ? extentPt : bandPt, next.abovePt + (keepsAll ? 1 : -1) * endRulesPt(table));
             // A row that no page holds is cut in what its whole note leaves.
