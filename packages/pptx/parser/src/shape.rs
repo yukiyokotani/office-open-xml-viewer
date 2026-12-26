@@ -939,11 +939,6 @@ pub(crate) fn parse_shape(
     if t.cx == 0 && t.cy == 0 {
         return None;
     }
-    let inherited_anchor: Option<String> = if ph_node.is_some() {
-        lph.lookup_anchor(&ph_type, ph_idx)
-    } else {
-        None
-    };
     // Presentation slides inherit layout information unless they provide a
     // local override (ECMA-376 Part 1, Annex L.3.2.3). Geometry is part of the
     // shape properties: a placeholder with only a local xfrm can still inherit
