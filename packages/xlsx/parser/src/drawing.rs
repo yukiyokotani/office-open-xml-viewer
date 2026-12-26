@@ -1015,6 +1015,49 @@ fn push_math_runs_shape(
     }
 }
 
+/// A text run from its `<a:rPr>` (or `<a:endParaRPr>`), ECMA-376 §21.1.2.3.9.
+fn shape_text_run(
+    r_pr: Option<roxmltree::Node>,
+    text: &str,
+    theme_colors: &[String],
+) -> ShapeTextRun {
+    let attr = |name: &str| r_pr.and_then(|r| r.attribute(name));
+    let hundredths = |name| {
+        attr(name)
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|v| v / 100.0)
+    };
+    let child = |name: &str| {
+        r_pr.and_then(|r| {
+            r.children()
+                .rfind(|n| n.is_element() && n.tag_name().name() == name)
+        })
+    };
+    let face = |name: &str| child(name).and_then(|n| n.attribute("typeface").map(String::from));
+    ShapeTextRun::Text {
+        text: text.to_owned(),
+        bold: attr("b") == Some("1"),
+        italic: attr("i") == Some("1"),
+        size: hundredths("sz").unwrap_or(0.0),
+        spacing: hundredths("spc"),
+        color: child("solidFill").and_then(|n| parse_solid_fill(&n, theme_colors)),
+        font_face: face("latin"),
+        // `<a:latin@charset>` (§20.1.4.2.24, ST_TextCharacterSet §20.1.10.41
+        // signed byte): the document's record of the face's code page, which
+        // decides Excel's Far East line class (core far-east-class.ts).
+        font_charset: child("latin")
+            .and_then(|n| n.attribute("charset"))
+            .and_then(|v| v.trim().parse::<i16>().ok()),
+        // §21.1.2.3.1 `<a:ea>` / `<a:cs>`: the renderer floors the line box by
+        // a tabled East Asian face (e.g. Meiryo set only on `<a:ea>`).
+        font_face_ea: face("ea"),
+        font_face_cs: face("cs"),
+        // §21.1.2.3.10 `<a:sym>`: the face of the run's F0-shifted symbol
+        // codes (Insert > Symbol).
+        font_face_sym: face("sym"),
+    }
+}
+
 pub(crate) fn parse_tx_body(
     tx_body: &roxmltree::Node,
     theme_colors: &[String],
@@ -1082,11 +1125,12 @@ pub(crate) fn parse_tx_body(
     let font_scale = body.font_scale;
     let ln_spc_reduction = body.ln_spc_reduction;
     let mut paragraphs: Vec<ShapeParagraph> = Vec::new();
+    let mut has_text = false;
     for c in tx_body.children().filter(|n| n.is_element()) {
         match c.tag_name().name() {
             "bodyPr" => {}
             "p" => {
-                let mut align = String::from("l");
+                let mut align: Option<String> = None;
                 let mut rtl = false;
                 let mut mar_l: Option<i64> = None;
                 let mut mar_r: Option<i64> = None;
@@ -1102,7 +1146,7 @@ pub(crate) fn parse_tx_body(
                     match pc.tag_name().name() {
                         "pPr" => {
                             if let Some(a) = pc.attribute("algn") {
-                                align = a.to_string();
+                                align = Some(a.to_string());
                             }
                             // ECMA-376 §21.1.2.2.7 `<a:pPr@rtl>` — right-to-left
                             // paragraph. Default false (left-to-right).
@@ -1117,6 +1161,14 @@ pub(crate) fn parse_tx_body(
                             mar_l = pc.attribute("marL").and_then(|v| v.parse().ok());
                             mar_r = pc.attribute("marR").and_then(|v| v.parse().ok());
                             indent = pc.attribute("indent").and_then(|v| v.parse().ok());
+                            // A list marker (§21.1.2.4) is not in the model, so
+                            // its hanging indent is left out: the text then
+                            // stands at `marL`, as it does behind the marker.
+                            if pc.children().any(|n| {
+                                matches!(n.tag_name().name(), "buChar" | "buAutoNum" | "buBlip")
+                            }) {
+                                indent = indent.filter(|v| *v > 0);
+                            }
                             def_tab_sz = pc.attribute("defTabSz").and_then(|v| v.parse().ok());
                             tab_stops = pc
                                 .children()
@@ -1159,99 +1211,28 @@ pub(crate) fn parse_tx_body(
                                 }
                             }
                         }
-                        "r" => {
-                            // Run text + run-level formatting.
-                            let mut text = String::new();
-                            let mut bold = false;
-                            let mut italic = false;
-                            let mut size: f64 = 0.0;
-                            let mut spacing = None;
-                            let mut color: Option<String> = None;
-                            let mut font_face: Option<String> = None;
-                            // `<a:latin@charset>` (§20.1.4.2.24, ST_TextCharacterSet
-                            // §20.1.10.41 signed byte): the document's record of the
-                            // face's code page, which decides Excel's Far East line
-                            // class (core far-east-class.ts).
-                            let mut font_charset: Option<i16> = None;
-                            // ECMA-376 §21.1.2.3.1 `<a:ea>` / `<a:cs>` typefaces.
-                            // Parsed alongside `<a:latin>` so the renderer can
-                            // floor the line box by a tabled East-Asian face
-                            // (e.g. Meiryo set only on `<a:ea>`).
-                            let mut font_face_ea: Option<String> = None;
-                            let mut font_face_cs: Option<String> = None;
-                            // §21.1.2.3.10 `<a:sym>`: the face of the run's
-                            // F0-shifted symbol codes (Insert > Symbol).
-                            let mut font_face_sym: Option<String> = None;
-                            for rc in pc.children().filter(|n| n.is_element()) {
-                                match rc.tag_name().name() {
-                                    "rPr" => {
-                                        bold = rc.attribute("b").map(|v| v == "1").unwrap_or(false);
-                                        italic =
-                                            rc.attribute("i").map(|v| v == "1").unwrap_or(false);
-                                        spacing = rc
-                                            .attribute("spc")
-                                            .and_then(|s| s.parse::<f64>().ok())
-                                            .map(|v| v / 100.0);
-                                        size = rc
-                                            .attribute("sz")
-                                            .and_then(|s| s.parse::<f64>().ok())
-                                            .map(|v| v / 100.0)
-                                            .unwrap_or(0.0);
-                                        for rpc in rc.children().filter(|n| n.is_element()) {
-                                            match rpc.tag_name().name() {
-                                                "solidFill" => {
-                                                    color = parse_solid_fill(&rpc, theme_colors);
-                                                }
-                                                "latin" => {
-                                                    font_face =
-                                                        rpc.attribute("typeface").map(String::from);
-                                                    font_charset = rpc
-                                                        .attribute("charset")
-                                                        .and_then(|v| v.trim().parse::<i16>().ok());
-                                                }
-                                                "ea" => {
-                                                    font_face_ea =
-                                                        rpc.attribute("typeface").map(String::from);
-                                                }
-                                                "cs" => {
-                                                    font_face_cs =
-                                                        rpc.attribute("typeface").map(String::from);
-                                                }
-                                                "sym" => {
-                                                    font_face_sym =
-                                                        rpc.attribute("typeface").map(String::from);
-                                                }
-                                                _ => {}
-                                            }
-                                        }
-                                    }
-                                    "t" => {
-                                        if let Some(t) = rc.text() {
-                                            text.push_str(t);
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
+                        // A field (`<a:fld>`, §21.1.2.2.4) states its text and
+                        // properties as a run does.
+                        "r" | "fld" => {
+                            let child = |name| {
+                                pc.children()
+                                    .find(|n| n.is_element() && n.tag_name().name() == name)
+                            };
+                            let text = child("t").and_then(|t| t.text()).unwrap_or_default();
                             if !text.is_empty() {
-                                runs.push(ShapeTextRun::Text {
-                                    text,
-                                    bold,
-                                    italic,
-                                    size,
-                                    spacing,
-                                    color,
-                                    font_face,
-                                    font_charset,
-                                    font_face_ea,
-                                    font_face_cs,
-                                    font_face_sym,
-                                });
+                                runs.push(shape_text_run(child("rPr"), text, theme_colors));
                             }
                         }
                         "br" => {
-                            // Soft line break (`<a:br>`).
-                            runs.push(ShapeTextRun::Break);
+                            // Soft line break (`<a:br>`), with its own size.
+                            runs.push(ShapeTextRun::Break {
+                                font_size: pc
+                                    .children()
+                                    .find(|n| n.is_element() && n.tag_name().name() == "rPr")
+                                    .and_then(|r| r.attribute("sz"))
+                                    .and_then(|v| v.parse::<f64>().ok())
+                                    .map(|v| v / 100.0),
+                            });
                         }
                         // OMML equations (ECMA-376 §22.1) embedded in shape text:
                         // bare `m:oMath` / `m:oMathPara`, the `a14:m` wrapper
@@ -1263,26 +1244,35 @@ pub(crate) fn parse_tx_body(
                         _ => {}
                     }
                 }
-                if !runs.is_empty() {
-                    paragraphs.push(ShapeParagraph {
-                        align,
-                        rtl,
-                        mar_l,
-                        mar_r,
-                        indent,
-                        def_tab_sz,
-                        tab_stops,
-                        space_line,
-                        space_before,
-                        space_after,
-                        runs,
-                    });
+                // An empty paragraph is as tall as its paragraph mark's text
+                // (`<a:endParaRPr>`, §21.1.2.2.3): a run without text.
+                has_text |= !runs.is_empty();
+                if runs.is_empty() {
+                    let mark = c
+                        .children()
+                        .find(|n| n.is_element() && n.tag_name().name() == "endParaRPr");
+                    runs.push(shape_text_run(mark, "", theme_colors));
                 }
+                paragraphs.push(ShapeParagraph {
+                    // Without `algn` a right-to-left paragraph stands at
+                    // the right; a stated `l` stays left (Excel's PDF).
+                    align: align.unwrap_or_else(|| if rtl { "r" } else { "l" }.to_owned()),
+                    rtl,
+                    mar_l,
+                    mar_r,
+                    indent,
+                    def_tab_sz,
+                    tab_stops,
+                    space_line,
+                    space_before,
+                    space_after,
+                    runs,
+                });
             }
             _ => {}
         }
     }
-    if paragraphs.is_empty() {
+    if !has_text {
         None
     } else {
         Some(ShapeText {
@@ -1571,7 +1561,7 @@ pub(crate) fn collect_shapes(
                                     *color = Some(default_color.clone());
                                 }
                             }
-                            ShapeTextRun::Break => {}
+                            ShapeTextRun::Break { .. } => {}
                         }
                     }
                 }
@@ -2838,7 +2828,7 @@ mod math_tests {
         assert_eq!(runs.len(), 4, "text, math, break, text");
         assert!(matches!(runs[0], ShapeTextRun::Text { .. }));
         assert!(matches!(runs[1], ShapeTextRun::Math { display: false, .. }));
-        assert!(matches!(runs[2], ShapeTextRun::Break));
+        assert!(matches!(runs[2], ShapeTextRun::Break { .. }));
         assert!(matches!(runs[3], ShapeTextRun::Text { .. }));
     }
 
@@ -3249,6 +3239,59 @@ mod math_tests {
         assert!(
             v.get("fontFaceCs").is_none(),
             "fontFaceCs omitted when absent"
+        );
+    }
+
+    #[test]
+    fn paragraphs_keep_fields_break_sizes_and_empty_lines() {
+        let read = |body: &str| {
+            let xml = format!(r#"<xdr:txBody {NS}>{body}</xdr:txBody>"#);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            parse_tx_body(&doc.root_element(), &[])
+                .map(|text| serde_json::to_value(&text.paragraphs).unwrap())
+        };
+        // Shapes without text state a paragraph mark only.
+        assert!(read(r#"<a:p><a:endParaRPr sz="2400"/></a:p>"#).is_none());
+        let p = read(
+            r#"<a:p><a:fld id="{0}" type="TxLink"><a:rPr sz="900" b="1"/><a:pPr/><a:t>field</a:t></a:fld>
+              <a:br><a:rPr sz="3000"/></a:br><a:br/></a:p>
+              <a:p><a:endParaRPr sz="2400"/></a:p><a:p/>"#,
+        )
+        .unwrap();
+        assert_eq!(p[0]["runs"][0]["text"], "field");
+        assert_eq!(p[0]["runs"][0]["size"], 9.0);
+        assert_eq!(p[0]["runs"][0]["bold"], true);
+        assert_eq!(p[0]["runs"][1]["fontSize"], 30.0);
+        assert_eq!(p[0]["runs"][2], serde_json::json!({ "type": "break" }));
+        assert_eq!(p[1]["runs"][0]["text"], "");
+        assert_eq!(p[1]["runs"][0]["size"], 24.0);
+        assert_eq!(p[2]["runs"][0]["size"], 0.0);
+    }
+
+    #[test]
+    fn paragraph_direction_and_marker_decide_alignment_and_indent() {
+        let read = |p_pr: &str| {
+            let xml = format!(
+                r#"<xdr:txBody {NS}><a:p>{p_pr}<a:r><a:t>x</a:t></a:r></a:p></xdr:txBody>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let p = parse_tx_body(&doc.root_element(), &[])
+                .unwrap()
+                .paragraphs
+                .remove(0);
+            (p.align, p.indent)
+        };
+        assert_eq!(read("").0, "l");
+        assert_eq!(read(r#"<a:pPr rtl="1"/>"#).0, "r");
+        assert_eq!(read(r#"<a:pPr rtl="1" algn="l"/>"#).0, "l");
+        assert_eq!(read(r#"<a:pPr marL="9" indent="-9"/>"#).1, Some(-9));
+        assert_eq!(
+            read(r#"<a:pPr marL="9" indent="-9"><a:buNone/></a:pPr>"#).1,
+            Some(-9)
+        );
+        assert_eq!(
+            read(r#"<a:pPr marL="9" indent="-9"><a:buChar char="x"/></a:pPr>"#).1,
+            None
         );
     }
 

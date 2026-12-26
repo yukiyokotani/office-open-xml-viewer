@@ -2297,6 +2297,7 @@ export type ShapeTextRun = {
     fontFaceSym?: string;
 } | {
     type: 'break';
+    fontSize?: number;
 } | {
     type: 'math';
     nodes: MathNode[];

@@ -1205,7 +1205,8 @@ pub struct ShapeText {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ShapeParagraph {
-    /// `<a:pPr@algn>` — `l` (default), `ctr`, `r`, `just`, `dist`.
+    /// `<a:pPr@algn>` — `l` (default), `ctr`, `r` (default when `rtl`),
+    /// `just`, `dist`.
     pub align: String,
     /// `<a:pPr@rtl>` — whether the paragraph reads right-to-left (ECMA-376
     /// §21.1.2.2.7). Omitted from JSON when false so existing output stays
@@ -1310,7 +1311,13 @@ pub enum ShapeTextRun {
         font_face_sym: Option<String>,
     },
     /// Soft line break (`<a:br>`).
-    Break,
+    #[serde(rename_all = "camelCase")]
+    Break {
+        /// `<a:br>/<a:rPr@sz>` in points: the height of a line that holds only
+        /// this break. `None` when unset.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        font_size: Option<f64>,
+    },
     /// OMML equation; `display` is true for one alone on its line, false for one
     /// beside text.
     ///

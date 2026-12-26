@@ -671,7 +671,7 @@ impl RetainedBytes for ShapeTextRun {
                 .saturating_add(font_face_ea.heap_bytes())
                 .saturating_add(font_face_cs.heap_bytes())
                 .saturating_add(font_face_sym.heap_bytes()),
-            Self::Break => 0,
+            Self::Break { .. } => 0,
             Self::Math {
                 nodes,
                 color,

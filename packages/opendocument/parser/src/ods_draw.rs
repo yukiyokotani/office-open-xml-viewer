@@ -1428,7 +1428,7 @@ fn collect_shape_runs(
                 collapse.element();
             }
             "line-break" => {
-                runs.push(xlsx_model::ShapeTextRun::Break);
+                runs.push(xlsx_model::ShapeTextRun::Break { font_size: None });
                 collapse.element();
             }
             _ => collect_shape_runs(ctx, child, set, font, collapse, runs)?,

@@ -713,7 +713,8 @@ export interface ShapeText {
 }
 
 export interface ShapeParagraph {
-  /** `<a:pPr@algn>` — `l` (default) | `ctr` | `r` | `just` | `dist`. */
+  /** `<a:pPr@algn>` — `l` (default) | `ctr` | `r` (default when `rtl`) |
+   *  `just` | `dist`. */
   align: string;
   /** `<a:pPr@rtl>` — whether the paragraph reads right-to-left
    *  (ECMA-376 §21.1.2.2.7). Omitted (undefined) when false. */
@@ -777,7 +778,12 @@ export type ShapeTextRun =
        *  face of the run's F0-shifted (U+F020..U+F0FF) symbol codes. */
       fontFaceSym?: string;
     }
-  | { type: 'break' }
+  | {
+      type: 'break';
+      /** `<a:br>/<a:rPr@sz>` in points: the height of a line that holds only
+       *  this break. Omitted (undefined) when unset. */
+      fontSize?: number;
+    }
   | {
       type: 'math';
       /** OMML AST (shared `MathNode` model) for the equation. */
