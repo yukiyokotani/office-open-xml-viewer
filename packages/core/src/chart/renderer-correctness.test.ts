@@ -6824,7 +6824,7 @@ describe('bar chart authored layout and fills', () => {
     )).toBe(true);
   });
 
-  it('keeps a non-overlay manual top legend outside the automatic bar plot', () => {
+  it('leaves the automatic bar plot where it is when a legend is moved by hand', () => {
     const chart = baseModel({
       chartType: 'clusteredBar',
       title: 'Revenue',
@@ -6855,26 +6855,19 @@ describe('bar chart authored layout and fills', () => {
       return { legend, plotTop: Math.min(...horizontalGridLines.map(path => path.points[0].y)) };
     };
     const automatic = render();
-    const offset = (automatic.plotTop - automatic.legend.y - automatic.legend.h) / 2;
-    expect(offset).toBeGreaterThan(0);
-    chart.legendManualLayout = { x: 0, y: offset / RECT.h };
-    const { legend, plotTop } = render();
-    expect(plotTop - automatic.plotTop).toBeCloseTo(offset);
-    expect(plotTop).toBeGreaterThanOrEqual(legend.y + legend.h);
-    // Dragged past the automatic plot top (still in the upper half): the plot
-    // keeps clearing the legend instead of painting under it.
-    chart.legendManualLayout = { x: 0, y: (offset * 6) / RECT.h };
-    const far = render();
-    expect(far.legend.y + far.legend.h).toBeGreaterThan(automatic.plotTop);
-    expect(far.plotTop).toBeGreaterThanOrEqual(far.legend.y + far.legend.h);
-    // Without a secondary category band the half-chart gate does not apply:
-    // a top legend dragged into the lower half still pushes the plot below it.
-    for (const factor of [0.45, 0.55, 0.7]) {
-      chart.legendManualLayout = { x: 0, y: factor };
+    // PowerPoint's PDFs: a small move, moves across the plot and a taller box.
+    for (const box of [{ y: 0.15 }, { y: 0.3 }, { y: 0.65 }, { y: 0.15, w: 0.5, h: 0.25 }]) {
+      chart.legendManualLayout = { xMode: 'edge', yMode: 'edge', x: 0.1, ...box };
       const moved = render();
-      expect(moved.plotTop).toBeGreaterThan(RECT.y + RECT.h * 0.45);
-      expect(moved.plotTop).toBeGreaterThanOrEqual(moved.legend.y + moved.legend.h);
+      expect(moved.legend.y).toBeCloseTo(RECT.y + box.y * RECT.h);
+      expect(moved.plotTop).toBeCloseTo(automatic.plotTop);
     }
+    chart.legendManualLayout = null;
+    chart.legendPos = 'tr';
+    const topRight = render();
+    chart.legendManualLayout = { xMode: 'edge', yMode: 'edge', x: 0.35, y: 0.4, w: 0.25, h: 0.2 };
+    expect(topRight.plotTop).toBeGreaterThan(RECT.y);
+    expect(render().plotTop).toBeCloseTo(topRight.plotTop);
   });
 
   it('does not reserve plot space for an overlay legend and retains manual placement', () => {
@@ -8216,8 +8209,10 @@ describe('column plus line on visible secondary categories', () => {
 
   it.each([
     { side: 'b', y: 0.05, labelPosition: 'low' },
+    { side: 'b', y: 0.6, labelPosition: 'low' },
+    { side: 't', y: 0.3, labelPosition: 'nextTo' },
     { side: 't', y: 0.82, labelPosition: 'nextTo' },
-  ] as const)('keeps the automatic plot height when a manual $side legend moves to the opposite edge', ({
+  ] as const)('keeps the automatic plot height when a $side legend is moved by hand to $y', ({
     side, y, labelPosition,
   }) => {
     const chart = model({ showLegend: true, legendPos: side });
@@ -8280,22 +8275,6 @@ describe('column plus line on visible secondary categories', () => {
     expect(paint.text('Early').y).toBeGreaterThan(paint.ticks[0][0].y);
     expect(secondaryTitle.y).toBeGreaterThan(primaryTitle.y + 9);
     expect(paint.text('Columns').y).toBeGreaterThan(secondaryTitle.y + 5);
-  });
-
-  it('fits a detached label band and the plot above an authored bottom legend', () => {
-    const chart = model({ showLegend: true, legendPos: 'b' });
-    chart.secondaryCatAxis!.tickLabelPos = 'low';
-    const automatic = render(chart);
-    const legendTop = automatic.bottom + 1;
-    chart.legendManualLayout = {
-      x: 0.1, y: (legendTop - RECT.y) / RECT.h, w: 0.8, h: 0.12, xMode: 'edge', yMode: 'edge',
-    };
-    const paint = render(chart);
-    expect(paint.bottom).toBeLessThan(automatic.bottom);
-    expect(paint.bottom).toBeLessThan(paint.text('A').y);
-    expect(paint.text('A').y + 9).toBeLessThan(paint.text('Early').y);
-    expect(paint.text('Early').y + 9).toBeLessThan(legendTop);
-    expect(paint.text('Columns').y).toBeGreaterThan(paint.text('Early').y + 9);
   });
 
   it('clears the primary bottom label band when an interior crossing is just inside the plot', () => {
