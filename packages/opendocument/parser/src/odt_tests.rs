@@ -914,7 +914,7 @@ fn splits_script_classes_into_their_own_faces() {
 #[test]
 fn carries_the_complex_font_beside_right_to_left_text() {
     let automatic = r##"<style:style style:name="L" style:family="paragraph"><style:text-properties fo:font-size="12pt" style:font-size-complex="16pt" style:font-weight-complex="bold" style:font-name="Western" style:font-name-complex="Eastern"/></style:style><style:style style:name="R" style:family="paragraph" style:parent-style-name="L"><style:paragraph-properties style:writing-mode="rl-tb"/><style:text-properties fo:font-size="12pt" style:font-size-complex="16pt" style:font-weight-complex="bold" style:font-name="Western" style:font-name-complex="Eastern"/></style:style>"##;
-    let body = r##"<text:p text:style-name="R">14 — שלום, (AB)<text:page-number>1</text:page-number></text:p><text:p text:style-name="L">Say שלום, go.</text:p><text:p text:style-name="R">12, 34.</text:p><text:p text:style-name="L">12, 34.</text:p>"##;
+    let body = r##"<text:p text:style-name="R">14 — שלום, (AB)<text:page-number>1</text:page-number></text:p><text:p text:style-name="L">Say שלום, go.</text:p><text:p text:style-name="R">12, 34.</text:p><text:p text:style-name="L">12, 34.</text:p><text:p text:style-name="L">שלום <text:page-number>5</text:page-number></text:p>"##;
     let document = read_fixture(Fixture {
         automatic,
         body,
@@ -962,6 +962,8 @@ fn carries_the_complex_font_beside_right_to_left_text() {
             ],
             vec![run("12, 34.", 12.0, 16.0, true)],
             vec![run("12, 34.", 12.0, 12.0, false)],
+            // A page number has both fonts too, whatever stands before it.
+            vec![run("שלום ", 16.0, 16.0, true), run("5", 12.0, 16.0, true),],
         ]
     );
 }

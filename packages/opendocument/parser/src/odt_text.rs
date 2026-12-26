@@ -1162,7 +1162,17 @@ impl<'a> Reader<'a> {
                 }
                 Token::Boundary(_) => continue,
                 Token::Item(item, context) => {
-                    let key = (context, previous_class);
+                    // A number that stands in right-to-left text takes the
+                    // font of its complex-script slot, and no other does.
+                    let item_class = match &inline.items[item as usize] {
+                        Item::Field { .. }
+                            if complex_slots && previous_class == ScriptClass::Complex =>
+                        {
+                            ScriptClass::Latin
+                        }
+                        _ => previous_class,
+                    };
+                    let key = (context, item_class);
                     if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry(key) {
                         entry.insert(self.run_properties(contexts, context, key.1)?);
                     }
@@ -1179,7 +1189,7 @@ impl<'a> Reader<'a> {
                         // A page number or count is set in ASCII digits or
                         // letters (`page_number_format`): Latin in Table 22.
                         Item::Field { .. } => {
-                            if previous_class == ScriptClass::Latin {
+                            if item_class == ScriptClass::Latin {
                                 None
                             } else {
                                 let key = (context, ScriptClass::Latin);
@@ -1199,7 +1209,7 @@ impl<'a> Reader<'a> {
                             contexts,
                             context,
                             base,
-                            previous_class,
+                            item_class,
                             &mut languages,
                         )?,
                         // A custom citation shows its label (§19.762
@@ -1211,7 +1221,7 @@ impl<'a> Reader<'a> {
                             contexts,
                             context,
                             label,
-                            previous_class,
+                            item_class,
                             &mut languages,
                         )?,
                         Item::Run(_) | Item::NoteReference { .. } => None,
