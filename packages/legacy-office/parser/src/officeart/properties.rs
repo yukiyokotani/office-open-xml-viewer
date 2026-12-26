@@ -171,8 +171,9 @@ fn array_shape(property: u16) -> Option<ArrayShape> {
         0x0152 | 0x03a0 | 0x01cf | 0x054f | 0x058f | 0x05cf | 0x060f => (&[4], any),
         // pAdjustHandles: ADJH (2.2.57).
         0x0155 => (&[36], any),
-        // pGuides: at most 128 SG (2.3.6.27).
-        0x0156 => (EIGHT, |n| n <= 128),
+        // pGuides: SG. 2.3.6.27 allows 128; LibreOffice writes 137 for a block
+        // arc.
+        0x0156 => (EIGHT, any),
         // pInscribe: 0, 1, 2, 3 or 6 RECT (2.2.56, 2.3.6.29).
         0x0157 => (&[16], |n| matches!(n, 0..=3 | 6)),
         // pRelationTbl: three ULONGs per element (2.3.17.4).
@@ -339,17 +340,17 @@ mod tests {
                 assert!(result.unwrap_err().contains("OfficeArt"));
             }
         }
-        // Counts the property does not allow: pGuides over 128 SG, four
-        // pInscribe rectangles.
-        let guides = array(129, 129, 8, &[1; 129 * 8]);
+        // A count the property does not allow: four pInscribe rectangles.
         let inscribe = array(4, 4, 16, &[1; 64]);
-        for payload in [
-            [entry(0xc156, 129 * 8), guides].concat(),
-            [entry(0xc157, 64), inscribe].concat(),
-        ] {
-            for result in complexes(0xf00b, &payload, 1) {
-                assert!(result.unwrap_err().contains("OfficeArt"));
-            }
+        let payload = [entry(0xc157, 64), inscribe].concat();
+        for result in complexes(0xf00b, &payload, 1) {
+            assert!(result.unwrap_err().contains("OfficeArt"));
+        }
+        // LibreOffice writes more guides than the 128 pGuides allows.
+        let guides = array(137, 137, 8, &[1; 137 * 8]);
+        let payload = [entry(0xc156, 137 * 8), guides.clone()].concat();
+        for result in complexes(0xf00b, &payload, 1) {
+            assert_eq!(result.unwrap(), [(0xc156, guides.clone())]);
         }
         // dgmConstrainBounds holds exactly four elements.
         let tertiary = [entry(0x8508, 4), array(1, 1, 4, &[6; 4])].concat();

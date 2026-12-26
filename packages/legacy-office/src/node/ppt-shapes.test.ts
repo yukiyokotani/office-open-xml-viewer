@@ -46,7 +46,7 @@ describe('lines and connectors', () => {
   const dashed = (dash: number) => materialize(buildPptFixture(
     lineShape(20, anchor(576, 576, 1728, 576), [[0x1c0, 0xff0000], [0x1cb, 38100], [0x1ce, dash], [0x1d1, 1]])));
 
-  it('maps binary dash presets and rejects an undefined one', async () => {
+  it('maps binary dash presets and leaves out an undefined one', async () => {
     // Every preset is covered by ppt/paint.rs::all_dash_presets_retain_the_line_and_inherit_explicit_solid;
     // here: solid, the first system and the last preset reach the model with the arrow kept.
     for (const [id, name] of [[0, undefined], [1, 'sysDash'], [6, 'dash'], [10, 'lgDashDotDot']] as const) {
@@ -55,7 +55,9 @@ describe('lines and connectors', () => {
       expect(shape.stroke).toMatchObject({ color: '0000FF', tailEnd: { type: 'triangle' } });
       expect(shape.stroke?.dashStyle).toBe(name);
     }
-    await expect(dashed(11)).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'ppt', reason: 'source-subset' } });
+    const [shape] = (await dashed(11)).slides[0].elements;
+    expect(shape).toMatchObject({ type: 'shape', geometry: 'line' });
+    expect(shape.type === 'shape' && shape.stroke?.dashStyle).toBeFalsy();
   });
 
   it.skipIf(!skia)('paints a dashed leader with gaps and a solid arrow tip', async () => {
