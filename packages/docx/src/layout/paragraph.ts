@@ -2299,7 +2299,8 @@ export function planLine(input: PlanLineInput): LineLayout {
     distributedWidthPt = distributedDelta(distribution);
     // A character by itself.
     centreUnjustified = input.alignment === 'distribute' && distributedWidthPt <= 0 && justifySlackPt > 0
-      && centresWithoutOpportunity(segments, [], false, firstContentIndex) && afterLastTab === 0;
+      && segments.every((segment) => segment.kind === 'text' || segment.kind === 'anchor-host')
+      && /^\s*\S\s*$/u.test(segments.map((segment) => segment.kind === 'text' ? segment.text : '').join(''));
   } else if (line.justifiedCompressionPt !== undefined
     && (line.justifiedCompressionPt > 0
       || (input.alignment !== 'distribute' && input.alignment !== 'lowKashida'
