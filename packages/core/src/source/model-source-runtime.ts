@@ -114,7 +114,8 @@ export function createDirectSourceRuntime<
       } catch (error) {
         // No parser code has run, so this is no trap: pass on the error of
         // the browser, for example its RangeError when it has no memory left
-        // for another instance.
+        // for another instance. An error of this class is kept for every
+        // runtime of this glue, so that the glue is not started again.
         if (isWasmTrap(error)) domain.failure = error as Error;
         throw asError(error);
       }
