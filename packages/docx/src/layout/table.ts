@@ -1935,6 +1935,8 @@ function materializeTableRow(
     contentHeightPt: frame.contentHeightsPt[rowIndex] ?? 0,
     ...(row.repeatedHeader ? { repeatedHeader: true } : {}),
     ...(closingRulePt > 0 ? { closingRulePt } : {}),
+    // The outer spacing is the same above and below the row (rowSpacingInsets).
+    ...(effectiveCellSpacingPt(row) > 0 ? { openingSpacingPt: closingRulePt } : {}),
     ...(row.keepNext ? { keepNext: true as const } : {}),
     cells,
   };

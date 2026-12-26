@@ -1082,6 +1082,9 @@ export interface TableRowLayout extends LayoutNodeBase {
    * after it (its bottom rule, the outer cell spacing), for the balance of
    * columns; absent when none. */
   readonly closingRulePt?: number;
+  /** What the row needs above its advance where a fragment of a table with
+   * cell spacing starts with it; absent without cell spacing. */
+  readonly openingSpacingPt?: number;
   /** {@link TableRowLayoutInput.keepNext}, for the balance of columns. */
   readonly keepNext?: true;
 }

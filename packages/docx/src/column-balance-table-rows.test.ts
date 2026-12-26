@@ -71,6 +71,20 @@ describe('table rows over balanced columns', () => {
     expect(await rowsByColumn([1, 1, 1, 1], 2, 0.5, {}, { cellSpacingPt: 8 })).toEqual([2, 2]);
   });
 
+  it('counts the cell spacing above the row a column starts with', async () => {
+    expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 0, {}, { cellSpacingPt: 8 })).toEqual([3, 2]);
+    expect(await rowsByColumn([1, 1, 1, 1, 1, 1, 1, 1], 3, 6, {}, { cellSpacingPt: 8 })).toEqual([3, 3, 2]);
+  });
+
+  it('keeps the line of an empty section mark below a floating table', async () => {
+    const { runs } = await paintedDocument(
+      '<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="page" w:horzAnchor="page" w:tblpX="3000" w:tblpY="4000"/><w:tblW w:w="2600" w:type="dxa"/></w:tblPr>'
+      + '<w:tblGrid><w:gridCol w:w="2600"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>'
+      + `<w:p><w:pPr><w:sectPr>${page}<w:cols w:num="2" w:space="425"/></w:sectPr></w:pPr></w:p><w:p><w:r><w:t>n</w:t></w:r></w:p>`,
+      { section: '<w:type w:val="continuous"/>' });
+    expect(runs.find(({ text }) => text === 'n')!.y).toBeCloseTo(82, 5);
+  });
+
   it('divides them alike with thick rules and without rules', async () => {
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 3)).toEqual([3, 2]);
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 0)).toEqual([3, 2]);

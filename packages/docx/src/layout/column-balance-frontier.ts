@@ -86,6 +86,7 @@ function retainedColumnBalanceFragments(
   const fragments: Array<{
     extentPt: number;
     closingPt: number | undefined;
+    openingPt: number | undefined;
     breakAfter: ColumnBalanceFragment['breakAfter'];
     sequenceIndex: number;
     sourceIdentity: string;
@@ -101,7 +102,9 @@ function retainedColumnBalanceFragments(
     const policy = policies.get(identity);
     if (!policy) continue;
     // A row kept with the mark takes its line along, so the balance counts it.
-    if (markOutside && fragments.at(-1)?.keptRow !== true
+    // So it does below a floating table, which has no rows to balance.
+    const above = fragments.at(-1);
+    if (markOutside && above && !above.keptRow && nodes.get(above.nodeId)?.kind === 'table'
       && wordSectionMarkOutsideBalance(input.sequence, policy.sequenceIndex)) continue;
     // The page admits a last line by less than its advance where its extra
     // space may hang below the body bottom (WORD_AUTO_MULTIPLE_LINE_PAGE_FIT,
@@ -137,6 +140,8 @@ function retainedColumnBalanceFragments(
     pieces.forEach((piece, index) => fragments.push({
       extentPt: piece,
       closingPt: closingPt(index),
+      // The first row of a table fragment holds the spacing above it already.
+      openingPt: node.kind === 'table' && index > 0 ? node.rows[index]!.openingSpacingPt : undefined,
       breakAfter: 'allowed',
       sequenceIndex: policy.sequenceIndex,
       sourceIdentity: identity,
