@@ -825,6 +825,9 @@ OS regional settings. The page’s HTML language describes its content and
 guides CJK font fallback. Explicit tags use BCP 47 and invalid values throw
 `TypeError` at load.
 
+The option does not choose a currency. A built-in currency or accounting format
+whose code is missing in the file is shown with `$`.
+
 ### CJK fallback region
 
 All document engines and viewers accept `cjkFallback: 'auto' | 'sc' | 'tc' | 'hk' | 'jp' | 'kr'`.
@@ -1070,7 +1073,7 @@ file without uploading it.
 | | Horizontal / vertical alignment, center across selection, text rotation, stacked text, shrink to fit | ✅ |
 | | Text wrapping | ✅ |
 | | Japanese kinsoku line breaking in wrapped cells (行頭/行末禁則, shared core engine) | ✅ |
-| | Number formats (`0.00`, `%`, `#,##0`, custom date/time) | ✅ |
+| | Number formats (`0.00`, `%`, `#,##0`, currency, accounting, fractions, custom date/time) | ✅ |
 | **Structure** | Merged cells | ✅ |
 | | Right-to-left sheets (`sheetView rightToLeft`, §18.3.1.87 — mirrored grid, headers, selection, scroll) | ✅ |
 | | Frozen panes | ✅ |
