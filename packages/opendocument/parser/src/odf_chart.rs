@@ -1854,12 +1854,13 @@ impl Reader<'_> {
             });
             if get(plot_chain, "chart:chart:japanese-candle-stick") == Some("true") {
                 model.stock_up_down_bars = Some(true);
-                // The bars of a gain and of a loss.
-                let bar = |name: &str| {
+                // The bars of a gain and of a loss, white and black where the
+                // chart does not say (LibreOffice 26.8).
+                let bar = |name: &str, fill: &str| {
                     let paint = paint(name);
                     ChartStockBarPaint {
                         fill_hidden: paint.fill_hidden.then_some(true),
-                        fill_color: paint.fill,
+                        fill_color: paint.fill.or(Some(fill.into())),
                         line_hidden: paint.line_hidden.then_some(true),
                         line_color: paint.line.or(Some("000000".into())),
                         line_width_emu: paint.line_width,
@@ -1869,8 +1870,8 @@ impl Reader<'_> {
                 };
                 model.stock_up_down_bar_style = Some(ChartStockUpDownBarStyle {
                     gap_width_percent: 150.0,
-                    up: bar("stock-gain-marker"),
-                    down: bar("stock-loss-marker"),
+                    up: bar("stock-gain-marker", "FFFFFF"),
+                    down: bar("stock-loss-marker", "000000"),
                 });
             }
         }
@@ -1887,8 +1888,8 @@ impl Reader<'_> {
                 "stackedBar" | "stackedBarPct" | "stackedBarH" | "stackedBarHPct"
             )
         {
-            // LibreOffice draws these lines in the default of its lines,
-            // whatever the series states.
+            // LibreOffice 26.8 draws these lines in the default of its lines,
+            // whatever stroke the series states; 24.2 takes that stroke.
             model.bar_group_decorations = Some(vec![ChartBarGroupDecorations {
                 group_index: 0,
                 series_lines: Some(vec![ChartDecorationLineStyle {
@@ -3531,37 +3532,43 @@ mod tests {
 
     #[test]
     fn a_stock_chart_has_its_range_line_and_its_markers() {
-        let read = |candle: &str, range: &str| {
+        let read = |candle: &str, range: &str, markers: &str| {
             let styles = format!(
-                r##"<style:style style:name="P" style:family="chart"><style:chart-properties chart:japanese-candle-stick="{candle}"/></style:style><style:style style:name="g" style:family="chart"><style:graphic-properties draw:fill-color="#ffffff"/></style:style><style:style style:name="l" style:family="chart"><style:graphic-properties svg:stroke-color="#b3b3b3" draw:fill-color="#000000"/></style:style><style:style style:name="r" style:family="chart"><style:graphic-properties {range}/></style:style>"##
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties chart:japanese-candle-stick="{candle}"/></style:style><style:style style:name="g" style:family="chart"><style:graphic-properties draw:fill-color="#00ff00"/></style:style><style:style style:name="l" style:family="chart"><style:graphic-properties svg:stroke-color="#b3b3b3" draw:fill-color="#ff0000"/></style:style><style:style style:name="r" style:family="chart"><style:graphic-properties {range}/></style:style>"##
             );
-            let body = r##"<chart:chart chart:class="chart:stock"><chart:plot-area chart:style-name="P"><chart:axis chart:dimension="x" xmlns:co="http://openoffice.org/2010/chart" co:axis-type="text"/><chart:series chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/><chart:stock-gain-marker chart:style-name="g"/><chart:stock-loss-marker chart:style-name="l"/><chart:stock-range-line chart:style-name="r"/></chart:plot-area></chart:chart>"##;
-            read_chart_document(&chart(body, &styles), None, Some(&Fixed))
+            let body = format!(
+                r##"<chart:chart chart:class="chart:stock"><chart:plot-area chart:style-name="P"><chart:axis chart:dimension="x" xmlns:co="http://openoffice.org/2010/chart" co:axis-type="text"/><chart:series chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/>{markers}<chart:stock-range-line chart:style-name="r"/></chart:plot-area></chart:chart>"##
+            );
+            read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
                 .unwrap()
                 .unwrap()
         };
-        let model = read("false", r#"svg:stroke-width="1pt""#);
+        let both = r#"<chart:stock-gain-marker chart:style-name="g"/><chart:stock-loss-marker chart:style-name="l"/>"#;
+        let model = read("false", r#"svg:stroke-width="1pt""#, both);
         let range = model.stock_hi_low_line_style.unwrap();
         assert_eq!(range.color.as_deref(), Some("000000"));
         assert_eq!((range.width_emu, range.hidden), (Some(12_700), None));
         assert_eq!(model.cat_axis_cross_between, "between");
         assert!(model.stock_up_down_bar_style.is_none());
-        let model = read("true", r#"draw:stroke="none""#);
+        let model = read("true", r#"draw:stroke="none""#, both);
         assert_eq!(model.stock_hi_low_line_style.unwrap().hidden, Some(true));
         let bars = model.stock_up_down_bar_style.unwrap();
-        assert_eq!(bars.up.fill_color.as_deref(), Some("FFFFFF"));
+        assert_eq!(bars.up.fill_color.as_deref(), Some("00FF00"));
         assert_eq!(bars.up.line_color.as_deref(), Some("000000"));
-        assert_eq!(bars.down.fill_color.as_deref(), Some("000000"));
+        assert_eq!(bars.down.fill_color.as_deref(), Some("FF0000"));
         assert_eq!(bars.down.line_color.as_deref(), Some("B3B3B3"));
+        let bars = read("true", "", "").stock_up_down_bar_style.unwrap();
+        assert_eq!(bars.up.fill_color.as_deref(), Some("FFFFFF"));
+        assert_eq!(bars.down.fill_color.as_deref(), Some("000000"));
     }
 
     #[test]
     fn connected_bars_have_lines_when_they_are_stacked() {
         let lines = |own: &str| {
             let styles = format!(
-                r##"<style:style style:name="P" style:family="chart"><style:chart-properties chart:connect-bars="true" {own}/></style:style>"##
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties chart:connect-bars="true" {own}/></style:style><style:style style:name="S" style:family="chart"><style:graphic-properties draw:stroke="solid" svg:stroke-color="#ff0000"/></style:style>"##
             );
-            let body = r##"<chart:chart chart:class="chart:bar"><chart:plot-area chart:style-name="P"><chart:series chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/></chart:plot-area></chart:chart>"##;
+            let body = r##"<chart:chart chart:class="chart:bar"><chart:plot-area chart:style-name="P"><chart:series chart:style-name="S" chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/></chart:plot-area></chart:chart>"##;
             read_chart_document(&chart(body, &styles), None, Some(&Fixed))
                 .unwrap()
                 .unwrap()
