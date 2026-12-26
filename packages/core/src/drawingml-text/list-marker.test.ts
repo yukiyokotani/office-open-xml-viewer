@@ -62,6 +62,17 @@ describe('formatAutoNum', () => {
     expect(VALUES.map((value) => formatAutoNum(value, scheme))).toEqual(printed.split(' '));
   });
 
+  it('begins the letters anew where PowerPoint does', () => {
+    const labels = (scheme: string, ...values: number[]) => values.map((value) => formatAutoNum(value, scheme));
+    expect(labels('alphaUcPeriod', 780, 781)).toEqual([`${'Z'.repeat(30)}.`, 'A.']);
+    expect(labels('thaiAlphaPeriod', 780, 781)).toEqual([`${'ก'.repeat(20)}.`, 'ก.']);
+    expect(labels('hindiAlphaPeriod', 780, 781)).toEqual([`${'ऐ'.repeat(49)}.`, 'अ.']);
+    expect(labels('hindiAlpha1Period', 28, 29, 30, 31, 34, 35, 781)).toEqual(['ल.', 'ळ.', 'व.', 'श.', 'ह.', 'कक.', 'क.']);
+    expect(labels('arabic1Minus', 392, 393)).toEqual([`${'\u064a'.repeat(14)}-`, '\u0623-']);
+    expect(labels('arabic2Minus', 392, 393)).toEqual([`${'\u0638'.repeat(14)}-`, '\u0623-']);
+    expect(labels('hebrew2Minus', 392, 393)).toEqual([`${'\u05ea'.repeat(17)}\u05e6-`, '\u05d0-']);
+  });
+
   it('counts an unknown scheme as arabicPeriod, and writes digits where a scheme has no number', () => {
     expect(formatAutoNum(3, 'unknown')).toBe('3.');
     expect(formatAutoNum(3, 'unknownParenR')).toBe('3)');

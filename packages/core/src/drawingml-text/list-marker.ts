@@ -8,9 +8,8 @@ import {
 } from '../text/number-alphabets.js';
 
 // The independent vowels U+0905–U+0914 of hindiAlpha, and the consonants of
-// hindiAlpha1: U+0915–U+0939 without three. PowerPoint's numbers prove that
-// U+0929 and U+0931 are left out, and one more after U+0932: U+0934 is the
-// other one that only transcribes other languages.
+// hindiAlpha1: U+0915–U+0939 without the three that only transcribe other
+// languages (U+0929, U+0931, U+0934).
 const HINDI_VOWELS = rangeChars(0x0905, 0x0914);
 const HINDI_CONSONANTS = rangeChars(0x0915, 0x0939).filter((char) => !'\u0929\u0931\u0934'.includes(char));
 
@@ -37,9 +36,7 @@ export function formatAutoNum(counter: number, numType: string): string {
   }
 }
 
-/** Letters begin anew after 780 numbers, those of Arabic and Hebrew after 392.
- * PowerPoint's 1234 leaves only 780 for the former; for the latter 392 is one
- * of the periods that fit it (14 rounds of the 28 Arabic letters). */
+/** Letters begin anew after 780 numbers, those of Arabic and Hebrew after 392. */
 const wrap = (n: number, size: number): number => (n - 1) % size + 1;
 
 function schemeNumber(n: number, scheme: string): string | undefined {
