@@ -2978,6 +2978,13 @@ function* paginateBodyPassSteps(
   // The note bands of vertical sections keep a part the continuation notice
   // does not fit after without it (acquireNoteColumnPartition).
   const NOTICELESS_RETRY = Object.freeze({});
+  const footnoteReferencePageIndexOf = (id: string): number | undefined => {
+    let first: number | undefined;
+    for (const [pageIndex, ids] of footnoteIdsByPage) {
+      if (pageIndex < (first ?? state.flow.pageIndex) && ids.has(id)) first = pageIndex;
+    }
+    return first;
+  };
   const acquireCarriedNote = (
     id: string,
     cursor: FootnoteCursor | null,
@@ -3007,6 +3014,7 @@ function* paginateBodyPassSteps(
         },
       },
       firstOnPage,
+      referencePageIndexOf: footnoteReferencePageIndexOf,
       ...(cursor ? { continuing: true } : {}),
     }, cursor, capacityPt, partitionFootnote, notice, extent, undefined,
     activeRegion(state).writingMode === 'horizontal-tb' ? undefined : NOTICELESS_RETRY);
@@ -4205,6 +4213,7 @@ function* paginateBodyPassSteps(
         const result = acquireNoteColumnPartition(session, {
           kind: 'footnote', referenceIds: Object.freeze([source.id]), pageIndex, section,
           firstOnPage: firstInColumn, continuing: continuingPage,
+          referencePageIndexOf: footnoteReferencePageIndexOf,
           ...(columnIndex > 0 && firstInColumn && separatorAdvancePt !== undefined
             ? { blankLeadingAdvancePt: separatorAdvancePt } : {}),
           ...(reserves[pageIndex]?.footnoteTopsPt ? { plannedTopsPt: reserves[pageIndex]!.footnoteTopsPt } : {}),
@@ -6519,11 +6528,15 @@ function* paginateBodyPassSteps(
   // already acquired occurrences below; it must never catch capacity and
   // silently omit a note suffix.
   const endnoteLayoutsByPage = new Map<number, NoteLayout[]>();
-  const retainedEndnoteIds = new Set(state.pages.flatMap(draft =>
-    draft.accumulator.paint.flatMap(({ layer, node }) => layer === 'body'
-      && (node.kind === 'paragraph' || node.kind === 'table')
-      ? endnoteIdsInRetainedSlice(node) : [])));
-  const endnoteIds = (input.endnoteIds ?? []).filter(id => retainedEndnoteIds.has(id));
+  const endnoteReferencePages = new Map<string, number>();
+  for (const draft of state.pages) for (const { layer, node } of draft.accumulator.paint) {
+    if (layer !== 'body' || (node.kind !== 'paragraph' && node.kind !== 'table')) continue;
+    for (const id of endnoteIdsInRetainedSlice(node)) {
+      if (!endnoteReferencePages.has(id)) endnoteReferencePages.set(id, draft.accumulator.pageIndex);
+    }
+  }
+  const endnoteReferencePageIndexOf = (id: string) => endnoteReferencePages.get(id);
+  const endnoteIds = (input.endnoteIds ?? []).filter(id => endnoteReferencePages.has(id));
   if (endnoteIds.length > 0 && !session.layoutNotes) {
     throw new Error('Document-end notes require a note-capable layout session');
   }
@@ -6582,6 +6595,7 @@ function* paginateBodyPassSteps(
             return acquireNoteColumnPartition(session, {
               kind: 'endnote', referenceIds: [source.id], pageIndex: state.flow.pageIndex,
               section, firstOnPage: firstInColumn, continuing: continuingPage,
+              referencePageIndexOf: endnoteReferencePageIndexOf,
               ...(columnIndex > 0 && firstInColumn && separatorAdvancePt !== undefined
                 ? { blankLeadingAdvancePt: separatorAdvancePt } : {}),
               bandTranslationPt: Object.freeze({ xPt: 0, yPt: topPt + offsetPt }),
@@ -6657,6 +6671,7 @@ function* paginateBodyPassSteps(
           bandTranslationPt: Object.freeze({ xPt: 0, yPt: state.flow.cursorBlockPt }),
           ...(wraps ? { wrapsUprightBlocks: true as const } : {}),
           continuing: endnoteFlowStarted,
+          referencePageIndexOf: endnoteReferencePageIndexOf,
           container: { id: band, kind: 'endnote', capacity: 'unbounded', bounds: {
             xPt: location.availableBounds.xPt, yPt: 0,
             widthPt: location.availableBounds.widthPt, heightPt: location.section.geometry.pageHeight,

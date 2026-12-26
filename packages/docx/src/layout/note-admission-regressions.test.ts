@@ -79,6 +79,11 @@ function blockText(block: PaintNode, sourceOnly: boolean): string {
     .flatMap(cell => cell.blocks.map(block => blockText(block.layout, sourceOnly))).join('');
   return '';
 }
+/** The page that refers to note 7. A PAGE field of the note shows its number
+ * on every page of the note (Windows Word, modes 14 and 15). */
+const referencePageIndex = (layout: DocumentLayout): number => layout.pages.findIndex(page => page.layers.body.some(block =>
+  (block.kind === 'paragraph' || block.kind === 'table')
+    && [...footnoteIdsInRetainedSlice(block), ...endnoteIdsInRetainedSlice(block)].includes('7')));
 /** Every committed reference must retain its complete source exactly once,
  * including continuations on later pages. Repeated table headers are decoration. */
 function expectConserved(layout: DocumentLayout, expected: Readonly<Record<string, string>>, kind: Kind = 'footnote') {
@@ -528,7 +533,7 @@ describe('reviewed note admission regressions', () => {
             if (owner.sourceRunIndex % 3 !== 1) continue;
             const start = Math.max(placement.range.start, owner.range.start) - placement.range.start;
             const end = Math.min(placement.range.end, owner.range.end) - placement.range.start;
-            if (end > start) { fields++; expect(placement.text.slice(start, end)).toBe(String(page.pageIndex + 8)); }
+            if (end > start) { fields++; expect(placement.text.slice(start, end)).toBe(String(referencePageIndex(layout) + 8)); }
           }
         }
       }
@@ -596,9 +601,7 @@ describe('reviewed note admission regressions', () => {
     const model = document('footnote', [table([paragraph('tall;', 120)]), p], 15, 1);
     model.section.pageNumType = { start: 99, fmt: 'decimal' };
     const layout = render(model);
-    const owner = layout.pages.find(page => page.layers.notes.some(note => note.kind === 'note'
-      && note.story.blocks.some(block => text(block).includes('page='))))!;
-    expectConserved(layout, { '7': `tall;${before}${owner.pageIndex + 99}${after}` });
+    expectConserved(layout, { '7': `tall;${before}${referencePageIndex(layout) + 99}${after}` });
     expect(layout.pages.length).toBeGreaterThan(3);
   });
 
@@ -659,7 +662,7 @@ describe('reviewed note admission regressions', () => {
       const result = measuredRecovery(model, false, layout => {
         const retained = layout.pages.flatMap(page => page.layers.notes.flatMap(note => {
           if (note.kind !== 'note') return [];
-          const value = fieldType === 'page' ? page.pageIndex + 99 : layout.pages.length;
+          const value = fieldType === 'page' ? referencePageIndex(layout) + 99 : layout.pages.length;
           const fragments = note.story.blocks.map(text).join('');
           for (const match of fragments.matchAll(/n\d+=(\d+);/g)) expect(Number(match[1])).toBe(value);
           return [...fragments.matchAll(/n(\d+)=\d+;/g)].map(match => Number(match[1]));
@@ -700,7 +703,7 @@ describe('reviewed note admission regressions', () => {
                 if (owner.sourceRunIndex % 3 !== 1) continue;
                 const start = Math.max(placement.range.start, owner.range.start) - placement.range.start;
                 const end = Math.min(placement.range.end, owner.range.end) - placement.range.start;
-                if (end > start) { fields++; expect(placement.text.slice(start, end)).toBe(String(page.pageIndex + 99)); }
+                if (end > start) { fields++; expect(placement.text.slice(start, end)).toBe(String(referencePageIndex(layout) + 99)); }
               }
             }
           }
@@ -735,14 +738,13 @@ describe('reviewed note admission regressions', () => {
     const t = table([rows[0]!]) as Extract<BodyElement, { type: 'table' }>;
     t.rows = rows.map(p => ({ ...t.rows[0]!, cells: [{ ...t.rows[0]!.cells[0]!, content: [p] }] }));
     const model = document(kind, [t], undefined, 1);
-    // Initial acquisition sees page 1; actual ownership after relocation is
-    // page 2. Atomic overflow must reacquire there, not reuse PAGE=1 rows.
+    // Initial acquisition sees page 1. Atomic overflow must reacquire where
+    // the reference stands after relocation, not reuse PAGE=1 rows.
     model.body = [...Array.from({ length: 7 }, () => paragraph('before;')), ...model.body] as BodyElement[];
     const layout = render(model);
     expect(layout.pages.length).toBeLessThanOrEqual(3);
     expect(notes(layout)).toHaveLength(1);
-    const page = layout.pages.find(page => page.layers.notes.some(note => note.kind === 'note'))!;
-    expectConserved(layout, { '7': rows.map((_, i) => `r${i};${page.pageIndex + 1}`).join('') }, kind);
+    expectConserved(layout, { '7': rows.map((_, i) => `r${i};${referencePageIndex(layout) + 1}`).join('') }, kind);
     const retained = notes(layout)[0]!.story.blocks[0]!;
     expect(retained.kind === 'table' ? retained.rows.length : 0).toBe(20);
   });
@@ -1054,9 +1056,7 @@ describe('reviewed note admission regressions', () => {
     try {
       const content = Array.from({ length: count }, (_, i) => table([paragraph(`n${i};`, 20)]));
       const layout = render(document('footnote', [...content, field], undefined, 1));
-      const destination = layout.pages.find(page => page.layers.notes.some(note =>
-        note.kind === 'note' && note.story.blocks.some(block => text(block).includes('page='))))!;
-      expectConserved(layout, { '7': content.map((_, i) => `n${i};`).join('') + `page=${destination.pageIndex + 1}` });
+      expectConserved(layout, { '7': content.map((_, i) => `n${i};`).join('') + `page=${referencePageIndex(layout) + 1}` });
       // Ordinary admission, the destination-complete recovery head, and the
       // shared continuation epoch each need measurement + placement in the
       // initial and settled page-count passes: 3*2*2 = 12N, independent of
@@ -1091,7 +1091,7 @@ describe('reviewed note admission regressions', () => {
     } finally { spy.mockRestore(); }
   });
 
-  it.each(['footnote', 'endnote'] as const)('resolves interleaved field blocks on each %s destination', kind => {
+  it.each(['footnote', 'endnote'] as const)('resolves interleaved field blocks of a %s over several pages', kind => {
     const content = Array.from({ length: 40 }, (_, i) => {
       const p = paragraph(`p${i}=`);
       const run = p.runs[0]!;
@@ -1107,7 +1107,7 @@ describe('reviewed note admission regressions', () => {
     const retained = layout.pages.flatMap(page => page.layers.notes.flatMap(note => {
       if (note.kind !== 'note') return [];
       const fragments = note.story.blocks.map(text).join('');
-      for (const match of fragments.matchAll(/p\d+=(\d+);/g)) expect(Number(match[1])).toBe(page.pageIndex + 9);
+      for (const match of fragments.matchAll(/p\d+=(\d+);/g)) expect(Number(match[1])).toBe(referencePageIndex(layout) + 9);
       return [...fragments.matchAll(/p(\d+)=\d+;/g)].map(match => Number(match[1]));
     }));
     expect(retained).toEqual(Array.from({ length: 40 }, (_, i) => i));

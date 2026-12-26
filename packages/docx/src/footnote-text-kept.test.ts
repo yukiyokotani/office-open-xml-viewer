@@ -17,7 +17,8 @@ beforeAll(async () => {
  * documents; every word is on a page once, in the order of the note.
  *
  * A paragraph is its number of words; `@3:20+5` is a note after word 3 with
- * paragraphs of 20 and 5 words, `@3:20t` one that ends in a table; `b`/`a` is
+ * paragraphs of 20 and 5 words, `@3:20t` one that ends in a table, `@3:20n+5n`
+ * one whose paragraphs end with `#` and a PAGE field; `b`/`a` is
  * its space before/after in twips. `T1450` is a table with columns of that
  * width: `/` separates rows (`H` repeats, `C` cannot split), `|` cells and
  * `;` paragraphs. `=` ends a section with its type and number of columns. */
@@ -85,6 +86,19 @@ const CASES: ReadonlyArray<readonly [string, 14 | 15, 'small' | 'a4', readonly s
     '2 = continuous 2',
     '= nextPage 1',
   ]],
+  ['a note whose row the page gives up after its area is settled', 15, 'a4', [
+    'T1437 11@4:60+60 | 9@9:144 | 9 / 3@2:59+59@3:78+78 b240 ; 42@22:65 | 2 | 6@3:110',
+    '= continuous 2',
+  ]],
+  ['a note that waits for a row in the second column', 15, 'a4', [
+    'T1437 H 8 b360 a200 | 11@2:31+31 b480 a300 | 7 ; 3@1:71@3:89 / C 15 | 33@8:97+97 a200 | 1 / 10@10:92 | 11@4:45+45 | 11@8:124@10:105 a300 ; 11 a300 / 4 b360 ; 8 | 8 | 9 / 10 ; 9@5:68+68 b360 | 6@1:98@3:86+86@6:76 b120 | 12 keepLines ; 3',
+    '10 = continuous 2',
+    '= continuous 1',
+  ]],
+  ['the note of a header row that repeats on later pages', 14, 'small', [
+    `T3100 H 4@4:30 | 5${' / 8 | 40'.repeat(16)}`,
+    '= continuous 1',
+  ]],
 ];
 
 /** Their table is wider than its column and lies over the neighbouring one,
@@ -96,6 +110,8 @@ const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PACKAGE = 'http://schemas.openxmlformats.org/package/2006';
 const SPACING = '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>';
+const fieldChar = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+const PAGE_FIELD = `<w:r><w:t xml:space="preserve"> #</w:t></w:r>${fieldChar('begin')}<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>${fieldChar('separate')}<w:r><w:t>0</w:t></w:r>${fieldChar('end')}`;
 const words = (name: string, from: number, to: number): string =>
   Array.from({ length: to - from }, (_, i) => `${name}x${from + i}`).join(' ');
 
@@ -120,7 +136,7 @@ function documentXml(page: 'small' | 'a4', blocks: readonly string[]): { body: s
     } else {
       let from = 0;
       lengths.split('+').forEach((length, index) => {
-        inner += `<w:p><w:pPr>${SPACING}</w:pPr>${index === 0 ? mark : ''}${noteRun(words(name, from, from += Number(length)))}</w:p>`;
+        inner += `<w:p><w:pPr>${SPACING}</w:pPr>${index === 0 ? mark : ''}${noteRun(words(name, from, from += parseInt(length, 10)))}${length.endsWith('n') ? PAGE_FIELD : ''}</w:p>`;
       });
     }
     notes += `<w:footnote w:id="${id}">${inner}</w:footnote>`;
@@ -165,7 +181,7 @@ function documentXml(page: 'small' | 'a4', blocks: readonly string[]): { body: s
   return { body, notes };
 }
 
-function render(mode: 14 | 15, page: 'small' | 'a4', blocks: readonly string[]) {
+function render(mode: 14 | 15, page: 'small' | 'a4', blocks: readonly string[], kind: 'footnote' | 'endnote' = 'footnote') {
   const { body, notes } = documentXml(page, blocks);
   const separator = (id: number, type: string) => `<w:footnote w:type="${type}" w:id="${id}"><w:p><w:pPr>${SPACING}</w:pPr><w:r><w:${type}/></w:r></w:p></w:footnote>`;
   const override = (part: string, type = part) =>
@@ -181,7 +197,8 @@ function render(mode: 14 | 15, page: 'small' | 'a4', blocks: readonly string[]) 
     'word/styles.xml': `<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Face" w:hAnsi="Face" w:eastAsia="Face" w:cs="Face"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>`,
     'word/footnotes.xml': `<w:footnotes xmlns:w="${W}">${separator(-1, 'separator')}${separator(0, 'continuationSeparator')}${notes}</w:footnotes>`,
   };
-  const archive = new DocxArchive(storeZip(new Map(Object.entries(files).map(([name, xml]) => [name, new TextEncoder().encode(xml)]))));
+  const archive = new DocxArchive(storeZip(new Map(Object.entries(files).map(([name, xml]) =>
+    [name.replace('footnote', kind), new TextEncoder().encode(xml.replaceAll('footnote', kind))]))));
   let model;
   try {
     model = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document;
@@ -244,17 +261,15 @@ describe('notes that no page holds beside their references', () => {
     const placedNotes = wordsOf(pages, 'notes');
     const placedBody = wordsOf(pages, 'body');
     const header = new Set((body.match(/<w:tr><w:trPr>(?:<w:cantSplit\/>)?<w:tblHeader\/>.*?<\/w:tr>/g) ?? [])
-      .flatMap((row) => [...row.matchAll(/b\d+x\d+/g), ...[...row.matchAll(/footnoteReference w:id="(\d+)"/g)].map((match) => [`f${match[1]}`])].map((match) => match[0]!)));
-    // Every page repeats the header rows, and may repeat their notes.
-    const repeats = (word: string) => header.has(word) || header.has(word.split('x')[0]!);
+      .flatMap((row) => [...row.matchAll(/b\d+x\d+/g)].map((match) => match[0])));
     const expected = (xml: string) => [...xml.matchAll(/[bf]\d+x\d+/g)].map((match) => match[0]);
     expect(new Set(placedNotes.map(({ word }) => word))).toEqual(new Set(expected(notes)));
     expect(new Set(placedBody.map(({ word }) => word))).toEqual(new Set(expected(body)));
-    const once = placedNotes.filter(({ word }) => !repeats(word)).map(({ word }) => word);
+    const once = placedNotes.map(({ word }) => word);
     for (const id of new Set(once.map((word) => word.split('x')[0]!))) {
       expect(once.filter((word) => word.startsWith(`${id}x`))).toEqual(expected(notes).filter((word) => word.startsWith(`${id}x`)));
     }
-    const bodyOnce = placedBody.filter(({ word }) => !repeats(word)).map(({ word }) => word);
+    const bodyOnce = placedBody.filter(({ word }) => !header.has(word)).map(({ word }) => word);
     expect(bodyOnce.length).toBe(new Set(bodyOnce).size);
     const [heightPt, marginPt] = page === 'a4' ? [16838 / 20, 72] : [450, 45];
     for (const { word, topPt, bottomPt } of placedNotes) {
@@ -266,5 +281,31 @@ describe('notes that no page holds beside their references', () => {
       && Math.min(text.bottomPt, note.bottomPt) - Math.max(text.topPt, note.topPt) > 2
       && Math.min(text.rightPt, note.rightPt) - Math.max(text.leftPt, note.leftPt) > 1));
     expect(covered.map(({ word }) => word)).toEqual([]);
+  });
+});
+
+describe('a PAGE field in a note', () => {
+  // Windows Word prints the page of the reference on every page of the note.
+  const LONG = '3@3:120n+200n+260n+2n';
+  it.each([
+    ['footnote', 14, 1], ['footnote', 15, 1], ['footnote', 15, 2], ['endnote', 14, 1], ['endnote', 15, 1], ['endnote', 15, 2],
+  ] as const)('shows the page of its reference (%s, mode %i, %i columns)', (kind, mode, columns) => {
+    const { pages } = render(mode, 'small', ['4', `${LONG} pageBreakBefore`, '2 pageBreakBefore', `= continuous ${columns}`], kind);
+    const numbers: string[] = [];
+    const notePages = new Set<number>();
+    pages.forEach((page, pageIndex) => {
+      let text = '';
+      const walk = (value: unknown): void => {
+        if (value === null || typeof value !== 'object') return;
+        const node = value as Record<string, unknown>;
+        if (node.kind === 'text' && typeof node.text === 'string') { text += node.text; return; }
+        for (const [key, entry] of Object.entries(node)) if (key !== 'source') walk(entry);
+      };
+      walk(page.layers.notes);
+      if (text.includes('#')) notePages.add(pageIndex);
+      numbers.push(...[...text.matchAll(/#(\d)/g)].map((match) => match[1]!));
+    });
+    expect(notePages.size).toBeGreaterThan(1);
+    expect(numbers).toEqual(['2', '2', '2', '2']);
   });
 });

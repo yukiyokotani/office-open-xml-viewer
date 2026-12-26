@@ -5,6 +5,7 @@ import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired
 import { bodyLayoutPageLimit } from './resource-budgets.js';
 import { isInlineDrawingRun, wordNoteNumberFormat } from './line-compatibility.js';
 import { registerFootnoteTable, registerFootnoteTableDestination } from './footnote-table-fragmentation.js';
+import { storyHasPaginationFields } from './pagination-fields.js';
 import { registerNoteBlockAcquisition, registerNoteBlockDestination } from './note-block-acquisition.js';
 import { acquireNoteParagraphWindow, projectNoteParagraphWindow, supportsNoteParagraphWindow, type NoteParagraphWindow } from './note-paragraph-window.js';
 import { deepFreezePlainData, deepFreezePlainDataWithFrozenAliases } from './plain-data.js';
@@ -346,7 +347,7 @@ function buildMeasureState(
       rotatedTextSizesTable: (state) => state.layoutSettings.compat.rotatedTextSizesTable,
       rowMinimumHoldsCellMargins: (state) => !state.layoutSettings.compat.rowMinimumInsideCellMargins,
       nestedTablesRepeatHeaderRows: (state) => state.layoutSettings.compat.nestedTableHeaderRows === 'repeat',
-      withFieldPage: (state, fieldPageIndex) => ({ ...state, ...repeatedHeaderFieldPage(state, fieldPageIndex) }),
+      withFieldPage: (state, fieldPageIndex) => ({ ...state, ...fieldPageNumber(state, fieldPageIndex) }),
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
@@ -995,7 +996,7 @@ function acquireBodyStoryLayout(
     ? [request.source, occurrencePage, 'overflow']
     : [request.source, occurrencePage]);
   const placement = JSON.stringify({
-    ...(pageLocalNote ? { pageLocal: [request.pageIndex, pageField ?? null, field.totalPages, dependencies.state.pageNumberFormat ?? null] } : {}),
+    ...(pageLocalNote ? { pageLocal: [request.pageIndex, request.pageNumber ?? pageField ?? null, field.totalPages, dependencies.state.pageNumberFormat ?? null] } : {}),
     section: request.section,
     container: sharedAcquisition ? { ...request.container, id: null } : request.container,
     band: sharedAcquisition ? null : request.bandTranslationPt ?? null,
@@ -1091,7 +1092,7 @@ function acquireBodyStoryLayout(
           || (hit.pageIndex === destination.pageIndex && hit.start === startKey
             && (!windowed || (hit.capacityPt === capacityPt && hit.maximumLines === maximumLines))))) return hit.block;
         const refreshRequest = {
-          ...request, pageIndex: destination.pageIndex,
+          ...request, pageIndex: destination.pageIndex, pageNumber: destination.pageNumber,
           ...(sourceStart ? { sourceStart } : {}),
           container: { ...request.container, bounds: { ...request.container.bounds, yPt: block.flowBounds.yPt } },
         };
@@ -2498,6 +2499,13 @@ function uprightClearedRuleSpan(
   return toXPt > fromXPt ? { fromXPt, toXPt } : { fromXPt: span.toXPt, toXPt: span.toXPt };
 }
 
+const notesWithPageNumbers = new WeakMap<readonly LayoutStoryBlock[], boolean>();
+function noteHasPageNumber(root: readonly LayoutStoryBlock[]): boolean {
+  let has = notesWithPageNumbers.get(root);
+  if (has === undefined) notesWithPageNumbers.set(root, has = storyHasPaginationFields(root as readonly BodyElement[]));
+  return has;
+}
+
 function layoutBodyNotes(
   context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['layoutNotes']>>[0],
@@ -2598,6 +2606,12 @@ function layoutBodyNotes(
     const plannedTopPt = request.plannedTopsPt?.[noteBandKey(request.container.id, id)];
     const bandTranslationPt = request.bandTranslationPt
       ?? (plannedTopPt === undefined ? undefined : { xPt: 0, yPt: plannedTopPt - noteTopPt });
+    const referencePageIndex = request.referencePageIndexOf && noteHasPageNumber(bodyStoryRoot(context.source, source))
+      ? request.referencePageIndexOf(id) : undefined;
+    const referencePage = referencePageIndex === request.pageIndex ? undefined
+      : fieldPageNumber(context.state, referencePageIndex);
+    const pageNumber = referencePage
+      ? { displayNumber: referencePage.displayPageNumber!, format: referencePage.pageNumberFormat ?? 'decimal' as const } : undefined;
     let story: StoryLayout;
     try {
       story = acquireBodyStoryLayout(storyAcquisitionContext, {
@@ -2607,6 +2621,7 @@ function layoutBodyNotes(
         container: storyContainer,
         ...(request.sourceStart ? { sourceStart: request.sourceStart } : {}),
         ...(request.deferNoteFields ? { deferNoteFields: true } : {}),
+        ...(pageNumber ? { pageNumber } : {}),
         ...(bandTranslationPt ? { bandTranslationPt } : {}),
         ...(uprightExclusions ? { uprightExclusions } : {}),
       });
@@ -2752,6 +2767,7 @@ function layoutBodyNotes(
     });
     registerNoteBlockDestination(note, {
       source, pageIndex: request.pageIndex, section: request.section, container: storyContainer,
+      ...(pageNumber ? { pageNumber } : {}),
     });
     notes.push(note);
     stack.append(advancePt);
@@ -4405,10 +4421,10 @@ function retainedBodyParagraphFloatEntries(
   );
 }
 
-/** WORD_REPEATED_HEADER_ROW_FIELD_COPY: the page-number facts of the page a
- * repeated header row was first placed on, which its PAGE fields show on
- * every later page. */
-function repeatedHeaderFieldPage(
+/** The number of another page that the PAGE fields of a copy or a part of
+ * their content show: the page a repeated header row was first placed on
+ * (WORD_REPEATED_HEADER_ROW_FIELD_COPY), or that of a note's reference. */
+function fieldPageNumber(
   state: BodyAcquisitionState,
   fieldPageIndex: number | undefined,
 ): Pick<BodyAcquisitionState, 'displayPageNumber' | 'pageNumberFormat'> | undefined {
@@ -4476,7 +4492,7 @@ function reacquireBodyTableBlock(
     pageAnchorPrescanned: new Set<ParagraphLayoutSource>(),
     cellHostFlowPageTranslationPt: request.hostFlowPageTranslationPt,
     cellParagraphAnchorReferenceDeltaPt: referenceDelta,
-    ...repeatedHeaderFieldPage(state, request.fieldPageIndex),
+    ...fieldPageNumber(state, request.fieldPageIndex),
   };
   const inheritedAuthority = inheritedParagraphAuthorityForReacquisition(request.acquired);
   const tableAcquisition = state.retainedTableAcquisition;
