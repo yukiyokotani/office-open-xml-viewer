@@ -783,11 +783,6 @@ function acquireBodyParagraphAtLocation(
       ? undefined
       : {
           boundary: continuation.boundary,
-          ...(continuation.uniformRubyAdvancePt === undefined
-            ? {}
-            : {
-                uniformRubyAdvancePt: continuation.uniformRubyAdvancePt,
-              }),
         },
   );
 }
@@ -2227,9 +2222,6 @@ function measureBodyParagraphEntry(
           ...(measured.markMultipleLeadingPt ? { markMultipleLeadingPt: measured.markMultipleLeadingPt } : {}),
         }
       : {}),
-    ...(measured.uniformRubyAdvancePt == null
-      ? {}
-      : { uniformRubyAdvancePt: measured.uniformRubyAdvancePt }),
     ...hostFloatDeferralFacts(state.layoutSettings.compat, layout),
     ...(floatEntries.length === 0 && collisionEntries.length === 0
       ? {}
