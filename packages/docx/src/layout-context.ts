@@ -352,7 +352,9 @@ export function computeSectionColumns(section: SectionProps): ColumnGeom[] {
   return columns.map(({ xPt, wPt }, index) => {
     const limitPt = section.pageWidth - (columns.length - 1 - index);
     const startPt = Math.max(endPt, Math.min(xPt, limitPt - 1));
-    const widthPt = Math.min(wPt, limitPt - startPt);
+    // Compared as the page factory does: the difference alone can be a rounding
+    // step below a width that fits, and columns of one width must stay equal.
+    const widthPt = startPt + wPt <= limitPt ? wPt : limitPt - startPt;
     endPt = startPt + widthPt;
     return { xPt: startPt, wPt: widthPt };
   });

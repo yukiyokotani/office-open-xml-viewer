@@ -3061,8 +3061,9 @@ function normalizeInternalDocumentModelWithOwnership(
           runsChanged = true;
         }
         // A reference to a note that the file does not hold is only its mark:
-        // the layout gives every reference with an id room for a note.
-        if (rawRun.type === 'text' && rawRun.noteRef?.id && !notes.has(noteName(rawRun.noteRef))) {
+        // the layout gives every reference with an id room for a note. Inside a
+        // note none is given, and a mark without an id is the note's own.
+        if (rawRun.type === 'text' && story !== 'footnote' && story !== 'endnote' && rawRun.noteRef?.id && !notes.has(noteName(rawRun.noteRef))) {
           rawRun = { ...rawRun, noteRef: { ...rawRun.noteRef, id: '' } };
           runsChanged = true;
         }

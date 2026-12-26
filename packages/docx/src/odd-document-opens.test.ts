@@ -1,6 +1,8 @@
 import { beforeAll, expect, it } from 'vitest';
 import { layoutDocument } from './document-layout.js';
+import { computeSectionColumns } from './layout-context.js';
 import { createLayoutServices } from './layout-runtime.js';
+import type { SectionProps } from './types.js';
 import { canvas, initParser, parseBody, r } from './test-support/one-paragraph-layout.test-support.js';
 
 // A value out of range or a reference without its target must not keep the
@@ -33,4 +35,25 @@ it.each([
   ['columns wider than the page', '', undefined, '<w:cols w:num="2" w:equalWidth="0"><w:col w:w="9000" w:space="720"/><w:col w:w="9000"/></w:cols>'],
 ])('opens with %s', (_case, properties, margins?: string, columns?: string) => {
   expect(pagesOf(paragraph(properties) + paragraph(), margins, columns)).toMatch(/"text":"o/);
+});
+
+it('leaves columns that end at the page edge as they are', () => {
+  // 464.0375 + 147.9625 is 612, but 612 - 464.0375 is a rounding step below
+  // 147.9625: the last column would no longer be as wide as the others.
+  const section = { pageWidth: 612, pageHeight: 792, marginLeft: 20, marginRight: 0,
+    columns: { count: 4, spacePt: 0.05, equalWidth: true, sep: false, cols: [] } } as unknown as SectionProps;
+  expect(new Set(computeSectionColumns(section).map(({ wPt }) => wPt)).size).toBe(1);
+});
+
+it('does not number a reference without its note inside another note as that note', () => {
+  const document = parseBody(`<w:p>${r('one')}<w:r><w:footnoteReference w:id="1"/></w:r></w:p>`,
+    '<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1440" w:right="1440" w:top="1440" w:bottom="1440"/>');
+  const mark = (id: string) => {
+    const paragraph = document.body[0] as { runs: { type: string; text?: string; noteRef?: { kind: string; id: string } }[] };
+    const run = paragraph.runs.find(({ noteRef }) => noteRef)!;
+    return { ...run, text: id, noteRef: { ...run.noteRef!, id } };
+  };
+  document.footnotes = [{ id: '1', content: [{ ...document.body[0]!, runs: [mark('9')] }] }] as unknown as typeof document.footnotes;
+  const { pages } = layoutDocument(document, createLayoutServices(document, { measureContext: canvas() }), { currentDateMs: 0 });
+  expect(JSON.stringify(pages[0]!.layers.roots)).toContain('"text":"9"');
 });
