@@ -149,6 +149,45 @@ describe.skipIf(!skia)('installOffscreenCanvasShim', () => {
     expect(ctx.native).toBe('blur(6px)');
   });
 
+  it.each([10, -1, 0])('measures one unit of %s px letter spacing per character, as a browser', async (spacing) => {
+    const context = () => factory.createCanvas(200, 40).getContext('2d') as unknown as CanvasRenderingContext2D;
+    const extra = (ctx: CanvasRenderingContext2D, text: string) => {
+      ctx.font = '20px sans-serif';
+      ctx.letterSpacing = '0px';
+      const { width, actualBoundingBoxRight } = ctx.measureText(text);
+      ctx.letterSpacing = `${spacing}px`;
+      const spaced = ctx.measureText(text);
+      expect(spaced.actualBoundingBoxRight - actualBoundingBoxRight).toBeCloseTo(spaced.width - width, 3);
+      expect(spaced.fontBoundingBoxAscent).toBeGreaterThan(0);
+      return spaced.width - width;
+    };
+    await withNodeCanvasRuntime(factory, async () => {
+      const ctx = context();
+      for (const text of ['I', 'IN', 'I N', ' ']) expect(extra(ctx, text)).toBeCloseTo(text.length * spacing, 3);
+      ctx.letterSpacing = `${spacing}px`;
+      expect(ctx.measureText('').width).toBe(0);
+    });
+  });
+
+  it.each([1, 0])('corrects letter spacing only where the canvas adds %s extra unit', async (units) => {
+    class Context {
+      letterSpacing = '0px';
+      measureText(text: string) {
+        const width = text.length * 7 + (text.length + units) * parseFloat(this.letterSpacing);
+        return { width, actualBoundingBoxRight: width };
+      }
+    }
+    const native = Context.prototype.measureText;
+    const fake = { createCanvas: () => ({ getContext: () => new Context() }) } as unknown as NodeCanvasFactory;
+    const ctx = new Context();
+    ctx.letterSpacing = '3px';
+    await withNodeCanvasRuntime(fake, async () => {
+      expect(ctx.measureText('IN').width).toBe(20);
+      expect(Context.prototype.measureText === native).toBe(units === 0);
+    });
+    expect(Context.prototype.measureText).toBe(native);
+  });
+
   it('shimmed OffscreenCanvas works as a drawImage source onto another canvas', () => {
     const restore = installOffscreenCanvasShim(factory);
     const oc = new (g.OffscreenCanvas as new (w: number, h: number) => unknown)(50, 50) as {
