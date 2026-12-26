@@ -1165,6 +1165,25 @@ function layoutBodyStory(
   // content for every later transform, so the band is the identity.
   const storyFramed = request.pageFrames !== undefined;
   const band = request.bandTranslationPt ?? (storyFramed ? Object.freeze({ xPt: 0, yPt: 0 }) : undefined);
+  // WORD_HEADER_ANCHOR_WRAP: how a paragraph states the drawings of a header.
+  const { headerTextOverDrawings } = state.layoutSettings.compat;
+  const headerWrap = request.source.story !== 'header' ? {}
+    : headerTextOverDrawings !== 'none' ? { headerWrapBand: headerTextOverDrawings }
+    : band ? { headerWrapBand: band.yPt } : {};
+  const headerFloats = candidate.floats;
+  if (typeof headerWrap.headerWrapBand === 'string') {
+    candidate.floats = headerFloats.filter(({ mode, kind }) => (
+      headerWrap.headerWrapBand === 'every' ? kind !== 'shape' : mode !== 'topAndBottom'));
+  } else if (headerWrap.headerWrapBand !== undefined) {
+    const shiftPt = headerWrap.headerWrapBand;
+    candidate.floats = headerFloats.map((float) => ({
+      ...float, imageY: float.imageY - shiftPt, yTop: float.yTop - shiftPt, yBottom: float.yBottom - shiftPt,
+      ...(float.wrapPolygon
+        ? { wrapPolygon: float.wrapPolygon.map(({ xPt, yPt }) => ({ xPt, yPt: yPt - shiftPt })) } : {}),
+    }));
+  }
+  // Drawings avoid each other where they stand on the page.
+  const headerFloatCount = candidate.floats.length;
   const textBoxHostFrames = request.container.kind !== 'textbox'
     ? undefined
     : request.pageFrames ? storyAnchorPageFrames(request.pageFrames) : null;
@@ -1457,7 +1476,7 @@ function layoutBodyStory(
               placement.container.bounds.xPt, placement.container.bounds.xPt + placement.container.bounds.widthPt,
             )]
           : candidate.floats, placement.container.id),
-        anchorCollisions: paragraphAnchorCollisions(candidate.floats),
+        anchorCollisions: paragraphAnchorCollisions([...headerFloats, ...candidate.floats.slice(headerFloatCount)]),
         containerShading: candidate.containerShading,
         paragraphBorderEdges: borderEdges,
         // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
@@ -1483,8 +1502,15 @@ function layoutBodyStory(
         // axes keep and its flow reaches by the box's shift; without them
         // (no page band reaches the story) they get no page frames.
         ...(request.bandTranslationPt ? { hostFlowPageTranslationPt: request.bandTranslationPt } : {}),
+        ...headerWrap,
         ...textBoxStoryHostOptions(candidate, { xPt: 0, yPt: 0 }),
       }, undefined, continuing ? { boundary: continuation!.boundary! } : undefined);
+      // WORD_HEADER_ANCHOR_WRAP: such a drawing wraps the story where the band
+      // places it. As beside a page-placed frame, the band of a header does
+      // not depend on what it pushes down.
+      if (request.source.story === 'header' && headerTextOverDrawings === 'none'
+        && result.layout.anchorFrames?.some((frame) => frame.status === 'resolved' && frame.geometry.wrapBounds !== null
+          && frame.geometry.wrap.kind !== 'none' && anchorAxisOwnership(frame, 'vertical') === 'page')) bandDependent = true;
       const retained = request.source.story === 'footnote' || request.source.story === 'endnote'
         ? deepFreezePlainDataWithFrozenAliases({
             ...result.layout,

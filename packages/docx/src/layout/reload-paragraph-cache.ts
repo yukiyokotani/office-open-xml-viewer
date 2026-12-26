@@ -757,6 +757,7 @@ const PLACEMENT_ONLY = new Set(['id', 'source', 'flowDomainId', 'startYPt', 'max
   'containerShading', 'paragraphBorderEdges', 'trailingExtentPt', 'sourceRangeStart',
   'anchorFrames', 'storyAnchorFrames', 'storyAnchorMarginBottomPt', 'anchorCellBounds', 'anchorCellContentHeightPt',
   'anchorCellSplitRow', 'anchorCollisions', 'carriedNoteMarginBottomPt', 'hostFlowPageTranslationPt',
+  'headerWrapBand',
   'hostPageFrames', 'anchorLineExemptions', 'frozenAnchorFrames', 'pinnedAnchorFrames',
   'paragraphAnchorReferenceDeltaPt', 'deferredAnchorOccurrenceIds', 'hostAnchorLiftsPt']);
 

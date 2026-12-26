@@ -3312,6 +3312,11 @@ export interface ParagraphAcquisitionOptions {
    * (DrawingLayout.anchorLayer.cellTopVertical).
    */
   readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
+  /** WORD_HEADER_ANCHOR_WRAP, set for a paragraph of a header: the block
+   * translation its flow still receives, through which the exclusion of a
+   * page-placed drawing is stated in the story; or the drawings that the text
+   * of the story is laid out over (DocxCompatProfile.headerTextOverDrawings). */
+  readonly headerWrapBand?: number | 'topAndBottom' | 'every';
   /**
    * The page frames that translation reaches, when they are not the
    * `anchorFrames` page: in a text box story, the destination page carried
@@ -7211,14 +7216,24 @@ function acquireAnchorOccurrence(
     ...(textBoxIds.length ? { textBoxIds } : {}),
   };
   const wrapBounds = effectiveResult.geometry.wrapBounds;
-  const exclusion = wrapBounds && effectiveResult.geometry.wrap.kind !== 'none' ? {
+  const wrapOwnership = anchorAxisOwnership(
+    effectiveResult,
+    'vertical',
+    behavior.layoutInCell && options.anchorCellBounds !== undefined,
+  );
+  const { headerWrapBand } = options;
+  const storyShiftPt = typeof headerWrapBand === 'number' && wrapOwnership === 'page' ? -headerWrapBand : 0;
+  const wrapPolygon = wrapBounds ? effectiveResult.geometry.wrap.polygon?.points ?? rectanglePolygon(wrapBounds) : [];
+  const exclusion = wrapBounds && effectiveResult.geometry.wrap.kind !== 'none'
+    && headerWrapBand !== 'every' && headerWrapBand !== effectiveResult.geometry.wrap.kind ? {
     id: `${options.id}:anchor-exclusion:${occurrenceId}`,
     wrap: effectiveResult.geometry.wrap.kind,
     ...(effectiveResult.geometry.wrap.side
       ? { wrapSide: effectiveResult.geometry.wrap.side }
       : {}),
-    bounds: wrapBounds,
-    polygon: effectiveResult.geometry.wrap.polygon?.points ?? rectanglePolygon(wrapBounds),
+    bounds: storyShiftPt === 0 ? wrapBounds : { ...wrapBounds, yPt: wrapBounds.yPt + storyShiftPt },
+    polygon: storyShiftPt === 0 ? wrapPolygon
+      : wrapPolygon.map((point) => ({ ...point, yPt: point.yPt + storyShiftPt })),
     anchorOccurrenceId: occurrenceId,
     ...(options.anchorLineExemptions?.has(occurrenceId)
       ? { anchorLineExemptTopPt: options.anchorLineExemptions.get(occurrenceId)! }
@@ -7227,11 +7242,8 @@ function acquireAnchorOccurrence(
       && compatOf(options.environment).mode14TightAnchor
       ? { wordMode14TightAnchor: true }
       : {}),
-    verticalOwnership: anchorAxisOwnership(
-      effectiveResult,
-      'vertical',
-      behavior.layoutInCell && options.anchorCellBounds !== undefined,
-    ),
+    // Stated in the story, it moves with the story.
+    verticalOwnership: storyShiftPt === 0 ? wrapOwnership : 'host',
   } satisfies WrapExclusion : undefined;
   const collision: DrawingMLCollisionEntryPt = {
     occurrenceId,
@@ -9193,6 +9205,7 @@ function paragraphAcquisitionKey(
     lineOnly || options.anchorCellBounds === undefined ? null : options.anchorCellSplitRow === true,
     lineOnly || !hasCompleteTextBox || !options.acquireCompleteStory
       ? null : cache.objectIdentity(options.acquireCompleteStory),
+    lineOnly || !hasAnchoredPayload ? null : options.headerWrapBand ?? null,
     lineOnly || !hasCompleteTextBox || !options.hostFlowPageTranslationPt
       ? null
       : [options.hostFlowPageTranslationPt.xPt, options.hostFlowPageTranslationPt.yPt,

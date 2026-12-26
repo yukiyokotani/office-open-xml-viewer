@@ -45,6 +45,7 @@ import {
   WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT,
   WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT,
 } from './table-compatibility.js';
+import { WORD_SQUARE_WRAP_LEAST_GAP_PT } from './compatibility.js';
 import { NoteStack } from './note-stack.js';
 import { PageNoteController, PageNoteReplay } from './page-note-controller.js';
 import { acquireNoteColumnPartition as acquireNoteColumnPartitionBase, destinationOwnedNote,
@@ -131,7 +132,7 @@ import {
   type HostFloatBottomMarginPlan,
   type PageAnchorInputEvent,
 } from './anchor-line-deferral.js';
-import { engineContinuation, paragraphContinuingPrefixAdvancesPt, sliceParagraphLayout } from './paragraph.js';
+import { anchorAxisOwnership, engineContinuation, paragraphContinuingPrefixAdvancesPt, sliceParagraphLayout } from './paragraph.js';
 import { unionLayoutRects } from './rect-union.js';
 import { FLOAT_OVERLAP_EPS } from '../float-layout.js';
 import {
@@ -6946,6 +6947,25 @@ function layoutBandStory(
   return { story, translation, extentPt: story.advancePt };
 }
 
+/** WORD_HEADER_ANCHOR_WRAP: where the body starts below the drawings of a
+ * header that leave no room for text beside them and reach `startPt`, the page
+ * position where it starts without them. One that reaches the end of the body
+ * moves nothing: the page would hold no text. */
+function bodyStartBelowHeaderDrawings(
+  story: StoryLayout, bandYPt: number, startPt: number, endPt: number, column: FootnoteInlineSpan,
+): number {
+  const bounds = story.blocks.flatMap((block) => (block.kind !== 'paragraph' ? [] : block.anchorFrames ?? [])
+    .flatMap((frame) => {
+      if (frame.status !== 'resolved' || frame.geometry.wrap.kind === 'none' || !frame.geometry.wrapBounds) return [];
+      const { xPt, yPt, widthPt, heightPt } = frame.geometry.wrapBounds;
+      const least = frame.geometry.wrap.kind === 'topAndBottom' ? column.widthPt : WORD_SQUARE_WRAP_LEAST_GAP_PT;
+      if (xPt - column.xPt >= least || column.xPt + column.widthPt - xPt - widthPt >= least) return [];
+      const topPt = yPt + (anchorAxisOwnership(frame, 'vertical') === 'page' ? 0 : bandYPt);
+      return [{ topPt, bottomPt: topPt + heightPt }];
+    })).sort((a, b) => a.topPt - b.topPt);
+  return bounds.reduce((atPt, { topPt, bottomPt }) => (topPt <= atPt && bottomPt < endPt ? Math.max(atPt, bottomPt) : atPt), startPt);
+}
+
 function solveBandStory(
   layoutStory: (band?: BandTranslation) => StoryLayout,
   kind: 'header' | 'footer',
@@ -7200,7 +7220,7 @@ function measurePageHeaderFooterReserve(
         displayPageNumber: pageNumber.displayNumber,
       },
     );
-    if (source === null) return { extentPt: 0, tables: [] };
+    if (source === null) return { extentPt: 0, tables: [], story: null, bandYPt: 0 };
     const layoutStory = session.layoutStory;
     if (!layoutStory) {
       throw new Error('Header/footer story layout requires a story-capable layout session');
@@ -7247,6 +7267,8 @@ function measurePageHeaderFooterReserve(
     }), displayedExtentPt), kind, section.geometry);
     return {
       extentPt: kind === 'header' ? headerStoryBodyReserveExtentPt(story) : extentPt,
+      story,
+      bandYPt: translation.yPt,
       tables: story.blocks.flatMap((block): PageStoryTableExclusion[] => {
         if (block.kind !== 'table' || !block.storyPositioned) return [];
         const table = translateTableLayout(block, translation);
@@ -7273,6 +7295,12 @@ function measurePageHeaderFooterReserve(
       section.geometry.footerDistance,
     ),
   };
+  if (header.story) {
+    const startPt = Math.abs(section.geometry.marginTop) + reserve.top;
+    reserve.top += bodyStartBelowHeaderDrawings(header.story, header.bandYPt, startPt,
+      section.geometry.pageHeight - Math.abs(section.geometry.marginBottom) - reserve.bottom,
+      { xPt: Math.abs(section.geometry.marginLeft), widthPt: inlineExtentPt }) - startPt;
+  }
   // Only a table that reaches the body interval costs the body another pass.
   const interval = reservedBodyInterval(section.geometry, reserve);
   const tableExclusions = [...header.tables, ...footer.tables].filter(({ exclusionBounds }) => (
