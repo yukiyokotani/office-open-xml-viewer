@@ -7,7 +7,7 @@
 //! The renderer resolves these names in conditional-formatting formulas
 //! and internal hyperlinks.
 
-use super::conditional::{decompile_name, Externs};
+use super::conditional::{decompile_name, without_text, Externs};
 use super::{u16_at, unsupported, Record, EOF};
 
 fn truncated() -> String {
@@ -93,7 +93,14 @@ impl Names {
                 continue;
             }
             let extra = data.get(start + cce..).ok_or_else(truncated)?;
-            let (formula, used) = decompile_name(rgce, extra, externs)?;
+            let (formula, used) = match decompile_name(rgce, extra, externs) {
+                // The name stays undefined, and the workbook opens.
+                Err(error) if without_text(&error) => {
+                    crate::rejection::skipped("XLS defined name formula without a projection");
+                    continue;
+                }
+                formula => formula?,
+            };
             if used != extra.len() {
                 return Err(unsupported("unexpected XLS defined name tail"));
             }
@@ -208,6 +215,32 @@ mod tests {
             .map(|n| n.name)
             .collect();
         assert_eq!(second, vec!["Rate", "_xlnm._FilterDatabase"]);
+    }
+
+    #[test]
+    fn a_name_whose_formula_has_no_text_is_left_out() {
+        // Lbl "A" and "B": a call of a name the workbook lacks, and 5.
+        let lbl = |name: u8, rgce: &[u8]| {
+            let mut data = vec![0; 15];
+            data[3] = 1;
+            data[4] = rgce.len() as u8;
+            data.push(name);
+            data.extend(rgce);
+            data
+        };
+        let data = [lbl(b'A', &[0x43, 9, 0, 0, 0]), lbl(b'B', &[0x1e, 5, 0])];
+        let records: Vec<_> = data
+            .iter()
+            .map(|data| Record {
+                kind: 0x0018,
+                offset: 0,
+                data,
+            })
+            .collect();
+        let names = Names::parse(&records, &Externs::default()).unwrap();
+        let names = names.for_sheet(0, &mut usize::MAX.clone()).unwrap();
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].name, "B");
     }
 
     #[test]

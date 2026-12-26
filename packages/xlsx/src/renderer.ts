@@ -3866,18 +3866,25 @@ export async function prepareWorksheetMath(ws: Worksheet, math: MathRenderer): P
   const uncached = collectWorksheetMath(ws).filter((r) => !mathRenders.has(r.nodes));
   if (uncached.length === 0) return;
   await math.loadMathJax();
+  // Equal equations of a sheet share one conversion and one picture.
+  const equal = new Map<string, MathRender>();
   for (const r of uncached) {
     if (mathRenders.has(r.nodes)) continue;
     try {
-      const out = await math.mathMLToSvg(mathToMathML(r.nodes, r.display));
-      const raster = await rasterizeMathSvg(out, '#000000');
-      mathRenders.set(r.nodes, {
-        raster,
-        widthEm: out.widthEm,
-        ascentEm: out.ascentEm,
-        descentEm: out.descentEm,
-        tinted: new Map(),
-      });
+      const mathml = mathToMathML(r.nodes, r.display);
+      let render = equal.get(mathml);
+      if (!render) {
+        const out = await math.mathMLToSvg(mathml);
+        render = {
+          raster: await rasterizeMathSvg(out, '#000000'),
+          widthEm: out.widthEm,
+          ascentEm: out.ascentEm,
+          descentEm: out.descentEm,
+          tinted: new Map(),
+        };
+        equal.set(mathml, render);
+      }
+      mathRenders.set(r.nodes, render);
     } catch {
       // Conversion failure: leave the equation unrendered rather than throw.
     }

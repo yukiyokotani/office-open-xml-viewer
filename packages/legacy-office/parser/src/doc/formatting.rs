@@ -135,6 +135,8 @@ pub struct Formatting<'a> {
     data: &'a [u8],
     budget: Budget,
     numbering: numbering::Tables<'a>,
+    /// Some property of the kind has no projection. It is left out where it
+    /// is met; `direct_model::build` records it.
     pub unsupported_character_properties: bool,
     pub unsupported_paragraph_properties: bool,
     pub unsupported_piece_properties: bool,
@@ -509,8 +511,7 @@ impl<'a> Formatting<'a> {
                 // The Office controls establish unconditional table PAPX
                 // alignment only for LTR paragraphs. Keep RTL behavior on the
                 // pre-existing paragraph/list cascade until separately proven,
-                // and keep it behind the admission gate when TIstd support is
-                // broadened later.
+                // and record it when TIstd support is broadened later.
                 self.unsupported_paragraph_properties = true;
                 props.clear_alignment();
             }
@@ -949,7 +950,7 @@ impl<'a> Formatting<'a> {
                     // its malformed Style origin: a disabled value leaves the
                     // text bullet, a legal later layer replaces it, and only
                     // an enabled one still winning after the run's cascade is
-                    // refused (see `run_properties_with_table`).
+                    // recorded (see `run_properties_with_table`).
                     props.apply(code, operand, &baseline)?;
                     props.stamp_picture_bullet(code, character::BulletOrigin::Style(id));
                     continue;
@@ -1031,7 +1032,7 @@ impl<'a> Formatting<'a> {
         // MS-DOC 2.6.1: a picture bullet is displayed only through a numbered
         // paragraph's marker. A winning enabled fPicBullet on any other
         // character (a text run, or the mark of a paragraph without
-        // numbering) has no consumer and keeps the model unsupported.
+        // numbering) has no consumer and is left out.
         if props.picture_bullet().picture_enabled() {
             self.unsupported_character_properties = true;
         }
@@ -1081,7 +1082,7 @@ impl<'a> Formatting<'a> {
         }
         if props.picture_bullet().style_enabled() {
             // A style-placed (MS-DOC 2.9.336) enabled picture bullet that no
-            // legal layer replaced keeps the atomic unsupported refusal.
+            // legal layer replaced is left out as well.
             self.unsupported_character_properties = true;
         }
         Ok(props)
@@ -5029,12 +5030,16 @@ mod tests {
             .direct_text_run(0, None, 100, 1, &[&hidden], "hidden".into())
             .unwrap()
             .is_none());
-        let picture = [0x55, 0x08, 1, 0x03, 0x6a, 123, 0, 0, 0, 0x3c, 0x08, 1];
+        // sprmCHpsPos -10: 5 pt below the baseline.
+        let picture = [
+            0x55, 0x08, 1, 0x03, 0x6a, 123, 0, 0, 0, 0x45, 0x48, 0xf6, 0xff, 0x3c, 0x08, 1,
+        ];
         let facts = f
             .direct_inline_picture_facts(0, None, 100, 1, &[&picture])
             .unwrap();
         assert_eq!(facts.location, Some(123));
         assert!(facts.vanish);
+        assert_eq!(facts.position, Some(-5.0));
         let special = [0x55, 0x08, 1];
         let host = f
             .direct_anchor_host_metrics(0, None, 100, 1, &[&special])

@@ -632,7 +632,6 @@ export {
   svgExtents,
   recolorSvg,
   rasterizeMathSvg,
-  sizeMathSvgForRaster,
   tintMathRaster,
   cachedTintedMathRaster,
   drawMathRaster,

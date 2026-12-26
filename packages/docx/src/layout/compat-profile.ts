@@ -439,6 +439,12 @@ export interface DocxCompatProfile {
 
   // Document and paragraph context.
   /**
+   * The source names no direction of runs (w:rtl): a line is ordered by plain
+   * UAX #9 over its text (a producer laying text out as LibreOffice does).
+   * @compatRule libreoffice-paragraph-bidi
+   */
+  readonly runDirectionUnauthored: boolean;
+  /**
    * Compatibility mode omitted or below 15.
    * @compatRule word-grid-right-indent-pitch-alignment
    */
@@ -531,6 +537,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
     readonly __wpJustification?: boolean;
     readonly __noLeading?: boolean;
     readonly __plainTableRowPagination?: boolean;
+    readonly __libreOfficeLineBoxes?: boolean;
   };
 
 /** Build the profile of one document. Pure, O(1) and allocation-light: it
@@ -629,6 +636,7 @@ export function buildDocxCompatProfile(
     characterSpacingKeepsPunctuationCells: !preMode15,
     dashLineBreaks: settings?.__plainTableRowPagination === true ? 'uax14'
       : !preMode15 || !compressesPunctuation ? 'all' : mode14 ? 'en-dash' : 'none',
+    runDirectionUnauthored: settings?.__libreOfficeLineBoxes === true,
     gridRightIndentPitchAlignment: preMode15,
     snapToCharsCellsFillWidth: mode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',

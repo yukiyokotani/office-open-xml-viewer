@@ -903,19 +903,41 @@ pub fn first_control<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 
 /// it: 0.6 pt for 10 pt and 1.32 pt for 20 pt, for controls of 10 and 20 pt in
 /// either order, a 10 pt run before a fraction with or without a control, and a
 /// fraction without a control before or behind one with it.
-pub fn one_object_size<'a>(equation: Node, read: LookReader<'a>) -> impl Fn(Node) -> MathLook + 'a {
+///
+/// An object without a control has the colour of the run or control before it in
+/// the markup, else of the first one behind it. In their PDFs a fraction after a
+/// blue run or right inside green parentheses has a blue or green bar, a radical
+/// in the denominator of a red numerator is red, and parentheses at the start
+/// take the green of the fraction in them. A control without a colour has that
+/// of the text around the equation, as in Word, which gives it to an object
+/// without a control too.
+pub fn drawing_look<'a>(equation: Node, read: LookReader<'a>) -> impl Fn(Node) -> MathLook + 'a {
     let part = |n: &Node| matches!(n.tag_name().name(), "r" | "ctrlPr");
-    let first = equation
+    let parts: Vec<_> = equation
         .descendants()
         .filter(|n| part(n) && crate::ns::is_m_ns(n.tag_name().namespace()))
-        .find_map(|n| read(n).size.filter(|size| *size > 0.0));
+        .map(|n| (n.id().get(), read(n)))
+        .collect();
+    let first = parts
+        .iter()
+        .find_map(|(_, look)| look.size.filter(|size| *size > 0.0));
     move |node| {
         let own = read(node);
+        if node.tag_name().name() == "r" {
+            return own;
+        }
+        let color = match node.tag_name().name() {
+            "ctrlPr" => own.color,
+            _ => {
+                let before = parts.partition_point(|(id, _)| *id < node.id().get());
+                parts
+                    .get(before.saturating_sub(1))
+                    .and_then(|(_, look)| look.color.clone())
+            }
+        };
         MathLook {
-            size: match node.tag_name().name() {
-                "r" => own.size,
-                _ => first,
-            },
+            size: first,
+            color,
             ..own
         }
     }
@@ -1494,7 +1516,7 @@ mod tests {
                 size: n.attribute("size").and_then(|v| v.parse().ok()),
                 ..Default::default()
             };
-            let look = one_object_size(doc.root_element(), &read);
+            let look = drawing_look(doc.root_element(), &read);
             doc.descendants()
                 .filter(|n| is_object(*n) || n.tag_name().name() == "ctrlPr")
                 .map(|n| look(n).size.unwrap())
@@ -1514,6 +1536,52 @@ mod tests {
         // The run before counts, and the first one, not the nearest.
         assert_eq!(sizes(&(run(10) + &run(20) + &fraction(""))), [10.0]);
         assert_eq!(sizes(&(run(10) + &control(""))), [10.0; 2]);
+    }
+
+    #[test]
+    fn a_drawing_object_without_a_control_has_the_colour_before_it() {
+        // The objects of `math-colour-ppt` and `-excel`, in document order.
+        let colors = |body: &str| {
+            let xml = format!(r#"<m:oMath xmlns:m="{M}">{body}</m:oMath>"#);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let read = |n: Node| MathLook {
+                color: n.attribute("color").map(str::to_string),
+                ..Default::default()
+            };
+            let look = drawing_look(doc.root_element(), &read);
+            doc.descendants()
+                .filter(|n| is_object(*n))
+                .map(|n| look(control(n).unwrap_or(n)).color.unwrap_or("-".into()))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let run = |color: &str| format!(r#"<m:r color="{color}"><m:t>x</m:t></m:r>"#);
+        let (red, blue) = (run("red"), run("blue"));
+        let plain = "<m:r><m:t>x</m:t></m:r>";
+        let green = |pr: &str| format!(r#"<m:{pr}><m:ctrlPr color="green"/></m:{pr}>"#);
+        let fraction = |pr: &str, num: &str, den: &str| {
+            format!("<m:f>{pr}<m:num>{num}</m:num><m:den>{den}</m:den></m:f>")
+        };
+        let radical = |pr: &str| format!("<m:rad>{pr}<m:e>{red}</m:e></m:rad>");
+        let paren = |pr: &str, e: &str| format!("<m:d>{pr}<m:e>{e}</m:e></m:d>");
+        let bare = fraction("", &red, &blue);
+        assert_eq!(colors(&bare), "red");
+        assert_eq!(colors(&(blue.clone() + &bare)), "blue");
+        assert_eq!(
+            colors(&(plain.to_string() + &bare + &radical(""))),
+            "- blue"
+        );
+        let colourless = "<m:fPr><m:ctrlPr/></m:fPr>";
+        assert_eq!(colors(&(fraction(colourless, &red, &red))), "-");
+        let inner = |f: &str, rad: &str| fraction(f, &red, &radical(rad));
+        assert_eq!(
+            colors(&paren(&green("dPr"), &inner("", ""))),
+            "green green red"
+        );
+        assert_eq!(
+            colors(&paren("", &inner(&green("fPr"), &green("radPr")))),
+            "green green green"
+        );
     }
 
     #[test]

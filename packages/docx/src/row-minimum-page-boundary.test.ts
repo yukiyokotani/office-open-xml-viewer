@@ -434,9 +434,11 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
           .toEqual([0, 18, 9]);
       });
 
-      it.each([14, 15])('moves a line whose own note does not start on the page (mode %d)', (mode) => {
-        // The note of the first row fills the page beside the first row.
-        expect(kept(40, mode, [[1, [1]], [1, [1]]], [1, 1])).toEqual([[1, 1], [1, 1]]);
+      it('keeps a line before mode 15 also where its note starts on the next page', () => {
+        // The note of the line above it takes the room: Windows Word, mode 14, 17 cases.
+        expect(kept(40, 14, [[1, [1]], [1, [1]], [1, []]], [1, 8])).toEqual([[2, 1], [1, 8]]);
+        expect(kept(50, 14, [[5, [1, 3]], [1, []]], [1, 8])).toEqual([[3, 1], [3, 8]]);
+        expect(kept(40, 15, [[1, [1]], [1, [1]], [1, []]], [1, 8])[0]).toEqual([1, 1]);
       });
 
       it.each([14, 15])('leaves a positioned table and its notes as they are (mode %d)', (mode) => {
