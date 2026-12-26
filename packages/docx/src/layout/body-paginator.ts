@@ -5295,15 +5295,18 @@ function* paginateBodyPassSteps(
         // fits here, with the footnote plans charged while selecting it.
         const selectFragment = (measured: AcquiredParagraphBlock, lineLimit?: number) => {
           // WORD_SECTION_MARK_BLANK_PAGE_SUPPRESSION.
-          const endsPageSection = followingEntry?.kind === 'begin-section'
-            && startsOnNewPage(followingEntry.section.startType);
+          // WORD_CONTINUOUS_SECTION_MARK_SPACING: a mark that keeps its line
+          // before a continuous section does not leave a full page either.
+          const markStaysOnPage = followingEntry?.kind === 'begin-section'
+            && (startsOnNewPage(followingEntry.section.startType)
+              || (followingEntry.section.startType === 'continuous' && !compat.sectionEndKeepsEmptyParagraph));
           // The empty-mark allowance can apply only to an undecorated inkless
           // mark that starts here, without keepNext unless it ends a section
-          // before one that starts a page; any other fragment ignores
+          // on this page; any other fragment ignores
           // the reserve, so its whole-note acquisition is not performed (it
           // would otherwise touch every note of a long paragraph per attempt).
           const markReserveMatters = fragmentCursor.boundary === null && block.inkless === true
-            && (!block.keepNext || endsPageSection) && isUndecoratedInklessMark(measured.layout);
+            && (!block.keepNext || markStaysOnPage) && isUndecoratedInklessMark(measured.layout);
           const markReservePt = markReserveMatters
             ? footnoteAdmission(measured.layout, location.availableBounds.widthPt).reservePt
             : 0;
@@ -5325,7 +5328,7 @@ function* paginateBodyPassSteps(
                 && ![...(columnBandReservesByPage.get(state.flow.pageIndex)?.values() ?? [])]
                   .some((reservePt) => reservePt > 0),
               physicalRegionBottomIsActive,
-              endsPageSection,
+              markStaysOnPage,
               markExtentPt: measured.blockExtentPt,
               markOnLineGrid: measured.markOnLineGrid === true,
               markMultipleLeadingPt: measured.markMultipleLeadingPt ?? 0,
