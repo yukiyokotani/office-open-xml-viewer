@@ -30,9 +30,6 @@ export interface PresetPath {
  * Apply the path's commands to the current ctx sub-path. Caller owns
  * beginPath / fill / stroke. The pen position is tracked in absolute canvas
  * pixels because `<arcTo>` back-computes the ellipse centre from it.
- *
- * In a shape without width or height some guides divide by zero. A path that
- * uses one has no outline and adds nothing; the other paths still do.
  */
 export function applyPresetPath(
   ctx: PresetGeometryPathSink,
@@ -44,7 +41,6 @@ export function applyPresetPath(
   shapeH: number,
 ): void {
   // Path-local coords map to [0, shapeW]×[0, shapeH] on canvas.
-  if (!path.cmds.every(([, ...tokens]) => tokens.every((token) => Number.isFinite(evaluator.resolve(token))))) return;
   const sx = path.w != null ? shapeW / path.w : 1;
   const sy = path.h != null ? shapeH / path.h : 1;
   const toAbsX = (v: number) => shapeX + v * sx;
@@ -107,10 +103,8 @@ export function applyPresetPath(
         // whose sign matches swDeg. Without this, sun/etc. with swDeg=360°
         // produce start==end and nothing is drawn.
         const TWO_PI = Math.PI * 2;
-        // A radius of 0 keeps the angles of an almost flat ellipse.
-        const least = Math.max(Math.abs(wR_local), Math.abs(hR_local)) * 1e-9;
         const visualToParam = (v: number) =>
-          Math.atan2((wR_local || least) * Math.sin(v), (hR_local || least) * Math.cos(v));
+          Math.atan2(wR_local * Math.sin(v), hR_local * Math.cos(v));
         const stP = visualToParam(stDeg);
         const fullRevs = Math.trunc(swDeg / TWO_PI);
         const remainder = swDeg - fullRevs * TWO_PI;
