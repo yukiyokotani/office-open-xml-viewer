@@ -885,22 +885,26 @@ impl<'a> Reader<'a> {
         let inner_width = (width - insets[0] - insets[2] - 2.0 * border_width).max(1.0);
         // The frame's paragraphs continue their property search in its
         // graphic style, like a drawing shape's (§16.2).
-        let content =
-            self.contained_story_in(text_box, inner_width, graphic.chain.clone(), false)?;
+        let fill = self.fill(graphic, true)?;
+        let fill_opacity = opacity(graphic);
+        // Text in a frame without a fill lies on what holds the frame.
+        let ground = self
+            .backdrop_of(graphic, fill.as_ref(), fill_opacity)?
+            .or_else(|| self.backdrop.clone());
+        let saved = std::mem::replace(&mut self.backdrop, ground);
+        let content = self.contained_story_in(text_box, inner_width, graphic.chain.clone(), false);
+        self.backdrop = saved;
+        let content = content?;
         let grows = frame.attribute((NS_FO, "min-height")).is_some()
             || text_box.attribute((NS_FO, "min-height")).is_some()
             || graphic.get(NS_DRAW, "auto-grow-height") == Some("true");
-        let fill = self.fill(graphic, true)?;
         let mut shape = ShapeRun {
             inline: placement.inline,
             width_pt: width,
             height_pt: height,
             preset_geometry: Some("rect".into()),
             fill,
-            fill_opacity: graphic
-                .get(NS_DRAW, "opacity")
-                .and_then(|v| percent(v).ok())
-                .filter(|v| *v < 1.0),
+            fill_opacity,
             stroke: border
                 .as_ref()
                 .map(|b| b.color.clone().unwrap_or_else(|| "000000".into())),
@@ -1218,6 +1222,37 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// The colour LibreOffice takes a fill for when it chooses the automatic
+    /// colour of the text on it: a gradient and a hatch are the mean of their
+    /// two colours, and a transparent fill lies on white, whatever is behind
+    /// it. None without a fill, and for a picture, which is not read here.
+    fn backdrop_of(
+        &self,
+        graphic: &Graphic<'a>,
+        fill: Option<&ShapeFill>,
+        opacity: Option<f64>,
+    ) -> Result<Option<String>, String> {
+        let mean = |a: &str, b: &str| crate::odf_props::mix_colour(a, b, 0.5);
+        let color = match fill {
+            Some(ShapeFill::Solid { color }) => color.clone(),
+            Some(ShapeFill::Gradient { .. }) => {
+                let name = graphic.get(NS_DRAW, "fill-gradient-name");
+                let node = match name {
+                    Some(name) => self.definition("gradient", name)?,
+                    None => None,
+                };
+                let (start, end) = gradient_ends(node);
+                mean(&start, &end)
+            }
+            Some(ShapeFill::Pattern { fg, bg, .. }) => mean(fg, bg),
+            Some(ShapeFill::Image { .. }) | None => return Ok(None),
+        };
+        Ok(Some(match opacity {
+            Some(share) => crate::odf_props::mix_colour("ffffff", &color, share.max(0.0)),
+            None => color,
+        }))
+    }
+
     /// A drawing shape (§10.3, §10.6) as a DOCX shape with its geometry,
     /// fill, line and text.
     fn shape(
@@ -1388,10 +1423,7 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
-        shape.fill_opacity = graphic
-            .get(NS_DRAW, "opacity")
-            .and_then(|v| percent(v).ok())
-            .filter(|v| *v < 1.0);
+        shape.fill_opacity = opacity(&graphic);
         self.line(&graphic, &mut shape)?;
         // Text in the shape (§10.6.1: paragraphs and lists).
         if node
@@ -1414,7 +1446,11 @@ impl<'a> Reader<'a> {
             let inner = (width - insets[0] - insets[2]).max(1.0);
             // The paragraphs of a drawing shape continue their property
             // search in the shape's graphic style (§16.2).
-            let content = self.contained_story_in(node, inner, graphic.chain.clone(), false)?;
+            let ground = self.backdrop_of(&graphic, shape.fill.as_ref(), shape.fill_opacity)?;
+            let saved = std::mem::replace(&mut self.backdrop, ground);
+            let content = self.contained_story_in(node, inner, graphic.chain.clone(), false);
+            self.backdrop = saved;
+            let content = content?;
             shape.text_box_content = content.into_iter().map(TextBoxBlockWire::Body).collect();
             shape.text_inset_l = insets[0];
             shape.text_inset_t = insets[1];
@@ -1674,6 +1710,9 @@ impl<'a> Reader<'a> {
             }
         };
         let inline = outermost && anchor.kind == "as-char";
+        // Text that wraps the contour of a group runs between its members.
+        let boxed =
+            outermost && !inline && anchor.graphic.get(NS_STYLE, "wrap-contour") != Some("true");
         let saved = self.group_anchor.replace(anchor);
         self.group_depth += 1;
         let runs = self.group_members(node);
@@ -1682,6 +1721,9 @@ impl<'a> Reader<'a> {
         let mut runs = runs?;
         if inline {
             return self.inline_group(runs);
+        }
+        if boxed {
+            wrap_as_one(&mut runs);
         }
         // Later members paint over earlier ones, and all share the group's
         // place in the stack: the last member stands here, and the ones
@@ -1788,6 +1830,142 @@ impl<'a> Reader<'a> {
             runs.extend(run);
         }
         Ok(runs)
+    }
+}
+
+/// The share of its fill a drawing shows (§20.152 draw:opacity), where not
+/// all of it.
+fn opacity(graphic: &Graphic<'_>) -> Option<f64> {
+    graphic
+        .get(NS_DRAW, "opacity")
+        .and_then(|v| percent(v).ok())
+        .filter(|v| *v < 1.0)
+}
+
+/// The two colours of a gradient (`draw:start-color` and `draw:end-color`).
+fn gradient_ends(node: Option<roxmltree::Node<'_, '_>>) -> (String, String) {
+    let color = |name: &str, default: &str| {
+        node.and_then(|n| n.attribute((NS_DRAW, name)))
+            .and_then(|v| hex_color(v).ok())
+            .unwrap_or_else(|| default.to_string())
+    };
+    (color("start-color", "000000"), color("end-color", "ffffff"))
+}
+
+/// Text wraps an anchored group as one object: around the box of all its
+/// members, not between them. One member's distances cover that box, and
+/// the others leave the text alone.
+fn wrap_as_one(runs: &mut [DocRun]) {
+    // The place of each member that text wraps, and whether it is turned.
+    let place = |run: &DocRun| {
+        let (x, y, width, height, rotation, wrap) = match run {
+            DocRun::Shape(s) => (
+                s.anchor_x_pt,
+                s.anchor_y_pt,
+                s.width_pt,
+                s.height_pt,
+                s.rotation,
+                &s.wrap_mode,
+            ),
+            DocRun::Image(i) => (
+                i.anchor_x_pt,
+                i.anchor_y_pt,
+                i.width_pt,
+                i.height_pt,
+                i.rotation,
+                &i.wrap_mode,
+            ),
+            _ => return None,
+        };
+        (wrap.as_deref() != Some("none")).then_some(([x, y, x + width, y + height], rotation))
+    };
+    let mut members = 0;
+    let mut around: Option<[f64; 4]> = None;
+    let mut carrier: Option<(usize, bool, [f64; 4])> = None;
+    for (index, run) in runs.iter().enumerate() {
+        let Some((at, rotation)) = place(run) else {
+            continue;
+        };
+        members += 1;
+        // The box of the turned member.
+        let (sin, cos) = rotation.to_radians().sin_cos();
+        let (width, height) = (at[2] - at[0], at[3] - at[1]);
+        let dx = (width * cos.abs() + height * sin.abs() - width) / 2.0;
+        let dy = (width * sin.abs() + height * cos.abs() - height) / 2.0;
+        let turned = [at[0] - dx, at[1] - dy, at[2] + dx, at[3] + dy];
+        around = Some(around.map_or(turned, |a| {
+            [
+                a[0].min(turned[0]),
+                a[1].min(turned[1]),
+                a[2].max(turned[2]),
+                a[3].max(turned[3]),
+            ]
+        }));
+        // An upright member's own box lies within the group's.
+        let upright = rotation == 0.0;
+        if carrier.is_none_or(|(_, found, _)| upright && !found) {
+            carrier = Some((index, upright, at));
+        }
+    }
+    let (Some(around), Some((carrier, _, at))) = (around, carrier) else {
+        return;
+    };
+    if members < 2 {
+        return;
+    }
+    // Top, right, bottom and left, as the distances are kept.
+    let more = [
+        at[1] - around[1],
+        around[2] - at[2],
+        around[3] - at[3],
+        at[0] - around[0],
+    ]
+    .map(|more| more.max(0.0));
+    for (index, run) in runs.iter_mut().enumerate() {
+        let (mode, distances, acquisition) = match run {
+            DocRun::Shape(s) => (
+                &mut s.wrap_mode,
+                [
+                    &mut s.dist_top,
+                    &mut s.dist_right,
+                    &mut s.dist_bottom,
+                    &mut s.dist_left,
+                ],
+                &mut s.anchor_acquisition,
+            ),
+            DocRun::Image(i) => (
+                &mut i.wrap_mode,
+                [
+                    &mut i.dist_top,
+                    &mut i.dist_right,
+                    &mut i.dist_bottom,
+                    &mut i.dist_left,
+                ],
+                &mut i.anchor_acquisition,
+            ),
+            _ => continue,
+        };
+        let wrap = acquisition.as_mut().map(|a| &mut a.wrap);
+        if index != carrier {
+            *mode = Some("none".into());
+            if let Some(wrap) = wrap {
+                wrap.kind = AnchorWrapKindWire::None;
+                wrap.authored_kinds = vec!["wrapNone".into()];
+                wrap.polygon = None;
+            }
+            continue;
+        }
+        let mut sums = [0.0; 4];
+        for ((sum, distance), more) in sums.iter_mut().zip(distances).zip(more) {
+            *distance += more;
+            *sum = *distance;
+        }
+        if let Some(wrap) = wrap {
+            wrap.distances.top_pt = Some(sums[0]);
+            wrap.distances.right_pt = Some(sums[1]);
+            wrap.distances.bottom_pt = Some(sums[2]);
+            wrap.distances.left_pt = Some(sums[3]);
+        }
     }
 }
 
@@ -1960,13 +2138,7 @@ fn transform_rotation(
 
 /// A gradient definition (§16.40) as a DOCX gradient fill.
 fn gradient(node: roxmltree::Node<'_, '_>) -> ShapeFill {
-    let color = |name: &str, default: &str| {
-        node.attribute((NS_DRAW, name))
-            .and_then(|v| hex_color(v).ok())
-            .unwrap_or_else(|| default.to_string())
-    };
-    let start = color("start-color", "000000");
-    let end = color("end-color", "ffffff");
+    let (start, end) = gradient_ends(Some(node));
     // §19.218 draw:angle: tenths of a degree without a unit, counter-
     // clockwise; 0 runs top to bottom.
     let angle = node
