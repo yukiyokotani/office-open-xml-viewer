@@ -12,7 +12,7 @@ export function traceOutsetOutline(
   // The joins of flattened arcs leave edges of rounding size, whose direction
   // says nothing.
   const least = Math.hypot(box.w, box.h) * 1e-6;
-  const polygons = flattenFillOutline(outline, ctx, box)
+  const polygons = flattenFillOutline(outline, ctx, box, 4)
     .map((polygon) => polygon.filter(([x, y], i) => {
       const [nextX, nextY] = polygon[(i + 1) % polygon.length];
       return Math.hypot(nextX - x, nextY - y) > least;

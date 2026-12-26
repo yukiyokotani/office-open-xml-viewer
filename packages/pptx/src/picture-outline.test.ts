@@ -1,12 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderSlide } from './renderer.js';
 import type { PictureElement, Slide } from './types.js';
 
-// The outline of a flat picture lies outside it; one with a bevel or a camera
-// straddles its edge. PowerPoint ignores a:ln@algn on both.
+// The outline of a picture lies outside it; one with a bevel straddles its edge. PowerPoint ignores a:ln@algn on both.
 
 const PX = 9525;
-interface Op { op: 'image' | 'stroke' | 'clip'; path: string; width: number; dash: number[] }
+interface Op { op: 'image' | 'stroke' | 'clip' | 'fill'; path: string; width: number; dash: number[] }
+
+// The context of the last paint; the soft edge's own canvas records there too.
+let shared: unknown;
+afterEach(() => vi.unstubAllGlobals());
 
 async function paint(extra: Partial<PictureElement>): Promise<Op[]> {
   const ops: Op[] = [];
@@ -28,12 +31,14 @@ async function paint(extra: Partial<PictureElement>): Promise<Op[]> {
     restore: () => { const top = stack.pop(); if (top) [base.lineWidth, dash] = top; },
     drawImage: () => { ops.push({ op: 'image', path: '', width: 0, dash: [] }); },
     clip: () => { ops.push({ op: 'clip', path, width: 0, dash: [] }); },
+    fill: () => { ops.push({ op: 'fill', path, width: 0, dash: [] }); },
     stroke: () => { ops.push({ op: 'stroke', path, width: base.lineWidth as number, dash }); },
   };
   const context = new Proxy(base, {
     get: (target, key) => (key in target ? target[key as string] : () => undefined),
     set: (target, key, value) => { target[key as string] = value; return true; },
   });
+  shared = context;
   const picture = {
     type: 'picture', x: 50 * PX, y: 60 * PX, width: 200 * PX, height: 100 * PX,
     rotation: 0, flipH: false, flipV: false, imagePath: 'ppt/media/a.png', mimeType: 'image/png',
@@ -91,6 +96,20 @@ describe('picture outline', () => {
       expect(points.some((p) => Math.hypot(p[0] - x, p[1] - y) < 0.01), `${x} ${y}`).toBe(true);
     }
     expect(points).toHaveLength(3);
+  });
+
+  it('fades with the picture under one soft edge', async () => {
+    const aux = vi.fn();
+    vi.stubGlobal('OffscreenCanvas', class { width = 400; height = 400; getContext = () => (aux(), shared); });
+    const ops = await paint({ softEdge: { radius: 20 * PX } });
+    // The mask reaches the outer edge of the outline, 20 px out.
+    expect(aux).toHaveBeenCalled();
+    expect(ops.find((op) => op.op === 'fill')?.path).toBe('30 40;270 40;270 180;30 180;z');
+  });
+
+  it('lies outside a picture under a camera without a bevel', async () => {
+    const ops = await paint({ scene3d: { camera: { prst: 'orthographicFront' } } } as never);
+    expect(ops[0]).toMatchObject({ op: 'stroke', path: '40.5 50.5;259.5 50.5;259.5 169.5;40.5 169.5;z' });
   });
 
   it.each([

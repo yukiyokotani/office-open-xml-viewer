@@ -46,10 +46,11 @@ function invert(m: Matrix): Matrix | null {
 }
 
 /** Flatten the fill outline into closed polygons (fill subpaths are closed
- * implicitly). The recorder tracks the outline's own transforms and never
- * forwards drawing or state calls to the caller's context. */
+ * implicitly), with `detail` times the usual points on its curves. The recorder
+ * tracks the outline's own transforms and never forwards drawing or state calls
+ * to the caller's context. */
 export function flattenFillOutline(
-  outline: FillOutline, ctx: CanvasRenderingContext2D, box: ShadeBox,
+  outline: FillOutline, ctx: CanvasRenderingContext2D, box: ShadeBox, detail = 1,
 ): Point[][] {
   const polygons: Point[][] = [];
   let current: Point[] = [];
@@ -96,7 +97,7 @@ export function flattenFillOutline(
     else if (ccw && -sweep >= full) sweep = -full;
     else if (!ccw) { sweep %= full; if (sweep < 0) sweep += full; }
     else { sweep %= full; if (sweep > 0) sweep -= full; }
-    const steps = Math.max(1, Math.ceil(Math.abs(sweep) / ARC_STEP));
+    const steps = Math.max(1, Math.ceil(Math.abs(sweep) * detail / ARC_STEP));
     const cos = Math.cos(rotation); const sin = Math.sin(rotation);
     for (let i = 0; i <= steps; i++) {
       const angle = start + sweep * i / steps;
@@ -107,8 +108,9 @@ export function flattenFillOutline(
   const curve = (order: 2 | 3, c: number[]) => {
     const p0 = lastRaw() ?? [c[0], c[1]];
     if (current.length === 0) point(c[0], c[1]);
-    for (let i = 1; i <= BEZIER_SEGMENTS; i++) {
-      const t = i / BEZIER_SEGMENTS; const u = 1 - t;
+    const segments = BEZIER_SEGMENTS * detail;
+    for (let i = 1; i <= segments; i++) {
+      const t = i / segments; const u = 1 - t;
       if (order === 2) {
         point(u * u * p0[0] + 2 * u * t * c[0] + t * t * c[2],
           u * u * p0[1] + 2 * u * t * c[1] + t * t * c[3]);
