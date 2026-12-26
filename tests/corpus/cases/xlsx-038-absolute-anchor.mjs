@@ -59,6 +59,9 @@ export default {
       gridLines: true,
     });
     ['shape', 'group', 'picture'].forEach((name, i) => s.set(`E${TOPS[i]}`, `${name}: row ${TOPS[i]}`, { font: 'captionBold' }));
+    // Excel fits a row with text and no stated height to that text; the tops of
+    // the rows are the subject here, so every such row states the grid height.
+    for (const row of [2, 4, ...TOPS]) s.height(row, ROW_PT);
     s.after('<drawing r:id="rId1"/>');
     s.attach({
       parts: {
