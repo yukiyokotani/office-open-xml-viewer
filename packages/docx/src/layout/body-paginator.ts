@@ -6623,6 +6623,23 @@ function* paginateBodyPassSteps(
           );
           continue;
         }
+        // A table placed from the margin or the page keeps its place in every
+        // column: its next part goes to the next page, not over the last one.
+        const placed = cursor && !cannotMove && acquired.placement?.coordinateSpace === 'logical-body'
+          && activeRegion(state).writingMode === 'horizontal-tb' ? acquired.placement : undefined;
+        if (placed && state.pages.at(-1)!.accumulator.paint.some(({ node }) => {
+          if (node.kind !== 'table' || node.ordinaryFlow !== false || node.flowDomainId === location.flowDomainId
+            || sourceKey(node.source) !== sourceKey(block.source)) return false;
+          const { xPt, yPt, widthPt, heightPt } = node.flowBounds;
+          return placed.xPt < xPt + widthPt - FLOAT_OVERLAP_EPS
+            && placed.xPt + acquired.layout.flowBounds.widthPt > xPt + FLOAT_OVERLAP_EPS
+            && placed.yPt < yPt + heightPt - FLOAT_OVERLAP_EPS
+            && placed.yPt + acquired.layout.advancePt > yPt + FLOAT_OVERLAP_EPS;
+        })) {
+          cursor = enteringFreshRegion(cursor);
+          yield* commitTransition(advanceToPage(state.flow, state.flow.section, 'overflow'), entryIndex);
+          continue;
+        }
         state = acceptPageNode(
           state,
           acquired.layout,

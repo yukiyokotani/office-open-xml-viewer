@@ -742,8 +742,8 @@ describe('canonical layout — floating-table page-fit / row-split (§17.4.57, W
       measureContext: makeCtx(), allowFootnoteContinuation: true,
     }), { currentDateMs: 0 });
     const tables = pages.map((page) => page.layers.body.filter(isFloatTable).length);
-    // Cut once more, between the first two columns of its page.
-    expect(tables).toEqual([0, 2]);
+    // Cut once more: its place on the page is that of the part before.
+    expect(tables).toEqual([0, 1, 1]);
     expect(pages.flatMap((page) => page.layers.notes).filter((node) => node.kind === 'note')
       .map((node) => node.source.storyInstance)).toEqual(['2', '3']);
   });
