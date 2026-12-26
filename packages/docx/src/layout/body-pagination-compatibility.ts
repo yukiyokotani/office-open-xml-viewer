@@ -812,7 +812,7 @@ export const WORD_STYLEREF_RESULT = defineCompatibilityRule({
   id: 'word-styleref-result',
   evidence: {
     kind: 'office-observation',
-    syntheticFixtureId: 'docx-180-page-and-style-references',
+    syntheticFixtureId: 'docx-184-page-and-style-references',
     application: 'Microsoft Word for Microsoft 365',
     version: '16.0',
     platform: 'Windows 11',

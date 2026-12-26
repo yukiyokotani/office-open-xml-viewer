@@ -29,7 +29,7 @@ const HEADER = XML_DECL + `<w:hdr ${W}>` + p(
 ) + '</w:hdr>';
 
 export default {
-  id: 'docx-180',
+  id: 'docx-184',
   slug: 'page-and-style-references',
   format: 'docx',
   title: 'Page and style references',
@@ -43,7 +43,7 @@ export default {
   ],
   parts: () => docxPackage([
     ...header({
-      id: 'docx-180',
+      id: 'docx-184',
       title: 'Page and style references',
       verify: [
         'Verify: no field reads "stored". The list gives 2, 2, v,',
