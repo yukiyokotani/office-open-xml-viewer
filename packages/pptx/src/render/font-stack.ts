@@ -423,7 +423,9 @@ export function lineMetricFor(
   within?: TextInRun,
 ): PowerPointFaceMetrics | undefined {
   if (!ctx) return undefined;
-  const farEast = farEastFaceClass({ charset: parseFontDataByte(fontData?.charset) });
+  const charset = parseFontDataByte(fontData?.charset);
+  // Theme fonts carry no charset; a face that paints CJK text has the class.
+  const farEast = farEastFaceClass({ charset }) || (charset == null && containsCjkScript(text));
   const font = paintFont ?? buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, text, fontData);
   const [render, kept] = [renderLineFaces(rc), keptLineFaces(rc)];
   const owner = owningFace(ctx, render, kept, font, text || ' ', within);

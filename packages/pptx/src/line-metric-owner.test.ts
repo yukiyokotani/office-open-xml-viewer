@@ -141,6 +141,13 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(metric?.glyph).toEqual({ ascent: 1, descent: 0.25 });
     expect(metric?.excel?.ascent).toBeCloseTo(1 + 0.1875, 6);
     expect(metric?.excel?.descent).toBeCloseTo(0.25 + 0.1875, 6);
+    // Without a record, as from a theme font, the CJK text it paints gives the
+    // class; its Latin text does not, nor does a record of another class.
+    const excel = (text: string, charset?: string) =>
+      metricOf(ctx, paragraph(text, 'Embedded Face', charset), rc, text)?.excel;
+    expect(excel('一')).toEqual(metric?.excel);
+    expect(excel('Ab')).toEqual({ ascent: 1, descent: 0.25 });
+    expect(excel('一', '0')).toEqual({ ascent: 1, descent: 0.25 });
   });
 
   it('keeps answers per render, so another canvas or replaced faces are measured afresh', () => {

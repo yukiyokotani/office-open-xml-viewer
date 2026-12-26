@@ -4150,8 +4150,18 @@ fn parse_smartart_drawing(
         }
     }
 
-    // Translate all emitted elements by the graphicFrame's position.
     for el in &mut out[start..] {
+        // Without compatLnSpc, PowerPoint gives a line of SmartArt text the
+        // natural height of its font (the schema default, false), and the text
+        // of any other shape 1.2 times the size. In its PDFs a line of Calibri
+        // is 1.22 times the size at 11 to 36 pt, and lines of Aptos Display and
+        // MS Gothic of one size differ.
+        if let SlideElement::Shape(shape) = el {
+            if let Some(body) = &mut shape.text_body {
+                body.compat_ln_spc.get_or_insert(false);
+            }
+        }
+        // Translate all emitted elements by the graphicFrame's position.
         offset_slide_element(el, gf_xfrm.x, gf_xfrm.y);
     }
 }
@@ -7352,6 +7362,20 @@ mod smartart_hidden_tests {
         let out = run(&dsp_sp("Visible", ""));
         assert_eq!(out.len(), 1);
         assert!(matches!(out[0], SlideElement::Shape(_)));
+    }
+
+    #[test]
+    fn smartart_text_takes_the_natural_line_unless_the_file_says_otherwise() {
+        let compat = |xml: &str| match &run(xml)[0] {
+            SlideElement::Shape(shape) => shape.text_body.as_ref().unwrap().compat_ln_spc,
+            other => panic!("not a shape: {other:?}"),
+        };
+        let shape = dsp_sp("A", "");
+        assert_eq!(compat(&shape), Some(false));
+        assert_eq!(
+            compat(&shape.replace("<a:bodyPr/>", r#"<a:bodyPr compatLnSpc="1"/>"#)),
+            Some(true)
+        );
     }
 
     #[test]
