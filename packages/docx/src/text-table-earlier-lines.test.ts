@@ -116,7 +116,7 @@ describe('a text-anchored table over the lines before it', () => {
   it('does so in every compatibility mode', () => {
     for (const mode of [12, 14]) expect(over(-30, {}, 10, mode)).toEqual(over(-30));
     // The space before is taken again in the measured modes only.
-    expect([over(-10, {}, 10, 14).C, over(-10, {}, 10, 12).C]).toEqual([[1, 190], [1, 180]]);
+    expect([14, 11, 12].map((mode) => over(-10, {}, 10, mode).C)).toEqual([[1, 190], [1, 190], [1, 180]]);
   });
 
   describe('in a section of two columns', () => {

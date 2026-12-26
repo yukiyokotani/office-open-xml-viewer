@@ -58,7 +58,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageAnchoredTableCut: s.__plainTableRowPagination === true,
     neverTableSearch: s.__plainTableRowPagination === true ? 'below' : mode === 15 ? 'text-area' : mode === 12 || mode === 14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
-    spaceBeforeFollowsFloatPush: mode === 14 || mode === 15,
+    spaceBeforeFollowsFloatPush: mode === 11 || mode === 14 || mode === 15,
     gridLineWrapBandExcludesTrailingLeading: mode === 15,
     lineEndJustificationBeforeMode15: mode !== 15,
     justifiesWordSpacesOnly: false,
