@@ -2681,7 +2681,7 @@ fn automatic_text_contrasts_with_the_fill_of_its_shape() {
         for wrap in [&shape as &dyn Fn(&str, &str) -> String, &frame] {
             let body = format!("<text:p>{}</text:p>", wrap("S", "<text:p>a</text:p>"));
             let paragraph = content(&first(&read(&fill, &body)));
-            assert_eq!(colors(&paragraph), [expected.clone()], "{fill}");
+            assert_eq!(colors(&paragraph), std::slice::from_ref(expected), "{fill}");
             assert_eq!(paragraph.shading, None);
         }
     }
