@@ -1800,6 +1800,13 @@ pub(crate) fn project_bounded(
             show_negative_bubbles: None,
         }]);
     }
+    if let Some((gap, overlap)) = raw.groups.iter().find_map(|group| match group.kind {
+        GroupKind::Bar { gap, overlap, .. } => Some((gap, overlap)),
+        _ => None,
+    }) {
+        model.bar_gap_width = Some(gap.into());
+        model.bar_overlap = Some(overlap.into());
+    }
     if let Some(legend) = raw.groups.iter().find_map(|g| g.legend) {
         model.show_legend = true;
         model.legend_pos = Some(
