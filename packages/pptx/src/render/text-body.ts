@@ -1620,11 +1620,16 @@ export function renderTextBody(
       ? (baseRtl ? line.segments : [...line.segments].reverse()).find((seg) => seg.math || seg.text.trim())?.letterSpacingPx ?? 0 : 0;
     // An rtl line that is not stretched stays at its leading, right edge.
     const alignedRight = alignment === 'r' || (baseRtl && alignment !== 'l' && alignment !== 'ctr');
+    // In a body that wraps, a right-aligned line wider than its region starts at
+    // the region's left edge, with or without letter spacing or a list marker; a
+    // centred one, or any line of a body that does not wrap, goes past it
+    // (PowerPoint's PDF).
+    const mayPassLeft = !alignedRight || baseRtl || sourceLineEnds || body.wrap === 'none';
     // Tab stops are absolute from the leading text-inset edge; paragraph
     // alignment must not add a second offset (#913/#916).
     const contentX = hasTab
       ? baseRtl ? regionLeft + regionWidth - lineWidth : regionLeft
-      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth + endSpacing, false, true);
+      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth + endSpacing, false, mayPassLeft);
     let penX = baseRtl ? contentX - hangingSpace : contentX;
     // The marker keeps its distance to the text wherever the alignment puts it.
     const { markerPx, markerWidth } = entry;
