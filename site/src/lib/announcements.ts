@@ -144,7 +144,7 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         title: 'Slides and equations',
         modules: ['PPTX', 'DOCX', 'XLSX'],
         paragraphs: [
-          'On PowerPoint slides, text stands in the text area of its shape and follows the stored autofit sizes, tiled pictures repeat, two-colour gradients blend as in PowerPoint, and links take the colour of the theme. In all three formats, tall brackets, braces and bars of equations are drawn without gaps, and each part of an equation has its own size and colour.',
+          'On PowerPoint slides, text stands in the text area of its shape and follows the stored autofit sizes, tiled pictures repeat, two-colour gradients blend as in PowerPoint, and links take the colour of the theme. In all three formats, tall brackets, braces and bars of equations are drawn without gaps, and the parts of an equation can differ in size and colour.',
         ],
       },
       {

@@ -7,11 +7,10 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including 5dcfe90 (#3037). To extend the
-section, add the PRs of `git log --first-parent 5dcfe90..main`; #3038 and
-#3039 (batch #3040) already have entries. The times and memory under
-Performance were measured at d928c2f3e (#3004) against v0.91.2.
-The sizes under "Download size" must be checked again at the final commit.
+<!-- DRAFT. Covers main up to and including 0aa950a (#3048). To extend the
+section, add the PRs of `git log --first-parent 0aa950a..main`. The times
+and memory under Performance were measured at d928c2f3e (#3004) against
+v0.91.2. The sizes under "Download size" must be checked again at the final commit.
 Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
@@ -329,7 +328,13 @@ change; read the next section before upgrading.
   Justified lines widen their spaces before other gaps (#2836, #2874, #2913,
   #2940). Closing marks can hang past the line end (#2791, #2814, #2832), also
   the full stop or comma of a word with an accented letter or a curly
-  apostrophe, which used to move to the next line (#3039). Lines end inside
+  apostrophe, which used to move to the next line (#3039). In documents whose
+  default East Asian font is an East Asian one, the full stop or comma of a
+  Latin word also hangs where compressed punctuation or, in a justified line of
+  compatibility mode 15, narrowed spaces make the room, and the spaces of Latin
+  lines give way on a `linesAndChars` grid too. In lines that mix East Asian
+  and Latin text, compressed marks and the spaces on such a grid make room in
+  every document below compatibility mode 15 (#3047). Lines end inside
   symbols of an East Asian font (#2812). The full stop, comma and middle dot of
   Korean text keep their width in justified lines (#2943). In a justified line
   with a tab, spaces before the last tab are no longer narrowed to fit another
@@ -458,7 +463,10 @@ change; read the next section before upgrading.
   and a later one waits until the one before it ends. Long footnotes with a
   page number field no longer keep a document from opening. Pages with long
   footnotes that hold pictures or equations no longer exceed the work limit,
-  which kept some documents from opening (#3032).
+  which kept some documents from opening (#3032). A footnote or endnote
+  separator is used only when `settings.xml` lists it, as in Word; otherwise
+  one single-spaced line of the Normal font holds the default separator
+  (#3043).
 - **Vertical sections:** upright tables no longer push the following text away,
   and footnotes and endnotes are placed around them (#2361, #2409, #2465,
   #2510, #2515). List labels are drawn like the text of their line: East Asian
@@ -582,17 +590,20 @@ change; read the next section before upgrading.
   its stroke, and arrowheads continue the gradient. A saturation offset
   (`a:satOff`) can go past full saturation, as in Office (#3027).
 - **Equations in Word, PowerPoint and Excel:** tall brackets, braces, long bars
-  and arrows are drawn without gaps or excess length. Each part takes its own
-  size and colour; the whole equation used to have one size and the colour of
-  its first coloured part. Skewed and linear fractions, separators, accents,
-  limits, matrices and equation arrays follow the properties in the file and
-  the spacing of the math font, and text inside an equation keeps its spaces
-  and hyphens (#3008). Fractions and sums keep their full size in the cells of
-  a display equation and are smaller in running text, where the limits of
-  integrals stand beside the sign. Normal text in an equation can be bold or
-  italic. The overline of an accent stands at the height of the math font's
-  own; it was too high. Thin lines of small equations, such as fraction bars
-  and overlines, no longer vanish on screens with a pixel ratio of 1 (#3030).
+  and arrows are drawn without gaps or excess length. The parts of an equation
+  can differ in size and colour; the whole equation used to have one size and
+  the colour of its first coloured part. Skewed and linear fractions,
+  separators, accents, limits, matrices and equation arrays follow the
+  properties in the file and the spacing of the math font, and text inside an
+  equation keeps its spaces and hyphens (#3008). Fractions and sums keep their
+  full size in the cells of a display equation and are smaller in running text,
+  where the limits of integrals stand beside the sign. Normal text in an
+  equation can be bold or italic. The overline of an accent stands at the
+  height of the math font's own; it was too high. Thin lines of small
+  equations, such as fraction bars and overlines, no longer vanish on screens
+  with a pixel ratio of 1 (#3030). The numerator and denominator of a fraction
+  in a line of text stand as far apart as the math font says; they were too
+  close together (#3044).
 - **Word equations:** an equation alone in its paragraph is a centred display
   equation, also when the file does not mark it as one. Equations behind a
   centred, right or decimal tab, as in numbered equations, are drawn; they used
@@ -600,7 +611,9 @@ change; read the next section before upgrading.
   of an equation take effect only where the equation does not fit in its line,
   and a display equation wider than its line starts at the left edge. A lone
   equation whose paragraph is joined with another one in the final view no
-  longer fails (#3030).
+  longer fails (#3030). A fraction, root or other part for which the file
+  states no properties takes the size of the text before it in the equation
+  (#3044).
 - **PowerPoint equations:** rendering one slide with different `math` options
   no longer mixes their results (#2882). A display equation is no longer
   followed by an empty line, also in Excel shapes, and a tall equation no
@@ -608,15 +621,23 @@ change; read the next section before upgrading.
   (#3008). An equation is a display equation only when it stands alone on its
   line, also when the file does not mark it as one; beside text it stays in the
   line of the text. Display equations follow their own alignment and are
-  centred without one, whatever the alignment of the paragraph. Several
+  centred without one, whatever the alignment of the paragraph. An
+  equation beside a list marker is aligned like text (#3042). Several
   equations in one `m:oMathPara` start at the same place unless `m:jc` says
   otherwise, and the Markdown export puts them on separate lines. A line with
   an equation larger than its text takes the height of text of that size, and
   table rows grow for their equations, which used to run into the next row
   (#3038). The text of a box that contains an equation keeps the line heights
-  of PowerPoint; one equation used to change the lines of the whole box. In
-  Excel, fractions, roots and other parts take the size and colour that the
-  file gives them (#3030).
+  of PowerPoint; one equation used to change the lines of the whole box
+  (#3030). The letter spacing of a text before an equation stands between the
+  two (#3042).
+- **Equations in Excel shapes:** a display equation follows the line before it
+  without an empty line, and its line has Excel's height. As in PowerPoint, an
+  equation is a display equation only when it stands alone on its line, and the
+  model has `display: true` only for such equations. An equation without a size
+  has the default size, not that of the text before it (#3046). In Excel and
+  PowerPoint, fraction bars, roots and brackets keep the colours of the file
+  and share one size, the first that the equation states (#3030, #3044).
 - **Combining characters:** in PowerPoint and Excel shapes, a combining mark or
   emoji sequence split over several runs is no longer broken apart (#2534,
   #2598).
