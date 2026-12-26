@@ -4,7 +4,7 @@ import { MAX_CANVAS_AREA } from '../canvas/clamp.js';
 import { hexToRgba, withInheritedPatternScope } from '../shape/paint.js';
 import {
   createRasterCoveragePaint,
-  paintBodyWithInnerShadow,
+  innerShadowPainter,
   rasterEffectCoverageBounds,
   applyOuterShadow,
   shadowBlurDeviation,
@@ -190,9 +190,9 @@ export function chartEffectRasterWorkUpperBound(
   return reflectionCost
     + (effects.shadow ? rasterCost(bbox, outerReach, 1) : 0)
     + (effects.softEdge ? rasterCost(bbox, softReach, 3) : 0)
-    // The reflection shades a body of its own. The third surface holds outlines
-    // that a later fill covers.
-    + (effects.innerShadow ? (rasterCost(bbox, innerReach, 2) + rasterCost(bbox, 0, 1)) * (effects.reflection ? 2 : 1) : 0)
+    + (effects.innerShadow ? rasterCost(bbox, innerReach, 2) : 0)
+    // Outlines that a later fill covers, in the reflection and in the body.
+    + (effects.innerShadow ? rasterCost(bbox, 0, effects.reflection ? 2 : 1) : 0)
     // A geometric mask for each of the two, plus its transient readback buffer.
     // Charge the complete effect-source domain (already padded by the consumer),
     // not just the mark's geometry; outlines and joins may extend past that box.
@@ -324,8 +324,8 @@ export function paintChartStyleEffects(
     ? createRasterCoveragePaint(paintMark, coverageBounds, true) : null;
   const { innerShadow } = effects;
   const devicePaint: PaintShape = fillCoverage && innerShadow
-    ? target => paintBodyWithInnerShadow(
-        target, paintMark, fillCoverage, transformedBBox, innerShadow, effectScale, deviceW, deviceH,
+    ? innerShadowPainter(
+        paintMark, fillCoverage, transformedBBox, innerShadow, effectScale, deviceW, deviceH,
       )
     : paintMark;
 

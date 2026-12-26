@@ -5,7 +5,7 @@
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import type { ShapeElement, Shadow } from '../types';
 import {
-  withInheritedPatternScope, applyOuterShadow, applyGlow, paintBodyWithInnerShadow, createRasterCoveragePaint,
+  withInheritedPatternScope, applyOuterShadow, applyGlow, innerShadowPainter, createRasterCoveragePaint,
   rasterEffectCoverageBounds, applySoftEdge, applyReflection, computeScene3dQuad,
   expandProjectedQuad, projectQuadPoint, createAuxCanvas, clampCanvasSize, type CameraInput,
 } from '@silurus/ooxml-core';
@@ -245,9 +245,9 @@ export function paintWithRasterEffects(
     : coverageBounds ? createRasterCoveragePaint(mask as never, coverageBounds, true) : mask as never;
   // The outer shadow and the glow read no more than the outline of the body.
   const body = innerShadow && fillMask
-    ? (target: CanvasRenderingContext2D) => paintBodyWithInnerShadow(
-        target as never, plainBody as never, fillMask, bbox, innerShadow, effectScale, deviceW, deviceH,
-      )
+    ? innerShadowPainter(
+        plainBody as never, fillMask, bbox, innerShadow, effectScale, deviceW, deviceH,
+      ) as EffectPaint
     : plainBody;
   let nativeShadowFallback = false;
   if (effects.shadow && haveAux) {

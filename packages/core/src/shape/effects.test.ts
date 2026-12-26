@@ -7,7 +7,7 @@ import {
   applyReflection,
   createAuxCanvas,
   createRasterCoveragePaint,
-  paintBodyWithInnerShadow,
+  innerShadowPainter,
   rasterEffectCoverageBounds,
 } from './effects';
 import { createAuxCanvasForContext } from '../canvas/aux-canvas';
@@ -391,10 +391,10 @@ describe('blur on a context without filter (WebKit)', () => {
   ])('paints %s no more often than it needs', (_name, calls, paints, surfaces) => {
     const live = Object.assign(new NoFilterCtx(), { fill() {}, stroke() {}, rect() {}, clip() {}, beginPath() {} });
     let count = 0;
-    paintBodyWithInnerShadow(live as never, (target) => {
+    innerShadowPainter((target) => {
       count++;
       for (const call of calls) (target as never as Record<string, (...args: unknown[]) => void>)[call]?.({}, 0, 0);
-    }, () => {}, BBOX, shadow, SCALE, DEVICE_W, DEVICE_H);
+    }, () => {}, BBOX, shadow, SCALE, DEVICE_W, DEVICE_H)(live as never);
     expect(count).toBe(paints);
     expect(canvases).toHaveLength(surfaces);
   });

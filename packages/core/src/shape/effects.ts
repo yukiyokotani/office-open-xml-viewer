@@ -579,6 +579,17 @@ export function applyInnerShadow(
   deviceW: number,
   deviceH: number,
 ): void {
+  const layer = innerShadowLayer(paintShape, bbox, shadow, scale, deviceW, deviceH);
+  if (!layer) return;
+  // 4. Composite over the live shape at the crop origin.
+  liveCtx.save();
+  liveCtx.drawImage(layer.canvas as CanvasImageSource, layer.x, layer.y);
+  liveCtx.restore();
+}
+
+function innerShadowLayer(
+  paintShape: PaintShape, bbox: EffectBBox, shadow: Shadow, scale: number, deviceW: number, deviceH: number,
+): { canvas: AuxCanvas; x: number; y: number } | null {
   const blur = emuToPx(shadow.blur, scale);
   const dist = emuToPx(shadow.dist, scale);
   const dirRad = (shadow.dir * Math.PI) / 180;
@@ -595,12 +606,12 @@ export function applyInnerShadow(
   const margin = innerShadowMargin(shadow, scale);
   const crop = computeCrop(bbox, margin, deviceW, deviceH);
   const aux = createAuxCanvas(crop.w, crop.h);
-  if (!aux) return;
+  if (!aux) return null;
   const cReal = get2d(aux);
-  if (!cReal) return;
+  if (!cReal) return null;
   const maskAux = createAuxCanvas(crop.w, crop.h);
   const mc = maskAux ? get2d(maskAux) : null;
-  if (!maskAux || !mc) return;
+  if (!maskAux || !mc) return null;
   // Paint geometry once. Callbacks own their fillStyle and absolute transform;
   // setting shadow color or translating before replaying them would be undone.
   // Apply color and offset/blur to the captured raster at identity instead.
@@ -621,11 +632,7 @@ export function applyInnerShadow(
   cReal.restore();
   cReal.globalCompositeOperation = 'destination-in';
   cReal.drawImage(maskAux as CanvasImageSource, 0, 0);
-
-  // 4. Composite over the live shape at the crop origin.
-  liveCtx.save();
-  liveCtx.drawImage(aux as CanvasImageSource, crop.x, crop.y);
-  liveCtx.restore();
+  return { canvas: aux, x: crop.x, y: crop.y };
 }
 
 const STROKE_CALLS = ['stroke', 'strokeRect', 'strokeText'] as const;
@@ -657,23 +664,37 @@ const same = (draw: Draw): Draw => draw;
 const nothing = (): Draw => () => {};
 
 /**
- * Paint a body that has an inner shadow. PowerPoint casts the shadow from the
+ * A painter of a body with its inner shadow. PowerPoint casts the shadow from the
  * fill alone and paints the outline over it, on slide shapes, pictures and
  * chart marks alike: the fill is equally dark at the same distance from the
  * geometry under outlines of 0, 1, 6 and 20 pt, and no outline is shaded.
  *
- * `paintBody` runs once for its fills and again for its strokes, if it has any
- * on `target`. A fill painted after a stroke covers it: such strokes go
+ * Each use runs `paintBody` once for its fills and again for its strokes, if it
+ * has any on the target. A fill painted after a stroke covers it: such strokes go
  * through a layer in which the later fills erase them. `fillMask` paints the
- * coverage of the fill.
+ * coverage of the fill; its shadow is built once.
  */
-export function paintBodyWithInnerShadow(
-  target: AuxContext,
+export function innerShadowPainter(
   paintBody: PaintShape,
   fillMask: PaintShape,
   bbox: EffectBBox,
   shadow: Shadow,
   scale: number,
+  deviceW: number,
+  deviceH: number,
+): PaintShape {
+  let shade: ReturnType<typeof innerShadowLayer> | undefined;
+  return (target) => {
+    if (shade === undefined) shade = innerShadowLayer(fillMask, bbox, shadow, scale, deviceW, deviceH);
+    paintShaded(target, paintBody, shade, computeCrop(bbox, 0, deviceW, deviceH), deviceW, deviceH);
+  };
+}
+
+function paintShaded(
+  target: AuxContext,
+  paintBody: PaintShape,
+  shade: ReturnType<typeof innerShadowLayer>,
+  crop: EffectCrop,
   deviceW: number,
   deviceH: number,
 ): void {
@@ -689,10 +710,9 @@ export function paintBodyWithInnerShadow(
     paint();
     target.restore();
   };
-  atDevice(() => applyInnerShadow(target, fillMask, bbox, shadow, scale, deviceW, deviceH));
+  if (shade) atDevice(() => target.drawImage(shade.canvas as CanvasImageSource, shade.x, shade.y));
   if (!stroked) return;
   const strokes = () => withDraws(target, same, nothing, paintBody);
-  const crop = computeCrop(bbox, 0, deviceW, deviceH);
   const layer = covered ? createAuxCanvas(crop.w, crop.h) : null;
   const layerCtx = layer && get2d(layer);
   if (!layer || !layerCtx) {
@@ -752,10 +772,11 @@ export function applySoftEdge(
     paintShape(liveCtx);
     return;
   }
-  paintShape(offsetPaintCtx(c, crop));
+  // The mask is read back, which waits for what is drawn before it: mask first.
   const outside = growCoverage(
     paintMask ?? paintShape, softEdgeSource(bbox, softEdge, scale, deviceW, deviceH), radius * 0.9, radius / 3, true,
   );
+  paintShape(offsetPaintCtx(c, crop));
   if (outside) {
     c.save();
     c.setTransform(1, 0, 0, 1, 0, 0);
