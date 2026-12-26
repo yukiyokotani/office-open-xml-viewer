@@ -460,11 +460,13 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
           .toEqual([5, 3]);
       });
 
-      it.each([14, 15])('leaves a positioned table and its notes as they are (mode %d)', (mode) => {
-        // Its rows take no room of the text: the start of the note would print over them.
+      it.each([14, 15])('keeps the lines of a positioned table like those of another table (mode %d)', (mode) => {
+        // Its rows add no flow advance, but the start of the note is laid out below them.
         const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
           horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
-        expect(kept(50, mode, [[1, [1]], [1, []], [1, []], [1, []]], [8], { tblpPr: at })).toEqual([[0, 0], [4, 8]]);
+        const rows: Parameters<typeof kept>[2] = [[1, [1]], [1, []], [1, []], [1, []]];
+        expect(kept(50, mode, rows, [8], { tblpPr: at })).toEqual([[1, 3], [3, 5]]);
+        expect(kept(50, mode, rows, [8])).toEqual([[1, 3], [3, 5]]);
       });
 
       it('does not cut the note of an earlier line', () => {

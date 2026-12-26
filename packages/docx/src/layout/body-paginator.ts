@@ -907,7 +907,11 @@ function acceptNode(
       : {}),
   }, true);
   const pages = [...state.pages];
-  pages[pages.length - 1] = Object.freeze({ ...page, accumulator });
+  pages[pages.length - 1] = Object.freeze({ ...page, accumulator,
+    ...(retained.kind === 'table' && placement?.coordinateSpace === 'logical-body' && placement.sectionFlowOwnership === 'host-flow'
+      ? { positionedTableEnds: Object.freeze([...page.positionedTableEnds ?? [],
+        Object.freeze({ flowDomainId, endPt: placement.yPt + retained.advancePt })]) } : {}),
+  });
   return Object.freeze({
     ...state,
     flow: transition.state,
@@ -2683,7 +2687,10 @@ function* paginateBodyPassSteps(
   ): FootnoteAdmission => {
     const ids = retainedReferenceIds ?? footnoteIdsInRetainedSlice(candidate);
     let whole = footnoteAdmissionForIds(ids, inlineExtentPt);
-    if (recoveryAllowed('footnote', ids) && whole.reservePt > freshNotePageExtent(state) && services.allowFootnoteContinuation === true) {
+    // Not notes that the page turned down: admitted in order they would take no
+    // room, and their references would stay on the page without them.
+    if (recoveryAllowed('footnote', ids) && whole.reservePt > freshNotePageExtent(state) && services.allowFootnoteContinuation === true
+      && !noteController?.turnsDown(ids)) {
       whole = admitFootnotesInOrder(ids, inlineExtentPt, Math.max(0,
         additionalFootnoteReserveCapacityPt() - candidate.advancePt));
     }
@@ -2964,14 +2971,24 @@ function* paginateBodyPassSteps(
       boxEndPt, activeBlockEndPt(state) - state.footnoteReservePt - reservePt,
     );
   };
+  /** The end of the positioned tables above the active note band. */
+  const positionedTableEndPt = (): number => {
+    const ends = state.pages.at(-1)?.positionedTableEnds;
+    if (!ends) return Number.NEGATIVE_INFINITY;
+    const flowDomainId = perColumnFootnoteBands() ? acquisitionLocation(state).flowDomainId : undefined;
+    return Math.max(...ends.map((end) => flowDomainId === undefined || end.flowDomainId === flowDomainId
+      ? end.endPt : Number.NEGATIVE_INFINITY));
+  };
   /** The deepest committed content a growing note band must not cover: the
    * active column alone for a column band, every column for a page band,
-   * and the upright boxes of the page (uprightOccupiedEndPt). Only a band
+   * the positioned tables (positionedTableEndPt) and the upright boxes of the
+   * page (uprightOccupiedEndPt). Only a band
    * laid out below the upright tables, in strips that start past them,
    * shares their block range (admitPageStartNotes). */
   const committedFootnoteContentEndPt = (): number => Math.max(
     perColumnFootnoteBands() ? state.flow.cursorBlockPt : state.flow.deepestColumnBlockPt,
     uprightOccupiedEndPt(),
+    positionedTableEndPt(),
   );
   /** The part of a note carried to this page that `capacityPt` holds, from
    * `cursor` (null: a note that has not started, from its start).
@@ -6033,11 +6050,16 @@ function* paginateBodyPassSteps(
             state.flow.cursorBlockPt + chargePt,
             activeBlockEndPt(state) - state.footnoteReservePt - reservePt,
           );
+        /** Where a positioned table starts below the flow cursor. */
+        const flowOffsetPt = (table: typeof acquired): number => table.relocationBlockExtentPt === undefined
+          ? 0 : table.relocationBlockExtentPt - table.layout.advancePt;
+        const noteLinesOf = (table: typeof acquired) =>
+          footnoteReferenceLineExtents(table.layout, flowOffsetPt(table));
         /** The lines of `table` that refer to notes, from its top, and how many
          * of them fit the page with their whole notes. */
         const linesWithWholeNotes = (table: typeof acquired, ids: readonly string[]) => {
           const { heightPt: bandPt, widthPt } = location.availableBounds;
-          const lines = footnoteReferenceLineExtents(table.layout).sort((a, b) => a.belowPt - b.belowPt);
+          const lines = noteLinesOf(table).sort((a, b) => a.belowPt - b.belowPt);
           const inLines = new Set(lines.flatMap((line) => line.ids));
           const elsewhere = ids.filter((id) => !inLines.has(id));
           const reserveOf = (count: number) => footnoteAdmissionForIds(
@@ -6065,7 +6087,7 @@ function* paginateBodyPassSteps(
           const { heightPt: bandPt, widthPt } = location.availableBounds;
           const idsBefore = before.requiresFreshFlowRegion ? [] : footnoteIdsInRetainedSlice(before.layout);
           const rowTopPt = before.requiresFreshFlowRegion ? 0 : flowChargePt(before);
-          const lines = footnoteReferenceLineExtents(offered.layout)
+          const lines = noteLinesOf(offered)
             .filter(({ belowPt }) => belowPt > rowTopPt).sort((a, b) => b.belowPt - a.belowPt);
           const following = lines.filter(({ abovePt }) => abovePt + 1e-6 >= minimumPt);
           const inMinimum = lines.length > following.length;
@@ -6113,7 +6135,7 @@ function* paginateBodyPassSteps(
             || services.allowFootnoteContinuation !== true) return null;
           const { heightPt: bandPt, widthPt } = location.availableBounds;
           const { lines, count } = linesWithWholeNotes(table, []);
-          const topPt = table.layout.flowBounds.yPt;
+          const topPt = table.layout.flowBounds.yPt - flowOffsetPt(table);
           const rowEndPt = (row: (typeof table.layout.rows)[number]) => row.flowBounds.yPt + row.flowBounds.heightPt - topPt;
           const keep = (index: number, atRowEnd: boolean) => {
             const line = lines[index];
@@ -6160,7 +6182,7 @@ function* paginateBodyPassSteps(
         const extentBesideOwnNotes = (table: typeof acquired, { ids, reservePt }: typeof notes): number => {
           const { heightPt: bandPt, widthPt } = location.availableBounds;
           if (candidateUprightEnd || bandPt <= 0) return bandPt - reservePt;
-          const lines = footnoteReferenceLineExtents(table.layout).sort((a, b) => a.belowPt - b.belowPt);
+          const lines = noteLinesOf(table).sort((a, b) => a.belowPt - b.belowPt);
           if (reservePt === Number.MAX_VALUE) {
             // Only the lines above the first note that the page turned down.
             const down = lines.findIndex((line) => noteController?.turnsDown(line.ids));
@@ -6198,10 +6220,11 @@ function* paginateBodyPassSteps(
           const whole = (candidate: typeof acquired) => !candidate.requiresFreshFlowRegion
             && candidate.layout.clipBounds === undefined && !candidate.unpaintedOverflowPt;
           const candidates = [offered];
-          const first = footnoteReferenceLineExtents(offered.layout).sort((a, b) => a.belowPt - b.belowPt)[0];
+          const first = noteLinesOf(offered).sort((a, b) => a.belowPt - b.belowPt)[0];
           if (first) {
             const rowEndPt = offered.layout.rows
-              .map((row) => row.flowBounds.yPt + row.flowBounds.heightPt - offered.layout.flowBounds.yPt)
+              .map((row) => row.flowBounds.yPt + row.flowBounds.heightPt - offered.layout.flowBounds.yPt
+                + flowOffsetPt(offered))
               .find((endPt) => endPt + 1e-6 >= first.belowPt);
             const startPt = footnoteAdmissionForIds(first.ids.slice(0, 1), widthPt, Number.MAX_VALUE,
               undefined, 'minimum').reservePt;
@@ -6273,8 +6296,9 @@ function* paginateBodyPassSteps(
               // there and overflows it, as an indivisible block does (#2409).
               break;
             }
-            // No page holds the fragment with its notes (atPageStartWithNotes).
-            if (!state.flow.pageHasContent && services.allowFootnoteContinuation === true) break;
+            // No page holds the fragment with its notes (atPageStartWithNotes); a
+            // page with content gives it and its notes to the next one.
+            if (services.allowFootnoteContinuation === true) break;
             throw new Error('Table footnote admission did not converge');
           }
           seenCandidates.add(fingerprint);
@@ -6303,6 +6327,16 @@ function* paginateBodyPassSteps(
             && acquired.layout.clipBounds !== undefined && availableBlockExtentPt > 0) || authoredTrackRetry
             ? requestAt(availableBlockExtentPt, Math.min(availableBlockExtentPt, freshPageExtent(state)))
             : requestAt(availableBlockExtentPt);
+          if (notes.reservePt === Number.MAX_VALUE && availableBlockExtentPt === 0 && state.flow.pageHasContent
+            && !acquired.requiresFreshFlowRegion && acquired.placement?.coordinateSpace === 'logical-body') {
+            // A positioned table that starts above the flow cursor, or is
+            // placed on the page, takes rows also in no extent below the
+            // cursor. The page turned down their notes: the rows go on.
+            acquired = Object.freeze({
+              ...acquired, blockExtentPt: 0, nextCursor: cursor ?? null, requiresFreshFlowRegion: true,
+              ...(acquired.placement.sectionFlowOwnership === 'page' ? { requiresFreshPage: true as const } : {}),
+            });
+          }
           const heldRow = rowBesideFootnoteStart(offered, acquired);
           if (heldRow) {
             ({ acquired, notes } = heldRow);
@@ -6348,18 +6382,27 @@ function* paginateBodyPassSteps(
             });
           }
         }
-        // The notes of the page cover a part of the row's first line. A page
-        // takes at least that line, so the notes leave it its room.
+        // The notes of the page cover a part of the row's first line, or of a
+        // positioned table's first row, which is not clipped there. A page
+        // takes at least that, so the notes leave it its room.
+        const coversPositioned = acquired.placement?.coordinateSpace === 'logical-body'
+          && acquired.placement.sectionFlowOwnership === 'host-flow'
+          && acquired.placement.yPt + acquired.layout.advancePt > activeBlockEndPt(state) - state.footnoteReservePt + 1e-6
+          && acquired.placement.yPt + acquired.layout.advancePt <= activeBlockEndPt(state) + 1e-6;
         const covered = noteController !== undefined && state.footnoteReservePt > 0 && !state.flow.pageHasContent
           && !acquired.requiresFreshFlowRegion && services.allowFootnoteContinuation === true
-          && acquired.layout.clipBounds !== undefined && acquired.clipsAuthoredTrack !== true
-          && requestAt(freshPageExtent(state)).layout.clipBounds === undefined;
+          && (coversPositioned || (acquired.layout.clipBounds !== undefined && acquired.clipsAuthoredTrack !== true
+            && requestAt(freshPageExtent(state)).layout.clipBounds === undefined));
         if (!acquired.requiresFreshFlowRegion && !notes.band && !candidateUprightEnd && (notes.ids.length > 0 || covered)
           && services.allowFootnoteContinuation === true
           && (covered || !admittedEndFits(flowChargePt(acquired), notes.reservePt))) {
           if (noteController) {
             if (covered) noteController.covered(notes.ids);
-            noteController.hold(notes.ids, location.availableBounds.heightPt + state.footnoteReservePt - flowChargePt(acquired));
+            // A table placed on the page has no flow charge, but notes that take
+            // its room would leave none of its rows on any page.
+            const heldPt = acquired.placement?.sectionFlowOwnership === 'page'
+              ? Math.max(flowChargePt(acquired), acquired.layout.advancePt) : flowChargePt(acquired);
+            noteController.hold(notes.ids, location.availableBounds.heightPt + state.footnoteReservePt - heldPt);
           } else if (state.footnoteReservePt === 0 && (!state.flow.pageHasContent || startsFullRegion)) {
             ({ acquired, notes } = atPageStartWithNotes(acquired));
           } else if (notes.reservePt === Number.MAX_VALUE) {

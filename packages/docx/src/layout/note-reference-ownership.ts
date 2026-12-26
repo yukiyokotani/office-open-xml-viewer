@@ -422,9 +422,11 @@ interface FootnoteReferenceLineExtent {
 /** Where the lines that refer to footnotes stand in a table fragment, from its
  * top: the least extent that ends the fragment above such a line, and the one
  * that ends it below the line. Both hold the bottom margins of the cells the
- * line is in. `aboveRowPt` ends it above the table row of the line. Rotated cells (§17.4.72) have no such line. */
+ * line is in. `aboveRowPt` ends it above the table row of the line. Rotated cells (§17.4.72) have no such line.
+ * `originPt`: where the fragment starts in the extent that is measured. */
 export function footnoteReferenceLineExtents(
   table: TableLayout,
+  originPt = 0,
 ): FootnoteReferenceLineExtent[] {
   const extents: FootnoteReferenceLineExtent[] = [];
   const visit = (current: TableLayout, topPt: number, marginsPt: number, outerRowPt?: number) => {
@@ -457,7 +459,7 @@ export function footnoteReferenceLineExtents(
       }
     }
   };
-  visit(table, -table.flowBounds.yPt, 0);
+  visit(table, originPt - table.flowBounds.yPt, 0);
   return extents;
 }
 
