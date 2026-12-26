@@ -15,7 +15,7 @@ import type { ChartExStyle } from './chartex-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis, type HorizontalTickLabels } from '../axis-scale.js';
-import { clamp, dashPatternForPreset } from './geometry.js';
+import { clamp, dashPatternForPreset, setPresetLineDash } from './geometry.js';
 import { chartFontCss, chartFontFamily, textLineBox } from './fonts.js';
 import type { TextLineBox } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
@@ -50,7 +50,8 @@ export function drawAxisTick(
   const prevDash = ctx.getLineDash?.() ?? [];
   ctx.strokeStyle = color ?? '#888';
   ctx.lineWidth = lineWidth ?? 1;
-  ctx.setLineDash(dashPatternForPreset(dash ?? undefined, ctx.lineWidth));
+  const prevCap = ctx.lineCap;
+  setPresetLineDash(ctx, dash);
   ctx.beginPath();
   if (axis === 'val') {
     // val axis is vertical (x = anchor, y varies). Ticks extend horizontally;
@@ -77,6 +78,7 @@ export function drawAxisTick(
   ctx.strokeStyle = prevS;
   ctx.lineWidth = prevW;
   ctx.setLineDash(prevDash);
+  ctx.lineCap = prevCap;
 }
 
 
@@ -97,11 +99,14 @@ export function strokeAxisSegment(
   ctx.strokeStyle = color;
   ctx.lineWidth = lineWidth;
   if (dashChanged) ctx.setLineDash(resolvedDash);
+  const previousCap = ctx.lineCap;
+  ctx.lineCap = 'butt';
   ctx.beginPath();
   ctx.moveTo(x1, y1);
   ctx.lineTo(x2, y2);
   ctx.stroke();
   if (dashChanged) ctx.setLineDash(previousDash);
+  ctx.lineCap = previousCap;
 }
 
 

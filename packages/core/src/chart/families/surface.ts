@@ -38,7 +38,8 @@ import {
 } from '../style-paint.js';
 
 import { resolveNativeFill as resolveFill } from '../../shape/paint.js';
-import { drawingmlLineDashArray, pptxPresetDashArray } from '../../draw/dash.js';
+import { drawingmlLineDashArray } from '../../draw/dash.js';
+import { setPresetLineDash } from '../shared/geometry.js';
 import {
   isObservedAutomaticSurfaceCamera,
   scaleHexColor,
@@ -808,7 +809,7 @@ export function renderSurfaceChart(
     for (let index = 1; index < points.length; index++) ctx.lineTo(points[index].x, points[index].y);
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
-    ctx.setLineDash(pptxPresetDashArray(dash ?? 'solid', width));
+    setPresetLineDash(ctx, dash);
     ctx.stroke();
   };
   const farDepth = projection.topology.farDepth;
@@ -959,6 +960,7 @@ export function renderSurfaceChart(
           effective.lineCustomDash,
           effective.lineDash,
           width,
+          effective.lineCap,
         ));
         ctx.lineCap = effective.lineCap === 'rnd'
           ? 'round' : effective.lineCap === 'sq' ? 'square' : 'butt';
@@ -1228,13 +1230,14 @@ export function renderSurfaceChart(
       ctx.lineWidth = widthEmu != null
         ? axisLineWidthPx(widthEmu, ptToPx)
         : 1;
+      const cap = directGeometry?.lineCap ?? linkedGeometry?.lineCap ?? numericGeometry?.lineCap;
       ctx.setLineDash(drawingmlLineDashArray(
         directGeometry?.lineCustomDash ?? linkedGeometry?.lineCustomDash
           ?? numericGeometry?.lineCustomDash,
         directGeometry?.lineDash ?? linkedGeometry?.lineDash ?? numericGeometry?.lineDash,
         ctx.lineWidth,
+        cap,
       ));
-      const cap = directGeometry?.lineCap ?? linkedGeometry?.lineCap ?? numericGeometry?.lineCap;
       const join = directGeometry?.lineJoin ?? linkedGeometry?.lineJoin ?? numericGeometry?.lineJoin;
       ctx.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt';
       ctx.lineJoin = join === 'round' || join === 'bevel' ? join : 'miter';
@@ -1271,6 +1274,7 @@ export function renderSurfaceChart(
         style.lineCustomDash,
         style.lineDash,
         ctx.lineWidth,
+        style.lineCap,
       ));
       const cap = style.lineCap;
       const join = style.lineJoin;

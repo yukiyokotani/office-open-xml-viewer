@@ -27,6 +27,7 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
+import { setPresetLineDash } from './shared/geometry.js';
 import {
   axisLabelAscentPx, axisLabelBox, axisLabelFontCss, catAxisReversed, catLabelRotationRad, clusteredBarsRunUp,
   OFFICE_AXIS_PT, percentAxisFormatCode, primaryAxisTitleExtents, tickLabelGapPx,
@@ -1205,7 +1206,7 @@ function paintSceneFace(ctx: CanvasRenderingContext2D, item: SceneFace): void {
   if (!item.outline) return;
   ctx.strokeStyle = item.outlineColor ?? 'rgba(0,0,0,0.42)';
   ctx.lineWidth = item.outlineWidth ?? 0.75;
-  ctx.setLineDash(pptxPresetDashArray(item.outlineDash ?? 'solid', ctx.lineWidth));
+  ctx.setLineDash(pptxPresetDashArray(item.outlineDash ?? 'solid', ctx.lineWidth, item.outlineCap));
   ctx.lineCap = item.outlineCap ?? 'butt';
   ctx.lineJoin = item.outlineJoin ?? 'miter';
   if (item.outline) {
@@ -1329,7 +1330,7 @@ function paintThreeDMarker(
   if (resolvedLinePaint) {
     ctx.strokeStyle = resolvedLinePaint;
     ctx.lineWidth = lineWidth;
-    ctx.setLineDash(drawingmlLineDashArray(lineCustomDash, lineDash, lineWidth));
+    ctx.setLineDash(drawingmlLineDashArray(lineCustomDash, lineDash, lineWidth, lineCap));
     ctx.lineCap = lineCap === 'rnd' ? 'round' : lineCap === 'sq' ? 'square' : 'butt';
     ctx.lineJoin = lineJoin === 'round' || lineJoin === 'bevel' ? lineJoin : 'miter';
   }
@@ -1584,7 +1585,7 @@ function drawThreeDDataLabel(
     ctx.lineWidth = defaults.leaderLineWidthEmu != null
       ? Math.max(0.25, defaults.leaderLineWidthEmu / EMU_PER_PT * ptToPx)
       : 0.75 * ptToPx;
-    ctx.setLineDash(pptxPresetDashArray(defaults.leaderLineDash ?? 'solid', ctx.lineWidth));
+    setPresetLineDash(ctx, defaults.leaderLineDash, defaults.leaderLineStyle?.lineCap);
     ctx.stroke();
   }
   paintChartLabelBox(ctx, labelBox, placement.rect, ptToPx, shapeRotationDeg);
@@ -2034,7 +2035,7 @@ function paintThreeDDatumLegendSwatch(
     target.lineWidth = paint.lineWidthEmu != null
       ? Math.max(0.25, paint.lineWidthEmu / EMU_PER_PT * ptToPx) : 0.75 * ptToPx;
     target.setLineDash(drawingmlLineDashArray(
-      paint.lineCustomDash, paint.lineDash, target.lineWidth,
+      paint.lineCustomDash, paint.lineDash, target.lineWidth, paint.lineCap,
     ));
     target.lineCap = paint.lineCap;
     target.lineJoin = paint.lineJoin;
@@ -2104,8 +2105,9 @@ function paintThreeDLineLegendKey(
               ) ?? 'rgba(0,0,0,0)';
         target.lineWidth = lineWidth;
         target.setLineDash(drawingmlLineDashArray(
-          datum.lineCustomDash, datum.lineDash, lineWidth,
+          datum.lineCustomDash, datum.lineDash, lineWidth, datum.lineCap,
         ));
+        target.lineCap = datum.lineCap;
         target.stroke();
         target.setLineDash([]);
       };
@@ -2372,6 +2374,7 @@ function applyThreeDStroke(ctx: CanvasRenderingContext2D, stroke: ThreeDStroke):
   ctx.strokeStyle = stroke.color;
   ctx.lineWidth = stroke.width;
   ctx.setLineDash(stroke.dash);
+  ctx.lineCap = 'butt';
 }
 
 function walls(
@@ -2670,6 +2673,7 @@ function walls(
       effective.lineCustomDash,
       effective.lineDash,
       width,
+      effective.lineCap,
     ));
     ctx.lineCap = effective.lineCap === 'rnd'
       ? 'round' : effective.lineCap === 'sq' ? 'square' : 'butt';
@@ -3373,7 +3377,7 @@ function renderCartesian(
           color: item.outlineColor,
           width: item.outlineWidth,
           dash: drawingmlLineDashArray(
-            item.outlineCustomDash, item.outlineDash, item.outlineWidth,
+            item.outlineCustomDash, item.outlineDash, item.outlineWidth, item.outlineCap,
           ),
           cap: item.outlineCap,
           join: item.outlineJoin,
@@ -3884,7 +3888,7 @@ function renderCartesian(
               ? 0.75 * ptToPx
               : Math.max(1, 2 * ptToPx);
           const lineDash = drawingmlLineDashArray(
-            paint.lineCustomDash, paint.lineDash, lineWidth,
+            paint.lineCustomDash, paint.lineDash, lineWidth, paint.lineCap,
           );
           const strokeOptions = {
             width: lineWidth,
@@ -4365,7 +4369,7 @@ function renderPie(
       && (slice.lineColor != null || slice.lineFill !== undefined) ? {
       color: slice.lineColor ?? 'rgba(0,0,0,0.42)',
       width,
-      dash: drawingmlLineDashArray(slice.lineCustomDash, slice.lineDash, width),
+      dash: drawingmlLineDashArray(slice.lineCustomDash, slice.lineDash, width, slice.lineCap),
       cap: slice.lineCap,
       join: slice.lineJoin,
     } : undefined;

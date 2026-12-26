@@ -409,10 +409,10 @@ describe('applyStroke dash patterns (§20.1.10.49 ST_PresetLineDashVal)', () => 
   });
 
   it('scales the dash pattern by the pixel line width', () => {
-    // sysDash relative pattern is [4, 2]; lw = width(2) * emuPerPx(3) = 6.
+    // sysDash relative pattern is [3, 1]; lw = width(2) * emuPerPx(3) = 6.
     const { ctx, lastDash } = makeStrokeMock();
     applyStroke(ctx, strokeWith('sysDash'), 3);
-    expect(lastDash()).toEqual([24, 12]);
+    expect(lastDash()).toEqual([18, 6]);
   });
 
   it('carries a round VML endcap so a zero-length dash renders as a dot', () => {

@@ -14,7 +14,7 @@ import { chartFontCss, chartFontFamily } from './fonts.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { catAxisReversed, clusteredBarsRunUp, wrapMeasuredText } from './axis.js';
 import { buildLegendEntries, drawLegendSwatch, legendReversesGroup } from './legend.js';
-import { dashPatternForPreset } from './geometry.js';
+import { setPresetLineDash } from './geometry.js';
 
 
 export type ChartDataTableLayout = {
@@ -396,7 +396,7 @@ export function drawChartDataTable(
     ctx.lineWidth = table.lineWidthEmu != null
       ? axisLineWidthPx(table.lineWidthEmu, ptToPx)
       : Math.max(0.5, ptToPx * 0.75);
-    ctx.setLineDash(dashPatternForPreset(table.lineDash ?? undefined, ctx.lineWidth));
+    setPresetLineDash(ctx, table.lineDash, table.style?.lineCap);
     if (table.showHorizontalBorder) {
       let lineY = tableY + layout.headerHeight;
       for (let row = 0; row < tableRows.length; row++) {

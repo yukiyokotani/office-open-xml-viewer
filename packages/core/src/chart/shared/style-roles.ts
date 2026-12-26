@@ -38,7 +38,7 @@ export function applyDecorationLineStyle(
   ctx.lineWidth = style.widthEmu != null
     ? axisLineWidthPx(style.widthEmu, ptToPx)
     : Math.max(1, 0.75 * ptToPx);
-  ctx.setLineDash(dashPatternForPreset(style.dash ?? undefined, ctx.lineWidth));
+  ctx.setLineDash(dashPatternForPreset(style.dash ?? undefined, ctx.lineWidth, style.cap));
   ctx.lineCap = style.cap === 'rnd' ? 'round' : style.cap === 'sq' ? 'square' : 'butt';
   ctx.lineJoin = style.join === 'round' || style.join === 'bevel' ? style.join : 'miter';
   return true;
@@ -207,6 +207,14 @@ export function drawDropLineEnvelopes(
 }
 
 
+/** The direct style of a line with the cap that its roles resolve to. */
+function styleWithLineCap(
+  style: ChartExElementStyle | null | undefined, cap: string | null | undefined,
+): ChartExElementStyle | null | undefined {
+  return cap == null || cap === style?.lineCap ? style : { ...style, lineCap: cap };
+}
+
+
 export function chartStyleRoleErrorBar(
   chart: ChartModel,
   direct: NonNullable<ChartSeries['errBars']>[number],
@@ -221,6 +229,7 @@ export function chartStyleRoleErrorBar(
   }, 'errorBar');
   return {
     ...direct,
+    style: styleWithLineCap(direct.style, linked.cap),
     color: linked.color ?? undefined,
     lineWidthEmu: linked.widthEmu ?? undefined,
     dash: linked.dash ?? undefined,
@@ -259,6 +268,7 @@ function chartStyleRoleTrendline(
   }, 'trendline');
   return {
     ...direct,
+    style: styleWithLineCap(direct.style, linked.cap),
     lineColor: linked.color ?? undefined,
     lineWidthEmu: linked.widthEmu ?? undefined,
     lineDash: linked.dash ?? undefined,
@@ -319,6 +329,7 @@ function chartStyleRoleDataTable(
     fillColor,
     fillHidden,
     fillPaintAuthored,
+    style: styleWithLineCap(direct.style, linked.cap),
     lineColor: linked.color ?? undefined,
     lineWidthEmu: linked.widthEmu ?? undefined,
     lineDash: linked.dash ?? undefined,
@@ -1529,6 +1540,7 @@ export function applyLinkedChartStyleRoles(chart: ChartModel, ptToPx: number): C
       changed ||= effective.color !== errorBar.color
         || effective.lineWidthEmu !== errorBar.lineWidthEmu
         || effective.dash !== errorBar.dash
+        || effective.style !== errorBar.style
         || effective.hidden !== errorBar.hidden;
       return effective;
     }) : item.errBars;
@@ -1560,13 +1572,15 @@ export function applyLinkedChartStyleRoles(chart: ChartModel, ptToPx: number): C
       const effective = chartStyleRoleLeaderLine(chart, seriesDataLabels);
       const merged = {
         ...seriesDataLabels,
+        leaderLineStyle: styleWithLineCap(seriesDataLabels.leaderLineStyle, effective.cap),
         leaderLineColor: effective.color ?? undefined,
         leaderLineWidthEmu: effective.widthEmu ?? undefined,
         leaderLineDash: effective.dash ?? undefined,
         leaderLineHidden: effective.hidden ?? undefined,
         leaderLinePaintAuthored: effective.paintAuthored,
       };
-      changed ||= merged.leaderLineColor !== seriesDataLabels.leaderLineColor
+      changed ||= merged.leaderLineStyle !== seriesDataLabels.leaderLineStyle
+        || merged.leaderLineColor !== seriesDataLabels.leaderLineColor
         || merged.leaderLineWidthEmu !== seriesDataLabels.leaderLineWidthEmu
         || merged.leaderLineDash !== seriesDataLabels.leaderLineDash
         || merged.leaderLineHidden !== seriesDataLabels.leaderLineHidden

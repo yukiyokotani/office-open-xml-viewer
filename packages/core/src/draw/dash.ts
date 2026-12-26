@@ -137,33 +137,37 @@ export function xlsxBorderDashArray(style: string): number[] {
  * scale with line thickness. The enum has 11 members; `solid` is intentionally
  * absent (it maps to `[]` — a continuous line) so this table holds the other 10.
  *
- * The values are PowerPoint-like approximations and are DELIBERATELY not the
- * spec's binary bit representations (§20.1.10.49 documents dash/dot cadences as
- * bit patterns, not pixel lengths). They are part of pptx's visual contract and
- * MUST NOT be changed. The `sys*` family uses the tighter Windows cosmetic-pen
- * cadence; `lgDash*` is the "long dash" variant.
+ * The lengths are the runs of the bit pattern the section gives for each member
+ * (`dash` is 1111000), one bit per line width. PowerPoint and Excel write the
+ * same numbers into their PDFs.
  */
 const PPTX_PRESET_DASH_RELATIVE: Record<string, RelativeDashPattern> = {
-  dash: [6, 3],
-  dot: [1.5, 3],
-  dashDot: [6, 3, 1.5, 3],
-  lgDash: [10, 4],
-  lgDashDot: [10, 4, 1.5, 4],
-  lgDashDotDot: [10, 4, 1.5, 4, 1.5, 4],
-  sysDash: [4, 2],
-  sysDot: [1, 2],
-  sysDashDot: [4, 2, 1, 2],
-  sysDashDotDot: [4, 2, 1, 2, 1, 2],
+  dash: [4, 3],
+  dot: [1, 3],
+  dashDot: [4, 3, 1, 3],
+  lgDash: [8, 3],
+  lgDashDot: [8, 3, 1, 3],
+  lgDashDotDot: [8, 3, 1, 3, 1, 3],
+  sysDash: [3, 1],
+  sysDot: [1, 1],
+  sysDashDot: [3, 1, 1, 1],
+  sysDashDotDot: [3, 1, 1, 1, 1, 1],
 };
 
 /**
  * pptx ST_PresetLineDashVal (§20.1.10.49) style → `setLineDash` pattern scaled
  * by the stroked width `lineW`. Returns `[]` for solid / continuous styles and
  * for any unknown value (table miss ⇒ solid line).
+ *
+ * A round or square cap (`cap`, DrawingML or Canvas name) adds half the width to
+ * both ends of a dash. The preset's length includes them, as Office's PDFs have
+ * it: a round `sysDot` is a dot of the line's width, drawn as `0 2`.
  */
-export function pptxPresetDashArray(style: string, lineW: number): number[] {
+export function pptxPresetDashArray(style: string, lineW: number, cap?: string | null): number[] {
   const relative = ownValue(PPTX_PRESET_DASH_RELATIVE, style);
-  return relative ? dashArray(relative, lineW) : [];
+  if (!relative) return [];
+  const caps = cap && cap !== 'flat' && cap !== 'butt' ? 1 : 0;
+  return dashArray(relative.map((length, index) => index % 2 ? length + caps : length - caps), lineW);
 }
 
 /** Synchronous Canvas availability ceiling, kept in parity with the shared
@@ -175,12 +179,13 @@ const MAX_DRAWINGML_CUSTOM_DASH_STOPS = 512;
  * §20.1.8.22 defines each custom dash/space length relative to the rendered
  * line width, so the same function serves shapes and all chart outlines.
  * An authored empty custom list remains a continuous stroke and still wins
- * over an inherited preset.
+ * over an inherited preset. `cap` as in {@link pptxPresetDashArray}.
  */
 export function drawingmlLineDashArray(
   customDash: ReadonlyArray<DrawingMLCustomDashSegment> | null | undefined,
   preset: string | null | undefined,
   lineW: number,
+  cap?: string | null,
 ): number[] {
   if (customDash != null) {
     const pattern: number[] = [];
@@ -195,7 +200,7 @@ export function drawingmlLineDashArray(
     }
     return pattern;
   }
-  return pptxPresetDashArray(preset ?? 'solid', lineW);
+  return pptxPresetDashArray(preset ?? 'solid', lineW, cap);
 }
 
 /**
@@ -205,8 +210,8 @@ export function drawingmlLineDashArray(
  * custom whitespace/comma-separated numeric sequence in line-width units
  * (Part 4 §19.1.2.21); an unmatched final value is explicitly discarded.
  */
-export function shapeStrokeDashArray(style: string, lineW: number): number[] {
-  const preset = pptxPresetDashArray(style, lineW);
+export function shapeStrokeDashArray(style: string, lineW: number, cap?: string | null): number[] {
+  const preset = pptxPresetDashArray(style, lineW, cap);
   if (preset.length > 0) return preset;
 
   const numeric = style.trim().split(/[\s,]+/).map(Number);

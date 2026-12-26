@@ -60,6 +60,7 @@ export function paintPlotAreaFrame(
           chart.plotAreaLineCustomDash,
           chart.plotAreaLineDash,
           lineWidth,
+          chart.plotAreaLineCap,
         ));
         target.lineCap = chart.plotAreaLineCap === 'rnd'
           ? 'round' : chart.plotAreaLineCap === 'sq' ? 'square' : 'butt';
