@@ -21,7 +21,8 @@ type Mode = 0 | 14 | 15;
  *
  * A paragraph is its number of words; `@3:20+5` is a note after word 3 with
  * paragraphs of 20 and 5 words, `@3:20t` one that ends in a table, `@3:20n+5n`
- * one whose paragraphs end with `#` and a PAGE field; `b`/`a` is
+ * one whose paragraphs end with `#` and a PAGE field, `20w` one with widow
+ * control; `b`/`a` is
  * its space before/after in twips. `T1450` is a table with columns of that
  * width: `/` separates rows (`H` repeats, `C` cannot split), `|` cells and
  * `;` paragraphs. `=` ends a section with its type and number of columns. */
@@ -148,7 +149,7 @@ function documentXml(page: 'small' | 'a4', blocks: readonly string[]): { body: s
     } else {
       let from = 0;
       lengths.split('+').forEach((length, index) => {
-        inner += `<w:p><w:pPr>${SPACING}</w:pPr>${index === 0 ? mark : ''}${noteRun(words(name, from, from += parseInt(length, 10)))}${length.endsWith('n') ? PAGE_FIELD : ''}</w:p>`;
+        inner += `<w:p><w:pPr>${length.endsWith('w') ? '<w:widowControl/>' : ''}${SPACING}</w:pPr>${index === 0 ? mark : ''}${noteRun(words(name, from, from += parseInt(length, 10)))}${length.endsWith('n') ? PAGE_FIELD : ''}</w:p>`;
       });
     }
     notes += `<w:footnote w:id="${id}">${inner}</w:footnote>`;
@@ -293,6 +294,35 @@ describe('notes that no page holds beside their references', () => {
       && Math.min(text.bottomPt, note.bottomPt) - Math.max(text.topPt, note.topPt) > 2
       && Math.min(text.rightPt, note.rightPt) - Math.max(text.leftPt, note.leftPt) > 1));
     expect(covered.map(({ word }) => word)).toEqual([]);
+  });
+});
+
+describe('a note longer than a page', () => {
+  /** The pages that hold words of a layer; the second of two columns is a half more. */
+  const regions = (words: readonly Word[], columns: number) =>
+    words.map(({ word, page, leftPt }) => ({ word, at: page + (columns === 2 && leftPt > 200 ? 0.5 : 0) }));
+
+  // Windows Word: 48 cases per mode, notes of 18 to 45 lines on pages of 19.
+  it.each([[14, 1], [15, 1], [14, 2]] as const)('has the pages alone that hold only its middle (mode %i, %i columns)', (mode, columns) => {
+    let middles = 0;
+    // The last lines of the note move from page to page.
+    const [from, step] = columns === 1 ? [620, 7] : [250, 3];
+    for (let length = from; length < from + 20 * step; length += step) {
+      const { pages } = render(mode, 'small', [...Array(20).fill('2'), `3@3:${length}w`, ...Array(12).fill('2'), `= continuous ${columns}`]);
+      const notes = regions(wordsOf(pages, 'notes'), columns).map(({ at }) => at);
+      const body = new Set(regions(wordsOf(pages, 'body'), columns).map(({ at }) => at));
+      for (const at of new Set(notes)) if (at > notes[0]! && at < notes.at(-1)!) { middles += 1; expect(body.has(at), `${length} ${at}`).toBe(false); }
+    }
+    expect(middles).toBeGreaterThan(5);
+  });
+
+  // Windows Word, mode 14: rows at the end of the first of two columns.
+  it('starts beside the line of its reference in the next column', () => {
+    const { pages } = render(14, 'small', [...Array(27).fill('1'), 'T1450 1@1:700 | 1 / 1 | 1 / 1 | 1', '1', '= continuous 2']);
+    const body = regions(wordsOf(pages, 'body'), 2).filter(({ word }) => Number(/^b(\d+)/.exec(word)![1]) >= 27);
+    const notes = regions(wordsOf(pages, 'notes'), 2);
+    expect(notes[0]!.at).toBe(0.5);
+    expect(body.map(({ at }) => at)).toEqual([0.5, 0.5, ...Array(5).fill(notes.at(-1)!.at)]);
   });
 });
 

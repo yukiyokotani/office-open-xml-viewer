@@ -2245,6 +2245,11 @@ function* paginateBodyPassSteps(
     if (replay) throw new PinnedTablePageReplay();
   };
   let settleAwaitedCutBeforeColumnClose = (): void => {};
+  /** WORD_FOOTNOTES_OF_LINE_WAIT: whether a note that the live page (its
+   * column) began with goes on after it. */
+  const carriedNoteGoesOn = (): boolean => compat.wordFootnotePageEnds && !noteController
+    && activeRegion(state).writingMode === 'horizontal-tb' && state.footnoteReservePt > 0
+    && pendingFootnotes.at(0)?.cursor != null;
   const commitTransition = function* (
     transition: ReturnType<typeof applyAuthoredBreak>,
     nextEntryIndex: number,
@@ -2339,6 +2344,16 @@ function* paginateBodyPassSteps(
             atBodyTop: state.flow.regionStartBlockPt <= state.flow.pageContentStartBlockPt,
           })
         : null;
+    }
+    // Such a note has the page alone, also where its widow control leaves a
+    // line free.
+    if (scanBodyAnchors && carriedNoteGoesOn() && (state.flow.pageIndex !== previousPageIndex
+      || (perColumnFootnoteBands() && transition.events.some((event) => event.type === 'next-column')))) {
+      yield* commitTransition(
+        perColumnFootnoteBands() ? advanceColumnOrPage(state.flow, 'overflow')
+          : advanceToPage(state.flow, state.flow.section, 'overflow'),
+        nextEntryIndex, suppressFirstParagraphSpaceBefore, skipPageAnchorPrescan,
+      );
     }
   };
   const footnoteIdsByPage = new Map<number, Set<string>>();
@@ -6220,7 +6235,8 @@ function* paginateBodyPassSteps(
           const held = candidates.at(-1)!;
           return { acquired: held, notes: deferredFootnotes(footnoteIdsInRetainedSlice(held.layout)) };
         };
-        const keptLine = !acquired.requiresFreshFlowRegion && !admittedEndFits(flowChargePt(acquired), notes.reservePt)
+        const keptLine = !acquired.requiresFreshFlowRegion
+          && (notes.continuations.length > 0 || !admittedEndFits(flowChargePt(acquired), notes.reservePt))
           ? footnotedLineKept(offered) : null;
         if (keptLine) ({ acquired, notes } = keptLine);
         while (
@@ -6399,7 +6415,9 @@ function* paginateBodyPassSteps(
           cursor = enteringFreshRegion(cursor);
           // A recovered note area that no page holds with its row is taken by
           // an empty page (above), not by an empty column of this one.
-          const overPage = lastFootnoteAdmission.reservePt > 0 && lastFootnoteAdmission.reservePt !== Number.MAX_VALUE
+          // A column with notes of its own is as good as a page.
+          const overPage = !perColumnFootnoteBands()
+            && lastFootnoteAdmission.reservePt > 0 && lastFootnoteAdmission.reservePt !== Number.MAX_VALUE
             && lastFootnoteAdmission.chargePt > recoveredFreshExtentPt && recoveryAllowed('footnote', lastFootnoteAdmission.ids);
           yield* commitTransition(
             acquired.requiresFreshPage || overPage
