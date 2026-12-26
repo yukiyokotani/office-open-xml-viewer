@@ -486,6 +486,23 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(kept(180, mode, rows, [8], { borders: ruled })[0]).toEqual([mode === 15 ? 10 : 9, 0]);
       });
 
+      it('counts only the notes of the lines that stay for a positioned table in mode 14', () => {
+        const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
+          horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
+        // The notes of all rows together leave no room.
+        const rows: Parameters<typeof kept>[2] = [[6, [2]], [6, [3]], [6, [3]]];
+        expect(kept(200, 14, rows, [8, 8, 8], { tblpPr: at })[0]).toEqual([8, 8]);
+        // No page holds the note: the lines above its reference stay.
+        expect(kept(100, 14, [[8, [7]], [1, []]], [25], { tblpPr: at })[0]).toEqual([6, 0]);
+      });
+
+      it.each([14, 15])('keeps the rows above an exact row of a nested table (mode %d)', (mode) => {
+        const exact = { ...row([[{ ...para('x'), runs: [run('x'), referring('n1')] }]], 40), rowHeightRule: 'exact' };
+        const body = [...paras('p', 8), table(row([[table(row([paras('l', 8)]), exact), para('e')]])), para('z')];
+        const { pages: laid } = layout(body, mode, [{ id: 'n1', text: '', content: paras('n', 3) }], { allowFootnoteContinuation: true });
+        expect(laid.map((page) => page.layers.body.flatMap((node) => textOf(node as Block)).length)).toEqual([16, 3]);
+      });
+
       it.each([14, 15])('keeps the lines of a positioned table like those of another table in mode 15 only (mode %d)', (mode) => {
         // Its rows add no flow advance, but the start of the note is laid out below them.
         // Mode 14 does not divide its note (WORD_FOOTNOTED_LINE_KEPT).

@@ -439,7 +439,8 @@ export function footnoteReferenceLineExtents(
       const cellTopPt = topPt + cell.flowBounds.yPt;
       const bottomPt = marginsPt + Math.max(0, cell.flowBounds.yPt + cell.flowBounds.heightPt
         - (cell.contentBounds.yPt + cell.contentBounds.heightPt));
-      const aboveRowPt = outerRowPt ?? topPt + cell.contentBounds.yPt + bottomPt;
+      const aboveOwnRowPt = topPt + cell.contentBounds.yPt + bottomPt;
+      const aboveRowPt = outerRowPt ?? aboveOwnRowPt;
       for (const { layout, offsetPt } of cell.blocks) {
         const dyPt = cellTopPt + offsetPt;
         if (layout.kind === 'table') {
@@ -453,7 +454,7 @@ export function footnoteReferenceLineExtents(
           const opensRow = lineTopPt + bottomPt <= aboveRowPt + 1e-6;
           const exactEndPt = cellTopPt + cell.flowBounds.heightPt;
           if (cell.clipBounds && (cell.verticalMerge === 'none' || lineTopPt >= exactEndPt)) {
-            extents.push(Object.freeze({ ids, aboveRowPt, opensRow, abovePt: aboveRowPt, belowPt: exactEndPt + marginsPt }));
+            extents.push(Object.freeze({ ids, aboveRowPt, opensRow, abovePt: aboveOwnRowPt, belowPt: exactEndPt + marginsPt }));
             return;
           }
           extents.push(Object.freeze({

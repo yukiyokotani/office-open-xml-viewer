@@ -30,6 +30,8 @@ export interface FootnoteCursor {
   readonly uprightWrapped?: true;
   /** The cut paragraph switches §17.3.1.44 widow control off. */
   readonly widowControlOff?: true;
+  /** The height of the line after the cut. */
+  readonly nextLinePt?: number;
 }
 
 /**
@@ -289,6 +291,7 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
       sourcePosition: block.kind === 'table' ? null : lineSourcePosition(block, lineIndex, indexOf(block)),
       ...(acquired.acquisitionSourceStart ? { acquisitionStart: acquired.acquisitionSourceStart } : {}),
       ...(block.kind === 'paragraph' && block.noteWidowControlOff ? { widowControlOff: true as const } : {}),
+      ...(block.kind === 'paragraph' && block.lines[lineIndex] ? { nextLinePt: block.lines[lineIndex]!.advancePt } : {}),
       ...(block.kind === 'table' ? { sourceContinuation: Object.freeze({
         blockIndex: block.source.path[0]!, paragraph: Object.freeze({ boundary: null }),
       }) } : {}),
