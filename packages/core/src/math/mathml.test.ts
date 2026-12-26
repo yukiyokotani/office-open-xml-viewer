@@ -280,6 +280,12 @@ describe('mathToMathML', () => {
     expect(wire(italic('f:X'))).toContain('<mo data-mjx-texclass="PUNCT">:</mo>');
   });
 
+  it('puts the letter spacing of a run after every character', () => {
+    const gap = '<mspace width="0.15em"/>';
+    expect(wire(italic('a+12', { __spacing: 0.15 })))
+      .toContain(`<mi>a</mi>${gap}<mo>+</mo>${gap}<mn>1</mn>${gap}<mn>2</mn>${gap}</math>`);
+  });
+
   it('sets a skewed fraction beside its bar', () => {
     expect(wire({ kind: 'fraction', num: [italic('a')], den: [italic('b')], __skewed: true }))
       .toContain('<mfrac bevelled="true">');

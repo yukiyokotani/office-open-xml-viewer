@@ -59,11 +59,13 @@ const COMMON = {
   'MathNode<kind=fraction>.__skewed: missing-in-ts': 'internal channel',
   'MathNode<kind=group>.__color: missing-in-ts': 'internal channel',
   'MathNode<kind=group>.__size: missing-in-ts': 'internal channel',
+  'MathNode<kind=group>.__spacing: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__break: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__color: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__nor: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__script: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__size: missing-in-ts': 'internal channel',
+  'MathNode<kind=run>.__spacing: missing-in-ts': 'internal channel',
 
   // ---- Intentional: shared TS interfaces ------------------------------------
   // One TS interface serves several Rust shapes (MathScript for sub and sup;

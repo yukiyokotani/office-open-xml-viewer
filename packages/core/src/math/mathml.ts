@@ -15,9 +15,10 @@ type MathLook = Readonly<{ __size?: number; __color?: string }>;
 // parity gate is lifted; they are consumed only at the MathML resource boundary.
 /** `__break`: a manual line break before the run (`m:brk`); its value is the
  *  1-based operator of the first line to align with, 0 for the line's start.
- *  `__indent`: the indent of that line in em, instead. */
+ *  `__indent`: the indent of that line in em, instead. `__spacing`: the space
+ *  after every character in em of the run (`a:rPr@spc`). */
 type InternalMathRun = Extract<MathNode, { kind: 'run' }>
-  & Readonly<{ __script?: MathScriptVariant; __nor?: boolean; __break?: number; __indent?: number }> & MathLook;
+  & Readonly<{ __script?: MathScriptVariant; __nor?: boolean; __break?: number; __indent?: number; __spacing?: number }> & MathLook;
 type InternalFraction = Extract<MathNode, { kind: 'fraction' }>
   & Readonly<{ __skewed?: boolean; __level?: number }>;
 type InternalBox = Extract<MathNode, { kind: 'box' }> & Readonly<{ __operator?: boolean }>;
@@ -93,22 +94,24 @@ function runToMathML(node: InternalMathRun): string {
   // MathML collapses spaces; Word keeps every space in m:t whatever xml:space
   // says ([MS-OI29500] §22.1.2.116).
   if (node.__nor) return `<mtext${mv ? '' : ' mathvariant="italic"'}${mvAttr}>${esc(text.replaceAll(' ', '\u00A0'))}</mtext>`;
+  const space = node.__spacing ? `<mspace width="${node.__spacing}em"${look}/>` : '';
   let out = '';
   let numBuf = '';
   const flushNum = () => {
     if (numBuf) {
-      out += `<mn${mvAttr}>${esc(numBuf)}</mn>`;
+      out += `<mn${mvAttr}>${esc(numBuf)}</mn>${space}`;
       numBuf = '';
     }
   };
   for (const ch of text) {
     if (ch === ' ') {
       flushNum();
-      out += `<mtext${look}>\u00A0</mtext>`;
+      out += `<mtext${look}>\u00A0</mtext>${space}`;
       continue;
     }
     if (ch >= '0' && ch <= '9') {
       numBuf += ch;
+      if (space) flushNum();
       continue;
     }
     flushNum();
@@ -121,6 +124,7 @@ function runToMathML(node: InternalMathRun): string {
     } else {
       out += `<mi${mvAttr}>${esc(ch)}</mi>`;
     }
+    out += space;
   }
   flushNum();
   return out;

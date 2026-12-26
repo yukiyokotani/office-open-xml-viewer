@@ -10646,6 +10646,7 @@ fn math_run(
         crate::math::MathLook {
             size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
             color: fmt.color,
+            spacing: None,
             bold: fmt.bold == Some(true),
             italic: fmt.italic == Some(true),
         }
