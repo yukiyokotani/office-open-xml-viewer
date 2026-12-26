@@ -162,7 +162,7 @@ export const WORD_SNAP_TO_CHARS_TERMINAL_UNDERLINE = defineCompatibilityRule({
     version: '16.111.1',
     platform: 'macOS 26.5.2',
   },
-  description: 'In the observed horizontal LTR snapToChars matrix, retain trailing character-cell slack in line advance while ending a terminal underline at the retained final-glyph ink extent. Authored trailing spaces remain content, and RTL/vertical text stays outside this rule.',
+  description: 'In the observed horizontal LTR snapToChars matrix, retain trailing character-cell slack in line advance while ending a terminal underline at the retained final-glyph ink extent. Line-end spaces carry an underline with ulTrailSpace only (WORD_LINE_END_SPACE_HANGS), and RTL/vertical text stays outside this rule.',
 });
 
 export const WORD_PARAGRAPH_BORDER_FLOW_RESERVATION = defineCompatibilityRule({
