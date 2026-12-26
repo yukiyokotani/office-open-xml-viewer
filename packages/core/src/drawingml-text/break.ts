@@ -55,7 +55,7 @@ export interface DrawingMlBreakOptions<T> {
   measureText(text: string, style: T): number;
   /** Adjacent authored runs may shape together only when all paint metadata agrees. */
   sameStyle?(left: T, right: T): boolean;
-  /** Advance at a style seam within one authored run (for `rPr@spc`). */
+  /** Advance after a text segment, before the next one or an object (for `rPr@spc`). */
   boundaryAdvance?(left: T, right: T): number;
   tabStops?: readonly DrawingMlTabStop[];
   /** `a:pPr@defTabSz` in canvas px; Office's ordinary fallback is 1 inch. */
@@ -481,10 +481,10 @@ export function breakDrawingMlText<T>(
       const items = segments.map((seg, i) => {
         if (seg.type === 'text') {
           seg.width = options.measureText(seg.text, seg.style);
-          const previous = segments[i - 1];
-          if (previous?.type === 'text') {
-            seg.width += options.boundaryAdvance?.(previous.style, seg.style) ?? 0;
-          }
+        }
+        const previous = segments[i - 1];
+        if (seg.type !== 'tab' && previous?.type === 'text') {
+          seg.width += options.boundaryAdvance?.(previous.style, seg.style) ?? 0;
         }
         if (seg.type === 'tab') {
           // The non-monotone scan reuses this prefix array after measuring its
@@ -583,6 +583,11 @@ export function breakDrawingMlText<T>(
       }
       return mins;
     };
+    /** The spacing of the text before an object, which `boundaryAdvance` adds. */
+    const seamBefore = (index: number): number => {
+      const previous = atoms[index - 1];
+      return previous?.type === 'text' ? options.boundaryAdvance?.(previous.style, atoms[index].style) ?? 0 : 0;
+    };
     const buildModel = (): NonMonotoneModel => {
       const segStart = new Int32Array(end).fill(-1);
       const segEnd = new Int32Array(end).fill(-1);
@@ -628,7 +633,7 @@ export function breakDrawingMlText<T>(
           }
           natural[t + 1] = base + (boundary === null ? text : text + boundary);
         } else {
-          natural[t + 1] = base + (atom.type === 'object' ? atom.width : 0);
+          natural[t + 1] = base + (atom.type === 'object' ? atom.width + seamBefore(t) : 0);
         }
         tailSum[t + 1] = tailSum[t] + tail[t];
       }
@@ -836,7 +841,7 @@ export function breakDrawingMlText<T>(
             openIsItem = true;
           } else {
             segFirst = -1;
-            open = atom.width;
+            open = atom.width + (index > lineStart ? seamBefore(index) : 0);
             openIsItem = true;
           }
         }
