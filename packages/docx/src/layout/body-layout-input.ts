@@ -188,6 +188,11 @@ export interface BodyParagraphSourceInput {
   /** Bookmarks (§17.13.6.2) of an inkless paragraph. A mark that is not laid
    * out (sectionMarkRole 'collapse-mark') leaves them to the next section. */
   readonly bookmarks?: readonly string[];
+  /** WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT and WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT:
+   * the paragraph is laid out without extent; its authored space after, which
+   * folds as that of an empty section mark, and whether a section mark goes on
+   * to the next page with the paragraph it joins. */
+  readonly joinsNext?: Readonly<{ spaceAfterPt: number; movesWithNext: boolean }>;
   /** The section mark takes no place
    * (WORD_CONTINUOUS_SECTION_MARK_SPACING, WORD_SECTION_MARK_PAGE_BREAK). */
   readonly sectionMarkRole?: 'collapse-mark';
@@ -525,6 +530,18 @@ function sectionInput(
   });
 }
 
+/** WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT: a section mark that moves with the
+ * next paragraph is laid out in that paragraph's section, after its start, so
+ * that it is kept with it as any joining paragraph. */
+function moveJoiningSectionMarks(sequence: BodyLayoutSequenceEntry[]): void {
+  for (let index = sequence.length - 2; index >= 0; index -= 1) {
+    const mark = sequence[index]!;
+    if (mark.kind !== 'body-block' || mark.block.kind !== 'paragraph' || !mark.block.joinsNext?.movesWithNext) continue;
+    const next = sequence[index + 1]!;
+    if (next.kind === 'begin-section') [sequence[index], sequence[index + 1]] = [next, mark];
+  }
+}
+
 export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): BodyLayoutInput {
   const sections = new Map(acquired.sectionIndex.occurrences.map((occurrence) => [
     occurrence.sectionOccurrenceId,
@@ -582,6 +599,7 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
       }),
     });
   });
+  moveJoiningSectionMarks(sequence);
   // Immutability boundary for this engine-acquired body input, not a trust
   // boundary: snapshotPlainData returns a frozen copy and reuses roots and
   // block layouts it has already processed. In production its explicit checks

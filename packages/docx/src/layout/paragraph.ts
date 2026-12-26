@@ -10637,7 +10637,9 @@ function projectAcquiredParagraph(
         }];
       })
     : [];
-  const trailingExtentPt = options.trailingExtentPt ?? measured.requestedSpaceAfterPt;
+  // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: a joining paragraph has no spacing.
+  const trailingExtentPt = paragraph.joinsNextParagraph
+    ? 0 : options.trailingExtentPt ?? measured.requestedSpaceAfterPt;
   const cellContainmentBounds = unionLayoutRects(cellContainmentRects);
   // The result is sealed in place as processed plain data only when the
   // whole acquisition is engine-built (acquisitionYieldsOwnedPlainData).
