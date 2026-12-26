@@ -56,7 +56,7 @@ const drawing = () => {
 
 const PART = 'xl/drawings/drawing1.xml';
 export default {
-  id: 'xlsx-040',
+  id: 'xlsx-041',
   slug: 'shape-lists',
   format: 'xlsx',
   title: 'Lists in shapes',
@@ -72,7 +72,7 @@ export default {
   ],
   parts() {
     const s = sheet({
-      id: 'xlsx-040',
+      id: 'xlsx-041',
       title: 'Lists in shapes',
       verify: 'Verify: each number is the one its text names; an empty paragraph has none.',
       cols: [['A', MARGIN_COL], ['B', MODULE], ['C', MODULE], ['D', MODULE], ['E', MODULE]],
