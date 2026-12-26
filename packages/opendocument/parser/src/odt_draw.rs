@@ -340,8 +340,7 @@ impl<'a> Reader<'a> {
     ) -> Result<Placement, String> {
         // A group member has no anchor of its own: its group's element and
         // style say what it hangs from, how text wraps it and how it is
-        // stacked (§10.3.15). An as-character group gives none
-        // (`Self::group`); its members keep their own.
+        // stacked (§10.3.15).
         let group = self.group_anchor.clone();
         let (anchored, graphic, kind) = match &group {
             Some(group) => (group.node, &group.graphic, Some(group.kind)),
@@ -448,7 +447,8 @@ impl<'a> Reader<'a> {
         };
         Ok(Placement {
             anchored_to_text: matches!(anchor, "paragraph" | "char"),
-            inline: anchor == "as-char",
+            // (The members of an as-character group stand in the group.)
+            inline: anchor == "as-char" && group.is_none(),
             horizontal: (horizontal_frame.into(), horizontal),
             vertical: (vertical_frame.into(), vertical),
             wrap,
@@ -1628,45 +1628,139 @@ impl<'a> Reader<'a> {
     }
 
     /// `draw:g` (§10.3.15): its members as separate shapes on the group's
-    /// anchor (DOCX anchors hold one object each).
+    /// anchor (DOCX anchors hold one object each), or one inline object for a
+    /// group anchored as a character.
     fn group(&mut self, node: roxmltree::Node<'a, 'a>) -> Result<Option<DocRun>, String> {
         let graphic = self.graphic(node)?;
-        // §19.759 values only (a validated, fixed-size anchor). An
-        // as-character group cannot stay one inline object in the DOCX
-        // model; its members keep their paragraph anchoring.
+        // §19.759 values only (a validated, fixed-size anchor).
         // The outermost group is the anchored object: an enclosing group's
         // anchor wins over a nested group's own.
+        let outermost = self.group_anchor.is_none();
         let anchor = match self.group_anchor.clone() {
-            Some(outer) => Some(outer),
-            None => match node
-                .attribute((NS_TEXT, "anchor-type"))
-                .or_else(|| graphic.get(NS_TEXT, "anchor-type"))
-            {
-                Some("page") => Some("page"),
-                Some("char") => Some("char"),
-                Some("frame") => Some("frame"),
-                // An as-character group keeps its members' own anchoring.
-                Some("as-char") => None,
-                // §19.759: an omitted (or unknown) anchor type is paragraph.
-                _ => Some("paragraph"),
-            }
-            .map(|kind| {
+            Some(outer) => outer,
+            None => {
+                let kind = match node
+                    .attribute((NS_TEXT, "anchor-type"))
+                    .or_else(|| graphic.get(NS_TEXT, "anchor-type"))
+                {
+                    Some("page") => "page",
+                    Some("char") => "char",
+                    Some("frame") => "frame",
+                    Some("as-char") => "as-char",
+                    // §19.759: an omitted (or unknown) anchor type is paragraph.
+                    _ => "paragraph",
+                };
                 Rc::new(GroupAnchor {
                     kind,
                     node,
                     graphic,
                 })
-            }),
+            }
         };
-        let saved = std::mem::replace(&mut self.group_anchor, anchor);
+        let inline = outermost && anchor.kind == "as-char";
+        let saved = self.group_anchor.replace(anchor);
         self.group_depth += 1;
-        let result = self.group_members(node);
+        let runs = self.group_members(node);
         self.group_depth -= 1;
         self.group_anchor = saved;
-        result
+        let mut runs = runs?;
+        if inline {
+            return self.inline_group(runs);
+        }
+        // Later members paint over earlier ones, and all share the group's
+        // place in the stack: the last member stands here, and the ones
+        // before it go to the paragraph's pending anchors, which precede its
+        // text.
+        let last = runs.pop();
+        self.pending_anchors.extend(runs);
+        Ok(last)
     }
 
-    fn group_members(&mut self, node: roxmltree::Node<'a, 'a>) -> Result<Option<DocRun>, String> {
+    /// A group anchored as a character: one object in the line, of the size of
+    /// the box around its members, which stand in it as an inline DrawingML
+    /// group's do.
+    fn inline_group(&mut self, mut runs: Vec<DocRun>) -> Result<Option<DocRun>, String> {
+        let mut bounds: Option<[f64; 4]> = None;
+        for run in &runs {
+            let (x, y, width, height, rotation) = match run {
+                DocRun::Shape(s) => (
+                    s.anchor_x_pt,
+                    s.anchor_y_pt,
+                    s.width_pt,
+                    s.height_pt,
+                    s.rotation,
+                ),
+                DocRun::Image(i) => (
+                    i.anchor_x_pt,
+                    i.anchor_y_pt,
+                    i.width_pt,
+                    i.height_pt,
+                    i.rotation,
+                ),
+                _ => continue,
+            };
+            let (sin, cos) = rotation.to_radians().sin_cos();
+            let half_width = (width * cos).abs() / 2.0 + (height * sin).abs() / 2.0;
+            let half_height = (width * sin).abs() / 2.0 + (height * cos).abs() / 2.0;
+            let (cx, cy) = (x + width / 2.0, y + height / 2.0);
+            let [left, top, right, bottom] = bounds.unwrap_or([cx, cy, cx, cy]);
+            bounds = Some([
+                left.min(cx - half_width),
+                top.min(cy - half_height),
+                right.max(cx + half_width),
+                bottom.max(cy + half_height),
+            ]);
+        }
+        let Some([left, top, right, bottom]) = bounds else {
+            return Ok(None);
+        };
+        for (index, run) in runs.iter_mut().enumerate() {
+            match run {
+                DocRun::Shape(shape) => {
+                    shape.anchor_x_pt -= left;
+                    shape.anchor_y_pt -= top;
+                    shape.anchor_x_from_margin = true;
+                    shape.anchor_y_from_para = true;
+                    shape.anchor_x_relative_from = Some("column".into());
+                    shape.anchor_y_relative_from = Some("paragraph".into());
+                    shape.anchor_acquisition = None;
+                    shape.wrap_mode = None;
+                    shape.wrap_side = None;
+                    shape.behind_doc = false;
+                    shape.z_order = index as u32;
+                }
+                DocRun::Image(image) => {
+                    image.anchor_x_pt -= left;
+                    image.anchor_y_pt -= top;
+                    image.anchor_x_from_margin = true;
+                    image.anchor_y_from_para = true;
+                    image.anchor_x_relative_from = Some("column".into());
+                    image.anchor_y_relative_from = Some("paragraph".into());
+                    image.anchor_acquisition = None;
+                    image.wrap_mode = None;
+                    image.wrap_side = None;
+                }
+                _ => {}
+            }
+        }
+        self.count_paragraph()?;
+        Ok(Some(DocRun::Shape(Box::new(ShapeRun {
+            inline: true,
+            width_pt: right - left,
+            height_pt: bottom - top,
+            text_box_content: vec![TextBoxBlockWire::Body(BodyElement::Paragraph(Box::new(
+                DocParagraph {
+                    alignment: "left".into(),
+                    runs,
+                    ..DocParagraph::default()
+                },
+            )))],
+            ..ShapeRun::default()
+        }))))
+    }
+
+    /// The runs of a group's members, in their order.
+    fn group_members(&mut self, node: roxmltree::Node<'a, 'a>) -> Result<Vec<DocRun>, String> {
         let mut runs = Vec::new();
         for child in node.kids().filter(|n| n.is_element()) {
             budget::tick(1)?;
@@ -1677,13 +1771,7 @@ impl<'a> Reader<'a> {
             runs.extend(self.pending_anchors.drain(before..));
             runs.extend(run);
         }
-        // Later members paint over earlier ones, and all share the group's
-        // place in the stack: the last member stands here, and the ones
-        // before it go to the paragraph's pending anchors, which precede its
-        // text.
-        let last = runs.pop();
-        self.pending_anchors.extend(runs);
-        Ok(last)
+        Ok(runs)
     }
 }
 

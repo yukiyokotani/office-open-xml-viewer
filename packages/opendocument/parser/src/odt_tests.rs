@@ -2586,18 +2586,6 @@ fn group_members_are_placed_by_their_group_and_their_offsets() {
     assert_eq!(shape.anchor_x_pt, 30.0);
     assert_eq!(shape.anchor_x_relative_from.as_deref(), Some("column"));
     assert_eq!(shape.anchor_y_relative_from.as_deref(), Some("page"));
-    // The members of an as-character group keep their offsets too.
-    let document = read_fixture(Fixture {
-        automatic,
-        body: &member("as-char"),
-        ..Fixture::default()
-    });
-    let shape = only_shape(&document);
-    assert_eq!((shape.anchor_x_pt, shape.anchor_y_pt), (30.0, 40.0));
-    assert_eq!(
-        (&shape.anchor_x_align, &shape.anchor_y_align),
-        (&None, &None)
-    );
 }
 
 #[test]
@@ -3416,4 +3404,60 @@ fn a_breaking_frame_outside_the_body_text_stays_a_shape() {
         .runs
         .iter()
         .any(|run| matches!(run, DocRun::Shape(_))));
+}
+
+#[test]
+fn an_as_character_group_is_one_object_in_its_line() {
+    let read = |members: &str| {
+        let body = format!(
+            r##"<text:p>a<draw:g text:anchor-type="as-char">{members}</draw:g>b</text:p>"##
+        );
+        read_fixture(Fixture {
+            body: &body,
+            ..Fixture::default()
+        })
+    };
+    let document = read(
+        r##"<draw:rect svg:x="30pt" svg:y="40pt" svg:width="80pt" svg:height="20pt"><text:p>one</text:p></draw:rect><draw:g><draw:rect svg:x="120pt" svg:y="30pt" svg:width="10pt" svg:height="50pt"/></draw:g>"##,
+    );
+    // The group stands between the text runs around it, as one object of the
+    // size of its members' common box.
+    let runs = &paragraphs(&document.body)[0].runs;
+    assert!(
+        matches!(
+            runs.as_slice(),
+            [DocRun::Text(_), DocRun::Shape(_), DocRun::Text(_)]
+        ),
+        "{runs:?}"
+    );
+    let group = only_shape(&document);
+    assert!(group.inline);
+    assert_eq!((group.width_pt, group.height_pt), (100.0, 50.0));
+    let TextBoxBlockWire::Body(BodyElement::Paragraph(content)) = &group.text_box_content[0] else {
+        panic!("a paragraph");
+    };
+    let members: Vec<_> = content
+        .runs
+        .iter()
+        .map(|run| match run {
+            DocRun::Shape(shape) => {
+                assert!(!shape.inline && shape.anchor_x_from_margin && shape.anchor_y_from_para);
+                (shape.anchor_x_pt, shape.anchor_y_pt, shape.width_pt)
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(members, [(0.0, 10.0, 80.0), (90.0, 0.0, 10.0)]);
+
+    // A quarter turn swaps the sides of the box that a member takes.
+    let document = read(
+        r##"<draw:rect svg:width="80pt" svg:height="20pt" draw:transform="rotate(1.5707963) translate(0pt 80pt)"/>"##,
+    );
+    let group = only_shape(&document);
+    assert!((group.width_pt - 20.0).abs() < 0.01 && (group.height_pt - 80.0).abs() < 0.01);
+
+    // A group of nothing takes no room.
+    let document = read("");
+    let runs = &paragraphs(&document.body)[0].runs;
+    assert!(runs.iter().all(|run| matches!(run, DocRun::Text(_))));
 }
