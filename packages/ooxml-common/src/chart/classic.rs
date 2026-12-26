@@ -1955,12 +1955,20 @@ pub(super) fn parse_classic_impl(
             // Used for data labels when `<c:dLbls>` carries no explicit `<c:numFmt>`
             // (ECMA-376 §21.2.2.121). "General" means "no format" → drop it so the
             // renderer's default integer/decimal formatter takes over.
+            // The cache is a snapshot, and writers other than Office leave it
+            // out or write General into it whatever the cells have. Then the
+            // format of the first source cell applies, as on a linked axis.
             let val_format_code = val_cache
                 .and_then(|cache| {
                     cache
                         .children()
                         .find(|n| n.is_element() && n.tag_name().name() == "formatCode")
                         .and_then(|fc| fc.text().map(xstring))
+                })
+                .filter(|s| !s.is_empty() && s != "General")
+                .or_else(|| {
+                    let formula = reference_formula(child(*ser, val_tag)?)?;
+                    references.resolve_number_format(&formula)
                 })
                 .filter(|s| !s.is_empty() && s != "General");
             let cat_format_code = ser
