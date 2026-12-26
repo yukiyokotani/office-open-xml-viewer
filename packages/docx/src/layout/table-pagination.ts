@@ -1749,6 +1749,22 @@ function resolveFinalFrameChild<R extends Readonly<{ placement: ResolvedFloating
   }
 }
 
+/** WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY: the height of one part of a row
+ * that is cut over pages. The atLeast minimum holds for each part. A row of a
+ * vertical merge and one that refers to a footnote are unmeasured and keep
+ * parts as high as their content, as does a part in a band the minimum does
+ * not fit. */
+function rowPartHeight(
+  source: RetainedTableAcquisition,
+  row: TableRowLayoutInput,
+  bandPt: number,
+): Pick<TableRowLayoutInput, 'heightPt' | 'heightRule'> {
+  return row.heightRule === 'atLeast' && (row.heightPt ?? 0) <= bandPt + EPSILON_PT
+    && row.cells.every((cell) => cell.verticalMerge === 'none') && !rowRefersToFootnote(source, row)
+    ? { heightPt: row.heightPt, heightRule: 'atLeast' }
+    : { heightPt: null, heightRule: 'auto' };
+}
+
 function remainingRowAtCursor(
   source: RetainedTableAcquisition,
   row: TableRowLayoutInput,
@@ -1761,8 +1777,7 @@ function remainingRowAtCursor(
   const rowContext = cellUnitRowContext(source, row, context);
   return {
     ...row,
-    heightPt: null,
-    heightRule: 'auto',
+    ...rowPartHeight(source, row, context.freshPageHeightPt),
     cells: row.cells.map((cell, cellIndex) => {
       const cellCursor = cursor.cells[cellIndex] ?? emptyCellCursor();
       return {
@@ -2683,7 +2698,7 @@ function partialRow(
   const separated = row.cellSpacingPt > 0 ? row.spacingGeometry : undefined;
   const spacingInsetsPt = Math.max(0, row.cellSpacingPt) * (separated ? 4 : 2)
     + 2 * (separated?.borderPt ?? 0);
-  // A continued row has an auto-height track. The standalone path reserves
+  // The insets are measured on an auto-height track. The standalone path reserves
   // the page-local collapsed top/bottom rules that layoutTable will add.
   const fragmentRow: TableRowLayoutInput = {
     ...row,
@@ -2936,13 +2951,11 @@ function partialRow(
   }
   // Reaching this branch means content genuinely continues from or onto another
   // fragment: a fully retained first fragment returned as a whole row above.
-  // Authored exact/atLeast height constrains that logical row once, not every
-  // continuation, so fragment-local tracks must derive from retained content.
+  // A fragment clipped at the band end keeps the height of its content.
   const fragmentInput: TableRowLayoutInput = {
     ...fragmentRow,
     id: `${row.id}:fragment:${cursor.rowFragmentIndex}`,
-    heightPt: null,
-    heightRule: 'auto',
+    ...rowPartHeight(source, row, clipsRecoveredUnits || boxExceedsBand ? 0 : contentBandPt + verticalInsetsPt),
     // `word-layout-in-cell-reference-box` states an overlay from the content
     // top and authored height of a whole cell, which no fragment of a split
     // row has: there the overlay keeps the frames it had before the rule.
