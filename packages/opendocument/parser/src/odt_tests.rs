@@ -903,7 +903,150 @@ fn splits_script_classes_into_their_own_faces() {
             ("שלום", Some("Liberation Serif"), 12.0),
         ]
     );
-    assert_eq!(runs[2].rtl, Some(true));
+    assert_eq!((runs[2].cs, runs[2].rtl), (Some(true), None));
+}
+
+/// Marks and digits beside right-to-left text take the complex font in
+/// LibreOffice, wherever its UAX #9 order puts them: the run keeps its own
+/// class's font, has the complex font in its complex-script slot and names no
+/// direction (the renderer orders the paragraph whole). A paragraph from left
+/// to right without such text stays as it was.
+#[test]
+fn carries_the_complex_font_beside_right_to_left_text() {
+    let automatic = r##"<style:style style:name="L" style:family="paragraph"><style:text-properties fo:font-size="12pt" style:font-size-complex="16pt" style:font-weight-complex="bold" style:font-name="Western" style:font-name-complex="Eastern"/></style:style><style:style style:name="R" style:family="paragraph" style:parent-style-name="L"><style:paragraph-properties style:writing-mode="rl-tb"/><style:text-properties fo:font-size="12pt" style:font-size-complex="16pt" style:font-weight-complex="bold" style:font-name="Western" style:font-name-complex="Eastern"/></style:style>"##;
+    let body = r##"<text:p text:style-name="R">14 — שלום, (AB)<text:page-number>1</text:page-number></text:p><text:p text:style-name="L">Say שלום, go.</text:p><text:p text:style-name="R">12, 34.</text:p><text:p text:style-name="L">12, 34.</text:p><text:p text:style-name="L">שלום <text:page-number>5</text:page-number></text:p>"##;
+    let document = read_fixture(Fixture {
+        automatic,
+        body,
+        ..Fixture::default()
+    });
+    let slots: Vec<Vec<(String, f64, f64, bool)>> = paragraphs(&document.body)
+        .iter()
+        .map(|paragraph| {
+            assert!(text_runs(paragraph).iter().all(|run| run.rtl.is_none()));
+            paragraph
+                .runs
+                .iter()
+                .map(|run| match run {
+                    DocRun::Text(run) => (
+                        run.text.clone(),
+                        run.font_size,
+                        run.font_size_cs.unwrap(),
+                        run.bold_cs.unwrap(),
+                    ),
+                    DocRun::Field(run) => (
+                        run.fallback_text.clone(),
+                        run.font_size,
+                        run.font_size_cs.unwrap(),
+                        run.bold_cs.unwrap(),
+                    ),
+                    _ => panic!("text and fields only"),
+                })
+                .collect()
+        })
+        .collect();
+    let run = |text: &str, size, complex, bold| (text.to_string(), size, complex, bold);
+    assert_eq!(
+        slots,
+        [
+            vec![
+                run("14 — ", 12.0, 16.0, true),
+                run("שלום", 16.0, 16.0, true),
+                run(", (AB)", 12.0, 16.0, true),
+                run("1", 12.0, 16.0, true),
+            ],
+            vec![
+                run("Say ", 12.0, 16.0, true),
+                run("שלום", 16.0, 16.0, true),
+                run(", go.", 12.0, 16.0, true),
+            ],
+            vec![run("12, 34.", 12.0, 16.0, true)],
+            vec![run("12, 34.", 12.0, 12.0, false)],
+            // A page number has both fonts too, whatever stands before it.
+            vec![run("שלום ", 16.0, 16.0, true), run("5", 12.0, 16.0, true),],
+        ]
+    );
+}
+
+/// So do a list label and the number of a note in right-to-left text.
+#[test]
+fn a_label_in_right_to_left_text_carries_the_complex_font() {
+    let automatic = r##"<style:style style:name="R" style:family="paragraph"><style:paragraph-properties style:writing-mode="rl-tb"/><style:text-properties fo:font-size="12pt" style:font-size-complex="16pt"/></style:style><text:list-style style:name="N"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>"##;
+    let body = r##"<text:list text:style-name="N"><text:list-item><text:p text:style-name="R">א<text:note text:id="n" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p text:style-name="R">ב</text:p></text:note-body></text:note></text:p></text:list-item></text:list>"##;
+    let document = read_fixture(Fixture {
+        automatic,
+        body,
+        ..Fixture::default()
+    });
+    let label = text_runs(paragraphs(&document.body)[0])[0];
+    assert!(label.list_label.is_some());
+    assert_eq!((label.font_size, label.font_size_cs), (12.0, Some(16.0)));
+    let number = text_runs(paragraphs(&document.footnotes[0].content)[0])[0];
+    assert!(number.note_ref.is_some());
+    assert_eq!(number.font_size_cs, Some(16.0));
+}
+
+/// LibreOffice orders a text field as one neutral character: in a paragraph
+/// with right-to-left text its value is a marked run of its own, elsewhere it
+/// joins the text around it.
+#[test]
+fn marks_the_value_of_a_field_in_right_to_left_text() {
+    let automatic = r##"<style:style style:name="R" style:family="paragraph"><style:paragraph-properties style:writing-mode="rl-tb"/></style:style>"##;
+    let text = r##"MOJ <text:date>2026</text:date><text:meta> x</text:meta>"##;
+    let body = format!(
+        r##"<text:p text:style-name="R">{text}</text:p><text:p>{text}</text:p><text:p>א <text:date>2026</text:date></text:p>"##
+    );
+    let document = read_fixture(Fixture {
+        automatic,
+        body: &body,
+        ..Fixture::default()
+    });
+    let values: Vec<Vec<(&str, bool)>> = paragraphs(&document.body)
+        .iter()
+        .map(|paragraph| {
+            text_runs(paragraph)
+                .iter()
+                .map(|run| (run.text.as_str(), run.field_value))
+                .collect()
+        })
+        .collect();
+    assert_eq!(values[0], [("MOJ ", false), ("2026", true), (" x", false)]);
+    assert_eq!(values[1], [("MOJ 2026 x", false)]);
+    assert_eq!(values[2].last(), Some(&("2026", true)));
+}
+
+/// A list paragraph that shows nothing and whose mark is hidden has no label;
+/// the list counts it (LibreOffice).
+#[test]
+fn a_hidden_empty_list_paragraph_has_no_label() {
+    let automatic = r##"<style:style style:name="H" style:family="text"><style:text-properties text:display="none"/></style:style><text:list-style style:name="N"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>"##;
+    let item = |attributes: &str, text: &str| {
+        format!("<text:list-item><text:p{attributes}>{text}</text:p></text:list-item>")
+    };
+    let hidden = r##" loext:marker-style-name="H""##;
+    let body = format!(
+        r##"<text:list text:style-name="N">{}{}{}{}{}</text:list>"##,
+        item(hidden, ""),
+        item(hidden, r##"<text:bookmark text:name="b"/>"##),
+        item(hidden, "a"),
+        item("", ""),
+        item("", "b")
+    );
+    let document = read_fixture(Fixture {
+        automatic,
+        body: &body,
+        ..Fixture::default()
+    });
+    let labels: Vec<Option<&str>> = paragraphs(&document.body)
+        .iter()
+        .map(|paragraph| {
+            text_runs(paragraph)
+                .first()
+                .filter(|run| run.list_label.is_some())
+                .map(|run| run.text.as_str())
+        })
+        .collect();
+    assert_eq!(labels, [None, None, Some("3."), Some("4."), Some("5.")]);
 }
 
 #[test]

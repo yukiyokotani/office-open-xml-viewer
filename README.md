@@ -643,6 +643,10 @@ document.destroy(); // release it yourself when every pane is gone
 `PptxViewer` and `PptxScrollViewer` use `fromPresentation(...)`; `XlsxViewer`
 and `XlsxSheetViewer` use `fromWorkbook(...)`.
 
+Every open OOXML, ODF or legacy document holds its own WASM memory until
+`destroy()`; the browser limits how many a page can hold (about 124 in
+Chrome 159).
+
 An engine load can be cancelled with `signal` (`LoadSignalOptions`), accepted
 by `DocxDocument.load`, `PptxPresentation.load` and `XlsxWorkbook.load` only.
 Aborting rejects `load()` at once with an `Error` named `AbortError` and

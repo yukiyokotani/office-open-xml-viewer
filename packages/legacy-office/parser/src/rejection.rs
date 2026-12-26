@@ -35,12 +35,9 @@
 //! The site argument of the best-effort helpers is the diagnostic of the
 //! rejection they replace, so a conversion stays traceable. It is recorded in
 //! unit tests only ([`take_best_effort`]); there is no runtime report.
-//!
-//! A flag that is set where a construct is met and turned into one rejection
-//! at the end of a projection is a [`Deferred`].
 
 const UNSUPPORTED: &str = "UNSUPPORTED:";
-const RESOURCE_LIMIT: &str = "LEGACY_RESOURCE_LIMIT:";
+pub(crate) const RESOURCE_LIMIT: &str = "LEGACY_RESOURCE_LIMIT:";
 const ENCRYPTION: &str = "LEGACY_UNSUPPORTED_ENCRYPTION:";
 /// Typed quota of the shared OOXML resource accounting.
 const MEASURED_RESOURCE_LIMIT: &str = "OOXML_RESOURCE_LIMIT:";
@@ -160,52 +157,6 @@ pub(crate) fn approximated<T>(site: &'static str, nearest: T) -> T {
     nearest
 }
 
-/// A rejection decided at the end of a projection: [`Deferred::defer`] where
-/// the construct is met, [`Deferred::admit`] once after the walk.
-///
-/// Converting a `defer` site means replacing that call with a best-effort
-/// helper or a projection. When no `defer` call is left the field and its
-/// `admit` go away.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub(crate) struct Deferred {
-    pending: bool,
-    /// Why the first `defer` happened. Unit tests only.
-    #[cfg(test)]
-    reason: Option<&'static str>,
-}
-
-#[allow(dead_code)]
-impl Deferred {
-    /// `reason` names the construct, in the wording of a rejection.
-    #[inline(always)]
-    #[allow(unused_variables)]
-    pub(crate) fn defer(&mut self, reason: &'static str) {
-        self.pending = true;
-        #[cfg(test)]
-        self.reason.get_or_insert(reason);
-    }
-
-    pub(crate) fn is_pending(&self) -> bool {
-        self.pending
-    }
-
-    /// The reason of the first `defer`.
-    #[cfg(test)]
-    pub(crate) fn reason(&self) -> Option<&'static str> {
-        self.reason
-    }
-
-    /// `Err` with the not-yet-classified rejection `message` when pending.
-    pub(crate) fn admit(&self, message: &'static str) -> Result<(), String> {
-        if self.pending {
-            Err(unsupported(message))
-        } else {
-            Ok(())
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,20 +207,5 @@ mod tests {
             ]
         );
         assert!(take_best_effort().is_empty());
-    }
-
-    #[test]
-    fn deferred_rejects_once_pending_and_keeps_the_first_reason() {
-        let mut deferred = Deferred::default();
-        assert!(!deferred.is_pending());
-        assert_eq!(deferred.admit("omitted content"), Ok(()));
-        deferred.defer("first construct");
-        deferred.defer("second construct");
-        assert!(deferred.is_pending());
-        assert_eq!(deferred.reason(), Some("first construct"));
-        assert_eq!(
-            deferred.admit("omitted content"),
-            Err("UNSUPPORTED:omitted content".into())
-        );
     }
 }

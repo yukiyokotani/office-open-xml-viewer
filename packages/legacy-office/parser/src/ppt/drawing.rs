@@ -1159,14 +1159,21 @@ mod tests {
         let slide = project(&drawing(vec![connector(-10800)])).unwrap();
         assert!(matches!(shapes(&slide).as_slice(), [curve]
             if curve.geometry == "curvedConnector3" && curve.adj.is_none() && curve.adj2.is_none()));
-        assert!(project(&drawing(vec![connector(5400)])).is_err());
+        // Any other pair has no mapping either and keeps the defaults.
+        let slide = project(&drawing(vec![connector(5400)])).unwrap();
+        assert!(matches!(shapes(&slide).as_slice(), [curve]
+            if curve.geometry == "curvedConnector3" && curve.adj.is_none() && curve.adj2.is_none()));
     }
 
     #[test]
-    fn libreoffice_headerless_freeform_skips_only_that_shape() {
-        let anchor = record(0, 0xf010, &ints(&[0, 0, 100, 100]));
-        let points = ints(&[0, 0, 100, 100]);
-        let freeform = |kind, header: &[u8], size: u32| {
+    fn libreoffice_freeform_keeps_its_text_and_its_path_in_emu() {
+        // A box of 100 x 50 master units: 158750 x 79375 EMU.
+        let anchor = record(0, 0xf010, &ints(&[0, 0, 100, 50]));
+        let style = [5u16, 0, 0, 0x500, 0, 0, 0, 5, 0, 0, 0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>();
+        let freeform = |kind, header: &[u8], size: u32, points: &[i32]| {
             let vertices = record(
                 0x13,
                 0xf00b,
@@ -1174,7 +1181,18 @@ mod tests {
                     0xc145u16.to_le_bytes().as_slice(),
                     &size.to_le_bytes(),
                     header,
-                    &points,
+                    &ints(points),
+                ]
+                .concat(),
+            );
+            let text = record(
+                15,
+                0xf00d,
+                &[
+                    record(0, 0x0f9f, &4u32.to_le_bytes()),
+                    record(0, 0x0fa8, b"Kept"),
+                    // One paragraph with a margin and an indent of 0.
+                    record(0, 4001, &style),
                 ]
                 .concat(),
             );
@@ -1183,22 +1201,58 @@ mod tests {
                 0,
                 vec![
                     anchor.clone(),
-                    properties(&[(0x142, 0), (0x143, 0)]),
+                    properties(&[
+                        (0x142, 0),
+                        (0x143, 0),
+                        (0x144, 1),
+                        (0x181, 0xff),
+                        (0x1c0, 0),
+                    ]),
                     vertices,
+                    text,
                 ],
             )
         };
-        let header = [2, 0, 2, 0, 8, 0];
-        for prefix in [&[][..], &header[..]] {
-            let slide = project(&drawing(vec![
-                freeform(4095, prefix, 16),
-                sp_kind(1, 0, vec![anchor.clone()]),
-            ]))
-            .unwrap();
-            assert!(matches!(shapes(&slide).as_slice(), [rect] if rect.geometry == "rect"));
+        let header = [3, 0, 3, 0, 8, 0];
+        let literal = [0, 0, 158750, 0, 0, 79375];
+        let guided = [0, 0, i32::MIN, 0, 0, 79375];
+        // Without an array header or with guide formulas: only the text.
+        for (header, points) in [(&[][..], literal), (&header[..], guided)] {
+            let slide = project(&drawing(vec![freeform(4095, header, 24, &points)])).unwrap();
+            let shapes = shapes(&slide);
+            let [shape] = shapes.as_slice() else {
+                panic!("one shape expected");
+            };
+            assert!(matches!(shape.fill, Some(Fill::None)) && shape.stroke.is_none());
+            assert!(shape.cust_geom.as_ref().unwrap().is_empty());
+            assert_eq!((shape.width, shape.height), (158_750, 79_375));
+            let text = shape.text_body.as_ref().unwrap();
+            assert_eq!(text.paragraphs.len(), 1);
+            assert_eq!([text.l_ins, text.t_ins, text.r_ins, text.b_ins], [0; 4]);
         }
-        assert!(project(&drawing(vec![freeform(1, &[], 16)])).is_err());
-        assert!(project(&drawing(vec![freeform(4095, &header, 22)])).is_err());
+        // Whether the declared length counts the header or not.
+        for size in [24, 30] {
+            let slide = project(&drawing(vec![freeform(4095, &header, size, &literal)])).unwrap();
+            let shapes = shapes(&slide);
+            let [shape] = shapes.as_slice() else {
+                panic!("one shape expected");
+            };
+            assert!(matches!(shape.fill, Some(Fill::Solid { .. })));
+            assert!(shape.stroke.is_some() && shape.text_body.is_some());
+            assert!(matches!(
+                shape.cust_geom.as_ref().unwrap()[0][..],
+                [
+                    pptx_model::PathCmd::MoveTo { x: 0.0, y: 0.0 },
+                    pptx_model::PathCmd::LineTo { x: 1.0, y: 0.0 },
+                    pptx_model::PathCmd::LineTo { x: 0.0, y: 1.0 },
+                    ..
+                ]
+            ));
+        }
+        // A shape with a type is its preset.
+        let slide = project(&drawing(vec![freeform(1, &header, 24, &guided)])).unwrap();
+        assert!(matches!(shapes(&slide).as_slice(), [rect] if rect.geometry == "rect"));
+        assert!(project(&drawing(vec![freeform(1, &[], 24, &literal)])).is_err());
     }
 
     #[test]

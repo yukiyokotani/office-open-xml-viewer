@@ -445,6 +445,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  of a PAGE or NUMPAGES field its own, a w:sym character that of the text
    *  without w:rtl (WORD_RUN_DIRECTION_ISOLATE). */
   runIsolate?: 'own' | 'ltr';
+  /** LIBREOFFICE_PARAGRAPH_BIDI: where this text stands in the resolved levels
+   *  of its paragraph (SegmentLineBidiOptions.paragraphLevels). */
+  bidiSpan?: import('@silurus/ooxml-core/internal/bidi-line').ParagraphLevelSpan;
   /** ECMA-376 §17.3.2.26 eastAsia axis (`<w:rFonts w:eastAsia>`) DECLARED on the
    *  originating run, retained for a line-box design floor. The floor is read
    *  from the resolved font resource; the authored family name itself carries

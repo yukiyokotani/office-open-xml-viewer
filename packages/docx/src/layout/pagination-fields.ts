@@ -57,7 +57,7 @@ export function paginationFieldDependency(
   return undefined;
 }
 
-function storyHasPaginationFields(
+export function storyHasPaginationFields(
   elements: readonly (BodyElement | CellElement)[],
   inTextBox = false,
 ): boolean {
