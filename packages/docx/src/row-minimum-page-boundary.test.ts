@@ -369,11 +369,11 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
       /** Per page, the lines of the rows and of the notes, `leftPt` above the end of the page. Each row: its
        * lines, the lines that refer to a note, more of the row. The first note has `noteLines[0]` lines, and so on. */
       const kept = (leftPt: number, mode: number, rows: readonly (readonly [number, readonly number[], object?])[],
-        noteLines: readonly number[], borders?: object) => {
+        noteLines: readonly number[], more: object = {}) => {
         let id = 0;
         const body = table(...rows.map(([size, refs, more]) => ({ ...row([paras('l', size).map((entry, index) => (refs.includes(index + 1)
           ? { ...entry, runs: [...entry.runs, referring(`n${++id}`)] } : entry))]), ...more })));
-        const { pages: laid } = layout([...paras('p', 20 - Math.ceil(leftPt / 10)), { ...body, ...(borders ? { borders } : {}) }, para('z')], mode,
+        const { pages: laid } = layout([...paras('p', 20 - Math.ceil(leftPt / 10)), { ...body, ...more }, para('z')], mode,
           noteLines.map((count, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', count) })), { allowFootnoteContinuation: true });
         return laid.map((page) => [page.layers.body.flatMap((node) => textOf(node as Block)).filter((value) => value.startsWith('l')).length,
           Math.max(0, page.layers.notes.reduce((sum, node) => sum + node.flowBounds.heightPt, -6) / 10)]);
@@ -399,8 +399,8 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(kept(50, 15, [[5, [5]], [1, []]], [8])).toEqual([[4, 0], [2, 8]]);
         expect(kept(50, 14, [[5, [5]], [1, []]], [8])).toEqual([[4, 0], [2, 8]]);
         // The rule below the cut row has no room beside the last of them before mode 15.
-        expect(kept(50, 15, [[5, [4]], [1, []]], [8], ruled)).toEqual([[3, 0], [3, 8]]);
-        expect(kept(50, 14, [[5, [4]], [1, []]], [8], ruled)).toEqual([[2, 0], [4, 8]]);
+        expect(kept(50, 15, [[5, [4]], [1, []]], [8], { borders: ruled })).toEqual([[3, 0], [3, 8]]);
+        expect(kept(50, 14, [[5, [4]], [1, []]], [8], { borders: ruled })).toEqual([[2, 0], [4, 8]]);
       });
 
       it.each([14, 15])('does not cut a row beside an upright cell (mode %d)', (mode) => {
@@ -432,6 +432,18 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
           [9, 4, 1].map((count, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', count) })), { allowFootnoteContinuation: true });
         expect(laid.map((page) => page.layers.body.flatMap((node) => textOf(node as Block)).filter((text) => text.startsWith('l')).length))
           .toEqual([0, 18, 9]);
+      });
+
+      it.each([14, 15])('moves a line whose own note does not start on the page (mode %d)', (mode) => {
+        // The note of the first row fills the page beside the first row.
+        expect(kept(40, mode, [[1, [1]], [1, [1]]], [1, 1])).toEqual([[1, 1], [1, 1]]);
+      });
+
+      it.each([14, 15])('leaves a positioned table and its notes as they are (mode %d)', (mode) => {
+        // Its rows take no room of the text: the start of the note would print over them.
+        const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
+          horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
+        expect(kept(50, mode, [[1, [1]], [1, []], [1, []], [1, []]], [8], { tblpPr: at })).toEqual([[0, 0], [4, 8]]);
       });
 
       it('does not cut the note of an earlier line', () => {
