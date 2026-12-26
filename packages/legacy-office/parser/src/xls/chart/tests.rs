@@ -2565,6 +2565,49 @@ fn a_moved_title_takes_the_place_of_crt_layout12() {
     assert!(title(2, 0, 0).is_some());
 }
 
+/// Text.trot counts counterclockwise up to 90 and clockwise from 91.
+#[test]
+fn axis_titles_take_their_place_and_turn() {
+    let model = |turn: u16| {
+        let mut layout = u16s(&[0x089d, 0, 0, 0, 0, 0]);
+        layout.extend((3u32 ^ 5 ^ 1).to_le_bytes());
+        layout.extend(u16s(&[0, 2, 2, 0, 0]));
+        let values = [0.125f64, 0.25, 0.0, 0.0];
+        layout.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+        layout.extend([0, 0]);
+        let place: Vec<u8> = [3i32, 5, 0, 0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let mut text = vec![0; 32];
+        text[28] = 0x0a;
+        text[30..].copy_from_slice(&turn.to_le_bytes());
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1014).unwrap();
+        let records = [
+            record(0x1025, text),
+            record(0x1033, vec![]),
+            record(0x104f, [u16s(&[2, 2]), place].concat()),
+            record(0x1027, u16s(&[3, 0, 0])),
+            record(0x100d, short_text("Title")),
+            record(0x089d, layout),
+            record(0x1034, vec![]),
+        ];
+        owned.splice(at..at, records);
+        let model = project_formats(&owned, &|_| None);
+        assert_eq!(model.val_axis_title_rotation, None);
+        assert!(model.val_axis_title_manual_layout.is_none());
+        let layout = model.cat_axis_title_manual_layout.unwrap();
+        assert_eq!((layout.x, layout.y), (0.125, 0.25));
+        model.cat_axis_title_rotation
+    };
+    assert_eq!(model(0), Some(0));
+    assert_eq!(model(90), Some(-5_400_000));
+    assert_eq!(model(110), Some(1_200_000));
+    assert_eq!(model(180), Some(5_400_000));
+    assert_eq!(model(255), None);
+}
+
 /// Two workbook fonts: the first bold and red, the second italic.
 fn two_fonts(index: u16) -> Option<super::super::styles::ChartFont> {
     Some(super::super::styles::ChartFont {
