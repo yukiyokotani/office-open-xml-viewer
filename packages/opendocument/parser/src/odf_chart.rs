@@ -853,9 +853,6 @@ impl Reader<'_> {
             other => other.to_string(),
         };
         let mut model = ChartModel {
-            // ODF has no such attribute. Labels beyond the axis range are
-            // hidden as with an explicit 0 in OOXML; no control covers it.
-            show_data_labels_over_max: Some(false),
             chart_type,
             date1904: self.date1904,
             cat_axis_cross_between: if matches!(primary, "bar") {
@@ -1838,6 +1835,12 @@ impl Reader<'_> {
         }
         // `show_data_labels` stays false: it is the fallback of every series
         // without labels, and ODF states labels per series.
+        // ODF has no such attribute. Beyond the end of the axis LibreOffice
+        // labels a bar where it is cut off, but no point of a line or an area.
+        model.show_data_labels_over_max = series_models
+            .iter()
+            .any(|series| series.series_type.as_deref() != Some("bar"))
+            .then_some(false);
         model.series = series_models;
         Ok(())
     }
@@ -2009,6 +2012,8 @@ impl Reader<'_> {
             show_percent,
             show_cat_name,
             show_ser_name,
+            // LibreOffice draws the key beside a text only, never alone.
+            show_legend_key: get(chain, "chart:chart:data-label-symbol") == Some("true"),
             // The labels of a ring stand on it, whatever the position says.
             position: position
                 .filter(|_| kind != "doughnut")
@@ -3447,6 +3452,33 @@ mod tests {
                 .unwrap();
             assert_eq!(model.series[0].data_point_colors, None);
         }
+    }
+
+    #[test]
+    fn labels_have_their_keys_and_bars_theirs_beyond_the_axis() {
+        let read = |classes: [&str; 2], number: &str, symbol: &str| {
+            let [a, b] = classes;
+            let body = format!(
+                r##"<chart:chart chart:class="chart:bar"><chart:plot-area><chart:axis chart:dimension="x" chart:name="primary-x"/><chart:axis chart:dimension="y" chart:name="primary-y"/><chart:series chart:class="chart:{a}" chart:style-name="S" chart:values-cell-range-address="local-table.B2:.B3"/><chart:series chart:class="chart:{b}" chart:values-cell-range-address="local-table.C2:.C3"/></chart:plot-area>{LOCAL}</chart:chart>"##
+            );
+            let styles = format!(
+                r##"<style:style style:name="S" style:family="chart"><style:chart-properties chart:data-label-number="{number}" chart:data-label-symbol="{symbol}"/></style:style>"##
+            );
+            read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap()
+        };
+        let key = |model: &ChartModel| {
+            let labels = model.series[0].series_data_labels.as_ref();
+            labels.map(|labels| labels.show_legend_key)
+        };
+        let bars = read(["bar", "bar"], "value", "true");
+        assert_eq!(key(&bars), Some(true));
+        assert_eq!(bars.show_data_labels_over_max, None);
+        let mixed = read(["bar", "line"], "value", "false");
+        assert_eq!(key(&mixed), Some(false));
+        assert_eq!(mixed.show_data_labels_over_max, Some(false));
+        assert_eq!(key(&read(["bar", "bar"], "none", "true")), None);
     }
 
     #[test]
