@@ -243,6 +243,7 @@ export function paintWithRasterEffects(
   const haveMask = !rasterMask || Boolean(coverage);
   const fillMask = !innerShadow ? null
     : coverageBounds ? createRasterCoveragePaint(mask as never, coverageBounds, true) : mask as never;
+  // The outer shadow and the glow read no more than the outline of the body.
   const body = innerShadow && fillMask
     ? (target: CanvasRenderingContext2D) => paintBodyWithInnerShadow(
         target as never, plainBody as never, fillMask, bbox, innerShadow, effectScale, deviceW, deviceH,
@@ -254,7 +255,7 @@ export function paintWithRasterEffects(
     ctx.setTransform(identity);
     nativeShadowFallback = !applyOuterShadow(
       ctx,
-      body as never,
+      plainBody as never,
       bbox,
       effects.shadow,
       effectScale,
@@ -276,7 +277,7 @@ export function paintWithRasterEffects(
   if (effects.glow && haveAux) {
     ctx.save();
     ctx.setTransform(identity);
-    applyGlow(ctx, body as never, bbox, effects.glow, effectScale, deviceW, deviceH);
+    applyGlow(ctx, plainBody as never, bbox, effects.glow, effectScale, deviceW, deviceH);
     ctx.restore();
   }
   if (nativeShadowFallback) applyShadow(ctx, effects.shadow ?? null, scale);

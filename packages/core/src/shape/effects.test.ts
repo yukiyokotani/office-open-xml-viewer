@@ -7,6 +7,7 @@ import {
   applyReflection,
   createAuxCanvas,
   createRasterCoveragePaint,
+  paintBodyWithInnerShadow,
   rasterEffectCoverageBounds,
 } from './effects';
 import { createAuxCanvasForContext } from '../canvas/aux-canvas';
@@ -381,6 +382,21 @@ describe('blur on a context without filter (WebKit)', () => {
     expect(placed.ctx.draws).toMatchObject([{ source: silhouette, blur: 0 }]);
     expect(live.draws).toMatchObject([{ source: placed, blur: 8 }]);
     expect(live.draws[0].paintedX).toBeCloseTo(84 + 2, 6);
+  });
+
+  it.each([
+    ['a body that is one raster', ['drawImage'], 1, 2],
+    ['a filled and stroked body', ['fill', 'stroke'], 2, 2],
+    ['a body whose later fill covers a stroke', ['fill', 'stroke', 'fill'], 3, 3],
+  ])('paints %s no more often than it needs', (_name, calls, paints, surfaces) => {
+    const live = Object.assign(new NoFilterCtx(), { fill() {}, stroke() {}, rect() {}, clip() {}, beginPath() {} });
+    let count = 0;
+    paintBodyWithInnerShadow(live as never, (target) => {
+      count++;
+      for (const call of calls) (target as never as Record<string, (...args: unknown[]) => void>)[call]?.({}, 0, 0);
+    }, () => {}, BBOX, shadow, SCALE, DEVICE_W, DEVICE_H);
+    expect(count).toBe(paints);
+    expect(canvases).toHaveLength(surfaces);
   });
 
   it('carves the inner shadow with the blurred mask and clips it with the sharp one', () => {

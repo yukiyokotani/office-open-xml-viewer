@@ -76,7 +76,7 @@ export function createRasterCoveragePaint(
   const ctx = canvas ? get2d(canvas) : null;
   if (!canvas || !ctx) return rasterCoverageUnavailable();
   const target = offsetPaintCtx(ctx, { x, y, w, h });
-  if (fillOnly) withoutCalls(target, STROKE_CALLS, paint); else paint(target);
+  if (fillOnly) withDraws(target, nothing, same, paint); else paint(target);
   const image = ctx.getImageData(0, 0, w, h);
   for (let i = 0; i < image.data.length; i += 4) {
     image.data[i] = image.data[i + 1] = image.data[i + 2] = 0;
@@ -630,12 +630,19 @@ export function applyInnerShadow(
 
 const STROKE_CALLS = ['stroke', 'strokeRect', 'strokeText'] as const;
 const FILL_CALLS = ['fill', 'fillRect', 'fillText', 'drawImage'] as const;
+type Draw = (...args: unknown[]) => void;
 
-/** Run `paint` with some of the target's drawing calls doing nothing. */
-function withoutCalls(target: AuxContext, calls: readonly string[], paint: PaintShape): void {
-  const own = calls.map((name) => Object.getOwnPropertyDescriptor(target, name));
+/** Run `paint` with the target's strokes and fills replaced. */
+function withDraws(
+  target: AuxContext, stroke: (draw: Draw) => Draw, fill: (draw: Draw) => Draw, paint: PaintShape,
+): void {
   const methods = target as unknown as Record<string, unknown>;
-  for (const name of calls) methods[name] = () => {};
+  const calls = [...STROKE_CALLS, ...FILL_CALLS];
+  const own = calls.map((name) => Object.getOwnPropertyDescriptor(target, name));
+  calls.forEach((name, index) => {
+    const draw = methods[name] as Draw;
+    methods[name] = (index < STROKE_CALLS.length ? stroke : fill)((...args) => draw?.apply(target, args));
+  });
   try {
     paint(target);
   } finally {
@@ -646,6 +653,8 @@ function withoutCalls(target: AuxContext, calls: readonly string[], paint: Paint
     });
   }
 }
+const same = (draw: Draw): Draw => draw;
+const nothing = (): Draw => () => {};
 
 /**
  * Paint a body that has an inner shadow. PowerPoint casts the shadow from the
@@ -653,8 +662,10 @@ function withoutCalls(target: AuxContext, calls: readonly string[], paint: Paint
  * chart marks alike: the fill is equally dark at the same distance from the
  * geometry under outlines of 0, 1, 6 and 20 pt, and no outline is shaded.
  *
- * `paintBody` runs once for its fills and once for its strokes, so it must not
- * depend on running only once. `fillMask` paints the coverage of the fill.
+ * `paintBody` runs once for its fills and again for its strokes, if it has any
+ * on `target`. A fill painted after a stroke covers it: such strokes go
+ * through a layer in which the later fills erase them. `fillMask` paints the
+ * coverage of the fill.
  */
 export function paintBodyWithInnerShadow(
   target: AuxContext,
@@ -666,13 +677,43 @@ export function paintBodyWithInnerShadow(
   deviceW: number,
   deviceH: number,
 ): void {
-  withoutCalls(target, STROKE_CALLS, paintBody);
-  target.save();
-  target.setTransform({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } as DOMMatrix);
-  target.shadowColor = 'transparent';
-  applyInnerShadow(target, fillMask, bbox, shadow, scale, deviceW, deviceH);
-  target.restore();
-  withoutCalls(target, FILL_CALLS, paintBody);
+  let stroked = false, covered = false;
+  withDraws(target, () => () => { stroked = true; }, (draw) => (...args) => {
+    covered ||= stroked;
+    draw(...args);
+  }, paintBody);
+  const atDevice = (paint: () => void) => {
+    target.save();
+    target.setTransform({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } as DOMMatrix);
+    target.shadowColor = 'transparent';
+    paint();
+    target.restore();
+  };
+  atDevice(() => applyInnerShadow(target, fillMask, bbox, shadow, scale, deviceW, deviceH));
+  if (!stroked) return;
+  const strokes = () => withDraws(target, same, nothing, paintBody);
+  const crop = computeCrop(bbox, 0, deviceW, deviceH);
+  const layer = covered ? createAuxCanvas(crop.w, crop.h) : null;
+  const layerCtx = layer && get2d(layer);
+  if (!layer || !layerCtx) {
+    strokes();
+    return;
+  }
+  withDraws(offsetPaintCtx(layerCtx, crop), same, (draw) => (...args) => {
+    const operation = layerCtx.globalCompositeOperation;
+    layerCtx.globalCompositeOperation = 'destination-out';
+    draw(...args);
+    layerCtx.globalCompositeOperation = operation;
+  }, paintBody);
+  atDevice(() => target.drawImage(layer as CanvasImageSource, crop.x, crop.y));
+  // No fill lies outside the box; a mitre or a cap may.
+  atDevice(() => {
+    target.beginPath();
+    target.rect(0, 0, deviceW, deviceH);
+    target.rect(crop.x, crop.y, crop.w, crop.h);
+    target.clip('evenodd');
+    strokes();
+  });
 }
 
 /**
