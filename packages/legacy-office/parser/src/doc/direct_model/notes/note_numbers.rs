@@ -172,7 +172,7 @@ pub(super) fn assign(
         .iter()
         .zip(hidden)
         .any(|(entry, hidden)| entry.automatic && *hidden);
-    let by_section = if per_page && !uniform && !any_hidden {
+    let by_section = if per_page && (continued || !uniform) && !any_hidden {
         section_numbering(sections.len(), scope_of, default_format)
     } else {
         Vec::new()
@@ -512,21 +512,27 @@ mod tests {
             assign(&notes, &[false; 2], 0x0101, &dop(0, 1, 0), &[first, second]).unwrap()
         };
         crate::rejection::take_best_effort();
-        let numbering = numbered(sections::NoteProperties::default());
-        assert_eq!(numbering.marks, None);
-        assert!(!numbering.each_page);
-        let stated: Vec<_> = numbering
-            .sections
-            .iter()
-            .map(|section| (section.format.as_deref(), section.restart.as_deref()))
-            .collect();
-        assert_eq!(
-            stated,
-            [
-                (Some("upperLetter"), Some("eachPage")),
-                (Some("decimal"), Some("continuous")),
-            ]
-        );
+        // The format of the second section: Arabic, or the one of the first.
+        for (format, stated) in [(None, "decimal"), (Some(3), "upperLetter")] {
+            let numbering = numbered(sections::NoteProperties {
+                footnote_format: format,
+                ..Default::default()
+            });
+            assert_eq!(numbering.marks, None);
+            assert!(!numbering.each_page);
+            let sections: Vec<_> = numbering
+                .sections
+                .iter()
+                .map(|section| (section.format.as_deref(), section.restart.as_deref()))
+                .collect();
+            assert_eq!(
+                sections,
+                [
+                    (Some("upperLetter"), Some("eachPage")),
+                    (Some(stated), Some("continuous")),
+                ]
+            );
+        }
         assert!(crate::rejection::take_best_effort().is_empty());
         // Symbols, which the layout does not count, stay with the reader.
         let numbering = numbered(sections::NoteProperties {
