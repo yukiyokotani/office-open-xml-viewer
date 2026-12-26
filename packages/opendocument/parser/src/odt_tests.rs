@@ -3406,6 +3406,18 @@ fn a_breaking_frame_outside_the_body_text_stays_a_shape() {
         .any(|run| matches!(run, DocRun::Shape(_))));
 }
 
+/// The shape written as `geometry` in a 100 pt square, turned as authored.
+fn custom_shape(transform: &str, geometry: &str) -> docx_model::ShapeRun {
+    let body = format!(
+        r##"<text:p><draw:custom-shape text:anchor-type="paragraph" svg:width="100pt" svg:height="100pt" {transform}>{geometry}</draw:custom-shape>x</text:p>"##
+    );
+    let document = read_fixture(Fixture {
+        body: &body,
+        ..Fixture::default()
+    });
+    only_shape(&document).clone()
+}
+
 #[test]
 fn an_as_character_group_is_one_object_in_its_line() {
     let read = |members: &str| {
@@ -3460,4 +3472,27 @@ fn an_as_character_group_is_one_object_in_its_line() {
     let document = read("");
     let runs = &paragraphs(&document.body)[0].runs;
     assert!(runs.iter().all(|run| matches!(run, DocRun::Text(_))));
+}
+
+#[test]
+fn a_mirror_reverses_the_turn_of_a_custom_shape() {
+    let turn = r##"draw:transform="rotate(-0.5235988) translate(10pt 10pt)""##;
+    for (mirror, degrees) in [
+        ("", 30.0),
+        (r#"draw:mirror-horizontal="true""#, 330.0),
+        (r#"draw:mirror-vertical="true""#, 330.0),
+        (
+            r#"draw:mirror-horizontal="true" draw:mirror-vertical="true""#,
+            30.0,
+        ),
+    ] {
+        let shape = custom_shape(
+            turn,
+            &format!(
+                r##"<draw:enhanced-geometry svg:viewBox="0 0 10 10" {mirror} draw:enhanced-path="M 0 0 L 10 0 Z N"/>"##
+            ),
+        );
+        let turned = shape.rotation.rem_euclid(360.0);
+        assert!((turned - degrees).abs() < 0.01, "{mirror}: {turned}");
+    }
 }

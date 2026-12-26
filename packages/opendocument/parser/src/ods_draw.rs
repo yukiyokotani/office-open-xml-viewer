@@ -700,6 +700,7 @@ fn read_drawing(
             let mirrored = |axis: &str| geometry.attribute((NS_DRAW, axis)) == Some("true");
             shape.flip_h = mirrored("mirror-horizontal");
             shape.flip_v = mirrored("mirror-vertical");
+            shape.rot = crate::odf_props::turned_angle(shape.rot, shape.flip_h, shape.flip_v);
         }
     }
     if matches!(name, "polygon" | "polyline") {

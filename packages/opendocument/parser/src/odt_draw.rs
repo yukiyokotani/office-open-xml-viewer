@@ -1357,6 +1357,8 @@ impl<'a> Reader<'a> {
                 {
                     margins =
                         self.enhanced_geometry(geometry, &graphic, &mut shape, width, height)?;
+                    shape.rotation =
+                        crate::odf_props::turned_angle(rotation, shape.flip_h, shape.flip_v);
                 } else {
                     shape.preset_geometry = Some("rect".into());
                 }
