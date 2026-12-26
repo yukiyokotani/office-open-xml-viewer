@@ -3,6 +3,7 @@ import type {
   ChartModel,
   ChartStyleRole,
 } from '../types/chart.js';
+import { canvasLineJoin } from '../draw/line-join';
 
 const TEXT_GEOMETRY_KEYS = [
   'fontSizeHpt', 'fontBold', 'fontItalic', 'fontFace', 'fontLanguage',
@@ -278,6 +279,12 @@ export function chartExDelegateModel(chart: ChartModel, over: Partial<ChartModel
 export function chartModelIsChartEx(chart: ChartModel): boolean {
   return CHARTEX_CHART_TYPES.has(chart.chartType)
     || (chart as { [CHARTEX_DELEGATE]?: true })[CHARTEX_DELEGATE] === true;
+}
+
+/** The join of a chart's own frames: chart area, plot area and legend. Those of
+ * a ChartEx chart are mitred like its other lines (resolveChartExLineChain). */
+export function chartFrameLineJoin(chart: ChartModel, join: string | null | undefined): CanvasLineJoin {
+  return canvasLineJoin(join ?? (chartModelIsChartEx(chart) ? 'miter' : null));
 }
 
 function withoutInertLinkedRoles(

@@ -37,7 +37,7 @@ import type { ChartRegionMapRenderer } from './region-map-contract.js';
 import type { ChartExRenderer } from './chart-ex-contract.js';
 
 export { resolveChartExLabel } from './chart-ex-label.js';
-import { chartModelIsChartEx, withChartStyleIndexCache, withEffectiveChartStyleRoles } from './effective-style.js';
+import { chartFrameLineJoin, chartModelIsChartEx, withChartStyleIndexCache, withEffectiveChartStyleRoles } from './effective-style.js';
 import { withSparseStyleIndexCache } from './sparse-style-index.js';
 
 import { applyPlotVisibleOnly } from './source-visibility.js';
@@ -63,7 +63,6 @@ import { renderAreaChart } from './families/area.js';
 import { renderPieChart, renderOfPieChart } from './families/pie.js';
 import { renderRadarChart } from './families/radar.js';
 import { renderScatterChart } from './families/scatter.js';
-import { canvasLineJoin } from '../draw/line-join';
 
 export { CHART_PALETTE, chartColor, indexPointOverrides, chartExSeriesFormatIndex } from './shared/palette.js';
 export { chartFontFamily, chartFontCss } from './shared/fonts.js';
@@ -195,7 +194,7 @@ function strokeChartAreaOutline(
   ));
   ctx.lineCap = chart.chartBorderCap === 'rnd'
     ? 'round' : chart.chartBorderCap === 'sq' ? 'square' : 'butt';
-  ctx.lineJoin = canvasLineJoin(chart.chartBorderJoin);
+  ctx.lineJoin = chartFrameLineJoin(chart, chart.chartBorderJoin);
   const outset = chartAreaOutlineOutset(chart, ptToPx);
   strokeChartFrameRect(
     ctx, x - outset, y - outset, w + outset * 2, h + outset * 2,
@@ -259,16 +258,6 @@ function renderChartImpl(
     // can also be constructed directly by an application.
     if (rejectOversizedCanvasChart(ctx, rect, sourceStructureCount)) return;
     chart = applyLinkedChartStyleRoles(chart, ptToPx);
-    // The frames of a ChartEx chart are mitred like its other lines
-    // (resolveChartExLineChain).
-    if (chartModelIsChartEx(chart)) {
-      chart = {
-        ...chart,
-        chartBorderJoin: chart.chartBorderJoin ?? 'miter',
-        plotAreaLineJoin: chart.plotAreaLineJoin ?? 'miter',
-        legendLineJoin: chart.legendLineJoin ?? 'miter',
-      };
-    }
     const { x, y, w, h } = rect;
     const rounded = chart.roundedCorners === true;
     const cornerRadius = rounded ? CHART_SPACE_CORNER_RADIUS_PT * ptToPx : 0;

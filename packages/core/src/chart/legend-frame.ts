@@ -4,13 +4,12 @@ import { resolveNativeFill as resolveFill } from '../shape/paint.js';
 import { axisLineWidthPx } from './axis-style.js';
 import { strokeChartFrameRect } from './compound-frame.js';
 import { paintChartStyleEffects } from './style-effects.js';
-import { rawLinkedChartStyleRole } from './effective-style.js';
+import { chartFrameLineJoin, rawLinkedChartStyleRole } from './effective-style.js';
 import {
   chartStyleDirectNoFillDecision,
   chartStyleFillCascade,
 } from './style-paint.js';
 import { paintActiveChartImageFill } from './image-fill-context.js';
-import { canvasLineJoin } from '../draw/line-join';
 
 /** Effective legend-frame fill before renderer materialization. Kept beside
  * the frame painter so host image preflight and Canvas selection cannot drift. */
@@ -86,7 +85,7 @@ export function paintLegendFrame(
           target.strokeStyle = stroke;
           target.lineCap = chart.legendLineCap === 'rnd'
             ? 'round' : chart.legendLineCap === 'sq' ? 'square' : 'butt';
-          target.lineJoin = canvasLineJoin(chart.legendLineJoin);
+          target.lineJoin = chartFrameLineJoin(chart, chart.legendLineJoin);
           target.setLineDash(drawingmlLineDashArray(
             chart.legendLineCustomDash, chart.legendLineDash, width,
           ));

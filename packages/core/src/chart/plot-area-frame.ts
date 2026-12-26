@@ -5,7 +5,7 @@ import { EMU_PER_PT } from '../units.js';
 import { strokeChartFrameRect } from './compound-frame.js';
 import { paintChartImageFill } from './image-fill.js';
 import { paintChartStyleEffects } from './style-effects.js';
-import { canvasLineJoin } from '../draw/line-join';
+import { chartFrameLineJoin } from './effective-style.js';
 
 /** Paint the effective DrawingML plot-area frame behind chart geometry.
  *
@@ -64,7 +64,7 @@ export function paintPlotAreaFrame(
         ));
         target.lineCap = chart.plotAreaLineCap === 'rnd'
           ? 'round' : chart.plotAreaLineCap === 'sq' ? 'square' : 'butt';
-        target.lineJoin = canvasLineJoin(chart.plotAreaLineJoin);
+        target.lineJoin = chartFrameLineJoin(chart, chart.plotAreaLineJoin);
         strokeChartFrameRect(
           target, x, y, w, h, lineWidth, chart.plotAreaLineCompound,
         );
