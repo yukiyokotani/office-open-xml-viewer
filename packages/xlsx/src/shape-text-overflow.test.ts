@@ -67,9 +67,10 @@ describe('text that crosses its shape (ECMA-376 §20.1.10.84, §20.1.10.69)', ()
     expect(paint({ vertOverflow: 'ellipsis', lIns: 180 * PX }).texts.at(-1)).not.toContain('\u2026');
   });
 
-  it('is not cut without clip, or in a box that has the size of its text', () => {
+  it('is not cut without clip, or in a box fitted to its text', () => {
     for (const body of [{}, { vertOverflow: 'overflow', horzOverflow: 'overflow' },
-      { vertOverflow: 'clip', horzOverflow: 'clip', autoFit: 'sp' }] as Partial<ShapeText>[]) {
+      { vertOverflow: 'clip', horzOverflow: 'clip', autoFit: 'sp' },
+      { vertOverflow: 'clip', horzOverflow: 'clip', autoFit: 'norm', fontScale: 0.5 }] as Partial<ShapeText>[]) {
       const { count, clip } = paint(body);
       expect(count).toBe(4);
       expect(cut(clip)).toEqual({ x: false, y: false });

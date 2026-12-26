@@ -46,7 +46,8 @@ import {
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { isSymbolFontFamily } from '@silurus/ooxml-core';
 import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf, textRules } from './conditional-format.js';
-import { cellBaseRtl, computeLineVisualOrder, resolveCellBidi, segmentsHaveRtl } from './bidi-line.js';
+import { cellBaseRtl, resolveCellBidi, segmentsHaveRtl } from './bidi-line.js';
+import { computeSegmentLineVisualOrder } from '@silurus/ooxml-core/internal/bidi-line';
 import { formatA1, parseA1 } from './a1.js';
 import {
   addCoordinateIndexEntry,
@@ -3737,9 +3738,9 @@ function drawShape(
       // Excel cuts text at the box, not at its insets, where `horzOverflow`
       // is `clip` (§20.1.10.69) or `vertOverflow` is not `overflow`
       // (§20.1.10.84); drawShapeText leaves out whole lines before that.
-      const clipX = text.horzOverflow === 'clip';
+      const clipX = text.horzOverflow === 'clip' && !shapeTextIsFitted(text);
       const clipY = shapeTextCutsLines(text);
-      if (text.autoFit !== 'sp' && (clipX || clipY)) {
+      if (clipX || clipY) {
         const open = 1e5; // px, beyond any canvas
         ctx.beginPath();
         ctx.rect(clipX ? 0 : -open, clipY ? 0 : -open,
@@ -3976,11 +3977,17 @@ function symbolShapeRunPieces(
   return unchanged ? undefined : pieces;
 }
 
+/** Whether the box was fitted to its text or the text to its box, by measures
+ * that are not repeated here: `spAutoFit`, or a stored `fontScale`, which is
+ * not applied. Such text crosses the box only here, so none of it is cut. */
+function shapeTextIsFitted(txt: import('./types.js').ShapeText): boolean {
+  return txt.autoFit === 'sp' || (txt.autoFit === 'norm' && (txt.fontScale ?? 1) < 1);
+}
+
 /** Whether lines past the box are left out (`a:bodyPr@vertOverflow`,
- * ECMA-376 §20.1.10.84). Under `spAutoFit` the box has the size of its text:
- * only a substitute font can cross it, so nothing is left out there. */
+ * ECMA-376 §20.1.10.84). */
 function shapeTextCutsLines(txt: import('./types.js').ShapeText): boolean {
-  return txt.autoFit !== 'sp' && (txt.vertOverflow === 'clip' || txt.vertOverflow === 'ellipsis');
+  return !shapeTextIsFitted(txt) && (txt.vertOverflow === 'clip' || txt.vertOverflow === 'ellipsis');
 }
 
 export function drawShapeText(
@@ -4021,7 +4028,9 @@ export function drawShapeText(
     ctx.rotate(clockwise ? Math.PI / 2 : -Math.PI / 2);
     ctx.translate(-sh / 2, -sw / 2);
     const upright = txt.vert === 'eaVert' || txt.vert === 'mongolianVert';
-    // The overflow axes are the box's own, so the turned frame swaps them.
+    // The overflow axes are read as the box's own, not the text's, so the
+    // turned frame swaps them. Excel's reading is not measured: its own shapes
+    // state `clip` on both.
     drawShapeText(ctx, { ...txt, ...insets, vert: 'horz', vertOverflow: txt.horzOverflow }, sh, sw, cs, cjkFallback, upright,
       txt.vert === 'mongolianVert');
     ctx.restore();
@@ -4174,7 +4183,9 @@ export function drawShapeText(
   const justifySegs = (segs: Seg[], width: number): Seg[] => {
     const natural = segs.reduce((w, seg) => w + seg.w, 0) - hangingWidth(segs);
     return justifyLine<Seg & { text?: string }>(segs, width, natural, 'just', false)?.flatMap((seg): Seg[] => {
-      if (seg.kind !== 'text' || !seg.splitBefore) return [{ ...seg, w: seg.w + seg.jext }];
+      // An equation is painted at its own width: the gap after it stands alone.
+      if (seg.kind !== 'text') return [seg, { kind: 'tab', w: seg.jext }];
+      if (!seg.splitBefore) return [{ ...seg, w: seg.w + seg.jext }];
       ctx.font = seg.font;
       const gap = seg.perGap ?? 0;
       const pieces = justifiedPiecePositions([...seg.text], seg.splitBefore, gap, (text) => ctx.measureText(text).width);
@@ -4489,7 +4500,7 @@ export function drawShapeText(
       // equation in the paragraph is display math.
       const indent = !display && index === 0 ? firstLineIndent : 0;
       // Excel fills every line but the last one, also before an a:br.
-      if (wrap && (align === 'just' || align === 'justLow') && index < broken.length - 1 && !rtl
+      if (wrap && !eaVertUpright && (align === 'just' || align === 'justLow') && index < broken.length - 1 && !rtl
         && !segs.some((seg) => seg.kind === 'tab') && !segmentsHaveRtl(segs)) segs = justifySegs(segs, paraW - indent);
       const line: Line = {
         segs, align: display ? 'l' : rtl && align !== 'l' && align !== 'ctr' ? 'r' : align, height, ascent, hasMath, metric,
@@ -4591,12 +4602,16 @@ export function drawShapeText(
     // wrap="none"); a wrapped one is wider only by a glyph that has no room.
     const x = drawingMlLineX(line.align, base, line.availW, totalW - hangingSpace, false, !wrap || innerW === 0)
       - (line.rtl ? hangingSpace : 0);
-    // Visual order of the segments (UAX #9), each painted in its direction.
-    const visual = line.rtl || (line.segs.length > 1 && segmentsHaveRtl(line.segs))
-      ? computeLineVisualOrder(line.segs, line.rtl) : undefined;
+    // The visual order of a right-to-left line (UAX #9; a tab is class S). A
+    // segment with right-to-left text takes the paragraph's direction, and so
+    // does the last one, whose trailing spaces and marks stand at the left end.
+    const visual = line.rtl ? computeSegmentLineVisualOrder(line.segs, true, {
+      isTab: (seg) => (seg as Seg).kind === 'tab',
+    }) : undefined;
     const ordered = visual?.order.map((index): Seg => {
       const seg = line.segs[index];
-      return seg.kind === 'text' ? { ...seg, rtl: visual.rtl[index] } : seg;
+      return seg.kind === 'text'
+        ? { ...seg, rtl: visual.rtl[index] || index === line.segs.length - 1 || segmentsHaveRtl([seg]) } : seg;
     }) ?? line.segs;
     const paintSegments = ordered.map((seg) => ({ type: 'object' as const, style: seg, width: seg.w }));
 
