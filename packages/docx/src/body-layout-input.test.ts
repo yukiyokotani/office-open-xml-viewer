@@ -406,6 +406,28 @@ describe('canonical body layout input', () => {
     expect(roles).toEqual([undefined, undefined, undefined, undefined]);
   });
 
+  it('keeps the line of a mark that is all its section holds', () => {
+    const geometry = finalSection({ sectionStart: 'continuous' });
+    const end = { type: 'sectionBreak', kind: 'continuous', geom: geometry } as BodyElement;
+    const document = {
+      body: [
+        paragraph(''), end,
+        paragraph('A'), paragraph(''), end,
+        paragraph(''), end,
+        paragraph('B'),
+      ],
+      section: geometry,
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      fontFamilyClasses: {},
+    } as DocxDocumentModel;
+    const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
+      entry.kind === 'body-block' && entry.block.kind === 'paragraph'
+        ? [entry.block.sectionMarkRole]
+        : []);
+    expect(roles).toEqual([undefined, undefined, 'collapse-mark', undefined, undefined]);
+  });
+
   it('gives the collapsed role to the section mark alone', () => {
     const geometry = finalSection({ sectionStart: 'continuous' });
     const document = {
