@@ -177,7 +177,7 @@ export function chartEffectRasterWorkUpperBound(
     ? Math.ceil(effects.softEdge.radius * 3 * effectScale) + 2 : 0;
   const innerReach = effects.innerShadow
     ? Math.ceil(
-        (effects.innerShadow.blur * 3 + Math.abs(effects.innerShadow.dist)) * effectScale,
+        (effects.innerShadow.blur + Math.abs(effects.innerShadow.dist)) * effectScale,
       ) + 2
     : 0;
   const outerReach = effects.shadow

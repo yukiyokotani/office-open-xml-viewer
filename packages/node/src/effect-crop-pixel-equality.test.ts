@@ -141,8 +141,8 @@ function oracleInnerShadow(
   const blur = shadow.blur * scale;
   const dist = shadow.dist * scale;
   const dirRad = (shadow.dir * Math.PI) / 180;
-  const dx = Math.cos(dirRad) * dist;
-  const dy = Math.sin(dirRad) * dist;
+  const dx = -Math.cos(dirRad) * dist;
+  const dy = -Math.sin(dirRad) * dist;
   // Capture coverage independently of the shadow color and offset. A callback
   // may set both fillStyle and an absolute transform (as makePaint does).
   // Replaying it after setting either state would silently undo that state,
@@ -153,7 +153,7 @@ function oracleInnerShadow(
   c.globalCompositeOperation = 'destination-in';
   c.drawImage(mask.canvas as never, 0, 0);
   c.globalCompositeOperation = 'destination-out';
-  c.filter = blur > 0 ? `blur(${blur}px)` : 'none';
+  c.filter = blur > 0 ? `blur(${blur / 3}px)` : 'none';
   c.drawImage(mask.canvas as never, dx, dy);
   c.globalCompositeOperation = 'destination-in';
   c.filter = 'none';
@@ -357,13 +357,13 @@ describe.skipIf(!skia)('A4 effect crop — byte-exact vs full-canvas oracle (rea
         const at = (x: number, y: number) => Array.from(data.slice(
           (y * DEVICE_W + x) * 4, (y * DEVICE_W + x) * 4 + 4,
         ));
-        // An opaque rectangle minus its 2px-right-shifted copy leaves exactly
-        // a 2px left strip. These analytical pixels constrain both compositors
+        // A shadow cast 2px to the right leaves exactly a 2px strip inside the
+        // right edge. These analytical pixels constrain both compositors
         // independently, so agreement alone cannot preserve a broken oracle.
-        expect(at(60, 44)).toEqual(alpha === 0 ? [255, 255, 255, 255] : [255, 127, 127, 255]);
-        expect(at(61, 44)).toEqual(at(60, 44));
-        expect(at(62, 44)).toEqual([255, 255, 255, 255]);
-        expect(at(76, 44)).toEqual([255, 255, 255, 255]);
+        expect(at(75, 44)).toEqual(alpha === 0 ? [255, 255, 255, 255] : [255, 127, 127, 255]);
+        expect(at(74, 44)).toEqual(at(75, 44));
+        expect(at(73, 44)).toEqual([255, 255, 255, 255]);
+        expect(at(59, 44)).toEqual([255, 255, 255, 255]);
       }
     },
   );

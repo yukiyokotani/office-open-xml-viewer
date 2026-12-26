@@ -194,7 +194,7 @@ function softEdgeMargin(softEdge: SoftEdge, scale: number): number {
 }
 
 function innerShadowMargin(shadow: Shadow, scale: number): number {
-  return Math.ceil(3 * emuToPx(shadow.blur, scale) + Math.abs(emuToPx(shadow.dist, scale))) + 2;
+  return Math.ceil(emuToPx(shadow.blur, scale) + Math.abs(emuToPx(shadow.dist, scale))) + 2;
 }
 
 /**
@@ -360,8 +360,8 @@ export function applyOuterShadow(
 /**
  * innerShdw — ECMA-376 §20.1.8.40. "A shadow is applied within the edges of the
  * object." The shadow colour shows through where the shape's interior is NOT
- * covered by an offset copy of the shape — i.e. it hugs the inside of the edge
- * opposite the offset direction.
+ * covered by a copy of the shape moved away from the shadow's direction — i.e.
+ * it hugs the inside of the edge that `dir` points to.
  *
  * Construction (on cropped device-space surfaces with effect padding):
  *   1. Capture the silhouette, then recolour it with the shadow colour.
@@ -371,10 +371,9 @@ export function applyOuterShadow(
  *      clipped to the shape interior.
  *   4. Blit over the live shape with `source-over` (drawn AFTER the fill).
  *
- * Offset uses dir (degrees clockwise from East) and dist (EMU). The shadow is
- * cast toward `dir`, so the colour collects on the far side — we punch the
- * offset copy toward `dir` and the surviving colour sits opposite it, matching
- * PowerPoint's inset shadow.
+ * Offset uses dir (degrees clockwise from East) and dist (EMU). PowerPoint
+ * gathers the shadow at the edge that `dir` points to (its PDF and picture
+ * exports agree), so the copy we punch out moves the opposite way.
  */
 export function applyInnerShadow(
   liveCtx: AuxContext,
@@ -388,14 +387,14 @@ export function applyInnerShadow(
   const blur = emuToPx(shadow.blur, scale);
   const dist = emuToPx(shadow.dist, scale);
   const dirRad = (shadow.dir * Math.PI) / 180;
-  const dx = Math.cos(dirRad) * dist;
-  const dy = Math.sin(dirRad) * dist;
+  const dx = -Math.cos(dirRad) * dist;
+  const dy = -Math.sin(dirRad) * dist;
 
   // Margin: the destination-out pass blurs an offset copy of the silhouette. The
   // offset reaches |dist| beyond the bbox and the CSS blur kernel a further ~3σ =
-  // 3·blur px (CSS `blur(r)` takes r as the Gaussian std-dev), so the blurred
+  // blur px (see shadowBlurDeviation), so the blurred
   // offset silhouette near the bbox edge (which carves the shadow just INSIDE the
-  // edge) is fully represented within bbox + (|dist| + 3·blur). +2 px guards the
+  // edge) is fully represented within bbox + (|dist| + blur). +2 px guards the
   // fractional-pixel silhouette edge. The step-3 destination-in additionally clips
   // the result to the interior (⊆ bbox), so nothing outside the crop survives.
   const margin = innerShadowMargin(shadow, scale);
@@ -421,7 +420,7 @@ export function applyInnerShadow(
 
   // Carve with an offset/blurred mask, then clip to the unshifted interior.
   cReal.globalCompositeOperation = 'destination-out';
-  cReal.filter = blur > 0 ? `blur(${blur}px)` : 'none';
+  cReal.filter = blur > 0 ? `blur(${shadowBlurDeviation(blur)}px)` : 'none';
   cReal.drawImage(maskAux as CanvasImageSource, dx, dy);
   cReal.globalCompositeOperation = 'destination-in';
   cReal.filter = 'none';
