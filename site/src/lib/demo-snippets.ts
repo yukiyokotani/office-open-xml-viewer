@@ -5,7 +5,7 @@ interface Cfg {
   Viewer: string;
   ScrollViewer: string;
   Engine: string;
-  engineVariable: 'document' | 'presentation';
+  engineVariable: 'doc' | 'presentation';
   fromEngine: 'fromDocument' | 'fromPresentation';
   sub: 'pptx' | 'docx';
   count: string;
@@ -20,7 +20,7 @@ const pptx: Cfg = {
   count: 'slideCount', render: 'renderSlide', next: 'nextSlide', prev: 'prevSlide', go: 'goToSlide',
 };
 const docx: Cfg = {
-  Viewer: 'DocxViewer', ScrollViewer: 'DocxScrollViewer', Engine: 'DocxDocument', engineVariable: 'document', fromEngine: 'fromDocument', sub: 'docx',
+  Viewer: 'DocxViewer', ScrollViewer: 'DocxScrollViewer', Engine: 'DocxDocument', engineVariable: 'doc', fromEngine: 'fromDocument', sub: 'docx',
   count: 'pageCount', render: 'renderPage', next: 'nextPage', prev: 'prevPage', go: 'goToPage',
 };
 
@@ -65,7 +65,7 @@ const ${c.engineVariable} = await ${c.Engine}.load('/sample.${c.sub}');
 
 for (let i = 0; i < ${c.engineVariable}.${c.count}; i++) {
   const thumb = document.createElement('canvas');
-  thumb.addEventListener('click', () => open(i));
+  thumb.addEventListener('click', () => open${c.sub === 'pptx' ? 'Slide' : 'Page'}(i));
   grid.appendChild(thumb);
   await ${c.engineVariable}.${c.render}(thumb, i, { width: 320 });
 }`,
@@ -104,7 +104,7 @@ export const docxSnippets = build(docx);
 export const xlsxSheetWindowsSnippet = `import { XlsxSheetViewer, XlsxWorkbook } from '@silurus/ooxml/xlsx';
 
 const workbook = await XlsxWorkbook.load('/sample.xlsx');
-const viewers = new Map<Window, XlsxSheetViewer>();
+const viewers = new Map<Window, ReturnType<typeof XlsxSheetViewer.fromWorkbook>>();
 
 async function openSheetInWindow(sheetIndex: number): Promise<void> {
   // Call this function directly from a click handler so popup blockers allow it.
