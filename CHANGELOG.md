@@ -7,13 +7,13 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including the merge of #3103. To extend the
-section, add the PRs of `git log --first-parent 7f2177453..main`. The times
+<!-- DRAFT. Covers main up to and including the merge of #3113. To extend the
+section, add the PRs of `git log --first-parent 52fffc35d..main`. The times
 and memory under Performance were measured at d928c2f3e (#3004) against v0.91.2,
 the time of 400 equations at 8eae2727a, before #3067 and #3072.
 The sizes under "Download size" must be checked again at the final commit.
 Entries written before the merge, from the PR texts: #3059, #3061, #3068,
-#3073, #3075, #3080 to #3082 and #3100. #3084 and #3085 have no entry yet.
+#3073, #3075, #3080 to #3082 and #3100.
 Each of the PRs with entries has bullets of its own, with no other number in
 them. If one drops out, delete the bullets with its number, and its paragraph
 in the announcement. #3068 is also described in
@@ -206,6 +206,10 @@ change; read the next section before upgrading.
   follow a set intercept. Trendlines are drawn on date axes and in plain area
   and stock charts, and forward and backward periods widen the category axis
   (#2822, #2829).
+- **Letter spacing of chart titles:** the spacing of a title is drawn in Word,
+  PowerPoint and Excel files, also where the defaults of its paragraph or of
+  the chart state it. In the model it is the optional field
+  `ChartTextRun.letterSpacing` (#3107).
 - **Date axes in charts:** an automatic category axis over dates becomes a date
   axis (#2906), and automatic units, crossings, ticks and bounds follow Office
   (#2709, #2828, #2889, #2901, #2918).
@@ -501,6 +505,11 @@ change; read the next section before upgrading.
   loses the lines that do not fit there: before compatibility mode 15 a row
   with `w:cantSplit`, a minimum height or an exact height, and in mode 15 only
   one with an exact height (#3083).
+- **Merged cells of floating tables:** a floating table whose merged cells do
+  not fit on the page is cut between its rows, like a table in the text. It
+  used to move to the next page as a whole. In compatibility mode 15, "Allow
+  row to break across pages" has no effect in a floating table, as in Word
+  (#3084).
 - **Table widths and cells:** grid columns without a width take the width the
   table leaves (#2559), a table wider than the text keeps its width (#2863),
   and AutoFit columns measure tabs, indents, lists and marks beside words
@@ -1036,6 +1045,9 @@ change; read the next section before upgrading.
   may break, such as the floating tables that LibreOffice writes for a DOCX or
   DOC file, continue on the next page. Their lower part used to be lost. Such a
   file can have one page more than in LibreOffice (#3054).
+- **ODT table rows that keep together:** a row that may not break but is longer
+  than a page is cut between its lines, as in LibreOffice. Its last lines used
+  to be lost (#3101).
 - **ODP hatch fills in Node:** a slide with a hatch fill renders in Node; it
   used to fail with an image dimension error (#3073).
 - **ODP and ODS:** objects that are hidden, or visible on the printer only, are
