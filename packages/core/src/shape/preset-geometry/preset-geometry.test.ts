@@ -209,6 +209,18 @@ describe('renderPresetShape (core preset-geometry engine)', () => {
     expect(Math.max(bounds.w, bounds.h)).toBeGreaterThan(40);
   });
 
+  // An adjustment of 0 gives one arc a radius of 0 in a shape of normal size.
+  it.each([['can', [0]], ['leftBracket', [0]], ['rightBracket', [0]], ['rightBrace', [0, 50000]]] as const)(
+    'keeps %s inside its box when an arc has no height', (name, adj) => {
+      const bounds = getPresetGeometryBounds(name, 0, 0, 100, 200, [...adj])!;
+      expect(Object.values(bounds).map((v) => +v.toFixed(3) + 0)).toEqual([0, 0, 100, 200]);
+    });
+
+  it('leaves out a path whose guides divide by zero', () => {
+    expect(resolvePresetGeometryPaths('circularArrow', 100, 100, [12500, 1142319, 20457681, 10800000, 0]))
+      .toMatchObject([{ path: [] }]);
+  });
+
   it('draws the upper half of an arc without width', () => {
     const bounds = getPresetGeometryBounds('arc', 0, 0, 0, 100)!;
     expect([bounds.y, bounds.h].map((v) => +v.toFixed(3) + 0)).toEqual([0, 50]);
