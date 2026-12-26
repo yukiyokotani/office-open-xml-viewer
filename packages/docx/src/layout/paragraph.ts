@@ -9865,24 +9865,6 @@ export interface RetainedFrameGroupAcquisition {
   }>[];
 }
 
-/** Maximum downward baseline shift carried by retained frame glyph paint.
- * Consumers receive immutable retained geometry and do not reconstruct run
- * positioning from parser fields. */
-export function retainedFrameMaximumBaselineLoweringPt(
-  acquisition: RetainedFrameGroupAcquisition,
-): number {
-  let maximumPt = 0;
-  for (const member of acquisition.members) {
-    for (const line of member.fragment.lines) {
-      for (const placement of line.placements) {
-        if (placement.kind !== 'text') continue;
-        maximumPt = Math.max(maximumPt, -(placement.positionPt ?? 0));
-      }
-    }
-  }
-  return maximumPt;
-}
-
 export interface RetainedFrameGroupOptions {
   readonly contexts: readonly ParagraphLayoutContext[];
   readonly inputs: readonly ParagraphAcquisitionInput[];
@@ -10089,10 +10071,9 @@ export function acquireRetainedFrameGroup(
           context,
           placement,
           measurer: options.measurer,
-          // `word-lowered-drop-cap-anchor-leading`: only a drop cap keeps its
-          // authored line count/height fixed while separately retained glyph
-          // lowering expands the following anchor exclusion. Ordinary frames
-          // keep positioned ink in their line boxes.
+          // `word-lowered-drop-cap-box`: only a drop cap keeps its authored
+          // line count/height when its glyph is lowered. Ordinary frames keep
+          // positioned ink in their line boxes.
           environment: {
             ...options.environment,
             positionExtendsLineBox: wordFramePositionExtendsLineBox(group.framePr.dropCap),
