@@ -125,12 +125,12 @@ impl RevisionView {
     }
 
     /// Observe one body block, already parsed from `xml`.
-    pub(crate) fn observe_block(&self, xml: &str, root: Node) {
+    pub(crate) fn observe_block(&self, elements: BlockElements, root: Node) {
         if let Self::Markup {
             structural_deletion,
         } = self
         {
-            if !structural_deletion.get() && may_delete_structure(xml) {
+            if !structural_deletion.get() && elements.hold(BlockElements::DELETION) {
                 structural_deletion.set(has_structural_deletion(root));
             }
         }
@@ -229,8 +229,83 @@ impl SourceNames {
     }
 }
 
-/// Whether `xml` can hold a deletion mark at all, for any prefix: an element
-/// named `del` or `moveFrom`.
+#[cfg(test)]
+thread_local! {
+    /// How often `BlockElements::of` walked a text.
+    pub(crate) static ELEMENT_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Which of the elements that decide how a body block is read the block holds,
+/// whatever their namespace. The questions are asked of every block in every
+/// pass; the projector answers them from the names it reads anyway, so that no
+/// pass searches the text of a block.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct BlockElements(u8);
+
+impl BlockElements {
+    /// `del` or `moveFrom`, the marks of a deletion.
+    pub(crate) const DELETION: Self = Self(1);
+    /// `moveFrom`, `moveTo` and their range marks.
+    pub(crate) const MOVE: Self = Self(1 << 1);
+    /// `fldChar`, `instrText` or `delInstrText`.
+    pub(crate) const COMPLEX_FIELD: Self = Self(1 << 2);
+    pub(crate) const SIMPLE_FIELD: Self = Self(1 << 3);
+    pub(crate) const SECTION: Self = Self(1 << 4);
+    pub(crate) const TEXT_BOX: Self = Self(1 << 5);
+    pub(crate) const SHAPE_TYPE: Self = Self(1 << 6);
+    /// `specVanish`, the mark of a style separator.
+    pub(crate) const STYLE_SEPARATOR: Self = Self(1 << 7);
+
+    pub(crate) fn named(local_name: &str) -> Self {
+        match local_name {
+            "del" => Self::DELETION,
+            "fldChar" | "instrText" | "delInstrText" => Self::COMPLEX_FIELD,
+            "fldSimple" => Self::SIMPLE_FIELD,
+            "sectPr" => Self::SECTION,
+            "txbxContent" => Self::TEXT_BOX,
+            "shapetype" => Self::SHAPE_TYPE,
+            "specVanish" => Self::STYLE_SEPARATOR,
+            "moveFrom" => Self::DELETION.union(Self::MOVE),
+            _ if local_name.starts_with("moveFrom") || local_name.starts_with("moveTo") => {
+                Self::MOVE
+            }
+            _ => Self::default(),
+        }
+    }
+
+    /// The elements of `xml`, a block that was written rather than read, from
+    /// one walk over its start tags.
+    pub(crate) fn of(xml: &[u8]) -> Self {
+        #[cfg(test)]
+        ELEMENT_WALKS.with(|walks| walks.set(walks.get() + 1));
+        Self::in_tags(xml)
+    }
+
+    pub(crate) fn in_tags(xml: &[u8]) -> Self {
+        xml.split(|byte| *byte == b'<')
+            .skip(1)
+            .filter_map(|tag| {
+                let name = tag
+                    .split(|byte| matches!(byte, b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n'))
+                    .next()?;
+                std::str::from_utf8(name.rsplit(|byte| *byte == b':').next()?).ok()
+            })
+            .fold(Self::default(), |found, name| {
+                found.union(Self::named(name))
+            })
+    }
+
+    pub(crate) const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether the block holds an element of `any`.
+    pub(crate) fn hold(self, any: Self) -> bool {
+        self.0 & any.0 != 0
+    }
+}
+
+/// Whether `xml` can hold a deletion mark at all, for any prefix.
 fn may_delete_structure(xml: &str) -> bool {
     xml.contains(":del") || xml.contains("moveFrom") || xml.contains("<del")
 }
@@ -1050,13 +1125,16 @@ struct SeparatorRole {
 /// mark has none.
 fn separator_role(block: &ProjectedBodyBlock, styles: &StyleMap, after: bool) -> SeparatorRole {
     let none = SeparatorRole::default();
+    let separator = block.elements.hold(BlockElements::STYLE_SEPARATOR);
+    if block.local_name != "p"
+        || !(separator || after)
+        || block.elements.hold(BlockElements::SECTION)
+    {
+        return none;
+    }
     let Ok(xml) = std::str::from_utf8(&block.xml) else {
         return none;
     };
-    let separator = xml.contains("specVanish");
-    if block.local_name != "p" || !(separator || after) || xml.contains("sectPr") {
-        return none;
-    }
     let Ok(document) = parse_guarded(xml) else {
         return none;
     };
@@ -1174,6 +1252,7 @@ impl<R: BufRead> BodyBlocks<R> {
             };
             self.separated.push(last);
             last = next.ordinal;
+            block.elements = block.elements.union(next.elements);
             block.xml.splice(end..end, next.xml);
             block.break_line_source = BreakLineSource::Unmeasured;
             block.bare_tail = false;
@@ -1189,6 +1268,13 @@ impl<R: BufRead> BodyBlocks<R> {
         &mut self,
         styles: &StyleMap,
     ) -> Result<Option<ProjectedBodyBlock>, String> {
+        let block = self.take_next_block(styles)?;
+        #[cfg(test)]
+        block.iter().for_each(ProjectedBodyBlock::assert_elements);
+        Ok(block)
+    }
+
+    fn take_next_block(&mut self, styles: &StyleMap) -> Result<Option<ProjectedBodyBlock>, String> {
         loop {
             // The last block waits: the end of the body may add to it.
             if let Some(resolved) = self.resolved.as_mut() {
@@ -1253,12 +1339,13 @@ impl ResolvedBlocks {
     fn accept(&mut self, block: ProjectedBodyBlock) -> Result<(), String> {
         let xml = std::str::from_utf8(&block.xml)
             .map_err(|error| format!("projected block is not UTF-8: {error}"))?;
-        let may_delete = may_delete_structure(xml);
+        let may_delete = block.elements.hold(BlockElements::DELETION);
         let waits = !self.story.pending.content.is_empty() || self.story.pending.paragraph;
         if !may_delete && !waits {
             if block.local_name != "sectPr" {
                 self.story.has_block = true;
-                self.story.after_section = block.local_name == "p" && xml.contains("sectPr");
+                self.story.after_section =
+                    block.local_name == "p" && block.elements.hold(BlockElements::SECTION);
             }
             self.push(block);
             self.written_after.push(self.written);
@@ -1314,6 +1401,7 @@ impl ResolvedBlocks {
             // Either the paragraph grew or a new one follows it.
             if !out.as_bytes().starts_with(&block.xml) {
                 block.xml = std::mem::take(&mut out).into_bytes();
+                block.elements = BlockElements::of(&block.xml);
                 block.source_ordinal = None;
                 block.break_line_source = BreakLineSource::Unmeasured;
                 block.bare_tail = false;
@@ -1335,12 +1423,14 @@ impl ResolvedBlocks {
         let document =
             parse_guarded(&wrapped).map_err(|error| format!("final view block: {error}"))?;
         for node in document.root_element().children().filter(Node::is_element) {
+            let xml = wrapped[node.range()].as_bytes().to_vec();
             self.push(ProjectedBodyBlock {
                 ordinal: 0,
                 source_offset,
                 source_ordinal: None,
                 local_name: node.tag_name().name().to_string(),
-                xml: wrapped[node.range()].as_bytes().to_vec(),
+                elements: BlockElements::of(&xml),
+                xml,
                 break_line_source: BreakLineSource::Unmeasured,
                 bare_tail: false,
             });
@@ -1357,8 +1447,46 @@ impl ResolvedBlocks {
 
 #[cfg(test)]
 mod tests {
+    use super::{BlockElements, ELEMENT_WALKS};
     use crate::parser::{open_zip, parse_final_view, DocxViewsCursor, StreamedUnit};
     use serde_json::Value;
+
+    #[test]
+    fn blocks_read_from_the_source_are_not_walked_for_their_elements() {
+        let walks = |count: u32| {
+            let body: String = (0..count).map(|i| p(i, "", &run("text"))).collect();
+            ELEMENT_WALKS.with(|walks| walks.set(0));
+            views(&body);
+            ELEMENT_WALKS.with(std::cell::Cell::get)
+        };
+        assert_eq!(walks(80), walks(40));
+    }
+
+    #[test]
+    fn block_elements_are_found_by_local_name_in_start_tags_only() {
+        let of = |xml: &str| BlockElements::of(xml.as_bytes());
+        for (xml, element) in [
+            ("<w:p><w:del w:id='1'/></w:p>", BlockElements::DELETION),
+            ("<p><del>", BlockElements::DELETION),
+            ("<x:moveFrom\n/>", BlockElements::DELETION),
+            ("<x:moveFrom/>", BlockElements::MOVE),
+            ("<w:moveToRangeStart w:id='1'/>", BlockElements::MOVE),
+            ("<w:fldChar/>", BlockElements::COMPLEX_FIELD),
+            ("<w:instrText>", BlockElements::COMPLEX_FIELD),
+            ("<w:delInstrText>", BlockElements::COMPLEX_FIELD),
+            ("<w:fldSimple w:instr='a:b'>", BlockElements::SIMPLE_FIELD),
+            ("<w:pPr><w:sectPr/></w:pPr>", BlockElements::SECTION),
+            ("<w:txbxContent>", BlockElements::TEXT_BOX),
+            ("<v:shapetype id='a'/>", BlockElements::SHAPE_TYPE),
+            ("<w:specVanish/>", BlockElements::STYLE_SEPARATOR),
+        ] {
+            assert!(of(xml).hold(element), "{xml}");
+        }
+        assert!(!of("<w:moveFromRangeStart/>").hold(BlockElements::DELETION));
+        let none = "<w:p a:del='sectPr'><w:delText>w:del fldChar sectPr</w:delText></w:p><";
+        assert_eq!(of(none), BlockElements::default());
+        assert_eq!(of("<"), BlockElements::default());
+    }
 
     const DEL: &str = r#"<w:rPr><w:del w:id="1" w:author="A"/></w:rPr>"#;
     const STYLES: &str = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:pPr><w:ind w:left="200"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="B"><w:basedOn w:val="Normal"/><w:pPr><w:pageBreakBefore/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="S"><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="400"/></w:pPr></w:style></w:styles>"#;

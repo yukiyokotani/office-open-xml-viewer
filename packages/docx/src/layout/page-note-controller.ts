@@ -163,6 +163,9 @@ export class PageNoteController {
   hold(ids: readonly string[], roomPt: number): void {
     const capacityPt = Math.min(this.maximumPt, Math.max(0, roomPt));
     if (this.holds(ids) && atMostWithinLayoutPrecision(this.retained.heightPt, capacityPt)) return;
+    // The body has no room for the unit beside the area of a trial that also
+    // holds later references: the trial has failed, and a smaller one can hold.
+    if (this.search && !this.search.finalizing && this.search.addedIds.some(id => !ids.includes(id))) this.beforePageClose();
     // The references of a trial that did not end are not on the page yet.
     if (this.search) {
       this.sources = this.search.baseSources;
@@ -196,7 +199,10 @@ export class PageNoteController {
   /** The first line of the body on the page does not fit beside the notes. A
    * trial of the area ends; otherwise the area gives up its last lines. */
   covered(ids: readonly string[]): void {
-    if (this.search && !this.search.finalizing) this.beforePageClose();
+    // Also where the line fitted beside the trial, but not beside the balanced
+    // area made of it: the page then keeps the area of the trial. Cutting the
+    // balanced area would repeat the same search on every replay.
+    if (this.search && !(this.search.finalizing && this.search.unbalanced)) this.beforePageClose();
     this.hold(ids, this.retained.heightPt - 1);
   }
 
@@ -234,7 +240,11 @@ export class PageNoteController {
       // reference.
       const lost = this.sources.map(source => source.id).filter(id => !this.incoming.has(id) && !this.actual.has(id));
       if (lost.length === 0) return;
-      lost.forEach(id => this.blocked.add(id));
+      for (const id of lost) {
+        this.blocked.add(id);
+        // Held again if the body refers to it after all: it has no note now.
+        this.held.delete(id);
+      }
       this.sources = this.sources.filter(source => !lost.includes(source.id));
       this.required = this.required.filter(id => !lost.includes(id));
       this.retained = this.evaluate(this.retained.heightPt, false);

@@ -3478,12 +3478,16 @@ mod tests {
             (
                 model.title,
                 model.title_present,
-                model.title_rich_runs.map(|runs| runs.len()),
+                model.title_rich_runs.map(|runs| {
+                    runs.iter()
+                        .map(|run| run.letter_spacing)
+                        .collect::<Vec<_>>()
+                }),
             )
         };
         assert_eq!(
             title(r#"<cx:title pos="t" align="ctr" overlay="0"/>"#),
-            (Some("Chart Title".to_owned()), true, Some(1))
+            (Some("Chart Title".to_owned()), true, Some(vec![None]))
         );
         // Authored but blank, and deleted.
         assert_eq!(
@@ -3491,6 +3495,15 @@ mod tests {
             (None, true, None)
         );
         assert_eq!(title(""), (None, false, None));
+        // Letter spacing stands on a run.
+        let text = |spc: &str| {
+            title(&format!(
+                r#"<cx:title><cx:tx><cx:rich><a:bodyPr/><a:p><a:r><a:rPr{spc}/><a:t>T</a:t></a:r></a:p></cx:rich></cx:tx></cx:title>"#
+            ))
+            .2
+        };
+        assert_eq!(text(""), None);
+        assert_eq!(text(r#" spc="300""#), Some(vec![Some(3.0)]));
     }
 
     /// Excel PDF of corpus specimen xlsx-034: 14 pt under chart text of 8 pt.

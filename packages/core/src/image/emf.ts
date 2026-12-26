@@ -1986,12 +1986,13 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   ctx.fillStyle = s.textColor;
   const weight = font && font.weight >= 700 ? 'bold ' : '';
   const italic = font?.italic ? 'italic ' : '';
-  // Converted symbol text has left the face's private encoding: it paints in
-  // the generic of the authored family class (LOGFONT PitchAndFamily), like
-  // any face without font data.
-  ctx.font = `${italic}${weight}${px}px ${symbolConverted
-    ? cssGenericFamily(genericClassFromPitchFamily(font?.pitchAndFamily))
-    : font?.face ? scopeServedFontFamilies(quoteCssFontFamily(font.face), s.fontFamilies) : 'sans-serif'}`;
+  // A face without font data paints in the generic of the authored family class
+  // (LOGFONT PitchAndFamily) and not in the default font of the browser. So does
+  // converted symbol text, which has left the face's private encoding.
+  const generic = cssGenericFamily(genericClassFromPitchFamily(font?.pitchAndFamily));
+  ctx.font = `${italic}${weight}${px}px ${symbolConverted || !font?.face
+    ? generic
+    : `${scopeServedFontFamilies(quoteCssFontFamily(font.face), s.fontFamilies)}, ${generic}`}`;
 
   // SETTEXTALIGN: low 2 bits horizontal. TA_LEFT(0), TA_RIGHT(2), TA_CENTER(6).
   const horiz = s.textAlign & 0x6;

@@ -7,7 +7,7 @@ import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
 import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx, rubyUsesVerticalLine } from '../line-breaker/ruby-cell.js';
 import { verticalGlyphFlow } from '../line-breaker/segment-builder.js';
 import { symbolTextCenterPt, symbolTextTurns } from '../line-breaker/vertical-text.js';
-import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
+import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordAlignedLineOffsetPt, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
 import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import {
   countedSpacingAdvance,
@@ -145,6 +145,7 @@ import {
 } from './paragraph-border-adjacency.js';
 import {
   centeredLeaderGlyphOrigins,
+  clampedRuleProbe,
   groupedRunBorderFragments,
   retainedEmphasisGlyphs,
   retainedTextDecorations,
@@ -521,6 +522,9 @@ export interface PlanLineInput {
   readonly availableWidthPt: number;
   readonly alignment?: string;
   readonly baseRtl: boolean;
+  /** The line of an unwrapped text box (ParagraphPlacement.noWrap), whose band
+   * does not hold its lines: WORD_WIDE_LINE_STARTS_AT_EDGE is not for it. */
+  readonly unwrapped?: boolean;
   readonly isFirstLine: boolean;
   /** Width an end- or centre-aligned list label starts before the label
    * position on this line (LayoutLine.listLabelShiftPx). */
@@ -2455,7 +2459,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   }
   const drawnWidthPt = naturalWidthPt + distributedWidthPt;
   const alignmentSlackPt = lineSlackPt - distributedWidthPt + trailingSeparatorPt;
-  const naturalAlignmentOffsetPt = edge === 'right'
+  const authoredAlignmentOffsetPt = edge === 'right'
     ? alignmentSlackPt + looseRightPt
     : edge === 'center' || centreUnjustified
       ? (alignmentSlackPt + looseRightPt - looseLeftPt) / 2
@@ -2467,6 +2471,8 @@ export function planLine(input: PlanLineInput): LineLayout {
         // keeps it (blk-0898-kfit6 final lines keep their space inside).
         ? alignmentSlackPt + rtlRightHangPt
         : -looseLeftPt;
+  const naturalAlignmentOffsetPt = input.baseRtl || input.unwrapped ? authoredAlignmentOffsetPt
+    : wordAlignedLineOffsetPt(authoredAlignmentOffsetPt, -looseLeftPt);
   const lineStartPt = lineLeftPt + physicalStartOffsetPt;
   const alignmentOffsetPt = input.decimalAutoTabPt === undefined
     ? naturalAlignmentOffsetPt
@@ -4107,7 +4113,10 @@ function lineWithInsertedNumber(
       }) };
   }
   const input = paragraph.numberingMarkerShapeInput;
-  const probe = input && shapeNumberingMarkerText(input, '_', 1, options.environment.layoutServices?.text)?.shape.spans[0];
+  const glyphProbe = (glyph: string) =>
+    input && shapeNumberingMarkerText(input, glyph, 1, options.environment.layoutServices?.text)?.shape.spans[0];
+  const measured = glyphProbe('_');
+  const probe = measured && clampedRuleProbe('_', measured, () => glyphProbe('-') ?? measured, input!.fontSizePt);
   if (!probe || !plan.shape) return { ...line, placements };
   const fromPt = baseRtl ? Math.min(textEdgePt, leftPt) : leftPt;
   const rules = retainedTextDecorations({
@@ -4277,6 +4286,8 @@ function retainedGeometryPlan(
       ...(span.inkBounds ? { inkBounds: span.inkBounds } : {}),
     };
   };
+  const ruleProbe = (glyph: '_' | '-') =>
+    clampedRuleProbe(glyph, glyphProbe(glyph), () => glyphProbe('-'), fontSizePt);
   const fontBox = segment.selectedFaceFontBox;
   if (!fontBox || !segment.selectedFaceInkBounds) {
     throw new Error('Retained typography geometry requires authoritative selected-face metrics');
@@ -4290,10 +4301,10 @@ function retainedGeometryPlan(
   };
   const underline = rules.underline ? {
     ...rules.underline,
-    probe: glyphProbe('_'),
+    probe: ruleProbe('_'),
     ...(segment.vertAlign ? { vertAlign: segment.vertAlign } : {}),
   } : undefined;
-  const strike = rules.strike ? { ...rules.strike, probe: glyphProbe('-') } : undefined;
+  const strike = rules.strike ? { ...rules.strike, probe: ruleProbe('-') } : undefined;
   const emphasis = segment.emphasisMark ? (() => {
     const glyph = emphasisGlyph(segment.emphasisMark);
     // The mark is generated text that is painted: its route language is
@@ -5316,6 +5327,7 @@ function planMeasuredLines(
   uprightTableWrapExclusions?: readonly WrapExclusion[],
   /** {@link wordAutoMultipleOverhangScope} of the acquisition. */
   wordOverhangScope = false,
+  unwrapped = false,
 ): readonly LineLayout[] {
   const { ulTrailSpace, doNotExpandShiftReturn } = compat;
   const clearOfOtherExclusions = (raw: MeasuredParagraph['lines'][number]['layout']): boolean => {
@@ -5590,7 +5602,8 @@ function planMeasuredLines(
         const rules = runRules(richRun ?? {}, markup,
           markup?.color ?? (textSource?.color ? `#${textSource.color}` : '#000000'));
         if (rules.underline) {
-          underline = { base: selectedMetric('M'), probe: selectedMetric('_'), ...rules.underline };
+          underline = { base: selectedMetric('M'), ...rules.underline,
+            probe: clampedRuleProbe('_', selectedMetric('_'), () => selectedMetric('-'), tab.fontSize) };
         }
         if (leader !== 'none') {
           if (!textService) {
@@ -5778,7 +5791,7 @@ function planMeasuredLines(
     }
     const planned = planLine({
       paragraphXPt, availableWidthPt, alignment: paragraph.alignment,
-      baseRtl: context.baseRtl,
+      baseRtl: context.baseRtl, unwrapped,
       // A list label's lines keep the first-line indent through the body's
       // first line (LayoutLine.listLabelFirstIndent).
       isFirstLine: lineIndex === 0 || raw.listLabelFirstIndent === true,
@@ -10188,6 +10201,7 @@ function projectAcquiredParagraphLines(
     underlinesOverSide(options.environment),
     options.uprightTableWrapExclusions,
     wordAutoMultipleOverhangScope(paragraph, options),
+    options.placement.noWrap === true,
   );
   if (options.sourceRangeStart !== undefined) {
     lines = rebaseMeasuredLineRanges(lines, options.sourceRangeStart);

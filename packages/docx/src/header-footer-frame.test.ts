@@ -1433,7 +1433,7 @@ describe('headers and footers taller than the body area before compatibility mod
     }), headerThenRows],
     ['a floating table with an auto header row taller than every band', () => ({
       body: [floating([autoHeader(), ...sourceRows(15)]), paragraph('p')],
-    }), wholeThenRows],
+    }), twelveThenRows],
     // The nested table's fresh band is its cell's band on a fresh page.
     ['a nested table with an auto header row taller than every band', () => ({
       body: [nested([autoHeader(), ...sourceRows(15)]), paragraph('p')],
@@ -1589,19 +1589,21 @@ describe('headers and footers taller than the body area before compatibility mod
   });
 
   // Header rows stay where leaving them out would not help: a floating
-  // table admits a 105pt exact row intact below its 15pt header row. A 25pt
+  // table admits a 105pt exact row intact below its 20pt header row before
+  // mode 15. In mode 15 that row, raised to end on the page, has 120pt and
+  // fits without them. A 25pt
   // exact cantSplit row (its second cell's text hidden by its own clip, a
   // 30pt top margin) does not fit the 20pt below the 80pt header row: it is
   // one unit (word-over-band-exact-row), placed below the header rows
   // before mode 15 and, in mode 15, on a page without them
   // (word-repeated-header-row-admission, as for a cantSplit row above).
-  it('repeats the header row of a floating table above an over-band exact row', () => {
+  it('repeats the header row of a floating table above an over-band exact row before mode 15 only', () => {
     const header = { ...row('', false, true), cells: [{ ...cell('Label'), widthPt: 40 }, { ...cell('Value'), widthPt: 40 }] };
     const body = [header, ...sourceRows(8).map((source) => ({ ...source, cells: [{ ...source.cells[0]!, colSpan: 2 }] })),
       { ...row('', false), cells: [{ ...cell('tall'), colSpan: 2 }], rowHeight: 105, rowHeightRule: 'exact' }];
     for (const settings of bothModes) {
       const pages = narrowPages({ ...noStories, section, body: [floating(body), paragraph('p')] }, settings);
-      expect(paintedTexts(pages)[1]!.startsWith('Label,Value')).toBe(true);
+      expect(paintedTexts(pages)[1]).toBe(settings === bothModes[0] ? 'Label,Value,tall,p' : 'tall,p');
     }
   });
   it('places an exact cell whose own clip hides its text below the header row before mode 15 only', () => {

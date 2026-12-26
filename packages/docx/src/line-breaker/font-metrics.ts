@@ -334,14 +334,19 @@ export function metricMatchesSelectedFont(
 
 /** Multiple resources may be registered under one CSS family/style. The
  * authored alias does not control Canvas's choice among overlapping faces;
- * only geometry shared by every covering resource is safe to admit. */
+ * only geometry shared by every covering resource is safe to admit.
+ *
+ * A metric names an East Asian line only when its own cmap has East Asian
+ * characters, and readers take the ordinary line without one. The
+ * `unicode-range` slices of one East Asian web font overlap on Latin text and
+ * differ in exactly that, so the lines are compared, not their presence. */
 export function sameResourceGeometry(a: ResolvedFontMetric, b: ResolvedFontMetric): boolean {
   return a.farEastCodePage === b.farEastCodePage
     && a.lineHeightRatio === b.lineHeightRatio
     && a.designAscentRatio === b.designAscentRatio
     && a.designDescentRatio === b.designDescentRatio
     && a.lineGapRatio === b.lineGapRatio
-    && a.eastAsianLineHeightRatio === b.eastAsianLineHeightRatio
+    && (a.eastAsianLineHeightRatio ?? a.lineHeightRatio) === (b.eastAsianLineHeightRatio ?? b.lineHeightRatio)
     && a.fontBoxRatio === b.fontBoxRatio
     && sameOtherClassLine(a.otherClassLine, b.otherClassLine);
 }

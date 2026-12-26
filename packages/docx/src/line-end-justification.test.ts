@@ -317,3 +317,19 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
     expect(end(lines(piece, { doNotExpandShiftReturn: true })[0]!)).toBeCloseTo(380);
   });
 });
+
+describe('WORD_WIDE_LINE_STARTS_AT_EDGE', () => {
+  it.each(['center', 'right', 'left'] as const)('%s: starts a line wider than its band at the edge', (alignment) => {
+    for (const settings of [{ compatibilityMode: 14 }, MODE_15]) {
+      // A character of 10 pt in a band of 5 pt.
+      expect(start(lines(para([textRun('a')], alignment, { indentRight: 355 }), settings)[0]!)).toBeCloseTo(20);
+      expect(start(lines(para([textRun('a')], alignment, { indentLeft: 20, indentRight: 335 }), settings)[0]!)).toBeCloseTo(40);
+    }
+  });
+
+  it.each(['center', 'right'] as const)('%s: keeps a full line at the edge before a mark that hangs', (alignment) => {
+    const [line] = lines(para([textRun('あ'.repeat(36) + '。い')], alignment), { compatibilityMode: 14 });
+    expect(characters(line!)).toHaveLength(37);
+    expect(start(line!)).toBeCloseTo(20);
+  });
+});

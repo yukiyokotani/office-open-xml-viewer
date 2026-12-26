@@ -1576,6 +1576,11 @@ pub struct ChartTextRun {
     /// DrawingML baseline shift normalized to a fraction of the font size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline: Option<f64>,
+    /// Space after every character in points, from `a:rPr@spc` (ECMA-376
+    /// §21.1.2.3.9); negative values tighten. Set on the runs of a chart title
+    /// only, and absent where it is 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter_spacing: Option<f64>,
     /// Effective `<a:pPr algn>` for the paragraph that owns this run. Keeping
     /// it on each bounded run preserves paragraph-specific alignment without
     /// introducing another nested wire representation for data labels.
