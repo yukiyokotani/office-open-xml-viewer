@@ -6356,19 +6356,25 @@ function* paginateBodyPassSteps(
           return { acquired: held, notes: deferredFootnotes(footnoteIdsInRetainedSlice(held.layout)) };
         };
         /** Whether the page or column starts with a row, below the header rows,
-         * that it does not hold beside the whole notes of the lines to its end. */
+         * that has no room for two lines beside the whole notes of its lines
+         * there; in several columns, that does not fit beside them. */
         const startsWithRowPastNotes = (table: typeof acquired): boolean => {
           const row = table.layout.rows.find((candidate) => !candidate.repeatedHeader);
           if (!row || state.flow.cursorBlockPt > state.flow.pageContentStartBlockPt + 1e-6) return false;
-          const endPt = flowOffsetPt(table) + row.flowBounds.yPt + row.flowBounds.heightPt - table.layout.flowBounds.yPt;
-          const ids = noteLinesOf(table).flatMap((line) => (line.aboveRowPt < endPt ? line.ids : []));
-          return ids.length > 0 && !admittedEndFits(endPt, footnoteAdmissionForIds(ids, location.availableBounds.widthPt).reservePt);
+          const { heightPt: bandPt, widthPt } = location.availableBounds;
+          const topPt = flowOffsetPt(table) + row.flowBounds.yPt - table.layout.flowBounds.yPt;
+          const endPt = topPt + row.flowBounds.heightPt;
+          const lines = noteLinesOf(table).filter((line) => line.aboveRowPt < endPt && line.belowPt <= bandPt + 1e-6);
+          if (lines.length === 0) return false;
+          const { reservePt } = footnoteAdmissionForIds(lines.flatMap((line) => line.ids), widthPt);
+          return !admittedEndFits(endPt, reservePt) && (activeRegion(state).columns.length > 1
+            || bandPt - reservePt + 1e-6 < topPt + 2 * (lines[0]!.belowPt - lines[0]!.abovePt));
         };
         // Mode 14 does not divide the note of a table positioned at the text,
         // and in several columns of no positioned table: the table gets what
-        // the whole note leaves (WORD_FOOTNOTED_LINE_KEPT). Library policy,
-        // not measured: a row that starts the page, which gains nothing by
-        // moving, is cut like one of any other table.
+        // the whole note leaves (WORD_FOOTNOTED_LINE_KEPT). Library policy:
+        // a row that starts the page and has no such room gains nothing by
+        // moving and is cut like one of any other table.
         const notesStayWhole = acquired.placement?.coordinateSpace === 'logical-body'
           && (acquired.placement.sectionFlowOwnership === 'host-flow' || activeRegion(state).columns.length > 1)
           && compat.wordFootnotePageEnds
@@ -6615,6 +6621,23 @@ function* paginateBodyPassSteps(
             advanceToPage(state.flow, state.flow.section, 'overflow'),
             entryIndex,
           );
+          continue;
+        }
+        // A table placed from the margin or the page keeps its place in every
+        // column: its next part goes to the next page, not over the last one.
+        const placed = cursor && !cannotMove && acquired.placement?.coordinateSpace === 'logical-body'
+          && activeRegion(state).writingMode === 'horizontal-tb' ? acquired.placement : undefined;
+        if (placed && state.pages.at(-1)!.accumulator.paint.some(({ node }) => {
+          if (node.kind !== 'table' || node.ordinaryFlow !== false || node.flowDomainId === location.flowDomainId
+            || sourceKey(node.source) !== sourceKey(block.source)) return false;
+          const { xPt, yPt, widthPt, heightPt } = node.flowBounds;
+          return placed.xPt < xPt + widthPt - FLOAT_OVERLAP_EPS
+            && placed.xPt + acquired.layout.flowBounds.widthPt > xPt + FLOAT_OVERLAP_EPS
+            && placed.yPt < yPt + heightPt - FLOAT_OVERLAP_EPS
+            && placed.yPt + acquired.layout.advancePt > yPt + FLOAT_OVERLAP_EPS;
+        })) {
+          cursor = enteringFreshRegion(cursor);
+          yield* commitTransition(advanceToPage(state.flow, state.flow.section, 'overflow'), entryIndex);
           continue;
         }
         state = acceptPageNode(
