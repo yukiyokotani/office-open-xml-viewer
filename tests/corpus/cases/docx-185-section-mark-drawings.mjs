@@ -10,6 +10,9 @@ import { XML_DECL } from '../lib/xml.mjs';
 // starts in its place and the rectangle stands beside its first line.
 //   A. wp:wrapNone.
 //   B. wp:wrapTopAndBottom: the next section starts below the rectangle.
+//      Windows Word also puts the line above the rectangle below it: the line
+//      box is exactly as high as its text, and Word's own rounding lets the two
+//      overlap by less than a point. With single spacing it stays above.
 //   C. A space before and after in the paragraph: neither is laid out.
 //   D. One space of text beside the rectangle: the paragraph keeps its line.
 //   E. The rectangle in a paragraph before an empty one that ends the
