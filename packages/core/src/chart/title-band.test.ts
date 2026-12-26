@@ -67,6 +67,31 @@ const draw = (over: Partial<ChartModel>, w = 480, h = 300) => {
   return { ...rec, plotTop: Math.min(...rec.lines) };
 };
 
+describe('place of a chart title', () => {
+  it('centres a line of a wrapped title without the space at its end', () => {
+    // 14 pt text: 7 px per character, lines of at most 80 % of the chart.
+    const { texts } = draw(runs({ text: 'First Second' }), 100);
+    for (const word of ['First', 'Second']) expect(texts.find(call => call.text === word)!.x).toBeCloseTo(50, 9);
+  });
+
+  // PDFs of Excel, Word and PowerPoint.
+  it.each([600, 1400])('starts a title placed by hand 3 pt and 1.5 pt inside its frame, %s hundredths of a point', (size) => {
+    const px = size / 100;
+    const place = (over: Partial<ChartModel>) => {
+      const { texts } = draw({
+        titleFontSizeHpt: size, titleManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.1, y: 0.05 }, ...over,
+      } as Partial<ChartModel>);
+      const call = texts.find(({ text }) => text === 'Title')!;
+      return [call.x - 'Title'.length * px / 4, call.y];
+    };
+    for (const over of [{}, runs({ text: 'Title', fontSizeHpt: size })]) {
+      const [x, y] = place(over);
+      expect(x).toBeCloseTo(48 + 3, 9);
+      expect(y).toBeCloseTo(15 + 1.5 + 0.9 * px, 9);
+    }
+  });
+});
+
 describe('title of a classic 2-D chart', () => {
   it.each([800, 1400, 2400, 4400])('takes 9 pt and its line at %s hundredths of a point', (size) => {
     const line = size / 100 * 1.1;
@@ -202,30 +227,5 @@ describe('title of a ChartEx chart', () => {
     const low = measuredLegendReserve(recorder().ctx, chart, 480, 70, 1)!;
     expect(low.reserveH).toBeCloseTo(21, 9);
     expect(low.boxTop! + low.boxH!).toBeLessThanOrEqual(low.reserveH);
-  });
-});
-
-describe('place of a chart title', () => {
-  it('centres a line of a wrapped title without the space at its end', () => {
-    // 14 pt text: 7 px per character, lines of at most 80 % of the chart.
-    const { texts } = draw(runs({ text: 'First Second' }), 100);
-    for (const word of ['First', 'Second']) expect(texts.find(call => call.text === word)!.x).toBeCloseTo(50, 9);
-  });
-
-  // PDFs of Excel, Word and PowerPoint.
-  it.each([600, 1400])('starts a title placed by hand 3 pt and 1.5 pt inside its frame, %s hundredths of a point', (size) => {
-    const px = size / 100;
-    const place = (over: Partial<ChartModel>) => {
-      const { texts } = draw({
-        titleFontSizeHpt: size, titleManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.1, y: 0.05 }, ...over,
-      } as Partial<ChartModel>);
-      const call = texts.find(({ text }) => text === 'Title')!;
-      return [call.x - 'Title'.length * px / 4, call.y];
-    };
-    for (const over of [{}, runs({ text: 'Title', fontSizeHpt: size })]) {
-      const [x, y] = place(over);
-      expect(x).toBeCloseTo(48 + 3, 9);
-      expect(y).toBeCloseTo(15 + 1.5 + 0.9 * px, 9);
-    }
   });
 });
