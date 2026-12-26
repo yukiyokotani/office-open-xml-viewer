@@ -1752,14 +1752,17 @@ function resolveFinalFrameChild<R extends Readonly<{ placement: ResolvedFloating
 /** WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY: the height of one part of a row
  * that is cut over pages. The atLeast minimum holds for each part. A row that
  * refers to a footnote is unmeasured and keeps parts as high as their
- * content, as does a part in a band the minimum does not fit. */
+ * content, as does a part in a band the minimum does not fit. Where the
+ * minimum counts once for the whole row (minimumOfWholeRow), its first part
+ * takes it. */
 function rowPartHeight(
   source: RetainedTableAcquisition,
   row: TableRowLayoutInput,
+  rowFragmentIndex: number,
   bandPt: number,
 ): Pick<TableRowLayoutInput, 'heightPt' | 'heightRule'> {
   return row.heightRule === 'atLeast' && (row.heightPt ?? 0) <= bandPt + EPSILON_PT
-    && !rowRefersToFootnote(source, row)
+    && (rowFragmentIndex === 0 || row.minimumOfWholeRow !== true) && !rowRefersToFootnote(source, row)
     ? { heightPt: row.heightPt, heightRule: 'atLeast' }
     : { heightPt: null, heightRule: 'auto' };
 }
@@ -1776,7 +1779,7 @@ function remainingRowAtCursor(
   const rowContext = cellUnitRowContext(source, row, context);
   return {
     ...row,
-    ...rowPartHeight(source, row, context.freshPageHeightPt),
+    ...rowPartHeight(source, row, cursor.rowFragmentIndex, context.freshPageHeightPt),
     cells: row.cells.map((cell, cellIndex) => {
       const cellCursor = cursor.cells[cellIndex] ?? emptyCellCursor();
       return {
@@ -2951,7 +2954,7 @@ function partialRow(
   // Reaching this branch means content genuinely continues from or onto another
   // fragment: a fully retained first fragment returned as a whole row above.
   // A fragment clipped at the band end keeps the height of its content.
-  const partHeight = rowPartHeight(source, row, clipsRecoveredUnits || boxExceedsBand ? 0 : contentBandPt + verticalInsetsPt);
+  const partHeight = rowPartHeight(source, row, cursor.rowFragmentIndex, clipsRecoveredUnits || boxExceedsBand ? 0 : contentBandPt + verticalInsetsPt);
   // What the minimum adds to a part after the first stands below its content.
   const partFromTop = partHeight.heightRule === 'atLeast' && cursor.rowFragmentIndex > 0;
   const fragmentInput: TableRowLayoutInput = {
