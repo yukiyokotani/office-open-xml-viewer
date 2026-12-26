@@ -22,6 +22,7 @@ import type {
   RetainedTableAcquisitionDependencies,
 } from './table-acquisition.js';
 import type { LayoutRect, LayoutServices, WritingMode } from './types.js';
+import type { ReferenceResults } from './runtime-state.js';
 import type { UprightBlockPageIndex } from './upright-block-index.js';
 
 /** One acquired body-table occurrence and the point-space placement facts that
@@ -54,6 +55,8 @@ export interface PhysicalAnchorFrame {
 export interface CompleteTextBoxStoryOwner {
   readonly sectionLayout: SectionLayoutContext;
   readonly pageIndex: number;
+  /** Results of the reference fields that the owner's story shows. */
+  readonly references?: ReferenceResults;
 }
 
 /** Read-only page/container geometry consumed by DrawingML anchor placement. */

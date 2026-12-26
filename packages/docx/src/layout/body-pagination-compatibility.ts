@@ -873,6 +873,21 @@ export const WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT = defineCompatibilityRule({
   description: 'ECMA-376 §17.6.17 puts the section properties into the last paragraph of the section and does not say whether that paragraph takes a line when it holds only floating drawings (§20.4.2.3). Before a continuous section start Word gives it none before compatibility mode 15, as it does an empty one (word-continuous-section-mark-spacing): the first paragraph of the next section takes its place, its space before is not laid out, its space after folds into the space before of that paragraph, and the drawings stand at that paragraph. In mode 15 it keeps its line, unless its mark is hidden. Windows Word, modes 14 and 15. A first control, 15 cases each: a wrapNone text box at the mark, 60pt above it and placed on the page, wrapSquare, wrapTopAndBottom (the next section starts below the box), a VML box, two boxes, spacing of 20pt before and 10pt after, a change to two columns. In both modes the paragraph keeps its line with one space in it and after a page break, and so does a paragraph before the mark that holds the box. A second one, 21 cases each: spacing pairs of 0, 10 and 20pt around the mark; two and three marks in a row, of which only the one that ends a section with other content loses its line; and marks where the page is full or has one line left. There a wrapNone drawing stays on the old page, at the mark, past the text area if need be, while the next section goes on (before a paragraph, a table or two columns, and for keepLines and keepNext); a hidden mark, and a drawing with square wrap, go to the next page with the text. An omitted mode follows mode 14, as one real Japanese document without compatSettings shows. Accepted differences: where the page is full, Word gives the mark with a square-wrap drawing its line on the next page, and in mode 15 leaves a mark with a wrapNone drawing on the old page, where it moves on here. Library choice: the other wraps go with the text as square does. Not measured: numbered, framed, bordered and shaded marks, which keep their line.',
 });
 
+export const WORD_STYLEREF_RESULT = defineCompatibilityRule({
+  id: 'word-styleref-result',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-184-page-and-style-references',
+    application: 'Microsoft Word for Microsoft 365',
+    version: '16.0',
+    platform: 'Windows 11',
+  },
+  description: 'What a STYLEREF field (ECMA-376 §17.16.5.59) in a header or footer shows where the specification is silent. Measured in Word for Microsoft 365 PDF exports of synthetic probes. Search: a style that occurs only after the page shows its first paragraph of the document; paragraphs in table cells count, those in text boxes and footnotes do not; an empty paragraph counts and shows nothing; a paragraph that goes on from the page before counts. Name: compared without regard to case; w:name and each of w:aliases count, the style id does not; 1 to 9, quoted or not, always name the built-in headings; an unquoted name ends at the first space. Text: at most 255 characters, with tabs, without note references, hidden text and deletions, in the format of the field; consecutive runs of one character style are one text. Number: \\r is the full context as \\w; the full context puts the number of each level that the level text leaves out before it; trailing periods are dropped, at the end and before punctuation; \\t removes the words of the level text; \\s removes the punctuation around the rest as well; a paragraph without a number shows 0. \\p shows the text. Where Word prints an error the stored result stays. Library choices: a built-in style under its name in another language is found by the style id that such a program makes from the name; a line break is shown as a space (Word breaks the line); a period between two numbers stays (not measured); a bullet keeps the stored result.',
+});
+
+/** The longest text that {@link WORD_STYLEREF_RESULT} shows. */
+export const WORD_STYLEREF_TEXT_UNITS = 255;
+
 /** One flow item for {@link wordHiddenParagraphRetainedBreaks}: a hidden
  * (swallowed) paragraph, or any other item, which may block the join. */
 export type WordHiddenParagraphRunFact =
