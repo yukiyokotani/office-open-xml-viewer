@@ -43,6 +43,9 @@ export interface RenderContext {
   /** Symbol-font faces of this render (core symbol-face.ts), judged in the
    *  painting context. Absent: the 0.89 conversion subset. */
   symbolFaces?: SymbolFaceOracle;
+  /** The body in layout takes the natural boxes of its faces
+   *  (compatLnSpc="0"), so their Far East class is asked (lineMetricFor). */
+  naturalLines?: true;
   /** Line-metric answers of this render (lineMetricFor): which family of a
    *  stack paints a text, and the measured box of that face. Both depend on
    *  the faces of the painting canvas's document at render time. Created by
@@ -196,6 +199,10 @@ export interface RenderLineFaces {
   readonly fonts: Map<string, FontOwners>;
   readonly lists: Map<string, FontOwners>;
   readonly metrics: PowerPointFaceMetricsCache;
+  /** Whether a face draws East Asian letters, by its Canvas font. */
+  readonly farEast: Map<string, boolean>;
+  /** Whether an owning family is the authored one, by both names. */
+  readonly authored: Map<string, boolean>;
   /** Whether these faces can judge ownership at all (core sentinelsWork),
    *  once asked. */
   judgeable?: boolean;

@@ -41,6 +41,8 @@ export const NS = {
   w14: 'http://schemas.microsoft.com/office/word/2010/wordml',
   wp14: 'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing',
   cx: 'http://schemas.microsoft.com/office/drawing/2014/chartex',
+  dgm: 'http://schemas.openxmlformats.org/drawingml/2006/diagram',
+  dsp: 'http://schemas.microsoft.com/office/drawing/2008/diagram',
   o: 'urn:schemas-microsoft-com:office:office',
   ep: 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties',
 };
