@@ -26,7 +26,9 @@ function loadScript(src: string): Promise<void> {
  * a side-effect-only ES module, so dynamic import evaluates it in the worker's
  * own global realm and installs `globalThis.__ooxmlStix2`. */
 async function loadWorkerModule(src: string): Promise<void> {
-  await import(/* @vite-ignore */ src);
+  // webpack replaces an import of an expression with an empty context module
+  // unless it is told to leave it alone.
+  await import(/* webpackIgnore: true */ /* @vite-ignore */ src);
 }
 
 function ensureEngine(assetUrl: string): Promise<Stix2Engine> {
