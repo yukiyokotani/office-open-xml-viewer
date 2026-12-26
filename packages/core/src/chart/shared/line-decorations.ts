@@ -100,6 +100,18 @@ export function drawUpDownBars(
 }
 
 
+/** The series of the line group that a decoration belongs to. */
+function decoratedSeries(chart: ChartModel, groupIndex: number): ChartSeries[] {
+  const members = chart.series.filter(series => series.lineGroupIndex === groupIndex);
+  // Hand-authored callers predating line-group provenance still represent a
+  // single ordinary line group as the whole series list.
+  return members.length === 0 && groupIndex === 0
+    && ['line', 'stackedLine', 'stackedLinePct'].includes(chart.chartType)
+    ? chart.series.filter(series => series.seriesType == null || series.seriesType === 'line')
+    : members;
+}
+
+
 /** Whether the markers of a line series lie above the up/down bars of its group.
  * The bars cover the line of a series and the markers on it; the markers of a
  * series without a line lie above them (Excel control export, each series on its
@@ -107,9 +119,13 @@ export function drawUpDownBars(
 export function markersAboveUpDownBars(
   chart: ChartModel, series: ChartSeries, styleIndex: number,
 ): boolean {
-  return chart.lineGroupDecorations?.some(decoration => (
-    decoration.upDownBars != null && decoration.groupIndex === (series.lineGroupIndex ?? 0)
-  )) === true
+  return chart.lineGroupDecorations?.some(({ groupIndex, upDownBars }) => {
+    if (upDownBars == null) return false;
+    const members = decoratedSeries(chart, groupIndex);
+    // A group of one series has no bars.
+    return members.length >= 2
+      && members.some(member => member.lineGroupIndex === series.lineGroupIndex);
+  }) === true
     && classicDataPointLineStyle(chart, 'dataPointLine', series, undefined, styleIndex).paint === null;
 }
 
@@ -128,13 +144,7 @@ export function drawLineGroupDecorations(
   phase: 'background' | 'foreground',
 ): void {
   for (const decoration of chart.lineGroupDecorations ?? []) {
-    let members = chart.series.filter(series => series.lineGroupIndex === decoration.groupIndex);
-    // Hand-authored callers predating line-group provenance still represent a
-    // single ordinary line group as the whole series list.
-    if (members.length === 0 && decoration.groupIndex === 0
-      && ['line', 'stackedLine', 'stackedLinePct'].includes(chart.chartType)) {
-      members = chart.series.filter(series => series.seriesType == null || series.seriesType === 'line');
-    }
+    const members = decoratedSeries(chart, decoration.groupIndex);
     if (members.length === 0) continue;
 
     if (phase === 'foreground' && decoration.upDownBars && members.length >= 2) {

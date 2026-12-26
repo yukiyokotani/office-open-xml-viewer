@@ -755,7 +755,7 @@ export function renderAreaChart(
     ));
   };
   drawLineDecorations('background');
-  const markersAboveBars: Array<() => void> = [];
+  const markersAboveBars: Array<() => unknown> = [];
   for (const { series: s, chartIndex } of lineSeries) {
     const pointOverrides = indexPointOverrides(s.dataPointOverrides);
     const color = chartColor(chartIndex, s);
@@ -826,9 +826,7 @@ export function renderAreaChart(
         }
       }
     };
-    if (markersAboveUpDownBars(chart, s, styleIndex)) markersAboveBars.push(paintMarkers);
-    else paintMarkers();
-    drawCategoryDataLabels(
+    const paintLabels = (): boolean => drawCategoryDataLabels(
       ctx, s, cats, n, toX, yOf, plottedOf, ph, ptToPx, chart.date1904 ?? false, false,
       chartFontFamily(chart, chart.dataLabelFontFace, 'minor'), chart.dataLabelPosition ?? 'r',
       { x, y, w, h },
@@ -848,6 +846,12 @@ export function renderAreaChart(
       chart.regionalFormat,
       ci => categoryNameLabel(chart, s, cats, ci, selectedCategoriesNumeric(chart, cats, catsNumeric, s)),
     );
+    if (mixed && markersAboveUpDownBars(chart, s, styleIndex)) {
+      markersAboveBars.push(paintMarkers, paintLabels);
+    } else {
+      paintMarkers();
+      paintLabels();
+    }
     drawSeriesTrendlines(
       ctx, s, stroke, trendlineAxis, yOf, ptToPx,
       {

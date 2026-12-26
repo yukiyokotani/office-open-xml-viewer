@@ -3186,7 +3186,7 @@ function* paintBarChart(
           }
         }
       };
-      if (markersAboveUpDownBars(chart, s, styleIndex)) markersAboveBars.push(paintMarkers);
+      if (!isH && markersAboveUpDownBars(chart, s, styleIndex)) markersAboveBars.push(paintMarkers);
       else paintMarkers();
       // Trendlines (`<c:trendline>`, §21.2.2.211) for the combo line series.
       drawSeriesTrendlines(
