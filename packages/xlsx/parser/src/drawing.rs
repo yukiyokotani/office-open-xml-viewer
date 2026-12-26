@@ -921,6 +921,11 @@ fn math_look_shape(node: roxmltree::Node, theme_colors: &[String]) -> MathLook {
                 .find(|n| n.is_element() && n.tag_name().name() == "solidFill")
                 .and_then(|sf| parse_solid_fill(&sf, theme_colors))
         }),
+        spacing: node
+            .children()
+            .filter(properties)
+            .find_map(|rpr| rpr.attribute("spc").and_then(|s| s.parse::<f64>().ok()))
+            .map(|v| v / 100.0),
         bold: toggle("b"),
         italic: toggle("i"),
     }
