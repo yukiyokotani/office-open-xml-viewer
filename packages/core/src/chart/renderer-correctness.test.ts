@@ -9796,6 +9796,33 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
     expect(rec.texts.every(t => !t.text.includes('1,234,567'))).toBe(true);
   });
 
+  // Excel's PDFs: labels stand 0, 1.5, 3.6 and 10 pt from the bar with these insets.
+  it('separates waterfall labels from their bars by the inset of the text body alone', () => {
+    const labelY = (body: Partial<ChartSeriesDataLabels>, value = 50) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'waterfall', categories: ['A', 'B'],
+        series: [series({ values: [value === 50 ? 50 : 100, value], seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, ...body } })],
+        valMin: 0, valMax: 200, dataLabelFontSizeHpt: 800,
+      }), RECT, 1);
+      return rec.texts.filter(text => text.text === String(value)).at(-1)!.y;
+    };
+    const authored = labelY({ textBodyAuthored: true });
+    expect(labelY({ textBodyAuthored: true, textBInsEmu: 0 })).toBe(authored);
+    expect(authored - labelY({ textBodyAuthored: true, textBInsEmu: 127000 })).toBeCloseTo(10, 5);
+    expect(authored - labelY({})).toBeCloseTo(3.6, 5);
+    // Below a fall it is the top inset.
+    const below = labelY({ textBodyAuthored: true }, -40);
+    expect(labelY({ textBodyAuthored: true, textTInsEmu: 127000 }, -40) - below).toBeCloseTo(10, 5);
+    // Inside labels keep the insets of every other chart label.
+    for (const position of ['inEnd', 'inBase', 'ctr']) {
+      const plain = labelY({ position });
+      expect(labelY({ position, textTInsEmu: 0, textBInsEmu: 0 }), position).toBe(plain);
+      expect(labelY({ position, textBodyAuthored: true }), position)
+        .toBe(labelY({ position, textBodyAuthored: true, textTInsEmu: 45720, textBInsEmu: 45720 }));
+    }
+  });
+
   it('waterfall negative data labels honor the authored negative number-format section', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
