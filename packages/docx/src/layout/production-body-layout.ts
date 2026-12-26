@@ -1164,7 +1164,9 @@ function layoutBodyStory(
   });
   if (recoveryPolicy) attachNoteRecoveryOwner(storyServices, request.source);
   if (request.references) {
-    attachReferenceResults(storyServices, Object.freeze({ ...fieldContext.references, ...request.references }));
+    // Caches tell results apart by identity: copy only to join two.
+    attachReferenceResults(storyServices, fieldContext.references
+      ? Object.freeze({ ...fieldContext.references, ...request.references }) : request.references);
   }
   candidate.layoutServices = storyServices;
   // Content only a page position places (header/footer root hosts, the
@@ -4446,7 +4448,7 @@ function reacquireBodyTableBlock(
  * authority must yield the identical function. */
 const boundCompleteStoryAcquirers = new WeakMap<
   NonNullable<BodyAcquisitionState['acquireCompleteTextBoxStory']>,
-  WeakMap<SectionLayoutContext, Map<string, CompleteTextBoxStoryAcquirer>>
+  WeakMap<SectionLayoutContext, WeakMap<object, Map<number, CompleteTextBoxStoryAcquirer>>>
 >();
 
 /** Bind nested complete-story acquisition to the section and page of the exact
@@ -4458,6 +4460,7 @@ function completeTextBoxStoryAcquirerFor(
   const acquire = owner.acquireCompleteTextBoxStory;
   if (!acquire) return undefined;
   const { sectionLayout, pageIndex } = owner;
+  const references = owner.layoutServices && referenceResultsOf(owner.layoutServices);
   let bySection = boundCompleteStoryAcquirers.get(acquire);
   if (!bySection) {
     bySection = new WeakMap();
@@ -4465,16 +4468,16 @@ function completeTextBoxStoryAcquirerFor(
   }
   let byPage = bySection.get(sectionLayout);
   if (!byPage) {
-    byPage = new Map();
+    byPage = new WeakMap();
     bySection.set(sectionLayout, byPage);
   }
-  const references = owner.layoutServices && referenceResultsOf(owner.layoutServices);
-  const key = references ? `${pageIndex}${JSON.stringify(references)}` : `${pageIndex}`;
-  let bound = byPage.get(key);
+  // By identity: the texts of one pass are one object.
+  let bound = byPage.get(references ?? sectionLayout)?.get(pageIndex);
   if (!bound) {
     const authority = Object.freeze({ sectionLayout, pageIndex, ...(references ? { references } : {}) });
     bound = (request) => acquire(authority, request);
-    byPage.set(key, bound);
+    const pages = byPage.get(references ?? sectionLayout) ?? new Map<number, CompleteTextBoxStoryAcquirer>();
+    byPage.set(references ?? sectionLayout, pages.set(pageIndex, bound));
   }
   return bound;
 }
