@@ -106,6 +106,7 @@ import {
   shapeImageFillModeIsPaintable,
 } from './render/image-fill.js';
 import { resolveShapeFill, buildCustomPath, applyStroke } from './render/stroke.js';
+import { traceOutsetOutline } from '@silurus/ooxml-core/internal/outset-outline';
 import {
   transformedEffectBounds, type EffectPaint, authoredAlignmentAnchor, projectedEffectGeometry,
   cacheDevicePaint, paintWithRasterEffects,
@@ -1010,40 +1011,17 @@ function paintResolvedPicture(
       if (usesPathShade(el.stroke.fill)) target = trackPaintPath(target);
       const half = (el.stroke.width * scale) / 2;
       const seam = 1 / ctxDevScale;
-      target.save();
-      const isRect = !el.custGeom?.length && (!el.prstGeom || el.prstGeom === 'rect');
-      if (isRect) {
+      const trace = (distance: number): void => {
         target.beginPath();
-        target.rect(ox - half, oy - half, ow + 2 * half, oh + 2 * half);
-      } else {
-        tracePictureSilhouette(target, ox, oy, ow, oh);
-      }
+        traceOutsetOutline(target, tracePictureSilhouetteSubpath, { x: ox, y: oy, w: ow, h: oh }, distance);
+      };
+      target.save();
+      trace(half);
       applyStroke(target, el.stroke, scale,
         { x: ox - half, y: oy - half, w: ow + 2 * half, h: oh + 2 * half }, el.rotation);
-      const width = target.lineWidth;
-      if (isRect) {
-        const d = (width - seam) / 2;
-        target.beginPath();
-        target.rect(ox - d, oy - d, ow + 2 * d, oh + 2 * d);
-        target.lineWidth = width + seam;
-        target.stroke();
-      } else {
-        // The outer half of a stroke of twice the width, and the seam.
-        for (const inside of [false, true]) {
-          target.save();
-          target.beginPath();
-          if (!inside) {
-            const pad = width * 2 + Math.max(ow, oh);
-            target.rect(ox - pad, oy - pad, ow + 2 * pad, oh + 2 * pad);
-          }
-          tracePictureSilhouetteSubpath(target, ox, oy, ow, oh);
-          target.clip('evenodd');
-          tracePictureSilhouette(target, ox, oy, ow, oh);
-          target.lineWidth = 2 * (inside ? seam : width);
-          target.stroke();
-          target.restore();
-        }
-      }
+      trace((target.lineWidth - seam) / 2);
+      target.lineWidth += seam;
+      target.stroke();
       target.restore();
     };
     const strokeContourEdge = (
