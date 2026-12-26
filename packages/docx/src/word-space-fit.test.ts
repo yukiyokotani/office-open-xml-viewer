@@ -100,6 +100,27 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT controls', () => {
     for (const space of spaces) expect(space).toBeCloseTo(3.5, 6);
   });
 
+  it('narrows the spaces on a linesAndChars grid, each keeping the pitch', () => {
+    // The cell above; each of its 16 characters takes the pitch.
+    const spaces = (charSpacePt: number, overflow: number) => {
+      const lines = layoutStubParagraph({
+        runs: [{ ...BIZ, text: '甲甲甲甲 + 乙乙 + 丙丙丙丙' }], environment: MODE_14, justification: 'left',
+        bandPt: 110.5 + 16 * charSpacePt - overflow,
+        characterGrid: { type: 'linesAndChars', linePitchPt: 18, charSpacePt },
+      });
+      return lines.length > 1 ? undefined : lines[0]!.filter((segment) => segment.text.endsWith(' '))
+        .map((segment) => segment.width - segment.text.length * charSpacePt
+          - advancePt(FONTS['BIZ UDGothic|700']!, segment.text.trimEnd(), 8.5));
+    };
+    for (const pitch of [0, 0.5, -0.25]) {
+      const fitted = spaces(pitch, 3);
+      expect(fitted, String(pitch)).toHaveLength(4);
+      for (const space of fitted!) expect(space).toBeCloseTo(3.5, 6);
+      // Half the size of the last ideograph.
+      expect(spaces(pitch, 4.5 + Math.abs(pitch))).toBeUndefined();
+    }
+  });
+
   it('fits identically when a source run starts inside the terminal cluster', () => {
     // Review probe: round-3 kana + closing-parenthesis class at its first fit
     // (102pt band). Splitting the run before the parenthesis, or before the
@@ -296,6 +317,43 @@ describe('WORD_LINE_END_PUNCTUATION_OVERHANG on mixed lines', () => {
     expect(line({ __eastAsianDefaultFont: false }, natural - 0.5)).toBe('o o o o');
     expect(line({ __eastAsianDefaultFont: false }, natural)).toBe('o o o o o');
     expect(line({ __eastAsianDefaultFont: false, __wpJustification: true }, natural - 0.5)).toBe('o o o o o');
+  });
+
+  it('gives an accented word the same room as a plain one', () => {
+    // No control face has these characters; the accented letter takes the
+    // high-ANSI slot and parts the word into pieces.
+    const key = 'Arial|700';
+    const face = FONTS[key]!;
+    const fonts = FONTS as Record<string, typeof face>;
+    fonts[key] = {
+      ...face,
+      advances: { ...face.advances, '.': face.advances[' ']!, é: face.advances.o! },
+      ink: { ...face.ink, '.': face.ink.o!, é: face.ink.o! },
+    };
+    try {
+      const line = (text: string, bandPt: number, characterSpacingControl: string) => layoutStubParagraph({
+        runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text }],
+        environment: { ...MODE_14, characterSpacingControl }, bandPt, justification: 'left', overflowPunct: true,
+      })[0]!;
+      const kept = (text: string, rest: string, overflow: number, spacing = 'compressPunctuation') => {
+        const natural = line(text, 1000, spacing).reduce((sum, segment) => sum + segment.width, 0);
+        return line(text + rest, natural - overflow, spacing).map((segment) => segment.text).join('').trimEnd() === text;
+      };
+      // Seven spaces give 2.7pt and the mark 2.8pt.
+      for (const word of ['oooo', 'oéoo', 'éooo', 'oooé']) {
+        const text = `oo oo oo oo oo oo oo ${word}`;
+        for (const [overflow, marked, plain] of [[2.5, true, true], [5.4, true, false], [5.6, false, false]] as const) {
+          expect(kept(`${text}.`, ' oo oo', overflow), `${word}. ${overflow}`).toBe(marked);
+          expect(kept(text, ' oo oo', overflow), `${word} ${overflow}`).toBe(plain);
+          // The mark that ends the paragraph stays inside.
+          expect(kept(`${text}.`, '', overflow), `${word}. at the end ${overflow}`).toBe(plain);
+        }
+        expect(kept(`${text}.`, '', 2.7, 'doNotCompress'), `${word}. alone`).toBe(true);
+        expect(kept(`${text}.`, '', 2.9, 'doNotCompress'), `${word}. alone`).toBe(false);
+      }
+    } finally {
+      fonts[key] = face;
+    }
   });
 
   it('offers the spaces of every horizontal Latin run', () => {

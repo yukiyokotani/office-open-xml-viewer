@@ -25,9 +25,9 @@ import {
   wordCompressedSpaceFloor,
 } from '../layout/line-compatibility.js';
 import { COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION } from './text-runs.js';
-import type { LayoutSeg, LayoutTextSeg } from './model.js';
+import type { DocGridCtx, LayoutSeg, LayoutTextSeg } from './model.js';
 import type { PassOperationState } from './pass-operations.js';
-import { leadingAutoSpacePx } from './advance.js';
+import { leadingAutoSpacePx, segmentCharacterGridDeltaPx } from './advance.js';
 import { textBreakForbidden } from './kinsoku.js';
 
 /** One committed line item's contribution to the running summary. */
@@ -146,7 +146,7 @@ function tailAfter(
   return { tailPx: item.measuredWidth - measure(item, core), coreLast, afterSpace };
 }
 
-function contributionOf(item: LayoutSeg, scale: number): Contribution {
+function contributionOf(item: LayoutSeg, scale: number, grid: DocGridCtx | undefined): Contribution {
   if (inkless(item)) {
     return {
       item, inkless: true,
@@ -176,7 +176,7 @@ function contributionOf(item: LayoutSeg, scale: number): Contribution {
   ) {
     return {
       item, inkless: false, visibleText, eastAsian, invalid: false,
-      gapCount: spaces, capacity: spaceRoom(item, spaces, scale), autoSpaceCapacity, autoSpaceInvalid,
+      gapCount: spaces, capacity: spaceRoom(item, spaces, scale, grid), autoSpaceCapacity, autoSpaceInvalid,
     };
   }
   return {
@@ -214,10 +214,11 @@ export function commitMixedLineItem(
   breakerState: BreakerState,
   item: LineItem,
   scale: number,
+  grid?: DocGridCtx,
 ): void {
   breakerState.currentLine.push(item);
   if (!breakerState.mixedSpaceEnabled) return;
-  addContribution(breakerState.mixedSpace, contributionOf(item, scale));
+  addContribution(breakerState.mixedSpace, contributionOf(item, scale, grid));
 }
 
 /** Remove the last committed item from the line and its summary. */
@@ -327,12 +328,6 @@ export function mixedCandidateMayShrink(
     && (state.eastAsianItems > 0 || EAST_ASIAN_RE.test(text));
 }
 
-/** U+0020 compression was not observed on a linesAndChars grid and keeps
- * natural spaces there; WORD_EAST_ASIAN_AUTO_SPACE gaps shrink on it too. */
-function spacesShrinkOnGrid(gridType: string | null | undefined): boolean {
-  return gridType !== 'linesAndChars';
-}
-
 /** Room a WORD_EAST_ASIAN_AUTO_SPACE gap of `appliedPx` can give up on a line
  * of WORD_COMPRESSED_SPACE_LINE_FIT: down to its compressed floor. */
 function autoSpaceRoom(segment: LayoutTextSeg, appliedPx: number, scale: number): number {
@@ -381,13 +376,15 @@ export function trailingSpaceCount(text: string): number {
   return text.length - text.replace(/ +$/u, '').length;
 }
 
-/** What the `count` U+0020 that end `segment` hold over their floors. */
-function spaceRoom(segment: LayoutTextSeg, count: number, scale: number): number {
+/** What the `count` U+0020 that end `segment` hold over their floors; what a
+ * linesAndChars grid adds to a character stays. */
+function spaceRoom(segment: LayoutTextSeg, count: number, scale: number, grid: DocGridCtx | undefined): number {
   if (segment.widthBalanceSpaceSequence) return 0;
   return Math.max(
     0,
     segment.mixedNaturalTrailingSpacePx! -
-      count * wordCompressedSpaceFloor(calcEffectiveFontPx(segment, scale), segment.mixedSpaceAverageWidthRatio!),
+      count * (wordCompressedSpaceFloor(calcEffectiveFontPx(segment, scale), segment.mixedSpaceAverageWidthRatio!)
+        + segmentCharacterGridDeltaPx(segment, grid, scale)),
   );
 }
 
@@ -426,7 +423,7 @@ export function performMixedSpaceRequirement(
   const last = candidate.pieces.at(-1)!;
   const inside = last.text.replace(/ +$/u, '').slice(0, -1);
   return requirementOf(operationState, {
-    pieces: [...candidate.pieces.slice(0, -1), ...(inside.length > 0 ? [{ segment: last.segment, text: inside }] : [])],
+    pieces: [...candidate.pieces.slice(0, -1), { segment: last.segment, text: inside }],
     fitWidth: candidate.fitWidth - hangingPx,
   });
 }
@@ -462,7 +459,7 @@ function requirementOf(
   if (mixedSpace.eastAsianItems === 0 && !pieces.some((piece) => EAST_ASIAN_RE.test(piece.text))) return undefined;
   // U+0020 shrink only on a line and candidate inside their observed scope;
   // automatic East Asian gaps only beside content of natural advance.
-  let spacesValid = mixedSpace.invalidItems === 0 && spacesShrinkOnGrid(characterGrid?.type);
+  let spacesValid = mixedSpace.invalidItems === 0;
   let autoSpaceValid = mixedSpace.autoSpaceInvalidItems === 0;
   let candidateAutoSpaceCapacity = 0;
   for (const [index, piece] of pieces.entries()) {
@@ -586,7 +583,7 @@ export function performSettleMixedSpaces(operationState: PassOperationState): bo
       if (gap.segment.text.trim().length > 0) break;
     }
     let needed = Math.max(0, breakerState.currentWidth - lineEndSpacePx - availW());
-    const spaceCapacity = breakerState.mixedSpace.invalidItems === 0 && spacesShrinkOnGrid(characterGrid?.type)
+    const spaceCapacity = breakerState.mixedSpace.invalidItems === 0
       ? gaps.reduce((sum, gap) => sum + gap.roomPx, 0) : 0;
     const autoSpaceGaps = breakerState.mixedSpace.autoSpaceInvalidItems === 0
       ? breakerState.mixedSpace.contributions.filter((contribution) => contribution.autoSpaceCapacity > 0)

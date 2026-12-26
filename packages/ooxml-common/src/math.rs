@@ -9,8 +9,9 @@
 //! which keeps it independent of how each host document declares the math prefix
 //! (e.g. PowerPoint wraps `m:oMathPara` in `a14:m` / `mc:AlternateContent`).
 
-use roxmltree::Node;
+use roxmltree::{Node, NodeId};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::depth::DepthGuard;
 use crate::xml_node::child as mchild;
@@ -355,11 +356,62 @@ impl MathSettings {
     }
 }
 
-/// Whether a paragraph (`w:p` or `a:p`) holds nothing but the bare `m:oMath`,
-/// or in Word several side by side. Word and PowerPoint then draw it like one
-/// in an `m:oMathPara` without properties, although §22.1.2.77 calls it inline;
-/// a space, a tab or a hyperlink around it makes it inline. Measured in their
-/// Windows PDFs. `without_deletions`: tracked deletions show nothing.
+/// The equations of an `a:p` that stand alone on their line, those PowerPoint
+/// and Excel draw as displays; beside text even one in an `m:oMathPara` is
+/// drawn like a bare `m:oMath`. A line ends at an `a:br` and between the equations of one
+/// `m:oMathPara`. Any character is text, a space or a tab too; an empty run is
+/// none. Measured in the PDFs of both.
+pub fn display_equations(paragraph: Node) -> HashSet<NodeId> {
+    #[derive(Default)]
+    struct Line {
+        text: bool,
+        equations: Vec<NodeId>,
+        displays: HashSet<NodeId>,
+    }
+    impl Line {
+        fn end(&mut self) {
+            if !std::mem::take(&mut self.text) {
+                self.displays.extend(self.equations.drain(..));
+            }
+            self.equations.clear();
+        }
+    }
+    fn walk(node: Node, line: &mut Line) {
+        match node.tag_name().name() {
+            "oMath" => line.equations.push(node.id()),
+            "oMathPara" => {
+                let equations = node.children().filter(|n| n.tag_name().name() == "oMath");
+                for (i, om) in equations.enumerate() {
+                    if i > 0 {
+                        line.end();
+                    }
+                    line.equations.push(om.id());
+                }
+            }
+            "br" => line.end(),
+            "r" | "fld" => {
+                line.text |= mchild(node, "t")
+                    .and_then(|t| t.text())
+                    .is_some_and(|t| !t.is_empty())
+            }
+            "p" | "m" | "AlternateContent" | "Choice" => {
+                for c in node.children().filter(|n| n.is_element()) {
+                    walk(c, line);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut line = Line::default();
+    walk(paragraph, &mut line);
+    line.end();
+    line.displays
+}
+
+/// Whether a `w:p` holds nothing but the bare `m:oMath`, or several side by
+/// side. Word then draws it like one in an `m:oMathPara` without properties,
+/// although §22.1.2.77 calls it inline; a space, a tab or a hyperlink around it
+/// makes it inline. Measured in its Windows PDFs. `without_deletions`: tracked deletions show nothing.
 pub fn is_alone_in_paragraph(equation: Node, without_deletions: bool) -> bool {
     let empty = |n: &Node| match n.tag_name().name() {
         "pPr" | "oMath" | "endParaRPr" | "bookmarkStart" | "bookmarkEnd" | "proofErr"
@@ -832,11 +884,41 @@ fn is_object(n: Node) -> bool {
         )
 }
 
-/// What states the look of the first object of an equation: its `m:ctrlPr`, or
-/// the object itself without one.
+/// What states the look of the first object of an equation: its `m:ctrlPr`;
+/// without one the run before it in the equation, or else the object itself.
 pub fn first_control<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
     let object = equation.descendants().find(|n| is_object(*n))?;
-    Some(control(object).unwrap_or(object))
+    let run_before = || {
+        object
+            .prev_siblings()
+            .skip(1)
+            .find(|n| crate::ns::is_m_ns(n.tag_name().namespace()) && n.tag_name().name() == "r")
+    };
+    Some(control(object).or_else(run_before).unwrap_or(object))
+}
+
+/// The look PowerPoint and Excel give the parts of an equation: every object has
+/// the size of the first run or control that states one, whatever its own
+/// `m:ctrlPr` says, and keeps its colour. The fraction bars in their PDFs prove
+/// it: 0.6 pt for 10 pt and 1.32 pt for 20 pt, for controls of 10 and 20 pt in
+/// either order, a 10 pt run before a fraction with or without a control, and a
+/// fraction without a control before or behind one with it.
+pub fn one_object_size<'a>(equation: Node, read: LookReader<'a>) -> impl Fn(Node) -> MathLook + 'a {
+    let part = |n: &Node| matches!(n.tag_name().name(), "r" | "ctrlPr");
+    let first = equation
+        .descendants()
+        .filter(|n| part(n) && crate::ns::is_m_ns(n.tag_name().namespace()))
+        .find_map(|n| read(n).size.filter(|size| *size > 0.0));
+    move |node| {
+        let own = read(node);
+        MathLook {
+            size: match node.tag_name().name() {
+                "r" => own.size,
+                _ => first,
+            },
+            ..own
+        }
+    }
 }
 
 /// The control character properties of an object (§22.1.2.23).
@@ -1401,6 +1483,37 @@ mod tests {
             (Some(12.0), Some("FF0000"))
         );
         assert!(!serde_json::to_string(&math.nodes).unwrap().contains("__"));
+    }
+
+    #[test]
+    fn objects_have_the_size_of_the_first_stated_one() {
+        let sizes = |body: &str| {
+            let xml = format!(r#"<m:oMath xmlns:m="{M}">{body}</m:oMath>"#);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let read = |n: Node| MathLook {
+                size: n.attribute("size").and_then(|v| v.parse().ok()),
+                ..Default::default()
+            };
+            let look = one_object_size(doc.root_element(), &read);
+            doc.descendants()
+                .filter(|n| is_object(*n) || n.tag_name().name() == "ctrlPr")
+                .map(|n| look(n).size.unwrap())
+                .collect::<Vec<_>>()
+        };
+        let run = |size: u8| format!(r#"<m:r size="{size}"><m:t>x</m:t></m:r>"#);
+        let fraction = |control: &str| {
+            let part = run(20);
+            format!("<m:f>{control}<m:num>{part}</m:num><m:den>{part}</m:den></m:f>")
+        };
+        let control = |size: &str| fraction(&format!("<m:fPr><m:ctrlPr {size}/></m:fPr>"));
+        let (small, large) = (control(r#"size="10""#), control(r#"size="20""#));
+        assert_eq!(sizes(&(small.clone() + &large)), [10.0; 4]);
+        assert_eq!(sizes(&(large + &small)), [20.0; 4]);
+        assert_eq!(sizes(&(small.clone() + &fraction(""))), [10.0; 3]);
+        assert_eq!(sizes(&(fraction("") + &small)), [20.0; 3]);
+        // The run before counts, and the first one, not the nearest.
+        assert_eq!(sizes(&(run(10) + &run(20) + &fraction(""))), [10.0]);
+        assert_eq!(sizes(&(run(10) + &control(""))), [10.0; 2]);
     }
 
     #[test]

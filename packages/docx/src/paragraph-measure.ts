@@ -995,6 +995,7 @@ export function measureParagraph(
             shares: wordJustifiedSharesApply(paragraph.alignment, compat)
               ? justifiedGapCharacters(paragraph.alignment, compat.justifiesWordSpacesOnly)
               : undefined,
+            marksHang: compat.eastAsianDefaultFont,
           }
         : false,
       chargeArabicSourceSpace && lineFit ? { ...lineFit, rtlVisiblePrefix: false } : lineFit,
