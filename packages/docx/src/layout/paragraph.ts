@@ -5799,7 +5799,7 @@ function planMeasuredLines(
       ...(paragraph.alignment === 'thaiDistribute' && compat.thaiDistributeProportionalSpread
         && !context.characterGrid.active ? { thaiProportionalSpread: true } : {}),
       ...(context.wordWrap === false ? { wordWrap: false } : {}),
-      firstLineIndentPt: context.firstIndentPt,
+      firstLineIndentPt: raw.withoutFirstIndent ? 0 : context.firstIndentPt,
       ...(lineIndex === 0 && numberingPlan
         ? { numbering: { bodyOffsetPt: raw.numberingFirstLine?.lineStartOffsetPx ?? numberingPlan.bodyOffsetPt } }
         : {}),
@@ -5894,11 +5894,11 @@ function planMeasuredLines(
  * edge is the resolved start (the marker sits there), so shading stays out
  * of the float's exclusion. */
 function firstLineWrapShiftPt(
-  raw: Readonly<{ numberingFirstLine?: unknown }>,
+  raw: Readonly<{ numberingFirstLine?: unknown; withoutFirstIndent?: true }>,
   lineIndex: number,
   context: ParagraphLayoutContext,
 ): number {
-  return lineIndex === 0 && raw.numberingFirstLine === undefined ? Math.min(0, context.firstIndentPt) : 0;
+  return lineIndex === 0 && raw.numberingFirstLine === undefined && !raw.withoutFirstIndent ? Math.min(0, context.firstIndentPt) : 0;
 }
 
 /** Retain §17.18.84 bar-tab rules for every laid-out line. A bar is measured
