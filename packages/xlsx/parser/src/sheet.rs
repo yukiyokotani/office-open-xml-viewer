@@ -364,6 +364,10 @@ pub(crate) fn finalize_projected_sheet_reusing(
                     drawings,
                     theme_colors,
                     shared.theme_format_scheme.as_ref(),
+                    (
+                        shared.theme_fonts.0.as_deref(),
+                        shared.theme_fonts.1.as_deref(),
+                    ),
                 ));
             }
         });

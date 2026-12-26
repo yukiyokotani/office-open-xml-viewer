@@ -47,8 +47,9 @@ export function drawingMlEquationX(
  *
  * PowerPoint's and Excel's PDFs of bulleted and numbered paragraphs, marL 0 to
  * 40 pt and indent -40 to 20 pt in both directions: a hanging line never
- * starts before the text edge, a positive indent moves the text and not its
- * marker, and the text follows a marker wider than the indent.
+ * starts before the text edge, and the text follows a marker wider than the
+ * indent. A positive indent moves the text and not its marker in PowerPoint;
+ * the caller for Excel, which moves both, adds it to `marL`.
  */
 export function drawingMlFirstLine(
   marL: number, indent: number, markerWidth?: number,

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TextRunData } from '@silurus/ooxml-core';
 import { FontDemandScalarCollector, collectFontDemandScalars } from '@silurus/ooxml-core/internal/font-scalar-demand';
 import { collectSlideFontDemand } from './font-preload-demand.js';
-import { formatAutoNum } from './autonum-label.js';
+import { formatAutoNum } from '@silurus/ooxml-core/internal/drawingml-text';
 import { PresentationPreflightBuilder, normalizePresentationPreflight } from './presentation-preflight.js';
 import type { Slide } from './types';
 import type { PresentationBootstrap } from './worker-protocol.js';
