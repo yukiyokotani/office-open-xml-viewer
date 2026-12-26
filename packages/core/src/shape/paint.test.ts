@@ -466,15 +466,21 @@ describe('applyStroke dash patterns (§20.1.10.49 ST_PresetLineDashVal)', () => 
     expect(lastJoin()).toBe('round');
   });
 
+  it('takes the miter limit of 8 of the Office applications when the line states none', () => {
+    const { ctx, lastMiterLimit } = makeStrokeMock();
+    applyStroke(ctx, { color: '#000000', width: 2, lineJoin: 'miter' }, 1);
+    expect(lastMiterLimit()).toBe(8);
+  });
+
   it('applies the authored join and miter limit', () => {
     const { ctx, lastJoin, lastMiterLimit } = makeStrokeMock();
     applyStroke(ctx, {
       color: '#000000',
       width: 2,
       lineJoin: 'miter',
-      miterLimit: 8,
+      miterLimit: 4,
     }, 1);
     expect(lastJoin()).toBe('miter');
-    expect(lastMiterLimit()).toBe(8);
+    expect(lastMiterLimit()).toBe(4);
   });
 });
