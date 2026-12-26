@@ -17267,10 +17267,8 @@ fn parse_vml_shape(
                 .or_else(|| spt.is_none().then(|| "rect".into())),
         }
     };
-    // A shape type writes its rectangle as a path, which replaces the preset
-    // below; a path without a type number is a free form.
-    let is_rectangle = preset_geometry.as_deref() == Some("rect")
-        && (is_picture || spt.is_some() || vml_geometry::path_source(shape, shape_type).is_none());
+    // A path, which replaces the preset below, decides by its own sides.
+    let mut is_rectangle = preset_geometry.as_deref() == Some("rect");
     let primitive = if !is_picture && matches!(shape.tag_name().name(), "curve" | "polyline") {
         Some(vml_geometry::primitive(shape)?)
     } else {
@@ -17350,6 +17348,9 @@ fn parse_vml_shape(
             height_pt * physical_scale.1,
         );
         geometry_unavailable = acquired.is_none();
+        is_rectangle = acquired
+            .as_ref()
+            .is_some_and(vml_geometry::Geometry::is_rectangle);
         acquired
     } else {
         None
@@ -17642,7 +17643,8 @@ fn parse_vml_shape(
         stroke_cap: resolved_stroke.cap,
         // ECMA-376 Part 4 §19.1.2.21 specifies round when joinstyle is
         // omitted. Word does so for every outline but a rectangle's, whose
-        // corners it keeps sharp.
+        // corners it keeps sharp, with or without a shape type number. A
+        // rectangle that is one path of several is round like the others.
         stroke_join: Some(
             vml_decoration_attr(shape, shape_type, "stroke", "joinstyle")
                 .unwrap_or(if is_rectangle { "miter" } else { "round" })
@@ -41098,8 +41100,10 @@ mod vml_pict_tests {
         };
         let rectangle = "m,l,21600r21600,l21600,xe";
         let triangle = "m10800,l,21600r21600,xe";
+        let diamond = "m10800,l21600,10800,10800,21600,,10800xe";
+        let two_rectangles = "m,l,21600r21600,l21600,xem2700,l2700,21600r2700,l5400,xe";
         let body = format!(
-            "<w:document{VML_NS}><w:body>{}{}{}{}</w:body></w:document>",
+            "<w:document{VML_NS}><w:body>{}{}{}{}{}{}{}{}</w:body></w:document>",
             shape("a", r#"o:spt="202""#, rectangle, ""),
             shape("b", r#"o:spt="5""#, triangle, ""),
             shape("c", "", triangle, ""),
@@ -41109,12 +41113,19 @@ mod vml_pict_tests {
                 triangle,
                 r#"<v:stroke joinstyle="miter"/>"#
             ),
+            shape("e", "", "m,l21600,r,21600l,21600xe", ""),
+            shape("f", r#"o:spt="109""#, rectangle, ""),
+            shape("g", "", diamond, ""),
+            shape("h", r#"o:spt="112""#, two_rectangles, ""),
         );
         let joins: Vec<_> = shape_runs(&body, &HashMap::new())
             .into_iter()
             .map(|shape| shape.stroke_join.unwrap())
             .collect();
-        assert_eq!(joins, ["miter", "round", "round", "miter"]);
+        assert_eq!(
+            joins,
+            ["miter", "round", "round", "miter", "miter", "miter", "round", "round"]
+        );
     }
 
     #[test]

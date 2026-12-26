@@ -7,6 +7,22 @@ pub(super) struct Geometry {
     pub paint: Vec<PathPaint>,
 }
 
+impl Geometry {
+    /// Whether the whole path is one closed rectangle along the axes.
+    pub fn is_rectangle(&self) -> bool {
+        let [path] = self.paths.as_slice() else {
+            return false;
+        };
+        let [PathCmd::MoveTo { x: x1, y: y1 }, PathCmd::LineTo { x: x2, y: y2 }, PathCmd::LineTo { x: x3, y: y3 }, PathCmd::LineTo { x: x4, y: y4 }, PathCmd::Close] =
+            path.as_slice()
+        else {
+            return false;
+        };
+        (x1 == x2 && y2 == y3 && x3 == x4 && y4 == y1)
+            || (y1 == y2 && x2 == x3 && y3 == y4 && x4 == x1)
+    }
+}
+
 pub(super) fn pair(raw: &str) -> Option<(f64, f64)> {
     let mut values = raw
         .split(|c: char| c == ',' || c.is_whitespace())
