@@ -103,13 +103,17 @@ function runToMathML(node: InternalMathRun): string {
       numBuf = '';
     }
   };
-  for (const ch of text) {
+  const chars = [...text];
+  const isDigit = (ch?: string): boolean => ch !== undefined && ch >= '0' && ch <= '9';
+  for (const [i, ch] of chars.entries()) {
     if (ch === ' ') {
       flushNum();
       out += `<mtext${look}>\u00A0</mtext>${space}`;
       continue;
     }
-    if (ch >= '0' && ch <= '9') {
+    // Office takes a comma between two digits for part of the number, and sets
+    // no space after it: `[0,1]`, but `x, y`.
+    if (isDigit(ch) || (ch === ',' && isDigit(chars[i - 1]) && isDigit(chars[i + 1]))) {
       numBuf += ch;
       if (space) flushNum();
       continue;

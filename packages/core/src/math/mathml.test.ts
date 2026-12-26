@@ -276,6 +276,13 @@ describe('mathToMathML', () => {
     for (const ch of '⇕∣∥') expect(wire(italic(ch)), ch).toContain('<mo stretchy="false">');
   });
 
+  it('takes a comma between two digits for part of the number, as Office does', () => {
+    expect(wire(italic('0,1'))).toContain('<mn>0,1</mn></math>');
+    expect(wire(italic('1,2,…,n'))).toMatch(/<mn[^>]*>1,2<\/mn><mo>,<\/mo>.*<mo>,<\/mo>/);
+    expect(wire(italic('x,1'))).toContain('<mo>,</mo>');
+    expect(wire(italic('1, 2'))).toContain('<mo>,</mo>');
+  });
+
   it('spaces a colon like punctuation, as Office does', () => {
     expect(wire(italic('f:X'))).toContain('<mo data-mjx-texclass="PUNCT">:</mo>');
   });
