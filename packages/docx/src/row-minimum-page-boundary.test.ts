@@ -403,6 +403,37 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(kept(50, 14, [[5, [4]], [1, []]], [8], ruled)).toEqual([[2, 0], [4, 8]]);
       });
 
+      it.each([14, 15])('does not cut a row beside an upright cell (mode %d)', (mode) => {
+        const upright = { ...cell([para('u1 u2')]), textDirection: 'btLr' };
+        const body = (left: number) => {
+          const lines = paras('l', 6);
+          lines[0] = { ...lines[0]!, runs: [...lines[0]!.runs, noteRef] };
+          return [...paras('p', 20 - left / 10), table({ ...row([lines]), cells: [upright, cell(lines)] }), para('z')];
+        };
+        for (const [left, first] of [[110, 6], [50, 0]] as const) {
+          const { pages: laid } = layout(body(left), mode, [{ id: 'n1', text: '', content: paras('n', 6) }], { allowFootnoteContinuation: true });
+          const texts = laid.map((page) => page.layers.body.flatMap((node) => textOf(node as Block)));
+          expect(texts[0]!.filter((text) => text.startsWith('l'))).toHaveLength(first);
+          expect(texts.flat().join(' ')).toContain('u1 u2');
+        }
+      });
+
+      it.each([14, 15])('cuts a row that starts a page above its second reference (mode %d)', (mode) => {
+        // No page holds the first note, and the row does not go below its minimum height for it.
+        expect(kept(200, mode, [[25, [1, 3], { rowHeight: 60, rowHeightRule: 'atLeast' }], [1, []]], [22, 3])[0]).toEqual([2, 17]);
+      });
+
+      it('is not cut below what the whole notes above the cut leave', () => {
+        const at = (name: string, count: number, notes: Readonly<Record<number, string>>) => paras(name, count).map((entry, index) => (
+          notes[index + 1] ? { ...entry, runs: [...entry.runs, run('', { noteRef: { kind: 'footnote', id: notes[index + 1] }, vertAlign: 'super' })] } : entry));
+        const cells = [{ ...cell(at('l', 11, { 5: 'n1' })), vAlign: 'center' },
+          { ...cell(at('l', 9, { 2: 'n2', 9: 'n3' })), vAlign: 'bottom' }, cell(paras('l', 7))];
+        const { pages: laid } = layout([...paras('p', 15), table({ ...row([[]], 90), cells }), para('z')], 15,
+          [9, 4, 1].map((count, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', count) })), { allowFootnoteContinuation: true });
+        expect(laid.map((page) => page.layers.body.flatMap((node) => textOf(node as Block)).filter((text) => text.startsWith('l')).length))
+          .toEqual([0, 18, 9]);
+      });
+
       it('does not cut the note of an earlier line', () => {
         expect(kept(120, 15, [[5, [1, 3]], [1, []]], [8, 2])[0]).toEqual([2, 8]);
         expect(kept(80, 14, [[5, [1, 3]], [1, []]], [1, 8])[0]).toEqual([3, 4]);
