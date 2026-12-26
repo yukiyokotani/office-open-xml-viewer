@@ -10,7 +10,8 @@
  *
  * A slice's horizontal extent within its run is the shared core
  * `sliceHorizontalExtent`, measured against the run's font; the box's vertical
- * extent is the run's line box (`h`). Boxes are placed in the shape's own
+ * extent is the run's line box (`h`). Upright digits in vertical text take the
+ * run's own advance (`w`) and share its line box instead. Boxes are placed in the shape's own
  * coordinate frame (`inShapeX`/`inShapeY`), so the shape div's `rotate()` lays
  * them along the glyphs. The active match uses a distinct emphasis colour.
  */
@@ -21,6 +22,7 @@ import {
   type MatchRunSlice,
 } from '@silurus/ooxml-core';
 import type { PptxTextRunInfo } from './renderer';
+import type { InternalTextRunInfo } from './render/context.js';
 import { pptxRunFrameKey, pptxRunFrameTransform } from './run-frame-transform.js';
 import { createPptxRunFrame } from './run-frame-dom.js';
 
@@ -80,7 +82,7 @@ export function buildPptxHighlightLayer(
     const key = pptxRunFrameKey(run, transform);
     let entry = shapeMap.get(key);
     if (!entry) {
-      const frame = createPptxRunFrame(ownerDocument, run, cssWidth, cssHeight, 'none', 'hidden');
+      const frame = createPptxRunFrame(ownerDocument, run, cssWidth, cssHeight, 'none');
       entry = frame;
       shapeMap.set(key, entry);
       layer.appendChild(frame.div);
@@ -97,13 +99,19 @@ export function buildPptxHighlightLayer(
       const { x, width } = sliceHorizontalExtent(run.text, slice.start, slice.end, measure);
       if (width <= 0) continue;
       const shape = shapeDiv(run);
+      // Upright digits lie across the line: the first one above the second.
+      const upright = (run as InternalTextRunInfo).__upright;
+      const across = upright ? run.h / measure(run.text) : 0;
+      const rect = upright
+        ? { x: 0, y: run.h - (x + width) * across, w: run.w, h: width * across }
+        : { x, y: 0, w: width, h: run.h };
       const box = ownerDocument.createElement('div');
       // Placed as a % of the shape frame (shapeW/shapeH), so the box scales with
       // the frame when the whole overlay is scaled down by external CSS.
       box.style.cssText =
         `position:absolute;` +
-        `left:${overlayPercent(run.inShapeX + x, shape.w)};top:${overlayPercent(run.inShapeY, shape.h)};` +
-        `width:${overlayPercent(width, shape.w)};height:${overlayPercent(run.h, shape.h)};` +
+        `left:${overlayPercent(run.inShapeX + rect.x, shape.w)};top:${overlayPercent(run.inShapeY + rect.y, shape.h)};` +
+        `width:${overlayPercent(rect.w, shape.w)};height:${overlayPercent(rect.h, shape.h)};` +
         `background:${fill};pointer-events:none;`;
       shape.div.appendChild(box);
     }

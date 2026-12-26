@@ -1,5 +1,6 @@
 import { overlayPercent, type HyperlinkTarget } from '@silurus/ooxml-core';
 import type { PptxTextRunInfo } from './renderer';
+import type { InternalTextRunInfo } from './render/context.js';
 import { pptxRunFrameKey, pptxRunFrameTransform } from './run-frame-transform.js';
 import { createPptxRunFrame } from './run-frame-dom.js';
 import { setSelectionData } from '@silurus/ooxml-core/internal/selection-data';
@@ -61,7 +62,7 @@ export function buildPptxTextLayer(
     const key = pptxRunFrameKey(run, transform);
     let shape = shapeMap.get(key);
     if (!shape) {
-      const entry = createPptxRunFrame(ownerDocument, run, cssWidth, cssHeight, 'all', 'visible');
+      const entry = createPptxRunFrame(ownerDocument, run, cssWidth, cssHeight, 'all');
       shape = entry;
       shapeMap.set(key, shape);
       layer.appendChild(entry.div);
@@ -91,10 +92,16 @@ export function buildPptxTextLayer(
     // `line-height` stay px: they set the glyph metrics of the transparent hit
     // text, which the browser lays out inside the box; the box position is what
     // must track the canvas (byte-identical to the prior overlay at 100% scale).
+    // Upright digits are turned back against the frame, about the centre of
+    // their box, in a line as high as their advance.
+    const upright = (run as InternalTextRunInfo).__upright;
+    const left = run.inShapeX + (upright ? run.w / 2 : 0);
+    const top = run.inShapeY + (upright ? run.h / 2 : 0);
     span.style.cssText =
       `position:absolute;` +
-      `left:${overlayPercent(run.inShapeX, shape.w)};top:${overlayPercent(run.inShapeY, shape.h)};` +
-      `font:${run.font};line-height:${run.h}px;letter-spacing:0;` +
+      `left:${overlayPercent(left, shape.w)};top:${overlayPercent(top, shape.h)};` +
+      (upright ? 'transform:translate(-50%,-50%) rotate(-90deg);' : '') +
+      `font:${run.font};line-height:${upright ? run.w : run.h}px;letter-spacing:0;` +
       `white-space:pre;color:transparent;cursor:${link ? 'pointer' : 'text'};`;
     if (link && onHyperlinkClick) {
       span.title = link.kind === 'external' ? link.url : link.ref;

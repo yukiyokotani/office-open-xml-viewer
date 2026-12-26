@@ -160,6 +160,30 @@ describe('buildPptxHighlightLayer', () => {
 
 
 describe('physical table-cell horizontal clipping in find highlights', () => {
+  // The renderer clips neither the text of a shape nor that of a vertical cell.
+  it('clips no box at the frame of a flat shape or of turned text', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    const runs = [run({ shapeH: 2 }), run({ textBodyRotation: 90, tableCell: { row: 0, column: 0 } })];
+    buildPptxHighlightLayer(layer as unknown as HTMLDivElement, runs,
+      runs.map((_, runIndex) => ({ slices: [{ runIndex, start: 0, end: 1 }], active: false })),
+      720, 540, () => (s) => s.length * 10);
+    expect(layer.children.map((frame) => frame.style.overflow)).toEqual(['visible', 'visible']);
+  });
+
+  it('gives upright digits their advance and shares the line between the two', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    const digits = { ...run({ text: '12', inShapeX: 20, inShapeY: 10, w: 40, h: 30, shapeW: 100, shapeH: 100 }), __upright: true };
+    buildPptxHighlightLayer(layer as unknown as HTMLDivElement, [digits],
+      [[0, 2], [0, 1], [1, 2]].map(([start, end]) => ({ slices: [{ runIndex: 0, start, end }], active: false })),
+      720, 540, () => (s) => s.length * 10);
+    // The first digit stands left on the slide, which is below in turned text.
+    expect(layer.children[0].children.map(({ style }) => [style.left, style.width, style.top, style.height])).toEqual([
+      ['20%', '40%', '10%', '30%'], ['20%', '40%', '25%', '15%'], ['20%', '40%', '10%', '15%'],
+    ]);
+  });
+
   it('clips the cell x axis inside the frame transform and preserves vertical overflow', () => {
     vi.stubGlobal('document', { createElement: makeEl });
     const layer = makeEl('div');

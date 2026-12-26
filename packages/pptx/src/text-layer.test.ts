@@ -124,6 +124,16 @@ describe('buildPptxTextLayer (extracted from PptxViewer._buildTextLayer)', () =>
     expect(shapeDiv.style.overflow).toBe('visible');
   });
 
+  it('stands upright digits up about the centre of their box', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    const digits = { ...run({ text: '12', inShapeX: 20, inShapeY: 10, w: 40, h: 30, shapeW: 100, shapeH: 100 }), __upright: true };
+    buildPptxTextLayer(layer as unknown as HTMLDivElement, [digits], 960, 540);
+    const { style } = layer.children[0].children[0];
+    expect([style.left, style.top, style['line-height']]).toEqual(['40%', '25%', '40px']);
+    expect(style.transform).toBe('translate(-50%,-50%) rotate(-90deg)');
+  });
+
   it('splits runs of different shapes into separate group divs', () => {
     vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
     const layer = makeEl('div');

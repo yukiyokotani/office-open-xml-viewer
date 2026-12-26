@@ -164,7 +164,11 @@ export interface PptxTextRunInfo {
   hyperlink?: HyperlinkTarget;
 }
 
-export type TextRunCallback = (run: PptxTextRunInfo) => void;
+/** `__upright`: digits side by side across a line of turned text, which take
+ *  `w` along it whatever their widths. Only the overlays read it. */
+export type InternalTextRunInfo = PptxTextRunInfo & Readonly<{ __upright?: true }>;
+
+export type TextRunCallback = (run: InternalTextRunInfo) => void;
 
 /**
  * Convert EMU to canvas pixels.
