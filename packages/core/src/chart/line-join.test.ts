@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartModel } from '../types/chart.js';
+import { renderChartExChart } from './chart-ex-renderer.js';
 import { renderChart } from './renderer.js';
 
 const COLORS = {
@@ -8,7 +9,7 @@ const COLORS = {
 } as const;
 
 /** The joins each outlined part of a chart is stroked with. */
-function joins(chartType: string, join?: string): Record<string, string[]> {
+function joins(chartType: string, join?: string, extra: (lineJoin?: string) => object = () => ({})): Record<string, string[]> {
   const used: Record<string, Set<string>> = {};
   const state: Record<string, unknown> = {
     fillStyle: '#000000', strokeStyle: '#000000', lineWidth: 1, font: '10px sans-serif',
@@ -52,8 +53,9 @@ function joins(chartType: string, join?: string): Record<string, string[]> {
     legendPos: 'r',
     legendLineColor: hex('legend'), legendLineWidthEmu: 38_100, legendLineJoin: join,
     plotAreaLineColor: hex('plotArea'), plotAreaLineWidthEmu: 38_100, plotAreaLineJoin: join,
-    chartBorderColor: hex('chart'), chartBorderWidthEmu: 38_100, chartBorderJoin: join,
-  } as unknown as ChartModel, { x: 0, y: 0, w: 480, h: 300 }, 1);
+    chartBorderColor: hex('chart'), chartBorderWidthEmu: 38_100, chartBorderJoin: join, ...extra(join),
+  } as unknown as ChartModel, { x: 0, y: 0, w: 480, h: 300 }, 1,
+  undefined, undefined, undefined, undefined, { render: renderChartExChart });
   return Object.fromEntries(Object.entries(used).map(([part, set]) => [part, [...set]]));
 }
 
@@ -71,4 +73,31 @@ describe('chart line joins', () => {
       }
     },
   );
+
+  // Office's PDFs of the chartex specimens (xlsx-017, xlsx-018, docx-090)
+  // mitre every line, frames included.
+  const rows = [{ path: ['A'], size: 3 }, { path: ['B'], size: 2 }];
+  it.each<[string, (lineJoin?: string) => object]>([
+    ['waterfall', () => ({ subtotalIndices: [] })],
+    ['funnel', () => ({})],
+    ['histogram', () => ({})],
+    ['pareto', () => ({})],
+    ['paretoLine', () => ({})],
+    ['boxWhisker', lineJoin => ({ chartexBox: {
+      categories: ['A'], series: [{
+        name: 'S', color: '0055AD', valuesByCategory: [[1, 2, 3, 4, 9]], meanMarker: false, meanLine: false,
+        showOutliers: false, showNonoutliers: false, quartileMethod: 'inclusive',
+        chartexStyle: { lineColors: ['0055AD'], linePaintAuthored: true, lineJoin },
+      }],
+    } })],
+    ['treemap', () => ({ chartexTreemap: { rows } })],
+    ['sunburst', () => ({ chartexSunburst: { rows } })],
+  ])('are mitred in a %s chart unless the line states another', (chartType, extra) => {
+    const unstated = joins(chartType, undefined, extra);
+    const parts = Object.keys(unstated);
+    expect(parts).toEqual(expect.arrayContaining(['chart', 'plotArea', 'series']));
+    for (const [drawn, joinsOf] of [['miter', unstated], ['round', joins(chartType, 'round', extra)]] as const) {
+      expect(joinsOf).toEqual(Object.fromEntries(parts.map(part => [part, [drawn]])));
+    }
+  });
 });

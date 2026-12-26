@@ -259,6 +259,16 @@ function renderChartImpl(
     // can also be constructed directly by an application.
     if (rejectOversizedCanvasChart(ctx, rect, sourceStructureCount)) return;
     chart = applyLinkedChartStyleRoles(chart, ptToPx);
+    // The frames of a ChartEx chart are mitred like its other lines
+    // (resolveChartExLineChain).
+    if (chartModelIsChartEx(chart)) {
+      chart = {
+        ...chart,
+        chartBorderJoin: chart.chartBorderJoin ?? 'miter',
+        plotAreaLineJoin: chart.plotAreaLineJoin ?? 'miter',
+        legendLineJoin: chart.legendLineJoin ?? 'miter',
+      };
+    }
     const { x, y, w, h } = rect;
     const rounded = chart.roundedCorners === true;
     const cornerRadius = rounded ? CHART_SPACE_CORNER_RADIUS_PT * ptToPx : 0;

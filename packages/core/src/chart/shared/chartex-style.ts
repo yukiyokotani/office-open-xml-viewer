@@ -449,7 +449,9 @@ export function resolveChartExLineChain(
       ? direct?.lineCustomDash ?? null
       : roleDash?.lineCustomDash ?? null,
     cap: direct?.lineCap ?? fromRoles(role => role.lineCap),
-    join: direct?.lineJoin ?? fromRoles(role => role.lineJoin),
+    // Unlike the lines of a classic chart (canvasLineJoin), Office's PDFs mitre
+    // a ChartEx line that states no join.
+    join: direct?.lineJoin ?? fromRoles(role => role.lineJoin) ?? 'miter',
   };
 }
 

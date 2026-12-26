@@ -3849,7 +3849,6 @@ set fillStyle=#5B9BD5
 fillRect 67.4601,123.7286,110.9098,234.0714 fs=#5B9BD5
 set strokeStyle=#5B9BD5
 setLineDash
-set lineJoin=round
 strokeRect 67.4601,123.7286,110.9098,234.0714 ss=#5B9BD5 lw=1
 save
 set strokeStyle=#000000
@@ -3919,7 +3918,6 @@ set fillStyle=#5B9BD5
 fillRect 43.8556,123.7286,115.4887,234.0714 fs=#5B9BD5
 set strokeStyle=#5B9BD5
 setLineDash
-set lineJoin=round
 strokeRect 43.8556,123.7286,115.4887,234.0714 ss=#5B9BD5 lw=1
 save
 set strokeStyle=#000000
