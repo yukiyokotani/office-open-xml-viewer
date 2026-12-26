@@ -2910,3 +2910,134 @@ fn a_double_cell_border_keeps_its_total_width() {
     assert_eq!(top(1), ("double", 1.0));
     assert_eq!(top(2), ("double", 0.75));
 }
+
+/// "before", then "anchor" with a 200pt wide frame that may break between
+/// pages: its attributes, its graphic properties and its content.
+fn read_breaking_frame(attributes: &str, graphic: &str, content: &str) -> Document {
+    let automatic = format!(
+        r##"<style:style style:name="T" style:family="table"><style:table-properties style:width="100pt" table:align="center"/></style:style><style:style style:name="B" style:family="paragraph"><style:paragraph-properties fo:break-before="page"/></style:style><style:style style:name="fr" style:family="graphic"><style:graphic-properties {graphic}/></style:style>"##
+    );
+    let body = format!(
+        r##"<text:p>before</text:p><text:p text:style-name="B"><draw:frame draw:style-name="fr" text:anchor-type="paragraph" svg:width="200pt" loext:may-break-between-pages="true" {attributes}><draw:text-box fo:min-height="0cm">{content}</draw:text-box></draw:frame>anchor</text:p>"##
+    );
+    read_fixture(Fixture {
+        automatic: &automatic,
+        body: &body,
+        ..Fixture::default()
+    })
+}
+
+const FRAME_TABLE: &str = r##"<table:table table:style-name="T"><table:table-column/><table:table-row><table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row></table:table>"##;
+
+fn floating_table(document: &Document) -> &DocTable {
+    document
+        .body
+        .iter()
+        .find_map(|element| match element {
+            BodyElement::Table(table) => Some(&**table),
+            _ => None,
+        })
+        .expect("a table")
+}
+
+#[test]
+fn a_breaking_frame_of_a_table_is_a_floating_table() {
+    let document = read_breaking_frame(
+        r##"svg:x="30pt" svg:y="40pt""##,
+        r##"fo:margin-left="1pt" fo:margin-right="2pt" fo:margin-top="3pt" fo:margin-bottom="4pt" fo:padding="0pt" fo:border="none" style:wrap="parallel" style:horizontal-pos="from-left" style:horizontal-rel="page-content" style:vertical-pos="from-top" style:vertical-rel="page" loext:allow-overlap="false""##,
+        FRAME_TABLE,
+    );
+    // The break of the anchor paragraph comes first, then the table.
+    let kinds: Vec<&str> = document
+        .body
+        .iter()
+        .map(|element| match element {
+            BodyElement::Paragraph(_) => "p",
+            BodyElement::Table(_) => "t",
+            BodyElement::PageBreak { .. } => "break",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds[..4], ["p", "break", "t", "p"]);
+    assert_eq!(text_runs(paragraphs(&document.body)[1])[0].text, "anchor");
+    let table = floating_table(&document);
+    let place = table.tblp_pr.as_ref().expect("a position");
+    assert_eq!(
+        [
+            place.left_from_text,
+            place.right_from_text,
+            place.top_from_text,
+            place.bottom_from_text
+        ],
+        [1.0, 2.0, 3.0, 4.0]
+    );
+    assert_eq!(place.horz_anchor, "margin");
+    assert_eq!(place.vert_anchor, "page");
+    // The table is centred in the frame, 50pt from its left edge.
+    assert_eq!((place.tblp_x, place.tblp_y), (80.0, 40.0));
+    assert_eq!(place.tblp_x_spec, None);
+    assert_eq!(table.overlap.as_deref(), Some("never"));
+    assert!(!table.table_layout.ordinary_flow);
+}
+
+#[test]
+fn a_breaking_frame_with_text_on_one_side_leaves_the_other_no_room() {
+    let document = read_breaking_frame(
+        r##"svg:y="0pt""##,
+        r##"style:wrap="left" style:horizontal-pos="center" style:horizontal-rel="page" style:vertical-pos="from-top" style:vertical-rel="paragraph""##,
+        FRAME_TABLE,
+    );
+    let place = floating_table(&document).tblp_pr.as_ref().unwrap();
+    assert_eq!(place.tblp_x_spec.as_deref(), Some("center"));
+    assert_eq!(place.horz_anchor, "page");
+    assert_eq!(place.vert_anchor, "text");
+    assert_eq!(place.left_from_text, 0.0);
+    assert!(place.right_from_text > 500.0);
+}
+
+#[test]
+fn a_breaking_frame_of_other_content_is_a_floating_table_of_one_cell() {
+    let content = format!("<text:p>one</text:p>{FRAME_TABLE}<text:p>two</text:p>");
+    let document = read_breaking_frame(
+        r##"svg:x="0pt" svg:y="0pt""##,
+        r##"fo:padding="5pt" fo:border="2pt solid #ff0000" draw:fill="solid" draw:fill-color="#ffff99""##,
+        &content,
+    );
+    let table = floating_table(&document);
+    assert!(table.tblp_pr.is_some());
+    assert_eq!((table.rows.len(), table.rows[0].cells.len()), (1, 1));
+    let cell = &table.rows[0].cells[0];
+    let texts: Vec<bool> = cell
+        .content
+        .iter()
+        .map(|element| matches!(element, CellElement::Table(_)))
+        .collect();
+    assert_eq!(texts[..3], [false, true, false]);
+    assert_eq!(cell.margin_left, Some(5.0));
+    assert_eq!(cell.background.as_deref(), Some("ffff99"));
+    assert_eq!(cell.borders.top.as_ref().unwrap().width, 2.0);
+}
+
+/// LibreOffice breaks no frame of a header, and moves one of a table cell
+/// whole with its row.
+#[test]
+fn a_breaking_frame_outside_the_body_text_stays_a_shape() {
+    let frame = format!(
+        r##"<text:p><draw:frame text:anchor-type="paragraph" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>{FRAME_TABLE}</draw:text-box></draw:frame>x</text:p>"##
+    );
+    let body = format!(
+        "<table:table><table:table-column/><table:table-row><table:table-cell>{frame}</table:table-cell></table:table-row></table:table>"
+    );
+    let document = read_fixture(Fixture {
+        body: &body,
+        ..Fixture::default()
+    });
+    let CellElement::Paragraph(paragraph) = &floating_table(&document).rows[0].cells[0].content[0]
+    else {
+        panic!("a paragraph")
+    };
+    assert!(paragraph
+        .runs
+        .iter()
+        .any(|run| matches!(run, DocRun::Shape(_))));
+}

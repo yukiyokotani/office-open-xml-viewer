@@ -128,8 +128,42 @@ describe('letter spacing after the last glyph of an aligned line (rPr@spc, §21.
     expect(xs(paint({ text: [spaced('ab'), { text: 'cd' }], alignment: 'r' })).at(-1)).toEqual(['cd', 180]);
   });
 
+  // PowerPoint's PDF: a right-aligned 'H' of 13 pt with 6 pt spacing in 16 pt.
+  it('does not push a right-aligned line past the left edge of a wrapping body', () => {
+    const word = [spaced('a'.repeat(13))]; // 190 without the last spacing, 195 with it
+    const x = (alignment: Paragraph['alignment'], rIns: number, body = {}) =>
+      starts(paint({ text: word, alignment }, { rIns: rIns * PT, ...body }))[0];
+    expect(x('r', 0)).toBe(5);
+    expect(x('r', 8)).toBe(0);
+    expect(x('ctr', 8)).toBe(-1.5);
+    expect(x('r', 8, { wrap: 'none' })).toBe(-3);
+  });
+
   it('counts at a wrap only in a source with its own row rule', () => {
     expect(starts(paint({ text, alignment: 'r' }, {}, { tableRowHeightRule: 'fixedUnlessSlack' }))).toEqual([65, 25]);
+  });
+});
+
+// PowerPoint's PDF: 'W' of 17 pt in a box of 10 pt, 'HH' after a marker in 30 pt
+// with a hanging indent of 20 pt, 'H' behind a left margin of 30 pt in 20 pt.
+describe('a line wider than its region', () => {
+  const at = (para: object, width: number, body = {}) =>
+    paint({ text: 'a', ...para }, { rIns: (200 - width) * PT, ...body }).map(({ x }) => x);
+  it.each([['l', 0, 0], ['ctr', -2, -2], ['r', 0, -4]] as const)('aligned %s', (alignment, wraps, free) => {
+    expect(at({ alignment }, 6)).toEqual([wraps]);
+    expect(at({ alignment }, 6, { wrap: 'none' })).toEqual([free]);
+  });
+
+  it('keeps a list marker of a right-aligned one inside as well', () => {
+    const list = { marL: 50, indent: -50, bullet: number };
+    expect(at({ ...list, alignment: 'r' }, 56)).toEqual([0, 50]);
+    expect(at({ ...list, alignment: 'ctr' }, 56)).toEqual([-2, 48]);
+    expect(at({ ...list, alignment: 'r' }, 56, { wrap: 'none' })).toEqual([-4, 46]);
+  });
+
+  it('starts at a left margin past the box when right-aligned', () => {
+    expect(at({ marL: 30, alignment: 'r' }, 20)).toEqual([30]);
+    expect(at({ marL: 30, alignment: 'r' }, 20, { wrap: 'none' })).toEqual([10]);
   });
 });
 
