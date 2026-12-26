@@ -2077,6 +2077,8 @@ function measureBodyParagraphEntry(
       paragraphId: sessionState.floatRegistry.nextParagraphId,
       exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
       ...(frameGroup.framePr.wrap === 'none' ? {} : { avoidedByTablesAfter: request.input.source.path[0]! }),
+      ...(frameGroup.framePr.dropCap === 'drop' || frameGroup.framePr.dropCap === 'margin'
+        ? { dropCap: true as const } : {}),
       bounds: Object.freeze({
         xPt: box.x,
         yPt: box.y,
@@ -3974,7 +3976,7 @@ function commitBodyFlowRegistryDelta(
           kind: 'table',
           tableOverlap: entry.overlap,
         }
-      : { ...core, kind: entry.kind };
+      : { ...core, kind: entry.kind, ...(entry.kind === 'frame' && entry.dropCap ? { dropCap: true as const } : {}) };
   });
   if (delta.floats) {
     state.floats.push(...retainedFloats);
