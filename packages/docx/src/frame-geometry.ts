@@ -267,14 +267,14 @@ export function computeFrameBox(
   //   drop cap         → the anchor decides, not the value of dropCap
   //                      (WORD_DROP_CAP_ANCHOR): hAnchor="page" ends the frame
   //                      hSpace before the text margin of the page, but not
-  //                      past the page edge; others start it at the band left.
+  //                      past the page edge; others start it at the column.
   //   generic frame    → xAlign (left/center/right/inside/outside) supersedes x;
   //                      else absolute x offset from the hAnchor's left edge.
   let frameX: number;
   if (isDropCap) {
     frameX = fp.hAnchor === 'page'
       ? Math.max(0, state.marginLeft - frameW - hSpacePt)
-      : hx.left;
+      : state.contentX;
   } else if (fp.xAlign) {
     frameX = resolveAlignedPosH(fp.xAlign, hx.left, hx.right, frameW);
   } else {
