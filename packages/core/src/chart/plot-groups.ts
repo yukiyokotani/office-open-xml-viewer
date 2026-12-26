@@ -155,11 +155,12 @@ function drawsHorizontalBarPairs(chart: ChartModel, groups: readonly ChartPlotGr
       || (!chart.valAxisHidden && chart.secondaryValAxis?.hidden !== true));
 }
 
-/** An automatic category axis takes the dates of all its series only if they agree;
- * no control has a deleted second axis over other dates beside one. */
-function automaticDatesAreShared(chart: ChartModel): boolean {
-  return chart.catAxisAutoType !== true || chart.series.every(({ categories }) => !categories?.length
-    || categories.length === chart.categories.length && categories.every((date, index) => date === chart.categories[index]));
+/** A deleted date axis keeps bounds of its own (Excel control export gap3-dates2,
+ * chart 3): its points then stand on another scale, which no painter has. */
+function deletedAxisHasOwnBounds(chart: ChartModel): boolean {
+  const { dateAxis, min, max } = chart.secondaryCatAxis!;
+  return dateAxis === true
+    && ((min != null && min !== chart.catAxisMin) || (max != null && max !== chart.catAxisMax));
 }
 
 /** Determine only the Office-observed/spec-safe mixed-family routing boundary.
@@ -195,9 +196,9 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   //   series must carry the same count (group order does not matter: the
   //   model's categories come from the first series, whichever axis it uses);
   // - dates: the points stand on the dates of the first axis, in the order of the
-  //   file, whatever dates or type the deleted one has (chart 10 of the PowerPoint
-  //   control export date-order-review-r1, charts 71 and 73 of auto-date-r1, chart
-  //   11 of the Excel one gap3-updown);
+  //   file, whatever dates, base unit or type the deleted one has (Excel control
+  //   export gap3-dates2, charts 1, 2, 4 and 5; PowerPoint draws charts 71 and 73 of
+  //   auto-date-r1 so). Only bounds of its own count;
   // - horizontal bars on two axis pairs are painted before; beside another
   //   family only a line over them has secondary axes
   //   (`drawsLinesOverHorizontalBars`).
@@ -226,7 +227,7 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   const sharesCategories = chart.secondaryCatAxis?.hidden === true
     && (chart.secondaryCatAxis.orientation ?? 'minMax') === 'minMax'
     && (chart.catAxisOrientation ?? 'minMax') === 'minMax'
-    && (chart.catAxisIsDate !== true || automaticDatesAreShared(chart))
+    && !deletedAxisHasOwnBounds(chart)
     && (!horizontalBars || drawsLinesOverHorizontalBars(chart))
     // A series without categories of its own (`categories` absent, which the
     // parser also emits for the first series) falls back to the chart's

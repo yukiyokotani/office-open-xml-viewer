@@ -97,6 +97,14 @@ test('a group on a deleted secondary category axis shares the dates of the first
     expect(classicPlotDispatch(dated)).toBe('line-groups');
     expect(classicPlotDispatch({ ...dated, catAxisIsDate: false })).toBe('line-groups');
   }
+  // Bounds of its own put the points on another scale.
+  const bounded = (first: object, second: object) => classicPlotDispatch({
+    ...combo(['bar', 'line'], { hidden: true, dateAxis: true, ...second }), catAxisIsDate: true, ...first,
+  } as ChartModel);
+  expect(bounded({}, { min: 45283 })).toBe('unsupported');
+  expect(bounded({}, { max: 45330 })).toBe('unsupported');
+  expect(bounded({ catAxisMin: 45283 }, { min: 45283 })).toBe('bar-combo');
+  expect(bounded({ catAxisMin: 45283 }, {})).toBe('bar-combo');
   // Shown, a second date axis has dates of its own, which no painter has yet.
   const shown = { ...combo(['bar', 'line'], { hidden: false, dateAxis: true }), catAxisIsDate: true };
   expect(classicPlotDispatch(shown)).toBe('unsupported');

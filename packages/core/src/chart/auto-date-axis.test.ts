@@ -94,9 +94,9 @@ describe('an automatic category axis', () => {
       expect(classicPlotDispatch(model)).not.toBe('unsupported');
     });
 
-    it('stays a category axis with other dates, or beside an axis that is drawn', () => {
+    it('takes no account of other dates on the deleted axis, and stays a category axis beside one that is drawn', () => {
       const other = { categories: ['45302', '45305', '45312', '45313'] };
-      expect(applyPlotVisibleOnly(combo({ hidden: true }, other)).catAxisIsDate).toBeUndefined();
+      expect(applyPlotVisibleOnly(combo({ hidden: true }, other)).catAxisIsDate).toBe(true);
       expect(applyPlotVisibleOnly(combo({ hidden: false }, other)).catAxisIsDate).toBeUndefined();
     });
   });
