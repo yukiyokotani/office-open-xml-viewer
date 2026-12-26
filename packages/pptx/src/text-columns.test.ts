@@ -44,6 +44,13 @@ describe('distributeTextColumns', () => {
     expect(fill(lines(8, 25.2), 84)).toEqual([4, 4]);
     expect(distributeTextColumns(lines(12), 2, 100, 0).height).toBeCloseTo(118.2, 1);
     expect(distributeTextColumns(lines(8), 2, 100, 0).height).toBe(100);
+    // Four lines fit in the first column: the block has their whole height.
+    expect(distributeTextColumns(lines(4), 2, 100, 0).height).toBeCloseTo(80);
+    // An empty fifth line in a face with a deeper descent does not change the
+    // split of equal lines (a real slide: 5 and 4).
+    const deep = lines(9);
+    deep[4] = { ...deep[4]!, metricNaturalDescent: DESCENT + 0.1 };
+    expect(fill(deep, 80)).toEqual([5, 4]);
   });
 
   it('drops the space at the top and at the foot of a column', () => {

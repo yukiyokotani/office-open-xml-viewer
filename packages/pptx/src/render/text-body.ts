@@ -1354,7 +1354,7 @@ export function renderTextBody(
   // box that grows with its text, one column holds all.
   const columns = distributeTextColumns(allLines, bh === 0 ? 1 : numCol, Math.max(0, effectiveBh - tPad - bPad),
     body.shrinkOnOverflow ? 0.5 : 0);
-  const anchorHeight = columns.starts.length > 1
+  const anchorHeight = numCol > 1 && bh !== 0
     ? columns.height : metricBlockAnchorHeight(allLines, requiredHeight);
   let cursorY: number;
   const contentH = Math.max(0, effectiveBh - tPad - bPad);

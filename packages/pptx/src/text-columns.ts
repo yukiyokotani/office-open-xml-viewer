@@ -34,8 +34,11 @@ export interface TextColumns {
  *   The last line needs only `lastLineHeight`: 14 pt Arial on an exact 20 pt
  *   line fits when 1 pt is missing, a line without extra spacing does not.
  * - When the text does not fit in all columns, they grow to the least height
- *   that holds it, and the anchor places that block: 12 of those lines in two
- *   columns of 100 pt give 6 and 6 and a block of 118.2 pt.
+ *   that holds it: 12 of those lines in two columns of 100 pt give 6 and 6
+ *   and a block of 118.2 pt for the anchor. The split is taken from the whole
+ *   lines, so that lines of one height tie and the first column takes the odd
+ *   one, whatever the descents of their faces on this host.
+ * - A block that fits is as high as the whole lines of its tallest column.
  * `overrun` is what the caller lets the text cross the foot by, in px.
  */
 export function distributeTextColumns(
@@ -45,36 +48,41 @@ export function distributeTextColumns(
   overrun: number,
 ): TextColumns {
   if (columns <= 1 || lines.length === 0) return { starts: [0], height: capacity };
-  // The least height cannot be below an even share of the bare lines.
-  const share = lines.reduce((sum, line) => sum + line.lineHeight, 0) / columns
-    - Math.max(...lines.map((line) => line.lineHeight - lastLineHeight(line)));
   let limit = capacity + overrun + 1e-6;
-  let grown = share > limit;
-  if (grown) limit = share;
+  let grown = false;
   for (;;) {
     const starts = [0];
     let used = 0;
-    let foot = 0;
     let after = 0;
+    // Over the columns: what is compared with the limit, and the heights of
+    // the block with its last lines whole and at their natural descent.
+    let foot = 0;
+    let whole = 0;
+    let natural = 0;
     // The least height that would let one more line into some column.
     let next = Infinity;
     for (const [index, line] of lines.entries()) {
-      const top = used + after + line.topGapPx;
-      const bottom = top + lastLineHeight(line);
-      after = line.linePx - line.lineHeight;
-      if (bottom > limit && starts.length < columns) next = Math.min(next, bottom);
-      if (bottom > limit && starts.length < columns && index > starts[starts.length - 1]!) {
-        starts.push(index);
-        used = line.lineHeight;
-        foot = Math.max(foot, lastLineHeight(line));
-      } else {
-        used = top + line.lineHeight;
-        foot = Math.max(foot, bottom);
+      const last = lastLineHeight(line);
+      const needed = grown ? line.lineHeight : last;
+      let top = used + after + line.topGapPx;
+      if (top + needed > limit && starts.length < columns) {
+        next = Math.min(next, top + needed);
+        if (index > starts[starts.length - 1]!) {
+          starts.push(index);
+          top = 0;
+        }
       }
+      used = top + line.lineHeight;
+      after = line.linePx - line.lineHeight;
+      foot = Math.max(foot, top + needed);
+      whole = Math.max(whole, used);
+      natural = Math.max(natural, top + last);
     }
     // Not `<=`: a height that is not a number must not repeat for ever.
-    if (!(foot > limit)) return { starts, height: grown ? limit - overrun : capacity };
-    limit = Math.min(next, foot);
+    if (!(foot > limit)) return { starts, height: Math.min(grown ? natural : capacity, whole) };
+    // No column is lower than an even share of the lines.
+    limit = grown ? Math.min(next, foot) + 1e-6
+      : lines.reduce((sum, line) => sum + line.lineHeight, 0) / columns;
     grown = true;
   }
 }
