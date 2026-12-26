@@ -163,6 +163,20 @@ describe('renderPresetShape (core preset-geometry engine)', () => {
   // buildPresetGeometryPath — the geometry-only entry used for picture clip
   // silhouettes (ECMA-376 §20.1.9.18). It emits each preset path as a subpath
   // of the current path with no fill/stroke.
+  // Quarter sweeps turn at the ends of the line, a half sweep passes one.
+  it.each([
+    ['ellipse', 100, 0, [[0, 0], [50, 0], [100, 0], [50, 0], [0, 0]]],
+    ['ellipse', 0, 100, [[0, 50], [0, 0], [0, 50], [0, 100], [0, 50]]],
+    ['ellipse', 0, 0, [[0, 0]]],
+    ['can', 100, 0, [[0, 0], [50, 0], [100, 0]]],
+  ])('draws the arcs of a flat %s of %i x %i as lines', (name, w, h, expected) => {
+    const points: number[][] = [];
+    const add = (x: number, y: number) => { points.push([x, y].map((v) => +v.toFixed(6) + 0)); };
+    const ctx = { moveTo: add, lineTo: add, closePath() {}, ellipse() { throw new Error('ellipse'); } };
+    expect(buildPresetGeometryPath(ctx as never, name, 0, 0, w, h, [])).toBe(true);
+    expect(points.slice(0, expected.length)).toEqual(expected);
+  });
+
   describe('buildPresetGeometryPath (picture clip silhouette)', () => {
     it('builds an ellipse spanning the full box for prst="ellipse"', () => {
       const { ctx, points } = makeRecorder();
