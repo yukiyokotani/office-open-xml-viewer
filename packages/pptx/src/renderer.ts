@@ -106,7 +106,7 @@ import {
   shapeImageFillModeIsPaintable,
 } from './render/image-fill.js';
 import { resolveShapeFill, buildCustomPath, applyStroke } from './render/stroke.js';
-import { traceOutsetOutline } from '@silurus/ooxml-core/internal/outset-outline';
+import { outsetOutline } from '@silurus/ooxml-core/internal/outset-outline';
 import {
   transformedEffectBounds, type EffectPaint, authoredAlignmentAnchor, projectedEffectGeometry,
   cacheDevicePaint, paintWithRasterEffects,
@@ -995,33 +995,61 @@ function paintResolvedPicture(
       }
     };
     // The border of a picture without a:sp3d lies wholly outside the
-    // silhouette, for every preset geometry, rotated, under a camera or not. That of a p:sp filled with a
-    // picture is centred; the parser marks it with `ctr`. It is painted
+    // silhouette, for every preset geometry, rotated, under a camera or not.
+    // That of a p:sp filled with a picture is centred; the parser marks it with `ctr`. It is painted
     // before the bitmap and reaches one device pixel under it, so that no
     // background shows between the two antialiased edges.
     const outsideBorder = !el.sp3d && el.stroke?.alignment !== 'ctr';
+    //
+    // A solid border is the outer half of a stroke of twice its width. Dashes
+    // and a rectangle follow the parallel line half the width outside.
+    const isRect = !el.custGeom?.length && (!el.prstGeom || el.prstGeom === 'rect');
     const strokeOutsideBorder = (
       target: CanvasRenderingContext2D,
       ox: number,
       oy: number,
       ow: number,
       oh: number,
+      color?: string,
     ): void => {
       if (!el.stroke) return;
       if (usesPathShade(el.stroke.fill)) target = trackPaintPath(target);
       const half = (el.stroke.width * scale) / 2;
       const seam = 1 / ctxDevScale;
+      const box = { x: ox, y: oy, w: ow, h: oh };
+      const outset = isRect || (el.stroke.dashStyle ?? 'solid') !== 'solid' || el.stroke.customDash?.length
+        ? outsetOutline(target, tracePictureSilhouetteSubpath, box) : null;
       const trace = (distance: number): void => {
+        if (!outset) return tracePictureSilhouette(target, ox, oy, ow, oh);
         target.beginPath();
-        traceOutsetOutline(target, tracePictureSilhouetteSubpath, { x: ox, y: oy, w: ow, h: oh }, distance);
+        outset(target, distance);
       };
       target.save();
       trace(half);
       applyStroke(target, el.stroke, scale,
         { x: ox - half, y: oy - half, w: ow + 2 * half, h: oh + 2 * half }, el.rotation);
-      trace((target.lineWidth - seam) / 2);
-      target.lineWidth += seam;
-      target.stroke();
+      if (color) target.strokeStyle = color;
+      const width = target.lineWidth;
+      if (outset) {
+        trace((width - seam) / 2);
+        target.lineWidth = width + seam;
+        target.stroke();
+      } else {
+        // The outer half, then the seam inside.
+        for (const inside of [false, true]) {
+          target.save();
+          target.beginPath();
+          // Twice the width reaches as far as its mitres, up to the limit of 10.
+          const pad = width * 11;
+          if (!inside) target.rect(ox - ow - pad, oy - oh - pad, 3 * ow + 2 * pad, 3 * oh + 2 * pad);
+          tracePictureSilhouetteSubpath(target, ox, oy, ow, oh);
+          target.clip('evenodd');
+          tracePictureSilhouette(target, ox, oy, ow, oh);
+          target.lineWidth = 2 * (inside ? seam : width);
+          target.stroke();
+          target.restore();
+        }
+      }
       target.restore();
     };
     const strokeContourEdge = (
@@ -1219,14 +1247,9 @@ function paintResolvedPicture(
     ): void => {
       target.save();
       target.fillStyle = color;
-      if (el.softEdge && el.stroke && outsideBorder) {
-        target.beginPath();
-        traceOutsetOutline(target, tracePictureSilhouetteSubpath, { x: ox, y: oy, w: ow, h: oh }, borderCss);
-        target.fill('evenodd');
-      } else {
-        applyClipAt(target, ox, oy, ow, oh);
-        target.fillRect(ox, oy, ow, oh);
-      }
+      if (el.softEdge && outsideBorder) strokeOutsideBorder(target, ox, oy, ow, oh, color);
+      applyClipAt(target, ox, oy, ow, oh);
+      target.fillRect(ox, oy, ow, oh);
       target.restore();
     };
 

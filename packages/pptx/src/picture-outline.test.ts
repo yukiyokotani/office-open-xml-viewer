@@ -86,8 +86,16 @@ describe('picture outline', () => {
     expect(bounds(1)[1]).toBeCloseTo(160 + 9.5, 0);
   });
 
+  it('strokes a solid outline at twice its width, outside the silhouette', async () => {
+    const ops = await paint({ prstGeom: 'can' });
+    expect(ops.map((op) => op.op)).toEqual(['clip', 'stroke', 'clip', 'stroke', 'clip', 'image']);
+    expect(ops[0].path).toMatch(/^rect/);
+    expect(ops[1].width).toBe(40);
+    expect(ops[3].width).toBe(2);
+  });
+
   it('mitres the corners of the parallel line', async () => {
-    const [stroke] = await paint({ prstGeom: 'triangle' });
+    const [stroke] = await paint({ prstGeom: 'triangle', stroke: { color: 'FF0000', width: 20 * PX, dashStyle: 'dash' } });
     // Half the apex angle is atan(100 / 100); the base angles are the same.
     const reach = 9.5 / Math.sin(Math.PI / 4);
     const foot = 9.5 / Math.tan(Math.PI / 8);
@@ -102,9 +110,9 @@ describe('picture outline', () => {
     const aux = vi.fn();
     vi.stubGlobal('OffscreenCanvas', class { width = 400; height = 400; getContext = () => (aux(), shared); });
     const ops = await paint({ softEdge: { radius: 20 * PX } });
-    // The mask reaches the outer edge of the outline, 20 px out.
     expect(aux).toHaveBeenCalled();
-    expect(ops.find((op) => op.op === 'fill')?.path).toBe('30 40;270 40;270 180;30 180;z');
+    // One outline belongs to the picture, one to its mask.
+    expect(ops.filter((op) => op.op === 'stroke').map((op) => op.width)).toEqual([21, 21]);
   });
 
   it('lies outside a picture under a camera without a bevel', async () => {
