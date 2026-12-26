@@ -150,6 +150,14 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
       expect(start(lines(para([textRun('４  ')], 'distribute'), settings)[0]!)).toBeCloseTo(195);
       expect(start(lines(para([textRun('４５')], 'distribute'), settings)[0]!)).toBeCloseTo(20);
     }
+    // Behind a list label it stays where a left-aligned one stands.
+    const numbering = { numId: 1, level: 0, format: 'decimal', text: '1.', indentLeft: 30, tab: 30, suff: 'tab' };
+    const item = (alignment: 'left' | 'distribute') =>
+      start(lines({ ...para([textRun('４')], alignment), numbering } as BodyElement)[0]!);
+    expect(item('distribute')).toBeCloseTo(item('left'));
+    // LibreOffice leaves it at the start.
+    const settings = { __libreOfficeLineBoxes: true } as DocSettings;
+    expect(start(lines(para([textRun('４')], 'distribute'), settings)[0]!)).toBeCloseTo(20);
   });
 
   it('spreads thaiDistribute lines before a break per character from mode 15', () => {

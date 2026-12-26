@@ -2297,8 +2297,10 @@ export function planLine(input: PlanLineInput): LineLayout {
     perGapPt = distribution?.perGap ?? 0;
     stretchByIndex = distribution?.perSeg ?? null;
     distributedWidthPt = distributedDelta(distribution);
-    // A character by itself.
+    // A character by itself, in Word's layout (runDirectionUnauthored is
+    // LibreOffice's) and without a list label.
     centreUnjustified = input.alignment === 'distribute' && distributedWidthPt <= 0 && justifySlackPt > 0
+      && !input.runDirectionUnauthored && !input.numbering
       && segments.every((segment) => segment.kind === 'text' || segment.kind === 'anchor-host')
       && /^\s*\S\s*$/u.test(segments.map((segment) => segment.kind === 'text' ? segment.text : '').join(''));
   } else if (line.justifiedCompressionPt !== undefined
