@@ -656,6 +656,27 @@ fn horizontal_chart3d_bars_take_the_view_chart3d_cannot_hold() {
     assert_eq!(view(0x04, &tokens), (true, 30, 15, 20));
 }
 
+/// Excel outlines the columns that AreaFormat.fInvertNeg fills with white, but
+/// keeps the line of a series that has one.
+#[test]
+fn inverted_columns_of_an_automatic_line_have_a_black_outline() {
+    let model = |automatic: u16| {
+        let mut owned = bar_chart(true, None);
+        for (kind, data) in owned.iter_mut() {
+            match *kind {
+                0x1007 => *data = line_format(0, automatic, 10),
+                0x100a => *data = area_format(2, 10),
+                _ => {}
+            }
+        }
+        let series = project_formats(&owned, &|_| None).series.remove(0);
+        assert_eq!(series.invert_if_negative, Some(true));
+        (series.inverted_line_color, series.inverted_line_width_emu)
+    };
+    assert_eq!(model(1), (Some("000000".into()), Some(9525)));
+    assert_eq!(model(0), (None, None));
+}
+
 #[test]
 fn chart3d_bar_shapes_follow_series_format_and_ignore_2d_shapes() {
     for (riser, taper, expected) in [
