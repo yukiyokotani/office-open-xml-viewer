@@ -144,6 +144,7 @@ pub(super) fn inline_image(
         anchor_y_relative_from: None,
         anchor_acquisition: None,
         list_label,
+        outline: None,
     }
 }
 
