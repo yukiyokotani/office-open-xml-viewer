@@ -1225,9 +1225,12 @@ fn shape_info(
         stroke_line_cap: None,
         // §20.170: an unstated join is the renderer's default, which is round
         // as in LibreOffice.
-        stroke_line_join: get(chain, "graphic:draw:stroke-linejoin")
-            .filter(|join| matches!(*join, "round" | "bevel" | "miter"))
-            .map(str::to_string),
+        stroke_line_join: get(chain, "graphic:draw:stroke-linejoin").and_then(|join| match join {
+            "round" | "bevel" | "miter" => Some(join.to_string()),
+            // LibreOffice leaves the lines unjoined; a bevel is nearest.
+            "none" => Some("bevel".to_string()),
+            _ => None,
+        }),
         stroke_miter_limit: None,
         stroke_alignment: None,
         stroke_cmpd: None,

@@ -1579,16 +1579,19 @@ fn a_shape_keeps_the_line_join_its_style_states() {
             r##"<style:style style:name="{name}" style:family="graphic"><style:graphic-properties draw:stroke="solid" svg:stroke-width="0.2cm"{join}/></style:style>"##
         )
     };
-    let automatic = style("g1", r#" draw:stroke-linejoin="miter""#) + &style("g2", "");
+    let automatic = style("g1", r#" draw:stroke-linejoin="miter""#)
+        + &style("g2", "")
+        + &style("g3", r#" draw:stroke-linejoin="none""#);
     let shape = |name: &str| {
         format!(r#"<draw:rect draw:style-name="{name}" svg:width="2cm" svg:height="1cm"/>"#)
     };
     let body = content(
         &automatic,
         &table(&format!(
-            "<table:table-row><table:table-cell>{}{}</table:table-cell></table:table-row>",
+            "<table:table-row><table:table-cell>{}{}{}</table:table-cell></table:table-row>",
             shape("g1"),
-            shape("g2")
+            shape("g2"),
+            shape("g3")
         )),
     );
     let workbook = read_text(&body, Some(&styles(""))).unwrap();
@@ -1598,7 +1601,7 @@ fn a_shape_keeps_the_line_join_its_style_states() {
         .iter()
         .map(|group| group.shapes[0].stroke_line_join.as_deref())
         .collect();
-    assert_eq!(joins, [Some("miter"), None]);
+    assert_eq!(joins, [Some("miter"), None, Some("bevel")]);
 }
 
 #[test]
