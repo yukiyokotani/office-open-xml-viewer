@@ -885,22 +885,26 @@ impl<'a> Reader<'a> {
         let inner_width = (width - insets[0] - insets[2] - 2.0 * border_width).max(1.0);
         // The frame's paragraphs continue their property search in its
         // graphic style, like a drawing shape's (§16.2).
-        let content =
-            self.contained_story_in(text_box, inner_width, graphic.chain.clone(), false)?;
+        let fill = self.fill(graphic, true)?;
+        let fill_opacity = opacity(graphic);
+        // Text in a frame without a fill lies on what holds the frame.
+        let ground = self
+            .backdrop_of(graphic, fill.as_ref(), fill_opacity)?
+            .or_else(|| self.backdrop.clone());
+        let saved = std::mem::replace(&mut self.backdrop, ground);
+        let content = self.contained_story_in(text_box, inner_width, graphic.chain.clone(), false);
+        self.backdrop = saved;
+        let content = content?;
         let grows = frame.attribute((NS_FO, "min-height")).is_some()
             || text_box.attribute((NS_FO, "min-height")).is_some()
             || graphic.get(NS_DRAW, "auto-grow-height") == Some("true");
-        let fill = self.fill(graphic, true)?;
         let mut shape = ShapeRun {
             inline: placement.inline,
             width_pt: width,
             height_pt: height,
             preset_geometry: Some("rect".into()),
             fill,
-            fill_opacity: graphic
-                .get(NS_DRAW, "opacity")
-                .and_then(|v| percent(v).ok())
-                .filter(|v| *v < 1.0),
+            fill_opacity,
             stroke: border
                 .as_ref()
                 .map(|b| b.color.clone().unwrap_or_else(|| "000000".into())),
@@ -1207,6 +1211,37 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// The colour LibreOffice takes a fill for when it chooses the automatic
+    /// colour of the text on it: a gradient and a hatch are the mean of their
+    /// two colours, and a transparent fill lies on white, whatever is behind
+    /// it. None without a fill, and for a picture, which is not read here.
+    fn backdrop_of(
+        &self,
+        graphic: &Graphic<'a>,
+        fill: Option<&ShapeFill>,
+        opacity: Option<f64>,
+    ) -> Result<Option<String>, String> {
+        let mean = |a: &str, b: &str| crate::odf_props::mix_colour(a, b, 0.5);
+        let color = match fill {
+            Some(ShapeFill::Solid { color }) => color.clone(),
+            Some(ShapeFill::Gradient { .. }) => {
+                let name = graphic.get(NS_DRAW, "fill-gradient-name");
+                let node = match name {
+                    Some(name) => self.definition("gradient", name)?,
+                    None => None,
+                };
+                let (start, end) = gradient_ends(node);
+                mean(&start, &end)
+            }
+            Some(ShapeFill::Pattern { fg, bg, .. }) => mean(fg, bg),
+            Some(ShapeFill::Image { .. }) | None => return Ok(None),
+        };
+        Ok(Some(match opacity {
+            Some(share) => crate::odf_props::mix_colour("ffffff", &color, share.max(0.0)),
+            None => color,
+        }))
+    }
+
     /// A drawing shape (§10.3, §10.6) as a DOCX shape with its geometry,
     /// fill, line and text.
     fn shape(
@@ -1370,10 +1405,7 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
-        shape.fill_opacity = graphic
-            .get(NS_DRAW, "opacity")
-            .and_then(|v| percent(v).ok())
-            .filter(|v| *v < 1.0);
+        shape.fill_opacity = opacity(&graphic);
         self.line(&graphic, &mut shape)?;
         // Text in the shape (§10.6.1: paragraphs and lists).
         if node
@@ -1396,7 +1428,11 @@ impl<'a> Reader<'a> {
             let inner = (width - insets[0] - insets[2]).max(1.0);
             // The paragraphs of a drawing shape continue their property
             // search in the shape's graphic style (§16.2).
-            let content = self.contained_story_in(node, inner, graphic.chain.clone(), false)?;
+            let ground = self.backdrop_of(&graphic, shape.fill.as_ref(), shape.fill_opacity)?;
+            let saved = std::mem::replace(&mut self.backdrop, ground);
+            let content = self.contained_story_in(node, inner, graphic.chain.clone(), false);
+            self.backdrop = saved;
+            let content = content?;
             shape.text_box_content = content.into_iter().map(TextBoxBlockWire::Body).collect();
             shape.text_inset_l = insets[0];
             shape.text_inset_t = insets[1];
@@ -1696,6 +1732,25 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The share of its fill a drawing shows (§20.152 draw:opacity), where not
+/// all of it.
+fn opacity(graphic: &Graphic<'_>) -> Option<f64> {
+    graphic
+        .get(NS_DRAW, "opacity")
+        .and_then(|v| percent(v).ok())
+        .filter(|v| *v < 1.0)
+}
+
+/// The two colours of a gradient (`draw:start-color` and `draw:end-color`).
+fn gradient_ends(node: Option<roxmltree::Node<'_, '_>>) -> (String, String) {
+    let color = |name: &str, default: &str| {
+        node.and_then(|n| n.attribute((NS_DRAW, name)))
+            .and_then(|v| hex_color(v).ok())
+            .unwrap_or_else(|| default.to_string())
+    };
+    (color("start-color", "000000"), color("end-color", "ffffff"))
+}
+
 /// Text wraps an anchored group as one object: around the box of all its
 /// members, never between them. One member's distances cover that box, and
 /// the others leave the text alone.
@@ -1982,13 +2037,7 @@ fn transform_rotation(
 
 /// A gradient definition (§16.40) as a DOCX gradient fill.
 fn gradient(node: roxmltree::Node<'_, '_>) -> ShapeFill {
-    let color = |name: &str, default: &str| {
-        node.attribute((NS_DRAW, name))
-            .and_then(|v| hex_color(v).ok())
-            .unwrap_or_else(|| default.to_string())
-    };
-    let start = color("start-color", "000000");
-    let end = color("end-color", "ffffff");
+    let (start, end) = gradient_ends(Some(node));
     // §19.218 draw:angle: tenths of a degree without a unit, counter-
     // clockwise; 0 runs top to bottom.
     let angle = node

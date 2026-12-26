@@ -2601,6 +2601,136 @@ fn group_members_are_placed_by_their_group_and_their_offsets() {
 }
 
 #[test]
+fn automatic_text_contrasts_with_the_fill_of_its_shape() {
+    // The colours LibreOffice 26.8 paints automatic text in, on a shape and
+    // on a text frame alike.
+    let styles = r##"<draw:gradient draw:name="G" draw:start-color="#000000" draw:end-color="#ffffff"/><draw:gradient draw:name="L" draw:start-color="#ffffff" draw:end-color="#e0e0e0"/><draw:hatch draw:name="K" draw:color="#000000"/><draw:hatch draw:name="Y" draw:color="#ffff00"/>"##;
+    let read = |fill: &str, body: &str| {
+        read_fixture(Fixture {
+            styles,
+            automatic: &format!(
+                r##"<style:style style:name="S" style:family="graphic"><style:graphic-properties {fill}/></style:style><style:style style:name="N" style:family="graphic"><style:graphic-properties draw:fill="none"/></style:style><style:style style:name="W" style:family="paragraph"><style:paragraph-properties fo:background-color="#ffffff"/></style:style><style:style style:name="T" style:family="text"><style:text-properties fo:background-color="#ffffff"/></style:style><style:style style:name="R" style:family="text"><style:text-properties fo:color="#ff0000"/></style:style>"##
+            ),
+            body,
+            ..Fixture::default()
+        })
+    };
+    let shape = |style: &str, text: &str| {
+        format!(
+            r##"<draw:rect draw:style-name="{style}" text:anchor-type="as-char" svg:width="80pt" svg:height="40pt">{text}</draw:rect>"##
+        )
+    };
+    let frame = |style: &str, text: &str| {
+        format!(
+            r##"<draw:frame draw:style-name="{style}" text:anchor-type="as-char" svg:width="80pt" svg:height="40pt"><draw:text-box>{text}</draw:text-box></draw:frame>"##
+        )
+    };
+    let first = |document: &Document| -> docx_model::ShapeRun {
+        paragraphs(&document.body)[0]
+            .runs
+            .iter()
+            .find_map(|run| match run {
+                DocRun::Shape(shape) => Some(shape.as_ref().clone()),
+                _ => None,
+            })
+            .expect("a shape")
+    };
+    let content = |shape: &docx_model::ShapeRun| -> DocParagraph {
+        match &shape.text_box_content[0] {
+            TextBoxBlockWire::Body(BodyElement::Paragraph(p)) => p.as_ref().clone(),
+            _ => panic!("a paragraph"),
+        }
+    };
+    let colors = |paragraph: &DocParagraph| -> Vec<Option<String>> {
+        paragraph
+            .runs
+            .iter()
+            .filter_map(|run| match run {
+                DocRun::Text(text) => Some(text.color.clone()),
+                DocRun::Field(field) => Some(field.color.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let (white, black) = (Some("ffffff".to_string()), Some("000000".to_string()));
+    let black_fill = r##"draw:fill="solid" draw:fill-color="#000000""##;
+    for (fill, expected) in [
+        (black_fill.to_string(), &white),
+        (black_fill.replace("000000", "a0a0a0"), &black),
+        // A transparent fill lies on white.
+        (format!(r#"{black_fill} draw:opacity="38%""#), &white),
+        (format!(r#"{black_fill} draw:opacity="37%""#), &black),
+        (
+            r#"draw:fill="gradient" draw:fill-gradient-name="G""#.into(),
+            &white,
+        ),
+        (
+            r#"draw:fill="gradient" draw:fill-gradient-name="L""#.into(),
+            &black,
+        ),
+        (
+            r#"draw:fill="hatch" draw:fill-hatch-name="K""#.into(),
+            &white,
+        ),
+        (
+            r#"draw:fill="hatch" draw:fill-hatch-name="Y""#.into(),
+            &black,
+        ),
+        (r#"draw:fill="none""#.into(), &None),
+    ] {
+        for wrap in [&shape as &dyn Fn(&str, &str) -> String, &frame] {
+            let body = format!("<text:p>{}</text:p>", wrap("S", "<text:p>a</text:p>"));
+            let paragraph = content(&first(&read(&fill, &body)));
+            assert_eq!(colors(&paragraph), [expected.clone()], "{fill}");
+            assert_eq!(paragraph.shading, None);
+        }
+    }
+    // A background or a colour of the text's own stays; a field takes the
+    // contrast like text.
+    let text = r##"<text:p>a<text:span text:style-name="T">b</text:span><text:span text:style-name="R">c</text:span><text:page-number>1</text:page-number></text:p>"##;
+    let body = format!("<text:p>{}</text:p>", frame("S", text));
+    let paragraph = content(&first(&read(black_fill, &body)));
+    assert_eq!(
+        colors(&paragraph),
+        [
+            white.clone(),
+            black.clone(),
+            Some("ff0000".into()),
+            white.clone()
+        ]
+    );
+    let body = format!(
+        "<text:p>{}</text:p>",
+        frame("S", r#"<text:p text:style-name="W">a</text:p>"#)
+    );
+    assert_eq!(colors(&content(&first(&read(black_fill, &body)))), [black]);
+    // A frame without a fill lies on the frame that holds it; the text of a
+    // shape without one does not look further.
+    for (inner, expected) in [
+        (frame("N", "<text:p>a</text:p>"), white),
+        (shape("N", "<text:p>a</text:p>"), None),
+    ] {
+        let body = format!(
+            "<text:p>{}x</text:p>",
+            frame("S", &format!("<text:p>{inner}</text:p>"))
+        );
+        let document = read(black_fill, &body);
+        let held = content(&first(&document));
+        let DocRun::Shape(inner) = held
+            .runs
+            .iter()
+            .find(|r| matches!(r, DocRun::Shape(_)))
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(colors(&content(inner)), [expected]);
+        // The text beside it lies on the page.
+        assert_eq!(colors(paragraphs(&document.body)[0]), [None]);
+    }
+}
+
+#[test]
 fn text_wraps_a_group_as_one_object() {
     // Two shapes apart, one of them turned by a quarter, in a nested group.
     let read = |wrap: &str| {
