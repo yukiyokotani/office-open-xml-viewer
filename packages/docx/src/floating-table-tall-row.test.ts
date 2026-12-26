@@ -32,15 +32,18 @@ function bodies(before: number, vertAnchor: string, tblpY: number, mode: number 
 }
 const cell = (lines: string[], vMerge = '') => (
   `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${vMerge}</w:tcPr>${lines.map(para).join('')}</w:tc>`);
-function tableBodies(before: number, vertAnchor: string, tblpY: number, mode: number | 'plain', rows: string, note?: string): string[] {
+function tableBodies(before: number, vertAnchor: string, tblpY: number, mode: number | 'plain', rows: string, note?: string, section = ''): string[] {
+  return documentBodies(`${names('B', 0, before).map(para).join('')}<w:tbl><w:tblPr>
+      <w:tblpPr w:vertAnchor="${vertAnchor}" w:horzAnchor="margin" w:tblpX="0" w:tblpY="${tblpY}"/><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+      </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${rows}</w:tbl>${note === undefined ? para('AFTER') : '<w:p><w:r><w:footnoteReference w:id="1"/></w:r></w:p>'}
+      <w:sectPr><w:pgSz w:w="6000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>${section}</w:sectPr>`, mode, note);
+}
+function documentBodies(content: string, mode: number | 'plain', note?: string): string[] {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${note === undefined ? '' : '<Relationship Id="f" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>'}</Relationships>`],
     ['word/footnotes.xml', `<w:footnotes xmlns:w="${w}"><w:footnote w:id="1">${note ?? ''}</w:footnote></w:footnotes>`],
-    ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${names('B', 0, before).map(para).join('')}<w:tbl><w:tblPr>
-      <w:tblpPr w:vertAnchor="${vertAnchor}" w:horzAnchor="margin" w:tblpX="0" w:tblpY="${tblpY}"/><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
-      </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${rows}</w:tbl>${note === undefined ? para('AFTER') : '<w:p><w:r><w:footnoteReference w:id="1"/></w:r></w:p>'}
-      <w:sectPr><w:pgSz w:w="6000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`],
+    ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${content}</w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`],
     ['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode === 'plain' ? 15 : mode}"/></w:compat></w:settings>`],
   ]);
@@ -174,4 +177,46 @@ it('lays rotated text along the part of a footnote table row', () => {
     <w:tr>${rotated}${cell(names('N', 0, 14))}</w:tr></w:tbl>${para('END')}`;
   const parts = tableBodies(0, 'text', 0, 15, `<w:tr>${cell(['x'])}</w:tr>`, note).flatMap(rotatedCells);
   expect(parts).toEqual([[80, 80]]);
+});
+
+/** A nested floating table `width` twips wide and at least `heightPt` high. */
+const nestedFloat = (anchor: string, y: number, width: number, heightPt: number) => `<w:tbl><w:tblPr><w:tblpPr w:leftFromText="180" w:rightFromText="180" w:vertAnchor="${anchor}" w:horzAnchor="text" w:tblpX="1" w:tblpY="${y}"/><w:tblW w:w="${width}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+  <w:tblGrid><w:gridCol w:w="${width}"/></w:tblGrid><w:tr><w:trPr>${height('atLeast', heightPt)}</w:trPr><w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${para('N0')}</w:tc></w:tr></w:tbl>`;
+const wordsOf = (body: string) => [...body.matchAll(/"kind":"text"[^{}]*?"text":"([^"]*)"/g)]
+  .flatMap((match) => match[1]!.match(/L\d+/g) ?? []);
+
+// The lines beside the nested table are short. Counted on in the lines the
+// paragraph has without it, as the next page has them, they skipped text or
+// were past the end.
+it.each([40, 60])('goes on with a paragraph of %s words cut beside a nested floating table', (count) => {
+  const text = names('L', 10, 10 + count);
+  const pages = bodies(0, 'margin', 1, 15, '', '<w:gridSpan w:val="2"/>', `${nestedFloat('page', 300, 1000, 100)}${para(text.join(' '))}`).map(wordsOf);
+  expect(pages[0]!.length).toBeLessThan(count);
+  expect(pages.flat()).toEqual(text);
+});
+
+// On page viii the paragraph has more lines than on page ix.
+it('goes on with a paragraph whose PAGE fields give it fewer lines on the next page', () => {
+  const text = names('L', 10, 40);
+  const fields = text.map((word) => `<w:r><w:t xml:space="preserve">${word} </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple><w:r><w:t xml:space="preserve"> </w:t></w:r>`).join('');
+  const pages = tableBodies(0, 'text', 0, 15, `<w:tr><w:tc><w:tcPr><w:tcW w:w="1100" w:type="dxa"/></w:tcPr><w:p>${fields}</w:p></w:tc></w:tr>`,
+    undefined, '<w:pgNumType w:fmt="lowerRoman" w:start="8"/>').map(wordsOf);
+  expect(pages.flat()).toEqual(text);
+});
+
+// The second table is cut two lines high at the page end, moves above the
+// nested table that lies over its place, is cut longer there, no longer fits
+// above it and moves back. It settles on the cut that stays on the page.
+it('settles a floating table that moves between two places on the page', () => {
+  const words = (prefix: string, count: number, format = '') => `<w:p><w:pPr>${format}</w:pPr><w:r><w:t>${names(prefix, 10000, 10000 + count).join(' ')}</w:t></w:r></w:p>`;
+  const tableOf = (position: string, columns: number, width: number, rows: readonly string[][]) => `<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="text" ${position}<w:tblW w:w="${columns * width}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${`<w:gridCol w:w="${width}"/>`.repeat(columns)}</w:tblGrid>${
+    rows.map(([format = '', ...cells]) => `<w:tr><w:trPr>${format}</w:trPr>${Array.from({ length: columns }, (_, index) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${cells[index] || '<w:p/>'}</w:tc>`).join('')}</w:tr>`).join('')}</w:tbl>`;
+  const nested = tableOf('w:horzAnchor="text" w:tblpX="163" w:tblpY="130"/><w:tblOverlap w:val="never"/>', 1, 2015, [
+    ['', words('N', 10)], [height('atLeast', 239)], ['', words('N', 22)], ['', words('N', 28)]]);
+  const pages = documentBodies(`<w:p/>${tableOf('w:horzAnchor="text" w:tblpX="103" w:tblpY="19"/>', 3, 3120, [
+    ['', '', [33, 0, 29, 17, 25, 29, 21, 17].map((count) => words('A', count)).join('')],
+    ['', words('A', 21)], ['', nested + words('K', 35, '<w:keepLines/><w:spacing w:after="120"/>')], ['']])}<w:p/>${
+    tableOf('w:horzAnchor="margin" w:tblpX="95" w:tblpY="99"/>', 3, 3120, [['', words('L', 29)]])}
+    <w:sectPr><w:pgSz w:w="12240" w:h="12000"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>`, 14).map(wordsOf);
+  expect(pages.flat()).toEqual(names('L', 10000, 10029));
 });
