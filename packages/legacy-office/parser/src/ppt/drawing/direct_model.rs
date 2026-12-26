@@ -104,14 +104,15 @@ fn background_gradient_paint(
 
 /// Ordinary shape texture fills need placement evidence beyond the measured
 /// slide-background projection. A picture fill with a separate fill rectangle
-/// or view-relative placement has no shape-local stretch. Reject these rather
-/// than leaving the shape or slide unfilled.
-fn unprojected_blip_fill(kind: u32) -> String {
-    unsupported(match kind {
+/// or view-relative placement has no shape-local stretch, and a picture
+/// stored in the property itself (LibreOffice's table cells) is not read. The
+/// shape or slide is left unfilled.
+fn unprojected_blip_fill(kind: u32) {
+    crate::rejection::skipped(match kind {
         1 => "PowerPoint pattern fill is not projected",
         2 => "PowerPoint texture fill is not projected",
         _ => "PowerPoint picture fill placement is not projected",
-    })
+    });
 }
 
 /// What a text range does when it is clicked or pointed at ([MS-PPT] 2.6.9
@@ -424,6 +425,7 @@ pub(in crate::ppt) fn slide(
         model_budget,
         elements: Vec::new(),
         sources: Vec::new(),
+        incomplete: false,
     };
     context.build(record)
 }
@@ -440,9 +442,18 @@ struct Context<'a> {
     model_budget: &'a mut usize,
     elements: Vec<SlideElement>,
     sources: Vec<SlideElementSource>,
+    /// A part of the current shape was left out.
+    incomplete: bool,
 }
 
 impl Context<'_> {
+    /// [`left_out`] for a part of the current shape.
+    fn part<T>(&mut self, part: Result<T, String>) -> Result<Option<T>, String> {
+        let part = left_out(part)?;
+        self.incomplete |= part.is_none();
+        Ok(part)
+    }
+
     fn build(mut self, local: &RecordSpan) -> Result<Slide, String> {
         self.media.begin_slide();
         for master in self.presentation.object_masters[self.index].iter() {
@@ -454,24 +465,26 @@ impl Context<'_> {
             Some(background) => {
                 self.charge_shape_strings()?;
                 let image = if let Some((id, alpha)) = background.paint.texture_image() {
-                    self.texture_fill(id, alpha, true)?
+                    self.texture_fill(id, alpha, true)
                 } else if let Some(pattern) = background.paint.pattern_image() {
-                    Some(self.pattern_fill(pattern, None)?)
+                    self.pattern_fill(pattern, None).map(Some)
                 } else {
                     match background.paint.background_image() {
                         Some((id, alpha, bounds)) => {
-                            let mut fill = self.image_fill(id, alpha, false)?;
-                            if let (Some(bounds), Some(Fill::Image { fill_rect, .. })) =
-                                (bounds, fill.as_mut())
-                            {
-                                *fill_rect =
-                                    Some(background_fill_rect(bounds, self.presentation.size)?);
-                            }
-                            fill
+                            self.image_fill(id, alpha, false).and_then(|mut fill| {
+                                if let (Some(bounds), Some(Fill::Image { fill_rect, .. })) =
+                                    (bounds, fill.as_mut())
+                                {
+                                    *fill_rect =
+                                        Some(background_fill_rect(bounds, self.presentation.size)?);
+                                }
+                                Ok(fill)
+                            })
                         }
-                        None => None,
+                        None => Ok(None),
                     }
                 };
+                let image = left_out(image)?.flatten();
                 let gradient = background_gradient_paint(background.paint, self.presentation.size)
                     .project_gradient(
                         &background.gradient.view(self.backing)?,
@@ -479,12 +492,14 @@ impl Context<'_> {
                         scheme,
                         self.work_budget,
                         self.model_budget,
-                    )?
+                    );
+                let gradient = left_out(gradient)?
+                    .flatten()
                     .map(|value| value.into_model(self.model_budget))
                     .transpose()?;
                 if gradient.is_none() && image.is_none() {
                     if let Some(kind) = background.paint.blip_fill_type() {
-                        return Err(unprojected_blip_fill(kind));
+                        unprojected_blip_fill(kind);
                     }
                 }
                 let pattern = image
@@ -531,7 +546,12 @@ impl Context<'_> {
                 }
                 for child in parse_record_spans(self.backing, dg.payload_span(), self.work_budget)?
                 {
-                    self.node(child, false, 0, inherited, &[])?;
+                    // Without its patriarch the drawing itself is unreadable.
+                    if child.view(self.backing)?.kind == 0xf003 {
+                        self.node(child, false, 0, inherited, &[])?;
+                    } else {
+                        self.node_part(child, false, 0, inherited, &[])?;
+                    }
                 }
             }
         }
@@ -539,6 +559,30 @@ impl Context<'_> {
             return Err(unsupported(
                 "PowerPoint direct slide has no drawing; outline fallback is not projected",
             ));
+        }
+        Ok(())
+    }
+
+    /// A shape or group that cannot be read is left out. Its records must
+    /// fit in one another ([`check_framing`]), and so must those of a shape
+    /// that is drawn without some part.
+    fn node_part(
+        &mut self,
+        record: RecordSpan,
+        nested: bool,
+        depth: usize,
+        inherited: bool,
+        ancestors: &[pptx_model::GroupTransform],
+    ) -> Result<(), String> {
+        let drawn = self.elements.len();
+        self.incomplete = false;
+        let node = self.node(record.clone(), nested, depth, inherited, ancestors);
+        if self.part(node)?.is_none() {
+            self.elements.truncate(drawn);
+            self.sources.truncate(drawn);
+        }
+        if std::mem::take(&mut self.incomplete) {
+            check_framing(self.backing, &record, self.work_budget)?;
         }
         Ok(())
     }
@@ -578,9 +622,6 @@ impl Context<'_> {
             {
                 return Ok(());
             }
-            if group.is_ole() {
-                return Err(unsupported("PowerPoint OLE group shape"));
-            }
             let transform = direct_transform::group(&group, nested)?;
             let mut next = ancestors.to_vec();
             if let Some(transform) = transform {
@@ -588,7 +629,7 @@ impl Context<'_> {
             }
             let child_nested = group.flags & 4 == 0;
             for child in children.into_iter().skip(1) {
-                self.node(child, child_nested, depth + 1, inherited, &next)?;
+                self.node_part(child, child_nested, depth + 1, inherited, &next)?;
             }
         } else if view.kind == 0xf004 {
             let shape = SpannedShape::read_from(
@@ -610,7 +651,7 @@ impl Context<'_> {
 
     fn shape(
         &mut self,
-        shape: SpannedShape,
+        mut shape: SpannedShape,
         inherited: bool,
         ancestors: &[pptx_model::GroupTransform],
     ) -> Result<(), String> {
@@ -625,7 +666,11 @@ impl Context<'_> {
         let master = shape
             .master()
             .map(|id| self.presentation.shape_masters.paint(id))
-            .transpose()?;
+            .transpose();
+        let master = self.part(master)?.unwrap_or_else(|| {
+            shape.flags &= !0x20;
+            None
+        });
         let paint = master.map_or(shape.props.paint, |base| shape.props.paint.inherit(base));
         let gradient = match shape.master() {
             Some(id) => shape
@@ -651,51 +696,65 @@ impl Context<'_> {
         let headerless =
             shape.kind == 4095 && shape.props.vertex_header == super::VertexHeader::Absent;
         let decoded = if shape.kind == 75 || headerless {
-            None
+            Ok(None)
         } else {
             geometry
-                .decode(self.work_budget)?
-                .filter(|decoded| untyped || !decoded.emu())
+                .decode(self.work_budget)
+                .map(|decoded| decoded.filter(|decoded| untyped || !decoded.emu()))
         };
+        let decoded = self.part(decoded)?;
+        let unreadable = untyped && decoded.is_none();
+        let decoded = decoded.flatten();
         let marginless = shape.kind == 4095 && decoded.as_ref().is_none_or(|decoded| decoded.emu());
         let custom = decoded
             .as_ref()
             .map(|g| direct_geometry::project(g, local_extent, self.model_budget))
-            .transpose()?;
+            .transpose();
+        let custom = self.part(custom)?;
+        let unreadable = unreadable || untyped && custom.is_none();
         // PowerPoint shows no outline for such a shape without a readable
         // path, and its text in the shape's box (its PDFs of LibreOffice's
-        // files).
-        let custom = custom.or_else(|| {
-            (shape.kind == 4095).then(|| {
-                crate::rejection::skipped("PowerPoint freeform without a readable path");
+        // files). A type without a preset (WordArt, whose text is not in the
+        // text box, among them) is drawn like that too.
+        let preset = crate::officeart::preset::name(shape.kind);
+        let custom = custom.flatten().or_else(|| {
+            (unreadable || preset.is_none()).then(|| {
+                crate::rejection::skipped("PowerPoint shape without a readable outline");
                 direct_geometry::ModelGeometry::invisible()
             })
         });
-        if shape.is_ole() && !self.admit_ole_picture(&shape)? {
+        let pictured = shape.kind == 75 && shape.props.picture != 0;
+        let linked = shape.kind == 75 && shape.props.picture_linked;
+        let admitted = if linked {
+            crate::rejection::approximated("linked PowerPoint picture file", false)
+        } else if shape.is_ole() {
+            let admitted = self.admit_ole_picture(&shape);
+            self.part(admitted)?.unwrap_or(pictured)
+        } else {
+            true
+        };
+        if !admitted {
             let scheme = self.presentation.schemes[self.index].as_ref();
             let (_, stroke) = paint.model_with_custom_geometry(scheme, false, true, None);
             return self.placeholder_frame(&shape, &transform, stroke, inherited);
         }
-        if shape.kind == 75 && shape.props.picture_linked {
-            return Err(unsupported("linked PowerPoint picture file"));
-        }
-        if shape.kind == 75 && shape.props.picture != 0 {
-            let blip_effects = self.picture_display_effects(&shape, true)?;
+        // Nothing is left of a picture whose crop covers it.
+        let [top, bottom, left, right] = shape.props.crop;
+        if pictured && left + right < 100000 && top + bottom < 100000 {
+            let blip_effects = self.picture_display_effects(&shape, true);
+            let blip_effects = self.part(blip_effects)?.unwrap_or_default();
             // MS-ODRAW 2.3.23.5: pib names the BLIP displayed by the picture
             // shape. Opaque PICT is retained for an explicit unavailable-image
             // placeholder; this is recovery policy, not QuickDraw decoding.
-            // Other unsupported, absent or mislabeled slots still reject.
-            if self.media.reference_picture(
+            // Any other picture that cannot be read leaves its frame.
+            let stored = self.media.reference_picture(
                 shape.props.picture,
                 self.backing,
                 self.pictures,
                 self.work_budget,
-            )? {
+            );
+            if self.part(stored)? == Some(true) {
                 self.charge_shape_strings()?;
-                let [top, bottom, left, right] = shape.props.crop;
-                if left + right >= 100000 || top + bottom >= 100000 {
-                    return Err(unsupported("empty PowerPoint picture crop"));
-                }
                 let (extension, _) = self
                     .media
                     .image(shape.props.picture, self.backing, self.pictures)?
@@ -706,16 +765,12 @@ impl Context<'_> {
                 let fill = if undecoded {
                     None
                 } else if paint.frame_filled() && paint.fill_type.unwrap_or(0) != 0 {
-                    self.picture_frame_fill(&paint, &gradient, &transform)?
+                    let fill = self.picture_frame_fill(&paint, &gradient, &transform);
+                    self.part(fill)?.flatten()
                 } else {
-                    match paint.picture_backing()? {
-                        Some((color, alpha)) => {
-                            Some(paint::model_solid(color, alpha, scheme).ok_or_else(|| {
-                                unsupported("unresolved PowerPoint picture frame fill color")
-                            })?)
-                        }
-                        None => None,
-                    }
+                    left_out(paint.picture_backing())?
+                        .flatten()
+                        .and_then(|(color, alpha)| paint::model_solid(color, alpha, scheme))
                 };
                 // The presentation renderer paints a picture's own fill
                 // behind it unless that fill is a picture: a pattern, texture
@@ -783,22 +838,28 @@ impl Context<'_> {
                     )?;
                 }
             } else {
-                return Err(unsupported(
+                crate::rejection::approximated(
                     "PowerPoint picture BLIP is not a supported image",
-                ));
+                    (),
+                );
+                let scheme = self.presentation.schemes[self.index].as_ref();
+                let (_, stroke) = paint.model_with_custom_geometry(scheme, false, true, None);
+                self.placeholder_frame(&shape, &transform, stroke, inherited)?;
             }
         }
         // Alternative shape XML (`ppt::metro`) needs a single blob (two are
         // an ambiguity MS-ODRAW does not resolve) and the master's
         // round-trip theme to resolve an actual alternative against. A
-        // checksum-only blob needs no theme and retains the binary. Text effects the binary cannot express are
-        // deferred: the adopted alternative carries them, and they reject
-        // only when it is not adopted.
+        // checksum-only blob needs no theme and retains the binary. Text
+        // effects the binary cannot express are deferred: the adopted
+        // alternative carries them, and they are left out only when it is
+        // not adopted.
         let metro_theme = self.presentation.metro_themes[self.index].clone();
         let metro_blob = match (&shape.props.metro, &metro_theme) {
             (None, _) => None,
             (Some(_), _) if shape.props.metro_ambiguous => {
-                return Err(crate::ppt::metro::unverifiable("property"));
+                crate::rejection::skipped("ambiguous PowerPoint alternative shape");
+                None
             }
             (Some(span), _) => Some(span.clone()),
         };
@@ -811,7 +872,8 @@ impl Context<'_> {
             &mut raw_text,
             &mut direct_size_authored,
             metro_blob.as_ref().map(|_| &deferred_effect),
-        )?;
+        );
+        let text = self.part(text)?.flatten();
         // PowerPoint keeps no margin in the box of such a shape, whatever
         // the margins and the text rectangle it states (its PDF of four
         // shapes with margins of 12 pt).
@@ -821,13 +883,11 @@ impl Context<'_> {
             }
             text
         });
-        // Shape types map to presets as PowerPoint converts them; an unmapped
-        // type is rejected rather than dropped or drawn as an unfilled box.
+        // Shape types map to presets as PowerPoint converts them.
         // Adjust values convert on the shape's own (pre-group) extent, where
         // PowerPoint writes its avLst.
         // A picture frame that displayed its picture keeps only its text on
         // an unfilled box, as before.
-        let pictured = shape.kind == 75 && shape.props.picture != 0;
         if pictured && text.is_none() {
             return Ok(());
         }
@@ -835,12 +895,6 @@ impl Context<'_> {
         let (preset, adjust) = if custom.is_some() || pictured {
             (None, None)
         } else {
-            let name = crate::officeart::preset::name(shape.kind).ok_or_else(|| {
-                unsupported(format!(
-                    "PowerPoint shape type {} has no evidenced preset geometry",
-                    shape.kind
-                ))
-            })?;
             // LibreOffice writes this fixed pair regardless of the source
             // curve. Use curvedConnector3's default for that pair alone.
             let values = match (shape.kind, &paint.adjust) {
@@ -878,12 +932,12 @@ impl Context<'_> {
                 )
                 .unwrap_or_default();
             }
-            (Some(name), adjust)
+            (preset, adjust)
         };
         self.charge_shape_strings()?;
         let mut cust_geom_paint = None;
         let fill_area =
-            custom.is_some() || (preset.is_some() && !matches!(shape.kind, 20 | 32 | 34 | 38));
+            custom.is_some() || (preset.is_some() && !matches!(shape.kind, 20 | 32..=40));
         let mut authored_paths = None;
         let (geometry_name, paths, allow_fill, allow_line) = match custom {
             Some(g) => {
@@ -894,7 +948,7 @@ impl Context<'_> {
             None => (
                 preset.unwrap_or("rect").to_owned(),
                 None,
-                preset.is_some() && !matches!(shape.kind, 20 | 32 | 34 | 38),
+                preset.is_some() && !matches!(shape.kind, 20 | 32..=40),
                 true,
             ),
         };
@@ -902,8 +956,10 @@ impl Context<'_> {
         let image = if allow_fill {
             match paint.foreground_image() {
                 Some((id, alpha, rotate)) => {
-                    self.picture_display_effects(&shape, false)?;
-                    self.image_fill(id, alpha, rotate)?
+                    let effects = self.picture_display_effects(&shape, false);
+                    self.part(effects)?;
+                    let fill = self.image_fill(id, alpha, rotate);
+                    self.part(fill)?.flatten()
                 }
                 None => None,
             }
@@ -912,8 +968,11 @@ impl Context<'_> {
         };
         let image = match (allow_fill, image.is_none(), paint.shape_texture_image()) {
             (true, true, Some((id, alpha))) => {
-                self.picture_display_effects(&shape, false)?;
-                self.texture_fill(id, alpha, paint.rotate_fill_with_shape.unwrap_or(false))?
+                let effects = self.picture_display_effects(&shape, false);
+                self.part(effects)?;
+                let fill =
+                    self.texture_fill(id, alpha, paint.rotate_fill_with_shape.unwrap_or(false));
+                self.part(fill)?.flatten()
             }
             _ => image,
         };
@@ -925,12 +984,15 @@ impl Context<'_> {
             // and its PDFs of a 30-degree rotated and of a flipped pattern
             // shape print the pattern cells upright and unmirrored
             // (`pattern_fill` writes the bitmap a flipped shape needs).
-            (true, Some(pattern)) => Some(self.pattern_fill(pattern, Some(&transform))?),
+            (true, Some(pattern)) => {
+                let fill = self.pattern_fill(pattern, Some(&transform));
+                self.part(fill)?
+            }
             _ => None,
         };
         if allow_fill && image.is_none() && pattern.is_none() {
             if let Some(kind) = paint.blip_fill_type() {
-                return Err(unprojected_blip_fill(kind));
+                unprojected_blip_fill(kind);
             }
         }
         let texture = image
@@ -954,7 +1016,8 @@ impl Context<'_> {
             self.presentation.schemes[self.index].as_ref(),
             self.work_budget,
             self.model_budget,
-        )?;
+        );
+        let gradient_fill = self.part(gradient_fill)?.flatten();
         // A shade edited after PowerPoint wrote it is drawn from the binary
         // (`ResolvedGradient::binary_edited`): its alternative is not read.
         let binary_edited = gradient_fill
@@ -1056,22 +1119,19 @@ impl Context<'_> {
                     adjust_bounds,
                     image_bytes: comparison_image,
                 };
-                crate::ppt::metro::adopt(
+                let adopted = crate::ppt::metro::adopt(
                     &binary,
                     span.view(self.backing)?,
                     theme,
                     self.media,
                     self.model_budget,
-                )?
+                );
+                self.part(adopted)?.flatten()
             }
             _ => None,
         };
-        if adopted.is_none() {
-            if let Some(name) = deferred_effect.get() {
-                return Err(unsupported(format!(
-                    "PowerPoint text {name} effect is not projected"
-                )));
-            }
+        if adopted.is_none() && deferred_effect.get().is_some() {
+            crate::rejection::skipped("PowerPoint text emboss effect is not projected");
         }
         let mut shape = adopted.unwrap_or(element);
         if let Some(body) = &mut shape.text_body {
@@ -1533,7 +1593,7 @@ impl Context<'_> {
         // is not projected is not left out.
         if fill.is_none() {
             if let Some(kind) = paint.blip_fill_type() {
-                return Err(unprojected_blip_fill(kind));
+                unprojected_blip_fill(kind);
             }
         }
         Ok(crate::rejection::approximated(SITE, fill))
@@ -1588,7 +1648,6 @@ impl Context<'_> {
         let mut ruler_seen = false;
         let mut pending_action = None;
         let mut text_links = Vec::new();
-        let mut range_end = None;
         for atom in parse_record_spans(self.backing, textbox.payload_span(), self.work_budget)? {
             let view = atom.view(self.backing)?;
             match view.kind {
@@ -1634,8 +1693,11 @@ impl Context<'_> {
                     // states the same verb on `a:hlinkMouseOver`. The other
                     // actions state nothing.
                     let link = match (action, over) {
-                        (4, false) => Some(TextLink::Click(self.presentation.hyperlinks.get(id)?)),
-                        (4, true) => Some(TextLink::Over(self.presentation.hyperlinks.get(id)?)),
+                        (4, _) => left_out(self.presentation.hyperlinks.get(id))?.map(if over {
+                            TextLink::Over
+                        } else {
+                            TextLink::Click
+                        }),
                         (3, false) => jump_action(jump).map(TextLink::Jump),
                         (3, true) => jump_action(jump).map(TextLink::OverJump),
                         _ => None,
@@ -1644,14 +1706,9 @@ impl Context<'_> {
                     let end = u32_at(view.payload, 4)? as usize;
                     // [MS-PPT] 2.9.59 requires a range valid for the text,
                     // for every action: end is greater than begin, and is
-                    // checked against the text once that is known.
-                    if begin >= end {
-                        return Err(crate::rejection::corrupt(
-                            "invalid PowerPoint text link range",
-                        ));
-                    }
-                    range_end = Some(range_end.map_or(end, |seen: usize| seen.max(end)));
-                    if let Some(target) = link {
+                    // checked against the text once that is known. A link
+                    // without such a range is left out.
+                    if let Some(target) = link.filter(|_| begin < end) {
                         *self.model_budget = self
                             .model_budget
                             .checked_sub(2 * std::mem::size_of::<(usize, usize, TextLink<'_>)>())
@@ -1667,7 +1724,7 @@ impl Context<'_> {
                     if text_type.is_some() || !blocks.is_empty() {
                         return Err(unsupported("ambiguous PowerPoint text header"));
                     }
-                    text_type = Some(text_style::text_type(view)?);
+                    text_type = left_out(text_style::text_type(view))?;
                 }
                 TEXT_CHARS_ATOM | TEXT_BYTES_ATOM => {
                     if !blocks.is_empty() {
@@ -1715,17 +1772,9 @@ impl Context<'_> {
                         return Err(unsupported("duplicate PowerPoint local text ruler"));
                     }
                     ruler_seen = true;
-                    local_ruler = Some(ruler::read_full(view, self.work_budget)?);
+                    local_ruler = left_out(ruler::read_full(view, self.work_budget))?;
                 }
                 _ => {}
-            }
-        }
-        if let Some(end) = range_end {
-            let units = blocks.first().map(|text| text.encode_utf16().count());
-            if units.is_none_or(|units| end > units) {
-                return Err(crate::rejection::corrupt(
-                    "PowerPoint text link range exceeds its text",
-                ));
             }
         }
         if blocks.is_empty() {
@@ -1775,51 +1824,81 @@ impl Context<'_> {
             .or(direct.as_ref().map(|d| d.levels.as_slice()));
         *raw_text = Some(blocks[0].clone());
         slide_numbers.sort_unstable();
-        let default_style = style
-            .is_none()
-            .then(|| text_style::default_style(&blocks[0]));
+        let default_style = text_style::default_style(&blocks[0]);
         let style_bytes = match style.as_ref() {
             Some(span) => span.view(self.backing)?,
-            None => default_style
-                .as_deref()
-                .expect("constructed for absent style"),
+            None => &default_style,
         };
         if shape.props.metro.is_some() {
-            *direct_size_authored = Some(text_style::direct_size_mask(
+            *direct_size_authored = left_out(text_style::direct_size_mask(
                 &blocks[0],
                 style_bytes,
                 self.work_budget,
-            )?);
+            ))?;
         }
-        let mut paragraphs = text_style::direct_model::paragraphs_with_axes(
-            &blocks[0],
-            style_bytes,
-            text_style::Context {
-                fonts: &self.presentation.fonts,
-                scheme: self.presentation.schemes[self.index].as_ref(),
-                levels,
-                slide_numbers: &slide_numbers,
-                slide_number: u32::from(self.presentation.first_slide_number) + self.index as u32,
-                ruler_tabs: local_ruler.and_then(|ruler| ruler.tabs),
-                style9: if !outline_body && text_type.is_some() {
-                    shape
-                        .style9
-                        .as_ref()
-                        .map(|s| s.view(self.backing))
-                        .transpose()?
-                } else {
-                    None
-                },
-                deferred_effect,
+        let context = text_style::Context {
+            fonts: &self.presentation.fonts,
+            scheme: self.presentation.schemes[self.index].as_ref(),
+            levels,
+            slide_numbers: &slide_numbers,
+            slide_number: u32::from(self.presentation.first_slide_number) + self.index as u32,
+            ruler_tabs: local_ruler.and_then(|ruler| ruler.tabs),
+            style9: if !outline_body && text_type.is_some() {
+                shape
+                    .style9
+                    .as_ref()
+                    .map(|s| s.view(self.backing))
+                    .transpose()?
+            } else {
+                None
             },
-            text_style::direct_model::DirectAxes {
-                ruler: local_ruler,
-                document: document_axes,
-                ambiguous: direct.as_ref().map(|d| &d.ambiguous),
-            },
-            self.work_budget,
-            self.model_budget,
-        )?;
+            deferred_effect,
+        };
+        let axes = text_style::direct_model::DirectAxes {
+            ruler: local_ruler,
+            document: document_axes,
+            ambiguous: direct.as_ref().map(|d| &d.ambiguous),
+        };
+        // Text whose formatting cannot be resolved is drawn as text without
+        // any of its own, at a margin of zero where none is known, and one
+        // whose links cannot be placed without them.
+        let origins = document_axes
+            .unwrap_or_default()
+            .map(|level| text_style::ParagraphAxes {
+                margin: level.margin.or(Some(0)),
+                indent: level.indent.or(Some(0)),
+            });
+        let project = |work: &mut usize, model: &mut usize| -> Result<_, String> {
+            let styled = text_style::direct_model::paragraphs_with_axes(
+                &blocks[0],
+                style_bytes,
+                context,
+                axes,
+                work,
+                model,
+            );
+            match left_out(styled)? {
+                Some(paragraphs) => Ok(paragraphs),
+                None => text_style::direct_model::paragraphs_with_axes(
+                    &blocks[0],
+                    &default_style,
+                    text_style::Context {
+                        style9: None,
+                        ..context
+                    },
+                    text_style::direct_model::DirectAxes {
+                        document: Some(origins),
+                        ambiguous: None,
+                        ..axes
+                    },
+                    work,
+                    model,
+                ),
+            }
+        };
+        let mut paragraphs = project(self.work_budget, self.model_budget)?;
+        let units = blocks[0].encode_utf16().count();
+        text_links.retain(|(_, end, _)| *end <= units);
         if !text_links.is_empty() {
             // Click and mouse-over ranges are independent run properties
             // and may cover the same characters.
@@ -1830,7 +1909,15 @@ impl Context<'_> {
                     .filter(|(_, _, link)| link.over() == over)
                     .collect();
                 if !links.is_empty() {
-                    apply_text_links(&mut paragraphs, &links, self.work_budget, self.model_budget)?;
+                    let applied = apply_text_links(
+                        &mut paragraphs,
+                        &links,
+                        self.work_budget,
+                        self.model_budget,
+                    );
+                    if left_out(applied)?.is_none() {
+                        paragraphs = project(self.work_budget, self.model_budget)?;
+                    }
                 }
             }
         }
@@ -2325,6 +2412,25 @@ mod tests {
         );
     }
 
+    /// What `result` draws, when it left a part out for `reason`.
+    fn without(result: Result<Slide, String>, reason: &str) -> Vec<SlideElement> {
+        let elements = result.unwrap().elements;
+        let sites = crate::rejection::take_best_effort();
+        let noted = sites.iter().any(|(_, site)| site.contains(reason));
+        assert!(noted, "{reason}: {sites:?}");
+        elements
+    }
+
+    fn unfilled(elements: &[SlideElement]) -> bool {
+        matches!(elements, [SlideElement::Shape(shape)] if matches!(shape.fill, Some(Fill::None)))
+    }
+
+    /// The frame that keeps the place of a picture that is not drawn.
+    fn framed(elements: &[SlideElement]) -> bool {
+        unfilled(elements)
+            && matches!(elements, [SlideElement::Shape(shape)] if shape.geometry == "rect")
+    }
+
     /// A text box with one interaction (MS-PPT 2.6.8-10) on its first two
     /// characters, in a shape that carries a checksum-only metroBlob.
     fn interactive_text(
@@ -2508,25 +2614,24 @@ mod tests {
         // whatever the action does.
         for action in [4, 2] {
             for range in [(2, 1), (1, 1)] {
-                let error = interactive_text(0, action, 0, 0, range)
-                    .map(|_| ())
-                    .unwrap_err();
-                assert!(
-                    error.contains("invalid PowerPoint text link range"),
-                    "{error}"
+                assert_eq!(
+                    links(interactive_text(0, action, 0, 0, range).unwrap()),
+                    [[None, None, None]]
                 );
             }
         }
         // [MS-PPT] 2.9.59: a range past the three characters is not valid
-        // for the text, whatever the action does.
+        // for the text, which is drawn without the link.
         for action in [4, 2] {
-            let error = interactive_text(0, action, 0, 0, (0, 4)).unwrap_err();
-            assert!(error.contains("exceeds its text"), "{error}");
+            assert_eq!(
+                links(interactive_text(0, action, 0, 0, (0, 4)).unwrap()),
+                [[None, None, None]]
+            );
         }
-        assert!(interactive_text(0, 4, 0, 0, (0, 3)).is_ok());
         // A range of the other interaction, or an unknown one, is malformed.
         for (instance, range) in [(0, 1), (1, 0), (2, 2)] {
-            assert!(interactive_text(instance, 4, 0, range, (0, 2)).is_err());
+            let slide = interactive_text(instance, 4, 0, range, (0, 2));
+            assert_eq!(without(slide, "PowerPoint text").len(), 1);
         }
     }
 
@@ -3043,10 +3148,12 @@ mod tests {
                 "inconsistent",
             ),
         ] {
-            let error = project(kind, OLE, children, png_blip(), objects).unwrap_err();
-            assert!(error.contains(expected), "{expected}: {error}");
+            // The stored picture does not need the object.
+            let model = project(kind, OLE, children, png_blip(), objects);
+            let elements = without(model, expected);
+            assert!(matches!(&elements[..], [SlideElement::Picture(_)]));
         }
-        // A malformed list only rejects presentations whose OLE shapes need it.
+        // Nor does a malformed list matter to other pictures.
         let malformed = record(15, 0x0409, &record(15, 0x0fcc, &record(1, 0x0fc3, &[0; 8])));
         assert!(project(
             75,
@@ -3056,15 +3163,9 @@ mod tests {
             Some(malformed.clone())
         )
         .is_ok());
-        assert!(project(
-            75,
-            OLE,
-            vec![properties(&[(0x4104, 1)]), ole_ref(7)],
-            png_blip(),
-            Some(malformed)
-        )
-        .unwrap_err()
-        .contains("ExOleObjAtom"));
+        let model = project(75, OLE, picture(), png_blip(), Some(malformed));
+        let elements = without(model, "ExOleObjAtom");
+        assert!(matches!(&elements[..], [SlideElement::Picture(_)]));
         // Hidden OLE shapes stay omitted like every other hidden shape.
         let hidden = properties(&[(0x3bf, 0x0002_0002)]);
         assert!(project(75, OLE, vec![hidden], png_blip(), None)
@@ -3099,9 +3200,8 @@ mod tests {
         assert!(picture.width > 0 && picture.height > 0);
         // Recovery is picture-frame policy, not implicit acceptance of fills.
         let fill = properties(&[(0x180, 3), (0x4186, 1), (0x1bf, 0x0010_0010)]);
-        assert!(project(1, 0x200, vec![fill.clone()], blip.clone(), None)
-            .unwrap_err()
-            .contains("fill BLIP"));
+        let model = project(1, 0x200, vec![fill.clone()], blip.clone(), None);
+        assert!(unfilled(&without(model, "fill BLIP")));
         // A JPEG frame without a decoder (ITU-T T.81 SOF9, arithmetic
         // coding) keeps the picture's place as a frame with its own line.
         use crate::rejection::{take_best_effort, BestEffort};
@@ -3123,32 +3223,30 @@ mod tests {
                 "unsupported OfficeArt JPEG frame encoding"
             )]
         );
-        assert!(project(1, 0x200, vec![fill], jpeg, None)
-            .unwrap_err()
-            .contains("fill BLIP"));
+        let model = project(1, 0x200, vec![fill], jpeg, None);
+        assert!(unfilled(&without(model, "fill BLIP")));
         let mut broken = blip;
         broken[8 + 44..8 + 48].copy_from_slice(&999u32.to_le_bytes());
-        assert!(project(75, 0x200, vec![properties(&[(0x4104, 1)])], broken, None).is_err());
+        let model = project(75, 0x200, vec![properties(&[(0x4104, 1)])], broken, None);
+        assert!(framed(&without(model, "")));
     }
 
     #[test]
-    fn picture_adjustments_and_blip_fills_project_or_reject() {
+    fn picture_adjustments_and_blip_fills_project_or_are_left_out() {
         use crate::rejection::{take_best_effort, BestEffort};
         // MS-ODRAW 2.2.23: a DIB BLIP is not carried by the presentation model.
         let dib = record(0x7a80, 0xf01f, &[0; 40]);
-        assert!(project(
+        let model = project(
             75,
             0x200,
             vec![properties(&[(0x4104, 1)])],
             dib.clone(),
-            None
-        )
-        .unwrap_err()
-        .contains("picture BLIP"));
+            None,
+        );
+        assert!(framed(&without(model, "picture BLIP")));
         let fill = properties(&[(0x180, 3), (0x4186, 1), (0x1bf, 0x0010_0010)]);
-        assert!(project(1, 0x200, vec![fill], dib, None)
-            .unwrap_err()
-            .contains("fill BLIP"));
+        let model = project(1, 0x200, vec![fill], dib, None);
+        assert!(unfilled(&without(model, "fill BLIP")));
         for (values, expected) in [
             (vec![(0x109, 0x8000), (0x13f, 0x0006_0006)], "brightness"),
             (vec![(0x109, 0x8000), (0x13f, 0x0002_0002)], "brightness"),
@@ -3161,9 +3259,12 @@ mod tests {
             (vec![(0x13f, 0x0002_0002)], "black-and-white"),
         ] {
             let values = [vec![(0x4104, 1)], values].concat();
-            let error =
-                project(75, 0x200, vec![properties(&values)], png_blip(), None).unwrap_err();
-            assert!(error.contains(expected), "{expected}: {error}");
+            let model = project(75, 0x200, vec![properties(&values)], png_blip(), None);
+            let elements = without(model, expected);
+            assert!(matches!(
+                &elements[..],
+                [SlideElement::Picture(picture)] if picture.blip_effects.is_empty()
+            ));
         }
         // PowerPoint's reading of the binary: transparent colour, then its
         // "Black and White" pair.
@@ -3233,31 +3334,28 @@ mod tests {
             };
             assert_eq!(picture.blip_effects, expected);
         }
-        // Colour adjustments on a picture fill stay rejected.
+        // Colour adjustments on a picture fill are left out.
         let fill = properties(&[
             (0x180, 3),
             (0x4186, 1),
             (0x1bf, 0x0010_0010),
             (0x13f, 0x0006_0006),
         ]);
-        assert!(project(1, 0x200, vec![fill], png_blip(), None)
-            .unwrap_err()
-            .contains("picture fill color"));
+        let model = project(1, 0x200, vec![fill], png_blip(), None);
+        let elements = without(model, "picture fill color");
+        assert!(matches!(
+            &elements[..],
+            [SlideElement::Shape(shape)] if matches!(shape.fill, Some(Fill::Image { .. }))
+        ));
         // Contradictory primary/tertiary colour-mode bits are ambiguous.
         let tertiary = {
             let mut bytes = properties(&[(0x13f, 0x0004_0000)]);
             bytes[2..4].copy_from_slice(&0xf122u16.to_le_bytes());
             bytes
         };
-        assert!(project(
-            75,
-            0x200,
-            vec![properties(&[(0x4104, 1), (0x13f, 0x0004_0004)]), tertiary],
-            png_blip(),
-            None
-        )
-        .unwrap_err()
-        .contains("ambiguous"));
+        let children = vec![properties(&[(0x4104, 1), (0x13f, 0x0004_0004)]), tertiary];
+        let model = project(75, 0x200, children, png_blip(), None);
+        assert_eq!(without(model, "ambiguous").len(), 1);
         // Default values and unset use bits leave the picture unadjusted.
         for values in [
             vec![
@@ -3288,9 +3386,10 @@ mod tests {
                 png_blip(),
                 None,
             );
-            assert_eq!(result.is_err(), rejected);
+            assert_eq!(result.unwrap().elements.len(), 1);
+            assert_eq!(take_best_effort().len(), usize::from(rejected));
         }
-        // Non-plain pattern and picture fills are not left unfilled.
+        // Pattern and picture fills that are not projected are left out.
         for (values, expected) in [
             (
                 vec![(0x180, 1), (0x4186, 1), (0x1bf, 0x0002_0002)],
@@ -3305,7 +3404,7 @@ mod tests {
         ] {
             let result = project(1, 0x200, vec![properties(&values)], png_blip(), None);
             match expected {
-                Some(expected) => assert!(result.unwrap_err().contains(expected), "{expected}"),
+                Some(expected) => assert!(unfilled(&without(result, expected))),
                 None => assert!(matches!(
                     &result.unwrap().elements[0],
                     SlideElement::Shape(shape) if matches!(shape.fill, Some(Fill::None))
@@ -3338,9 +3437,9 @@ mod tests {
         ] {
             assert!(picture_fill(backing(&values).unwrap()).is_none());
         }
-        assert!(backing(&[(0x1bf, 0x0010_0010)])
-            .unwrap_err()
-            .contains("without a color"));
+        let bare = |elements: &[SlideElement]| matches!(elements, [SlideElement::Picture(picture)] if picture.fill.is_none());
+        let model = backing(&[(0x1bf, 0x0010_0010)]);
+        assert!(bare(&without(model, "without a color")));
         // A frame with another fill kind projects it as a shape would.
         take_best_effort();
         assert!(matches!(
@@ -3355,8 +3454,8 @@ mod tests {
                 "PowerPoint picture frame non-solid fill"
             )]
         );
-        // A frame fill whose placement is not projected rejects like a
-        // shape's, and so does one that names no usable BLIP.
+        // A frame fill whose placement is not projected is left out like a
+        // shape's, and so is one that names no usable BLIP.
         for (values, expected) in [
             (
                 vec![(0x180, 2), (0x4186, 1), (0x1bf, 0x0002_0002)],
@@ -3379,8 +3478,7 @@ mod tests {
             (vec![(0x180, 1), (0x4186, 9)], "index out of range"),
         ] {
             let values = [values, vec![(0x1bf, 0x0010_0010)]].concat();
-            let error = backing(&values).map(|_| ()).unwrap_err();
-            assert!(error.contains(expected), "{expected}: {error}");
+            assert!(bare(&without(backing(&values), expected)));
         }
         // A pattern or texture behind a picture is a rectangle under it:
         // the renderer paints no picture fill behind a picture.
@@ -3418,10 +3516,8 @@ mod tests {
             (0x195, 1),
         ] {
             let values = [(0x180, 2), (0x4186, 1), veto];
-            let error = project(1, 0x200, vec![properties(&values)], png_blip(), None)
-                .map(|_| ())
-                .unwrap_err();
-            assert!(error.contains("texture fill is not projected"), "{error}");
+            let model = project(1, 0x200, vec![properties(&values)], png_blip(), None);
+            assert!(unfilled(&without(model, "texture fill is not projected")));
         }
         // msofillTexture tiles the BLIP at its own size from the top left.
         let texture = [(0x180, 2), (0x4186, 1), (0x1bf, 0x0060_0060)];
@@ -3621,8 +3717,44 @@ mod tests {
         linked.extend_from_slice(&[b'a', 0, b'b', 0]);
         let len = (linked.len() - 8) as u32;
         linked[4..8].copy_from_slice(&len.to_le_bytes());
-        assert!(project(75, 0x200, vec![linked], png_blip(), None)
-            .unwrap_err()
-            .contains("linked PowerPoint picture"));
+        let model = project(75, 0x200, vec![linked], png_blip(), None);
+        assert!(framed(&without(model, "linked PowerPoint picture")));
+        // A crop that covers the picture leaves nothing of it.
+        let cropped = [(0x4104, 1), (0x100, 0x8000), (0x101, 0x8000)];
+        let model = project(75, 0x200, vec![properties(&cropped)], png_blip(), None);
+        assert!(model.unwrap().elements.is_empty());
+        // A gradient that cannot be read leaves the shape and its line.
+        take_best_effort();
+        let shade = record(
+            0x13,
+            0xf00b,
+            &[
+                &0x8197u16.to_le_bytes()[..],
+                &6u32.to_le_bytes(),
+                &[2, 0, 2, 0, 0, 1],
+            ]
+            .concat(),
+        );
+        let line = [(0x1c0, 0xff), (0x1ff, 0x0008_0008)];
+        let gradient = [vec![(0x180, 7), (0x1bf, 0x0010_0010)], line.to_vec()].concat();
+        let model = project(
+            1,
+            0x200,
+            vec![properties(&gradient), shade],
+            png_blip(),
+            None,
+        )
+        .unwrap();
+        assert!(
+            matches!(&model.elements[..], [SlideElement::Shape(shape)] if shape.stroke.is_some())
+        );
+        assert!(!take_best_effort().is_empty());
+        // WordArt has no preset: its box draws nothing.
+        let model = project(136, 0x200, vec![], png_blip(), None);
+        let elements = without(model, "without a readable outline");
+        assert!(matches!(
+            &elements[..],
+            [SlideElement::Shape(shape)] if shape.cust_geom.is_some() && shape.stroke.is_none()
+        ));
     }
 }

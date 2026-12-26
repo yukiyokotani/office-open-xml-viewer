@@ -381,11 +381,7 @@ fn model_run(
     if character.mask & 0x200 != 0 && character.style & 0x200 != 0 {
         match context.deferred_effect {
             Some(deferred) => deferred.set(Some("emboss")),
-            None => {
-                return Err(unsupported(
-                    "PowerPoint text emboss effect is not projected",
-                ))
-            }
+            None => crate::rejection::skipped("PowerPoint text emboss effect is not projected"),
         }
     }
     let color = model_color(character.color, context.scheme, model_budget)?;
@@ -743,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn text_shadow_uses_the_measured_binary_fallback_and_emboss_stays_gated() {
+    fn text_shadow_uses_the_measured_binary_fallback_and_emboss_is_left_out() {
         let mut base = Level::empty(0);
         base.paragraph.margin = Some(0);
         base.paragraph.indent = Some(0);
@@ -774,8 +770,13 @@ mod tests {
                     (0.43137, 38100, 38100, 45.0)
                 );
             } else {
-                let error = paragraphs("X", &effect, context, &mut 100, &mut 100_000).unwrap_err();
-                assert!(error.contains(name), "{error}");
+                crate::rejection::take_best_effort();
+                let projected = paragraphs("X", &effect, context, &mut 100, &mut 100_000).unwrap();
+                assert!(matches!(&projected[0].runs[0], TextRun::Text(run) if run.text == "X"));
+                let [(_, site)] = crate::rejection::take_best_effort()[..] else {
+                    panic!("one effect left out")
+                };
+                assert!(site.contains(name), "{site}");
             }
             // A cleared effect bit and effect-only empty text stay admitted.
             let cleared = [u32s(2), u16s(0), u32s(0), u32s(2), u32s(bit), u16s(0)].concat();
