@@ -3176,6 +3176,7 @@ function convergeFloatingParentTransaction(
     freshAdmissionHeightPt,
   } = frame;
   let transaction: FloatingParentTransactionPass;
+  const candidates: Extract<FloatingParentTransactionPass, { kind: 'candidate' }>[] = [];
   try {
     transaction = convergeExactState<FloatingParentTransactionPass>({
       step: (previous) => {
@@ -3288,7 +3289,7 @@ function convergeFloatingParentTransaction(
           nestedEntries,
           resolvedBounds: resolved.placement.bounds,
         });
-        return Object.freeze({
+        const candidate = Object.freeze({
           kind: 'candidate' as const,
           parentFrame: Object.freeze({
             xPt: parentFrame.xPt,
@@ -3300,6 +3301,8 @@ function convergeFloatingParentTransaction(
           nestedEntries,
           fingerprint,
         });
+        candidates.push(candidate);
+        return candidate;
       },
       stateOf: (value) =>
         value.kind === 'fresh-flow-region' ? 'fresh-flow-region' : value.fingerprint,
@@ -3307,11 +3310,19 @@ function convergeFloatingParentTransaction(
     }).value;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {
+      // A fragment cut for one place is moved to another (away from a table
+      // already there), where more rows fit, which are moved back, and so on.
+      // The cycle settles on its state that ends highest on the page: its rows
+      // are inside the page and the rest continues on the next one.
+      if (error.reason === 'cycle') {
+        const bottomPt = ({ resolved: { placement: { bounds } } }: (typeof candidates)[number]) =>
+          bounds.yPt + bounds.heightPt;
+        return candidates.slice(error.states.indexOf(error.states.at(-1)!))
+          .reduce((best, candidate) => (bottomPt(candidate) < bottomPt(best) ? candidate : best));
+      }
       throw new LayoutInvariantError(
         'NON_CONVERGENCE',
-        error.reason === 'cycle'
-          ? 'Floating table parent/child transaction repeated an exact-state cycle'
-          : 'Floating table parent/child transaction reached the operational pass limit 16',
+        'Floating table parent/child transaction reached the operational pass limit 16',
       );
     }
     throw error;
