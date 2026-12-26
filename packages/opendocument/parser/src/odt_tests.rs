@@ -1375,6 +1375,151 @@ fn custom_shapes_evaluate_their_geometry() {
     );
 }
 
+/// The points of a custom shape's sub-paths, 100 pt wide and 50 pt high,
+/// as shares of its box.
+fn custom_shape_points(geometry: &str) -> Vec<Vec<(f64, f64)>> {
+    let body = format!(
+        r##"<text:p><draw:custom-shape xmlns:drawooo="http://openoffice.org/2010/draw" text:anchor-type="paragraph" svg:width="100pt" svg:height="50pt">{geometry}</draw:custom-shape>x</text:p>"##
+    );
+    let document = read_fixture(Fixture {
+        body: &body,
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    shape_points(shape)
+}
+
+fn only_shape(document: &docx_model::Document) -> &docx_model::ShapeRun {
+    paragraphs(&document.body)[0]
+        .runs
+        .iter()
+        .find_map(|run| match run {
+            DocRun::Shape(shape) => Some(shape.as_ref()),
+            _ => None,
+        })
+        .expect("a shape")
+}
+
+fn shape_points(shape: &docx_model::ShapeRun) -> Vec<Vec<(f64, f64)>> {
+    let round = |v: f64| (v * 1000.0).round() / 1000.0;
+    shape
+        .subpaths
+        .iter()
+        .map(|path| {
+            path.iter()
+                .filter_map(|command| match command {
+                    docx_model::PathCmd::MoveTo { x, y }
+                    | docx_model::PathCmd::LineTo { x, y }
+                    | docx_model::PathCmd::CubicBezTo { x, y, .. } => Some((round(*x), round(*y))),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn an_empty_view_box_leaves_the_path_in_the_shapes_own_size() {
+    // LibreOffice writes `svg:viewBox="0 0 0 0"` for the DrawingML
+    // shapes of a Word document: the path is in the shape's own size, which its equations
+    // call logwidth and logheight.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" draw:type="ooxml-rect" draw:enhanced-path="M 0 0 L ?f3 0 ?f3 ?f2 0 ?f2 Z N"><draw:equation draw:name="f2" draw:formula="logheight"/><draw:equation draw:name="f3" draw:formula="logwidth"/></draw:enhanced-geometry>"##
+        ),
+        [[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]]
+    );
+    // One empty axis only: the other keeps the view box.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 200 0" draw:enhanced-path="M 0 0 L 100 ?f0 N"><draw:equation draw:name="f0" draw:formula="logheight/2"/></draw:enhanced-geometry>"##
+        ),
+        [[(0.0, 0.0), (0.5, 0.5)]]
+    );
+    // Without the attribute the path is in 21600 units.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry draw:enhanced-path="M 0 0 L 10800 21600 N"/>"##
+        ),
+        [[(0.0, 0.0), (0.5, 1.0)]]
+    );
+}
+
+#[test]
+fn sub_view_sizes_give_each_path_its_units() {
+    let two = "M 0 0 L 100 50 N M 0 0 L 100 50 N";
+    // Each path set (up to its N) has its own pair, whatever the view box.
+    for view in ["0 0 0 0", "0 0 21600 21600"] {
+        assert_eq!(
+            custom_shape_points(&format!(
+                r##"<draw:enhanced-geometry svg:viewBox="{view}" draw:type="ooxml-non-primitive" drawooo:sub-view-size="100 50 200 100" draw:enhanced-path="{two}"/>"##
+            )),
+            [[(0.0, 0.0), (1.0, 1.0)], [(0.0, 0.0), (0.5, 0.5)]],
+            "{view}"
+        );
+    }
+    // A path past the pairs is in the view box's units again.
+    assert_eq!(
+        custom_shape_points(&format!(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 400 400" drawooo:sub-view-size="100 50" draw:enhanced-path="{two}"/>"##
+        )),
+        [[(0.0, 0.0), (1.0, 1.0)], [(0.0, 0.0), (0.25, 0.125)]]
+    );
+    // A line has no extent on one axis; the other keeps its scale.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" drawooo:sub-view-size="100 0" draw:enhanced-path="M 0 0 L 100 0 N"/>"##
+        ),
+        [[(0.0, 0.0), (1.0, 0.0)]]
+    );
+    // `width` and its companions are the size of the path being read.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" drawooo:sub-view-size="100 50 200 100" draw:enhanced-path="M 0 0 L ?w ?b N M 0 0 L ?w ?b N"><draw:equation draw:name="w" draw:formula="width"/><draw:equation draw:name="b" draw:formula="bottom/2"/></draw:enhanced-geometry>"##
+        ),
+        [[(0.0, 0.0), (1.0, 0.5)], [(0.0, 0.0), (1.0, 0.5)]]
+    );
+}
+
+#[test]
+fn the_extended_path_replaces_the_one_without_its_arcs() {
+    // LibreOffice writes a path with arc commands twice: the ODF attribute
+    // without the arcs, the whole path in its own namespace.
+    let points = custom_shape_points(
+        r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" draw:type="ooxml-ellipse" draw:enhanced-path="M 0 ?h Z N" drawooo:enhanced-path="M 0 ?h G ?w ?h 180 360 Z N"><draw:equation draw:name="w" draw:formula="logwidth/2"/><draw:equation draw:name="h" draw:formula="logheight/2"/></draw:enhanced-geometry>"##,
+    );
+    assert_eq!(
+        points,
+        [[
+            (0.0, 0.5),
+            (0.0, 0.5),
+            (0.5, 0.0),
+            (1.0, 0.5),
+            (0.5, 1.0),
+            (0.0, 0.5)
+        ]]
+    );
+}
+
+#[test]
+fn flat_freeform_lines_keep_the_scale_of_their_length() {
+    // LibreOffice writes a level polyline or path with `svg:viewBox="0 0
+    // 8000 0"`: no extent on one axis is not a missing view box.
+    for line in [
+        r##"<draw:polyline svg:width="100pt" svg:height="0pt" svg:viewBox="0 0 8000 0" draw:points="0,0 2000,0 8000,0"/>"##,
+        r##"<draw:path svg:width="100pt" svg:height="0pt" svg:viewBox="0 0 8000 0" svg:d="M0 0h2000l6000 0"/>"##,
+    ] {
+        let document = read_fixture(Fixture {
+            body: &format!("<text:p>{line}x</text:p>"),
+            ..Fixture::default()
+        });
+        assert_eq!(
+            shape_points(only_shape(&document)),
+            [[(0.0, 0.0), (0.25, 0.0), (1.0, 0.0)]]
+        );
+    }
+}
+
 #[test]
 fn shape_line_caps_and_joins_use_the_canvas_vocabulary() {
     // The DOCX model's stroke cap is a canvas name; DrawingML's `flat` /

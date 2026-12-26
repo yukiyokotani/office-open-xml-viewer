@@ -1283,7 +1283,12 @@ impl<'a> Reader<'a> {
         let kind = node.attribute((NS_DRAW, "type")).unwrap_or("non-primitive");
         shape.flip_h = node.attribute((NS_DRAW, "mirror-horizontal")) == Some("true");
         shape.flip_v = node.attribute((NS_DRAW, "mirror-vertical")) == Some("true");
-        if let Some(path) = node.attribute((NS_DRAW, "enhanced-path")) {
+        // LibreOffice writes a path with arc commands (`G`) twice: without
+        // the arcs in the ODF attribute, whole in its own namespace.
+        if let Some(path) = node
+            .attribute((NS_DRAWOOO, "enhanced-path"))
+            .or_else(|| node.attribute((NS_DRAW, "enhanced-path")))
+        {
             // `draw:modifiers` (§19.196): the numbers `$n` refers to.
             let mut modifiers: Vec<f64> = Vec::new();
             for value in node
@@ -1309,11 +1314,39 @@ impl<'a> Reader<'a> {
                     equations.insert(name.to_string(), formula.to_string());
                 }
             }
+            // `drawooo:sub-view-size`: a width and height per path set.
+            let mut sizes: Vec<f64> = Vec::new();
+            for value in node
+                .attribute((NS_DRAWOOO, "sub-view-size"))
+                .unwrap_or("")
+                .split_whitespace()
+            {
+                budget::tick(1)?;
+                sizes.extend(value.parse::<f64>().ok());
+            }
+            let log_size = (width * 2540.0 / 72.0, height * 2540.0 / 72.0);
+            // An axis without extent leaves the path in the shape's own size
+            // there: LibreOffice writes `0 0 0 0` for the DrawingML shapes
+            // of a Word document, and its equations name the size `logwidth` and
+            // `logheight`.
+            let mut view_box = view_box(node).unwrap_or((0.0, 0.0, 21600.0, 21600.0));
+            if view_box.2 == 0.0 {
+                view_box.2 = log_size.0;
+            }
+            if view_box.3 == 0.0 {
+                view_box.3 = log_size.1;
+            }
             let geometry = geometry::Geometry {
-                view_box: view_box(node).unwrap_or((0.0, 0.0, 21600.0, 21600.0)),
+                view_box,
+                sub_views: sizes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|s| (s[0], s[1]))
+                    .collect(),
                 equations,
                 modifiers,
-                log_size: (width * 2540.0 / 72.0, height * 2540.0 / 72.0),
+                log_size,
                 has_fill: graphic.get(NS_DRAW, "fill") != Some("none"),
                 has_stroke: graphic.get(NS_DRAW, "stroke") != Some("none"),
             };
@@ -1491,8 +1524,10 @@ fn contour_polygon(
     else {
         return Ok(None);
     };
-    let (Some(view), Some(source)) = (view_box(contour), contour.attribute((NS_DRAW, "points")))
-    else {
+    let (Some(view), Some(source)) = (
+        view_box(contour).filter(|v| v.2 != 0.0 && v.3 != 0.0),
+        contour.attribute((NS_DRAW, "points")),
+    ) else {
         return Ok(None);
     };
     budget::tick(1)?;
@@ -1532,7 +1567,9 @@ fn wrap_mode(kind: AnchorWrapKindWire) -> &'static str {
     }
 }
 
-/// `svg:viewBox` (§19.574).
+/// `svg:viewBox` (§19.574). A width or height may be 0: LibreOffice writes
+/// the extent of a level or upright line so, and `0 0 0 0` for shapes from
+/// Word.
 fn view_box(node: roxmltree::Node<'_, '_>) -> Option<(f64, f64, f64, f64)> {
     let values: Vec<f64> = node
         .attribute((NS_SVG, "viewBox"))?
@@ -1540,8 +1577,7 @@ fn view_box(node: roxmltree::Node<'_, '_>) -> Option<(f64, f64, f64, f64)> {
         .filter(|v| !v.is_empty())
         .filter_map(|v| v.parse().ok())
         .collect();
-    (values.len() == 4 && values[2] != 0.0 && values[3] != 0.0)
-        .then(|| (values[0], values[1], values[2], values[3]))
+    (values.len() == 4).then(|| (values[0], values[1], values[2], values[3]))
 }
 
 /// `draw:transform` (§19.228): the list of transforms composed in order
@@ -1750,7 +1786,8 @@ fn gradient(node: roxmltree::Node<'_, '_>) -> ShapeFill {
 /// radii scaled up, §F.6.2 zero radii a line), drawn as cubic Béziers of at
 /// most a quarter turn.
 fn svg_path(d: &str, view: (f64, f64, f64, f64)) -> Result<Vec<Vec<PathCmd>>, String> {
-    let norm = |(x, y): (f64, f64)| ((x - view.0) / view.2, (y - view.1) / view.3);
+    let share = |v: f64, size: f64| if size != 0.0 { v / size } else { 0.0 };
+    let norm = |(x, y): (f64, f64)| (share(x - view.0, view.2), share(y - view.1, view.3));
     let mut reader = SvgData {
         text: d.as_bytes(),
         at: 0,
