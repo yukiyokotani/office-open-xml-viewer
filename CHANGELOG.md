@@ -12,7 +12,8 @@ section, add the PRs of `git log --first-parent <that merge>..main`. The times
 and memory under Performance were measured at d928c2f3e (#3004) against v0.91.2,
 the time of 400 equations at 8eae2727a, whose equation code is that of #3076.
 The sizes under "Download size" must be checked again at the final commit.
-Entries written before the merge, from the PR texts: #3054 and #3058 to #3075.
+Entries written before the merge, from the PR texts: #3054, #3058 to #3075 and
+#3077 to #3082.
 Each of these PRs has bullets of its own, with no other number in them. If one
 drops out, delete the bullets with its number, and its paragraph in the
 announcement. If #3067 drops out, also put back at the end of "Word equations":
@@ -448,6 +449,10 @@ change; read the next section before upgrading.
   opens an extra page or fails on a full page (#2564, #2566, #2572, #2683,
   #2885). A next-column section with another column count starts on the next
   page instead of dropping the rest of the document (#2620, #2641).
+- **Sections that end with a floating drawing:** below compatibility mode 15, a
+  paragraph that ends a section and holds only floating drawings takes no line
+  before a continuous section. The next section starts in its place, as in
+  Word, so a document can have fewer pages (#3081).
 - **Tables across pages:** rows, header rows, merged cells and nested tables
   are split, moved, kept whole or cut according to the compatibility mode, and
   no longer fail to lay out (#2500, #2504, #2605, #2608, #2614, #2615, #2640,
@@ -554,6 +559,13 @@ change; read the next section before upgrading.
   own indents (#3021). A frame without a vertical anchor is placed from the top
   margin, and before compatibility mode 15 a frame without a vertical offset
   stands at its paragraph (#3024).
+- **Page numbers and headings in fields:** PAGEREF fields, as in tables of
+  contents, show the page on which the library places the bookmark, and
+  STYLEREF fields in headers and footers show the heading that applies to each
+  page. Both used to show the text stored in the file. That text stays where
+  the result cannot be computed, as for an unknown bookmark, for a bookmark in
+  a paragraph that continues on the next page and for STYLEREF in the body, and
+  in Markdown and DOC files (#3082).
 - **Style separators:** a heading and the text behind its style separator stand
   on one line, as in Word. They used to be two paragraphs (#3020, #3021).
 - **Paragraph ids:** `paragraphId` is present again for documents saved by
@@ -660,6 +672,9 @@ change; read the next section before upgrading.
   of at the top (#3075).
 - **PowerPoint slide backgrounds:** a background picture in SVG is drawn sharp
   also when the file states a small size for it (#3073).
+- **SmartArt text:** a line of SmartArt text has the natural height of its font,
+  as in PowerPoint, and no longer 1.2 times the font size. Text of several
+  lines used to drift upward (#3080).
 - **PowerPoint fills, pictures and links:** tiled picture fills repeat instead
   of being stretched. Gradients of two opaque colours blend as in PowerPoint,
   and strongly saturated theme colours, such as those of the Office 2007 theme,
@@ -755,6 +770,12 @@ change; read the next section before upgrading.
   missing, and no longer with a string (#3064).
 - **Memory of `PptxScrollViewer`:** a closed viewer releases its slides and
   their canvases. The loading animation used to keep them in memory (#3073).
+- **Safari and Firefox:** in Safari and other WebKit browsers, shadows, glows
+  and soft edges are blurred; they were painted sharp. A reflection stays sharp
+  there. Strikes in Word documents were a thick bar down to the baseline in
+  WebKit and are thin lines now. In Firefox, empty paragraphs on a document
+  grid keep their height with web fonts that are loaded in parts, so page
+  counts can change (#3079).
 
 ### Fixed: charts
 
@@ -797,12 +818,18 @@ change; read the next section before upgrading.
 - **Pies, doughnuts and radar charts:** circles, rings, pie-of-pie and
   bar-of-pie plots and radar rings take Office's sizes, and radar charts with
   one or two categories are drawn (#2722, #2798, #2815, #2878).
+- **Bubble sizes:** the largest bubble of a chart follows the size of the chart
+  without its title and legend, as in Office, and no longer that of the plot
+  area. Most bubbles get larger, above all beside long axis labels (#3077).
 - **Chart extensions (`@silurus/ooxml/chart-ex`):** the boxes of a box plot
   take Office's width, and boxes without categories share one category labelled
   1. Sunburst rings start with the largest part and have Office's size and
   hole, and treemap banners have room for their text. Waterfall and funnel
   points without a category are numbered (#3012). The category labels of a
   funnel keep their own font (#3008).
+- **Waterfall labels:** data labels outside the bars of a waterfall chart stand
+  closer to their bars, at the text inset that the file gives, as in Excel
+  (#3078).
 - **Text boxes in charts:** italic text is drawn in italics, and lines wrap as
   in shapes (#3012).
 - **Lines, ticks and error bars:** gradient and pattern lines are drawn on axes

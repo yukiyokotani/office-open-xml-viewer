@@ -120,6 +120,7 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
           'Spaces do not make a line higher than its text or its inline pictures, superscript and subscript count with the full size of their run, and one character that a font lacks does not change the height of the other lines.',
           'The last line of a page or column stays when only its extra spacing does not fit, also above a tall footer, on a document grid and in vertical sections. A paragraph kept with the next is divided between two pages where Word divides it. In documents without a default paragraph style, which some programs generate, a single line can stand alone at a page end, as in Word. Columns on pages with footnotes are balanced by their own text.',
           'A document with a "next column" section followed by a continuous section on the same page now opens.',
+          'Page numbers in tables of contents and other PAGEREF fields, and headings that headers and footers show with STYLEREF fields, follow the pages of the library instead of the text stored in the file.',
           'Outline, shadow, emboss and imprint effects, horizontal rules and clearing breaks are rendered. Tracked insertions and deletions take the colour of their author.',
         ],
       },
