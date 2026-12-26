@@ -256,9 +256,28 @@ function digitExtent(ctx: CanvasRenderingContext2D, sizePx: number): { ascent: n
   return ascent > 0 && descent >= 0 ? { ascent, descent } : { ascent: sizePx, descent: 0 };
 }
 
-/** Upright digits, two at a time from the start of `text`, and what is between. */
+/**
+ * Upright digits, two at a time from the start of `text`, and what is between.
+ * A digit that carries a mark (a keycap emoji, say) is no digit here.
+ */
 function digitPieces(text: string): string[] {
-  return text.match(/[0-9]{1,2}|[^0-9]+/g) ?? [text];
+  return text.match(/(?:[0-9](?!\p{M})){1,2}|(?:[^0-9]|[0-9](?=\p{M}))+/gu) ?? [text];
+}
+const isDigitPiece = (text: string): boolean => /^[0-9]{1,2}$/.test(text);
+
+/** The styles of the runs whose first digit follows a digit of the run before:
+ * a pair never spans two runs, so such a run opens its own segment. */
+function digitSeams(input: readonly DrawingMlInputRun<LayoutSegment>[]): Set<LayoutSegment> {
+  const seams = new Set<LayoutSegment>();
+  let afterDigit = false;
+  for (const run of input) {
+    if (run.type !== 'text') afterDigit = false;
+    else if (run.text) {
+      if (afterDigit && /^[0-9]/.test(run.text)) seams.add(run.style);
+      afterDigit = /[0-9]$/.test(run.text);
+    }
+  }
+  return seams;
 }
 
 /**
@@ -755,8 +774,9 @@ export function layoutParagraph(
   firstLineIndentPx: number = 0,
   keepTerminalSpaces: boolean = false,
   // Vertical (`eaVert`, `mongolianVert`) table text: ASCII digits stand
-  // upright, two side by side in one position of the line, each as long as
-  // the font's line is high. Letters and punctuation stay sideways, and a
+  // upright, two side by side in one position of the line, as long as the
+  // font's line is high. Pairs start with the digits of a run, and no rule
+  // breaks a line inside one. Letters and punctuation stay sideways, and a
   // shape's vertical text lays its digits on their side too (PowerPoint's
   // PDFs of both).
   uprightDigits: boolean = false,
@@ -784,6 +804,7 @@ export function layoutParagraph(
   // The application whose table rows follow their own rule spaces only between
   // the characters of one run.
   const withinRun = rc.tableRowHeightRule === 'fixedUnlessSlack';
+  const seams = uprightDigits ? digitSeams(input) : undefined;
   const broken = breakDrawingMlText(input, {
     maxWidth: maxWidthPx,
     firstLineIndent: firstLineIndentPx,
@@ -794,10 +815,11 @@ export function layoutParagraph(
       if (!uprightDigits || !/[0-9]/.test(text)) return measureDrawingMlAdvance(ctx, text, spacing) + trailing;
       const { ascent, descent } = digitExtent(ctx, style.sizePx);
       const pieces = digitPieces(text);
-      return pieces.reduce((sum, piece) => sum + (/[0-9]/.test(piece)
+      return pieces.reduce((sum, piece) => sum + (isDigitPiece(piece)
         ? ascent + descent : measureDrawingMlAdvance(ctx, piece, spacing)), (pieces.length - 1) * spacing) + trailing;
     },
-    sameStyle,
+    sameStyle: seams?.size ? (a, b) => sameStyle(a, b) && (a === b || !seams.has(b)) : sameStyle,
+    ...(uprightDigits ? { joinClusters: (left, right) => /^[0-9]{2}$/.test(left + right) } : {}),
     boundaryAdvance: (left, right) => !withinRun ? Math.max(0, left.letterSpacingPx ?? 0)
       : left.sourceRunId === right.sourceRunId ? right.letterSpacingPx ?? 0 : 0,
     tabStops: paragraphTabStops(para, scale, rc),
@@ -879,7 +901,7 @@ export function layoutParagraph(
       return digitPieces(segment.text).map((text, piece) => ({
         ...segment, text,
         ...(piece > 0 ? { leadingLetterSpacingPx: segment.letterSpacingPx } : {}),
-        ...(/[0-9]/.test(text) ? { uprightDigits: extent } : {}),
+        ...(isDigitPiece(text) ? { uprightDigits: extent } : {}),
       }));
     })),
     ];
