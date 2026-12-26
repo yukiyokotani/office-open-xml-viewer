@@ -3496,3 +3496,51 @@ fn a_mirror_reverses_the_turn_of_a_custom_shape() {
         assert!((turned - degrees).abs() < 0.01, "{mirror}: {turned}");
     }
 }
+
+#[test]
+fn the_sub_paths_of_a_set_are_filled_together() {
+    let square = "M 0 0 L 10 0 10 10 0 10 Z M 2 2 L 8 2 8 8 2 8 Z N";
+    let shape = custom_shape(
+        "",
+        &format!(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 10 10" draw:enhanced-path="{square} H M 0 0 L 9 9 N I M 0 0 L 9 9 N J M 0 0 L 9 9 N K M 0 0 L 9 9 N H F M 0 0 L 9 9 N"/>"##
+        ),
+    );
+    let paints: Vec<_> = shape
+        .subpath_paint
+        .iter()
+        .map(|paint| (paint.fill_rule.as_deref(), paint.fill.as_deref()))
+        .collect();
+    let set = Some("evenodd");
+    assert_eq!(shape.subpaths.len(), 6);
+    assert_eq!(
+        paints,
+        [
+            (set, None),
+            (set, Some("darken")),
+            (set, Some("darkenLess")),
+            (set, Some("lighten")),
+            (set, Some("lightenLess")),
+            (set, Some("none")),
+        ]
+    );
+    // So are those of a free path.
+    let document = read_fixture(Fixture {
+        body: r##"<text:p><draw:path svg:width="10pt" svg:height="10pt" svg:viewBox="0 0 10 10" svg:d="M0 0H10V10H0ZM2 2H8V8H2Z"/>x</text:p>"##,
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    assert_eq!(shape.subpaths.len(), 1);
+    assert_eq!(shape.subpath_paint[0].fill_rule.as_deref(), set);
+}
+
+#[test]
+fn ellipse_segments_run_clockwise() {
+    // From 3 o'clock over 6 o'clock to 9 o'clock.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 100 100" draw:enhanced-path="U 50 50 50 50 0 180 N"/>"##
+        ),
+        [[(1.0, 0.5), (0.5, 1.0), (0.0, 0.5)]]
+    );
+}

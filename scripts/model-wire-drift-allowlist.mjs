@@ -386,6 +386,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     ...COMMON,
     'ShapeTextRun<type=math>.__continues: missing-in-ts': 'internal channel',
     'ShapeTextRun<type=math>.__jc: missing-in-ts': 'internal channel',
+    'PathInfo.__evenOdd: missing-in-ts': 'internal ODF fill rule',
     'NumFmt.__sectionLocales: missing-in-ts': 'internal ODF separator metadata',
     'Worksheet.__defaultFontScheme: missing-in-ts': 'internal channel',
     // showValue="0"; read by conditional-format.ts through its own type.

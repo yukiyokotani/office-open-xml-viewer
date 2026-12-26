@@ -989,6 +989,7 @@ fn polygon_geometry(
             h: vh.max(1.0),
             fill: None,
             stroke: true,
+            even_odd: true,
             commands,
         }],
     }))
@@ -1054,6 +1055,7 @@ fn ellipse_part(node: roxmltree::Node<'_, '_>) -> Option<xlsx_model::PathInfo> {
         h,
         fill: (kind == "arc").then(|| "none".to_string()),
         stroke: true,
+        even_odd: true,
         commands,
     })
 }
@@ -1145,6 +1147,7 @@ fn caption_line(
         h: height,
         fill: Some("none".to_string()),
         stroke: true,
+        even_odd: true,
         commands: points
             .iter()
             .enumerate()

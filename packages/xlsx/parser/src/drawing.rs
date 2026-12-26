@@ -885,6 +885,7 @@ fn parse_custom_paths(
                 h: path.height,
                 fill: path.fill,
                 stroke: path.stroke,
+                even_odd: false,
                 commands,
             }
         })

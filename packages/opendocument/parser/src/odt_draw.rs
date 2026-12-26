@@ -1339,6 +1339,7 @@ impl<'a> Reader<'a> {
                 }
                 if name == "polygon" && !path.is_empty() {
                     path.push(PathCmd::Close);
+                    shape.subpath_paint = vec![geometry::alternate_fill()];
                 }
                 if !path.is_empty() {
                     shape.subpaths = vec![path];
@@ -1347,7 +1348,11 @@ impl<'a> Reader<'a> {
             "path" => {
                 let view = view_box(node).unwrap_or((0.0, 0.0, width.max(1.0), height.max(1.0)));
                 if let Some(d) = node.attribute((NS_SVG, "d")) {
-                    shape.subpaths = svg_path(d, view)?;
+                    let path = svg_path(d, view)?.concat();
+                    if !path.is_empty() {
+                        shape.subpaths = vec![path];
+                        shape.subpath_paint = vec![geometry::alternate_fill()];
+                    }
                 }
             }
             "custom-shape" => {
@@ -1520,9 +1525,7 @@ impl<'a> Reader<'a> {
             let path = geometry::evaluate(path, &geometry)?;
             if !path.subpaths.is_empty() {
                 shape.subpaths = path.subpaths;
-                if path.paint.iter().any(|p| p.fill.is_some() || !p.stroke) {
-                    shape.subpath_paint = path.paint;
-                }
+                shape.subpath_paint = path.paint;
                 return Ok(margins);
             }
         }
