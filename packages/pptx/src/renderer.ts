@@ -982,9 +982,8 @@ function paintResolvedPicture(
       ow: number,
       oh: number,
     ): void => {
-      // a:ln picture border (ECMA-376 §20.1.2.2.24). Centre-aligned stroke,
-      // the Canvas default — PowerPoint draws the picture frame straddling
-      // the silhouette edge.
+      // The border (ECMA-376 §20.1.2.2.24) of a picture with a bevel or a
+      // camera, or of a p:sp filled with a picture, is centred on its edge.
       if (el.stroke) {
         if (usesPathShade(el.stroke?.fill)) target = trackPaintPath(target);
         target.save();
@@ -993,6 +992,59 @@ function paintResolvedPicture(
         target.stroke();
         target.restore();
       }
+    };
+    // The border of a flat picture lies wholly outside the silhouette, for
+    // every preset geometry, rotated or not. That of a p:sp filled with a
+    // picture is centred; the parser marks it with `ctr`. It is painted
+    // before the bitmap and reaches one device pixel under it, so that no
+    // background shows between the two antialiased edges.
+    const outsideBorder = !el.scene3d && !el.sp3d && el.stroke?.alignment !== 'ctr';
+    const strokeOutsideBorder = (
+      target: CanvasRenderingContext2D,
+      ox: number,
+      oy: number,
+      ow: number,
+      oh: number,
+    ): void => {
+      if (!el.stroke) return;
+      if (usesPathShade(el.stroke.fill)) target = trackPaintPath(target);
+      const half = (el.stroke.width * scale) / 2;
+      const seam = 1 / ctxDevScale;
+      target.save();
+      const isRect = !el.custGeom?.length && (!el.prstGeom || el.prstGeom === 'rect');
+      if (isRect) {
+        target.beginPath();
+        target.rect(ox - half, oy - half, ow + 2 * half, oh + 2 * half);
+      } else {
+        tracePictureSilhouette(target, ox, oy, ow, oh);
+      }
+      applyStroke(target, el.stroke, scale,
+        { x: ox - half, y: oy - half, w: ow + 2 * half, h: oh + 2 * half }, el.rotation);
+      const width = target.lineWidth;
+      if (isRect) {
+        const d = (width - seam) / 2;
+        target.beginPath();
+        target.rect(ox - d, oy - d, ow + 2 * d, oh + 2 * d);
+        target.lineWidth = width + seam;
+        target.stroke();
+      } else {
+        // The outer half of a stroke of twice the width, and the seam.
+        for (const inside of [false, true]) {
+          target.save();
+          target.beginPath();
+          if (!inside) {
+            const pad = width * 2 + Math.max(ow, oh);
+            target.rect(ox - pad, oy - pad, ow + 2 * pad, oh + 2 * pad);
+          }
+          tracePictureSilhouetteSubpath(target, ox, oy, ow, oh);
+          target.clip('evenodd');
+          tracePictureSilhouette(target, ox, oy, ow, oh);
+          target.lineWidth = 2 * (inside ? seam : width);
+          target.stroke();
+          target.restore();
+        }
+      }
+      target.restore();
     };
     const strokeContourEdge = (
       target: CanvasRenderingContext2D,
@@ -1077,8 +1129,7 @@ function paintResolvedPicture(
 
     // Paint the full picture body (bitmap + edges) at a local rect. Used by the
     // effect aux re-paints (reflection / soft edge) and the headless flat path,
-    // which don't apply bevel. Border (a:ln) and the flat sp3d contour edge are
-    // stroked AFTER the bitmap so they sit on top of / around the image.
+    // which don't apply bevel.
     const paintImageAt = (
       target: CanvasRenderingContext2D,
       ox: number,
@@ -1086,8 +1137,9 @@ function paintResolvedPicture(
       ow: number,
       oh: number,
     ): void => {
+      if (outsideBorder) strokeOutsideBorder(target, ox, oy, ow, oh);
       paintBitmapBodyAt(target, ox, oy, ow, oh);
-      strokeLnBorder(target, ox, oy, ow, oh);
+      if (!outsideBorder) strokeLnBorder(target, ox, oy, ow, oh);
       strokeContourEdge(target, ox, oy, ow, oh);
     };
 
@@ -1201,7 +1253,7 @@ function paintResolvedPicture(
       liveTransform.a * liveTransform.d - liveTransform.b * liveTransform.c,
     );
     const devScale = det > 0 ? Math.sqrt(det) : 1;
-    const paintedPad = strokeHalfCss + contourCss;
+    const paintedPad = strokeHalfCss * (outsideBorder ? 2 : 1) + contourCss;
     const clipGeometryBounds = el.custGeom && el.custGeom.length > 0
       ? getCustomGeometryBounds(el.custGeom, x, y, w, h)
       : el.prstGeom && hasPreset(el.prstGeom.toLowerCase())
