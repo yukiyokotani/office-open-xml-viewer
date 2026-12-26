@@ -469,6 +469,18 @@ export const WORD_VERTICAL_RL_FINAL_LINE_BASELINE_ADMISSION = defineCompatibilit
   description: 'In a vertical-rl section, Word admits the final visible text column when its transformed baseline and retained visible ink remain inside the block-end edge even if the complete logical line box crosses that edge. The complete retained advance remains authoritative after admission. Windows Word 16.0.20625 does not admit such columns of upright vertical text (vert2 position controls: final 10.5pt Meiryo and 14pt MS Mincho exact-24pt columns whose line boxes crossed the edge by 1.7 and 2.2pt while their axes and glyph ink stayed inside moved to the next page), and the library follows Windows: lines of vertical runs, whose boxes are centred (WORD_VERTICAL_LINE_CENTRED_BOX), keep the whole line box as their extent.',
 });
 
+export const WORD_DROP_CAP_ANCHOR = defineCompatibilityRule({
+  id: 'word-drop-cap-anchor',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'margin-caps',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.18.20 places a drop cap of w:dropCap="margin" outside the text margin and one of w:dropCap="drop" inside it; §17.3.1.11 does not say what w:hAnchor does to either. Word goes by the anchor alone. w:hAnchor="page", which Word writes for a cap in the margin, ends the frame w:hSpace before the left text margin of the page, also for w:dropCap="drop" and for a paragraph in the second column. w:hAnchor="text" or "margin" starts the frame at the text, also for w:dropCap="margin". Evidence: with a left margin of 70.8pt a cap 32.6pt wide starts at 38.2, 31.0 and 16.6pt for a w:hSpace of 0, 7.2 and 21.6pt, and at 70.8pt, or 340.8pt in the second column, for the other anchors; a frame of w:w 60pt starts at 10.8pt. A cap wider than the margin starts at the page edge, and the text after it. Indents of the text and right-to-left paragraphs or sections change nothing. Modes 11, 12, 14 and 15 and no mode are alike.',
+});
+
 export const WORD_LOWERED_DROP_CAP_BOX = defineCompatibilityRule({
   id: 'word-lowered-drop-cap-box',
   evidence: {
