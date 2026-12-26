@@ -927,8 +927,23 @@ export const WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION = defineCompatibilityRule({
     version: '16.0.20430',
     platform: 'Windows',
   },
-  description: 'Word 16.0 build 20430 on Windows, compatibility mode 14, allocates a single-spaced inline-picture line to ceil(natural height / line pitch) whole cells and centers the object in the extra space. ECMA-376 §20.4.2.8 makes inline objects affect line height like glyphs; §17.6.5 and §17.3.1.32 define grid participation but not this tall-object rounding. Library policy reuses the existing grid allocation and centered baseline when inline pictures, charts or shapes supply the natural ascent and the font design height does not exceed that natural box, with automatic or omitted spacing. Smaller objects retain the taller text line\'s grid policy. Windows Word 16.0.20625 controls (18pt lines grid, modes 14 and 15 alike, a 20pt picture raised or lowered by 0, 3, 6 or 12pt, alone with 10pt text or before a tab) give 36pt in all 70 cases of automatic 1.0 and 1.15 and of atLeast 10 and 30pt: a raised picture counts with its raise, and an atLeast minimum is a floor of the cells. Not measured: larger multiples, and a minimum above the cells, which is taken as authored, as for text. Other inline payloads reuse that allocation without claiming separately measured Office parity. Off-grid and snap-disabled lines and an atLeast minimum of zero retain their existing paths, and exact lines follow WORD_INLINE_OBJECT_EXACT_LINE; floating-anchor reference origins are independent. Evidence: issue #1674 / PR #1796 (a 221.2pt picture takes 240pt of grid).',
+  description: 'Word 16.0 build 20430 on Windows, compatibility mode 14, allocates a single-spaced inline-picture line to ceil(natural height / line pitch) whole cells and centers the object in the extra space. ECMA-376 §20.4.2.8 makes inline objects affect line height like glyphs; §17.6.5 and §17.3.1.32 define grid participation but not this tall-object rounding. Library policy reuses the existing grid allocation and centered baseline when inline pictures, charts or shapes supply the natural ascent and the font design height does not exceed that natural box, with automatic or omitted spacing. Smaller objects retain the taller text line\'s grid policy. Windows Word 16.0.20625 controls (18pt lines grid, modes 14 and 15 alike, a 20pt picture raised or lowered by 0, 3, 6 or 12pt, alone with 10pt text or before a tab) give 36pt in all 70 cases of automatic 1.0 and 1.15 and of atLeast 10 and 30pt: a raised picture counts with its raise, and an atLeast minimum is a floor of the cells. These two statements hold for horizontal lines, and that on atLeast for lines without East Asian text or a picture bullet: the controls have no other lines. In vertical text a raised picture and an atLeast line keep the earlier path (a line no picture owns, the larger of minimum and natural height); a plain 60pt wide picture at single spacing takes four cells of 18pt there too (Windows Word, mode 15). Not measured: larger multiples, and a minimum above the cells, which is taken as authored, as for text. Other inline payloads reuse that allocation without claiming separately measured Office parity. Off-grid and snap-disabled lines and an atLeast minimum of zero retain their existing paths, and exact lines follow WORD_INLINE_OBJECT_EXACT_LINE; floating-anchor reference origins are independent. Evidence: issue #1674 / PR #1796 (a 221.2pt picture takes 240pt of grid).',
 });
+
+/** WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION: whether a line of an active line
+ * grid whose height an inline object gives may take whole cells, whether the
+ * raise of the object counts, and whether the spacing is a minimum of the
+ * cells. Null keeps the line on its existing path. */
+export function wordInlineObjectGridLineAdmission(
+  line: Readonly<{ eastAsian?: boolean }>,
+  lineSpacing: Readonly<{ rule: string; value: number }> | null | undefined,
+  horizontal: boolean,
+): Readonly<{ countsRaise: boolean; minimum: boolean }> | null {
+  void WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION;
+  if (lineSpacing == null || lineSpacing.rule === 'auto') return { countsRaise: horizontal, minimum: false };
+  return horizontal && lineSpacing.rule === 'atLeast' && lineSpacing.value > 0 && !line.eastAsian
+    ? { countsRaise: true, minimum: true } : null;
+}
 
 export const WORD_GRID_SPECIFIED_LINE_CELLS = defineCompatibilityRule({
   id: 'word-grid-specified-line-cells',

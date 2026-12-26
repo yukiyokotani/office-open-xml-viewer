@@ -44,16 +44,17 @@ describe('the last grid line of a page', () => {
 });
 
 describe('the grid cells of a picture line', () => {
-  /** The advance of a line of a 20pt picture, in half-points of raise. */
-  async function advance(position: number, spacing: string): Promise<number> {
-    const line = `<w:p><w:pPr>${spacing}</w:pPr><w:r><w:rPr><w:position w:val="${position}"/></w:rPr>${inline(20)}</w:r></w:p>`;
+  /** The advance of a picture line; `position` is the raise in half-points. */
+  async function advance(position: number, spacing: string, heightPt = 20, text = '', vertical = false): Promise<number> {
+    const line = `<w:p><w:pPr>${spacing}</w:pPr><w:r><w:rPr><w:position w:val="${position}"/></w:rPr>${inline(heightPt)}</w:r>${text}</w:p>`;
     const { pictures } = await paintedDocument(line + line, {
-      section: '<w:docGrid w:type="lines" w:linePitch="360"/>',
+      section: (vertical ? '<w:textDirection w:val="tbRl"/>' : '') + '<w:docGrid w:type="lines" w:linePitch="360"/>',
       parts: { 'word/media/p.png': 'x' },
       relationships: '<Relationship Id="rIdP" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/p.png"/>',
       contentTypes: '<Default Extension="png" ContentType="image/png"/>',
     });
-    return pictures[1]!.box.top - pictures[0]!.box.top;
+    const [first, second] = pictures.map(({ box }) => box);
+    return vertical ? first!.left - second!.left : second!.top - first!.top;
   }
   const spacing = (line: number, rule: string) => `<w:spacing w:line="${line}" w:lineRule="${rule}"/>`;
 
@@ -65,5 +66,15 @@ describe('the grid cells of a picture line', () => {
 
   it('keeps a larger minimum as authored', async () => {
     expect(await advance(0, spacing(800, 'atLeast'))).toBeCloseTo(40, 6);
+  });
+
+  it('keeps the lines that were not measured as they were', async () => {
+    const vertical = (position: number, each: string) => advance(position, each, 20, '', true);
+    // A picture at single spacing takes whole cells in vertical text too.
+    expect(await vertical(0, '')).toBeCloseTo(36, 6);
+    expect(await vertical(24, '')).toBeCloseTo(32, 6);
+    expect(await vertical(0, spacing(200, 'atLeast'))).toBeCloseTo(20, 6);
+    // East Asian text beside the picture, under a minimum.
+    expect(await advance(0, spacing(200, 'atLeast'), 36, '<w:r><w:t>文字</w:t></w:r>')).toBeCloseTo(38, 1);
   });
 });
