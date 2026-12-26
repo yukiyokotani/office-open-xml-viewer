@@ -635,6 +635,8 @@ retained_struct!(ShapeText {
     auto_fit,
     font_scale,
     ln_spc_reduction,
+    vert_overflow,
+    horz_overflow,
     l_ins,
     t_ins,
     r_ins,

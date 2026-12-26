@@ -2274,6 +2274,8 @@ export interface ShapeText {
     autoFit?: string;
     fontScale?: number | null;
     lnSpcReduction?: number | null;
+    vertOverflow?: 'overflow' | 'ellipsis' | 'clip';
+    horzOverflow?: 'overflow' | 'clip';
     lIns: number;
     tIns: number;
     rIns: number;

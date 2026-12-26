@@ -1178,6 +1178,15 @@ pub struct ShapeText {
     /// (e.g. 0.20 for `lnSpcReduction="20000"`). `None` when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ln_spc_reduction: Option<f64>,
+    /// `<a:bodyPr@vertOverflow>` (ECMA-376 §20.1.10.84): `overflow` (the
+    /// default), `ellipsis` or `clip`. `None` when the source format has no
+    /// such setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vert_overflow: Option<String>,
+    /// `<a:bodyPr@horzOverflow>` (§20.1.10.69): `overflow` (the default) or
+    /// `clip`. `None` when the source format has no such setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub horz_overflow: Option<String>,
     /// `<a:bodyPr@lIns>` — left text inset in EMU (ECMA-376 §21.1.2.1.1
     /// `CT_TextBodyProperties`). Emitted even at the default so the renderer uses
     /// the spec inset (91440 EMU = 7.2 pt) instead of an empirical constant.

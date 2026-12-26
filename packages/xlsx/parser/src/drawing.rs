@@ -1055,6 +1055,18 @@ pub(crate) fn parse_tx_body(
     };
     let anchor_ctr = body_bool("anchorCtr");
     let spc_first_last_para = body_bool("spcFirstLastPara");
+    // ST_TextVertOverflowType (§20.1.10.84) and ST_TextHorzOverflowType
+    // (§20.1.10.69) are xsd:tokens; both attributes default to `overflow`.
+    let overflow = |name, values: &[&str]| {
+        let value = body_pr.and_then(|bp| bp.attribute(name));
+        let token = value.map(|v| v.trim_matches([' ', '\t', '\n', '\r']));
+        Some(match token {
+            Some(v) if values.contains(&v) => v.to_owned(),
+            _ => "overflow".to_owned(),
+        })
+    };
+    let vert_overflow = overflow("vertOverflow", &["ellipsis", "clip"]);
+    let horz_overflow = overflow("horzOverflow", &["clip"]);
     let vert = body.vert;
     let anchor = body.anchor;
     let wrap = body.wrap;
@@ -1282,6 +1294,8 @@ pub(crate) fn parse_tx_body(
             auto_fit,
             font_scale,
             ln_spc_reduction,
+            vert_overflow,
+            horz_overflow,
             l_ins,
             t_ins,
             r_ins,
@@ -3235,6 +3249,29 @@ mod math_tests {
         assert!(
             v.get("fontFaceCs").is_none(),
             "fontFaceCs omitted when absent"
+        );
+    }
+
+    #[test]
+    fn body_overflow_is_stated_with_its_default() {
+        let read = |attrs: &str| {
+            let xml = format!(
+                r#"<xdr:txBody {NS}><a:bodyPr {attrs}/><a:p><a:r><a:t>x</a:t></a:r></a:p></xdr:txBody>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let text = parse_tx_body(&doc.root_element(), &[]).unwrap();
+            (text.vert_overflow.unwrap(), text.horz_overflow.unwrap())
+        };
+        let pair = |v: &str, h: &str| (v.to_owned(), h.to_owned());
+        assert_eq!(read(""), pair("overflow", "overflow"));
+        assert_eq!(
+            read(r#"vertOverflow=" clip " horzOverflow="clip""#),
+            pair("clip", "clip")
+        );
+        // ST_TextHorzOverflowType has no `ellipsis`.
+        assert_eq!(
+            read(r#"vertOverflow="ellipsis" horzOverflow="ellipsis""#),
+            pair("ellipsis", "overflow")
         );
     }
 

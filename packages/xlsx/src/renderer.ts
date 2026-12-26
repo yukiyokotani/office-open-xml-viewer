@@ -3721,12 +3721,12 @@ function drawShape(
   }
   // Shape text body (ECMA-376 §20.5.2.34 `<xdr:txBody>`). Drawn after
   // fill/stroke so it sits on top of the shape's background.
-  // A box whose insets leave no room (squashed by hidden rows or columns, or by
-  // hand) shows no text. Excel writes `vertOverflow="clip" horzOverflow="clip"`
-  // (§20.1.10.84, §20.1.10.69) on the shapes it makes; the model does not carry
-  // them, and spilling the text would cover the cells around the box.
-  const room = shape.text ? drawingMlTextRect(sw, sh, shape.text, cs / EMU_PER_PX) : null;
-  if (!hitStroke && shape.text && room && room.width > 0 && room.height > 0) {
+  // Insets that leave no room set the text at their midpoint
+  // (drawingMlTextRect), as Excel does. A source that does not state the
+  // overflow shows none there, as it would cover the cells around the box.
+  const text = shape.text;
+  const room = text && !text.vertOverflow ? drawingMlTextRect(sw, sh, text, cs / EMU_PER_PX) : null;
+  if (!hitStroke && text && (!room || (room.width > 0 && room.height > 0))) {
     // The preset's own text rectangle (§20.1.9.22 `rect`) holds the text, the
     // insets within it (Excel's PDFs of preset shapes).
     const [left, top, right, bottom] = (shape.geom.type === 'preset'
@@ -3734,8 +3734,20 @@ function drawShape(
     const drawText = (mirrored: boolean) => {
       const tw = Math.max(0, right - left);
       ctx.save();
+      // Excel cuts text at the box, not at its insets, where `horzOverflow`
+      // is `clip` (§20.1.10.69) or `vertOverflow` is not `overflow`
+      // (§20.1.10.84); drawShapeText leaves out whole lines before that.
+      const clipX = text.horzOverflow === 'clip';
+      const clipY = shapeTextCutsLines(text);
+      if (text.autoFit !== 'sp' && (clipX || clipY)) {
+        const open = 1e5; // px, beyond any canvas
+        ctx.beginPath();
+        ctx.rect(clipX ? 0 : -open, clipY ? 0 : -open,
+          clipX ? sw : 2 * open, clipY ? sh : 2 * open);
+        ctx.clip();
+      }
       ctx.translate(mirrored ? sw - right : left, top);
-      drawShapeText(ctx, shape.text!, tw, Math.max(0, bottom - top), cs, cjkFallback);
+      drawShapeText(ctx, text, tw, Math.max(0, bottom - top), cs, cjkFallback);
       ctx.restore();
     };
     if (shape.flipH || shape.flipV) {
@@ -3964,6 +3976,13 @@ function symbolShapeRunPieces(
   return unchanged ? undefined : pieces;
 }
 
+/** Whether lines past the box are left out (`a:bodyPr@vertOverflow`,
+ * ECMA-376 §20.1.10.84). Under `spAutoFit` the box has the size of its text:
+ * only a substitute font can cross it, so nothing is left out there. */
+function shapeTextCutsLines(txt: import('./types.js').ShapeText): boolean {
+  return txt.autoFit !== 'sp' && (txt.vertOverflow === 'clip' || txt.vertOverflow === 'ellipsis');
+}
+
 export function drawShapeText(
   ctx: CanvasRenderingContext2D,
   txt: import('./types.js').ShapeText,
@@ -4002,7 +4021,8 @@ export function drawShapeText(
     ctx.rotate(clockwise ? Math.PI / 2 : -Math.PI / 2);
     ctx.translate(-sh / 2, -sw / 2);
     const upright = txt.vert === 'eaVert' || txt.vert === 'mongolianVert';
-    drawShapeText(ctx, { ...txt, ...insets, vert: 'horz' }, sh, sw, cs, cjkFallback, upright,
+    // The overflow axes are the box's own, so the turned frame swaps them.
+    drawShapeText(ctx, { ...txt, ...insets, vert: 'horz', vertOverflow: txt.horzOverflow }, sh, sw, cs, cjkFallback, upright,
       txt.vert === 'mongolianVert');
     ctx.restore();
     return;
@@ -4472,6 +4492,30 @@ export function drawShapeText(
   // Canvas px size of a CSS font string built by textFont.
   const fontPx = (font: string): number => Number(/(\d+(?:\.\d+)?)px/u.exec(font)?.[1] ?? 0);
 
+  // Excel leaves out the lines that do not fit between the insets, keeps at
+  // least the first one, and anchors the rest; `ellipsis` marks the last one
+  // (Excel's PDFs of five lines in boxes of 30 to 66 pt, every anchor). It
+  // wants the whole line inside. Here half of it is enough, so that a slightly
+  // taller substitute font does not lose a line that Excel shows.
+  if (shapeTextCutsLines(txt)) {
+    let used = 0;
+    const kept = lines.findIndex((line, i) => {
+      used += line.gapBefore + line.height;
+      return i > 0 && used - line.height / 2 > rect.height;
+    });
+    if (kept > 0) {
+      lines.length = kept;
+      const last = lines[kept - 1].segs.at(-1);
+      if (txt.vertOverflow === 'ellipsis' && last?.kind === 'text') {
+        ctx.font = last.font;
+        const w = ctx.measureText(`${last.text}\u2026`).width;
+        // Without room for it the mark is left out (Excel's PDF of a box whose
+        // insets leave no width).
+        if (w <= rect.width) Object.assign(last, { text: `${last.text}\u2026`, w });
+      }
+    }
+  }
+
   // Total text block height
   const blockH = lines.reduce((s, l) => s + l.gapBefore + l.height, 0);
 
@@ -4504,7 +4548,9 @@ export function drawShapeText(
           ctx.font = (seg as Extract<Seg, { kind: 'text' }>).font;
           return ctx.measureText(text).width;
         }) : 0;
-    const x = drawingMlLineX(line.align, base, line.availW, totalW - hangingSpace);
+    // A line wider than its box keeps its alignment (Excel's PDF of
+    // wrap="none"); a wrapped one is wider only by a glyph that has no room.
+    const x = drawingMlLineX(line.align, base, line.availW, totalW - hangingSpace, false, !wrap || innerW === 0);
     const paintSegments = line.segs.map((seg) => ({ type: 'object' as const, style: seg, width: seg.w }));
 
     if (line.hasMath) {

@@ -692,6 +692,13 @@ export interface ShapeText {
   /** `<a:normAutofit@lnSpcReduction>` — stored line-spacing reduction fraction
    *  (e.g. 0.20 for `lnSpcReduction="20000"`). Null/absent when unset. */
   lnSpcReduction?: number | null;
+  /** `<a:bodyPr@vertOverflow>` (ECMA-376 §20.1.10.84): `'overflow'` (the
+   *  default), `'ellipsis'` or `'clip'`. Absent when the source format has no
+   *  such setting. */
+  vertOverflow?: 'overflow' | 'ellipsis' | 'clip';
+  /** `<a:bodyPr@horzOverflow>` (§20.1.10.69): `'overflow'` (the default) or
+   *  `'clip'`. Absent when the source format has no such setting. */
+  horzOverflow?: 'overflow' | 'clip';
   /** `<a:bodyPr@lIns>` — left text inset in EMU (ECMA-376 §21.1.2.1.1). Always
    *  present; the spec default 91440 EMU (7.2 pt) when the attribute is absent.
    *  Same EMU convention as `ShapeParagraph.marL`. */

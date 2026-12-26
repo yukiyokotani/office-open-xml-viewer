@@ -1363,6 +1363,8 @@ fn shape_text(
         auto_fit: "none".into(),
         font_scale: None,
         ln_spc_reduction: None,
+        vert_overflow: None,
+        horz_overflow: None,
         l_ins: inset("left"),
         t_ins: inset("top"),
         r_ins: inset("right"),
