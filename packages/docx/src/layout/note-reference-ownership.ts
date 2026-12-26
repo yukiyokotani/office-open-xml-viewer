@@ -461,6 +461,17 @@ export function footnoteReferenceLineExtents(
   return extents;
 }
 
+/** The extent from the top of a row that holds the first line of its cells. */
+export function firstLineExtentPt(row: TableLayout['rows'][number]): number {
+  return Math.max(0, ...row.cells.map((cell) => {
+    const first = cell.blocks[0];
+    if (!first) return 0;
+    const linePt = first.layout.kind === 'table' ? first.layout.advancePt : first.layout.lines[0]?.advancePt ?? 0;
+    return cell.flowBounds.yPt - row.flowBounds.yPt + first.offsetPt + linePt
+      + Math.max(0, cell.flowBounds.yPt + cell.flowBounds.heightPt - (cell.contentBounds.yPt + cell.contentBounds.heightPt));
+  }));
+}
+
 /** §17.18.22: unreferenced endnotes are not displayed. */
 export function endnoteIdsInRetainedSlice(
   slice: ParagraphLayout | TableLayout,

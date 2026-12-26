@@ -41,6 +41,7 @@ import {
   type UprightBlockRegistration,
 } from './upright-block-index.js';
 import {
+  WORD_FOOTNOTED_LINE_KEPT,
   WORD_ROW_FOOTNOTE_START,
   WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT,
   WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT,
@@ -149,6 +150,7 @@ import {
   endnoteIdsInRetainedSlice,
   footnoteIdsInRetainedLines,
   footnoteIdsInRetainedSlice,
+  firstLineExtentPt,
   footnoteReferenceLineExtents,
 } from './note-reference-ownership.js';
 import { exactRetainedColumnBalanceTarget } from './column-balance-frontier.js';
@@ -6030,6 +6032,26 @@ function* paginateBodyPassSteps(
             state.flow.cursorBlockPt + chargePt,
             activeBlockEndPt(state) - state.footnoteReservePt - reservePt,
           );
+        /** The lines of `table` that refer to notes, from its top, and how many
+         * of them fit the page with their whole notes. */
+        const linesWithWholeNotes = (table: typeof acquired, ids: readonly string[]) => {
+          const { heightPt: bandPt, widthPt } = location.availableBounds;
+          const lines = footnoteReferenceLineExtents(table.layout).sort((a, b) => a.belowPt - b.belowPt);
+          const inLines = new Set(lines.flatMap((line) => line.ids));
+          const elsewhere = ids.filter((id) => !inLines.has(id));
+          const reserveOf = (count: number) => footnoteAdmissionForIds(
+            [...elsewhere, ...lines.slice(0, count).flatMap((line) => line.ids)], widthPt).reservePt;
+          let count = 0;
+          for (let end = lines.length; count < end;) {
+            const middle = Math.ceil((count + end) / 2);
+            if (lines[middle - 1]!.belowPt + reserveOf(middle) <= bandPt) count = middle;
+            else end = middle - 1;
+          }
+          return { lines, count, reserveOf };
+        };
+        /** A cut table draws rules at its ends that its longer part has not. */
+        const endRulesPt = (table: typeof acquired): number =>
+          2 * Math.max(0, ...table.layout.borders.map((border) => border.widthPt));
         // WORD_ROW_FOOTNOTE_START: the row that would move for its minimum
         // height is cut instead, at the first of these places where the last
         // note above the cut can start: below a reference that follows the
@@ -6049,7 +6071,8 @@ function* paginateBodyPassSteps(
           const splitsNote = compat.rowStaysAboveFootnoteStart;
           const tryCut = (extentPt: number, startsNote: boolean) => {
             // Below its minimum the row is cut as on a page no other enlarges.
-            const held = extentPt < minimumPt ? requestAt(extentPt, extentPt) : requestAt(extentPt);
+            const held = extentPt < minimumPt ? requestAt(extentPt, extentPt)
+              : requestAt(Math.min(bandPt, extentPt + endRulesPt(offered)));
             if (held.requiresFreshFlowRegion || held.layout.clipBounds !== undefined) return null;
             const heldPt = flowChargePt(held);
             if (heldPt <= rowTopPt || (extentPt < minimumPt && heldPt > extentPt + 1e-6)) return null;
@@ -6077,6 +6100,54 @@ function* paginateBodyPassSteps(
           }
           return null;
         };
+        // WORD_FOOTNOTED_LINE_KEPT: the first line whose note the page does not
+        // hold whole stays with the start of the note, which takes the rest of
+        // the page. A row that is not cut stays whole, header rows with the
+        // row below them.
+        void WORD_FOOTNOTED_LINE_KEPT;
+        const footnotedLineKept = (table: typeof acquired) => {
+          if (!compat.wordFootnotePageEnds || candidateUprightEnd || noteController || notes.band
+            || services.allowFootnoteContinuation !== true) return null;
+          const { heightPt: bandPt, widthPt } = location.availableBounds;
+          const { lines, count } = linesWithWholeNotes(table, []);
+          const topPt = table.layout.flowBounds.yPt;
+          const rowEndPt = (row: (typeof table.layout.rows)[number]) => row.flowBounds.yPt + row.flowBounds.heightPt - topPt;
+          const keep = (index: number, atRowEnd: boolean) => {
+            const line = lines[index];
+            if (!line) return null;
+            const own = table.layout.rows.findIndex((row) => rowEndPt(row) + 1e-6 >= line.belowPt);
+            const below = table.layout.rows[own + 1];
+            const endsPt = own < 0 ? [line.belowPt] : [line.belowPt, rowEndPt(table.layout.rows[own]!),
+              ...(below ? [below.flowBounds.yPt - topPt + firstLineExtentPt(below), rowEndPt(below)] : [])];
+            for (let at = 0; at < endsPt.length; at += 1) {
+              const endPt = endsPt[at]!;
+              if (endPt > bandPt) return null;
+              const held = requestAt(Math.min(bandPt, endPt + endRulesPt(table)));
+              const minimumPt = held.minimumRowExtentPt;
+              const ownMinimum = minimumPt !== undefined && (!below || minimumPt <= endsPt[1]! + endRulesPt(table));
+              if (ownMinimum) return null;
+              const ids = footnoteIdsInRetainedSlice(held.layout);
+              if (held.requiresFreshFlowRegion || held.layout.clipBounds !== undefined || held.unpaintedOverflowPt
+                || !line.ids.every((id) => ids.includes(id))) {
+                // The row below a header row brings its minimum height.
+                if (minimumPt !== undefined && minimumPt > endPt) endsPt.splice(at + 1, endsPt.length, minimumPt);
+                continue;
+              }
+              if (atRowEnd && at === 0) return null;
+              const start = admitFootnotesInOrder(ids, widthPt, Math.max(0, bandPt - flowChargePt(held)));
+              const cut = start.continuations[0];
+              if (atRowEnd && !cut) return null;
+              // The notes of the lines above stay whole. §17.3.1.44: a note
+              // does not start with one line of several.
+              if (cut && (lines.slice(0, index).some((above) => above.ids.includes(cut.id))
+                || (cut.cursor?.blockIndex === 0 && cut.cursor.lineIndex === 1 && !cut.cursor.widowControlOff))) return null;
+              return admittedEndFits(flowChargePt(held), start.reservePt) ? { acquired: held, notes: start } : null;
+            }
+            return null;
+          };
+          // The note fits below its line, but not below the row that is not cut.
+          return keep(count, false) ?? keep(count - 1, true);
+        };
         /** The extent that is left for the lines of `table` that fit the page
          * with the notes they refer to: less of the table, fewer notes. */
         const extentBesideOwnNotes = (table: typeof acquired, { ids, reservePt }: typeof notes): number => {
@@ -6090,19 +6161,19 @@ function* paginateBodyPassSteps(
           }
           const first = lines[0];
           if (!first) return bandPt - reservePt;
-          const inLines = new Set(lines.flatMap((line) => line.ids));
-          const elsewhere = ids.filter((id) => !inLines.has(id));
-          const reserveOf = (count: number) => footnoteAdmissionForIds(
-            [...elsewhere, ...lines.slice(0, count).flatMap((line) => line.ids)], widthPt).reservePt;
-          let count = 1;
-          for (let end = lines.length; count < end;) {
-            const middle = Math.ceil((count + end) / 2);
-            if (lines[middle - 1]!.belowPt + reserveOf(middle) <= bandPt) count = middle;
-            else end = middle - 1;
-          }
+          const { count: whole, reserveOf } = linesWithWholeNotes(table, ids);
+          const count = Math.max(1, whole);
           const extentPt = bandPt - reserveOf(count);
-          const next = lines[count];
-          if (next) return next.belowPt <= extentPt || lines[count - 1]!.belowPt > extentPt
+          const next = lines[whole];
+          // WORD_FOOTNOTED_LINE_KEPT: the lines above the reference stay. Before
+          // mode 15 the rule below a cut row has no room beside the last of
+          // them where the page has room for the line of the reference.
+          if (next && compat.wordFootnotePageEnds && (whole > 0 || state.flow.pageHasContent)) {
+            const keepsAll = compat.rowStaysAboveFootnoteStart || next.abovePt <= next.aboveRowPt + 1e-6
+              || next.belowPt > (whole > 0 ? extentPt : bandPt);
+            return Math.min(bandPt, next.abovePt + (keepsAll ? 1 : -1) * endRulesPt(table));
+          }
+          if (whole > 0 && next) return next.belowPt <= extentPt || lines[count - 1]!.belowPt > extentPt
             ? Math.min(bandPt, next.abovePt) : extentPt;
           // The rows above the only reference stay on a page that its note does not fit.
           return first.belowPt > extentPt && (state.flow.pageHasContent || !atStoryNarrowedPageStart)
@@ -6139,6 +6210,9 @@ function* paginateBodyPassSteps(
           const held = candidates.at(-1)!;
           return { acquired: held, notes: deferredFootnotes(footnoteIdsInRetainedSlice(held.layout)) };
         };
+        const keptLine = !acquired.requiresFreshFlowRegion && !admittedEndFits(flowChargePt(acquired), notes.reservePt)
+          ? footnotedLineKept(offered) : null;
+        if (keptLine) ({ acquired, notes } = keptLine);
         while (
           !acquired.requiresFreshFlowRegion
           // The page's start is placed where it is with the band decided for it.
