@@ -9407,7 +9407,7 @@ export function* paginateBodySteps(
     let seed: BodyPaginationPassResult | null = yield* paginateBodyWithColumnBalancingSteps(
       input, services, options, [], publisher,
     );
-    const referencesChanged = references?.changed(seed.layout) === true;
+    const referencesChanged = Object.keys(references?.(seed.layout) ?? {}).length > 0;
     // The header texts that first gave the reserves of the pass. A pass that
     // measures the same reserves again is the last one, whatever its texts; one
     // that returns to older reserves with other texts repeats no state.
@@ -9426,7 +9426,7 @@ export function* paginateBodySteps(
       carry: (pass) => Object.freeze({
         fieldContexts: paginationFieldPageContexts(pass.layout),
         footnoteNumbering: footnoteNumbering?.feedback,
-        references: references?.next(pass.layout),
+        references: references?.(pass.layout),
         pageStoryReferences: styleReferences?.next(pass.layout),
         // Page-owned tables need one geometry-discovery pass and one exclusion
         // pass. Reuse the accepted geometry for this later reserve iteration
@@ -9489,7 +9489,7 @@ export function* paginateBodySteps(
           if (measured !== headerTexts?.measured) headerTexts = { measured, texts: styleReferences.next(pass.layout) };
         }
         const fields = references || styleReferences
-          ? [contexts, references?.next(pass.layout) ?? null, headerTexts?.texts ?? null] : contexts;
+          ? [contexts, references?.(pass.layout) ?? null, headerTexts?.texts ?? null] : contexts;
         return footnoteNumbering
           ? [fields, footnoteNumbering.observe(pass.layout, pass.session.eachPageFootnoteNumbers, [fields, reserves], passesRemaining)]
           : fields;

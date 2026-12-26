@@ -28,6 +28,8 @@ interface ReferenceField {
   /** Runs [start, end) hold the stored result. */
   readonly start: number;
   readonly end: number;
+  /** The run that takes a computed text. */
+  readonly first: number;
   readonly instruction: string;
   /** Identity of the occurrence, for a result that depends on its place. */
   readonly occurrence?: string;
@@ -61,7 +63,7 @@ function referenceFields(paragraph: ParagraphLayoutSource): readonly ReferenceFi
   const { runs, complexFieldBoundaries: boundaries = [] } = paragraph;
   runs.forEach((run, start) => {
     if (run.type === 'field' && run.fieldType === 'other' && REFERENCE.test(run.instruction)) {
-      found.push({ start, end: start + 1, instruction: run.instruction, text: run.fallbackText });
+      found.push({ start, end: start + 1, first: start, instruction: run.instruction, text: run.fallbackText });
     }
   });
   // Boundary indices count public runs; a placeholder of a missing drawing
@@ -71,10 +73,11 @@ function referenceFields(paragraph: ParagraphLayoutSource): readonly ReferenceFi
       if (boundary !== 'start' || !REFERENCE.test(instruction)) continue;
       const end = boundaries.find((other) => other.boundary === 'end' && other.occurrenceKey === occurrenceKey)?.runIndex;
       const result = runs.slice(start, end ?? start);
-      if (!result.some(isShownText) || !result.every((run) => (run.type === 'text' && !run.noteRef && !run.ruby)
+      const first = result.findIndex(isShownText);
+      if (first < 0 || !result.every((run) => (run.type === 'text' && !run.noteRef && !run.ruby)
         || (run.type === 'break' && run.breakType === 'line'))) continue;
       found.push({
-        start, end: end!, instruction, occurrence: occurrenceKey,
+        start, end: end!, first: start + first, instruction, occurrence: occurrenceKey,
         text: result.map((run) => isShownText(run) ? run.text : run.type === 'break' ? ' ' : '').join(''),
       });
     }
@@ -104,21 +107,16 @@ export function withReferenceResults<P extends ParagraphLayoutSource>(
   if (!known) variants.set(paragraph, known = new Map());
   let variant = known.get(key) as P | undefined;
   if (!variant) {
-    const runs = [...paragraph.runs];
-    for (const { start, end, text } of changes) {
-      // The first run of the stored result takes the text, a deletion stays.
-      const first = runs.slice(start, end).find(isShownText);
-      for (let index = start; index < end; index += 1) {
-        const run = runs[index]!.type === 'break' ? first! : runs[index]!;
-        const own = runs[index] === first ? text : '';
-        if (run.type === 'field') runs[index] = Object.freeze({ ...run, fallbackText: text });
-        else if (isShownText(run)) {
-          // The no-break offsets belong to the characters that are replaced.
-          const { noBreakRanges: _ranges, ...rest } = run as typeof run & { noBreakRanges?: unknown };
-          runs[index] = Object.freeze({ ...rest, text: own }) as typeof run;
-        }
-      }
-    }
+    const runs = paragraph.runs.map((run, index) => {
+      const change = changes.find(({ start, end }) => index >= start && index < end);
+      // A deletion in the stored result stays.
+      if (!change || (run.type === 'text' && !isShownText(run))) return run;
+      if (run.type === 'field') return Object.freeze({ ...run, fallbackText: change.text });
+      // The no-break offsets belong to the characters that are replaced.
+      const { noBreakRanges: _ranges, ...rest } = paragraph.runs[run.type === 'break' ? change.first : index] as
+        Extract<Run, { type: 'text' }> & { noBreakRanges?: unknown };
+      return Object.freeze({ ...rest, text: index === change.first ? change.text : '' }) as Run;
+    });
     variant = Object.freeze({ ...paragraph, runs: Object.freeze(runs) }) as P;
     known.set(key, variant);
   }
@@ -152,24 +150,47 @@ const REFERENCE_PASSES = 6;
  */
 function settlingTexts<T>(compute: (layout: Pick<DocumentLayout, 'pages'>) => T) {
   const seen = new Set<string>();
-  let used: T | undefined;
+  let used: T;
   let last: string | undefined;
-  let settled = false;
   let observed: object | undefined;
   return (layout: Pick<DocumentLayout, 'pages'>): T => {
-    if (layout === observed || settled) return used!;
-    observed = layout;
-    const texts = compute(layout);
-    const key = JSON.stringify(texts);
-    if (key === last) return used!;
-    if (seen.has(key) || seen.size >= REFERENCE_PASSES) {
-      settled = true;
-      return used!;
+    if (layout !== observed) {
+      observed = layout;
+      const texts = compute(layout);
+      const key = JSON.stringify(texts);
+      if (key !== last) {
+        if (seen.has(key) || seen.size >= REFERENCE_PASSES) compute = () => used;
+        else {
+          seen.add(last = key);
+          used = Object.freeze(texts);
+        }
+      }
     }
-    seen.add(key);
-    last = key;
-    return used = Object.freeze(texts);
+    return used;
   };
+}
+
+interface Instruction {
+  readonly instruction: string;
+  /** The bookmark or the style. */
+  readonly name: string;
+  /** Switch letters, lower case. */
+  readonly switches: string;
+  /** Arguments of `\*` that change the text. */
+  readonly format: string;
+}
+
+/** The parts of an instruction whose switches are all in `letters`; undefined
+ * for any other, which keeps its stored result. */
+function parsed(instruction: string, letters: string): Instruction | undefined {
+  const [, quoted, bare, rest = ''] = /^\s*\w+\s+(?:["\u201c]([^"\u201d]*)["\u201d]|([^\s\\]+))(.*)$/s.exec(instruction) ?? [];
+  let format = '';
+  const switches = rest.replace(/\\\*\s*(\w+)/g, (_all, name: string) => {
+    if (!/^(?:merge|char)format$/i.test(name)) format += name;
+    return '';
+  }).toLowerCase();
+  const name = (quoted ?? bare)?.trim();
+  return name && new RegExp(`^(?:\\s*\\\\[${letters}])*\\s*$`).test(switches) ? { instruction, name, switches, format } : undefined;
 }
 
 function placedFields(source: LayoutSourceStore | undefined, style: boolean): readonly PlacedReferenceField[] {
@@ -181,111 +202,80 @@ function placedFields(source: LayoutSourceStore | undefined, style: boolean): re
   }) ?? NONE as readonly PlacedReferenceField[];
 }
 
-/** The PAGEREF texts that the pass after a given one uses. The first pass
- * uses the stored texts; the texts are part of the state that pagination
- * converges on. */
-export function createPageReferences(source: LayoutSourceStore | undefined): Readonly<{
-  next(layout: Pick<DocumentLayout, 'pages'>): ReferenceResults;
-  /** Whether the first pass shows a text that is not the one of its page. */
-  changed(layout: Pick<DocumentLayout, 'pages'>): boolean;
-}> | undefined {
+/** The PAGEREF texts that the pass after a given one uses, those that are
+ * the stored ones left out. The first pass uses the stored texts; the texts
+ * are part of the state that pagination converges on. */
+export function createPageReferences(
+  source: LayoutSourceStore | undefined,
+): ((layout: Pick<DocumentLayout, 'pages'>) => ReferenceResults) | undefined {
   const fields = placedFields(source, false);
-  if (fields.length === 0) return undefined;
-  const next = settlingTexts((layout) => pageReferenceTexts(fields, layout.pages));
-  return {
-    next,
-    changed(layout) {
-      const texts = next(layout);
-      return fields.some(({ occurrence, instruction, text }) =>
-        (texts[occurrence ?? ''] ?? texts[instruction] ?? text) !== text);
-    },
-  };
+  return fields.length > 0 ? settlingTexts((layout) => pageReferenceTexts(fields, layout.pages)) : undefined;
+}
+
+interface Place {
+  readonly page: LayoutPage;
+  /** Place in the flow of the body; absent for another story. */
+  readonly index?: number;
+  readonly paragraph?: string;
+  unknown?: boolean;
 }
 
 function pageReferenceTexts(fields: readonly PlacedReferenceField[], pages: readonly LayoutPage[]): Record<string, string> {
-  const targets = new Map<string, LayoutPage>();
-  // A paragraph does not tell where in it a bookmark starts, and each piece of
-  // a paragraph with a page break names it. When the paragraph goes on in
-  // another page or column, the page of the bookmark is not known.
-  const unknown = new Set<string>();
-  const owners = new Map<string, string>();
+  const paragraphs = new Map<string, Place>();
+  const bookmarks = new Map<string, Place>();
   for (const page of pages) {
-    for (const { name } of deriveRetainedPageBookmarkStarts(page)) {
-      const key = name.toLowerCase();
-      if (!targets.has(key)) targets.set(key, page);
-    }
     for (const { source, continuation, bookmarkStarts } of bodyParagraphs(page.layers.body)) {
+      const paragraph = sourceKey(source);
+      const place = { page, index: paragraphs.size, paragraph };
+      if (!paragraphs.has(paragraph)) paragraphs.set(paragraph, place);
       for (const name of bookmarkStarts ?? []) {
         const key = name.toLowerCase();
-        const own = sourceKey(source);
-        if (continuation?.continuesOnNext || (owners.get(key) ?? own) !== own) unknown.add(key);
-        owners.set(key, own);
+        const mark = bookmarks.get(key) ?? { ...place };
+        bookmarks.set(key, mark);
+        // A paragraph does not tell where in it a bookmark starts, and each
+        // piece of a paragraph with a page break names it. When it goes on in
+        // another page or column, the page of the bookmark is not known.
+        if (continuation?.continuesOnNext || mark.paragraph !== paragraph) mark.unknown = true;
       }
+    }
+    for (const { name } of deriveRetainedPageBookmarkStarts(page)) {
+      if (!bookmarks.has(name.toLowerCase())) bookmarks.set(name.toLowerCase(), { page });
     }
   }
   // Keys are occurrences or instructions, which start with the field's name.
   // ast-grep-ignore: no-plain-object-string-map
   const texts: Record<string, string> = {};
-  let order: ReturnType<typeof bodyOrder> | undefined;
   for (const { instruction, occurrence, source, text } of fields) {
-    const name = /^\s*PAGEREF\s+(?:"([^"]*)"|(\S+))/i.exec(instruction);
-    const bookmark = (name?.[1] ?? name?.[2])?.toLowerCase();
-    // An unknown bookmark keeps the stored result.
-    const target = bookmark === undefined || unknown.has(bookmark) ? undefined : targets.get(bookmark);
-    if (!target || !isComputedNumber(instruction, text)) continue;
-    const { displayNumber, format } = target.pageNumber;
+    // A numeric picture (`\#`) is not computed.
+    const query = parsed(instruction, 'hp');
+    const mark = query && bookmarks.get(query.name.toLowerCase());
+    // An unknown bookmark keeps the stored result, and so does a number with
+    // its chapter before it (§17.6.12 chapStyle, chapSep), which PAGE does not
+    // show here either.
+    if (!mark || mark.unknown || /^\s*\w+[-.:\u2013\u2014]\w+\s*$/.test(text)) continue;
+    const { displayNumber, format } = mark.page.pageNumber;
     // §17.16.4.3.1: the field's own `\*` format, else the number format of
     // the section that holds the target (§17.6.12), as PAGE shows it there.
-    const number = formatOrdinalNumber(displayNumber, parseFieldFormatSwitch(instruction) ?? format as NumberFormat);
-    if (!/\\p(?=\s|\\|$)/i.test(instruction)) {
-      texts[instruction] = number;
-      continue;
+    const wanted = query.format ? parseFieldFormatSwitch(`\\* ${query.format}`) : format as NumberFormat;
+    if (!wanted) continue;
+    let shown = formatOrdinalNumber(displayNumber, wanted);
+    let key: string | undefined = instruction;
+    if (query.switches.includes('p')) {
+      // `\p` writes words ("above", "below", "on page 5") in the language of
+      // the program that made them. Only a stored result in English tells that
+      // these words are wanted; any other keeps its text.
+      const place = paragraphs.get(sourceKey(source));
+      if (!place || mark.index === undefined || !/^\s*(?:above|below|on page \S+)\s*$/i.test(text)) continue;
+      shown = place.page !== mark.page ? `on page ${shown}` : mark.index <= place.index! ? 'above' : 'below';
+      key = occurrence;
     }
-    // `\p` writes words ("above", "below", "on page 5") in the language of
-    // the program that made them. Only a stored result in English tells that
-    // these words are wanted; any other keeps its text.
-    if (occurrence === undefined || !/^\s*(?:above|below|on page \S+)\s*$/i.test(text)) continue;
-    order ??= bodyOrder(pages);
-    const field = order.paragraphs.get(sourceKey(source));
-    const mark = order.bookmarks.get(bookmark!);
-    if (!field || !mark) continue;
-    texts[occurrence] = field.page !== mark.page ? `on page ${number}`
-      : mark.index <= field.index ? 'above' : 'below';
+    if (key !== undefined && shown !== text) texts[key] = shown;
   }
   return texts;
 }
 
-/** Whether the field shows a page number that our pages give. A numeric
- * picture (`\#`), a `\*` format outside parseFieldFormatSwitch and a number
- * with its chapter before it (§17.6.12 chapStyle, chapSep), which PAGE does
- * not show here either, keep the stored result. */
-function isComputedNumber(instruction: string, stored: string): boolean {
-  const formats = Array.from(instruction.matchAll(/\\\*\s*(\S*)/g));
-  return !instruction.includes('\\#') && !/^\s*\w+[-.:\u2013\u2014]\w+\s*$/.test(stored)
-    && formats.every(([all, name]) => /^(?:MERGE|CHAR)FORMAT$/i.test(name!) || parseFieldFormatSwitch(all) !== null);
-}
-
 interface PlacedReferenceField extends ReferenceField {
   readonly source: SourceRef;
-}
-
-interface BodyPlace { readonly page: LayoutPage; readonly index: number }
-
-function bodyOrder(pages: readonly LayoutPage[]) {
-  const bookmarks = new Map<string, BodyPlace>();
-  const paragraphs = new Map<string, BodyPlace>();
-  let index = 0;
-  for (const page of pages) {
-    for (const paragraph of bodyParagraphs(page.layers.body)) {
-      const place = { page, index: index += 1 };
-      for (const name of paragraph.bookmarkStarts ?? []) {
-        if (!bookmarks.has(name.toLowerCase())) bookmarks.set(name.toLowerCase(), place);
-      }
-      const key = sourceKey(paragraph.source);
-      if (!paragraphs.has(key)) paragraphs.set(key, place);
-    }
-  }
-  return { bookmarks, paragraphs };
 }
 
 interface StyleHit {
@@ -294,12 +284,8 @@ interface StyleHit {
   readonly runs: ParagraphLayoutSource['runs'];
 }
 
-interface StyleQuery {
-  readonly instruction: string;
+interface StyleQuery extends Instruction {
   readonly style: StyleReference;
-  /** Switch letters, lower case. */
-  readonly switches: string;
-  readonly format?: string;
 }
 
 /** Type, id and names (`w:name`, then `w:aliases`, after commas) of a style
@@ -322,15 +308,10 @@ function styleNamed(name: string, styles: readonly StyleReference[]): StyleRefer
 }
 
 function styleQuery(instruction: string, styles: readonly StyleReference[]): StyleQuery | undefined {
-  const [, quoted, bare, rest = ''] = /^\s*STYLEREF\s+(?:["\u201c]([^"\u201d]*)["\u201d]|([^\s\\]+))(.*)$/is.exec(instruction) ?? [];
-  const style = styleNamed((quoted ?? bare ?? '').trim(), styles);
-  const format = /\\\*\s*(\w+)/.exec(rest)?.[1]?.toLowerCase();
-  const letters = rest.replace(/\\\*\s*\w+/g, '').toLowerCase();
-  // Another argument, switch or format is not computed. `\p` shows the text in
-  // a header, as without it.
-  if (!style || !/^(?:\s*\\[lnprstw])*\s*$/.test(letters)
-    || !/^(?:upper|lower|mergeformat|charformat)?$/.test(format ?? '')) return undefined;
-  return { instruction, style, switches: letters, ...(format ? { format } : {}) };
+  // `\p` shows the text in a header, as without it.
+  const query = parsed(instruction, 'lnprstw');
+  const style = query && /^(?:upper|lower)?$/i.test(query.format) ? styleNamed(query.name, styles) : undefined;
+  return style && { ...query!, style };
 }
 
 /**
@@ -346,8 +327,7 @@ export function createStyleReferences(source: LayoutSourceStore | undefined): Re
 }> | undefined {
   if (!source?.styleReferences) return undefined;
   const queries = [...new Set(placedFields(source, true)
-    .filter(({ source: { story, storyInstance } }) => /^(?:header|footer)$/.test(story)
-      || (story === 'textbox' && /^(?:header|footer):/.test(storyInstance)))
+    .filter(({ source: { story, storyInstance } }) => /^(?:header|footer)/.test(story === 'textbox' ? storyInstance : story))
     .map(({ instruction }) => instruction))]
     .flatMap((instruction) => styleQuery(instruction, source.styleReferences!) ?? []);
   if (queries.length === 0) return undefined;
@@ -433,7 +413,7 @@ function styleText({ paragraph, runs }: StyleHit, { switches, format }: StyleQue
     if (run.type === 'break') return ' ';
     return isShownText(run) && !run.noteRef ? run.text : '';
   }).join('').slice(0, WORD_STYLEREF_TEXT_UNITS);
-  return format === 'upper' ? text?.toUpperCase() : format === 'lower' ? text?.toLowerCase() : text;
+  return /^u/i.test(format) ? text?.toUpperCase() : format ? text?.toLowerCase() : text;
 }
 
 /**
