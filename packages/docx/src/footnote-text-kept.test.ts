@@ -374,7 +374,8 @@ describe('a note longer than a page', () => {
       for (const at of new Set(notes)) if (at > notes[0]! && at < notes.at(-1)!) { middles += 1; expect(body.has(at), `${length} ${at}`).toBe(false); }
     }
     expect(middles).toBeGreaterThan(5);
-  });
+    // Twenty layouts: more than the default 5 s on a loaded CI runner.
+  }, 30_000);
 
   // Windows Word, mode 14: rows at the end of the first of two columns.
   it('starts beside the line of its reference in the next column', () => {
