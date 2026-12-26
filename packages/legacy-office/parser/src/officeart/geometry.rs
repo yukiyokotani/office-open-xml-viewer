@@ -110,19 +110,31 @@ impl Geometry<'_> {
         .map(i64::from);
         let dx = bounds[2] - bounds[0];
         let dy = bounds[3] - bounds[1];
+        // LibreOffice declares a space without an extent for a shape without
+        // a type. PowerPoint and Excel then measure the path in EMU: their
+        // PDFs draw literal coordinates at that size. A path of guide
+        // formulas, which LibreOffice states in hundreds or thousands of
+        // units, is a speck below a point there; it is left out.
+        let emu = dx == 0 && dy == 0;
         let mut points = Vec::with_capacity(count);
+        let mut guided = Vec::new();
         for point in bytes.as_chunks::<8>().0 {
             let x = u32::from_le_bytes(point[..4].try_into().unwrap());
             let y = u32::from_le_bytes(point[4..].try_into().unwrap());
-            if [x, y].iter().any(|v| (0x80000000..=0x8000007f).contains(v)) {
-                return Ok(None);
+            if is_guide(x) || is_guide(y) {
+                if !emu {
+                    return Ok(None);
+                }
+                guided.push(points.len());
+                points.push([0, 0]);
+                continue;
             }
             let x = i64::from(x as i32) - bounds[0];
             let y = i64::from(y as i32) - bounds[1];
             // A degenerate axis is representable only when all its points are
             // constant. A unit path axis then maps every point to the same zero
             // coordinate; it is not an estimated width or visual scale factor.
-            if (dx == 0 && x != 0) || (dy == 0 && y != 0) {
+            if !emu && ((dx == 0 && x != 0) || (dy == 0 && y != 0)) {
                 return Ok(None);
             }
             points.push([
@@ -131,17 +143,44 @@ impl Geometry<'_> {
             ]);
         }
         let mut result = Decoded {
-            width: dx.abs().max(1),
-            height: dy.abs().max(1),
+            width: if emu { 0 } else { dx.abs().max(1) },
+            height: if emu { 0 } else { dy.abs().max(1) },
             paths: Vec::new(),
         };
         let mut reader = PathReader {
             points: &points,
+            guided: &guided,
+            start: 0,
             position: 0,
             current: Path::default(),
             open: false,
             result: &mut result,
         };
+        let read = self.read_paths(&mut reader, budget);
+        if emu {
+            // An outline this reader does not follow is one of guide
+            // formulas, such as an arc by two of them.
+            if let Err(error) = &read {
+                if error.starts_with(crate::rejection::RESOURCE_LIMIT) {
+                    return Err(error.clone());
+                }
+            }
+            if !matches!(read, Ok(true)) {
+                result.paths.clear();
+            }
+        } else if !read? || result.paths.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(result))
+    }
+
+    /// Read the segments over the points; `false` for one that is not
+    /// followed.
+    fn read_paths(
+        &self,
+        reader: &mut PathReader<'_, '_>,
+        budget: &mut usize,
+    ) -> Result<bool, String> {
         let segments = self
             .segments
             .filter(|s| !s.is_empty())
@@ -149,7 +188,7 @@ impl Geometry<'_> {
             .transpose()?;
         if let Some((count, size, bytes)) = segments.filter(|(n, _, _)| *n != 0) {
             if size != 2 {
-                return Ok(None);
+                return Ok(false);
             }
             charge(budget, count)?;
             for bytes in bytes.as_chunks::<2>().0 {
@@ -168,9 +207,9 @@ impl Geometry<'_> {
                         (10, 0) => reader.current.fill = false,
                         (11, 0) => reader.current.stroke = false,
                         // Arc/guide/editing escapes are not guessed as lines.
-                        _ => return Ok(None),
+                        _ => return Ok(false),
                     },
-                    6 => return Ok(None),
+                    6 => return Ok(false),
                     _ => return Err(unsupported("invalid OfficeArt path segment")),
                 }
             }
@@ -181,11 +220,11 @@ impl Geometry<'_> {
             match self.path.unwrap_or(1) {
                 0..=3 => {
                     reader.move_to()?;
-                    let count = points.len() - 1;
+                    let count = reader.points.len() - 1;
                     if self.path.unwrap_or(1) < 2 {
                         reader.lines(count)?;
                     } else {
-                        if count % 3 != 0 {
+                        if !count.is_multiple_of(3) {
                             return Err(unsupported("incomplete OfficeArt cubic path"));
                         }
                         reader.curves(count / 3)?;
@@ -199,13 +238,10 @@ impl Geometry<'_> {
                 _ => return Err(unsupported("invalid OfficeArt shape path")),
             }
         }
-        if reader.position != points.len() {
+        if reader.position != reader.points.len() {
             return Err(unsupported("unused OfficeArt path vertices"));
         }
-        if result.paths.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(result))
+        Ok(true)
     }
 }
 
@@ -244,6 +280,8 @@ impl Default for Path {
     }
 }
 pub(crate) struct Decoded {
+    /// The extent of the geometry space; 0 for both axes when the paths are
+    /// in EMU from the shape's corner. Such a result can have no path left.
     width: i64,
     height: i64,
     paths: Vec<Path>,
@@ -269,6 +307,11 @@ pub(crate) struct DecodedPath<'a> {
 impl Decoded {
     pub(crate) fn width(&self) -> i64 {
         self.width
+    }
+
+    /// The paths are in EMU from the shape's corner (see `width`).
+    pub(crate) fn emu(&self) -> bool {
+        self.width == 0
     }
 
     pub(crate) fn height(&self) -> i64 {
@@ -310,6 +353,10 @@ impl DecodedPath<'_> {
 }
 struct PathReader<'a, 'b> {
     points: &'a [Point],
+    /// Indices of the points that guide formulas place.
+    guided: &'a [usize],
+    /// The first point of the current path.
+    start: usize,
     position: usize,
     current: Path,
     open: bool,
@@ -323,6 +370,12 @@ impl PathReader<'_, '_> {
             .ok_or_else(|| unsupported("OfficeArt path vertex underflow"))?;
         self.position += 1;
         Ok(point)
+    }
+    fn uses_guides(&self, points: std::ops::Range<usize>) -> bool {
+        let first = self.guided.partition_point(|index| *index < points.start);
+        self.guided
+            .get(first)
+            .is_some_and(|index| *index < points.end)
     }
     fn move_to(&mut self) -> Result<(), String> {
         self.current.has_open_subpath |= self.open;
@@ -427,7 +480,11 @@ impl PathReader<'_, '_> {
         Ok(())
     }
     fn end(&mut self) {
-        if !self.current.commands.is_empty() {
+        let points = self.start..self.position;
+        self.start = self.position;
+        if self.uses_guides(points) {
+            crate::rejection::skipped("OfficeArt path of guide formulas");
+        } else if !self.current.commands.is_empty() {
             self.current.authored_fill = self.current.fill;
             self.current.fill &= !self.open && !self.current.has_open_subpath;
             self.result.paths.push(std::mem::take(&mut self.current));
@@ -435,6 +492,21 @@ impl PathReader<'_, '_> {
         self.current = Path::default();
         self.open = false;
     }
+}
+/// Whether an array of rectangles or points refers to guide formulas.
+#[cfg(any(test, feature = "direct-xls"))]
+pub(crate) fn uses_guides(array: &[u8]) -> bool {
+    array.get(6..).is_some_and(|values| {
+        values
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|value| is_guide(u32::from_le_bytes(*value)))
+    })
+}
+/// MS-ODRAW 2.3.6.6 pVertices: a coordinate of this range names a guide of pGuides.
+fn is_guide(value: u32) -> bool {
+    (0x8000_0000..=0x8000_007f).contains(&value)
 }
 fn charge(budget: &mut usize, count: usize) -> Result<(), String> {
     *budget = budget
@@ -642,6 +714,35 @@ mod tests {
         let v = vertices(&[[0, 0]]);
         let arc = segments(&[0x4000, 0xa304, 0x8000]);
         assert!(geometry(&v, Some(&arc)).decode(&mut 100).is_err());
+    }
+    #[test]
+    fn a_space_without_an_extent_is_in_emu_and_drops_guide_paths() {
+        let v = vertices(&[[0, 0], [i32::MIN, 0], [0, 0], [900, 0], [900, 600]]);
+        let s = segments(&[0x4000, 1, 0x6001, 0x8000, 0x4000, 2, 0x6001, 0xab00, 0x8000]);
+        let mut g = geometry(&v, Some(&s));
+        g.bounds = [Some(0); 4];
+        let d = g.decode(&mut 100).unwrap().unwrap();
+        assert!(d.emu());
+        assert_eq!(
+            describe(&d),
+            "w=0 h=0 | fill=true stroke=false: M(0,0) L(900,0) L(900,600) Z"
+        );
+        // An arc by guide formulas, and an arc that is not a quarter.
+        for angle in [i32::MIN, 7] {
+            let v = vertices(&[[0, 0], [20, 20], [angle, 0], [angle, 1]]);
+            let s = segments(&[0xa304, 0x6001, 0x8000]);
+            let mut g = geometry(&v, Some(&s));
+            assert!(!matches!(g.decode(&mut 100), Ok(Some(_))));
+            g.bounds = [Some(0); 4];
+            assert_eq!(g.decode(&mut 100).unwrap().unwrap().paths().len(), 0);
+            assert!(g.decode(&mut 4).is_err());
+        }
+        let guide = vertices(&[[0, 0], [5, i32::MIN + 0x7f]]);
+        let mut g = geometry(&guide, None);
+        g.bounds = [Some(0); 4];
+        assert_eq!(g.decode(&mut 100).unwrap().unwrap().paths().len(), 0);
+        assert!(uses_guides(&guide));
+        assert!(!uses_guides(&vertices(&[[0, -1], [9, i32::MAX]])));
     }
     #[test]
     fn quadrant_arc_escape_projects_its_cardinal_ellipse() {
