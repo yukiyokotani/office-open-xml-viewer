@@ -119,11 +119,11 @@ describe('normAutofit without stored fontScale (PowerPoint PDF controls)', () =>
     expect(top.map(([x]) => x)).toEqual([0, 0, 0, 200, 200]);
     expect(top[3]![1]).toBeCloseTo(top[0]![1]);
     expect(place(5, 't', true).map(([x]) => x)).toEqual([200, 200, 200, 0, 0]);
-    // Eight lines need four in each column, 115.2 pt less the overrun.
+    // Eight lines need four in each column, 115.2 pt.
     const bottom = place(8, 'b');
     expect(bottom.map(([x]) => x)).toEqual([0, 0, 0, 0, 200, 200, 200, 200]);
-    expect(bottom[0]![1]).toBeCloseTo(top[0]![1] - 13.4);
-    expect(place(8, 'ctr')[0]![1]).toBeCloseTo(top[0]![1] - 6.7);
+    expect(bottom[0]![1]).toBeCloseTo(top[0]![1] - 15.2);
+    expect(place(8, 'ctr')[0]![1]).toBeCloseTo(top[0]![1] - 7.6);
   });
 
   it('shrink-to-fit shrinks wrapped text wider than its box', () => {

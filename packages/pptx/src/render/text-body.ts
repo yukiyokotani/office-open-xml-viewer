@@ -46,7 +46,7 @@ import {
   type TextPaint, resolveSegmentTextPaint, paintTransformedGradientText, applyTextRunReflection,
 } from './text-paint.js';
 import { renderWarpedText } from './warped-text.js';
-import { COLUMN_OVERRUN_PT, distributeTextColumns } from '../text-columns.js';
+import { distributeTextColumns, lastLineHeight } from '../text-columns.js';
 import { type TableCellText, type CallLayouts, tableParagraphLayout } from './table-layout-memo.js';
 
 /** Authored picture-bullet height before Canvas scale and normAutofit shrink.
@@ -522,9 +522,7 @@ function metricBlockAnchorHeight(
   requiredHeight: number,
 ): number {
   const last = lines[lines.length - 1];
-  return last?.metricAscent !== undefined && last.metricNaturalDescent !== undefined
-    ? requiredHeight - (last.lineHeight - last.metricAscent) + last.metricNaturalDescent
-    : requiredHeight;
+  return last ? requiredHeight - last.lineHeight + lastLineHeight(last) : requiredHeight;
 }
 
 /** A segment's baseline displacement in paint: the run's a:rPr@baseline
@@ -1355,7 +1353,7 @@ export function renderTextBody(
   // The lines of a body with text columns. Without a height to fill, as in a
   // box that grows with its text, one column holds all.
   const columns = distributeTextColumns(allLines, bh === 0 ? 1 : numCol, Math.max(0, effectiveBh - tPad - bPad),
-    body.shrinkOnOverflow ? 0.5 : COLUMN_OVERRUN_PT * PT_TO_EMU * scale);
+    body.shrinkOnOverflow ? 0.5 : 0);
   const anchorHeight = columns.starts.length > 1
     ? columns.height : metricBlockAnchorHeight(allLines, requiredHeight);
   let cursorY: number;
