@@ -90,10 +90,44 @@ test('a visible or reversed secondary category axis stays outside the shared pai
     .toBe('unsupported');
 });
 
-test('date axes keep a deleted secondary category axis outside', () => {
-  expect(classicPlotDispatch(combo(['line', 'line'], { hidden: true, dateAxis: true }))).toBe('unsupported');
-  expect(classicPlotDispatch({ ...combo(['line', 'line'], { hidden: true }), catAxisIsDate: true }))
-    .toBe('unsupported');
+test('a group on a deleted secondary category axis shares the dates of the first axis', () => {
+  // The first axis decides, whatever type the deleted one has.
+  for (const dateAxis of [true, false]) {
+    const dated = { ...combo(['line', 'line'], { hidden: true, dateAxis }), catAxisIsDate: true };
+    expect(classicPlotDispatch(dated)).toBe('line-groups');
+    expect(classicPlotDispatch({ ...dated, catAxisIsDate: false })).toBe('line-groups');
+  }
+  // Bounds of its own put the points on another scale.
+  const bounded = (first: object, second: object) => classicPlotDispatch({
+    ...combo(['bar', 'line'], { hidden: true, dateAxis: true, ...second }), catAxisIsDate: true, ...first,
+  } as ChartModel);
+  expect(bounded({}, { min: 45283 })).toBe('unsupported');
+  expect(bounded({}, { max: 45330 })).toBe('unsupported');
+  expect(bounded({ catAxisMin: 45283 }, { min: 45283 })).toBe('bar-combo');
+  expect(bounded({ catAxisMin: 45283 }, {})).toBe('bar-combo');
+  // Shown, a second date axis has dates of its own, which no painter has yet.
+  const shown = { ...combo(['bar', 'line'], { hidden: false, dateAxis: true }), catAxisIsDate: true };
+  expect(classicPlotDispatch(shown)).toBe('unsupported');
+});
+
+test('columns beside a date axis and a category axis keep their route', () => {
+  // The kinds tell these axes apart, so the parser reports no pairing by ids.
+  const bars = (kinds: [Kind, Kind], first: object, second: object, points = [4, 5, 6]): string => {
+    const model = combo(kinds, { hidden: true, ...second });
+    return classicPlotDispatch({ ...model, ...first, series: [model.series[0],
+      { ...model.series[1], values: points, categories: points.map(String) }] } as ChartModel);
+  };
+  const fewer = [4, 5];
+  const date = { catAxisIsDate: true };
+  expect(bars(['bar', 'bar'], date, {}, fewer)).toBe('bar-combo');
+  expect(bars(['bar', 'bar'], {}, { dateAxis: true }, fewer)).toBe('bar-combo');
+  expect(bars(['bar', 'bar'], { ...date, catAxisOrientation: 'maxMin' }, {})).toBe('bar-combo');
+  for (const kinds of [['bar', 'bar'], ['area', 'bar']] as [Kind, Kind][]) {
+    expect(bars(kinds, date, { hidden: false })).toBe('bar-combo');
+    expect(bars(kinds, {}, { hidden: false, dateAxis: true })).toBe('bar-combo');
+  }
+  // Two date axes were not told apart before.
+  expect(bars(['bar', 'bar'], date, { dateAxis: true, pairedBesidePrimary: true }, fewer)).toBe('unsupported');
 });
 
 test('a line on deleted secondary categories shares the plot of horizontal bars', () => {
