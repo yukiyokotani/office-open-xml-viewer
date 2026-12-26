@@ -23,6 +23,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageWideFootnoteArea: mode === 15,
     rowStaysAboveFootnoteStart: mode === 15 && s.__plainTableRowPagination !== true,
     keptRowsLeaveHeading: mode === 15 && s.__plainTableRowPagination !== true,
+    dropCapMovesWithParagraph: (mode !== undefined && mode >= 15) || s.__plainTableRowPagination === true,
     // Word's rules, off for a model that is not a Word document.
     rowMinimumInsideCellMargins: s.__plainTableRowPagination !== true,
     wordFootnotePageEnds: s.__plainTableRowPagination !== true,
