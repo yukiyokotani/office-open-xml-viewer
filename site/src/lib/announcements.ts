@@ -65,6 +65,8 @@ export const announcements: readonly Announcement[] = [
           'Charts that mix areas, columns and lines, horizontal bars on a secondary axis and columns on two category axes are drawn instead of showing "Unsupported chart".',
           'Word documents: fallbacks for missing fonts come from the font data of the document, and line breaking, line heights, page ends, tables and vertical text follow Word in more cases. Korean text breaks between words.',
           'More DOC, XLS and PPT files open in the experimental legacy readers, among them DOC files with tracked deletions.',
+          'Workbooks written by the streaming writer of Apache POI (`SXSSFWorkbook`) open.',
+          'Equations load in applications built with webpack 5 and Next.js.',
         ],
       },
       {
@@ -163,6 +165,18 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         paragraphs: [
           'The experimental DOC, XLS and PPT readers skip or approximate a structure they do not support in more cases instead of rejecting the file. DOC files with tracked deletions open, and so do many files that LibreOffice saved as DOC, XLS or PPT. XLS files keep more of their stored chart layout, and their stock and bubble charts are drawn.',
           'OpenDocument charts that mix columns, lines and areas draw every series. In ODT files, marks and digits in Hebrew and Arabic text stand in the right order, and text frames that may break between pages continue on the next page.',
+        ],
+      },
+      {
+        title: 'Excel files, slide effects, bundlers and memory',
+        modules: ['XLSX', 'PPTX', 'Math'],
+        paragraphs: [
+          'Workbooks written with `SXSSFWorkbook` of Apache POI 5.0.0 or later used to be rejected as not being an Office Open XML document. They open now.',
+          'In Excel, shapes, groups and pictures in an absolute anchor are drawn, and text in shapes follows the overflow settings, indents and writing direction of the file. `ShapeText.vertOverflow`, `ShapeText.horzOverflow` and `fontSize` on a break are new optional fields, and `DrawingAnchorTag` has the new value `absoluteAnchor`.',
+          'The built-in currency, accounting and fraction formats of Excel are shown also where the file does not contain the format code. The currency is then `$`, whatever the regional format.',
+          'Shadows, glows and soft edges have the size that PowerPoint gives them. Shadows used to spread up to three times too far.',
+          '`@silurus/ooxml/math` loads in webpack 5 and Next.js, where it used to fail. A Next.js server route that is built with webpack needs `serverExternalPackages: [\'@silurus/ooxml\']` for it.',
+          'A closed `PptxScrollViewer` releases its slides and their canvases, which used to stay in memory.',
         ],
       },
       {

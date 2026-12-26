@@ -12,6 +12,13 @@ section, add the PRs of `git log --first-parent <that merge>..main`. The times
 and memory under Performance were measured at d928c2f3e (#3004) against v0.91.2,
 the time of 400 equations at 8eae2727a, whose equation code is that of #3076.
 The sizes under "Download size" must be checked again at the final commit.
+Entries written before the merge, from the PR texts: #3054 and #3058 to #3075.
+Each of these PRs has bullets of its own, with no other number in them. If one
+drops out, delete the bullets with its number, and its paragraph in the
+announcement. If #3067 drops out, also put back at the end of "Word equations":
+"A fraction, root or other part for which the file states no properties takes
+the size of the text before it in the equation (#3044)." #3060 has only a
+Performance entry: its other fixes are for defects that no release had.
 Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
@@ -57,6 +64,9 @@ change; read the next section before upgrading.
   stands alone in its Word paragraph or on its line in a PowerPoint or Excel
   shape, and in PowerPoint and Excel false beside text. It used to say whether
   the file has an `m:oMathPara` (#3030, #3038, #3046).
+- **Shadows, glows and soft edges:** these effects change their size in every
+  file that has them, also on charts and in DOCX, XLSX, PPT and ODP files.
+  Update image baselines that contain them (#3065).
 - **Word final view:** without `showTrackedChanges`, a deleted paragraph mark
   now joins its paragraph with the next one, and deleted table rows and section
   breaks are gone. They used to leave empty lines, list numbers and blank rows.
@@ -210,6 +220,10 @@ change; read the next section before upgrading.
   - Excel: `CellFont.family`, `RunFont.charset` and `family`,
     `ShapeTextRun.fontCharset`, `Worksheet.defaultFontFamilyClass` and
     `defaultFontCharset`, and `explicitBreaks` on text cell values.
+  - Excel shapes: `ShapeText.vertOverflow` and `horzOverflow`, and `fontSize`
+    on a break in `ShapeTextRun`. `DrawingAnchorTag` has the new value
+    `'absoluteAnchor'`; TypeScript code that handles every value of the type
+    needs a case for it (#3066).
   - Charts: `titleOverlay`, `counterClockwise`, `firstAreaInFront`,
     `catAxisAutoType` and `SecondaryValueAxis.autoType`.
 
@@ -277,6 +291,12 @@ change; read the next section before upgrading.
   equations of a slide or sheet share one picture. In a browser without a GPU,
   converting and drawing 400 different equations takes about 0.8 instead of 3.0
   seconds; with a GPU the gain is small (#3053).
+- **Word documents with many footnotes:** a note is laid out once for each
+  width, no longer for every page, and the search for the space of the notes
+  does not repeat layouts. Documents with several columns gain most (#3058).
+- **Paragraphs kept with the next one:** a paragraph that is tried on a page and
+  then placed at the same position is measured once. Rounding could make it
+  count as two positions (#3060).
 - **Vertical text in Word:** the characters of vertical text are measured once
   per font and format instead of for every line and table that is tried, in
   browsers and in Node (#2973, #2979). A generated document of about 100
@@ -384,6 +404,9 @@ change; read the next section before upgrading.
 - **Character grid:** the cells of `snapToChars` and balanced `linesAndChars`
   grids take Word's widths, also in text boxes (#2830, #2845, #2915) and with
   web fonts that are loaded in parts (#2980).
+- **Character grid in headers and footers:** the character grid of a section no
+  longer changes the spacing of its headers and footers, as in Word.
+  Right-aligned lines there stand at the margin again (#3069).
 - **Tabs, borders and decoration:** tabs whose stop lies at or past the end of
   the line are placed as in Word (#2887). Paragraph borders and fills end where
   Word ends them, and the space between two paragraphs of one box is painted
@@ -487,6 +510,17 @@ change; read the next section before upgrading.
   printed twice when its reference moves to the next page, and the notes of a
   repeated header row are printed once. A page number in a footnote or endnote
   is that of the page with its reference (#3051).
+- **Footnotes in table rows:** when the footnote of a table row does not fit on
+  the page, the line with the reference and the start of the note stay there,
+  and what stands below that line continues on the next page, as in Word. The
+  whole row used to move. Rows that may not be divided and rows of an exact
+  height stay whole, and pages with several columns are laid out as before
+  (#3059).
+- **Footnotes beside positioned tables:** documents that combine footnotes with
+  positioned tables, several columns or rows taller than a page no longer fail
+  to open, and such a row is no longer printed twice. On pages with several
+  columns, text keeps clear of a table positioned from the page or the margins
+  in another column, so page counts can change (#3061).
 - **Vertical sections:** upright tables no longer push the following text away,
   and footnotes and endnotes are placed around them (#2361, #2409, #2465,
   #2510, #2515). List labels are drawn like the text of their line: East Asian
@@ -547,6 +581,14 @@ change; read the next section before upgrading.
   contain the format code. In a column too narrow for one `#`, only a number in
   General format keeps a character; a number in another format is left out
   (#3028).
+- **Excel built-in currency, accounting and fraction formats:** cells, linked
+  chart axes and data labels show the built-in formats 5 to 8, 12, 13 and 41 to
+  44 also where the file does not contain the format code. The currency formats
+  then use `$`, whatever the regional format, which changes only the separators.
+  Zero under a fraction format shows as 0 instead of a blank cell (#3071).
+- **Excel wrapped text:** a wrapped line no longer starts with the space at
+  which the text was divided. Some texts need fewer lines, so rows without a
+  stated height can be lower (#3074).
 - **Excel cells:** indents take three spaces of the default font and also apply
   to right-aligned cells, "Shrink to fit" is corrected, percentile thresholds
   interpolate, and data bars take Excel's gradient (#2742). A merged cell keeps
@@ -575,6 +617,16 @@ change; read the next section before upgrading.
   row heights follow the columns (#2984, #2993, #2998).
 - **Excel files:** workbooks without a styles part open (#2931), and styles and
   shared strings are found under any part name (#2934).
+- **Workbooks of Apache POI's streaming writer:** files written with
+  `SXSSFWorkbook` of Apache POI 5.0.0 or later open, also those with the ZIP64
+  mode `AlwaysWithCompatibility`. They used to be rejected as not being an
+  Office Open XML document (#3073).
+- **Excel objects in absolute anchors and text of shapes:** shapes, groups and
+  pictures in an `xdr:absoluteAnchor` are drawn; only charts were. Text in
+  shapes and text boxes follows the overflow settings of the file, which can cut
+  it at whole lines or end it with an ellipsis. Hanging indents, right-to-left
+  and justified lines, fields and empty paragraphs are laid out as in Excel
+  (#3066).
 - **Excel shapes and slicers:** text in flipped shapes is no longer mirrored
   (#2646), and symbol characters in a slicer header use the header's size and
   weight (#2522). Text stands in the text rectangle of a preset shape, also
@@ -598,6 +650,16 @@ change; read the next section before upgrading.
   text, also in Excel shapes. The left margin is a tab stop beside the stops of
   the file, and insets larger than the shape no longer make the text disappear
   or move it out of place (#3022).
+- **PowerPoint text wider than its box:** in a right-aligned paragraph, a
+  character that is wider than its text box starts at the left edge of the box
+  and no longer outside it (#3062).
+- **PowerPoint placeholders:** a property that the layout placeholder of a slide
+  placeholder does not state, such as the vertical anchor, bold or the
+  alignment, comes from the master. It used to come from the first layout
+  placeholder of the same type, so text could be bold or in the middle instead
+  of at the top (#3075).
+- **PowerPoint slide backgrounds:** a background picture in SVG is drawn sharp
+  also when the file states a small size for it (#3073).
 - **PowerPoint fills, pictures and links:** tiled picture fills repeat instead
   of being stretched. Gradients of two opaque colours blend as in PowerPoint,
   and strongly saturated theme colours, such as those of the Office 2007 theme,
@@ -610,6 +672,10 @@ change; read the next section before upgrading.
   even blend, as in LibreOffice. On slides, a gradient line spans the width of
   its stroke, and arrowheads continue the gradient. A saturation offset
   (`a:satOff`) can go past full saturation, as in Office (#3027).
+- **Shadows, glows and soft edges:** the effects have the size that PowerPoint
+  gives them. Outer shadows of shapes and pictures spread up to three times too
+  far, inner shadows lay on the opposite edge, glows had no solid part, and
+  objects with a soft edge came out too large (#3065).
 - **Equations in Word, PowerPoint and Excel:** tall brackets, braces, long bars
   and arrows are drawn without gaps or excess length. The parts of an equation
   can differ in size and colour; the whole equation used to have one size and
@@ -632,9 +698,17 @@ change; read the next section before upgrading.
   of an equation take effect only where the equation does not fit in its line,
   and a display equation wider than its line starts at the left edge. A lone
   equation whose paragraph is joined with another one in the final view no
-  longer fails (#3030). A fraction, root or other part for which the file
-  states no properties takes the size of the text before it in the equation
-  (#3044).
+  longer fails (#3030).
+- **Indents of Word equations:** a display equation stands between the left and
+  the right indent of its paragraph; the first-line or hanging indent no longer
+  moves it (#3072).
+- **Sizes and spaces in equations:** a fraction bar is as wide as its widest
+  part, and thin spaces stand beside fractions, sums, functions and tall
+  brackets, as in Office. A fraction beside an operator takes less room than
+  before. Rows of an equation array without alignment points are centred, and
+  the letter spacing of equation text applies in PowerPoint and Excel. In Word,
+  the fraction bars, roots and brackets of an equation share the size of its
+  first text or part (#3067).
 - **Equations in PowerPoint and Excel shapes:** an equation is a display
   equation only when it stands alone on its line, also when the file does not
   mark it as one; beside text it stays in the line of the text. A display
@@ -665,6 +739,22 @@ change; read the next section before upgrading.
   drawn in Node (#2708). WMF pictures with very complex clip regions stop at
   the decoded-image limit (#2876), and pictures with very many objects load
   faster (#2884).
+
+- **WMF pictures:** pictures that Office converted from an EMF are drawn; many
+  of them, such as pasted worksheets, equations and diagrams, stayed empty or
+  lost their text. Block transfers that fill an area or copy a bitmap are drawn
+  too (#3063).
+
+### Fixed: bundlers, viewers and Node
+
+- **Equations in webpack and Next.js:** `@silurus/ooxml/math` loads in
+  applications built with webpack 5 or Next.js; it used to fail there. A Next.js
+  server route that is built with webpack needs
+  `serverExternalPackages: ['@silurus/ooxml']` for it. In Node, `getImage()` and
+  `getMedia()` of a PPTX session reject with an `Error` when the part is
+  missing, and no longer with a string (#3064).
+- **Memory of `PptxScrollViewer`:** a closed viewer releases its slides and
+  their canvases. The loading animation used to keep them in memory (#3073).
 
 ### Fixed: charts
 
@@ -765,6 +855,13 @@ change; read the next section before upgrading.
   shapes or off the page (#3049). The raised or lowered position of an inline
   picture applies, and a turned one takes the room of its turned outline and is
   no longer cut off (#3052).
+- **PPT shadows, shades and lines:** shadows of shapes are drawn also where the
+  file has them only in its binary properties. A linear shade with two colours
+  at one position blends on as in PowerPoint, double and triple connector lines
+  are drawn as such, and text in newer preset shapes stands in the text
+  rectangle of the shape. In DOC files, footnotes that are numbered anew on each
+  page restart on each page. In XLS files, a conditional format that uses a
+  sheet name the reader cannot read has no result (#3068).
 - **DOC and PPT fonts:** the family, pitch and character set that the file
   gives for a font, and in DOC also its PANOSE data and alternate name, select
   the fallback of a missing font, as in DOCX and PPTX files (#2946, #2954).
@@ -781,6 +878,13 @@ change; read the next section before upgrading.
   titles take the font of their text, text boxes are drawn, and an area without
   a fill stays empty (#3012). Horizontal 3-D bar charts take their perspective
   view from the file (#3025).
+- **XLS charts, lines and bars:** the lines of the primary axes keep the colour,
+  width, dash or absence that the file states, so nearly every chart of an XLS
+  file changes. Gap width and overlap of bars, the angle of the first pie slice,
+  the hole of a doughnut, the place and rotation of axis titles, and the outline
+  of inverted negative columns come from the file. In cells, the font colour of
+  the cell wins over that of its table style; white header text used to be black
+  (#3070).
 - **XLS:** vertical shape text, text linked to a cell and the stored pictures
   of embedded objects are drawn. Workbooks with formulas that refer to several
   sheets, other workbooks or missing sheets open (#2530, #2531, #2541, #2542,
@@ -808,6 +912,12 @@ change; read the next section before upgrading.
   correct side of their words, and all characters of right-to-left text take
   the complex font, size and weight, as in LibreOffice. Fields, note numbers
   and list labels follow the same rules (#3045).
+- **ODT text frames that break between pages:** frames that may break, such as
+  the floating tables that LibreOffice writes for a DOCX or DOC file, continue
+  on the next page. Their lower part used to be lost. Such a file can have one
+  page more than in LibreOffice (#3054).
+- **ODP hatch fills in Node:** a slide with a hatch fill renders in Node; it
+  used to fail with an image dimension error (#3073).
 - **ODP and ODS:** objects that are hidden, or visible on the printer only, are
   left out. Table rows on slides are as high as their content and fill the
   frame of the table. Straight lines stored as paths keep their length.
