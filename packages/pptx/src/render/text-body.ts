@@ -33,7 +33,7 @@ import {
 import { transformedEffectBounds } from './effects.js';
 import type { LayoutSegment, LayoutLine } from './text-model.js';
 import {
-  normalizeFontFamily, buildFont, lineMetricFor, symbolFaceSegments, authoredFamilyOf,
+  normalizeFontFamily, buildFont, createLineFaces, lineMetricFor, symbolFaceSegments, authoredFamilyOf,
 } from './font-stack.js';
 import { paintEquation } from './math.js';
 import {
@@ -731,6 +731,10 @@ export function renderTextBody(
 
   const authored = body;
   body = storedAutofitBody(authored);
+  if (body.compatLnSpc === false && !rc.naturalLines) {
+    rc.lineFaces ??= createLineFaces();
+    rc = { ...rc, naturalLines: true };
+  }
   // Shared table layouts are keyed by the authored paragraphs.
   const tableLayouts = body === authored ? tableCell?.layouts : undefined;
   const textRect = drawingMlTextRect(bw, bh, {
