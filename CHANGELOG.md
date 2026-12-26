@@ -18,7 +18,8 @@ Entries written before the merge, from the PR texts: #3059, #3061, #3068,
 #3133, #3139 and #3144. #3127 has no entry: no release had its defect. #3139
 has one for footnotes only, for the same reason.
 Waiting for the merge as well, added after those: #3124, #3128, #3129, #3138,
-#3140 to #3143 and #3145 to #3147. #3129 replaces a part of #3120.
+#3134, #3135, #3140 to #3143 and #3145 to #3152. #3129 replaces a part of
+#3120.
 If one of them drops out, delete the bullets with its number, and its paragraph
 in the announcement. Three bullets hold two of these PRs: #3073 and #3133,
 #3080 and #3131, #3108 and #3130; delete only the sentences of one there.
@@ -550,6 +551,9 @@ change; read the next section before upgrading.
   used to move to the next page as a whole. In compatibility mode 15, "Allow
   row to break across pages" has no effect in a floating table, as in Word
   (#3084).
+- **Cells with nested floating tables:** a paragraph beside a nested floating
+  table goes on correctly on the next page. Some of these documents did not
+  open, and in others lines of the paragraph were lost (#3150).
 - **Floating tables that move to the next page:** a floating table of which no
   row fits on the page keeps its distance from its paragraph on the next page.
   It used to start at the top of the text there (#3085).
@@ -597,6 +601,23 @@ change; read the next section before upgrading.
 - **Space below floating objects:** in compatibility modes 11 and 12 and in
   documents that state no mode, the space before a paragraph is kept below a
   floating object, as in modes 14 and 15 (#3068).
+- **Drawings in headers:** text in a header stands beside or below a drawing
+  with text wrapping as in Word, and the body starts below a drawing that
+  leaves no room beside it. The place depends on the compatibility mode. Header
+  or body text used to stand in the wrong place in such documents (#3134).
+- **Outlines of pictures:** the line of a picture is drawn, around the picture
+  as in Word. It used to be missing (#3148).
+- **Order of old Word shapes:** VML shapes, as older Word files hold them, are
+  stacked with all other shapes and pictures of the page by their `z-index`.
+  Many of them used to lie below every picture, so that labels over a picture
+  were hidden (#3149).
+- **Old Word shapes:** VML shapes that are turned by a fraction of a degree are
+  turned, curved arrows, braces, smileys and scrolls have their outline, and
+  colours such as `#rgb`, `rgb(r,g,b)` and `buttonFace` are read (#3151).
+- **Upright text in turned shapes:** text that stays upright in a shape turned
+  by 90 or 270 degrees is laid out in the box that the turned shape covers on
+  the page. It used to be set in the box before the turn, in a narrow column
+  that could run off the page (#3152).
 - **Footnotes:** footnotes in rows and lines below tall headers paginate
   without failing (#2651, #2652, #2723), and a `w:keepLines` paragraph with
   several footnotes in columns lays out (#2654). Columns above a continuous
@@ -847,15 +868,21 @@ change; read the next section before upgrading.
 - **Pictures that reach beyond their PowerPoint shape:** a stretched picture
   fill with negative insets is cut off at the shape. It used to be squeezed
   into it (#3124).
+- **Outlines of PowerPoint pictures:** the line of a picture without a bevel is
+  drawn wholly outside the picture. Half of it used to cover the picture.
+  Pictures in ODP and PPT files follow the same rule (#3135).
 - **Dashed lines in all formats:** the preset dashes of shapes, connectors,
   PowerPoint table borders and charts have the lengths that Office uses. Most
   of them were too long. Dashes with round or square caps no longer run
   together. Update image baselines that contain dashed lines (#3128).
 - **Corners of lines in all formats:** the outlines of shapes and the lines of
-  charts have round corners where neither the line nor its theme states a
-  corner, as in Office. They used to be sharp. The outlines of old Word shapes
-  (VML) follow the same rule, except for rectangles, and shapes in ODS files
-  take the corner that the file states (#3147).
+  classic charts have round corners where neither the line nor its theme states
+  a corner, as in Office. They used to be sharp. Newer chart types such as
+  waterfall, funnel and treemap keep sharp corners, also as in Office. The
+  outlines of old Word shapes (VML) are round too, except for rectangles, and
+  shapes in ODS files take the corner that the file states. The tip of a very
+  sharp corner is cut off a little earlier where the file states no limit
+  (#3147).
 - **Gradients in all formats:** gradients of two colours blend as in Office
   also in Word, Excel and charts and along a path. OpenDocument files keep an
   even blend, as in LibreOffice. On slides, a gradient line spans the width of
