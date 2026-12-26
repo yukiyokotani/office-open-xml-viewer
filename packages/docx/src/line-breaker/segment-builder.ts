@@ -668,7 +668,11 @@ export function appendTextPiece(
           // A symbol keeps its font: its code means nothing in another one.
           if (forceCs || (slice.complex && !(symbolicRun(false) ?? isSymbolFontFamily(base.fontFamily)))) emit(slice.text, 'cs');
           else emitWord(slice.text);
-          for (const seg of segs.slice(first)) (seg as LayoutTextSeg).bidiContext = slice.context;
+          let { start } = slice;
+          for (const seg of segs.slice(first) as LayoutTextSeg[]) {
+            seg.bidiSpan = { levels: state.complexSlots.bidi.levels, start };
+            start += seg.text.length;
+          }
         }
       } else if (forceCs) {
         // The numbers of a w:rtl run are segments of their own (digitSlices).

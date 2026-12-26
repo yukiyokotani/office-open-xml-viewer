@@ -293,7 +293,7 @@ export type MeasuredTextPlanSegment = Readonly<
     rtl?: boolean;
     digitsAsAN?: boolean;
     runIsolate?: 'own' | 'ltr';
-    bidiContext?: string;
+    bidiSpan?: LayoutTextSeg['bidiSpan'];
     /** A fitText region, a character-grid cell or a horizontal-in-vertical
      * cell is an atom for paragraph justification. */
     fixedPitch?: boolean;
@@ -2076,7 +2076,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   // (Compatibility shape text keeps its established gaps; text ordered with its
   // paragraph, LIBREOFFICE_PARAGRAPH_BIDI, justifies as authored text does.)
   if (bidi && !characterSpreadBidi && (!input.runDirectionUnauthored
-    || segments.some((segment) => segment.kind === 'text' && segment.bidiContext !== undefined))
+    || segments.some((segment) => segment.kind === 'text' && segment.bidiSpan !== undefined))
     && (justification === 'word' || justification === 'word-or-centre'
       || chargedNativeUnits)
     && kashidaLevel(input.alignment) === null
@@ -2103,7 +2103,7 @@ export function planLine(input: PlanLineInput): LineLayout {
     return {
       text: segment.text, rtl: segment.rtl, digitsAsAN: segment.digitsAsAN, runIsolate: segment.runIsolate,
       ...(segment.rubyBasePiece ? { rubyCell } : {}),
-      ...(segment.bidiContext ? { bidiContext: segment.bidiContext } : {}),
+      ...(segment.bidiSpan ? { bidiSpan: segment.bidiSpan } : {}),
     };
   });
   const hasChargedNativeSpace = chargedNativeUnits
@@ -2596,7 +2596,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         rtl: _rtl,
         digitsAsAN: _digitsAsAN,
         runIsolate: _runIsolate,
-        bidiContext: _bidiContext,
+        bidiSpan: _bidiSpan,
         fixedPitch: _fixedPitch,
         listLabel: _listLabel,
         widestSpacePt: _widestSpacePt,
@@ -5173,7 +5173,7 @@ function textPlanSegment(
     rtl: segment.rtl,
     digitsAsAN: segment.digitsAsAN,
     ...(segment.runIsolate ? { runIsolate: segment.runIsolate } : {}),
-    ...(segment.bidiContext ? { bidiContext: segment.bidiContext } : {}),
+    ...(segment.bidiSpan ? { bidiSpan: segment.bidiSpan } : {}),
     fixedPitch: segment.fitTextRegionIndex !== undefined || segment.snapGridClass !== undefined
       || segment.tateChuYoko === true,
     ...(segment.listLabel !== undefined ? { listLabel: true as const } : {}),

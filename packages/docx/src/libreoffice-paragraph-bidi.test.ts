@@ -76,6 +76,9 @@ function lines(content: readonly Run[], bidi: boolean, width = 1000, settings: o
     });
 }
 
+/** The characters alone, without the marks of the font size. */
+const bare = (line: string): string => line.replace(/[[\]]/gu, '');
+
 describe('LIBREOFFICE_PARAGRAPH_BIDI', () => {
   it.each([
     // [text, right-to-left paragraph, drawn from left to right]
@@ -102,6 +105,27 @@ describe('LIBREOFFICE_PARAGRAPH_BIDI', () => {
     expect(lines(runs('abcdefgh, ijklmnop'), true, 60)[0]).toBe('abcdefgh,');
   });
 
+  it('orders numbers that wrap after right-to-left text as that text does', () => {
+    // LibreOffice: the numbers "5.5 77" on a line of their own part keep the
+    // order of the Hebrew text before them.
+    expect(lines(runs('אבגד הוזחט יכלמנס 12 5.5 77, fa'), false, 172).map((line) => bare(line).trim()))
+      .toEqual(['12 סנמלכי טחזוה דגבא', '77 5.5, fa']);
+  });
+
+  it('pairs brackets across lines', () => {
+    // UAX #9 N0: the pair holds Latin and Hebrew text and takes the direction
+    // of the paragraph, whichever part of it stands on a line.
+    const text = 'שלום לכולם (abc def ghi jkl אבגד הוז) סוף';
+    for (const [bidi, expected] of [
+      [true, ['abc def ghi jkl( םלוכל םולש', 'ףוס )זוה דגבא']],
+      [false, ['םלוכל םולש (abc def ghi jkl', 'זוה דגבא) ףוס']],
+    ] as const) expect(lines(runs(text), bidi, 200).map((line) => bare(line).trim())).toEqual(expected);
+  });
+
+  it.each([true, false])('takes a word whose mark does not fit to the next line (rtl %s)', (bidi) => {
+    expect(lines(runs('אבג 123) זח'), bidi, 56).map((line) => bare(line).trim())).toEqual(['גבא', 'חז )123']);
+  });
+
   it('keeps a symbol in its own font', () => {
     // A bullet a word processor stores as a Symbol code (LibreOffice: OpenSymbol, 12 pt).
     const [bullet] = runs('\uf0b7');
@@ -122,7 +146,7 @@ describe('LIBREOFFICE_PARAGRAPH_BIDI', () => {
         // A line ends at a space, and never between the parts of a number.
         if ((from > 0 && text[from - 1] !== ' ') || (to < text.length && text[to - 1] !== ' ')) continue;
         const pieces = complexSlotSlices({ bidi, start: from }, 0, text.slice(from, to))
-          .map(({ text: piece, context }) => ({ text: piece, bidiContext: context }));
+          .map(({ text: piece, start }) => ({ text: piece, bidiSpan: { levels: bidi.levels, start } }));
         const levels = resolveLevelUnits(pieces, baseRtl, 'line-level')!
           .flatMap(({ startUTF16, endUTF16, level }) => Array<number>(endUTF16 - startUTF16).fill(level));
         const expected = [...whole.slice(from, to)];
