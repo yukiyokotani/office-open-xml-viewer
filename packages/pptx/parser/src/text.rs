@@ -11,7 +11,7 @@ use crate::theme::resolve_theme_typeface;
 use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, attr_r, child, children_vec, resolve_path, PptxZip};
 use ooxml_common::blip::mime_from_ext;
-use ooxml_common::math::{parse_styled_omath, MathLook, MathSettings};
+use ooxml_common::math::{display_equations, parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::text::{parse_lnspc, SpaceLine};
 use ooxml_common::units::{coordinate32_to_emu, text_point_to_pt};
@@ -1923,6 +1923,10 @@ fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> 
             .children()
             .filter(properties)
             .find_map(|rpr| child(rpr, "solidFill").and_then(|sf| parse_color_node(sf, theme))),
+        spacing: node
+            .children()
+            .filter(properties)
+            .find_map(|rpr| attr(&rpr, "spc").and_then(|v| text_point_to_pt(&v))),
         bold: toggle("b"),
         italic: toggle("i"),
     }
@@ -1943,7 +1947,8 @@ fn math_run(
         plain_matrices: true,
         ..Default::default()
     };
-    let math = parse_styled_omath(om, settings, &|node| math_look(node, theme));
+    let read = |node: roxmltree::Node<'_, '_>| math_look(node, theme);
+    let math = parse_styled_omath(om, settings, &ooxml_common::math::drawing_look(om, &read));
     (!math.nodes.is_empty()).then_some(TextRun::Math {
         fallback_text: None,
         nodes: math.nodes,
@@ -2020,57 +2025,6 @@ fn inline_math_preview_text(fallback: roxmltree::Node<'_, '_>) -> String {
         }
     }
     text
-}
-
-/// The equations that stand alone on their line, those PowerPoint draws as
-/// displays; beside text even one in an `m:oMathPara` is drawn like a bare
-/// `m:oMath`. A line ends at an `a:br` and between the equations of one
-/// `m:oMathPara`. Any character is text, a space or a tab too; an empty run is
-/// none. Measured in PowerPoint's Windows PDFs.
-pub(crate) fn display_equations(paragraph: roxmltree::Node<'_, '_>) -> HashSet<NodeId> {
-    #[derive(Default)]
-    struct Line {
-        text: bool,
-        equations: Vec<NodeId>,
-        displays: HashSet<NodeId>,
-    }
-    impl Line {
-        fn end(&mut self) {
-            if !std::mem::take(&mut self.text) {
-                self.displays.extend(self.equations.drain(..));
-            }
-            self.equations.clear();
-        }
-    }
-    fn walk(node: roxmltree::Node<'_, '_>, line: &mut Line) {
-        match node.tag_name().name() {
-            "oMath" => line.equations.push(node.id()),
-            "oMathPara" => {
-                for (i, om) in children_vec(node, "oMath").into_iter().enumerate() {
-                    if i > 0 {
-                        line.end();
-                    }
-                    line.equations.push(om.id());
-                }
-            }
-            "br" => line.end(),
-            "r" | "fld" => {
-                line.text |= child(node, "t")
-                    .and_then(|t| t.text())
-                    .is_some_and(|t| !t.is_empty())
-            }
-            "p" | "m" | "AlternateContent" | "Choice" => {
-                for c in node.children().filter(|n| n.is_element()) {
-                    walk(c, line);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut line = Line::default();
-    walk(paragraph, &mut line);
-    line.end();
-    line.displays
 }
 
 pub(crate) fn push_math_runs(

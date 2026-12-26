@@ -114,7 +114,9 @@ let inkEndsEarly = /[、）]$/u;
 /** With this set, ` .,i` have a quarter of an em and a lone opening bracket
  * or ・：； the blank of a Japanese face before its ink. */
 let narrowLatin = false;
-const blankBeforeInk = (text: string) => !narrowLatin ? 0
+/** With this set, ・：； stand in the middle of their cell. */
+let centredMarks = false;
+const blankBeforeInk = (text: string) => centredMarks && /^[・：；]$/u.test(text) ? 0.375 : !narrowLatin ? 0
   : /^[（「『【［｛〔〈《“‘]$/u.test(text) ? 0.5 : /^[・：；]$/u.test(text) ? 0.375 : 0;
 
 /** Ideographs and marks a full em, ASCII half an em; the ink of a trailing 、
@@ -432,12 +434,12 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
 describe('WORD_LINE_END_PUNCTUATION_OVERHANG', () => {
   /** The text of the first line of `cells` and 丁, `overflow` short of the
    * natural 10pt cells of `cells` (5pt for ASCII), and that line's advance. */
-  const first = (cells: string, overflow: number, { mode = 14, jc = 'both', control = 'compressPunctuation', gapPt = 0 } = {}) => {
+  const first = (cells: string, overflow: number, { mode = 14, jc = 'both', control = 'compressPunctuation', gapPt = 0, after = '丁丁丁丁丁', sectPr = '' } = {}) => {
     const natural = [...cells].reduce((sum, cell) => sum + (cell < '\x80' ? 5 : 10), gapPt);
-    const body = paragraph(run10(`${cells}丁丁丁丁丁`), {
-      bandPt: natural - overflow, jc, pPr: gapPt > 0 ? '' : '<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>',
+    const body = paragraph(run10(`${cells}${after}`), {
+      bandPt: natural - overflow, jc, pPr: '<w:adjustRightInd w:val="0"/>' + (gapPt > 0 ? '' : '<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>'),
     });
-    const node = layout(body, '', settings(control, mode))[0]!.layers.body.find((item) => item.kind === 'paragraph');
+    const node = layout(body, sectPr, settings(control, mode))[0]!.layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     return node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join('');
   };
@@ -464,9 +466,62 @@ describe('WORD_LINE_END_PUNCTUATION_OVERHANG', () => {
       expect(first(text, 5.5, { jc }), jc).not.toBe(text);
     }
     for (const mode of [11, 12]) expect(first(text, 5.5, { mode })).not.toBe(text);
-    expect(first(text, 5.5, { mode: 15 })).toBe(text);
+    // A later mode is taken with 15.
+    for (const mode of [15, 16]) {
+      expect(first(text, 5.5, { mode })).toBe(text);
+      expect(first(text, 1, { mode, jc: 'left' })).not.toBe(text);
+    }
     expect(first(text, 1, { control: 'doNotCompress' })).not.toBe(text);
   });
+
+  /** Runs `check` with the ink of real faces: ・ in the middle of its cell, 」。 in its first quarter. */
+  const withInk = (check: () => void) => {
+    inkEndsEarly = /[、）」。・]$/u;
+    centredMarks = true;
+    try {
+      check();
+    } finally {
+      inkEndsEarly = /[、）]$/u;
+      centredMarks = false;
+    }
+  };
+  const GRID = '<w:docGrid w:type="linesAndChars" w:linePitch="360"/>';
+
+  it.each([['no grid', ''], ['a linesAndChars grid', GRID]])(
+    'adds the half cell of an East Asian mark to the Latin mark that hangs after it, on %s', (_, sectPr) => withInk(() => {
+      for (const mark of ['・', '」', '、', '。']) {
+        for (const latin of ['.', ',']) {
+          const text = `${'甲'.repeat(16)}${mark}${latin}`;
+          for (const jc of ['left', 'both']) {
+            expect(first(text, 9.5, { jc, sectPr }), `${text} ${jc}`).toBe(text);
+            expect(first(text, 10.5, { jc, sectPr }), `${text} ${jc}`).not.toContain(latin);
+          }
+        }
+      }
+      // Beside an ideograph it hangs alone.
+      expect(first(`${'甲'.repeat(17)}.`, 5.5, { sectPr })).not.toContain('.');
+      // At the end of the paragraph it stays inside.
+      const last = `${'甲'.repeat(16)}・.`;
+      expect(first(last, 4.5, { after: '', sectPr })).toBe(last);
+      expect(first(last, 5.5, { after: '', sectPr })).not.toContain('.');
+    }));
+
+  it('takes the half cell of a ・ for the bracket that must follow it', () => withInk(() => {
+    // A bracket of 6pt is narrower (3pt) than the half cell, so the ・ is over the line end itself.
+    const kept = (overflow: number, following: string) => {
+      const body = paragraph(run10(`${'甲'.repeat(16)}・`) + run10(following).replace('w:sz w:val="20"', 'w:sz w:val="12"') + run10('丁丁丁'), {
+        bandPt: 173 - overflow, jc: 'left', pPr: '<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>',
+      });
+      const node = layout(body, '', settings('compressPunctuation', 14))[0]!.layers.body.find((item) => item.kind === 'paragraph');
+      if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+      return node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join('').slice(16);
+    };
+    expect(kept(3, ')')).toBe('・)');
+    expect(kept(4.5, ')')).toBe('・)');
+    expect(kept(5.5, ')')).toBe('');
+    // Where the line may end after it, it gives nothing.
+    expect(kept(4.5, '1')).toBe('');
+  }));
 
   it('keeps no more of a word behind an automatic gap', () => {
     // The gap before 1234 is a quarter of the em; the first digit must stand

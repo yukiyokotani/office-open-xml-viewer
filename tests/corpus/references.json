@@ -1287,6 +1287,30 @@
     "source": "1b7512583a919ab58886a51b492e8bb4c3b2fc7fe494d4ac79cbb592606db2f5",
     "pdf": "2fb788ea869e95b7490047c5cb5067a82069bcc7bad26fbe3966d20e01027d0e"
   },
+  "docx-180-page-ends-spacing-notes.mac.pdf": {
+    "source": "7404c24b830b2b54d6167a146d1f367bf0e1f22484f0f0597b42060b85fdeac0",
+    "pdf": "c3aa2244a4be0232dd120862f5a05f9356f7b592a168ce224752e0384132fb1b"
+  },
+  "docx-180-page-ends-spacing-notes.win.pdf": {
+    "source": "7404c24b830b2b54d6167a146d1f367bf0e1f22484f0f0597b42060b85fdeac0",
+    "pdf": "c2924d1286ee37e8ffcf3fa5df8239c54f71913f5aafcfc03427b23491c2f379"
+  },
+  "docx-181-accented-line-end-marks-mode-14.mac.pdf": {
+    "source": "b96893d8fc3b941e253d834710dbfd742e43e30c8bb755baf76213646b17fbc7",
+    "pdf": "17c4f977747a6dd07ee64a05c80a5de09bcf8b3e77c8c9c9bb22e04902fa2f72"
+  },
+  "docx-181-accented-line-end-marks-mode-14.win.pdf": {
+    "source": "b96893d8fc3b941e253d834710dbfd742e43e30c8bb755baf76213646b17fbc7",
+    "pdf": "0abaf1cf7a1560af7a9677edb9841e99e4d120215baa6cfcc474a92feb01240a"
+  },
+  "docx-182-wmf-records-from-emf.mac.pdf": {
+    "source": "9df379f3c715d9cc935a59530b7a0836e863121c8e48cbf8e731314f788bb222",
+    "pdf": "3b110017914ecc6c24b4c3024a704a75ade6dcee33abf0edcc1a0689d7b97548"
+  },
+  "docx-182-wmf-records-from-emf.win.pdf": {
+    "source": "9df379f3c715d9cc935a59530b7a0836e863121c8e48cbf8e731314f788bb222",
+    "pdf": "3df5f9c22c2aafdd402231b327c0bbb00189496a52844bbf0d42a10f4eeecbb4"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"

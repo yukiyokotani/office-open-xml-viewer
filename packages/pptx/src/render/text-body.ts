@@ -10,10 +10,9 @@ import {
 import {
   usesPathShade, measurePaintBounds, resolveFill as resolveFillCore, EMU_PER_INCH,
   EMU_PER_PT as PT_TO_EMU, peekCachedBitmapByPath, isSymbolFontFamily, hasTextWarp,
-  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM,
+  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM, shadowBlurDeviation,
 } from '@silurus/ooxml-core';
 import { segmentsHaveRtl, computeLineVisualOrder, type LineVisualOrder } from '../bidi-line';
-import { justifyLine, type Justified } from '../text-justify';
 import { isSmartArtFallbackShape } from '../smartart-fallback-contrast';
 import { resolveTabWidths } from '../tab-layout.js';
 import {
@@ -25,8 +24,8 @@ import {
   renderStackedText, type StackedPaintFrame, type StackedParagraphInput,
 } from '../stacked-text.js';
 import {
-  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
-  drawingMlBlockTop, drawingMlTextRect, type DrawingMlLineSpacing,
+  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlFirstLine, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
+  drawingMlBlockTop, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type Justified,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
   type RenderContext, type TextRunCallback, emuToPx, hexToRgba, type FetchImage,
@@ -38,7 +37,7 @@ import {
 } from './font-stack.js';
 import { paintEquation } from './math.js';
 import {
-  paragraphFirstLine, lineOverflowsWidth, naturalWidthExceedsBbox,
+  paragraphFirstLine, paragraphHasBullet, lineOverflowsWidth, naturalWidthExceedsBbox,
   codePointCount, hasNativeLetterSpacing, measureTextAdvance, paragraphInputRuns, paragraphTabStops,
 } from './text-layout.js';
 import {
@@ -1180,29 +1179,33 @@ export function renderTextBody(
       // measurement alike. Continuation lines remain at marL.
       let textXOffset = isFirst ? firstLineIndentPx : 0;
       let alignment = para.alignment;
-      // A display equation follows its own justification; a centred paragraph
-      // centres it as it does text. Right-to-left paragraphs are not measured.
-      const equation = !para.rtl && line.segments.every((s) => s.math?.display) ? line.segments[0]?.math : undefined;
+      // A display equation follows its own justification, but not beside a list
+      // marker: that line is aligned like text, whatever m:jc says. Only
+      // algn="ctr" with an explicit m:jc="center" centres it as it does text.
+      // Right-to-left paragraphs are not measured.
+      const equation = !para.rtl && !(isFirst && paragraphHasBullet(para))
+        && line.segments.every((s) => s.math?.display) ? line.segments[0]?.math : undefined;
       const grouped = equation?.jc === undefined || equation.jc === 'centerGroup';
       if (!equation?.continues || !grouped) equationGroup = undefined;
       if (equation) {
-        const width = line.segments.reduce((sum, s) => sum + s.math!.width, 0);
+        const marginPx = emuToPx(drawingMlFirstLine(para.marL, para.indent).text, scale);
+        let width = line.segments.reduce((sum, s) => sum + s.math!.width, 0);
+        let first = allLines.length;
+        let start = marLPx + textXOffset;
         if (equationGroup) {
           // The equations of one m:oMathPara start together, and the widest of
           // them is where it would be alone (PowerPoint's PDF of two and three
           // equations with every m:jc; its `center` centres each).
-          equationGroup.width = Math.max(equationGroup.width, width);
-          const { first, start } = equationGroup;
-          textXOffset = drawingMlEquationX(undefined, colWidth, marLPx + start, equationGroup.width) - marLPx;
-          alignment = 'l';
-          for (let k = first; k < allLines.length; k++) Object.assign(allLines[k], { textXOffset, alignment });
-        } else {
-          if (grouped) equationGroup = { first: allLines.length, start: textXOffset, width };
-          if (!(alignment === 'ctr' && equation.jc !== 'left' && equation.jc !== 'right')) {
-            alignment = 'l';
-            textXOffset = drawingMlEquationX(equation.jc, colWidth, marLPx + textXOffset, width) - marLPx;
-          }
+          width = Math.max(equationGroup.width, width);
+          ({ first, start } = equationGroup);
         }
+        if (grouped) equationGroup = { first, start, width };
+        if (alignment === 'ctr' && equation.jc === 'center') textXOffset = marginPx - marLPx;
+        else {
+          alignment = 'l';
+          textXOffset = drawingMlEquationX(equation.jc, colWidth, marginPx, width, start) - marLPx;
+        }
+        for (let k = first; k < allLines.length; k++) Object.assign(allLines[k], { textXOffset, alignment });
       }
 
       // Picture bullets, like char/number markers, are drawn only on the
@@ -1498,7 +1501,7 @@ export function renderTextBody(
       const noStopGap = entry.para.defTabSz === 0 ? 0 : ctx.measureText(FONT_SPACE_SENTINEL).width;
       const items = line.segments.map((seg) => {
         if (seg.isTab) return { isTab: true, width: 0 };
-        if (seg.math) return { isTab: false, width: seg.math.width };
+        if (seg.math) return { isTab: false, width: (seg.leadingLetterSpacingPx ?? 0) + seg.math.width };
         ctx.font = seg.font;
         const ls = seg.letterSpacingPx ?? 0;
         return {
@@ -1538,7 +1541,7 @@ export function renderTextBody(
       }
       if (seg.math) {
         hasEquation = true;
-        lineWidth += seg.math.width;
+        lineWidth += (seg.leadingLetterSpacingPx ?? 0) + seg.math.width;
         maxAscent = Math.max(maxAscent, segmentInk(seg, null).ascent);
         mathDescent = Math.max(mathDescent, seg.math.descent);
         continue;
@@ -1613,14 +1616,19 @@ export function renderTextBody(
     // A right-to-left line has it at the right edge too, beside its first glyph.
     const endSpacing = alignment !== 'l' && !hasTab
       && !(sourceLineEnds && (paraNeedsBidi || isLastLine || hangingSpace === 0))
-      ? (baseRtl ? line.segments : [...line.segments].reverse()).find((seg) => seg.text.trim())?.letterSpacingPx ?? 0 : 0;
+      ? (baseRtl ? line.segments : [...line.segments].reverse()).find((seg) => seg.math || seg.text.trim())?.letterSpacingPx ?? 0 : 0;
     // An rtl line that is not stretched stays at its leading, right edge.
     const alignedRight = alignment === 'r' || (baseRtl && alignment !== 'l' && alignment !== 'ctr');
+    // In a body that wraps, a right-aligned line wider than its region starts at
+    // the region's left edge, with or without letter spacing or a list marker; a
+    // centred one, or any line of a body that does not wrap, goes past it
+    // (PowerPoint's PDF).
+    const mayPassLeft = !alignedRight || baseRtl || sourceLineEnds || body.wrap === 'none';
     // Tab stops are absolute from the leading text-inset edge; paragraph
     // alignment must not add a second offset (#913/#916).
     const contentX = hasTab
       ? baseRtl ? regionLeft + regionWidth - lineWidth : regionLeft
-      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth + endSpacing, false, true);
+      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth + endSpacing, false, mayPassLeft);
     let penX = baseRtl ? contentX - hangingSpace : contentX;
     // The marker keeps its distance to the text wherever the alignment puts it.
     const { markerPx, markerWidth } = entry;
@@ -1662,11 +1670,7 @@ export function renderTextBody(
       : null;
     const visualBoundarySpacing = (previousLi: number, currentLi: number): number => {
       if (Math.abs(previousLi - currentLi) !== 1) return 0;
-      const before = line.segments[Math.min(previousLi, currentLi)];
       const after = line.segments[Math.max(previousLi, currentLi)];
-      if (
-        before.isTab || before.math || after.isTab || after.math
-      ) return 0;
       // `after` owns the logical boundary metadata. Place that advance between
       // the two segments in VISUAL order, even when bidi reverses them.
       return after.leadingLetterSpacingPx ?? 0;
@@ -2026,10 +2030,12 @@ export function renderTextBody(
       // shadow of its already-mirrored pixels.
       if (segShadow && !seg.noFill) {
         const dirRad = (segShadow.dir * Math.PI) / 180;
-        const dist = emuToPx(segShadow.dist, scale);
+        // Canvas takes shadow lengths in device pixels, whatever the transform.
+        const deviceScale = scale * rc.dpr;
+        const dist = emuToPx(segShadow.dist, deviceScale);
         ctx.save();
         ctx.shadowColor = hexToRgba(segShadow.color, segShadow.alpha);
-        ctx.shadowBlur = emuToPx(segShadow.blur, scale);
+        ctx.shadowBlur = 2 * shadowBlurDeviation(emuToPx(segShadow.blur, deviceScale));
         ctx.shadowOffsetX = Math.cos(dirRad) * dist;
         ctx.shadowOffsetY = Math.sin(dirRad) * dist;
       }

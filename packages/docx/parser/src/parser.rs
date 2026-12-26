@@ -28,7 +28,7 @@ use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
-use crate::final_view::{source_element, BodyBlocks, RevisionView};
+use crate::final_view::{source_element, BlockElements, BodyBlocks, RevisionView};
 use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
     validate_level_definitions, validate_paragraph_ilvls, LevelDef, NumberingMap, ResolvedLabel,
@@ -1321,8 +1321,7 @@ struct DocumentParseEnvironment {
 }
 
 /// ECMA-376 §17.11.3/.9: document-wide lists select special endnote/footnote
-/// stories. Keep the ID spaces separate and parser-local. A listed story
-/// takes priority over a typed conventional story (word-note-separator-off-grid).
+/// stories. Keep the ID spaces separate and parser-local.
 #[derive(Default)]
 struct SpecialNoteReferences {
     footnotes: HashSet<String>,
@@ -1639,11 +1638,13 @@ fn preflight_document_body(
             .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
         let root = document.root_element();
         validate_paragraph_ilvls(root)?;
-        environment.revision_view.observe_block(xml, root);
+        environment
+            .revision_view
+            .observe_block(block.elements, root);
         // Skip field checks for the common no-field block. A begin and its
         // instrText may occur in different projected blocks.
-        let possible_field = xml.contains("fldChar") || xml.contains("instrText");
-        let possible_move = xml.contains("moveFrom") || xml.contains("moveTo");
+        let possible_field = block.elements.hold(BlockElements::COMPLEX_FIELD);
+        let possible_move = block.elements.hold(BlockElements::MOVE);
         if let Some(sect_pr) = body_block_section_properties(root) {
             emitted_section_break_candidates = emitted_section_break_candidates.saturating_add(1);
             section_note_numbering.push(section_note_numbering_wire(sect_pr));
@@ -1670,7 +1671,8 @@ fn preflight_document_body(
         });
 
         if !environment.revision_view.is_final() {
-            let only_fact = !possible_field && !possible_move && !xml.contains("sectPr");
+            let only_fact =
+                !possible_field && !possible_move && !block.elements.hold(BlockElements::SECTION);
             source_sequence_facts.push(sequence_facts.last().filter(|_| only_fact).cloned());
         }
 
@@ -1849,7 +1851,10 @@ fn parse_markup_view(zip: &mut Zip) -> Result<(Document, bool), String> {
     };
     validate_paragraph_ilvls(xml_doc.root_element())?;
     let revision_view = Rc::clone(&environment.revision_view);
-    revision_view.observe_block(&doc_xml, xml_doc.root_element());
+    revision_view.observe_block(
+        BlockElements::of(doc_xml.as_bytes()),
+        xml_doc.root_element(),
+    );
     // ECMA-376 Part 3 §9.1 requires a MustUnderstand mismatch to be signaled
     // but does not mandate the mechanism. Library policy, not an Office
     // observation: a mismatch on the processed MCE path means the part cannot
@@ -2116,17 +2121,14 @@ struct BlockParseState {
 /// `BlockParseState` and the recorded labels do not cover: open fields and
 /// REF results, sections, counters of a text box, VML shape types. A shape
 /// whose type stands in a dropped row keeps the type it has in the markup view.
-fn depends_on_story(xml: &str) -> bool {
-    [
-        "fldChar",
-        "nstrText",
-        "fldSimple",
-        "sectPr",
-        "txbxContent",
-        "shapetype",
-    ]
-    .iter()
-    .any(|name| xml.contains(name))
+fn depends_on_story(elements: BlockElements) -> bool {
+    elements.hold(
+        BlockElements::COMPLEX_FIELD
+            .union(BlockElements::SIMPLE_FIELD)
+            .union(BlockElements::SECTION)
+            .union(BlockElements::TEXT_BOX)
+            .union(BlockElements::SHAPE_TYPE),
+    )
 }
 
 pub(crate) struct DocumentCursorFailure {
@@ -2437,7 +2439,7 @@ impl DocxBodyCursor {
                     !state.in_field
                         && !state.cover_break
                         && source.state == state
-                        && !depends_on_story(xml)
+                        && !depends_on_story(block.elements)
                         && environment.num_map.repeat_labels(&source.labels)
                 })
             {
@@ -3350,7 +3352,8 @@ fn parse_notes(
     let (mut separator, mut continuation_separator) = (None, None);
     // §17.18.33 continuationNotice (footnotes only): the story of that type
     // listed in the note properties (§17.11.3/.9), else the typed story with
-    // the conventional id 1, as the separator roles select theirs.
+    // the conventional id 1. Whether Word prints an unlisted one, as it does
+    // no unlisted separator, is not measured.
     let mut continuation_notice: Option<(roxmltree::Node<'_, '_>, bool)> = None;
     for n in doc.descendants().filter(|n| {
         n.is_element() && is_w_ns(n.tag_name().namespace()) && n.tag_name().name() == element_name
@@ -3365,9 +3368,9 @@ fn parse_notes(
             Some("separator") | Some("continuationSeparator") | Some("continuationNotice")
         );
         let role = match note_type.as_deref() {
-            Some("separator") => Some((&mut separator, "-1")),
-            Some("continuationSeparator") => Some((&mut continuation_separator, "0")),
-            None if id == "-1" => Some((&mut separator, "-1")),
+            Some("separator") => Some(&mut separator),
+            Some("continuationSeparator") => Some(&mut continuation_separator),
+            None if id == "-1" => Some(&mut separator),
             _ => None,
         };
         if element_name == "footnote" && note_type.as_deref() == Some("continuationNotice") {
@@ -3381,17 +3384,12 @@ fn parse_notes(
             }
         }
         let mut selected = false;
-        if let Some((slot, implicit_id)) = role {
-            if let Some(value) = note_id_value(&id) {
-                // ECMA-376 §17.11.3/.9 lists special stories by ID.
-                // The word-note-separator-off-grid controls also load typed
-                // conventional -1/0 stories. A listed story takes precedence.
-                let listed = special_references.contains(&value);
-                let implicit = note_type.is_some() && value == implicit_id;
-                selected = listed || implicit;
-                if listed || (implicit && slot.is_none()) {
-                    *slot = Some(n);
-                }
+        if let Some(slot) = role {
+            // ECMA-376 §17.11.3/.9 lists special stories by ID; another one is
+            // not used (word-note-separator-geometry).
+            if note_id_value(&id).is_some_and(|value| special_references.contains(&value)) {
+                selected = true;
+                *slot = Some(n);
             }
         }
         // §17.18.33: a normal note may use any ID, including 0 (§17.11.10).
@@ -3442,11 +3440,7 @@ fn parse_notes(
         }
         out.push(crate::types::DocxNote { id, content });
     }
-    let continuation_listed = continuation_separator
-        .and_then(|node| attr_w(node, "id"))
-        .and_then(|id| note_id_value(&id))
-        .is_some_and(|id| special_references.contains(&id));
-    // A missing role takes a Normal-style default line, without Normal's
+    // A missing or unlisted role takes a Normal-style default line, without Normal's
     // space after. A continuation without a selected story takes the full mark.
     let mut story = |node: Option<roxmltree::Node<'_, '_>>, default_mark: &str| {
         let xml;
@@ -3528,8 +3522,7 @@ fn parse_notes(
         paragraphs.filter(|paragraphs| !paragraphs.is_empty())
     });
     selected_stories.footnote_continuation_uses_separator = element_name == "footnote"
-        && (!continuation_listed
-            || continuation_separator.is_some_and(is_plain_footnote_continuation_story));
+        && continuation_separator.is_none_or(is_plain_footnote_continuation_story);
     (out, selected_stories)
 }
 
@@ -4101,12 +4094,11 @@ mod note_separator_tests {
     }
 
     #[test]
-    fn projects_listed_and_conventional_special_stories_without_losing_numbered_notes() {
+    fn projects_listed_special_stories_without_losing_numbered_notes() {
         use crate::types::NoteSeparatorMark::{Full, Short};
-        // The unlisted, nonconventional ID 42 leaves the ordinary role at its
-        // default. Typed conventional ID 0 is loaded, with its authored mark.
+        // An unlisted story leaves its role at the default, whatever its ID.
         for (properties, foot, continuation, end, end_continuation) in [
-            (None, Short, Full, Short, Short),
+            (None, Short, Full, Short, Full),
             (
                 Some(
                     r#"<w:footnotePr><w:footnote w:id="42"/><w:footnote w:id="0"/></w:footnotePr>"#,
@@ -4114,14 +4106,14 @@ mod note_separator_tests {
                 Short,
                 Full,
                 Short,
-                Short,
+                Full,
             ),
             (
                 Some(r#"<w:endnotePr><w:endnote w:id="42"/></w:endnotePr>"#),
                 Short,
                 Full,
                 Full,
-                Short,
+                Full,
             ),
             (
                 Some(
@@ -4130,7 +4122,7 @@ mod note_separator_tests {
                 Short,
                 Full,
                 Short,
-                Short,
+                Full,
             ),
         ] {
             let document = selected_note_package(properties, crate::xml_util::W_NS, "42", None);
@@ -4170,11 +4162,11 @@ mod note_separator_tests {
     }
 
     #[test]
-    fn listed_separator_takes_precedence_over_conventional_id_in_either_order() {
+    fn only_a_listed_separator_is_used() {
         use crate::types::NoteSeparatorMark::Full;
-        let implicit = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#;
+        let unlisted = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#;
         let listed = r#"<w:footnote w:type="separator" w:id="42"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#;
-        for stories in [format!("{implicit}{listed}"), format!("{listed}{implicit}")] {
+        for stories in [format!("{unlisted}{listed}"), format!("{listed}{unlisted}")] {
             let document = selected_note_package(
                 Some(r#"<w:footnotePr><w:footnote w:id="42"/></w:footnotePr>"#),
                 crate::xml_util::W_NS,
@@ -10658,15 +10650,20 @@ fn math_run(
         crate::math::MathLook {
             size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
             color: fmt.color,
+            spacing: None,
             bold: fmt.bold == Some(true),
             italic: fmt.italic == Some(true),
         }
     };
-    // Word draws the characters of all objects at the size of the first one's
-    // control; each keeps its own colour. In its PDF, controls of 12 and 24 pt
-    // are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of 24 pt after
-    // an object without a control is at the size of the paragraph.
-    let control_size = crate::math::first_control(om).and_then(|node| look(node).size);
+    // Word draws the characters of all objects at the size of the first run or
+    // object of the equation; each keeps its own colour. In its PDF, controls of
+    // 12 and 24 pt are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of
+    // 24 pt after an object without a control is at the size of the paragraph.
+    // A run before them decides instead of their controls, also in a tracked
+    // insertion or deletion: controls of 10 pt after a run of 20 pt are at 20 pt.
+    // In docx-024 and docx-180, 9 pt paragraphs, the fraction bar of a 12 pt
+    // "x=a/b" is 0.84 pt thick, of one that starts with the fraction 0.6 pt.
+    let control_size = crate::math::first_part(om).and_then(|node| look(node).size);
     let math = crate::math::parse_styled_omath(om, settings, &|node| {
         let own = look(node);
         crate::math::MathLook {
@@ -25096,6 +25093,24 @@ mod math_jc_tests {
         // Without a control, the size of the paragraph.
         let paragraph = nodes("", &large);
         assert!(!paragraph.contains(r#""__size":2.0"#), "{paragraph}");
+        // After a run, the size of that run.
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x=</m:t></m:r><m:f><m:num><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>a</m:t></m:r></m:num><m:den/></m:f></m:oMath>"#,
+        );
+        assert_eq!(size, 20.0);
+        assert!(!nodes.contains("__size"), "{nodes}");
+        // Also where the object states another one, and from a tracked run.
+        let run = r#"<m:r><w:rPr><w:sz w:val="24"/></w:rPr><m:t>x</m:t></m:r>"#;
+        for before in [
+            run.to_string(),
+            format!(r#"<w:ins w:id="1" w:author="A">{run}</w:ins>"#),
+            format!(r#"<w:del w:id="1" w:author="A">{run}</w:del>"#),
+        ] {
+            let (size, nodes) =
+                first_math(&format!("<m:oMath>{before}{}</m:oMath>", fraction(&large)));
+            assert_eq!(size, 12.0);
+            assert!(!nodes.contains("__size"), "{nodes}");
+        }
     }
 
     #[test]
@@ -28986,6 +29001,31 @@ mod svg_blip_tests {
         };
         assert_eq!(break_count(&separate), 3);
         assert_eq!(break_count(&nested), 1);
+
+        // The break stands before the field's result, so a heading before a
+        // style separator (§17.3.2.36) ends one run further on.
+        let mark = r#"<w:pPr><w:outlineLvl w:val="0"/><w:rPr><w:specVanish/></w:rPr></w:pPr>"#;
+        let heading = format!(
+            r#"<w:p>{mark}<w:r><w:t>A </w:t></w:r>{field}<w:r><w:t> B</w:t></w:r></w:p>
+<w:p><w:r><w:t>Text</w:t></w:r></w:p>{target}"#
+        );
+        let doc = parse_from_bytes_streamed_with_limits(
+            &build_docx_with_media(&heading),
+            None,
+            None,
+            "ref-test",
+        )
+        .expect("valid synthetic document");
+        let ends: Vec<Vec<usize>> = doc
+            .body
+            .iter()
+            .filter_map(|part| match part {
+                BodyElement::Paragraph(p) => p.heading_parts.as_ref(),
+                _ => None,
+            })
+            .map(|parts| parts.iter().map(|part| part.end).collect())
+            .collect();
+        assert_eq!(ends, [[1, 1], [2, 3]]);
     }
 
     /// End-to-end through `parse()`: an inline `<w:drawing>` whose `<a:blip>`

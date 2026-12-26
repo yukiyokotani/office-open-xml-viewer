@@ -207,22 +207,27 @@ fn rules(kind: u16) -> Option<&'static [Option<Rule>]> {
     Some(match kind {
         2 | 5 => &[Some(Scale(0))],
         // Only square or wide shapes are evidenced (short side = height).
-        7 | 9 => &[Some(Width(0))],
+        7 => &[Some(Width(0))],
+        // LibreOffice also states DrawingML's vf (115470) for a hexagon.
+        9 => &[Some(Width(0)), Some(Scale(1))],
         16 => &[Some(Scale(0))],
         // PowerPoint draws a bentConnector3 bend at a / 21600 of the width,
         // also far outside the frame and when flipped (its PDFs of a deck
         // with values from -68389 to 122382).
         34 => &[Some(Scale(0))],
         38 => &[Some(Midpoint(0))],
-        13 | 94 => &[None, Some(WidthComplement(0))],
+        // adjust2Value is the near edge of the shaft: 0 is a shaft of the
+        // whole width of the head and 10800 none. PowerPoint's PDF of a
+        // right arrow with 10800 has the head alone.
+        13 | 94 => &[Some(Band(1)), Some(WidthComplement(0))],
         15 | 55 => &[Some(WidthComplement(0))],
         58 => &[Some(Star(0))],
         61 | 62 | 63 | 106 => &[Some(Centred(0)), Some(Centred(1))],
         64 | 188 => &[Some(Scale(0))],
         65 => &[Some(Complement(0))],
-        66 => &[None, Some(Width(0))],
-        67 => &[None, Some(HeightComplement(0))],
-        68 => &[None, Some(Height(0))],
+        66 => &[Some(Band(1)), Some(Width(0))],
+        67 => &[Some(Band(1)), Some(HeightComplement(0))],
+        68 => &[Some(Band(1)), Some(Height(0))],
         69 => &[Some(Band(1)), Some(Width(0))],
         70 => &[None, Some(Height(1))],
         85 | 86 => &[Some(Height(0))],
@@ -740,6 +745,18 @@ mod tests {
     }
 
     #[test]
+    fn block_arrows_state_their_shaft_and_a_hexagon_its_factor() {
+        for kind in [13, 66, 67, 68, 94] {
+            // The default shaft is half as wide as the head.
+            close(adj(kind, &[(0, 16200), (1, 5400)], 200, 100)[0], 50_000.0);
+            close(adj(kind, &[(0, 10800), (1, 10800)], 200, 100)[0], 0.0);
+        }
+        let hexagon = adj(9, &[(0, 2700), (1, 24941)], 200, 100);
+        close(hexagon[0], 25_000.0);
+        close(hexagon[1], 115_468.0);
+    }
+
+    #[test]
     fn unadjusted_shapes_keep_defaults_and_unevidenced_values_fail_closed() {
         assert!(adjustments(43, &[None; 10], 10, 10).unwrap().is_none());
         // A 2.5 in by 1.5 in striped arrow: a head 0.625 in long.
@@ -752,9 +769,6 @@ mod tests {
         let mut legacy = [None; 10];
         legacy[0] = Some(-1800);
         assert!(adjustments(42, &legacy, 10, 10).is_err());
-        // rightArrow's shaft (adjust2Value) has no evidenced conversion.
-        legacy[1] = Some(5400);
-        assert!(adjustments(13, &legacy, 10, 10).is_err());
         let mut tall = [None; 10];
         tall[0] = Some(5400);
         assert!(adjustments(9, &tall, 100, 200).is_err());

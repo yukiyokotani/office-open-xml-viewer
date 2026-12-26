@@ -87,6 +87,37 @@ describe('MathJax engine outside Window', () => {
     expect(oz.ascentEm - o.ascentEm).toBeCloseTo(0.3 + 0.33, 1);
   });
 
+  it('sets a fraction in a line of text by the shifts of the math font', async () => {
+    const shifts = async (attributes: string) => {
+      const { svg } = await mathMLToSvg(
+        `<math xmlns="http://www.w3.org/1998/Math/MathML"><mstyle displaystyle="false"><mfrac${attributes}>`
+          + '<mi>a</mi><mi>b</mi></mfrac></mstyle></math>',
+      );
+      return [...svg.matchAll(/translate\([-\d.]+,([-\d.]+)\)/g)].map((m) => Number(m[1]));
+    };
+    expect(await shifts('')).toEqual([585, -585]);
+    // Without a bar: those of a stack.
+    expect(await shifts(' linethickness="0"')).toEqual([470, -385]);
+  });
+
+  it('draws the bar of a fraction as wide as its widest part', async () => {
+    const width = async (body: string) => {
+      const { svg, widthEm } = await mathMLToSvg(
+        `<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">${body}</math>`,
+      );
+      const bars = [...svg.matchAll(/<rect[^>]*?\swidth="([-\d.]+)"/g)].map((m) => Number(m[1]) / 1000);
+      return { widthEm, bar: Math.max(0, ...bars) };
+    };
+    const [part, fraction] = [await width('<mi>m</mi>'), await width('<mfrac><mi>m</mi><mi>i</mi></mfrac>')];
+    expect(fraction.widthEm).toBeCloseTo(part.widthEm, 3);
+    expect(fraction.bar).toBeCloseTo(part.widthEm, 3);
+    // Around a fraction the bar stands out on both sides.
+    const nested = await width('<mfrac><mrow><mfrac><mi>m</mi><mi>i</mi></mfrac></mrow><mi>i</mi></mfrac>');
+    const script = await width('<mstyle displaystyle="false"><mfrac><mi>m</mi><mi>i</mi></mfrac></mstyle>');
+    expect(nested.bar).toBeCloseTo(script.widthEm + 0.2, 2);
+    expect(nested.widthEm).toBeCloseTo(nested.bar, 3);
+  });
+
   it('uses a synchronous fallback for an excluded range on repeated conversion', async () => {
     const equation = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>Ж</mi></math>';
     for (let attempt = 0; attempt < 2; attempt++) {

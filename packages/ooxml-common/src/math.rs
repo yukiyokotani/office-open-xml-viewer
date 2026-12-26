@@ -9,8 +9,9 @@
 //! which keeps it independent of how each host document declares the math prefix
 //! (e.g. PowerPoint wraps `m:oMathPara` in `a14:m` / `mc:AlternateContent`).
 
-use roxmltree::Node;
+use roxmltree::{Node, NodeId};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::depth::DepthGuard;
 use crate::xml_node::child as mchild;
@@ -28,6 +29,11 @@ pub struct MathLook {
     /// Hex RGB as the host reader writes it. In a node, `currentColor` is the equation's colour.
     #[serde(rename = "__color", default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// §21.1.2.3.9 `a:rPr@spc`, the space after every character of a run. From a
+    /// host reader: points. In a node: em of the run. PowerPoint and Excel draw
+    /// it in equations; Word ignores `w:spacing` there.
+    #[serde(rename = "__spacing", default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f64>,
     /// From a host reader only: `m:nor` text takes bold and italic from it.
     #[serde(skip)]
     pub bold: bool,
@@ -355,6 +361,58 @@ impl MathSettings {
     }
 }
 
+/// The equations of an `a:p` that stand alone on their line, those PowerPoint
+/// and Excel draw as displays; beside text even one in an `m:oMathPara` is
+/// drawn like a bare `m:oMath`. A line ends at an `a:br` and between the equations of one
+/// `m:oMathPara`. Any character is text, a space or a tab too; an empty run is
+/// none. Measured in the PDFs of both.
+pub fn display_equations(paragraph: Node) -> HashSet<NodeId> {
+    #[derive(Default)]
+    struct Line {
+        text: bool,
+        equations: Vec<NodeId>,
+        displays: HashSet<NodeId>,
+    }
+    impl Line {
+        fn end(&mut self) {
+            if !std::mem::take(&mut self.text) {
+                self.displays.extend(self.equations.drain(..));
+            }
+            self.equations.clear();
+        }
+    }
+    fn walk(node: Node, line: &mut Line) {
+        match node.tag_name().name() {
+            "oMath" => line.equations.push(node.id()),
+            "oMathPara" => {
+                let equations = node.children().filter(|n| n.tag_name().name() == "oMath");
+                for (i, om) in equations.enumerate() {
+                    if i > 0 {
+                        line.end();
+                    }
+                    line.equations.push(om.id());
+                }
+            }
+            "br" => line.end(),
+            "r" | "fld" => {
+                line.text |= mchild(node, "t")
+                    .and_then(|t| t.text())
+                    .is_some_and(|t| !t.is_empty())
+            }
+            "p" | "m" | "AlternateContent" | "Choice" => {
+                for c in node.children().filter(|n| n.is_element()) {
+                    walk(c, line);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut line = Line::default();
+    walk(paragraph, &mut line);
+    line.end();
+    line.displays
+}
+
 /// Whether a `w:p` holds nothing but the bare `m:oMath`, or several side by
 /// side. Word then draws it like one in an `m:oMathPara` without properties,
 /// although §22.1.2.77 calls it inline; a space, a tab or a hyperlink around it
@@ -515,6 +573,19 @@ impl Context<'_> {
             .filter(|size| *size > 0.0)
     }
 
+    /// The look of a run, with its letter spacing.
+    fn run_look(&self, node: Node) -> MathLook {
+        let spacing = self.looks.and_then(|looks| {
+            let own = (looks.read)(node);
+            let size = own.size.filter(|size| *size > 0.0).or(looks.size)?;
+            own.spacing.filter(|v| *v != 0.0).map(|v| v / size)
+        });
+        MathLook {
+            spacing,
+            ..self.look(node)
+        }
+    }
+
     fn look(&self, node: Node) -> MathLook {
         let Some(looks) = self
             .looks
@@ -573,7 +644,7 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                         nor,
                         line_break: mchild(child, "rPr")
                             .and_then(|pr| line_break(pr, context.settings)),
-                        look: context.look(child),
+                        look: context.run_look(child),
                     });
                 }
             }
@@ -589,7 +660,9 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 let den = nodes_in(child, "den", parts);
                 if kind.as_deref() == Some("lin") {
                     // §22.1.2.36: numerator, slash and denominator on one line.
-                    out.push(group(vec![group(num), symbol("/"), group(den)]));
+                    // The slash has a group of its own, which mathml.ts knows it by.
+                    let slash = group(vec![symbol("/")]);
+                    out.push(group(vec![group(num), slash, group(den)]));
                 } else {
                     out.push(MathNode::Fraction {
                         num,
@@ -831,11 +904,62 @@ fn is_object(n: Node) -> bool {
         )
 }
 
-/// What states the look of the first object of an equation: its `m:ctrlPr`, or
-/// the object itself without one.
-pub fn first_control<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
-    let object = equation.descendants().find(|n| is_object(*n))?;
-    Some(control(object).unwrap_or(object))
+/// What states the size of the objects in a Word equation: its first run or
+/// object in document order, tracked ones included; of an object the
+/// `m:ctrlPr`, or without one the object itself.
+pub fn first_part<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    let is_run =
+        |n: Node| crate::ns::is_m_ns(n.tag_name().namespace()) && n.tag_name().name() == "r";
+    let first = equation
+        .descendants()
+        .find(|n| is_run(*n) || is_object(*n))?;
+    Some(control(first).unwrap_or(first))
+}
+
+/// The look PowerPoint and Excel give the parts of an equation: every object has
+/// the size of the first run or control that states one, whatever its own
+/// `m:ctrlPr` says, and keeps its colour. The fraction bars in their PDFs prove
+/// it: 0.6 pt for 10 pt and 1.32 pt for 20 pt, for controls of 10 and 20 pt in
+/// either order, a 10 pt run before a fraction with or without a control, and a
+/// fraction without a control before or behind one with it.
+///
+/// An object without a control has the colour of the run or control before it in
+/// the markup, else of the first one behind it. In their PDFs a fraction after a
+/// blue run or right inside green parentheses has a blue or green bar, a radical
+/// in the denominator of a red numerator is red, and parentheses at the start
+/// take the green of the fraction in them. A control without a colour has that
+/// of the text around the equation, as in Word, which gives it to an object
+/// without a control too.
+pub fn drawing_look<'a>(equation: Node, read: LookReader<'a>) -> impl Fn(Node) -> MathLook + 'a {
+    let part = |n: &Node| matches!(n.tag_name().name(), "r" | "ctrlPr");
+    let parts: Vec<_> = equation
+        .descendants()
+        .filter(|n| part(n) && crate::ns::is_m_ns(n.tag_name().namespace()))
+        .map(|n| (n.id().get(), read(n)))
+        .collect();
+    let first = parts
+        .iter()
+        .find_map(|(_, look)| look.size.filter(|size| *size > 0.0));
+    move |node| {
+        let own = read(node);
+        if node.tag_name().name() == "r" {
+            return own;
+        }
+        let color = match node.tag_name().name() {
+            "ctrlPr" => own.color,
+            _ => {
+                let before = parts.partition_point(|(id, _)| *id < node.id().get());
+                parts
+                    .get(before.saturating_sub(1))
+                    .and_then(|(_, look)| look.color.clone())
+            }
+        };
+        MathLook {
+            size: first,
+            color,
+            ..own
+        }
+    }
 }
 
 /// The control character properties of an object (§22.1.2.23).
@@ -1370,6 +1494,7 @@ mod tests {
         parse_styled_omath(doc.root_element(), MathSettings::default(), &|n| MathLook {
             size: n.attribute("size").and_then(|v| v.parse().ok()),
             color: n.attribute("color").map(str::to_string),
+            spacing: n.attribute("spacing").and_then(|v| v.parse().ok()),
             bold: n.attribute("bold").is_some(),
             italic: n.attribute("italic").is_some(),
         })
@@ -1400,6 +1525,96 @@ mod tests {
             (Some(12.0), Some("FF0000"))
         );
         assert!(!serde_json::to_string(&math.nodes).unwrap().contains("__"));
+    }
+
+    #[test]
+    fn objects_have_the_size_of_the_first_stated_one() {
+        let sizes = |body: &str| {
+            let xml = format!(r#"<m:oMath xmlns:m="{M}">{body}</m:oMath>"#);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let read = |n: Node| MathLook {
+                size: n.attribute("size").and_then(|v| v.parse().ok()),
+                ..Default::default()
+            };
+            let look = drawing_look(doc.root_element(), &read);
+            doc.descendants()
+                .filter(|n| is_object(*n) || n.tag_name().name() == "ctrlPr")
+                .map(|n| look(n).size.unwrap())
+                .collect::<Vec<_>>()
+        };
+        let run = |size: u8| format!(r#"<m:r size="{size}"><m:t>x</m:t></m:r>"#);
+        let fraction = |control: &str| {
+            let part = run(20);
+            format!("<m:f>{control}<m:num>{part}</m:num><m:den>{part}</m:den></m:f>")
+        };
+        let control = |size: &str| fraction(&format!("<m:fPr><m:ctrlPr {size}/></m:fPr>"));
+        let (small, large) = (control(r#"size="10""#), control(r#"size="20""#));
+        assert_eq!(sizes(&(small.clone() + &large)), [10.0; 4]);
+        assert_eq!(sizes(&(large + &small)), [20.0; 4]);
+        assert_eq!(sizes(&(small.clone() + &fraction(""))), [10.0; 3]);
+        assert_eq!(sizes(&(fraction("") + &small)), [20.0; 3]);
+        // The run before counts, and the first one, not the nearest.
+        assert_eq!(sizes(&(run(10) + &run(20) + &fraction(""))), [10.0]);
+        assert_eq!(sizes(&(run(10) + &control(""))), [10.0; 2]);
+    }
+
+    #[test]
+    fn a_drawing_object_without_a_control_has_the_colour_before_it() {
+        // The objects of `math-colour-ppt` and `-excel`, in document order.
+        let colors = |body: &str| {
+            let xml = format!(r#"<m:oMath xmlns:m="{M}">{body}</m:oMath>"#);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let read = |n: Node| MathLook {
+                color: n.attribute("color").map(str::to_string),
+                ..Default::default()
+            };
+            let look = drawing_look(doc.root_element(), &read);
+            doc.descendants()
+                .filter(|n| is_object(*n))
+                .map(|n| look(control(n).unwrap_or(n)).color.unwrap_or("-".into()))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let run = |color: &str| format!(r#"<m:r color="{color}"><m:t>x</m:t></m:r>"#);
+        let (red, blue) = (run("red"), run("blue"));
+        let plain = "<m:r><m:t>x</m:t></m:r>";
+        let green = |pr: &str| format!(r#"<m:{pr}><m:ctrlPr color="green"/></m:{pr}>"#);
+        let fraction = |pr: &str, num: &str, den: &str| {
+            format!("<m:f>{pr}<m:num>{num}</m:num><m:den>{den}</m:den></m:f>")
+        };
+        let radical = |pr: &str| format!("<m:rad>{pr}<m:e>{red}</m:e></m:rad>");
+        let paren = |pr: &str, e: &str| format!("<m:d>{pr}<m:e>{e}</m:e></m:d>");
+        let bare = fraction("", &red, &blue);
+        assert_eq!(colors(&bare), "red");
+        assert_eq!(colors(&(blue.clone() + &bare)), "blue");
+        assert_eq!(
+            colors(&(plain.to_string() + &bare + &radical(""))),
+            "- blue"
+        );
+        let colourless = "<m:fPr><m:ctrlPr/></m:fPr>";
+        assert_eq!(colors(&(fraction(colourless, &red, &red))), "-");
+        let inner = |f: &str, rad: &str| fraction(f, &red, &radical(rad));
+        assert_eq!(
+            colors(&paren(&green("dPr"), &inner("", ""))),
+            "green green red"
+        );
+        assert_eq!(
+            colors(&paren("", &inner(&green("fPr"), &green("radPr")))),
+            "green green green"
+        );
+    }
+
+    #[test]
+    fn letter_spacing_of_a_run_is_in_its_em() {
+        let run = r#"<m:r size="20" spacing="3"><m:t>ab</m:t></m:r>"#;
+        let json = serde_json::to_string(&styled(run).nodes).unwrap();
+        assert!(
+            json.ends_with(r#""style":"italic","__spacing":0.15}]"#),
+            "{json}"
+        );
+        let none = run.replace(r#"spacing="3""#, r#"spacing="0""#);
+        let json = serde_json::to_string(&styled(&none).nodes).unwrap();
+        assert!(!json.contains("__"), "{json}");
     }
 
     #[test]

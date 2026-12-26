@@ -62,7 +62,7 @@ export type LayoutSegment = {
   sourceRunId?: number;
   /** Cascaded `rPr@lang` of the authored run; selects kinsoku across seams. */
   lang?: string;
-  /** The rPr@spc that follows the text segment before this one. */
+  /** The rPr@spc that follows the text segment before this text or equation. */
   leadingLetterSpacingPx?: number;
   baseline?: number;
   /** Run-level glyph drop shadow (rPr > effectLst > outerShdw). */

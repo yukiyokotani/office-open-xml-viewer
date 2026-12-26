@@ -9,7 +9,8 @@ export function drawingMlLineX(
   regionWidth: number,
   naturalWidth: number,
   rtl = false,
-  /** PowerPoint preserves negative slack when text overflows a centred/right box. */
+  /** Whether a line wider than the region goes past its left edge. In PowerPoint
+   * a centred one does, a right-aligned one only in a body that does not wrap. */
   allowOverflow = false,
 ): number {
   const slack = allowOverflow ? regionWidth - naturalWidth : Math.max(0, regionWidth - naturalWidth);
@@ -27,13 +28,15 @@ export function drawingMlLineX(
  * `margin` is where the line's text starts (`marL` with the first-line indent).
  * PowerPoint takes it off the width once and does not shift the result by it,
  * but keeps the equation out of it (PDF of boxes with margins of 0 and 36 pt).
+ * `start` is where this line's text starts: the later equations of one
+ * `m:oMathPara` start at `marL`, but their width loses the first line's margin.
  */
 export function drawingMlEquationX(
-  justification: string | undefined, width: number, margin: number, equationWidth: number,
+  justification: string | undefined, width: number, margin: number, equationWidth: number, start = margin,
 ): number {
-  if (justification === 'left') return margin;
+  if (justification === 'left') return start;
   const slack = width - margin - equationWidth;
-  return Math.max(margin, justification === 'right' ? slack : slack / 2);
+  return Math.max(start, justification === 'right' ? slack : slack / 2);
 }
 
 /**

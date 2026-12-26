@@ -2385,9 +2385,7 @@ function emitResolvedTextSegment(
     authoritativeSpan?.script ??
     (cs ? 'complexScript' : EAST_ASIAN_RE.test(text) ? 'eastAsia' : 'ascii');
   // WORD_LATIN_INTERWORD_XAVG_FLOOR: the document gate (compatibility mode,
-  // OpenType features) is resolved in the profile. Four measured Times New
-  // Roman linesAndChars 100pt fits remain unexplained and do not justify a
-  // broader allowance or lower floor.
+  // OpenType features) is resolved in the profile.
   const latinSpaceCompressionEligible =
     environment.characterSpacingControl === 'compressPunctuation' &&
     compatOf(environment).latinInterwordXavgFloor &&

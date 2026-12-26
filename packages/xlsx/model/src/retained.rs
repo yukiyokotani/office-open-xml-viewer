@@ -635,6 +635,8 @@ retained_struct!(ShapeText {
     auto_fit,
     font_scale,
     ln_spc_reduction,
+    vert_overflow,
+    horz_overflow,
     l_ins,
     t_ins,
     r_ins,
@@ -669,12 +671,13 @@ impl RetainedBytes for ShapeTextRun {
                 .saturating_add(font_face_ea.heap_bytes())
                 .saturating_add(font_face_cs.heap_bytes())
                 .saturating_add(font_face_sym.heap_bytes()),
-            Self::Break => 0,
+            Self::Break { .. } => 0,
             Self::Math {
                 nodes,
                 color,
                 jc,
                 display: _,
+                continues: _,
                 font_size: _,
             } => {
                 // Nonempty OMML trees cannot receive a bounded-copy admission

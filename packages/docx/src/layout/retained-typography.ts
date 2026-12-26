@@ -7,6 +7,7 @@ import type {
   TextClusterLayout,
   TextDecorationLayout,
 } from './types.js';
+import { DECORATION_LINE_WIDTH_EM } from '@silurus/ooxml-core';
 import { retainedBorderTreatment } from './border-treatment.js';
 import type { GlyphInkBounds, GlyphMeasurement } from './text.js';
 
@@ -60,6 +61,32 @@ function inkStrokeWidth(metric: RetainedInkMetric): number {
     throw new Error('Retained decoration probe requires positive selected-face ink');
   }
   return inkHeight;
+}
+
+/**
+ * The ink of the glyph a rule is taken from (`_` or `-`) on an engine that
+ * clamps ink extents at the baseline. WebKit reports the ink of every glyph
+ * as reaching at least the baseline, so the far edge of the glyph is measured
+ * and its near edge, and with it the thickness, is not. A hyphen whose ink
+ * ends exactly on the baseline tells such an engine (a text face draws it
+ * above the baseline).
+ * The rule keeps the measured edge and takes the library's thickness for
+ * rules whose own cannot be read.
+ */
+export function clampedRuleProbe<Metric extends RetainedInkMetric>(
+  glyph: '_' | '-',
+  probe: Metric,
+  hyphen: () => RetainedInkMetric,
+  fontSizePt: number,
+): Metric {
+  const ink = probe.inkBounds;
+  if (!ink || (glyph === '_' ? ink.ascentPt : ink.descentPt) !== 0
+    || (glyph === '_' ? hyphen() : probe).inkBounds?.descentPt !== 0) return probe;
+  const widthPt = fontSizePt * DECORATION_LINE_WIDTH_EM;
+  const reachPt = glyph === '_' ? ink.descentPt : ink.ascentPt;
+  if (!(reachPt > widthPt)) return probe;
+  return { ...probe, inkBounds: { ...ink, ...(glyph === '_'
+    ? { ascentPt: widthPt - reachPt } : { descentPt: widthPt - reachPt }) } };
 }
 
 function underlineStyle(authored: string | undefined): TextDecorationLayout['style'] {

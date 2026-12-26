@@ -84,7 +84,7 @@ export function lineOverflowsWidth(
     if (seg.isTab) {
       width += seg.tabWidthPx ?? 0;
     } else if (seg.math) {
-      width += seg.math.width;
+      width += (seg.leadingLetterSpacingPx ?? 0) + seg.math.width;
     } else if (seg.text) {
       ctx.font = seg.font;
       width += (seg.leadingLetterSpacingPx ?? 0)
@@ -693,9 +693,9 @@ function powerPointKinsokuAcrossRuns(
  * distances run from the right edge, and `algn` l and r still name the
  * physical side of the text that meets the stop (their PDFs). These rules are
  * Office's, so only input admitted by the PPTX parser has them, like the
- * lone-tab rule. The binary PPT reader states it in the model
- * instead (state_hanging_tab_stops); there it is as implicit as here, so the
- * wrapping of an authored tab cell does not apply to it either.
+ * lone-tab rule. Another producer states such a stop in the model
+ * instead; there it is as implicit as here, so the wrapping of an authored tab
+ * cell does not apply to it either.
  */
 export function paragraphTabStops(para: Paragraph, scale: number, rc: RenderContext): DrawingMlTabStop[] {
   const mirrored = para.rtl && rc.loneTabAtLeftStop ? { l: 'r', r: 'l' } as Record<string, string> : undefined;
@@ -836,15 +836,12 @@ export function layoutParagraph(
       && input[line.lineFeedRun]?.type === 'text'
       ? [{ ...(input[line.lineFeedRun] as { style: LayoutSegment }).style, text: '' }]
       : line.segments.map((part, index): LayoutSegment => {
-      if (part.type === 'text') {
-        const previous = line.segments[index - 1];
-        const leadingLetterSpacingPx = previous?.type === 'text'
-          && (!withinRun || previous.style.sourceRunId === part.style.sourceRunId)
-          ? previous.style.letterSpacingPx : undefined;
-        return { ...part.style, text: part.text, leadingLetterSpacingPx };
-      }
       if (part.type === 'tab') return { ...part.style, text: '', isTab: true, tabWidthPx: part.width };
-      return { ...part.style, text: '' };
+      const previous = line.segments[index - 1];
+      const leadingLetterSpacingPx = previous?.type === 'text'
+        && (!withinRun || previous.style.sourceRunId === part.style.sourceRunId)
+        ? previous.style.letterSpacingPx : undefined;
+      return { ...part.style, text: part.type === 'text' ? part.text : '', leadingLetterSpacingPx };
     })),
     ];
     const endsInBreak = line.endBreakRun !== undefined && input[line.endBreakRun]?.type === 'break';

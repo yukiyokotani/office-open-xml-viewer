@@ -244,12 +244,8 @@ export interface PassOperationState extends LineBreakerPassInput {
 /** WORD_LATIN_INTERWORD_XAVG_FLOOR: a line with `piece` may still narrow its
  * spaces. Every gap has its own floor, so faces, sizes, spacing and scale may
  * differ; East Asian text puts the line under WORD_COMPRESSED_SPACE_LINE_FIT. */
-export function latinSpacePieceEligible(
-  piece: LayoutTextSeg,
-  characterGrid: PassOperationState['characterGrid'],
-): boolean {
-  return piece.script !== 'eastAsia' &&
-    (characterGrid?.type !== 'linesAndChars' || piece.widthBalanceGridDeltaFactor === 0.5);
+export function latinSpacePieceEligible(piece: LayoutTextSeg): boolean {
+  return piece.script !== 'eastAsia';
 }
 
 /** The line's last item, anchor characters and mark metrics aside: they have
@@ -323,6 +319,11 @@ export class KinsokuTablesUnsafeStop extends Error {
     super('A line is unsafe under the kinsoku tables');
   }
 }
+
+/** The one that is thrown. It carries no data, and making an error records the
+ * call stack, a measurable cost where a table of narrow columns stops once per
+ * paragraph. */
+const KINSOKU_TABLES_UNSAFE_STOP = /* @__PURE__ */ new KinsokuTablesUnsafeStop();
 
 /**
  * WORD_FLOAT_GAP_FLOW (#1670): one physical line may be split into fragments,
@@ -1747,7 +1748,7 @@ export function performFlush(
     && breakerState.currentLine.every(isListLabelItem);
   const unsafe = kinsokuTablesUnsafe(operationState);
   const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesForbiddenEnd(operationState);
-  if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw new KinsokuTablesUnsafeStop();
+  if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw KINSOKU_TABLES_UNSAFE_STOP;
   if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
   breakerState.lines.push({
     ...(unsafe ? { kinsokuTablesUnsafe: true as const } : {}),
@@ -2189,7 +2190,7 @@ export function performAddToLine(
     breakerState.snapBlock = null;
   }
   const followedGap = trailingLatinGap(breakerState);
-  commitMixedLineItem(breakerState, s, scale);
+  commitMixedLineItem(breakerState, s, scale, operationState.characterGrid);
   if (!breakerState.lineHasInk && !isTopLineInkless(s)) breakerState.lineHasInk = true;
   breakerState.currentWidth += placed.penAdvancePx;
   breakerState.lineLabelShiftPx += committedWidth - placed.penAdvancePx;
@@ -2210,7 +2211,7 @@ export function performAddToLine(
     breakerState.latinLineRoomPx = 0;
   } else if (!('text' in s) || isInklessLineItem(s)) {
     // A picture or formula fixes the spaces beside it, not those of the line.
-  } else if (latinSpacePieceEligible(s, operationState.characterGrid)) {
+  } else if (latinSpacePieceEligible(s)) {
     if (followedGap !== undefined) {
       followedGap.roomPx = latinGapRoomPx(followedGap, s, placed.seamPairPx);
       breakerState.latinLineRoomPx += followedGap.roomPx;
@@ -2847,7 +2848,7 @@ export function latinSpacesMayNarrow(
     characterGrid?.type !== 'snapToChars' &&
     breakerState.latinLineEligible &&
     breakerState.latinLineGaps.length > breakerState.latinFirstGap &&
-    latinSpacePieceEligible(next, characterGrid);
+    latinSpacePieceEligible(next);
 }
 
 export function performFitLatinSpaces(
@@ -3048,7 +3049,7 @@ function justifiedPieceEnd(
  * Natural width and the candidate-only tail use the model's exact fold and
  * subtraction order. No model receipt is needed for this proven refusal. */
 function certifiedCapRefusalOverflow(state: Pick<PassOperationState,
-  'breakerState' | 'scale' | 'characterGrid' | 'availW'>, first: LayoutTextSeg): number | undefined {
+  'breakerState' | 'scale' | 'characterGrid' | 'availW'>, first: LayoutTextSeg, markPx: () => number): number | undefined {
   const { breakerState: breaker } = state;
   if (breaker.currentLine.length === 0 || breaker.justifiedGapModel !== undefined
     || breaker.justifiedCompressionPx > 0 || breaker.latinLineGaps.length > 0
@@ -3094,7 +3095,9 @@ function certifiedCapRefusalOverflow(state: Pick<PassOperationState,
   }
   const overflow = (naturalWidth - candidateTail) - state.availW();
   return Number.isFinite(overflow) && overflow > 0
-    && wordJustifiedCompressionExceedsCap(overflow, upperGapSum) ? overflow : undefined;
+    && wordJustifiedCompressionExceedsCap(overflow, upperGapSum)
+    // Nor without the mark that hangs at its end.
+    && wordJustifiedCompressionExceedsCap(overflow - markPx(), upperGapSum) ? overflow : undefined;
 }
 
 /** Admit the whole unit against the same natural gap model that layout uses
@@ -3109,6 +3112,8 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
    * measured, both as placed after the line's last item; in place of a
    * plain flush. */
   endLineBefore?: (width: number, pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[], piecesWidth: number) => void,
+  /** The advance of the mark that ends the unit `pieces` and may hang, or 0. */
+  unitEndMarkPx?: (pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[]) => number,
 ): boolean {
   if (!justifiedCompressionApplies(state) || first.fitTextRegionIndex !== undefined) return false;
   const { breakerState: breaker } = state;
@@ -3178,12 +3183,14 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
       }
     }
   }
+  const markPx = (): number =>
+    unitEndMarkPx?.((members as LayoutTextSeg[]).map((segment) => ({ segment, text: segment.text }))) ?? 0;
   // Keep the default/full-plan path unchanged. A certified cap failure omits
   // only an unused lazy prefix cache and still takes the common refusal path.
   // Later fits rebuild when absent; accepted final contraction rebuilds fresh,
   // while the admission-only C0 finalizer consumes no such cache.
   const refusedOverflow = state.justifiedCompressionAdmissionOnly === true && members.length === 1
-    ? certifiedCapRefusalOverflow(state, first) : undefined;
+    ? certifiedCapRefusalOverflow(state, first, markPx) : undefined;
   let overflow = refusedOverflow ?? 0;
   let factor: number | undefined;
   let kept: ReturnType<typeof justifiedPieceEnd> | undefined;
@@ -3201,16 +3208,25 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     const previous = breaker.justifiedGapModel;
     const model = lineGapModel(members.map(s => gapSegment(state, s)), previous, false);
     overflow = model.visibleWidthPx - state.availW();
-    factor = overflow > 0 ? wordJustifiedInterwordCompressionFactor({
-      overflow, naturalGapSum: model.S,
+    const compressionFor = (overflowPx: number): number | undefined => wordJustifiedInterwordCompressionFactor({
+      overflow: overflowPx, naturalGapSum: model.S,
       candidateLineEndSeparator: model.lineEndSeparatorPx,
       previousOpportunitySum: previous.S + previous.lineEndSeparatorPx,
       expansionWithoutCandidate: state.availW() - previous.visibleWidthPx,
-    }) : 0;
+    });
+    factor = overflow > 0 ? compressionFor(overflow) : 0;
     if (overflow > 0 && first.explicitBreaks !== undefined && breaker.currentLine.length > 0
       && state.justifiedCompressionAdmissionOnly !== true) {
       kept = justifiedPieceEnd(state, first, boundaries[0]!, previous, model);
       if (kept.end !== Number.POSITIVE_INFINITY) factor = undefined;
+    }
+    if (factor === undefined && !(kept && kept.end !== Number.POSITIVE_INFINITY) && breaker.currentLine.length > 0) {
+      // The mark that ends the unit hangs where the gaps cannot take it too.
+      const insidePx = overflow - markPx();
+      if (insidePx > 0 && insidePx < overflow) {
+        factor = compressionFor(insidePx);
+        if (factor !== undefined) overflow = insidePx;
+      }
     }
   }
   if (factor === undefined) {

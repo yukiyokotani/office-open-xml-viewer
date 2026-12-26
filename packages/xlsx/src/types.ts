@@ -605,8 +605,9 @@ export interface ChartAnchor {
 /** Which DrawingML anchor element (ECMA-376 Part 1 §20.5.2) carried the
  *  object. This is a normative fact recorded from the actual XML element name
  *  and is never inferred from geometry. Absent means "not recorded" (older
- *  models, VML/OLE previews, producers without DrawingML anchors). */
-export type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor';
+ *  models, VML/OLE previews, producers without DrawingML anchors). An `absoluteAnchor` (§20.5.2.1) stores its
+ *  position and size as `from`/`to` offsets from the corner of cell A1. */
+export type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor' | 'absoluteAnchor';
 
 export interface ShapeAnchor {
   fromCol: number; fromColOff: number;
@@ -691,6 +692,13 @@ export interface ShapeText {
   /** `<a:normAutofit@lnSpcReduction>` — stored line-spacing reduction fraction
    *  (e.g. 0.20 for `lnSpcReduction="20000"`). Null/absent when unset. */
   lnSpcReduction?: number | null;
+  /** `<a:bodyPr@vertOverflow>` (ECMA-376 §20.1.10.84): `'overflow'` (the
+   *  default), `'ellipsis'` or `'clip'`. Absent when the source format has no
+   *  such setting. */
+  vertOverflow?: 'overflow' | 'ellipsis' | 'clip';
+  /** `<a:bodyPr@horzOverflow>` (§20.1.10.69): `'overflow'` (the default) or
+   *  `'clip'`. Absent when the source format has no such setting. */
+  horzOverflow?: 'overflow' | 'clip';
   /** `<a:bodyPr@lIns>` — left text inset in EMU (ECMA-376 §21.1.2.1.1). Always
    *  present; the spec default 91440 EMU (7.2 pt) when the attribute is absent.
    *  Same EMU convention as `ShapeParagraph.marL`. */
@@ -705,7 +713,8 @@ export interface ShapeText {
 }
 
 export interface ShapeParagraph {
-  /** `<a:pPr@algn>` — `l` (default) | `ctr` | `r` | `just` | `dist`. */
+  /** `<a:pPr@algn>` — `l` (default) | `ctr` | `r` (default when `rtl`) |
+   *  `just` | `dist`. */
   align: string;
   /** `<a:pPr@rtl>` — whether the paragraph reads right-to-left
    *  (ECMA-376 §21.1.2.2.7). Omitted (undefined) when false. */
@@ -769,14 +778,19 @@ export type ShapeTextRun =
        *  face of the run's F0-shifted (U+F020..U+F0FF) symbol codes. */
       fontFaceSym?: string;
     }
-  | { type: 'break' }
+  | {
+      type: 'break';
+      /** `<a:br>/<a:rPr@sz>` in points: the height of a line that holds only
+       *  this break. Omitted (undefined) when unset. */
+      fontSize?: number;
+    }
   | {
       type: 'math';
       /** OMML AST (shared `MathNode` model) for the equation. */
       nodes: MathNode[];
-      /** true = block (`m:oMathPara`), false = inline (`m:oMath`). */
+      /** true = alone on its line, false = beside text. */
       display: boolean;
-      /** Point size when the run carries an explicit `rPr@sz`; else inherit. */
+      /** Point size when the run carries an explicit `rPr@sz`; else 11. */
       fontSize?: number;
       color?: string;
     };

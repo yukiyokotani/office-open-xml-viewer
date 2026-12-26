@@ -70,6 +70,45 @@ Object.assign(svgJax.font.params, {
   big_op_spacing4: 0.67,
   big_op_spacing5: 0,
 });
+// A bar fraction in a line of text: FractionNumeratorShiftUp and
+// FractionDenominatorShiftDown of the same table, where MathJax keeps .394 and
+// .345 of cmsy10. Word and PowerPoint draw it with the values of Cambria Math,
+// .586 and .497. The display shifts stay: .676 and .686 are nearer to theirs,
+// .757 and .669, than the .64 of the font.
+Object.assign(svgJax.font.params, { num2: 0.585, denom2: 0.585 });
+// MathJax takes denom2 for a stack without a bar too. This is StackTopShiftUp
+// and StackBottomShiftDown.
+const mfrac = svgJax.factory.getNodeClass('mfrac').prototype;
+const { getUVQ } = mfrac;
+mfrac.getUVQ = function (display) {
+  const params = { ...this.font.params, num3: 0.47, denom2: 0.385 };
+  return getUVQ.call({ childNodes: this.childNodes, font: { params } }, display);
+};
+// MathJax lets the bar of a fraction stand out by .1em on both sides and adds TeX's
+// \nulldelimiterspace outside. Word, PowerPoint and Excel draw the bar as wide as
+// its widest part with nothing beside it, except .1em on both sides where the
+// numerator or denominator is a fraction itself (Windows PDFs of all three).
+svgJax.font.params.nulldelimiterspace = 0;
+const { getFractionBBox, makeFraction } = mfrac;
+const isFraction = (part) => part.node.isKind('mfrac')
+  || (part.node.isKind('mrow') || part.node.isKind('mstyle') || part.node.isKind('inferredMrow'))
+  && part.childNodes.length === 1 && isFraction(part.childNodes[0]);
+mfrac.getFractionBBox = function (bbox, display, thickness) {
+  getFractionBBox.call(this, bbox, display, thickness);
+  if (!this.childNodes.some(isFraction)) bbox.w -= 0.2;
+};
+mfrac.makeFraction = function (display, thickness) {
+  const { params } = this.font;
+  const overhang = this.childNodes.some(isFraction);
+  if (!overhang) params.nulldelimiterspace = -0.1;
+  makeFraction.call(this, display, thickness);
+  if (overhang) return;
+  params.nulldelimiterspace = 0;
+  const { adaptor } = this;
+  const bar = adaptor.lastChild(this.dom[0]);
+  adaptor.setAttribute(bar, 'x', 0);
+  adaptor.setAttribute(bar, 'width', this.fixed(this.getBBox().w));
+};
 const doc = mathjax.document('', { InputJax: new MathML(), OutputJax: svgJax });
 
 // Force-load every bundled dynamic glyph range into the font instance up-front.
