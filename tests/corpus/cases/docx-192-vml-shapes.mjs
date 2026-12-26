@@ -11,8 +11,8 @@ import { ORIENT_PNG, VML_NS, picGraphic } from '../lib/wml.mjs';
 //      keep the others of the shape type; a color of three digits
 //      (MS-OI29500 §2.1.1893).
 //   C. Shapes without mso-position-*-relative stand on the text column and the
-//      paragraph. Their z-index and the relativeHeight of a DrawingML picture
-//      count alike; behind the text it is relativeHeight less 0x1E000000.
+//      paragraph. In front of the text z-index and the relativeHeight of a
+//      DrawingML picture count alike.
 const { LINE, colStart, emu, lineTop, rowLine, span } = DOCX;
 const pt = (twips) => twips / 20;
 const BEHIND = 0x1E000000;
