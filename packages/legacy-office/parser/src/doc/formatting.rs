@@ -4866,14 +4866,11 @@ mod tests {
         assert_eq!((frame.v_anchor.as_str(), frame.y), ("margin", Some(0.05)));
         assert!(paragraph.native_frame.is_some());
         assert!(!f.unsupported_paragraph_properties);
-        // An inline Y stays a gap the story gates.
-        let piece = [0x18, 0x84, 36, 0];
+        // The unmeasured frames left of the text are a gap the story gates.
+        let piece = [0x1b, 0x26, 0x80];
         let paragraph = f.direct_paragraph(0, None, 0, 1, &[&piece]).unwrap();
         assert!(paragraph.paragraph.frame_pr.is_none());
-        assert_eq!(
-            paragraph.frame_gap,
-            Some(paragraph::FrameGap::InlineVerticalPosition)
-        );
+        assert_eq!(paragraph.frame_gap, Some(paragraph::FrameGap::LeftOfText));
         let piece = [0x1b, 0x26, 0x60, 0x19, 0x84, 2, 0];
         let paragraph = f.direct_paragraph(0, None, 0, 1, &[&piece]).unwrap();
         assert!(paragraph.frame_gap.is_none());

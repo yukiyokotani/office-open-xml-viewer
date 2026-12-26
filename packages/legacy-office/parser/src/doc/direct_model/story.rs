@@ -249,6 +249,7 @@ pub(super) fn project(
                     && context.source_cell_index.is_some()
                     && nested
                     && direct.frame_gap.is_none()
+                    && frame.dya_abs != 0
                     && paragraph.frame_pr.as_ref().is_some_and(|frame| {
                         frame.drop_cap == "none"
                             && frame.h_anchor == "margin"
