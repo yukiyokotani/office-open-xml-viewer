@@ -299,12 +299,12 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(line([10, face(1.0, 0.2)], [10, face(0.8, 0.4)])).toEqual([10, 14]);
   });
 
-  it('spaces the lines of a present face with a symbol of a fallback face by 1.2 × size', () => {
+  it.each([undefined, 't', 'ctr', 'b'] as const)('spaces the lines of a present face with a symbol of a fallback face by 1.2 × size, fontAlgn %s', (fontAlgn) => {
     const ctx = realm('Latin Face', '__served', true, [0.7, 0.3]);
     const tops: number[] = [];
-    ctx.fillText = (_piece: string, _x: number, y: number) => { if (y !== tops[tops.length - 1]) tops.push(y); };
+    ctx.fillText = (piece: string, _x: number, y: number) => { if (piece.startsWith('Step')) tops.push(y); };
     const body = {
-      verticalAnchor: 't', paragraphs: Array.from({ length: 3 }, () => paragraph('Step \u25a0 gyp', 'Latin Face')),
+      verticalAnchor: 't', paragraphs: Array.from({ length: 3 }, () => ({ ...paragraph('Step \u25a0 gyp', 'Latin Face'), fontAlgn })),
       defaultFontSize: 24, defaultBold: null, defaultItalic: null, compatLnSpc: false,
       lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none',
     } as unknown as TextBody;
