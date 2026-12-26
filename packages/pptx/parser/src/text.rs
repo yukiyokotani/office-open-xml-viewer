@@ -1923,6 +1923,10 @@ fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> 
             .children()
             .filter(properties)
             .find_map(|rpr| child(rpr, "solidFill").and_then(|sf| parse_color_node(sf, theme))),
+        spacing: node
+            .children()
+            .filter(properties)
+            .find_map(|rpr| attr(&rpr, "spc").and_then(|v| text_point_to_pt(&v))),
         bold: toggle("b"),
         italic: toggle("i"),
     }

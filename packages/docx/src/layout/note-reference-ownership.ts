@@ -415,6 +415,7 @@ export function footnoteIdsInRetainedSlice(
 interface FootnoteReferenceLineExtent {
   readonly ids: readonly string[];
   readonly aboveRowPt: number;
+  readonly opensRow: boolean;
   readonly abovePt: number;
   readonly belowPt: number;
 }
@@ -422,7 +423,9 @@ interface FootnoteReferenceLineExtent {
 /** Where the lines that refer to footnotes stand in a table fragment, from its
  * top: the least extent that ends the fragment above such a line, and the one
  * that ends it below the line. Both hold the bottom margins of the cells the
- * line is in. `aboveRowPt` ends it above the table row of the line. Rotated cells (§17.4.72) have no such line. */
+ * line is in. `aboveRowPt` ends it above the table row of the line. An
+ * exact row is not cut, so both extents of its lines are those of the row.
+ * `opensRow`: no line of the row is above. Rotated cells (§17.4.72) have no such line. */
 export function footnoteReferenceLineExtents(
   table: TableLayout,
 ): FootnoteReferenceLineExtent[] {
@@ -445,9 +448,16 @@ export function footnoteReferenceLineExtents(
           const ids = footnoteIdsInRetainedLines([line]);
           if (ids.length === 0) return;
           const lineTopPt = dyPt + line.bounds.yPt - layout.flowBounds.yPt;
+          const opensRow = lineTopPt + bottomPt <= aboveRowPt + 1e-6;
+          const exactEndPt = cellTopPt + cell.flowBounds.heightPt;
+          if (cell.clipBounds && (cell.verticalMerge === 'none' || lineTopPt >= exactEndPt)) {
+            extents.push(Object.freeze({ ids, aboveRowPt, opensRow, abovePt: aboveRowPt, belowPt: exactEndPt + marginsPt }));
+            return;
+          }
           extents.push(Object.freeze({
             ids,
             aboveRowPt,
+            opensRow,
             abovePt: lineTopPt + bottomPt,
             // `offsetPt` is below the space before the paragraph.
             belowPt: (index === layout.lines.length - 1 ? dyPt + layout.advancePt - layout.spacing.beforePt

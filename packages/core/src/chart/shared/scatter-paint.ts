@@ -148,17 +148,33 @@ export function makeScatterSeriesLayer(
 }
 
 
+/** Diameter of the largest bubble in a chart of `w` by `h`, title and legend
+ * bands left out. ECMA-376 §21.2.2.21 leaves the default size of bubbleScale to
+ * the application. In Office the bubble is 30 % of the room that it leaves on
+ * the shorter side, times the scale, with 5.2 pt free at each edge. Axis labels,
+ * axis titles and a manual plot layout do not count. */
+export function largestBubblePx(
+  bubbleScale: number | null | undefined, w: number, h: number, ptToPx: number,
+): number {
+  const share = 0.3 * clamp(bubbleScale ?? 100, 0, 300) / 100;
+  return Math.max(0, Math.min(w, h) - 2 * 5.2 * ptToPx) * share / (1 + share);
+}
+
+/** A chart without plot groups or scale takes a quarter of the shorter side of
+ * its plot for the largest bubble. */
+export function bubbleSizeFollowsPlot(chart: ChartModel): boolean {
+  return chart.plotGroups == null && chart.bubbleScale == null;
+}
+
 /** One `<c:bubbleChart>` group has one size scale: every series must therefore
  * be normalized against the same maximum bubble magnitude. */
 export function bubbleSizeToDiameterScale(
   chart: BubbleGroupSettings,
   layers: readonly ScatterSeriesLayer[],
   useIndexX: boolean,
-  pw: number,
-  ph: number,
+  maximumDiameterPx: number,
 ): number {
-  const bubbleScale = clamp(chart.bubbleScale ?? 100, 0, 300);
-  if (bubbleScale <= 0) return 0;
+  if (maximumDiameterPx <= 0) return 0;
   let maxMagnitude = 0;
   for (const { series, cats, pointOverrides } of layers) {
     if (series.showMarker === false || series.markerSymbol === 'none') continue;
@@ -172,15 +188,6 @@ export function bubbleSizeToDiameterScale(
     }
   }
   if (maxMagnitude <= 0) return 0;
-  // ECMA-376 defines bubbleScale as 0..300% of an application-defined default,
-  // but intentionally leaves that default to the consumer. Excel's vector
-  // output across the complete 0/25/50/75/100/150/200/300 boundary set follows
-  // a bounded scale curve: 0 hides bubbles, 100 uses one quarter of the shorter
-  // plot dimension, and 300 approaches one half. The equivalent closed form is
-  // `shortSide * scale / (300 + scale)`. Keeping it here (rather than a sample-
-  // specific diameter constant) makes the Office compatibility rule depend
-  // only on the authored scale and the resolved plot geometry.
-  const maximumDiameterPx = Math.min(pw, ph) * bubbleScale / (300 + bubbleScale);
   return maximumDiameterPx / maxMagnitude;
 }
 
@@ -209,6 +216,8 @@ export function drawScatterSeriesLayer(
   shapeRotationDeg = 0,
   bubbleSettings?: BubbleGroupSettings,
   logBases: ScatterLogBases = {},
+  /** {@link largestBubblePx} of a bubble group. */
+  bubbleDiameterPx = 0,
 ): void {
   const plotRect = { x: px0, y: py0, w: pw, h: ph };
   const groupDrawsLines = style !== 'none' && !(style === 'marker' && isBubble);
@@ -219,7 +228,7 @@ export function drawScatterSeriesLayer(
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
   const effectiveBubbleSettings = bubbleSettings ?? chart;
   const bubbleScale = isBubble
-    ? bubbleSizeToDiameterScale(effectiveBubbleSettings, layers, useIndexX, pw, ph)
+    ? bubbleSizeToDiameterScale(effectiveBubbleSettings, layers, useIndexX, bubbleDiameterPx)
     : 0;
 
   // Excel paints a scatter group by geometry phase, not one complete series at
