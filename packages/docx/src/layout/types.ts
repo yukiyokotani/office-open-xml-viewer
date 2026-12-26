@@ -18,6 +18,7 @@ import type {
   Duotone,
   Fill,
   HyperlinkTarget,
+  Stroke,
 } from '@silurus/ooxml-core';
 
 export type { TextLayoutService } from './text.js';
@@ -677,6 +678,8 @@ export type ImagePaintResourceDescriptor = Readonly<{
    * painted bounds (independent of `intrinsicSize`). */
   tile?: DeepReadonly<import('@silurus/ooxml-core').TileInfo>;
   blipEffects?: DeepReadonly<import('@silurus/ooxml-core').BlipEffect[]>;
+  /** `pic:spPr/a:ln`, painted outside the picture. */
+  outline?: DeepReadonly<Stroke>;
   /** Host shape orientation for CT_Blip effects on a shape blip fill
    * (§20.1.8.45/.49 rotWithShape): the fill paints inside the rotated shape,
    * so the image itself carries no rotation but its page-fixed effects must

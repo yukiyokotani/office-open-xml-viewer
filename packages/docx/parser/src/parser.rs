@@ -13063,6 +13063,7 @@ struct InlineBlip {
     rotation: f64,
     flip_h: bool,
     flip_v: bool,
+    outline: Option<Box<PictureOutline>>,
 }
 
 /// Resolve a single picture drawing: the first `<a:blip>` of the container's
@@ -13103,7 +13104,8 @@ fn resolve_inline_blip(
     // picture's orientation. wp:extent owns layout size, while these facts
     // own paint and rotWithShape=false inside the recursive blip evaluator.
     // Restrict lookup to this blip's picture, never a nested text-box drawing.
-    let (rotation, flip_h, flip_v) = picture_orientation(blip_fill.and_then(|fill| fill.parent()));
+    let picture = blip_fill.and_then(|fill| fill.parent());
+    let (rotation, flip_h, flip_v) = picture_orientation(picture);
     Some(InlineBlip {
         image_path,
         mime_type,
@@ -13117,6 +13119,7 @@ fn resolve_inline_blip(
         rotation,
         flip_h,
         flip_v,
+        outline: picture.and_then(|pic| picture_outline(pic, theme)),
     })
 }
 
@@ -13785,6 +13788,7 @@ fn parse_drawing_container(
             rotation,
             flip_h,
             flip_v,
+            outline,
         } = match resolve_inline_blip(container, media_map, theme) {
             Some(b) => b,
             None => {
@@ -13834,6 +13838,7 @@ fn parse_drawing_container(
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline,
         }))];
     }
 
@@ -14048,6 +14053,7 @@ fn parse_drawing_container(
         rotation,
         flip_h,
         flip_v,
+        outline,
     } = match resolve_inline_blip(container, media_map, theme) {
         Some(b) => b,
         None => {
@@ -14104,6 +14110,7 @@ fn parse_drawing_container(
         anchor_y_relative_from: rel_v.clone(),
         anchor_acquisition: Some(anchor_acquisition),
         list_label: None,
+        outline,
     }))]
 }
 
@@ -15280,6 +15287,7 @@ fn parse_group_pic(
             ..Default::default()
         }),
         list_label: None,
+        outline: picture_outline(pic, theme),
     })
 }
 
@@ -15732,30 +15740,7 @@ fn parse_wsp_shape(
             })
             .and_then(|fr| resolve_fill_ref(fr, theme)),
     };
-    let style_line = style_node
-        .and_then(|st| {
-            st.children()
-                .find(|n| n.is_element() && n.tag_name().name() == "lnRef")
-        })
-        .and_then(|line_ref| resolve_wps_line_ref(line_ref, theme));
-    let ln_node = sp_pr
-        .children()
-        .find(|n| n.is_element() && n.tag_name().name() == "ln");
-    let effective_line = ln_node
-        .map(|line| {
-            let local = ooxml_common::line::parse_line_properties(
-                line,
-                &DocxSchemeResolver {
-                    theme,
-                    placeholder_color: None,
-                },
-                ooxml_common::color::TintMode::WordLiteral,
-            );
-            style_line
-                .as_ref()
-                .map_or_else(|| local.clone(), |style| local.with_fallback(style))
-        })
-        .or(style_line);
+    let effective_line = effective_drawing_line(sp_pr, style_node, theme);
     let line_wire = effective_line
         .as_ref()
         .map(docx_line_wire_properties)
@@ -18896,6 +18881,7 @@ fn vml_image_run(
         anchor_y_relative_from,
         anchor_acquisition,
         list_label: None,
+        outline: None,
     };
     // Every VML picture path shares the effective imagedata effects.
     vml_image::apply_effects(&mut picture, shape, definition);
@@ -19191,6 +19177,59 @@ fn resolve_wps_line_ref(
             .map(|color| ooxml_common::line::LinePaint::Solid { color: Some(color) });
     }
     Some(properties)
+}
+
+/// The `a:ln` of a `spPr`, completed by the theme line its `style` refers to.
+fn effective_drawing_line(
+    sp_pr: roxmltree::Node,
+    style_node: Option<roxmltree::Node>,
+    theme: &ThemeColors,
+) -> Option<ooxml_common::line::LineProperties> {
+    let style_line = style_node
+        .and_then(|st| {
+            st.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "lnRef")
+        })
+        .and_then(|line_ref| resolve_wps_line_ref(line_ref, theme));
+    let ln_node = sp_pr
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "ln");
+    ln_node
+        .map(|line| {
+            let local = ooxml_common::line::parse_line_properties(
+                line,
+                &DocxSchemeResolver {
+                    theme,
+                    placeholder_color: None,
+                },
+                ooxml_common::color::TintMode::WordLiteral,
+            );
+            style_line
+                .as_ref()
+                .map_or_else(|| local.clone(), |style| local.with_fallback(style))
+        })
+        .or(style_line)
+}
+
+/// The painted outline of a `pic:pic`. Word draws it outside the picture and
+/// ignores `a:ln@algn`.
+fn picture_outline(pic: roxmltree::Node, theme: &ThemeColors) -> Option<Box<PictureOutline>> {
+    let child = |name: &str| {
+        pic.children()
+            .find(|n| n.is_element() && n.tag_name().name() == name)
+    };
+    let line = effective_drawing_line(child("spPr")?, child("style"), theme)?;
+    let wire = docx_line_wire_properties(&line);
+    Some(Box::new(PictureOutline {
+        stroke: wire.stroke?,
+        stroke_width: wire.width,
+        stroke_fill: wire.fill,
+        stroke_dash: wire.dash,
+        stroke_custom_dash: wire.custom_dash,
+        stroke_cap: wire.cap,
+        stroke_join: wire.join,
+        stroke_miter_limit: wire.miter_limit,
+    }))
 }
 
 fn docx_line_end(end: &ooxml_common::line::LineEnd) -> Option<LineEnd> {
@@ -23977,6 +24016,7 @@ mod tests {
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline: None,
         };
         let cases: Vec<(DocRun, &str)> = vec![
             (DocRun::Text(Box::default()), "text"),
@@ -28637,6 +28677,7 @@ mod svg_blip_tests {
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline: None,
         };
         let json = serde_json::to_string(&run).expect("serialize");
         assert!(
@@ -30423,6 +30464,35 @@ mod anchor_image_relative_from_tests {
                 "the story picture survives: {body}"
             );
             assert!(json.contains(r#""text":"G""#), "{body}");
+        }
+    }
+
+    /// Inline, anchored and grouped pictures all carry their outline.
+    #[test]
+    fn every_drawingml_picture_carries_its_outline() {
+        let picture = r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="7" name="p"/><pic:cNvPicPr/></pic:nvPicPr>
+            <pic:blipFill><a:blip r:embed="rIdPng"/></pic:blipFill>
+            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/></a:xfrm><a:prstGeom prst="rect"/>
+            <a:ln><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln></pic:spPr></pic:pic>"#;
+        let group = format!(
+            r#"<wpg:wgp><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/><a:chOff x="0" y="0"/><a:chExt cx="508000" cy="254000"/></a:xfrm></wpg:grpSpPr>{picture}</wpg:wgp>"#
+        );
+        let extent = r#"<wp:extent cx="508000" cy="254000"/>"#;
+        let anchor = r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>"#;
+        for (container, position, payload) in [
+            ("inline", "", picture),
+            ("anchor", anchor, picture),
+            ("anchor", anchor, group.as_str()),
+        ] {
+            let body = format!(
+                r#"<w:p><w:r><w:drawing><wp:{container} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">{position}{extent}<wp:wrapNone/><wp:docPr id="7" name="d"/><a:graphic><a:graphicData uri="u">{payload}</a:graphicData></a:graphic></wp:{container}></w:drawing></w:r></w:p>"#
+            );
+            let doc = parse_from_bytes(&build_docx(&body)).expect("the picture parses");
+            let json = serde_json::to_string(&doc.body).unwrap();
+            assert!(
+                json.contains(r#""__outline":{"stroke":"00FF00","strokeWidth":0.75}"#),
+                "{container}: {json}"
+            );
         }
     }
 
@@ -36381,6 +36451,40 @@ mod shape_preset_geometry_tests {
 
         assert_eq!(shape.stroke, None);
         assert_eq!(shape.stroke_width, 0.0);
+    }
+
+    /// §20.1.2.2.24, §20.1.4.1.30: the painted outline of a picture, its own or
+    /// that of the theme; Word ignores `algn`.
+    #[test]
+    fn picture_outline_takes_the_painted_line_of_the_picture() {
+        let outline = |line: &str, style: &str| {
+            let xml = format!(
+                r#"<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                <pic:spPr><a:prstGeom prst="rect"/>{line}</pic:spPr>{style}</pic:pic>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            picture_outline(doc.root_element(), &theme_with_complete_line_style())
+                .map(|line| serde_json::to_value(line).unwrap())
+        };
+        let styled =
+            r#"<pic:style><a:lnRef idx="1"><a:srgbClr val="FF0000"/></a:lnRef></pic:style>"#;
+        assert_eq!(
+            outline(
+                r#"<a:ln w="19050" algn="in"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:prstDash val="lgDash"/><a:round/></a:ln>"#,
+                ""
+            ),
+            Some(serde_json::json!({
+                "stroke": "FF0000", "strokeWidth": 1.5, "strokeDash": "lgDash", "strokeJoin": "round"
+            }))
+        );
+        assert_eq!(outline("", styled).unwrap()["strokeWidth"], 2.0);
+        for (line, style) in [
+            ("", ""),
+            (r#"<a:ln w="19050"/>"#, ""),
+            (r#"<a:ln><a:noFill/></a:ln>"#, styled),
+        ] {
+            assert_eq!(outline(line, style), None, "{line}");
+        }
     }
 
     #[test]
