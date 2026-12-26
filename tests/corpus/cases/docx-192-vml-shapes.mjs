@@ -16,9 +16,10 @@ import { ORIENT_PNG, VML_NS, picGraphic } from '../lib/wml.mjs';
 const { LINE, colStart, emu, lineTop, rowLine, span } = DOCX;
 const pt = (twips) => twips / 20;
 const BEHIND = 0x1E000000;
-// Word counts up from 0x0F000000 in steps of 1024; every order stays above it.
-const ORDER_STEP = 1024;
-const PICTURE_ORDER = 0x0F000000 + 16 * ORDER_STEP;
+// Word counts up from 0x0F000000 in steps of 1024. Each object has its own
+// number: where numbers repeat in front of and behind the text, Word may stack
+// the VML shapes above the pictures whatever they say.
+const order = (step) => 0x0F000000 + step * 1024;
 const ACCENT_SHORT = '#1bd';
 
 const formulas = (...list) => `<v:formulas>${list.map((eqn) => `<v:f eqn="${eqn}"/>`).join('')}</v:formulas>`;
@@ -64,8 +65,8 @@ let count = 0;
 const vml = ({ type = '', spt, x, y = 0, w, h, z, rotation, attrs = '', content = '' }) => `<w:r><w:pict>${type}<v:shape id="shape${++count}"`
   + `${spt ? ` type="#_x0000_t${spt}"` : ''} style="position:absolute;margin-left:${pt(x)}pt;margin-top:${pt(y)}pt;`
   + `width:${pt(w)}pt;height:${pt(h)}pt;${rotation ? `rotation:${rotation};` : ''}z-index:${z}"${attrs}>${content}</v:shape></w:pict></w:r>`;
-const picture = ({ id, x, w, h, behind }) => '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
-  + `relativeHeight="${PICTURE_ORDER}" behindDoc="${behind ? 1 : 0}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>`
+const picture = ({ id, x, w, h, z, behind }) => '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
+  + `relativeHeight="${z}" behindDoc="${behind ? 1 : 0}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>`
   + `<wp:positionH relativeFrom="column"><wp:posOffset>${emu(x)}</wp:posOffset></wp:positionH>`
   + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
   + `<wp:extent cx="${emu(w)}" cy="${emu(h)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>`
@@ -78,7 +79,6 @@ const labels = (row, texts) => ({
   kind: 'p', style: 'caption', bold: true, at: rowLine(row), after: 1, lines: [texts.join('\t')], tabs: [2, 3, 4].map((c) => ['left', colStart(c)]),
 });
 const anchor = (row, runs) => ({ kind: 'p', at: rowLine(row) + 2, height: 1, runs });
-const front = (step) => PICTURE_ORDER + step * ORDER_STEP;
 
 // Its pointer ends in the lower left corner of the box.
 const CALLOUT_PATH = 'm,l21600,r,14400l10800,14400,3600,21600,3600,14400,,14400xe';
@@ -100,41 +100,41 @@ const parts = () => {
     }),
     labels(2, ['A. Right brace', 'Smiley', 'Curved arrow', 'Can']),
     anchor(2, [
-      vml({ type: TYPES.brace, spt: 88, x: colStart(1), w: LINE, h: HEIGHT, z: front(1) }),
-      vml({ type: TYPES.smiley, spt: 96, x: colStart(2), w: HEIGHT, h: HEIGHT, z: front(2) }),
-      vml({ type: TYPES.curvedArrow, spt: 105, x: colStart(3), w: FIELD, h: HEIGHT, z: front(3) }),
-      vml({ type: TYPES.can, spt: 22, x: colStart(4), w: HEIGHT, h: HEIGHT, z: front(4) }),
+      vml({ type: TYPES.brace, spt: 88, x: colStart(1), w: LINE, h: HEIGHT, z: order(11) }),
+      vml({ type: TYPES.smiley, spt: 96, x: colStart(2), w: HEIGHT, h: HEIGHT, z: order(12) }),
+      vml({ type: TYPES.curvedArrow, spt: 105, x: colStart(3), w: FIELD, h: HEIGHT, z: order(13) }),
+      vml({ type: TYPES.can, spt: 22, x: colStart(4), w: HEIGHT, h: HEIGHT, z: order(14) }),
     ]),
     labels(3, ['B. rotation 30.5°, as fd', 'adj without a value', `Fill ${ACCENT_SHORT}`, `Line ${ACCENT_SHORT}`]),
     anchor(3, [
       vml({
-        type: TYPES.arrow, spt: 13, x: colStart(1), y: 2 * LINE, w: FIELD, h: 2 * LINE, z: front(5), rotation: `${30.5 * 65536}fd`, attrs: ' adj="14400"',
+        type: TYPES.arrow, spt: 13, x: colStart(1), y: 2 * LINE, w: FIELD, h: 2 * LINE, z: order(15), rotation: `${30.5 * 65536}fd`, attrs: ' adj="14400"',
       }),
       // 45 degrees below the axis: 2949120 / 65536.
       vml({
-        type: TYPES.arc, spt: 19, x: colStart(2), w: 3 * LINE, h: Math.round((3 * LINE * 36873) / 21600), z: front(6),
+        type: TYPES.arc, spt: 19, x: colStart(2), w: 3 * LINE, h: Math.round((3 * LINE * 36873) / 21600), z: order(16),
         attrs: ' coordsize="21600,36873" adj=",2949120" path="wr-21600,,21600,43200,,,15273,36873nfewr-21600,,21600,43200,,,15273,36873l,21600nsxe"',
       }),
-      vml({ x: colStart(3), w: FIELD, h: HEIGHT, z: front(7), attrs: ` coordsize="21600,21600" path="m,l21600,r,21600l,21600xe" fillcolor="${ACCENT_SHORT}"` }),
-      vml({ x: colStart(4), w: FIELD, h: HEIGHT, z: front(8), attrs: ` coordsize="21600,21600" path="m,l21600,r,21600l,21600xe" strokecolor="${ACCENT_SHORT}" strokeweight="3pt"` }),
+      vml({ x: colStart(3), w: FIELD, h: HEIGHT, z: order(17), attrs: ` coordsize="21600,21600" path="m,l21600,r,21600l,21600xe" fillcolor="${ACCENT_SHORT}"` }),
+      vml({ x: colStart(4), w: FIELD, h: HEIGHT, z: order(18), attrs: ` coordsize="21600,21600" path="m,l21600,r,21600l,21600xe" strokecolor="${ACCENT_SHORT}" strokeweight="3pt"` }),
     ]),
     labels(4, ['C. In front of the text', '', 'Behind the text', '']),
     {
       kind: 'p', at: rowLine(4) + 2, height: 7, cols: [3, 4],
       runs: [
         vml({
-          x: colStart(1) + 2 * LINE, y: LINE, w: FIELD, h: 6 * LINE, z: front(9), attrs: ` coordsize="21600,21600" path="${CALLOUT_PATH}"`, content: calloutText,
+          x: colStart(1) + 2 * LINE, y: LINE, w: FIELD, h: 6 * LINE, z: order(19), attrs: ` coordsize="21600,21600" path="${CALLOUT_PATH}"`, content: calloutText,
         }),
-        picture({ id: 1, x: colStart(1), w: HALF, h: 7 * LINE }),
+        picture({ id: 1, x: colStart(1), w: HALF, h: 7 * LINE, z: order(10) }),
         vml({
-          x: colStart(3), y: lineTop(2), w: HALF, h: LINE, z: PICTURE_ORDER + ORDER_STEP - BEHIND,
+          x: colStart(3), y: lineTop(2), w: HALF, h: LINE, z: order(3) - BEHIND,
           attrs: ` coordsize="21600,21600" path="m,l21600,r,21600l,21600xe" fillcolor="#${COLOR.accent}" stroked="f"`,
         }),
         vml({
-          x: colStart(3), y: lineTop(6), w: HALF, h: LINE, z: PICTURE_ORDER - ORDER_STEP - BEHIND,
+          x: colStart(3), y: lineTop(6), w: HALF, h: LINE, z: order(1) - BEHIND,
           attrs: ` coordsize="21600,21600" path="m,l21600,r,21600l,21600xe" fillcolor="#${COLOR.accent}" stroked="f"`,
         }),
-        picture({ id: 2, x: colStart(4), w: FIELD, h: 7 * LINE, behind: true }),
+        picture({ id: 2, x: colStart(4), w: FIELD, h: 7 * LINE, z: order(2), behind: true }),
         run('Text above both bands.'), '<w:r><w:br/></w:r>',
         run('Band over the picture'), ...Array(4).fill('<w:r><w:br/></w:r>'),
         run('Band under the picture'),
