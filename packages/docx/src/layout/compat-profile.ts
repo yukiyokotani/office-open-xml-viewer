@@ -314,7 +314,8 @@ export interface DocxCompatProfile {
    */
   readonly textTableMovesEarlierLines: boolean;
   /**
-   * Compatibility modes 11, 12, 14 and 15.
+   * Compatibility modes 11, 12, 14 and 15, and a Word document that states
+   * none.
    * @compatRule word-space-before-below-float
    */
   readonly spaceBeforeFollowsFloatPush: boolean;
@@ -623,7 +624,7 @@ export function buildDocxCompatProfile(
     hostFloatBottomMarginDeferral: mode15,
     neverTableSearch: settings?.__plainTableRowPagination === true ? 'below' : mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
-    spaceBeforeFollowsFloatPush: measuredMode,
+    spaceBeforeFollowsFloatPush: measuredMode || (omitted && settings?.__plainTableRowPagination !== true),
     gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
     justifiesWordSpacesOnly: wordKinsokuLanguage(settings?.eastAsiaLanguage) === 'ko-KR',
