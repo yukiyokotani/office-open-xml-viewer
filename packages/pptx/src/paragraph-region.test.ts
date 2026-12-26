@@ -144,6 +144,29 @@ describe('letter spacing after the last glyph of an aligned line (rPr@spc, §21.
   });
 });
 
+// PowerPoint's PDF: 'W' of 17 pt in a box of 10 pt, 'HH' after a marker in 30 pt
+// with a hanging indent of 20 pt, 'H' behind a left margin of 30 pt in 20 pt.
+describe('a line wider than its region', () => {
+  const at = (para: object, width: number, body = {}) =>
+    paint({ text: 'a', ...para }, { rIns: (200 - width) * PT, ...body }).map(({ x }) => x);
+  it.each([['l', 0, 0], ['ctr', -2, -2], ['r', 0, -4]] as const)('aligned %s', (alignment, wraps, free) => {
+    expect(at({ alignment }, 6)).toEqual([wraps]);
+    expect(at({ alignment }, 6, { wrap: 'none' })).toEqual([free]);
+  });
+
+  it('keeps a list marker of a right-aligned one inside as well', () => {
+    const list = { marL: 50, indent: -50, bullet: number };
+    expect(at({ ...list, alignment: 'r' }, 56)).toEqual([0, 50]);
+    expect(at({ ...list, alignment: 'ctr' }, 56)).toEqual([-2, 48]);
+    expect(at({ ...list, alignment: 'r' }, 56, { wrap: 'none' })).toEqual([-4, 46]);
+  });
+
+  it('starts at a left margin past the box when right-aligned', () => {
+    expect(at({ marL: 30, alignment: 'r' }, 20)).toEqual([30]);
+    expect(at({ marL: 30, alignment: 'r' }, 20, { wrap: 'none' })).toEqual([10]);
+  });
+});
+
 describe('tab stops beside a:tabLst (§21.1.2.2.13)', () => {
   const stop = (pos: number, algn: string) => ({ pos: pos * PT, algn });
   it('stops at marL as well', () => {
