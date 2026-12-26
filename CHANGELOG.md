@@ -7,24 +7,19 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including the merge of #3076. To extend the
-section, add the PRs of `git log --first-parent 0b1982105..main`. The times
+<!-- DRAFT. Covers main up to and including the merge of #3096. To extend the
+section, add the PRs of `git log --first-parent 535b753e6..main`. The times
 and memory under Performance were measured at d928c2f3e (#3004) against v0.91.2,
-the time of 400 equations at 8eae2727a, whose equation code is that of #3076.
+the time of 400 equations at 8eae2727a, before #3067 and #3072.
 The sizes under "Download size" must be checked again at the final commit.
-Entries written before the merge, from the PR texts. In #3096: #3054, #3058,
-#3060, #3062 to #3067, #3069 to #3072, #3074, #3077, #3078, #3087, #3089 and
-#3090. Not in it: #3059, #3061, #3068, #3073, #3075, #3079 to #3082,
-#3094, #3099 and #3100. #3083 to #3085 have no entry yet.
-Each of these PRs has bullets of its own, with no other number in them. If one
-drops out, delete the bullets with its number, and its paragraph in the
-announcement. #3068 is also described in docs/legacy-office-conversion.md
-(footnotes that restart on each page) and in the DOC row of
-site/src/pages/legacy-office.astro; without it, a restart per page counts on
-across pages. If #3067 drops out, also put back at the end of "Word equations":
-"A fraction, root or other part for which the file states no properties takes
-the size of the text before it in the equation (#3044)." #3060 has only a
-Performance entry: its other fixes are for defects that no release had.
+Entries written before the merge, from the PR texts: #3059, #3061, #3068,
+#3073, #3075, #3079 to #3082, #3094, #3099 and #3100. #3083 to #3086, #3092
+and #3097 have no entry yet. Each of the PRs with entries has bullets of its
+own, with no other number in them. If one drops out, delete the bullets with
+its number, and its paragraph in the announcement. #3068 is also described in
+docs/legacy-office-conversion.md (footnotes that restart on each page) and in
+the DOC row of site/src/pages/legacy-office.astro; without it, a restart per
+page counts on across pages.
 Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
@@ -320,7 +315,9 @@ change; read the next section before upgrading.
   seconds; with a GPU the gain is small (#3053).
 - **Word documents with many footnotes:** a note is laid out once for each
   width, no longer for every page, and the search for the space of the notes
-  does not repeat layouts. Documents with several columns gain most (#3058).
+  does not repeat layouts. Documents with several columns gain most. A note
+  that is set in several columns is balanced between them, so lines of the text
+  can stay on a page that they used to leave (#3058).
 - **Paragraphs kept with the next one:** a paragraph that is tried on a page and
   then placed at the same position is measured once. Rounding could make it
   count as two positions (#3060).
@@ -579,7 +576,8 @@ change; read the next section before upgrading.
   text (#3024).
 - **Lowered drop caps:** the text beside a drop cap that is lowered or raised
   starts where it would without the drop cap. The lowering used to push the
-  paragraph and everything after it down (#3090).
+  paragraph and everything after it down, so page breaks after such a drop cap
+  can move (#3090).
 - **Right-to-left text:** the digits and symbols of `w:rtl` runs are ordered as
   in Word (#2866), a space at the end of a line stands where Word puts it
   (#2939), and `w:rtl` and `w:cs` runs take their size from `w:szCs` (#2860).
