@@ -16,7 +16,7 @@
 //! projected: the model cannot state the suppression, so its rule would draw
 //! the drop-down button Excel hides. The cells keep their stored values.
 
-use super::conditional::{decompile, Externs};
+use super::conditional::{decompile, without_text, Externs};
 use super::{u16_at, u32_at, unsupported};
 
 fn truncated() -> String {
@@ -92,7 +92,14 @@ pub(super) fn project<'a>(
                     .filter(|left| **left > 0)
                     .ok_or_else(|| unsupported("XLS data validation outside its DVal"))?;
                 *left -= 1;
-                output.extend(dv(data, externs)?);
+                match dv(data, externs) {
+                    Err(error) if without_text(&error) => {
+                        crate::rejection::skipped(
+                            "XLS data validation formula without a projection",
+                        );
+                    }
+                    rule => output.extend(rule?),
+                }
             }
             _ => return Err(unsupported("unexpected XLS data validation record")),
         }
@@ -301,6 +308,17 @@ mod tests {
                 "XLS list validation without its drop-down is not representable"
             )]
         );
+        // A rule naming a defined name the workbook lacks is left out.
+        let named = dv(0x0060_0001, &[0x43, 1, 0, 0, 0], &[[6, 6, 2, 2]]);
+        let records = [dval(1), named];
+        let output = project(
+            records
+                .iter()
+                .enumerate()
+                .map(|(i, data)| (if i == 0 { 0x01b2 } else { 0x01be }, data.as_slice())),
+            &Externs::default(),
+        );
+        assert!(output.unwrap().is_empty());
         // A missing Dv rejects.
         let records = [dval(1)];
         assert!(project(
