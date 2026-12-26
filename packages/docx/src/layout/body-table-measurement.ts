@@ -2801,13 +2801,15 @@ function measurePositionedTable(
   /** The place that `resolveFloatPlacement` starts from. */
   const unsettled = overPageTop ? { xPt: raw.x, yPt: authored.yPt, settled: false } : undefined;
   const blockers = ownPrescan ? [] : bodyTableBlockers(context, request, table, positioning);
+  // LIBREOFFICE_BREAKING_FRAME: only its own setting keeps a frame off others.
+  const mayOverlap = state.layoutSettings.compat.neverTableSearch === 'below' && table.overlap !== 'never';
   let transaction: FloatingParentTransactionPass;
   let startPt = authored;
   if (ownPrescan) {
     if (positioning.vertAnchor === 'text' || cutsPageAnchored) startPt = { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt };
     transaction = transactionAt(startPt === authored ? undefined : { ...startPt, settled: true });
   } else {
-    transaction = transactionAt(blockers.length > 0 || movedRightPt > 0 || keptRowEndAt(raw.y) !== null ? { ...authored, settled: true } : unsettled);
+    transaction = transactionAt(blockers.length > 0 || mayOverlap || movedRightPt > 0 || keptRowEndAt(raw.y) !== null ? { ...authored, settled: true } : unsettled);
     if (blockers.length > 0 && transaction.kind === 'candidate') {
       const destination = displacedBodyTableDestination(
         context, request, { retained, cursor, positioning, frames, raw }, authored, transaction.fragment.advancePt, blockers,
@@ -2999,7 +3001,7 @@ function bodyTableBlockers(
   const placedDrawings = avoidsWrapped
     ? new Set(sessionState.drawingCollisionRegistry.entries.map((entry) => entry.occurrenceId)) : null;
   return entries.filter((entry) => {
-    if (entry.kind === 'table') return never || entry.overlap === 'never';
+    if (entry.kind === 'table') return never || (search !== 'below' && entry.overlap === 'never');
     if (!avoidsWrapped) return false;
     return entry.kind === 'frame'
       ? (entry.avoidedByTablesAfter ?? sourceIndex) < sourceIndex

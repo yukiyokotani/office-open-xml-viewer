@@ -311,7 +311,7 @@ export interface DocxCompatProfile {
    * (`beside`, modes 12 and 14), or as two tables of any other story do
    * (`page`, the unmeasured modes and `withoutFloatMoves`).
    * Under the producer setting `__plainTableRowPagination` it goes below every
-   * frame it meets (`below`, `libreoffice-breaking-frame`).
+   * frame it meets, and a table that may overlap stays (`below`, `libreoffice-breaking-frame`).
    * @compatRule word-never-table-page-displacement
    */
   readonly neverTableSearch: 'text-area' | 'beside' | 'page' | 'below';
