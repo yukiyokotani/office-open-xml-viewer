@@ -60,22 +60,17 @@ impl Paint {
     /// corpus picture frames that do not set fFilled themselves as `noFill`
     /// (even though the drawing-group defaults set fFilled), and the frames
     /// with an explicit fFilled = 1 and fillColor as a solid spPr fill, which
-    /// its PDF export paints behind transparent pixels. `Ok(None)` for an
+    /// its PDF export paints behind transparent pixels. It leaves out a
+    /// fillColor of white, the default (MS-ODRAW 2.3.7.2). `None` for an
     /// unfilled frame and for a frame whose fill is not solid (the direct
-    /// model's `picture_frame_fill` projects those), `Err` for a solid fill
-    /// without a colour.
-    pub(super) fn picture_backing(&self) -> Result<Option<(u32, u32)>, String> {
-        if !self.frame_filled() {
-            return Ok(None);
-        }
-        match (self.fill_type.unwrap_or(0), self.fill) {
-            (0, Some(color)) => Ok(Some((color, self.fill_alpha.unwrap_or(65536)))),
-            (0, None) => Err(super::unsupported(
-                "PowerPoint picture frame fill without a color",
-            )),
-            // The caller projects the other fill kinds.
-            _ => Ok(None),
-        }
+    /// model's `picture_frame_fill` projects those).
+    pub(super) fn picture_backing(&self) -> Option<(u32, u32)> {
+        (self.frame_filled() && self.fill_type.unwrap_or(0) == 0).then(|| {
+            (
+                self.fill.unwrap_or(0xffffff),
+                self.fill_alpha.unwrap_or(65536),
+            )
+        })
     }
 
     pub(super) fn model_with_custom_geometry(
