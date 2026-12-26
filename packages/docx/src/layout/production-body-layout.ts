@@ -3742,9 +3742,9 @@ function prescanBodyPageAnchors(
         ? uprightPhysicalPageFrames(frames, sectionWritingMode(request.location.section))
         : frames,
     });
-    if (result.status !== 'resolved') {
-      throw new Error(`Page-anchor prescan could not resolve occurrence: ${anchor.occurrenceId}`);
-    }
+    // An anchor without a position or a wrap kind has no place: its paragraph
+    // leaves the drawing out and says why.
+    if (result.status !== 'resolved') return [];
     const retainedResult = verticalSpace
       ? projectPhysicalAnchorResult(result, verticalSpace.physicalToLogical)
       : result;

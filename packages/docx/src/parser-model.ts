@@ -3018,6 +3018,10 @@ function normalizeInternalDocumentModelWithOwnership(
   retainedInput?: RetainedParagraphInput,
 ): NormalizedDocumentInput {
   doc = withNoteShapeHostParagraph(doc);
+  const notes = new Set([
+    ...(doc.footnotes ?? []).map(({ id }) => noteName({ kind: 'footnote', id })),
+    ...(doc.endnotes ?? []).map(({ id }) => noteName({ kind: 'endnote', id })),
+  ]);
   const occurrences: MathOccurrence[] = [];
   const producer = producerDocumentSettings(doc);
   const wordCellEdges = producer.__plainFontLineBoxes !== true && producer.__libreOfficeLineBoxes !== true;
@@ -3054,6 +3058,12 @@ function normalizeInternalDocumentModelWithOwnership(
         if (wirePosition !== undefined) {
           const { __inlinePosition: _privatePosition, ...publicRun } = wireRun as typeof wireRun & { __inlinePosition?: unknown };
           rawRun = publicRun as typeof wireRun;
+          runsChanged = true;
+        }
+        // A reference to a note that the file does not hold is only its mark:
+        // the layout gives every reference with an id room for a note.
+        if (rawRun.type === 'text' && rawRun.noteRef?.id && !notes.has(noteName(rawRun.noteRef))) {
+          rawRun = { ...rawRun, noteRef: { ...rawRun.noteRef, id: '' } };
           runsChanged = true;
         }
         // A run normalized before carries its fact in the side table; any

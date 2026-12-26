@@ -317,7 +317,7 @@ export function resolveDocumentLayoutSettings(
   };
 }
 
-export function computeSectionColumns(section: SectionProps): ColumnGeom[] {
+function authoredSectionColumns(section: SectionProps): ColumnGeom[] {
   const contentWidthPt = section.pageWidth - section.marginLeft - section.marginRight;
   const columns = section.columns;
   if (!columns || columns.count <= 1) {
@@ -342,6 +342,20 @@ export function computeSectionColumns(section: SectionProps): ColumnGeom[] {
     xPt: section.marginLeft + index * (widthPt + columns.spacePt),
     wPt: widthPt,
   }));
+}
+
+/** Columns stay ordered and inside the page (page-factory invariant): where
+ * margins, widths or spacing pass its edge, each keeps at least 1pt. */
+export function computeSectionColumns(section: SectionProps): ColumnGeom[] {
+  const columns = authoredSectionColumns(section);
+  let endPt = 0;
+  return columns.map(({ xPt, wPt }, index) => {
+    const limitPt = section.pageWidth - (columns.length - 1 - index);
+    const startPt = Math.max(endPt, Math.min(xPt, limitPt - 1));
+    const widthPt = Math.min(wPt, limitPt - startPt);
+    endPt = startPt + widthPt;
+    return { xPt: startPt, wPt: widthPt };
+  });
 }
 
 function normalizeGridKind(type: string | null | undefined): SectionGridContext['kind'] {

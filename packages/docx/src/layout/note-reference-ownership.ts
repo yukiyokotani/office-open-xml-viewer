@@ -339,6 +339,7 @@ function noteIdsInRetainedLines(
 ): readonly string[] {
   return Object.freeze([...new Set(lines.flatMap((line) => line.placements.flatMap((placement) => (
     (placement.kind === 'text' || placement.kind === 'anchor-host') && placement.noteReference?.kind === kind
+      && placement.noteReference.id !== ''
       ? [placement.noteReference.id]
       : []
   ))))]);

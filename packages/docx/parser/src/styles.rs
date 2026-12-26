@@ -2349,7 +2349,8 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             fmt.space_before = Some(twips_to_pt(&v));
         }
         if let Some(v) = attr_w(sp, "after") {
-            fmt.space_after = Some(twips_to_pt(&v));
+            // ST_TwipsMeasure has no sign; the layout takes none either.
+            fmt.space_after = Some(twips_to_pt(&v).max(0.0));
         }
         if let Some(v) = attr_w(sp, "line") {
             let rule = attr_w(sp, "lineRule").unwrap_or_else(|| "auto".to_string());
@@ -2660,8 +2661,8 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             h_rule: attr_w(fp, "hRule"),
             h_space: twips("hSpace"),
             v_space: twips("vSpace"),
-            w: twips("w"),
-            h: twips("h"),
+            w: twips("w").map(|v| v.max(0.0)),
+            h: twips("h").map(|v| v.max(0.0)),
             x: twips("x"),
             y: twips("y"),
             x_align: attr_w(fp, "xAlign"),

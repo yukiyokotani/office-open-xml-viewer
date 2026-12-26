@@ -7,6 +7,7 @@ import {
   fillCanProduceVisiblePixels,
   resolveFill,
 } from './paint.js';
+import { resolveStrokeGeometry } from './stroke-geometry.js';
 import type { Stroke } from '../types/common.js';
 
 // hexToRgba is the colour pipeline's exit point: the pptx parser resolves a
@@ -36,6 +37,11 @@ describe('hexToRgba', () => {
   it('applies the alpha argument only to 6-char hex', () => {
     expect(hexToRgba('FFFF00', 0.5)).toBe('rgba(255,255,0,0.5)');
   });
+});
+
+it('takes a miter limit of 0 and a negative line width', () => {
+  expect(resolveStrokeGeometry({ color: '000000', width: 2, miterLimit: 0 }, 1).miterLimit).toBe(1);
+  expect(resolveStrokeGeometry({ color: '000000', width: -2 }, 1).lineWidth).toBe(0.5);
 });
 
 describe('fillCanProduceVisiblePixels', () => {
