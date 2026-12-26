@@ -186,6 +186,7 @@ const acquisitionOptionClasses: Record<keyof ParagraphAcquisitionOptions, Acquis
   anchorCellBounds: 'engine-run', paragraphBorderEdges: 'engine-run', anchorFrames: 'engine-run',
   storyAnchorFrames: 'engine-run', acquireCompleteStory: 'engine-run',
   hostFlowPageTranslationPt: 'engine-run', hostPageFrames: 'engine-run',
+  headerWrapBand: 'primitive',
   anchorLineExemptions: 'engine-run', frozenAnchorFrames: 'engine-run',
   pinnedAnchorFrames: 'engine-run', deferredAnchorOccurrenceIds: 'engine-run',
   hostAnchorLiftsPt: 'engine-run',
