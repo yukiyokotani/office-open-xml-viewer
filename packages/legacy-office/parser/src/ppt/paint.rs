@@ -80,6 +80,7 @@ impl Paint {
 
     pub(super) fn model_with_custom_geometry(
         &self,
+        kind: u16,
         scheme: Option<&scheme::Scheme>,
         allow_fill: bool,
         allow_line: bool,
@@ -96,7 +97,7 @@ impl Paint {
         };
         let stroke = self
             .solid_line_values(allow_line)
-            .and_then(|_| self.model_stroke(scheme));
+            .and_then(|_| self.model_stroke(kind, scheme));
         (Some(fill.unwrap_or(Fill::None)), stroke)
     }
 
@@ -129,13 +130,13 @@ impl Paint {
             .flatten()
     }
 
-    fn model_stroke(&self, scheme: Option<&scheme::Scheme>) -> Option<Stroke> {
+    fn model_stroke(&self, kind: u16, scheme: Option<&scheme::Scheme>) -> Option<Stroke> {
         let color = model_color(
             self.line.unwrap_or(0),
             self.line_alpha.unwrap_or(65536),
             scheme,
         )?;
-        let (line_join, miter_limit) = self.details.join();
+        let (line_join, miter_limit) = self.details.join(kind);
         let arrow = |end: crate::officeart::stroke::LineEnd<'_>| ArrowEnd {
             kind: end.kind.to_owned(),
             w: end.width.to_owned(),
@@ -196,7 +197,13 @@ mod tests {
     /// The direct model's paint for a filled preset (allow_fill) or a line
     /// preset (no fill area); lines are always allowed.
     fn model(p: &Paint, allow_fill: bool) -> (Option<Fill>, Option<Stroke>) {
-        p.model_with_custom_geometry(None, allow_fill, true, None)
+        p.model_with_custom_geometry(
+            if allow_fill { 1 } else { 20 },
+            None,
+            allow_fill,
+            true,
+            None,
+        )
     }
 
     fn solid(fill: &Option<Fill>) -> Option<&str> {
@@ -227,7 +234,8 @@ mod tests {
                             && enabled != Some(false)
                             && ok != Some(false)
                             && kind.unwrap_or(0) == 0;
-                        let (fill, line) = p.model_with_custom_geometry(None, allow, allow, None);
+                        let (fill, line) =
+                            p.model_with_custom_geometry(1, None, allow, allow, None);
                         assert_eq!(solid(&fill), painted.then_some("112233"));
                         assert_eq!(
                             line.map(|line| line.color),
@@ -298,7 +306,7 @@ mod tests {
             p.background_model(None, Some(Fill::None)),
             Some(Fill::None)
         ));
-        let (fill, _) = p.model_with_custom_geometry(None, true, false, Some(Fill::None));
+        let (fill, _) = p.model_with_custom_geometry(1, None, true, false, Some(Fill::None));
         assert!(matches!(fill, Some(Fill::None)));
 
         p.property(0x1bf, 0x00100000).unwrap();
@@ -306,6 +314,7 @@ mod tests {
             .background_model(None, Some(Fill::None))
             .is_some_and(|fill| matches!(fill, Fill::None)));
         let (fill, _) = p.model_with_custom_geometry(
+            1,
             None,
             true,
             false,
@@ -520,7 +529,7 @@ mod tests {
         scheme[4] = 0x563412;
         let fill = |scheme: &scheme::Scheme| {
             inherited
-                .model_with_custom_geometry(Some(scheme), true, true, None)
+                .model_with_custom_geometry(1, Some(scheme), true, true, None)
                 .0
         };
         assert_eq!(solid(&fill(&scheme)), Some("123456"));

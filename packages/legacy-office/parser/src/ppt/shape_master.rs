@@ -262,7 +262,7 @@ mod tests {
             let (fill, stroke) = r
                 .paint(id)
                 .unwrap()
-                .model_with_custom_geometry(None, true, true, None);
+                .model_with_custom_geometry(1, None, true, true, None);
             let fill = match fill {
                 Some(pptx_model::Fill::Solid { color }) => Some(color),
                 _ => None,

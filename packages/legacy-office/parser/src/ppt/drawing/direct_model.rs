@@ -673,7 +673,8 @@ impl Context<'_> {
         });
         if shape.is_ole() && !self.admit_ole_picture(&shape)? {
             let scheme = self.presentation.schemes[self.index].as_ref();
-            let (_, stroke) = paint.model_with_custom_geometry(scheme, false, true, None);
+            let (_, stroke) =
+                paint.model_with_custom_geometry(shape.kind, scheme, false, true, None);
             return self.placeholder_frame(&shape, &transform, stroke, inherited);
         }
         if shape.kind == 75 && shape.props.picture_linked {
@@ -701,7 +702,8 @@ impl Context<'_> {
                     .image(shape.props.picture, self.backing, self.pictures)?
                     .ok_or_else(|| unsupported("PowerPoint picture was not retained"))?;
                 let scheme = self.presentation.schemes[self.index].as_ref();
-                let (_, stroke) = paint.model_with_custom_geometry(scheme, false, true, None);
+                let (_, stroke) =
+                    paint.model_with_custom_geometry(shape.kind, scheme, false, true, None);
                 let undecoded = extension == crate::officeart::raster::UNDECODED_JPEG;
                 let fill = if undecoded {
                     None
@@ -937,6 +939,7 @@ impl Context<'_> {
             .clone()
             .filter(|_| paint.shape_texture_image().is_some());
         let (fill, stroke) = paint.model_with_custom_geometry(
+            shape.kind,
             self.presentation.schemes[self.index].as_ref(),
             allow_fill,
             allow_line,
@@ -2643,7 +2646,10 @@ mod tests {
         );
         assert_eq!(shape.geometry, "rect");
         assert!(matches!(shape.fill, Some(Fill::Solid { ref color }) if color == "112233"));
-        assert_eq!(shape.stroke.as_ref().unwrap().color, "445566");
+        let stroke = shape.stroke.as_ref().unwrap();
+        assert_eq!(stroke.color, "445566");
+        // The rectangle states no join; its type is mitered.
+        assert_eq!(stroke.line_join.as_deref(), Some("miter"));
         assert_eq!(shape.text_body.as_ref().unwrap().paragraphs.len(), 1);
     }
 

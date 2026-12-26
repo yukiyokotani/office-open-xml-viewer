@@ -359,7 +359,8 @@ fn solid_lines_use_their_explicit_color_width_and_dash() {
     assert_eq!(info.stroke_color.as_deref(), Some("#FF0000"));
     assert_eq!(info.stroke_width, 19_050);
     assert_eq!(info.stroke_dash_style.as_deref(), Some("dash"));
-    assert_eq!(info.stroke_line_join.as_deref(), Some("round"));
+    assert_eq!(info.stroke_line_join.as_deref(), Some("miter"));
+    assert_eq!(info.stroke_miter_limit, Some(8.0));
     // Translucent paint: the XLSX counterpart's `a:alpha 50000` line is
     // saved as lineOpacity 0x8080, the same alpha byte.
     let shape = source(

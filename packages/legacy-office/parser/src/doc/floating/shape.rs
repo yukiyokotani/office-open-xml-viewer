@@ -857,7 +857,7 @@ impl<'a> Table<'a> {
         }
         let line = match paint.solid_line_or_default(path_paint.1) {
             Some((color, alpha)) => {
-                let (join, miter) = paint.details.join();
+                let (join, miter) = paint.details.join(kind);
                 let mut ends = [paint.details.line_end(0), paint.details.line_end(1)];
                 if matches!(kind, 42 | 51) {
                     // The callout adjustment projection above reverses the
@@ -1386,7 +1386,7 @@ pub(super) mod tests {
         let line = facts.line.unwrap();
         assert_eq!(line.color, "000000");
         assert_eq!(line.width_emu, 9525);
-        assert_eq!((line.cap, line.join, line.dash), ("butt", "round", None));
+        assert_eq!((line.cap, line.join, line.dash), ("butt", "miter", None));
         let text = facts.text.unwrap();
         assert_eq!(text.index, 1);
         assert_eq!(text.insets, [91_440, 45_720, 91_440, 45_720]);
