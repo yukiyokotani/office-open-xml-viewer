@@ -5694,6 +5694,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         libre_office_ms_word_grid_metrics: false,
         libre_office_no_external_leading: false,
         plain_table_row_pagination: false,
+        page_tables_pass_margin: false,
         east_asian_default_font: false,
         wp_justification,
         no_leading,

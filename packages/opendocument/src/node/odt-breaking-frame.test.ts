@@ -33,11 +33,14 @@ const LOEXT = 'urn:org:documentfoundation:names:experimental:office:xmlns:loext:
 
 /** The texts of a frame (each "r<n>") on each page, and the tops of its parts.
  * The page is 842pt high with margins of 56.7pt. */
-async function pagesOf(content: string, y: string, verticalRel: string, other = '') {
+async function pagesOf(content: string, y: string, verticalRel: string, { other = '', before = 'before', tabOverMargin }: { other?: string; before?: string | null; tabOverMargin?: boolean } = {}) {
   const model = await materializeDocxDocument(buildOdtFixture({
-    styles: '<style:style style:name="L" style:family="paragraph"><style:paragraph-properties fo:line-height="10pt" fo:margin-top="0pt" fo:margin-bottom="0pt"/></style:style>',
+    ...(tabOverMargin === undefined ? {} : {
+      extraFiles: [['settings.xml', `<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" office:version="1.3"><office:settings><config:config-item-set config:name="ooo:configuration-settings"><config:config-item config:name="TabOverMargin" config:type="boolean">${tabOverMargin}</config:config-item></config:config-item-set></office:settings></office:document-settings>`] as const],
+    }),
+    styles: '<style:style style:name="P" style:family="paragraph" style:parent-style-name="L"><style:paragraph-properties fo:break-before="page"/></style:style><style:style style:name="L" style:family="paragraph"><style:paragraph-properties fo:line-height="10pt" fo:margin-top="0pt" fo:margin-bottom="0pt"/></style:style>',
     automaticStyles: `<style:style style:name="R" style:family="table-row"><style:table-row-properties style:min-row-height="20pt"/></style:style><style:style style:name="X" style:family="table-row"><style:table-row-properties style:row-height="300pt"/></style:style><style:style style:name="F" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="from-left" style:horizontal-rel="page" style:vertical-pos="from-top" style:vertical-rel="${verticalRel}" fo:border="none" fo:padding="0pt" loext:allow-overlap="${other ? 'false' : 'true'}" xmlns:loext="${LOEXT}"/></style:style>`,
-    body: `<text:p text:style-name="L">${other}before</text:p><text:p text:style-name="L"><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:loext="${LOEXT}" draw:style-name="F" text:anchor-type="paragraph" svg:x="100pt" svg:y="${y}" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>${content}</draw:text-box></draw:frame>anchor</text:p>`,
+    body: `${before === null ? '' : `<text:p text:style-name="L">${other}${before}</text:p>`}<text:p text:style-name="${before === null ? 'P' : 'L'}"><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:loext="${LOEXT}" draw:style-name="F" text:anchor-type="paragraph" svg:x="100pt" svg:y="${y}" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>${content}</draw:text-box></draw:frame>anchor</text:p>`,
   }), { odt: testOdtSource() }) as unknown as DocxDocumentModel;
   const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
   return pages.map((page) => {
@@ -80,9 +83,38 @@ describe('a text frame that may break between pages', () => {
     expect(pages[0]!.tops).toEqual([600]);
   });
 
+  it('starts no page of its own where the break of its paragraph starts the document', async () => {
+    const pages = await pagesOf(table(row('r0') + row('r1')), '0pt', 'paragraph', { before: null });
+    expect(pages.map((page) => page.texts)).toEqual([['r0', 'r1']]);
+  });
+
+  it('keeps a first row that starts above the page end where nothing fits above the margin', async () => {
+    const pages = await pagesOf(table(row('r0') + row('r1')), '780pt', 'page');
+    expect(pages.map((page) => page.texts)).toEqual([['r0'], ['r1']]);
+    // One pushed below the frame it may not overlap stays as well.
+    const other = '<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:loext="' + LOEXT + '" draw:style-name="F" text:anchor-type="paragraph" svg:x="100pt" svg:y="100pt" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>'
+      + table(names(100, 134).map((text) => row(text)).join('')) + '</draw:text-box></draw:frame>';
+    const pushed = await pagesOf(table(row('r0', 'X')), '100pt', 'page', { other });
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]!.tops).toEqual([100, 780]);
+  });
+
+  it('passes the bottom margin from the page where the producer says so', async () => {
+    const rows = (count: number) => table(names(0, count).map((text) => row(text)).join(''));
+    const counts = async (count: number, y: string, rel: string, tabOverMargin: boolean) => (
+      (await pagesOf(rows(count), y, rel, { tabOverMargin })).map((page) => page.texts.length)
+    );
+    // Rows of 20pt; the page is 842pt high, its body 728pt from 56.7pt down.
+    expect(await counts(16, '500pt', 'page', true)).toEqual([16]);
+    expect(await counts(10, '700pt', 'page', true)).toEqual([7, 3]);
+    expect(await counts(60, '100pt', 'page', true)).toEqual([36, 24]);
+    expect(await counts(16, '500pt', 'page', false)).toEqual([14, 2]);
+    expect(await counts(16, '500pt', 'page-content', true)).toEqual([11, 5]);
+  });
+
   it('goes below a frame it may not overlap and is cut there', async () => {
     const other = '<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" draw:style-name="F" text:anchor-type="paragraph" svg:x="100pt" svg:y="500pt" svg:width="100pt" svg:height="20pt"><draw:text-box><text:p>other</text:p></draw:text-box></draw:frame>';
-    const pages = await pagesOf(table(names(0, 20).map((text) => row(text)).join('')), '320pt', 'paragraph', other);
+    const pages = await pagesOf(table(names(0, 20).map((text) => row(text)).join('')), '320pt', 'paragraph', { other });
     expect(pages[0]!.tops).toEqual([577]);
     expect(pages[1]!.texts.length).toBeGreaterThan(0);
     expect(pages.flatMap((page) => page.texts)).toEqual(names(0, 20));

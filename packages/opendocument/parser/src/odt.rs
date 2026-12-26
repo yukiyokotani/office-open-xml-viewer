@@ -345,6 +345,8 @@ fn read_documents<'a>(
         // such a row past the page, and with header rows above it, was
         // measured in Word documents only.
         plain_table_row_pagination: true,
+        // LIBREOFFICE_BREAKING_FRAME.
+        page_tables_pass_margin: reader.settings.frames_pass_margin,
         ..DocumentSettings::default()
     });
     document.footnotes = std::mem::take(&mut reader.footnotes);

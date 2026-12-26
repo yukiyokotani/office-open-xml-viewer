@@ -55,7 +55,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     inlinePictureAutoLeading: mode === 15,
     gridEdgeBesideFloatKeepsRelief: mode === 15,
     hostFloatBottomMarginDeferral: mode === 15,
-    pageAnchoredTableCut: s.__plainTableRowPagination === true,
+    pageAnchoredTableCut: s.__plainTableRowPagination === true ? (s.__pageTablesPassMargin === true ? 'page' : 'margin') : 'none',
     neverTableSearch: s.__plainTableRowPagination === true ? 'below' : mode === 15 ? 'text-area' : mode === 12 || mode === 14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
     spaceBeforeFollowsFloatPush: mode === 14 || mode === 15,

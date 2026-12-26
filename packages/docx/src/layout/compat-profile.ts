@@ -140,8 +140,10 @@ export interface DocxCompatProfile {
    * place and the bottom margin is cut there under the producer setting
    * `__plainTableRowPagination`, as a text-anchored one is; without it the
    * table goes to the next page (`word-page-anchored-table-text-area-move`).
+   * With `__pageTablesPassMargin` one placed from the page passes that margin
+   * (`page`).
    * @compatRule libreoffice-breaking-frame */
-  readonly pageAnchoredTableCut: boolean;
+  readonly pageAnchoredTableCut: 'none' | 'margin' | 'page';
   /** Whether the text of a rotated table cell can make its row taller and
    * its AutoFit column wider. In Word it cannot (compatibility modes 14 and
    * 15 measured); mode 11, which the DOC reader uses, is unmeasured, and the
@@ -544,6 +546,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
     readonly __wpJustification?: boolean;
     readonly __noLeading?: boolean;
     readonly __plainTableRowPagination?: boolean;
+    readonly __pageTablesPassMargin?: boolean;
     readonly __libreOfficeLineBoxes?: boolean;
   };
 
@@ -593,7 +596,8 @@ export function buildDocxCompatProfile(
     overBandCellUnit: settings?.__plainTableRowPagination === true ? 'clip'
       : mode15 ? 'unclipped' : 'clip',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
-    pageAnchoredTableCut: settings?.__plainTableRowPagination === true,
+    pageAnchoredTableCut: settings?.__plainTableRowPagination !== true ? 'none'
+      : settings.__pageTablesPassMargin === true ? 'page' : 'margin',
     rotatedTextSizesTable: settings?.__plainTableRowPagination === true || mode === 11,
     rowMinimumInsideCellMargins: settings?.__plainTableRowPagination !== true,
     wordFootnotePageEnds: settings?.__plainTableRowPagination !== true,
