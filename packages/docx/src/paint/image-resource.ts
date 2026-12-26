@@ -1,7 +1,7 @@
 import { drawingMLTileOrigin, isDrawingMLTileBrush, isVmlImageBrush } from './vml-image-brush.js';
 import {
   buildCustomPath, buildPresetGeometryFillPath, clipDrawingMLShape, drawImageCropped, paintDrawingMLShape,
-  paintOptionalImagePlaceholder, withDrawingMLShapeTransform,
+  paintOptionalImagePlaceholder, resolveDrawingMLGeometry, withDrawingMLShapeTransform,
 } from '@silurus/ooxml-core';
 import type { DrawingMLShapePaintPlan, PathCmd } from '@silurus/ooxml-core';
 import { hasPresetOwnOutline, outsetOutline } from '@silurus/ooxml-core/internal/outset-outline';
@@ -71,6 +71,21 @@ function picturePlan(
   };
 }
 
+/** A geometry without a finite path or without area cannot cut the picture,
+ * which then keeps its box: the page must not fail to paint over it. */
+function withUsableGeometry(descriptor: ImagePaintResourceDescriptor, bounds: LayoutRect): ImagePaintResourceDescriptor {
+  if (!descriptor.geometry) return descriptor;
+  try {
+    if (bounds.widthPt > 0 && bounds.heightPt > 0) {
+      resolveDrawingMLGeometry(picturePlan(descriptor, descriptor.geometry, bounds), 1);
+      return descriptor;
+    }
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+  }
+  return { ...descriptor, geometry: undefined };
+}
+
 /** The outline of a picture that its geometry cuts. A solid line is the outer
  * half of a stroke of twice its width, and `seam` inside; a dashed one runs
  * along the parallel line half its width outside, which sets its dashes. */
@@ -111,17 +126,18 @@ function paintSilhouetteOutline(
       const width = inside ? seam : outline.width;
       if (!width) continue;
       ctx.save();
-      if (inside) clipDrawingMLShape(ctx, upright);
-      else {
-        // Twice the width reaches as far as its mitres, up to a limit of 10.
-        const pad = width * 11;
-        ctx.beginPath();
-        ctx.rect(x - pad, y - pad, w + 2 * pad, h + 2 * pad);
-        trace(ctx, x, y, w, h);
-        ctx.clip('evenodd');
-      }
-      paintDrawingMLShape(ctx, { ...upright, stroke: { ...outline, width: 2 * width } }, 1);
-      ctx.restore();
+      try {
+        if (inside) clipDrawingMLShape(ctx, upright);
+        else {
+          // Twice the width reaches as far as its mitres, up to a limit of 10.
+          const pad = width * 11;
+          ctx.beginPath();
+          ctx.rect(x - pad, y - pad, w + 2 * pad, h + 2 * pad);
+          trace(ctx, x, y, w, h);
+          ctx.clip('evenodd');
+        }
+        paintDrawingMLShape(ctx, { ...upright, stroke: { ...outline, width: 2 * width } }, 1);
+      } finally { ctx.restore(); }
     }
   });
 }
@@ -134,7 +150,7 @@ export function paintImageResource(
   bounds: LayoutRect, ctx: PaintCanvas2D,
   coverageBounds: LayoutRect = bounds,
 ): void {
-  const descriptor = resource.descriptor as ImagePaintResourceDescriptor;
+  const descriptor = withUsableGeometry(resource.descriptor as ImagePaintResourceDescriptor, bounds);
   if (isDrawingMLTileBrush(resource.handle)) {
     const brush = resource.handle;
     const origin = drawingMLTileOrigin(brush, bounds);

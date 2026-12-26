@@ -31,7 +31,7 @@ function recorder() {
   return { ctx, ops, turns };
 }
 
-function paint(outline: object | undefined, extra: object = {}) {
+function paint(outline: object | undefined, extra: object = {}, widthPt = 200) {
   const run = {
     type: 'image', imagePath: 'word/media/a.png', mimeType: 'image/png', widthPt: 200, heightPt: 100,
     ...extra, ...(outline ? { __outline: outline } : {}),
@@ -51,7 +51,7 @@ function paint(outline: object | undefined, extra: object = {}) {
     imageResourceKey({ story: 'body', storyInstance: 'body', path: [0, 0] }, 'word/media/a.png'), 'image');
   const { ctx, ops, turns } = recorder();
   paintImageResource({ descriptor, handle: { width: 8, height: 4 } } as never,
-    { xPt: 50, yPt: 60, widthPt: 200, heightPt: 100 }, ctx as never);
+    { xPt: 50, yPt: 60, widthPt, heightPt: 100 }, ctx as never);
   return { ops, turns };
 }
 
@@ -110,6 +110,17 @@ describe('picture outline', () => {
     expect(ops.slice(0, 2).map(({ op }) => op)).toEqual(['clip', 'image']);
     expect(ops.slice(2).map(({ op, width }) => [op, width])).toContainEqual(['stroke', 6]);
     expect(ops.slice(2).every(({ op }) => op === 'stroke')).toBe(true);
+  });
+
+  it('keeps the box of a picture that its geometry cannot cut', () => {
+    const line = { stroke: 'FF0000', strokeWidth: 6, strokeDash: 'dash' };
+    // The scaled coordinates overflow, so no finite path exists.
+    const endless = { __geometry: { subpaths: [[
+      { cmd: 'moveTo', x: 0, y: 0 }, { cmd: 'lineTo', x: 1e308, y: 0 }, { cmd: 'lineTo', x: 0, y: 1 }, { cmd: 'close' },
+    ]] } };
+    expect(paint(line, endless).ops).toEqual(paint(line).ops);
+    const ellipse = { __geometry: { presetGeometry: 'ellipse' } };
+    expect(paint(line, ellipse, 0).ops).toEqual(paint(line, {}, 0).ops);
   });
 
   it('is absent without a line', () => {

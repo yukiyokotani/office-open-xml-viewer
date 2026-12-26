@@ -94,6 +94,9 @@ utils:
       # the placeholder consumes only the already-retained authored bounds.
       - regex: "^isOptionalImageCodecUnavailableError$"
       - regex: "^paintOptionalImagePlaceholder$"
+      # Tells whether the retained geometry of a picture has a finite path to
+      # cut it with; it evaluates numeric guides only.
+      - regex: "^resolveDrawingMLGeometry$"
       - regex: "^imageNaturalSize$"
       - regex: "^isHTMLCanvas$"
       - regex: "^mathToMathML$"
