@@ -92,11 +92,41 @@ describe('picture outline', () => {
   });
 
   it('strokes a solid outline at twice its width, outside the silhouette', async () => {
-    const ops = await paint({ prstGeom: 'can' });
+    const ops = await paint({ prstGeom: 'heart' });
     expect(ops.map((op) => op.op)).toEqual(['clip', 'stroke', 'clip', 'stroke', 'clip', 'image']);
     expect(ops[0].path).toMatch(/^rect/);
     expect(ops[1].width).toBe(40);
     expect(ops[3].width).toBe(2);
+  });
+
+  // Measured in PowerPoint for cube, can, bevel, curvedDownArrow and
+  // flowChartMultidocument, solid and dashed.
+  it.each(['solid', 'dash'])('centres an outline of its own paths, inner edges included, %s', async (dashStyle) => {
+    const ops = await paint({ prstGeom: 'cube', stroke: { color: 'FF0000', width: 20 * PX, dashStyle } });
+    expect(ops.map((op) => op.op)).toEqual(['clip', 'image', 'stroke']);
+    expect(ops[2].width).toBe(20);
+    const points = pointsOf(ops[2].path);
+    expect([Math.min, Math.max].map((edge) => edge(...points.map(([x]) => x)))).toEqual([50, 250]);
+    // The corner where the three visible faces meet.
+    expect(points).toContainEqual([225, 85]);
+  });
+
+  it('keeps such an outline under a soft edge, which fades it with the picture', async () => {
+    vi.stubGlobal('OffscreenCanvas', class { width = 400; height = 400; getContext = () => shared; });
+    const strokes = (await paint({ prstGeom: 'cube', softEdge: { radius: 5 * PX } })).filter((op) => op.op === 'stroke');
+    expect(strokes).toHaveLength(2);
+    expect(strokes[0]).toMatchObject({ width: 20, path: strokes[1].path });
+  });
+
+  // Its guides divide by the height: the path has no finite coordinates.
+  it('paints a curved arrow without a height like any other picture', async () => {
+    const ops = await paint({ prstGeom: 'curvedDownArrow', height: 0 });
+    expect(ops.map((op) => op.op)).toEqual(['clip', 'image', 'stroke']);
+  });
+
+  it('gives the join to the stroke of a rectangle, whose line has sharp corners', async () => {
+    const [stroke] = await paint({ stroke: { color: 'FF0000', width: 20 * PX, lineJoin: 'round' } });
+    expect(stroke).toMatchObject({ join: 'round', path: '40.5 50.5;259.5 50.5;259.5 169.5;40.5 169.5;z' });
   });
 
   it('draws round corners into the parallel line, whose own stroke is mitred', async () => {
