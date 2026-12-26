@@ -1234,8 +1234,8 @@ describe('canonical producer with a real document model', () => {
     expect(continuedBody.flatMap(note => note.story.blocks).filter(block => block.kind === 'paragraph')).toHaveLength(30);
   });
 
-  it.each([{ prefix: 0, rejects: true }, { prefix: 35, rejects: false }])(
-    'validates the source cut after a page-field reflow (prefix $prefix)', ({ prefix, rejects }) => {
+  it.each([0, 35])(
+    'keeps the number and the source cut of a note that goes on after a PAGE field (prefix %i)', (prefix) => {
     const note = ordinaryParagraph('x'.repeat(prefix));
     note.runs = [
       ...note.runs,
@@ -1254,19 +1254,15 @@ describe('canonical producer with a real document model', () => {
     const services = createLayoutServices(model, {
       measureContext: measureContext(), allowFootnoteContinuation: true,
     });
-    // PAGE 9 -> 10 moves a word across the old line-six cut. Resuming at the
-    // same shaped line would paint 81 copies of "tail" from a source of 80.
-    if (rejects) {
-      expect(() => layoutDocument(model, services, { currentDateMs: 0 }))
-        .toThrow('Footnote continuation source cut changed during reflow');
-    } else {
-      const layout = layoutDocument(model, services, { currentDateMs: 0 });
-      const text = layout.pages.flatMap(page => page.layers.notes).flatMap(note =>
-        note.kind === 'note' ? note.story.blocks.flatMap(block => block.kind === 'paragraph'
-          ? block.lines.flatMap(line => line.placements.flatMap(placement => placement.kind === 'text'
-            ? [placement.text] : [])) : []) : []).join('');
-      expect(text).toBe('x'.repeat(prefix) + '9' + ' tail'.repeat(80));
-    }
+    // The reference is on page 9. The number 10 of the next page would move a
+    // word across the cut after line six: 81 copies of "tail" from 80.
+    const layout = layoutDocument(model, services, { currentDateMs: 0 });
+    const text = layout.pages.flatMap(page => page.layers.notes).flatMap(note =>
+      note.kind === 'note' ? note.story.blocks.flatMap(block => block.kind === 'paragraph'
+        ? block.lines.flatMap(line => line.placements.flatMap(placement => placement.kind === 'text'
+          ? [placement.text] : [])) : []) : []).join('');
+    expect(layout.pages.length).toBeGreaterThan(1);
+    expect(text).toBe('x'.repeat(prefix) + '9' + ' tail'.repeat(80));
   });
 
   it('rejects an over-budget note before shaping its source text', () => {
