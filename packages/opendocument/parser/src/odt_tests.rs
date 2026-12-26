@@ -1608,6 +1608,51 @@ fn line_ends_follow_their_marker_outline_and_size() {
 }
 
 #[test]
+fn a_dashed_shape_line_takes_the_preset_of_its_pattern() {
+    // The last one is not defined.
+    let cases = [
+        (
+            r#"draw:dots1="1" draw:dots1-length="100%" draw:distance="100%""#,
+            "sysDot",
+        ),
+        (
+            r#"draw:dots1="1" draw:dots1-length="100%" draw:distance="300%""#,
+            "dot",
+        ),
+        (
+            r#"draw:dots1="1" draw:dots1-length="300%" draw:distance="100%""#,
+            "sysDash",
+        ),
+        (
+            r#"draw:dots1="1" draw:dots1-length="800%" draw:dots2="1" draw:dots2-length="100%" draw:distance="300%""#,
+            "lgDashDot",
+        ),
+        ("", "dash"),
+    ];
+    for (pattern, preset) in cases {
+        let styles = if pattern.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<draw:stroke-dash draw:name="d" draw:style="rect" {pattern}/>"#)
+        };
+        let document = read_fixture(Fixture {
+            styles: &styles,
+            automatic: r##"<style:style style:name="gr1" style:family="graphic"><style:graphic-properties draw:stroke="dash" draw:stroke-dash="d" draw:fill="none" style:wrap="run-through" style:run-through="background"/></style:style>"##,
+            body: r##"<text:p><draw:rect draw:style-name="gr1" text:anchor-type="paragraph" svg:x="1pt" svg:y="2pt" svg:width="50pt" svg:height="50pt"/>x</text:p>"##,
+            ..Fixture::default()
+        });
+        let dash = paragraphs(&document.body)[0]
+            .runs
+            .iter()
+            .find_map(|run| match run {
+                DocRun::Shape(shape) => shape.stroke_dash.clone(),
+                _ => None,
+            });
+        assert_eq!(dash.as_deref(), Some(preset), "{pattern}");
+    }
+}
+
+#[test]
 fn drawings_hidden_from_display_draw_nothing() {
     // LibreOffice writes a Writer object that is neither visible nor
     // printable as `drawooo:display="none"` and draws it nowhere.

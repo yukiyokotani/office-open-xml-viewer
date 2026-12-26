@@ -938,6 +938,66 @@ pub fn svg_arc(
     }
 }
 
+/// A `draw:stroke-dash` (§16.41): dot runs and distance relative to the
+/// line width, matched to the DrawingML preset with the same pattern
+/// (ECMA-376 §20.1.10.48). `line_width_pt` turns absolute lengths into
+/// relative ones.
+pub fn dash_preset(node: roxmltree::Node<'_, '_>, line_width_pt: f64) -> &'static str {
+    let length = |key: &str| -> f64 {
+        node.attribute((xml::NS_DRAW, key))
+            .and_then(|v| percent(v).or_else(|| length_pt(v).map(|pt| pt / line_width_pt)))
+            .unwrap_or(1.0)
+    };
+    let count = |key: &str| -> u32 {
+        node.attribute((xml::NS_DRAW, key))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    };
+    let (d1, l1, d2, l2) = (
+        count("dots1"),
+        length("dots1-length"),
+        count("dots2"),
+        length("dots2-length"),
+    );
+    // The presets leave one or three line widths between two runs. A pattern
+    // for round caps adds the width of a cap to that: "Dot (Rounded)" and "Long
+    // Dot (Rounded)" of LibreOffice have 1.99 and 3.99.
+    let close = length("distance") < 2.0;
+    match (d1, d2) {
+        (_, 0) | (0, _) => {
+            let dash = if d1 > 0 { l1 } else { l2 };
+            if dash <= 1.5 {
+                if close {
+                    "sysDot"
+                } else {
+                    "dot"
+                }
+            } else if dash >= 6.0 {
+                "lgDash"
+            } else if close {
+                "sysDash"
+            } else {
+                "dash"
+            }
+        }
+        (_, n) => {
+            let long = l1.max(l2);
+            match (long >= 6.0, n >= 2 || d1 >= 2) {
+                (true, true) => "lgDashDotDot",
+                (true, false) => "lgDashDot",
+                (false, true) => "sysDashDotDot",
+                (false, false) => {
+                    if close {
+                        "sysDashDot"
+                    } else {
+                        "dashDot"
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The most commands a marker outline is read for (the bound of the
 /// spreadsheet reader's shape paths).
 const MAX_MARKER_COMMANDS: usize = 200_000;
@@ -1147,6 +1207,49 @@ pub fn text_ground<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The dashes of LibreOffice's own list, with the period of the preset.
+    #[test]
+    fn dashes_take_the_preset_of_the_same_pattern() {
+        for (dash, dot, distance, preset) in [
+            (100, 0, 100, "sysDot"),
+            (1, 0, 199, "sysDot"),
+            (100, 0, 300, "dot"),
+            (1, 0, 399, "dot"),
+            (300, 0, 100, "sysDash"),
+            (201, 0, 199, "sysDash"),
+            (400, 0, 300, "dash"),
+            (800, 0, 300, "lgDash"),
+            (201, 1, 199, "sysDashDot"),
+            (400, 100, 300, "dashDot"),
+        ] {
+            let dots = if dot > 0 {
+                format!(r#"draw:dots2="1" draw:dots2-length="{dot}%""#)
+            } else {
+                String::new()
+            };
+            let xml = format!(
+                r#"<draw:stroke-dash xmlns:draw="{}" draw:dots1="1" draw:dots1-length="{dash}%" {dots} draw:distance="{distance}%"/>"#,
+                xml::NS_DRAW
+            );
+            let document = roxmltree::Document::parse(&xml).unwrap();
+            assert_eq!(dash_preset(document.root_element(), 1.0), preset, "{xml}");
+        }
+    }
+
+    #[test]
+    fn absolute_dash_lengths_are_relative_to_the_line() {
+        let xml = format!(
+            r#"<draw:stroke-dash xmlns:draw="{}" draw:dots1="1" draw:dots1-length="3pt" draw:distance="3pt"/>"#,
+            xml::NS_DRAW
+        );
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        let preset = |width| dash_preset(document.root_element(), width);
+        assert_eq!(
+            [preset(0.5), preset(1.0), preset(3.0)],
+            ["lgDash", "dash", "sysDot"]
+        );
+    }
 
     #[test]
     fn lengths_and_colors() {

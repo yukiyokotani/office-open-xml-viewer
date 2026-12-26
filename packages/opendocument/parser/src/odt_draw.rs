@@ -1623,13 +1623,12 @@ impl<'a> Reader<'a> {
                 Some(name) => self.definition("stroke-dash", name)?,
                 None => None,
             };
-            let dotted = dash.is_some_and(|d| {
-                d.attribute((NS_DRAW, "dots1-length"))
-                    .and_then(|v| v.strip_suffix('%').and_then(|n| n.parse::<f64>().ok()))
-                    .is_some_and(|v| v <= 100.0)
-                    && d.attribute((NS_DRAW, "dots2")).is_none()
-            });
-            shape.stroke_dash = Some(if dotted { "sysDot" } else { "dash" }.into());
+            shape.stroke_dash = Some(
+                dash.map_or("dash", |node| {
+                    crate::odf_props::dash_preset(node, shape.stroke_width)
+                })
+                .into(),
+            );
         }
         // The DOCX model carries canvas cap names (`butt`, not DrawingML's
         // `flat`); the renderer rejects any other token.
