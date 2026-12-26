@@ -666,9 +666,11 @@ function collectChartMarkerImageFillResult(
   chart: ChartModel,
   acceptUsage?: (usage: ChartImageFillUsage) => boolean,
 ): ChartMarkerImageFillResult {
-  const sourceCount = sourceChartStructureCount(chart);
-  if (sourceCount > MAX_CANVAS_CHART_POINTS) {
-    assertChartImageWork(sourceCount, MAX_CANVAS_CHART_POINTS);
+  // The renderer paints a note in the frame of a chart over this ceiling and
+  // none of its fills (rejectOversizedCanvasChart), so no picture is needed.
+  // An error here would leave the whole page, sheet or slide blank.
+  if (sourceChartStructureCount(chart) > MAX_CANVAS_CHART_POINTS) {
+    return { usages: [], usageRejected: false };
   }
   // Match the renderer's first semantic projection. Hidden source points must
   // not consume the decoded-image source ceiling or suppress a visible peer.
