@@ -1064,16 +1064,19 @@ pub(super) struct Alignment {
 
 /// Resolve MS-ODRAW posh/posv alignment (2.3.4.19/21) for the direct model.
 ///
-/// The MS-DOC SPA origin (2.9.253 bx/by: margin, page, column/paragraph) is
-/// the origin of the absolute rca rectangle. An aligned position is placed in
-/// the container posrelh/posrelv names (2.3.4.20/22). Word writes them as
+/// Both an alignment and an absolute distance (msophAbs, 2.3.4.19) refer to
+/// the page element posrelh/posrelv names (2.3.4.20/22). Word writes them as
 /// 0 margin, 1 page, 2 text, 3 character/line, one less than the published
-/// enumeration (1-4); an absent value, or one outside the enumeration, is the
-/// documented msoprhText / msoprvText default (column/paragraph). An
-/// alignment outside its enumeration leaves the absolute SPA position.
+/// enumeration (1-4); an absent value, or one outside the enumeration, is for
+/// an alignment the documented msoprhText / msoprvText default
+/// (column/paragraph), and for a distance the MS-DOC SPA origin (2.9.253
+/// bx/by: margin, page, column/paragraph). An alignment outside its
+/// enumeration leaves the absolute position.
 ///
-/// Evidence: every aligned shape in the local private corpus has
-/// bx = posrelh and by = posrelv under that numbering. A Word control with a
+/// Evidence: every shape with the property in the local private corpus has
+/// bx = posrelh and by = posrelv under that numbering, or 2 for the character
+/// and the line, which bx and by cannot name. LibreOffice writes bx = by = 2
+/// for every shape and measures from the element of the property. A Word control with a
 /// centred shape, posrelh 3 and a column SPA origin (bx cannot name a
 /// character) is printed by Word centred on its anchor character, so the
 /// property, not the SPA origin, names the container. The remaining
@@ -1094,7 +1097,7 @@ fn direct_alignment(anchor: &Anchor, placement: &Placement) -> Alignment {
             None,
         ),
     };
-    if horizontal.is_some() {
+    if horizontal.is_some() || matches!(placement.relative_horizontal, Some(0..=3)) {
         frames[0] = match placement.relative_horizontal.unwrap_or(2) {
             0 => "margin",
             1 => "page",
@@ -1118,7 +1121,7 @@ fn direct_alignment(anchor: &Anchor, placement: &Placement) -> Alignment {
             None,
         ),
     };
-    if vertical.is_some() {
+    if vertical.is_some() || matches!(placement.relative_vertical, Some(0..=3)) {
         frames[1] = match placement.relative_vertical.unwrap_or(2) {
             0 => "margin",
             1 => "page",
@@ -1911,7 +1914,13 @@ mod tests {
         // its anchor character. An absent value is the text default.
         type Axes = (Option<&'static str>, &'static str);
         type Case = (&'static [(u16, u32)], Axes, Axes);
-        let cases: [Case; 8] = [
+        let cases: [Case; 9] = [
+            // An absolute distance refers to the same container.
+            (
+                &[(0x38f, 0), (0x390, 0), (0x392, 2)],
+                (None, "margin"),
+                (None, "paragraph"),
+            ),
             (
                 &[(0x38f, 2), (0x390, 0)],
                 (Some("center"), "margin"),
