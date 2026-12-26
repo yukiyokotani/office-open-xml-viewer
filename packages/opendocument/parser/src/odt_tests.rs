@@ -2589,18 +2589,6 @@ fn group_members_are_placed_by_their_group_and_their_offsets() {
     assert_eq!(shape.anchor_x_pt, 30.0);
     assert_eq!(shape.anchor_x_relative_from.as_deref(), Some("column"));
     assert_eq!(shape.anchor_y_relative_from.as_deref(), Some("page"));
-    // The members of an as-character group keep their offsets too.
-    let document = read_fixture(Fixture {
-        automatic,
-        body: &member("as-char"),
-        ..Fixture::default()
-    });
-    let shape = only_shape(&document);
-    assert_eq!((shape.anchor_x_pt, shape.anchor_y_pt), (30.0, 40.0));
-    assert_eq!(
-        (&shape.anchor_x_align, &shape.anchor_y_align),
-        (&None, &None)
-    );
 }
 
 #[test]
@@ -3567,6 +3555,88 @@ fn a_breaking_frame_in_a_page_margin_is_placed_from_the_page() {
     );
 }
 
+/// A frame is placed from the end of the margin above its paragraph, but not
+/// below the top margin of that paragraph: 36pt here, of a gap of 50pt or, where
+/// the margins add, 86pt.
+#[test]
+fn a_breaking_frame_is_placed_below_the_margin_above_it() {
+    let automatic = r##"<style:style style:name="A" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="36pt"/></style:style><style:style style:name="B" style:family="paragraph"><style:paragraph-properties fo:margin-top="50pt"/></style:style>"##;
+    let spaces = |frame: &str| {
+        let body = format!(
+            r##"<text:p text:style-name="A">before</text:p><text:p text:style-name="B">{frame}anchor</text:p>"##
+        );
+        let document = read_fixture(Fixture {
+            automatic,
+            body: &body,
+            ..Fixture::default()
+        });
+        let paragraphs = paragraphs(&document.body);
+        (paragraphs[0].space_after, paragraphs[1].space_before)
+    };
+    let frame = format!(
+        r##"<draw:frame text:anchor-type="paragraph" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>{FRAME_TABLE}</draw:text-box></draw:frame>"##
+    );
+    let gap = spaces("").1;
+    assert_eq!(spaces(""), (0.0, gap));
+    // The gap is split, so the anchor paragraph stays where it was.
+    assert!(gap > 36.0);
+    assert_eq!(spaces(&frame), (36.0, gap - 36.0));
+}
+
+/// LibreOffice aligns the frame, and the table lies where it does within it:
+/// here 50pt from the left edge of a frame of 200pt.
+#[test]
+fn a_breaking_frame_wider_than_its_table_is_aligned_itself() {
+    let place = |position: &str, relative: &str| {
+        let graphic = format!(
+            r##"style:wrap="parallel" style:horizontal-pos="{position}" style:horizontal-rel="{relative}""##
+        );
+        let document = read_breaking_frame("", &graphic, FRAME_TABLE);
+        let place = floating_table(&document).tblp_pr.clone().unwrap();
+        (place.horz_anchor, place.tblp_x_spec, place.tblp_x.round())
+    };
+    let section = read_breaking_frame("", "", FRAME_TABLE).section;
+    let text = section.page_width - section.margin_left - section.margin_right;
+    for (relative, anchor, extent) in [
+        ("page", "page", section.page_width),
+        ("page-content", "margin", text),
+        ("paragraph", "text", text),
+    ] {
+        let expected = (anchor.to_string(), None, (extent - 150.0).round());
+        assert_eq!(place("right", relative), expected);
+        // The middle of the table is that of the frame.
+        assert_eq!(place("center", relative).1.as_deref(), Some("center"));
+    }
+}
+
+/// The text of a frame in a section of columns is its column: the columns have
+/// one width, or the frame keeps the alignment.
+#[test]
+fn a_breaking_frame_in_columns_is_aligned_in_its_column() {
+    let place = |widths: [u32; 2]| {
+        let automatic = format!(
+            r##"<style:style style:name="T" style:family="table"><style:table-properties style:width="80pt" table:align="left"/></style:style><style:style style:name="fr" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="right" style:horizontal-rel="paragraph"/></style:style><style:style style:name="S" style:family="section"><style:section-properties><style:columns fo:column-count="2"><style:column style:rel-width="{}*" fo:end-indent="10pt"/><style:column style:rel-width="{}*" fo:start-indent="10pt"/></style:columns></style:section-properties></style:style>"##,
+            widths[0], widths[1]
+        );
+        let body = format!(
+            r##"<text:section text:name="s" text:style-name="S"><text:p><draw:frame draw:style-name="fr" text:anchor-type="paragraph" svg:width="100pt" loext:may-break-between-pages="true"><draw:text-box>{FRAME_TABLE}</draw:text-box></draw:frame>anchor</text:p></text:section>"##
+        );
+        let document = read_fixture(Fixture {
+            automatic: &automatic,
+            body: &body,
+            ..Fixture::default()
+        });
+        let place = floating_table(&document).tblp_pr.clone().unwrap();
+        (place.horz_anchor, place.tblp_x_spec, place.tblp_x)
+    };
+    let section = read_breaking_frame("", "", FRAME_TABLE).section;
+    let text = section.page_width - section.margin_left - section.margin_right;
+    let (anchor, spec, x) = place([1, 1]);
+    assert_eq!((anchor.as_str(), spec), ("text", None));
+    assert!((x - (text / 2.0 - 10.0 - 100.0)).abs() < 0.01);
+    assert_eq!(place([1, 2]).1.as_deref(), Some("right"));
+}
+
 #[test]
 fn a_breaking_frame_that_text_runs_through_stays_a_shape() {
     let document = read_breaking_frame("", r##"style:wrap="run-through""##, FRAME_TABLE);
@@ -3660,4 +3730,143 @@ fn a_page_grid_reaches_table_lines_unless_the_settings_say_no() {
             Some(expected)
         );
     }
+}
+
+/// The shape written as `geometry` in a 100 pt square, turned as authored.
+fn custom_shape(transform: &str, geometry: &str) -> docx_model::ShapeRun {
+    let body = format!(
+        r##"<text:p><draw:custom-shape text:anchor-type="paragraph" svg:width="100pt" svg:height="100pt" {transform}>{geometry}</draw:custom-shape>x</text:p>"##
+    );
+    let document = read_fixture(Fixture {
+        body: &body,
+        ..Fixture::default()
+    });
+    only_shape(&document).clone()
+}
+
+#[test]
+fn an_as_character_group_is_one_object_in_its_line() {
+    let read = |members: &str| {
+        let body = format!(
+            r##"<text:p>a<draw:g text:anchor-type="as-char">{members}</draw:g>b</text:p>"##
+        );
+        read_fixture(Fixture {
+            body: &body,
+            ..Fixture::default()
+        })
+    };
+    let document = read(
+        r##"<draw:rect svg:x="30pt" svg:y="40pt" svg:width="80pt" svg:height="20pt"><text:p>one</text:p></draw:rect><draw:g><draw:rect svg:x="120pt" svg:y="30pt" svg:width="10pt" svg:height="50pt"/></draw:g>"##,
+    );
+    // The group stands between the text runs around it, as one object of the
+    // size of its members' common box.
+    let runs = &paragraphs(&document.body)[0].runs;
+    assert!(
+        matches!(
+            runs.as_slice(),
+            [DocRun::Text(_), DocRun::Shape(_), DocRun::Text(_)]
+        ),
+        "{runs:?}"
+    );
+    let group = only_shape(&document);
+    assert!(group.inline);
+    assert_eq!((group.width_pt, group.height_pt), (100.0, 50.0));
+    let TextBoxBlockWire::Body(BodyElement::Paragraph(content)) = &group.text_box_content[0] else {
+        panic!("a paragraph");
+    };
+    let members: Vec<_> = content
+        .runs
+        .iter()
+        .map(|run| match run {
+            DocRun::Shape(shape) => {
+                assert!(!shape.inline && shape.anchor_x_from_margin && shape.anchor_y_from_para);
+                (shape.anchor_x_pt, shape.anchor_y_pt, shape.width_pt)
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(members, [(0.0, 10.0, 80.0), (90.0, 0.0, 10.0)]);
+
+    // A quarter turn swaps the sides of the box that a member takes.
+    let document = read(
+        r##"<draw:rect svg:width="80pt" svg:height="20pt" draw:transform="rotate(1.5707963) translate(0pt 80pt)"/>"##,
+    );
+    let group = only_shape(&document);
+    assert!((group.width_pt - 20.0).abs() < 0.01 && (group.height_pt - 80.0).abs() < 0.01);
+
+    // A group of nothing takes no room.
+    let document = read("");
+    let runs = &paragraphs(&document.body)[0].runs;
+    assert!(runs.iter().all(|run| matches!(run, DocRun::Text(_))));
+}
+
+#[test]
+fn a_mirror_reverses_the_turn_of_a_custom_shape() {
+    let turn = r##"draw:transform="rotate(-0.5235988) translate(10pt 10pt)""##;
+    for (mirror, degrees) in [
+        ("", 30.0),
+        (r#"draw:mirror-horizontal="true""#, 330.0),
+        (r#"draw:mirror-vertical="true""#, 330.0),
+        (
+            r#"draw:mirror-horizontal="true" draw:mirror-vertical="true""#,
+            30.0,
+        ),
+    ] {
+        let shape = custom_shape(
+            turn,
+            &format!(
+                r##"<draw:enhanced-geometry svg:viewBox="0 0 10 10" {mirror} draw:enhanced-path="M 0 0 L 10 0 Z N"/>"##
+            ),
+        );
+        let turned = shape.rotation.rem_euclid(360.0);
+        assert!((turned - degrees).abs() < 0.01, "{mirror}: {turned}");
+    }
+}
+
+#[test]
+fn the_sub_paths_of_a_set_are_filled_together() {
+    let square = "M 0 0 L 10 0 10 10 0 10 Z M 2 2 L 8 2 8 8 2 8 Z N";
+    let shape = custom_shape(
+        "",
+        &format!(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 10 10" draw:enhanced-path="{square} H M 0 0 L 9 9 N I M 0 0 L 9 9 N J M 0 0 L 9 9 N K M 0 0 L 9 9 N H F M 0 0 L 9 9 N"/>"##
+        ),
+    );
+    let paints: Vec<_> = shape
+        .subpath_paint
+        .iter()
+        .map(|paint| (paint.fill_rule.as_deref(), paint.fill.as_deref()))
+        .collect();
+    let set = Some("evenodd");
+    assert_eq!(shape.subpaths.len(), 6);
+    assert_eq!(
+        paints,
+        [
+            (set, None),
+            (set, Some("darken")),
+            (set, Some("darkenLess")),
+            (set, Some("lighten")),
+            (set, Some("lightenLess")),
+            (set, Some("none")),
+        ]
+    );
+    // So are those of a free path.
+    let document = read_fixture(Fixture {
+        body: r##"<text:p><draw:path svg:width="10pt" svg:height="10pt" svg:viewBox="0 0 10 10" svg:d="M0 0H10V10H0ZM2 2H8V8H2Z"/>x</text:p>"##,
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    assert_eq!(shape.subpaths.len(), 1);
+    assert_eq!(shape.subpath_paint[0].fill_rule.as_deref(), set);
+}
+
+#[test]
+fn ellipse_segments_run_clockwise() {
+    // From 3 o'clock over 6 o'clock to 9 o'clock.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 100 100" draw:enhanced-path="U 50 50 50 50 0 180 N"/>"##
+        ),
+        [[(1.0, 0.5), (0.5, 1.0), (0.0, 0.5)]]
+    );
 }

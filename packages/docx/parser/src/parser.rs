@@ -23,12 +23,13 @@ use roxmltree::Document as XmlDoc;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::BufReader;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
-use crate::final_view::{source_element, BodyBlocks, RevisionView};
+use crate::final_view::{source_element, BlockElements, BodyBlocks, RevisionView};
 use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
     validate_level_definitions, validate_paragraph_ilvls, LevelDef, NumberingMap, ResolvedLabel,
@@ -1249,14 +1250,14 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
 /// together prevents header/footer rIds from borrowing body relationships.
 #[derive(Default)]
 struct ChartMap {
-    models: HashMap<String, ooxml_common::chart::ChartModel>,
+    models: HashMap<String, Arc<ooxml_common::chart::ChartModel>>,
     renderable_chartex_rids: Rc<HashSet<String>>,
     source_part: String,
     limit_reporter: Option<ooxml_common::package_session::PackageLimitReporter>,
     drawing_ordinal: std::cell::Cell<usize>,
 }
 impl std::ops::Deref for ChartMap {
-    type Target = HashMap<String, ooxml_common::chart::ChartModel>;
+    type Target = HashMap<String, Arc<ooxml_common::chart::ChartModel>>;
     fn deref(&self) -> &Self::Target {
         &self.models
     }
@@ -1268,10 +1269,11 @@ impl std::ops::DerefMut for ChartMap {
 }
 
 impl ChartMap {
-    fn clone_for_drawing(&self, rid: &str) -> Option<ooxml_common::chart::ChartModel> {
+    fn clone_for_drawing(&self, rid: &str) -> Option<Arc<ooxml_common::chart::ChartModel>> {
         let chart = self.models.get(rid)?;
-        let retained = chart.clone();
         if self.renderable_chartex_rids.contains(rid) {
+            // Each drawing is charged for a copy of its own: the parser holds
+            // one model, but the serialized document repeats it.
             let ordinal = self.drawing_ordinal.get();
             self.drawing_ordinal.set(ordinal.saturating_add(1));
             if let Some(reporter) = self.limit_reporter.as_ref() {
@@ -1282,12 +1284,12 @@ impl ChartMap {
                         &self.source_part,
                         &site,
                         ooxml_common::resource::HARD_MAX_CHARTEX_ALLOCATION_BYTES,
-                        ooxml_common::chart::RetainedBytes::heap_bytes(&retained),
+                        ooxml_common::chart::cloned_heap_bytes(&**chart),
                     )
                     .ok()?;
             }
         }
-        Some(retained)
+        Some(Arc::clone(chart))
     }
 }
 
@@ -1638,11 +1640,13 @@ fn preflight_document_body(
             .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
         let root = document.root_element();
         validate_paragraph_ilvls(root)?;
-        environment.revision_view.observe_block(xml, root);
+        environment
+            .revision_view
+            .observe_block(block.elements, root);
         // Skip field checks for the common no-field block. A begin and its
         // instrText may occur in different projected blocks.
-        let possible_field = xml.contains("fldChar") || xml.contains("instrText");
-        let possible_move = xml.contains("moveFrom") || xml.contains("moveTo");
+        let possible_field = block.elements.hold(BlockElements::COMPLEX_FIELD);
+        let possible_move = block.elements.hold(BlockElements::MOVE);
         if let Some(sect_pr) = body_block_section_properties(root) {
             emitted_section_break_candidates = emitted_section_break_candidates.saturating_add(1);
             section_note_numbering.push(section_note_numbering_wire(sect_pr));
@@ -1669,7 +1673,8 @@ fn preflight_document_body(
         });
 
         if !environment.revision_view.is_final() {
-            let only_fact = !possible_field && !possible_move && !xml.contains("sectPr");
+            let only_fact =
+                !possible_field && !possible_move && !block.elements.hold(BlockElements::SECTION);
             source_sequence_facts.push(sequence_facts.last().filter(|_| only_fact).cloned());
         }
 
@@ -1848,7 +1853,10 @@ fn parse_markup_view(zip: &mut Zip) -> Result<(Document, bool), String> {
     };
     validate_paragraph_ilvls(xml_doc.root_element())?;
     let revision_view = Rc::clone(&environment.revision_view);
-    revision_view.observe_block(&doc_xml, xml_doc.root_element());
+    revision_view.observe_block(
+        BlockElements::of(doc_xml.as_bytes()),
+        xml_doc.root_element(),
+    );
     // ECMA-376 Part 3 §9.1 requires a MustUnderstand mismatch to be signaled
     // but does not mandate the mechanism. Library policy, not an Office
     // observation: a mismatch on the processed MCE path means the part cannot
@@ -2115,17 +2123,14 @@ struct BlockParseState {
 /// `BlockParseState` and the recorded labels do not cover: open fields and
 /// REF results, sections, counters of a text box, VML shape types. A shape
 /// whose type stands in a dropped row keeps the type it has in the markup view.
-fn depends_on_story(xml: &str) -> bool {
-    [
-        "fldChar",
-        "nstrText",
-        "fldSimple",
-        "sectPr",
-        "txbxContent",
-        "shapetype",
-    ]
-    .iter()
-    .any(|name| xml.contains(name))
+fn depends_on_story(elements: BlockElements) -> bool {
+    elements.hold(
+        BlockElements::COMPLEX_FIELD
+            .union(BlockElements::SIMPLE_FIELD)
+            .union(BlockElements::SECTION)
+            .union(BlockElements::TEXT_BOX)
+            .union(BlockElements::SHAPE_TYPE),
+    )
 }
 
 pub(crate) struct DocumentCursorFailure {
@@ -2436,7 +2441,7 @@ impl DocxBodyCursor {
                     !state.in_field
                         && !state.cover_break
                         && source.state == state
-                        && !depends_on_story(xml)
+                        && !depends_on_story(block.elements)
                         && environment.num_map.repeat_labels(&source.labels)
                 })
             {
@@ -8718,7 +8723,7 @@ fn load_chart_map(
             &mut exact_chartex_root,
             Some(reporter),
             // ChartMap is a parse-time lookup, not a model retained by the
-            // returned document. Each emitted DocRun clone is charged below.
+            // returned document. `clone_for_drawing` charges each drawing.
             None,
             Some(ooxml_common::chart::omitted_chart_switches(|part| {
                 read_zip_string(zip, part).ok()
@@ -8748,7 +8753,7 @@ fn load_chart_map(
             {
                 Rc::make_mut(&mut chart_map.renderable_chartex_rids).insert(rid.clone());
             }
-            chart_map.insert(rid.clone(), chart);
+            chart_map.insert(rid.clone(), Arc::new(chart));
         }
     }
     chart_map
@@ -31299,7 +31304,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one chart run expected");
@@ -31727,7 +31732,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("chartex model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChartEx".to_string(), model);
+        chart_map.insert("rIdChartEx".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one chartex chart run expected");
@@ -31804,7 +31809,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let mut runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         prepend_anchor_host_metrics(
@@ -31924,7 +31929,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one anchored chart run expected");
@@ -32018,7 +32023,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("chartex model");
         let mut m: ChartMap = ChartMap::default();
-        m.insert("rId8".to_string(), model);
+        m.insert("rId8".to_string(), model.into());
         Rc::make_mut(&mut m.renderable_chartex_rids).insert("rId8".to_string());
         m
     }
@@ -43890,7 +43895,7 @@ mod nested_story_payload_tests {
         )
         .expect("chart model");
         let mut chart_map = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
         chart_map
     }
 

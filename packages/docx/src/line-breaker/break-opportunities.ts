@@ -313,6 +313,11 @@ function processQueuedSegment(
   processTextSegment(context, seg as LayoutTextSeg);
 }
 
+/** Text of the spaces that hang at a line end, and nothing else. */
+function isLineEndSpace(context: Pick<BreakOpportunityIteratorContext, 'lineEndIdeographicSpaceHangs'>, text: string): boolean {
+  return text !== '' && !(context.lineEndIdeographicSpaceHangs ? /[^ \u3000]/u : /[^ ]/u).test(text);
+}
+
 function processTextSegment(context: BreakOpportunityIteratorContext, seg: LayoutTextSeg): void {
   const {
     breakerState,
@@ -595,6 +600,16 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     }
   }
 
+  // WORD_LINE_END_SPACES_START_NO_LINE.
+  if (isLineEndSpace(context, s.text)
+    && !rubyCell && breakerState.currentLine.length > 0
+    && context.widthPolicy === 'bounded' && !context.baseRtl
+    && !fitsLineWidth(breakerState.currentWidth + wForFit, availW())) {
+    s.measuredWidth = w;
+    addToLine(s, w, h, asc, desc);
+    return;
+  }
+
   placeOrSplitText(context, {
     s,
     w,
@@ -767,7 +782,7 @@ function lineFilledByTab(context: BreakOpportunityIteratorContext, tab: LayoutSe
  * occur (intrinsic or unwrapped acquisition), it never forces the break. */
 function tabFollowingUnitOverflows(context: BreakOpportunityIteratorContext, gap: number): boolean {
   const { breakerState } = context;
-  if (breakerState.currentLine.length === 0 || context.widthPolicy !== 'bounded'
+  if (breakerState.currentLine.every(isInklessLineItem) || context.widthPolicy !== 'bounded'
     || glueLineNarrowed(context)) return false;
   const [head, follower] = breakerState.queue.peekPair();
   if (!wordTabGlueUnit(head, follower, context.characterGrid?.type === 'snapToChars', context.baseRtl)) return false;
@@ -777,9 +792,9 @@ function tabFollowingUnitOverflows(context: BreakOpportunityIteratorContext, gap
   );
 }
 
-/** WORD_TAB_GLUED_TO_FOLLOWING_TEXT was measured on lines no float narrows;
- * a float-narrowed line (or a gap beside a float) keeps the earlier behaviour,
- * where WORD_TAB_DISPLACED_READING_FRAME and WORD_FLOAT_GAP_FLOW own it. */
+/** On a line a float narrows WORD_TAB_GLUED_TO_FOLLOWING_TEXT has a form of its
+ * own (processTabSegment), and none before mode 15, where
+ * WORD_TAB_DISPLACED_READING_FRAME and WORD_FLOAT_GAP_FLOW own the line. */
 function glueLineNarrowed(context: BreakOpportunityIteratorContext): boolean {
   const { breakerState, maxWidth } = context;
   return breakerState.lineXOffset !== 0 || breakerState.lineMaxWidth !== maxWidth
@@ -1224,6 +1239,27 @@ function processTabSegment(
   // A list label's separator tab (`LayoutSegSource.listLabel`) has no width
   // at a line start, and a stop at the line end does not fit it either.
   const listLabelTab = seg.listLabel !== undefined;
+  // WORD_TAB_GLUED_TO_FOLLOWING_TEXT: beside a float of a mode 15 document the
+  // tab and the first unit of the text after it take a gap together or not at
+  // all, and a line that starts with them looks for the next gap that holds
+  // both.
+  const head = breakerState.queue.peek();
+  if (breakerState.gapTransaction?.narrowed && !displacedFrame && !listLabelTab && !seg.libreOffice
+    && !(breakerState.isFirst && breakerState.numberingFirstLine)
+    && head !== undefined && 'text' in head && /^\S/u.test(head.text)) {
+    const unitWidth = context.minimalLegalTextWidth(head);
+    if (!context.fitsMeasuredWidth(breakerState.currentWidth + Math.max(0, tabWidth) + unitWidth, availW())) {
+      if (!breakerState.currentLine.every(isInklessLineItem)) {
+        breakBeforeTab();
+        return;
+      }
+      throw new LineGapRejection(unitWidth, undefined, undefined, (leftPx, rightPx) => {
+        const next = nextLineTabStop(leftPx + tabOriginPx, customStopsPx, defaultTabPt * scale, 0, false);
+        const start = next && tabAlignmentRole(next.alignment) === 'leading' ? Math.max(leftPx, next.pos - tabOriginPx) : leftPx;
+        return context.fitsMeasuredWidth(start + unitWidth, rightPx);
+      });
+    }
+  }
   if (listLabelTab && breakerState.currentLine.length === 0) {
     // Collapsed, it adds no metrics to the body's line either.
     seg.measuredWidth = 0;
@@ -1986,7 +2022,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     // The cell after the tab, and the word glued to it, run on through the
     // unread text of an overlong source (a line holding only tabs takes
     // this branch once per cell).
-    const tabsOnly = breakerState.currentLine.every((item) => 'isTab' in item && !item.ptab);
+    const tabsOnly = breakerState.currentLine.every((item) => isInklessLineItem(item) || ('isTab' in item && !item.ptab));
     const cellText = tabsOnly ? wholeOverlongRest(s) ?? s : s;
     const lastTab = breakerState.currentLine.at(-1);
     const unmeasuredDecimalFallback = lastTab !== undefined && 'isTab' in lastTab
@@ -2424,6 +2460,10 @@ function prepareAtomicTextFit(
       && group.pieces.every((piece) => piece.segment.seaBreaks === undefined);
     if (
       !anchorOnlyLine &&
+      // WORD_LINE_END_SPACES_START_NO_LINE takes a unit of spaces piece by piece.
+      !(isLineEndSpace(context, s.text)
+        && group.pieces.every((piece) => piece.text === '' || isLineEndSpace(context, piece.text))
+        && (group.next === undefined || ('text' in group.next && isLineEndSpace(context, group.next.text)))) &&
       !fitsLineWidth(breakerState.currentWidth + groupFitWidth, availW()) &&
       !joinedUnitFitsWithHangingMark(context, group, groupFitWidth) &&
       onDemandUnitOverflow(context, group.pieces, groupFitWidth) === undefined &&

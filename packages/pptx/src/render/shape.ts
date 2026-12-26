@@ -23,6 +23,7 @@ import {
   projectScene3dPaint, paintBeveledFlat,
 } from './scene3d.js';
 import { shapeDefaultTextColor, renderTextBody } from './text-body.js';
+import { createLineFaces } from './font-stack.js';
 
 /**
  * Resolve the rotation PowerPoint uses for text in a singly-reflected shape.
@@ -298,7 +299,9 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
     ctx.translate(-(x + w / 2), -(y + h / 2));
   }
 
-  const geom = el.geometry.toLowerCase();
+  // Custom paths are the outline whatever the geometry is called; a preset
+  // name beside them only selects the text rectangle below.
+  const geom = el.custGeom ? 'custgeom' : el.geometry.toLowerCase();
   const fillOutline: import('@silurus/ooxml-core').FillOutline = (target, bx, by, bw, bh) => {
     if (el.custGeom) {
       const paths = el.custGeomPaint?.length === el.custGeom.length
@@ -716,7 +719,12 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
     // (the maximum-area rectangle that fits inside the ellipse: sides = a/√2, b/√2).
     // This only affects non-ctr anchors; ctr anchor is invariant to this inset.
     let tx = x, ty = y, tw = w, th = h;
+    let bodyRc = rc;
     if (el.textRect) {
+      if (el.textBody.compatLnSpc === false) {
+        rc.lineFaces ??= createLineFaces();
+        bodyRc = { ...rc, naturalLines: 'fitted' };
+      }
       // SmartArt drawings carry an explicit text frame (<dsp:txXfrm>) that
       // PowerPoint pre-computed against the actual layout — e.g. an arrow's
       // label sits past an overlapping circle node, a roundRect's label avoids
@@ -734,7 +742,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
       const custom = geom === 'custgeom' ? el.custGeomTextRect : undefined;
       const rect = custom
         ? [custom[0] * w, custom[1] * h, custom[2] * w, custom[3] * h]
-        : getPresetTextRect(geom, w, h,
+        : getPresetTextRect(el.geometry.toLowerCase(), w, h,
           [el.adj, el.adj2, el.adj3, el.adj4, el.adj5, el.adj6, el.adj7, el.adj8]);
       if (rect) {
         const [left, top, right, bottom] = rect;
@@ -769,7 +777,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
       const emit = textRunCallback;
       textRunCallback = (run) => emit({ ...run, shapeX: run.shapeX + shiftX, shapeY: run.shapeY + shiftY });
     }
-    renderTextBody(ctx, el.textBody, tx, ty, tw, th, scale, defaultTextColor, textRotation, false, false, themeDefaultColor, slideNumber, rc, textRunCallback, false, fetchImage);
+    renderTextBody(ctx, el.textBody, tx, ty, tw, th, scale, defaultTextColor, textRotation, false, false, themeDefaultColor, slideNumber, bodyRc, textRunCallback, false, fetchImage);
     ctx.restore();
   }
 

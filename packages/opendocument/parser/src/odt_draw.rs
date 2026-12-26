@@ -340,8 +340,7 @@ impl<'a> Reader<'a> {
     ) -> Result<Placement, String> {
         // A group member has no anchor of its own: its group's element and
         // style say what it hangs from, how text wraps it and how it is
-        // stacked (§10.3.15). An as-character group gives none
-        // (`Self::group`); its members keep their own.
+        // stacked (§10.3.15).
         let group = self.group_anchor.clone();
         let (anchored, graphic, kind) = match &group {
             Some(group) => (group.node, &group.graphic, Some(group.kind)),
@@ -448,7 +447,8 @@ impl<'a> Reader<'a> {
         };
         Ok(Placement {
             anchored_to_text: matches!(anchor, "paragraph" | "char"),
-            inline: anchor == "as-char",
+            // (The members of an as-character group stand in the group.)
+            inline: anchor == "as-char" && group.is_none(),
             horizontal: (horizontal_frame.into(), horizontal),
             vertical: (vertical_frame.into(), vertical),
             wrap,
@@ -1008,13 +1008,24 @@ impl<'a> Reader<'a> {
         };
         let (mut x, mut x_spec) = offset(&placement.horizontal.1);
         let mut horz_anchor = anchor(&placement.horizontal.0);
-        // A floating table has no page margin to be placed from.
-        let margin = match placement.horizontal.0.as_str() {
-            "leftMargin" => Some((0.0, page.left)),
-            "rightMargin" => Some((page_width - page.right, page.right)),
-            _ => None,
+        // The frame is aligned, not the table in it.
+        let aligned_inset = match x_spec.as_deref() {
+            Some("center") => spare / 2.0,
+            Some("right" | "outside") => spare,
+            _ => inset,
         };
-        if let Some((start, extent)) = margin {
+        // Where an offset takes the place of the alignment, and from what: a
+        // floating table has no page margin to be placed from.
+        let region = match placement.horizontal.0.as_str() {
+            "leftMargin" => Some((0.0, page.left, "page")),
+            "rightMargin" => Some((page_width - page.right, page.right, "page")),
+            // (Widths written in centimeters differ by a rounding.)
+            _ if (aligned_inset - inset).abs() < 0.05 => None,
+            "page" => Some((0.0, page_width, "page")),
+            "margin" => Some((0.0, page_width - page.left - page.right, "margin")),
+            _ => self.column_width().map(|width| (0.0, width, "text")),
+        };
+        if let Some((start, extent, frame)) = region {
             x = start
                 + match x_spec.take().as_deref() {
                     None => x,
@@ -1022,7 +1033,7 @@ impl<'a> Reader<'a> {
                     Some("right" | "outside") => extent - width,
                     Some(_) => 0.0,
                 };
-            horz_anchor = "page".into();
+            horz_anchor = frame.into();
         }
         let (y, y_spec) = offset(&placement.vertical.1);
         // A floating table has text on both sides: where the frame has none,
@@ -1374,6 +1385,7 @@ impl<'a> Reader<'a> {
                 }
                 if name == "polygon" && !path.is_empty() {
                     path.push(PathCmd::Close);
+                    shape.subpath_paint = vec![geometry::alternate_fill()];
                 }
                 if !path.is_empty() {
                     shape.subpaths = vec![path];
@@ -1382,7 +1394,11 @@ impl<'a> Reader<'a> {
             "path" => {
                 let view = view_box(node).unwrap_or((0.0, 0.0, width.max(1.0), height.max(1.0)));
                 if let Some(d) = node.attribute((NS_SVG, "d")) {
-                    shape.subpaths = svg_path(d, view)?;
+                    let path = svg_path(d, view)?.concat();
+                    if !path.is_empty() {
+                        shape.subpaths = vec![path];
+                        shape.subpath_paint = vec![geometry::alternate_fill()];
+                    }
                 }
             }
             "custom-shape" => {
@@ -1392,6 +1408,8 @@ impl<'a> Reader<'a> {
                 {
                     margins =
                         self.enhanced_geometry(geometry, &graphic, &mut shape, width, height)?;
+                    shape.rotation =
+                        crate::odf_props::turned_angle(rotation, shape.flip_h, shape.flip_v);
                 } else {
                     shape.preset_geometry = Some("rect".into());
                 }
@@ -1554,9 +1572,7 @@ impl<'a> Reader<'a> {
             let path = geometry::evaluate(path, &geometry)?;
             if !path.subpaths.is_empty() {
                 shape.subpaths = path.subpaths;
-                if path.paint.iter().any(|p| p.fill.is_some() || !p.stroke) {
-                    shape.subpath_paint = path.paint;
-                }
+                shape.subpath_paint = path.paint;
                 return Ok(margins);
             }
         }
@@ -1664,65 +1680,47 @@ impl<'a> Reader<'a> {
     }
 
     /// `draw:g` (§10.3.15): its members as separate shapes on the group's
-    /// anchor (DOCX anchors hold one object each).
+    /// anchor (DOCX anchors hold one object each), or one inline object for a
+    /// group anchored as a character.
     fn group(&mut self, node: roxmltree::Node<'a, 'a>) -> Result<Option<DocRun>, String> {
         let graphic = self.graphic(node)?;
-        // §19.759 values only (a validated, fixed-size anchor). An
-        // as-character group cannot stay one inline object in the DOCX
-        // model; its members keep their paragraph anchoring.
+        // §19.759 values only (a validated, fixed-size anchor).
         // The outermost group is the anchored object: an enclosing group's
         // anchor wins over a nested group's own.
+        let outermost = self.group_anchor.is_none();
         let anchor = match self.group_anchor.clone() {
-            Some(outer) => Some(outer),
-            None => match node
-                .attribute((NS_TEXT, "anchor-type"))
-                .or_else(|| graphic.get(NS_TEXT, "anchor-type"))
-            {
-                Some("page") => Some("page"),
-                Some("char") => Some("char"),
-                Some("frame") => Some("frame"),
-                // An as-character group keeps its members' own anchoring.
-                Some("as-char") => None,
-                // §19.759: an omitted (or unknown) anchor type is paragraph.
-                _ => Some("paragraph"),
-            }
-            .map(|kind| {
+            Some(outer) => outer,
+            None => {
+                let kind = match node
+                    .attribute((NS_TEXT, "anchor-type"))
+                    .or_else(|| graphic.get(NS_TEXT, "anchor-type"))
+                {
+                    Some("page") => "page",
+                    Some("char") => "char",
+                    Some("frame") => "frame",
+                    Some("as-char") => "as-char",
+                    // §19.759: an omitted (or unknown) anchor type is paragraph.
+                    _ => "paragraph",
+                };
                 Rc::new(GroupAnchor {
                     kind,
                     node,
                     graphic,
                 })
-            }),
+            }
         };
+        let inline = outermost && anchor.kind == "as-char";
         // Text that wraps the contour of a group runs between its members.
-        let boxed = self.group_anchor.is_none()
-            && anchor
-                .as_ref()
-                .is_some_and(|group| group.graphic.get(NS_STYLE, "wrap-contour") != Some("true"));
-        let saved = std::mem::replace(&mut self.group_anchor, anchor);
+        let boxed =
+            outermost && !inline && anchor.graphic.get(NS_STYLE, "wrap-contour") != Some("true");
+        let saved = self.group_anchor.replace(anchor);
         self.group_depth += 1;
-        let result = self.group_members(node, boxed);
+        let runs = self.group_members(node);
         self.group_depth -= 1;
         self.group_anchor = saved;
-        result
-    }
-
-    /// `boxed`: the group is the anchored object, not a member itself, and
-    /// text wraps the box around it.
-    fn group_members(
-        &mut self,
-        node: roxmltree::Node<'a, 'a>,
-        boxed: bool,
-    ) -> Result<Option<DocRun>, String> {
-        let mut runs = Vec::new();
-        for child in node.kids().filter(|n| n.is_element()) {
-            budget::tick(1)?;
-            // Through `drawing`, which bounds the nesting depth. A nested
-            // group leaves its earlier members in the pending anchors.
-            let before = self.pending_anchors.len();
-            let run = self.drawing(child, None)?;
-            runs.extend(self.pending_anchors.drain(before..));
-            runs.extend(run);
+        let mut runs = runs?;
+        if inline {
+            return self.inline_group(runs);
         }
         if boxed {
             wrap_as_one(&mut runs);
@@ -1734,6 +1732,104 @@ impl<'a> Reader<'a> {
         let last = runs.pop();
         self.pending_anchors.extend(runs);
         Ok(last)
+    }
+
+    /// A group anchored as a character: one object in the line, of the size of
+    /// the box around its members, which stand in it as an inline DrawingML
+    /// group's do.
+    fn inline_group(&mut self, mut runs: Vec<DocRun>) -> Result<Option<DocRun>, String> {
+        let mut bounds: Option<[f64; 4]> = None;
+        for run in &runs {
+            let (x, y, width, height, rotation) = match run {
+                DocRun::Shape(s) => (
+                    s.anchor_x_pt,
+                    s.anchor_y_pt,
+                    s.width_pt,
+                    s.height_pt,
+                    s.rotation,
+                ),
+                DocRun::Image(i) => (
+                    i.anchor_x_pt,
+                    i.anchor_y_pt,
+                    i.width_pt,
+                    i.height_pt,
+                    i.rotation,
+                ),
+                _ => continue,
+            };
+            let (sin, cos) = rotation.to_radians().sin_cos();
+            let half_width = (width * cos).abs() / 2.0 + (height * sin).abs() / 2.0;
+            let half_height = (width * sin).abs() / 2.0 + (height * cos).abs() / 2.0;
+            let (cx, cy) = (x + width / 2.0, y + height / 2.0);
+            let [left, top, right, bottom] = bounds.unwrap_or([cx, cy, cx, cy]);
+            bounds = Some([
+                left.min(cx - half_width),
+                top.min(cy - half_height),
+                right.max(cx + half_width),
+                bottom.max(cy + half_height),
+            ]);
+        }
+        let Some([left, top, right, bottom]) = bounds else {
+            return Ok(None);
+        };
+        for (index, run) in runs.iter_mut().enumerate() {
+            match run {
+                DocRun::Shape(shape) => {
+                    shape.anchor_x_pt -= left;
+                    shape.anchor_y_pt -= top;
+                    shape.anchor_x_from_margin = true;
+                    shape.anchor_y_from_para = true;
+                    shape.anchor_x_relative_from = Some("column".into());
+                    shape.anchor_y_relative_from = Some("paragraph".into());
+                    shape.anchor_acquisition = None;
+                    shape.wrap_mode = None;
+                    shape.wrap_side = None;
+                    shape.behind_doc = false;
+                    shape.z_order = index as u32;
+                }
+                DocRun::Image(image) => {
+                    image.anchor_x_pt -= left;
+                    image.anchor_y_pt -= top;
+                    image.anchor_x_from_margin = true;
+                    image.anchor_y_from_para = true;
+                    image.anchor_x_relative_from = Some("column".into());
+                    image.anchor_y_relative_from = Some("paragraph".into());
+                    image.anchor_acquisition = None;
+                    image.wrap_mode = None;
+                    image.wrap_side = None;
+                }
+                _ => {}
+            }
+        }
+        self.count_paragraph()?;
+        Ok(Some(DocRun::Shape(Box::new(ShapeRun {
+            inline: true,
+            width_pt: right - left,
+            height_pt: bottom - top,
+            text_box_content: vec![TextBoxBlockWire::Body(BodyElement::Paragraph(Box::new(
+                DocParagraph {
+                    alignment: "left".into(),
+                    runs,
+                    ..DocParagraph::default()
+                },
+            )))],
+            ..ShapeRun::default()
+        }))))
+    }
+
+    /// The runs of a group's members, in their order.
+    fn group_members(&mut self, node: roxmltree::Node<'a, 'a>) -> Result<Vec<DocRun>, String> {
+        let mut runs = Vec::new();
+        for child in node.kids().filter(|n| n.is_element()) {
+            budget::tick(1)?;
+            // Through `drawing`, which bounds the nesting depth. A nested
+            // group leaves its earlier members in the pending anchors.
+            let before = self.pending_anchors.len();
+            let run = self.drawing(child, None)?;
+            runs.extend(self.pending_anchors.drain(before..));
+            runs.extend(run);
+        }
+        Ok(runs)
     }
 }
 

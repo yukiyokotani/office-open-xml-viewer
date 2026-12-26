@@ -1014,6 +1014,7 @@ export interface ChartTextRun {
     fontFace?: string | null;
     language?: string | null;
     baseline?: number | null;
+    letterSpacing?: number;
     paragraphAlign?: 'l' | 'ctr' | 'r' | 'just' | 'dist' | string | null;
 }
 export interface ChartThreeD {

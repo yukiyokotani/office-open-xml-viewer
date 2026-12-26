@@ -203,8 +203,9 @@ describe('axis-title compatibility defaults', () => {
     expect(call.font).toContain('12px');
     expect(call.font).toContain('Aptos Display');
     expect(call.rotation).toBeCloseTo(Math.PI / 6);
-    expect(call.translateX).toBeCloseTo(187.248711, 5);
-    expect(call.translateY).toBeCloseTo(45.196152, 5);
+    // Turned by 30 degrees: a frame of 62 x 17.4 round a text of 56 x 12.
+    expect(call.translateX).toBeCloseTo(160 + (62 * Math.cos(Math.PI / 6) + 17.4 / 2) / 2, 5);
+    expect(call.translateY).toBeCloseTo(26 + (62 / 2 + 17.4 * Math.cos(Math.PI / 6)) / 2, 5);
   });
 
   it('keeps authored rot and vertical mode independent at paint time', () => {
@@ -229,10 +230,29 @@ describe('axis-title compatibility defaults', () => {
     }), WIDE, 1);
 
     const call = titleCall(texts, 'Vertical');
-    // 8 glyphs × 7px = 56px. After a quarter turn, the fitted title box is
-    // 10×56, so edge coordinates (8,26) place its centre at (13,54).
-    expect(call.translateX).toBeCloseTo(13);
-    expect(call.translateY).toBeCloseTo(54);
+    // 8 glyphs × 7px = 56px. After a quarter turn, the frame of the title is
+    // 15×62, so edge coordinates (8,26) place its centre at (15.5,57).
+    expect(call.translateX).toBeCloseTo(15.5);
+    expect(call.translateY).toBeCloseTo(57);
+  });
+
+  it('keeps the frame of a manual title inside the chart', () => {
+    const centre = (x: number, y: number, xMode: 'edge' | 'factor' = 'edge') => {
+      const { ctx, texts } = recordingContext();
+      renderChart(ctx, model({
+        catAxisTitle: 'Category', catAxisTitleManualLayout: { xMode, yMode: xMode, x, y },
+      }), WIDE, 1);
+      const call = titleCall(texts, 'Category');
+      return [call.translateX, call.translateY];
+    };
+    const [x, y] = centre(0.99, 0.99);
+    expect(x).toBeCloseTo(WIDE.w - 31);
+    expect(y).toBeCloseTo(WIDE.h - 7.5);
+    // An offset of nothing leaves the title at its automatic place.
+    const { ctx, texts } = recordingContext();
+    renderChart(ctx, model({ catAxisTitle: 'Category' }), WIDE, 1);
+    const automatic = titleCall(texts, 'Category');
+    expect(centre(0, 0, 'factor')).toEqual([automatic.translateX, automatic.translateY]);
   });
 });
 

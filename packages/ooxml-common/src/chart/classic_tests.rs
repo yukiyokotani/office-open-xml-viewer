@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(extract_data_label_font_italic(root), None);
 
         let title = child(root, "title").unwrap();
-        let runs = parse_chart_title_rich_runs(title, &StubResolver, None).unwrap();
+        let runs = parse_chart_title_rich_runs(title, &StubResolver, None, None).unwrap();
         assert_eq!((runs[0].bold, runs[0].italic), (None, None));
 
         let absent = format!(
@@ -3126,7 +3126,9 @@ mod tests {
                     .map(|group| (group.category_axis.clone(), group.value_axis.clone()))
                     .collect::<Vec<_>>(),
                 model.cat_axis_hidden,
-                model.secondary_cat_axis.map(|axis| axis.hidden),
+                model
+                    .secondary_cat_axis
+                    .map(|axis| (axis.hidden, axis.paired_beside_primary == Some(true))),
             )
         };
         let primary_cat =
@@ -3144,12 +3146,12 @@ mod tests {
         let excel_order = format!("{primary_cat}{primary_val}{secondary_val}{secondary_cat}");
         assert_eq!(
             parse(&excel_order, line_ids),
-            (resolved.clone(), false, Some(true))
+            (resolved.clone(), false, Some((true, true)))
         );
         let secondary_first = format!("{secondary_cat}{secondary_val}{primary_cat}{primary_val}");
         assert_eq!(
             parse(&secondary_first, line_ids),
-            (resolved.clone(), false, Some(true))
+            (resolved.clone(), false, Some((true, true)))
         );
         let swapped_cross = format!(
             "{}{}{}{}",
@@ -3163,13 +3165,24 @@ mod tests {
         let visible = excel_order.replace(r#"<c:delete val="1"/>"#, "");
         assert_eq!(
             parse(&visible, line_ids),
-            (resolved.clone(), false, Some(false))
+            (resolved.clone(), false, Some((false, true)))
         );
-        // Two same-side date axes keep independent date scales.
-        let dates = excel_order
-            .replace("<c:catAx>", "<c:dateAx>")
-            .replace("</c:catAx>", "</c:dateAx>");
-        assert_eq!(parse(&dates, line_ids).0[0].0, "unresolved");
+        // Date axes pair the same way, also beside a category axis.
+        let date = |axis: &str| axis.replace("c:catAx>", "c:dateAx>");
+        for dates in [date(&excel_order), date(&secondary_first)] {
+            assert_eq!(
+                parse(&dates, line_ids),
+                (resolved.clone(), false, Some((true, true)))
+            );
+        }
+        // Their kinds tell a date axis and a category axis apart without the pairing.
+        for axis in [primary_cat, secondary_cat] {
+            let mixed = excel_order.replace(axis, &date(axis));
+            assert_eq!(
+                parse(&mixed, line_ids),
+                (resolved.clone(), false, Some((true, false)))
+            );
+        }
         // Groups that pair one category axis with both value axes stay ambiguous.
         let conflicting = parse(&excel_order, r#"<c:axId val="30"/><c:axId val="20"/>"#).0;
         assert_eq!(conflicting[0].0, "unresolved");
@@ -3466,6 +3479,71 @@ mod tests {
         assert_eq!(
             chart_with(&extended(34), "", &bars(""), None).legacy_chart_style,
             Some(34)
+        );
+    }
+
+    #[test]
+    fn letter_spacing_of_a_title_stands_on_its_runs() {
+        let spacing = |title: &str, chart_text: &str| {
+            let title = format!("<c:title>{title}</c:title>");
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart>{title}<c:plotArea>{}</c:plotArea></c:chart>{}</c:chartSpace>"#,
+                bars("").replace(
+                    r#"<c:order val="0"/>"#,
+                    r#"<c:order val="0"/><c:tx><c:v>S</c:v></c:tx>"#
+                ),
+                text_pr(chart_text),
+            );
+            parse_chart_part(
+                chart_space_of(&xml).root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses")
+            .title_rich_runs
+            .map(|runs| {
+                runs.iter()
+                    .map(|run| run.letter_spacing)
+                    .collect::<Vec<_>>()
+            })
+        };
+        fn text_pr(attributes: &str) -> String {
+            format!(r#"<c:txPr><a:p><a:pPr><a:defRPr {attributes}/></a:pPr></a:p></c:txPr>"#)
+        }
+        let rich = |default: &str, runs: &[&str]| {
+            let runs: String = runs
+                .iter()
+                .map(|run| format!("<a:r><a:rPr {run}/><a:t>T</a:t></a:r>"))
+                .collect();
+            format!("<c:tx><c:rich><a:p>{default}{runs}</a:p></c:rich></c:tx>")
+        };
+        let spaced = r#"<a:pPr><a:defRPr spc="300"/></a:pPr>"#;
+        let empty = "<a:pPr><a:defRPr/></a:pPr>";
+        let of = |title: &str| spacing(title, "");
+        assert_eq!(
+            of(&rich("", &[r#"spc="300""#, ""])),
+            Some(vec![Some(3.0), None])
+        );
+        assert_eq!(of(&rich("", &[r#"spc="-1.5pt""#])), Some(vec![Some(-1.5)]));
+        assert_eq!(
+            of(&rich(spaced, &["", r#"spc="0""#])),
+            Some(vec![Some(3.0), None])
+        );
+        // The text of the chart reaches a paragraph with title defaults only.
+        let chart = |title: &str| spacing(title, r#"spc="150""#);
+        assert_eq!(chart(&rich(empty, &[""])), Some(vec![Some(1.5)]));
+        assert_eq!(chart(&rich("", &[""])), Some(vec![None]));
+        // A title without runs gets one when it is spaced.
+        assert_eq!(of(""), None);
+        assert_eq!(of(&text_pr(r#"spc="0""#)), None);
+        assert_eq!(of(&text_pr(r#"spc="300""#)), Some(vec![Some(3.0)]));
+        let cached = "<c:tx><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>T</c:v></c:pt></c:strCache></c:strRef></c:tx>";
+        assert_eq!(of(cached), None);
+        assert_eq!(
+            of(&format!("{cached}{}", text_pr(r#"spc="300""#))),
+            Some(vec![Some(3.0)])
         );
     }
 

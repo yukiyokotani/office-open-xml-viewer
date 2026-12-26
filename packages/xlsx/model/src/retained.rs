@@ -333,6 +333,7 @@ retained_struct!(PathInfo {
     h,
     fill,
     stroke,
+    even_odd,
     commands
 });
 
@@ -590,8 +591,44 @@ retained_struct!(ShapeParagraph {
     space_line,
     space_before,
     space_after,
+    bullet,
     runs
 });
+
+impl RetainedBytes for ShapeBullet {
+    fn heap_bytes(&self) -> u64 {
+        let Self { bullet, lvl: _ } = self;
+        match bullet {
+            Bullet::None | Bullet::Inherit => 0,
+            Bullet::Char {
+                ch: text,
+                color,
+                size_pct: _,
+                size_pts: _,
+                font_family,
+            }
+            | Bullet::AutoNum {
+                num_type: text,
+                start_at: _,
+                color,
+                size_pct: _,
+                size_pts: _,
+                font_family,
+            } => text
+                .heap_bytes()
+                .saturating_add(color.heap_bytes())
+                .saturating_add(font_family.heap_bytes()),
+            Bullet::Blip {
+                image_path,
+                mime_type,
+                size_pct: _,
+                size_pts: _,
+            } => image_path
+                .heap_bytes()
+                .saturating_add(mime_type.heap_bytes()),
+        }
+    }
+}
 
 impl RetainedBytes for ShapeStrokeFill {
     fn heap_bytes(&self) -> u64 {

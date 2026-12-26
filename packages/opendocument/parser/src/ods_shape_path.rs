@@ -450,6 +450,7 @@ pub fn custom_geometry(
             h: h.max(1.0),
             fill: None,
             stroke: true,
+            even_odd: true,
             commands: Vec::new(),
         }
     };
@@ -533,7 +534,9 @@ pub fn custom_geometry(
                     if sweep <= 0.0 {
                         sweep += 360.0;
                     }
-                    for (j, (x, y)) in arc_points(cx, cy, c[2], c[3], start, sweep)
+                    // Clockwise on the page, as LibreOffice draws them
+                    // (`arc_points` counts the other way).
+                    for (j, (x, y)) in arc_points(cx, cy, c[2], c[3], -start, -sweep)
                         .into_iter()
                         .enumerate()
                     {
@@ -973,6 +976,7 @@ pub fn svg_path(d: &str, view: (f64, f64, f64, f64)) -> Result<Option<PathInfo>,
         h: view.3.max(1.0),
         fill: None,
         stroke: true,
+        even_odd: true,
         commands,
     }))
 }
@@ -1388,5 +1392,18 @@ mod tests {
             svg_path(&long, (0.0, 0.0, 1.0, 1.0)).err(),
             Some(over_limit())
         );
+    }
+
+    #[test]
+    fn a_path_set_is_filled_alternately_and_its_ellipses_run_clockwise() {
+        let paths = geometry(&shape("", "U 50 50 50 50 0 180 N"))
+            .unwrap()
+            .unwrap();
+        assert!(paths[0].even_odd);
+        // From 3 o'clock to 9 o'clock below the centre.
+        assert!(paths[0].commands.iter().all(|command| match command {
+            PathCmd::MoveTo { y, .. } | PathCmd::LineTo { y, .. } => *y > 50.0 - 1e-6,
+            _ => true,
+        }));
     }
 }

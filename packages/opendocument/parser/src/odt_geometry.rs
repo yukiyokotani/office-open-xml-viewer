@@ -367,10 +367,21 @@ fn tokens(path: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The evaluated path: normalized sub-paths and their paint.
+/// The evaluated path: a normalized path per set (with a move per sub-path)
+/// and its paint.
 pub(super) struct Path {
     pub subpaths: Vec<Vec<PathCmd>>,
     pub paint: Vec<PathPaint>,
+}
+
+/// The paint of a path: LibreOffice fills its sub-paths together, alternately
+/// (one inside another is a hole).
+pub(super) fn alternate_fill() -> PathPaint {
+    PathPaint {
+        fill_rule: Some("evenodd".into()),
+        fill: None,
+        stroke: true,
+    }
 }
 
 struct Builder {
@@ -380,10 +391,10 @@ struct Builder {
     current: Vec<PathCmd>,
     point: (f64, f64),
     start: (f64, f64),
-    fill: bool,
+    /// The current set (up to its `N`), and how it is painted.
+    set: Vec<PathCmd>,
+    fill: Option<&'static str>,
     stroke: bool,
-    /// Sub-paths of the current set (one N-terminated group).
-    group_start: usize,
 }
 
 impl Builder {
@@ -397,12 +408,7 @@ impl Builder {
 
     fn finish_subpath(&mut self) {
         if self.current.len() > 1 {
-            self.subpaths.push(std::mem::take(&mut self.current));
-            self.paint.push(PathPaint {
-                fill_rule: None,
-                fill: None,
-                stroke: true,
-            });
+            self.set.append(&mut self.current);
         } else {
             self.current.clear();
         }
@@ -450,17 +456,18 @@ impl Builder {
         }
     }
 
-    /// End of a path set (N): apply the set's fill and stroke flags.
+    /// End of a path set (N).
     fn end_set(&mut self) {
         self.finish_subpath();
-        for paint in &mut self.paint[self.group_start..] {
-            if !self.fill {
-                paint.fill = Some("none".into());
-            }
-            paint.stroke = self.stroke;
+        if !self.set.is_empty() {
+            self.subpaths.push(std::mem::take(&mut self.set));
+            self.paint.push(PathPaint {
+                fill: self.fill.map(Into::into),
+                stroke: self.stroke,
+                ..alternate_fill()
+            });
         }
-        self.group_start = self.paint.len();
-        self.fill = true;
+        self.fill = None;
         self.stroke = true;
     }
 
@@ -506,9 +513,9 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
         current: Vec::new(),
         point: (0.0, 0.0),
         start: (0.0, 0.0),
-        fill: true,
+        set: Vec::new(),
+        fill: None,
         stroke: true,
-        group_start: 0,
     };
     let mut command = 'M';
     let mut index = 0;
@@ -533,14 +540,23 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
                     continue;
                 }
                 'F' => {
-                    builder.fill = false;
+                    builder.fill = Some("none");
                     continue;
                 }
                 'S' => {
                     builder.stroke = false;
                     continue;
                 }
-                'H'..='K' => continue,
+                // LibreOffice's shades of a set's fill.
+                'H'..='K' => {
+                    builder.fill = Some(match command {
+                        'H' => "darken",
+                        'I' => "darkenLess",
+                        'J' => "lighten",
+                        _ => "lightenLess",
+                    });
+                    continue;
+                }
                 'X' => quadrant_x = true,
                 'Y' => quadrant_x = false,
                 _ => {}
@@ -592,8 +608,8 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
                 );
             }
             'T' | 'U' => {
-                // Angles in degrees, counter-clockwise on screen from the x
-                // axis (LibreOffice EnhancedCustomShape2d).
+                // Angles in degrees, clockwise on the page from the x axis,
+                // as LibreOffice draws them.
                 let (cx, cy, rx, ry) = (values[0], values[1], values[2], values[3]);
                 let mut start = values[4];
                 let mut end = values[5];
@@ -607,8 +623,8 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
                 builder.arc(
                     (cx, cy),
                     (rx, ry),
-                    -start.to_radians(),
-                    -(end - start).to_radians(),
+                    start.to_radians(),
+                    (end - start).to_radians(),
                     command == 'T',
                 );
             }

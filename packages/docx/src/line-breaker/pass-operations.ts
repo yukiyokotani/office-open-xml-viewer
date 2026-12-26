@@ -320,6 +320,11 @@ export class KinsokuTablesUnsafeStop extends Error {
   }
 }
 
+/** The one that is thrown. It carries no data, and making an error records the
+ * call stack, a measurable cost where a table of narrow columns stops once per
+ * paragraph. */
+const KINSOKU_TABLES_UNSAFE_STOP = /* @__PURE__ */ new KinsokuTablesUnsafeStop();
+
 /**
  * WORD_FLOAT_GAP_FLOW (#1670): one physical line may be split into fragments,
  * one per free gap, filled in reading order. ECMA-376 §20.4.2.17–.19 permits
@@ -345,6 +350,8 @@ export class LineGapRejection extends Error {
     readonly stopBefore?: LineBoundary,
     /** The forced unit is an object, which no gap can break. */
     readonly object?: boolean,
+    /** {@link GapTransaction.tabHead} of a rejected leading tab. */
+    readonly tabHead?: GapTransaction['tabHead'],
   ) {
     super('A narrowed float gap cannot admit the line-head unit');
     this.name = 'LineGapRejection';
@@ -827,12 +834,23 @@ function placeLineWindow(
   // A later gap (including a same-line clear, §17.18.3) and a trailing
   // indent can only extend the line already placed on this baseline.
   const baselineOnly = (topY: number): LineSweepHints => ({ stopYPt: topY });
+  // WORD_TAB_GLUED_TO_FOLLOWING_TEXT: where the stop of a leading tab lies
+  // depends on the window, so each is judged for itself; the whole band holds
+  // the tab in any case.
+  const { tabHead } = transaction;
+  const tabAdmits = tabHead && ((bandX: number, window: Readonly<{ xOffset: number; maxWidth: number }>): boolean => {
+    const left = bandX + window.xOffset;
+    const right = left + window.maxWidth;
+    return (left <= lineBandX + 1e-9 && right >= lineBandX + lineBandWidth - 1e-9)
+      || tabHead(left - wrapCtx.paraX + (breakerState.isFirst ? Math.max(0, firstIndent) : 0), right - wrapCtx.paraX);
+  });
   const query = (topY: number, x: number, width: number, height: number,
     requiredWidth = transaction.requirement, givenAdmits?: LineWindowAdmission, textWindow = true,
     baselineHints?: LineSweepHints) => {
-    const admits = textWindow && clearAdmits
+    const admits = textWindow && (clearAdmits || tabAdmits)
       ? (window: Readonly<{ topY: number; xOffset: number; maxWidth: number }>) =>
-        clearAdmits(x, window) && (givenAdmits === undefined || givenAdmits(window))
+        (clearAdmits === undefined || clearAdmits(x, window))
+        && (tabAdmits === undefined || tabAdmits(x, window)) && (givenAdmits === undefined || givenAdmits(window))
       : givenAdmits;
     const hints = baselineHints ?? (textWindow ? clearHints : undefined);
     // LibreOffice measures the paragraph's indents from the edge of the
@@ -996,9 +1014,10 @@ function placeLineWindow(
       { xOffset: accepted.solverXOffset, maxWidth: accepted.solverWidth })) {
     accepted = { ...accepted, narrowed: false };
   }
-  // A boundary that ignores the admission test (WORD_NUMBERED_FIRST_LINE_GAP_FIT)
-  // can return the rejected window again: place it forced, ending the search.
-  if (rejected && admitsWindow && accepted.narrowed && accepted.topY === rejected.topY
+  // A boundary that ignores the admission test (WORD_NUMBERED_FIRST_LINE_GAP_FIT,
+  // a tab head) can return the rejected window again: place it forced, ending
+  // the search.
+  if (rejected && (admitsWindow || tabHead) && accepted.narrowed && accepted.topY === rejected.topY
     && accepted.xOffset === rejected.xOffset && accepted.solverWidth === rejected.solverWidth) {
     accepted = { ...accepted, narrowed: false };
   }
@@ -1134,6 +1153,11 @@ export function performRejectGap(
   transaction.stopBefore = null;
   if (rejection.object) transaction.objectHead = true;
   const rejected = transaction.window;
+  if (rejection.tabHead) {
+    transaction.tabHead = rejection.tabHead;
+    placeLineWindow(operationState, transaction, rejected);
+    return;
+  }
   const numbering = breakerState.isFirst ? operationState.wrapCtx?.numberingFirstLine : undefined;
   if (numbering && transaction.cursor === null) {
     // WORD_NUMBERED_FIRST_LINE_GAP_FIT: every candidate window resolves its
@@ -1743,7 +1767,7 @@ export function performFlush(
     && breakerState.currentLine.every(isListLabelItem);
   const unsafe = kinsokuTablesUnsafe(operationState);
   const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesForbiddenEnd(operationState);
-  if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw new KinsokuTablesUnsafeStop();
+  if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw KINSOKU_TABLES_UNSAFE_STOP;
   if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
   breakerState.lines.push({
     ...(unsafe ? { kinsokuTablesUnsafe: true as const } : {}),

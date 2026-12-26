@@ -80,11 +80,17 @@ export interface DocxCompatProfile {
   /** A cantSplit row of automatic or atLeast height that no page band
    * holds: compatibility mode 15 (and any later mode) fragments it as a row
    * without cantSplit (`continue`); an earlier or omitted mode places it
-   * whole, once, past the band end (`whole`). Word only: under a producer
-   * setting (`__plainTableRowPagination`, the OpenDocument reader) the row
-   * keeps the band-end clip (`clip`).
-   * @compatRule word-over-page-cant-split-clip */
-  readonly overBandCantSplitRow: 'continue' | 'whole' | 'clip';
+   * whole, once, past the band end (`whole`). Under the producer setting
+   * `__plainTableRowPagination` it is fragmented too.
+   * @compatRule word-over-page-cant-split-clip
+   * @compatRule libreoffice-kept-row-over-page */
+  readonly overBandCantSplitRow: 'continue' | 'whole';
+  /** A leading header row that no page holds starts on a fresh page as a
+   * cantSplit row does; under the producer setting
+   * `__plainTableRowPagination` it is cut where it stands.
+   * @compatRule word-header-row-kept-whole
+   * @compatRule libreoffice-kept-row-over-page */
+  readonly overBandHeaderRowMoves: boolean;
   /** When the header rows of a continued table (§17.4.49) are repeated on a
    * page: compatibility mode 15 (and any later mode) repeats them only when
    * the next unit of the table fits below them (`next-unit`). An omitted
@@ -100,6 +106,11 @@ export interface DocxCompatProfile {
    * (and any later mode). Earlier modes cut them below it, and use them.
    * @compatRule word-keep-next-row */
   readonly keptRowsLeaveHeading: boolean;
+  /** Compatibility mode 15, and a producer whose drop caps are letters of
+   * their paragraph (`__plainTableRowPagination`): a drop cap follows its
+   * paragraph to the next column or page.
+   * @compatRule word-drop-cap-moves-with-paragraph */
+  readonly dropCapMovesWithParagraph: boolean;
   /** Where a page may end within a paragraph kept with the next
    * (§17.3.1.15): where the paragraph itself does not fit (`overflow`), and
    * in compatibility mode 15 (and any later mode) also before the last lines
@@ -153,7 +164,8 @@ export interface DocxCompatProfile {
   readonly rotatedTextSizesTable: boolean;
   /** The minimum of an atLeast row (§17.4.80) lies inside its cell margins.
    * A model under the producer setting `__plainTableRowPagination` gives the
-   * whole height of the row.
+   * whole height of the row, and once for all parts of a row that is cut
+   * (TableRowLayoutInput.minimumOfWholeRow).
    * @compatRule word-at-least-row-height-cell-margins */
   readonly rowMinimumInsideCellMargins: boolean;
   /** Word's page ends beside footnotes: widow control in the paragraphs of a
@@ -310,7 +322,7 @@ export interface DocxCompatProfile {
    * (`beside`, modes 12 and 14), or as two tables of any other story do
    * (`page`, the unmeasured modes and `withoutFloatMoves`).
    * Under the producer setting `__plainTableRowPagination` it goes below every
-   * frame it meets (`below`, `libreoffice-breaking-frame`).
+   * frame it meets, and a table that may overlap stays (`below`, `libreoffice-breaking-frame`).
    * @compatRule word-never-table-page-displacement
    */
   readonly neverTableSearch: 'text-area' | 'beside' | 'page' | 'below';
@@ -321,7 +333,8 @@ export interface DocxCompatProfile {
    */
   readonly textTableMovesEarlierLines: boolean;
   /**
-   * Compatibility modes 14 and 15.
+   * Compatibility modes 11, 12, 14 and 15, and a Word document that states
+   * none.
    * @compatRule word-space-before-below-float
    */
   readonly spaceBeforeFollowsFloatPush: boolean;
@@ -528,7 +541,9 @@ export interface DocxCompatProfile {
   readonly doNotSuppressIndentation: boolean;
   /** @compatRule word-numbered-window-frame */
   readonly ww11IndentRules: boolean;
-  /** @compatSetting ECMA-376 Part 4 §14.8.3.16 */
+  /** Before compatibility mode 15.
+   * @compatSetting ECMA-376 Part 4 §14.8.3.16
+   * @compatRule word-numbering-suffix-stop-inside-hanging-indent */
   readonly doNotUseIndentAsNumberingTabStop: boolean;
   /** @compatSetting ECMA-376 Part 4 §14.8.3.31 */
   readonly noTabHangInd: boolean;
@@ -536,6 +551,12 @@ export interface DocxCompatProfile {
    * none: compatibility mode omitted, 12, 14 or 15 (mode 11 is unmeasured).
    * @compatRule word-section-mark-page-break */
   readonly loneSectionMarkCollapses: boolean;
+  /** Before compatibility mode 15 (and with an omitted mode) of a Word source.
+   * @compatRule word-section-mark-drawings-join-next */
+  readonly sectionMarkDrawingsJoinNext: boolean;
+  /** Compatibility mode 15: the empty mark of a section keeps its line below a table.
+   * @compatRule word-continuous-section-mark-spacing */
+  readonly sectionMarkBelowTableKeepsLine: boolean;
   /** Under a producer setting only, never for a DOCX file: an empty paragraph
    * that ends a section keeps its line. In Word documents it is the
    * section mark, which takes none before a continuous section.
@@ -587,7 +608,7 @@ export function buildDocxCompatProfile(
   const lineWrapLikeWord6 = flag(settings?.lineWrapLikeWord6);
   const doNotSuppressIndentation = flag(settings?.doNotSuppressIndentation);
   const ww11IndentRules = flag(settings?.ww11IndentRules);
-  const doNotUseIndentAsNumberingTabStop = flag(settings?.doNotUseIndentAsNumberingTabStop);
+  const doNotUseIndentAsNumberingTabStop = preMode15 && flag(settings?.doNotUseIndentAsNumberingTabStop);
   const noTabHangInd = flag(settings?.noTabHangInd);
   return Object.freeze({
     pageWideFootnoteArea: mode15,
@@ -598,11 +619,12 @@ export function buildDocxCompatProfile(
       : preMode15 ? 'pre-mode15' : 'mode15',
     headerFooterTextWrapsTables: settings?.__wholeHeaderFooterStories === true || !preMode15,
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
-    overBandCantSplitRow: settings?.__plainTableRowPagination === true ? 'clip'
-      : preMode15 ? 'whole' : 'continue',
+    overBandCantSplitRow: preMode15 && settings?.__plainTableRowPagination !== true ? 'whole' : 'continue',
+    overBandHeaderRowMoves: settings?.__plainTableRowPagination !== true,
     repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true ? 'header-rows'
       : omitted ? 'whole-row' : preMode15 ? 'header-rows' : 'next-unit',
     keptRowsLeaveHeading: mode15 && settings?.__plainTableRowPagination !== true,
+    dropCapMovesWithParagraph: !preMode15 || settings?.__plainTableRowPagination === true,
     keepNextSplit: settings?.__plainTableRowPagination === true ? 'none' : mode15 ? 'last-lines' : 'overflow',
     overBandExactRow: settings?.__plainTableRowPagination === true ? 'plain'
       : preMode15 ? 'band-clip' : 'unclipped',
@@ -640,7 +662,7 @@ export function buildDocxCompatProfile(
     hostFloatBottomMarginDeferral: mode15,
     neverTableSearch: settings?.__plainTableRowPagination === true ? 'below' : mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
-    spaceBeforeFollowsFloatPush: mode14 || mode15,
+    spaceBeforeFollowsFloatPush: measuredMode || (omitted && settings?.__plainTableRowPagination !== true),
     gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
     justifiesWordSpacesOnly: wordKinsokuLanguage(settings?.eastAsiaLanguage) === 'ko-KR',
@@ -684,7 +706,9 @@ export function buildDocxCompatProfile(
     ww11IndentRules,
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
+    sectionMarkDrawingsJoinNext: preMode15 && settings?.__plainTableRowPagination !== true,
     loneSectionMarkCollapses: omitted || mode === 12 || mode14 || mode15,
+    sectionMarkBelowTableKeepsLine: mode15,
     sectionEndKeepsEmptyParagraph: settings?.__plainTableRowPagination === true,
   });
 }

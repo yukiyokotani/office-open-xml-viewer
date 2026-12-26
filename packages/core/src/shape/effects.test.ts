@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
+  applyGlow,
+  applyInnerShadow,
   applyOuterShadow,
   applySoftEdge,
   applyReflection,
@@ -313,6 +315,91 @@ describe('applySoftEdge (ECMA-376 §20.1.8.53)', () => {
     // The crop is the bbox and ceil(radius) + 2 px on every side.
     const blits = live.ops.filter(o => o.op === 'drawImage');
     expect(blits.map(o => o.args?.slice(1))).toEqual([[BBOX.x - 5, BBOX.y - 5]]);
+  });
+});
+
+describe('blur on a context without filter (WebKit)', () => {
+  /** Records the shadow state, transform and composite operation of each blit. */
+  class NoFilterCtx {
+    draws: Array<{ source: unknown; x: number; op: string; blur: number; color: string; paintedX: number }> = [];
+    source: unknown;
+    fillStyle: unknown = '#000';
+    globalCompositeOperation = 'source-over';
+    shadowBlur = 0; shadowColor = 'transparent'; shadowOffsetX = 0; shadowOffsetY = 0;
+    tx = 0;
+    #saved: Array<Partial<NoFilterCtx>> = [];
+    save() {
+      const { shadowBlur, shadowColor, shadowOffsetX, shadowOffsetY, tx, globalCompositeOperation } = this;
+      this.#saved.push({ shadowBlur, shadowColor, shadowOffsetX, shadowOffsetY, tx, globalCompositeOperation });
+    }
+    restore() { Object.assign(this, this.#saved.pop()); }
+    translate(x: number) { this.tx += x; }
+    rotate() {} transform() {} fillRect() {} putImageData() {}
+    canvas = { width: 1, height: 1 };
+    getImageData(_x: number, _y: number, w: number, h: number) { return { data: new Uint8ClampedArray(w * h * 4) }; }
+    setTransform() { this.tx = 0; }
+    drawImage(source: unknown, x: number) {
+      this.draws.push({
+        source, x: x + this.tx, op: this.globalCompositeOperation,
+        blur: this.shadowBlur, color: this.shadowColor, paintedX: x + this.tx + this.shadowOffsetX,
+      });
+    }
+  }
+  let canvases: Array<{ ctx: NoFilterCtx }>;
+  beforeEach(() => {
+    canvases = [];
+    vi.stubGlobal('OffscreenCanvas', class {
+      ctx = new NoFilterCtx();
+      constructor() { canvases.push(this); }
+      getContext() { return this.ctx; }
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Canvas defines a shadow's Gaussian deviation as shadowBlur / 2.
+  const shadow: Shadow = { color: '102030', alpha: 0.38, blur: 114_300, dist: 19_050, dir: 0 };
+
+  it('casts the outer shadow alone, blurred and at its own place', () => {
+    const live = new NoFilterCtx();
+    expect(applyOuterShadow(live as never, () => {}, BBOX, shadow, SCALE, DEVICE_W, DEVICE_H)).toBe(true);
+    expect(live.draws).toHaveLength(1);
+    const [draw] = live.draws;
+    expect(draw.blur).toBe(8);
+    // The silhouette already carries the shadow's alpha.
+    expect(draw.color).toBe('rgba(16,32,48,1)');
+    expect(draw.x + DEVICE_W).toBeLessThan(0);
+    expect(draw.paintedX).toBeCloseTo(84 + 2, 6);
+    expect(live.shadowBlur).toBe(0);
+  });
+
+  it('places a scaled shadow before it blurs it', () => {
+    const live = Object.assign(new NoFilterCtx(), {
+      getTransform: () => ({ a: 1, b: 0, c: 0, d: 0.25, e: 2, f: 97.5 }),
+    });
+    applyOuterShadow(live as never, () => {}, BBOX, { ...shadow, sy: 0.25 }, SCALE, DEVICE_W, DEVICE_H);
+    const [silhouette, placed] = canvases;
+    expect(placed.ctx.draws).toMatchObject([{ source: silhouette, blur: 0 }]);
+    expect(live.draws).toMatchObject([{ source: placed, blur: 8 }]);
+    expect(live.draws[0].paintedX).toBeCloseTo(84 + 2, 6);
+  });
+
+  it('carves the inner shadow with the blurred mask and clips it with the sharp one', () => {
+    const live = new NoFilterCtx();
+    applyInnerShadow(live as never, () => {}, BBOX, shadow, SCALE, DEVICE_W, DEVICE_H);
+    const passes = canvases[0].ctx.draws.map(({ op, blur }) => [op, blur]);
+    expect(passes).toEqual([['source-over', 0], ['destination-out', 8], ['destination-in', 0]]);
+  });
+
+  it.each([
+    ['soft edge', () => applySoftEdge(new NoFilterCtx() as never, () => {}, BBOX, { radius: 28_575 }, SCALE, DEVICE_W, DEVICE_H)],
+    ['glow', () => applyGlow(new NoFilterCtx() as never, () => {}, BBOX,
+      { color: '102030', alpha: 0.5, radius: 57_150 }, SCALE, DEVICE_W, DEVICE_H)],
+  ])('blurs the grown coverage of a %s', (_name, apply) => {
+    apply();
+    const [source, result] = canvases.slice(-2);
+    expect(result.ctx.draws).toMatchObject([{ source, blur: 2, paintedX: 0 }]);
+    expect(result.ctx.draws[0].x).toBeLessThan(-DEVICE_W);
+    expect(result.ctx.shadowBlur).toBe(0);
   });
 });
 

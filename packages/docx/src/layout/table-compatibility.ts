@@ -6,7 +6,7 @@ import { stableFingerprint } from './fingerprint.js';
 import { wordParagraphBorderThicknessPt } from './paragraph-border-adjacency.js';
 import type { ParagraphLayoutSource, ParagraphAcquisitionInput } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
-import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableBorderInput, UprightResourceOrientation } from './types.js';
+import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableRowLayoutInput, TableBorderInput, UprightResourceOrientation } from './types.js';
 
 export const WORD_CELL_OWNED_GRID_FRAME = defineCompatibilityRule({
   id: 'word-cell-owned-grid-frame',
@@ -625,6 +625,18 @@ export function wordCellContentClipEscapesInlinePicture(input: Readonly<{
   return !input.chart && !input.listLabel && input.inlineObjectOrigin === undefined;
 }
 
+export const LIBREOFFICE_KEPT_ROW_OVER_PAGE = defineCompatibilityRule({
+  id: 'libreoffice-kept-row-over-page',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'libreoffice-kept-row-over-page',
+    application: 'LibreOffice',
+    version: '26.8.2.2',
+    platform: 'macOS (headless PDF export)',
+  },
+  description: 'A producer whose rows keep together (ProducerDocumentSettings.__plainTableRowPagination) keeps a table row on one page, and its format does not say what happens when no page holds it. LibreOffice moves the row to the next page and cuts it there between its lines, below repeated header rows too: after 20 lines and a row, a row of 100 lines of 10pt on a page of 742pt holds 74 of them on the page after and 26 on the next one. In docx-146 converted by LibreOffice a row of 63 lines leaves 60 on the first page and 3 below the header of the second. A header row that no page holds and that may break is not moved first: after 20 lines, one of 100 lines holds 52 on that page and 48 on the next. A row of a floating table keeps the clip.',
+});
+
 export const WORD_OVER_PAGE_CANT_SPLIT_CLIP = defineCompatibilityRule({
   id: 'word-over-page-cant-split-clip',
   evidence: {
@@ -820,7 +832,7 @@ export const WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY = defineCompatibilityRule({
     version: '16.113.2',
     platform: 'macOS 27.0',
   },
-  description: 'Word relocates an ordinary splittable exact-height or atLeast row when its authored height exceeds the remaining page band and the row fits a fresh page. An atLeast minimum that fits the band permits content fragmentation; an auto row may fragment. Tested with cantSplit on/off, fitting/overflow bands, and keepLines/widow controls. An atLeast row that its content makes higher than the minimum moves too when the minimum does not fit, and is cut between its lines when it does: Windows Word 16.0.20625, modes 14 and 15 with equal results, 70 cases each, a row of six 12.65pt lines as the first or second row, minimum none, 50, 60, 70 and 90pt, 30 to 72pt left. With 58pt left the row with a 60pt minimum moves whole and the one with 50pt keeps four lines. The header rows above such a row: WORD_REPEATED_HEADER_ROW_ADMISSION. Windows Word also shows, for a row of six lines with a 60pt minimum and 50 or 62pt left that is the row of a table nested in an auto row: mode 15 moves the outer row with it, and modes 12 and 14 cut both. A row that refers to a footnote is cut where its minimum fits the band but not beside the whole note, and the note continues (six documents, mode 15). Beside the start of a note: WORD_ROW_FOOTNOTE_START. A row longer than a page moves too when its minimum does not fit, and is cut on the page it moves to: modes 12, 14 and 15, 70 lines with a 60pt minimum as the first row and below another row with 50pt left (with 62pt left the first row starts there), and 60 lines with a 700pt minimum and 600pt left.',
+  description: 'Word relocates an ordinary splittable exact-height or atLeast row when its authored height exceeds the remaining page band and the row fits a fresh page. An atLeast minimum that fits the band permits content fragmentation; an auto row may fragment. Tested with cantSplit on/off, fitting/overflow bands, and keepLines/widow controls. An atLeast row that its content makes higher than the minimum moves too when the minimum does not fit, and is cut between its lines when it does: Windows Word 16.0.20625, modes 14 and 15 with equal results, 70 cases each, a row of six 12.65pt lines as the first or second row, minimum none, 50, 60, 70 and 90pt, 30 to 72pt left. With 58pt left the row with a 60pt minimum moves whole and the one with 50pt keeps four lines. The header rows above such a row: WORD_REPEATED_HEADER_ROW_ADMISSION. Windows Word also shows, for a row of six lines with a 60pt minimum and 50 or 62pt left that is the row of a table nested in an auto row: mode 15 moves the outer row with it, and modes 12 and 14 cut both. A row that refers to a footnote is cut where its minimum fits the band but not beside the whole note, and the note continues (six documents, mode 15). Beside the start of a note: WORD_ROW_FOOTNOTE_START. A row longer than a page moves too when its minimum does not fit, and is cut on the page it moves to: modes 12, 14 and 15, 70 lines with a 60pt minimum as the first row and below another row with 50pt left (with 62pt left the first row starts there), and 60 lines with a 700pt minimum and 600pt left. Each part of a row that is cut is at least the minimum high, the first and the ones on the pages after it: in 36 of these cases (minimum 50, 60 and 70pt, two to five of the six lines on the first page) the bottom rule of the second part, which holds one or two lines, stands 50, 60 and 70pt below its top rule. Eight more cut rows (modes 14 and 15) show the same with cell margins, a minimum of 400pt, a row of a vertical merge and a row of a nested table; a cell aligned to the bottom (§17.4.83) is aligned in the first part, and stands at the top of the part on the next page. Rows that refer to a footnote are not measured and keep parts as high as their content. Under the producer setting `__plainTableRowPagination` the minimum counts once: the first part is at least that high, and later parts are as high as their content. LibreOffice 26.8.2.2 (headless PDF exports, 18 cut rows, minima of 50, 70 and 120pt, cells aligned to the top and the bottom) does so where the minimum fits the first page. Where it does not, LibreOffice still cuts the row there and gives the next part the rest of the minimum (72 and 48pt of 120pt), which is not followed.',
 });
 
 /** ECMA-376 §17.4.84 joins the cells of a vertical merge into one, and
@@ -835,20 +847,19 @@ export const WORD_MERGED_CELL_PAGE_CUT = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'The rows of a vertical merge stay on a page as long as their own cells fit it, however long the merged cell is. The merged cell runs on beside them and is cut where the page ends, or where its last row on the page ends when the next row moves whole. The last row of the merge holds what the cell has left below the rows above: it is cut there, goes on over further pages, and moves whole with cantSplit. A merge that ends on the page takes no more of it than its rows. A merged cell also stands on the rules between its rows: its last row grows only by what its content exceeds the rows and those rules. Windows Word, modes 14 and 15 with equal results: 20 cases, a merged cell of 6 to 45 lines of 20pt beside two or four rows of one, two or six lines, 1 to 8 lines left on the page: auto and atLeast rows (40 and 60pt), cantSplit on every row and on the last one, a second merge over the first two rows, a repeated header row, vAlign center, one paragraph of ten lines, a row after the merge; and merges of 3 to 20 rows with 4 to 30 lines, alone, one after another and with 40 or 60 rows after them, rules of 0.5 and 3pt. Library limits: a merge with an exact row, cell spacing, rotated text, a nested or positioned table or a page field in the merged cell keeps the cut of the row that opens it, and such a merge is charged in that row also where it ends on the page.',
+  description: 'The rows of a vertical merge stay on a page as long as their own cells fit it, however long the merged cell is. The merged cell runs on beside them and is cut where the page ends, or where its last row on the page ends when the next row moves whole. The last row of the merge holds what the cell has left below the rows above: it is cut there, goes on over further pages, and moves whole with cantSplit. A merge that ends on the page takes no more of it than its rows. A merged cell also stands on the rules between its rows: its last row grows only by what its content exceeds the rows and those rules. Windows Word, modes 14 and 15 with equal results: 20 cases, a merged cell of 6 to 45 lines of 20pt beside two or four rows of one, two or six lines, 1 to 8 lines left on the page: auto and atLeast rows (40 and 60pt), cantSplit on every row and on the last one, a second merge over the first two rows, a repeated header row, vAlign center, one paragraph of ten lines, a row after the merge; and merges of 3 to 20 rows with 4 to 30 lines, alone, one after another and with 40 or 60 rows after them, rules of 0.5 and 3pt. The same 20 cases as floating tables (§17.4.57) in both modes are cut alike, but for cantSplit in mode 15 (word-floating-table-cant-split). Library limits: a merge with an exact row, cell spacing, rotated text, a nested or positioned table or a page field in the merged cell keeps the cut of the row that opens it, and such a merge is charged in that row also where it ends on the page.',
 });
 
 /** Whether a table context cuts merged cells by WORD_MERGED_CELL_PAGE_CUT:
- * the flow of a page. A floating table keeps its rows whole, an empty body
- * interval takes one row a page, and notes admit their own units. */
+ * the flow of a page and floating tables. An empty body interval takes one row
+ * a page, and notes admit their own units. */
 export function wordCutsMergedCellsBetweenRows(context: Readonly<{
   compatibility: 'word' | 'standard';
-  oversizedRowPolicy?: 'split' | 'atomic';
   oversizedCellPolicy?: 'overflow-first-unit';
   noteContinuation?: boolean;
   emptyBodyBand?: true;
 }>): boolean {
-  return context.compatibility === 'word' && context.oversizedRowPolicy !== 'atomic'
+  return context.compatibility === 'word'
     && context.oversizedCellPolicy === undefined && context.noteContinuation !== true
     && context.emptyBodyBand !== true;
 }
@@ -865,7 +876,21 @@ export const WORD_ROW_FOOTNOTE_START = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'Compatibility mode 15: an atLeast row that refers to a footnote stays on the page when its minimum height fits beside the note separator and the start of the note, which is its first line, or the first two lines of a paragraph of several. Where the whole note does not fit too, the row is cut at its minimum and the note takes the rest of the page and continues on the next one. Where a note cannot start there, the row is cut above its reference, and moves when nothing stands above it. Modes 12 and 14: the row stays only when the whole note fits beside the minimum. In every mode a reference on a line below the minimum does not count for that: the row is cut below the line of the reference where the note can start there, and above it otherwise. Windows Word, 229 cases per mode: a row of 12.65pt lines with a minimum of 60, 120, 200, 400 and 650pt and up to 130pt more than that left on the page, notes of 1, 2, 3 and 8 lines in one or several paragraphs, the reference in line 1, 5, 15, 17 or 21 or in the other cell, two notes in one row, and a row before it. The borders of the row count with its minimum, also where its text ends above it, and the rows above it stay where it moves: 288 cases per mode (14 and 15), minimum 60, 200 and 400pt, text of 30 to 90% of it, borders of none, 0.5, 3 and 6pt, no, one or three rows above. Library limits: on a page that the row fills, Word leaves the row whole and starts the note on the next page; where the minimum fits beside the whole note, a reference below it is moved with its line although Word starts the note.',
+  description: 'Compatibility mode 15: an atLeast row that refers to a footnote stays on the page when its minimum height fits beside the note separator and the start of the note, which is its first line, or the first two lines of a paragraph of several. Where the whole note does not fit too, the row is cut at its minimum and the note takes the rest of the page and continues on the next one. Where a note cannot start there, the row is cut above its reference, and moves when nothing stands above it. Modes 12 and 14: the row stays only when the whole note fits beside the minimum. In every mode a reference on a line below the minimum does not count for that: the row is cut below the line of the reference where the note can start there, and above it otherwise. Windows Word, 229 cases per mode: a row of 12.65pt lines with a minimum of 60, 120, 200, 400 and 650pt and up to 130pt more than that left on the page, notes of 1, 2, 3 and 8 lines in one or several paragraphs, the reference in line 1, 5, 15, 17 or 21 or in the other cell, two notes in one row, and a row before it. The borders of the row count with its minimum, also where its text ends above it, and the rows above it stay where it moves: 288 cases per mode (14 and 15), minimum 60, 200 and 400pt, text of 30 to 90% of it, borders of none, 0.5, 3 and 6pt, no, one or three rows above. Where no minimum decides it: WORD_FOOTNOTED_LINE_KEPT. Library limit: on a page that the row fills, Word leaves the row whole and starts the note on the next page.',
+});
+
+/** ECMA-376 §17.11 places a footnote on the page of its reference; it does not
+ * say how much of a table row stays where the page cannot hold the note. */
+export const WORD_FOOTNOTED_LINE_KEPT = defineCompatibilityRule({
+  id: 'word-footnoted-line-kept',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'row-keeps-footnote-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'The first line of a table row whose footnote the rest of the page does not hold whole stays on the page with the start of the note, which takes the rest of the page; nothing below the line stays. The notes of the lines above it are not cut for it. In mode 14 the line stays also where those notes leave its own note no room, which then starts on the next page (17 cases). A cantSplit or exact row stays whole. A repeated header row stays alone in modes 12 and 14, and with the first line of the row below it (its minimum height, or all of a cantSplit row) in mode 15. Where the note cannot start there, the lines above the reference stay; in modes 12 and 14 the last of them moves too when the table has horizontal rules, since the rule that ends the cut row has no room above the line of the reference. Windows Word, 911 cases per mode (14 and 15): rows of one to eight 12pt lines, auto, atLeast 12 to 48pt, exact and cantSplit, with 1 to 14 lines left on the page, the reference in line 1, 2, 3 or 5, notes of 1, 2, 3 and 8 lines, two notes in a row, a repeated header row with and without the note, a row above, table rules of none, 0.5 and 3pt. Mode 15 agrees in every case. Library limits, mode 14: an atLeast row whose minimum reaches exactly to the line of the reference is cut although Word moves it (5 cases), a single first line of a paragraph with manual breaks stays (5 cases), and a header row above an atLeast row moves where only two lines of the note have room (1 case). 291 more cases in each of the modes 12, 14 and 15, where modes 12 and 14 agree in all: a row beside an upright cell is cut like any other (107 cases, rows of 6, 15 and 23 lines with up to three notes); a table that starts the page (24 cases; library limit: in modes 12 and 14 one line more stays above a first reference near the end of the page, 2 cases); references in both cells of a row (160 cases): the notes come in the order of the cells, so the line of the left cell keeps the start of its note and the note of a line above it in the right cell waits for the next page. Library limit: in 52 of these cases Word gives up the note, or the line, that stands higher in the right cell, and here it stays with its line. 204 more cases in each of the modes 14 and 15, which agree in all: an exact row of 24 or 60pt with nine lines counts as a whole for the note of any of its lines, shown or hidden: it moves when the page has no room for the start of the note, and in mode 14 the last row above moves with it when the table has horizontal rules and the page has room for the exact row alone. Library policy, not measured: a positioned table, whose rows take no room of the text, keeps its earlier cut. A page whose notes are placed under columns of their own keeps its earlier cut.',
 });
 
 export const WORD_CELL_OWNED_ANCHOR_PAGE_CUT = defineCompatibilityRule({
@@ -940,7 +965,7 @@ export const LIBREOFFICE_BREAKING_FRAME = defineCompatibilityRule({
     version: '26.8.2.2',
     platform: 'macOS (headless PDF export)',
   },
-  description: 'ODF 1.3 has no text frame that breaks between pages; LibreOffice writes loext:may-break-between-pages="true" on the frame it makes of each floating table of a Word file. The OpenDocument reader gives such a frame of the body as a floating table (DocumentSettings.__plainTableRowPagination; DOCX never sets it). It is cut at the bottom margin wherever it is anchored: one placed 353pt below the page top with 30 rows holds 18 of them on that page and 12 on the next, one anchored to the page 650pt below its top with 20 rows holds 5 and 15, where Word moves a page-anchored table whole (word-page-anchored-table-text-area-move). Where settings.xml has TabOverMargin (DocumentSettings.__pageTablesPassMargin; LibreOffice writes true on a Word file of compatibility mode 14), a frame placed from the page itself passes the bottom margin, down to the page end and by no more than the height of the page body from its own top: on a page of 842pt with 50pt margins, 36 rows of 20pt from 100pt down and 16 from 500pt stay whole, 60 rows from 100pt hold 37 on that page and 23 on the next, 10 rows from 700pt hold 7 and 3, and 40 rows from 10pt end at the margin (39 and 1); false, or a frame placed from the page content or its paragraph, is cut at the margin. A frame in a page margin is placed from the page. The edge of its table stands at that place, whatever the cell margins (word-positioned-table-margin-hang does not apply). Text runs through a frame of style:wrap="run-through", which stays a drawing and is not cut. A first row of which only the height passes the bottom margin, or of which nothing fits above it while its content still fits the page, stays at the place of the frame, past the page end too, and the rows after it start the next page (a row of 20pt placed 785pt down that page; a row of 72pt pushed to 779pt on a page of 792pt with a margin of 54pt, the text around it unmoved: controls-1902). LibreOffice keeps every first row there and does not show what lies below the page or starts below the margin, so a first row whose content passes the page end moves on here instead. A row or a frame of paragraphs taller than a page is cut between its lines instead of being placed once past the page end. Evidence: odt-breaking-frames controls with frames at the page foot, taller than a page and on top of it, of tables, paragraphs and both, in each wrap mode, and with first rows of 300 to 900pt. A frame with loext:allow-overlap="false" goes straight down below the frames it meets and is cut there, however much room there is beside them: 14 of 20 rows below a frame 400pt down the page, 100 or 430pt wide.',
+  description: 'ODF 1.3 has no text frame that breaks between pages; LibreOffice writes loext:may-break-between-pages="true" on the frame it makes of each floating table of a Word file. The OpenDocument reader gives such a frame of the body as a floating table (DocumentSettings.__plainTableRowPagination; DOCX never sets it). It is cut at the bottom margin wherever it is anchored: one placed 353pt below the page top with 30 rows holds 18 of them on that page and 12 on the next, one anchored to the page 650pt below its top with 20 rows holds 5 and 15, where Word moves a page-anchored table whole (word-page-anchored-table-text-area-move). Where settings.xml has TabOverMargin (DocumentSettings.__pageTablesPassMargin; LibreOffice writes true on a Word file of compatibility mode 14), a frame placed from the page itself passes the bottom margin, down to the page end and by no more than the height of the page body from its own top: on a page of 842pt with 50pt margins, 36 rows of 20pt from 100pt down and 16 from 500pt stay whole, 60 rows from 100pt hold 37 on that page and 23 on the next, 10 rows from 700pt hold 7 and 3, and 40 rows from 10pt end at the margin (39 and 1); false, or a frame placed from the page content or its paragraph, is cut at the margin. A frame in a page margin is placed from the page. The edge of its table stands at that place, whatever the cell margins (word-positioned-table-margin-hang does not apply). Text runs through a frame of style:wrap="run-through", which stays a drawing and is not cut. A first row of which only the height passes the bottom margin, or of which nothing fits above it while its content still fits the page, stays at the place of the frame, past the page end too, and the rows after it start the next page (a row of 20pt placed 785pt down that page; a row of 72pt pushed to 779pt on a page of 792pt with a margin of 54pt, the text around it unmoved: controls-1902). LibreOffice keeps every first row there and does not show what lies below the page or starts below the margin, so a first row whose content passes the page end moves on here instead. A row or a frame of paragraphs taller than a page is cut between its lines instead of being placed once past the page end. Evidence: odt-breaking-frames controls with frames at the page foot, taller than a page and on top of it, of tables, paragraphs and both, in each wrap mode, and with first rows of 300 to 900pt. A frame with loext:allow-overlap="false" goes straight down below the frames it meets and is cut there, however much room there is beside them: 14 of 20 rows below a frame 400pt down the page, 100 or 430pt wide. Its own setting alone counts: a later frame that may overlap stays over an earlier one that may not (24 controls: each pair of settings, the later frame above or below, placed from the page or the paragraph).',
 });
 
 export const WORD_EFFECTIVE_FLOATING_TABLE_POSITIONING = defineCompatibilityRule({
@@ -1319,6 +1344,60 @@ export function wordOverPageCantSplitRow(input: Readonly<{
   if (input.policy === 'continue'
     && ((input.freshPageHeightPt <= input.epsilonPt && input.refersToFootnote()) || !input.hasSelectableUnit())) return 'clip';
   return input.policy ?? 'clip';
+}
+
+/** ECMA-376 §17.4.6 keeps a cantSplit row on one page and does not except a
+ * floating table (§17.4.57). */
+export const WORD_FLOATING_TABLE_CANT_SPLIT = defineCompatibilityRule({
+  id: 'word-floating-table-cant-split',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'floating-table-cant-split',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'In compatibility mode 15 a row of a floating table is cut at the page end as if it had no cantSplit; before mode 15, and in a table of the text in both modes, cantSplit moves the row to the next page. Windows Word, eight tables each floating (w:vertAnchor="text") and in the text, modes 14 and 15: two or four lines of 20pt left on the page, a first or second row of 6 lines, automatic or at least 40pt high, the last row of a vertical merge with 3 lines beside a merged cell of 2 or 9 lines, and a row of 36 lines, taller than a page. Not measured: the other earlier modes and an omitted mode, which follow mode 14; vertical sections, which keep cantSplit; other anchors, which are cut alike (word-floating-table-tall-row measured a tall row on a page anchor).',
+});
+
+export const WORD_FLOATING_TABLE_MOVES_WITH_OFFSET = defineCompatibilityRule({
+  id: 'word-floating-table-moves-with-offset',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'floating-table-moved-offset',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'A table anchored to text (w:vertAnchor="text") of which no row fits on the page moves to the next page together with its anchor paragraph and keeps w:tblpY there: the paragraph starts at the text top and the table stands tblpY below it. A table that is cut continues at the text top. Windows Word, ten cases each in modes 14 and 15: tblpY 0, 20, 30, 60 and 200pt, no to five lines of room, three rows of one line, a row at least 100pt high and a row of exactly 60pt. Accepted differences: with room left for the anchor paragraph but not for the table, mode 14 instead leaves the first row on the page, past the text area; and with tblpY -20pt and no room for the anchor paragraph Word moves the whole table, while its first row, which fits, is left here. Library choice: a table that finds no room at its offset on the next page either starts at the text top.',
+});
+
+export const WORD_FLOATING_TABLE_TALL_ROW = defineCompatibilityRule({
+  id: 'word-floating-table-tall-row',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'floating-table-tall-row',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'A row of a floating table (§17.4.57) that no page holds. ECMA-376 lets a row continue on the next page unless it is cantSplit (§17.4.6) and does not say what a floating table does. Windows Word PDF controls: 34 documents in compatibility modes 14 and 15, a page with 648pt of text, a table of one row with 60 lines of 14pt (130 in one pair) at the top of the page, below 20 and 42 lines, and 300pt below the page top (w:vertAnchor="page"). In both modes a row of automatic height is cut where the page ends, at once and over as many pages as it needs, the row after it following its last lines. Mode 15: cantSplit is ignored; an atLeast row whose minimum (860pt) no page holds moves to the next page and is cut from there on; an exact row moves to the next page and is placed whole, not from the top margin but as high as it needs to end on the page, at most at the page top. Mode 14: cantSplit, atLeast and exact rows move to the next page and are placed whole from the top margin, their lines past the page edge on no page; a page-anchored cantSplit row stays on its page, moved up as word-page-anchored-table-text-area-move has it, and takes no page from the text. No line is printed twice in any case. Not measured: the other earlier modes and an omitted mode, which follow mode 14; w:vertAnchor="margin" and page-anchored atLeast and exact rows, which are raised like the page-anchored cantSplit row; and vertical sections, where every row is cut. Not reproduced: Word places the page-anchored table of automatic row height 110.5pt above its authored place (43 lines in mode 14, 37 in mode 15); it is cut at its authored place here. Rows of a vertical merge are cut, so that the rows after them show the rest of the merged cell.',
+});
+
+/** {@link WORD_FLOATING_TABLE_TALL_ROW} for a row taller than a page band:
+ * cut where it stands (`continue`), cut from a page start on, or placed whole
+ * at one. Null where the rule is off. */
+export function wordFloatingTableTallRow(
+  policy: 'continue' | 'whole' | undefined,
+  row: Pick<TableRowLayoutInput, 'heightRule' | 'heightPt' | 'cantSplit' | 'cells'>,
+  freshHeightPt: number,
+): 'continue' | 'continue-from-page-start' | 'whole' | null {
+  if (policy === undefined) return null;
+  if (row.cells.some((cell) => cell.verticalMerge !== 'none')) return 'continue';
+  if (row.heightRule === 'exact') return 'whole';
+  const tallMinimum = row.heightRule === 'atLeast' && (row.heightPt ?? 0) > freshHeightPt;
+  if (policy === 'whole') return row.cantSplit || tallMinimum ? 'whole' : 'continue';
+  return tallMinimum ? 'continue-from-page-start' : 'continue';
 }
 
 /** Word observation under {@link WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY}.

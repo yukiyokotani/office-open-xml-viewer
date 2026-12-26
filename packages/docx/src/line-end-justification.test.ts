@@ -144,6 +144,22 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
     expect(start(final!)).toBeCloseTo(180);
   });
 
+  it('centres a distribute line of one character before mode 15', () => {
+    for (const settings of [undefined, { compatibilityMode: 14 }]) {
+      expect(start(lines(para([textRun('４')], 'distribute'), settings)[0]!)).toBeCloseTo(195);
+      expect(start(lines(para([textRun('４  ')], 'distribute'), settings)[0]!)).toBeCloseTo(195);
+      expect(start(lines(para([textRun('４５')], 'distribute'), settings)[0]!)).toBeCloseTo(20);
+    }
+    // Behind a list label it stays where a left-aligned one stands.
+    const numbering = { numId: 1, level: 0, format: 'decimal', text: '1.', indentLeft: 30, tab: 30, suff: 'tab' };
+    const item = (alignment: 'left' | 'distribute') =>
+      start(lines({ ...para([textRun('４')], alignment), numbering } as BodyElement)[0]!);
+    expect(item('distribute')).toBeCloseTo(item('left'));
+    // LibreOffice leaves it at the start.
+    const settings = { __libreOfficeLineBoxes: true } as DocSettings;
+    expect(start(lines(para([textRun('４')], 'distribute'), settings)[0]!)).toBeCloseTo(20);
+  });
+
   it('spreads thaiDistribute lines before a break per character from mode 15', () => {
     const [legacy] = lines(para([textRun('ab cd'), BR, textRun('x')], 'thaiDistribute'));
     expect(characters(legacy!)[1]!.xPt).toBeCloseTo(30);
@@ -315,5 +331,21 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
     expect(end(lines(piece)[0]!)).toBeCloseTo(380);
     expect(end(lines(piece, MODE_15)[0]!)).toBeCloseTo(110);
     expect(end(lines(piece, { doNotExpandShiftReturn: true })[0]!)).toBeCloseTo(380);
+  });
+});
+
+describe('WORD_WIDE_LINE_STARTS_AT_EDGE', () => {
+  it.each(['center', 'right', 'left'] as const)('%s: starts a line wider than its band at the edge', (alignment) => {
+    for (const settings of [{ compatibilityMode: 14 }, MODE_15]) {
+      // A character of 10 pt in a band of 5 pt.
+      expect(start(lines(para([textRun('a')], alignment, { indentRight: 355 }), settings)[0]!)).toBeCloseTo(20);
+      expect(start(lines(para([textRun('a')], alignment, { indentLeft: 20, indentRight: 335 }), settings)[0]!)).toBeCloseTo(40);
+    }
+  });
+
+  it.each(['center', 'right'] as const)('%s: keeps a full line at the edge before a mark that hangs', (alignment) => {
+    const [line] = lines(para([textRun('あ'.repeat(36) + '。い')], alignment), { compatibilityMode: 14 });
+    expect(characters(line!)).toHaveLength(37);
+    expect(start(line!)).toBeCloseTo(20);
   });
 });

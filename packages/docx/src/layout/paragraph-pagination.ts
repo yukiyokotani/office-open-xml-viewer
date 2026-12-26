@@ -16,7 +16,6 @@ export interface ParagraphFragmentCursor {
   /** Only the cursor immediately following a covered-page footnote drain. */
   readonly resumedAfterDeferredNote?: boolean;
   readonly sourceRangeStart?: number;
-  readonly uniformRubyAdvancePt?: number;
   /** Whole initial acquisition, including lines consumed on earlier pages. */
   readonly wholeParagraphHasPlacements?: boolean;
 }
@@ -121,7 +120,6 @@ export function selectParagraphFragment(
     noteFreeBodyBottom?: boolean;
   }>,
   additionalReserveFor?: (fragment: ParagraphLayout) => number,
-  uniformRubyAdvancePt?: number,
   additionalReserveFits?: (reservePt: number) => boolean,
 ): ParagraphFragmentSelection {
   if (![availableBlockExtentPt, freshFlowRegionBlockExtentPt].every(
@@ -326,7 +324,6 @@ export function selectParagraphFragment(
       boundary: nextBoundary,
       sourceRangeStart: fragment.lines.at(-1)!.range.end,
       wholeParagraphHasPlacements,
-      ...(uniformRubyAdvancePt === undefined ? {} : { uniformRubyAdvancePt }),
     }),
     requiresFreshFlowRegion: false,
     additionalReservePt: finalReservePt,

@@ -1072,6 +1072,7 @@ export function acquireRetainedTable<State>(
           requiredLineLengthPt: Math.max(cell.verticalText.requiredLineLengthPt, rotatedCellHeightRequirementPt(cells)),
         },
       } : cell),
+      ...(!wordRows && heightRule === 'atLeast' ? { minimumOfWholeRow: true as const } : {}),
       // `word-nested-table-header-rows-once`: the header rows of a table in
       // a table cell are ordinary rows of it.
       ...(leading?.type === 'paragraph' && leading.keepNext === true ? { keepNext: true as const } : {}),

@@ -31,7 +31,7 @@ export const WORD_CONTINUOUS_SECTION_PAGE_NUMBER_RESTART = defineCompatibilityRu
     version: '16.0.20430',
     platform: 'Windows',
   },
-  description: 'Issue #804 records that Word anchors a continuous section page-number restart to the first physical page containing that section body content, even when another section owns the page top. An empty same-page region does not consume the restart. Evidence: issue #804 / PR #818 fixture, and the #1896 controls in Windows Word 16.0.20430 (a shared first page, a section starting near the page bottom, a section first painting on the next page, and a one-page document).',
+  description: 'Issue #804 records that Word anchors a continuous section page-number restart to the first physical page containing that section body content, even when another section owns the page top. An empty same-page region does not consume the restart. An authored page break is such content, although it paints nothing: a section that opens with one, alone in its paragraph or before text, restarts on the page the break stands on and its text takes the second number, while w:pageBreakBefore on its first paragraph restarts on the next page (Windows Word 16.0.20625 controls of continuous sections in modes 14 and 15). Evidence: issue #804 / PR #818 fixture, and the #1896 controls in Windows Word 16.0.20430 (a shared first page, a section starting near the page bottom, a section first painting on the next page, and a one-page document).',
 });
 
 export const WORD_TRAILING_EMPTY_MARK_BASELINE_ADMISSION = defineCompatibilityRule({
@@ -103,16 +103,17 @@ export function wordTrailingEmptyMarkAdmissionAllowancePt(input: Readonly<{
   /** No footnote area on the page; a header or footer may still reserve. */
   pageBottomIsFootnoteFree: boolean;
   physicalRegionBottomIsActive: boolean;
-  /** The mark ends its section and the next one starts a page. */
-  endsPageSection: boolean;
+  /** The mark ends its section and the next one starts a page or is continuous. */
+  markStaysOnPage: boolean;
   markExtentPt: number;
   markOnLineGrid: boolean;
   markGridAfterLeadingPt?: number;
   markMultipleLeadingPt?: number;
 }>): number {
   if (input.hasContinuationBoundary || !input.inkless || !input.undecorated || input.markReservePt !== 0) return 0;
-  // `word-section-mark-blank-page-suppression`: whatever ends the body here.
-  if (input.endsPageSection) return Math.max(0, input.markExtentPt);
+  // `word-section-mark-blank-page-suppression` and
+  // `word-continuous-section-mark-spacing`: whatever ends the body here.
+  if (input.markStaysOnPage) return Math.max(0, input.markExtentPt);
   if (input.keepNext || !input.physicalRegionBottomIsActive) return 0;
   // Off the grid a bottom the footer raised is judged as the physical one.
   if (!input.pageBottomIsUnreserved && (input.markOnLineGrid || !input.pageBottomIsFootnoteFree)) return 0;
