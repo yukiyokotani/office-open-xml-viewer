@@ -196,7 +196,7 @@ export { createVertAliasSession, vertAliasRouteApplies } from './fonts/vert-feat
 export { farEastClassFromCharset, farEastClassFromCodePages, farEastFaceClass } from './fonts/far-east-class';
 export { measureWeightedAverageCharWidth, weightedAverageCharWidth } from './fonts/measured-face';
 export { fontDrawsText, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork, type OwningFamily } from './fonts/route-sentinels';
-export { canvasFontFaceBox, fontBoxAmbiguous, fontBoxCoverage } from './fonts/face-box';
+export { canvasFontFaceBox, declaredRangesHold, fontBoxAmbiguous, fontBoxCoverage } from './fonts/face-box';
 export { canvasFontRouteFaces, canvasFontRouteWithLanguage, canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
 // Size-proportional Canvas advances: a shorthand the host grid-fits at its own
 // size is measured and painted at a reference em under a linear scale.

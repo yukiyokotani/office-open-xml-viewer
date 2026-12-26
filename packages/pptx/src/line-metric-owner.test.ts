@@ -8,6 +8,10 @@ import type { Paragraph, TextBody } from './types.js';
 // stack the renderer builds, proven with the route sentinels; the Far East
 // class applies only to the face recorded by the DrawingML charset.
 
+vi.mock('@silurus/ooxml-core/internal/font-sources', async (load) => {
+  const actual = await load<typeof import('@silurus/ooxml-core/internal/font-sources')>();
+  return { ...actual, fontFamilyKey: vi.fn(actual.fontFamilyKey) };
+});
 vi.mock('@silurus/ooxml-core', async (load) => ({
   ...await load<typeof import('@silurus/ooxml-core')>(),
   rasterizeMathSvg: async () => ({ source: {} }),
@@ -141,6 +145,18 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(metric?.glyph).toEqual({ ascent: 1, descent: 0.25 });
     expect(metric?.excel?.ascent).toBeCloseTo(1 + 0.1875, 6);
     expect(metric?.excel?.descent).toBeCloseTo(0.25 + 0.1875, 6);
+    // Without a record, as from a theme font, a face that draws East Asian
+    // letters has the class in a body of natural lines, for Latin text too.
+    const excel = (text: string, natural: RenderContext, charset?: string) =>
+      metricOf(ctx, paragraph(text, 'Embedded Face', charset), natural, text)?.excel;
+    const natural = { ...rc, naturalLines: true } as RenderContext;
+    expect(excel('一', natural)).toEqual(metric?.excel);
+    expect(excel('Ab', natural)).toEqual(metric?.excel);
+    expect(excel('Ab', natural, '0')).toEqual({ ascent: 1, descent: 0.25 });
+    expect(excel('Ab', rc)).toEqual({ ascent: 1, descent: 0.25 });
+    // A face without East Asian letters stays outside.
+    const latin = { ...natural, officeInstalledFamilies: ['latin face'] } as RenderContext;
+    expect(metricOf(ctx, paragraph('Ab', 'Latin Face'), latin, 'A')?.excel).toEqual({ ascent: 0.8, descent: 0.2 });
   });
 
   it('keeps answers per render, so another canvas or replaced faces are measured afresh', () => {
@@ -176,6 +192,48 @@ describe('PowerPoint line metric of the painting face', () => {
     // Each further character costs its own advance at most.
     const few = measurements('ab');
     expect(measurements('abcdefghijklmnopqrstuvwxyz') - few).toBeLessThanOrEqual(24);
+  });
+
+  it('takes the East Asian letters of a web font in parts from its ranges, without measuring them', () => {
+    const asked = (...ranges: string[]) => {
+      const faces = ranges.map((unicodeRange) => ({ family: 'Web Face', style: 'normal', weight: '400', unicodeRange }));
+      const ctx = realm('Latin Face', 'Web Face', true, [0.8, 0.2], faces);
+      const measure = ctx.measureText.bind(ctx);
+      let probed = false;
+      ctx.measureText = (text: string) => { probed ||= /[\u4e00\uac00]/u.test(text); return measure(text); };
+      const rc = renderContext({ officeInstalledFamilies: ['web face'], naturalLines: true });
+      const box = metricOf(ctx, paragraph('Ab', 'Web Face'), rc, 'A')!;
+      return { farEast: box.excel!.ascent > box.glyph!.ascent, probed };
+    };
+    expect(asked('U+0-FF', 'U+4E00-4EFF')).toEqual({ farEast: true, probed: false });
+    expect(asked('U+0-FF', 'U+AC00-ACFF')).toEqual({ farEast: true, probed: false });
+    expect(asked('U+0-FF', 'U+100-17F')).toEqual({ farEast: false, probed: false });
+    // No range stated, or no registered face: the face is measured.
+    expect(asked('U+0-10FFFF')).toEqual({ farEast: true, probed: true });
+    expect(asked()).toEqual({ farEast: true, probed: true });
+  });
+
+  it('compares the names of a painting face once per render in bodies of natural lines', async () => {
+    const compared = async (bodies: number, natural: boolean, charset?: string) => {
+      const { fontFamilyKey } = await import('@silurus/ooxml-core/internal/font-sources');
+      const calls = vi.mocked(fontFamilyKey).mock.calls;
+      const before = calls.length;
+      const [ctx, rc] = [realm('Latin Face', '__served'), renderContext()];
+      const body = {
+        verticalAnchor: 't', paragraphs: Array.from({ length: 5 }, () => paragraph('Some words of text', 'Latin Face', charset)),
+        defaultFontSize: 24, defaultBold: null, defaultItalic: null,
+        lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none',
+        ...(natural && { compatLnSpc: false }),
+      } as TextBody;
+      for (let i = 0; i < bodies; i += 1) {
+        renderTextBody(ctx, body, 0, 0, 4000, 400, 1 / 12700, null, 0, false, false, '#000000', undefined, rc);
+      }
+      return calls.length - before;
+    };
+    for (const charset of [undefined, '-128']) {
+      const extra = await compared(20, true, charset) - await compared(20, false, undefined);
+      expect(extra).toBeLessThanOrEqual(2);
+    }
   });
 
   it('proves a named face once for all renders while the realm\'s faces are unchanged', () => {
