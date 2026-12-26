@@ -184,6 +184,7 @@ describe('documentOutline (#2355)', () => {
     const { layout, source } = layOut([para([textRun('Intro')], { outlineLevel: 0 })]);
     const expected = documentOutline(source, layout);
     const requests: unknown[] = [];
+    const posted = structuredClone(expected);
     const instance = Object.create(DocxDocument.prototype) as Record<string, unknown>;
     attachDocumentLayoutRuntime(instance, 1234);
     instance._mode = 'worker';
@@ -192,11 +193,16 @@ describe('documentOutline (#2355)', () => {
       request: async (build: (id: number) => unknown) => {
         const request = build(7);
         requests.push(request);
-        return { type: 'outlineCollected', id: 7, outline: expected };
+        return { type: 'outlineCollected', id: 7, outline: posted };
       },
     };
     const doc = instance as unknown as DocxDocument;
-    await expect(doc.getOutline()).resolves.toBe(expected);
+    const received = await doc.getOutline();
+    expect(received).toEqual(expected);
+    for (const outline of [expected, received]) {
+      expect([outline, outline[0], outline[0]!.source, outline[0]!.source.path].map(Object.isFrozen))
+        .toEqual([true, true, true, true]);
+    }
     expect(requests).toEqual([{ type: 'outline', id: 7, currentDateMs: 1234, showTrackedChanges: false }]);
   });
 });
