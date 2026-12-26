@@ -262,11 +262,13 @@ describe('word-justification-punctuation-hang', () => {
           { compatibilityMode: mode }, docGridType ? { docGridType, docGridLinePitch: 20, docGridCharSpace: 0 } : undefined);
         const full = KANA.slice(0, 36);
         const label = `${docGridType} ${mode}`;
-        for (const [line, ...runs] of [[full + '。', '。 '], [full + '。', '。  '], [full + '。', '。', '      '], [full, '  ']]) {
+        for (const [line, ...runs] of [[full + '。', '。 '], [full + '。', '。  '], [full + '。', '。', '      '], [full, '  '],
+          [full, ' \u3000 '], [full, '\u3000 '], [full, ' \u3000'], [full + '。', '。 \u3000 ']]) {
           const [first, ...rest] = runs;
           expect(all(full + first, ...rest).map(text), label).toEqual([line]);
           const [head, next] = all(full + first, ...rest, 'らりる');
           expect([text(head!), text(next!)], label).toEqual([line, 'らりる']);
+          expect(all(full + first + rest.join('') + 'らりる').map(text), label).toEqual([line, 'らりる']);
           // The spaces take no part in the justification.
           const plain = all(line!, 'らりる')[0]!;
           expect(characters(head!).map(({ xPt }) => xPt), label)

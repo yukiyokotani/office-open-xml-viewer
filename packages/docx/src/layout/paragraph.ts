@@ -1656,7 +1656,6 @@ function hangingSpaceVisibleLength(
 function withoutHangingSpaceDecoration(
   placement: TextPlacement,
   visible: number,
-  keepUnderline: boolean,
 ): TextPlacement {
   const trimPt = placement.clusters
     .filter((cluster) => cluster.range.start >= placement.range.start + visible)
@@ -1664,7 +1663,7 @@ function withoutHangingSpaceDecoration(
     + (placement.ownedTrailingSlackPt ?? 0);
   if (trimPt <= 0) return placement;
   const kept = (decoration: TextDecorationLayout): boolean =>
-    decoration.kind === 'overline' || (keepUnderline && decoration.kind === 'underline');
+    decoration.kind === 'overline';
   // A piece in several paints (paintSpans) holds a rule and a background per
   // stretch: each ends where the one rule of the same text in one run does.
   const endPt = placement.paintSpans
@@ -2919,10 +2918,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   joinRaisedUnderlines(placements, shiftedUnderlines);
   // WORD_LINE_END_SPACE_HANGS: no decoration over the hanging line-end
   // spaces; with ulTrailSpace (§17.15.3.8) they keep every decoration up to
-  // the line's band edge. A snapToChars underline keeps
-  // WORD_SNAP_TO_CHARS_TERMINAL_UNDERLINE.
-  const keepUnderline = segments.some((segment) =>
-    segment.kind === 'text' && segment.decorationTerminalAdvancePt !== undefined);
+  // the line's band edge.
   if (hangingLineEndSpacePt > 0) {
     const bandEndPt = lineLeftPt + availableWidthPt;
     for (let index = placements.length - 1; index >= 0; index -= 1) {
@@ -2932,7 +2928,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       const visible = hangingSpaceVisibleLength(placement.text);
       placements[index] = input.ulTrailSpace === true
         ? withDecorationClippedAt(placement, bandEndPt)
-        : withoutHangingSpaceDecoration(placement, visible, keepUnderline);
+        : withoutHangingSpaceDecoration(placement, visible);
       if (visible > 0) break;
     }
   }
