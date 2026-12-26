@@ -1108,6 +1108,19 @@ impl<'a> Reader<'a> {
         self.blocks.len() > self.section_markers
     }
 
+    /// The width of every text column at the current block, or None where the
+    /// columns differ: the column a block falls in is known to the layout only.
+    fn column_width(&self) -> Option<f64> {
+        let columns = self.sections.last().and_then(|s| s.columns.as_ref());
+        match columns.map(|columns| columns.cols.as_slice()) {
+            None | Some([]) => Some(self.text_width),
+            Some([first, rest @ ..]) => rest
+                .iter()
+                .all(|column| (column.width_pt - first.width_pt).abs() < 0.05)
+                .then_some(first.width_pt),
+        }
+    }
+
     /// Text area of the current master page.
     fn apply_page_geometry(&mut self) {
         let geometry = self.pages.geometry(&self.current_master);
@@ -1645,6 +1658,18 @@ impl<'a> Reader<'a> {
                         .min((self.text_height - line).max(0.0));
                     paragraph.space_after = 0.0;
                     paragraph.contextual_spacing = false;
+                    if let (false, false, Some((bottom, ..))) =
+                        (collected.floating.is_empty(), restart, previous)
+                    {
+                        // A frame is placed below the bottom margin above it,
+                        // not below the top margin of its own paragraph. No
+                        // spaces fold across the table, so the gap is split
+                        // and the paragraph itself stays.
+                        if let Some(Finished::Element(BodyElement::Paragraph(p))) = out.last_mut() {
+                            p.space_after = bottom.min(paragraph.space_before);
+                            paragraph.space_before -= p.space_after;
+                        }
+                    }
                     break_pending = collected.page_break_after;
                     column_pending = false;
                     previous = Some((

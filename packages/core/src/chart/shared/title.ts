@@ -6,6 +6,7 @@ import { rawLinkedChartStyleRole } from '../effective-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartFallbackFontStack, chartFaceWithFallback, chartFontCss, resolveThemeFontRef, textLineBox } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
+import { measureDrawingMlAdvance } from '../../drawingml-text/measure.js';
 
 
 export interface ResolvedTitlePiece {
@@ -14,6 +15,8 @@ export interface ResolvedTitlePiece {
   font: string;
   fontPx: number;
   color: string;
+  /** Set where the run has letter spacing, in px. */
+  letterSpacingPx?: number;
 }
 
 
@@ -34,7 +37,7 @@ function chartTitleRunFont(
   chart: ChartModel,
   run: ChartTextRun,
   fallbackFontSize: number,
-): { font: string; fontSize: number; color: string } {
+): { font: string; fontSize: number; color: string; letterSpacingPx: number } {
   const titleSizePt = chartTextFontSizePx(chartTitleSizeHpt(chart, 'title'), 1) ?? 14;
   const effectivePtToPx = fallbackFontSize / titleSizePt;
   const fontSize = chartTextFontSizePx(run.fontSizeHpt, effectivePtToPx) ?? fallbackFontSize;
@@ -52,6 +55,7 @@ function chartTitleRunFont(
       run.italic ?? chart.titleFontItalic ?? false,
     ),
     fontSize,
+    letterSpacingPx: (run.letterSpacing ?? 0) * effectivePtToPx,
     color: run.colorPaintAuthored === true
       ? run.colorHidden === true || !run.color ? 'transparent' : `#${run.color}`
       : run.color
@@ -90,13 +94,20 @@ function resolveChartTitleLines(
         continue;
       }
       ctx.font = style.font;
-      const width = ctx.measureText(token).width;
+      const letterSpacingPx = style.letterSpacingPx;
+      // The spacing follows every character, the last one of a line too.
+      const width = letterSpacingPx
+        ? measureDrawingMlAdvance(ctx, token, letterSpacingPx) + letterSpacingPx
+        : ctx.measureText(token).width;
       const isSpace = /^[\t ]+$/.test(token);
       if (!isSpace && line.pieces.length > 0 && line.width + width > maxWidth) {
         line = pushLine();
       }
       if (isSpace && line.pieces.length === 0) continue;
-      line.pieces.push({ text: token, width, font: style.font, fontPx: style.fontSize, color: style.color });
+      line.pieces.push({
+        text: token, width, font: style.font, fontPx: style.fontSize, color: style.color,
+        ...(letterSpacingPx ? { letterSpacingPx } : {}),
+      });
       line.width += width;
       line.height = Math.max(line.height, style.fontSize);
     }
@@ -218,7 +229,9 @@ function drawChartTitle(
     for (const piece of line.pieces) {
       ctx.font = piece.font;
       ctx.fillStyle = piece.color;
+      if (piece.letterSpacingPx) ctx.letterSpacing = `${piece.letterSpacingPx}px`;
       ctx.fillText(piece.text, pieceX, lineY + (line.ascent ?? 0));
+      if (piece.letterSpacingPx) ctx.letterSpacing = '0px';
       pieceX += piece.width;
     }
     lineY += line.height;

@@ -3065,6 +3065,88 @@ fn a_breaking_frame_in_a_page_margin_is_placed_from_the_page() {
     );
 }
 
+/// A frame is placed from the end of the margin above its paragraph, but not
+/// below the top margin of that paragraph: 36pt here, of a gap of 50pt or, where
+/// the margins add, 86pt.
+#[test]
+fn a_breaking_frame_is_placed_below_the_margin_above_it() {
+    let automatic = r##"<style:style style:name="A" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="36pt"/></style:style><style:style style:name="B" style:family="paragraph"><style:paragraph-properties fo:margin-top="50pt"/></style:style>"##;
+    let spaces = |frame: &str| {
+        let body = format!(
+            r##"<text:p text:style-name="A">before</text:p><text:p text:style-name="B">{frame}anchor</text:p>"##
+        );
+        let document = read_fixture(Fixture {
+            automatic,
+            body: &body,
+            ..Fixture::default()
+        });
+        let paragraphs = paragraphs(&document.body);
+        (paragraphs[0].space_after, paragraphs[1].space_before)
+    };
+    let frame = format!(
+        r##"<draw:frame text:anchor-type="paragraph" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>{FRAME_TABLE}</draw:text-box></draw:frame>"##
+    );
+    let gap = spaces("").1;
+    assert_eq!(spaces(""), (0.0, gap));
+    // The gap is split, so the anchor paragraph stays where it was.
+    assert!(gap > 36.0);
+    assert_eq!(spaces(&frame), (36.0, gap - 36.0));
+}
+
+/// LibreOffice aligns the frame, and the table lies where it does within it:
+/// here 50pt from the left edge of a frame of 200pt.
+#[test]
+fn a_breaking_frame_wider_than_its_table_is_aligned_itself() {
+    let place = |position: &str, relative: &str| {
+        let graphic = format!(
+            r##"style:wrap="parallel" style:horizontal-pos="{position}" style:horizontal-rel="{relative}""##
+        );
+        let document = read_breaking_frame("", &graphic, FRAME_TABLE);
+        let place = floating_table(&document).tblp_pr.clone().unwrap();
+        (place.horz_anchor, place.tblp_x_spec, place.tblp_x.round())
+    };
+    let section = read_breaking_frame("", "", FRAME_TABLE).section;
+    let text = section.page_width - section.margin_left - section.margin_right;
+    for (relative, anchor, extent) in [
+        ("page", "page", section.page_width),
+        ("page-content", "margin", text),
+        ("paragraph", "text", text),
+    ] {
+        let expected = (anchor.to_string(), None, (extent - 150.0).round());
+        assert_eq!(place("right", relative), expected);
+        // The middle of the table is that of the frame.
+        assert_eq!(place("center", relative).1.as_deref(), Some("center"));
+    }
+}
+
+/// The text of a frame in a section of columns is its column: the columns have
+/// one width, or the frame keeps the alignment.
+#[test]
+fn a_breaking_frame_in_columns_is_aligned_in_its_column() {
+    let place = |widths: [u32; 2]| {
+        let automatic = format!(
+            r##"<style:style style:name="T" style:family="table"><style:table-properties style:width="80pt" table:align="left"/></style:style><style:style style:name="fr" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="right" style:horizontal-rel="paragraph"/></style:style><style:style style:name="S" style:family="section"><style:section-properties><style:columns fo:column-count="2"><style:column style:rel-width="{}*" fo:end-indent="10pt"/><style:column style:rel-width="{}*" fo:start-indent="10pt"/></style:columns></style:section-properties></style:style>"##,
+            widths[0], widths[1]
+        );
+        let body = format!(
+            r##"<text:section text:name="s" text:style-name="S"><text:p><draw:frame draw:style-name="fr" text:anchor-type="paragraph" svg:width="100pt" loext:may-break-between-pages="true"><draw:text-box>{FRAME_TABLE}</draw:text-box></draw:frame>anchor</text:p></text:section>"##
+        );
+        let document = read_fixture(Fixture {
+            automatic: &automatic,
+            body: &body,
+            ..Fixture::default()
+        });
+        let place = floating_table(&document).tblp_pr.clone().unwrap();
+        (place.horz_anchor, place.tblp_x_spec, place.tblp_x)
+    };
+    let section = read_breaking_frame("", "", FRAME_TABLE).section;
+    let text = section.page_width - section.margin_left - section.margin_right;
+    let (anchor, spec, x) = place([1, 1]);
+    assert_eq!((anchor.as_str(), spec), ("text", None));
+    assert!((x - (text / 2.0 - 10.0 - 100.0)).abs() < 0.01);
+    assert_eq!(place([1, 2]).1.as_deref(), Some("right"));
+}
+
 #[test]
 fn a_breaking_frame_that_text_runs_through_stays_a_shape() {
     let document = read_breaking_frame("", r##"style:wrap="run-through""##, FRAME_TABLE);
