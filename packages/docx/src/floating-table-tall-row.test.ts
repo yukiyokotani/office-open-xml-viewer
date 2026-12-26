@@ -213,6 +213,47 @@ it('goes on with a paragraph whose PAGE field breaks as many lines elsewhere on 
   expect(pages.flat()).toEqual(text);
 });
 
+// The columns are resolved again for every page: viii is wider than ix, so the
+// text beside the field has fewer lines on the next page although it holds no
+// field itself. The last count is past the end of the lines of page ix.
+it.each([
+  ['a row', 1, 0], ['a merged cell the page cuts inside its first row', 3, 0],
+  ['a merged cell the page cuts between its rows', 8, 2],
+] as const)('goes on with the text beside a PAGE field that changes the column widths (%s)', (_name, rows, lines) => {
+  for (const count of [20, 60, 100]) {
+    const text = names('L', 100, 100 + count);
+    const merge = (restart: boolean) => (rows === 1 ? '' : `<w:vMerge${restart ? ' w:val="restart"' : ''}/>`);
+    const table = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="600"/><w:gridCol w:w="600"/></w:tblGrid>${Array.from({ length: rows }, (_, row) => `<w:tr>
+      <w:tc><w:tcPr>${merge(row === 0)}</w:tcPr>${row === 0 ? para(text.join(' ')) : '<w:p/>'}</w:tc>
+      <w:tc>${row === 0 ? '<w:p><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>' : ''}${'<w:p/>'.repeat(row === 0 ? lines : Math.max(1, lines))}</w:tc></w:tr>`).join('')}</w:tbl>`;
+    const pages = documentBodies(`${table}${para('AFTER')}<w:sectPr><w:pgSz w:w="2000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/><w:pgNumType w:fmt="lowerRoman" w:start="8"/></w:sectPr>`, 15).map(wordsOf);
+    expect(pages.flat(), `${count} words`).toEqual(text);
+  }
+});
+
+// A table that goes on in a wider column (§17.6.3) has fewer lines there. The
+// row beside the merged cell is cut inside a paragraph of its own.
+it.each([[10, ''], [60, ''], [60, '<w:vMerge w:val="restart"/>']] as const)('goes on with %s words of a table cell in a column of another width (%s)', (count, merge) => {
+  const text = names('L', 100, 100 + count);
+  const beside = merge && `<w:tc>${para(names('K', 100, 130).join(' '))}</w:tc>`;
+  const pages = documentBodies(`<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/></w:tblPr><w:tblGrid><w:gridCol w:w="600"/>${merge && '<w:gridCol w:w="600"/>'}</w:tblGrid>
+    <w:tr><w:tc><w:tcPr>${merge}</w:tcPr>${para(text.join(' '))}</w:tc>${beside}</w:tr>${merge && '<w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr>'}</w:tbl><w:p/>
+    <w:sectPr><w:pgSz w:w="3800" w:h="1800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/><w:cols w:num="2" w:equalWidth="0"><w:col w:w="${merge ? 1200 : 600}" w:space="0"/><w:col w:w="${merge ? 1800 : 2400}"/></w:cols></w:sectPr>`, 15).map(wordsOf);
+  expect(pages.flat()).toEqual(text);
+});
+
+// The second column holds only a row lower than a line: the merged cell is still
+// cut where the first column cut it.
+it('goes on with a merged cell after a column that holds none of its lines', () => {
+  const text = names('L', 100, 124);
+  const low = '<w:p><w:pPr><w:spacing w:line="40" w:lineRule="exact"/></w:pPr></w:p>';
+  const rows = [95, 8, 95, 95].map((pt, index) => `<w:tr><w:trPr>${height('atLeast', pt)}</w:trPr>
+    <w:tc><w:tcPr><w:vMerge${index ? '' : ' w:val="restart"'}/></w:tcPr>${index ? low : para(text.join(' '))}</w:tc><w:tc>${low}</w:tc></w:tr>`).join('');
+  const pages = documentBodies(`<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/></w:tblPr><w:tblGrid><w:gridCol w:w="600"/><w:gridCol w:w="600"/></w:tblGrid>${rows}</w:tbl><w:p/>
+    <w:sectPr><w:pgSz w:w="5600" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/><w:cols w:num="3" w:equalWidth="0"><w:col w:w="1200" w:space="0"/><w:col w:w="1200" w:space="0"/><w:col w:w="2400"/></w:cols></w:sectPr>`, 15).map(wordsOf);
+  expect(pages.flat()).toEqual(text);
+});
+
 // The second table is cut two lines high at the page end, moves above the
 // nested table that lies over its place, is cut longer there, no longer fits
 // above it and moves back. It settles on the cut that stays on the page.

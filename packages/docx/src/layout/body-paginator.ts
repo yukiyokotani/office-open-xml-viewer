@@ -6376,7 +6376,8 @@ function* paginateBodyPassSteps(
             nextCursor: acquired.nextCursor ?? null,
             noteIds: notes.ids,
             reservePt: notes.reservePt,
-          });
+            // A cursor's position, not the lines a cut paragraph goes on in.
+          }, (key, value: unknown) => (key === 'cutParagraph' ? undefined : value));
           if (seenCandidates.has(fingerprint)) {
             // `word-vertical-section-upright-block-table`: an upright table
             // that stays where it is in less block extent (first on its
