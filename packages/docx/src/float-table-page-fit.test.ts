@@ -859,6 +859,25 @@ describe('canonical layout — floating-table page-fit / row-split (§17.4.57, W
     }
   });
 
+  it('leaves a full first column its text when the anchor of the table over it stands in the second', () => {
+    // Taken out of the first column, the table would send the five lines to the
+    // second, its anchor would open the next page, this page would be free of
+    // the table again, and so on. Registered in the column that reaches it, it
+    // settles at once.
+    const twoColumns = section({
+      columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] },
+    });
+    const pages = layoutPages([
+      ...['a', 'b', 'c', 'd', 'e', 'f'].map((text) => para({ text })),
+      floatTableRows(tblp({ vertAnchor: 'margin', horzAnchor: 'margin' }), 3, 30),
+      para({ text: 'x' }),
+    ], twoColumns, makeCtx());
+    expect(pages).toHaveLength(1);
+    expect(floatRowsOn(pages[0]!)).toEqual(['r1', 'r2', 'r3']);
+    const columnOf = (text: string) => colOf(pages[0]!.layers.body.find((node) => textOf(node) === text));
+    expect(['a', 'b', 'c', 'd', 'e', 'f', 'x'].map(columnOf)).toEqual([0, 0, 0, 0, 0, 1, 1]);
+  });
+
   it('keeps an overlap-permitted page-anchored table on its page beside another table float', () => {
     // §17.4.56: neither table sets tblOverlap="never", so they may overlap.
     // Windows Word 16.0.20430 #1902 controls keep the later table at its
