@@ -65,24 +65,31 @@ function toRoman(n: number): string {
   return result;
 }
 
+/** The running list of each level: its scheme and start, and its last number. */
+export type DrawingMlListNumbers = Map<number, { list: string; last: number }>;
+
 /**
- * The marker label of a paragraph, advancing `counters` (the last number of
- * each list level). '' without a character or number marker, and for a
- * paragraph without content: PowerPoint and Excel draw no marker there and do
- * not count it, so a blank line between "1." and "2." keeps the sequence
- * going. A character marker and a paragraph without one start all numbers anew.
- * ECMA-376 states none of this; the applications' output is the reference.
+ * The marker label of a paragraph, advancing `numbers`. '' without a character
+ * or number marker, and for a paragraph without content: PowerPoint and Excel
+ * draw no marker there and do not count it, so a blank line between "1." and
+ * "2." keeps the sequence going.
+ *
+ * ECMA-376 does not state how the numbers run; PowerPoint's and Excel's PDFs
+ * agree: a bullet or a paragraph without a marker ends the lists of its own
+ * level and those below it, a number those below it only; another scheme or
+ * another start begins a new list.
  */
 export function drawingMlListLabel(
-  bullet: Bullet | undefined, lvl: number, hasContent: boolean, counters: Map<number, number>,
+  bullet: Bullet | undefined, lvl: number, hasContent: boolean, numbers: DrawingMlListNumbers,
 ): string {
-  if (bullet?.type !== 'autoNum') {
-    counters.clear();
-    return bullet?.type === 'char' && hasContent ? bullet.char : '';
-  }
-  if (!hasContent) return '';
-  const last = counters.get(lvl);
-  const number = last === undefined ? bullet.startAt ?? 1 : last + 1;
-  counters.set(lvl, number);
-  return formatAutoNum(number, bullet.numType);
+  const numbered = bullet?.type === 'autoNum';
+  if (numbered && !hasContent) return '';
+  for (const level of numbers.keys()) if (level > lvl || (level === lvl && !numbered)) numbers.delete(level);
+  if (!numbered) return bullet?.type === 'char' && hasContent ? bullet.char : '';
+  const start = bullet.startAt ?? 1;
+  const list = `${bullet.numType} ${start}`;
+  const running = numbers.get(lvl);
+  const last = running?.list === list ? running.last + 1 : start;
+  numbers.set(lvl, { list, last });
+  return formatAutoNum(last, bullet.numType);
 }
