@@ -103,16 +103,17 @@ export function wordTrailingEmptyMarkAdmissionAllowancePt(input: Readonly<{
   /** No footnote area on the page; a header or footer may still reserve. */
   pageBottomIsFootnoteFree: boolean;
   physicalRegionBottomIsActive: boolean;
-  /** The mark ends its section and the next one starts a page. */
-  endsPageSection: boolean;
+  /** The mark ends its section and the next one starts a page or is continuous. */
+  markStaysOnPage: boolean;
   markExtentPt: number;
   markOnLineGrid: boolean;
   markGridAfterLeadingPt?: number;
   markMultipleLeadingPt?: number;
 }>): number {
   if (input.hasContinuationBoundary || !input.inkless || !input.undecorated || input.markReservePt !== 0) return 0;
-  // `word-section-mark-blank-page-suppression`: whatever ends the body here.
-  if (input.endsPageSection) return Math.max(0, input.markExtentPt);
+  // `word-section-mark-blank-page-suppression` and
+  // `word-continuous-section-mark-spacing`: whatever ends the body here.
+  if (input.markStaysOnPage) return Math.max(0, input.markExtentPt);
   if (input.keepNext || !input.physicalRegionBottomIsActive) return 0;
   // Off the grid a bottom the footer raised is judged as the physical one.
   if (!input.pageBottomIsUnreserved && (input.markOnLineGrid || !input.pageBottomIsFootnoteFree)) return 0;
