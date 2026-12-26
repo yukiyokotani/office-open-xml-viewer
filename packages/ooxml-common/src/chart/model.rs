@@ -2419,7 +2419,8 @@ pub struct SecondaryValueAxis {
     /// The secondary category axis shares the primary category axis's
     /// position and was paired with it by the chart groups' axis IDs (only when
     /// used as the secondary category axis). Excel writes this form for every
-    /// secondary-axis combo; an axis on another side was resolved by position.
+    /// secondary-axis combo; an axis on another side was resolved by position,
+    /// a date axis beside a category axis by its kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paired_beside_primary: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
