@@ -2086,7 +2086,8 @@ mod tests {
         let chpx = [&[0x55, 0x08, 1], chpx].concat();
         page[64] = chpx.len() as u8;
         page[65..65 + chpx.len()].copy_from_slice(&chpx);
-        build_scoped_cfb(&[("WordDocument", word), ("0Table", table)])
+        let data = cfb.stream("Data").unwrap_or_default();
+        build_scoped_cfb(&[("WordDocument", word), ("0Table", table), ("Data", data)])
     }
 
     fn make_normal_style_self_referential(bytes: &[u8]) -> Vec<u8> {
@@ -2375,6 +2376,53 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn an_inline_drawing_moves_with_its_character() {
+        let model = |bytes: &[u8]| {
+            let cfb = CompoundFile::open(bytes).unwrap();
+            super::super::direct_model(&cfb, 1024 * 1024).unwrap()
+        };
+        // sprmCHpsPos -10: 5 pt below the baseline.
+        let picture = special_source_with_chpx(
+            &picture_source("\u{1}\r", false),
+            &[0x03, 0x6a, 0, 0, 0, 0, 0x45, 0x48, 0xf6, 0xff],
+        );
+        let result = model(&picture);
+        assert_eq!(image_runs(&result.document)[0].inline_position, Some(-5.0));
+
+        // The same shape anchored, then pseudo-inline at its character.
+        let anchored = drawing_shape_source(None, false);
+        let cfb = CompoundFile::open(&anchored).unwrap();
+        let word = cfb.stream("WordDocument").unwrap();
+        let mut table = cfb.stream("0Table").unwrap();
+        let spa = u32::from_le_bytes(word[0x1da..0x1de].try_into().unwrap()) as usize + 12;
+        for (at, value) in [0i32, 0, 2000, 1000].iter().enumerate() {
+            table[spa + at * 4..][..4].copy_from_slice(&value.to_le_bytes());
+        }
+        let fill = [&0x181u16.to_le_bytes()[..], &0x00ff_0000u32.to_le_bytes()].concat();
+        let options = table.windows(6).position(|bytes| bytes == fill).unwrap();
+        for (at, (key, value)) in [(0x390u16, 3u32), (0x392, 3), (0x53f, 0x1_0001)]
+            .iter()
+            .enumerate()
+        {
+            table[options + at * 6..][..2].copy_from_slice(&key.to_le_bytes());
+            table[options + at * 6 + 2..][..4].copy_from_slice(&value.to_le_bytes());
+        }
+        let inline = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
+        for (bytes, expected) in [(&anchored, None), (&inline, Some(5.0))] {
+            let raised = special_source_with_chpx(bytes, &[0x45, 0x48, 10, 0]);
+            let result = model(&raised);
+            let BodyElement::Paragraph(paragraph) = &result.document.body[0] else {
+                panic!("body paragraph")
+            };
+            let Some(DocRun::Shape(shape)) = paragraph.runs.last() else {
+                panic!("shape: {:?}", paragraph.runs)
+            };
+            assert_eq!(shape.inline, expected.is_some());
+            assert_eq!(shape.inline_position, expected);
+        }
     }
 
     #[test]

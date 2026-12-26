@@ -663,7 +663,9 @@ impl<'a> Table<'a> {
         let outline = freeform
             .then(|| geometry.decode(budget))
             .transpose()?
-            .flatten();
+            .flatten()
+            // How Word measures a path in EMU is not established.
+            .filter(|decoded| !decoded.emu());
         let undecoded = freeform && outline.is_none();
         if undecoded {
             // A path of guide formulas or escapes is not evaluated. The box
