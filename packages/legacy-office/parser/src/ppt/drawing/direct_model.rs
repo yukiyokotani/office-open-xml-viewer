@@ -1597,7 +1597,6 @@ impl Context<'_> {
         let mut ruler_seen = false;
         let mut pending_action = None;
         let mut text_links = Vec::new();
-        let mut range_end = None;
         for atom in parse_record_spans(self.backing, textbox.payload_span(), self.work_budget)? {
             let view = atom.view(self.backing)?;
             match view.kind {
@@ -1605,62 +1604,46 @@ impl Context<'_> {
                     // [MS-PPT] 2.6.8-10: a click (instance 0, 2.9.56) or
                     // mouse-over (instance 1, 2.9.58) action immediately
                     // precedes its text-range atom of the same instance
-                    // (2.9.57, 2.9.59) in a client textbox.
-                    if view.version != 15 || view.instance > 1 || pending_action.is_some() {
-                        return Err(unsupported("invalid PowerPoint text interaction"));
+                    // (2.9.57, 2.9.59) in a client textbox. A macro or program
+                    // action also holds a name record. A link that cannot be
+                    // read is left out; its text stays.
+                    pending_action = None;
+                    for child in
+                        parse_record_spans(self.backing, atom.payload_span(), self.work_budget)?
+                    {
+                        let action = child.view(self.backing)?;
+                        if action.kind == 0x0ff3 && action.payload.len() == 16 {
+                            pending_action = Some((
+                                view.instance,
+                                u32_at(action.payload, 4)?,
+                                action.payload[8],
+                                action.payload[10],
+                            ));
+                        }
                     }
-                    let children =
-                        parse_record_spans(self.backing, atom.payload_span(), self.work_budget)?;
-                    if children.len() != 1 {
-                        return Err(unsupported("invalid PowerPoint text interaction"));
-                    }
-                    let action = children[0].view(self.backing)?;
-                    if action.kind != 0x0ff3 || action.version != 0 || action.payload.len() != 16 {
-                        return Err(unsupported("invalid PowerPoint text interaction atom"));
-                    }
-                    pending_action = Some((
-                        view.instance,
-                        u32_at(action.payload, 4)?,
-                        action.payload[8],
-                        action.payload[10],
-                    ));
                 }
                 0x0fdf => {
-                    if view.version != 0 || view.instance > 1 || view.payload.len() != 8 {
-                        return Err(unsupported("invalid PowerPoint text link range"));
-                    }
-                    let (instance, id, action, jump) = pending_action
+                    let Some((_, id, action, jump)) = pending_action
                         .take()
-                        .ok_or_else(|| unsupported("orphan PowerPoint text link range"))?;
-                    if instance != view.instance {
-                        return Err(unsupported("invalid PowerPoint text link range"));
-                    }
-                    let over = instance == 1;
+                        .filter(|pending| pending.0 == view.instance && view.payload.len() == 8)
+                    else {
+                        continue;
+                    };
                     // InteractiveInfoAtom.action: 4 is II_HyperlinkAction and
                     // 3 II_JumpAction. PowerPoint 16 PDF controls draw the
                     // range of a mouse-over hyperlink and of a click jump
                     // like a click hyperlink; a mouse-over jump (no control)
                     // states the same verb on `a:hlinkMouseOver`. The other
                     // actions state nothing.
-                    let link = match (action, over) {
-                        (4, false) => Some(TextLink::Click(self.presentation.hyperlinks.get(id)?)),
-                        (4, true) => Some(TextLink::Over(self.presentation.hyperlinks.get(id)?)),
-                        (3, false) => jump_action(jump).map(TextLink::Jump),
-                        (3, true) => jump_action(jump).map(TextLink::OverJump),
+                    let target = || self.presentation.hyperlinks.get(id);
+                    let link = match (action, view.instance) {
+                        (4, 0) => target().map(TextLink::Click),
+                        (4, 1) => target().map(TextLink::Over),
+                        (3, 0) => jump_action(jump).map(TextLink::Jump),
+                        (3, 1) => jump_action(jump).map(TextLink::OverJump),
                         _ => None,
                     };
-                    let begin = u32_at(view.payload, 0)? as usize;
-                    let end = u32_at(view.payload, 4)? as usize;
-                    // [MS-PPT] 2.9.59 requires a range valid for the text,
-                    // for every action: end is greater than begin, and is
-                    // checked against the text once that is known.
-                    if begin >= end {
-                        return Err(crate::rejection::corrupt(
-                            "invalid PowerPoint text link range",
-                        ));
-                    }
-                    range_end = Some(range_end.map_or(end, |seen: usize| seen.max(end)));
-                    if let Some(target) = link {
+                    if let Some(link) = link {
                         *self.model_budget = self
                             .model_budget
                             .checked_sub(2 * std::mem::size_of::<(usize, usize, TextLink<'_>)>())
@@ -1669,7 +1652,8 @@ impl Context<'_> {
                                     "PowerPoint text link model budget exceeded",
                                 )
                             })?;
-                        text_links.push((begin, end, target));
+                        let begin = u32_at(view.payload, 0)? as usize;
+                        text_links.push((begin, u32_at(view.payload, 4)? as usize, link));
                     }
                 }
                 3999 => {
@@ -1727,14 +1711,6 @@ impl Context<'_> {
                     local_ruler = Some(ruler::read_full(view, self.work_budget)?);
                 }
                 _ => {}
-            }
-        }
-        if let Some(end) = range_end {
-            let units = blocks.first().map(|text| text.encode_utf16().count());
-            if units.is_none_or(|units| end > units) {
-                return Err(crate::rejection::corrupt(
-                    "PowerPoint text link range exceeds its text",
-                ));
             }
         }
         if blocks.is_empty() {
@@ -1831,13 +1807,22 @@ impl Context<'_> {
         )?;
         if !text_links.is_empty() {
             // Click and mouse-over ranges are independent run properties
-            // and may cover the same characters.
+            // and may cover the same characters. LibreOffice counts the end of
+            // the last paragraph in a range.
+            let units = blocks[0].encode_utf16().count();
             for over in [false, true] {
-                let links: Vec<_> = text_links
+                let mut links: Vec<_> = text_links
                     .iter()
-                    .copied()
+                    .map(|&(begin, end, link)| (begin, end.min(units), link))
                     .filter(|(_, _, link)| link.over() == over)
                     .collect();
+                links.sort_by_key(|link| link.0);
+                let mut free = 0;
+                links.retain(|&(begin, end, _)| {
+                    let kept = free <= begin && begin < end;
+                    free = if kept { end } else { free };
+                    kept
+                });
                 if !links.is_empty() {
                     apply_text_links(&mut paragraphs, &links, self.work_budget, self.model_budget)?;
                 }
@@ -2343,22 +2328,37 @@ mod tests {
         range_instance: u16,
         range: (u8, u8),
     ) -> Result<Slide, String> {
+        interactive_records(
+            &[
+                interaction(instance, action, jump, 7),
+                record(
+                    range_instance << 4,
+                    0x0fdf,
+                    &[range.0, 0, 0, 0, range.1, 0, 0, 0],
+                ),
+            ]
+            .concat(),
+        )
+    }
+
+    fn interaction(instance: u16, action: u8, jump: u8, target: u32) -> Vec<u8> {
         let mut info = [0u8; 16];
-        info[4..8].copy_from_slice(&7u32.to_le_bytes());
+        info[4..8].copy_from_slice(&target.to_le_bytes());
         info[8] = action;
         info[10] = jump;
+        record((instance << 4) | 15, 0x0ff2, &record(0, 0x0ff3, &info))
+    }
+
+    /// A text box of three characters with the interaction `records`; the
+    /// document lists a link target with the number 7.
+    fn interactive_records(records: &[u8]) -> Result<Slide, String> {
         let textbox = record(
             15,
             0xf00d,
             &[
                 record(0, 3999, &4u32.to_le_bytes()),
                 record(0, TEXT_CHARS_ATOM, &[b'a', 0, b'b', 0, b'c', 0]),
-                record((instance << 4) | 15, 0x0ff2, &record(0, 0x0ff3, &info)),
-                record(
-                    range_instance << 4,
-                    0x0fdf,
-                    &[range.0, 0, 0, 0, range.1, 0, 0, 0],
-                ),
+                records.to_vec(),
                 // An origin ruler: left margin and indent 0 at level 0.
                 record(
                     0,
@@ -2448,7 +2448,7 @@ mod tests {
         );
         assert_eq!(
             links(interactive_text(1, 4, 0, 1, (0, 2)).unwrap()),
-            [[None, None, url], [None, None, None]]
+            [[None, None, url.clone()], [None, None, None]]
         );
         assert_eq!(
             links(interactive_text(0, 3, 1, 0, (0, 2)).unwrap()),
@@ -2491,30 +2491,51 @@ mod tests {
                 (None, None)
             ]
         );
-        // [MS-PPT] 2.9.59: the end of a range is greater than its begin,
-        // whatever the action does.
-        for action in [4, 2] {
-            for range in [(2, 1), (1, 1)] {
-                let error = interactive_text(0, action, 0, 0, range)
-                    .map(|_| ())
-                    .unwrap_err();
-                assert!(
-                    error.contains("invalid PowerPoint text link range"),
-                    "{error}"
-                );
-            }
+        // A range past the three characters covers all of them.
+        assert_eq!(
+            links(interactive_text(0, 4, 0, 0, (0, 4)).unwrap()),
+            [[url.clone(), None, None]]
+        );
+        // Links that cannot be read leave the text: an empty range, a range
+        // of the other interaction, one without an action, a target the list
+        // does not hold.
+        let action = interaction(0, 4, 0, 7);
+        let range = |instance: u16, begin: u8, end: u8| {
+            record(instance << 4, 0x0fdf, &[begin, 0, 0, 0, end, 0, 0, 0])
+        };
+        for records in [
+            vec![action.clone(), range(0, 1, 1)],
+            vec![action.clone(), range(0, 2, 1)],
+            vec![action.clone(), range(1, 0, 2)],
+            vec![range(0, 0, 2)],
+            vec![interaction(0, 4, 0, 8), range(0, 0, 2)],
+        ] {
+            assert_eq!(
+                links(interactive_records(&records.concat()).unwrap()),
+                [[None, None, None]]
+            );
         }
-        // [MS-PPT] 2.9.59: a range past the three characters is not valid
-        // for the text, whatever the action does.
-        for action in [4, 2] {
-            let error = interactive_text(0, action, 0, 0, (0, 4)).unwrap_err();
-            assert!(error.contains("exceeds its text"), "{error}");
+        // The range takes the action right before it, and the first of two
+        // ranges on the same characters stands.
+        let jump = interaction(0, 3, 1, 7);
+        for records in [
+            vec![jump.clone(), action.clone(), range(0, 0, 2)],
+            vec![action.clone(), range(0, 0, 2), jump, range(0, 1, 3)],
+        ] {
+            assert_eq!(
+                links(interactive_records(&records.concat()).unwrap()),
+                [[url.clone(), None, None], [None, None, None]]
+            );
         }
-        assert!(interactive_text(0, 4, 0, 0, (0, 3)).is_ok());
-        // A range of the other interaction, or an unknown one, is malformed.
-        for (instance, range) in [(0, 1), (1, 0), (2, 2)] {
-            assert!(interactive_text(instance, 4, 0, range, (0, 2)).is_err());
-        }
+        // A program action holds the name of the program too.
+        let name = record(2 << 4, 0x0fba, &[b'x', 0]);
+        let mut info = [0u8; 16];
+        info[8] = 2;
+        let program = record(15, 0x0ff2, &[record(0, 0x0ff3, &info), name].concat());
+        assert_eq!(
+            links(interactive_records(&[program, range(0, 0, 2)].concat()).unwrap()),
+            [[None, None, None]]
+        );
     }
 
     #[test]
