@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
-import { layoutBodyModel } from './test-support/document-layout.test-support.js';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
 import { canvas } from './test-support/one-paragraph-layout.test-support.js';
 import type { ParagraphLayout } from './layout/types.js';
-import type { BodyElement, SectionProps } from './types';
+import type { BodyElement, DocxDocumentModel, SectionProps } from './types';
 
 // WORD_DROP_CAP_MOVES_WITH_PARAGRAPH: pages of 12 lines of 10pt, a drop cap M
 // three lines high, a paragraph of eight lines.
@@ -24,17 +25,26 @@ const para = (lines: string[], extra: object = {}): BodyElement => ({
   paragraphMarkFontFacts: { fontFamily: 'Face', fontSize: 10 }, ...extra,
 } as unknown as BodyElement);
 
-interface Case { kind?: object; mode?: number; settings?: object; lines?: number; capLines?: number; hAnchor?: string; columns?: number }
+interface Case { kind?: object; mode?: number; settings?: object; lines?: number; capLines?: number; hAnchor?: string; columns?: number; caps?: string[]; noteLines?: number }
 /** What stands of the cap and its paragraph in each column of the pages. */
-function columnsOf(left: number, { kind = { keepLines: true }, mode = 15, settings = {}, lines = 8, capLines = 3, hAnchor = 'text', columns }: Case = {}) {
+function columnsOf(left: number, { kind = { keepLines: true }, mode = 15, settings = {}, lines = 8, capLines = 3, hAnchor = 'text', columns, caps = ['M'], noteLines }: Case = {}) {
   const body = [
     ...Array.from({ length: 12 - left }, () => para(['z'])),
-    para(['M'], { framePr: {
-      dropCap: 'drop', lines: capLines, wrap: 'around', vAnchor: 'text', hAnchor, hRule: 'auto', hSpace: 0, vSpace: 0,
-    } }),
+    // Caps whose spaces around them differ are not one frame.
+    ...caps.map((cap, index) => para([cap], { framePr: {
+      dropCap: 'drop', lines: capLines, wrap: 'around', vAnchor: 'text', hAnchor, hRule: 'auto', hSpace: index, vSpace: 0,
+    } })),
     para(Array.from({ length: lines }, (_, index) => String(index + 1)), kind),
   ];
-  const { pages } = layoutBodyModel(body, section(columns), canvas(), {}, { compatibilityMode: mode, ...settings });
+  if (noteLines) {
+    (body[body.length - 1] as unknown as { runs: object[] }).runs.push({ ...text(''), noteRef: { kind: 'footnote', id: '1' } });
+  }
+  const model = {
+    body, section: section(columns), fontFamilyClasses: {}, settings: { compatibilityMode: mode, ...settings },
+    headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null }, endnotes: [],
+    footnotes: noteLines ? [{ id: '1', content: [para(Array.from({ length: noteLines }, () => 'n'))] }] : [],
+  } as unknown as DocxDocumentModel;
+  const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: canvas() }), { currentDateMs: 0 });
   const found = new Map<string, string>();
   for (const page of pages) {
     for (const node of page.layers.body) {
@@ -68,4 +78,24 @@ it('leaves the cap with the first lines of a paragraph that is cut', () => {
 it('leaves the cap behind in mode 14, except under the producer setting', () => {
   expect(columnsOf(5, { mode: 14 })).toEqual(['M', '12345678']);
   expect(columnsOf(5, { mode: 14, settings: { __plainTableRowPagination: true } })).toEqual(['', 'M12345678']);
+});
+
+it('takes all consecutive caps along, whichever of them or the paragraph does not fit', () => {
+  for (const left of [3, 5, 7]) expect(columnsOf(left, { caps: ['M', 'N'] })).toEqual(['', 'MN12345678']);
+});
+
+it('sends a cap on once beside a footnote that leaves its paragraph no column', () => {
+  const lost: string[] = [];
+  for (const left of [12, 9, 5]) {
+    for (const lines of [4, 8, 11, 12, 20]) {
+      for (const noteLines of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+        const shown = columnsOf(left, { columns: 2, lines, noteLines });
+        // The last 1 is the note's mark.
+        if (shown.join('') !== `M${Array.from({ length: lines }, (_, index) => index + 1).join('')}1`) lost.push(`${left}/${lines}/${noteLines}: ${shown.join('|')}`);
+      }
+    }
+  }
+  expect(lost).toEqual([]);
+  // At the top of the second column the cap stays, and the paragraph beside it.
+  expect(columnsOf(5, { columns: 2, noteLines: 4 })).toEqual(['', 'M123456781']);
 });
