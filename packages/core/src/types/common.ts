@@ -268,9 +268,11 @@ export interface TextBody {
   paragraphs: Paragraph[];
   /** Default pt size from lstStyle (overrides renderer default when present) */
   defaultFontSize: number | null;
-  /** Inherited bold from layout/master defRPr (null = not set, use false as final default) */
+  /** Bold of the whole body, set by a table style only; list-style bold is per
+   *  paragraph (`defBold` / `defItalic`). null = not set. */
   defaultBold: boolean | null;
-  /** Inherited italic from layout/master defRPr (null = not set, use false as final default) */
+  /** Italic of the whole body, set by a table style only; list-style italic is per
+   *  paragraph (`defBold` / `defItalic`). null = not set. */
   defaultItalic: boolean | null;
   /** Text insets in EMU (defaults: lIns=rIns=91440, tIns=bIns=45720) */
   lIns: number;

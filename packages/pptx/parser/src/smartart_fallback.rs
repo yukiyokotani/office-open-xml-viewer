@@ -318,16 +318,11 @@ fn append_point_paragraphs(
         &empty_level_bullets(),
         None,
         None,
-        None,
-        None,
-        None,
-        None,
-        None,
         &Default::default(),
-        None,
-        None, // inherited_font_algn
-        Default::default(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L, // inherited_spacing
+        &crate::text::DEFAULT_TEXT_STYLE_MAR_L.map(|mar_l| crate::text::LevelIndent {
+            mar_l: Some(mar_l),
+            ..Default::default()
+        }),
         zip,
     );
     if default_font_size.is_none() {
