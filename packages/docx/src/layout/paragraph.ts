@@ -145,6 +145,7 @@ import {
 } from './paragraph-border-adjacency.js';
 import {
   centeredLeaderGlyphOrigins,
+  clampedRuleProbe,
   groupedRunBorderFragments,
   retainedEmphasisGlyphs,
   retainedTextDecorations,
@@ -4101,7 +4102,10 @@ function lineWithInsertedNumber(
       }) };
   }
   const input = paragraph.numberingMarkerShapeInput;
-  const probe = input && shapeNumberingMarkerText(input, '_', 1, options.environment.layoutServices?.text)?.shape.spans[0];
+  const glyphProbe = (glyph: string) =>
+    input && shapeNumberingMarkerText(input, glyph, 1, options.environment.layoutServices?.text)?.shape.spans[0];
+  const measured = glyphProbe('_');
+  const probe = measured && clampedRuleProbe('_', measured, () => glyphProbe('-') ?? measured, input!.fontSizePt);
   if (!probe || !plan.shape) return { ...line, placements };
   const fromPt = baseRtl ? Math.min(textEdgePt, leftPt) : leftPt;
   const rules = retainedTextDecorations({
@@ -4271,6 +4275,8 @@ function retainedGeometryPlan(
       ...(span.inkBounds ? { inkBounds: span.inkBounds } : {}),
     };
   };
+  const ruleProbe = (glyph: '_' | '-') =>
+    clampedRuleProbe(glyph, glyphProbe(glyph), () => glyphProbe('-'), fontSizePt);
   const fontBox = segment.selectedFaceFontBox;
   if (!fontBox || !segment.selectedFaceInkBounds) {
     throw new Error('Retained typography geometry requires authoritative selected-face metrics');
@@ -4284,10 +4290,10 @@ function retainedGeometryPlan(
   };
   const underline = rules.underline ? {
     ...rules.underline,
-    probe: glyphProbe('_'),
+    probe: ruleProbe('_'),
     ...(segment.vertAlign ? { vertAlign: segment.vertAlign } : {}),
   } : undefined;
-  const strike = rules.strike ? { ...rules.strike, probe: glyphProbe('-') } : undefined;
+  const strike = rules.strike ? { ...rules.strike, probe: ruleProbe('-') } : undefined;
   const emphasis = segment.emphasisMark ? (() => {
     const glyph = emphasisGlyph(segment.emphasisMark);
     // The mark is generated text that is painted: its route language is
@@ -5583,7 +5589,8 @@ function planMeasuredLines(
         const rules = runRules(richRun ?? {}, markup,
           markup?.color ?? (textSource?.color ? `#${textSource.color}` : '#000000'));
         if (rules.underline) {
-          underline = { base: selectedMetric('M'), probe: selectedMetric('_'), ...rules.underline };
+          underline = { base: selectedMetric('M'), ...rules.underline,
+            probe: clampedRuleProbe('_', selectedMetric('_'), () => selectedMetric('-'), tab.fontSize) };
         }
         if (leader !== 'none') {
           if (!textService) {
