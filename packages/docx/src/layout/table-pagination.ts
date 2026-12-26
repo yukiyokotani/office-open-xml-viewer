@@ -23,6 +23,7 @@ import { LayoutInvariantError } from './diagnostics.js';
 import { noteOverflowPolicyOf, noteRecoveryOwnerOf } from './note-overflow-policy.js';
 import { layoutLimitScaleOf, paragraphAcquisitionCacheOf } from './runtime-state.js';
 import { adjustForWidowOrphan } from '../line-fit-policy.js';
+import { startsLineAtSameSource } from './line-source-position.js';
 import type { StoryPageFrames } from './story-page-frames.js';
 import { engineContinuation, paragraphInSplitRow, sliceParagraphLayout } from './paragraph.js';
 import {
@@ -131,21 +132,22 @@ interface TableCellFragmentCursor {
  * (finalFrameRow), which stands on the page of its anchor only. */
 const wrappedParagraphs = new WeakSet<ParagraphLayout | TableLayout>();
 
-/** The row a continuation cursor goes on with. A line count holds in the lines
- * it was taken in only: in others it skips or repeats text, or lies past the
- * end and the table never advances. A paragraph that was cut while it wrapped
- * around a floating table, or whose PAGE fields can break its lines elsewhere
- * here, in as many lines too, therefore keeps the lines it was cut in, with
- * their width and page number (library choice: a cell cursor holds no text
- * position to lay the rest out from). */
+/** The row a continuation cursor goes on with. A line count holds only where
+ * the line starts at the same place of the text: elsewhere it skips or repeats
+ * text, or lies past the end and the table never advances. A paragraph that was
+ * cut while it wrapped around a floating table, or whose PAGE fields break its
+ * lines elsewhere here, before the cut, therefore keeps the lines it was cut
+ * in, with their width and page number (library choice: a cell cursor holds no
+ * text position to lay the rest out from). */
 function rowAtCursor(row: TableRowLayoutInput, cursor: TableFragmentCursor): TableRowLayoutInput {
   if (!cursor.cells.some((cell) => cell.cutParagraph)) return row;
   return {
     ...row,
     cells: row.cells.map((cell, index) => {
-      const { blockIndex, cutParagraph } = cursor.cells[index] ?? emptyCellCursor();
+      const { blockIndex, paragraphLineStart, cutParagraph } = cursor.cells[index] ?? emptyCellCursor();
       const layout = cell.blocks[blockIndex]?.layout;
-      if (!cutParagraph || layout?.kind !== 'paragraph') return cell;
+      if (!cutParagraph || layout?.kind !== 'paragraph'
+        || startsLineAtSameSource(layout, cutParagraph, paragraphLineStart)) return cell;
       return {
         ...cell,
         blocks: cell.blocks.map((block, at) => (at === blockIndex ? { ...block, layout: cutParagraph } : block)),
