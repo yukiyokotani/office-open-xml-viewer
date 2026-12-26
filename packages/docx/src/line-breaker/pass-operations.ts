@@ -451,7 +451,8 @@ function markIsHangable(
     range ? range.langEastAsia : s.eastAsiaLanguage,
     s.overflowPunctuationEastAsianRun === true,
     s.script === 'ascii' || s.script === 'highAnsi',
-    s.script === 'complexScript',
+    // (LibreOffice lets no mark of right-to-left text hang: LIBREOFFICE_PARAGRAPH_BIDI.)
+    s.script === 'complexScript' && s.bidiSpan === undefined,
     range ? range.langBidi : s.overflowPunctuationBidiLanguage,
   )
     // word-justification-punctuation-hang, the following character taken

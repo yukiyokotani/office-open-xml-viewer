@@ -712,7 +712,8 @@ pub struct DocumentSettings {
     /// typo with USE_TYPO_METRICS) with its whole line gap below the
     /// baseline, without Word's Far East 1.3 x usWin box, and a proportional
     /// line's extra space may hang below the bottom of a page, as LibreOffice
-    /// lays lines out.
+    /// lays lines out. No run names a direction either: a line is ordered by
+    /// UAX #9 over the text of its paragraph.
     #[serde(
         rename = "__libreOfficeLineBoxes",
         skip_serializing_if = "std::ops::Not::not"
@@ -3595,6 +3596,11 @@ pub struct TextRun {
     /// other geometry do.
     #[serde(rename = "__listLabel", skip_serializing_if = "Option::is_none")]
     pub list_label: Option<&'static str>,
+    /// The run is the shown value of a text field (or its part in one font).
+    /// DOCX never sets it; the producer of a paragraph with right-to-left
+    /// text does where its format orders a field as one neutral character.
+    #[serde(rename = "__fieldValue", skip_serializing_if = "std::ops::Not::not")]
+    pub field_value: bool,
     /// The authored run begins with `<w:noBreakHyphen/>` but could not be
     /// coalesced with its predecessor because a zero-width semantic boundary
     /// (such as a comment anchor) must remain addressable. Layout keeps this
