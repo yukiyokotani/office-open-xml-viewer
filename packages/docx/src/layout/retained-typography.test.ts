@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { stableFingerprint } from './fingerprint.js';
 import {
   centeredLeaderGlyphOrigins,
+  clampedRuleProbe,
   groupedRunBorderFragments,
   retainedEmphasisGlyphs,
   retainedTextDecorations,
@@ -53,6 +54,26 @@ describe('retained typography geometry', () => {
     expect(circle[0]).not.toHaveProperty('stroke');
     expect(structuredClone(circle)).toEqual(circle);
     expect(stableFingerprint('emphasis', circle)).toBe(stableFingerprint('emphasis', structuredClone(circle)));
+  });
+
+  it('takes the thickness of a rule from library policy where the engine clamps ink at the baseline', () => {
+    // WebKit at 20pt: true ink of `-` 6.2 to 4.4 above, of `_` 2.6 to 4 below.
+    const metric = (ascentPt: number, descentPt: number) =>
+      ({ ascentPt: 18, descentPt: 4, inkBounds: { xMinPt: 0, xMaxPt: 10, ascentPt, descentPt } });
+    const clamped = metric(6.2, 0);
+    const strike = clampedRuleProbe('-', clamped, () => clamped, 20);
+    const low = clampedRuleProbe('_', metric(0, 4), () => clamped, 20);
+    const lines = retainedTextDecorations({
+      origin: { xPt: 0, yPt: 0 }, advancePt: 20, base: metric(14, 0), color: '#000',
+      underline: { color: '#000', probe: low }, strike: { double: false, probe: strike },
+    });
+    expect(lines.map(({ kind, widthPt, from }) => [kind, widthPt, from.yPt].join(' ')))
+      .toEqual(['underline 1 3.5', 'strikethrough 1 -5.7']);
+    // Measured near edges are kept, also of a low line that starts at the baseline.
+    const hyphen = metric(6.2, -4.4);
+    expect(clampedRuleProbe('-', hyphen, () => hyphen, 20)).toBe(hyphen);
+    const touching = metric(0, 2);
+    expect(clampedRuleProbe('_', touching, () => hyphen, 20)).toBe(touching);
   });
 
   it('retains underline clearance and thickness from deliberately non-proportional ink', () => {

@@ -128,7 +128,8 @@ describe('formatting-only run boundaries are transparent to text acquisition', (
     const expected = geometry(acquire(['T i'], 10.8, container));
     // WORD_LINE_END_SPACES_START_NO_LINE.
     expect(expected[0]?.lines.map(l => l.text)).toEqual(['T ', 'i']);
-    expect(expected[0]?.lines[0]?.glyphs[0]?.x).toBeCloseTo(-.1951171875, 8);
+    // T is wider than the band: WORD_WIDE_LINE_STARTS_AT_EDGE.
+    expect(expected[0]?.lines[0]?.glyphs[0]?.x).toBeCloseTo(0, 8);
     for (const parts of partitions('T i')) expect(geometry(acquire(parts, 10.8, container)), parts.join('|')).toEqual(expected);
     const accepted = geometry(acquire(['T i'], 16, container));
     expect(accepted[0]?.lines.map(l => l.text)).toEqual(['T ', 'i']);
