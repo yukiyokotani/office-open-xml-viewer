@@ -40,6 +40,9 @@ pub(super) struct Numbering {
     /// document-wide model does not produce it; `None` entries are custom
     /// marks.
     pub(super) marks: Option<Vec<Option<String>>>,
+    /// Every automatic note is numbered by its place on its page (ECMA-376
+    /// 17.11.19 eachPage), which the layout counts.
+    pub(super) each_page: bool,
 }
 
 /// The format, first number and restart rule of one section.
@@ -121,7 +124,7 @@ pub(super) fn assign(
     // value for all sections (2.7.2 nFtn/nEdn), the first number.
     let mut numbers: Vec<Option<(u16, i64)>> = Vec::with_capacity(story.entries.len());
     let mut previous: Option<(usize, i64)> = None;
-    let mut per_page = false;
+    let (mut per_page, mut continued) = (false, false);
     for entry in &story.entries {
         if !entry.automatic {
             // A custom mark consumes no number (ECMA-376 17.11.14).
@@ -130,7 +133,11 @@ pub(super) fn assign(
         }
         let section = section_of(entry.reference_cp);
         let scope = scope_of(section);
-        per_page |= scope.restart == RESTART_EACH_PAGE;
+        if footnote && scope.restart == RESTART_EACH_PAGE {
+            per_page = true;
+        } else {
+            continued = true;
+        }
         let first = first_number(scope.start);
         // The running count of the scope, from 1.
         let count = match previous {
@@ -144,30 +151,34 @@ pub(super) fn assign(
         previous = Some((section, count));
         numbers.push(Some((scope.format, count + first - 1)));
     }
-    if per_page {
-        // Pages exist only after layout, and the DOCX model has no per-page
-        // restart: the count continues across pages.
-        crate::rejection::approximated(
-            "Word per-page note numbering restart counts continuously",
-            (),
-        );
-    }
-
     let mut automatic = numbers.iter().flatten();
     let (format, start) = automatic.next().copied().unwrap_or_else(|| {
         let scope = scope_of(0);
         (scope.format, first_number(scope.start))
     });
+    let each_page = per_page && !continued;
+    // Word numbers the notes of a page from 1 whatever nFtn states, as the
+    // layout does, so only the format has to be one.
     let uniform = automatic
         .zip(start + 1..)
-        .all(|((other, number), expected)| *other == format && *number == expected);
+        .all(|((other, number), expected)| *other == format && (each_page || *number == expected));
     let name = model_format(format, default_format);
     let any_hidden = story
         .entries
         .iter()
         .zip(hidden)
         .any(|(entry, hidden)| entry.automatic && *hidden);
-    let marks = (!uniform || name.is_none() || any_hidden).then(|| {
+    let computed = !uniform || name.is_none() || any_hidden;
+    if per_page && (computed || continued) {
+        // Pages exist only after layout: numbers computed here, and those of
+        // a document that restarts in some sections only, count on across
+        // pages.
+        crate::rejection::approximated(
+            "Word per-page note numbering restart counts continuously",
+            (),
+        );
+    }
+    let marks = computed.then(|| {
         // A repeated-symbol or letter mark grows with its number: the marks
         // of the document stay within a fixed text budget.
         let mut remaining = MAX_MARK_BYTES;
@@ -200,6 +211,7 @@ pub(super) fn assign(
         format: name.unwrap_or("decimal"),
         start,
         marks,
+        each_page: each_page && !computed,
     })
 }
 
@@ -371,7 +383,8 @@ mod tests {
             Numbering {
                 format: "lowerRoman",
                 start: 3,
-                marks: None
+                marks: None,
+                each_page: false,
             }
         );
     }

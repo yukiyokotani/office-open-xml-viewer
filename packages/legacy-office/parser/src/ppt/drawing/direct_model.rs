@@ -770,7 +770,8 @@ impl Context<'_> {
                             duotone: None,
                             blip_effects,
                             cust_geom: None,
-                            shadow: None,
+                            shadow: paint
+                                .model_shadow(self.presentation.schemes[self.index].as_ref()),
                             inner_shadow: None,
                             glow: None,
                             soft_edge: None,
@@ -964,6 +965,14 @@ impl Context<'_> {
             .map(|value| value.into_model(self.model_budget))
             .transpose()?;
         let fill = gradient_fill.or(fill);
+        // PowerPoint casts the shadow of what the shape paints; a shape
+        // without fill and line casts its text's, which has its own model.
+        let shadow = (stroke.is_some()
+            || fill
+                .as_ref()
+                .is_some_and(|fill| !matches!(fill, Fill::None)))
+        .then(|| paint.model_shadow(self.presentation.schemes[self.index].as_ref()))
+        .flatten();
         let element = ShapeElement {
             math_fallback: None,
             x: transform.x,
@@ -989,7 +998,7 @@ impl Context<'_> {
             adj6,
             adj7,
             adj8,
-            shadow: None,
+            shadow,
             inner_shadow: None,
             glow: None,
             soft_edge: None,
