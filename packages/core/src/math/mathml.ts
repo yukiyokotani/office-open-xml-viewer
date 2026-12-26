@@ -84,8 +84,11 @@ const VERTICAL = /[\u2191\u2193\u2195\u21D1\u21D3\u21D5\u2223\u2225]/;
 const OPEN = '([{⟨⌈⌊';
 const CLOSE = ')]}⟩⌉⌋';
 
-/** Tokenize a run's text into MathML token elements (mi/mn/mo) by character class. */
-function runToMathML(node: InternalMathRun): string {
+const isDigit = (ch?: string): boolean => ch !== undefined && ch >= '0' && ch <= '9';
+
+/** Tokenize a run's text into MathML token elements (mi/mn/mo) by character
+ *  class. `before` and `after` are its neighbours in the same argument. */
+function runToMathML(node: InternalMathRun, before?: MathNode, after?: MathNode): string {
   const { text } = node;
   const mv = variant(node.style, node.__script);
   const look = lookAttributes(node);
@@ -104,7 +107,7 @@ function runToMathML(node: InternalMathRun): string {
     }
   };
   const chars = [...text];
-  const isDigit = (ch?: string): boolean => ch !== undefined && ch >= '0' && ch <= '9';
+  const textOf = (run?: MathNode): string => run?.kind === 'run' && !(run as InternalMathRun).__nor ? run.text : '';
   for (const [i, ch] of chars.entries()) {
     if (ch === ' ') {
       flushNum();
@@ -112,8 +115,9 @@ function runToMathML(node: InternalMathRun): string {
       continue;
     }
     // Office takes a comma between two digits for part of the number, and sets
-    // no space after it: `[0,1]`, but `x, y`.
-    if (isDigit(ch) || (ch === ',' && isDigit(chars[i - 1]) && isDigit(chars[i + 1]))) {
+    // no space after it: `[0,1]`, but `x, y`. The digits may stand in the
+    // neighbouring runs.
+    if (isDigit(ch) || (ch === ',' && isDigit(chars[i - 1] ?? textOf(before).at(-1)) && isDigit(chars[i + 1] ?? textOf(after)[0]))) {
       numBuf += ch;
       if (space) flushNum();
       continue;
@@ -158,7 +162,8 @@ const isTall = (nodes: MathNode[]): boolean => nodes.some((node) => {
 });
 
 function seq(nodes: MathNode[]): string {
-  return nodes.map(nodeToMathML).join('');
+  return nodes.map((node, i) =>
+    node.kind === 'run' ? runToMathML(node, nodes[i - 1], nodes[i + 1]) : nodeToMathML(node)).join('');
 }
 
 /** Wrap a node list in an mrow so it forms one argument. */

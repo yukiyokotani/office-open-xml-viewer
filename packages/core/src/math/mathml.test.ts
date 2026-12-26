@@ -283,6 +283,18 @@ describe('mathToMathML', () => {
     expect(wire(italic('1, 2'))).toContain('<mo>,</mo>');
   });
 
+  it('finds the digits around a comma in the neighbouring runs', () => {
+    const runs = (...nodes: object[]) => mathToMathML(nodes as MathNode[], true);
+    expect(runs(italic('8,'), italic('1'))).toContain('<mn>8,</mn><mn>1</mn>');
+    expect(runs(italic('8'), italic(','), italic('1'))).not.toContain('<mo>');
+    expect(runs(italic('8'), italic(',1'))).not.toContain('<mo>');
+    expect(runs(italic('8,'), italic('n'))).toContain('<mo>,</mo>');
+    expect(runs(italic('8,'), italic('1', { __nor: true }))).toContain('<mo>,</mo>');
+    const braces = { kind: 'delimiter', begChar: '{', endChar: '}', items: [[italic('8,'), italic('1')]] };
+    expect(runs(braces)).toContain('<mn>8,</mn><mn>1</mn>');
+    expect(runs(braces, italic(','), braces)).toContain('<mo>,</mo>');
+  });
+
   it('spaces a colon like punctuation, as Office does', () => {
     expect(wire(italic('f:X'))).toContain('<mo data-mjx-texclass="PUNCT">:</mo>');
   });
