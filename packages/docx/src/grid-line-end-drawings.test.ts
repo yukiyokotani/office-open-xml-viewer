@@ -68,13 +68,45 @@ describe('the grid cells of a picture line', () => {
     expect(await advance(0, spacing(800, 'atLeast'))).toBeCloseTo(40, 6);
   });
 
-  it('keeps the lines that were not measured as they were', async () => {
-    const vertical = (position: number, each: string) => advance(position, each, 20, '', true);
-    // A picture at single spacing takes whole cells in vertical text too.
-    expect(await vertical(0, '')).toBeCloseTo(36, 6);
-    expect(await vertical(24, '')).toBeCloseTo(32, 6);
-    expect(await vertical(0, spacing(200, 'atLeast'))).toBeCloseTo(20, 6);
-    // East Asian text beside the picture, under a minimum.
-    expect(await advance(0, spacing(200, 'atLeast'), 36, '<w:r><w:t>文字</w:t></w:r>')).toBeCloseTo(38, 1);
+  it('holds the raised picture and the descent of East Asian text beside it', async () => {
+    const text = '<w:r><w:t>文字</w:t></w:r>';
+    for (const each of ['', spacing(200, 'atLeast'), spacing(600, 'atLeast')]) {
+      expect(await advance(0, each, 36)).toBeCloseTo(36, 6);
+      expect(await advance(0, each, 36, text)).toBeCloseTo(54, 6);
+      expect(await advance(-12, each, 36, text)).toBeCloseTo(36, 6);
+      expect(await advance(12, each, 50, text)).toBeCloseTo(72, 6);
+    }
+    expect(await advance(0, spacing(900, 'atLeast'), 20, text)).toBeCloseTo(45, 6);
+    expect(await advance(0, spacing(900, 'atLeast'), 36, text)).toBeCloseTo(54, 6);
+  });
+
+  // WORD_VERTICAL_INLINE_OBJECT_AXIS
+  it('ignores the raise of a picture alone in vertical text', async () => {
+    for (const each of ['', spacing(200, 'atLeast'), spacing(600, 'atLeast')]) {
+      for (const position of [0, 24, -24]) {
+        expect(await advance(position, each, 20, '', true)).toBeCloseTo(36, 6);
+      }
+    }
+    expect(await advance(0, spacing(900, 'atLeast'), 20, '', true)).toBeCloseTo(45, 6);
+  });
+
+  it.each([
+    // Word: the picture's middle and the text's axis, from the head of the line.
+    [0, 20, '', 18, 18], [6, 20, '', 18, 21], [6, 30, '', 18, 21], [-6, 30, '', 18, 15],
+    // The 9pt over the two cells lie before the line.
+    [0, 20, spacing(900, 'atLeast'), 27, 27],
+  ])('centres a picture on the axis of vertical text (%d, %d, %s)', async (position, size, each, picture, axis) => {
+    const { pictures, glyphs } = await paintedDocument(
+      `<w:p><w:pPr>${each}</w:pPr><w:r><w:rPr><w:position w:val="${position}"/></w:rPr>${inline(size)}</w:r>`
+      + '<w:r><w:t>文</w:t></w:r></w:p>', {
+        section: '<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>'
+          + '<w:textDirection w:val="tbRl"/><w:docGrid w:type="lines" w:linePitch="360"/>',
+        parts: { 'word/media/p.png': 'x' },
+        relationships: '<Relationship Id="rIdP" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/p.png"/>',
+        contentTypes: '<Default Extension="png" ContentType="image/png"/>',
+      });
+    const middle = ({ left, right }: { left: number; right: number }) => 612 - 72 - (left + right) / 2;
+    expect(middle(pictures[0]!.box)).toBeCloseTo(picture, 0);
+    expect(middle(glyphs.find(({ character }) => character === '文')!.box)).toBeCloseTo(axis, 0);
   });
 });

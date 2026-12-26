@@ -927,22 +927,17 @@ export const WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION = defineCompatibilityRule({
     version: '16.0.20430',
     platform: 'Windows',
   },
-  description: 'Word 16.0 build 20430 on Windows, compatibility mode 14, allocates a single-spaced inline-picture line to ceil(natural height / line pitch) whole cells and centers the object in the extra space. ECMA-376 §20.4.2.8 makes inline objects affect line height like glyphs; §17.6.5 and §17.3.1.32 define grid participation but not this tall-object rounding. Library policy reuses the existing grid allocation and centered baseline when inline pictures, charts or shapes supply the natural ascent and the font design height does not exceed that natural box, with automatic or omitted spacing. Smaller objects retain the taller text line\'s grid policy. Windows Word 16.0.20625 controls (18pt lines grid, modes 14 and 15 alike, a 20pt picture raised or lowered by 0, 3, 6 or 12pt, alone with 10pt text or before a tab) give 36pt in all 70 cases of automatic 1.0 and 1.15 and of atLeast 10 and 30pt: a raised picture counts with its raise, and an atLeast minimum is a floor of the cells. These two statements hold for horizontal lines, and that on atLeast for lines without East Asian text or a picture bullet: the controls have no other lines. In vertical text a raised picture and an atLeast line keep the earlier path (a line no picture owns, the larger of minimum and natural height); a plain 60pt wide picture at single spacing takes four cells of 18pt there too (Windows Word, mode 15). Not measured: larger multiples, and a minimum above the cells, which is taken as authored, as for text. Other inline payloads reuse that allocation without claiming separately measured Office parity. Off-grid and snap-disabled lines and an atLeast minimum of zero retain their existing paths, and exact lines follow WORD_INLINE_OBJECT_EXACT_LINE; floating-anchor reference origins are independent. Evidence: issue #1674 / PR #1796 (a 221.2pt picture takes 240pt of grid).',
+  description: 'Word 16.0 build 20430 on Windows, compatibility mode 14, allocates a single-spaced inline-picture line to ceil(natural height / line pitch) whole cells and centers the object in the extra space. ECMA-376 §20.4.2.8 makes inline objects affect line height like glyphs; §17.6.5 and §17.3.1.32 define grid participation but not this tall-object rounding. Library policy reuses the existing grid allocation and centered baseline when inline pictures, charts or shapes supply the natural ascent and the font design height does not exceed that natural box, with automatic or omitted spacing. Smaller objects retain the taller text line\'s grid policy. Windows Word 16.0.20625 controls (18pt lines grid, modes 14 and 15 alike) give one statement: the line is the larger of an atLeast minimum, which is not rounded, and the whole cells that hold its natural height. That height is the union of the object with its raise (WORD_INLINE_OBJECT_POSITION; in vertical text WORD_VERTICAL_INLINE_OBJECT_AXIS) and the ascent and descent of the text in the line, Latin or East Asian; the mark of a line of pictures alone adds nothing. Evidence: 70 horizontal cases of a 20pt picture raised or lowered by 0 to 12pt, alone, with Latin text or before a tab, automatic 1.0 and 1.15 and atLeast 10 and 30pt; 144 horizontal cases of pictures and picture bullets of 20 to 50pt alone and beside Latin and East Asian text; 170 vertical cases of pictures 12 to 50pt across the line; the last two at single spacing and atLeast 10, 30 and 45pt. A 34pt picture beside 10.5pt MS Mincho takes 54pt, alone 36pt; at atLeast 45pt they take 54 and 45pt. Not measured: larger multiples. Other inline payloads reuse that allocation without claiming separately measured Office parity. Off-grid and snap-disabled lines and an atLeast minimum of zero retain their existing paths, and exact lines follow WORD_INLINE_OBJECT_EXACT_LINE; floating-anchor reference origins are independent. Evidence: issue #1674 / PR #1796 (a 221.2pt picture takes 240pt of grid).',
 });
 
-/** WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION: whether a line of an active line
- * grid whose height an inline object gives may take whole cells, whether the
- * raise of the object counts, and whether the spacing is a minimum of the
- * cells. Null keeps the line on its existing path. */
-export function wordInlineObjectGridLineAdmission(
-  line: Readonly<{ eastAsian?: boolean }>,
+/** WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION: whether the spacing leaves the
+ * whole cells of a line whose height an inline object gives. */
+export function wordInlineObjectGridLineAdmitted(
   lineSpacing: Readonly<{ rule: string; value: number }> | null | undefined,
-  horizontal: boolean,
-): Readonly<{ countsRaise: boolean; minimum: boolean }> | null {
+): boolean {
   void WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION;
-  if (lineSpacing == null || lineSpacing.rule === 'auto') return { countsRaise: horizontal, minimum: false };
-  return horizontal && lineSpacing.rule === 'atLeast' && lineSpacing.value > 0 && !line.eastAsian
-    ? { countsRaise: true, minimum: true } : null;
+  return lineSpacing == null || lineSpacing.rule === 'auto'
+    || (lineSpacing.rule === 'atLeast' && lineSpacing.value > 0);
 }
 
 export const WORD_GRID_SPECIFIED_LINE_CELLS = defineCompatibilityRule({
@@ -2612,6 +2607,25 @@ export function wordInlineObjectPositionedExtentPx(
   };
 }
 
+export const WORD_VERTICAL_INLINE_OBJECT_AXIS = defineCompatibilityRule({
+  id: 'word-vertical-inline-object-axis',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'inline-picture-vertical-axis',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §20.4.2.8 places an inline object like a glyph and says nothing of vertical text. In a tbRl section Word centres the object, which stands upright, on the axis of the line, as it does the text (WORD_VERTICAL_LINE_CENTRED_BOX), instead of standing it on a baseline; w:position moves it across the line from there, and the line holds the union of the moved object and the centred text. So a picture alone stands in the middle of its line whatever its raise, and a 20pt picture raised by 6pt beside 10.5pt text lies 1.6pt off the middle, the text 4.4pt on the other side. Evidence: 170 cases per mode (14 and 15 alike) of pictures 12 to 50pt across the line, raised and lowered by 0, 3 and 6pt, alone and beside MS Mincho text, on an 18pt line grid with single spacing and atLeast 10, 30 and 45pt, and off the grid at single spacing; tbRlV places a plain picture beside text in the same way. Library scope: every upright vertical line of a Word producer without exact spacing, which follows WORD_INLINE_OBJECT_EXACT_LINE; text turned with its cell or frame was not measured and keeps the baseline.',
+});
+
+/** WORD_VERTICAL_INLINE_OBJECT_AXIS: the raise over the axis of an object that
+ * the line model stands on its baseline. */
+export function wordVerticalInlineObjectPositionPt(heightPt: number, positionPt: number | undefined): number {
+  void WORD_VERTICAL_INLINE_OBJECT_AXIS;
+  return (positionPt ?? 0) - heightPt / 2;
+}
+
 export const WORD_INLINE_OBJECT_EXACT_LINE = defineCompatibilityRule({
   id: 'word-inline-object-exact-line',
   evidence: {
@@ -2910,7 +2924,7 @@ export const WORD_AT_LEAST_LINE_LEADING_BEFORE = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'Where an atLeast minimum decides a horizontal line\'s height, the space it adds lies above the line\'s normal box: off the grid the single line, on an active grid its whole cells. The text keeps its place in that box, so its baseline does not move away from the line\'s bottom. ECMA-376 Part 1 section 17.3.1.33 gives only the height. Windows Word controls, 11pt Calibri text beside a 20pt mark, atLeast 18pt, no grid, modes 12, 14 and 15 alike: the baseline is 15.04pt below the line top, its natural 10.47pt ascent plus the whole 4.57pt; centring it would give 12.75pt. Windows Word exports of existing documents show the same steps from and to neighbouring lines for East Asian, Latin and mixed text, in table cells and on a grid. This extends the homogeneous Latin class of WORD_SPECIFIED_TEXT_LINE_BOX and matches ruby (WORD_RUBY_LINE_ASCENT) and vertical lines (WORD_VERTICAL_LINE_CENTRED_BOX). Not covered: lines of a ruby paragraph without ruby, lines a float conditions (the side-gap counterexample of WORD_SPECIFIED_TEXT_LINE_BOX) and turned containers keep the centred box; LibreOffice line boxes follow their own rule.',
+  description: 'Where an atLeast minimum decides a horizontal line\'s height, the space it adds lies above the line\'s normal box: off the grid the single line, on an active grid its whole cells. The text keeps its place in that box, so its baseline does not move away from the line\'s bottom. ECMA-376 Part 1 section 17.3.1.33 gives only the height. Windows Word controls, 11pt Calibri text beside a 20pt mark, atLeast 18pt, no grid, modes 12, 14 and 15 alike: the baseline is 15.04pt below the line top, its natural 10.47pt ascent plus the whole 4.57pt; centring it would give 12.75pt. Windows Word exports of existing documents show the same steps from and to neighbouring lines for East Asian, Latin and mixed text, in table cells and on a grid. This extends the homogeneous Latin class of WORD_SPECIFIED_TEXT_LINE_BOX and matches ruby (WORD_RUBY_LINE_ASCENT) and vertical lines (WORD_VERTICAL_LINE_CENTRED_BOX). A line of inline pictures follows it too, horizontal and tbRl alike: atLeast 45pt puts the 9pt over the two cells of a 20 to 34pt picture before it (WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION controls). Not covered: vertical text lines on a grid, lines of a ruby paragraph without ruby, lines a float conditions (the side-gap counterexample of WORD_SPECIFIED_TEXT_LINE_BOX) and turned containers keep the centred box; LibreOffice line boxes follow their own rule.',
 });
 
 export const WORD_SPECIFIED_TEXT_LINE_BOX = defineCompatibilityRule({

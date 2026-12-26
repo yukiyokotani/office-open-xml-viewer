@@ -36,7 +36,8 @@ import { wordEmptyMarkMinimumStartWidthPx } from './layout/compatibility.js';
 import { compatOf } from './layout/compat-profile.js';
 import {
   WORD_ANCHOR_LINE_HEIGHT,
-  wordInlineObjectGridLineAdmission,
+  wordInlineObjectGridLineAdmitted,
+  wordVerticalInlineObjectPositionPt,
   WORD_PICTURE_BULLET_LINE_PARTICIPATION,
   WORD_SPACE_LINE_HEIGHT,
   WORD_TAB_ONLY_LINE_MARK_HEIGHT,
@@ -557,6 +558,14 @@ export function measureParagraph(
     kinsoku: context.kinsoku,
   });
   if (segments.length === 0) return measureMarkOnly(true);
+  if (uprightVerticalLine && context.lineSpacing?.rule !== 'exact'
+    && environment.layoutServices?.text.libreOfficeLineBoxes !== true) {
+    for (const segment of segments) {
+      if ('imagePath' in segment && !segment.anchor && segment.listLabel === undefined) {
+        segment.positionPt = wordVerticalInlineObjectPositionPt(segment.heightPt, segment.positionPt);
+      }
+    }
+  }
   // WORD_TAB_ONLY_LINE_MARK_HEIGHT was not measured on a line that a page or
   // column break ends: its tabs keep their em boxes, beside anchors too.
   const markEndsLastLine = paragraphMarkEndsLastLine(paragraph, context);
@@ -847,23 +856,21 @@ export function measureParagraph(
       // §17.6.5 / §17.3.1.32 govern grid participation and the exact override.
       // WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION reuses text grid allocation
       // and the existing centered baseline for pictures/charts/shapes.
-      if (context.lineGrid.active) {
-        const admission = wordInlineObjectGridLineAdmission(line, context.lineSpacing,
-          !verticalLine && environment.verticalPageFrame !== true && !environment.nonHorizontalContainerFlow);
-        // Only an object supplying the line's ascent owns this allocation.
-        // A small object beside taller text must retain that text's grid policy.
-        if (admission && line.ascent + line.descent >= line.intendedSingle
-          && (line.segments.some((segment) => 'imagePath' in segment && !segment.anchor
-            && segment.heightPt + (admission.countsRaise ? Math.max(0, segment.positionPt ?? 0) : 0) >= line.ascent)
-            // A picture-bullet marker on the first line is that inline object
-            // (WORD_PICTURE_BULLET_LINE_PARTICIPATION).
-            || (firstPhysicalLine && !admission.minimum && pictureMarkerHeightPt! >= line.ascent))) {
-          advancePt = admission.minimum
-            ? Math.max(advancePt, snapParagraphLineToGrid(line.ascent + line.descent, grid))
-            : snapParagraphLineToGrid(advancePt, grid);
-        }
+      let objectGridCellsPt: number | undefined;
+      // Only an object supplying the line's ascent owns this allocation.
+      // A small object beside taller text must retain that text's grid policy.
+      if (context.lineGrid.active && wordInlineObjectGridLineAdmitted(context.lineSpacing)
+        && line.ascent + line.descent >= line.intendedSingle
+        && (line.segments.some((segment) => 'imagePath' in segment && !segment.anchor
+          && segment.heightPt + Math.max(0, segment.positionPt ?? 0) >= line.ascent)
+          // A picture-bullet marker on the first line is that inline object
+          // (WORD_PICTURE_BULLET_LINE_PARTICIPATION).
+          || (firstPhysicalLine && pictureMarkerHeightPt! >= line.ascent))) {
+        objectGridCellsPt = snapParagraphLineToGrid(line.ascent + line.descent, grid);
+        advancePt = Math.max(objectGridCellsPt, context.lineSpacing?.rule === 'atLeast'
+          ? advancePt : snapParagraphLineToGrid(advancePt, grid));
       }
-      allocations.push({ layout: line, advancePt });
+      allocations.push({ layout: objectGridCellsPt === undefined ? line : { ...line, objectGridCellsPt }, advancePt });
     }
     return allocations;
   };

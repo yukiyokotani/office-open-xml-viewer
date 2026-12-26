@@ -5489,9 +5489,10 @@ function planMeasuredLines(
     void WORD_AT_LEAST_LINE_LEADING_BEFORE;
     const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast'
       && measuredLine.advancePt <= context.lineSpacing.value
-      && !verticalPageFrame && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
+      && (!verticalPageFrame || raw.objectGridCellsPt !== undefined)
+      && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
       && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
-      ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, lineBoxHeight(
+      ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, raw.objectGridCellsPt ?? 0, lineBoxHeight(
         null, raw.ascent, raw.descent, 1,
         context.lineGrid.active ? { type: 'lines', linePitchPt: context.lineGrid.pitchPt } : undefined,
         raw.hasRuby === true, raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined, undefined, 0, raw.latinGridCountSingle,
@@ -5509,7 +5510,8 @@ function planMeasuredLines(
       ? measuredLine.topYPt + specified.baselineOffsetPt
       : atLeastRubyLine || atLeastVerticalLine
           ? measuredLine.topYPt + measuredLine.advancePt - (raw.visibleDescent ?? raw.descent)
-          : plannedBaselinePt(measuredLine, context, libreOfficeLines) + atLeastLeadingShiftPt;
+          : plannedBaselinePt(measuredLine, context, libreOfficeLines)
+            + (blockReflectedLines ? -atLeastLeadingShiftPt : atLeastLeadingShiftPt);
     // WORD_VERTICAL_LINE_CENTRED_BOX: the space an automatic multiple adds
     // after the line and an atLeast minimum adds before it follow the strip
     // order. A tbLrV line is reflected across its band at paint, so its extra
