@@ -190,7 +190,7 @@ function strokeChartAreaOutline(
     ? Math.max(0.5, chart.chartBorderWidthEmu / EMU_PER_PT) * ptToPx
     : 1;
   ctx.setLineDash(dashPatternForLine(
-    chart.chartBorderCustomDash, chart.chartBorderDash, totalLineWidth,
+    chart.chartBorderCustomDash, chart.chartBorderDash, totalLineWidth, chart.chartBorderCap,
   ));
   ctx.lineCap = chart.chartBorderCap === 'rnd'
     ? 'round' : chart.chartBorderCap === 'sq' ? 'square' : 'butt';

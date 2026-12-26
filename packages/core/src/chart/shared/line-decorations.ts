@@ -76,7 +76,7 @@ export function drawUpDownBars(
         target.lineWidth = lineWidthEmu != null
           ? axisLineWidthPx(lineWidthEmu, ptToPx)
           : Math.max(1, 0.75 * ptToPx);
-        target.setLineDash(dashPatternForPreset(paint.lineDash ?? undefined, target.lineWidth));
+        target.setLineDash(dashPatternForPreset(paint.lineDash ?? undefined, target.lineWidth, paint.lineCap));
         target.lineCap = paint.lineCap === 'rnd'
           ? 'round' : paint.lineCap === 'sq' ? 'square' : 'butt';
         target.lineJoin = paint.lineJoin === 'round' || paint.lineJoin === 'bevel'

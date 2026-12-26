@@ -959,6 +959,7 @@ export function renderSurfaceChart(
           effective.lineCustomDash,
           effective.lineDash,
           width,
+          effective.lineCap,
         ));
         ctx.lineCap = effective.lineCap === 'rnd'
           ? 'round' : effective.lineCap === 'sq' ? 'square' : 'butt';
@@ -1228,13 +1229,14 @@ export function renderSurfaceChart(
       ctx.lineWidth = widthEmu != null
         ? axisLineWidthPx(widthEmu, ptToPx)
         : 1;
+      const cap = directGeometry?.lineCap ?? linkedGeometry?.lineCap ?? numericGeometry?.lineCap;
       ctx.setLineDash(drawingmlLineDashArray(
         directGeometry?.lineCustomDash ?? linkedGeometry?.lineCustomDash
           ?? numericGeometry?.lineCustomDash,
         directGeometry?.lineDash ?? linkedGeometry?.lineDash ?? numericGeometry?.lineDash,
         ctx.lineWidth,
+        cap,
       ));
-      const cap = directGeometry?.lineCap ?? linkedGeometry?.lineCap ?? numericGeometry?.lineCap;
       const join = directGeometry?.lineJoin ?? linkedGeometry?.lineJoin ?? numericGeometry?.lineJoin;
       ctx.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt';
       ctx.lineJoin = join === 'round' || join === 'bevel' ? join : 'miter';
@@ -1271,6 +1273,7 @@ export function renderSurfaceChart(
         style.lineCustomDash,
         style.lineDash,
         ctx.lineWidth,
+        style.lineCap,
       ));
       const cap = style.lineCap;
       const join = style.lineJoin;

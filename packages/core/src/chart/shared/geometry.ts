@@ -80,9 +80,11 @@ export function appendCurve(
 }
 
 
-export function dashPatternForPreset(preset: string | undefined, lineWidth = 1): number[] {
+export function dashPatternForPreset(
+  preset: string | undefined, lineWidth = 1, cap?: string | null,
+): number[] {
   const scale = Number.isFinite(lineWidth) && lineWidth > 0 ? lineWidth : 1;
-  return pptxPresetDashArray(preset ?? 'solid', scale);
+  return pptxPresetDashArray(preset ?? 'solid', scale, cap);
 }
 
 
@@ -90,7 +92,8 @@ export function dashPatternForLine(
   customDash: ChartModel['chartBorderCustomDash'],
   preset: string | null | undefined,
   lineWidth = 1,
+  cap?: string | null,
 ): number[] {
   const scale = Number.isFinite(lineWidth) && lineWidth > 0 ? lineWidth : 1;
-  return drawingmlLineDashArray(customDash, preset, scale);
+  return drawingmlLineDashArray(customDash, preset, scale, cap);
 }

@@ -74,6 +74,17 @@ describe('buildProjectedStrokePrimitives', () => {
     expect(primitives.filter(item => item.kind === 'cap')).toHaveLength(4);
   });
 
+  it('paints a round dash of no length as a dot of its caps', () => {
+    const caps = (buildProjectedStrokePrimitives(
+      [point(0, 0), point(20, 0)],
+      { width: 2, dash: [0, 4], lineCap: 'round' },
+    ) ?? []).filter(item => item.kind === 'cap');
+    const centres = caps.map(item => Math.round(
+      (Math.max(...item.points.map(p => p.x)) + Math.min(...item.points.map(p => p.x))) / 2,
+    ));
+    expect([...new Set(centres)]).toEqual([0, 4, 8, 12, 16]);
+  });
+
   it('keeps clip boundaries butt without removing authored dash caps', () => {
     const primitives = buildProjectedStrokePrimitives(
       [point(0, 0), point(12, 0)],
