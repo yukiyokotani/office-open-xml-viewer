@@ -449,7 +449,9 @@ export function footnoteReferenceLineExtents(
             ids,
             aboveRowPt,
             abovePt: lineTopPt + bottomPt,
-            belowPt: (index === layout.lines.length - 1 ? dyPt + layout.advancePt : lineTopPt + line.advancePt) + bottomPt,
+            // `offsetPt` is below the space before the paragraph.
+            belowPt: (index === layout.lines.length - 1 ? dyPt + layout.advancePt - layout.spacing.beforePt
+              : lineTopPt + line.advancePt) + bottomPt,
           }));
         });
       }

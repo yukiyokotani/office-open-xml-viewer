@@ -95,6 +95,11 @@ const CASES: ReadonlyArray<readonly [string, 14 | 15, 'small' | 'a4', readonly s
     '10 = continuous 2',
     '= continuous 1',
   ]],
+  ['a row with notes and space before its line below other rows with notes', 14, 'a4', [
+    '2 b240',
+    'T4513 11 | 5@1:1@2:171 / 6 | 9 ; 37@6:12@17:171 / 9 b360 ; 1@1:67 b360 | 4 / 10 | 5@4:106 b360 ; 10 / 7@1:139 | 3',
+    '= nextPage 1',
+  ]],
   ['the note of a header row that repeats on later pages', 14, 'small', [
     `T3100 H 4@4:30 | 5${' / 8 | 40'.repeat(16)}`,
     '= continuous 1',

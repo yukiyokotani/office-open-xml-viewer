@@ -6280,6 +6280,11 @@ function* paginateBodyPassSteps(
             ({ acquired, notes } = atPageStartWithNotes(acquired));
           } else if (notes.reservePt === Number.MAX_VALUE) {
             notes = deferredFootnotes(notes.ids);
+          } else {
+            // An empty page takes the part that leaves the notes their room.
+            acquired = Object.freeze({
+              ...acquired, blockExtentPt: 0, nextCursor: cursor ?? null, requiresFreshFlowRegion: true,
+            });
           }
         }
         if (acquired.requiresFreshFlowRegion && pageStoryTableIds && fittedToStoryTables
