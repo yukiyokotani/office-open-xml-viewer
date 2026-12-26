@@ -6302,7 +6302,7 @@ function* paginateBodyPassSteps(
           }
           const rebasesFloatingTableOnFreshFrame = !state.flow.pageHasContent
             && acquired.nextCursor?.floatingContinuationFrame === 'fresh-text'
-            && cursor?.floatingContinuationFrame === undefined;
+            && cursor?.floatingContinuationFrame !== 'fresh-text';
           // A floating continuation frame or an owner-segment entry is state
           // the next region's request must carry; plain tables keep theirs.
           if (acquired.nextCursor?.floatingContinuationFrame !== undefined

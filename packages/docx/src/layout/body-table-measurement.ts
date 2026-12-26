@@ -2749,6 +2749,12 @@ function measurePositionedTable(
         ),
       })
     : sessionState.floatRegistry;
+  // WORD_FLOATING_TABLE_MOVES_WITH_OFFSET. A table that finds no room there
+  // either starts at the text top, so that every page takes something.
+  const movedFrame = positioning.vertAnchor === 'text' && request.pageHasContent === true
+    && cursor.rowIndex === 0 && cursor.rowFragmentIndex === 0
+    && (request.cursor?.kind !== 'table' || request.cursor.floatingContinuationFrame === undefined)
+    ? 'authored' as const : 'fresh-text' as const;
   const absoluteAnchorMustSplit =
     (positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin') &&
     retained.layout.advancePt > request.freshPageBlockExtentPt;
@@ -2825,7 +2831,7 @@ function measurePositionedTable(
       nextCursor: Object.freeze({
         kind: 'table' as const,
         cursor,
-        floatingContinuationFrame: 'fresh-text' as const,
+        floatingContinuationFrame: movedFrame,
       }),
       requiresFreshFlowRegion: true,
     });
@@ -2852,7 +2858,7 @@ function measurePositionedTable(
       nextCursor: Object.freeze({
         kind: 'table' as const,
         cursor,
-        floatingContinuationFrame: 'fresh-text' as const,
+        floatingContinuationFrame: movedFrame,
       }),
       requiresFreshFlowRegion: true,
     });
