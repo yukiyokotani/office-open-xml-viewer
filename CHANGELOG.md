@@ -14,11 +14,13 @@ the time of 400 equations at 8eae2727a, before #3067 and #3072.
 The sizes under "Download size" must be checked again at the final commit.
 Entries written before the merge, from the PR texts: #3059, #3061, #3068,
 #3073, #3075, #3080 to #3082, #3085, #3091, #3093, #3095, #3098, #3100, #3102,
-#3104, #3106, #3108 to #3112, #3114 and #3116. #3080 and #3102 were still being
-corrected when their entries were written.
-Each of the PRs with entries has bullets of its own, with no other number in
-them. If one drops out, delete the bullets with its number, and its paragraph
-in the announcement. #3068 is also described in
+#3104, #3106, #3108 to #3112, #3114, #3116, #3120 to #3123, #3125, #3130, #3131,
+#3133, #3139 and #3144. #3127 has no entry: no release had its defect. #3139
+has one for footnotes only, for the same reason.
+If one of them drops out, delete the bullets with its number, and its paragraph
+in the announcement. Three bullets hold two of these PRs: #3073 and #3133,
+#3080 and #3131, #3108 and #3130; delete only the sentences of one there.
+#3068 is also described in
 docs/legacy-office-conversion.md (footnotes that restart on each page) and in
 the DOC row of site/src/pages/legacy-office.astro; without it, a restart per
 page counts on across pages.
@@ -372,6 +374,9 @@ change; read the next section before upgrading.
   and the chart renderer, which loads on demand, from 121 to 146 KiB. The Excel
   and PowerPoint parsers are about 5% smaller, and the Word parser has the same
   size (#2987, #2988, #2991). The bundle-size page of the site has all numbers.
+- **Word, PowerPoint and ODP parsers:** with gzip, the WASM of the Word parser
+  is about 23 KB smaller, that of the PowerPoint parser 25 KB and that of the
+  ODP reader 24 KB. Files are parsed about 2.5% faster on average (#3121).
 
 ### Fixed: Word
 
@@ -514,7 +519,8 @@ change; read the next section before upgrading.
   section shows keeps its line before a continuous section. In compatibility
   mode 15, so does an empty paragraph that ends a section below a table. The
   text after it used to stand one line too high, so a document can have one
-  page more (#3102).
+  page more. Where the page has no room left, the paragraph still ends that
+  page and the next section starts on the next one (#3102).
 - **Tables across pages:** rows, header rows, merged cells and nested tables
   are split, moved, kept whole or cut according to the compatibility mode, and
   no longer fail to lay out (#2500, #2504, #2605, #2608, #2614, #2615, #2640,
@@ -524,6 +530,13 @@ change; read the next section before upgrading.
   15, a single line of a paragraph can stand alone where a table row is
   divided, except in header rows (#3020). A repeated header row that does not
   fit at the end of a page starts whole on the next page (#3026).
+- **Minimum height of divided table rows:** each part of a row that is divided
+  between pages has at least the minimum height that the file states. The parts
+  after the first used to be as high as their content, so what follows the
+  table stood too high. Rows with footnotes are laid out as before (#3125).
+- **Tables in balanced columns:** before a continuous section, the rows of a
+  table are divided over the columns as in Word in more cases. The first
+  columns used to hold too few rows and the last one too many (#3144).
 - **Tall rows of floating tables:** a row of a floating table that is taller
   than a page continues on the next pages. Its lines used to be printed twice
   or lost. A row that Word keeps whole moves to the next page and, as in Word,
@@ -599,14 +612,20 @@ change; read the next section before upgrading.
 - **Footnotes in table rows:** when the footnote of a table row does not fit on
   the page, the line with the reference and the start of the note stay there,
   and what stands below that line continues on the next page, as in Word. The
-  whole row used to move. Rows that may not be divided and rows of an exact
-  height stay whole, and pages with several columns are laid out as before
+  whole row used to move. Before compatibility mode 15, the line also stays
+  where only its note has no room; the note then starts on the next page. Rows
+  that may not be divided and rows of an exact height stay whole. In
+  compatibility mode 15, pages with several columns are laid out as before
   (#3059).
-- **Footnotes beside positioned tables:** documents that combine footnotes with
-  positioned tables, several columns or rows taller than a page no longer fail
-  to open, and such a row is no longer printed twice. On pages with several
-  columns, text keeps clear of a table positioned from the page or the margins
-  in another column, so page counts can change (#3061).
+- **Footnotes beside positioned tables:** many documents that combine footnotes
+  with positioned tables, several columns or rows taller than a page used to
+  fail to open and now open. A row taller than a page is no longer printed
+  twice. On pages with several columns, text keeps clear of a table positioned
+  from the page or the margins in another column, so page counts can change
+  (#3061).
+- **Upright text in tables of footnotes:** upright text in a row that continues
+  in the footnotes of the next page is laid out for the part of the row on each
+  page. It used to be cut off at the edge of the cell (#3139).
 - **Vertical sections:** upright tables no longer push the following text away,
   and footnotes and endnotes are placed around them (#2361, #2409, #2465,
   #2510, #2515). List labels are drawn like the text of their line: East Asian
@@ -628,9 +647,11 @@ change; read the next section before upgrading.
   starts where it would without the drop cap. The lowering used to push the
   paragraph and everything after it down, so page breaks after such a drop cap
   can move (#3090).
-- **Drop caps in the margin:** a drop cap in the margin stands beside the text.
-  In files saved by Word, which place it relative to the page, it used to be
-  drawn off the page (#3108).
+- **Drop caps in the margin and at page ends:** a drop cap in the margin stands
+  beside the text. In files saved by Word, which place it relative to the page,
+  it used to be drawn off the page (#3108). In compatibility mode 15, a drop
+  cap moves to the next column or page together with its paragraph and no
+  longer stays behind alone (#3130).
 - **Right-to-left text:** the digits and symbols of `w:rtl` runs are ordered as
   in Word (#2866), a space at the end of a line stands where Word puts it
   (#2939), and `w:rtl` and `w:cs` runs take their size from `w:szCs` (#2860).
@@ -775,6 +796,15 @@ change; read the next section before upgrading.
   arrow that PowerPoint writes for `-->`, counts for the height of its line
   with the size of that font. In a box that grows with its text, such a
   character used to move all lines up (#3095).
+- **PowerPoint text boxes without height:** text at the bottom of a box of
+  height 0 stands where PowerPoint puts it. It used to stand up to about 16 pt
+  too high, depending on the insets (#3120).
+- **PowerPoint table fills:** the fills of neighbouring table cells meet
+  without a gap. What lies behind the table used to show through as thin lines
+  between the columns (#3122).
+- **PowerPoint double and triple connectors:** the slide shows between the
+  lines of such a connector. The connector used to erase what lies under it
+  (#3068).
 - **PowerPoint placeholders:** a property that the layout placeholder of a slide
   placeholder does not state, such as the vertical anchor, bold or the
   alignment, comes from the master. It used to come from the first layout
@@ -782,9 +812,11 @@ change; read the next section before upgrading.
   of at the top (#3075).
 - **PowerPoint slide backgrounds:** a background picture in SVG is drawn sharp
   also when the file states a small size for it (#3073).
-- **SmartArt text:** a line of SmartArt text has the natural height of its font,
-  as in PowerPoint, and no longer 1.2 times the font size. Text of several
-  lines used to drift upward (#3080).
+- **SmartArt text:** a line of SmartArt text has the natural height of its
+  font, as in PowerPoint, and no longer 1.2 times the font size. Text of
+  several lines used to drift upward (#3080). Where neither the font nor a
+  substitute that a font source declares for it is available, lines keep 1.2
+  times the size (#3131).
 - **PowerPoint fills, pictures and links:** tiled picture fills repeat instead
   of being stretched. Gradients of two opaque colours blend as in PowerPoint,
   and strongly saturated theme colours, such as those of the Office 2007 theme,
@@ -1089,6 +1121,11 @@ change; read the next section before upgrading.
   in the text area of the shape. In ODS files, ellipses and arcs from Excel are
   drawn. In charts of ODP and ODS files, horizontal bars on two value axes have
   a scale for each, and a line over columns has its own category axis (#3106).
+- **OpenDocument groups, mirrored shapes and holes:** in ODT files, a group
+  that stands in the line like a character is one object, and the lighter and
+  darker shades of a shape are drawn. Mirrored shapes that are turned have the
+  direction of LibreOffice, and arcs of some shapes run the right way round. In
+  ODT and ODS files, an outline inside another one is a hole (#3123).
 - **ODS cells:** text runs over the empty cells beside it unless the style of
   the cell asks for wrapping. LibreOffice writes wrapping into the default cell
   style of every file and does not apply it. Fills, borders and alignments of
@@ -1110,8 +1147,9 @@ change; read the next section before upgrading.
 - **ODT table rows that keep together:** a row that may not break but is longer
   than a page is cut between its lines, as in LibreOffice. Its last lines used
   to be lost (#3101).
-- **ODP hatch fills in Node:** a slide with a hatch fill renders in Node; it
-  used to fail with an image dimension error (#3073).
+- **ODP hatch fills:** the lines of a hatch are thin, as in LibreOffice; dense
+  hatches used to look much too dark (#3133). In Node, a slide with a hatch
+  fill renders; it used to fail with an image dimension error (#3073).
 - **ODP and ODS:** objects that are hidden, or visible on the printer only, are
   left out. Table rows on slides are as high as their content and fill the
   frame of the table. Straight lines stored as paths keep their length.
