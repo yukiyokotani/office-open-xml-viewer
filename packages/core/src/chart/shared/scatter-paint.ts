@@ -149,11 +149,10 @@ export function makeScatterSeriesLayer(
 
 
 /** Diameter of the largest bubble in a chart of `w` by `h`, title and legend
- * bands left out. ECMA-376 §21.2.2.21 defines bubbleScale as 0..300 % of a default
- * size and leaves that size to the application. In PDFs of Excel (23 charts,
- * scales 50 to 200), Word and PowerPoint the bubble is 30 % of the room that it
- * leaves on the shorter side, times the scale, with 5.2 pt kept free at each
- * edge. Axis labels, axis titles and a manual plot layout do not count. */
+ * bands left out. ECMA-376 §21.2.2.21 leaves the default size of bubbleScale to
+ * the application. In Office the bubble is 30 % of the room that it leaves on
+ * the shorter side, times the scale, with 5.2 pt free at each edge. Axis labels,
+ * axis titles and a manual plot layout do not count. */
 export function largestBubblePx(
   bubbleScale: number | null | undefined, w: number, h: number, ptToPx: number,
 ): number {
@@ -161,8 +160,8 @@ export function largestBubblePx(
   return Math.max(0, Math.min(w, h) - 2 * 5.2 * ptToPx) * share / (1 + share);
 }
 
-/** Whether the model leaves the bubble size to the application that has no scale
- * for it: LibreOffice takes a quarter of the shorter side of the plot. */
+/** A chart without plot groups or scale takes a quarter of the shorter side of
+ * its plot for the largest bubble. */
 export function bubbleSizeFollowsPlot(chart: ChartModel): boolean {
   return chart.plotGroups == null && chart.bubbleScale == null;
 }

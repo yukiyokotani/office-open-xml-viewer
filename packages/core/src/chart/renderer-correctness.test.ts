@@ -14997,7 +14997,7 @@ describe('CH9 — bubble scale and numeric-X trendlines', () => {
     expect(diameter({ title: 'Title', titleFontSizeHpt: 1800 })).toBeLessThan(plain - 5);
     expect(diameter({ showLegend: true, legendPos: 'b' })).toBeLessThan(plain - 3);
     expect(diameter({ showLegend: true, legendPos: 'r' })).toBe(plain);
-    // Without groups and scale: a quarter of the plot, as in LibreOffice.
+    // Without groups and scale: a quarter of the plot.
     const plotAreaManualLayout = { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
     expect(diameter({ plotAreaManualLayout })).toBe(plain);
     expect(diameter({ plotAreaManualLayout, bubbleScale: null })).toBeCloseTo(130 / 4, 5);
