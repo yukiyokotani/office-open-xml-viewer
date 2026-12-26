@@ -103,10 +103,10 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
   }
   const pixel = (data: Uint8Array, x: number, y: number) => [...data.subarray((y * 400 + x) * 4, (y * 400 + x) * 4 + 3)];
 
-  it('includes the complete mitered outline in the inner-shadow coverage', async () => {
+  it('paints the outline over the inner shadow of the fill', async () => {
     const shape: ShapeElement = {
       ...orthographicBeveledShape(), geometry: 'triangle', scene3d: undefined, sp3d: undefined,
-      stroke: { color: '4472C4', width: 20 * 9525,
+      stroke: { color: 'FF0000', width: 20 * 9525,
         lineJoin: 'miter', lineCap: 'square' },
     };
     const plain = await render(shape);
@@ -115,14 +115,17 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
     });
     let opaqueStrokePixels = 0;
     for (let p = 0; p < plain.length; p += 4) {
-      if (plain[p] !== 68 || plain[p + 1] !== 114 || plain[p + 2] !== 196) continue;
+      if (plain[p] !== 255 || plain[p + 1] !== 0 || plain[p + 2] !== 0) continue;
       opaqueStrokePixels++;
-      // The offset is disjoint: every opaque outline pixel, including the
-      // miter outside nominal geometry, receives 50% black.
-      for (const [channel, expected] of [34, 57, 98].entries())
-        expect(Math.abs(shadowed[p + channel] - expected)).toBeLessThanOrEqual(1);
+      for (let channel = 0; channel < 3; channel++)
+        expect(shadowed[p + channel]).toBe(plain[p + channel]);
     }
     expect(opaqueStrokePixels).toBeGreaterThan(100);
+    // The offset is disjoint: the fill receives 50% black.
+    const fill = pixel(plain, 144, 144), shaded = pixel(shadowed, 144, 144);
+    expect(fill).toEqual([68, 114, 196]);
+    for (let channel = 0; channel < 3; channel++)
+      expect(Math.abs(shaded[channel] - fill[channel] / 2)).toBeLessThanOrEqual(1);
   });
 
   for (const projected of [false, true]) {
