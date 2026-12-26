@@ -62,8 +62,12 @@ function schemeNumber(n: number, scheme: string): string | undefined {
       return '\u05ea'.repeat(Math.floor(rest / 22)) + HEBREW_ALPHABET[rest % 22];
     }
     // PowerPoint repeats the last letter once more from its second round on (82,
-    // 123, …); no other scheme does, and this one keeps to the common rule.
-    case 'thaiAlpha': return repeatAlphabet(wrap(n, 780), THAI_LETTERS);
+    // 123, …); no other scheme does.
+    case 'thaiAlpha': {
+      const value = wrap(n, 780);
+      const last = value > THAI_LETTERS.length && value % THAI_LETTERS.length === 0;
+      return repeatAlphabet(last ? value + THAI_LETTERS.length : value, THAI_LETTERS);
+    }
     case 'thaiNum': return toPositionalDigits(n, DIGITS_THAI);
     case 'hindiAlpha': return repeatAlphabet(wrap(n, 780), HINDI_VOWELS);
     case 'hindiAlpha1': return repeatAlphabet(wrap(n, 780), HINDI_CONSONANTS);

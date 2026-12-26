@@ -66,6 +66,7 @@ describe('formatAutoNum', () => {
     const labels = (scheme: string, ...values: number[]) => values.map((value) => formatAutoNum(value, scheme));
     expect(labels('alphaUcPeriod', 780, 781)).toEqual([`${'Z'.repeat(30)}.`, 'A.']);
     expect(labels('thaiAlphaPeriod', 780, 781)).toEqual([`${'ก'.repeat(20)}.`, 'ก.']);
+    expect(labels('thaiAlphaPeriod', 41, 81, 82, 83, 123, 779)).toEqual(['ฮ.', 'ออ.', 'ฮฮฮ.', 'กกก.', 'ฮฮฮฮ.', `${'ฮ'.repeat(20)}.`]);
     expect(labels('hindiAlphaPeriod', 780, 781)).toEqual([`${'ऐ'.repeat(49)}.`, 'अ.']);
     expect(labels('hindiAlpha1Period', 28, 29, 30, 31, 34, 35, 781)).toEqual(['ल.', 'ळ.', 'व.', 'श.', 'ह.', 'कक.', 'क.']);
     expect(labels('arabic1Minus', 392, 393)).toEqual([`${'\u064a'.repeat(14)}-`, '\u0623-']);
