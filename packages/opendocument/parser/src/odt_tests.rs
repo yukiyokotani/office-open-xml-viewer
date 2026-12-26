@@ -903,7 +903,150 @@ fn splits_script_classes_into_their_own_faces() {
             ("שלום", Some("Liberation Serif"), 12.0),
         ]
     );
-    assert_eq!(runs[2].rtl, Some(true));
+    assert_eq!((runs[2].cs, runs[2].rtl), (Some(true), None));
+}
+
+/// Marks and digits beside right-to-left text take the complex font in
+/// LibreOffice, wherever its UAX #9 order puts them: the run keeps its own
+/// class's font, has the complex font in its complex-script slot and names no
+/// direction (the renderer orders the paragraph whole). A paragraph from left
+/// to right without such text stays as it was.
+#[test]
+fn carries_the_complex_font_beside_right_to_left_text() {
+    let automatic = r##"<style:style style:name="L" style:family="paragraph"><style:text-properties fo:font-size="12pt" style:font-size-complex="16pt" style:font-weight-complex="bold" style:font-name="Western" style:font-name-complex="Eastern"/></style:style><style:style style:name="R" style:family="paragraph" style:parent-style-name="L"><style:paragraph-properties style:writing-mode="rl-tb"/><style:text-properties fo:font-size="12pt" style:font-size-complex="16pt" style:font-weight-complex="bold" style:font-name="Western" style:font-name-complex="Eastern"/></style:style>"##;
+    let body = r##"<text:p text:style-name="R">14 — שלום, (AB)<text:page-number>1</text:page-number></text:p><text:p text:style-name="L">Say שלום, go.</text:p><text:p text:style-name="R">12, 34.</text:p><text:p text:style-name="L">12, 34.</text:p><text:p text:style-name="L">שלום <text:page-number>5</text:page-number></text:p>"##;
+    let document = read_fixture(Fixture {
+        automatic,
+        body,
+        ..Fixture::default()
+    });
+    let slots: Vec<Vec<(String, f64, f64, bool)>> = paragraphs(&document.body)
+        .iter()
+        .map(|paragraph| {
+            assert!(text_runs(paragraph).iter().all(|run| run.rtl.is_none()));
+            paragraph
+                .runs
+                .iter()
+                .map(|run| match run {
+                    DocRun::Text(run) => (
+                        run.text.clone(),
+                        run.font_size,
+                        run.font_size_cs.unwrap(),
+                        run.bold_cs.unwrap(),
+                    ),
+                    DocRun::Field(run) => (
+                        run.fallback_text.clone(),
+                        run.font_size,
+                        run.font_size_cs.unwrap(),
+                        run.bold_cs.unwrap(),
+                    ),
+                    _ => panic!("text and fields only"),
+                })
+                .collect()
+        })
+        .collect();
+    let run = |text: &str, size, complex, bold| (text.to_string(), size, complex, bold);
+    assert_eq!(
+        slots,
+        [
+            vec![
+                run("14 — ", 12.0, 16.0, true),
+                run("שלום", 16.0, 16.0, true),
+                run(", (AB)", 12.0, 16.0, true),
+                run("1", 12.0, 16.0, true),
+            ],
+            vec![
+                run("Say ", 12.0, 16.0, true),
+                run("שלום", 16.0, 16.0, true),
+                run(", go.", 12.0, 16.0, true),
+            ],
+            vec![run("12, 34.", 12.0, 16.0, true)],
+            vec![run("12, 34.", 12.0, 12.0, false)],
+            // A page number has both fonts too, whatever stands before it.
+            vec![run("שלום ", 16.0, 16.0, true), run("5", 12.0, 16.0, true),],
+        ]
+    );
+}
+
+/// So do a list label and the number of a note in right-to-left text.
+#[test]
+fn a_label_in_right_to_left_text_carries_the_complex_font() {
+    let automatic = r##"<style:style style:name="R" style:family="paragraph"><style:paragraph-properties style:writing-mode="rl-tb"/><style:text-properties fo:font-size="12pt" style:font-size-complex="16pt"/></style:style><text:list-style style:name="N"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>"##;
+    let body = r##"<text:list text:style-name="N"><text:list-item><text:p text:style-name="R">א<text:note text:id="n" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p text:style-name="R">ב</text:p></text:note-body></text:note></text:p></text:list-item></text:list>"##;
+    let document = read_fixture(Fixture {
+        automatic,
+        body,
+        ..Fixture::default()
+    });
+    let label = text_runs(paragraphs(&document.body)[0])[0];
+    assert!(label.list_label.is_some());
+    assert_eq!((label.font_size, label.font_size_cs), (12.0, Some(16.0)));
+    let number = text_runs(paragraphs(&document.footnotes[0].content)[0])[0];
+    assert!(number.note_ref.is_some());
+    assert_eq!(number.font_size_cs, Some(16.0));
+}
+
+/// LibreOffice orders a text field as one neutral character: in a paragraph
+/// with right-to-left text its value is a marked run of its own, elsewhere it
+/// joins the text around it.
+#[test]
+fn marks_the_value_of_a_field_in_right_to_left_text() {
+    let automatic = r##"<style:style style:name="R" style:family="paragraph"><style:paragraph-properties style:writing-mode="rl-tb"/></style:style>"##;
+    let text = r##"MOJ <text:date>2026</text:date><text:meta> x</text:meta>"##;
+    let body = format!(
+        r##"<text:p text:style-name="R">{text}</text:p><text:p>{text}</text:p><text:p>א <text:date>2026</text:date></text:p>"##
+    );
+    let document = read_fixture(Fixture {
+        automatic,
+        body: &body,
+        ..Fixture::default()
+    });
+    let values: Vec<Vec<(&str, bool)>> = paragraphs(&document.body)
+        .iter()
+        .map(|paragraph| {
+            text_runs(paragraph)
+                .iter()
+                .map(|run| (run.text.as_str(), run.field_value))
+                .collect()
+        })
+        .collect();
+    assert_eq!(values[0], [("MOJ ", false), ("2026", true), (" x", false)]);
+    assert_eq!(values[1], [("MOJ 2026 x", false)]);
+    assert_eq!(values[2].last(), Some(&("2026", true)));
+}
+
+/// A list paragraph that shows nothing and whose mark is hidden has no label;
+/// the list counts it (LibreOffice).
+#[test]
+fn a_hidden_empty_list_paragraph_has_no_label() {
+    let automatic = r##"<style:style style:name="H" style:family="text"><style:text-properties text:display="none"/></style:style><text:list-style style:name="N"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>"##;
+    let item = |attributes: &str, text: &str| {
+        format!("<text:list-item><text:p{attributes}>{text}</text:p></text:list-item>")
+    };
+    let hidden = r##" loext:marker-style-name="H""##;
+    let body = format!(
+        r##"<text:list text:style-name="N">{}{}{}{}{}</text:list>"##,
+        item(hidden, ""),
+        item(hidden, r##"<text:bookmark text:name="b"/>"##),
+        item(hidden, "a"),
+        item("", ""),
+        item("", "b")
+    );
+    let document = read_fixture(Fixture {
+        automatic,
+        body: &body,
+        ..Fixture::default()
+    });
+    let labels: Vec<Option<&str>> = paragraphs(&document.body)
+        .iter()
+        .map(|paragraph| {
+            text_runs(paragraph)
+                .first()
+                .filter(|run| run.list_label.is_some())
+                .map(|run| run.text.as_str())
+        })
+        .collect();
+    assert_eq!(labels, [None, None, Some("3."), Some("4."), Some("5.")]);
 }
 
 #[test]
@@ -2766,4 +2909,191 @@ fn a_double_cell_border_keeps_its_total_width() {
     // 1.5pt single, 2.25pt double over 1.5pt single.
     assert_eq!(top(1), ("double", 1.0));
     assert_eq!(top(2), ("double", 0.75));
+}
+
+/// "before", then "anchor" with a 200pt wide frame that may break between
+/// pages: its attributes, its graphic properties and its content.
+fn read_breaking_frame(attributes: &str, graphic: &str, content: &str) -> Document {
+    let automatic = format!(
+        r##"<style:style style:name="T" style:family="table"><style:table-properties style:width="100pt" table:align="center"/></style:style><style:style style:name="B" style:family="paragraph"><style:paragraph-properties fo:break-before="page"/></style:style><style:style style:name="fr" style:family="graphic"><style:graphic-properties {graphic}/></style:style>"##
+    );
+    let body = format!(
+        r##"<text:p>before</text:p><text:p text:style-name="B"><draw:frame draw:style-name="fr" text:anchor-type="paragraph" svg:width="200pt" loext:may-break-between-pages="true" {attributes}><draw:text-box fo:min-height="0cm">{content}</draw:text-box></draw:frame>anchor</text:p>"##
+    );
+    read_fixture(Fixture {
+        automatic: &automatic,
+        body: &body,
+        ..Fixture::default()
+    })
+}
+
+const FRAME_TABLE: &str = r##"<table:table table:style-name="T"><table:table-column/><table:table-row><table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row></table:table>"##;
+
+fn floating_table(document: &Document) -> &DocTable {
+    document
+        .body
+        .iter()
+        .find_map(|element| match element {
+            BodyElement::Table(table) => Some(&**table),
+            _ => None,
+        })
+        .expect("a table")
+}
+
+#[test]
+fn a_breaking_frame_of_a_table_is_a_floating_table() {
+    let document = read_breaking_frame(
+        r##"svg:x="30pt" svg:y="40pt""##,
+        r##"fo:margin-left="1pt" fo:margin-right="2pt" fo:margin-top="3pt" fo:margin-bottom="4pt" fo:padding="0pt" fo:border="none" style:wrap="parallel" style:horizontal-pos="from-left" style:horizontal-rel="page-content" style:vertical-pos="from-top" style:vertical-rel="page" loext:allow-overlap="false""##,
+        FRAME_TABLE,
+    );
+    // The break of the anchor paragraph comes first, then the table.
+    let kinds: Vec<&str> = document
+        .body
+        .iter()
+        .map(|element| match element {
+            BodyElement::Paragraph(_) => "p",
+            BodyElement::Table(_) => "t",
+            BodyElement::PageBreak { .. } => "break",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds[..4], ["p", "break", "t", "p"]);
+    // As the property, which a page that starts there satisfies.
+    assert!(document.body.iter().any(|element| matches!(
+        element,
+        BodyElement::PageBreak {
+            page_break_before: Some(true),
+            ..
+        }
+    )));
+    assert_eq!(text_runs(paragraphs(&document.body)[1])[0].text, "anchor");
+    let table = floating_table(&document);
+    let place = table.tblp_pr.as_ref().expect("a position");
+    assert_eq!(
+        [
+            place.left_from_text,
+            place.right_from_text,
+            place.top_from_text,
+            place.bottom_from_text
+        ],
+        // Text wraps around the frame, 50pt wider than its table on each side.
+        [51.0, 52.0, 3.0, 4.0]
+    );
+    assert_eq!(place.horz_anchor, "margin");
+    assert_eq!(place.vert_anchor, "page");
+    // The table is centred in the frame, 50pt from its left edge.
+    assert_eq!((place.tblp_x, place.tblp_y), (80.0, 40.0));
+    assert_eq!(place.tblp_x_spec, None);
+    assert_eq!(table.overlap.as_deref(), Some("never"));
+    assert!(!table.table_layout.ordinary_flow);
+}
+
+#[test]
+fn a_breaking_frame_with_text_on_one_side_leaves_the_other_no_room() {
+    let document = read_breaking_frame(
+        r##"svg:y="0pt""##,
+        r##"style:wrap="left" style:horizontal-pos="center" style:horizontal-rel="page" style:vertical-pos="from-top" style:vertical-rel="paragraph""##,
+        FRAME_TABLE,
+    );
+    let place = floating_table(&document).tblp_pr.as_ref().unwrap();
+    assert_eq!(place.tblp_x_spec.as_deref(), Some("center"));
+    assert_eq!(place.horz_anchor, "page");
+    assert_eq!(place.vert_anchor, "text");
+    // The room the frame leaves beside its table.
+    assert_eq!(place.left_from_text, 50.0);
+    assert!(place.right_from_text > 500.0);
+}
+
+#[test]
+fn a_breaking_frame_of_other_content_is_a_floating_table_of_one_cell() {
+    let content = format!("<text:p>one</text:p>{FRAME_TABLE}<text:p>two</text:p>");
+    let document = read_breaking_frame(
+        r##"svg:x="0pt" svg:y="0pt""##,
+        r##"fo:padding="5pt" fo:border="2pt solid #ff0000" draw:fill="solid" draw:fill-color="#ffff99""##,
+        &content,
+    );
+    let table = floating_table(&document);
+    assert!(table.tblp_pr.is_some());
+    assert_eq!((table.rows.len(), table.rows[0].cells.len()), (1, 1));
+    let cell = &table.rows[0].cells[0];
+    let texts: Vec<bool> = cell
+        .content
+        .iter()
+        .map(|element| matches!(element, CellElement::Table(_)))
+        .collect();
+    assert_eq!(texts[..3], [false, true, false]);
+    assert_eq!(cell.margin_left, Some(5.0));
+    assert_eq!(cell.background.as_deref(), Some("ffff99"));
+    assert_eq!(cell.borders.top.as_ref().unwrap().width, 2.0);
+}
+
+/// The page is 595.3pt wide with margins of 56.7pt.
+#[test]
+fn a_breaking_frame_in_a_page_margin_is_placed_from_the_page() {
+    let place = |attributes: &str, graphic: &str| {
+        let document = read_breaking_frame(attributes, graphic, FRAME_TABLE);
+        let place = floating_table(&document).tblp_pr.clone().unwrap();
+        assert_eq!(place.horz_anchor, "page");
+        assert_eq!(place.tblp_x_spec, None);
+        // The table is 50pt from the left edge of its frame.
+        place.tblp_x - 50.0
+    };
+    let geometry = read_breaking_frame("", "", FRAME_TABLE).section;
+    let (width, right) = (geometry.page_width, geometry.margin_right);
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 0.01, "{a} {b}");
+    near(
+        place(
+            r##"svg:x="5pt""##,
+            r##"style:wrap="parallel" style:horizontal-pos="from-left" style:horizontal-rel="page-start-margin""##,
+        ),
+        5.0,
+    );
+    near(
+        place(
+            r##"svg:x="5pt""##,
+            r##"style:wrap="parallel" style:horizontal-pos="from-left" style:horizontal-rel="page-end-margin""##,
+        ),
+        width - right + 5.0,
+    );
+    near(
+        place(
+            "",
+            r##"style:wrap="parallel" style:horizontal-pos="right" style:horizontal-rel="page-end-margin""##,
+        ),
+        width - 200.0,
+    );
+}
+
+#[test]
+fn a_breaking_frame_that_text_runs_through_stays_a_shape() {
+    let document = read_breaking_frame("", r##"style:wrap="run-through""##, FRAME_TABLE);
+    assert!(paragraphs(&document.body)[1]
+        .runs
+        .iter()
+        .any(|run| matches!(run, DocRun::Shape(_))));
+}
+
+/// LibreOffice breaks no frame of a header, and moves one of a table cell
+/// whole with its row.
+#[test]
+fn a_breaking_frame_outside_the_body_text_stays_a_shape() {
+    let frame = format!(
+        r##"<text:p><draw:frame text:anchor-type="paragraph" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>{FRAME_TABLE}</draw:text-box></draw:frame>x</text:p>"##
+    );
+    let body = format!(
+        "<table:table><table:table-column/><table:table-row><table:table-cell>{frame}</table:table-cell></table:table-row></table:table>"
+    );
+    let document = read_fixture(Fixture {
+        body: &body,
+        ..Fixture::default()
+    });
+    let CellElement::Paragraph(paragraph) = &floating_table(&document).rows[0].cells[0].content[0]
+    else {
+        panic!("a paragraph")
+    };
+    assert!(paragraph
+        .runs
+        .iter()
+        .any(|run| matches!(run, DocRun::Shape(_))));
 }

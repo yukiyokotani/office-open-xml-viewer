@@ -392,7 +392,7 @@ export function slicedTextMetadata(
   end: number,
 ): Pick<LayoutTextSeg,
   'punctuationCompressions' | 'punctuationCompressionCapacities' | 'noBreakRanges' | 'explicitBreaks' | 'textShapeRequest' | 'fontRoute' | 'sourceTextOffset' | 'semanticSlotSpans' | 'semanticSlotRange' | 'script' | 'optionalHyphenBreaks'
-  | 'autoSpaceBeforePt' | 'autoSpaceLeadingPx' | 'nativeLevelUnit' | 'nativeVisiblePrefix'
+  | 'autoSpaceBeforePt' | 'autoSpaceLeadingPx' | 'nativeLevelUnit' | 'nativeVisiblePrefix' | 'bidiSpan'
 > {
   const slots = seg.semanticSlotSpans;
   const slotStart = (seg.semanticSlotRange?.start ?? 0) + start;
@@ -410,6 +410,7 @@ export function slicedTextMetadata(
       script: slots[semanticSlotStartIndex(slots, slotStart)]?.script ?? seg.script,
     } : {}),
     ...(seg.sourceTextOffset === undefined ? {} : { sourceTextOffset: seg.sourceTextOffset + start }),
+    ...(seg.bidiSpan && start > 0 ? { bidiSpan: { ...seg.bidiSpan, start: seg.bidiSpan.start + start } } : {}),
     // A segment holding several applied languages (language-parts.ts): the
     // slice's request and route are those of its first character. (Other
     // segments, all text without languages, slice as before languages.)
