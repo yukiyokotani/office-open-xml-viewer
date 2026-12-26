@@ -2888,6 +2888,7 @@ function measurePositionedTable(
   if (
     (positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin') &&
     !isFloatingContinuation &&
+    !absoluteAnchorMustSplit &&
     !cutsPageAnchored &&
     request.pageHasContent === true &&
     (box.yPt + box.heightPt > textArea.yPt + textArea.heightPt + FLOAT_OVERLAP_EPS ||
