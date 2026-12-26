@@ -9214,11 +9214,46 @@ export function paragraphAcquisitionCacheKey(
 function lineBreakingDependsOnPosition(
   paragraph: ParagraphAcquisitionInput,
   options: ParagraphAcquisitionOptions,
+  ownsAnchor = paragraph.runs.some(anchoredPayloadRun),
 ): boolean {
   return options.placement.wrap !== undefined
     || options.exclusions.length > 0
     || options.context.lineGrid.active
-    || paragraph.runs.some(anchoredPayloadRun);
+    || ownsAnchor;
+}
+
+/** Steps per point of an acquired start position (settledStart). */
+const START_STEPS_PER_PT = 2 ** 30;
+
+/**
+ * The start position without the rounding of the sums that led to it.
+ *
+ * A keep-with-next look-ahead and the placement after it add the same line
+ * heights in another order. Heights that are not dyadic fractions (measured
+ * lines of served faces) then give starts that differ in their last bits, and
+ * the exact key would lay the paragraph out again for each of them.
+ *
+ * The step cannot join two positions that differ in a text layout. Those
+ * are sums of twips, eighths of a point (borders) and line advances: font
+ * design units at half-point sizes, times a multiple in 240ths. For faces of
+ * 1000 and 2048 units these are all multiples of 1/122,880,000 pt, more
+ * than eight steps, while the rounding of a sum over a page is under a
+ * hundredth of one. The settled start is both the key and the
+ * position laid out, so a hit is what a fresh acquisition gives, whichever came
+ * first. Only a paragraph whose lines do not depend on the position is
+ * settled: contact with a float or a line grid is decided on the exact one.
+ * A drawing that the final view omits decides nothing: the paragraph is placed
+ * as it is without the drawing.
+ */
+function settledStart(
+  paragraph: ParagraphAcquisitionInput,
+  options: ParagraphAcquisitionOptions,
+): ParagraphAcquisitionOptions {
+  const { startYPt } = options.placement;
+  const settled = Math.round(startYPt * START_STEPS_PER_PT) / START_STEPS_PER_PT;
+  return settled === startYPt || lineBreakingDependsOnPosition(paragraph, options, paragraph.runs.some((run) => (
+    anchoredPayloadRun(run) && !revisionIsOmitted('revision' in run ? run.revision?.kind : undefined, options.environment.showTrackedChanges))))
+    ? options : { ...options, placement: { ...options.placement, startYPt: settled } };
 }
 
 /** Reapply the same cursor arithmetic as measureParagraph to immutable lines. */
@@ -9473,6 +9508,7 @@ export function acquireParagraphResult(
     });
   }
   paragraph = fitInlineUnwrappedTextBoxes(paragraph, options);
+  options = settledStart(paragraph, options);
   const cache = options.environment.layoutServices
     ? paragraphAcquisitionCacheOf(options.environment.layoutServices)
     : undefined;

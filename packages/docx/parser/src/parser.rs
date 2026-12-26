@@ -28983,6 +28983,31 @@ mod svg_blip_tests {
         };
         assert_eq!(break_count(&separate), 3);
         assert_eq!(break_count(&nested), 1);
+
+        // The break stands before the field's result, so a heading before a
+        // style separator (§17.3.2.36) ends one run further on.
+        let mark = r#"<w:pPr><w:outlineLvl w:val="0"/><w:rPr><w:specVanish/></w:rPr></w:pPr>"#;
+        let heading = format!(
+            r#"<w:p>{mark}<w:r><w:t>A </w:t></w:r>{field}<w:r><w:t> B</w:t></w:r></w:p>
+<w:p><w:r><w:t>Text</w:t></w:r></w:p>{target}"#
+        );
+        let doc = parse_from_bytes_streamed_with_limits(
+            &build_docx_with_media(&heading),
+            None,
+            None,
+            "ref-test",
+        )
+        .expect("valid synthetic document");
+        let ends: Vec<Vec<usize>> = doc
+            .body
+            .iter()
+            .filter_map(|part| match part {
+                BodyElement::Paragraph(p) => p.heading_parts.as_ref(),
+                _ => None,
+            })
+            .map(|parts| parts.iter().map(|part| part.end).collect())
+            .collect();
+        assert_eq!(ends, [[1, 1], [2, 3]]);
     }
 
     /// End-to-end through `parse()`: an inline `<w:drawing>` whose `<a:blip>`
