@@ -529,6 +529,9 @@ export interface DocxCompatProfile {
    * none: compatibility mode omitted, 12, 14 or 15 (mode 11 is unmeasured).
    * @compatRule word-section-mark-page-break */
   readonly loneSectionMarkCollapses: boolean;
+  /** Before compatibility mode 15 (and with an omitted mode) of a Word source.
+   * @compatRule word-section-mark-drawings-join-next */
+  readonly sectionMarkDrawingsJoinNext: boolean;
   /** Under a producer setting only, never for a DOCX file: an empty paragraph
    * that ends a section keeps its line. In Word documents it is the
    * section mark, which takes none before a continuous section.
@@ -675,6 +678,7 @@ export function buildDocxCompatProfile(
     ww11IndentRules,
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
+    sectionMarkDrawingsJoinNext: preMode15 && settings?.__plainTableRowPagination !== true,
     loneSectionMarkCollapses: omitted || mode === 12 || mode14 || mode15,
     sectionEndKeepsEmptyParagraph: settings?.__plainTableRowPagination === true,
   });

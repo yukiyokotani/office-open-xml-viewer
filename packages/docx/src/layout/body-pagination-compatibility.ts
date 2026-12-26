@@ -776,7 +776,7 @@ export function wordSectionMarkSpaceAfterFoldPt(sequence: SectionStartSequence, 
     && start?.kind === 'begin-section'
     && (start.section.startType === 'continuous' || start.section.startType === 'nextPage')
     && opening?.kind === 'body-block' && opening.block.kind === 'paragraph' && !opening.block.framed
-    ? Math.max(0, Math.min(mark.block.spaceAfterPt, opening.block.spaceBeforePt)) : 0;
+    ? Math.max(0, Math.min(mark.block.joinsNext?.spaceAfterPt ?? mark.block.spaceAfterPt, opening.block.spaceBeforePt)) : 0;
 }
 
 export const WORD_HIDDEN_PARAGRAPH_UNJOINABLE_PAGE_BREAK = defineCompatibilityRule({
@@ -798,6 +798,18 @@ export const WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT = defineCompatibilityRule({
     platform: 'Windows 11 and macOS 26',
   },
   description: 'A vanished paragraph mark (§17.3.2.41) joins its paragraph to the next one; ECMA-376 does not say where floating drawings (§20.4.2.3) anchored in the joined paragraph go. Public corpus specimen docx-073-hidden-anchor-paragraph (a paragraph whose mark is vanished and whose only content is a wrapNone rectangle positioned 0 from the paragraph, Word for Microsoft 365 PDF exports on Windows and macOS): before an ordinary paragraph the hidden paragraph takes no line, the following text keeps its position and the rectangle stands beside its first line; when that paragraph (keepLines, two lines) moves to the next page by an automatic break, the rectangle moves with it; inside a splittable table row the hidden paragraphs take no line and the rectangle before the page-final cell line stays beside it on that page. Before a paragraph that starts with a column break, or that has pageBreakBefore (§17.3.1.23), the rectangle stays before the break. So a hidden paragraph whose only content is floating drawings, followed by a paragraph it can join, owns no line, spacing or page of its own and is kept with that paragraph; where it cannot join (a table, a framed paragraph, an explicit break, pageBreakBefore, the end of the story or cell) it keeps its own layout. Hidden empty paragraphs between them join too. Not measured: wrapping drawings (library choice: they join as well and keep their own wrap), numbered, framed, bordered or shaded hidden paragraphs (they keep their layout), hidden paragraphs that also hold text, and paragraph spacing around the joined pair (the joining paragraph takes none; the previous and next paragraphs keep their own spacing rather than folding with each other).',
+});
+
+export const WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT = defineCompatibilityRule({
+  id: 'word-section-mark-drawings-join-next',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'section-mark-anchor',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.6.17 puts the section properties into the last paragraph of the section and does not say whether that paragraph takes a line when it holds only floating drawings (§20.4.2.3). Before a continuous section start Word gives it none before compatibility mode 15, as it does an empty one (word-continuous-section-mark-spacing): the first paragraph of the next section takes its place, its space before is not laid out, its space after folds into the space before of that paragraph, and the drawings stand at that paragraph. In mode 15 it keeps its line, unless its mark is hidden. Windows Word, modes 14 and 15. A first control, 15 cases each: a wrapNone text box at the mark, 60pt above it and placed on the page, wrapSquare, wrapTopAndBottom (the next section starts below the box), a VML box, two boxes, spacing of 20pt before and 10pt after, a change to two columns. In both modes the paragraph keeps its line with one space in it and after a page break, and so does a paragraph before the mark that holds the box. A second one, 21 cases each: spacing pairs of 0, 10 and 20pt around the mark; two and three marks in a row, of which only the one that ends a section with other content loses its line; and marks where the page is full or has one line left. There a wrapNone drawing stays on the old page, at the mark, past the text area if need be, while the next section goes on (before a paragraph, a table or two columns, and for keepLines and keepNext); a hidden mark, and a drawing with square wrap, go to the next page with the text. An omitted mode follows mode 14, as one real Japanese document without compatSettings shows. Accepted differences: where the page is full, Word gives the mark with a square-wrap drawing its line on the next page, and in mode 15 leaves a mark with a wrapNone drawing on the old page, where it moves on here. Library choice: the other wraps go with the text as square does. Not measured: numbered, framed, bordered and shaded marks, which keep their line.',
 });
 
 /** One flow item for {@link wordHiddenParagraphRetainedBreaks}: a hidden
