@@ -150,6 +150,21 @@ describe('documentOutline (#2355)', () => {
       .toEqual([['One.', 1, 'A', 0], ['Two.', 2, 'B', 0], ['Three.', 1, undefined, 0]]);
   });
 
+  it('keeps a heading before a style separator whole where a page break splits its line', () => {
+    const parts = (...ends: number[]) => ({
+      __headingParts: [{ end: ends[0], level: 0, paragraphId: 'A' }, { end: ends[1], level: 1, paragraphId: 'B' }, { end: ends[2] }],
+    }) as Partial<DocParagraph>;
+    const { layout, source } = layOut([
+      para([textRun('Part')], { outlineLevel: 0, paragraphId: 'A', endsAtHardBreak: true, ...parts(1, 1, 1) }),
+      { type: 'pageBreak', sameParagraphAsPrevious: true } as BodyElement,
+      para([textRun('One.'), textRun(' Two.'), textRun(' The text.')], {
+        outlineLevel: 0, paragraphId: 'A', continuesParagraph: true, ...parts(1, 2, 3),
+      }),
+    ]);
+    expect(documentOutline(source, layout).map(({ text, level, paragraphId, pageIndex }) => [text, level, paragraphId, pageIndex]))
+      .toEqual([['Part One.', 1, 'A', 0], ['Two.', 2, 'B', 1]]);
+  });
+
   it('leaves out a list label that is a run of the heading, as in OpenDocument text', () => {
     const label = (text: string) => textRun(text, { __listLabel: 'start' } as object);
     const { layout, source } = layOut([
@@ -169,6 +184,7 @@ describe('documentOutline (#2355)', () => {
     const { layout, source } = layOut([para([textRun('Intro')], { outlineLevel: 0 })]);
     const expected = documentOutline(source, layout);
     const requests: unknown[] = [];
+    const posted = structuredClone(expected);
     const instance = Object.create(DocxDocument.prototype) as Record<string, unknown>;
     attachDocumentLayoutRuntime(instance, 1234);
     instance._mode = 'worker';
@@ -177,11 +193,16 @@ describe('documentOutline (#2355)', () => {
       request: async (build: (id: number) => unknown) => {
         const request = build(7);
         requests.push(request);
-        return { type: 'outlineCollected', id: 7, outline: expected };
+        return { type: 'outlineCollected', id: 7, outline: posted };
       },
     };
     const doc = instance as unknown as DocxDocument;
-    await expect(doc.getOutline()).resolves.toBe(expected);
+    const received = await doc.getOutline();
+    expect(received).toEqual(expected);
+    for (const outline of [expected, received]) {
+      expect([outline, outline[0], outline[0]!.source, outline[0]!.source.path].map(Object.isFrozen))
+        .toEqual([true, true, true, true]);
+    }
     expect(requests).toEqual([{ type: 'outline', id: 7, currentDateMs: 1234, showTrackedChanges: false }]);
   });
 });

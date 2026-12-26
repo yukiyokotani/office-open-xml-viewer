@@ -28,6 +28,8 @@ function paint(opts: {
   dpr?: number;
   /** B1 is an empty cell of the same style, for center across selection. */
   across?: boolean;
+  /** B1 holds the same value in the same style. */
+  twice?: boolean;
   /** Receives every text the render measures. */
   measured?: string[];
 }): Painted {
@@ -69,6 +71,7 @@ function paint(opts: {
     name: 'Sheet1',
     rows: [{ index: 1, height: null, cells: [
       { row: 1, col: 1, styleIndex: 0, value: opts.value },
+      ...(opts.twice ? [{ row: 1, col: 2, styleIndex: 0, value: opts.value }] : []),
       ...(opts.across ? [{ row: 1, col: 2, styleIndex: 0, value: { type: 'empty' } }] : []),
     ] }],
     colWidths: { 1: width, 2: width }, rowHeights: {},
@@ -397,6 +400,16 @@ describe('the measuring of number cells', () => {
 
   it('measures the digits of a number near the width of its cell', () => {
     expect(measured({ value: number(12345), formatCode: '0', px: 45 })).toEqual(['12345']);
+  });
+
+  it('measures the pad of an accounting format once for the cells of a paint', () => {
+    const pads = (twice: boolean) => {
+      const measured: string[] = [];
+      paint({ value: { type: 'text', text: 'ab' } as CellValue, px: 100, formatCode: '_(@_)', twice, measured });
+      return measured.filter((text) => text === '(').length;
+    };
+    expect(pads(false)).toBe(1);
+    expect(pads(true)).toBe(1);
   });
 
   it('measures the default font once for the grid and its cells', () => {
