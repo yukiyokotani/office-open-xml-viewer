@@ -167,6 +167,7 @@ export function paintChartLabelBox(
       box.borderCustomDash,
       box.borderDash,
       target.lineWidth,
+      box.borderCap,
     ));
     if (box.borderCap === 'rnd') target.lineCap = 'round';
     else if (box.borderCap === 'sq') target.lineCap = 'square';

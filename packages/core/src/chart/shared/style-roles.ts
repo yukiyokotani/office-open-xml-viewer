@@ -38,7 +38,7 @@ export function applyDecorationLineStyle(
   ctx.lineWidth = style.widthEmu != null
     ? axisLineWidthPx(style.widthEmu, ptToPx)
     : Math.max(1, 0.75 * ptToPx);
-  ctx.setLineDash(dashPatternForPreset(style.dash ?? undefined, ctx.lineWidth));
+  ctx.setLineDash(dashPatternForPreset(style.dash ?? undefined, ctx.lineWidth, style.cap));
   ctx.lineCap = style.cap === 'rnd' ? 'round' : style.cap === 'sq' ? 'square' : 'butt';
   ctx.lineJoin = style.join === 'round' || style.join === 'bevel' ? style.join : 'miter';
   return true;

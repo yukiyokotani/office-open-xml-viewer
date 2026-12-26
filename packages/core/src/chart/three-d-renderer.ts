@@ -1206,7 +1206,7 @@ function paintSceneFace(ctx: CanvasRenderingContext2D, item: SceneFace): void {
   if (!item.outline) return;
   ctx.strokeStyle = item.outlineColor ?? 'rgba(0,0,0,0.42)';
   ctx.lineWidth = item.outlineWidth ?? 0.75;
-  ctx.setLineDash(pptxPresetDashArray(item.outlineDash ?? 'solid', ctx.lineWidth));
+  ctx.setLineDash(pptxPresetDashArray(item.outlineDash ?? 'solid', ctx.lineWidth, item.outlineCap));
   ctx.lineCap = item.outlineCap ?? 'butt';
   ctx.lineJoin = item.outlineJoin ?? 'miter';
   if (item.outline) {
@@ -1330,7 +1330,7 @@ function paintThreeDMarker(
   if (resolvedLinePaint) {
     ctx.strokeStyle = resolvedLinePaint;
     ctx.lineWidth = lineWidth;
-    ctx.setLineDash(drawingmlLineDashArray(lineCustomDash, lineDash, lineWidth));
+    ctx.setLineDash(drawingmlLineDashArray(lineCustomDash, lineDash, lineWidth, lineCap));
     ctx.lineCap = lineCap === 'rnd' ? 'round' : lineCap === 'sq' ? 'square' : 'butt';
     ctx.lineJoin = lineJoin === 'round' || lineJoin === 'bevel' ? lineJoin : 'miter';
   }
@@ -2025,7 +2025,7 @@ function paintThreeDDatumLegendSwatch(
     target.lineWidth = paint.lineWidthEmu != null
       ? Math.max(0.25, paint.lineWidthEmu / EMU_PER_PT * ptToPx) : 0.75 * ptToPx;
     target.setLineDash(drawingmlLineDashArray(
-      paint.lineCustomDash, paint.lineDash, target.lineWidth,
+      paint.lineCustomDash, paint.lineDash, target.lineWidth, paint.lineCap,
     ));
     target.lineCap = paint.lineCap;
     target.lineJoin = paint.lineJoin;
@@ -2661,6 +2661,7 @@ function walls(
       effective.lineCustomDash,
       effective.lineDash,
       width,
+      effective.lineCap,
     ));
     ctx.lineCap = effective.lineCap === 'rnd'
       ? 'round' : effective.lineCap === 'sq' ? 'square' : 'butt';
@@ -3364,7 +3365,7 @@ function renderCartesian(
           color: item.outlineColor,
           width: item.outlineWidth,
           dash: drawingmlLineDashArray(
-            item.outlineCustomDash, item.outlineDash, item.outlineWidth,
+            item.outlineCustomDash, item.outlineDash, item.outlineWidth, item.outlineCap,
           ),
           cap: item.outlineCap,
           join: item.outlineJoin,
@@ -3875,7 +3876,7 @@ function renderCartesian(
               ? 0.75 * ptToPx
               : Math.max(1, 2 * ptToPx);
           const lineDash = drawingmlLineDashArray(
-            paint.lineCustomDash, paint.lineDash, lineWidth,
+            paint.lineCustomDash, paint.lineDash, lineWidth, paint.lineCap,
           );
           const strokeOptions = {
             width: lineWidth,
@@ -4356,7 +4357,7 @@ function renderPie(
       && (slice.lineColor != null || slice.lineFill !== undefined) ? {
       color: slice.lineColor ?? 'rgba(0,0,0,0.42)',
       width,
-      dash: drawingmlLineDashArray(slice.lineCustomDash, slice.lineDash, width),
+      dash: drawingmlLineDashArray(slice.lineCustomDash, slice.lineDash, width, slice.lineCap),
       cap: slice.lineCap,
       join: slice.lineJoin,
     } : undefined;

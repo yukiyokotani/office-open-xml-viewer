@@ -373,7 +373,7 @@ export function drawMarker(
   if (resolvedLineStyle) {
     ctx.strokeStyle = resolvedLineStyle;
     ctx.lineWidth = lineWidthPx ?? 1;
-    ctx.setLineDash(dashPatternForLine(lineCustomDash, lineDash, lineWidthPx ?? 1));
+    ctx.setLineDash(dashPatternForLine(lineCustomDash, lineDash, lineWidthPx ?? 1, lineCap));
     ctx.lineCap = lineCap === 'rnd' ? 'round' : lineCap === 'sq' ? 'square' : 'butt';
     ctx.lineJoin = lineJoin === 'round' || lineJoin === 'bevel' ? lineJoin : 'miter';
   }

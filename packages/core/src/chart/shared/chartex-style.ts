@@ -555,7 +555,7 @@ export function applyResolvedChartExLineStyle(
     : line.semanticFallback
       ? 1
       : axisLineWidthPx(CHARTEX_DEFAULT_LINE_WIDTH_EMU, ptToPx);
-  ctx.setLineDash(dashPatternForLine(line.customDash, line.dash, ctx.lineWidth));
+  ctx.setLineDash(dashPatternForLine(line.customDash, line.dash, ctx.lineWidth, line.cap));
   ctx.lineCap = line.cap === 'rnd' ? 'round' : line.cap === 'sq' ? 'square' : 'butt';
   ctx.lineJoin = line.join === 'round' || line.join === 'bevel' ? line.join : 'miter';
   return true;
