@@ -122,6 +122,18 @@ it.each([
   expect(tableBodies(5, 'text', 0, mode, row).map((body) => linesOf(body).length)).toEqual(expected);
 });
 
+// WORD_FLOATING_TABLE_MOVES_WITH_OFFSET: a page of 20-120pt.
+const line = (text: string) => `<w:tr>${cell([text])}</w:tr>`;
+it.each([
+  ['moves with its offset', 10, 30, [null, 50]],
+  ['is cut and goes on at the text top', 6, 30, [110, 20]],
+  ['starts at the text top where the offset leaves no room', 10, 200, [null, 20]],
+])('a table with text above it %s', (_name, before, offset, tops) => {
+  const pages = tableBodies(before, 'text', offset * 20, 15, line('L0') + line('L1')).map((body) => (
+    (JSON.parse(body) as { kind: string; flowBounds: { yPt: number } }[]).find((node) => node.kind === 'table')?.flowBounds.yPt ?? null));
+  expect(pages.slice(0, 2)).toEqual(tops);
+});
+
 // The nested floating table fills the cell, so the text after it goes below
 // it, past the page end: the row is cut above that text, which takes the
 // nested table to the next page with it.
