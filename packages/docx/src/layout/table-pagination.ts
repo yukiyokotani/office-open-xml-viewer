@@ -253,9 +253,6 @@ export interface TableFragmentContext {
   readonly placement: FlowBlockPlacement;
   readonly services: LayoutServices;
   readonly compatibility: 'word' | 'standard';
-  /** `atomic`: a floating table, whose merged cells are not cut between the
-   * rows (wordCutsMergedCellsBetweenRows). Its rows are cut like any other. */
-  readonly oversizedRowPolicy?: 'split' | 'atomic';
   /** WORD_FLOATING_TABLE_TALL_ROW, for the rows of a floating table of the
    * body itself, not for the tables in its cells. */
   readonly floatingTallRow?: 'continue' | 'whole';
@@ -380,8 +377,8 @@ export interface TableFragmentContext {
    * - body-table-measurement.ts in-flow body table (two calls): clipped;
    * - body-table-measurement.ts adjacent table group: clipped;
    * - body-table-measurement.ts floating table, its probe and the table
-   *   owned by a cell (`oversizedRowPolicy: 'atomic'`): `floating-table`,
-   *   a unit that no band holds is emitted once, intact;
+   *   owned by a cell: `floating-table`, a unit that no band holds is
+   *   emitted once, intact;
    * - footnote-table-fragmentation.ts: `note`, note admission retains the
    *   first unit beyond the band (`oversizedCellPolicy`);
    * - emptyBodyBandRowContext: `empty-body-band`, one whole row a page in

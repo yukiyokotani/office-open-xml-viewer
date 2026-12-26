@@ -23,7 +23,7 @@ const cell = (content, merge = '') => `<w:tc><w:tcPr><w:tcW w:w="${W1}" w:type="
 const OPEN = '<w:vMerge w:val="restart"/>';
 const GO_ON = '<w:vMerge/>';
 
-const table = ({ rows, merged, trPr = '', second }) => {
+const table = ({ rows, merged, trPr = '', second, tblpPr = '' }) => {
   const columns = second ? 3 : 2;
   const body = rows.map((count, i) => `<w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}`
     + cell(i === 0 ? lines('merged', merged) : line(''), i === 0 ? OPEN : GO_ON)
@@ -31,14 +31,14 @@ const table = ({ rows, merged, trPr = '', second }) => {
     + (second ? i === 0 ? cell(lines('second', second.lines), OPEN)
       : i < second.rows ? cell(line(''), GO_ON) : cell(line(`beside row ${i + 1}`)) : '')
     + '</w:tr>').join('');
-  return `<w:tbl><w:tblPr><w:tblW w:w="${columns * W1}" w:type="dxa"/><w:tblBorders>`
+  return `<w:tbl><w:tblPr>${tblpPr}<w:tblW w:w="${columns * W1}" w:type="dxa"/><w:tblBorders>`
     + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`).join('')
     + '</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>'
     + `<w:gridCol w:w="${W1}"/>`.repeat(columns) + `</w:tblGrid>${body}</w:tbl>`;
 };
 
-// The page holds `left` lines and a half below the filler.
-const pageCase = (title, left, options) => [
+// The page holds `left` lines and a half below the filler. Also used by docx-183.
+export const pageCase = (title, left, options) => [
   { kind: 'section', type: 'nextPage' },
   {
     kind: 'raw',
