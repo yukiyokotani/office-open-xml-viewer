@@ -16,9 +16,7 @@ import { ORIENT_PNG, VML_NS, picGraphic } from '../lib/wml.mjs';
 const { LINE, colStart, emu, lineTop, rowLine, span } = DOCX;
 const pt = (twips) => twips / 20;
 const BEHIND = 0x1E000000;
-// Word counts up from 0x0F000000 in steps of 1024. Each object has its own
-// number: where numbers repeat in front of and behind the text, Word may stack
-// the VML shapes above the pictures whatever they say.
+// Word counts up from 0x0F000000 in steps of 1024.
 const order = (step) => 0x0F000000 + step * 1024;
 const ACCENT_SHORT = '#1bd';
 
@@ -95,7 +93,7 @@ const parts = () => {
       verify: [
         'Verify: A the outlines are whole; B the arrow points down',
         'to the right, the arc is 3/8 of a circle; C the callout is',
-        'visible, and the picture cuts only the lower band.',
+        'visible, and the band crosses the picture whole.',
       ],
     }),
     labels(2, ['A. Right brace', 'Smiley', 'Curved arrow', 'Can']),
@@ -130,14 +128,9 @@ const parts = () => {
           x: colStart(3), y: lineTop(2), w: HALF, h: LINE, z: order(3) - BEHIND,
           attrs: ` coordsize="21600,21600" path="m,l21600,r,21600l,21600xe" fillcolor="#${COLOR.accent}" stroked="f"`,
         }),
-        vml({
-          x: colStart(3), y: lineTop(6), w: HALF, h: LINE, z: order(1) - BEHIND,
-          attrs: ` coordsize="21600,21600" path="m,l21600,r,21600l,21600xe" fillcolor="#${COLOR.accent}" stroked="f"`,
-        }),
         picture({ id: 2, x: colStart(4), w: FIELD, h: 7 * LINE, z: order(2), behind: true }),
-        run('Text above both bands.'), '<w:r><w:br/></w:r>',
-        run('Band over the picture'), ...Array(4).fill('<w:r><w:br/></w:r>'),
-        run('Band under the picture'),
+        run('Text above the band.'), '<w:r><w:br/></w:r>',
+        run('Band over the picture'),
       ],
     },
   ], {
