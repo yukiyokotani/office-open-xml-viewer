@@ -4,13 +4,14 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 // transitive dep here (node → pptx → core) but not symlinked into this package's
 // node_modules, so a relative source path is the reliable resolution for vitest.
 import {
+  applyGlow,
   applyInnerShadow,
   applySoftEdge,
   applyReflection,
   type EffectBBox,
   type PaintShape,
 } from '../../core/src/shape/effects';
-import type { Shadow, SoftEdge, Reflection } from '../../core/src/types/common';
+import type { Shadow, Reflection } from '../../core/src/types/common';
 import { installOffscreenCanvasShim, type NodeCanvasFactory } from './render';
 import { loadSkiaForTests } from './test-imports';
 
@@ -18,18 +19,19 @@ import { loadSkiaForTests } from './test-imports';
  * A4 pixel-equality oracle — cropped aux canvases vs the full-canvas version.
  *
  * `packages/core/src/shape/effects.ts` was changed (perf: A4) to allocate the
- * innerShadow / softEdge auxiliary canvases at the shape's device bbox + effect
+ * innerShadow auxiliary canvases at the shape's device bbox + effect
  * margin instead of the whole live canvas. Cropping must preserve the on-screen
  * pixels for the same effect semantics, one channel at a time. This suite
  * checks that invariant on real skia-canvas pixels:
  *
  *   1. Independent FULL-CANVAS oracles use aux canvas = deviceW × deviceH,
  *      blit at (0,0). Inner shadow uses the current color/offset contract;
- *      soft edge and reflection retain their pre-A4 construction.
+ *      reflection retains its pre-A4 construction. Soft edge and glow, built on
+ *      a reduced surface, are probed against their extent instead.
  *   2. The SAME shape + effect is rendered twice into two identical live skia
  *      canvases: once by the real core helper, once by the oracle.
- *   3. Deterministic paths must match to the byte. The two interior filter
- *      cases use tightly bounded edge equivalence because Skia can choose a
+ *   3. Deterministic paths must match to the byte. The interior filter
+ *      case uses tightly bounded edge equivalence because Skia can choose a
  *      different antialias sample for a cropped surface under native load.
  *
  * The paint callback mimics the pptx renderer: it `setTransform(liveTransform)`
@@ -141,8 +143,8 @@ function oracleInnerShadow(
   const blur = shadow.blur * scale;
   const dist = shadow.dist * scale;
   const dirRad = (shadow.dir * Math.PI) / 180;
-  const dx = Math.cos(dirRad) * dist;
-  const dy = Math.sin(dirRad) * dist;
+  const dx = -Math.cos(dirRad) * dist;
+  const dy = -Math.sin(dirRad) * dist;
   // Capture coverage independently of the shadow color and offset. A callback
   // may set both fillStyle and an absolute transform (as makePaint does).
   // Replaying it after setting either state would silently undo that state,
@@ -153,41 +155,13 @@ function oracleInnerShadow(
   c.globalCompositeOperation = 'destination-in';
   c.drawImage(mask.canvas as never, 0, 0);
   c.globalCompositeOperation = 'destination-out';
-  c.filter = blur > 0 ? `blur(${blur}px)` : 'none';
+  c.filter = blur > 0 ? `blur(${blur / 3}px)` : 'none';
   c.drawImage(mask.canvas as never, dx, dy);
   c.globalCompositeOperation = 'destination-in';
   c.filter = 'none';
   c.drawImage(mask.canvas as never, 0, 0);
   liveCtx.save();
   liveCtx.drawImage(c.canvas as never, 0, 0);
-  liveCtx.restore();
-}
-
-function oracleSoftEdge(
-  liveCtx: Ctx2D, paintShape: PaintShape, bbox: EffectBBox, se: SoftEdge,
-  scale: number, dW: number, dH: number, paintMask: PaintShape,
-): void {
-  const radius = se.radius * scale;
-  if (radius <= 0) { paintShape(liveCtx as never); return; }
-  const c = newAux(dW, dH);
-  const mc = newAux(dW, dH);
-  const cc = newAux(dW, dH);
-  paintShape(c as never);
-  mc.fillStyle = '#000';
-  paintMask(mc as never);
-  cc.drawImage(
-    c.canvas as never,
-    bbox.x, bbox.y, bbox.w, bbox.h,
-    bbox.x - radius, bbox.y - radius, bbox.w + radius * 2, bbox.h + radius * 2,
-  );
-  cc.drawImage(c.canvas as never, 0, 0);
-  cc.globalCompositeOperation = 'destination-in';
-  cc.filter = `blur(${radius / 3}px)`;
-  cc.drawImage(mc.canvas as never, 0, 0);
-  cc.filter = 'none';
-  cc.globalCompositeOperation = 'source-over';
-  liveCtx.save();
-  liveCtx.drawImage(cc.canvas as never, 0, 0);
   liveCtx.restore();
 }
 
@@ -357,13 +331,13 @@ describe.skipIf(!skia)('A4 effect crop — byte-exact vs full-canvas oracle (rea
         const at = (x: number, y: number) => Array.from(data.slice(
           (y * DEVICE_W + x) * 4, (y * DEVICE_W + x) * 4 + 4,
         ));
-        // An opaque rectangle minus its 2px-right-shifted copy leaves exactly
-        // a 2px left strip. These analytical pixels constrain both compositors
+        // A shadow cast 2px to the right leaves exactly a 2px strip inside the
+        // right edge. These analytical pixels constrain both compositors
         // independently, so agreement alone cannot preserve a broken oracle.
-        expect(at(60, 44)).toEqual(alpha === 0 ? [255, 255, 255, 255] : [255, 127, 127, 255]);
-        expect(at(61, 44)).toEqual(at(60, 44));
-        expect(at(62, 44)).toEqual([255, 255, 255, 255]);
-        expect(at(76, 44)).toEqual([255, 255, 255, 255]);
+        expect(at(75, 44)).toEqual(alpha === 0 ? [255, 255, 255, 255] : [255, 127, 127, 255]);
+        expect(at(74, 44)).toEqual(at(75, 44));
+        expect(at(73, 44)).toEqual([255, 255, 255, 255]);
+        expect(at(59, 44)).toEqual([255, 255, 255, 255]);
       }
     },
   );
@@ -391,27 +365,84 @@ describe.skipIf(!skia)('A4 effect crop — byte-exact vs full-canvas oracle (rea
     expectExactPixels(pixels(real.ctx), pixels(oracle.ctx), 'innerShadow origin');
   });
 
-  it('softEdge: cropped output equals full-canvas, interior shape', () => {
-    const se: SoftEdge = { radius: 47625 }; // 5 px feather
-    const real = freshLive();
-    applySoftEdge(real.ctx as never, INTERIOR.paint, INTERIOR.bbox, se, SCALE, DEVICE_W, DEVICE_H, INTERIOR.mask);
-    const oracle = freshLive();
-    oracleSoftEdge(oracle.ctx, INTERIOR.paint, INTERIOR.bbox, se, SCALE, DEVICE_W, DEVICE_H, INTERIOR.mask);
-    expectBoundedEdgePixels(
-      pixels(real.ctx),
-      pixels(oracle.ctx),
-      'softEdge interior',
-      { diffPixels: 128, maxDelta: 64, totalDelta: 16_384 },
-    );
+  // Coverage across an edge in PowerPoint's exports of glows of 8 and 32 pt.
+  it.each([24, 96])('glow of %i px: a solid band of half the radius, then the falloff', (radius) => {
+    const live = freshLive();
+    const bbox = { x: 110, y: 70, w: 100, h: 100 };
+    const paint: PaintShape = c => {
+      c.setTransform(new DOMMatrix() as never);
+      c.fillRect(bbox.x, bbox.y, bbox.w, bbox.h);
+    };
+    applyGlow(live.ctx as never, paint, bbox, { color: '000000', alpha: 1, radius: radius * 9525 }, SCALE, DEVICE_W, DEVICE_H);
+    const data = pixels(live.ctx);
+    const coverage = (part: number) => 1 - data[(120 * DEVICE_W + Math.round(bbox.x - part * radius)) * 4] / 255;
+    // The native canvas blurs by half the CSS deviation, so probe where the band
+    // ends rather than the slope.
+    expect(coverage(0.25)).toBeGreaterThan(0.9);
+    expect(coverage(0.4)).toBeGreaterThan(0.6);
+    expect(coverage(0.6)).toBeLessThan(0.4);
+    expect(coverage(0.75)).toBeLessThan(0.1);
   });
 
-  it('softEdge: cropped output equals full-canvas, shape clamped at origin', () => {
-    const se: SoftEdge = { radius: 28575 }; // 3 px feather
-    const real = freshLive();
-    applySoftEdge(real.ctx as never, AT_ORIGIN.paint, AT_ORIGIN.bbox, se, SCALE, DEVICE_W, DEVICE_H, AT_ORIGIN.mask);
-    const oracle = freshLive();
-    oracleSoftEdge(oracle.ctx, AT_ORIGIN.paint, AT_ORIGIN.bbox, se, SCALE, DEVICE_W, DEVICE_H, AT_ORIGIN.mask);
-    expectExactPixels(pixels(real.ctx), pixels(oracle.ctx), 'softEdge origin');
+  // PowerPoint's soft edge crosses one half 0.9 of its radius inside the shape and
+  // is through at the edge; a shape may end where the canvas does.
+  it.each([
+    ['inside the canvas', { x: 60, y: 40, w: 200, h: 160 }],
+    ['filling the canvas', { x: 0, y: 0, w: DEVICE_W, h: DEVICE_H }],
+  ])('softEdge: feathers inward from the edge of a shape %s', (_, bbox) => {
+    const live = freshLive();
+    const radius = 30;
+    const paint: PaintShape = c => {
+      c.setTransform(new DOMMatrix() as never);
+      c.fillStyle = '#000000';
+      c.fillRect(bbox.x, bbox.y, bbox.w, bbox.h);
+    };
+    applySoftEdge(live.ctx as never, paint, bbox, { radius: radius * 9525 }, SCALE, DEVICE_W, DEVICE_H);
+    const data = pixels(live.ctx);
+    const coverage = (part: number) => 1 - data[(120 * DEVICE_W + bbox.x + Math.round(part * radius)) * 4] / 255;
+    expect(coverage(0)).toBeLessThan(0.02);
+    expect(coverage(0.6)).toBeLessThan(0.3);
+    expect(coverage(1.2)).toBeGreaterThan(0.7);
+    expect(coverage(1.9)).toBeGreaterThan(0.98);
+  });
+
+  const rectPaint = (box: EffectBBox): PaintShape => c => {
+    c.setTransform(new DOMMatrix() as never);
+    c.fillStyle = '#000000';
+    c.fillRect(box.x, box.y, box.w, box.h);
+  };
+  const darkness = (data: Uint8ClampedArray, x: number, y: number) => 255 - data[(y * DEVICE_W + x) * 4];
+
+  it.each([1.3, 5, 20, 40])('softEdge of %d px: a shape past every edge of the canvas fills it', (radius) => {
+    const live = freshLive();
+    const bbox = { x: -100.4, y: -100.3, w: DEVICE_W + 200.7, h: DEVICE_H + 200.6 };
+    applySoftEdge(live.ctx as never, rectPaint(bbox), bbox, { radius: radius * 9525 }, SCALE, DEVICE_W, DEVICE_H);
+    const data = pixels(live.ctx);
+    let faded = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] !== 0) faded++;
+    expect(faded).toBe(0);
+  });
+
+  it('glow: reaches in from the canvas edge and past it as it does inside', () => {
+    const probe = (box: EffectBBox, x: number, y: number) => {
+      const live = freshLive();
+      applyGlow(live.ctx as never, rectPaint(box), box, { color: '000000', alpha: 1, radius: 20 * 9525 }, SCALE, DEVICE_W, DEVICE_H);
+      return darkness(pixels(live.ctx), x, y);
+    };
+    // 10 px beside a shape inside, one just outside, and one running over the top.
+    const inside = probe({ x: 60, y: 60, w: 50, h: 120 }, 119, 120);
+    expect(inside).toBeGreaterThan(100);
+    expect(Math.abs(probe({ x: -55, y: 60, w: 50, h: 120 }, 4, 120) - inside)).toBeLessThan(8);
+    expect(Math.abs(probe({ x: 60, y: -60, w: 50, h: 180 }, 119, 0) - inside)).toBeLessThan(8);
+  });
+
+  it.each([[1, 100], [2, 120]])('glow: a line of %i px keeps its halo of %i px', (width, radius) => {
+    const live = freshLive();
+    const line = { x: 20.5, y: 120.5, w: 280, h: width };
+    applyGlow(live.ctx as never, rectPaint(line), line, { color: '000000', alpha: 1, radius: radius * 9525 }, SCALE, DEVICE_W, DEVICE_H);
+    const data = pixels(live.ctx);
+    expect(darkness(data, 160, Math.round(120 - radius * 0.3))).toBeGreaterThan(220);
+    expect(darkness(data, 160, Math.round(120 - radius * 0.8))).toBeLessThan(40);
   });
 
   // TRIPWIRES, not crop proofs: applyReflection stays FULL-CANVAS by design (its

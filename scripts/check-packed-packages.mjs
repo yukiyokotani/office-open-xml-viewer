@@ -11,6 +11,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { build, preview } from 'vite';
 import { rolldown } from 'rolldown';
 import { chromium } from '@playwright/test';
+import { checkBundlerConsumers } from './packed-bundler-consumers.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await realpath(await mkdtemp(join(tmpdir(), 'ooxml-packed-companions-')));
@@ -79,6 +80,8 @@ try {
     body: '<text:p>x</text:p>',
     manifestExtra: '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"><manifest:encryption-data/></manifest:file-entry>',
   }));
+  // A public specimen that is mostly equations, for the math entry.
+  await writeFile(join(scratch, 'public', 'equations.docx'), readFileSync(join(root, 'packages/docx/public/corpus/docx-024-equations.docx')));
   await writeFile(join(scratch, 'node-smoke.mjs'), `
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -272,6 +275,8 @@ try {
     sidecars[0]), 'function');
 
   console.log('Packed Vite viewers/loaders: DOC/XLS/PPT/ODT and classic charts main + worker passed');
+  await page.close();
+  await checkBundlerConsumers(scratch, browser);
 } finally {
   await browser?.close();
   await server?.close();

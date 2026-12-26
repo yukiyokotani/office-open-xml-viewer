@@ -8,8 +8,8 @@ import { layoutDocument } from './document-layout.js';
 import type { ParagraphLayout, PaintNode } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocxDocumentModel, SectionProps } from './types.js';
 
-// `word-header-footer-off-line-grid`: a §17.6.5 docGrid line pitch applies
-// to body lines only; header and footer lines keep their own height.
+// `word-header-footer-off-line-grid`: a §17.6.5 docGrid applies to the body
+// only; header and footer lines keep their own height and advances.
 
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
@@ -93,6 +93,35 @@ describe('header and footer on a §17.6.5 line grid', () => {
       expect(heights.header).toBeLessThan(18);
       expect(heights.footer).toBe(heights.header);
     }
+  });
+});
+
+describe('header and footer on a §17.6.5 character grid', () => {
+  it.each(['linesAndChars', 'snapToChars'])('sets header and footer characters off a %s grid with a charSpace', (kind) => {
+    const section = {
+      pageWidth: 600, pageHeight: 800,
+      marginTop: 60, marginRight: 90, marginBottom: 80, marginLeft: 40,
+      headerDistance: 36, footerDistance: 36, titlePage: false, evenAndOddHeaders: false,
+      docGridType: kind, docGridLinePitch: 18, docGridCharSpace: 8192,
+    } as SectionProps;
+    const right = (text: string) => ({ ...para(text), alignment: 'right' }) as BodyElement;
+    const document = {
+      section, body: [right('本文字')],
+      headers: { default: { body: [right('頭文字')] }, first: null, even: null },
+      footers: { default: { body: [right('足文字')] }, first: null, even: null },
+      fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel;
+    const { layers } = layoutDocument(
+      document, createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 },
+    ).pages[0]!;
+    const start = (nodes: readonly PaintNode[]) => {
+      const { lines } = nodes.find((node): node is ParagraphLayout => node.kind === 'paragraph')!;
+      return lines[0]!.placements.find((placement) => placement.kind === 'text')!.bounds.xPt;
+    };
+    // Three 10 pt characters that end at the right margin, 510 pt.
+    expect(start(layers.header)).toBeCloseTo(480);
+    expect(start(layers.footer)).toBeCloseTo(480);
+    expect(start(layers.body)).toBeLessThan(476);
   });
 });
 

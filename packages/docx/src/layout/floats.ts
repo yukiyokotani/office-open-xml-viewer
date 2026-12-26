@@ -264,8 +264,9 @@ export interface ResolveTableDisplacementInput {
   /** The objects this table must avoid. */
   readonly blockers: readonly FloatPlacementParticipant[];
   /** `beside`: compatibility modes 12 and 14, where the table only moves
-   * right, and not when a table it meets sets tblOverlap="never" too. */
-  readonly search: 'text-area' | 'beside';
+   * right, and not when a table it meets sets tblOverlap="never" too.
+   * `below`: LIBREOFFICE_BREAKING_FRAME, straight down, divided there. */
+  readonly search: 'text-area' | 'beside' | 'below';
   /** Where the table may be moved to: inside `rightPt` (with `slackPt`),
    * `topPt` and `bottomPt`, or above `topPt` down to `pageTopPt`. */
   readonly area: Readonly<{
@@ -296,6 +297,14 @@ export function resolveTableDisplacement(input: ResolveTableDisplacementInput): 
   const fragment = { ...authored, bottom: authored.top + input.fragmentHeightPt };
   const met = input.blockers.filter((_, index) => axisAlignedRectsOverlap(fragment, blockers[index]!, epsilon));
   if (met.length === 0) return Object.freeze({ kind: 'clear' });
+  if (input.search === 'below') {
+    let top = authored.top;
+    for (const blocker of [...blockers].sort((a, b) => a.top - b.top)) {
+      const rect = { ...authored, top, bottom: top + input.fragmentHeightPt };
+      if (axisAlignedRectsOverlap(rect, blocker, epsilon)) top = blocker.bottom;
+    }
+    return Object.freeze({ kind: top < area.bottomPt ? 'placed' : 'next-page', xPt: authored.left, yPt: top });
+  }
   const rightThenDown = (rect: AxisAlignedRect) => resolveAxisAlignedOverlap(rect, blockers, {
     overlapEpsilon: epsilon,
     rightBoundary: area.rightPt,
