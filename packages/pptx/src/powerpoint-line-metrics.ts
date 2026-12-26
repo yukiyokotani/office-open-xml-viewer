@@ -1,4 +1,4 @@
-import { canvasFontFaceBox, fontBoxCoverage, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM, type CanvasFontBoxProbeContext } from '@silurus/ooxml-core';
+import { canvasFontFaceBox, convertedSymbolLineBox, fontBoxCoverage, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM, type CanvasFontBoxProbeContext } from '@silurus/ooxml-core';
 import { excelMeasuredLineRatios } from '@silurus/ooxml-core/internal/office-auto-line';
 
 /**
@@ -57,6 +57,9 @@ export interface PowerPointFaceMetrics {
   /** #1604 natural box (`excelMeasuredLineRatios`), used under an explicit
    * compatLnSpc="0" (see `powerPointCompatOffNaturalLine`). */
   readonly excel: ExcelLineBox | undefined;
+  /** The same face standing in for one whose natural box is not known: its
+   * line is 1.2 × size under compatLnSpc="0" too. */
+  readonly unknown?: PowerPointFaceMetrics;
   /** The box is that of one unicode-range part of the family, so it stands for
    * a text only when that part paints all of it (core fontBoxCoverage). */
   readonly partial?: true;
@@ -106,7 +109,7 @@ export function powerPointFaceMetrics(
     const covers = fontBoxCoverage(context, font);
     const metrics = covers ? measureFaceMetrics(context, font, farEast) : null;
     entry = !covers || !metrics ? null
-      : { metrics: covers === true ? metrics : { ...metrics, partial: true }, covers };
+      : { metrics: covers === true ? metrics : { ...metrics, unknown: { ...metrics.unknown!, partial: true }, partial: true }, covers };
   }
   cache.set(key, entry);
   if (cache.size > SHARE_CACHE_LIMIT) {
@@ -123,14 +126,35 @@ function measureFaceMetrics(
 ): PowerPointFaceMetrics | null {
   const glyph = canvasFontFaceBox(context, font, ' ');
   if (!glyph || !(glyph.ascent > 0 && glyph.descent >= 0)) return null;
+  return metricsOfBox(glyph, farEast);
+}
+
+function metricsOfBox(glyph: ExcelLineBox, farEast: boolean): PowerPointFaceMetrics | null {
   const share = glyph.ascent / (glyph.ascent + glyph.descent);
   if (!(share > 0 && share < 1)) return null;
   const ratios = excelMeasuredLineRatios(glyph, farEast);
+  const face = { share, glyph: Object.freeze(glyph) };
   return Object.freeze({
-    share,
-    glyph: Object.freeze(glyph),
+    ...face,
+    unknown: Object.freeze({ ...face, excel: Object.freeze({ ascent: 1.2 * share, descent: 1.2 * (1 - share) }) }),
     excel: ratios ? Object.freeze({ ascent: ratios.ascentRatio, descent: ratios.descentRatio }) : undefined,
   });
+}
+
+const convertedSymbols = new Map<string, PowerPointFaceMetrics | null>();
+
+/** The metrics of symbol-font text painted converted, in a face the document
+ *  does not name: those of the symbol font (core convertedSymbolLineBox). */
+export function convertedSymbolMetrics(family: string): PowerPointFaceMetrics | undefined {
+  const box = convertedSymbolLineBox(family);
+  if (!box) return undefined;
+  const key = `${box.designAscentRatio} ${box.designDescentRatio}`;
+  let metrics = convertedSymbols.get(key);
+  if (metrics === undefined) {
+    metrics = metricsOfBox({ ascent: box.designAscentRatio, descent: box.designDescentRatio }, false);
+    convertedSymbols.set(key, metrics);
+  }
+  return metrics ?? undefined;
 }
 
 /** One run's contribution to a line: its authored size and ascent share. */

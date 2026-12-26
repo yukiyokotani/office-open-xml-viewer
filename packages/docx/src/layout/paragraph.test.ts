@@ -76,7 +76,7 @@ function projectMeasuredSegment(
       topYPt: 10, advancePt: 12,
     }],
     markOnly: false, requestedSpaceBeforePt: context.spaceBeforePt, requestedSpaceAfterPt: 0,
-    uniformRubyAdvancePt: 0, contentStartYPt: 10, contentEndYPt: 22,
+    contentStartYPt: 10, contentEndYPt: 22,
     lastLineBelowBaselinePt: 2,
     placement: {
       startYPt: 10 - context.spaceBeforePt, paragraphXPt: 10, availableWidthPt: 100,
@@ -2189,7 +2189,7 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
         topYPt: 40, advancePt: 12,
       }],
       markOnly: false, requestedSpaceBeforePt: 0, requestedSpaceAfterPt: 0,
-      uniformRubyAdvancePt: 0, contentStartYPt: 40, contentEndYPt: 52,
+      contentStartYPt: 40, contentEndYPt: 52,
       lastLineBelowBaselinePt: 2,
       placement: {
         startYPt: 40, paragraphXPt: 20, availableWidthPt: 160,
@@ -2571,9 +2571,10 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
   });
 
   it.each([
-    ['ruby', { hasRuby: true }],
-    ['docGrid', { lineGrid: { active: true, pitchPt: 12 } }],
-  ] as const)('centers visible ink in the retained %s line advance', (_name, override) => {
+    // Its line has no guide (WORD_RUBY_LINE_HEIGHT): the baseline of a text line.
+    ['ruby paragraph', { hasRuby: true }, 18],
+    ['docGrid', { lineGrid: { active: true, pitchPt: 12 } }, 19],
+  ] as const)('places the baseline in the retained %s line advance', (_name, override, baselinePt) => {
     const segment = {
       text: 'AB', sourceRunIndex: 0, measuredWidth: 10,
       fontSize: 10, fontFamily: 'Test Sans', fontRoute,
@@ -2588,7 +2589,7 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
       ...override,
     });
 
-    expect(node.lines[0]?.baselinePt).toBe(19);
+    expect(node.lines[0]?.baselinePt).toBe(baselinePt);
   });
 
   it('retains the vertical glyph plan instead of reclassifying text at paint time', () => {

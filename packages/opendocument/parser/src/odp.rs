@@ -2707,6 +2707,22 @@ mod tests {
     }
 
     #[test]
+    fn a_hatch_picture_states_its_area_in_css_pixels() {
+        let styles = r##"<draw:hatch draw:name="h1" draw:style="single" draw:color="#000000" draw:distance="0.1cm" draw:rotation="0"/><style:style style:name="gr1" style:family="graphic"><style:graphic-properties draw:fill="hatch" draw:fill-hatch-name="h1"/></style:style>"##;
+        let body = r#"<draw:rect draw:style-name="gr1" svg:width="2in" svg:height="1in"/>"#;
+        let deck = deck(styles, "", "", &page(body)).unwrap();
+        let svg = deck.converted.values().next().unwrap();
+        let svg = std::str::from_utf8(svg).unwrap();
+        assert!(
+            svg.contains(r#"viewBox="0 0 1828800 914400" width="192.000" height="96.000""#),
+            "{}",
+            &svg[..200.min(svg.len())]
+        );
+        // Under half a CSS pixel, one pixel of a 2x screen.
+        assert!(svg.contains(r#"stroke-width="4700""#));
+    }
+
+    #[test]
     fn a_master_hatch_is_generated_once_for_every_slide() {
         let styles = r##"<draw:hatch draw:name="h1" draw:style="double" draw:color="#000000" draw:distance="0.1cm" draw:rotation="450"/><style:style style:name="gr1" style:family="graphic"><style:graphic-properties draw:fill="hatch" draw:fill-hatch-name="h1"/></style:style>"##;
         let master = r#"<draw:rect draw:style-name="gr1" svg:width="5cm" svg:height="5cm"/>"#;

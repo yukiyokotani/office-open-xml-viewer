@@ -86,13 +86,25 @@ describe('frame geometry (§17.3.1.11) — drop cap placement', () => {
     expect(b.h).toBe(3 * 14); // lines × anchor line height (y/yAlign ignored)
   });
 
-  it('dropCap="margin": frame hangs into the left margin (left = band left − width)', () => {
-    const st = makeState();
-    const fp = frame({ dropCap: 'margin', lines: 2, hAnchor: 'text' });
-    const b = box(fp, st, 150, 30, 40, 12);
-    expect(b.x).toBe(100 - 30); // outside the column margin
-    expect(b.w).toBe(30);
-    expect(b.h).toBe(2 * 12);
+  it.each(['drop', 'margin'])('dropCap="%s", hAnchor="page": the frame ends hSpace before the page text margin', (dropCap) => {
+    const fp = frame({ dropCap, lines: 3, hAnchor: 'page', hSpace: 8 });
+    // The second column does not matter.
+    for (const st of [makeState(), makeState({ contentX: 320, contentW: 180 })]) {
+      const b = box(fp, st, 150, 39, 40, 12);
+      expect(b.x).toBe(100 - 39 - 8);
+      expect(b.exRight).toBe(100);
+      expect(b.h).toBe(3 * 12);
+    }
+  });
+
+  it('hAnchor="page": a drop cap wider than the margin starts at the page edge', () => {
+    const b = box(frame({ dropCap: 'margin', lines: 3, hAnchor: 'page' }), makeState(), 150, 130, 40, 12);
+    expect([b.x, b.exRight]).toEqual([0, 130]);
+  });
+
+  it.each(['text', 'margin'])('dropCap="margin", hAnchor="%s": the frame starts at the text of its column', (hAnchor) => {
+    const st = makeState({ contentX: 320, contentW: 180 });
+    expect(box(frame({ dropCap: 'margin', lines: 3, hAnchor, hSpace: 8 }), st, 150, 39, 40, 12).x).toBe(320);
   });
 
   it('drop cap emits a right-side square float (text wraps to the right only)', () => {
