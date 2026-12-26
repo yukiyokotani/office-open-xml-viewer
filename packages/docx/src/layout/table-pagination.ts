@@ -46,6 +46,7 @@ import {
   wordOverBandExactRow,
   wordOverPageCantSplitRow,
   WORD_CELL_OWNED_ANCHOR_PAGE_CUT,
+  wordFloatingTableTallRow,
   wordRelocatesAuthoredHeightRowAtPageBoundary,
   wordRelocatesParallelParagraphRowCut,
   wordGridFramePreservesEmptyCarrierReference,
@@ -252,8 +253,12 @@ export interface TableFragmentContext {
   readonly placement: FlowBlockPlacement;
   readonly services: LayoutServices;
   readonly compatibility: 'word' | 'standard';
-  /** Deterministic policy for floating rows taller than a fresh page band. */
+  /** `atomic`: a floating table, whose merged cells are not cut between the
+   * rows (wordCutsMergedCellsBetweenRows). Its rows are cut like any other. */
   readonly oversizedRowPolicy?: 'split' | 'atomic';
+  /** WORD_FLOATING_TABLE_TALL_ROW, for the rows of a floating table of the
+   * body itself, not for the tables in its cells. */
+  readonly floatingTallRow?: 'continue' | 'whole';
   /** Note admission may measure/retain the first indivisible cell unit even
    * beyond a fresh band. Following cell content still gets a continuation. */
   readonly oversizedCellPolicy?: 'overflow-first-unit';
@@ -376,7 +381,7 @@ export interface TableFragmentContext {
    * - body-table-measurement.ts adjacent table group: clipped;
    * - body-table-measurement.ts floating table, its probe and the table
    *   owned by a cell (`oversizedRowPolicy: 'atomic'`): `floating-table`,
-   *   an over-band row is emitted once, intact;
+   *   a unit that no band holds is emitted once, intact;
    * - footnote-table-fragmentation.ts: `note`, note admission retains the
    *   first unit beyond the band (`oversizedCellPolicy`);
    * - emptyBodyBandRowContext: `empty-body-band`, one whole row a page in
@@ -771,7 +776,7 @@ function nestedTableFragmentContext(
     pagePlacement: parentPagePlacement, emptyBodyBand: _bodyOnly,
     narrowedBodyBand: _narrowedBodyOnly, wholeRowChargePt: _wholeRowOnly,
     omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly,
-    repeatedHeaderRowAdmission: _outermostOnly,
+    repeatedHeaderRowAdmission: _outermostOnly, floatingTallRow: _outermostRowsOnly,
     pageBandBoundPt: _bodyBandsOnly, breakBeforeRowIndex: _bodyRowsOnly, keepNextRows: _bodyTablesOnly,
     // WORD_REPEATED_HEADER_ROW_FIELD_COPY: where it applies, a nested table
     // repeats no header row (WORD_NESTED_TABLE_HEADER_ROWS_ONCE; both rules
@@ -1951,7 +1956,10 @@ function finalFrameRow(
     });
   };
 
-  const resolveCandidate = (candidate: TableRowLayoutInput) => {
+  const resolveCandidate = (
+    candidate: TableRowLayoutInput,
+    previous: readonly ResolvedFloatingTablePlacementLayout[] = [],
+  ) => {
     const laidOut = track(
       candidate,
       remainingRowAtCursor(source, candidate, cursor, context, requiredAnchorByCell),
@@ -1969,7 +1977,11 @@ function finalFrameRow(
       // resolved placements are painted). A text axis keeps the offset its
       // acquisition registered against the cell flow (acquiredTextOffsetPt),
       // so the anchor paragraphs' acquired wrap is unchanged.
-      const placement = placementFor(occurrence, laidOut.row, laidOut.input);
+      // A child that pushed its own anchor off the cut of the row stays where
+      // it was placed: dropping it would bring the anchor back.
+      const placement = placementFor(occurrence, laidOut.row, laidOut.input)
+        ?? previous.find((placed) => (
+          occurrenceSelectionKey(placed.source) === occurrenceSelectionKey(occurrence)))?.source;
       if (!placement) continue;
       const resolveWith = (child: TableLayout) => resolveFloatingTablePlacementInTransaction(
         child === placement.child ? placement : Object.freeze({ ...placement, child }),
@@ -2056,10 +2068,9 @@ function finalFrameRow(
     const result = convergeExactState<Pass>({
       seedState: convergenceKey(row, initialResolved),
       step: (previous) => {
-        const candidate = reacquireCandidate(
-          previous?.resolution.resolved ?? initialResolved,
-        );
-        const resolution = resolveCandidate(candidate);
+        const placed = previous?.resolution.resolved ?? initialResolved;
+        const candidate = reacquireCandidate(placed);
+        const resolution = resolveCandidate(candidate, placed);
         return Object.freeze({
           candidate,
           resolution,
@@ -4693,6 +4704,27 @@ function takeTableFragmentPass(
       }
     }
 
+    // WORD_FLOATING_TABLE_TALL_ROW: such a row moves to a fresh page before
+    // it is placed whole, once, or cut; any other is cut where it stands.
+    const floatingRow = canTakeWhole && wholeHeightPt > availablePt + EPSILON_PT
+      && wholeHeightPt > freshSourceHeightPt + EPSILON_PT
+      ? wordFloatingTableTallRow(context.floatingTallRow, row, freshSourceHeightPt) : null;
+    if (floatingRow === 'whole' || floatingRow === 'continue-from-page-start') {
+      if (selected.some((item) => item.ownership === 'source')) break;
+      if (context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) {
+        return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
+      }
+    }
+    if (floatingRow === 'whole') {
+      selected.push(selectedWholeRow(row, 'source', 0, false, preparedRow.resolved));
+      floatRegistry = preparedRow.registry;
+      floatParagraphId = preparedRow.nextParagraphId;
+      nextCursor = rowIndex + 1 < source.input.rows.length
+        ? Object.freeze({ rowIndex: rowIndex + 1, rowFragmentIndex: 0, cells: Object.freeze([]) })
+        : null;
+      break;
+    }
+
     // Windows Word #2505, no compatibilityMode: a band-filling
     // header repeats with one whole row below it (2, 4, 1 lines).
     // The 84pt header likewise stays above a footnoted 110pt line.
@@ -4725,7 +4757,7 @@ function takeTableFragmentPass(
     const keptHeaderRow = !row.cantSplit && row.repeatedHeader && row.heightRule !== 'exact'
       && context.overBandCantSplitRow !== undefined && !emptyBand
       && rowIndex < leadingHeaderCountOf(source.input);
-    if ((row.cantSplit || keptHeaderRow) && canTakeWhole) {
+    if ((row.cantSplit || keptHeaderRow) && canTakeWhole && floatingRow === null) {
       const selectedSourceRows = selected.some((item) => item.ownership === 'source');
       if (selectedSourceRows) break;
       const freshHeaderHeightPt = context.availableHeightPt - availablePt;
@@ -4796,25 +4828,6 @@ function takeTableFragmentPass(
       return passOf({ fragment: null, ...minimumRow, nextCursor: cursor, requiresFreshPage: true });
     }
 
-    // Floating overflow is not defined by §17.4.57. The retained floating
-    // adapter preserves the established row-boundary policy: after relocation
-    // to a fresh band, one over-band row is emitted once instead of being
-    // converted into synthetic line fragments. Ordinary tables keep the
-    // specification-backed default split policy above, and so does a producer
-    // row that cuts in place (LIBREOFFICE_BREAKING_FRAME).
-    if (context.oversizedRowPolicy === 'atomic' && row.cutsInPlace !== true
-      && selected.every((item) => item.ownership === 'repeated-header')
-      && context.availableHeightPt + EPSILON_PT >= context.freshPageHeightPt
-      && wholeHeightPt > context.freshPageHeightPt + EPSILON_PT) {
-      selected.push(selectedWholeRow(row, 'source', 0, false, preparedRow.resolved));
-      floatRegistry = preparedRow.registry;
-      floatParagraphId = preparedRow.nextParagraphId;
-      nextCursor = rowIndex + 1 < source.input.rows.length
-        ? Object.freeze({ rowIndex: rowIndex + 1, rowFragmentIndex: 0, cells: Object.freeze([]) })
-        : null;
-      break;
-    }
-
     const canGainPageSpace = context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt
       || selected.some((item) => item.ownership === 'source');
     const prefixGeometry = spacedAdmissionTracks && freshSpacedAdmissionTracks ? {
@@ -4859,11 +4872,28 @@ function takeTableFragmentPass(
     let partialOf = cutRow;
     let selectedPrepared: ReturnType<typeof finalFrameRow> | null = null;
     const visitedOwnershipStates = new Set<string>();
+    // A selection that gave up a positioned child which had been placed: the
+    // child pushed the text of its anchor over the page end.
+    let withoutPushed: { partial: typeof partial; prepared: ReturnType<typeof finalFrameRow> } | null = null;
     while (partial.selected) {
       const transactionInputs = selectedOccurrenceKeys(source, partial.selected);
       const ownershipState = JSON.stringify([...transactionInputs].sort());
       if (visitedOwnershipStates.has(ownershipState)) {
-        throw new Error('Floating table selected ownership did not converge');
+        if (withoutPushed === null) throw new Error('Floating table selected ownership did not converge');
+        // Without the child the anchor fits again, and so on: the row is cut
+        // above the anchor, which takes the child to the next page with it.
+        const { prepared } = withoutPushed;
+        partial = withoutPushed.partial;
+        const kept = prepared.resolved.filter((placement) => (
+          selectedOwnsOccurrence(source, partial.selected!, placement.source)));
+        const occurrences = new Set(kept.map(({ occurrenceId }) => occurrenceId));
+        selectedPrepared = {
+          ...prepared,
+          resolved: kept,
+          registry: [...floatRegistry, ...prepared.registry.slice(floatRegistry.length)
+            .filter(({ occurrenceId }) => occurrences.has(occurrenceId))],
+        };
+        break;
       }
       visitedOwnershipStates.add(ownershipState);
       selectedPrepared = finalFrameRow(
@@ -4893,6 +4923,9 @@ function takeTableFragmentPass(
       const reselectedInputs = selectedOccurrenceKeys(source, reselection.selected);
       partial = reselection;
       if (sameStringSet(transactionInputs, reselectedInputs)) break;
+      if (reselectedInputs.size < transactionInputs.size && [...reselectedInputs].every((key) => transactionInputs.has(key))) {
+        withoutPushed = { partial, prepared: selectedPrepared };
+      }
       selectedPrepared = null;
     }
     if (partial.selected && selectedPrepared === null) {

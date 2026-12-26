@@ -668,9 +668,10 @@ export function appendTextPiece(
           // A symbol keeps its font: its code means nothing in another one.
           if (forceCs || (slice.complex && !(symbolicRun(false) ?? isSymbolFontFamily(base.fontFamily)))) emit(slice.text, 'cs');
           else emitWord(slice.text);
+          const { levels, edges } = state.complexSlots.bidi;
           let { start } = slice;
           for (const seg of segs.slice(first) as LayoutTextSeg[]) {
-            seg.bidiSpan = { levels: state.complexSlots.bidi.levels, start };
+            seg.bidiSpan = { levels, edges, start };
             start += seg.text.length;
           }
         }

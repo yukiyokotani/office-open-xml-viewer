@@ -140,6 +140,21 @@ describe('LIBREOFFICE_PARAGRAPH_BIDI', () => {
     expect(drawn([field('Smith Jones'), ...runs(' (12)')], true)).toBe(')12( Smith Jones');
   });
 
+  it.each([
+    // [before, the runs of the field (one for each font), after, left to right, right to left]
+    ['Author: ', ['כהן', ', ', 'דוד'], '', 'Author: [דוד ,ןהכ]', '[דוד ,ןהכ :]Author'],
+    ['Author: ', ['כהן', ' (', 'דוד', '), 5'], ' x', 'Author: [)דוד( ןהכ, ]5 x', 'Author: [)דוד( ןהכ, 5 ]x'],
+    ['', ['5 (Smith) ', 'כהן'], '', '5 (Smith) [ןהכ]', '[ןהכ )]Smith[( 5]'],
+    ['', ['(', 'כהן', ') ', 'לוי'], '', '([יול )ןהכ]', '[יול )ןהכ(]'],
+    ['ל', ['דוד כהן'], ' abc', '[לןהכ דוד ]abc', 'abc [ןהכ דודל]'],
+    ['v', ['2.5'], ' אב', undefined, '[בא 2.5]v'],
+  ] as const)('orders the text of a field in pieces: %s<%s>%s', (before, field, after, ltr, rtl) => {
+    const content = [...runs(before), ...field.flatMap((part) => runs(part))
+      .map((run) => ({ ...run, __fieldValue: true }) as unknown as Run), ...runs(after)];
+    if (ltr !== undefined) expect(lines(content, false)).toEqual([ltr]);
+    if (rtl !== undefined) expect(lines(content, true)).toEqual([rtl]);
+  });
+
   it('orders a list label by itself', () => {
     const label = (text: string): Run => ({ ...runs(text)[0]!, text, __listLabel: 'start' }) as unknown as Run;
     for (const [bidi, expected] of [[true, '3 ,12 )a'], [false, 'a) 12, 3']] as const) {

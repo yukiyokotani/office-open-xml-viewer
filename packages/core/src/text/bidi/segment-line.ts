@@ -33,6 +33,9 @@ export interface SegmentLineBidiOptions {
  * unit at which a segment starts in it. */
 export interface ParagraphLevelSpan {
   readonly levels: Uint8Array;
+  /** By unit: the level of an edge before it that keeps the text on its two
+   * sides from being reversed as one run, though their levels are the same. */
+  readonly edges?: ReadonlyMap<number, number>;
   readonly start: number;
 }
 
@@ -227,6 +230,8 @@ function lineOfParagraphLevels(
   let next = spans![first]!.start - first;
   for (const [index, span] of spans!.entries()) {
     if (span) ({ levels: source, start: next } = span);
+    const edge = span?.edges?.get(span.start);
+    if (edge !== undefined) levels[start[index]! - 1] = edge;
     if (options.isTab?.(segments[index])) resetSpaces(start[index]! - 1);
     else for (let at = start[index]!; at < end[index]!; at += 1) {
       levels[at] = source[next + at - start[index]!] ?? levels[at - 1] ?? paragraphLevel;
@@ -333,6 +338,9 @@ function computeSegmentLineOrder(
       full += isolate === 'rtl' ? '\u2067' : '\u2066';
     }
     const digitsAsAN = options.digitsAsAN?.(segment) === true;
+    // An edge is one more character (its level: lineOfParagraphLevels).
+    const span = options.paragraphLevels?.(segment);
+    if (span?.edges?.has(span.start)) full += OBJECT_PLACEHOLDER;
     start[i] = full.length;
     full += value.length > 0 ? value : OBJECT_PLACEHOLDER;
     end[i] = full.length;

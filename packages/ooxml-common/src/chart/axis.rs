@@ -73,6 +73,14 @@ pub(super) fn effective_axis_format_code(
 /// ECMA-376 §18.8.30 built-in number formats by id. Chart labels only need
 /// the format code; returning it keeps the shared renderer independent of
 /// worksheet style indices.
+///
+/// The section's "All Languages" table leaves out 5 to 8 and 41 to 44. 5 to 8,
+/// 42 and 44 carry the currency of the region Excel runs in, and Excel writes
+/// their codes into the files it saves, so a file without the code comes from
+/// another writer and does not tell the currency. As the other built-ins here
+/// they have the en-US rendition, which is also how other readers and writers
+/// define these ids. A code in the file wins (the callers look there first).
+/// `BUILTIN_NUMERIC_FMT` of the XLSX package holds the same codes for cells.
 pub fn builtin_number_format_code(id: u32) -> Option<&'static str> {
     Some(match id {
         0 => "General",
@@ -80,9 +88,15 @@ pub fn builtin_number_format_code(id: u32) -> Option<&'static str> {
         2 => "0.00",
         3 => "#,##0",
         4 => "#,##0.00",
+        5 => r##""$"#,##0_);\("$"#,##0\)"##,
+        6 => r##""$"#,##0_);[Red]\("$"#,##0\)"##,
+        7 => r##""$"#,##0.00_);\("$"#,##0.00\)"##,
+        8 => r##""$"#,##0.00_);[Red]\("$"#,##0.00\)"##,
         9 => "0%",
         10 => "0.00%",
         11 => "0.00E+00",
+        12 => "# ?/?",
+        13 => "# ??/??",
         14 => "m/d/yy",
         15 => "d-mmm-yy",
         16 => "d-mmm",
@@ -96,6 +110,10 @@ pub fn builtin_number_format_code(id: u32) -> Option<&'static str> {
         38 => "#,##0 ;[Red](#,##0)",
         39 => "#,##0.00;(#,##0.00)",
         40 => "#,##0.00;[Red](#,##0.00)",
+        41 => r##"_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)"##,
+        42 => r##"_("$"* #,##0_);_("$"* (#,##0);_("$"* "-"_);_(@_)"##,
+        43 => r##"_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)"##,
+        44 => r##"_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)"##,
         45 => "mm:ss",
         46 => "[h]:mm:ss",
         // MS-OE376 §2.1.739(a): Office's built-in 47 includes a colon.

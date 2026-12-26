@@ -1716,6 +1716,8 @@ fn text(
         },
         font_scale: None,
         ln_spc_reduction: None,
+        vert_overflow: None,
+        horz_overflow: None,
         l_ins: i64::from(margins[0]),
         t_ins: i64::from(margins[1]),
         r_ins: i64::from(margins[2]),

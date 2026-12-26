@@ -1375,15 +1375,16 @@ fn verify(
             *mime_type = binary_mime.clone();
         }
     }
-    if binary_freeform_preset && shape.text_body.is_some() && !local.is_some_and(|p| !p.geometry) {
-        // The outline is the binary's and the text rectangle the preset's:
-        // PowerPoint 16 sets the text of a two-corner round rectangle inside
-        // its corners, and at the shape's box once the alternative is gone
-        // (its PDFs of one deck with and without the alternatives). The
-        // binary path states the whole box (pInscribe).
+    let inherited_geometry = local.is_some_and(|p| !p.geometry);
+    if binary_freeform_preset && !inherited_geometry {
+        // The outline is the binary one, the text stands in the rectangle of
+        // the XML preset: PowerPoint's PDF of a real deck of 22 freeforms with
+        // a `round2SameRect` alternative insets their text by that preset's
+        // 0.29 radii, and does not when the alternatives are removed. The
+        // renderer reads the rectangle from the name and the adjustments.
         shape.cust_geom = element.cust_geom.clone();
         shape.cust_geom_paint = element.cust_geom_paint.clone();
-    } else if binary_freeform_preset || local.is_some_and(|p| !p.geometry) {
+    } else if inherited_geometry {
         shape.geometry = element.geometry.clone();
         shape.cust_geom = element.cust_geom.clone();
         shape.cust_geom_paint = element.cust_geom_paint.clone();
@@ -5039,7 +5040,8 @@ mod tests {
                 .0
                 .unwrap()
                 .expect("alternative formatting with binary outline");
-            assert_eq!(adopted.geometry, "custGeom");
+            // The preset only names the text rectangle.
+            assert_eq!(adopted.geometry, "rect");
             assert!(adopted.cust_geom.is_some());
             assert!(matches!(adopted.fill, Some(Fill::Solid { color }) if color == "FF0000"));
             // With text, the preset stays named for its text rectangle.
@@ -5078,6 +5080,26 @@ mod tests {
                 serde_json::to_value(&adopted.cust_geom).unwrap(),
                 serde_json::to_value(&element.cust_geom).unwrap()
             );
+            // A placeholder that states no geometry names no preset.
+            let xml = xml
+                .replace("<p:nvPr/>", r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#)
+                .replace(
+                    r#"<a:prstGeom prst="round2SameRect"><a:avLst><a:gd name="adj1" fmla="val 5564"/><a:gd name="adj2" fmla="val 0"/></a:avLst></a:prstGeom>"#,
+                    "",
+                );
+            assert!(!xml.contains("prstGeom"));
+            let adopted = verify(
+                &binary,
+                &blob(&xml),
+                &theme(),
+                &mut super::media::SpanStore::new(Vec::new()),
+                &mut work,
+                &mut text,
+                &mut model,
+            )
+            .unwrap()
+            .expect("placeholder without geometry");
+            assert_eq!(adopted.geometry, "custGeom");
         }
 
         fn inflation_package(sizes: &[usize]) -> Vec<u8> {

@@ -53,6 +53,7 @@ import { balancePageNoteArea, flowPageNoteArea, type PageNoteSource, type PageNo
 import { createFloatLineBandPredicate, type FloatRect } from './float-wrap.js';
 import {
   commitPageFlowTransition,
+  recordPageBreakContent,
   createBodyPaginationState,
   createCanonicalPageDraft,
   addPageFootnoteReserves,
@@ -1090,7 +1091,10 @@ function sectionContentPage(draft: CanonicalPageDraft) {
       flowDomainIds: (region.columnIndexes ?? region.section.columns.map((_, index) => index))
         .map((columnIndex) => bodyFlowDomainId(draft.accumulator.pageIndex, region.id, columnIndex)),
     })),
-    contentFlowDomainIds: draft.accumulator.readingOrder.map((node) => node.flowDomainId),
+    contentFlowDomainIds: [
+      ...draft.accumulator.readingOrder.map((node) => node.flowDomainId),
+      ...draft.breakFlowDomainIds ?? [],
+    ],
   };
 }
 
@@ -1136,7 +1140,8 @@ function firstOwnedDisplayNumber(
  * opening and final observation/composition. §17.6.12, §17.10.1/.6.
  * Compatibility rule: word-continuous-section-page-number-restart anchors
  * a restart to retained section content,
- * including shared pages, but excludes transition-only empty regions. */
+ * including shared pages and an authored page break, but excludes
+ * transition-only empty regions. */
 function resolvePageStoryContext(
   owner: BodySectionLayoutInput,
   pageIndex: number,
@@ -2303,7 +2308,7 @@ function* paginateBodyPassSteps(
       const nextLocation = acquisitionLocation(state);
       // A modern common note area spans every body column; its band
       // closes with the page, after the reference transaction resolves.
-      if (nextLocation.flowDomainId !== previousFlowDomainId && !noteController) noteProgress.openBand();
+      if (nextLocation.flowDomainId !== previousFlowDomainId && !noteController) noteProgress.assertProgress();
       session.moveAcquisitionCursor(nextLocation);
       // WORD_PER_COLUMN_FOOTNOTE_BANDS: a new column owns its own note band;
       // continuations of the previous column's notes open it.
@@ -4476,6 +4481,10 @@ function* paginateBodyPassSteps(
       if (entry.sectionStartReplacesBreak || lineApplies && typeof successor === 'number' && input.sequence[successor - 1]?.kind === 'begin-section') continue;
       const pageIndexBeforeBreak = state.flow.pageIndex;
       const region = activeRegion(state);
+      if (entry.break === 'page' && entry.origin === 'authored'
+        && owners.get(region.sectionOccurrenceId)!.pageNumbering.start !== null) {
+        state = recordPageBreakContent(state, bodyFlowDomainId(state.flow.pageIndex, region.id, state.flow.columnIndex));
+      }
       if (entry.leadingLine && compat.leadingColumnBreakLine && !keptHostFloatEndsPage
         && session.measureLeadingColumnBreakLine
         && followingColumnIndex(state.flow) !== undefined
@@ -9482,30 +9491,22 @@ export function* paginateBodySteps(
   // Moving placed lines for a float feeds the placement of the floats that
   // follow them, so a body can cycle that has a layout without those rules.
   // Only a body that would otherwise fail is laid out without them.
-  // Likewise a body whose oversized note could not be continued with the field
-  // results of each page is laid out with settled ones (NoteOverflowPolicy).
   const acquireConverging = function* (): PaginationSteps<DocumentLayout> {
     let body = input;
     // One attempt only is observed: the pages published so far stay until the
     // exact layout.
-    let rejected: unknown;
     for (let observed = observer; ; observed = undefined) {
       try {
         return yield* acquire(body, services, observed);
       } catch (caught) {
         const error = policy.errorForAttempt(caught);
-        if (policy.repeatsAcquisition) {
-          rejected = error;
-          policy = new NoteOverflowPolicy(true);
-          continue;
-        }
         const compat = withoutFloatMoves(body.compat ?? DEFAULT_DOCX_COMPAT_PROFILE);
-        if (!compat || !(error instanceof LayoutInvariantError) || error.code !== 'NON_CONVERGENCE') throw rejected ?? error;
+        if (!compat || !(error instanceof LayoutInvariantError) || error.code !== 'NON_CONVERGENCE') throw error;
         const attempt = bodiesAtStoryTables.get(body);
         body = Object.freeze({ ...body, compat });
         bodiesWithoutFloatMoves.add(body);
         if (attempt) bodiesAtStoryTables.set(body, attempt);
-        policy = new NoteOverflowPolicy(policy.settledFields);
+        policy = new NoteOverflowPolicy();
       }
     }
   };
