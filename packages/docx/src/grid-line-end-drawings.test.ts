@@ -42,3 +42,28 @@ describe('the last grid line of a page', () => {
     expect(await stays(anchored, 17)).toBe(true);
   });
 });
+
+describe('the grid cells of a picture line', () => {
+  /** The advance of a line of a 20pt picture, in half-points of raise. */
+  async function advance(position: number, spacing: string): Promise<number> {
+    const line = `<w:p><w:pPr>${spacing}</w:pPr><w:r><w:rPr><w:position w:val="${position}"/></w:rPr>${inline(20)}</w:r></w:p>`;
+    const { pictures } = await paintedDocument(line + line, {
+      section: '<w:docGrid w:type="lines" w:linePitch="360"/>',
+      parts: { 'word/media/p.png': 'x' },
+      relationships: '<Relationship Id="rIdP" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/p.png"/>',
+      contentTypes: '<Default Extension="png" ContentType="image/png"/>',
+    });
+    return pictures[1]!.box.top - pictures[0]!.box.top;
+  }
+  const spacing = (line: number, rule: string) => `<w:spacing w:line="${line}" w:lineRule="${rule}"/>`;
+
+  it.each([0, 6, 12, 24, -6, -12, -24])('gives a picture raised by %d half-points two cells', async (position) => {
+    for (const each of ['', spacing(276, 'auto'), spacing(200, 'atLeast'), spacing(600, 'atLeast')]) {
+      expect(await advance(position, each)).toBeCloseTo(36, 6);
+    }
+  });
+
+  it('keeps a larger minimum as authored', async () => {
+    expect(await advance(0, spacing(800, 'atLeast'))).toBeCloseTo(40, 6);
+  });
+});
