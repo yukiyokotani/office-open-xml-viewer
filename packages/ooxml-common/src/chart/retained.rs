@@ -1007,6 +1007,7 @@ impl_retained_struct!(ChartTextRun {
     font_face,
     language,
     baseline,
+    letter_spacing,
     paragraph_align,
 });
 
