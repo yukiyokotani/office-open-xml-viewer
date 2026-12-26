@@ -11,7 +11,13 @@ type NoteKind = 'footnote' | 'endnote';
 /** Resource policy, not an Office fit rule: how many times the source of a
  * recovered note may be acquired and its lines be read, over all pages,
  * trials, field passes and replays. Exhaustion preserves the original
- * rejection. Each note has its own allowance; unrelated source buys no work. */
+ * rejection. Each note has its own allowance; unrelated source buys no work.
+ *
+ * The allowance is for one pagination of the body. Page anchors, column
+ * balance and header reserves settle by paginating the body again, and each
+ * of those passes places every recovered note anew: a pass that opens with
+ * recovered notes adds one allowance (openBodyPass). Their number is limited
+ * where they start (anchorPassAllowance and the other pass limits). */
 export const NOTE_RECOVERY_WORK_MULTIPLIER = 32;
 /** The same sweeps for the table of a note, in copies of its whole layout:
  * each of them cuts the table at the end of a column by at most eight trials. */
@@ -34,6 +40,7 @@ export class NoteOverflowRecoveryRequired extends Error {
 export class NoteOverflowPolicy {
   private readonly permitted = new Map<string, Error>();
   private readonly work = new Map<string, number>();
+  private bodyPasses = 1;
   private readonly sourceSizes = new Map<string, number>();
   /** The largest layout of each note that was copied whole, in visits. */
   private readonly layoutSizes = new Map<string, number>();
@@ -65,6 +72,10 @@ export class NoteOverflowPolicy {
       views.set(key, view);
     }
     return view;
+  }
+  /** Called where a pagination of the whole body starts. */
+  openBodyPass(): void {
+    if (this.permitted.size > 0) this.bodyPasses += 1;
   }
   /** How many note permissions have been granted; permissions only grow. */
   get permissionCount(): number { return this.permitted.size; }
@@ -104,8 +115,8 @@ export class NoteOverflowPolicy {
     const spent = this.work.get(key) ?? 0;
     // Even if a later oversized group exhausts its allowance, v0.89 would
     // already have stopped at the execution's first rejected group.
-    if (units > NOTE_RECOVERY_WORK_MULTIPLIER * (sourceUnits + 1)
-      + NOTE_TABLE_CUT_WORK_MULTIPLIER * (this.layoutSizes.get(key) ?? 0) - spent) {
+    if (units > this.bodyPasses * (NOTE_RECOVERY_WORK_MULTIPLIER * (sourceUnits + 1)
+      + NOTE_TABLE_CUT_WORK_MULTIPLIER * (this.layoutSizes.get(key) ?? 0)) - spent) {
       throw this.originalFailure ?? failure;
     }
     this.work.set(key, spent + units);

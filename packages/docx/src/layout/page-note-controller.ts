@@ -308,7 +308,10 @@ export class PageNoteController {
   private rejectGroup(): never {
     const search = this.search!;
     const half = search.addedIds.slice(0, search.addedIds.length / 2);
-    this.smaller = this.reached.length > half.length ? this.reached : half;
+    // Without continuation a trial can reach every reference and still leave a
+    // rest of their notes. The same group would then be tried again forever.
+    this.smaller = this.reached.length > half.length && this.reached.length < search.addedIds.length
+      ? this.reached : half;
     search.addedIds.forEach(id => this.blocked.add(id));
     this.waiting = [];
     this.sources = search.baseSources;
