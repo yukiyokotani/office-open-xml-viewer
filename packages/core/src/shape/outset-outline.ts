@@ -41,7 +41,9 @@ export function outsetOutline(
   if (holes.some((hole) => parallel(hole, side, distance, 'miter').length < 3)) return null;
   return (target, at, join) => {
     for (const polygon of polygons) {
-      parallel(polygon, side, at, join).forEach(([x, y], i) => (i ? target.lineTo(x, y) : target.moveTo(x, y)));
+      // Below a rounding error the line is the outline, whose own points
+      // `clearOf` would drop.
+      (at > least ? parallel(polygon, side, at, join) : polygon).forEach(([x, y], i) => (i ? target.lineTo(x, y) : target.moveTo(x, y)));
       target.closePath();
     }
   };
