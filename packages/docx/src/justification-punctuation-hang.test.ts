@@ -239,6 +239,20 @@ describe('word-justification-punctuation-hang', () => {
     }
   });
 
+  it('hangs one mark, not a pair, on every document grid', () => {
+    for (const docGridType of ['lines', 'linesAndChars', 'snapToChars']) {
+      for (const [mode, alignment] of [[14, 'left'], [14, 'center'], [14, 'both'], [15, 'both']] as const) {
+        const line = (mark: string) => text(lines(
+          { ...withAlignment(overflowing(mark), alignment), defaultFontSize: 10 } as BodyElement,
+          { compatibilityMode: mode }, { docGridType, docGridLinePitch: 20, docGridCharSpace: 0 })[0]!);
+        expect(line('。'), `${docGridType} ${mode} ${alignment}`).toBe(KANA.slice(0, 36) + '。');
+        for (const pair of ['。）', '」、', '。」）']) {
+          expect(line(pair), `${docGridType} ${mode} ${alignment} ${pair}`).toBe(KANA.slice(0, 35));
+        }
+      }
+    }
+  });
+
   it('hangs one mark in every alignment on a snapToChars grid in mode 15', () => {
     // Cells of 10 pt: 36 fill the band.
     const grid = (docGridType: string) => ({ docGridType, docGridLinePitch: 20, docGridCharSpace: 0 });
