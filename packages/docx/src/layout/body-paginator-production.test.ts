@@ -1,3 +1,4 @@
+import { LayoutInvariantError } from './diagnostics.js';
 import { describe, expect, it } from 'vitest';
 import type { SectionLayoutContext } from '../layout-context.js';
 import { physicalSectionGeometry } from './context.js';
@@ -3537,9 +3538,9 @@ describe('canonical body producer', () => {
       .toEqual([[0, 10, 10], [1, 10, 20], [2, 110, 16], [3, 110, 26]]);
   });
 
-  it.each([16, 64, 256])(
-    'uses a constant number of full-document passes for %i balance boundaries',
-    (boundaryCount) => {
+  it.each([[16, 1, false], [64, 1, false], [256, 1, false], [16, 3, true]] as const)(
+    'balances a section of %i paragraphs in %i full-document pass(es) (first one cycles: %s)',
+    (boundaryCount, passes, cycles) => {
       const contentHeightPt = boundaryCount + 20;
       const balancedSection: SectionLayoutContext = {
         ...section,
@@ -3561,6 +3562,9 @@ describe('canonical body producer', () => {
           return {
             hasPaginationFields: false,
             measureParagraph: ({ input }) => {
+              // A pass that cannot settle the balance itself leaves it to a
+              // pass of its own.
+              if (cycles && openedSessions === 1) throw new LayoutInvariantError('NON_CONVERGENCE', 'cycle');
               const layout = paragraph(`p${input.source.path[0]}`, input.source, 1);
               return {
                 layout: {
@@ -3647,7 +3651,7 @@ describe('canonical body producer', () => {
         ],
       }, services, { currentDateMs: 0 });
 
-      expect(openedSessions).toBe(2);
+      expect(openedSessions).toBe(passes);
       expect(layout.pages[0]!.layers.body.filter((node) => (
         node.flowDomainId === layout.pages[0]!.sectionRegions[0]!.flowDomainIds[0]
       ))).toHaveLength(Math.ceil(boundaryCount / 2));

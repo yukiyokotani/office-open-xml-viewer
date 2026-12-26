@@ -15,19 +15,45 @@ interface RetainedBalanceFragment extends ColumnBalanceFragment {
   readonly paragraphLine: boolean;
 }
 
-function balanceSourcePolicies(input: BodyLayoutInput): ReadonlyMap<string, Readonly<{
+type BalanceSourcePolicies = ReadonlyMap<string, Readonly<{
   sequenceIndex: number;
   keepLines: boolean;
   keepNext: boolean;
   widowControl: boolean;
-}>> {
+}>>;
+
+interface BalanceSource {
+  readonly policies: BalanceSourcePolicies;
+  /** The sequence indexes of the column breaks of each section. */
+  readonly columnBreaks: ReadonlyMap<string, readonly number[]>;
+}
+
+/** Read once for a document, not for every section it balances. */
+const balanceSourceByInput = new WeakMap<BodyLayoutInput, BalanceSource>();
+
+function balanceSource(input: BodyLayoutInput): BalanceSource {
+  const known = balanceSourceByInput.get(input);
+  if (known) return known;
   const policies = new Map<string, Readonly<{
     sequenceIndex: number;
     keepLines: boolean;
     keepNext: boolean;
     widowControl: boolean;
   }>>();
+  const columnBreaks = new Map<string, number[]>();
+  let activeSectionOccurrenceId = input.initialSection.sectionOccurrenceId;
   input.sequence.forEach((entry, sequenceIndex) => {
+    if (entry.kind === 'begin-section') {
+      activeSectionOccurrenceId = entry.section.sectionOccurrenceId;
+      return;
+    }
+    if (entry.kind === 'authored-break') {
+      if (entry.break !== 'column') return;
+      const breaks = columnBreaks.get(activeSectionOccurrenceId) ?? [];
+      breaks.push(sequenceIndex);
+      columnBreaks.set(activeSectionOccurrenceId, breaks);
+      return;
+    }
     if (entry.kind === 'body-block') {
       const block = entry.block;
       policies.set(sourceKey(block.source), Object.freeze({
@@ -46,7 +72,9 @@ function balanceSourcePolicies(input: BodyLayoutInput): ReadonlyMap<string, Read
       widowControl: false,
     })));
   });
-  return policies;
+  const source = { policies, columnBreaks };
+  balanceSourceByInput.set(input, source);
+  return source;
 }
 
 function splitRetainedExtent(
@@ -79,7 +107,7 @@ function retainedColumnBalanceFragments(
 ): readonly RetainedBalanceFragment[] {
   const domains = new Set(outgoing.flowDomainIds);
   const nodes = new Map(page.layers.body.map((node) => [node.id, node]));
-  const policies = balanceSourcePolicies(input);
+  const { policies, columnBreaks } = balanceSource(input);
   const fragments: Array<{
     extentPt: number;
     breakAfter: ColumnBalanceFragment['breakAfter'];
@@ -176,21 +204,13 @@ function retainedColumnBalanceFragments(
     for (; start < end; start += 1) if (!cut) fragments[start]!.breakAfter = 'forbidden';
     if (!fragments[start]?.keptRow) start += 1;
   }
-  let activeSectionOccurrenceId = input.initialSection.sectionOccurrenceId;
-  input.sequence.forEach((entry, sequenceIndex) => {
-    if (entry.kind === 'begin-section') {
-      activeSectionOccurrenceId = entry.section.sectionOccurrenceId;
-      return;
-    }
-    if (activeSectionOccurrenceId !== outgoing.sectionOccurrenceId
-      || entry.kind !== 'authored-break'
-      || entry.break !== 'column') return;
+  for (const sequenceIndex of columnBreaks.get(outgoing.sectionOccurrenceId) ?? []) {
     for (let priorIndex = fragments.length - 1; priorIndex >= 0; priorIndex -= 1) {
       if (fragments[priorIndex]!.sequenceIndex >= sequenceIndex) continue;
       fragments[priorIndex]!.breakAfter = 'forced';
       break;
     }
-  });
+  }
   return Object.freeze(fragments.map((fragment) => Object.freeze(fragment)));
 }
 

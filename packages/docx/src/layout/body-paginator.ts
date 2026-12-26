@@ -2,7 +2,7 @@ import { finalViewLayout } from './authored-locations.js';
 import { translateTableLayout } from './retained-geometry-translation.js';
 import { bodiesAtStoryTables } from './story-table-attempts.js';
 import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
-import { layoutLimitScaleOf } from './runtime-state.js';
+import { layoutLimitScaleOf, paragraphAcquisitionCacheOf } from './runtime-state.js';
 import {
   NoteOverflowPolicy, NoteOverflowRecoveryRequired, attachNoteOverflowPolicy,
   noteOverflowPolicyOf, noteOverflowAllowed,
@@ -265,6 +265,9 @@ class PinnedTablePageReplay extends Error {
     this.name = 'PinnedTablePageReplay';
   }
 }
+
+/** Lays the live page out again for a column balance settled on it. */
+class ColumnBalanceReplay extends PinnedTablePageReplay {}
 
 /** An actual empty page opening supplied new reserve observations, but the
  * body could not advance in that geometry. Retry the same reserve iteration
@@ -1219,6 +1222,9 @@ export type BodyPaginationPassResult = Readonly<{
   footnoteLayoutsByPage: ReadonlyMap<number, readonly NoteLayout[]>;
   /** Non-zero source-cut shifts of continued tails (FootnotePartition.hostShiftPt). */
   footnoteHostShiftsByPage: ReadonlyMap<number, ReadonlyMap<string, number>>;
+  /** The balance plan the pass was laid out with, with the targets it settled
+   * itself (`balanceEndedSection`). */
+  balances: BodyBalancePlan;
   /** Every read of the anchor-convergence carry, in pass order. */
   anchorInputs: readonly PageAnchorInputEvent[];
   /** `anchorInputs` serialized for exact comparison between passes. */
@@ -1325,6 +1331,7 @@ function paginationPassResult(
   frameObservations: readonly PlacedFrameObservation[] = [],
   frameAnchorObservations: readonly FrameAnchorObservation[] = [],
   endnoteLayoutsByPage: ReadonlyMap<number, readonly NoteLayout[]> = new Map(),
+  balances: BodyBalancePlan = new Map(),
 ): BodyPaginationPassResult {
   const { layout, pageStoryContexts } = finalize(state, owners);
   const retainedPageIndexes = new Set(layout.pages.map((page) => page.pageIndex));
@@ -1349,6 +1356,7 @@ function paginationPassResult(
     footnoteHostShiftsByPage: new Map([...footnoteHostShiftsByPage]
       .filter(([pageIndex]) => retainedPageIndexes.has(pageIndex))
       .map(([pageIndex, shifts]) => [pageIndex, new Map(shifts)])),
+    balances,
     anchorInputs: Object.freeze([...anchorInputs]),
     serializedAnchorInputs: Object.freeze([...serializedAnchorInputs]),
     // An acceptance a later transaction replaced leaves no retained node.
@@ -1453,6 +1461,8 @@ function* paginateBodyPassSteps(
   balancePlan: BodyBalancePlan,
   observer?: BodyPaginationPassObserver,
   anchorLineDeferrals: AnchorLineDeferrals | null = null,
+  /** The pass may settle column balances itself (`balanceEndedSection`). */
+  settlesBalances = false,
 ): PaginationSteps<BodyPaginationPassResult> {
   const maxPages = bodyLayoutPageLimit(layoutLimitScaleOf(services));
   const kernel = bodyLayoutKernelOf(services);
@@ -1584,8 +1594,9 @@ function* paginateBodyPassSteps(
     initialFlow,
     openDraft(input.initialSection, 0, initialInterval),
   );
+  const balances = new Map(balancePlan);
   const balanceTargetFor = (target: BodyPaginationState): number | null => {
-    const planned = balancePlan.get(target.flow.section.sectionOccurrenceId);
+    const planned = balances.get(target.flow.section.sectionOccurrenceId);
     return planned?.pageIndex === target.flow.pageIndex ? planned.targetPt : null;
   };
   state = setBodyBalanceTarget(state, balanceTargetFor(state));
@@ -1603,6 +1614,10 @@ function* paginateBodyPassSteps(
   let automaticColumnStart: Readonly<{ entryIndex: number; flow: PageFlowState; atBodyTop: boolean }> | null = null;
   // Compatibility rule: word-standalone-hard-page-break-top-spacing.
   let standaloneHardPageStartEntryIndex: number | null = null;
+  // The decision the first layout of the live page starts with. The page's
+  // checkpoint can hold the one from before the break instead (see where the
+  // break commits), which its other replays keep.
+  let openedHardPageStartEntryIndex: number | null = null;
   const session = kernel.openBodyLayoutSession({
     source: input.source,
     section: input.initialSection.context,
@@ -4059,11 +4074,22 @@ function* paginateBodyPassSteps(
       savedAnchorKeys.forEach(key => registeredAnchorKeys.add(key));
       deferralPage = savedDeferralPage; appliedDeferralKeys.clear();
       savedDeferralKeys.forEach(key => appliedDeferralKeys.add(key));
-      state = savedState;
+      // A balance settled since then applies to this layout of the page.
+      state = setBodyBalanceTarget(savedState, balanceTargetFor(savedState));
       return resume;
     };
   };
+  let livePageAllocations = 0;
+  /** The sections balanced before the live page was complete. */
+  const balancedAhead = new Set<string>();
+  /** The live page was laid out again for something other than its notes or a
+   * balance: for a pinned table, say. What the page learned that way can
+   * depend on where the columns ended. */
+  let livePageRelaid = false;
   capturePageCheckpoint = (nextEntryIndex) => {
+    livePageAllocations = allocations.length;
+    balancedAhead.clear();
+    livePageRelaid = false;
     if (!canRecoverOnPage) return;
     const current = currentEntryResume();
     pageAcceptances = [];
@@ -4134,6 +4160,103 @@ function* paginateBodyPassSteps(
         return resume;
       },
     }));
+  };
+  /** The start of the live page's last section of several columns, when the
+   * page can be laid out again from there. */
+  let balanceStart: Readonly<{ pageIndex: number; sectionOccurrenceId: string; mark: FlowMark }> | null = null;
+  /** The page whose balances wait until it is complete, because of its notes. */
+  let balancesAtPageClose = -1;
+  const settlesOnLivePage = (): boolean => settlesBalances && canRecoverOnPage && !livePageRelaid
+    && uprightPins.size === 0 && uprightDrawingPins.size === 0 && foundDrawingPins.size === 0
+    && activeRegion(state).writingMode === 'horizontal-tb';
+  const livePageHoldsNotes = (): boolean => state.footnoteReservePt > 0 || noteController !== undefined
+    || pendingFootnotes.size > 0 || hasFootnoteReferenceOnPage(state.flow.pageIndex)
+    || (footnoteLayoutsByPage.get(state.flow.pageIndex)?.length ?? 0) > 0;
+  const balancesAhead = (): boolean => settlesOnLivePage() && !livePageHoldsNotes()
+    && balancesAtPageClose !== state.flow.pageIndex;
+  const markBalanceStart = (entryIndex: number): void => {
+    balanceStart = null;
+    if (!session.capturePageAcquisition || activeRegion(state).section.columns.length < 2
+      || !balancesAhead()) return;
+    const restoreFlow = captureLivePage({ kind: 'entry', entryIndex });
+    const restoreAcquisition = session.capturePageAcquisition();
+    const textTableMarks = textTablesOf(state.flow.pageIndex).marks.length;
+    balanceStart = Object.freeze({
+      pageIndex: state.flow.pageIndex,
+      sectionOccurrenceId: state.flow.section.sectionOccurrenceId,
+      mark: Object.freeze({
+        sourceIndex: entryIndex,
+        keepNext: false,
+        restore: () => {
+          const resume = restoreFlow();
+          restoreAcquisition();
+          if (textTables.page === state.flow.pageIndex) textTables.marks.length = textTableMarks;
+          session.moveAcquisitionCursor(acquisitionLocation(state));
+          return resume;
+        },
+      }),
+    });
+  };
+  /** Settles the column balance of the first section of the live page that a
+   * continuous section follows on it and that has none yet. */
+  const settleBalance = (): string | undefined => {
+    const draft = state.pages.at(-1)!;
+    const regions = draft.accumulator.sectionRegions;
+    const index = regions.findIndex((region, at) => region.section.columns.length > 1
+      && !balances.has(region.sectionOccurrenceId)
+      && at + 1 < regions.length && owners.get(regions[at + 1]!.sectionOccurrenceId)?.startType === 'continuous'
+      && (region.columnIndexes?.length ?? 2) > 1);
+    if (index < 0) return undefined;
+    paragraphAcquisitionCacheOf(services)?.workBudget.beginBalance();
+    const page = finalizeLayoutPage(draft.accumulator, CLOSED_PAGE_NUMBER, false);
+    const region = page.sectionRegions[index]!;
+    balances.set(region.sectionOccurrenceId, Object.freeze({
+      pageIndex: page.pageIndex,
+      targetPt: exactRetainedColumnBalanceTarget(
+        input, allocations.slice(livePageAllocations), footnoteReserveByPage, page, region,
+      ),
+    }));
+    return region.sectionOccurrenceId;
+  };
+  /**
+   * Settles the balance of a section as soon as a continuous section has
+   * started below it, and lays out only that section's part of the live page
+   * again. Everything before the section is laid out already and nothing
+   * after it is, so the target is the one a complete pass over the document
+   * would give; such a pass for every balanced section makes the layout time
+   * grow with the square of their number
+   * (`paginateBodyWithColumnBalancingSteps` still makes it for the pages that
+   * cannot be laid out again here).
+   */
+  const balanceEndedSection = (): void => {
+    if (!balancesAhead()) return;
+    const balanced = settleBalance();
+    if (balanced === undefined) return;
+    balancedAhead.add(balanced);
+    throw new ColumnBalanceReplay(balanceStart?.pageIndex === state.flow.pageIndex
+      && balanceStart.sectionOccurrenceId === balanced ? balanceStart.mark : undefined);
+  };
+  /** The balance target holds the note area of the whole page, which is known
+   * when the page is complete: a page with notes is laid out again from its
+   * start for each of its balanced sections, in order. */
+  const balanceClosingPage = (): void => {
+    const settles = settlesOnLivePage();
+    if (balancedAhead.size > 0 && livePageHoldsNotes()) {
+      // Balanced without the notes, and no longer to be balanced here: the
+      // layout starts again and leaves every balance to complete passes.
+      if (!settles) {
+        throw new LayoutInvariantError('NON_CONVERGENCE',
+          `The column balances of page ${state.flow.pageIndex} do not settle with its notes`);
+      }
+      balancedAhead.forEach((id) => balances.delete(id));
+      balancedAhead.clear();
+      balancesAtPageClose = state.flow.pageIndex;
+      throw new ColumnBalanceReplay();
+    }
+    if (settles && settleBalance() !== undefined) {
+      balancesAtPageClose = state.flow.pageIndex;
+      throw new ColumnBalanceReplay();
+    }
   };
   installModernNoteArea = () => {
     if (!noteController) return;
@@ -4305,7 +4428,10 @@ function* paginateBodyPassSteps(
     liveNoteLayoutsById.clear();
     mode15NoteOwner = undefined; incomingTailSourceIds = new Set();
   };
-  beforeNotePageClose = () => noteController?.beforePageClose();
+  beforeNotePageClose = () => {
+    noteController?.beforePageClose();
+    balanceClosingPage();
+  };
   capturePageCheckpoint(0);
   yield* prescanPageAnchors(state, 0);
 
@@ -4517,6 +4643,7 @@ function* paginateBodyPassSteps(
       yield* commitTransition(breakTransition, entryIndex + 1);
       keptHostFloatEndsPage = false;
       if (!lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
+      if (state.flow.pageIndex !== pageIndexBeforeBreak) openedHardPageStartEntryIndex = standaloneStart;
       continue;
     }
     if (entry.kind === 'begin-section') {
@@ -4614,6 +4741,8 @@ function* paginateBodyPassSteps(
         && effectiveStartType === 'continuous' && state.flow.pageIndex === boundaryPage) {
         continuousSectionNotePage = boundaryPage;
       }
+      balanceEndedSection();
+      markBalanceStart(entryIndex + 1);
       continue;
     }
     const block = entry.kind === 'adjacent-table-group' ? entry : entry.block;
@@ -6488,6 +6617,8 @@ function* paginateBodyPassSteps(
         || (!capacityRecovery && !(error instanceof PageNoteReplay)
           && (dropUprightPinsAfterFailure() || dropTextTablePins()));
       if (!capacityRecovery && !uprightReplay && !(error instanceof PageNoteReplay)) noteProgress.fail(error);
+      const balanceReplay = error instanceof ColumnBalanceReplay;
+      if ((capacityRecovery || uprightReplay) && !balanceReplay) livePageRelaid = true;
       const mark = error instanceof PinnedTablePageReplay ? error.mark : undefined;
       awaitedCut = null;
       resumeEntry = (mark?.restore ?? restorePageCheckpoint)();
@@ -6496,6 +6627,8 @@ function* paginateBodyPassSteps(
         resetNotePage();
         continue;
       }
+      // A balance starts the page over as another pass over the document would.
+      if (balanceReplay) standaloneHardPageStartEntryIndex = openedHardPageStartEntryIndex;
       session.resetPageAcquisition(acquisitionLocation(state));
       registerPageStoryTables();
       // The page's upright block pins hold for every layout of it, and are
@@ -6766,6 +6899,7 @@ function* paginateBodyPassSteps(
     frameObservations,
     frameAnchorObservations,
     endnoteLayoutsByPage,
+    balances,
   );
 }
 
@@ -8413,6 +8547,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
   publisher?: BodyPagePublisher,
   seedPlan?: ReturnType<typeof pageAnchorDestinationPlan>,
   pageScoped = false,
+  settlesBalances = false,
 ): PaginationSteps<BodyPaginationPassResult> {
   let pageOwnedAnchorCount = 0;
   for (const entry of input.sequence) {
@@ -8554,6 +8689,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
     };
     const first = paginateBodyPassSteps(
       input, services, options, reserves, null, null, balancePlan, firstObserver, null,
+      settlesBalances,
     );
     const secondPublisher = anchorPassObserver(view, () => firstResult !== null)!;
     const secondObserver: BodyPaginationPassObserver = {
@@ -8572,6 +8708,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
     };
     const second = paginateBodyPassSteps(
       input, services, options, reserves, view, new Map(), balancePlan, secondObserver, null,
+      settlesBalances,
     );
     // Both passes advance one suspension at a time, each forwarded to the
     // scheduler, so host turns and cancellation are never starved.
@@ -8697,6 +8834,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
                   balancePlan,
                   publish ? anchorPassObserver(appliedPlan) : undefined,
                   appliedDeferrals.size > 0 ? appliedDeferrals : null,
+                  settlesBalances,
                 );
             const observed = pageAnchorDestinationPlan(pass.layout);
             for (const [key, destination] of keptHostAnchorCarries(appliedPlan, pass.layout)) {
@@ -8879,6 +9017,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
       return yield* paginateBodyPassSteps(
         input, services, options, reserves, null, null, balancePlan,
         publisher ? passPublicationObserver(publisher, carryBounded(livePageIndex)) : undefined,
+        null, settlesBalances,
       );
     }
     const seededThenUnseeded = function* (scoped: boolean) {
@@ -9124,7 +9263,7 @@ function* paginateBodyWithColumnBalancingSteps(
   seedPlan?: ReturnType<typeof pageAnchorDestinationPlan>,
   pageScoped = false,
 ): PaginationSteps<BodyPaginationPassResult> {
-  let plan: BodyBalancePlan = new Map();
+  const plan = new Map<string, BodyBalanceTarget>();
   const compat = input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE;
   let lastBodyEntry = input.sequence.length - 1;
   while (lastBodyEntry >= 0 && input.sequence[lastBodyEntry]!.kind !== 'body-block'
@@ -9145,38 +9284,44 @@ function* paginateBodyWithColumnBalancingSteps(
           publisher.publish(pass, processedEntries, terminal === undefined ? limit : Math.min(limit, terminal), noteLimit);
         },
       } : publisher;
-  let pass: BodyPaginationPassResult | null = yield* paginateBodyWithAnchorConvergenceSteps(
-    input,
-    services,
-    options,
-    reserves,
-    plan,
-    seedPublisher,
-    seedPlan,
-    pageScoped,
-  );
-  for (const boundary of continuousBalanceBoundaries(input)) {
-    const target = continuousBalanceTarget(input, pass, boundary);
+  const boundaries = continuousBalanceBoundaries(input);
+  // The passes settle the balances they can (`balanceEndedSection`).
+  // Page anchors may cycle with them where they do not cycle with a fixed
+  // plan: only a run that would otherwise fail leaves every balance to the
+  // loop below, one section for each run.
+  let settlesBalances = boundaries.length > 0;
+  const paginate = function* (
+    publisher: BodyPagePublisher | undefined,
+    seed: typeof seedPlan,
+    scoped: boolean,
+  ): PaginationSteps<BodyPaginationPassResult> {
+    const run = () => paginateBodyWithAnchorConvergenceSteps(
+      input, services, options, reserves, plan, publisher, seed, scoped, settlesBalances,
+    );
+    try {
+      return yield* run();
+    } catch (error) {
+      if (!settlesBalances || !(error instanceof LayoutInvariantError)
+        || error.code !== 'NON_CONVERGENCE') throw error;
+      settlesBalances = false;
+      return yield* run();
+    }
+  };
+  let pass: BodyPaginationPassResult | null = yield* paginate(seedPublisher, seedPlan, pageScoped);
+  for (const boundary of boundaries) {
+    const settled = pass.balances.get(boundary.outgoingSectionOccurrenceId);
+    const target = settled ?? continuousBalanceTarget(input, pass, boundary);
     if (target === null) continue;
-    const nextPlan = new Map(plan);
-    nextPlan.set(boundary.outgoingSectionOccurrenceId, target);
-    plan = nextPlan;
+    plan.set(boundary.outgoingSectionOccurrenceId, target);
+    if (settled) continue;
+    paragraphAcquisitionCacheOf(services)?.workBudget.beginBalance();
     // The rebalanced pass reads only the balance plan and the accepted anchor
     // plan of this one. Release this pass before the next one builds so two
     // whole layouts are never live at once.
     const anchorPlan = pageAnchorDestinationPlan(pass.layout);
     const scoped = pageScopedFloorProofPasses.has(pass);
     pass = null;
-    pass = yield* paginateBodyWithAnchorConvergenceSteps(
-      input,
-      services,
-      options,
-      reserves,
-      plan,
-      undefined,
-      anchorPlan,
-      scoped,
-    );
+    pass = yield* paginate(undefined, anchorPlan, scoped);
   }
   if (compat.pageWideEndnoteArea && pass.endnoteLayoutsByPage.size > 0) {
     const terminal = terminalBodyPage(pass.layout);
