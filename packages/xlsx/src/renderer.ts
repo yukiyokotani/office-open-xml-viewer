@@ -916,7 +916,7 @@ function renderQuadrant(
     }
 
     const fontForDraw = layeredCellFont(font, cf, styleFormat);
-    ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
+    const fontCss = ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
     const hyperlinkUrl = rc.hyperlinkMap.get(key);
     // Colour precedence (as the main path): hyperlink theme colour >
     // conditional-formatting font colour > number-format section colour
@@ -944,7 +944,7 @@ function renderQuadrant(
     const textCellW = cW - indent.right;
     // A General number shortens to the merged width (issue #2179) exactly as
     // in the main loop.
-    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, alignH, cW, iconW, indent.authored, cjkFallback);
+    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, fontCss, alignH, cW, iconW, indent.authored, cjkFallback);
     const formatted = fit.formatted;
     // The value as it paints: one line unless it breaks lines, in its painted
     // form (symbol-encoded faces, symbol-paint.ts).
@@ -1361,7 +1361,7 @@ function renderQuadrant(
       // CF is the top layer: a matched rule's toggle, on or off, overrides
       // the cell, table and PivotTable formatting beneath it (CfResult).
       const fontForDraw = layeredCellFont(font, cf, styleFormat);
-      ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
+      const fontCss = ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
       const hyperlinkUrl = rc.hyperlinkMap.get(key);
       // Colour precedence: hyperlink > conditional-formatting font colour >
       // number-format section colour ([Red] etc., §18.8.30) > Table /
@@ -1417,7 +1417,7 @@ function renderQuadrant(
       // (merged cells use the merged width, centerContinuous its range) rather
       // than being clipped (issue #2179).
       const fit = fitNumberToCell(
-        ctx, rc, cell, unfitted, xf, fontForDraw, alignH,
+        ctx, rc, cell, unfitted, xf, fontForDraw, fontCss, alignH,
         alignH === 'centerContinuous' ? centerContinuousW : cellW, iconPad, indent.authored,
         cjkFallback,
       );

@@ -13,7 +13,7 @@ import type { CellValue, Styles, Worksheet } from './types.js';
 const EM: Record<string, number> = { '.': 0.25, E: 0.46, '+': 0.46, '-': 0.3, ' ': 0.25 };
 const advance = (text: string, px: number) => [...text].reduce((sum, ch) => sum + (EM[ch] ?? 0.5) * px, 0);
 
-interface Painted { texts: string[]; scaleX: number[]; x: number[]; reported: string[] }
+interface Painted { texts: string[]; scaleX: number[]; x: number[]; reported: string[]; fontReads: number }
 
 /** Paints one cell (A1) in a column `px` wide at 100 % and returns the texts
  *  drawn in it, with the horizontal scale each was drawn at. */
@@ -33,16 +33,16 @@ function paint(opts: {
   /** Receives every text the render measures. */
   measured?: string[];
 }): Painted {
-  const out: Painted = { texts: [], scaleX: [], x: [], reported: [] };
+  const out: Painted = { texts: [], scaleX: [], x: [], reported: [], fontReads: 0 };
   const noop = () => {};
   let scale = 1;
   const saved: number[] = [];
   const target: Record<string | symbol, unknown> = {
     canvas: { width: (opts.canvasWidth ?? 2000) * (opts.dpr ?? 1), height: 600 * (opts.dpr ?? 1) },
     font: '10px sans-serif',
-    measureText(this: { font: string }, text: string) {
+    measureText(text: string) {
       opts.measured?.push(text);
-      return { width: advance(text, Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10)) };
+      return { width: advance(text, Number(/([\d.]+)px/.exec(String(target.font))?.[1] ?? 10)) };
     },
     save: () => { saved.push(scale); },
     restore: () => { scale = saved.pop() ?? 1; },
@@ -50,7 +50,10 @@ function paint(opts: {
     fillText: (text: string, x: number) => { out.texts.push(text); out.scaleX.push(scale); out.x.push(x); },
   };
   const ctx = new Proxy(target, {
-    get: (target, key) => key in target ? target[key] : noop,
+    get: (target, key) => {
+      if (key === 'font') out.fontReads++;
+      return key in target ? target[key] : noop;
+    },
     set: (target, key, value) => { target[key] = value; return true; },
   }) as unknown as CanvasRenderingContext2D;
   const font = (size: number, vertAlign?: string) =>
@@ -94,6 +97,14 @@ function paint(opts: {
 
 const number = (value: number): CellValue => ({ type: 'number', number: value });
 const shown = (opts: Parameters<typeof paint>[0]) => paint(opts).texts;
+
+it('does not read the font back from the context for each number cell', () => {
+  // A browser serializes the font on every read.
+  for (const vertAlign of [undefined, 'superscript'] as const) {
+    const opts = { value: number(12345), formatCode: '0', px: 60, vertAlign };
+    expect(paint({ ...opts, twice: true }).fontReads).toBe(paint(opts).fontReads);
+  }
+});
 
 describe('a number in a column sized to it', () => {
   it('shows five digits at five digit widths and the padding, and "#" one pixel below', () => {
