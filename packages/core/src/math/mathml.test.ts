@@ -78,7 +78,7 @@ describe('mathToMathML', () => {
       },
     ];
     const ml = mathToMathML(nodes, true);
-    expect(ml).toContain('<mfrac>');
+    expect(ml).toContain('<mfrac data-mjx-texclass="INNER">');
     expect(ml).toContain('<msqrt>');
     expect(ml).toContain('<msup>');
   });
@@ -286,9 +286,35 @@ describe('mathToMathML', () => {
       .toContain(`<mi>a</mi>${gap}<mo>+</mo>${gap}<mn>1</mn>${gap}<mn>2</mn>${gap}</math>`);
   });
 
+  it('gives a thin space to the objects that Office gives one', () => {
+    const a = [italic('a')];
+    const fraction = { kind: 'fraction', num: a, den: a };
+    const parens = (...item: object[]) => wire({ kind: 'delimiter', begChar: '(', endChar: ')', items: [item] });
+    const brace = { kind: 'groupChr', char: '\u23DF', pos: 'bot', base: a };
+    const inner = 'data-mjx-texclass="INNER"';
+    for (const node of [
+      fraction, brace,
+      { kind: 'nary', op: '∑', limLoc: '', sub: [], sup: [], body: a },
+      { kind: 'func', name: a, arg: a },
+      { kind: 'limit', base: [brace], lower: a },
+    ]) expect(wire(node), node.kind).toMatch(new RegExp(`^<math[^>]*><\\w+ ${inner}`));
+    for (const node of [
+      { kind: 'radical', index: [], radicand: a }, { kind: 'bar', pos: 'top', base: a },
+      { kind: 'limit', base: a, lower: a }, { kind: 'group', items: a },
+      { kind: 'borderBox', base: a }, { kind: 'array', align: 'center', rows: [[a]] },
+    ]) expect(wire(node), node.kind).not.toContain(inner);
+    const group = { kind: 'group', items: a };
+    const linear = { kind: 'group', items: [group, { kind: 'run', text: '/', style: 'roman' }, group] };
+    expect(parens(linear)).toContain(`<mrow ${inner}><mrow><mi>a</mi></mrow><mo>/</mo>`);
+    // MathJax gives it to a row between two fences and to nothing else.
+    expect(parens(...a)).toContain('<mrow><mspace/><mo fence');
+    expect(parens(fraction)).toContain('<mrow><mo fence');
+    expect(parens({ kind: 'sup', base: [fraction], sup: a })).toContain('<mrow><mo fence');
+  });
+
   it('sets a skewed fraction beside its bar', () => {
     expect(wire({ kind: 'fraction', num: [italic('a')], den: [italic('b')], __skewed: true }))
-      .toContain('<mfrac bevelled="true">');
+      .toContain(' bevelled="true">');
   });
 
   it('uses the authored separator and growth of a delimiter', () => {
@@ -311,7 +337,7 @@ describe('mathToMathML', () => {
 
   it('keeps a nested display fraction at text size', () => {
     const f = (extra: object) => wire({ kind: 'fraction', num: [italic('a')], den: [italic('b')], ...extra });
-    expect(f({ __level: 0 })).toContain('<mfrac><mstyle scriptlevel="0"><mi>a</mi></mstyle>');
+    expect(f({ __level: 0 })).toContain('INNER"><mstyle scriptlevel="0"><mi>a</mi></mstyle>');
     expect(f({ __level: 1 })).toContain('<mstyle scriptlevel="1"><mi>b</mi></mstyle></mfrac>');
     expect(f({})).not.toContain('mstyle');
   });

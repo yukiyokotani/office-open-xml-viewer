@@ -130,6 +130,27 @@ function runToMathML(node: InternalMathRun): string {
   return out;
 }
 
+// TeX's class of a fraction: a thin space separates it from a neighbour that is
+// no operator. Office gives it to every type of fraction, to n-ary objects,
+// functions, group characters and tall delimiters; radicals, bars, accents,
+// border boxes, arrays and delimiters around a line of characters get no space
+// (Windows PDFs of Word, PowerPoint and Excel).
+const INNER = ' data-mjx-texclass="INNER"';
+
+/** Whether delimiters around these nodes grow. */
+const isTall = (nodes: MathNode[]): boolean => nodes.some((node) => {
+  switch (node.kind) {
+    case 'fraction': case 'array': case 'nary': case 'limit': case 'groupChr': return true;
+    case 'group': return isTall(node.items);
+    case 'delimiter': return node.items.some(isTall);
+    case 'radical': return isTall(node.radicand);
+    case 'func': return isTall([...node.name, ...node.arg]);
+    case 'run': return false;
+    case 'sPre': case 'sup': case 'sub': case 'subSup': case 'bar': case 'accent':
+    case 'phant': case 'box': case 'borderBox': return isTall(node.base);
+  }
+});
+
 function seq(nodes: MathNode[]): string {
   return nodes.map(nodeToMathML).join('');
 }
@@ -145,7 +166,12 @@ function nodeToMathML(node: MathNode): string {
       return runToMathML(node);
     case 'group': {
       const look = lookAttributes(node as MathLook);
-      return look ? `<mstyle${look}>${seq(node.items)}</mstyle>` : row(node.items);
+      // A linear fraction, as the parser writes it.
+      const [num, slash, den] = node.items;
+      const linear = node.items.length === 3 && num.kind === 'group' && den.kind === 'group'
+        && slash.kind === 'run' && slash.text === '/';
+      const inner = linear ? `<mrow${INNER}>${seq(node.items)}</mrow>` : '';
+      return look ? `<mstyle${look}>${inner || seq(node.items)}</mstyle>` : inner || row(node.items);
     }
     case 'fraction': {
       const { __skewed, __level } = node as InternalFraction;
@@ -153,7 +179,7 @@ function nodeToMathML(node: MathNode): string {
       // stacks them as tightly as in a line of text (docx-024 in its PDF).
       const part = (nodes: MathNode[]): string =>
         __level === undefined ? row(nodes) : `<mstyle scriptlevel="${__level}">${seq(nodes)}</mstyle>`;
-      return `<mfrac${node.bar === false ? ' linethickness="0"' : ''}${__skewed ? ' bevelled="true"' : ''}>${part(node.num)}${part(node.den)}</mfrac>`;
+      return `<mfrac${INNER}${node.bar === false ? ' linethickness="0"' : ''}${__skewed ? ' bevelled="true"' : ''}>${part(node.num)}${part(node.den)}</mfrac>`;
     }
     case 'sup':
       return `<msup>${row(node.base)}${row(node.sup ?? [])}</msup>`;
@@ -177,7 +203,7 @@ function nodeToMathML(node: MathNode): string {
       const b = row(node.base);
       const tag = node.pos === 'top' ? 'mover' : 'munder';
       const accent = node.pos === 'top' ? ' accent="true"' : ' accentunder="true"';
-      return `<${tag}${GROUP_BRACES.has(node.char) ? '' : accent}>${b}<mo stretchy="true">${esc(node.char)}</mo></${tag}>`;
+      return `<mrow${INNER}><${tag}${GROUP_BRACES.has(node.char) ? '' : accent}>${b}<mo stretchy="true">${esc(node.char)}</mo></${tag}></mrow>`;
     }
     case 'bar': {
       // \overline and \underline: MathJax gives an accent bar the gap of a rule,
@@ -190,7 +216,7 @@ function nodeToMathML(node: MathNode): string {
       return accentToMathML(node);
     case 'func':
       // The name is an operator, so a thin space separates it from the argument.
-      return `<mrow><mrow data-mjx-texclass="OP">${seq(node.name)}</mrow><mo>&#x2061;</mo>${row(node.arg)}</mrow>`;
+      return `<mrow${INNER}><mrow data-mjx-texclass="OP">${seq(node.name)}</mrow><mo>&#x2061;</mo>${row(node.arg)}</mrow>`;
     case 'phant':
       return phantToMathML(node);
     case 'sPre':
@@ -276,9 +302,10 @@ function limitToMathML(node: Extract<MathNode, { kind: 'limit' }>): string {
   const base = mark ? `<mrow><mspace/>${seq(node.base)}</mrow>` : row(node.base);
   const lower = node.lower && node.lower.length ? row(node.lower) : null;
   const upper = node.upper && node.upper.length ? row(node.upper) : null;
-  if (lower && upper) return `<munderover>${base}${lower}${upper}</munderover>`;
-  if (lower) return `<munder>${base}${lower}</munder>`;
-  if (upper) return `<mover>${base}${upper}</mover>`;
+  const [open, close] = mark ? [`<mrow${INNER}>`, '</mrow>'] : ['', ''];
+  if (lower && upper) return `${open}<munderover>${base}${lower}${upper}</munderover>${close}`;
+  if (lower) return `${open}<munder>${base}${lower}</munder>${close}`;
+  if (upper) return `${open}<mover>${base}${upper}</mover>${close}`;
   return base;
 }
 
@@ -340,7 +367,7 @@ function naryToMathML(node: Extract<MathNode, { kind: 'nary' }>): string {
     else if (sup.length) operator = `<mover>${op}${row(sup)}</mover>`;
     else operator = op;
   }
-  return `<mrow>${operator}${seq(node.body)}</mrow>`;
+  return `<mrow${INNER}>${operator}${seq(node.body)}</mrow>`;
 }
 
 function delimiterToMathML(node: InternalDelimiter): string {
@@ -353,7 +380,9 @@ function delimiterToMathML(node: InternalDelimiter): string {
   const separator = node.__sep ?? ',';
   const inner = node.items.map((g) => row(g))
     .join(separator && `<mo separator="true" stretchy="${stretchy}">${esc(separator)}</mo>`);
-  return `<mrow>${fence(node.begChar)}${inner}${fence(node.endChar)}</mrow>`;
+  // MathJax makes a row between two fences INNER unless something precedes them.
+  const plain = node.items.some(isTall) && stretchy ? '' : '<mspace/>';
+  return `<mrow>${plain}${fence(node.begChar)}${inner}${fence(node.endChar)}</mrow>`;
 }
 
 /** The line break before a node. A line break run always is one; Office ignores
