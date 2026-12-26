@@ -21,12 +21,10 @@
 // CREATEFONTINDIRECT, SELECTOBJECT, DELETEOBJECT, POLYLINE, POLYGON,
 // POLYPOLYGON, RECTANGLE, MOVETO, LINETO, TEXTOUT and EXTTEXTOUT (with
 // SETBKCOLOR/SETBKMODE/SETTEXTCHAREXTRA/SETTEXTJUSTIFICATION; see ./wmf-text.ts),
-// STRETCHDIBITS (embedded raster DIB via the
-// shared decoder in ./dib.ts), EOF.
-// Ignored (no-op, skipped by size):
-// SETSTRETCHBLTMODE, DIBBITBLT/DIBSTRETCHBLT (their exact param
-// layout is not decoded here — skipped rather than mis-parsed), and any
-// unrecognized record.
+// STRETCHDIBITS, DIBBITBLT and DIBSTRETCHBLT (embedded raster DIB via the
+// shared decoder in ./dib.ts), PATBLT, EOF.
+// Ignored (no-op, skipped by size): SETSTRETCHBLTMODE and any unrecognized
+// record.
 //
 // Shared across the DOCX, PPTX and XLSX renderers.
 //
@@ -83,6 +81,7 @@ const META = {
   CREATEPENINDIRECT: 0x02fa,
   CREATEFONTINDIRECT: 0x02fb,
   CREATEBRUSHINDIRECT: 0x02fc,
+  PATBLT: 0x061d,
   DIBBITBLT: 0x0940,
   DIBSTRETCHBLT: 0x0b41,
   STRETCHDIBITS: 0x0f43,
@@ -752,7 +751,6 @@ const STATE_NEUTRAL_RECORDS: ReadonlySet<number> = new Set([
   0x0436, // META_ANIMATEPALETTE
   0x0548, // META_EXTFLOODFILL
   0x061c, // META_ROUNDRECT
-  0x061d, // META_PATBLT
   0x0817, // META_ARC
   0x081a, // META_PIE
   0x0830, // META_CHORD
@@ -760,6 +758,44 @@ const STATE_NEUTRAL_RECORDS: ReadonlySet<number> = new Set([
   0x0b23, // META_STRETCHBLT
   0x0d33, // META_SETDIBTODEV
 ]);
+
+/** Ternary raster operations (MS-WMF 2.1.1.31). */
+const Rop = { BLACKNESS: 0x000042, WHITENESS: 0xff0062, PATCOPY: 0xf00021, SRCCOPY: 0xcc0020, D: 0xaa0029 } as const;
+
+/**
+ * META_PATBLT, META_DIBBITBLT and META_DIBSTRETCHBLT ([MS-WMF] 2.3.1.2, 2.3.1.3
+ * and 2.3.3). After the u32 raster operation come, as i16: SrcHeight and
+ * SrcWidth (stretch only), YSrc and XSrc (not PATBLT), Height, Width, YDest and
+ * XDest, then the packed DIB. A DIB record whose operation needs no source has
+ * no bitmap and a reserved word before Height instead; the record is then no
+ * longer than its fixed part.
+ */
+function blt(s: PlayState, fn: number, c: Cursor, dv: DataView, paramStart: number, recEnd: number): void {
+  const stretch = fn === META.DIBSTRETCHBLT;
+  const sourceBytes = fn === META.PATBLT ? 0 : stretch ? 8 : 4;
+  const dibOffset = paramStart + 4 + sourceBytes + 8;
+  const bitmap = fn !== META.PATBLT && recEnd - dibOffset > 2;
+  if (c.remaining < 4 + sourceBytes + 8) { s.unsupported.add('WMF block transfer malformed'); return; }
+  const rop = c.u32() & 0xffffff;
+  c.skip(sourceBytes);
+  if (fn !== META.PATBLT && !bitmap && c.remaining >= 10) c.skip(2);
+  if (rop === Rop.D) return;
+  const height = c.i16(); const width = c.i16(); const y = c.i16(); const x = c.i16();
+  const x0 = mapX(s, x); const x1 = mapX(s, x + width);
+  const y0 = mapY(s, y); const y1 = mapY(s, y + height);
+  if (bitmap && rop === Rop.SRCCOPY) {
+    const dib = decodePackedDib(dv, dibOffset, recEnd - dibOffset);
+    if (dib && blitDibToCtx(s.ctx, dib, x0, y0, x1, y1)) s.drew = true;
+    return;
+  }
+  const fill = rop === Rop.PATCOPY ? s.curBrush && s.curBrush.fill
+    : rop === Rop.BLACKNESS ? '#000000' : rop === Rop.WHITENESS ? '#ffffff' : undefined;
+  if (fill === undefined) { s.unsupported.add('WMF block transfer (unsupported raster operation)'); return; }
+  if (fill === null) return;
+  s.ctx.fillStyle = fill;
+  s.ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+  s.drew = true;
+}
 
 // ── core record-replay loop (pure; testable with a mock ctx) ────────────────
 
@@ -870,7 +906,8 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
     // All drawing records share the same current device-region clip.
     if (fn === META.LINETO || fn === META.POLYLINE || fn === META.POLYGON ||
         fn === META.POLYPOLYGON || fn === META.RECTANGLE || fn === META.TEXTOUT ||
-        fn === META.EXTTEXTOUT || fn === META.STRETCHDIBITS) applyClip(s);
+        fn === META.EXTTEXTOUT || fn === META.STRETCHDIBITS || fn === META.PATBLT ||
+        fn === META.DIBBITBLT || fn === META.DIBSTRETCHBLT) applyClip(s);
 
     switch (fn) {
       case META.SETMAPMODE: {
@@ -908,7 +945,15 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
         break;
       }
       case META.SELECTCLIPREGION: {
-        const region = c.remaining === 2 ? s.objects[c.u16()] : undefined;
+        const index = c.remaining === 2 ? c.u16() : -1;
+        const region = s.objects[index];
+        // Recording SelectClipRgn(NULL) stores index 0, and playback selects no
+        // region for it: the clip is removed. (A region in slot 0 is selected.)
+        if (index === 0 && region?.kind !== 'region') {
+          s.clip = UNBOUNDED_CLIP;
+          s.clipDirty = true;
+          break;
+        }
         if (region?.kind !== 'region' || !region.valid) {
           s.unsupported.add('META_SELECTCLIPREGION invalid region'); break;
         }
@@ -1197,17 +1242,9 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
           s.lineStateSafe = false;
           break;
         }
-        const data = c.bytes(count);
-        if (count & 1) c.skip(1);
-        // META_ESCAPE_ENHANCED_METAFILE begins with the little-endian WMFC
-        // CommentIdentifier (MS-WMF 2.3.6.25); nested graphics state is outside
-        // this player. Historical Microsoft SDK Q81497 documents non-WMFC
-        // private comments as ignored during ordinary playback (no DC change).
-        if (data.length >= 4 && new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0, true) === 0x43464d57) {
-          s.extTextSafe = false;
-          s.currentPositionKnown = false;
-          s.lineStateSafe = false;
-        }
+        // Playback ignores a comment, a META_ESCAPE_ENHANCED_METAFILE (MS-WMF
+        // 2.3.6.25) included: that one is the EMF the WMF was converted from,
+        // cut in chunks, and the records of the WMF draw the same picture.
         break;
       }
       case META.STRETCHDIBITS: {
@@ -1242,14 +1279,12 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
         }
         break;
       }
+      case META.PATBLT:
       case META.DIBSTRETCHBLT:
-      case META.DIBBITBLT:
-        // META_DIBBITBLT / META_DIBSTRETCHBLT ([MS-WMF] 2.3.1.2 / 2.3.1.3) also
-        // carry a packed DIB, but with a different (raster-op-dependent) preamble
-        // whose exact layout we do not decode here. Skipping is safer than
-        // guessing an offset that could mis-parse; STRETCHDIBITS covers the
-        // common embedded-raster case.
+      case META.DIBBITBLT: {
+        blt(s, fn, c, dv, paramStart, recEnd);
         break;
+      }
       default:
         // MS-WMF 2.1.1.1 records that neither create objects nor change the DC
         // text, line or mapping state (drawing-only operations, palette

@@ -1,0 +1,103 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { playWmf } from './wmf.js';
+
+const u16 = (value: number) => [value & 0xff, (value >>> 8) & 0xff];
+const u32 = (value: number) => [...u16(value & 0xffff), ...u16(value >>> 16)];
+const words = (...values: number[]) => values.flatMap(u16);
+
+function record(fn: number, params: number[]): number[] {
+  return [...u32(3 + params.length / 2), ...u16(fn), ...params];
+}
+
+const picture = (...records: number[][]) => new Uint8Array([
+  ...u16(1), ...u16(9), ...u16(0x300), ...u32(0), ...u16(8), ...u32(0), ...u16(0),
+  ...record(0x020b, words(0, 0)), ...record(0x020c, words(100, 200)), ...records.flat(), ...record(0, []),
+]);
+
+const greenBrush = [record(0x02fc, [...u16(0), ...u32(0x0000ff00), ...u16(0)]), record(0x012d, u16(0))];
+const PATCOPY = 0x00f00021;
+const SRCCOPY = 0x00cc0020;
+
+/** A 1x1 24-bit packed DIB. */
+const pixel = [
+  ...u32(40), ...u32(1), ...u32(1), ...u16(1), ...u16(24), ...u32(0), ...u32(4), ...u32(0), ...u32(0), ...u32(0), ...u32(0),
+  1, 2, 3, 0,
+];
+
+function play(bytes: Uint8Array) {
+  const calls: unknown[][] = [];
+  const target: Record<string, unknown> = {};
+  for (const op of ['fillRect', 'fillText', 'clip', 'rect', 'save', 'restore', 'drawImage']) {
+    target[op] = (...args: unknown[]) => { calls.push(op === 'fillRect' ? [op, target.fillStyle, ...args] : [op, ...args]); };
+  }
+  target.measureText = (text: string) => ({ width: text.length * 5, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2 });
+  const ctx = new Proxy(target, { get: (t, p) => Reflect.get(t, p) ?? (() => undefined) }) as unknown as CanvasRenderingContext2D;
+  let unsupported: readonly string[] = [];
+  const drew = playWmf(bytes, ctx, 400, 200, (records) => { unsupported = records; });
+  return { calls, drew, unsupported, fills: calls.filter((call) => call[0] === 'fillRect') };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('WMF block transfers', () => {
+  it('fills the rectangle of META_PATBLT with the selected brush', () => {
+    // Height, Width, YLeft, XLeft
+    const { drew, fills } = play(picture(...greenBrush, record(0x061d, [...u32(PATCOPY), ...words(10, 60, 5, 20)])));
+    expect(drew).toBe(true);
+    expect(fills).toEqual([['fillRect', '#00ff00', 40, 10, 120, 20]]);
+  });
+
+  it('reads a META_DIBBITBLT without a bitmap past its reserved word', () => {
+    // YSrc, XSrc, Reserved, Height, Width, YDest, XDest
+    const { fills } = play(picture(...greenBrush, record(0x0940, [...u32(PATCOPY), ...words(0, 0, 0, 29, 152, 15, 1)])));
+    expect(fills).toEqual([['fillRect', '#00ff00', 2, 30, 304, 58]]);
+  });
+
+  it('draws the bitmap of META_DIBBITBLT and META_DIBSTRETCHBLT into the destination', () => {
+    vi.stubGlobal('OffscreenCanvas', class {
+      getContext() {
+        return { createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} };
+      }
+    });
+    const { calls, drew } = play(picture(
+      record(0x0940, [...u32(SRCCOPY), ...words(0, 0, 10, 20, 30, 40), ...pixel]),
+      record(0x0b41, [...u32(SRCCOPY), ...words(1, 1, 0, 0, 98, 191, 0, 2), ...pixel]),
+    ));
+    expect(drew).toBe(true);
+    expect(calls.filter((call) => call[0] === 'drawImage').map((call) => call.slice(2)))
+      .toEqual([[80, 60, 40, 20], [4, 0, 382, 196]]);
+  });
+
+  it('paints nothing for D, and reports an operation it cannot combine', () => {
+    expect(play(picture(...greenBrush, record(0x0940, [...u32(0x00aa0029), ...words(0, 0, 0, 10, 10, 0, 0)]))))
+      .toMatchObject({ drew: false, unsupported: [], fills: [] });
+    expect(play(picture(record(0x0b41, [...u32(0x00ee0086), ...words(1, 1, 0, 0, 10, 10, 0, 0), ...pixel]))))
+      .toMatchObject({ drew: false, unsupported: ['WMF block transfer (unsupported raster operation)'] });
+  });
+});
+
+describe('WMF converted from an EMF', () => {
+  it('ignores the embedded EMF and plays the records of the WMF', () => {
+    const comment = [...u32(0x43464d57), ...u32(1), ...u32(0x00010000)];
+    const { calls, unsupported } = play(picture(
+      record(0x0626, [...u16(15), ...u16(comment.length), ...comment]),
+      record(0x02fb, [...words(-12, 0, 0, 0, 400), 0, 0, 0, 0, 0, 0, 0, 0, 65, 114, 105, 97, 108, 0]),
+      record(0x012d, u16(0)),
+      record(0x0a32, [...words(20, 10, 2, 0), 72, 105]),
+    ));
+    expect(unsupported).toEqual([]);
+    expect(calls.some((call) => call[0] === 'fillText')).toBe(true);
+  });
+
+  it('removes the clip when META_SELECTCLIPREGION names no region (index 0)', () => {
+    const { calls, unsupported, fills } = play(picture(
+      ...greenBrush,
+      record(0x0416, words(10, 10, 0, 0)),
+      record(0x012c, u16(0)),
+      record(0x061d, [...u32(PATCOPY), ...words(50, 50, 50, 50)]),
+    ));
+    expect(unsupported).toEqual([]);
+    expect(fills).toHaveLength(1);
+    expect(calls.filter((call) => call[0] === 'rect')).toEqual([['rect', 0, 0, 400, 200]]);
+  });
+});
