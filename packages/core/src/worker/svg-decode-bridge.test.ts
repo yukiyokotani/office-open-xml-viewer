@@ -93,6 +93,40 @@ describe('decodeSvgBlobOnMainThread', () => {
     }
   });
 
+  it.each([
+    // [natural size, target, limit, decoded grid]
+    ['a square drawing on a 4:3 box', [150, 150], [1920, 1440], 1920 * 1440, [1920, 1440]],
+    ['a 16:9 viewBox, which the browser rounds to 267 x 150', [267, 150], [3840, 2160], 3840 * 2160, [3840, 2160]],
+    ['a flat strip in a stretched box', [300, 3], [1000, 3000], 3_000_000, [1000, 3000]],
+    ['room for the whole drawing', [150, 150], [1920, 1440], 1920 * 1920, [1920, 1920]],
+    ['a limit below the box', [150, 150], [1920, 1440], 1_000_000, [1000, 1000]],
+  ] as const)('keeps every axis of the box within a pixel limit: %s', async (_name, natural, target, maxPixels, grid) => {
+    const drawImage = vi.fn();
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:limited-svg');
+    vi.stubGlobal('Image', class {
+      naturalWidth = natural[0];
+      naturalHeight = natural[1];
+      onload: (() => void) | null = null;
+      set src(_value: string) { queueMicrotask(() => this.onload?.()); }
+    });
+    vi.stubGlobal('OffscreenCanvas', class {
+      constructor(readonly width: number, readonly height: number) {}
+      getContext() { return { drawImage }; }
+      transferToImageBitmap() { return { width: this.width, height: this.height, close() {} }; }
+    });
+    try {
+      const bitmap = await decodeSvgBlobOnMainThread(new Blob(['<svg/>']), {
+        targetWidthPx: target[0], targetHeightPx: target[1], maxPixels,
+      });
+      expect([bitmap.width, bitmap.height]).toEqual(grid);
+      expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, ...grid);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('covers a one-axis target while preserving the SVG intrinsic aspect ratio', async () => {
     const drawImage = vi.fn();
     const bitmap = { width: 80, height: 40, close: vi.fn() } as unknown as ImageBitmap;

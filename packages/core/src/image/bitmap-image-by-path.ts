@@ -1115,7 +1115,7 @@ export function getCachedBitmapByPath(
         // Targets are aspect-preserving coverage minimums for SVG (see
         // svg-raster.ts), so the admitted grid is the coverage grid of the
         // SVG's own aspect, not the target box: a square SVG for a 96x87 box is
-        // 96x96 in every realm. The hard quota runs first so malformed
+        // 96x96 in every realm, or 96x87 where the pixel limit holds no more. The hard quota runs first so malformed
         // dimensions keep their terminal quota classification; the coverage
         // check then rejects a surface beyond every requested axis. It trusts
         // the returned aspect ratio (the authored SVG's intrinsic size is not

@@ -11,8 +11,9 @@ export interface SvgDecodeTarget {
   readonly targetWidthPx?: number;
   /** Minimum retained source-grid height in device pixels. */
   readonly targetHeightPx?: number;
-  /** Pixels the caller can retain. Beats the target axes: the surface is then
-   * less sharp instead of over the budget of the page. */
+  /** Pixels the caller can retain. Beats the shape of the drawing, which is
+   * then stretched to the target box, and below the pixels of that box also the
+   * target axes: the surface is then less sharp instead of over the budget. */
   readonly maxPixels?: number;
 }
 
@@ -60,7 +61,8 @@ export function boundedSvgRasterSize(
  * Consequently the grid is not the target box: a square SVG requested at 96×87
  * yields 96×96. Retained-surface ceilings for an SVG raster must be derived from
  * this grid (see `assertSvgRasterCoverage`), never from `width × height` of the
- * request. */
+ * request. A pixel limit that the grid breaks but the box keeps gives the box
+ * instead (see `decodeSvgBlobOnMainThread`). */
 function svgRasterCoverageSize(
   sourceWidth: number,
   sourceHeight: number,
@@ -179,13 +181,20 @@ export async function decodeSvgBlobOnMainThread(
       && Number.isFinite(image.naturalHeight) && image.naturalHeight > 0;
     const sourceWidth = hasNaturalSize ? image.naturalWidth : 300;
     const sourceHeight = hasNaturalSize ? image.naturalHeight : 150;
-    const size = svgRasterCoverageSize(
-      sourceWidth,
-      sourceHeight,
-      targetWidth,
-      targetHeight,
-      Math.min(MAX_RASTER_PIXELS, finitePositive(target.maxPixels) ?? MAX_RASTER_PIXELS),
-    );
+    const maxPixels = Math.min(MAX_RASTER_PIXELS, finitePositive(target.maxPixels) ?? MAX_RASTER_PIXELS);
+    let size = svgRasterCoverageSize(sourceWidth, sourceHeight, targetWidth, targetHeight);
+    if (size.width * size.height > maxPixels) {
+      // A drawing of another shape than its box (or of the same shape, whose
+      // natural size the browser rounds to whole pixels) covers the box with
+      // more pixels than the box has. A limit that leaves room for the box
+      // still gives every pixel on screen its own: the drawing is stretched
+      // over the grid here instead of over the box when it is painted.
+      size = targetWidth !== undefined && targetHeight !== undefined
+        && targetWidth <= MAX_RASTER_DIMENSION && targetHeight <= MAX_RASTER_DIMENSION
+        && targetWidth * targetHeight <= maxPixels
+        ? { width: targetWidth, height: targetHeight }
+        : svgRasterCoverageSize(sourceWidth, sourceHeight, targetWidth, targetHeight, maxPixels);
+    }
     image.width = size.width;
     image.height = size.height;
     // Rasterize explicitly instead of createImageBitmap(image): Chromium can

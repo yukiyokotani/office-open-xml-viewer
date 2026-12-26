@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderSlide, renderSlideWithEmbeddedFonts } from './renderer.js';
-import type { PictureElement, Slide } from './types.js';
+import type { ImageFill, PictureElement, Slide, SlideElement } from './types.js';
 
 function pngHeader(width: number, height: number): Uint8Array {
   const bytes = new Uint8Array(26);
@@ -283,6 +283,48 @@ describe('PPTX adaptive decoded-image budget', () => {
       targetWidthPx: 1920,
       targetHeightPx: 1440,
       maxPixels: 1920 * 1440,
+    });
+  });
+
+  describe('an SVG slide background', () => {
+    /** The grids the decoder is asked for, at each of the CSS widths. */
+    async function decodes(background: Partial<ImageFill>, elements: SlideElement[], widths = [960]) {
+      const grids: string[] = [];
+      const svgDecoder = async (_blob: Blob, target?: { targetWidthPx?: number; targetHeightPx?: number }) => {
+        const [width, height] = [target?.targetWidthPx ?? 100, target?.targetHeightPx ?? 50];
+        grids.push(`${width}x${height}`);
+        return { width, height, close() {} } as unknown as ImageBitmap;
+      };
+      const fetchImage = async () => new Blob(
+        ['<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"/>'], { type: 'image/svg+xml' });
+      const slide = {
+        ...twoPictureSlide(),
+        background: { fillType: 'image', imagePath: 'bg.svg', mimeType: 'image/svg+xml', ...background },
+        elements,
+      } as Slide;
+      for (const width of widths) {
+        await renderSlideWithEmbeddedFonts(canvas(), slide, 9_144_000, 6_858_000, {
+          width, dpr: 2, fetchImage, svgDecoder,
+        });
+      }
+      return grids;
+    }
+
+    it('keeps its size beside a small picture of the same part', async () => {
+      const small = { ...picture('bg.svg', 0), mimeType: 'image/svg+xml', width: 914_400, height: 457_200 };
+      const grids = await decodes({}, [small]);
+      expect(grids.sort()).toEqual(['1920x1440', '192x96']);
+    });
+
+    it('decodes the whole source of a crop and of a stretched box', async () => {
+      const grids = await decodes({
+        srcRect: { l: 0.25, t: 0, r: 0.25, b: 0 }, fillRect: { l: -0.5, t: 0, r: 0, b: 0.5 },
+      }, []);
+      expect(grids).toEqual(['5760x720']);
+    });
+
+    it('decodes again for a larger zoom', async () => {
+      expect(await decodes({}, [], [960, 1920])).toEqual(['1920x1440', '3840x2880']);
     });
   });
 
