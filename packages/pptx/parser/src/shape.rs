@@ -1110,29 +1110,14 @@ pub(crate) fn parse_shape(
     // properties gated by this flag. See `LayoutPlaceholders::is_list_style_cut`.
     let placeholder_inherits = ph_node.is_some() && !lph.is_list_style_cut(&ph_type, ph_idx);
 
-    // Inherited defaults from layout/master for this placeholder type/idx
-    let (
-        inherited_bold,
-        inherited_italic,
-        inherited_caps,
-        inherited_reflection,
-        inherited_alignment,
-        inherited_ea_ln_brk,
-        inherited_font_algn,
-        inherited_spacing,
-    ) = if placeholder_inherits {
-        (
-            lph.lookup_bold(&ph_type, ph_idx),
-            lph.lookup_italic(&ph_type, ph_idx),
-            lph.lookup_caps(&ph_type, ph_idx),
-            lph.lookup_reflection(&ph_type, ph_idx),
-            lph.lookup_alignment(&ph_type, ph_idx),
-            lph.lookup_ea_ln_brk(&ph_type, ph_idx),
-            lph.lookup_font_algn(&ph_type, ph_idx),
-            lph.lookup_spacing(&ph_type, ph_idx),
-        )
+    // A placeholder inherits from its layout slot and the master, ordinary text
+    // from the presentation defaultTextStyle level (§19.2.1.8).
+    let inherited_level_paragraphs = if placeholder_inherits {
+        lph.lookup_level_paragraphs(&ph_type, ph_idx)
+    } else if ph_node.is_none() {
+        lph.default_text.paragraphs.clone()
     } else {
-        (None, None, None, None, None, None, None, Default::default())
+        Default::default()
     };
     // Shape-level bodyPr values are not list-style properties; a placeholder
     // keeps them even when its layout slot has no txBody.
@@ -1205,6 +1190,8 @@ pub(crate) fn parse_shape(
     // (ECMA-376 §19.7.10): the layout/master placeholder cascade for this slot.
     let inherited_level_bullets: LevelBullets = if placeholder_inherits {
         lph.lookup_level_bullets(&ph_type, ph_idx)
+    } else if ph_node.is_none() {
+        lph.default_text.bullets.clone()
     } else {
         empty_level_bullets()
     };
@@ -1234,21 +1221,16 @@ pub(crate) fn parse_shape(
             levels
         }
     } else if ph_node.is_none() {
-        // Ordinary text inherits the defaultTextStyle level's ea/cs faces and
-        // language; a fontRef major/minor replaces the ea/cs faces with its
-        // collection's tokens at every level, below the shape's own lstStyle
-        // (issue #1627: N10, N13, N20, I26, P31-P36).
-        let dts = &lph.default_text;
-        std::array::from_fn(|level| {
-            let (ea, cs) = match style_font_set {
-                Some(set) => (Some(format!("{set}-ea")), Some(format!("{set}-cs"))),
-                None => (
-                    dts.east_asian[level].clone(),
-                    dts.complex_script[level].clone(),
-                ),
-            };
-            RunProperties::script_base(ea, cs, dts.lang[level].clone(), dts.alt_lang[level].clone())
-        })
+        // Ordinary text inherits every character property of its
+        // defaultTextStyle level; a fontRef major/minor replaces the ea/cs
+        // faces with its collection's tokens at every level, below the shape's
+        // own lstStyle (issue #1627: N10, N13, N20, I26, P31-P36).
+        let levels = LevelRunProperties::clone(&lph.default_text.run_properties);
+        match style_font_set {
+            Some(set) => levels
+                .map(|props| props.with_script_faces(format!("{set}-ea"), format!("{set}-cs"))),
+            None => levels,
+        }
     } else {
         std::array::from_fn(|_| Default::default())
     };
@@ -1285,24 +1267,16 @@ pub(crate) fn parse_shape(
                 Some(&lph.default_text.tabs)
             },
             &inherited_level_bullets,
-            inherited_bold,
-            inherited_italic,
-            inherited_caps.clone(),
-            inherited_reflection.clone(),
             inherited_anchor,
             inherited_body_pr,
-            inherited_alignment,
-            &Default::default(),
-            inherited_ea_ln_brk,
-            inherited_font_algn,
-            inherited_spacing,
+            &inherited_level_paragraphs,
             // A placeholder paragraph that no list style indents starts at the
             // inset (#1630: title levels 2-5); ordinary text takes its
             // defaultTextStyle level.
-            if ph_node.is_some() {
-                [0; 9]
+            &if ph_node.is_some() {
+                LevelIndents::default()
             } else {
-                lph.default_text.mar_l
+                lph.default_text.indents
             },
             zip,
         )
@@ -2649,19 +2623,11 @@ fn parse_table_cell_with_chain(
             table_text.indents,
             Some(&table_text.tabs),
             &empty_level_bullets(),
-            None,
-            None,
-            None,
-            None, // inherited_reflection
             anchor,
             text_insets,
-            None, // inherited_alignment
-            &table_text.alignments,
-            None,               // inherited_ea_ln_brk
-            None,               // inherited_font_algn
-            Default::default(), // inherited_spacing
+            &table_text.paragraphs,
             // Every level carries an explicit marL (`TableTextLevels`).
-            [0; 9],
+            &Default::default(),
             zip,
         );
         // ECMA-376 §21.1.3.17: cell margins belong to tcPr (defaults

@@ -1107,9 +1107,11 @@ pub struct TextBody {
     pub vertical_anchor: String,
     pub paragraphs: Vec<Paragraph>,
     pub default_font_size: Option<f64>,
-    /// Inherited bold from layout/master lstStyle defRPr (None = not inherited)
+    /// Bold of the whole body, set by a table style only; list-style bold is
+    /// per paragraph (`Paragraph::def_bold`).
     pub default_bold: Option<bool>,
-    /// Inherited italic from layout/master lstStyle defRPr (None = not inherited)
+    /// Italic of the whole body, set by a table style only; list-style italic is
+    /// per paragraph (`Paragraph::def_italic`).
     pub default_italic: Option<bool>,
     /// Text insets in EMU. Defaults: lIns=rIns=91440, tIns=bIns=45720
     pub l_ins: i64,

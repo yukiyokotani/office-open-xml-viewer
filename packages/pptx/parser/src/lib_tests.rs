@@ -1256,8 +1256,8 @@ fn align_inherit_body_ignores_unrelated_typeless_center() {
 
 #[test]
 fn align_inherit_body_idx_no_master_default_ignores_typeless_leak() {
-    // Residual-leak guard: master has NO bodyStyle algn (so by_idx_alignment is
-    // not seeded for the body slot) AND the layout has an unrelated centred
+    // Residual-leak guard: master has NO bodyStyle algn (so nothing
+    // seeds the body slot) AND the layout has an unrelated centred
     // typeless placeholder. The idx-bearing body must still fall to the spec
     // default "l", never the typeless sibling's "ctr".
     let no_body_algn = r#"<p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr sz="4400"/></a:lvl1pPr></p:titleStyle><p:bodyStyle><a:lvl1pPr><a:defRPr sz="2800"/></a:lvl1pPr></p:bodyStyle></p:txStyles>"#;
@@ -2163,17 +2163,13 @@ fn partial_paragraph_defaults_merge_every_run_property_for_runs_and_fields() {
         &HashMap::new(),
         &HashMap::new(),
         "ppt/slides/slide1.xml",
-        None,
         &Default::default(),
-        None,
-        &Default::default(),
-        None,
         &[None; 9],
         &levels,
         &Default::default(),
         &Default::default(),
         &empty_level_bullets(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     let [TextRun::Text(run), TextRun::Text(field)] = para.runs.as_slice() else {
@@ -2216,17 +2212,13 @@ fn explicit_text_no_fill_stops_inherited_paint_for_run_and_field() {
         &HashMap::new(),
         &HashMap::new(),
         "ppt/slides/slide1.xml",
-        None,
         &Default::default(),
-        None,
-        &Default::default(),
-        None,
         &[None; 9],
         &std::array::from_fn(|_| Default::default()),
         &Default::default(),
         &Default::default(),
         &empty_level_bullets(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     let [TextRun::Text(run), TextRun::Text(field)] = para.runs.as_slice() else {
@@ -2336,17 +2328,13 @@ fn character_property_cascade_covers_attributes_children_break_and_insertion_sta
         &HashMap::new(),
         &rels,
         "ppt/slides/slide1.xml",
-        None,
         &Default::default(),
-        None,
-        &Default::default(),
-        None,
         &[None; 9],
         &levels,
         &Default::default(),
         &Default::default(),
         &empty_level_bullets(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     let [TextRun::Text(run), TextRun::Text(field), TextRun::Break { font_size, .. }] =
@@ -2452,17 +2440,13 @@ fn a_nearer_font_slot_naming_another_face_does_not_inherit_its_metadata() {
         &HashMap::new(),
         &rels,
         "ppt/slides/slide1.xml",
-        None,
         &Default::default(),
-        None,
-        &Default::default(),
-        None,
         &[None; 9],
         &levels,
         &Default::default(),
         &Default::default(),
         &empty_level_bullets(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     let [TextRun::Text(run)] = para.runs.as_slice() else {
@@ -2533,17 +2517,13 @@ fn empty_run_does_not_override_the_end_paragraph_insertion_size() {
         &HashMap::new(),
         &HashMap::new(),
         "ppt/slides/slide1.xml",
-        None,
         &Default::default(),
-        None,
-        &Default::default(),
-        None,
         &[None; 9],
         &levels,
         &Default::default(),
         &Default::default(),
         &empty_level_bullets(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     assert_eq!(para.def_font_size, Some(60.0));
@@ -4098,21 +4078,13 @@ fn pptx_level_indent_inherited_from_lststyle() {
             [None; 9],
             std::array::from_fn(|_| None),
             std::array::from_fn(|_| Default::default()),
-            Default::default(), // inherited_level_indents
+            Default::default(),
             None,
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
             &Default::default(),
-            None,
-            None, // inherited_font_algn
-            Default::default(),
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         );
         tb.paragraphs.remove(0)
@@ -4195,8 +4167,6 @@ fn layout_over_master_level_indents_merge_per_axis() {
         &HashMap::new(),
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
-        &HashMap::new(),
         "",
         &HashMap::new(),
         &mut zip,
@@ -4246,7 +4216,6 @@ fn parse_layout_resolves_color_and_bg_against_theme() {
     let m_lb: HashMap<String, LevelBullets> = HashMap::new();
     let m_str: HashMap<String, String> = HashMap::new();
     let m_tf: HashMap<String, Transform> = HashMap::new();
-    let m_bool: HashMap<String, bool> = HashMap::new();
     let empty_rels: HashMap<String, String> = HashMap::new();
     let build = |accent1_hex: &str| -> ParsedLayout {
         let mut theme: HashMap<String, String> = HashMap::new();
@@ -4268,8 +4237,6 @@ fn parse_layout_resolves_color_and_bg_against_theme() {
             &m_str,
             &HashMap::new(),
             &m_tf,
-            &m_str,
-            &m_bool,
             &HashMap::new(),
             &theme,
             "ppt/slideLayouts/slideLayout1.xml",
@@ -4994,8 +4961,6 @@ fn placeholder_text_color_inherits_from_matching_list_level() {
         &HashMap::new(),
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
-        &HashMap::new(),
         &theme,
         "ppt/slideLayouts/slideLayout1.xml",
         &HashMap::new(),
@@ -5023,16 +4988,8 @@ fn placeholder_text_color_inherits_from_matching_list_level() {
         &empty_level_bullets(),
         None,
         None,
-        None,
-        None,
-        None,
-        None,
-        None,
         &Default::default(),
-        None,
-        None, // inherited_font_algn
-        Default::default(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     assert_eq!(body.paragraphs[0].def_color.as_deref(), Some("505050"));
@@ -5530,24 +5487,16 @@ fn test_parse_text_body_rtl_col() {
             &rels,
             "ppt/slides/slide1.xml",
             None,
-            [None; 9], // inherited_level_font_sizes
+            [None; 9],
             std::array::from_fn(|_| None),
-            std::array::from_fn(|_| Default::default()), // inherited_level_colors
-            Default::default(),                          // inherited_level_indents
+            std::array::from_fn(|_| Default::default()),
+            Default::default(),
             None,
             &empty_level_bullets(),
-            None, // inherited_bold
-            None, // inherited_italic
-            None, // inherited_caps
-            None, // inherited_reflection
-            None, // inherited_anchor
-            None, // inherited_body_pr
             None,
-            &Default::default(), // inherited_alignment
-            None,                // inherited_ea_ln_brk
-            None,                // inherited_font_algn
-            Default::default(),  // inherited_spacing
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            None,
+            &Default::default(),
+            &text_box_indents(),
             &mut zip,
         )
     };
@@ -5636,16 +5585,8 @@ fn test_parse_text_body_prst_tx_warp() {
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
             &Default::default(),
-            None,
-            None, // inherited_font_algn
-            Default::default(),
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         )
     };
@@ -5763,16 +5704,8 @@ fn test_break_face_is_own_resolved_face() {
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
             &Default::default(),
-            None,
-            None,
-            Default::default(),
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         );
         tb.paragraphs.remove(0)
@@ -5826,21 +5759,13 @@ fn test_parse_paragraph_ea_ln_brk() {
             [None; 9],
             std::array::from_fn(|_| None),
             std::array::from_fn(|_| Default::default()),
-            Default::default(), // inherited_level_indents
+            Default::default(),
             None,
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
             &Default::default(),
-            None,
-            None, // inherited_font_algn
-            Default::default(),
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         );
         tb.paragraphs.remove(0)
@@ -6117,16 +6042,8 @@ fn test_parse_paragraph_def_tab_sz() {
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
             &Default::default(),
-            None,
-            None, // inherited_font_algn
-            Default::default(),
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         );
         tb.paragraphs.remove(0)
@@ -6163,12 +6080,20 @@ fn test_parse_paragraph_def_tab_sz() {
     );
 }
 
+/// The indents of a text box without a presentation defaultTextStyle.
+fn text_box_indents() -> crate::text::LevelIndents {
+    crate::text::DEFAULT_TEXT_STYLE_MAR_L.map(|mar_l| crate::text::LevelIndent {
+        mar_l: Some(mar_l),
+        ..Default::default()
+    })
+}
+
 /// #1630: paragraph spacing inherits level by level. A level-2 paragraph
 /// takes level 2 of the nearest list style that sets it (own lstStyle,
 /// then the inherited levels), never level 1's value.
 #[test]
 fn paragraph_spacing_inherits_per_level() {
-    use crate::text::{LevelSpacing, ParagraphSpacing};
+    use crate::text::{LevelParagraphs, ParagraphSpacing};
     use ooxml_common::text::SpaceLine;
     let theme = HashMap::new();
     let rels = HashMap::new();
@@ -6177,7 +6102,7 @@ fn paragraph_spacing_inherits_per_level() {
             <lvl1pPr><lnSpc><spcPct val="90000"/></lnSpc><spcBef><spcPts val="1000"/></spcBef></lvl1pPr></lstStyle>
             <p><r><t>a</t></r></p><p><pPr lvl="1"/><r><t>b</t></r></p><p><pPr lvl="2"/><r><t>c</t></r></p></txBody>"#;
     let doc = roxmltree::Document::parse(xml).unwrap();
-    let mut inherited = LevelSpacing::default();
+    let mut inherited = LevelParagraphs::default();
     inherited.before[2] = Some(ParagraphSpacing::Points(500));
     inherited.line[2] = Some(SpaceLine::Pts { val: 30.0 });
     let body = parse_text_body(
@@ -6194,16 +6119,8 @@ fn paragraph_spacing_inherits_per_level() {
         &empty_level_bullets(),
         None,
         None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        &Default::default(),
-        None,
-        None,
-        inherited,
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &inherited,
+        &text_box_indents(),
         &mut zip,
     );
     let [a, b, c] = body.paragraphs.as_slice() else {
@@ -6249,21 +6166,13 @@ fn test_parse_paragraph_percentage_before_after_spacing() {
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &Default::default(),
-            None,
-            None, // inherited_font_algn
-            {
-                let mut spacing = crate::text::LevelSpacing::default();
+            &{
+                let mut spacing = crate::text::LevelParagraphs::default();
                 spacing.before[0] = inherited;
                 spacing.after[0] = inherited;
                 spacing
             },
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         );
         tb.paragraphs.remove(0)
@@ -6348,7 +6257,6 @@ fn table_cell_text_follows_table_style_theme_minor_and_other_style() {
         let dts = crate::master::DefaultTextLevels {
             faces,
             sizes: [Some(21.0); 9],
-            mar_l: [0; 9],
             table: table.clone(),
             ..Default::default()
         };
@@ -6511,9 +6419,15 @@ fn table_cell_scripts_resolve_after_the_cell_cascade() {
         };
         let mut dts = crate::master::DefaultTextLevels::default();
         dts.faces[0] = Some("+mn-lt".to_owned());
-        dts.east_asian[0] = Some("+mn-ea".to_owned());
-        dts.complex_script[0] = Some("+mn-cs".to_owned());
-        dts.lang[0] = dts_lang.map(str::to_owned);
+        dts.run_properties = std::array::from_fn(|_| {
+            RunProperties::script_base(
+                Some("+mn-ea".to_owned()),
+                Some("+mn-cs".to_owned()),
+                dts_lang.map(str::to_owned),
+                None,
+            )
+        })
+        .into();
         let mut zip = PptxZip::new(Cursor::new(empty_zip_bytes())).unwrap();
         parse_table(
             tbl,
