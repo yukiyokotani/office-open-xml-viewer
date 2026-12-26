@@ -480,7 +480,14 @@ impl<'a> Store<'a> {
             drawing.rotation = rotation;
             return Ok(Some(drawing));
         }
-        let align = direct_alignment(anchor, &placement);
+        // As for a pseudo-inline shape. LibreOffice writes every inline
+        // picture of a document so; one away from its character floats.
+        let in_line = picture
+            .pseudo_inline
+            .then(|| pseudo_inline_alignment(anchor, &placement).ok())
+            .flatten();
+        let inline = in_line.is_some();
+        let align = in_line.unwrap_or_else(|| direct_alignment(anchor, &placement));
         // An authored tight/through contour is projected as the drawing's
         // wrap polygon. The implicit full-envelope contour stands for an
         // absent one and for one this reader does not decode.
@@ -547,6 +554,7 @@ impl<'a> Store<'a> {
         );
         let extent = [frame[2].round() as i64, frame[3].round() as i64];
         let mut drawing = self.finish(anchor, &placement, order, extent, flags, align, content)?;
+        drawing.inline = inline;
         drawing.wrap_polygon = wrap_polygon;
         drawing.x_emu += frame[0].round() as i64;
         drawing.y_emu += frame[1].round() as i64;
@@ -710,11 +718,11 @@ const MAX_WRAP_POLYGON_POINTS: usize = 256;
 
 impl ContourOptions<'_> {
     /// The authored contour, or `None` for one this reader does not decode,
-    /// which keeps the picture omitted as before: MS-ODRAW 2.2.51's compact
-    /// 0xFFF0 POINTs, as in custom geometry, are not guessed, and an array
-    /// whose size disagrees with its header (including the header-exclusive
-    /// size some writers store) is not reinterpreted. An empty or inverted
-    /// coordinate space has no contour.
+    /// whose picture then wraps around its bounding rectangle: MS-ODRAW
+    /// 2.2.51's compact 0xFFF0 POINTs, as in custom geometry, are not
+    /// guessed, and an array whose size disagrees with its header (including
+    /// the header-exclusive size some writers store) is not reinterpreted.
+    /// An empty or inverted coordinate space has no contour.
     /// Decoding charges one unit of the OfficeArt work budget per vertex.
     fn polygon(&self, budget: &mut usize) -> Result<Option<WrapPolygon>, String> {
         let Some(header) = self.vertices.and_then(|bytes| bytes.get(..6)) else {
@@ -2564,6 +2572,46 @@ mod tests {
         // A single flip reverses the stored angle.
         assert_eq!(turned(0xa40, 30).2, 330.0);
         assert_eq!(turned(0xac0, 30).2, 30.0);
+    }
+    #[test]
+    fn a_pseudo_inline_picture_takes_part_in_line_flow() {
+        // An anchor rectangle of 20 x 15 pt at the origin or 5 pt below it.
+        let read = |top: i32, options: &[(u16, u32)]| {
+            let (word, mut table) = drawing_with_options(0xa00, 0, options);
+            for (index, value) in [0, top, 400, top + 300].into_iter().enumerate() {
+                table[12 + index * 4..][..4].copy_from_slice(&value.to_le_bytes());
+            }
+            let flags = (2u16 << 1) | (2 << 3) | (3 << 5);
+            table[28..30].copy_from_slice(&flags.to_le_bytes());
+            let mut store = Store::read(&word, &table, 20).unwrap();
+            let mut drawing = store
+                .direct_drawing(Part::Main, 12, &mut usize::MAX.clone())
+                .unwrap()
+                .unwrap();
+            let direct::DirectRun::Image(image) = drawing.runs.pop().unwrap() else {
+                panic!("a picture")
+            };
+            (drawing.inline, image)
+        };
+        let at_character = [(0x390, 3), (0x392, 3), (0x53f, 0x10001)];
+        let (inline, image) = read(0, &at_character);
+        assert!(inline && !image.anchor && image.anchor_acquisition.is_none());
+        assert_eq!((image.width_pt, image.height_pt), (20.0, 15.0));
+        // A turned one has its unrotated extent, as a DOCX inline has.
+        let turned = [&[(4, 90 << 16)], &at_character[..]].concat();
+        let (inline, image) = read(0, &turned);
+        assert!(inline);
+        assert_eq!(
+            (image.width_pt, image.height_pt, image.rotation),
+            (15.0, 20.0, 90.0)
+        );
+        assert!(image.inline_object_origin.is_some());
+        // Without the property, or away from its character, it floats.
+        let (inline, image) = read(0, &at_character[..2]);
+        assert!(!inline && image.anchor);
+        let (inline, image) = read(100, &at_character);
+        assert!(!inline && image.anchor);
+        assert_eq!(image.anchor_y_pt, 5.0);
     }
     #[test]
     fn enforces_media_occurrence_and_operation_budgets() {
