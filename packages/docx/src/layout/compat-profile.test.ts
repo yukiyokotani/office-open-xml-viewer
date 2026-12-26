@@ -43,6 +43,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     tableOriginMeasuredMode: mode === 11 || mode === 12 || mode === 14 || mode === 15,
     tableOriginPlacementMode: mode === undefined || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     tableMode15Geometry: mode === 15,
+    positionedTableMarginHang: mode !== 15 && s.__plainTableRowPagination !== true,
     autofitLeadingIndentBandMode: mode === undefined || mode === 14 || mode === 15,
     autofitOuterMarginsHangOutsideBand: mode === undefined || mode === 14,
     textMarkerKeepsBodyDescent: mode == null || mode === 11 || mode === 12 || mode === 14 || mode === 15,
