@@ -234,6 +234,8 @@ export interface InternalRunFontFacts extends InternalRunSlotMetadata {
 
 export interface InternalNumberingInfo extends NumberingInfo {
   fontFacts?: InternalRunFontFacts;
+  /** What the number switches of STYLEREF show (reference-fields.ts). */
+  __referenceNumbers?: readonly string[];
 }
 
 export interface InternalDocParagraph extends DocParagraph {
@@ -253,6 +255,8 @@ export interface InternalDocParagraph extends DocParagraph {
   /** Note shapes the paragraph carries (withNoteShapeHostParagraph), numbered
    * after its runs. */
   __carriedAnchorRuns?: readonly DocRun[];
+  /** Names of the bookmarks between the block before and this paragraph. */
+  readonly __bookmarksBefore?: readonly string[];
 }
 
 type UnavailableDrawingRunWire = Omit<
@@ -417,6 +421,8 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
   fontFamilyAltNames?: Record<string, readonly string[]>;
   __pageObjects?: PageObjectStoryWire[];
   readonly diagnostics?: readonly ParseDiagnosticWire[];
+  /** Styles that STYLEREF fields of headers and footers can name. */
+  readonly __styleReferences?: readonly string[];
   readonly __pageLayoutSettings?: Readonly<{
     mirrorMargins?: boolean;
     gutterAtTop?: boolean;

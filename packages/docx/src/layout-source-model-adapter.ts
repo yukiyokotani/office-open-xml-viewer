@@ -53,6 +53,7 @@ import {
   type LayoutTableAcquisitionFact,
 } from './layout/layout-source-store.js';
 import { paginatedFlowHasPaginationDependentFields } from './layout/pagination-fields.js';
+import { hasReferenceField } from './layout/reference-fields.js';
 import { deepFreezePlainData } from './layout/plain-data.js';
 import { projectDocumentSnapshotResources } from './layout/production-paint-resources.js';
 import { sourceKey } from './layout/source-key.js';
@@ -794,10 +795,22 @@ function buildLayoutSourceModelAdapter(
   const paragraphFacts: LayoutParagraphAcquisitionFact[] = [];
   const tableFacts: LayoutTableAcquisitionFact[] = [];
   const textBoxStories: { source: SourceRef; body: BodyElement[] }[] = [];
+  const referenceParagraphs: SourceRef[] = [];
+  const bookmarkParagraphs: { source: SourceRef; names: string[] }[] = [];
+  const styleReferences = (privateDocument as import('./parser-model.js').InternalDocxDocumentModel).__styleReferences;
   traverseParagraphSources(privateDocument, privateProjections, (paragraph, source, retained) => {
     const key = sourceKey(source);
     if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
     paragraphInputs.set(key, retained);
+    if (hasReferenceField(retained)) {
+      referenceParagraphs.push(deepFreezePlainData({ ...source, path: [...source.path] }));
+    }
+    const { __bookmarksBefore: before = [], bookmarks = [] } = paragraph as InternalDocParagraph;
+    if (source.story === 'body' && before.length + bookmarks.length > 0) {
+      // Those of a hidden paragraph before a break stand on the page before it.
+      const next = privateDocument.body[source.path[0]! + 1]?.type;
+      bookmarkParagraphs.push({ source, names: [...before, ...next === 'pageBreak' || next === 'columnBreak' ? [] : bookmarks] });
+    }
     if (collectRunLanguage && !carriesRunLanguage) {
       // (Classified only where the mark or numbering level holds language fields.)
       const markFacts = (paragraph as { paragraphMarkFontFacts?: Readonly<Record<string, unknown>> | null })
@@ -1079,6 +1092,10 @@ function buildLayoutSourceModelAdapter(
     hasPaginationFields,
     requiresDomVerticalGlyphLayout,
     carriesRunLanguage,
+    ...(styleReferences ? { styleReferences: Object.freeze([...styleReferences]) } : {}),
+    ...(referenceParagraphs.length > 0
+      ? { referenceParagraphs: Object.freeze(referenceParagraphs), bookmarkParagraphs: deepFreezePlainData(bookmarkParagraphs) }
+      : {}),
     fatalParse: fatalParse === null ? null : deepFreezePlainData(fatalParse),
   });
   const adapter = Object.freeze({ document: publicInput.document, source });

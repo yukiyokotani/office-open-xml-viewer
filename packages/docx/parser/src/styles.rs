@@ -948,6 +948,8 @@ pub struct StyleMap {
     pub(crate) zero_frame_y_is_inline: bool,
     /// The parse builds the final view (`final_view.rs`).
     pub(crate) final_view: bool,
+    /// A header or footer names a style (`style_references`).
+    pub(crate) referenced: bool,
     /// The document's `m:mathPr` (settings part, ECMA-376 §22.1.2.62).
     pub(crate) math_settings: ooxml_common::math::MathSettings,
 }
@@ -1350,6 +1352,7 @@ impl StyleMap {
             keeps_space_of_same_style_in_tables: false,
             zero_frame_y_is_inline: false,
             final_view: false,
+            referenced: false,
             math_settings: Default::default(),
         }
     }
@@ -1368,6 +1371,7 @@ impl StyleMap {
             keeps_space_of_same_style_in_tables: false,
             zero_frame_y_is_inline: false,
             final_view: false,
+            referenced: false,
             math_settings: Default::default(),
         }
     }

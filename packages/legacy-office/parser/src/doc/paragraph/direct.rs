@@ -64,6 +64,7 @@ impl Properties {
             run_revisions: Vec::new(),
             complex_field_boundaries: Vec::new(),
             bookmarks: Vec::new(),
+            bookmarks_before: Vec::new(),
             comment_marks: Vec::new(),
             shading: match &self.shading {
                 Some(ShadingFill::Rgb(fill)) => Some(fill.clone()),

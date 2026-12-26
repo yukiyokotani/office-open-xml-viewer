@@ -213,6 +213,13 @@ pub struct Document {
     /// presence is the decision to paint. Omitted when nothing is painted.
     #[serde(rename = "__pageBackground", skip_serializing_if = "Option::is_none")]
     pub page_background: Option<PageBackgroundWire>,
+    /// Private parser/layout wire: the styles that the STYLEREF fields
+    /// (§17.16.5.59) of headers and footers can name, each as its type
+    /// (§17.18.83), its id, its §17.7.4.9 `w:name` and its §17.7.4.1
+    /// `w:aliases` on lines of their own. Omitted when no header or footer has
+    /// such a field.
+    #[serde(rename = "__styleReferences", skip_serializing_if = "Vec::is_empty")]
+    pub style_references: Vec<String>,
 }
 
 /// Paint-ready document background (see `Document::page_background`). Layers
@@ -1599,6 +1606,12 @@ pub struct DocParagraph {
     /// is free to make instead.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub bookmarks: Vec<String>,
+    /// Bookmarks that start between the block before this paragraph and the
+    /// paragraph: in the body, a cell, a row or a table (§17.13.6.2 allows a
+    /// bookmark beside any block). Apart from `bookmarks`, since the paragraph
+    /// itself anchors nothing.
+    #[serde(rename = "__bookmarksBefore", skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks_before: Vec<String>,
     /// ECMA-376 §17.13.4 comment-anchor boundaries inside this paragraph, in
     /// document order. Empty (and omitted from JSON) for the common paragraph
     /// that anchors no comment, so existing snapshots are unchanged.
@@ -2014,6 +2027,13 @@ pub struct NumberingInfo {
     /// numId without an abstract reference.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub abstract_num_id: Option<u32>,
+    /// What the number switches of a STYLEREF field need: the texts of the
+    /// levels from the first to the paragraph's own, each with the number of
+    /// level N between the character N and a NUL. Empty for a bullet or an
+    /// undefined level. Set only in a document that has
+    /// `Document::style_references`.
+    #[serde(rename = "__referenceNumbers", skip_serializing_if = "Vec::is_empty")]
+    pub reference_numbers: Vec<String>,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -3566,6 +3586,10 @@ pub struct FieldRun {
 #[serde(rename_all = "camelCase")]
 pub struct TextRun {
     pub text: String,
+    /// The run's character style (§17.3.2.29 `w:rStyle`), set only in a
+    /// document that has `Document::style_references`.
+    #[serde(rename = "__characterStyleId", skip_serializing_if = "Option::is_none")]
+    pub character_style_id: Option<String>,
     /// An authored discretionary hyphen owns this otherwise empty run's
     /// formatting. ECMA-376 §17.3.3.29: it has zero advance and no glyph until
     /// its break is selected, when the run displays a U+002D hyphen-minus.

@@ -70,7 +70,9 @@ import {
 import type { LayoutOptions } from './options.js';
 import { createStoryLayoutCache, type StoryLayoutCache } from './story-layout-cache.js';
 import {
+  attachReferenceResults,
   createLayoutServicesRuntimeView,
+  referenceResultsOf,
   layoutSourceStoreOf,
   fieldAcquisitionContextOf,
   footnoteAcquisitionWorkBudgetOf,
@@ -967,6 +969,7 @@ function acquireBodyStoryLayout(
     pageFrames: sharedAcquisition ? null : request.pageFrames ?? null,
     sourceStart: request.sourceStart ?? null,
     upright: request.uprightExclusions?.length ? request.uprightExclusions : null,
+    ...(request.references ? { references: request.references } : {}),
     fields,
   });
   const pageStoryCache = (request.source.story === 'header' || request.source.story === 'footer')
@@ -1005,6 +1008,8 @@ function acquireBodyStoryLayout(
     // Note numbers/settings are source-fixed in headerFooterContext; a header,
     // footer or text-box root has no numbered-note reference of its own.
     pageField ?? null, dependencies.state.pageNumberFormat ?? null,
+    // PAGEREF texts of this pass (request.references has the page's own).
+    field.references ?? null,
   ]) : placement;
   const acquire = (): StoryLayout => {
     // This ledger is shared by all passes/service views of this pagination,
@@ -1020,7 +1025,9 @@ function acquireBodyStoryLayout(
   // the other places move that layout.
   const acquireNote = (): StoryLayout => {
     const { widthPt, xPt, yPt } = request.container.bounds;
-    const key = JSON.stringify(['note', dependencies.headerFooterContext, request.section, widthPt, fields]);
+    // The PAGEREF texts belong to a pass, and this layout outlives it.
+    const key = JSON.stringify(['note', dependencies.headerFooterContext, request.section, widthPt, fields,
+      field.references ?? null]);
     const known = runtime!.get(root, key) as StoryLayout | undefined;
     // The allowance of a recovered note is measured by its source.
     if (overflowingNote) noteOverflowPolicyOf(services)?.registerSource(request.source, workBudget!.sourceUnits(root));
@@ -1156,6 +1163,11 @@ function layoutBodyStory(
     ...(recoveryPolicy ? { text: recoveryPolicy.textServiceFor(request.source, services.text) } : {}),
   });
   if (recoveryPolicy) attachNoteRecoveryOwner(storyServices, request.source);
+  if (request.references) {
+    // Caches tell results apart by identity: copy only to join two.
+    attachReferenceResults(storyServices, fieldContext.references
+      ? Object.freeze({ ...fieldContext.references, ...request.references }) : request.references);
+  }
   candidate.layoutServices = storyServices;
   // Content only a page position places (header/footer root hosts, the
   // positioned tables of story tables) resolves against the destination
@@ -4424,12 +4436,13 @@ function reacquireBodyTableBlock(
   );
 }
 
-/** Bound acquirers per session callback, owner section context and page. The
+/** Bound acquirers per session callback, owner section context, page
+ * and results of reference fields. The
  * paragraph acquisition cache keys on the acquirer's identity, so equal
  * authority must yield the identical function. */
 const boundCompleteStoryAcquirers = new WeakMap<
   NonNullable<BodyAcquisitionState['acquireCompleteTextBoxStory']>,
-  WeakMap<SectionLayoutContext, Map<number, CompleteTextBoxStoryAcquirer>>
+  WeakMap<SectionLayoutContext, WeakMap<object, Map<number, CompleteTextBoxStoryAcquirer>>>
 >();
 
 /** Bind nested complete-story acquisition to the section and page of the exact
@@ -4441,6 +4454,7 @@ function completeTextBoxStoryAcquirerFor(
   const acquire = owner.acquireCompleteTextBoxStory;
   if (!acquire) return undefined;
   const { sectionLayout, pageIndex } = owner;
+  const references = owner.layoutServices && referenceResultsOf(owner.layoutServices);
   let bySection = boundCompleteStoryAcquirers.get(acquire);
   if (!bySection) {
     bySection = new WeakMap();
@@ -4448,14 +4462,16 @@ function completeTextBoxStoryAcquirerFor(
   }
   let byPage = bySection.get(sectionLayout);
   if (!byPage) {
-    byPage = new Map();
+    byPage = new WeakMap();
     bySection.set(sectionLayout, byPage);
   }
-  let bound = byPage.get(pageIndex);
+  // By identity: the texts of one pass are one object.
+  let bound = byPage.get(references ?? sectionLayout)?.get(pageIndex);
   if (!bound) {
-    const authority = Object.freeze({ sectionLayout, pageIndex });
+    const authority = Object.freeze({ sectionLayout, pageIndex, ...(references ? { references } : {}) });
     bound = (request) => acquire(authority, request);
-    byPage.set(pageIndex, bound);
+    const pages = byPage.get(references ?? sectionLayout) ?? new Map<number, CompleteTextBoxStoryAcquirer>();
+    byPage.set(references ?? sectionLayout, pages.set(pageIndex, bound));
   }
   return bound;
 }
@@ -4491,12 +4507,14 @@ function acquireCompleteBodyTextBoxStory(
           textDirection: 'lrTb',
         }
       : owner.sectionLayout;
+  const { references } = owner;
   return acquireBodyStoryLayout(storyAcquisitionContext, {
     source: request.source,
     pageIndex: owner.pageIndex,
     section,
     container: request.container,
     ...(request.pageFrames ? { pageFrames: request.pageFrames } : {}),
+    ...(references ? { references } : {}),
   });
 }
 

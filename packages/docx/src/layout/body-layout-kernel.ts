@@ -340,6 +340,9 @@ export interface StoryLayoutAcquisitionInput {
    * (NoteLayoutAcquisitionInput.wrapsUprightBlocks).
    */
   readonly uprightExclusions?: readonly UprightBlockExclusionEntry[];
+  /** Results of the page's reference fields (reference-fields.ts), for a
+   * header, a footer and the text boxes in them. */
+  readonly references?: import('./runtime-state.js').ReferenceResults;
 }
 
 export interface NoteLayoutAcquisitionInput {
