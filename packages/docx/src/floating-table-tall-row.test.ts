@@ -134,3 +134,24 @@ it.each([14, 15].flatMap((mode) => [[mode, 0], [mode, 6]] as const))(
     expect(pages.map(linesOf)).toEqual([['L0', 'L1'], ['L2'], ['L3']]);
     expect(pages.map((body) => body.includes('"text":"N0"'))).toEqual([false, true, false]);
   });
+
+// WORD_ROTATED_CELL_BROKEN_ROW: rotated lines run along the part of the row on their page.
+const rotated = cell(['w0 w1 w2 w3 w4 w5 w6 w7'], '<w:textDirection w:val="btLr"/>');
+/** The line length and the cell height of each rotated cell with text. */
+const rotatedCells = (body: string) => {
+  const found: number[][] = [];
+  JSON.parse(body, (_key, value) => {
+    if (value?.verticalText && value.blocks?.length > 0) found.push([value.contentBounds.widthPt, value.flowBounds.heightPt]);
+    return value;
+  });
+  return found;
+};
+it.each([
+  ['a cantSplit row cut in mode 15', 8,
+    `<w:tr><w:trPr><w:cantSplit/></w:trPr>${rotated}${cell(names('L', 0, 8))}</w:tr>`, [[[20, 20]], []]],
+  ['a row below a merged cell that goes on', 7,
+    `<w:tr>${cell(names('L', 0, 8), '<w:vMerge w:val="restart"/>')}${cell(['x'])}</w:tr><w:tr>${cell([''], '<w:vMerge/>')}${cell(['x'])}</w:tr>
+     <w:tr>${rotated}${cell(names('L', 10, 20))}</w:tr>`, [[], [[50, 50]], []]],
+])('lays rotated text along %s', (_name, before, rows, expected) => {
+  expect(tableBodies(before, 'text', 0, 15, rows).map(rotatedCells)).toEqual(expected);
+});

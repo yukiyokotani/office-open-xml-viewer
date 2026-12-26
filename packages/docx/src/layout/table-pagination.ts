@@ -6,6 +6,7 @@ import {
   markWithoutNestedPageOrigins,
   needsNestedPageOrigins,
   rowNeedsPageOrigins,
+  shareRotatedCellReacquisition,
   type RetainedTableAcquisition,
 } from './table-acquisition.js';
 import {
@@ -4144,6 +4145,7 @@ function carriedMergeSource(
   const rows = [...acquired.input.rows];
   rows[rowIndex] = carried;
   const input: TableLayoutInput = { ...acquired.input, rows };
+  shareRotatedCellReacquisition(acquired.input, input);
   const source: RetainedTableAcquisition = { ...acquired, input };
   // Only the rows of the merges have other tracks than before
   // (completedPartialRowWindowEnd), and the row after them ends their window.
@@ -4273,9 +4275,9 @@ function mergedCellPageCut(
       blocks: blocksFrom(cell, selections[index]!.next, context),
     });
   });
-  const page: RetainedTableAcquisition = {
-    ...source, input: { ...source.input, rows: pageRows }, layout: { ...source.layout, rows: layoutRows },
-  };
+  const input: TableLayoutInput = { ...source.input, rows: pageRows };
+  shareRotatedCellReacquisition(source.input, input);
+  const page: RetainedTableAcquisition = { ...source, input, layout: { ...source.layout, rows: layoutRows } };
   floatingTableIndexes.set(page, floatingTableIndexOf(source));
   return {
     source: page,
