@@ -494,6 +494,11 @@ pub fn combined_gradient(g: Nd<'_>, og: Nd<'_>) -> Option<Fill> {
 /// One CSS pixel (1/96 inch) in EMU.
 const EMU_PER_PX: f64 = 9_525.0;
 
+/// Width of a hatch line in EMU. LibreOffice draws hairlines one device pixel
+/// wide, which is half a CSS pixel on a 2x screen; a whole one paints a fine
+/// hatch half black. Just below that half, a browser still draws a hairline.
+const HATCH_LINE: u32 = 4_700;
+
 /// `draw:hatch` (§16.42) drawn exactly for an area of `area` EMU: parallel
 /// hairlines `draw:distance` apart at `draw:rotation` (counter-clockwise),
 /// a second family at +90° for `double` and a third at +45° for `triple`,
@@ -566,7 +571,7 @@ fn hatch_svg(h: Nd<'_>, bg: &str, opacity: f64, area: (f64, f64)) -> Option<Vec<
     };
     let (px_w, px_h) = (w / EMU_PER_PX, ht / EMU_PER_PX);
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.0} {ht:.0}" width="{px_w:.3}" height="{px_h:.3}" preserveAspectRatio="none">{background}<path d="{d}" stroke="#{fg}" stroke-opacity="{opacity:.3}" stroke-width="9525" fill="none"/></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.0} {ht:.0}" width="{px_w:.3}" height="{px_h:.3}" preserveAspectRatio="none">{background}<path d="{d}" stroke="#{fg}" stroke-opacity="{opacity:.3}" stroke-width="{HATCH_LINE}" fill="none"/></svg>"##
     );
     Some(svg.into_bytes())
 }

@@ -2718,6 +2718,8 @@ mod tests {
             "{}",
             &svg[..200.min(svg.len())]
         );
+        // Under half a CSS pixel, one pixel of a 2x screen.
+        assert!(svg.contains(r#"stroke-width="4700""#));
     }
 
     #[test]
