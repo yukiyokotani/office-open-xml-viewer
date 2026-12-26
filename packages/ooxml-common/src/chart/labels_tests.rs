@@ -289,7 +289,7 @@ Subtitle</a:t></a:r></a:p>
             </c:rich></c:tx></c:title>"#
         );
         let document = root_of(&xml);
-        let runs = parse_chart_title_rich_runs(document.root_element(), &StubResolver, None)
+        let runs = parse_chart_title_rich_runs(document.root_element(), &StubResolver, None, None)
             .expect("rich title runs");
         assert_eq!(runs.len(), 2);
         assert_eq!(runs[0].text, "Long heading");
@@ -315,7 +315,7 @@ Subtitle</a:t></a:r></a:p>
         assert_eq!(extract_chart_title_bold(root), Some(false));
         assert_eq!(extract_chart_title_italic(root), Some(false));
         let title = child(root, "title").unwrap();
-        let runs = parse_chart_title_rich_runs(title, &StubResolver, None).unwrap();
+        let runs = parse_chart_title_rich_runs(title, &StubResolver, None, None).unwrap();
         assert_eq!(runs[0].bold, Some(false));
         assert_eq!(runs[0].italic, Some(false));
     }
@@ -1724,8 +1724,9 @@ Subtitle</a:t></a:r></a:p>
         let document = root_of(&title_xml);
         let root = document.root_element();
         assert_eq!(extract_chart_title_text(root).as_deref(), Some("A\nB\nC"));
-        let runs = parse_chart_title_rich_runs(child(root, "title").unwrap(), &StubResolver, None)
-            .expect("rich title runs");
+        let runs =
+            parse_chart_title_rich_runs(child(root, "title").unwrap(), &StubResolver, None, None)
+                .expect("rich title runs");
         assert_eq!(
             runs.iter().map(|run| run.text.as_str()).collect::<Vec<_>>(),
             vec!["A", "\n", "B", "\n", "C"]
