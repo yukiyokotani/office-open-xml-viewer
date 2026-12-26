@@ -63,7 +63,7 @@ export const WORD_EQUATION_NO_FIRST_LINE_INDENT = defineCompatibilityRule({
     version: '16',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.1.12 indents the first line of a paragraph by w:firstLine or w:hanging. Word places a line of display equations between the left and right indents and applies neither, for every m:jc. Evidence: Windows Word PDF with a first line of 72pt and a hanging indent of 36pt, in the body and in a cell, for m:jc absent, left, center and right, with a second line after a w:br, with text after one, and in a right-aligned paragraph. Library scope: a numbered paragraph keeps the offset of its body.',
+  description: 'ECMA-376 §17.3.1.12 indents the first line of a paragraph by w:firstLine or w:hanging. Word places a line of display equations between the left and right indents and applies neither, for every m:jc. Evidence: Windows Word PDF with a first line of 72pt and a hanging indent of 36pt, in the body and in a cell, for m:jc absent, left, center and right, with a second line after a w:br, with text after one, and in a right-aligned paragraph. Library scope: a numbered paragraph keeps the offset of its body, and an equation too wide for the space between the indents, which no PDF shows, keeps the indent of its line.',
 });
 
 export const WORD_GLUE_CHARACTER_NO_BREAK = defineCompatibilityRule({
