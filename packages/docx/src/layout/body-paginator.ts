@@ -1617,6 +1617,7 @@ function* paginateBodyPassSteps(
     ...(bodiesWithoutFloatMoves.has(input) ? { withoutFloatMoves: true } : {}),
   }, services, options);
   const notePolicy = noteOverflowPolicyOf(services);
+  notePolicy?.openBodyPass();
   // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT in the reserve-free first pass:
   // whether the stories of the page the flow is on (the last one opened,
   // previousPageContext) narrow its body interval, measured as an opening
@@ -2827,6 +2828,8 @@ function* paginateBodyPassSteps(
     ids: readonly string[],
     layouts: readonly NoteLayout[],
     continuations: FootnoteAdmission['continuations'] = [],
+    /** The end of a placed block that the flow does not count. */
+    contentEndPt = 0,
   ) => {
     if (noteController) {
       let actual = footnoteIdsByPage.get(state.flow.pageIndex);
@@ -2837,7 +2840,8 @@ function* paginateBodyPassSteps(
       if (!bandIds) footnoteIdsByBand.set(band, bandIds = new Set());
       ids.forEach(id => bandIds!.add(id));
       pageBandKeys.add(band);
-      noteController.committed(ids, state.flow.pageContentEndBlockPt - committedFootnoteContentEndPt());
+      noteController.committed(ids, state.flow.pageContentEndBlockPt
+        - Math.max(contentEndPt, committedFootnoteContentEndPt()));
       for (const id of ids) for (const note of liveNoteLayoutsById.get(id) ?? []) {
         noteProgress.retainNote(note);
       }
@@ -6287,7 +6291,7 @@ function* paginateBodyPassSteps(
             }
             // No page holds the fragment with its notes (atPageStartWithNotes).
             if (!state.flow.pageHasContent && services.allowFootnoteContinuation === true) break;
-            throw new Error('Table footnote admission did not converge');
+            throw new LayoutInvariantError('NON_CONVERGENCE', 'Table footnote admission did not converge');
           }
           seenCandidates.add(fingerprint);
           availableBlockExtentPt = Math.max(0, notes.ids.length < fewestNotes
@@ -6360,6 +6364,12 @@ function* paginateBodyPassSteps(
             });
           }
         }
+        /** Where the fragment ends on the page. A floating table charges the
+         * flow nothing, but notes that take its room would lie over it. */
+        const tableContentEndPt = (): number => {
+          const { yPt, heightPt } = acquired.layout.clipBounds ?? acquired.layout.flowBounds;
+          return acquired.requiresFreshFlowRegion || candidateUprightEnd ? 0 : yPt + heightPt;
+        };
         // The notes of the page cover a part of the row's first line. A page
         // takes at least that line, so the notes leave it its room.
         const covered = noteController !== undefined && state.footnoteReservePt > 0 && !state.flow.pageHasContent
@@ -6367,11 +6377,19 @@ function* paginateBodyPassSteps(
           && acquired.layout.clipBounds !== undefined && acquired.clipsAuthoredTrack !== true
           && requestAt(freshPageExtent(state)).layout.clipBounds === undefined;
         if (!acquired.requiresFreshFlowRegion && !notes.band && !candidateUprightEnd && (notes.ids.length > 0 || covered)
-          && services.allowFootnoteContinuation === true
+          && (services.allowFootnoteContinuation === true || noteController)
           && (covered || !admittedEndFits(flowChargePt(acquired), notes.reservePt))) {
-          if (noteController) {
+          if (noteController && !covered && state.flow.pageHasContent) {
+            // An empty page has more room for the row and its notes. Only
+            // there does the page keep what it cannot admit.
+            acquired = Object.freeze({
+              ...acquired, blockExtentPt: 0, nextCursor: cursor ?? null, requiresFreshFlowRegion: true,
+            });
+          } else if (noteController) {
             if (covered) noteController.covered(notes.ids);
-            noteController.hold(notes.ids, location.availableBounds.heightPt + state.footnoteReservePt - flowChargePt(acquired));
+            noteController.hold(notes.ids, Math.min(
+              location.availableBounds.heightPt + state.footnoteReservePt - flowChargePt(acquired),
+              state.flow.pageContentEndBlockPt - tableContentEndPt()));
           } else if (state.footnoteReservePt === 0 && (!state.flow.pageHasContent || startsFullRegion)) {
             ({ acquired, notes } = atPageStartWithNotes(acquired));
           } else if (notes.reservePt === Number.MAX_VALUE) {
@@ -6447,7 +6465,7 @@ function* paginateBodyPassSteps(
         );
         if (startsOneColumnPage) oneColumnStartPage = state.flow.pageIndex;
         if (startsPage) commitPageStartNotes(notes);
-        else commitFootnotes(notes.ids, notes.layouts, notes.continuations);
+        else commitFootnotes(notes.ids, notes.layouts, notes.continuations, tableContentEndPt());
         if (acquired.flowRegistryDelta) {
           session.commitFlowRegistryDelta(bindTableFlowRegistryDeltaToAcceptedOccurrence(
             acquired.flowRegistryDelta,
@@ -7864,7 +7882,10 @@ function pageAnchorDestinationPlan(layout: DocumentLayout) {
             tableSource: node.source,
             bounds: Object.freeze({ ...node.flowBounds }),
             pageIndex: page.pageIndex,
-            flowDomainId: node.flowDomainId,
+            // word-page-anchor-region-registration: as for drawings below. A
+            // table registered in the column that reaches it lets the text it
+            // moved there return to the column before, and the passes alternate.
+            flowDomainId: regionFlowDomainOpening(page, node.flowDomainId),
           }));
         continue;
       }
@@ -8880,7 +8901,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
         // host-drawing fallback. Only an otherwise-fatal source-order cycle
         // enters recovery, so successful retry paths retain their output.
         leadingSecond = null;
-        if (initialPlan !== null || !publish || !(error instanceof ExactConvergenceError) || error.reason !== 'cycle'
+        if (initialPlan !== null || !publish || !(error instanceof ExactConvergenceError)
           || latest.carry === null) throw error;
         // §17.4.57 defines page-relative geometry but not this solver's cycle
         // recovery. `word-page-table-later-yields`: pin only the last
@@ -8890,10 +8911,11 @@ function* paginateBodyWithAnchorConvergenceSteps(
         // Never return a pass with stale exclusions: normal acquisition then
         // rebuilds text and table placement with these floors.
         const repeated = error.states.at(-1)!;
-        const cycle = error.states.slice(error.states.indexOf(repeated), -1)
+        const cycle = (error.reason === 'limit' ? error.states : error.states.slice(error.states.indexOf(repeated), -1))
           .map((state) => new Map(JSON.parse(state.split('\u0004')[0]!) as Array<[string, PageWrapDestination]>));
         const changed = new Set<string>();
         const later = new Map<string, number>();
+        const earliest = new Map<string, number>();
         const laterDrawings = new Map<string, Readonly<{ pageIndex: number; source: SourceRef }>>();
         for (const plan of cycle) {
           for (const key of changedAnchorKeys(cycle[0]!, plan)) changed.add(key);
@@ -8906,10 +8928,18 @@ function* paginateBodyWithAnchorConvergenceSteps(
             }
             if (destination.kind !== 'floating-table') continue;
             later.set(key, Math.max(later.get(key) ?? -1, destination.pageIndex));
+            earliest.set(key, Math.min(earliest.get(key) ?? Infinity, destination.pageIndex));
           }
         }
+        // The run at its pass limit (see the last step below): only tables
+        // change, each on the one page where it stands.
+        const drifting = [...changed].every((key) => later.has(key) && later.get(key) === earliest.get(key));
+        if (error.reason === 'limit' && (changed.size === 0 || !drifting)) throw error;
+        // A table that stayed on one page through the whole cycle is not
+        // pinned to it: the floor holds in every pass already, so the same
+        // cycle would run again and use up the passes of the steps below.
         const pinned = [...later]
-          .filter(([key, pageIndex]) => changed.has(key) && pageIndex > (settledFloors.get(key) ?? -1))
+          .filter(([key, pageIndex]) => changed.has(key) && pageIndex > (settledFloors.get(key) ?? earliest.get(key)!))
           .sort(([left], [right]) => compareTableSourceOrder(right, left))[0];
         // LIBRARY_ANCHOR_LINE_CYCLE_RECOVERY (library policy, not a Word
         // measurement). `word-page-anchor-line-deferral` tests anchor lines
@@ -8938,13 +8968,31 @@ function* paginateBodyWithAnchorConvergenceSteps(
         if (pinned) settledFloors.set(pinned[0], pinned[1]);
         else if (!prefixTests && drawingCycle) prefixTests = true;
         else if (floored) settledLineFloors.set(floored[0], floored[1].pageIndex);
-        else throw error;
+        else {
+          // A table can also alternate on the one page where it stands: the
+          // footnotes of the text before it decide how much of the table the
+          // page holds, and that part decides which of the text and its
+          // footnotes stay on the page. No page is left to pin, so the last
+          // such table starts the next page, clear of that text (library
+          // policy, not a Word measurement: the document has to open).
+          const moved = [...later].filter(([key]) => changed.has(key))
+            .sort(([left], [right]) => compareTableSourceOrder(right, left))[0];
+          // The table may also gain one line in each pass until the passes
+          // run out: every line narrows the text beside it by one more, and
+          // that text then leaves the table the room of one more line.
+          // Otherwise only in the page-scoped run, the last one before the
+          // document fails; it proves no floor of a table that keeps its
+          // page, so it would repeat the passes of a drifting run.
+          if (!moved || !(laterPagesIsolated || drifting)) throw error;
+          settledFloors.set(moved[0], Math.max(moved[1], settledFloors.get(moved[0]) ?? 0) + 1);
+        }
         // Every settlement strictly raises a table floor or an anchor-line
         // floor, or enters prefix tests once. All restarts share the run's
         // operational pass budget, so the total work stays bounded however
-        // many settlements a document needs. Anchor-line recovery adds that
-        // budget once more for the whole run (each drawing's settlement
-        // needs a cycle of a few passes), never per settlement.
+        // many settlements a document needs. Recovery that pins no
+        // table to a page it reached adds that budget once more for the
+        // whole run (each of its settlements needs a cycle of a few
+        // passes), never per settlement.
         remainingPasses -= error.passes;
         if (!pinned && !lineRecoveryBudgeted) {
           lineRecoveryBudgeted = true;
@@ -9578,6 +9626,12 @@ export function* paginateBodySteps(
   // Moving placed lines for a float feeds the placement of the floats that
   // follow them, so a body can cycle that has a layout without those rules.
   // Only a body that would otherwise fail is laid out without them.
+  // The rejection of a note is reported although recovery went on after it, so
+  // the failure that then ended the attempt is given as its cause.
+  const withFinalFailure = (reported: unknown, ended: unknown): unknown => {
+    if (reported !== ended && reported instanceof Error) reported.cause ??= ended;
+    return reported;
+  };
   const acquireConverging = function* (): PaginationSteps<DocumentLayout> {
     let body = input;
     // One attempt only is observed: the pages published so far stay until the
@@ -9587,8 +9641,11 @@ export function* paginateBodySteps(
         return yield* acquire(body, services, observed);
       } catch (caught) {
         const error = policy.errorForAttempt(caught);
+        const unsettled = caught instanceof LayoutInvariantError && caught.code === 'NON_CONVERGENCE';
         const compat = withoutFloatMoves(body.compat ?? DEFAULT_DOCX_COMPAT_PROFILE);
-        if (!compat || !(error instanceof LayoutInvariantError) || error.code !== 'NON_CONVERGENCE') throw error;
+        // The failure that is reported may be the earlier rejection of a note
+        // (errorForAttempt). What decides here is the one that ended the attempt.
+        if (!compat || !unsettled) throw withFinalFailure(error, caught);
         const attempt = bodiesAtStoryTables.get(body);
         body = Object.freeze({ ...body, compat });
         bodiesWithoutFloatMoves.add(body);
@@ -9600,7 +9657,7 @@ export function* paginateBodySteps(
   try {
     return (yield* assertAndDeepFreezeDocumentLayoutSteps(yield* acquireConverging())) as DocumentLayout;
   } catch (error) {
-    throw policy.errorForAttempt(error);
+    throw withFinalFailure(policy.errorForAttempt(error), error);
   }
 }
 

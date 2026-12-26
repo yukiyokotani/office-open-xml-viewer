@@ -4881,7 +4881,9 @@ function takeTableFragmentPass(
       const transactionInputs = selectedOccurrenceKeys(source, partial.selected);
       const ownershipState = JSON.stringify([...transactionInputs].sort());
       if (visitedOwnershipStates.has(ownershipState)) {
-        if (withoutPushed === null) throw new Error('Floating table selected ownership did not converge');
+        if (withoutPushed === null) {
+          throw new LayoutInvariantError('NON_CONVERGENCE', 'Floating table selected ownership did not converge');
+        }
         // Without the child the anchor fits again, and so on: the row is cut
         // above the anchor, which takes the child to the next page with it.
         const { prepared } = withoutPushed;
@@ -4931,7 +4933,7 @@ function takeTableFragmentPass(
       selectedPrepared = null;
     }
     if (partial.selected && selectedPrepared === null) {
-      throw new Error('Floating table selected ownership did not converge');
+      throw new LayoutInvariantError('NON_CONVERGENCE', 'Floating table selected ownership did not converge');
     }
     if (partial.selected) {
       const ownedResolved = selectedPrepared?.resolved ?? [];
