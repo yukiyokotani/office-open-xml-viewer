@@ -4,6 +4,7 @@ import {
   WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT,
   WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT,
   WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT,
+  wordFloatingTableTallRow,
   wordGridFramePreservesEmptyCarrierReference,
   wordPositionedTableHangPt,
 } from './table-compatibility.js';
@@ -2766,7 +2767,8 @@ function measurePositionedTable(
     const endPt = firstRowContentFits(context, retained, cursor, topPt, cutBottomAt(topPt));
     return endPt !== null && endPt > cutBottomAt(topPt) + FLOAT_OVERLAP_EPS ? endPt : null;
   };
-  const admissionBlockEndPt = absoluteAnchorMustSplit || cutsPageAnchored
+  const raisedRowTopPt = raisedFloatingRowTopPt(context, request, retained, cursor, positioning, raw.y, frames);
+  const admissionBlockEndPt = raisedRowTopPt !== null ? pageBottomPt : absoluteAnchorMustSplit || cutsPageAnchored
     ? request.location.availableBounds.yPt + request.location.availableBounds.heightPt
     : positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin'
       ? frames.page.yPt + frames.page.heightPt
@@ -2797,7 +2799,7 @@ function measurePositionedTable(
   // the page top.
   const overPageTop = positioning.vertAnchor === 'text' && raw.y < frames.page.yPt
     && state.verticalPhys === undefined && state.layoutSettings.compat.textTableMovesEarlierLines;
-  const authored = { xPt: raw.x + movedRightPt, yPt: overPageTop ? frames.page.yPt : raw.y };
+  const authored = { xPt: raw.x + movedRightPt, yPt: raisedRowTopPt ?? (overPageTop ? frames.page.yPt : raw.y) };
   /** The place that `resolveFloatPlacement` starts from. */
   const unsettled = overPageTop ? { xPt: raw.x, yPt: authored.yPt, settled: false } : undefined;
   const blockers = ownPrescan ? [] : bodyTableBlockers(context, request, table, positioning);
@@ -2807,7 +2809,7 @@ function measurePositionedTable(
     if (positioning.vertAnchor === 'text' || cutsPageAnchored) startPt = { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt };
     transaction = transactionAt(startPt === authored ? undefined : { ...startPt, settled: true });
   } else {
-    transaction = transactionAt(blockers.length > 0 || movedRightPt > 0 || keptRowEndAt(raw.y) !== null ? { ...authored, settled: true } : unsettled);
+    transaction = transactionAt(blockers.length > 0 || movedRightPt > 0 || raisedRowTopPt !== null || keptRowEndAt(raw.y) !== null ? { ...authored, settled: true } : unsettled);
     if (blockers.length > 0 && transaction.kind === 'candidate') {
       const destination = displacedBodyTableDestination(
         context, request, { retained, cursor, positioning, frames, raw }, authored, transaction.fragment.advancePt, blockers,
@@ -2935,6 +2937,36 @@ function measurePositionedTable(
           : ('host-flow' as const),
     }),
   });
+}
+
+/** WORD_FLOATING_TABLE_TALL_ROW by compatibility mode; none in a vertical
+ * section, which is unmeasured. */
+function floatingTallRowPolicy(state: BodyTableMeasurementContext['state']): 'continue' | 'whole' | undefined {
+  const policy = state.layoutSettings.compat.overBandCantSplitRow;
+  return policy === 'clip' || state.verticalPhys !== undefined ? undefined : policy;
+}
+
+/** WORD_FLOATING_TABLE_TALL_ROW: where a row placed whole at a page start in
+ * mode 15 starts, raised to end on the page. Null for any other row, and for
+ * a table that is not anchored to text, which its placement clamps already. */
+function raisedFloatingRowTopPt(
+  { state }: BodyTableMeasurementContext,
+  request: OrdinaryBodyTableRequest,
+  { input, layout }: RetainedTableAcquisition,
+  cursor: ReturnType<typeof startTableFragmentCursor>,
+  { vertAnchor }: PositionedTableFrame['authoredPositioning'],
+  topPt: number,
+  { page }: Parameters<typeof resolveFloatingTableBoxPt>[1],
+): number | null {
+  const policy = floatingTallRowPolicy(state);
+  const row = input.rows[cursor.rowIndex];
+  const heightPt = layout.rows[cursor.rowIndex]?.advancePt ?? 0;
+  const freshPt = request.freshPageBlockExtentPt;
+  if (vertAnchor !== 'text' || policy !== 'continue' || !row || cursor.rowFragmentIndex > 0 || heightPt <= freshPt + FLOAT_OVERLAP_EPS
+    || wordFloatingTableTallRow(policy, row, freshPt) !== 'whole') return null;
+  const { yPt, heightPt: extentPt } = request.location.availableBounds;
+  if (yPt + extentPt - topPt + FLOAT_OVERLAP_EPS < freshPt) return null;
+  return Math.min(topPt, Math.max(page.yPt, page.yPt + page.heightPt - heightPt));
 }
 
 /** LIBREOFFICE_BREAKING_FRAME: where the first row of a table placed at
@@ -3161,6 +3193,7 @@ function convergeFloatingParentTransaction(
           compatibility: 'word',
           ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
           oversizedRowPolicy: 'atomic',
+          floatingTallRow: floatingTallRowPolicy(state),
           keepsOverBandFragment: 'floating-table',
           page: {
             physicalPageIndex: request.location.pageIndex,
