@@ -166,6 +166,7 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         paragraphs: [
           'The experimental DOC, XLS and PPT readers skip or approximate a structure they do not support in more cases instead of rejecting the file. DOC files with tracked deletions open, and so do many files that LibreOffice saved as DOC, XLS or PPT. XLS files keep more of their stored chart layout, and their stock and bubble charts are drawn.',
           'OpenDocument charts that mix columns, lines and areas draw every series. In ODT files, marks and digits in Hebrew and Arabic text stand in the right order, and text frames that may break between pages continue on the next page.',
+          'In ODS files, text runs over empty cells beside it instead of wrapping, unless the style of its cell asks for wrapping.',
         ],
       },
       {

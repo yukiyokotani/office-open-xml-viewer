@@ -8,12 +8,13 @@ the corresponding minor release.
 ## 0.92.0 — unreleased
 
 <!-- DRAFT. Covers main up to and including the merge of #3076. To extend the
-section, add the PRs of `git log --first-parent <that merge>..main`. The times
+section, add the PRs of `git log --first-parent 0b1982105..main`. The times
 and memory under Performance were measured at d928c2f3e (#3004) against v0.91.2,
 the time of 400 equations at 8eae2727a, whose equation code is that of #3076.
 The sizes under "Download size" must be checked again at the final commit.
-Entries written before the merge, from the PR texts: #3054, #3058 to #3075 and
-#3077 to #3082.
+Entries written before the merge, from the PR texts. In #3096: #3054, #3058,
+#3060, #3062 to #3067, #3069 to #3072, #3074, #3077, #3078, #3087, #3089 and
+#3090. Not in it: #3059, #3061, #3068, #3073, #3075 and #3079 to #3082.
 Each of these PRs has bullets of its own, with no other number in them. If one
 drops out, delete the bullets with its number, and its paragraph in the
 announcement. If #3067 drops out, also put back at the end of "Word equations":
@@ -541,6 +542,9 @@ change; read the next section before upgrading.
   boxes with `wrap="none"` are as wide as their text. Text in other shapes uses
   the text rectangle of the shape, and a vertical flip of the shape turns its
   text (#3024).
+- **Lowered drop caps:** the text beside a drop cap that is lowered or raised
+  starts where it would without the drop cap. The lowering used to push the
+  paragraph and everything after it down (#3090).
 - **Right-to-left text:** the digits and symbols of `w:rtl` runs are ordered as
   in Word (#2866), a space at the end of a line stands where Word puts it
   (#2939), and `w:rtl` and `w:cs` runs take their size from `w:szCs` (#2860).
@@ -797,6 +801,9 @@ change; read the next section before upgrading.
   second value axis (#2947). Trendlines are listed after all series, and a
   deleted legend entry removes the right one (#2996). The legend shows the
   marker symbol that the chart gives a series automatically (#3012).
+- **Legends moved by hand:** a legend with a stored place no longer pushes the
+  automatic plot area of a bar or column chart down. As in Office, the plot
+  keeps its place, and a legend that was dragged onto it overlaps it (#3089).
 - **Titles:** a title over a filled frame keeps its text colour, and frames
   stay clear of their text (#2691, #2711). The value axis title of horizontal
   bars is placed on the right axis (#2790). Titles of surface charts, 3-D
@@ -930,6 +937,18 @@ change; read the next section before upgrading.
   length, and the stored places of the plot area and the axis labels are used.
   Default fills, outlines and title weight are those of LibreOffice, and
   literal series names appear in the legend (#3011).
+- **ODF chart lines and labels:** grid lines keep the dash, colour and width
+  that the file states, also those of minor grids and of the second value axis,
+  and that axis keeps its own line and minor tick marks. An axis whose style
+  names no colour is black, as in LibreOffice, and no longer light grey. Data
+  labels show their legend key where the file asks for it, and in charts of
+  bars only, a bar that is cut off by the end of the axis keeps its label
+  (#3087).
+- **ODS cells:** text runs over the empty cells beside it unless the style of
+  the cell asks for wrapping. LibreOffice writes wrapping into the default cell
+  style of every file and does not apply it. Fills, borders and alignments of
+  that default style no longer apply either. Times and dates whose format has a
+  text section, such as `h:mm;@`, show in that format (#3087).
 - **ODT:** whether adjoining paragraph margins add up or the larger one
   applies, and whether the last margin in a cell, header or footer counts,
   follows the settings of the file. The gutter is no longer added to the page
