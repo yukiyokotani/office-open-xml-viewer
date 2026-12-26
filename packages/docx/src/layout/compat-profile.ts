@@ -72,6 +72,12 @@ export interface DocxCompatProfile {
    * @compatRule word-header-footer-positioned-table
    * @compatRule word-body-table-at-story-table */
   readonly headerFooterTextWrapsTables: boolean;
+  /** The drawings of a header that its own text is laid out over, as if they
+   * were not there: topAndBottom ones before compatibility mode 15, none from
+   * mode 15 on, and every one for a producer that shows stories whole
+   * (`__wholeHeaderFooterStories`).
+   * @compatRule word-header-anchor-wrap */
+  readonly headerTextOverDrawings: 'none' | 'topAndBottom' | 'every';
   /** An earlier or omitted compatibility mode of a Word source (not a
    * producer that shows stories whole) places a body table row that starts a
    * page whose interval a header or footer narrows whole past the band.
@@ -589,6 +595,7 @@ export function buildDocxCompatProfile(
     headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories === true ? 'whole-story'
       : preMode15 ? 'pre-mode15' : 'mode15',
     headerFooterTextWrapsTables: settings?.__wholeHeaderFooterStories === true || !preMode15,
+    headerTextOverDrawings: settings?.__wholeHeaderFooterStories === true ? 'every' : preMode15 ? 'topAndBottom' : 'none',
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
     overBandCantSplitRow: settings?.__plainTableRowPagination === true ? 'clip'
       : preMode15 ? 'whole' : 'continue',
