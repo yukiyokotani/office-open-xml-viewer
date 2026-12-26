@@ -124,6 +124,38 @@ function get2d(canvas: AuxCanvas): AuxContext | null {
   return (canvas.getContext('2d') as AuxContext | null) ?? null;
 }
 
+/** Far enough left of any canvas (at most 32767 px wide) that a source moved
+ * here never paints itself, and small enough for single-precision transforms. */
+const SHADOW_ONLY_OFFSET_PX = 100_000;
+
+/**
+ * Set `ctx` up so that the next draws paint blurred by a Gaussian of standard
+ * deviation `sigma` device px. WebKit has no canvas `filter`: assigning it only
+ * adds a property and the draw stays sharp. For a one-colour source the
+ * standard canvas shadow is the same picture: its Gaussian has a deviation of
+ * `shadowBlur / 2`, and it takes the source's alpha and `color`. The source
+ * itself is drawn outside the canvas; the shadow offset, which the transform
+ * does not affect, brings back the shadow alone.
+ *
+ * `ctx` must be at the identity transform, inside a save/restore of the caller.
+ * The offscreen source still takes part in the composite operation, so this is
+ * only for operations that leave the canvas alone where the source is empty
+ * (not `destination-in`).
+ */
+function blurSilhouetteDraws(ctx: AuxContext, sigma: number, color: string): void {
+  if (sigma <= 0) return;
+  if ('filter' in ctx) {
+    ctx.filter = `blur(${sigma}px)`;
+    return;
+  }
+  const target = ctx as AuxContext & CanvasShadowStyles & CanvasTransform;
+  target.shadowColor = hexToRgba(color, 1);
+  target.shadowBlur = sigma * 2;
+  target.shadowOffsetX = SHADOW_ONLY_OFFSET_PX;
+  target.shadowOffsetY = 0;
+  target.translate(-SHADOW_ONLY_OFFSET_PX, 0);
+}
+
 // ── bbox-sized auxiliary canvases (perf: A4) ────────────────────────────────
 //
 // Historically each effect allocated an aux canvas the size of the WHOLE live
@@ -320,7 +352,7 @@ export function applyOuterShadow(
   c.restore();
 
   liveCtx.save();
-  if (blur > 0) liveCtx.filter = `blur(${blur}px)`;
+  blurSilhouetteDraws(liveCtx, blur, shadow.color);
   // ECMA-376 defines the order as alignment origin, scale/skew, then offset.
   // The source aux is already in absolute device coordinates; compose the
   // page-space offset separately so it is not itself scaled or skewed.
@@ -410,10 +442,11 @@ export function applyInnerShadow(
 
   // Carve with an offset/blurred mask, then clip to the unshifted interior.
   cReal.globalCompositeOperation = 'destination-out';
-  cReal.filter = blur > 0 ? `blur(${blur}px)` : 'none';
+  cReal.save();
+  blurSilhouetteDraws(cReal, blur, shadow.color);
   cReal.drawImage(maskAux as CanvasImageSource, dx, dy);
+  cReal.restore();
   cReal.globalCompositeOperation = 'destination-in';
-  cReal.filter = 'none';
   cReal.drawImage(maskAux as CanvasImageSource, 0, 0);
 
   // 4. Composite over the live shape at the crop origin.
@@ -523,10 +556,23 @@ export function applySoftEdge(
     //    soft-edge `rad` is a blur radius spanning ~3σ (the kernel extent), so
     //    the Gaussian std-dev — which is what CSS blur() takes — is rad/3. This
     //    matches PowerPoint's rasterised falloff (measured σ ≈ rad/3).
+    const sigma = radius / 3;
+    let coverage = maskAux;
+    if (!('filter' in cc)) {
+      // Blur first: `destination-in` cannot take the offscreen-source draw.
+      const blurredAux = createAuxCanvas(crop.w, crop.h);
+      const bc = blurredAux ? get2d(blurredAux) : null;
+      if (blurredAux && bc) {
+        blurSilhouetteDraws(bc, sigma, '000000');
+        bc.drawImage(maskAux as CanvasImageSource, 0, 0);
+        coverage = blurredAux;
+      }
+    }
     cc.globalCompositeOperation = 'destination-in';
-    cc.filter = `blur(${radius / 3}px)`;
-    cc.drawImage(maskAux as CanvasImageSource, 0, 0);
-    cc.filter = 'none';
+    cc.save();
+    if ('filter' in cc) blurSilhouetteDraws(cc, sigma, '000000');
+    cc.drawImage(coverage as CanvasImageSource, 0, 0);
+    cc.restore();
     cc.globalCompositeOperation = 'source-over';
     liveCtx.save();
     liveCtx.drawImage(composeAux as CanvasImageSource, crop.x, crop.y);

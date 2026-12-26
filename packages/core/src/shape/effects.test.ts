@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
+  applyInnerShadow,
   applyOuterShadow,
   applySoftEdge,
   applyReflection,
@@ -351,6 +352,76 @@ describe('applySoftEdge (ECMA-376 §20.1.8.53)', () => {
     // The compose layer is blitted onto live exactly once; the image/mask auxes
     // are not blitted directly.
     expect(live.ops.filter(o => o.op === 'drawImage')).toHaveLength(1);
+  });
+});
+
+describe('blur on a context without filter (WebKit)', () => {
+  /** Records the shadow state, transform and composite operation of each blit. */
+  class NoFilterCtx {
+    draws: Array<{ source: unknown; x: number; op: string; blur: number; color: string; paintedX: number }> = [];
+    source: unknown;
+    fillStyle: unknown = '#000';
+    globalCompositeOperation = 'source-over';
+    shadowBlur = 0; shadowColor = 'transparent'; shadowOffsetX = 0; shadowOffsetY = 0;
+    tx = 0;
+    #saved: Array<Partial<NoFilterCtx>> = [];
+    save() {
+      const { shadowBlur, shadowColor, shadowOffsetX, shadowOffsetY, tx, globalCompositeOperation } = this;
+      this.#saved.push({ shadowBlur, shadowColor, shadowOffsetX, shadowOffsetY, tx, globalCompositeOperation });
+    }
+    restore() { Object.assign(this, this.#saved.pop()); }
+    translate(x: number) { this.tx += x; }
+    rotate() {} transform() {} fillRect() {}
+    setTransform() { this.tx = 0; }
+    drawImage(source: unknown, x: number) {
+      this.draws.push({
+        source, x: x + this.tx, op: this.globalCompositeOperation,
+        blur: this.shadowBlur, color: this.shadowColor, paintedX: x + this.tx + this.shadowOffsetX,
+      });
+    }
+  }
+  let canvases: Array<{ ctx: NoFilterCtx }>;
+  beforeEach(() => {
+    canvases = [];
+    vi.stubGlobal('OffscreenCanvas', class {
+      ctx = new NoFilterCtx();
+      constructor() { canvases.push(this); }
+      getContext() { return this.ctx; }
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Canvas defines a shadow's Gaussian deviation as shadowBlur / 2.
+  const shadow: Shadow = { color: '102030', alpha: 0.38, blur: 38_100, dist: 19_050, dir: 0 };
+
+  it('casts the outer shadow alone, blurred and at its own place', () => {
+    const live = new NoFilterCtx();
+    expect(applyOuterShadow(live as never, () => {}, BBOX, shadow, SCALE, DEVICE_W, DEVICE_H)).toBe(true);
+    expect(live.draws).toHaveLength(1);
+    const [draw] = live.draws;
+    expect(draw.blur).toBe(8);
+    // The silhouette already carries the shadow's alpha.
+    expect(draw.color).toBe('rgba(16,32,48,1)');
+    expect(draw.x + DEVICE_W).toBeLessThan(0);
+    expect(draw.paintedX).toBeCloseTo(84 + 2, 6);
+    expect(live.shadowBlur).toBe(0);
+  });
+
+  it('carves the inner shadow with the blurred mask and clips it with the sharp one', () => {
+    const live = new NoFilterCtx();
+    applyInnerShadow(live as never, () => {}, BBOX, shadow, SCALE, DEVICE_W, DEVICE_H);
+    const passes = canvases[0].ctx.draws.map(({ op, blur }) => [op, blur]);
+    expect(passes).toEqual([['source-over', 0], ['destination-out', 8], ['destination-in', 0]]);
+  });
+
+  it('feathers a soft edge through a mask blurred on its own canvas', () => {
+    const live = new NoFilterCtx();
+    applySoftEdge(live as never, () => {}, BBOX, { radius: 28_575 }, SCALE, DEVICE_W, DEVICE_H);
+    const [, mask, compose, blurred] = canvases;
+    expect(blurred.ctx.draws).toMatchObject([{ source: mask, op: 'source-over', blur: 2, paintedX: 0 }]);
+    // destination-in erases whatever its source does not cover, so that pass
+    // must draw in place.
+    expect(compose.ctx.draws.at(-1)).toMatchObject({ source: blurred, op: 'destination-in', blur: 0, x: 0 });
   });
 });
 
