@@ -2959,6 +2959,14 @@ fn a_breaking_frame_of_a_table_is_a_floating_table() {
         })
         .collect();
     assert_eq!(kinds[..4], ["p", "break", "t", "p"]);
+    // As the property, which a page that starts there satisfies.
+    assert!(document.body.iter().any(|element| matches!(
+        element,
+        BodyElement::PageBreak {
+            page_break_before: Some(true),
+            ..
+        }
+    )));
     assert_eq!(text_runs(paragraphs(&document.body)[1])[0].text, "anchor");
     let table = floating_table(&document);
     let place = table.tblp_pr.as_ref().expect("a position");
@@ -2969,7 +2977,8 @@ fn a_breaking_frame_of_a_table_is_a_floating_table() {
             place.top_from_text,
             place.bottom_from_text
         ],
-        [1.0, 2.0, 3.0, 4.0]
+        // Text wraps around the frame, 50pt wider than its table on each side.
+        [51.0, 52.0, 3.0, 4.0]
     );
     assert_eq!(place.horz_anchor, "margin");
     assert_eq!(place.vert_anchor, "page");
@@ -2991,7 +3000,8 @@ fn a_breaking_frame_with_text_on_one_side_leaves_the_other_no_room() {
     assert_eq!(place.tblp_x_spec.as_deref(), Some("center"));
     assert_eq!(place.horz_anchor, "page");
     assert_eq!(place.vert_anchor, "text");
-    assert_eq!(place.left_from_text, 0.0);
+    // The room the frame leaves beside its table.
+    assert_eq!(place.left_from_text, 50.0);
     assert!(place.right_from_text > 500.0);
 }
 
@@ -3016,6 +3026,52 @@ fn a_breaking_frame_of_other_content_is_a_floating_table_of_one_cell() {
     assert_eq!(cell.margin_left, Some(5.0));
     assert_eq!(cell.background.as_deref(), Some("ffff99"));
     assert_eq!(cell.borders.top.as_ref().unwrap().width, 2.0);
+}
+
+/// The page is 595.3pt wide with margins of 56.7pt.
+#[test]
+fn a_breaking_frame_in_a_page_margin_is_placed_from_the_page() {
+    let place = |attributes: &str, graphic: &str| {
+        let document = read_breaking_frame(attributes, graphic, FRAME_TABLE);
+        let place = floating_table(&document).tblp_pr.clone().unwrap();
+        assert_eq!(place.horz_anchor, "page");
+        assert_eq!(place.tblp_x_spec, None);
+        // The table is 50pt from the left edge of its frame.
+        place.tblp_x - 50.0
+    };
+    let geometry = read_breaking_frame("", "", FRAME_TABLE).section;
+    let (width, right) = (geometry.page_width, geometry.margin_right);
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 0.01, "{a} {b}");
+    near(
+        place(
+            r##"svg:x="5pt""##,
+            r##"style:wrap="parallel" style:horizontal-pos="from-left" style:horizontal-rel="page-start-margin""##,
+        ),
+        5.0,
+    );
+    near(
+        place(
+            r##"svg:x="5pt""##,
+            r##"style:wrap="parallel" style:horizontal-pos="from-left" style:horizontal-rel="page-end-margin""##,
+        ),
+        width - right + 5.0,
+    );
+    near(
+        place(
+            "",
+            r##"style:wrap="parallel" style:horizontal-pos="right" style:horizontal-rel="page-end-margin""##,
+        ),
+        width - 200.0,
+    );
+}
+
+#[test]
+fn a_breaking_frame_that_text_runs_through_stays_a_shape() {
+    let document = read_breaking_frame("", r##"style:wrap="run-through""##, FRAME_TABLE);
+    assert!(paragraphs(&document.body)[1]
+        .runs
+        .iter()
+        .any(|run| matches!(run, DocRun::Shape(_))));
 }
 
 /// LibreOffice breaks no frame of a header, and moves one of a table cell

@@ -1652,9 +1652,17 @@ impl<'a> Reader<'a> {
                         collected.area,
                     ));
                     if !collected.floating.is_empty() && paragraph.page_break_before {
-                        // The break comes before the frame.
+                        // The break comes before the frame, as the property
+                        // it is: a page that starts there satisfies it.
                         paragraph.page_break_before = false;
-                        out.push(Finished::Element(page_break()));
+                        let mut start = page_break();
+                        if let BodyElement::PageBreak {
+                            page_break_before, ..
+                        } = &mut start
+                        {
+                            *page_break_before = Some(true);
+                        }
+                        out.push(Finished::Element(start));
                     }
                     out.extend(
                         collected
