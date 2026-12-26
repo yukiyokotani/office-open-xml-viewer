@@ -2297,6 +2297,9 @@ export function planLine(input: PlanLineInput): LineLayout {
     perGapPt = distribution?.perGap ?? 0;
     stretchByIndex = distribution?.perSeg ?? null;
     distributedWidthPt = distributedDelta(distribution);
+    // A character by itself.
+    centreUnjustified = input.alignment === 'distribute' && distributedWidthPt <= 0 && justifySlackPt > 0
+      && centresWithoutOpportunity(segments, [], false, firstContentIndex) && afterLastTab === 0;
   } else if (line.justifiedCompressionPt !== undefined
     && (line.justifiedCompressionPt > 0
       || (input.alignment !== 'distribute' && input.alignment !== 'lowKashida'

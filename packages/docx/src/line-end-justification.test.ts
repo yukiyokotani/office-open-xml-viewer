@@ -144,6 +144,14 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
     expect(start(final!)).toBeCloseTo(180);
   });
 
+  it('centres a distribute line of one character before mode 15', () => {
+    for (const settings of [undefined, { compatibilityMode: 14 }]) {
+      expect(start(lines(para([textRun('４')], 'distribute'), settings)[0]!)).toBeCloseTo(195);
+      expect(start(lines(para([textRun('４  ')], 'distribute'), settings)[0]!)).toBeCloseTo(195);
+      expect(start(lines(para([textRun('４５')], 'distribute'), settings)[0]!)).toBeCloseTo(20);
+    }
+  });
+
   it('spreads thaiDistribute lines before a break per character from mode 15', () => {
     const [legacy] = lines(para([textRun('ab cd'), BR, textRun('x')], 'thaiDistribute'));
     expect(characters(legacy!)[1]!.xPt).toBeCloseTo(30);
