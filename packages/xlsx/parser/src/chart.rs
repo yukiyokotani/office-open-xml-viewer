@@ -845,8 +845,6 @@ pub(crate) fn load_drawing_charts(
             let (mut to_col, mut to_col_off, mut to_row, mut to_row_off) = (0u32, 0i64, 0u32, 0i64);
             // oneCellAnchor size: `<xdr:ext cx cy>` in EMU.
             let (mut ext_cx, mut ext_cy) = (0i64, 0i64);
-            // absoluteAnchor position: `<xdr:pos x y>` in EMU.
-            let (mut pos_x, mut pos_y) = (0i64, 0i64);
 
             for child in anchor.children() {
                 if !child.is_element() {
@@ -891,16 +889,6 @@ pub(crate) fn load_drawing_charts(
                             .and_then(|v| v.parse().ok())
                             .unwrap_or(0);
                     }
-                    "pos" => {
-                        pos_x = child
-                            .attribute("x")
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(0);
-                        pos_y = child
-                            .attribute("y")
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(0);
-                    }
                     _ => {}
                 }
             }
@@ -919,14 +907,9 @@ pub(crate) fn load_drawing_charts(
                 // turns a same-cell from/to pair into an exact pixel rectangle.
                 // Reuse that representation instead of fabricating worksheet
                 // cell indices for a chart sheet, which has no cell grid.
-                from_col = 0;
-                from_row = 0;
-                from_col_off = pos_x;
-                from_row_off = pos_y;
-                to_col = 0;
-                to_row = 0;
-                to_col_off = pos_x.saturating_add(ext_cx);
-                to_row_off = pos_y.saturating_add(ext_cy);
+                (from_col, from_row, to_col, to_row) = (0, 0, 0, 0);
+                (from_col_off, from_row_off, to_col_off, to_row_off) =
+                    crate::drawing::absolute_anchor_rect(anchor);
             }
 
             // Excel wraps chartEx in MCE either directly under the anchor or
