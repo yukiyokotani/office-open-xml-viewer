@@ -1612,6 +1612,12 @@ pub(crate) fn project_bounded(
                     model_series.inverted_fill =
                         Some(ooxml_common::chart::ChartStyleFill::Solid { color: hex(color) });
                 }
+                // Excel's PDF outlines the inverted columns of a series with an
+                // automatic line in black.
+                if model_series.line_color.is_none() && model_series.line_hidden.is_none() {
+                    model_series.inverted_line_color = Some("000000".into());
+                    model_series.inverted_line_width_emu = Some(9525);
+                }
             }
             model_series.explosion = format.explosion.map(u32::from);
             if format.smooth {
