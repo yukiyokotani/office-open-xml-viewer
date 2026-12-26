@@ -10914,7 +10914,12 @@ fn end_complex_field(
             }
             // A STYLEREF whose stored result is absent or empty still shows
             // the text of its style: a run without text holds its place.
+            // In the instruction of another field it is not shown.
             if (!frame.past_separate || start == Some(runs.len()))
+                && field
+                    .stack
+                    .iter()
+                    .all(|outer| outer.past_separate && !outer.substitute)
                 && frame.instruction.trim_start().starts_with("STYLEREF")
             {
                 let fmt = frame.fmt.as_ref().unwrap_or(base_run);

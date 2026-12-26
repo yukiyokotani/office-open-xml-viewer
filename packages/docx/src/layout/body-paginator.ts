@@ -9408,6 +9408,10 @@ export function* paginateBodySteps(
       input, services, options, [], publisher,
     );
     const referencesChanged = references?.changed(seed.layout) === true;
+    // The header texts that first gave the reserves of the pass. A pass that
+    // measures the same reserves again is the last one, whatever its texts; one
+    // that returns to older reserves with other texts repeats no state.
+    let headerTexts: { measured: string; texts: unknown } | undefined;
     const convergence = convergeHeaderFooterReserveSteps<
       BodyPaginationPassResult,
       number,
@@ -9480,7 +9484,12 @@ export function* paginateBodySteps(
       },
       identity: (pass, reserves, passesRemaining) => {
         const contexts = paginationFieldPageContexts(pass.layout);
-        const fields = references ? [contexts, references.next(pass.layout)] : contexts;
+        if (styleReferences) {
+          const measured = JSON.stringify(reserves);
+          if (measured !== headerTexts?.measured) headerTexts = { measured, texts: styleReferences.next(pass.layout) };
+        }
+        const fields = references || styleReferences
+          ? [contexts, references?.next(pass.layout) ?? null, headerTexts?.texts ?? null] : contexts;
         return footnoteNumbering
           ? [fields, footnoteNumbering.observe(pass.layout, pass.session.eachPageFootnoteNumbers, [fields, reserves], passesRemaining)]
           : fields;

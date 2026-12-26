@@ -175,6 +175,12 @@ describe('STYLEREF in a header', () => {
     expect(await headers(field('STYLEREF 1', `${run('Old')}<w:r><w:br/></w:r>${run('T')}`), `${head('A')}${BREAK}${head('B')}`)).toEqual(['A', 'B']);
   });
 
+  it('shows nothing in the instruction of another field', async () => {
+    const nested = `${mark('begin')}<w:r><w:instrText> IF </w:instrText></w:r>${mark('begin')}<w:r><w:instrText>STYLEREF 1</w:instrText></w:r>${mark('end')}`
+      + `<w:r><w:instrText> = "x" "y" "z" </w:instrText></w:r>${mark('separate')}${run('RES')}${mark('end')}`;
+    expect(await headers(nested, head('A'))).toEqual(['RES']);
+  });
+
   it('is computed in a text box of the header', async () => {
     const box = '<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape style="width:200pt;height:40pt" type="#_x0000_t202"><v:textbox><w:txbxContent>'
       + `<w:p>${styleref('1')}</w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
