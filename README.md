@@ -54,8 +54,11 @@ pnpm add @silurus/ooxml
 > and fetched (streaming-compiled) at load time. Verified to work with zero
 > config: **webpack 5**, **Next.js** (Turbopack, dev and build), **Vite 8**
 > (dev and build), **Vite 7 production builds**, and a plain
-> `<script type="module">` with no bundler at all. Two setups need extra configuration:
+> `<script type="module">` with no bundler at all. Three setups need extra configuration:
 >
+> - **Next.js server routes built with webpack** (`next build --webpack`): the
+>   engine of `@silurus/ooxml/math` loads only with
+>   `serverExternalPackages: ['@silurus/ooxml']` in `next.config`.
 > - **Vite 7 dev server**: the dependency optimizer rewrites the asset reference
 >   into its own cache path and the load fails (fixed in Vite 8). Add
 >   `optimizeDeps: { exclude: ['@silurus/ooxml'] }` to your `vite.config` —
