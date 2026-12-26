@@ -32,7 +32,7 @@
 // by the sibling player {@link ./emf.ts}#renderEmfToBitmap, routed from the
 // shared admission boundary in `raster-or-metafile.ts`.
 
-import { decodePackedDib, blitDibToCtx } from './dib.js';
+import { decodePackedDib, blitDibToCtx, type DecodedDib } from './dib.js';
 import { createAuxCanvas } from '../canvas/aux-canvas.js';
 import { MAX_METAFILE_CLIP_COMMANDS, OoxmlDecodedImageLimitError } from './pixel-budget.js';
 import { drawWmfText, parseWmfFont, ETO_CLIPPED, ETO_OPAQUE, TA_UPDATECP, type SymbolCoverageCache, type WmfFont } from './wmf-text.js';
@@ -762,6 +762,16 @@ const STATE_NEUTRAL_RECORDS: ReadonlySet<number> = new Set([
 /** Ternary raster operations (MS-WMF 2.1.1.31). */
 const Rop = { BLACKNESS: 0x000042, WHITENESS: 0xff0062, PATCOPY: 0xf00021, SRCCOPY: 0xcc0020, D: 0xaa0029 } as const;
 
+/** Draws a bitmap as the stretch modes of GDI do (MS-WMF 2.1.1.30): enlarging
+ * repeats its pixels, none of them blends neighbours. Word exports the bitmap
+ * the same way (docx-182, picture E). Only shrinking is smoothed. */
+function stretchDib(s: PlayState, dib: DecodedDib, x0: number, y0: number, x1: number, y1: number): void {
+  const smooth = s.ctx.imageSmoothingEnabled;
+  s.ctx.imageSmoothingEnabled = Math.abs(x1 - x0) < dib.width || Math.abs(y1 - y0) < dib.height;
+  if (blitDibToCtx(s.ctx, dib, x0, y0, x1, y1)) s.drew = true;
+  s.ctx.imageSmoothingEnabled = smooth;
+}
+
 /**
  * META_PATBLT, META_DIBBITBLT and META_DIBSTRETCHBLT ([MS-WMF] 2.3.1.2, 2.3.1.3
  * and 2.3.3). After the u32 raster operation come, as i16: SrcHeight and
@@ -785,7 +795,7 @@ function blt(s: PlayState, fn: number, c: Cursor, dv: DataView, paramStart: numb
   const y0 = mapY(s, y); const y1 = mapY(s, y + height);
   if (bitmap && rop === Rop.SRCCOPY) {
     const dib = decodePackedDib(dv, dibOffset, recEnd - dibOffset);
-    if (dib && blitDibToCtx(s.ctx, dib, x0, y0, x1, y1)) s.drew = true;
+    if (dib) stretchDib(s, dib, x0, y0, x1, y1);
     return;
   }
   const fill = rop === Rop.PATCOPY ? s.curBrush && s.curBrush.fill
@@ -1275,7 +1285,7 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
           const y0 = mapY(s, yDest);
           const x1 = mapX(s, xDest + destWidth);
           const y1 = mapY(s, yDest + destHeight);
-          if (blitDibToCtx(s.ctx, dib, x0, y0, x1, y1)) s.drew = true;
+          stretchDib(s, dib, x0, y0, x1, y1);
         }
         break;
       }

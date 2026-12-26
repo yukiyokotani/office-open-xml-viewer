@@ -28,7 +28,8 @@ function play(bytes: Uint8Array) {
   const calls: unknown[][] = [];
   const target: Record<string, unknown> = {};
   for (const op of ['fillRect', 'fillText', 'clip', 'rect', 'save', 'restore', 'drawImage']) {
-    target[op] = (...args: unknown[]) => { calls.push(op === 'fillRect' ? [op, target.fillStyle, ...args] : [op, ...args]); };
+    target[op] = (...args: unknown[]) => { calls.push(op === 'fillRect' ? [op, target.fillStyle, ...args]
+      : op === 'drawImage' ? [op, target.imageSmoothingEnabled, ...args.slice(1)] : [op, ...args]); };
   }
   target.measureText = (text: string) => ({ width: text.length * 5, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2 });
   const ctx = new Proxy(target, { get: (t, p) => Reflect.get(t, p) ?? (() => undefined) }) as unknown as CanvasRenderingContext2D;
@@ -53,7 +54,7 @@ describe('WMF block transfers', () => {
     expect(fills).toEqual([['fillRect', '#00ff00', 2, 30, 304, 58]]);
   });
 
-  it('draws the bitmap of META_DIBBITBLT and META_DIBSTRETCHBLT into the destination', () => {
+  it('draws the bitmap of META_DIBBITBLT and META_DIBSTRETCHBLT into the destination, enlarged without smoothing', () => {
     vi.stubGlobal('OffscreenCanvas', class {
       getContext() {
         return { createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} };
@@ -64,8 +65,8 @@ describe('WMF block transfers', () => {
       record(0x0b41, [...u32(SRCCOPY), ...words(1, 1, 0, 0, 98, 191, 0, 2), ...pixel]),
     ));
     expect(drew).toBe(true);
-    expect(calls.filter((call) => call[0] === 'drawImage').map((call) => call.slice(2)))
-      .toEqual([[80, 60, 40, 20], [4, 0, 382, 196]]);
+    expect(calls.filter((call) => call[0] === 'drawImage').map((call) => call.slice(1)))
+      .toEqual([[false, 80, 60, 40, 20], [false, 4, 0, 382, 196]]);
   });
 
   it('paints nothing for D, and reports an operation it cannot combine', () => {
