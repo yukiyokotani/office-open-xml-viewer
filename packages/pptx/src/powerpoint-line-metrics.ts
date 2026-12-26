@@ -227,8 +227,11 @@ export function powerPointExactLinePoints(points: number): number {
  * line of 1.2 × the largest of their sizes, as in `powerPointNaturalLine`, and
  * beside known boxes the line is as high as the higher of the two, not as
  * their union.
+ *
+ * `raised` is the part of each descent that counts above the reference the
+ * boxes are aligned at: none on a baseline, half for fontAlgn b.
  */
-export function powerPointCompatOffNaturalLine(runs: readonly PowerPointAlignedRun[]): {
+export function powerPointCompatOffNaturalLine(runs: readonly PowerPointAlignedRun[], raised = 0): {
   ascent: number;
   descent: number;
 } {
@@ -238,14 +241,15 @@ export function powerPointCompatOffNaturalLine(runs: readonly PowerPointAlignedR
   let knownDescent = 0;
   let assumed = 0;
   for (const { sizePx, face } of runs) {
-    const box = face.excel!;
-    ascent = Math.max(ascent, box.ascent * sizePx);
-    descent = Math.max(descent, box.descent * sizePx);
+    const above = (face.excel!.ascent + raised * face.excel!.descent) * sizePx;
+    const below = (1 - raised) * face.excel!.descent * sizePx;
+    ascent = Math.max(ascent, above);
+    descent = Math.max(descent, below);
     if (face.standIn) {
       assumed = Math.max(assumed, 1.2 * sizePx);
     } else {
-      knownAscent = Math.max(knownAscent, box.ascent * sizePx);
-      knownDescent = Math.max(knownDescent, box.descent * sizePx);
+      knownAscent = Math.max(knownAscent, above);
+      knownDescent = Math.max(knownDescent, below);
     }
   }
   if (assumed === 0) return { ascent, descent };
@@ -291,7 +295,7 @@ function runBox(run: PowerPointAlignedRun, compatOff: boolean): ExcelLineBox | u
  *   the line's #1610 baseline, rounded to the export unit, and its bottom.
  * - compatLnSpc="0": every run's #1604 natural box is aligned at the
  *   reference (t: tops, ctr: centres, b: descent midpoints) and the line is
- *   their union.
+ *   their union, or for stand-in faces that of `powerPointCompatOffNaturalLine`.
  *
  * lnSpc then re-divides this box with the shared DrawingML rule
  * (`drawingMlSpacedLineBox`), so a reference at the top gets
@@ -325,15 +329,7 @@ export function powerPointFontAlgnReference(
     const half = (height - Math.round(natural.ascent / unitPx) * unitPx) / 2;
     return { ascent: height - half, descent: half };
   }
-  if (fontAlgn === 'b') {
-    let above = 0;
-    let below = 0;
-    for (const b of boxes) {
-      above = Math.max(above, b.ascent + b.descent / 2);
-      below = Math.max(below, b.descent / 2);
-    }
-    return { ascent: above, descent: below };
-  }
+  if (fontAlgn === 'b') return powerPointCompatOffNaturalLine(runs, 0.5);
   let height = 0;
   for (const b of boxes) height = Math.max(height, b.ascent + b.descent);
   return fontAlgn === 't' ? { ascent: 0, descent: height } : { ascent: height / 2, descent: height / 2 };
