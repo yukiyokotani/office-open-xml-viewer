@@ -466,7 +466,11 @@ describe('WORD_LINE_END_PUNCTUATION_OVERHANG', () => {
       expect(first(text, 5.5, { jc }), jc).not.toBe(text);
     }
     for (const mode of [11, 12]) expect(first(text, 5.5, { mode })).not.toBe(text);
-    expect(first(text, 5.5, { mode: 15 })).toBe(text);
+    // A later mode is taken with 15.
+    for (const mode of [15, 16]) {
+      expect(first(text, 5.5, { mode })).toBe(text);
+      expect(first(text, 1, { mode, jc: 'left' })).not.toBe(text);
+    }
     expect(first(text, 1, { control: 'doNotCompress' })).not.toBe(text);
   });
 

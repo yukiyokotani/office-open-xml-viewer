@@ -420,8 +420,9 @@ export interface DocxCompatProfile {
    */
   readonly closedPairSurvivesLineEnd: boolean;
   /**
-   * Compatibility mode 15: characterSpacingControl leaves full-width
-   * punctuation at its natural cell (kana compression stays with the rule).
+   * Compatibility mode 15 (and any later mode): characterSpacingControl
+   * leaves full-width punctuation at its natural cell (kana compression stays
+   * with the rule).
    * @compatRule word-mode15-character-spacing-keeps-punctuation-cells
    */
   readonly characterSpacingKeepsPunctuationCells: boolean;
@@ -632,7 +633,7 @@ export function buildDocxCompatProfile(
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
     closedPairSurvivesLineEnd: preMode15,
-    characterSpacingKeepsPunctuationCells: mode15,
+    characterSpacingKeepsPunctuationCells: !preMode15,
     dashLineBreaks: settings?.__plainTableRowPagination === true ? 'uax14'
       : !preMode15 || !compressesPunctuation ? 'all' : mode14 ? 'en-dash' : 'none',
     runDirectionUnauthored: settings?.__libreOfficeLineBoxes === true,
