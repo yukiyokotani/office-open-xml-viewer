@@ -93,10 +93,17 @@ describe('picture outline', () => {
 
   it('strokes a solid outline at twice its width, outside the silhouette', async () => {
     const ops = await paint({ prstGeom: 'heart' });
-    expect(ops.map((op) => op.op)).toEqual(['clip', 'stroke', 'clip', 'stroke', 'clip', 'image']);
+    // The seam runs over both sides of the silhouette.
+    expect(ops.map((op) => op.op)).toEqual(['clip', 'stroke', 'stroke', 'clip', 'image']);
     expect(ops[0].path).toMatch(/^rect/);
     expect(ops[1].width).toBe(40);
-    expect(ops[3].width).toBe(2);
+    expect(ops[2].width).toBe(2);
+  });
+
+  it('keeps the seam of a translucent outline inside the silhouette', async () => {
+    const ops = await paint({ prstGeom: 'heart', stroke: { color: 'FF000080', width: 20 * PX } });
+    expect(ops.map((op) => op.op)).toEqual(['clip', 'stroke', 'clip', 'stroke', 'clip', 'image']);
+    expect(ops[2].path).not.toMatch(/^rect/);
   });
 
   // Measured in PowerPoint for cube, can, bevel, curvedDownArrow and

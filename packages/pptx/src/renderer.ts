@@ -1084,15 +1084,23 @@ function paintResolvedPicture(
         target.stroke();
       } else {
         squareDashes(target);
-        // The outer half, then the seam inside.
+        // The outer half, then the seam. Two clips that meet on the silhouette
+        // leave its pixels partly bare, so the seam of an opaque line runs over
+        // both sides; that of a translucent one would show there.
+        const { fill, color } = el.stroke;
+        const colors = fill?.fillType === 'gradient' ? fill.stops.map((stop) => stop.color)
+          : !fill ? [color] : fill.fillType === 'solid' ? [fill.color] : [];
+        const opaque = colors.length > 0 && colors.every((value) => /^#?[\da-f]{6}(ff)?$/i.test(value));
         for (const inside of [false, true]) {
           target.save();
-          target.beginPath();
-          // Twice the width reaches as far as its mitres, up to the limit of 10.
-          const pad = width * 11;
-          if (!inside) target.rect(ox - ow - pad, oy - oh - pad, 3 * ow + 2 * pad, 3 * oh + 2 * pad);
-          tracePictureSilhouetteSubpath(target, ox, oy, ow, oh);
-          target.clip('evenodd');
+          if (!inside || !opaque) {
+            target.beginPath();
+            // Twice the width reaches as far as its mitres, up to the limit of 10.
+            const pad = width * 11;
+            if (!inside) target.rect(ox - ow - pad, oy - oh - pad, 3 * ow + 2 * pad, 3 * oh + 2 * pad);
+            tracePictureSilhouetteSubpath(target, ox, oy, ow, oh);
+            target.clip('evenodd');
+          }
           tracePictureSilhouette(target, ox, oy, ow, oh);
           target.lineWidth = 2 * (inside ? seam : width);
           target.stroke();
