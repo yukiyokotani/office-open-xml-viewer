@@ -43,6 +43,14 @@ export function hasReferenceField(paragraph: ParagraphLayoutSource): boolean {
     && referenceFields(paragraph).length > 0;
 }
 
+type Run = ParagraphLayoutSource['runs'][number];
+
+/** Text that is not a tracked deletion (§17.13.5.14, §17.13.5.22). */
+function isShownText(run: Run): run is Extract<Run, { type: 'text' }> {
+  const kind = (run as { revision?: { kind?: string } | null }).revision?.kind;
+  return run.type === 'text' && kind !== 'deletion' && kind !== 'moveFrom';
+}
+
 const paragraphFields = new WeakMap<object, readonly ReferenceField[]>();
 const NONE: readonly ReferenceField[] = Object.freeze([]);
 
@@ -63,10 +71,11 @@ function referenceFields(paragraph: ParagraphLayoutSource): readonly ReferenceFi
       if (boundary !== 'start' || !REFERENCE.test(instruction)) continue;
       const end = boundaries.find((other) => other.boundary === 'end' && other.occurrenceKey === occurrenceKey)?.runIndex;
       const result = runs.slice(start, end ?? start);
-      if (result.length === 0 || !result.every((run) => run.type === 'text' && !run.noteRef && !run.ruby)) continue;
+      if (!result.some(isShownText) || !result.every((run) => (run.type === 'text' && !run.noteRef && !run.ruby)
+        || (run.type === 'break' && run.breakType === 'line'))) continue;
       found.push({
         start, end: end!, instruction, occurrence: occurrenceKey,
-        text: result.map((run) => (run as { text: string }).text).join(''),
+        text: result.map((run) => isShownText(run) ? run.text : run.type === 'break' ? ' ' : '').join(''),
       });
     }
   }
@@ -97,11 +106,13 @@ export function withReferenceResults<P extends ParagraphLayoutSource>(
   if (!variant) {
     const runs = [...paragraph.runs];
     for (const { start, end, text } of changes) {
+      // The first run of the stored result takes the text, a deletion stays.
+      const first = runs.slice(start, end).find(isShownText);
       for (let index = start; index < end; index += 1) {
-        const run = runs[index]!;
-        const own = index === start ? text : '';
-        if (run.type === 'field') runs[index] = Object.freeze({ ...run, fallbackText: own });
-        else if (run.type === 'text') {
+        const run = runs[index]!.type === 'break' ? first! : runs[index]!;
+        const own = runs[index] === first ? text : '';
+        if (run.type === 'field') runs[index] = Object.freeze({ ...run, fallbackText: text });
+        else if (isShownText(run)) {
           // The no-break offsets belong to the characters that are replaced.
           const { noBreakRanges: _ranges, ...rest } = run as typeof run & { noBreakRanges?: unknown };
           runs[index] = Object.freeze({ ...rest, text: own }) as typeof run;
@@ -197,14 +208,19 @@ function pageReferenceTexts(fields: readonly PlacedReferenceField[], pages: read
   // a paragraph with a page break names it. When the paragraph goes on in
   // another page or column, the page of the bookmark is not known.
   const unknown = new Set<string>();
+  const owners = new Map<string, string>();
   for (const page of pages) {
     for (const { name } of deriveRetainedPageBookmarkStarts(page)) {
       const key = name.toLowerCase();
-      if (targets.has(key)) unknown.add(key);
-      else targets.set(key, page);
+      if (!targets.has(key)) targets.set(key, page);
     }
-    for (const { continuation, bookmarkStarts } of bodyParagraphs(page.layers.body)) {
-      if (continuation?.continuesOnNext) for (const name of bookmarkStarts ?? []) unknown.add(name.toLowerCase());
+    for (const { source, continuation, bookmarkStarts } of bodyParagraphs(page.layers.body)) {
+      for (const name of bookmarkStarts ?? []) {
+        const key = name.toLowerCase();
+        const own = sourceKey(source);
+        if (continuation?.continuesOnNext || (owners.get(key) ?? own) !== own) unknown.add(key);
+        owners.set(key, own);
+      }
     }
   }
   // Keys are occurrences or instructions, which start with the field's name.
@@ -216,7 +232,7 @@ function pageReferenceTexts(fields: readonly PlacedReferenceField[], pages: read
     const bookmark = (name?.[1] ?? name?.[2])?.toLowerCase();
     // An unknown bookmark keeps the stored result.
     const target = bookmark === undefined || unknown.has(bookmark) ? undefined : targets.get(bookmark);
-    if (!target) continue;
+    if (!target || !isComputedNumber(instruction, text)) continue;
     const { displayNumber, format } = target.pageNumber;
     // §17.16.4.3.1: the field's own `\*` format, else the number format of
     // the section that holds the target (§17.6.12), as PAGE shows it there.
@@ -237,6 +253,16 @@ function pageReferenceTexts(fields: readonly PlacedReferenceField[], pages: read
       : mark.index <= field.index ? 'above' : 'below';
   }
   return texts;
+}
+
+/** Whether the field shows a page number that our pages give. A numeric
+ * picture (`\#`), a `\*` format outside parseFieldFormatSwitch and a number
+ * with its chapter before it (§17.6.12 chapStyle, chapSep), which PAGE does
+ * not show here either, keep the stored result. */
+function isComputedNumber(instruction: string, stored: string): boolean {
+  const formats = Array.from(instruction.matchAll(/\\\*\s*(\S*)/g));
+  return !instruction.includes('\\#') && !/^\s*\w+[-.:\u2013\u2014]\w+\s*$/.test(stored)
+    && formats.every(([all, name]) => /^(?:MERGE|CHAR)FORMAT$/i.test(name!) || parseFieldFormatSwitch(all) !== null);
 }
 
 interface PlacedReferenceField extends ReferenceField {
@@ -403,11 +429,9 @@ function characterHits(paragraph: ParagraphLayoutSource, layout: ParagraphLayout
 
 function styleText({ paragraph, runs }: StyleHit, { switches, format }: StyleQuery): string | undefined {
   const text = /[nrstw]/.test(switches) ? styleNumber(paragraph, switches) : runs.map((run) => {
-    const kind = (run as { revision?: { kind?: string } | null }).revision?.kind;
-    if (kind === 'deletion' || kind === 'moveFrom') return '';
     if (run.type === 'field') return run.fallbackText;
     if (run.type === 'break') return ' ';
-    return run.type === 'text' && !run.noteRef ? run.text : '';
+    return isShownText(run) && !run.noteRef ? run.text : '';
   }).join('').slice(0, WORD_STYLEREF_TEXT_UNITS);
   return format === 'upper' ? text?.toUpperCase() : format === 'lower' ? text?.toLowerCase() : text;
 }

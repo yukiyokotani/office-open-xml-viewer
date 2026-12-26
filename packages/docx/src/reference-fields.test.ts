@@ -39,6 +39,26 @@ describe('PAGEREF', () => {
     expect(await texts(`<w:p>${field('PAGEREF nowhere \\h', run('17'))}</w:p>${target('a')}`)).toEqual(['17T']);
   });
 
+  const deleted = (text: string) => `<w:del w:id="8" w:author="x"><w:r><w:delText>${text}</w:delText></w:r></w:del>`;
+  const inserted = (text: string) => `<w:ins w:id="9" w:author="x">${run(text)}</w:ins>`;
+  it('replaces the inserted text of a tracked result, not the deleted one', async () => {
+    const shown = await texts(`<w:p>${field('PAGEREF a', deleted('7') + inserted('8'))}</w:p>${BREAK}${target('a')}`);
+    expect(shown[0]!.replace('7', '')).toBe('2');
+  });
+
+  it.each([
+    ['\\# 00', '09'], ['\\* Ordinal', '9th'], ['\\* ROMAN', 'IX'], ['', '2-1'],
+  ])('keeps the stored result of a number that is not computed: %s', async (switches, stored) => {
+    expect((await texts(`<w:p>${field(`PAGEREF a ${switches}`, run(stored))}</w:p>${BREAK}${target('a')}`))[0]).toBe(stored);
+  });
+
+  it('finds a bookmark in a repeated header row on its first page', async () => {
+    const row = (content: string, header = '') => `<w:tr>${header}<w:tc><w:tcPr/>${content}</w:tc></w:tr>`;
+    const table = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>${row(target('a'), '<w:trPr><w:tblHeader/></w:trPr>')}`
+      + `${row(`<w:p>${run('x')}</w:p>`).repeat(90)}</w:tbl><w:p/>`;
+    expect((await texts(`<w:p>${field('PAGEREF a', run('9'))}</w:p>${BREAK}${table}`))[0]).toBe('2');
+  });
+
   it('takes the number format and the restarted number of the section of its target', async () => {
     const section = (numbering: string) => `<w:sectPr><w:pgSz w:w="6000" w:h="6000"/><w:pgNumType ${numbering}/></w:sectPr>`;
     const body = `<w:p>${field('PAGEREF a')}${run(' ')}${field('PAGEREF a \\* Arabic')}${run(' ')}${field('PAGEREF b')}</w:p>`
@@ -149,6 +169,10 @@ describe('STYLEREF in a header', () => {
   ])('reads the style name %s', async (argument, expected) => {
     const body = `${head('A')}<w:p><w:pPr><w:pStyle w:val="X9"/></w:pPr>${run('K')}</w:p><w:p><w:pPr><w:pStyle w:val="berschrift2"/></w:pPr>${run('U')}</w:p>`;
     expect(await headers(styleref(argument.replaceAll('"', '&quot;')), body)).toEqual([expected]);
+  });
+
+  it('replaces a stored result with a line break', async () => {
+    expect(await headers(field('STYLEREF 1', `${run('Old')}<w:r><w:br/></w:r>${run('T')}`), `${head('A')}${BREAK}${head('B')}`)).toEqual(['A', 'B']);
   });
 
   it('is computed in a text box of the header', async () => {
