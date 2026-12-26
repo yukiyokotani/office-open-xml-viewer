@@ -16,8 +16,9 @@ import { ORIENT_PNG, VML_NS, picGraphic } from '../lib/wml.mjs';
 const { LINE, colStart, emu, lineTop, rowLine, span } = DOCX;
 const pt = (twips) => twips / 20;
 const BEHIND = 0x1E000000;
-const PICTURE_ORDER = 251658240;
+// Word counts up from 0x0F000000 in steps of 1024; every order stays above it.
 const ORDER_STEP = 1024;
+const PICTURE_ORDER = 0x0F000000 + 16 * ORDER_STEP;
 const ACCENT_SHORT = '#1bd';
 
 const formulas = (...list) => `<v:formulas>${list.map((eqn) => `<v:f eqn="${eqn}"/>`).join('')}</v:formulas>`;
