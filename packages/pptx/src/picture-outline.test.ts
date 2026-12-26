@@ -71,7 +71,7 @@ describe('picture outline', () => {
     const ops = await paint({});
     // Outer edge 20 px out (50 - 9.5 - 21 / 2 = 30), inner edge 1 px in.
     expect(ops.filter((op) => op.op !== 'clip')).toEqual([
-      { op: 'stroke', path: '40.5 50.5;259.5 50.5;259.5 169.5;40.5 169.5;z', width: 21, dash: [], join: 'miter' },
+      { op: 'stroke', path: '40.5 50.5;259.5 50.5;259.5 169.5;40.5 169.5;z', width: 21, dash: [], join: 'round' },
       { op: 'image', path: '', width: 0, dash: [] },
     ]);
   });
@@ -140,7 +140,7 @@ describe('picture outline', () => {
   });
 
   it('mitres the corners of the parallel line', async () => {
-    const [stroke] = await paint({ prstGeom: 'triangle', stroke: { color: 'FF0000', width: 20 * PX, dashStyle: 'dash' } });
+    const [stroke] = await paint({ prstGeom: 'triangle', stroke: { color: 'FF0000', width: 20 * PX, dashStyle: 'dash', lineJoin: 'miter' } });
     // Half the apex angle is atan(100 / 100); the base angles are the same.
     const reach = 9.5 / Math.sin(Math.PI / 4);
     const foot = 9.5 / Math.tan(Math.PI / 8);

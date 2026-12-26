@@ -329,6 +329,7 @@ export function buildPresetOwnOutline(
   adj: (number | null | undefined)[],
 ): void {
   const def = PRESETS[geom.toLowerCase()];
+  [w, h] = drawnSides(w, h);
   const evaluator = evaluatorForDef(def, w, h, adj);
   for (const path of def.paths) if (path.stroke) applyPresetPath(ctx, path, evaluator, x, y, w, h);
 }

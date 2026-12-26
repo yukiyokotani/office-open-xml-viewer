@@ -8,7 +8,8 @@ import {
   getConnectorAnchors,
   getPresetTextRect,
 } from './index';
-import { resolvePresetGeometryPaths } from './geometry';
+import { buildPresetOwnOutline, hasPresetOwnOutline, resolvePresetGeometryPaths } from './geometry';
+import { createGeometryPath } from '../path-data';
 import { hasPresetLineEnds } from '../preset-line-ends';
 import presets from './presets.json';
 
@@ -194,6 +195,17 @@ describe('renderPresetShape (core preset-geometry engine)', () => {
         // Bézier control points, those of the heart above all, lie outside the box.
         for (const value of values) expect(Math.abs(value), label).toBeLessThanOrEqual(300);
         expect(getPresetTextRect(name, w, h), label).toBeNull();
+      }
+    }
+  });
+
+  it('traces the own outline of every flat preset as the preset engine does', () => {
+    for (const name of Object.keys(presets).filter(hasPresetOwnOutline)) {
+      for (const [w, h] of [[100, 0], [0, 100], [0, 0]]) {
+        const { sink, commands } = createGeometryPath();
+        buildPresetOwnOutline(sink, name, 0, 0, w, h, []);
+        const stroked = resolvePresetGeometryPaths(name, w, h, [])!.filter((path) => path.stroke);
+        expect(commands, `${name} ${w} x ${h}`).toEqual(stroked.flatMap(({ path }) => path));
       }
     }
   });
