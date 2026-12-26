@@ -7,10 +7,11 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including 0aa950a (#3048). To extend the
-section, add the PRs of `git log --first-parent 0aa950a..main`. The times
-and memory under Performance were measured at d928c2f3e (#3004) against
-v0.91.2. The sizes under "Download size" must be checked again at the final commit.
+<!-- DRAFT. Covers main up to and including the merge of #3057. To extend the
+section, add the PRs of `git log --first-parent <that merge>..main`. The times
+and memory under Performance were measured at d928c2f3e (#3004) against v0.91.2,
+the time of 400 equations at 8eae2727a (#3057). The sizes under "Download size"
+must be checked again at the final commit.
 Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
@@ -50,6 +51,12 @@ change; read the next section before upgrading.
   is tiled or states no fill mode is now a `ShapeElement` with an image fill,
   and no longer a `PictureElement`. A slide that hides the background graphics
   no longer lists the shapes of its layout (#3010).
+- **Equations:** equations in all three formats change in size, spacing or
+  place. Update image baselines that contain equations. In the model, `display`
+  of an equation now says how it is drawn: it is true for an equation that
+  stands alone in its Word paragraph or on its line in a PowerPoint or Excel
+  shape, and in PowerPoint and Excel false beside text. It used to say whether
+  the file has an `m:oMathPara` (#3030, #3038, #3046).
 - **Word final view:** without `showTrackedChanges`, a deleted paragraph mark
   now joins its paragraph with the next one, and deleted table rows and section
   breaks are gone. They used to leave empty lines, list numbers and blank rows.
@@ -118,6 +125,13 @@ change; read the next section before upgrading.
   column break, `commentMarks` of each piece holds only the marks of that
   piece, with run indices of that piece. Every piece used to hold all marks
   with the indices of the whole paragraph (#3000).
+- **ODF and legacy readers that cannot start:** when the browser cannot create
+  the WebAssembly instance, for example because too many documents are open,
+  DOC, XLS, PPT and OpenDocument sources now reject with the browser's own
+  error, often a `RangeError`, as DOCX, XLSX and PPTX files do. The error used
+  to have the code `parser-crashed`, which now stands only for a crash of the
+  parser. Every open document holds its own WebAssembly memory until
+  `destroy()` (#3050).
 - **Legacy file detection:** DOC, XLS and PPT files are recognised by the
   streams directly under the root of the file, without regard to case. An
   embedded object of another type no longer hides the type of the file. An
@@ -226,9 +240,9 @@ change; read the next section before upgrading.
   `w:altName` names (#2546).
 - **Tracked changes in Word:** with `showTrackedChanges`, inserted and deleted
   text takes the author's colour, not only its line. Moved text whose source
-  and destination are paired by name is green with double lines. The first 12
-  authors take their colours in order of appearance, and later ones share one
-  colour. The number of an inserted paragraph is marked. Thanks to @wadimk for
+  and destination are paired by name is green with double lines. Authors take
+  their colours in order of appearance; after 13 authors the colours start
+  again. The number of an inserted paragraph is marked. Thanks to @wadimk for
   the contribution of the double lines (#2680, #2682, #2723).
 - **Automatic chart colours:** from six series or points on, the accent colours
   are varied in lightness as in Office (#2904). `c:varyColors` colours single
@@ -258,9 +272,11 @@ change; read the next section before upgrading.
   long words and unbroken chains of text no longer take time that grows with
   the square of their length (#2665, #2681, #2738). Equal equations of a
   document are converted and drawn once, so a document that repeats its
-  equations opens faster. A document with hundreds of different equations can
-  open later than before, because the pictures of its equations are larger
-  (#3017).
+  equations opens faster (#3017).
+- **Equations:** the picture of an equation is drawn with less work, and equal
+  equations of a slide or sheet share one picture. In a browser without a GPU,
+  converting and drawing 400 different equations takes about 0.8 instead of 3.0
+  seconds; with a GPU the gain is small (#3053).
 - **Vertical text in Word:** the characters of vertical text are measured once
   per font and format instead of for every line and table that is tried, in
   browsers and in Node (#2973, #2979). A generated document of about 100
@@ -305,22 +321,23 @@ change; read the next section before upgrading.
   followed by a continuous section on the same page opens; it used to fail with
   a `RangeError` (#2967). A tracked deletion that holds an inline drawing, or a
   text box in a footnote or endnote, no longer stops a document from opening
-  (#3006). The same is true of a table that lies over the footnotes of the next
-  column, and of a table row whose footnotes fit on no page (#3013).
+  (#3006). Documents also open when a table lies over the footnotes of the next
+  column, or when the footnotes of a table row fit on no page (#3013).
 - **Line breaking:** the characters that cannot start or end a line follow
-  tables per East Asian language and also apply across spaces (#2669). No line
-  breaks beside a no-break space or another no-break character (#2663, #2681).
-  Breaks at hyphens and dashes depend on the compatibility settings (#2675). A
-  change of colour, highlight or underline inside a word no longer affects
-  breaks, kerning or justification (#2679), and no break is taken beside a
-  curly quotation mark or before an ellipsis inside a word (#2570). A word of
-  several runs that is wider than the line is broken instead of running past
-  the margin (#2664), and very long condensed words no longer fail (#2662).
-  Long URLs break only after hyphens, as other text does, and no longer after
-  `/`, `?` or `&` (#3015). A `w:br` that stands directly in a paragraph, as
-  some programs write it, breaks the line (#3015, #3020). With `w:wordWrap`
-  off, Latin words break at any character. In compatibility mode 15, a
-  justified line can keep a hyphenated word up to one of its hyphens (#3024).
+  tables per East Asian language and also apply across spaces (#2669). Lines do
+  not break beside a no-break space or another no-break character (#2663,
+  #2681). Breaks at hyphens and dashes depend on the compatibility settings
+  (#2675). A change of colour, highlight or underline inside a word no longer
+  affects breaks, kerning or justification (#2679), and no break is taken
+  beside a curly quotation mark or before an ellipsis inside a word (#2570). A
+  word of several runs that is wider than the line is broken instead of running
+  past the margin (#2664), and very long condensed words no longer fail
+  (#2662). Long URLs break only after hyphens, as other text does, and no
+  longer after `/`, `?` or `&` (#3015). A `w:br` that stands directly in a
+  paragraph, as some programs write it, breaks the line (#3015, #3020). With
+  `w:wordWrap` off, Latin words break at any character. In compatibility mode
+  15, a justified line can keep a hyphenated word up to one of its hyphens
+  (#3024).
 - **Fitting text to the line:** which spaces and full-width marks give way for
   the last word of a line, and in which order, follows the compatibility mode,
   the alignment, `w:kern` and the default East Asian font (#2557, #2629, #2724,
@@ -328,18 +345,16 @@ change; read the next section before upgrading.
   Justified lines widen their spaces before other gaps (#2836, #2874, #2913,
   #2940). Closing marks can hang past the line end (#2791, #2814, #2832), also
   the full stop or comma of a word with an accented letter or a curly
-  apostrophe, which used to move to the next line (#3039). In documents whose
-  default East Asian font is an East Asian one, the full stop or comma of a
-  Latin word also hangs where compressed punctuation or, in a justified line of
-  compatibility mode 15, narrowed spaces make the room, and the spaces of Latin
-  lines give way on a `linesAndChars` grid too. In lines that mix East Asian
-  and Latin text, compressed marks and the spaces on such a grid make room in
-  every document below compatibility mode 15 (#3047). Lines end inside
-  symbols of an East Asian font (#2812). The full stop, comma and middle dot of
-  Korean text keep their width in justified lines (#2943). In a justified line
-  with a tab, spaces before the last tab are no longer narrowed to fit another
-  word, so the line ends as in Word and the text after the tab stays at its
-  stop (#3001).
+  apostrophe, which used to move to the next line (#3039). The full stop or
+  comma of a Latin word can also hang where compressed punctuation or, in a
+  justified line of compatibility mode 15, narrowed spaces make the room, and
+  spaces also give way on a `linesAndChars` grid. For lines with only Latin
+  text this needs an East Asian font as the default East Asian font of the
+  document (#3047). Lines end inside symbols of an East Asian font (#2812). The
+  full stop, comma and middle dot of Korean text keep their width in justified
+  lines (#2943). In a justified line with a tab, spaces before the last tab are
+  no longer narrowed to fit another word, so the line ends as in Word and the
+  text after the tab stays at its stop (#3001).
 - **Spaces between scripts:** the automatic gap between East Asian and Latin
   text takes the width of the character before it (#2873, #2916), and a single
   space beside East Asian text is half a cell wide (#2808). With
@@ -466,7 +481,12 @@ change; read the next section before upgrading.
   which kept some documents from opening (#3032). A footnote or endnote
   separator is used only when `settings.xml` lists it, as in Word; otherwise
   one single-spaced line of the Normal font holds the default separator
-  (#3043).
+  (#3043). Footnotes that no page can hold together keep all their text: the
+  table row is divided, the note continues on the next page, or a page is
+  added. Such text used to be lost, or the document did not open. A note is not
+  printed twice when its reference moves to the next page, and the notes of a
+  repeated header row are printed once. A page number in a footnote or endnote
+  is that of the page with its reference (#3051).
 - **Vertical sections:** upright tables no longer push the following text away,
   and footnotes and endnotes are placed around them (#2361, #2409, #2465,
   #2510, #2515). List labels are drawn like the text of their line: East Asian
@@ -522,10 +542,11 @@ change; read the next section before upgrading.
   (#3012). `#` marks are centred in the cell and no longer disappear when the
   page is zoomed out (#2613, #2639, #2742). A number format such as `0.` or
   `0.##` keeps its decimal point where no decimals follow; in ODS files, a
-  point before optional decimals is left out. Cells with the built-in accounting
-  formats 41 and 43 are formatted also where the file does not contain the
-  format code. In a column too narrow for one `#`, only a number in General
-  format keeps a character; a number in another format is left out (#3028).
+  point before optional decimals is left out. Cells with the built-in
+  accounting formats 41 and 43 are formatted also where the file does not
+  contain the format code. In a column too narrow for one `#`, only a number in
+  General format keeps a character; a number in another format is left out
+  (#3028).
 - **Excel cells:** indents take three spaces of the default font and also apply
   to right-aligned cells, "Shrink to fit" is corrected, percentile thresholds
   interpolate, and data bars take Excel's gradient (#2742). A merged cell keeps
@@ -614,30 +635,27 @@ change; read the next section before upgrading.
   longer fails (#3030). A fraction, root or other part for which the file
   states no properties takes the size of the text before it in the equation
   (#3044).
+- **Equations in PowerPoint and Excel shapes:** an equation is a display
+  equation only when it stands alone on its line, also when the file does not
+  mark it as one; beside text it stays in the line of the text. A display
+  equation is no longer preceded or followed by an empty line, a tall equation
+  no longer crosses the next line, and the line of an equation has the height
+  that Office gives it (#3008, #3038, #3046). Fraction bars, roots and brackets
+  share one size, the first that the equation states. Their colour is the one
+  that the file gives them, or else that of the text before them in the
+  equation (#3030, #3044, #3056).
 - **PowerPoint equations:** rendering one slide with different `math` options
-  no longer mixes their results (#2882). A display equation is no longer
-  followed by an empty line, also in Excel shapes, and a tall equation no
-  longer crosses the next line. An equation breaks at its manual breaks
-  (#3008). An equation is a display equation only when it stands alone on its
-  line, also when the file does not mark it as one; beside text it stays in the
-  line of the text. Display equations follow their own alignment and are
-  centred without one, whatever the alignment of the paragraph. An
-  equation beside a list marker is aligned like text (#3042). Several
-  equations in one `m:oMathPara` start at the same place unless `m:jc` says
-  otherwise, and the Markdown export puts them on separate lines. A line with
-  an equation larger than its text takes the height of text of that size, and
-  table rows grow for their equations, which used to run into the next row
-  (#3038). The text of a box that contains an equation keeps the line heights
-  of PowerPoint; one equation used to change the lines of the whole box
-  (#3030). The letter spacing of a text before an equation stands between the
-  two (#3042).
-- **Equations in Excel shapes:** a display equation follows the line before it
-  without an empty line, and its line has Excel's height. As in PowerPoint, an
-  equation is a display equation only when it stands alone on its line, and the
-  model has `display: true` only for such equations. An equation without a size
-  has the default size, not that of the text before it (#3046). In Excel and
-  PowerPoint, fraction bars, roots and brackets keep the colours of the file
-  and share one size, the first that the equation states (#3030, #3044).
+  no longer mixes their results (#2882). An equation breaks at its manual
+  breaks (#3008). Display equations follow their own alignment and are centred
+  without one, whatever the alignment of the paragraph; an equation beside a
+  list marker is aligned like text (#3042). Several equations in one
+  `m:oMathPara` start at the same place unless `m:jc` says otherwise, and the
+  Markdown export puts them on separate lines. Table rows grow for their
+  equations, which used to run into the next row (#3038). An equation no longer
+  changes the height of the other lines of its text box (#3030). The letter
+  spacing of a text before an equation stands between the two (#3042).
+- **Excel equations:** an equation without a size has the default size, not
+  that of the text before it (#3046).
 - **Combining characters:** in PowerPoint and Excel shapes, a combining mark or
   emoji sequence split over several runs is no longer broken apart (#2534,
   #2598).
@@ -723,6 +741,14 @@ change; read the next section before upgrading.
   #2553, #2558, #2560, #2561, #2568, #2571, #2573, #2574, #2584, #2585, #2628,
   #2715, #2740, #2751). Thanks to @azarenkovg (#2519, #2520, #2521) and @wadimk
   (#2628) for contributions.
+- **Files saved by LibreOffice as DOC, XLS or PPT:** many of them used to be
+  rejected and now open. Shape properties and drawings that the readers cannot
+  map, and conditional formats, data validations and defined names whose
+  formula cannot be read, are left out. Charts and equations stored as inline
+  objects in DOC files show as pictures, and shapes without a type in PPT files
+  keep their text (#3049, #3052).
+- **DOC, XLS and PPT block arrows:** arrows keep the shape that the file gives
+  them; some were drawn as the default arrow (#3052).
 - **DOC tracked deletions:** files with tracked deletions open. The default
   view leaves deleted content out and joins the paragraphs around a deleted
   mark; `showTrackedChanges` shows it (#2735, #2877, #2905).
@@ -734,7 +760,11 @@ change; read the next section before upgrading.
   spacing, a style that selects a list keeps its indents, and note marks take
   the size and position that the file gives them (#3009). List paragraphs take
   nothing from the style that their list level is linked to, and text keeps
-  clear of the outline of a shape (#3023).
+  clear of the outline of a shape (#3023). Text boxes and drawings are measured
+  from the page, margin or text that the file names; some stood away from their
+  shapes or off the page (#3049). The raised or lowered position of an inline
+  picture applies, and a turned one takes the room of its turned outline and is
+  no longer cut off (#3052).
 - **DOC and PPT fonts:** the family, pitch and character set that the file
   gives for a font, and in DOC also its PANOSE data and alternate name, select
   the fallback of a missing font, as in DOCX and PPTX files (#2946, #2954).
@@ -773,7 +803,12 @@ change; read the next section before upgrading.
   applies, and whether the last margin in a cell, header or footer counts,
   follows the settings of the file. The gutter is no longer added to the page
   margin, which already contains it, a page break before a first table leaves
-  no empty page, and embedded bold and italic fonts are used (#3011).
+  no empty page, and embedded bold and italic fonts are used (#3011). In text
+  with Hebrew or Arabic, commas, full stops, brackets and digits stand on the
+  correct side of their words, and all characters of right-to-left text take
+  the complex font, size and weight, as in LibreOffice (#3045). Text frames that
+  may break between pages, such as the floating tables of a converted DOCX
+  file, continue on the next page; their lower part used to be lost (#3054).
 - **ODP and ODS:** objects that are hidden, or visible on the printer only, are
   left out. Table rows on slides are as high as their content and fill the
   frame of the table. Straight lines stored as paths keep their length.
