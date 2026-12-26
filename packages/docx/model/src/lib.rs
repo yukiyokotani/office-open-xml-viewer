@@ -4317,6 +4317,25 @@ pub struct ImageRun {
     /// The painted `pic:spPr/a:ln` (ECMA-376 §20.1.2.2.24) of the picture.
     #[serde(rename = "__outline", skip_serializing_if = "Option::is_none")]
     pub outline: Option<Box<PictureOutline>>,
+    /// The geometry of `pic:spPr` (ECMA-376 §20.1.9) that cuts the picture,
+    /// unless it is the whole box.
+    #[serde(rename = "__geometry", skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<Box<PictureGeometry>>,
+}
+
+/// The silhouette of a picture, in the terms of the `ShapeRun` geometry.
+#[derive(Serialize, Debug, Clone)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PictureGeometry {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subpaths: Vec<Vec<PathCmd>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subpath_paint: Vec<PathPaint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset_geometry: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub adj_values: Vec<Option<f64>>,
 }
 
 /// The line of a picture's outline, in the terms of the `ShapeRun` stroke.

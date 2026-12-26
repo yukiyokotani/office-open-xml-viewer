@@ -678,6 +678,8 @@ export type ImagePaintResourceDescriptor = Readonly<{
    * painted bounds (independent of `intrinsicSize`). */
   tile?: DeepReadonly<import('@silurus/ooxml-core').TileInfo>;
   blipEffects?: DeepReadonly<import('@silurus/ooxml-core').BlipEffect[]>;
+  /** The geometry of `pic:spPr` that cuts the picture; absent for its box. */
+  geometry?: import('@silurus/ooxml-core').DrawingMLShapeGeometry;
   /** `pic:spPr/a:ln`, painted outside the picture. */
   outline?: DeepReadonly<Stroke>;
   /** Host shape orientation for CT_Blip effects on a shape blip fill
