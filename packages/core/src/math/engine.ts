@@ -30,6 +30,7 @@
 // option (the whole engine is already a swappable dependency), so no dedicated
 // `mathUrl`/asset-override option is warranted.
 import mathjaxAssetUrl from '../../assets/mathjax-stix2.js?url';
+import { resolveBundledAssetUrl } from '../internal/bundled-asset-url.js';
 import type { MathSvg } from './mathjax.js';
 import {
   loadMathJaxFromResolvedAsset,
@@ -37,11 +38,13 @@ import {
 } from './engine-runtime.js';
 
 export function resolveMathJaxAssetUrl(): string {
-  // `?url` yields the asset href directly — an absolute URL at build time, the
-  // dev-served path in dev. Resolve against the module URL so a bare relative
-  // dev value still becomes an absolute href fetchable from any realm (matches
-  // the `new URL(wasmAssetUrl, …)` pattern in the format handles).
-  return new URL(mathjaxAssetUrl, import.meta.url).href;
+  // `?url` yields an absolute href at build time and the dev-served path in dev.
+  // A consumer's bundler can turn that href into a root path beside a build-time
+  // `file:` module URL (Next.js); the shared resolver takes the page for those.
+  // Never write `new URL(mathjaxAssetUrl, import.meta.url)` here: webpack
+  // compiles a `new URL` whose first argument is not a literal into an empty
+  // context module, which throws when this module is evaluated.
+  return resolveBundledAssetUrl(mathjaxAssetUrl, import.meta.url);
 }
 
 /** Preload the math engine. Call once before rendering equations. */

@@ -55,6 +55,10 @@ pub(super) struct LayoutFlags {
     /// HeaderSpacingBelowLastPara (set on documents imported from Word): the
     /// bottom margin of the last paragraph of a header or footer is part of it.
     pub header_end_margin: bool,
+    /// TabOverMargin (LibreOffice writes true on documents imported from Word
+    /// files of compatibility mode 14 and earlier): a breaking frame placed
+    /// from the page may pass the bottom margin.
+    pub frames_pass_margin: bool,
 }
 
 pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags, String> {
@@ -89,6 +93,7 @@ pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags
             Some("AddExternalLeading") => external_leading = value,
             Some("AddParaTableSpacing") => flags.larger_margin = !value,
             Some("AddParaSpacingToTableCells") => cell_end_margin = value,
+            Some("TabOverMargin") => flags.frames_pass_margin = value,
             Some("HeaderSpacingBelowLastPara") => flags.header_end_margin = value,
             _ => {}
         }

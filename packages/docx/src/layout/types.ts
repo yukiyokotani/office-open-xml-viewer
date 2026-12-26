@@ -976,8 +976,6 @@ export interface ParagraphLayout extends LayoutNodeBase {
   readonly noteSourceStart?: ParagraphFragmentCursor;
   /** A footnote paragraph that switches §17.3.1.44 widow control off. */
   readonly noteWidowControlOff?: true;
-  /** Its note boundaries are source run/UTF-16 positions, not shaped segments. */
-  readonly noteSourceWindow?: true;
   readonly borders: readonly BorderSegment[];
   readonly shading?: FillPaint;
   readonly resources: readonly InlineResourceLayout[];

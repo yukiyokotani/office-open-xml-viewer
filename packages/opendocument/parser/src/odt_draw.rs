@@ -16,7 +16,7 @@ use docx_model::{
     AnchorAcquisitionWire, AnchorAxisChoiceWire, AnchorAxisWire, AnchorBehaviorWire,
     AnchorEdgesWire, AnchorExtentWire, AnchorSimplePositionWire, AnchorValueStatusWire,
     AnchorWrapKindWire, AnchorWrapWire, GradientStop, ImageRun, LineEnd, PathCmd, ShapeFill,
-    ShapeRun, SrcRect, TextBoxBlockWire,
+    ShapeRun, SrcRect, TblpPr, TextBoxBlockWire,
 };
 
 /// Drawing definitions of `office:styles` (§16.40-§16.46): gradients,
@@ -150,6 +150,8 @@ pub(super) fn inline_image(
 /// The anchor of a floating object: frames and choices in DOCX terms.
 struct Placement {
     inline: bool,
+    /// Anchored to a paragraph or a character (§19.759).
+    anchored_to_text: bool,
     horizontal: (String, AnchorAxisChoiceWire),
     vertical: (String, AnchorAxisChoiceWire),
     wrap: AnchorWrapKindWire,
@@ -172,6 +174,29 @@ impl Placement {
             (kind, _) => kind,
         }
     }
+}
+
+/// A frame's padding: left, top, right, bottom.
+fn frame_padding(graphic: &Graphic<'_>) -> [f64; 4] {
+    ["left", "top", "right", "bottom"].map(|side| {
+        graphic
+            .length(NS_FO, &format!("padding-{side}"))
+            .or_else(|| graphic.length(NS_FO, "padding"))
+            .unwrap_or(0.0)
+            .max(0.0)
+    })
+}
+
+/// One border for a frame's box: the first side that has one (the shorthand
+/// is written out as its sides).
+fn frame_border(graphic: &Graphic<'_>) -> Option<BorderSpecOdf> {
+    ["top", "left", "bottom", "right"]
+        .into_iter()
+        .find_map(|side| {
+            graphic
+                .get(NS_FO, &format!("border-{side}"))
+                .and_then(|value| parse_border(value, None))
+        })
 }
 
 /// `style:wrap` (§20.384) and `style:wrap-contour` (§20.385).
@@ -422,6 +447,7 @@ impl<'a> Reader<'a> {
             _ => AnchorAxisChoiceWire::Offset { value_pt: y },
         };
         Ok(Placement {
+            anchored_to_text: matches!(anchor, "paragraph" | "char"),
             inline: anchor == "as-char",
             horizontal: (horizontal_frame.into(), horizontal),
             vertical: (vertical_frame.into(), vertical),
@@ -603,6 +629,18 @@ impl<'a> Reader<'a> {
             }
         }
         if let Some(text_box) = text_box {
+            let breaks = node.attribute((NS_LOEXT, "may-break-between-pages")) == Some("true")
+                && self.story == Story::Body
+                && self.group_depth == 0
+                && placement.anchored_to_text
+                // Text runs under or over the frame, not around it.
+                && graphic.get(NS_STYLE, "wrap") != Some("run-through")
+                && rotation == 0.0;
+            if breaks {
+                let table = self.breaking_frame(text_box, &graphic, &placement, width, height)?;
+                self.breaking_frames.extend(table);
+                return Ok(None);
+            }
             return self.text_box(node, text_box, &graphic, placement, width, height, rotation);
         }
         // A formula object (MathML) draws as math: in the line when the
@@ -841,28 +879,8 @@ impl<'a> Reader<'a> {
         height: f64,
         rotation: f64,
     ) -> Result<Option<DocRun>, String> {
-        let padding = |side: &str| {
-            graphic
-                .length(NS_FO, &format!("padding-{side}"))
-                .or_else(|| graphic.length(NS_FO, "padding"))
-                .unwrap_or(0.0)
-                .max(0.0)
-        };
-        let insets = [
-            padding("left"),
-            padding("top"),
-            padding("right"),
-            padding("bottom"),
-        ];
-        // One border for the box: the first side that has one (the
-        // shorthand is written out as its sides).
-        let border = ["top", "left", "bottom", "right"]
-            .into_iter()
-            .find_map(|side| {
-                graphic
-                    .get(NS_FO, &format!("border-{side}"))
-                    .and_then(|value| parse_border(value, None))
-            });
+        let insets = frame_padding(graphic);
+        let border = frame_border(graphic);
         let border_width = border.as_ref().map_or(0.0, |b| b.width);
         let inner_width = (width - insets[0] - insets[2] - 2.0 * border_width).max(1.0);
         // The frame's paragraphs continue their property search in its
@@ -912,6 +930,120 @@ impl<'a> Reader<'a> {
             self.anchor_shape(&mut shape, &placement);
         }
         Ok(Some(DocRun::Shape(Box::new(shape))))
+    }
+
+    /// A text frame that may break between pages, which LibreOffice writes for
+    /// every floating table of an imported Word file, as a DOCX floating
+    /// table (§17.4.57 `w:tblpPr`): the frame's table itself, or a table of
+    /// one cell around any other content or a drawn frame. No shape breaks.
+    fn breaking_frame(
+        &mut self,
+        text_box: roxmltree::Node<'a, 'a>,
+        graphic: &Graphic<'a>,
+        placement: &Placement,
+        width: f64,
+        height: f64,
+    ) -> Result<Option<DocTable>, String> {
+        let [left, top, right, bottom] = frame_padding(graphic);
+        let border = frame_border(graphic);
+        let border_width = border.as_ref().map_or(0.0, |b| b.width);
+        let fill = match self.fill(graphic, true)? {
+            Some(ShapeFill::Solid { color }) if graphic.get(NS_DRAW, "opacity") != Some("0%") => {
+                Some(color)
+            }
+            _ => None,
+        };
+        let inner = (width - left - right - 2.0 * border_width).max(1.0);
+        let mut content = self.contained_story_in(text_box, inner, graphic.chain.clone(), false)?;
+        let bare = border.is_none() && fill.is_none() && left + top + right + bottom == 0.0;
+        // Where the table lies within the frame, and the room it leaves there:
+        // text wraps around the frame.
+        let mut inset = 0.0;
+        let mut spare = 0.0;
+        let mut table = match content.as_mut_slice() {
+            [] => return Ok(None),
+            [BodyElement::Table(table)] if bare => {
+                let table = std::mem::take(&mut **table);
+                spare = width - table.width_pt.unwrap_or(width);
+                inset = match table.jc.as_str() {
+                    "center" => spare / 2.0,
+                    "right" => spare,
+                    _ => table.tbl_ind.unwrap_or(0.0),
+                };
+                table
+            }
+            _ => self.frame_table(
+                content,
+                width,
+                height,
+                [top, left, bottom, right],
+                border,
+                fill,
+            ),
+        };
+        table.jc = "left".into();
+        table.tbl_ind = None;
+        table.table_layout.ordinary_flow = false;
+        if !placement.allow_overlap {
+            table.overlap = Some("never".into());
+        }
+        let page = self.pages.geometry(&self.current_master);
+        let page_width = self.pages.page_size(&self.current_master).0;
+        let anchor = |frame: &str| {
+            match frame {
+                "page" => "page",
+                "margin" => "margin",
+                _ => "text",
+            }
+            .to_string()
+        };
+        let offset = |choice: &AnchorAxisChoiceWire| match choice {
+            AnchorAxisChoiceWire::Offset { value_pt } => (*value_pt, None),
+            AnchorAxisChoiceWire::Align { value } => (0.0, Some(value.clone())),
+            _ => (0.0, None),
+        };
+        let (mut x, mut x_spec) = offset(&placement.horizontal.1);
+        let mut horz_anchor = anchor(&placement.horizontal.0);
+        // A floating table has no page margin to be placed from.
+        let margin = match placement.horizontal.0.as_str() {
+            "leftMargin" => Some((0.0, page.left)),
+            "rightMargin" => Some((page_width - page.right, page.right)),
+            _ => None,
+        };
+        if let Some((start, extent)) = margin {
+            x = start
+                + match x_spec.take().as_deref() {
+                    None => x,
+                    Some("center") => (extent - width) / 2.0,
+                    Some("right" | "outside") => extent - width,
+                    Some(_) => 0.0,
+                };
+            horz_anchor = "page".into();
+        }
+        let (y, y_spec) = offset(&placement.vertical.1);
+        // A floating table has text on both sides: where the frame has none,
+        // a distance leaves it no room.
+        let none = placement.wrap == AnchorWrapKindWire::TopAndBottom;
+        let closed = |side: &str| match placement.side {
+            _ if none => page_width,
+            Some(open @ ("left" | "right")) if open != side => page_width,
+            _ => 0.0,
+        };
+        table.tblp_pr = Some(TblpPr {
+            top_from_text: placement.distances[0],
+            right_from_text: placement.distances[1] + (spare - inset).max(0.0) + closed("right"),
+            bottom_from_text: placement.distances[2],
+            left_from_text: placement.distances[3] + inset.max(0.0) + closed("left"),
+            horz_anchor,
+            horz_specified: true,
+            vert_anchor: anchor(&placement.vertical.0),
+            tblp_x: x + inset,
+            tblp_y: y,
+            // (The left edge plus the inset is an offset.)
+            tblp_x_spec: x_spec.filter(|spec| spec != "left"),
+            tblp_y_spec: y_spec,
+        });
+        Ok(Some(table))
     }
 
     fn anchor_shape(&mut self, shape: &mut ShapeRun, placement: &Placement) {
@@ -964,6 +1096,7 @@ impl<'a> Reader<'a> {
         height: f64,
     ) -> DocRun {
         let placement = Placement {
+            anchored_to_text: false,
             inline: false,
             horizontal: (
                 "page".into(),
