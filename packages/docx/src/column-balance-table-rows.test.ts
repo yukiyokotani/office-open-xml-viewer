@@ -11,22 +11,27 @@ const page = '<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="14
  * rules `rulePt` wide but the bottom one of the table or of the last row. */
 async function rowsByColumn(lines: readonly number[], columns: number, rulePt: number,
   bottomPt: Readonly<{ table?: number; lastRow?: number }> = {},
-  options: Readonly<{ mark?: string; cellSpacingPt?: number }> = {}): Promise<number[]> {
+  options: Readonly<{ mark?: string; cellSpacingPt?: number; keepNext?: true }> = {}): Promise<number[]> {
   const width = columns === 2 ? 4000 : 2600;
   const rule = (edge: string, widthPt = rulePt) => `<w:${edge} w:val="single" w:sz="${widthPt * 8}" w:space="0" w:color="000000"/>`;
-  const line = (text: string) => `<w:p><w:pPr><w:spacing w:line="280" w:lineRule="exact"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
+  const line = (text: string) => `<w:p><w:pPr>${options.keepNext ? '<w:keepNext/>' : ''}<w:spacing w:line="280" w:lineRule="exact"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
   const rows = lines.map((count, index) => `<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>`
     + `${bottomPt.lastRow !== undefined && index === lines.length - 1 ? `<w:tcBorders>${rule('bottom', bottomPt.lastRow)}</w:tcBorders>` : ''}</w:tcPr>`
     + `${line('r')}${line('x').repeat(count - 1)}</w:tc></w:tr>`).join('');
   const borders = rulePt > 0 ? `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((edge) => rule(edge, edge === 'bottom' ? bottomPt.table : undefined)).join('')}</w:tblBorders>` : '';
   const { runs } = await paintedDocument(
-    `<w:tbl><w:tblPr><w:tblW w:w="${width}" w:type="dxa"/>${options.cellSpacingPt ? `<w:tblCellSpacing w:w="${options.cellSpacingPt * 20}" w:type="dxa"/>` : ''}${borders}<w:tblLayout w:type="fixed"/></w:tblPr>`
+    `${options.keepNext ? `<w:p><w:r><w:t>p</w:t></w:r></w:p><w:p><w:pPr><w:sectPr>${page}</w:sectPr></w:pPr></w:p>${line('h')}` : ''}<w:tbl><w:tblPr><w:tblW w:w="${width}" w:type="dxa"/>${options.cellSpacingPt ? `<w:tblCellSpacing w:w="${options.cellSpacingPt * 20}" w:type="dxa"/>` : ''}${borders}<w:tblLayout w:type="fixed"/></w:tblPr>`
     + `<w:tblGrid><w:gridCol w:w="${width}"/></w:tblGrid>${rows}</w:tbl>`
-    + `<w:p><w:pPr><w:sectPr>${page}<w:cols w:num="${columns}" w:space="425"/></w:sectPr></w:pPr>${options.mark ?? ''}</w:p><w:p><w:r><w:t>n</w:t></w:r></w:p>`,
+    + `<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/>${page}<w:cols w:num="${columns}" w:space="425"/></w:sectPr></w:pPr>${options.mark ?? ''}</w:p><w:p><w:r><w:t>n</w:t></w:r></w:p>`,
     { section: '<w:type w:val="continuous"/>' });
-  const counts = new Map<number, number>();
-  for (const { text, x } of runs) if (text === 'r') counts.set(x, (counts.get(x) ?? 0) + 1);
-  return [...counts.keys()].sort((a, b) => a - b).map((x) => counts.get(x)!);
+  const pitchPt = (468 + 21.25) / columns;
+  const counts: number[] = [];
+  for (const { text, x } of runs) if (text === 'r') {
+    const column = Math.floor((x - 60) / pitchPt);
+    while (counts.length <= column) counts.push(0);
+    counts[column]! += 1;
+  }
+  return counts;
 }
 
 describe('table rows over balanced columns', () => {
@@ -53,6 +58,11 @@ describe('table rows over balanced columns', () => {
   it('leaves the line of an empty section mark out of the balance', async () => {
     expect(await rowsByColumn([1, 1, 1, 1, 1, 1, 1, 1], 2, 0.5, { lastRow: 6 })).toEqual([4, 4]);
     expect(await rowsByColumn([1, 1, 1, 1, 1, 1], 2, 0.5, { lastRow: 6 }, { mark: '<w:r><w:t>m</w:t></w:r>' })).toEqual([4, 2]);
+  });
+
+  it('keeps rows kept with the mark in the first column', async () => {
+    // keep-rows-balance control: a heading, the rows and the line of the mark are one block.
+    expect(await rowsByColumn([1, 1, 1, 1], 2, 0.5, {}, { keepNext: true })).toEqual([4]);
   });
 
   it('counts the cell spacing below the row a column ends with', async () => {

@@ -99,7 +99,10 @@ function retainedColumnBalanceFragments(
     if (!node || !node.ordinaryFlow) continue;
     const identity = sourceKey(node.source);
     const policy = policies.get(identity);
-    if (!policy || (markOutside && wordSectionMarkOutsideBalance(input.sequence, policy.sequenceIndex))) continue;
+    if (!policy) continue;
+    // A row kept with the mark takes its line along, so the balance counts it.
+    if (markOutside && fragments.at(-1)?.keptRow !== true
+      && wordSectionMarkOutsideBalance(input.sequence, policy.sequenceIndex)) continue;
     // The page admits a last line by less than its advance where its extra
     // space may hang below the body bottom (WORD_AUTO_MULTIPLE_LINE_PAGE_FIT,
     // WORD_GRID_LINE_CONTENT_FIT_ADMISSION, LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT).
