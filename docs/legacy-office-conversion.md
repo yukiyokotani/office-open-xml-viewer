@@ -84,7 +84,7 @@ custom asset pipeline pass absolute `moduleUrl` and `wasmUrl` values:
 import { createLegacyPpt } from '@silurus/ooxml-legacy-office/ppt';
 
 const legacyPpt = createLegacyPpt({
-  moduleUrl: new URL('/assets/legacy-ppt-source-module.js', location.href).href,
+  moduleUrl: new URL('/assets/legacy-ppt-source-module.mjs', location.href).href,
   wasmUrl: new URL('/assets/legacy_ppt_direct_bg.wasm', location.href).href,
 });
 const viewer = new PptxViewer(canvas, { legacyPpt });
@@ -288,8 +288,9 @@ Footnotes and endnotes become DOCX notes. Word numbers notes per section;
 when that numbering is not what the document-wide model produces, the reader
 writes each automatic mark as text, and in those marks number formats other
 than Arabic, Roman, letters and Chicago symbols are written as Arabic
-numbers. A per-page restart counts continuously across pages. A custom
-reference mark shows its own text and uses no number.
+numbers. Footnotes that restart on each page do so, except where the reader
+writes the marks as text; those count on across pages. A custom reference mark
+shows its own text and uses no number.
 
 Section text flow is read per section. Horizontal-in-vertical runs are
 rendered only in body paragraphs of sections with upright East Asian vertical
@@ -385,9 +386,10 @@ loads, for example AutoFilter criteria, list validations whose drop-down is
 suppressed, inactive conditional-formatting rules, the comment box Excel
 keeps visible on the sheet, and drawing shadows. An OLAP PivotTable shows its
 stored cells without the PivotTable layout. Other structures the model cannot
-state reject the workbook, for example a conditional-formatting rule without
-a stated priority. Page setup, headers, footers and page breaks are not part
-of the model; print areas and titles are defined names.
+state reject the workbook, for example a sheet that mixes
+conditional-formatting rules with and without a stated priority. Page setup,
+headers, footers and page breaks are not part of the model; print areas and
+titles are defined names.
 
 Worksheet visibility, including very hidden sheets, is kept as model
 metadata; display follows the existing `XlsxViewer` `hiddenSheetMode` option,

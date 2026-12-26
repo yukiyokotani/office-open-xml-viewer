@@ -54,8 +54,11 @@ pnpm add @silurus/ooxml
 > and fetched (streaming-compiled) at load time. Verified to work with zero
 > config: **webpack 5**, **Next.js** (Turbopack, dev and build), **Vite 8**
 > (dev and build), **Vite 7 production builds**, and a plain
-> `<script type="module">` with no bundler at all. Two setups need extra configuration:
+> `<script type="module">` with no bundler at all. Three setups need extra configuration:
 >
+> - **Next.js server routes built with webpack** (`next build --webpack`): the
+>   engine of `@silurus/ooxml/math` loads only with
+>   `serverExternalPackages: ['@silurus/ooxml']` in `next.config`.
 > - **Vite 7 dev server**: the dependency optimizer rewrites the asset reference
 >   into its own cache path and the load fails (fixed in Vite 8). Add
 >   `optimizeDeps: { exclude: ['@silurus/ooxml'] }` to your `vite.config` —
@@ -831,6 +834,9 @@ OS regional settings. The page’s HTML language describes its content and
 guides CJK font fallback. Explicit tags use BCP 47 and invalid values throw
 `TypeError` at load.
 
+The option does not choose a currency. A built-in currency format (5 to 8, 42
+and 44) whose code is missing in the file is shown with `$`.
+
 ### CJK fallback region
 
 All document engines and viewers accept `cjkFallback: 'auto' | 'sc' | 'tc' | 'hk' | 'jp' | 'kr'`.
@@ -1039,7 +1045,7 @@ file without uploading it.
 | | Page-number formats (`w:pgNumType` restart / format §17.6.12; PAGE `\*` switches — decimal / roman / letter / hex / ordinal-dash / hebrew2 / koreanLegal, §17.18.59) | ✅ |
 | | Field date/time pictures (`TIME` / `DATE` field `\@` format, §17.16.5.72 / .16) | ✅ |
 | | `w:snapToGrid` opt-out of the document grid (§17.3.1.32) | ✅ |
-| | Track changes (§17.13.5 `w:ins` / `w:del` / `w:moveFrom` / `w:moveTo`) — the default render is the FINAL state (deletions and moved-away text hidden); the opt-in markup view (`showTrackedChanges`) draws insertions underlined and deletions struck through, text and line in the author's colour, and moves (a source and destination paired by their named move ranges) with double lines in one fixed green, plus margin change bars, and body-story revision records are available as data | ✅ |
+| | Track changes (§17.13.5 `w:ins` / `w:del` / `w:moveFrom` / `w:moveTo`) — the default render is the FINAL state (deletions and moved-away text hidden, deleted paragraph marks and table rows removed); the opt-in markup view (`showTrackedChanges`) draws insertions underlined and deletions struck through, text and line in the author's colour, and moves (a source and destination paired by their named move ranges) with double lines in one fixed green, plus margin change bars, and body-story revision records are available as data | ✅ |
 | | Comments (§17.13.4) — opt-in margin balloons (`DocxScrollViewer` with `comments: true`): commented ranges tinted, threaded replies via `commentsExtended.xml`, resolved threads hidden, click-to-select stacking; also available as data (`doc.comments`, `doc.commentAnchorRanges()`) | ✅ |
 | | Heading outline (`DocxDocument.getOutline()` — body headings with their level and page, main and worker mode; also on the Node session of `openDocxDocument`) | ✅ |
 | | Markdown export (`DocxDocument.toMarkdown()` — headings, lists, tables, footnotes / comments) | ✅ |
@@ -1076,18 +1082,18 @@ file without uploading it.
 | | Horizontal / vertical alignment, center across selection, text rotation, stacked text, shrink to fit | ✅ |
 | | Text wrapping | ✅ |
 | | Japanese kinsoku line breaking in wrapped cells (行頭/行末禁則, shared core engine) | ✅ |
-| | Number formats (`0.00`, `%`, `#,##0`, custom date/time) | ✅ |
+| | Number formats (`0.00`, `%`, `#,##0`, currency, accounting, fractions, custom date/time) | ✅ |
 | **Structure** | Merged cells | ✅ |
 | | Right-to-left sheets (`sheetView rightToLeft`, §18.3.1.87 — mirrored grid, headers, selection, scroll) | ✅ |
 | | Frozen panes | ✅ |
 | | Row / column sizing (custom widths and heights) | ✅ |
 | | Hidden rows / columns | ✅ |
 | | Row / column outline grouping (`outlineLevel` / `collapsed` §18.3.1.73 / .13, `<outlinePr>` — gutter brackets, +/− collapse, numbered level buttons; view-only) | ✅ |
-| **Elements** | Images (`<xdr:twoCellAnchor>` / `<xdr:oneCellAnchor>`, with adaptive display-sized decoding for oversized rasters) | ✅ |
+| **Elements** | Images (`<xdr:twoCellAnchor>` / `<xdr:oneCellAnchor>` / `<xdr:absoluteAnchor>`, with adaptive display-sized decoding for oversized rasters) | ✅ |
 | | TIFF images (opt-in `@silurus/ooxml/tiff`; bounded bilevel, grayscale, RGB(A) and process-CMYK, uncompressed, PackBits or LZW, plus CCITT Group 4) | ✅ |
 | | OLE embedded objects (`<oleObjects>` — the legacy VML `v:imagedata` preview keyed by `oleObject@shapeId` is drawn; an image-typed `objectPr` target is preferred when present, and the embedded app is not run) | ✅ |
 | | SVG images (`asvg:svgBlip` MS-2016 extension — vector drawn from the embedded `.svg`, raster fallback) | ✅ |
-| | Drawing shapes / text boxes (`xdr:sp`, `xdr:txBody` — 186 preset geometries via the shared engine, with `avLst` adjust handles; vertical text `bodyPr@vert` — vert / vert270 / eaVert / mongolianVert / wordArtVert / wordArtVertRtl) | ✅ |
+| | Drawing shapes / text boxes (`xdr:sp`, `xdr:txBody` — 186 preset geometries via the shared engine, with `avLst` adjust handles; vertical text `bodyPr@vert` — vert / vert270 / eaVert / mongolianVert / wordArtVert / wordArtVertRtl; text overflow `vertOverflow` / `horzOverflow`) | ✅ |
 | | Math equations in shapes (OMML `m:oMath` / `m:oMathPara` in `xdr:txBody`, incl. `a14:m` / `mc:AlternateContent`; rendered via MathJax — opt-in `@silurus/ooxml/math`) | ✅ |
 | | Charts (bar, line, area, pie, doughnut, pie-of-pie, bar-of-pie, radar, scatter / bubble, stock, surface) | ✅ |
 | | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
@@ -1143,9 +1149,10 @@ file without uploading it.
 | | Charts (pie, doughnut, pie-of-pie, bar-of-pie, surface) | ✅ |
 | | Charts (scatter — `scatterStyle` marker / line / smooth variants) | ✅ |
 | | Charts (bubble — `bubbleSize` per-point area scaling) | ✅ |
-| | Charts (ordered classic combo groups — observed bar/line/area, scatter/bubble, and stock/line combinations; unsupported mixes fail closed) | ✅ |
+| | Charts (combinations — column, line and area groups in any order on one or two value axes, columns on two visible category axes, horizontal bars on two pairs of axes or with lines or areas over them, scatter with bubble, stock with lines; other mixes show "Unsupported chart") | ✅ |
+| | Chart data labels (radar charts included) and trendlines (linear, exponential, logarithmic, power and polynomial with equation and R²; moving average) | ✅ |
 | | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
-| | Charts (stock — high / low / close candlesticks) | ✅ |
+| | Charts (stock — high-low-close and open-high-low-close, with high-low lines and up/down bars) | ✅ |
 | | SmartArt (renders the PowerPoint-saved drawing layout `dsp:drawing`, or a staged fallback to a text list when no drawing part is present; no native diagram layout engine) | ✅ |
 | | OLE embedded objects (`p:oleObj` — the baked preview `p:pic` is drawn; the embedded app is not run) | ✅ |
 | | Video / audio (poster + interactive playback) | ✅ |
@@ -1231,7 +1238,7 @@ file without uploading it.
 ## Companion packages
 
 - **[`packages/markdown/`](packages/markdown/)** — internal workspace adapter and `ooxml-md` development CLI for the same GitHub-flavoured Markdown projection exposed by each format model's `toMarkdown()` method.
-- **[`packages/node/`](packages/node/)** — the implementation behind the public Node-only `@silurus/ooxml/node` subpath. Its canonical APIs are the explicitly owned, bounded `openPptxPresentation`, `openDocxDocument`, and `openXlsxWorkbook` sessions. Async `materializePptxPresentation`, `materializeDocxDocument`, `materializeXlsxWorkbookIndex`, `materializeXlsxWorksheet`, and `materializeXlsxWorkbook` are provided when a complete caller-owned graph is actually needed. Each `open*` call returns an explicit, idempotent `close()`-able session; PPTX streams `slides()`, DOCX completes format-required sequential pagination before streaming `pages()`, and XLSX parses its workbook index once before sequential `worksheetRows(sheetIndex)` streams reuse the retained archive. All three sessions read the bytes of a picture named by the model through `getImage(path, mimeType)`, including the reader-owned paths of the opt-in DOC, XLS, PPT and OpenDocument sources; this charges the session's resource limits and rejects after `close()`. A DOCX session also lists the headings with their pages through `getOutline()`. Opened without a canvas `factory`, every session still serves `getImage`; a DOCX session then has no pages and no outline and serves only `getImage`, for pipelines that only extract content. Useful for CI checks and headless rendering pipelines; canvas rendering accepts a user-supplied backend such as `skia-canvas` without making it a runtime dependency.
+- **[`packages/node/`](packages/node/)** — the implementation behind the public Node-only `@silurus/ooxml/node` subpath. Its canonical APIs are the explicitly owned, bounded `openPptxPresentation`, `openDocxDocument`, and `openXlsxWorkbook` sessions. Async `materializePptxPresentation`, `materializeDocxDocument`, `materializeXlsxWorkbookIndex`, `materializeXlsxWorksheet`, and `materializeXlsxWorkbook` are provided when a complete caller-owned graph is actually needed. Each `open*` call returns an explicit, idempotent `close()`-able session; PPTX streams `slides()`, DOCX completes format-required sequential pagination before streaming `pages()`, and XLSX parses its workbook index once before sequential `worksheetRows(sheetIndex)` streams reuse the retained archive. All three sessions read the bytes of a picture named by the model through `getImage(path, mimeType)`, including the reader-owned paths of the opt-in DOC, XLS, PPT and OpenDocument sources; this charges the session's resource limits and rejects after `close()`. A DOCX session also lists the headings with their pages through `getOutline()`. Opened without a canvas `factory`, every session still serves `getImage`; a DOCX session is then a `DocxPictureSession`, which has no pages and no outline and serves only `getImage`, for pipelines that only extract content. Useful for CI checks and headless rendering pipelines; canvas rendering accepts a user-supplied backend such as `skia-canvas` without making it a runtime dependency.
   See the [0.75 to 0.76 migration guide](https://ooxml.silurus.dev/announcements/v076-migration-guide/) for every removed synchronous helper and its replacement.
 - **[`packages/vscode-extension/`](packages/vscode-extension/)** — VS Code extension (`ooxml-viewer`) that registers `CustomEditorProvider`s for `.docx`, `.xlsx`, and `.pptx`, and (opt-in) auto-installs and registers the `ooxml-mcp-server` for GitHub Copilot Chat in Agent mode, including active Viewer selection. Claude Code and Codex can configure the same binary separately for path-based file tools, but do not receive the active selection bridge. The preview is offline by default; an opt-in `ooxmlViewer.useGoogleFonts` setting (off, and force-disabled in untrusted workspaces) loads optional webfont substitutes and script fallbacks, widening the webview CSP to the Google Fonts CDN only while enabled.
 - **[`packages/mcp-server/`](packages/mcp-server/)** — Rust MCP server (`ooxml-mcp-server`) exposing the parsers as tools for AI agents (Claude, Copilot, Codex, etc.). Provides structured queries (`docx_get_structure`, `xlsx_get_cell_range`, `pptx_get_slide_structure`, …) so agents can inspect OOXML files without shelling out to `unzip`. Prebuilt binaries are attached to each [GitHub Release](https://github.com/yukiyokotani/office-open-xml-viewer/releases) for macOS / Linux / Windows; the VS Code extension downloads them on demand.
@@ -1370,7 +1377,7 @@ const viewer = new DocxViewer(canvas, {
 });
 
 try {
-  await viewer.load(file);
+  await viewer.load(await file.arrayBuffer());
 } catch (error) {
   reportUnexpectedError(error);
 }
@@ -1400,7 +1407,7 @@ const viewer = new XlsxViewer(container, {
     statusLine.textContent = `Part could not be read: ${failure.message}`;
   },
 });
-await viewer.load(file);
+await viewer.load(await file.arrayBuffer());
 console.log(viewer.partFailures);
 ```
 
@@ -1415,6 +1422,11 @@ When each failure becomes known:
   loaded: when a viewer shows it, or when you call `getWorksheet(i)`. In the
   `'skip'` hidden-sheet mode, a hidden sheet is reported only if it is opened
   explicitly with `goToSheet(i)`.
+
+A single picture that cannot be decoded is not a part failure: it is left out
+and the rest of the page, slide or sheet is drawn. A decode error of the opt-in
+TIFF codec (in DOCX and PPTX), a resource limit, invalid effect data or a lost
+parser worker still rejects the render.
 
 `errorPlaceholder` replaces the placeholder's title and detail text. It is
 accepted by the viewers and by the engines' render options. It never changes
