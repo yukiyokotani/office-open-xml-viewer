@@ -1435,6 +1435,11 @@ pub struct PathInfo {
     /// when false.
     #[serde(skip_serializing_if = "is_true")]
     pub stroke: bool,
+    /// Private wire: the sub-paths are filled alternately (one inside another
+    /// is a hole), as LibreOffice fills an OpenDocument path. DrawingML's
+    /// paths are not.
+    #[serde(rename = "__evenOdd", skip_serializing_if = "std::ops::Not::not")]
+    pub even_odd: bool,
     pub commands: Vec<PathCmd>,
 }
 

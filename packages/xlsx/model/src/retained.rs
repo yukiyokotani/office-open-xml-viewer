@@ -333,6 +333,7 @@ retained_struct!(PathInfo {
     h,
     fill,
     stroke,
+    even_odd,
     commands
 });
 

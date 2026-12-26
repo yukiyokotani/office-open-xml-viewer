@@ -2586,18 +2586,6 @@ fn group_members_are_placed_by_their_group_and_their_offsets() {
     assert_eq!(shape.anchor_x_pt, 30.0);
     assert_eq!(shape.anchor_x_relative_from.as_deref(), Some("column"));
     assert_eq!(shape.anchor_y_relative_from.as_deref(), Some("page"));
-    // The members of an as-character group keep their offsets too.
-    let document = read_fixture(Fixture {
-        automatic,
-        body: &member("as-char"),
-        ..Fixture::default()
-    });
-    let shape = only_shape(&document);
-    assert_eq!((shape.anchor_x_pt, shape.anchor_y_pt), (30.0, 40.0));
-    assert_eq!(
-        (&shape.anchor_x_align, &shape.anchor_y_align),
-        (&None, &None)
-    );
 }
 
 #[test]
@@ -3498,4 +3486,143 @@ fn a_breaking_frame_outside_the_body_text_stays_a_shape() {
         .runs
         .iter()
         .any(|run| matches!(run, DocRun::Shape(_))));
+}
+
+/// The shape written as `geometry` in a 100 pt square, turned as authored.
+fn custom_shape(transform: &str, geometry: &str) -> docx_model::ShapeRun {
+    let body = format!(
+        r##"<text:p><draw:custom-shape text:anchor-type="paragraph" svg:width="100pt" svg:height="100pt" {transform}>{geometry}</draw:custom-shape>x</text:p>"##
+    );
+    let document = read_fixture(Fixture {
+        body: &body,
+        ..Fixture::default()
+    });
+    only_shape(&document).clone()
+}
+
+#[test]
+fn an_as_character_group_is_one_object_in_its_line() {
+    let read = |members: &str| {
+        let body = format!(
+            r##"<text:p>a<draw:g text:anchor-type="as-char">{members}</draw:g>b</text:p>"##
+        );
+        read_fixture(Fixture {
+            body: &body,
+            ..Fixture::default()
+        })
+    };
+    let document = read(
+        r##"<draw:rect svg:x="30pt" svg:y="40pt" svg:width="80pt" svg:height="20pt"><text:p>one</text:p></draw:rect><draw:g><draw:rect svg:x="120pt" svg:y="30pt" svg:width="10pt" svg:height="50pt"/></draw:g>"##,
+    );
+    // The group stands between the text runs around it, as one object of the
+    // size of its members' common box.
+    let runs = &paragraphs(&document.body)[0].runs;
+    assert!(
+        matches!(
+            runs.as_slice(),
+            [DocRun::Text(_), DocRun::Shape(_), DocRun::Text(_)]
+        ),
+        "{runs:?}"
+    );
+    let group = only_shape(&document);
+    assert!(group.inline);
+    assert_eq!((group.width_pt, group.height_pt), (100.0, 50.0));
+    let TextBoxBlockWire::Body(BodyElement::Paragraph(content)) = &group.text_box_content[0] else {
+        panic!("a paragraph");
+    };
+    let members: Vec<_> = content
+        .runs
+        .iter()
+        .map(|run| match run {
+            DocRun::Shape(shape) => {
+                assert!(!shape.inline && shape.anchor_x_from_margin && shape.anchor_y_from_para);
+                (shape.anchor_x_pt, shape.anchor_y_pt, shape.width_pt)
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(members, [(0.0, 10.0, 80.0), (90.0, 0.0, 10.0)]);
+
+    // A quarter turn swaps the sides of the box that a member takes.
+    let document = read(
+        r##"<draw:rect svg:width="80pt" svg:height="20pt" draw:transform="rotate(1.5707963) translate(0pt 80pt)"/>"##,
+    );
+    let group = only_shape(&document);
+    assert!((group.width_pt - 20.0).abs() < 0.01 && (group.height_pt - 80.0).abs() < 0.01);
+
+    // A group of nothing takes no room.
+    let document = read("");
+    let runs = &paragraphs(&document.body)[0].runs;
+    assert!(runs.iter().all(|run| matches!(run, DocRun::Text(_))));
+}
+
+#[test]
+fn a_mirror_reverses_the_turn_of_a_custom_shape() {
+    let turn = r##"draw:transform="rotate(-0.5235988) translate(10pt 10pt)""##;
+    for (mirror, degrees) in [
+        ("", 30.0),
+        (r#"draw:mirror-horizontal="true""#, 330.0),
+        (r#"draw:mirror-vertical="true""#, 330.0),
+        (
+            r#"draw:mirror-horizontal="true" draw:mirror-vertical="true""#,
+            30.0,
+        ),
+    ] {
+        let shape = custom_shape(
+            turn,
+            &format!(
+                r##"<draw:enhanced-geometry svg:viewBox="0 0 10 10" {mirror} draw:enhanced-path="M 0 0 L 10 0 Z N"/>"##
+            ),
+        );
+        let turned = shape.rotation.rem_euclid(360.0);
+        assert!((turned - degrees).abs() < 0.01, "{mirror}: {turned}");
+    }
+}
+
+#[test]
+fn the_sub_paths_of_a_set_are_filled_together() {
+    let square = "M 0 0 L 10 0 10 10 0 10 Z M 2 2 L 8 2 8 8 2 8 Z N";
+    let shape = custom_shape(
+        "",
+        &format!(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 10 10" draw:enhanced-path="{square} H M 0 0 L 9 9 N I M 0 0 L 9 9 N J M 0 0 L 9 9 N K M 0 0 L 9 9 N H F M 0 0 L 9 9 N"/>"##
+        ),
+    );
+    let paints: Vec<_> = shape
+        .subpath_paint
+        .iter()
+        .map(|paint| (paint.fill_rule.as_deref(), paint.fill.as_deref()))
+        .collect();
+    let set = Some("evenodd");
+    assert_eq!(shape.subpaths.len(), 6);
+    assert_eq!(
+        paints,
+        [
+            (set, None),
+            (set, Some("darken")),
+            (set, Some("darkenLess")),
+            (set, Some("lighten")),
+            (set, Some("lightenLess")),
+            (set, Some("none")),
+        ]
+    );
+    // So are those of a free path.
+    let document = read_fixture(Fixture {
+        body: r##"<text:p><draw:path svg:width="10pt" svg:height="10pt" svg:viewBox="0 0 10 10" svg:d="M0 0H10V10H0ZM2 2H8V8H2Z"/>x</text:p>"##,
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    assert_eq!(shape.subpaths.len(), 1);
+    assert_eq!(shape.subpath_paint[0].fill_rule.as_deref(), set);
+}
+
+#[test]
+fn ellipse_segments_run_clockwise() {
+    // From 3 o'clock over 6 o'clock to 9 o'clock.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 100 100" draw:enhanced-path="U 50 50 50 50 0 180 N"/>"##
+        ),
+        [[(1.0, 0.5), (0.5, 1.0), (0.0, 0.5)]]
+    );
 }

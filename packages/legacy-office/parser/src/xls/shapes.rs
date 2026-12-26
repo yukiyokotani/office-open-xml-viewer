@@ -1089,6 +1089,7 @@ fn custom_geometry(decoded: &crate::officeart::geometry::Decoded) -> xlsx_model:
             fill: (!path.authored_fill() || (decoded.emu() && !path.fill()))
                 .then(|| "none".to_owned()),
             stroke: path.stroke(),
+            even_odd: false,
             commands: path
                 .commands()
                 .map(|command| match command {

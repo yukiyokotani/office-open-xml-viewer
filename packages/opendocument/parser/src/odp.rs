@@ -999,6 +999,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
         let mut placed = placed.unwrap_or_else(|| Self::placement(node, w, h));
         placed.x += ctx.offset.0;
         placed.y += ctx.offset.1;
+        placed.rot = crate::odf_props::turned_angle(placed.rot, flip_h, flip_v);
         flip_v ^= placed.flip_v;
         // Line ends: markers drawn as filled shapes; the line is shortened
         // under them (LibreOffice's arrow docking).
@@ -2638,6 +2639,44 @@ mod tests {
         let slide0 = model(&deck, 0);
         let sp3d = shapes(&slide0)[0].sp3d.as_ref().unwrap();
         assert_eq!(sp3d.extrusion_h, 457_200);
+    }
+
+    #[test]
+    fn a_mirror_reverses_the_turn_of_a_custom_shape() {
+        for (mirror, degrees) in [
+            ("", 30.0),
+            (r#"draw:mirror-horizontal="true""#, -30.0),
+            (r#"draw:mirror-vertical="true""#, -30.0),
+            (
+                r#"draw:mirror-horizontal="true" draw:mirror-vertical="true""#,
+                30.0,
+            ),
+        ] {
+            let body = format!(
+                r#"<draw:custom-shape svg:width="2cm" svg:height="1cm" draw:transform="rotate(-0.5235988) translate(3cm 3cm)"><draw:enhanced-geometry svg:viewBox="0 0 100 100" {mirror} draw:enhanced-path="M 0 0 L 100 50 0 100 Z N"/></draw:custom-shape>"#
+            );
+            let deck = deck("", "", "", &page(&body)).unwrap();
+            let slide = model(&deck, 0);
+            let rotation = shapes(&slide)[0].rotation;
+            let difference = (rotation - degrees).rem_euclid(360.0);
+            assert!(
+                !(0.01..359.99).contains(&difference),
+                "{mirror}: {rotation}"
+            );
+        }
+        // An extruded shape turns with the camera of its scene.
+        let revolution = |angle: &str, mirror: &str| {
+            let body = format!(
+                r#"<draw:custom-shape svg:width="2cm" svg:height="1cm" draw:transform="rotate({angle}) translate(3cm 3cm)"><draw:enhanced-geometry svg:viewBox="0 0 100 100" {mirror} draw:extrusion="true" draw:enhanced-path="M 0 0 L 100 50 0 100 Z N"/></draw:custom-shape>"#
+            );
+            let deck = deck("", "", "", &page(&body)).unwrap();
+            let slide = model(&deck, 0);
+            let scene = shapes(&slide)[0].scene3d.as_ref().unwrap();
+            scene.camera.rot.as_ref().unwrap().rev
+        };
+        let mirrored = revolution("-0.5235988", r#"draw:mirror-horizontal="true""#);
+        assert!((mirrored - revolution("0.5235988", "")).abs() < 0.01);
+        assert!((mirrored - revolution("-0.5235988", "")).abs() > 1.0);
     }
 
     #[test]

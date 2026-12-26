@@ -3594,11 +3594,12 @@ function drawShape(
       // stroke flag. `fill="none"` leaves the path unfilled and `stroke="0"`
       // unstroked. The lighten/darken modes shade the fill by the amounts
       // measured from PowerPoint's output (shared with the preset engine).
-      if (!hitStroke && path.fill !== 'none' && fillShape(ctx, shape, sw, sh, cs, fill)) {
+      const fillRule = (path as { __evenOdd?: boolean }).__evenOdd ? 'evenodd' : 'nonzero';
+      if (!hitStroke && path.fill !== 'none' && fillShape(ctx, shape, sw, sh, cs, fill, fillRule)) {
         const overlay = pathFillModeOverlay(path.fill);
         if (overlay) {
           ctx.fillStyle = overlay;
-          ctx.fill();
+          ctx.fill(fillRule);
         }
       }
       if (path.stroke === false) return;
@@ -4931,10 +4932,11 @@ function paintHatchFill(
   width: number,
   height: number,
   cs: number,
+  fillRule: CanvasFillRule,
 ): boolean {
   if (fill.background) {
     ctx.fillStyle = fill.background;
-    ctx.fill();
+    ctx.fill(fillRule);
   }
   const { box: [x0, y0, x1, y1], unit } = visibleLocalBox(ctx, width, height);
   if (!(x1 > x0 && y1 > y0)) return true;
@@ -4952,7 +4954,7 @@ function paintHatchFill(
   const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]];
   const lineWidth = Math.max(1, cs);
   ctx.save();
-  ctx.clip();
+  ctx.clip(fillRule);
   ctx.fillStyle = fill.color;
   for (const angle of families) {
     const dx = Math.cos(angle);
@@ -4993,6 +4995,7 @@ function paintTranslucentHatchFill(
   height: number,
   cs: number,
   alpha: number,
+  fillRule: CanvasFillRule,
 ): boolean {
   const transform = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
   if (!transform || typeof ctx.drawImage !== 'function') return false;
@@ -5013,9 +5016,9 @@ function paintTranslucentHatchFill(
   layerCtx.setTransform(a, b, c, d, e - left, f - top);
   layerCtx.beginPath();
   layerCtx.rect(x0, y0, x1 - x0, y1 - y0);
-  paintHatchFill(layerCtx, fill, width, height, cs);
+  paintHatchFill(layerCtx, fill, width, height, cs, fillRule);
   ctx.save();
-  ctx.clip();
+  ctx.clip(fillRule);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha *= alpha;
   ctx.drawImage(layer, left, top);
@@ -5097,6 +5100,7 @@ function paintStaggeredImageFill(
   width: number,
   height: number,
   cs: number,
+  fillRule: CanvasFillRule,
 ): boolean {
   const shift = fill.shift;
   const natural = imageFillNaturalSize.get(pattern);
@@ -5118,7 +5122,7 @@ function paintStaggeredImageFill(
   const count = Math.ceil((to - start) / across) - first;
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(count) || !Number.isFinite(amount)) return false;
   ctx.save();
-  ctx.clip();
+  ctx.clip(fillRule);
   ctx.fillStyle = pattern;
   for (let k = 0; k < count; k++) {
     const band = first + k;
@@ -5140,17 +5144,18 @@ function fillShape(
   ctx: CanvasRenderingContext2D, shape: ShapeInfo,
   width: number, height: number, cs: number,
   paint = resolveSpreadsheetShapeFill(ctx, shape, width, height, cs),
+  fillRule: CanvasFillRule = 'nonzero',
 ): boolean {
   // The opacity of a hatch or picture fill (colours carry their own alpha).
   const fill = shape.fill;
   const alpha = (fill?.fillType === 'hatch' || fill?.fillType === 'image') && fill.alpha !== undefined
     && Number.isFinite(fill.alpha) ? Math.min(1, Math.max(0, fill.alpha)) : 1;
-  if (alpha >= 1) return fillShapeOpaque(ctx, shape, width, height, cs, paint);
-  if (fill?.fillType === 'hatch' && paintTranslucentHatchFill(ctx, fill, width, height, cs, alpha)) return true;
+  if (alpha >= 1) return fillShapeOpaque(ctx, shape, width, height, cs, paint, fillRule);
+  if (fill?.fillType === 'hatch' && paintTranslucentHatchFill(ctx, fill, width, height, cs, alpha, fillRule)) return true;
   const previous = ctx.globalAlpha;
   ctx.globalAlpha = previous * alpha;
   try {
-    return fillShapeOpaque(ctx, shape, width, height, cs, paint);
+    return fillShapeOpaque(ctx, shape, width, height, cs, paint, fillRule);
   } finally {
     ctx.globalAlpha = previous;
   }
@@ -5160,13 +5165,14 @@ function fillShapeOpaque(
   ctx: CanvasRenderingContext2D, shape: ShapeInfo,
   width: number, height: number, cs: number,
   paint: ReturnType<typeof resolveSpreadsheetShapeFill>,
+  fillRule: CanvasFillRule,
 ): boolean {
-  if (shape.fill?.fillType === 'hatch') return paintHatchFill(ctx, shape.fill, width, height, cs);
+  if (shape.fill?.fillType === 'hatch') return paintHatchFill(ctx, shape.fill, width, height, cs, fillRule);
   if (!paint) return false;
   if (shape.fill?.fillType === 'image' && shape.fill.shift && typeof paint === 'object' && 'setTransform' in paint
-      && paintStaggeredImageFill(ctx, shape.fill, paint, width, height, cs)) return true;
+      && paintStaggeredImageFill(ctx, shape.fill, paint, width, height, cs, fillRule)) return true;
   ctx.fillStyle = paint;
-  ctx.fill();
+  ctx.fill(fillRule);
   return true;
 }
 
