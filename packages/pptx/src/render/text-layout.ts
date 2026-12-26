@@ -241,6 +241,26 @@ export function measureTextAdvance(
   return ctx.measureText(text).width + letterSpacingPx * internalBoundaries;
 }
 
+/** The advance of a laid-out segment, or of `text`, a part of it. */
+export function segmentAdvance(ctx: CanvasRenderingContext2D, seg: LayoutSegment, text = seg.text): number {
+  return seg.uprightDigits
+    ? seg.uprightDigits.ascent + seg.uprightDigits.descent
+    : measureTextAdvance(ctx, text, seg.letterSpacingPx ?? 0);
+}
+
+/** The digit extent of the current font in a line of vertical table text. */
+function digitExtent(ctx: CanvasRenderingContext2D, sizePx: number): { ascent: number; descent: number } {
+  const metrics = ctx.measureText('0');
+  const ascent = metrics.fontBoundingBoxAscent;
+  const descent = metrics.fontBoundingBoxDescent;
+  return ascent > 0 && descent >= 0 ? { ascent, descent } : { ascent: sizePx, descent: 0 };
+}
+
+/** Upright digits, two at a time from the start of `text`, and what is between. */
+function digitPieces(text: string): string[] {
+  return text.match(/[0-9]{1,2}|[^0-9]+/g) ?? [text];
+}
+
 /**
  * A partly measured face (PowerPointFaceMetrics.partial) sizes a paragraph's
  * text in one Canvas font only when the measured part paints all of it. With
@@ -734,6 +754,12 @@ export function layoutParagraph(
   rc: RenderContext = { themeMajorFont: null, themeMinorFont: null, dpr: 1 },
   firstLineIndentPx: number = 0,
   keepTerminalSpaces: boolean = false,
+  // Vertical (`eaVert`, `mongolianVert`) table text: ASCII digits stand
+  // upright, two side by side in one position of the line, each as long as
+  // the font's line is high. Letters and punctuation stay sideways, and a
+  // shape's vertical text lays its digits on their side too (PowerPoint's
+  // PDFs of both).
+  uprightDigits: boolean = false,
 ): LayoutLine[] {
   const { input, sameStyle, breakMarks } = paragraphInputRuns(
     para, defaultFontSizePx, defaultColor, scale, defaultBold, defaultItalic, fontScale, slideNumber, rc, true, ctx,
@@ -764,7 +790,12 @@ export function layoutParagraph(
     measureText(text, style) {
       ctx.font = style.font;
       const spacing = style.letterSpacingPx ?? 0;
-      return measureDrawingMlAdvance(ctx, text, spacing) + (withinRun || !text ? 0 : Math.min(0, spacing));
+      const trailing = withinRun || !text ? 0 : Math.min(0, spacing);
+      if (!uprightDigits || !/[0-9]/.test(text)) return measureDrawingMlAdvance(ctx, text, spacing) + trailing;
+      const { ascent, descent } = digitExtent(ctx, style.sizePx);
+      const pieces = digitPieces(text);
+      return pieces.reduce((sum, piece) => sum + (/[0-9]/.test(piece)
+        ? ascent + descent : measureDrawingMlAdvance(ctx, piece, spacing)), (pieces.length - 1) * spacing) + trailing;
     },
     sameStyle,
     boundaryAdvance: (left, right) => !withinRun ? Math.max(0, left.letterSpacingPx ?? 0)
@@ -835,13 +866,21 @@ export function layoutParagraph(
       && !(isLastLine && endStyle)
       && input[line.lineFeedRun]?.type === 'text'
       ? [{ ...(input[line.lineFeedRun] as { style: LayoutSegment }).style, text: '' }]
-      : line.segments.map((part, index): LayoutSegment => {
+      : line.segments.flatMap((part, index): LayoutSegment | LayoutSegment[] => {
       if (part.type === 'tab') return { ...part.style, text: '', isTab: true, tabWidthPx: part.width };
       const previous = line.segments[index - 1];
       const leadingLetterSpacingPx = previous?.type === 'text'
         && (!withinRun || previous.style.sourceRunId === part.style.sourceRunId)
         ? previous.style.letterSpacingPx : undefined;
-      return { ...part.style, text: part.type === 'text' ? part.text : '', leadingLetterSpacingPx };
+      const segment = { ...part.style, text: part.type === 'text' ? part.text : '', leadingLetterSpacingPx };
+      if (!uprightDigits || !/[0-9]/.test(segment.text)) return segment;
+      ctx.font = segment.font;
+      const extent = digitExtent(ctx, segment.sizePx);
+      return digitPieces(segment.text).map((text, piece) => ({
+        ...segment, text,
+        ...(piece > 0 ? { leadingLetterSpacingPx: segment.letterSpacingPx } : {}),
+        ...(/[0-9]/.test(text) ? { uprightDigits: extent } : {}),
+      }));
     })),
     ];
     const endsInBreak = line.endBreakRun !== undefined && input[line.endBreakRun]?.type === 'break';

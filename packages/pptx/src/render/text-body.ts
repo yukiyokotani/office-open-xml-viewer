@@ -38,7 +38,7 @@ import {
 import { paintEquation } from './math.js';
 import {
   paragraphFirstLine, paragraphHasBullet, lineOverflowsWidth, naturalWidthExceedsBbox,
-  codePointCount, hasNativeLetterSpacing, measureTextAdvance, paragraphInputRuns, paragraphTabStops,
+  codePointCount, hasNativeLetterSpacing, measureTextAdvance, paragraphInputRuns, paragraphTabStops, segmentAdvance,
 } from './text-layout.js';
 import {
   paintHighlight, paintRunUnderline, paintRunStrike, paintRunDecorations, type GlyphGradientFrame,
@@ -593,8 +593,8 @@ export function renderTextBody(
   // inside the +90°-rotated `eaVert` frame (below), so the run-draw loop applies
   // per-glyph UAX#50 orientation via `drawEaVertRun`. False for `horz` and for
   // `vert`/`vert270` (whose spec meaning IS to rotate every glyph), keeping those
-  // paths byte-identical.
-  eaVertUpright = false,
+  // paths byte-identical. `tableCell` also sets digits upright (layoutParagraph).
+  eaVertUpright: boolean | 'tableCell' = false,
   // Table rows measure with the painted line box (when lnSpc is omitted,
   // 1.2 × size per line, or the natural box of an explicit
   // compatLnSpc="0"). Only cells that keep renderTable's earlier rule pass
@@ -700,7 +700,7 @@ export function renderTextBody(
       ? { lIns: bIns, tIns: lIns, rIns: tIns, bIns: rIns }
       : { lIns: tIns, tIns: rIns, rIns: bIns, bIns: lIns };
     renderTextBody(ctx, { ...body, ...turned, vert: 'horz' }, -bh / 2, -bw / 2, bh, bw, scale, shapeDefaultTextColor, 0, false, false, themeDefaultColor, slideNumber, rc, wrappedOnTextRun, false, fetchImage,
-      body.vert === 'eaVert' || mongolian, false, undefined, mongolian);
+      (body.vert === 'eaVert' || mongolian) && (rc.tableRowHeightRule !== 'fixedUnlessSlack' && tableCell ? 'tableCell' : true), false, undefined, mongolian);
     ctx.restore();
     return;
   }
@@ -893,7 +893,7 @@ export function renderTextBody(
     // (continuation lines keep the full width), in lockstep with the draw-side
     // `textXOffset` (§below) and the naturalWidthExceedsBbox measurement.
     const lines = tableParagraphLayout(tableLayouts, callLayouts, ctx, para, maxW, paraDefaultFontSizePx, paraDefaultColor, scale, marLPx, bodyDefaultBold, bodyDefaultItalic, fontScale, slideNumber, rc, firstLineIndentPx,
-      !sourceLineEnds && body.wrap === 'none' && para.alignment !== 'l');
+      !sourceLineEnds && body.wrap === 'none' && para.alignment !== 'l', eaVertUpright === 'tableCell');
 
     // spaceBefore/After are in hundredths of a point → convert to canvas px.
     // Percentage forms (ECMA-376 §21.1.2.3.11 spcPct) are resolved per line
@@ -1503,11 +1503,10 @@ export function renderTextBody(
         if (seg.isTab) return { isTab: true, width: 0 };
         if (seg.math) return { isTab: false, width: (seg.leadingLetterSpacingPx ?? 0) + seg.math.width };
         ctx.font = seg.font;
-        const ls = seg.letterSpacingPx ?? 0;
         return {
           isTab: false,
           width: seg.text
-            ? (seg.leadingLetterSpacingPx ?? 0) + measureTextAdvance(ctx, seg.text, ls)
+            ? (seg.leadingLetterSpacingPx ?? 0) + segmentAdvance(ctx, seg)
             : 0,
         };
       });
@@ -1548,9 +1547,8 @@ export function renderTextBody(
       }
       ctx.font = seg.font;
       const m = ctx.measureText(seg.text || FONT_BASELINE_SENTINEL);
-      const ls = seg.letterSpacingPx ?? 0;
       lineWidth += seg.leadingLetterSpacingPx ?? 0;
-      lineWidth += seg.text ? measureTextAdvance(ctx, seg.text, ls) : 0;
+      lineWidth += seg.text ? segmentAdvance(ctx, seg) : 0;
       maxAscent = Math.max(maxAscent, segmentInk(seg, m).ascent);
       if (useResolvedFontMetrics) {
         const fontAscent = m.fontBoundingBoxAscent ?? 0;
@@ -1607,7 +1605,7 @@ export function renderTextBody(
       && !(sourceLineEnds && line.endsWithBreak)
       ? drawingMlHangingSpace(line.segments, (seg) => seg.isTab || seg.math ? undefined : seg.text, (seg, text) => {
           ctx.font = seg.font;
-          return measureTextAdvance(ctx, text, seg.letterSpacingPx ?? 0) + (seg.leadingLetterSpacingPx ?? 0);
+          return segmentAdvance(ctx, seg, text) + (seg.leadingLetterSpacingPx ?? 0);
         }) : 0;
     const contentWidth = lineWidth - hangingSpace;
     // rPr@spc also follows the last glyph of a line, which moves a centred or
@@ -1703,13 +1701,12 @@ export function renderTextBody(
           continue;
         }
         ctx.font = seg.font;
-        const ls = seg.letterSpacingPx ?? 0;
-        const width = seg.math?.width ?? measureTextAdvance(ctx, seg.text, ls);
+        const width = seg.math?.width ?? segmentAdvance(ctx, seg);
         const trimmed = seg.text.trimEnd();
         const stretch = (seg.splitBefore?.length ?? 0) * (seg.perGap ?? 0);
         if (seg.math || trimmed) {
           const contentWidth = trimmed === seg.text || seg.math
-            ? width : measureTextAdvance(ctx, trimmed, ls);
+            ? width : segmentAdvance(ctx, seg, trimmed);
           const trailing = width - contentWidth;
           const start = penX + advance + (visual?.rtl[li] ? trailing : 0);
           left = Math.min(left, start);
@@ -1893,8 +1890,22 @@ export function renderTextBody(
           // Partial `just` distribution (mixed Latin/CJK pieces) is a rare eaVert
           // edge and is not redistributed here.
           const eaPitch = fullyDistributed ? ls + segPerGap : ls;
-          const drawVertical = (destination: CanvasRenderingContext2D) =>
-            drawEaVertRun(destination, seg.text, penX, segBaseline, drawSizePx, eaPitch, op);
+          const drawVertical = (destination: CanvasRenderingContext2D) => {
+            if (!seg.uprightDigits) {
+              drawEaVertRun(destination, seg.text, penX, segBaseline, drawSizePx, eaPitch, op);
+              return;
+            }
+            const { ascent, descent } = seg.uprightDigits;
+            const aboveMiddle = (ascent - descent) / 2;
+            destination.save();
+            destination.translate(penX + (ascent + descent) / 2, segBaseline - aboveMiddle);
+            destination.rotate(-Math.PI / 2);
+            destination.textAlign = 'center';
+            destination.textBaseline = 'alphabetic';
+            if (op === 'fill') destination.fillText(seg.text, 0, aboveMiddle);
+            else destination.strokeText(seg.text, 0, aboveMiddle);
+            destination.restore();
+          };
           if (paint !== undefined && seg.gradientFill
             && (op === 'fill' || (!seg.outline?.color && !seg.outline?.fill))) {
             paintTransformedGradientText(target, drawVertical, paint);
@@ -1951,7 +1962,7 @@ export function renderTextBody(
       // Box advance = glyph measure + letter spacing + justification stretch
       // (internal CJK pitch + trailing `jext`).
       if (seg.highlight && seg.text) {
-        const hlW = measureTextAdvance(ctx, seg.text, ls)
+        const hlW = segmentAdvance(ctx, seg)
           + internalStretch
           + jext;
         paintHighlight(ctx, penX, segBaseline, hlW, drawSizePx, seg.highlight, glyphPaint, seg.lineMetric);
@@ -2045,7 +2056,7 @@ export function renderTextBody(
       if (segShadow && !seg.noFill) ctx.restore();
 
       ctx.font = seg.font;
-      const segW = measureTextAdvance(ctx, seg.text, ls) + internalStretch;
+      const segW = segmentAdvance(ctx, seg) + internalStretch;
 
       // Run-level text outline (rPr > a:ln). Strokes each glyph in addition
       // to the fill so the text reads as a thin lined character. ECMA-376
