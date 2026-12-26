@@ -816,13 +816,14 @@ function readDib(s: PlayState, dv: DataView, offset: number, recEnd: number): De
 /** Draws a bitmap, or its source rectangle [x, y, width, height], as the
  * stretch modes of GDI do (MS-WMF 2.1.1.30): enlarging repeats its pixels,
  * none of them blends neighbours. Word exports the bitmap the same way
- * (docx-182, picture E). Only shrinking is smoothed. */
+ * (docx-182, picture E). Below two canvas pixels for one of the bitmap,
+ * repeating would double some pixels and not others, so it is smoothed. */
 function stretchDib(
   s: PlayState, dib: DecodedDib, x0: number, y0: number, x1: number, y1: number,
   source: readonly [number, number, number, number] = [0, 0, dib.width, dib.height],
 ): void {
   const smooth = s.ctx.imageSmoothingEnabled;
-  s.ctx.imageSmoothingEnabled = Math.abs(x1 - x0) < Math.abs(source[2]) || Math.abs(y1 - y0) < Math.abs(source[3]);
+  s.ctx.imageSmoothingEnabled = Math.abs(x1 - x0) < 2 * Math.abs(source[2]) || Math.abs(y1 - y0) < 2 * Math.abs(source[3]);
   if (blitDibToCtx(s.ctx, dib, x0, y0, x1, y1, source)) s.drew = true;
   s.ctx.imageSmoothingEnabled = smooth;
 }

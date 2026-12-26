@@ -81,6 +81,15 @@ describe('WMF block transfers', () => {
       .toEqual([[false, 0, 0, 20, 10, 80, 60, 40, 20], [false, 0, 0, 1, 1, 4, 0, 382, 196]]);
   });
 
+  it('smooths a bitmap enlarged by less than two', () => {
+    stubCanvas();
+    // Two canvas pixels for a unit: 1.8 and 2 times ten pixels.
+    const bitmap = dib(10, 10, 1, new Array(4 * 10 + 8).fill(0));
+    const { calls } = play(picture(...[[10, 9], [9, 10], [10, 10]].map(([height, width]) => (
+      record(0x0b41, [...u32(SRCCOPY), ...words(10, 10, 0, 0, height!, width!, 0, 0), ...bitmap])))));
+    expect(calls.filter((call) => call[0] === 'drawImage').map((call) => call[1])).toEqual([true, true, false]);
+  });
+
   it('copies only the source rectangle of the bitmap', () => {
     stubCanvas();
     const bitmap = dib(100, 100, 1, new Array(16 * 100 + 8).fill(0));
