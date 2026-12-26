@@ -477,7 +477,7 @@ function drawLegendSwatchBody(
       ? axisLineWidthPx(outlineWidthEmu, ptToPx)
       : Math.max(1.5, h * 0.15);
     ctx.setLineDash(drawingmlLineDashArray(
-      outlineCustomDash, outlineDash, ctx.lineWidth,
+      outlineCustomDash, outlineDash, ctx.lineWidth, outlineCap,
     ));
     ctx.lineCap = outlineCap === 'rnd' ? 'round' : outlineCap === 'sq' ? 'square' : 'butt';
     ctx.lineJoin = outlineJoin === 'round' || outlineJoin === 'bevel'
@@ -504,7 +504,7 @@ function drawLegendSwatchBody(
       ctx.strokeStyle = resolvedOutline;
       ctx.lineWidth = outlineWidth;
       ctx.setLineDash(drawingmlLineDashArray(
-        outlineCustomDash, outlineDash, ctx.lineWidth,
+        outlineCustomDash, outlineDash, ctx.lineWidth, outlineCap,
       ));
       ctx.lineCap = outlineCap === 'rnd' ? 'round' : outlineCap === 'sq' ? 'square' : 'butt';
       ctx.lineJoin = outlineJoin === 'round' || outlineJoin === 'bevel'

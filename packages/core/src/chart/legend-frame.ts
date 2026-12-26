@@ -88,7 +88,7 @@ export function paintLegendFrame(
           target.lineJoin = chart.legendLineJoin === 'round' || chart.legendLineJoin === 'bevel'
             ? chart.legendLineJoin : 'miter';
           target.setLineDash(drawingmlLineDashArray(
-            chart.legendLineCustomDash, chart.legendLineDash, width,
+            chart.legendLineCustomDash, chart.legendLineDash, width, chart.legendLineCap,
           ));
           strokeChartFrameRect(
             target, bounds.x, bounds.y, bounds.w, bounds.h, width, chart.legendLineCompound,

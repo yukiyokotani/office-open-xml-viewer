@@ -650,15 +650,22 @@ pub(crate) fn dash_preset(node: roxmltree::Node<'_, '_>) -> &'static str {
         count("dots2"),
         length("dots2-length"),
     );
-    let gap = length("distance");
+    // The presets leave one or three line widths between two runs. A pattern
+    // for round caps adds the width of a cap to that: "Dot (Rounded)" and "Long
+    // Dot (Rounded)" of LibreOffice have 1.99 and 3.99.
+    let close = length("distance") < 2.0;
     match (d1, d2) {
         (_, 0) | (0, _) => {
             let dash = if d1 > 0 { l1 } else { l2 };
             if dash <= 1.5 {
-                "sysDot"
+                if close {
+                    "sysDot"
+                } else {
+                    "dot"
+                }
             } else if dash >= 6.0 {
                 "lgDash"
-            } else if gap <= 1.5 {
+            } else if close {
                 "sysDash"
             } else {
                 "dash"
@@ -671,7 +678,7 @@ pub(crate) fn dash_preset(node: roxmltree::Node<'_, '_>) -> &'static str {
                 (true, false) => "lgDashDot",
                 (false, true) => "sysDashDotDot",
                 (false, false) => {
-                    if gap <= 1.5 {
+                    if close {
                         "sysDashDot"
                     } else {
                         "dashDot"
@@ -826,6 +833,34 @@ mod tests {
         let mut store = StyleStore::default();
         store.add(document.root_element(), false).unwrap();
         fills.resolve(&store.chain("graphic", Some("g")))
+    }
+
+    /// The dashes of LibreOffice's own list, with the period of the preset.
+    #[test]
+    fn dashes_take_the_preset_of_the_same_pattern() {
+        for (dash, dot, distance, preset) in [
+            (100, 0, 100, "sysDot"),
+            (1, 0, 199, "sysDot"),
+            (100, 0, 300, "dot"),
+            (1, 0, 399, "dot"),
+            (300, 0, 100, "sysDash"),
+            (201, 0, 199, "sysDash"),
+            (400, 0, 300, "dash"),
+            (800, 0, 300, "lgDash"),
+            (201, 1, 199, "sysDashDot"),
+            (400, 100, 300, "dashDot"),
+        ] {
+            let dots = if dot > 0 {
+                format!(r#"draw:dots2="1" draw:dots2-length="{dot}%""#)
+            } else {
+                String::new()
+            };
+            let xml = format!(
+                r#"<draw:stroke-dash xmlns:draw="{NS_DRAW}" draw:dots1="1" draw:dots1-length="{dash}%" {dots} draw:distance="{distance}%"/>"#
+            );
+            let document = roxmltree::Document::parse(&xml).unwrap();
+            assert_eq!(dash_preset(document.root_element()), preset, "{xml}");
+        }
     }
 
     #[test]

@@ -112,7 +112,7 @@ export function applyClassicStyleLine(
   ctx.lineWidth = line.widthEmu != null
     ? axisLineWidthPx(line.widthEmu, ptToPx) : fallbackWidthPx;
   const lineDash = drawingmlLineDashArray(
-    line.customDash, line.dash, ctx.lineWidth,
+    line.customDash, line.dash, ctx.lineWidth, line.cap,
   );
   const currentLineDash = typeof ctx.getLineDash === 'function'
     ? ctx.getLineDash() ?? []

@@ -15,7 +15,7 @@ export function resolveStrokeGeometry(stroke: Stroke | null, scale: number): Res
   const lw = Math.max(0.5, stroke.width * scale);
   const dash = stroke.customDash != null
     ? drawingmlLineDashArray(stroke.customDash, null, lw)
-    : stroke.dashStyle ? shapeStrokeDashArray(stroke.dashStyle, lw) : [];
+    : stroke.dashStyle ? shapeStrokeDashArray(stroke.dashStyle, lw, stroke.lineCap) : [];
   const requestedCap = stroke.lineCap ?? 'butt';
   const hasZeroDash = dash.some((length, index) => index % 2 === 0 && length === 0);
   const value = { lineWidth: lw, lineCap: requestedCap === 'butt' && hasZeroDash ? 'square' as const : requestedCap,
