@@ -17387,6 +17387,7 @@ fn parse_vml_shape(
     // §19.1.2.19 style `z-index` — a negative value places the shape BEHIND the
     // document text (a watermark), matching wp:anchor behindDoc semantics.
     let behind_doc = vml_css_length_pt(style, "z-index").is_some_and(|z| z < 0.0);
+    let z_order = vml_word_z_order(style).1.unwrap_or(0);
 
     // Body blocks from <v:textbox><w:txbxContent>. VML and WPS share the same
     // CT_TxbxContent parser/wire; textPath still suppresses only the legacy
@@ -17539,7 +17540,7 @@ fn parse_vml_shape(
         anchor_x_relative_from,
         anchor_y_relative_from,
         behind_doc,
-        z_order: 0,
+        z_order,
         subpaths,
         subpath_paint,
         preset_geometry,
@@ -18496,14 +18497,12 @@ fn vml_word_z_order(style: &str) -> (bool, Option<u32>, AnchorValueStatusWire) {
     };
     // ECMA-376 Part 4 §19.1.2.19 defines signed VML z-index ordering;
     // DrawingML §20.4.2.3 defines unsigned relativeHeight separately. Word
-    // writes comparable positive values for shapes in the same foreground
-    // layer, so retain those values for the shared page sorter. Negative VML
-    // shapes belong to its separate behind-document layer; bias only that
-    // range into u32 to preserve order within that layer.
+    // numbers both alike: where it writes one shape in both forms, z-index
+    // equals relativeHeight, less 0x1E000000 for a shape behind the text.
     (
         signed < 0,
         Some(if signed < 0 {
-            (i64::from(signed) - i64::from(i32::MIN)) as u32
+            signed.saturating_add(0x1E00_0000).max(0) as u32
         } else {
             signed as u32
         }),
@@ -40289,6 +40288,17 @@ mod ole_object_tests {
         assert!(vml_word_z_order("z-index:251668000").1 < Some(251669000));
     }
 
+    /// The pairs Word writes for one shape in `mc:Choice` and `mc:Fallback`,
+    /// in front of and behind the text.
+    #[test]
+    fn vml_z_index_shares_the_numbering_of_relative_height() {
+        for (z_index, relative_height) in [(251_659_264, 251_659_264), (-251_658_240, 251_658_240)]
+        {
+            let (behind, height, _) = vml_word_z_order(&format!("z-index:{z_index}"));
+            assert_eq!((behind, height), (z_index < 0, Some(relative_height)));
+        }
+    }
+
     /// When the `<v:shape>` carries no CSS `style` dimensions, the size falls
     /// back to `<w:object w:dxaOrig / w:dyaOrig>` (twentieths of a point,
     /// §17.3.3.19), so the image is never zero-sized.
@@ -41003,10 +41013,7 @@ mod vml_pict_tests {
             AnchorAxisChoiceWire::Offset { value_pt } if (value_pt - 12.0).abs() < 1e-6
         ));
         assert_eq!(acquisition.behavior.behind_doc, Some(true));
-        assert_eq!(
-            acquisition.behavior.relative_height,
-            Some((i64::from(-5) - i64::from(i32::MIN)) as u32),
-        );
+        assert_eq!(acquisition.behavior.relative_height, Some(0x1E00_0000 - 5),);
         assert_eq!(acquisition.wrap.kind, AnchorWrapKindWire::None);
         assert_eq!(acquisition.wrap.distances.left_pt, Some(2.0));
         assert_eq!(acquisition.wrap.distances.right_pt, Some(3.0));
@@ -41221,6 +41228,35 @@ mod vml_pict_tests {
         assert_eq!(shapes.len(), 2);
         assert!(shapes.iter().all(|shape| shape.text_path.is_some()));
         assert!(shapes.iter().all(|shape| shape.inline));
+    }
+
+    /// Older Word files state no `mso-position-*-relative`; the z-index of such
+    /// a shape still orders it among all anchors of the page.
+    #[test]
+    fn a_shape_without_relative_frames_keeps_its_z_index() {
+        let body = format!(
+            r##"<w:document{ns}><w:body><w:p><w:r><w:pict>
+              <v:rect id="a" style="position:absolute;margin-left:5pt;margin-top:5pt;width:40pt;height:20pt;z-index:251666432"/>
+            </w:pict></w:r><w:r><w:pict>
+              <v:rect id="b" style="position:absolute;margin-left:5pt;margin-top:5pt;width:40pt;height:20pt;z-index:-251658240"/>
+            </w:pict></w:r></w:p></w:body></w:document>"##,
+            ns = VML_NS,
+        );
+        let shapes = shape_runs(&body, &HashMap::new());
+        let stacking = shapes
+            .iter()
+            .map(|shape| {
+                (
+                    shape.anchor_acquisition.is_none(),
+                    shape.behind_doc,
+                    shape.z_order,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            stacking,
+            [(true, false, 251_666_432), (true, true, 251_658_240)]
+        );
     }
 
     fn vml_docx(document_xml: &str) -> Vec<u8> {
