@@ -5843,22 +5843,6 @@ function* paginateBodyPassSteps(
           atStoryNarrowedPageStart = true;
           acquired = requestAt(availableBlockExtentPt);
         }
-        // The notes a block refers to: an upright block refers to those of a
-        // repeated header row once (footnoteIdsInRetainedSlice), and so does
-        // every table to a note that a page could not hold with its rows. It
-        // would fill the pages the table needs to go on (library policy).
-        const referencedIds = ({ layout, uprightBlockEndPt }: Pick<AcquiredTableBlock, 'layout' | 'uprightBlockEndPt'>): readonly string[] => {
-          if (uprightBlockEndPt !== undefined) return footnoteIdsInRetainedSlice(layout, true);
-          const ids = footnoteIdsInRetainedSlice(layout);
-          if (!recoveryAllowed('footnote', ids)) return ids;
-          const source = new Set(footnoteIdsInRetainedSlice(layout, true));
-          return ids.filter((id) => source.has(id) || !recoveryAllowed('footnote', [id]));
-        };
-        const referenceLines = (table: typeof acquired) => {
-          const ids = new Set(referencedIds(table));
-          return footnoteReferenceLineExtents(table.layout)
-            .map((line) => ({ ...line, ids: line.ids.filter((id) => ids.has(id)) })).filter((line) => line.ids.length > 0);
-        };
         if (acquired.uprightPagePin && canRecoverOnPage) {
           // `word-vertical-section-upright-block-table`: the table lies over
           // a column laid out before its own, or over a drawing registered
@@ -5917,11 +5901,10 @@ function* paginateBodyPassSteps(
               reservePt: 0,
             })
           : startsOneColumnPage
-            ? footnoteAdmissionForIds(footnoteIdsInRetainedSlice(acquired.layout, true), location.availableBounds.widthPt)
+            ? footnoteAdmissionForIds(footnoteIdsInRetainedSlice(acquired.layout), location.availableBounds.widthPt)
             : footnoteAdmission(
                 acquired.layout,
                 location.availableBounds.widthPt,
-                referencedIds(acquired),
               );
         if (notes.reservePt === Number.MAX_VALUE && (!state.flow.pageHasContent || noteController?.holdsPartOfRows)) {
           noteController?.retryBesideCutRow(notes.ids);
@@ -6048,9 +6031,9 @@ function* paginateBodyPassSteps(
           const minimumPt = before.minimumRowExtentPt;
           if (minimumPt === undefined || candidateUprightEnd || services.allowFootnoteContinuation !== true) return null;
           const { heightPt: bandPt, widthPt } = location.availableBounds;
-          const idsBefore = before.requiresFreshFlowRegion ? [] : referencedIds(before);
+          const idsBefore = before.requiresFreshFlowRegion ? [] : footnoteIdsInRetainedSlice(before.layout);
           const rowTopPt = before.requiresFreshFlowRegion ? 0 : flowChargePt(before);
-          const lines = referenceLines(offered)
+          const lines = footnoteReferenceLineExtents(offered.layout)
             .filter(({ belowPt }) => belowPt > rowTopPt).sort((a, b) => b.belowPt - a.belowPt);
           const following = lines.filter(({ abovePt }) => abovePt + 1e-6 >= minimumPt);
           const inMinimum = lines.length > following.length;
@@ -6061,7 +6044,7 @@ function* paginateBodyPassSteps(
             if (held.requiresFreshFlowRegion || held.layout.clipBounds !== undefined) return null;
             const heldPt = flowChargePt(held);
             if (heldPt <= rowTopPt || (extentPt < minimumPt && heldPt > extentPt + 1e-6)) return null;
-            const ids = referencedIds(held);
+            const ids = footnoteIdsInRetainedSlice(held.layout);
             // The row occupies its minimum, also where its lines end above it.
             const rowEndPt = Math.max(minimumPt, heldPt);
             const start = footnoteAdmissionForIds(ids, widthPt,
@@ -6090,7 +6073,7 @@ function* paginateBodyPassSteps(
         const extentBesideOwnNotes = (table: typeof acquired, { ids, reservePt }: typeof notes): number => {
           const { heightPt: bandPt, widthPt } = location.availableBounds;
           if (candidateUprightEnd || bandPt <= 0) return bandPt - reservePt;
-          const lines = referenceLines(table).sort((a, b) => a.belowPt - b.belowPt);
+          const lines = footnoteReferenceLineExtents(table.layout).sort((a, b) => a.belowPt - b.belowPt);
           if (reservePt === Number.MAX_VALUE) {
             // Only the lines above the first note that the page turned down.
             const down = lines.findIndex((line) => noteController?.turnsDown(line.ids));
@@ -6125,7 +6108,7 @@ function* paginateBodyPassSteps(
           const whole = (candidate: typeof acquired) => !candidate.requiresFreshFlowRegion
             && candidate.layout.clipBounds === undefined && !candidate.unpaintedOverflowPt;
           const candidates = [offered];
-          const first = referenceLines(offered).sort((a, b) => a.belowPt - b.belowPt)[0];
+          const first = footnoteReferenceLineExtents(offered.layout).sort((a, b) => a.belowPt - b.belowPt)[0];
           if (first) {
             const rowEndPt = offered.layout.rows
               .map((row) => row.flowBounds.yPt + row.flowBounds.heightPt - offered.layout.flowBounds.yPt)
@@ -6141,11 +6124,11 @@ function* paginateBodyPassSteps(
           for (const candidate of candidates) {
             const roomPt = bandPt - flowChargePt(candidate);
             if (!whole(candidate) || roomPt <= 0) continue;
-            const started = admitFootnotesInOrder(referencedIds(candidate), widthPt, roomPt);
+            const started = admitFootnotesInOrder(footnoteIdsInRetainedSlice(candidate.layout), widthPt, roomPt);
             if (admittedEndFits(flowChargePt(candidate), started.reservePt)) return { acquired: candidate, notes: started };
           }
           const held = candidates.at(-1)!;
-          return { acquired: held, notes: deferredFootnotes(referencedIds(held)) };
+          return { acquired: held, notes: deferredFootnotes(footnoteIdsInRetainedSlice(held.layout)) };
         };
         while (
           !acquired.requiresFreshFlowRegion
@@ -6263,7 +6246,6 @@ function* paginateBodyPassSteps(
             : footnoteAdmission(
                 acquired.layout,
                 location.availableBounds.widthPt,
-                referencedIds(acquired),
               );
           if (!acquired.requiresFreshFlowRegion) {
             lastFootnoteAdmission = Object.freeze({

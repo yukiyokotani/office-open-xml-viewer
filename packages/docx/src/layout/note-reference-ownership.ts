@@ -347,22 +347,19 @@ function noteIdsInRetainedLines(
 function tableNoteIds(
   table: TableLayout,
   kind: 'footnote' | 'endnote',
-  repeatedHeaderRefersOnce: boolean,
 ): readonly string[] {
-  return table.rows.flatMap((row) => repeatedHeaderRefersOnce
-    && 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells.flatMap(
-      (cell) => cell.blocks.flatMap((block) => noteIdsInRetainedSlice(block.layout, kind, repeatedHeaderRefersOnce)),
-    ));
+  return table.rows.flatMap((row) => 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells.flatMap(
+    (cell) => cell.blocks.flatMap((block) => noteIdsInRetainedSlice(block.layout, kind)),
+  ));
 }
 
 function noteIdsInRetainedSlice(
   slice: ParagraphLayout | TableLayout,
   kind: 'footnote' | 'endnote',
-  repeatedHeaderRefersOnce = false,
 ): readonly string[] {
   const ids = slice.kind === 'paragraph'
     ? noteIdsInRetainedLines(slice.lines, kind)
-    : tableNoteIds(slice, kind, repeatedHeaderRefersOnce);
+    : tableNoteIds(slice, kind);
   return Object.freeze([...new Set(ids)]);
 }
 
@@ -403,18 +400,16 @@ export function footnoteIdsInRetainedLines(lines: readonly LineLayout[]): readon
 }
 
 /** §17.11.21 / §17.18.34 assign the note to the physical page that paints its
- * reference; after splitting, parser-level paragraph/table identity is too broad. */
+ * reference; after splitting, parser-level paragraph/table identity is too broad.
+ *
+ * A header row repeated on a continuation page (§17.4.50) is a copy: its
+ * reference marks print again, but its notes are printed on the page of the
+ * source row alone (Windows Word, compatibility modes 14 and 15, one and two
+ * columns, notes of two lines and of more than a page). */
 export function footnoteIdsInRetainedSlice(
   slice: ParagraphLayout | TableLayout,
-  /** `word-vertical-section-upright-block-table` (library policy for the
-   * rows an upright block table continues with): a header row repeated on a
-   * continuation page (§17.4.50) is a copy, whose reference marks print
-   * again while its notes belong to the page of the source row and are not
-   * referred to a second time. Every other table refers to the notes of a
-   * repeated header row on each page that repeats it. */
-  repeatedHeaderRefersOnce = false,
 ): readonly string[] {
-  return noteIdsInRetainedSlice(slice, 'footnote', repeatedHeaderRefersOnce);
+  return noteIdsInRetainedSlice(slice, 'footnote');
 }
 
 interface FootnoteReferenceLineExtent {
@@ -430,11 +425,11 @@ interface FootnoteReferenceLineExtent {
  * line is in. `aboveRowPt` ends it above the table row of the line. Rotated cells (§17.4.72) have no such line. */
 export function footnoteReferenceLineExtents(
   table: TableLayout,
-): readonly FootnoteReferenceLineExtent[] {
+): FootnoteReferenceLineExtent[] {
   const extents: FootnoteReferenceLineExtent[] = [];
   const visit = (current: TableLayout, topPt: number, marginsPt: number, outerRowPt?: number) => {
     if (!refersToFootnote(current)) return;
-    for (const cell of current.rows.flatMap((row) => row.cells)) {
+    for (const cell of current.rows.flatMap((row) => 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells)) {
       if (cell.verticalText) continue;
       const cellTopPt = topPt + cell.flowBounds.yPt;
       const bottomPt = marginsPt + Math.max(0, cell.flowBounds.yPt + cell.flowBounds.heightPt
@@ -461,7 +456,7 @@ export function footnoteReferenceLineExtents(
     }
   };
   visit(table, -table.flowBounds.yPt, 0);
-  return Object.freeze(extents);
+  return extents;
 }
 
 /** §17.18.22: unreferenced endnotes are not displayed. */
