@@ -750,6 +750,7 @@ function renderWaterfallChart(
     );
     if (label) {
       const position = label.position ?? 'outEnd';
+      const barEnd = rawVal < 0 ? yTop + bh : yTop;
       const perPointColor = series?.dataLabelColors?.[i] ?? label.fontColor ?? null;
       const labelColor = perPointColor
         ? `#${perPointColor}`
@@ -773,9 +774,10 @@ function renderWaterfallChart(
           negative: rawVal < 0,
           position,
           gapPx: 0,
-          // An outside label moves into the plot, down to its axis and across to
-          // its sides (Excel's PDFs of xlsx-018).
-          held: !['ctr', 'inEnd', 'inBase'].includes(position),
+          // An outside label moves into the plot, up to its axis and across from
+          // its sides (Excel's PDFs of xlsx-018), if its bar ends there.
+          held: !['ctr', 'inEnd', 'inBase'].includes(position)
+            && barEnd > py0 - 0.01 && barEnd < py0 + ph + 0.01,
         },
         { x: px0, y: py0, w: pw, h: ph },
         dataLabelFontPx,

@@ -9795,6 +9795,18 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
     expect(labels[5].x - labels[4].x).toBeLessThan(step - 1);
   });
 
+  it('does not bring back the label of a waterfall bar that ends outside the plot', () => {
+    const top = (valMax: number): number => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'waterfall', categories: ['a'], valMin: 0, valMax, dataLabelFontSizeHpt: 800,
+        series: [series({ values: [100], seriesDataLabels: { showVal: true, showCatName: true, showSerName: false, showPercent: false } })],
+      }), RECT, 1);
+      return rec.texts.find(({ text }) => text === 'a 100')?.y ?? -Infinity;
+    };
+    expect(top(50)).toBeLessThan(top(100));
+  });
+
   // Excel's PDFs: labels stand 0, 1.5, 3.6 and 10 pt from the bar with these insets.
   it('separates waterfall labels from their bars by the inset of the text body alone', () => {
     const labelY = (body: Partial<ChartSeriesDataLabels>, value = 50) => {
