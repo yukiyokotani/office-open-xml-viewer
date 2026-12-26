@@ -775,6 +775,14 @@ fn validate_local_entry(
         let local_uncompressed = le_u32(data, local + 22)?;
         let canonical_local_fields =
             local_crc == 0 && local_compressed == 0 && local_uncompressed == 0;
+        // A streamed ZIP64 entry may state its zero sizes in the local ZIP64
+        // field, behind 32-bit sentinels (APPNOTE 4.4.8, 4.4.9, 4.5.3). Commons
+        // Compress writes this in the mode `AlwaysWithCompatibility`, which
+        // Apache POI's `SXSSFWorkbook` offers.
+        let zero_zip64_local_fields = fields.zip64_sizes
+            && local_crc == 0
+            && [local_compressed, local_uncompressed] == [u32::MAX; 2]
+            && local_entry_sizes(data, local_extra, u32::MAX, u32::MAX) == Some((0, 0));
         let signed_descriptor =
             signed_descriptor_matches(data, payload_end, directory.start, fields);
         let valid_descriptor = signed_descriptor
@@ -797,7 +805,9 @@ fn validate_local_entry(
             && (local_compressed == 0 || u64::from(local_compressed) == fields.compressed_size)
             && (local_uncompressed == 0
                 || u64::from(local_uncompressed) == fields.uncompressed_size);
-        if (!canonical_local_fields && !compatible_populated_local_fields) || !valid_descriptor {
+        if !(canonical_local_fields || zero_zip64_local_fields || compatible_populated_local_fields)
+            || !valid_descriptor
+        {
             return None;
         }
     } else {
@@ -2576,6 +2586,43 @@ mod tests {
 
         // Sizes the central entry does not repeat stay rejected.
         assert!(preflight_archive_limits(&widened(45, 1)).is_err());
+    }
+
+    #[test]
+    fn streamed_zip64_entries_may_state_zero_sizes_in_the_local_zip64_field() {
+        let body = b"streamed ZIP64 local field";
+        let size = body.len() as u64;
+        // `AlwaysWithCompatibility` of Commons Compress: sentinels and a ZIP64
+        // field in both headers, zero in the local one, 8-byte descriptor sizes.
+        let archive = |reserved: u64| {
+            let mut bytes =
+                local_version_zip(body, 45, 45, &zip64_local_field(reserved, reserved), true);
+            bytes[18..26].fill(0xff);
+            let central = last_signature(&bytes, CENTRAL_DIRECTORY_HEADER_SIGNATURE);
+            let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+            let central_field = zip64_local_field(size, size);
+            let directory_size = (eocd - central + central_field.len()) as u32;
+            bytes[eocd + 12..eocd + 16].copy_from_slice(&directory_size.to_le_bytes());
+            bytes[eocd + 16..eocd + 20].copy_from_slice(&(central as u32 + 8).to_le_bytes());
+            bytes[central + 20..central + 28].fill(0xff);
+            bytes[central + 30..central + 32]
+                .copy_from_slice(&(central_field.len() as u16).to_le_bytes());
+            bytes.splice(eocd..eocd, central_field);
+            bytes.splice(
+                central - 8..central,
+                [size, size].map(u64::to_le_bytes).concat(),
+            );
+            bytes
+        };
+        let mut actual = Vec::new();
+        open_validated_zip(archive(0))
+            .unwrap()
+            .by_index(0)
+            .unwrap()
+            .read_to_end(&mut actual)
+            .unwrap();
+        assert_eq!(actual, body);
+        assert!(preflight_archive_limits(&archive(1)).is_err());
     }
 
     #[test]
