@@ -70,9 +70,13 @@ impl<'a> Definitions<'a> {
 struct Graphic<'a> {
     cascade: Cascade<'a>,
     /// Where the paragraphs of the drawing shape or frame continue their
-    /// property search: the paragraph style its `draw:text-style-name`
-    /// names (§19.227) and that style's parents, then the graphic style and
-    /// its parents (§16.2), without the families' default styles.
+    /// property search (§16.2): the graphic style and its parents, without
+    /// the family's default style. The paragraph style that
+    /// `draw:text-style-name` names (§19.227) is not among them: LibreOffice
+    /// Writer writes its own drawing defaults there (18 pt for a shape whose
+    /// text it draws at 9 pt) and reads nothing from it in a text document,
+    /// whether the object is a shape, a line, a frame or a group's member
+    /// and whether or not its paragraphs name a style.
     chain: Rc<[StyleRef<'a>]>,
 }
 
@@ -84,6 +88,15 @@ impl<'a> Graphic<'a> {
     fn length(&self, ns: &str, name: &str) -> Option<f64> {
         self.get(ns, name).and_then(|v| length_pt(v).ok())
     }
+}
+
+/// The anchor of a drawing group. The group is the anchored object
+/// (§10.3.15): its element and graphic style say where it hangs, how text
+/// wraps it and how it is stacked, for every member.
+pub(super) struct GroupAnchor<'a> {
+    kind: &'static str,
+    node: roxmltree::Node<'a, 'a>,
+    graphic: Graphic<'a>,
 }
 
 /// An inline picture run (no anchor), shared with picture list labels.
@@ -194,20 +207,9 @@ impl<'a> Reader<'a> {
         if let Some(default) = self.sheet.default_style(Family::Graphic) {
             chain.push(default);
         }
-        let text_chain = match node
-            .attribute((NS_DRAW, "text-style-name"))
-            .and_then(|name| self.find_style(Family::Paragraph, name))
-        {
-            Some(style) => {
-                let mut text_chain = self.style_chain(style)?.to_vec();
-                text_chain.extend(own.iter().copied());
-                text_chain.into()
-            }
-            None => own,
-        };
         Ok(Graphic {
             cascade: Cascade::build(chain, "graphic-properties")?,
-            chain: text_chain,
+            chain: own,
         })
     }
 
@@ -240,14 +242,14 @@ impl<'a> Reader<'a> {
             if !self.page_object_nodes.insert(identity) {
                 return Ok(None);
             }
-            // A group's further members join the pending anchors: they belong
+            // A group's earlier members join the pending anchors: they belong
             // to the page too.
             let before = self.pending_anchors.len();
             let run = self.drawing_run(node)?;
             let members = self.pending_anchors.split_off(before);
             let objects = self.page_objects.entry(page).or_default();
-            objects.extend(run);
             objects.extend(members);
+            objects.extend(run);
             return Ok(None);
         }
         self.drawing_run(node)
@@ -311,13 +313,34 @@ impl<'a> Reader<'a> {
         graphic: &Graphic<'a>,
         offset: (f64, f64),
     ) -> Result<Placement, String> {
-        // A group member has no anchor of its own: it takes its group's
-        // (§10.3.15; the group is the anchored object).
-        let anchor = self
-            .group_anchor
+        // A group member has no anchor of its own: its group's element and
+        // style say what it hangs from, how text wraps it and how it is
+        // stacked (§10.3.15). An as-character group gives none
+        // (`Self::group`); its members keep their own.
+        let group = self.group_anchor.clone();
+        let (anchored, graphic, kind) = match &group {
+            Some(group) => (group.node, &group.graphic, Some(group.kind)),
+            None => (node, graphic, None),
+        };
+        let anchor = kind
             .or_else(|| node.attribute((NS_TEXT, "anchor-type")))
             .or_else(|| graphic.get(NS_TEXT, "anchor-type"))
             .unwrap_or("paragraph");
+        // Inside a group the offsets are the member's place. An alignment in
+        // its style is not: LibreOffice's text in a grouped shape inherits
+        // `horizontal-pos="center"` from the "Frame" style and stays where
+        // `svg:x` puts it.
+        let member = self.group_depth > 0;
+        let aligned = |name: &str| graphic.get(NS_STYLE, name).filter(|_| !member);
+        // The alignment of a whole group is not resolved (it needs the box
+        // around its members). The offsets are not measured from the frame it
+        // is aligned in, so on that axis they stay beside the anchor.
+        let relation = |position: &str, relation: &str| {
+            let offset = |v: &str| v.starts_with("from-");
+            graphic
+                .get(NS_STYLE, relation)
+                .filter(|_| !member || graphic.get(NS_STYLE, position).is_none_or(offset))
+        };
         let x = node
             .attribute((NS_SVG, "x"))
             .and_then(|v| length_pt(v).ok())
@@ -341,14 +364,13 @@ impl<'a> Reader<'a> {
                 .max(0.0),
             graphic.length(NS_FO, "margin-left").unwrap_or(0.0).max(0.0),
         ];
-        let z_order = node.attribute((NS_DRAW, "z-index"));
+        let z_order = anchored.attribute((NS_DRAW, "z-index"));
         // (DOCX relative heights above the text start at 251658240.)
         let z_order = xml::bounded_count(z_order, u64::from(u32::MAX) - 251_658_240, "z-index")?
             .map_or(0, |index| index as u32)
             + 251_658_240;
         let page_anchor = anchor == "page";
-        let horizontal_rel = graphic
-            .get(NS_STYLE, "horizontal-rel")
+        let horizontal_rel = relation("horizontal-pos", "horizontal-rel")
             .unwrap_or(if page_anchor { "page" } else { "paragraph" });
         let horizontal_frame = match horizontal_rel {
             "page" => "page",
@@ -358,10 +380,7 @@ impl<'a> Reader<'a> {
             "char" => "character",
             _ => "column",
         };
-        let horizontal = match graphic
-            .get(NS_STYLE, "horizontal-pos")
-            .unwrap_or("from-left")
-        {
+        let horizontal = match aligned("horizontal-pos").unwrap_or("from-left") {
             "left" => AnchorAxisChoiceWire::Align {
                 value: "left".into(),
             },
@@ -379,16 +398,18 @@ impl<'a> Reader<'a> {
             },
             _ => AnchorAxisChoiceWire::Offset { value_pt: x },
         };
-        let vertical_rel = graphic
-            .get(NS_STYLE, "vertical-rel")
-            .unwrap_or(if page_anchor { "page" } else { "paragraph" });
+        let vertical_rel = relation("vertical-pos", "vertical-rel").unwrap_or(if page_anchor {
+            "page"
+        } else {
+            "paragraph"
+        });
         let vertical_frame = match vertical_rel {
             "page" => "page",
             "page-content" => "margin",
             "char" | "line" | "baseline" | "text" => "line",
             _ => "paragraph",
         };
-        let vertical = match graphic.get(NS_STYLE, "vertical-pos").unwrap_or("from-top") {
+        let vertical = match aligned("vertical-pos").unwrap_or("from-top") {
             "top" => AnchorAxisChoiceWire::Align {
                 value: "top".into(),
             },
@@ -409,8 +430,10 @@ impl<'a> Reader<'a> {
             behind,
             distances,
             z_order,
-            allow_overlap: graphic.get(NS_LOEXT, "allow-overlap") != Some("false"),
-            polygon: contour_polygon(node)?,
+            // The members of a group may cover each other whatever the group
+            // may do to other objects.
+            allow_overlap: member || graphic.get(NS_LOEXT, "allow-overlap") != Some("false"),
+            polygon: contour_polygon(anchored)?,
         })
     }
 
@@ -1115,7 +1138,8 @@ impl<'a> Reader<'a> {
             rotation,
             ..ShapeRun::default()
         };
-        // Geometry.
+        // Geometry, and the margins its text area leaves in the box.
+        let mut margins = [0.0; 4];
         match name {
             "rect" => {
                 let radius = node
@@ -1198,7 +1222,8 @@ impl<'a> Reader<'a> {
                     .kids()
                     .find(|n| xml::is(*n, NS_DRAW, "enhanced-geometry"))
                 {
-                    self.enhanced_geometry(geometry, &graphic, &mut shape, width, height)?;
+                    margins =
+                        self.enhanced_geometry(geometry, &graphic, &mut shape, width, height)?;
                 } else {
                     shape.preset_geometry = Some("rect".into());
                 }
@@ -1230,10 +1255,10 @@ impl<'a> Reader<'a> {
                     .max(0.0)
             };
             let insets = [
-                padding("left"),
-                padding("top"),
-                padding("right"),
-                padding("bottom"),
+                margins[0] + padding("left"),
+                margins[1] + padding("top"),
+                margins[2] + padding("right"),
+                margins[3] + padding("bottom"),
             ];
             let inner = (width - insets[0] - insets[2]).max(1.0);
             // The paragraphs of a drawing shape continue their property
@@ -1271,7 +1296,8 @@ impl<'a> Reader<'a> {
     }
 
     /// `draw:enhanced-geometry`: the evaluated path, or a preset for the
-    /// shape types without one.
+    /// shape types without one. Returns the margins between the shape's box
+    /// and its text area (left, top, right, bottom).
     fn enhanced_geometry(
         &mut self,
         node: roxmltree::Node<'a, 'a>,
@@ -1279,7 +1305,7 @@ impl<'a> Reader<'a> {
         shape: &mut ShapeRun,
         width: f64,
         height: f64,
-    ) -> Result<(), String> {
+    ) -> Result<[f64; 4], String> {
         let kind = node.attribute((NS_DRAW, "type")).unwrap_or("non-primitive");
         shape.flip_h = node.attribute((NS_DRAW, "mirror-horizontal")) == Some("true");
         shape.flip_v = node.attribute((NS_DRAW, "mirror-vertical")) == Some("true");
@@ -1350,13 +1376,24 @@ impl<'a> Reader<'a> {
                 has_fill: graphic.get(NS_DRAW, "fill") != Some("none"),
                 has_stroke: graphic.get(NS_DRAW, "stroke") != Some("none"),
             };
+            let [mut left, top, mut right, bottom] = match node.attribute((NS_DRAW, "text-areas")) {
+                Some(areas) => geometry::text_margins(areas, &geometry)?.unwrap_or_default(),
+                None => [0.0; 4],
+            };
+            // The area is mirrored with the path. The renderer turns the text
+            // of a vertically mirrored shape by 180 degrees, which mirrors
+            // both axes: only the sides are left to exchange.
+            if shape.flip_h != shape.flip_v {
+                std::mem::swap(&mut left, &mut right);
+            }
+            let margins = [left * width, top * height, right * width, bottom * height];
             let path = geometry::evaluate(path, &geometry)?;
             if !path.subpaths.is_empty() {
                 shape.subpaths = path.subpaths;
                 if path.paint.iter().any(|p| p.fill.is_some() || !p.stroke) {
                     shape.subpath_paint = path.paint;
                 }
-                return Ok(());
+                return Ok(margins);
             }
         }
         shape.preset_geometry = Some(
@@ -1378,7 +1415,7 @@ impl<'a> Reader<'a> {
             }
             .to_string(),
         );
-        Ok(())
+        Ok([0.0; 4])
     }
 
     /// The line of a shape (§20.143 draw:stroke and companions).
@@ -1471,13 +1508,13 @@ impl<'a> Reader<'a> {
         // model; its members keep their paragraph anchoring.
         // The outermost group is the anchored object: an enclosing group's
         // anchor wins over a nested group's own.
-        let anchor = self.group_anchor.or_else(|| {
-            match node
+        let anchor = match self.group_anchor.clone() {
+            Some(outer) => Some(outer),
+            None => match node
                 .attribute((NS_TEXT, "anchor-type"))
                 .or_else(|| graphic.get(NS_TEXT, "anchor-type"))
             {
                 Some("page") => Some("page"),
-                Some("paragraph") => Some("paragraph"),
                 Some("char") => Some("char"),
                 Some("frame") => Some("frame"),
                 // An as-character group keeps its members' own anchoring.
@@ -1485,7 +1522,14 @@ impl<'a> Reader<'a> {
                 // §19.759: an omitted (or unknown) anchor type is paragraph.
                 _ => Some("paragraph"),
             }
-        });
+            .map(|kind| {
+                Rc::new(GroupAnchor {
+                    kind,
+                    node,
+                    graphic,
+                })
+            }),
+        };
         let saved = std::mem::replace(&mut self.group_anchor, anchor);
         self.group_depth += 1;
         let result = self.group_members(node);
@@ -1498,18 +1542,20 @@ impl<'a> Reader<'a> {
         let mut runs = Vec::new();
         for child in node.kids().filter(|n| n.is_element()) {
             budget::tick(1)?;
-            // Through `drawing`, which bounds the nesting depth.
+            // Through `drawing`, which bounds the nesting depth. A nested
+            // group leaves its earlier members in the pending anchors.
+            let before = self.pending_anchors.len();
             let run = self.drawing(child, None)?;
-            if let Some(run) = run {
-                runs.push(run);
-            }
+            runs.extend(self.pending_anchors.drain(before..));
+            runs.extend(run);
         }
-        // The first member here; the rest join the paragraph's pending
-        // anchors.
-        let mut runs = runs.into_iter();
-        let first = runs.next();
+        // Later members paint over earlier ones, and all share the group's
+        // place in the stack: the last member stands here, and the ones
+        // before it go to the paragraph's pending anchors, which precede its
+        // text.
+        let last = runs.pop();
         self.pending_anchors.extend(runs);
-        Ok(first)
+        Ok(last)
     }
 }
 

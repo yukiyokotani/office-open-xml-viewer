@@ -474,8 +474,8 @@ struct Reader<'a> {
     level_cache: HashMap<(Scope, String, u32), list::Level<'a>>,
     /// Each master page's own region stories, built once.
     region_cache: HashMap<String, Rc<page::MasterStories>>,
-    /// The anchor type of the enclosing drawing group (its members take it).
-    group_anchor: Option<&'static str>,
+    /// The anchor of the enclosing drawing group (its members take it).
+    group_anchor: Option<Rc<draw::GroupAnchor<'a>>>,
     /// Drawing groups enclosing the current drawing: their members are not
     /// anchored objects of their own (never page objects).
     group_depth: usize,

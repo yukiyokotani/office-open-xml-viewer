@@ -677,6 +677,31 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
     })
 }
 
+/// `draw:text-areas`: what the first area leaves of the shape's
+/// box at its left, top, right and bottom, as shares of the box. Its values
+/// are in the view box's units, also where the paths have their own.
+pub(super) fn text_margins(areas: &str, geometry: &Geometry) -> Result<Option<[f64; 4]>, String> {
+    let mut eval = Evaluator::new(geometry);
+    let tokens = tokens(areas)?;
+    let Some(area) = tokens.first_chunk::<4>() else {
+        return Ok(None);
+    };
+    budget::tick(1)?;
+    let [x1, y1, x2, y2] = area.each_ref().map(|token| eval.parameter(token));
+    let (vx, vy, vw, vh) = geometry.view_box;
+    if vw == 0.0 || vh == 0.0 {
+        return Ok(None);
+    }
+    let (x1, x2) = ((x1 - vx) / vw, (x2 - vx) / vw);
+    let (y1, y2) = ((y1 - vy) / vh, (y2 - vy) / vh);
+    Ok(Some([
+        x1.min(x2),
+        y1.min(y2),
+        1.0 - x1.max(x2),
+        1.0 - y1.max(y2),
+    ]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
