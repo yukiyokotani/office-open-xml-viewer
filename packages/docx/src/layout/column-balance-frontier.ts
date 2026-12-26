@@ -7,7 +7,7 @@ import {
 import { footnoteIdsInRetainedSlice } from './note-reference-ownership.js';
 import type { BodyFlowAllocation } from './section-flow-composition.js';
 import { sourceKey } from './source-key.js';
-import type { LayoutPage, PageSectionRegion, TableLayout } from './types.js';
+import type { LayoutPage, PageSectionRegion } from './types.js';
 
 interface RetainedBalanceFragment extends ColumnBalanceFragment {
   readonly sequenceIndex: number;
@@ -71,12 +71,6 @@ function splitRetainedExtent(
   return Object.freeze(result);
 }
 
-function tableBottomRulePt({ borders }: TableLayout): number {
-  const horizontal = borders.filter(({ from, to }) => from.yPt === to.yPt);
-  const bottomPt = Math.max(...horizontal.map(({ from }) => from.yPt));
-  return Math.max(0, ...horizontal.filter(({ from }) => from.yPt === bottomPt).map(({ widthPt }) => widthPt));
-}
-
 function retainedColumnBalanceFragments(
   input: BodyLayoutInput,
   allocations: readonly BodyFlowAllocation[],
@@ -88,7 +82,7 @@ function retainedColumnBalanceFragments(
   const policies = balanceSourcePolicies(input);
   const fragments: Array<{
     extentPt: number;
-    closingPt?: number;
+    closingPt: number | undefined;
     breakAfter: ColumnBalanceFragment['breakAfter'];
     sequenceIndex: number;
     sourceIdentity: string;
@@ -130,12 +124,13 @@ function retainedColumnBalanceFragments(
       && node.rows[index]?.keepNext === true
       && outgoing.coordinateSpace.writingMode === 'horizontal-tb'
       && footnoteIdsInRetainedSlice({ ...node, rows: [node.rows[index]!] }).length === 0;
-    // The last row of a table fragment holds the table's bottom rule. A column
-    // that ends after another row draws it there and needs its width too.
-    const closingPt = node.kind === 'table' ? tableBottomRulePt(node) : 0;
+    // The last row of a table fragment holds its own bottom rule. A column that
+    // ends after another row draws that row's rule there and needs its width.
+    const closingPt = (index: number) => (node.kind === 'table' && index < pieces.length - 1
+      ? node.rows[index]!.closingRulePt : undefined);
     pieces.forEach((piece, index) => fragments.push({
       extentPt: piece,
-      ...(closingPt > 0 && index < pieces.length - 1 ? { closingPt } : {}),
+      closingPt: closingPt(index),
       breakAfter: 'allowed',
       sequenceIndex: policy.sequenceIndex,
       sourceIdentity: identity,

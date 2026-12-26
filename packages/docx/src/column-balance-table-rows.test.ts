@@ -7,14 +7,17 @@ beforeAll(() => initParser());
 
 const page = '<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/>';
 
-/** The rows of each column, from a table of rows with `lines` 14pt lines. */
-async function rowsByColumn(lines: readonly number[], columns: number, rulePt: number): Promise<number[]> {
+/** The rows of each column, from a table of rows with `lines` 14pt lines, all
+ * rules `rulePt` wide but the bottom one of the table or of the last row. */
+async function rowsByColumn(lines: readonly number[], columns: number, rulePt: number,
+  bottomPt: Readonly<{ table?: number; lastRow?: number }> = {}): Promise<number[]> {
   const width = columns === 2 ? 4000 : 2600;
-  const rule = (edge: string) => `<w:${edge} w:val="single" w:sz="${rulePt * 8}" w:space="0" w:color="000000"/>`;
+  const rule = (edge: string, widthPt = rulePt) => `<w:${edge} w:val="single" w:sz="${widthPt * 8}" w:space="0" w:color="000000"/>`;
   const line = (text: string) => `<w:p><w:pPr><w:spacing w:line="280" w:lineRule="exact"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
-  const rows = lines.map((count) => `<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>`
+  const rows = lines.map((count, index) => `<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>`
+    + `${bottomPt.lastRow !== undefined && index === lines.length - 1 ? `<w:tcBorders>${rule('bottom', bottomPt.lastRow)}</w:tcBorders>` : ''}</w:tcPr>`
     + `${line('r')}${line('x').repeat(count - 1)}</w:tc></w:tr>`).join('');
-  const borders = rulePt > 0 ? `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(rule).join('')}</w:tblBorders>` : '';
+  const borders = rulePt > 0 ? `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((edge) => rule(edge, edge === 'bottom' ? bottomPt.table : undefined)).join('')}</w:tblBorders>` : '';
   const { runs } = await paintedDocument(
     `<w:tbl><w:tblPr><w:tblW w:w="${width}" w:type="dxa"/>${borders}<w:tblLayout w:type="fixed"/></w:tblPr>`
     + `<w:tblGrid><w:gridCol w:w="${width}"/></w:tblGrid>${rows}</w:tbl>`
@@ -33,6 +36,15 @@ describe('table rows over balanced columns', () => {
     [[2, 1, 1, 2, 1], 2, [3, 2]], [[2, 1, 1, 2, 1], 3, [2, 2, 1]], [[1, 3, 1, 1], 2, [2, 2]], [[1, 3, 1, 1], 3, [1, 1, 2]],
   ])('sets rows of %j lines over %d columns as %j', async (lines, columns, expected) => {
     expect(await rowsByColumn(lines, columns, 0.5)).toEqual(expected);
+  });
+
+  it('counts the rule drawn under the row a column ends with', async () => {
+    // A heavy rule under a total row closes the last column only.
+    expect(await rowsByColumn([1, 1, 1, 1, 1, 1], 2, 0.5, { lastRow: 6 })).toEqual([3, 3]);
+    expect(await rowsByColumn([1, 1, 1, 1], 3, 0.5, { lastRow: 6 })).toEqual([2, 1, 1]);
+    // A heavy bottom border of the table closes every column but the last,
+    // whose row has a thin one of its own.
+    expect(await rowsByColumn([1, 1, 1, 1, 1, 1], 2, 0.5, { table: 6, lastRow: 0.5 })).toEqual([3, 3]);
   });
 
   it('divides them alike with thick rules and without rules', async () => {
