@@ -38,20 +38,21 @@ const section: SectionProps = {
   headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
 } as SectionProps;
 
-function run(text: string, fontSize: number): DocParagraph['runs'][number] {
+function run(text: string, fontSize: number, position?: number): DocParagraph['runs'][number] {
   const value: DocxTextRun = {
     text, bold: false, italic: false, underline: false, strikethrough: false,
     fontSize, color: null, fontFamily: 'Anchor Latin', fontFamilyEastAsia: 'Anchor EA',
     isLink: false, background: null, vertAlign: null, hyperlink: null,
+    ...(position === undefined ? {} : { position }),
   } as DocxTextRun;
   return { type: 'text', ...value } as DocParagraph['runs'][number];
 }
 
-function paragraph(text: string, fontSize: number, framePr?: FramePr): BodyElement {
+function paragraph(text: string, fontSize: number, framePr?: FramePr, position?: number): BodyElement {
   const value: DocParagraph = {
     alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
-    runs: [run(text, fontSize)],
+    runs: [run(text, fontSize, position)],
     defaultFontSize: fontSize, defaultFontFamily: 'Anchor Latin', defaultFontFamilyEastAsia: 'Anchor EA',
     ...(framePr ? { framePr } : {}),
   } as DocParagraph;
@@ -74,5 +75,22 @@ describe('drop-cap anchor line (§17.3.1.11)', () => {
     // Three 16pt East Asian anchor lines (48pt) wrap beside the 10pt cap; the
     // ascii mark face (3 x 10pt = 30pt) would release the third line.
     expect(lineStarts.slice(0, 4)).toEqual([30, 30, 30, 20]);
+  });
+
+  it('keeps the first line of the anchor where it is when the glyph of the cap is lowered', () => {
+    const frame: FramePr = {
+      dropCap: 'drop', lines: 3, wrap: 'around', hAnchor: 'text', vAnchor: 'text',
+      hRule: 'auto', hSpace: 0, vSpace: 0,
+    };
+    const anchorLines = (position?: number) => {
+      const anchor = layoutBodyModel([
+        paragraph('W', 10, frame, position), paragraph('あ'.repeat(60), 10),
+      ], section, context()).pages[0]!.layers.roots.map((root) => root.node)
+        .find((node) => node.kind === 'paragraph' && node.ordinaryFlow);
+      return anchor?.kind === 'paragraph'
+        ? anchor.lines.slice(0, 4).map((line) => [line.bounds.xPt, line.bounds.yPt]) : [];
+    };
+    expect(anchorLines(-7)).toEqual(anchorLines());
+    expect(anchorLines(-7)[0]).toEqual([30, 20]);
   });
 });

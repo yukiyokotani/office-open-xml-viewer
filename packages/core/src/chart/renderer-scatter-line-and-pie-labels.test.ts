@@ -663,7 +663,7 @@ describe('authored radial and bubble geometry', () => {
     expect(geometry.outerR).toBeCloseTo(Math.min(RECT.w * 0.4, RECT.h * 0.6) / 2);
   });
 
-  it('applies Office\'s bounded bubbleScale curve to the shorter plot dimension', () => {
+  it('sizes bubbles by the room of the chart, not by its plot', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'bubble',
@@ -680,8 +680,8 @@ describe('authored radial and bubble geometry', () => {
     }), RECT, 1);
 
     const marker = rec.arcs.at(-1);
-    // Plot is 320×180. Excel's curve is shortSide*scale/(300+scale), so an
-    // authored bubbleScale=40 gives a 21.176px diameter / 10.588px radius.
-    expect(marker?.r).toBeCloseTo(10.588235, 4);
+    // Excel's diameter is 0.12 / 1.12 of the shorter side of the chart less
+    // 5.2 pt at each edge, whatever the layout of the plot.
+    expect(marker?.r).toBeCloseTo((Math.min(RECT.w, RECT.h) - 10.4) * 0.12 / 1.12 / 2, 4);
   });
 });

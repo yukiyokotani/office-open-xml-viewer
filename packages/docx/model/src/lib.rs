@@ -745,6 +745,14 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub plain_table_row_pagination: bool,
+    /// Private producer flag (never set by the DOCX parsers), with
+    /// `plain_table_row_pagination`: a floating table placed from the page may
+    /// pass the bottom margin (libreoffice-breaking-frame).
+    #[serde(
+        rename = "__pageTablesPassMargin",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub page_tables_pass_margin: bool,
     /// The East Asian font of `w:docDefaults` (from `word/styles.xml`) is an
     /// East Asian font by the document's own data: the theme's East Asian
     /// slot, else the font table's character set or code pages, else the
@@ -1442,7 +1450,8 @@ pub enum TextBoxBlockWire {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HeadingPart {
-    /// The end of its runs in the joined paragraph.
+    /// The end of its runs in the joined paragraph, or in this piece of it
+    /// where a page or column break splits it.
     pub end: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<u32>,
