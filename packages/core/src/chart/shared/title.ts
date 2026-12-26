@@ -101,6 +101,8 @@ function resolveChartTitleLines(
         : ctx.measureText(token).width;
       const isSpace = /^[\t ]+$/.test(token);
       if (!isSpace && line.pieces.length > 0 && line.width + width > maxWidth) {
+        // The space at the break belongs to neither line.
+        while (/^[\t ]/.test(line.pieces[line.pieces.length - 1]?.text ?? '')) line.width -= line.pieces.pop()!.width;
         line = pushLine();
       }
       if (isSpace && line.pieces.length === 0) continue;
@@ -189,6 +191,11 @@ function lineBoxTitleBand(
 }
 
 
+function chartTitlePtToPx(chart: ChartModel, fontPx: number): number {
+  return fontPx / Math.max(1, (chartTitleSizeHpt(chart, 'title') ?? 1_400) / 100);
+}
+
+
 function drawChartTitle(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
@@ -203,7 +210,7 @@ function drawChartTitle(
     rawLinkedChartStyleRole(chart, 'title'),
     true,
   );
-  const titlePtToPx = fontSize / Math.max(1, (chartTitleSizeHpt(chart, 'title') ?? 1_400) / 100);
+  const titlePtToPx = chartTitlePtToPx(chart, fontSize);
   const plain = !chart.titleRichRuns?.length;
   ctx.save();
   const boxWidth = Math.min(w, Math.max(...lines.map(line => line.width), 0));
@@ -242,7 +249,9 @@ function drawChartTitle(
 
 /** Draw the title at its authored manual-layout position. Office ignores w/h
  * for title descendants and fits the box to text (MS-OI29500 §2.1.1573), while
- * x/y still use the shared factor/edge rules. */
+ * x/y still use the shared factor/edge rules. They name the corner of the frame
+ * around the text ({@link titleFrameRect}): PDFs of Excel (6 pt, 14 pt text),
+ * Word and PowerPoint (14 pt). */
 export function drawChartTitleForLayout(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
@@ -256,19 +265,21 @@ export function drawChartTitleForLayout(
   const ml = chart.titleManualLayout;
   if (ml) {
     const autoWidth = Math.min(w, Math.max(...lines.map(line => line.width), 0));
-    const automatic = {
+    const automatic = titleFrameRect({
       x: x + (w - autoWidth) / 2,
       y: defaultY,
       w: autoWidth,
       h: lines.reduce((sum, line) => sum + line.height, 0),
-    };
+    }, 0, chartTitlePtToPx(chart, fontSize));
     const resolved = resolveManualLayoutRect(
       { ...ml, w: undefined, h: undefined },
       { x, y, w, h },
       automatic,
     );
     if (resolved) {
-      drawChartTitle(ctx, chart, resolved.x, resolved.y, resolved.w, fontSize, lines);
+      const inset = (automatic.w - autoWidth) / 2;
+      const top = defaultY - automatic.y;
+      drawChartTitle(ctx, chart, resolved.x + inset, resolved.y + top, autoWidth, fontSize, lines);
       return;
     }
   }
