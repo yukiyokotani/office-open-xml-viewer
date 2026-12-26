@@ -153,6 +153,18 @@ const CASES: ReadonlyArray<readonly [string, Mode, 'small' | 'a4', readonly stri
     'T1100@margin,margin,1,1 40 | 10@10:12',
     '= continuous 2',
   ]],
+  ['a positioned table that comes back to the page that gave up its note', 15, 'small', [
+    'T1450@text,margin,1850,51 8@7:242 ; 1 | 3 ; 2@2:1',
+    '= nextPage 2',
+  ]],
+  ['a positioned table whose notes take its own room', 15, 'small', [
+    'T1450@text,margin,500,1551 15@12:9@14:138 ; 11 | 11 / 1 | 11@11:1 ; 12',
+    '= nextPage 2',
+  ]],
+  ['a positioned table whose later row takes the room of the notes before', 15, 'small', [
+    'T1450@text,margin,500,1551 15@12:22+22@14:138 keepLines ; 11 b360 a200 keepLines | 11@6:129 b240 a100 / 1@1:87+87 pageBreakBefore | 11@7:128 ; 12@1:146 b120 a300',
+    '= nextPage 2',
+  ]],
 ];
 
 /** Their table is wider than its column and lies over the neighbouring one,

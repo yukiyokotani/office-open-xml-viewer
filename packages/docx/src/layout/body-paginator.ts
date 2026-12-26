@@ -6319,7 +6319,10 @@ function* paginateBodyPassSteps(
           const held = candidates.at(-1)!;
           return { acquired: held, notes: deferredFootnotes(footnoteIdsInRetainedSlice(held.layout)) };
         };
-        const keptLine = !acquired.requiresFreshFlowRegion
+        // Mode 14 does not divide the note of a positioned table.
+        const notesStayWhole = acquired.placement?.coordinateSpace === 'logical-body'
+          && acquired.placement.sectionFlowOwnership === 'host-flow' && !compat.rowStaysAboveFootnoteStart;
+        const keptLine = !acquired.requiresFreshFlowRegion && !notesStayWhole
           && (notes.continuations.length > 0 || !admittedEndFits(flowChargePt(acquired), notes.reservePt))
           ? footnotedLineKept(offered) : null;
         if (keptLine) ({ acquired, notes } = keptLine);

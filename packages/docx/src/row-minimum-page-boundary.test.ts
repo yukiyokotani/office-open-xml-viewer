@@ -486,12 +486,13 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(kept(180, mode, rows, [8], { borders: ruled })[0]).toEqual([mode === 15 ? 10 : 9, 0]);
       });
 
-      it.each([14, 15])('keeps the lines of a positioned table like those of another table (mode %d)', (mode) => {
+      it.each([14, 15])('keeps the lines of a positioned table like those of another table in mode 15 only (mode %d)', (mode) => {
         // Its rows add no flow advance, but the start of the note is laid out below them.
+        // Mode 14 does not divide its note (WORD_FOOTNOTED_LINE_KEPT).
         const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
           horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
         const rows: Parameters<typeof kept>[2] = [[1, [1]], [1, []], [1, []], [1, []]];
-        expect(kept(50, mode, rows, [8], { tblpPr: at })).toEqual([[1, 3], [3, 5]]);
+        expect(kept(50, mode, rows, [8], { tblpPr: at })).toEqual(mode === 15 ? [[1, 3], [3, 5]] : [[0, 0], [4, 8]]);
         expect(kept(50, mode, rows, [8])).toEqual([[1, 3], [3, 5]]);
       });
 
