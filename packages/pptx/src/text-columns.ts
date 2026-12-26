@@ -72,7 +72,8 @@ export function distributeTextColumns(
         foot = Math.max(foot, bottom);
       }
     }
-    if (foot <= limit) return { starts, height: grown ? limit - overrun : capacity };
+    // Not `<=`: a height that is not a number must not repeat for ever.
+    if (!(foot > limit)) return { starts, height: grown ? limit - overrun : capacity };
     limit = Math.min(next, foot);
     grown = true;
   }

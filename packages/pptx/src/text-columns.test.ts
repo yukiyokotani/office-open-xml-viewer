@@ -62,6 +62,11 @@ describe('distributeTextColumns', () => {
     expect(fill(mixed, 110)).toEqual([5, 4]);
   });
 
+  it('ends for heights that are not numbers', () => {
+    expect(distributeTextColumns(lines(3, NaN), 2, 100, 0).starts).toEqual([0]);
+    expect(distributeTextColumns(lines(3), 2, NaN, 0).starts).toEqual([0]);
+  });
+
   it('keeps one line in a column that is lower than it', () => {
     expect(fill(lines(2), 0)).toEqual([1, 1]);
     expect(fill(lines(3), 0)).toEqual([2, 1]);
