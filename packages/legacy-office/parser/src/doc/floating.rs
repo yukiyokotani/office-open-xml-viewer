@@ -454,7 +454,7 @@ impl<'a> Store<'a> {
                 return Ok(None);
             }
             if facts.pseudo_inline {
-                let align = pseudo_inline_alignment(anchor, &placement)?;
+                let align = pseudo_inline_alignment(anchor, &placement, facts.rotation)?;
                 let mut drawing = self.finish(
                     anchor,
                     &placement,
@@ -484,7 +484,10 @@ impl<'a> Store<'a> {
         // picture of a document so; one away from its character floats.
         let in_line = picture
             .pseudo_inline
-            .then(|| pseudo_inline_alignment(anchor, &placement).ok())
+            .then(|| {
+                let rotation = picture.rotation as f64 / 60_000.0;
+                pseudo_inline_alignment(anchor, &placement, rotation).ok()
+            })
             .flatten();
         let inline = in_line.is_some();
         let align = in_line.unwrap_or_else(|| direct_alignment(anchor, &placement));
@@ -797,7 +800,7 @@ impl ContourOptions<'_> {
 /// the interval boundaries (see `group`). A turned top-level shape or
 /// picture, whose anchor is the MS-DOC SPA rectangle, and a turned shape with
 /// a flip have no Word control and follow the same rule.
-fn oriented(frame: [f64; 4], stored: f64, flip: [bool; 2]) -> ([f64; 4], f64) {
+pub(super) fn oriented(frame: [f64; 4], stored: f64, flip: [bool; 2]) -> ([f64; 4], f64) {
     let turn = stored.rem_euclid(360.0);
     let [x, y, width, height] = frame;
     let frame = if (45.0..135.0).contains(&turn) || (225.0..315.0).contains(&turn) {
@@ -818,6 +821,19 @@ fn oriented(frame: [f64; 4], stored: f64, flip: [bool; 2]) -> ([f64; 4], f64) {
         turn
     };
     (frame, rotation)
+}
+
+/// How far the bounds of a turned drawing reach beyond its anchor rectangle
+/// of `size` on each side of both axes; negative where they stay inside.
+fn turned_margins(size: [f64; 2], rotation: f64) -> [f64; 2] {
+    let (frame, _) = oriented([0.0, 0.0, size[0], size[1]], rotation, [false; 2]);
+    let (sin, cos) = rotation.to_radians().sin_cos();
+    let [width, height] = [frame[2], frame[3]];
+    let bounds = [
+        width * cos.abs() + height * sin.abs(),
+        width * sin.abs() + height * cos.abs(),
+    ];
+    [0, 1].map(|axis| (bounds[axis] - size[axis]) / 2.0)
 }
 
 /// Content the DOCX shape model turns with its shape although no Word
@@ -1039,16 +1055,24 @@ impl Placement {
 /// (posrelh/posrelv 3, character and line, with a zero SPA offset). Word's
 /// own DOCX of the corpus documents writes each pseudo-inline shape as an
 /// ordinary `wp:inline` WPS shape of the SPA size in the field's place, and
-/// Word's PDFs draw pseudo-inline groups at that place too. Any offset,
-/// alignment or wrapping other than none has no such evidence.
-fn pseudo_inline_alignment(anchor: &Anchor, placement: &Placement) -> Result<Alignment, String> {
-    let [left, top, _, _] = anchor.rect;
+/// Word's PDFs draw pseudo-inline groups at that place too. LibreOffice
+/// puts the bounds of a turned picture at the origin, which offsets its
+/// anchor rectangle; Word keeps such a picture in its line. Any other offset,
+/// an alignment or wrapping other than none has no such evidence.
+fn pseudo_inline_alignment(
+    anchor: &Anchor,
+    placement: &Placement,
+    rotation: f64,
+) -> Result<Alignment, String> {
+    let [left, top, right, bottom] = anchor.rect.map(f64::from);
+    let margins = turned_margins([right - left, bottom - top], rotation);
+    // The offsets are whole twips.
+    let bounds_at_origin = (left - margins[0]).abs() < 1.0 && (top - margins[1]).abs() < 1.0;
     if placement.relative_horizontal != Some(3)
         || placement.relative_vertical != Some(3)
         || placement.horizontal != 0
         || placement.vertical != 0
-        || left != 0
-        || top != 0
+        || (left != 0.0 || top != 0.0) && !bounds_at_origin
         || anchor.wrapping != 3
     {
         return Err(unsupported(
@@ -2576,9 +2600,9 @@ mod tests {
     #[test]
     fn a_pseudo_inline_picture_takes_part_in_line_flow() {
         // An anchor rectangle of 20 x 15 pt at the origin or 5 pt below it.
-        let read = |top: i32, options: &[(u16, u32)]| {
+        let read = |[left, top]: [i32; 2], options: &[(u16, u32)]| {
             let (word, mut table) = drawing_with_options(0xa00, 0, options);
-            for (index, value) in [0, top, 400, top + 300].into_iter().enumerate() {
+            for (index, value) in [left, top, left + 400, top + 300].into_iter().enumerate() {
                 table[12 + index * 4..][..4].copy_from_slice(&value.to_le_bytes());
             }
             let flags = (2u16 << 1) | (2 << 3) | (3 << 5);
@@ -2594,22 +2618,35 @@ mod tests {
             (drawing.inline, image)
         };
         let at_character = [(0x390, 3), (0x392, 3), (0x53f, 0x10001)];
-        let (inline, image) = read(0, &at_character);
+        let (inline, image) = read([0, 0], &at_character);
         assert!(inline && !image.anchor && image.anchor_acquisition.is_none());
         assert_eq!((image.width_pt, image.height_pt), (20.0, 15.0));
         // A turned one has its unrotated extent, as a DOCX inline has.
         let turned = [&[(4, 90 << 16)], &at_character[..]].concat();
-        let (inline, image) = read(0, &turned);
+        let (inline, image) = read([0, 0], &turned);
         assert!(inline);
         assert_eq!(
             (image.width_pt, image.height_pt, image.rotation),
             (15.0, 20.0, 90.0)
         );
         assert!(image.inline_object_origin.is_some());
+        // The line of any other angle holds the turned bounds.
+        let tilted = [&[(4, 30 << 16)], &at_character[..]].concat();
+        let (inline, image) = read([0, 0], &tilted);
+        assert!(inline);
+        assert_eq!((image.width_pt, image.height_pt), (20.0, 15.0));
+        let [left, top, right, bottom] = image.inline_effect_extent.unwrap();
+        assert!((20.0 + left + right - 24.82).abs() < 0.01);
+        assert!((15.0 + top + bottom - 22.99).abs() < 0.01);
+        // LibreOffice puts those bounds at the character, not the rectangle.
+        let (inline, offset) = read([48, 80], &tilted);
+        assert!(inline);
+        assert_eq!(offset.inline_effect_extent, image.inline_effect_extent);
+        assert!(!read([48, 90], &tilted).0);
         // Without the property, or away from its character, it floats.
-        let (inline, image) = read(0, &at_character[..2]);
+        let (inline, image) = read([0, 0], &at_character[..2]);
         assert!(!inline && image.anchor);
-        let (inline, image) = read(100, &at_character);
+        let (inline, image) = read([0, 100], &at_character);
         assert!(!inline && image.anchor);
         assert_eq!(image.anchor_y_pt, 5.0);
     }

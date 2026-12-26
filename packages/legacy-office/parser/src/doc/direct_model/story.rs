@@ -499,8 +499,11 @@ pub(super) fn project(
                                 &mut paragraph.runs,
                                 DocRun::Image(Box::new(ImageRun {
                                     inline_object_font_facts: None,
-                                    inline_position: None,
-                                    inline_object_origin: None,
+                                    inline_position: facts.position,
+                                    // The line box of a DrawingML inline
+                                    // is the turned one too.
+                                    inline_object_origin: (image.rotation % 180.0 != 0.0)
+                                        .then_some(docx_model::InlineObjectOrigin::DrawingMl),
                                     inline_effect_extent: None,
                                     image_path: image.resource_key,
                                     mime_type,
@@ -627,6 +630,21 @@ pub(super) fn project(
                     budget.charge(host_payload)?;
                     if !drawing_inline {
                         budget.push(&mut paragraph.runs, DocRun::AnchorHost(host))?;
+                    } else {
+                        let position = formatting.direct_position_pt(
+                            style,
+                            table_style,
+                            fc,
+                            piece.prm,
+                            &story.prcs,
+                        )?;
+                        for run in &mut runs {
+                            match run {
+                                DocRun::Image(image) => image.inline_position = position,
+                                DocRun::Shape(shape) => shape.inline_position = position,
+                                _ => {}
+                            }
+                        }
                     }
                     // Group members follow one host, as DOCX wpg members do.
                     for run in runs {

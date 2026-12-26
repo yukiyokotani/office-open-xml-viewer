@@ -37,7 +37,7 @@
 //! unit tests only ([`take_best_effort`]); there is no runtime report.
 
 const UNSUPPORTED: &str = "UNSUPPORTED:";
-const RESOURCE_LIMIT: &str = "LEGACY_RESOURCE_LIMIT:";
+pub(crate) const RESOURCE_LIMIT: &str = "LEGACY_RESOURCE_LIMIT:";
 const ENCRYPTION: &str = "LEGACY_UNSUPPORTED_ENCRYPTION:";
 /// Typed quota of the shared OOXML resource accounting.
 const MEASURED_RESOURCE_LIMIT: &str = "OOXML_RESOURCE_LIMIT:";
