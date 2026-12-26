@@ -6,7 +6,7 @@ import {
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import {
   type CjkLang, type FontGenericClass, normalizeLocalFontMetricFamily, farEastClassFromCharset,
-  declaredRangesHold, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork,
+  faceDrawsAny, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork,
   type CanvasFontBoxProbeContext, type OwningFamily, cjkFallbackChain, cjkLangFromCharset,
   cssGenericFamily, genericClassFromFontData, isArabicCharset, symbolTextToUnicodeSegments,
   type SymbolTextSegment, substituteEntryCoversText,
@@ -285,7 +285,7 @@ const PRINTABLE_ASCII_RE = /^[ -~]+$/u;
  *  asked one stay with their render, as does a generic's box. */
 const lineFacesByRealm = new WeakMap<object, RenderLineFaces>();
 
-export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), farEast: new Map(), authored: new Map(), size: 0 });
+export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), farEast: new Map(), farEastControls: new Map(), authored: new Map(), size: 0 });
 
 function renderLineFaces(rc: RenderContext): RenderLineFaces {
   return rc.lineFaces ??= createLineFaces();
@@ -391,8 +391,7 @@ function owningFace(
 function drawsFarEast(ctx: CanvasFontBoxProbeContext, owner: OwningFamily, faces: RenderLineFaces): boolean {
   let draws = faces.farEast.get(owner.font);
   if (draws === undefined) {
-    draws = declaredRangesHold(ctx, owner.family, owner.font, '\u4e00\uac00')
-      ?? !!fontFamilyOwningEach(ctx, owner.font, '\u4e00\uac00', true);
+    draws = faceDrawsAny(ctx, owner.family, owner.font, '\u4e00\uac00', faces.farEastControls);
     faces.farEast.set(owner.font, draws);
   }
   return draws;

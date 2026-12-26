@@ -259,6 +259,30 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(asked()).toEqual({ farEast: true, probed: true });
   });
 
+  it('asks an installed face for East Asian letters once in the process, with one measurement', () => {
+    const render = (family: string, faces: FakeFace[] = [], realmFaces = {}) => {
+      const ctx = realm('Latin Face', '__served', true, [0.8, 0.2], faces);
+      const measure = ctx.measureText.bind(ctx);
+      let asked = 0;
+      ctx.measureText = (text: string) => { asked += /[\u4e00\uac00]/u.test(text) ? 1 : 0; return measure(text); };
+      const rc = renderContext({
+        officeInstalledFamilies: [family.toLowerCase()], naturalLines: true, realmFaces: () => realmFaces,
+      });
+      const box = metricOf(ctx, paragraph('Ab', family), rc, 'A')!;
+      return { farEast: box.excel!.ascent > box.glyph!.ascent, asked };
+    };
+    const one = {};
+    // Both route sentinels alone, once per state of the realm's faces, then the face.
+    expect(render('Library Face', [], one)).toEqual({ farEast: true, asked: 3 });
+    expect(render('Second Library Face', [], one)).toEqual({ farEast: true, asked: 1 });
+    // Another presentation, whose own state of the faces is a new one.
+    expect(render('Library Face')).toEqual({ farEast: true, asked: 0 });
+    // A registered face may be another one in each presentation.
+    const embedded = [{ family: 'Library Face', style: 'normal', weight: '400', unicodeRange: 'U+0-10FFFF' }];
+    expect(render('Library Face', embedded)).toEqual({ farEast: true, asked: 3 });
+    expect(render('Library Face', embedded)).toEqual({ farEast: true, asked: 3 });
+  });
+
   it('compares the names of a painting face once per render in bodies of natural lines', async () => {
     const compared = async (bodies: number, natural: boolean, charset?: string) => {
       const { fontFamilyKey } = await import('@silurus/ooxml-core/internal/font-sources');
