@@ -984,6 +984,7 @@ pub(super) fn parse_data_label_rich_body(
                 font_face: None,
                 language: None,
                 baseline: None,
+                letter_spacing: None,
                 paragraph_align: None,
             });
             scalar_count += 1;
@@ -1007,6 +1008,7 @@ pub(super) fn parse_data_label_rich_body(
                     font_face: None,
                     language: None,
                     baseline: None,
+                    letter_spacing: None,
                     paragraph_align: paragraph_align.clone(),
                 });
                 scalar_count += 1;
