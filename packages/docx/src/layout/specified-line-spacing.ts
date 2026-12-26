@@ -69,7 +69,7 @@ export function specifiedTextLineMetrics(
   nonHorizontalContainerFlow = false,
 ): Readonly<{ advancePt: number; baselineOffsetPt: number }> | null {
   const spacing = context.lineSpacing;
-  if (!compat.specifiedTextLineBoxMode || vertical || context.hasRuby
+  if (!compat.specifiedTextLineBoxMode || vertical || line.hasRuby === true
     || spacing?.explicit !== true || spacing.value <= 0
     || (spacing.rule !== 'atLeast'
       && !(nonHorizontalContainerFlow && spacing.rule === 'exact' && spacing.value >= 12 && spacing.value <= 30)

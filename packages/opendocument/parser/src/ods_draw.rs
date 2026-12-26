@@ -700,6 +700,7 @@ fn read_drawing(
             let mirrored = |axis: &str| geometry.attribute((NS_DRAW, axis)) == Some("true");
             shape.flip_h = mirrored("mirror-horizontal");
             shape.flip_v = mirrored("mirror-vertical");
+            shape.rot = crate::odf_props::turned_angle(shape.rot, shape.flip_h, shape.flip_v);
         }
     }
     if matches!(name, "polygon" | "polyline") {
@@ -988,6 +989,7 @@ fn polygon_geometry(
             h: vh.max(1.0),
             fill: None,
             stroke: true,
+            even_odd: true,
             commands,
         }],
     }))
@@ -1053,6 +1055,7 @@ fn ellipse_part(node: roxmltree::Node<'_, '_>) -> Option<xlsx_model::PathInfo> {
         h,
         fill: (kind == "arc").then(|| "none".to_string()),
         stroke: true,
+        even_odd: true,
         commands,
     })
 }
@@ -1144,6 +1147,7 @@ fn caption_line(
         h: height,
         fill: Some("none".to_string()),
         stroke: true,
+        even_odd: true,
         commands: points
             .iter()
             .enumerate()
@@ -1335,6 +1339,7 @@ fn shape_text(
             space_line: None,
             space_before: None,
             space_after: None,
+            bullet: None,
             runs,
         });
     }

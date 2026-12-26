@@ -130,7 +130,7 @@ fn parse_chart_with_images(
         rotation: 0.0,
         flip_h: false,
         flip_v: false,
-        chart,
+        chart: chart.into(),
     })
 }
 
@@ -590,6 +590,7 @@ mod tests {
             .expect("classic chart")
             .chart
             .classic_chart_style_roles
+            .as_ref()
             .expect("numeric roles")["title"]
                 .font_color
                 .clone()
@@ -657,7 +658,11 @@ mod tests {
         )
         .expect("chart should parse");
 
-        let boxes = element.chart.chart_text_boxes.expect("chart text boxes");
+        let boxes = element
+            .chart
+            .chart_text_boxes
+            .as_ref()
+            .expect("chart text boxes");
         assert_eq!(boxes[0].paragraphs[0].runs[0].text, "Shared title");
     }
 

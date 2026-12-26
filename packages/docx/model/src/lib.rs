@@ -4373,7 +4373,9 @@ pub struct ChartRun {
     pub inline_effect_extent: Option<[f64; 4]>,
     /// The shared chart model (barChart / lineChart / pie / …). Emitted 1:1 as
     /// the `chart` object the core `renderChart` consumes.
-    pub chart: ooxml_common::chart::ChartModel,
+    // Shared, so that copying a run does not compile a deep copy of the whole
+    // chart model into the WASM.
+    pub chart: std::sync::Arc<ooxml_common::chart::ChartModel>,
     /// Natural width from `<wp:extent cx>` (EMU → pt).
     pub width_pt: f64,
     /// Natural height from `<wp:extent cy>` (EMU → pt).
