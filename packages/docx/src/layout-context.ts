@@ -645,9 +645,10 @@ function resolveParagraphLayoutContextFor(
       settings.compat.cjkClosingMarkHangProfile,
       settings.kinsoku.enabled,
       paragraphOffAdmitted,
-      section.grid.kind === 'snapToChars',
+      // Off the grid, a header has no last cell for the mark to stand behind.
+      characterGridActive && section.grid.kind === 'snapToChars',
     ), (!isSectionLineGrid(section.grid.kind) && !characterGridActive)
-      || (section.grid.kind === 'snapToChars' && settings.compat.cjkClosingMarkHangProfile === 'mode15')
+      || (characterGridActive && section.grid.kind === 'snapToChars' && settings.compat.cjkClosingMarkHangProfile === 'mode15')
       || (paragraphOffAdmitted && paragraph.kinsoku === false)),
     ...(paragraph.topLinePunct === true && wordTopLinePunctuationInScope({
       story: story.story,
