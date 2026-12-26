@@ -2,6 +2,7 @@ import {
   FontDemandScalarCollector,
   VERTICAL_PRESENTATION_FORMS,
   chartPaintTexts,
+  listNumberScalars,
   paintsTextFreeImage,
 } from '@silurus/ooxml-core/internal/font-scalar-demand';
 import { symbolFontKey, type FontPreloadDemand, type TextBody } from '@silurus/ooxml-core';
@@ -112,7 +113,7 @@ export function collectSlideFontDemand(
       if (bullet?.type === 'char') {
         if (!add(bullet.char, bulletMarkerFamily(para))) return false;
       } else if (bullet?.type === 'autoNum') {
-        if (!add(AUTONUM_ALPHABET, bulletMarkerFamily(para))) return false;
+        if (!add(listNumberScalars(bullet.numType), bulletMarkerFamily(para))) return false;
       } else if (bullet?.type !== 'none' && bullet?.type !== 'inherit' && bullet?.type !== 'blip') return false;
       // An MCE preview of a failed equation (`mathFallbacks`, §M.1 Fallback)
       // paints its text as spelled in the generic sans-serif face.
@@ -180,14 +181,6 @@ const TEXT_VERTS: ReadonlySet<string> = new Set(['horz', 'vert', 'vert270', 'mon
  * forms: eaVert and mongolianVert (core ea-vert-run.ts) and stacked text
  * (renderStackedTextBody). */
 const VERTICAL_FORM_VERTS: ReadonlySet<string> = new Set(['eaVert', 'mongolianVert', 'wordArtVert', 'wordArtVertRtl']);
-
-/** Every scalar `formatAutoNum` can write for any scheme
- * and counter: Arabic digits and sign, Latin letters (alphabetic and roman
- * schemes), the scheme punctuation `.()`, and full-width digits (arabicDb*).
- * Printable ASCII is a small superset; kept static so the collector chunk
- * shares no module with the renderer. */
-export const AUTONUM_ALPHABET = `${String.fromCharCode(...Array.from({ length: 0x7f - 0x20 }, (_, i) => 0x20 + i))}${
-  String.fromCharCode(...Array.from({ length: 10 }, (_, i) => 0xff10 + i))}`;
 
 /** Whether every image an element (or the slide background) paints is free of
  * served-face text: any `imagePath` (picture, picture fill, picture bullet)

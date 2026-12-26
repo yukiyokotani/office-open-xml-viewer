@@ -28,9 +28,9 @@ import {
 import {
   FontDemandScalarCollector,
   VERTICAL_PRESENTATION_FORMS,
+  listNumberScalars,
   chartPaintTexts,
 } from '@silurus/ooxml-core/internal/font-scalar-demand';
-import { formatAutoNum } from '@silurus/ooxml-core/internal/drawingml-text';
 import { ScriptPreloadAccumulator, cjkPaintFaceNames } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import {
   chartFontFamilies,
@@ -436,13 +436,12 @@ export class XlsxFontDemand {
         if (eastAsian) this.prove(eastAsian, run.text);
       }
       // The list marker's own face (`a:buFont`); without one it takes the
-      // text's. A number's label is proved by its first one.
+      // text's.
       const { bullet } = paragraph;
       if (bullet?.type === 'char' || bullet?.type === 'autoNum') {
         const family = bullet.fontFamily?.trim() || undefined;
         if (family) this.addFamily(family);
-        this.addText(bullet.type === 'char' ? bullet.char
-          : `0123456789${formatAutoNum(bullet.startAt ?? 1, bullet.numType)}`, family);
+        this.addText(bullet.type === 'char' ? bullet.char : listNumberScalars(bullet.numType), family);
       }
     }
   }
