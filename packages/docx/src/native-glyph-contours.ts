@@ -34,7 +34,9 @@ export function acquireCanvasGlyphContours(
     if (!(width > 0 && height > 0 && request.maximumScale > 0)) return [];
     const scale = Math.min(32 * request.maximumScale, 2046 / Math.max(width, height));
     if (!Number.isFinite(scale) || scale <= 0) throw new RangeError('Invalid glyph contour scale');
-    const canvas = createCanvas(width * scale + 2, height * scale + 2);
+    // Whole pixels: a backend may report a fractional width as it was given,
+    // and the rows of the pixel data would no longer line up.
+    const canvas = createCanvas(Math.ceil(width * scale) + 2, Math.ceil(height * scale) + 2);
     if (!canvas) return undefined;
     try {
       const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
