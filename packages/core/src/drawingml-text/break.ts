@@ -53,6 +53,12 @@ export interface DrawingMlBreakOptions<T> {
   firstLineIndent?: number;
   /** Resolve font and other run properties in the format adapter. */
   measureText(text: string, style: T): number;
+  /**
+   * Whether two neighbouring clusters of one input run take one position of
+   * the line together. They become one atom: no rule breaks a line inside it.
+   * `left` is the atom so far, so a host that joins pairs refuses a third.
+   */
+  joinClusters?(left: string, right: string): boolean;
   /** Adjacent authored runs may shape together only when all paint metadata agrees. */
   sameStyle?(left: T, right: T): boolean;
   /** Advance after a text segment, before the next one or an object (for `rPr@spc`). */
@@ -100,7 +106,8 @@ interface TextAtom<T> {
   run: number;
   /**
    * Set when the cluster spans same-style input runs: each run's UTF-16
-   * length within `text`, in order. Absent when one run supplies it all.
+   * length within `text`, in order. Also set, with one entry, on clusters
+   * that `joinClusters` joined. Absent on any other cluster of one run.
    */
   pieces?: { run: number; length: number }[];
   /** The cluster continues from the previous atom across a style seam:
@@ -228,7 +235,13 @@ export function breakDrawingMlText<T>(
       }
       while (next < pending.length && runStart[next] < to) startRun(false);
       if (pieces.length === 1) {
-        pushCluster(pieces[0].text, pending[pieces[0].index].style, pending[pieces[0].index].run);
+        const { text, index } = pieces[0];
+        const { run, style } = pending[index];
+        const left = options.joinClusters && regions.at(-1)!.at(-1);
+        if (left?.type === 'text' && left.run === run && options.joinClusters!(left.text, text)) {
+          left.text += text;
+          left.pieces = [{ run, length: left.text.length }];
+        } else pushCluster(text, style, run);
         continue;
       }
       let previous: TextAtom<T> | null = null;
@@ -391,7 +404,7 @@ export function breakDrawingMlText<T>(
       const tab = atoms[index];
       const first = atoms[index + 1];
       if (tab?.type !== 'tab' || !options.tabStops?.some((stop) => !stop.implicit) || first?.type !== 'text'
-          || !/^[\p{Script_Extensions=Latin}\p{Number}]$/u.test(first.text)) return false;
+          || !/^(?:[\p{Script_Extensions=Latin}\p{Number}]|[0-9]{2})$/u.test(first.text)) return false;
       // Cache the unchanged suffix predicate; repeated tab-cell probes must
       // neither copy nor rescan the remaining paragraph on each wrapped line.
       // Line starts only advance, so no later query can reach an already

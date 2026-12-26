@@ -79,6 +79,16 @@ function evaluatorForDef(
   return createEvaluator({ w, h, adj }, c.adj, c.gd);
 }
 
+/**
+ * The sides the formulas and paths are drawn with. In a shape without width or
+ * height the guides divide by 0 and `at2` loses its quadrant, so a side of 0
+ * counts as one too short to be seen and the outline keeps its limit, a line.
+ */
+function drawnSides(w: number, h: number): [number, number] {
+  const least = (Math.max(w, h) || 1) * 1e-9;
+  return [w || least, h || least];
+}
+
 export function hasPreset(geom: string): boolean {
   return hasOwnKey(PRESETS, geom.toLowerCase());
 }
@@ -128,6 +138,7 @@ export function buildPresetGeometryPath(
 ): boolean {
   const def = ownValue(PRESETS, geom.toLowerCase());
   if (!def) return false;
+  [w, h] = drawnSides(w, h);
   const evaluator = evaluatorForDef(def, w, h, adj);
   for (const path of def.paths) {
     applyPresetPath(ctx, path, evaluator, x, y, w, h);
@@ -154,6 +165,7 @@ export function buildPresetGeometryFillPath(
 ): boolean {
   const def = ownValue(PRESETS, geom.toLowerCase());
   if (!def) return false;
+  [w, h] = drawnSides(w, h);
   const evaluator = evaluatorForDef(def, w, h, adj);
   for (const path of def.paths) {
     if (path.fill === 'none') continue;
@@ -274,6 +286,7 @@ export function getPresetGeometryBounds(
     },
     closePath() {},
   };
+  [w, h] = drawnSides(w, h);
   const evaluator = evaluatorForDef(selected.def, w, h, selected.adj);
   for (const path of selected.def.paths) {
     applyPresetPath(boundsCtx, path, evaluator, x, y, w, h);
@@ -292,6 +305,7 @@ export function resolvePresetGeometryPaths(
   const selected = effectivePreset(geom.toLowerCase(), w, h, adj);
   if (!selected) return null;
   charge(selected.def.adj.length + selected.def.gd.length);
+  [w, h] = drawnSides(w, h);
   const evaluator = evaluatorForDef(selected.def, w, h, selected.adj);
   return Object.freeze(selected.def.paths.map((source) => {
     const path = createGeometryPath(charge);
