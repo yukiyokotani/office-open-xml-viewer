@@ -136,6 +136,12 @@ export interface DocxCompatProfile {
    * table that does not fit a page and excepts no nested table).
    * @compatRule word-nested-table-header-rows-once */
   readonly nestedTableHeaderRows: 'once' | 'repeat';
+  /** A page- or margin-anchored floating table that does not fit between its
+   * place and the bottom margin is cut there under the producer setting
+   * `__plainTableRowPagination`, as a text-anchored one is; without it the
+   * table goes to the next page (`word-page-anchored-table-text-area-move`).
+   * @compatRule libreoffice-breaking-frame */
+  readonly pageAnchoredTableCut: boolean;
   /** Whether the text of a rotated table cell can make its row taller and
    * its AutoFit column wider. In Word it cannot (compatibility modes 14 and
    * 15 measured); mode 11, which the DOC reader uses, is unmeasured, and the
@@ -296,9 +302,11 @@ export interface DocxCompatProfile {
    * (`text-area`, compatibility mode 15), only beside the tables it meets
    * (`beside`, modes 12 and 14), or as two tables of any other story do
    * (`page`, the unmeasured modes and `withoutFloatMoves`).
+   * Under the producer setting `__plainTableRowPagination` it goes below every
+   * frame it meets (`below`, `libreoffice-breaking-frame`).
    * @compatRule word-never-table-page-displacement
    */
-  readonly neverTableSearch: 'text-area' | 'beside' | 'page';
+  readonly neverTableSearch: 'text-area' | 'beside' | 'page' | 'below';
   /**
    * Lines that a later text-anchored floating table covers move clear of it.
    * Every mode; off only in `withoutFloatMoves`.
@@ -586,6 +594,7 @@ export function buildDocxCompatProfile(
     overBandCellUnit: settings?.__plainTableRowPagination === true ? 'clip'
       : mode15 ? 'unclipped' : 'clip',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
+    pageAnchoredTableCut: settings?.__plainTableRowPagination === true,
     rotatedTextSizesTable: settings?.__plainTableRowPagination === true || mode === 11,
     rowMinimumInsideCellMargins: settings?.__plainTableRowPagination !== true,
     wordFootnotePageEnds: settings?.__plainTableRowPagination !== true,
@@ -612,7 +621,7 @@ export function buildDocxCompatProfile(
     inlinePictureAutoLeading: mode15,
     gridEdgeBesideFloatKeepsRelief: mode15,
     hostFloatBottomMarginDeferral: mode15,
-    neverTableSearch: mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
+    neverTableSearch: settings?.__plainTableRowPagination === true ? 'below' : mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
     spaceBeforeFollowsFloatPush: mode14 || mode15,
     gridLineWrapBandExcludesTrailingLeading: mode15,
