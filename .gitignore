@@ -80,6 +80,8 @@ packages/docx/src/*.privateDemo.stories.ts
 *.vsix
 # npm lockfile (using pnpm)
 package-lock.json
+# The locked webpack of the packed-package test (scripts/packed-bundler-consumers.mjs).
+!tests/bundlers/package-lock.json
 # Per-session scratch notes (keep local, do not commit)
 **/SESSION_LOG_*.md
 **/PLAN_*.md

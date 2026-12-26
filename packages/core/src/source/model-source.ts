@@ -478,7 +478,7 @@ export async function openModelSourceModule<TArchive>(
 ): Promise<OpenedModelSourceModule<TArchive>> {
   const sourceModule = validateModelSourceModuleDescriptor(descriptor);
   throwIfAborted(signal, ABORT_MESSAGE);
-  const namespace: unknown = await import(/* @vite-ignore */ sourceModule.moduleUrl);
+  const namespace: unknown = await import(/* webpackIgnore: true */ /* @vite-ignore */ sourceModule.moduleUrl);
   const open = typeof namespace === 'object' && namespace !== null
     ? (namespace as Partial<ModelSourceModule>).openModelSource
     : undefined;

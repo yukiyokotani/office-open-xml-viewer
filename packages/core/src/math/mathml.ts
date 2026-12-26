@@ -15,9 +15,10 @@ type MathLook = Readonly<{ __size?: number; __color?: string }>;
 // parity gate is lifted; they are consumed only at the MathML resource boundary.
 /** `__break`: a manual line break before the run (`m:brk`); its value is the
  *  1-based operator of the first line to align with, 0 for the line's start.
- *  `__indent`: the indent of that line in em, instead. */
+ *  `__indent`: the indent of that line in em, instead. `__spacing`: the space
+ *  after every character in em of the run (`a:rPr@spc`). */
 type InternalMathRun = Extract<MathNode, { kind: 'run' }>
-  & Readonly<{ __script?: MathScriptVariant; __nor?: boolean; __break?: number; __indent?: number }> & MathLook;
+  & Readonly<{ __script?: MathScriptVariant; __nor?: boolean; __break?: number; __indent?: number; __spacing?: number }> & MathLook;
 type InternalFraction = Extract<MathNode, { kind: 'fraction' }>
   & Readonly<{ __skewed?: boolean; __level?: number }>;
 type InternalBox = Extract<MathNode, { kind: 'box' }> & Readonly<{ __operator?: boolean }>;
@@ -93,22 +94,24 @@ function runToMathML(node: InternalMathRun): string {
   // MathML collapses spaces; Word keeps every space in m:t whatever xml:space
   // says ([MS-OI29500] §22.1.2.116).
   if (node.__nor) return `<mtext${mv ? '' : ' mathvariant="italic"'}${mvAttr}>${esc(text.replaceAll(' ', '\u00A0'))}</mtext>`;
+  const space = node.__spacing ? `<mspace width="${node.__spacing}em"${look}/>` : '';
   let out = '';
   let numBuf = '';
   const flushNum = () => {
     if (numBuf) {
-      out += `<mn${mvAttr}>${esc(numBuf)}</mn>`;
+      out += `<mn${mvAttr}>${esc(numBuf)}</mn>${space}`;
       numBuf = '';
     }
   };
   for (const ch of text) {
     if (ch === ' ') {
       flushNum();
-      out += `<mtext${look}>\u00A0</mtext>`;
+      out += `<mtext${look}>\u00A0</mtext>${space}`;
       continue;
     }
     if (ch >= '0' && ch <= '9') {
       numBuf += ch;
+      if (space) flushNum();
       continue;
     }
     flushNum();
@@ -121,10 +124,34 @@ function runToMathML(node: InternalMathRun): string {
     } else {
       out += `<mi${mvAttr}>${esc(ch)}</mi>`;
     }
+    out += space;
   }
   flushNum();
   return out;
 }
+
+// TeX's class of a fraction: a thin space separates it from a neighbour that is
+// no operator. Office gives it to every type of fraction, to n-ary objects,
+// functions, group characters and tall delimiters; radicals, bars, accents,
+// border boxes, arrays and delimiters around a line of characters get no space
+// (Windows PDFs of Word, PowerPoint and Excel).
+const INNER = ' data-mjx-texclass="INNER"';
+
+/** Whether delimiters around these nodes grow. */
+const isTall = (nodes: MathNode[]): boolean => nodes.some((node) => {
+  switch (node.kind) {
+    case 'fraction': case 'array': case 'nary': case 'limit': case 'groupChr': return true;
+    case 'group': return isTall(node.items);
+    case 'delimiter': return node.items.some(isTall);
+    case 'radical': return isTall(node.radicand);
+    case 'func': return isTall([...node.name, ...node.arg]);
+    case 'run': return false;
+    case 'sPre': case 'sup': case 'sub': case 'subSup':
+      return isTall([...node.base, ...(node.sub ?? []), ...(node.sup ?? [])]);
+    case 'bar': case 'accent':
+    case 'phant': case 'box': case 'borderBox': return isTall(node.base);
+  }
+});
 
 function seq(nodes: MathNode[]): string {
   return nodes.map(nodeToMathML).join('');
@@ -141,7 +168,12 @@ function nodeToMathML(node: MathNode): string {
       return runToMathML(node);
     case 'group': {
       const look = lookAttributes(node as MathLook);
-      return look ? `<mstyle${look}>${seq(node.items)}</mstyle>` : row(node.items);
+      // A linear fraction, as the parser writes it.
+      const [num, slash, den] = node.items;
+      const linear = node.items.length === 3 && num.kind === 'group' && den.kind === 'group'
+        && slash.kind === 'group' && slash.items[0]?.kind === 'run' && slash.items[0].text === '/';
+      const inner = linear ? `<mrow${INNER}>${seq(node.items)}</mrow>` : '';
+      return look ? `<mstyle${look}>${inner || seq(node.items)}</mstyle>` : inner || row(node.items);
     }
     case 'fraction': {
       const { __skewed, __level } = node as InternalFraction;
@@ -149,7 +181,7 @@ function nodeToMathML(node: MathNode): string {
       // stacks them as tightly as in a line of text (docx-024 in its PDF).
       const part = (nodes: MathNode[]): string =>
         __level === undefined ? row(nodes) : `<mstyle scriptlevel="${__level}">${seq(nodes)}</mstyle>`;
-      return `<mfrac${node.bar === false ? ' linethickness="0"' : ''}${__skewed ? ' bevelled="true"' : ''}>${part(node.num)}${part(node.den)}</mfrac>`;
+      return `<mfrac${INNER}${node.bar === false ? ' linethickness="0"' : ''}${__skewed ? ' bevelled="true"' : ''}>${part(node.num)}${part(node.den)}</mfrac>`;
     }
     case 'sup':
       return `<msup>${row(node.base)}${row(node.sup ?? [])}</msup>`;
@@ -173,7 +205,7 @@ function nodeToMathML(node: MathNode): string {
       const b = row(node.base);
       const tag = node.pos === 'top' ? 'mover' : 'munder';
       const accent = node.pos === 'top' ? ' accent="true"' : ' accentunder="true"';
-      return `<${tag}${GROUP_BRACES.has(node.char) ? '' : accent}>${b}<mo stretchy="true">${esc(node.char)}</mo></${tag}>`;
+      return `<mrow${INNER}><${tag}${GROUP_BRACES.has(node.char) ? '' : accent}>${b}<mo stretchy="true">${esc(node.char)}</mo></${tag}></mrow>`;
     }
     case 'bar': {
       // \overline and \underline: MathJax gives an accent bar the gap of a rule,
@@ -186,7 +218,7 @@ function nodeToMathML(node: MathNode): string {
       return accentToMathML(node);
     case 'func':
       // The name is an operator, so a thin space separates it from the argument.
-      return `<mrow><mrow data-mjx-texclass="OP">${seq(node.name)}</mrow><mo>&#x2061;</mo>${row(node.arg)}</mrow>`;
+      return `<mrow${INNER}><mrow data-mjx-texclass="OP">${seq(node.name)}</mrow><mo>&#x2061;</mo>${row(node.arg)}</mrow>`;
     case 'phant':
       return phantToMathML(node);
     case 'sPre':
@@ -272,9 +304,10 @@ function limitToMathML(node: Extract<MathNode, { kind: 'limit' }>): string {
   const base = mark ? `<mrow><mspace/>${seq(node.base)}</mrow>` : row(node.base);
   const lower = node.lower && node.lower.length ? row(node.lower) : null;
   const upper = node.upper && node.upper.length ? row(node.upper) : null;
-  if (lower && upper) return `<munderover>${base}${lower}${upper}</munderover>`;
-  if (lower) return `<munder>${base}${lower}</munder>`;
-  if (upper) return `<mover>${base}${upper}</mover>`;
+  const [open, close] = mark ? [`<mrow${INNER}>`, '</mrow>'] : ['', ''];
+  if (lower && upper) return `${open}<munderover>${base}${lower}${upper}</munderover>${close}`;
+  if (lower) return `${open}<munder>${base}${lower}</munder>${close}`;
+  if (upper) return `${open}<mover>${base}${upper}</mover>${close}`;
   return base;
 }
 
@@ -284,9 +317,10 @@ function arrayToMathML(node: InternalArray): string {
   const eq = node.align === 'eq';
   // An equation array aligns its rows at every odd `&`: cells alternate
   // right/left without a gap, and the empty <mi> opening a left cell gives a
-  // relation there its usual space.
+  // relation there its usual space. Without an `&` the rows are centered (Windows
+  // PDFs of Word, PowerPoint and Excel).
   const colalign = eq
-    ? Array.from({ length: cols }, (_, i) => (i % 2 === 0 ? 'right' : 'left')).join(' ')
+    ? cols === 1 ? 'center' : Array.from({ length: cols }, (_, i) => (i % 2 === 0 ? 'right' : 'left')).join(' ')
     : columns ?? node.align;
   // Office sets the baselines of small rows one line apart and keeps a gap
   // between tall ones; above the first row and below the last it adds nothing.
@@ -335,7 +369,7 @@ function naryToMathML(node: Extract<MathNode, { kind: 'nary' }>): string {
     else if (sup.length) operator = `<mover>${op}${row(sup)}</mover>`;
     else operator = op;
   }
-  return `<mrow>${operator}${seq(node.body)}</mrow>`;
+  return `<mrow${INNER}>${operator}${seq(node.body)}</mrow>`;
 }
 
 function delimiterToMathML(node: InternalDelimiter): string {
@@ -348,7 +382,9 @@ function delimiterToMathML(node: InternalDelimiter): string {
   const separator = node.__sep ?? ',';
   const inner = node.items.map((g) => row(g))
     .join(separator && `<mo separator="true" stretchy="${stretchy}">${esc(separator)}</mo>`);
-  return `<mrow>${fence(node.begChar)}${inner}${fence(node.endChar)}</mrow>`;
+  // MathJax makes a row between two fences INNER unless something precedes them.
+  const plain = node.items.some(isTall) && stretchy ? '' : '<mspace/>';
+  return `<mrow>${plain}${fence(node.begChar)}${inner}${fence(node.endChar)}</mrow>`;
 }
 
 /** The line break before a node. A line break run always is one; Office ignores

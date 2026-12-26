@@ -145,6 +145,8 @@ table('fractions (§18.8.30 built-in ids 12/13 & p.1786-1787 ? rule)', [
   // integer aligns with fractional neighbours (§18.8.30 `?` alignment). For
   // "# ?/?" that is one space + "?" + "/" + "?" = 4 blank columns after "4".
   [4, '# ?/?', '4    ', 'XL'],
+  // Zero is not blanked with its fraction.
+  [0, '# ?/?', '0    ', 'XL'],
 ]);
 
 // ── Sign sections (§18.8.31 "Number Format Codes") ──────────────────────────

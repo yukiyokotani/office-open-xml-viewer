@@ -16,7 +16,9 @@ import type { ChartThreeDRenderer } from '../three-d-contract.js';
 import { LEGEND_ROW_EXTRA_PX, bubblePointLegendMarker, classicPointLegendMarker } from './legend.js';
 import { chartHasDataTable } from './data-table.js';
 import { chartCategories } from '../category-spacing.js';
-import { bubbleSizeToDiameterScale, makeScatterSeriesLayer } from './scatter-paint.js';
+import {
+  bubbleSizeFollowsPlot, bubbleSizeToDiameterScale, largestBubblePx, makeScatterSeriesLayer,
+} from './scatter-paint.js';
 import { CLASSIC_THREE_D_FAMILIES, MAX_CANVAS_MARKER_GRADIENT_STOPS, MAX_CANVAS_MARKER_PAINT_COMPONENTS } from './paint-limits.js';
 import { chartColor, chartExSeriesFormatIndex, indexPointOverrides } from './palette.js';
 import { BUBBLE_3D_MATERIAL_COMPONENTS } from './markers.js';
@@ -85,8 +87,8 @@ export function classicMarkerPaintWorkCount(
         chart,
         chart.series.map((series, index) => makeScatterSeriesLayer(chart, series, index)),
         !scatterHasNumericX,
-        chartRect.w,
-        chartRect.h,
+        bubbleSizeFollowsPlot(chart) ? Math.min(chartRect.w, chartRect.h) / 4
+          : largestBubblePx(chart.bubbleScale, chartRect.w, chartRect.h, 0),
       )
     : 0;
   const bubbleScaleByGroup = new Map<NonNullable<ChartModel['plotGroups']>[number], number>();
@@ -99,7 +101,9 @@ export function classicMarkerPaintWorkCount(
       bubbleScale: group.bubbleScale ?? chart.bubbleScale,
       bubbleSizeRepresents: group.bubbleSizeRepresents ?? chart.bubbleSizeRepresents,
       showNegativeBubbles: group.showNegativeBubbles ?? chart.showNegativeBubbles,
-    }, layers, !scatterHasNumericX, chartRect.w, chartRect.h));
+    }, layers, !scatterHasNumericX, largestBubblePx(
+      group.bubbleScale ?? chart.bubbleScale, chartRect.w, chartRect.h, 0,
+    )));
   }
   let total = 0;
   const chargeComponents = (components: number, repetitions = 1): boolean => {

@@ -76,9 +76,10 @@ export function isSymbolFontFamily(fontFamily: string | null | undefined): boole
  * own metric tables (the `hhea` ascender and descender of the Windows and
  * Office files; OS/2 usWinAscent and usWinDescent are the same).
  *
- * This is a deliberate exception to the rule that no font is treated by name
- * and that a line is as high as the face that paints it. Office sets these
- * fonts on every machine, and bullets are written in them. Where the host has
+ * This is the only exception to the rule that no font is treated by name and
+ * that a line is as high as the face that paints it
+ * (docs/design-docs/core-beliefs.md). Office sets these fonts on every
+ * machine, and bullets are written in them. Where the host has
  * no such font its codes are converted by the tables of this module and
  * painted in a face the document never names, so there is no face to measure
  * whose height the document means. Apple's Symbol is Unicode-encoded and has

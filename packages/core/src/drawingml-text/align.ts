@@ -9,7 +9,8 @@ export function drawingMlLineX(
   regionWidth: number,
   naturalWidth: number,
   rtl = false,
-  /** PowerPoint preserves negative slack when text overflows a centred/right box. */
+  /** Whether a line wider than the region goes past its left edge. In PowerPoint
+   * a centred one does, a right-aligned one only in a body that does not wrap. */
   allowOverflow = false,
 ): number {
   const slack = allowOverflow ? regionWidth - naturalWidth : Math.max(0, regionWidth - naturalWidth);

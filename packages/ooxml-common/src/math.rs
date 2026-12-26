@@ -29,6 +29,11 @@ pub struct MathLook {
     /// Hex RGB as the host reader writes it. In a node, `currentColor` is the equation's colour.
     #[serde(rename = "__color", default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// §21.1.2.3.9 `a:rPr@spc`, the space after every character of a run. From a
+    /// host reader: points. In a node: em of the run. PowerPoint and Excel draw
+    /// it in equations; Word ignores `w:spacing` there.
+    #[serde(rename = "__spacing", default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f64>,
     /// From a host reader only: `m:nor` text takes bold and italic from it.
     #[serde(skip)]
     pub bold: bool,
@@ -568,6 +573,19 @@ impl Context<'_> {
             .filter(|size| *size > 0.0)
     }
 
+    /// The look of a run, with its letter spacing.
+    fn run_look(&self, node: Node) -> MathLook {
+        let spacing = self.looks.and_then(|looks| {
+            let own = (looks.read)(node);
+            let size = own.size.filter(|size| *size > 0.0).or(looks.size)?;
+            own.spacing.filter(|v| *v != 0.0).map(|v| v / size)
+        });
+        MathLook {
+            spacing,
+            ..self.look(node)
+        }
+    }
+
     fn look(&self, node: Node) -> MathLook {
         let Some(looks) = self
             .looks
@@ -626,7 +644,7 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                         nor,
                         line_break: mchild(child, "rPr")
                             .and_then(|pr| line_break(pr, context.settings)),
-                        look: context.look(child),
+                        look: context.run_look(child),
                     });
                 }
             }
@@ -642,7 +660,9 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 let den = nodes_in(child, "den", parts);
                 if kind.as_deref() == Some("lin") {
                     // §22.1.2.36: numerator, slash and denominator on one line.
-                    out.push(group(vec![group(num), symbol("/"), group(den)]));
+                    // The slash has a group of its own, which mathml.ts knows it by.
+                    let slash = group(vec![symbol("/")]);
+                    out.push(group(vec![group(num), slash, group(den)]));
                 } else {
                     out.push(MathNode::Fraction {
                         num,
@@ -884,17 +904,16 @@ fn is_object(n: Node) -> bool {
         )
 }
 
-/// What states the look of the first object of an equation: its `m:ctrlPr`;
-/// without one the run before it in the equation, or else the object itself.
-pub fn first_control<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
-    let object = equation.descendants().find(|n| is_object(*n))?;
-    let run_before = || {
-        object
-            .prev_siblings()
-            .skip(1)
-            .find(|n| crate::ns::is_m_ns(n.tag_name().namespace()) && n.tag_name().name() == "r")
-    };
-    Some(control(object).or_else(run_before).unwrap_or(object))
+/// What states the size of the objects in a Word equation: its first run or
+/// object in document order, tracked ones included; of an object the
+/// `m:ctrlPr`, or without one the object itself.
+pub fn first_part<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    let is_run =
+        |n: Node| crate::ns::is_m_ns(n.tag_name().namespace()) && n.tag_name().name() == "r";
+    let first = equation
+        .descendants()
+        .find(|n| is_run(*n) || is_object(*n))?;
+    Some(control(first).unwrap_or(first))
 }
 
 /// The look PowerPoint and Excel give the parts of an equation: every object has
@@ -1475,6 +1494,7 @@ mod tests {
         parse_styled_omath(doc.root_element(), MathSettings::default(), &|n| MathLook {
             size: n.attribute("size").and_then(|v| v.parse().ok()),
             color: n.attribute("color").map(str::to_string),
+            spacing: n.attribute("spacing").and_then(|v| v.parse().ok()),
             bold: n.attribute("bold").is_some(),
             italic: n.attribute("italic").is_some(),
         })
@@ -1582,6 +1602,19 @@ mod tests {
             colors(&paren("", &inner(&green("fPr"), &green("radPr")))),
             "green green green"
         );
+    }
+
+    #[test]
+    fn letter_spacing_of_a_run_is_in_its_em() {
+        let run = r#"<m:r size="20" spacing="3"><m:t>ab</m:t></m:r>"#;
+        let json = serde_json::to_string(&styled(run).nodes).unwrap();
+        assert!(
+            json.ends_with(r#""style":"italic","__spacing":0.15}]"#),
+            "{json}"
+        );
+        let none = run.replace(r#"spacing="3""#, r#"spacing="0""#);
+        let json = serde_json::to_string(&styled(&none).nodes).unwrap();
+        assert!(!json.contains("__"), "{json}");
     }
 
     #[test]

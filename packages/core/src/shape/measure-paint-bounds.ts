@@ -22,8 +22,8 @@ export function measurePaintBounds(
     left = Math.min(left, box.x); top = Math.min(top, box.y);
     right = Math.max(right, box.x + box.w); bottom = Math.max(bottom, box.y + box.h);
     // Canvas shadows use device-space offsets/blur, independent of the CTM.
-    // Retain applyOuterShadow's conservative 3× blur crop policy; this is a
-    // raster allocation bound, not an Office shadow-transfer equation.
+    // Three times shadowBlur (six deviations) is a conservative raster
+    // allocation bound, not an Office shadow-transfer equation.
     if (ctx.shadowColor !== 'rgba(0, 0, 0, 0)' && ctx.shadowColor !== 'transparent') {
       const blur = 3 * ctx.shadowBlur;
       left = Math.min(left, box.x + ctx.shadowOffsetX - blur);

@@ -252,6 +252,18 @@ describe('word-justification-punctuation-hang', () => {
     }
     expect(line('。', 'left', 'linesAndChars')).toBe(KANA.slice(0, 35));
     expect(line('。', 'thaiDistribute', 'snapToChars', 14)).toBe(KANA.slice(0, 35));
+    // A header is off the grid (WORD_HEADER_FOOTER_OFF_LINE_GRID): the alignment decides.
+    for (const [alignment, count] of [['left', 35], ['right', 35], ['center', 35], ['both', 37]] as const) {
+      const header = { ...withAlignment(overflowing('。'), alignment), defaultFontSize: 10 } as BodyElement;
+      const model = {
+        body: [], section: { ...section, ...grid('snapToChars') }, headers: { default: { body: [header] }, first: null, even: null },
+        footers: { default: null, first: null, even: null }, footnotes: [], endnotes: [], fontFamilyClasses: {}, settings: { compatibilityMode: 15 },
+      } as unknown as DocxDocumentModel;
+      const node = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 })
+        .pages[0]!.layers.header[0]!;
+      if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
+      expect(text(node.lines[0]!), alignment).toHaveLength(count);
+    }
     // Without kinsoku, of the paragraph or the document, the alignment decides.
     const off = withAlignment(overflowing('。'), 'thaiDistribute') as BodyElement & DocParagraph;
     for (const [extra, settings] of [[{ kinsoku: false }, {}], [{}, { kinsoku: false }]]) {

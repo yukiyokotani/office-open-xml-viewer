@@ -855,6 +855,31 @@ fn a_cell_percentage_keeps_its_basis_inside_a_paragraph_context() {
 }
 
 #[test]
+fn the_family_default_gives_a_cell_only_its_text_properties() {
+    // What LibreOffice shows for such a file; the wrap is in every file it writes.
+    let common = r##"<style:default-style style:family="table-cell"><style:table-cell-properties fo:wrap-option="wrap" fo:background-color="#ffff00" fo:border="0.05cm solid #ff0000" style:vertical-align="top"/><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-size="13pt"/></style:default-style><style:style style:name="W" style:family="table-cell" style:parent-style-name="Default"><style:table-cell-properties fo:wrap-option="wrap"/></style:style>"##;
+    let body = content(
+        "",
+        &table(
+            r#"<table:table-row><table:table-cell office:value-type="string"><text:p>a</text:p></table:table-cell><table:table-cell table:style-name="W" office:value-type="string"><text:p>b</text:p></table:table-cell></table:table-row>"#,
+        ),
+    );
+    let workbook = read_text(&body, Some(&styles(common))).unwrap();
+    let styles = workbook.styles.as_ref().unwrap();
+    let cells = &workbook.sheets[0].rows[0].cells;
+    let xf = |i: usize| &styles.cell_xfs[cells[i].style_index.unwrap_or(0) as usize];
+    assert!(!xf(0).wrap_text);
+    assert!(xf(1).wrap_text);
+    for i in 0..2 {
+        assert_eq!(xf(i).align_h, None);
+        assert_ne!(xf(i).align_v.as_deref(), Some("top"));
+        assert_eq!(styles.fonts[xf(i).font_id as usize].size, 13.0);
+        assert!(styles.borders[xf(i).border_id as usize].left.is_none());
+        assert!(styles.fills[xf(i).fill_id as usize].fg_color.is_none());
+    }
+}
+
+#[test]
 fn window_colour_off_inherits_the_parent_colour() {
     // §20.395: `false` selects fo:color, inherited from the parent here.
     let common = r##"<style:style style:name="Red" style:family="table-cell"><style:text-properties fo:color="#ff0000"/></style:style><style:style style:name="Child" style:family="table-cell" style:parent-style-name="Red"><style:text-properties style:use-window-font-color="false"/></style:style>"##;

@@ -12,6 +12,8 @@ export {
 } from './metrics.js';
 export type { DrawingMlInsets, DrawingMlTextRect, DrawingMlLineSpacing, DrawingMlLineBox } from './metrics.js';
 export { drawingMlEquationX, drawingMlFirstLine, drawingMlHangingSpace, drawingMlLineX, drawingMlLineShouldJustify } from './align.js';
+export { justifyLine } from './justify.js';
+export type { Justified, JustifyMode, JustifySeg } from './justify.js';
 export { paintDrawingMlLine } from './paint.js';
 export { resolveDrawingMlTabWidths } from './tab.js';
 export type { DrawingMlTabItem, DrawingMlTabStop } from './tab.js';

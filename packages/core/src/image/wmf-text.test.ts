@@ -796,12 +796,13 @@ describe('WMF text: undefined state and record bookkeeping', () => {
     expect(run.texts()[0].font).toBe('400 30px "Test Face", sans-serif');
   });
 
-  it.each([[[1, 2], 1], [[0x57, 0x4d, 0x46, 0x43], 0]] as const)(
-    'handles private comment %j (draws %i)',
-    (data, draws) => {
+  // The second is the start of an embedded EMF (MS-WMF 2.3.6.25).
+  it.each([[[1, 2]], [[0x57, 0x4d, 0x46, 0x43]]])(
+    'keeps drawing text after private comment %j',
+    (data) => {
       const comment = record(0x0626, [...u16(15), ...u16(data.length), ...data, ...(data.length & 1 ? [0] : [])]);
       const run = play(picture(font(), comment, extText(0, 50, ascii('A'))));
-      expect(run.texts()).toHaveLength(draws);
+      expect(run.texts()).toHaveLength(1);
     },
   );
 

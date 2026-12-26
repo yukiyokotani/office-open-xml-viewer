@@ -423,6 +423,10 @@ pub(crate) fn apply_matching_leading_break(
     if let Some(origin) = &mut paragraph.origin {
         origin.renumber(|run| Some(run + insertions.partition_point(|index| *index <= run)));
     }
+    // An end is behind its last run: a break before the next run is no part of it.
+    for part in paragraph.heading_parts.iter_mut().flatten() {
+        part.end += insertions.partition_point(|index| *index < part.end);
+    }
     // Boundary indices are normally in story order, but a binary partition
     // keeps this correct even if a caller supplies them in another order.
     for boundary in &mut paragraph.complex_field_boundaries {

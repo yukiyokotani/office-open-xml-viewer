@@ -29,6 +29,7 @@ type LinePartField = keyof Pick<LayoutLine,
   | 'gapPlan' | 'justifiedCompressionPx' | 'hangingMarkPx' | 'lineStartCompressionPx'
   // The start of the paragraph, in the parts that hold it.
   | 'numberingFirstLine' | 'listLabelShiftPx' | 'listLabelFirstIndent'
+  | 'withoutFirstIndent'
   // The end of this part; the reader asks whether any line has it.
   | 'kinsokuTablesUnsafe'>;
 

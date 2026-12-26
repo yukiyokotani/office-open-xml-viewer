@@ -839,3 +839,25 @@ it('formats built-ins 41 and 43 without a code as accounting, not as General', (
   const text: Cell = { ...numCell(0), value: { type: 'text', text: 'a' } };
   expect(formatCellValueWithColor(text, builtinStyles(41))).toEqual({ text: 'a', pads: { start: '(', end: ')' } });
 });
+
+it('formats built-ins 5 to 8, 42 and 44 without a code as en-US currency', () => {
+  const shown = (id: number, n: number) => formatCellValueWithColor(numCell(n), builtinStyles(id));
+  expect([5, 6, 7, 8].map((id) => shown(id, 1234.5).text)).toEqual(['$1,235 ', '$1,235 ', '$1,234.50 ', '$1,234.50 ']);
+  expect([5, 6, 7, 8].map((id) => shown(id, -1234.5).text)).toEqual(['($1,235)', '($1,235)', '($1,234.50)', '($1,234.50)']);
+  expect([5, 6, 7, 8].map((id) => shown(id, -1).color !== undefined)).toEqual([false, true, false, true]);
+  expect([1234.5, -1234.5, 0].map((n) => shown(42, n).text)).toEqual([' $ 1,235 ', ' $ (1,235)', ' $ - ']);
+  expect([1234.5, -1234.5, 0].map((n) => shown(44, n).text)).toEqual([' $ 1,234.50 ', ' $ (1,234.50)', ' $ -   ']);
+  // The regional format gives the separators, not another currency.
+  expect(formatCellValue(numCell(1234.5), builtinStyles(7), null, false, 'de-DE')).toBe('$1.234,50 ');
+});
+
+it('formats built-ins 12 and 13 without a code as fractions', () => {
+  expect([12, 13].map((id) => formatCellValue(numCell(5.25), builtinStyles(id)))).toEqual(['5 1/4', '5  1/4 ']);
+});
+
+it('lets the code of the file win over the built-in, and a differential id without one take it', () => {
+  const authored = builtinStyles(44);
+  authored.numFmts = [{ numFmtId: 44, formatCode: '0.0" EUR"' }];
+  expect(formatCellValue(numCell(2), authored)).toBe('2.0 EUR');
+  expect(formatCellValue(numCell(2), authored, { numFmtId: 7, formatCode: '' })).toBe('$2.00 ');
+});

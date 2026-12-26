@@ -89,6 +89,10 @@ it for removal.
   Symbol, the Wingdings family, Webdings and six MT Extra codes. The code-point
   tables need the name because the same code means a different character in each
   font and the file identifies the font only by name.
+  One table of metrics is the only exception: the ascent and descent of Symbol,
+  Wingdings, Wingdings 2, Wingdings 3 and Webdings, read from the fonts' own
+  tables (`SYMBOL_FONT_SIDES`). Most hosts have no such font installed, and the
+  face that paints the converted characters instead has other metrics.
 - A CSS generic keyword can be an East Asian face, so stacks of Latin text name
   one Latin face per generic class ahead of it, the same for every authored font
   (`LATIN_GENERIC_FACES`).

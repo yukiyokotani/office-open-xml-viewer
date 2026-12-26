@@ -488,27 +488,7 @@ impl<'a> Reader<'a> {
             tbl_ind,
             layout: Some("fixed".into()),
             width_pt: Some(table_width),
-            table_layout: TableLayoutAcquisitionWire {
-                ordinary_flow: true,
-                outer_edge_indent: true,
-                logical_sequence_id: format!("odt/table/{}", self.next_table),
-                logical_total_rows: row_count,
-                grid: TableGridAcquisitionWire {
-                    authored: true,
-                    columns: col_widths
-                        .iter()
-                        .map(|w| TableGridColumnAcquisitionWire {
-                            width: Some(twips(*w)),
-                        })
-                        .collect(),
-                    required_column_count: col_widths.len() as u32,
-                },
-                preferred_width: Some(dxa(table_width)),
-                layout: Some(TableLayoutKindAcquisitionWire {
-                    kind: Some("fixed".into()),
-                }),
-                ..TableLayoutAcquisitionWire::default()
-            },
+            table_layout: self.table_acquisition(&col_widths, table_width, row_count),
             ..DocTable::default()
         };
         // A break before the document's first block moves nothing: the block
@@ -561,6 +541,101 @@ impl<'a> Reader<'a> {
             page_break_after: break_after,
         })));
         Ok(())
+    }
+
+    /// A table of one cell holding `content`, `width` wide and at least
+    /// `height` high, with the padding (top, left, bottom, right), border and
+    /// fill of the frame it stands for.
+    pub(super) fn frame_table(
+        &mut self,
+        content: Vec<BodyElement>,
+        width: f64,
+        height: f64,
+        padding: [f64; 4],
+        border: Option<BorderSpecOdf>,
+        background: Option<String>,
+    ) -> DocTable {
+        self.next_table += 1;
+        let side = border.map(|border| BorderSpec {
+            width: border.width / if border.style == "double" { 3.0 } else { 1.0 },
+            color: border.color,
+            style: border.style.to_string(),
+        });
+        let [top, left, bottom, right] = padding;
+        let cell = DocTableCell {
+            content: self.finish_cell(content),
+            col_span: 1,
+            borders: CellBorders {
+                top: side.clone(),
+                left: side.clone(),
+                bottom: side.clone(),
+                right: side,
+                ..CellBorders::default()
+            },
+            background,
+            v_align: "top".into(),
+            width_pt: Some(width),
+            margin_top: Some(top),
+            margin_left: Some(left),
+            margin_bottom: Some(bottom),
+            margin_right: Some(right),
+            table_cell_layout: TableCellLayoutAcquisitionWire {
+                preferred_width: Some(dxa(width)),
+                margins: Some(TableMarginAcquisitionWire {
+                    top: Some(dxa(top)),
+                    left: Some(dxa(left)),
+                    bottom: Some(dxa(bottom)),
+                    right: Some(dxa(right)),
+                    start: None,
+                    end: None,
+                }),
+            },
+            ..DocTableCell::default()
+        };
+        DocTable {
+            col_widths: vec![width],
+            rows: vec![DocTableRow {
+                cells: vec![cell],
+                row_height: (height > 0.0).then_some(height),
+                row_height_rule: if height > 0.0 { "atLeast" } else { "auto" }.into(),
+                cuts_in_place: true,
+                ..DocTableRow::default()
+            }],
+            layout: Some("fixed".into()),
+            width_pt: Some(width),
+            table_layout: self.table_acquisition(&[width], width, 1),
+            ..DocTable::default()
+        }
+    }
+
+    /// The layout facts of the table numbered last.
+    fn table_acquisition(
+        &self,
+        col_widths: &[f64],
+        table_width: f64,
+        row_count: usize,
+    ) -> TableLayoutAcquisitionWire {
+        TableLayoutAcquisitionWire {
+            ordinary_flow: true,
+            outer_edge_indent: true,
+            logical_sequence_id: format!("odt/table/{}", self.next_table),
+            logical_total_rows: row_count,
+            grid: TableGridAcquisitionWire {
+                authored: true,
+                columns: col_widths
+                    .iter()
+                    .map(|w| TableGridColumnAcquisitionWire {
+                        width: Some(twips(*w)),
+                    })
+                    .collect(),
+                required_column_count: col_widths.len() as u32,
+            },
+            preferred_width: Some(dxa(table_width)),
+            layout: Some(TableLayoutKindAcquisitionWire {
+                kind: Some("fixed".into()),
+            }),
+            ..TableLayoutAcquisitionWire::default()
+        }
     }
 
     /// Columns and rows of a table, flattening column and row groups. A

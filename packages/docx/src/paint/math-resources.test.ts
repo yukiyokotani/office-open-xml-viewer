@@ -69,14 +69,14 @@ it('shares the conversion and the picture of equal equations', async () => {
 });
 
 /** The equations of a paragraph as `[x, width, height]`, by page. */
-async function layoutEquations(runs: object[], pageWidth: number, widthEm: (mathml: string) => number, tabStops: object[] = []) {
+async function layoutEquations(runs: object[], pageWidth: number, widthEm: (mathml: string) => number, tabStops: object[] = [], more = {}, before: object[] = []) {
   const paragraph = { type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
-    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops, runs };
+    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops, runs, ...more };
   const none = { default: null, first: null, even: null };
   const { document, mathOccurrences } = normalizeInternalDocumentModel({
     section: { pageWidth, pageHeight: 200, marginTop: 0, marginRight: 0, marginBottom: 0, marginLeft: 0,
       headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
-    body: [paragraph], headers: none, footers: none, fontFamilyClasses: {},
+    body: [...before.map((runs) => ({ ...paragraph, indentLeft: 0, indentFirst: 0, runs })), paragraph], headers: none, footers: none, fontFamilyClasses: {},
   } as unknown as DocxDocumentModel);
   const { records, drawables } = await prepareMathResources(mathOccurrences, {
     loadMathJax: async () => {},
@@ -108,6 +108,43 @@ describe('the lines of an equation (w:br)', () => {
     const pages = await layoutEquations(lines(Array.from({ length: 40 }, () => 'x')), 100, widthEm);
     expect(pages.length).toBeGreaterThan(1);
     expect(pages.flat()).toHaveLength(40);
+  });
+});
+
+describe('a display equation in a paragraph with a first-line or hanging indent (WORD_EQUATION_NO_FIRST_LINE_INDENT)', () => {
+  const hanging = { indentLeft: 20, indentFirst: -20 };
+  const at = async (jc: string, more: object, widthEm: number, pageWidth = 100, before: object[] = []) => (
+    await layoutEquations([equation('x', { jc })], pageWidth, () => widthEm, [], more, before))[0]![0]!.slice(0, 2);
+
+  it('stands between the left and right indents', async () => {
+    expect(await at('left', hanging, 7)).toEqual([20, 70]);
+    expect(await at('center', hanging, 7)).toEqual([25, 70]);
+    expect(await at('right', hanging, 7)).toEqual([30, 70]);
+    expect(await at('left', { indentFirst: 20 }, 7)).toEqual([0, 70]);
+    expect(await at('center', { indentFirst: 20 }, 9)).toEqual([5, 90]);
+  });
+
+  it('keeps the hanging indent where it is wider than that', async () => {
+    expect(await at('left', hanging, 9)).toEqual([0, 90]);
+    expect(await at('center', hanging, 9)).toEqual([5, 90]);
+  });
+
+  it('takes the drawing with the manual breaks by that width', async () => {
+    const nodes = [{ kind: 'run', text: 'a', style: 'italic' }, { kind: 'run', text: '+b', style: 'italic', __break: 0 }];
+    const drawn = async (more: object) => (await layoutEquations([equation('', { nodes, jc: 'left' })], 100,
+      (mathml) => (mathml.includes('<mtable') ? 6 : 9), [], more))[0]![0];
+    expect(await drawn(hanging)).toEqual([20, 60, 20]);
+    expect(await drawn({ indentFirst: 20 })).toEqual([0, 90, 10]);
+  });
+
+  it('starts at the edge of a float beside it', async () => {
+    const picture = { type: 'image', imagePath: 'a', mimeType: 'image/png', widthPt: 40, heightPt: 60, anchor: true,
+      anchorXPt: 0, anchorYPt: 0, anchorXRelativeFrom: 'column', anchorYRelativeFrom: 'paragraph',
+      anchorXFromMargin: true, anchorYFromPara: true, wrapMode: 'square', wrapSide: 'bothSides' };
+    for (const more of [{}, hanging, { indentFirst: 20 }]) {
+      expect(await at('left', more, 7, 200, [[picture]])).toEqual([40, 70]);
+      expect(await at('center', more, 7, 200, [[picture]])).toEqual([85, 70]);
+    }
   });
 });
 

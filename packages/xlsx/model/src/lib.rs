@@ -882,6 +882,10 @@ pub enum DrawingAnchorTag {
     /// `<xdr:twoCellAnchor>` (§20.5.2.33): `from` + `to` (+ `editAs`).
     #[serde(rename = "twoCellAnchor")]
     TwoCellAnchor,
+    /// `<xdr:absoluteAnchor>` (§20.5.2.1): `pos` + anchor-level `<xdr:ext>`,
+    /// stored as `from`/`to` offsets from the corner of cell A1.
+    #[serde(rename = "absoluteAnchor")]
+    AbsoluteAnchor,
 }
 
 /// A grouped-shape anchor (ECMA-376 §20.5.2.17, `<xdr:grpSp>` inside a
@@ -1174,6 +1178,15 @@ pub struct ShapeText {
     /// (e.g. 0.20 for `lnSpcReduction="20000"`). `None` when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ln_spc_reduction: Option<f64>,
+    /// `<a:bodyPr@vertOverflow>` (ECMA-376 §20.1.10.84): `overflow` (the
+    /// default), `ellipsis` or `clip`. `None` when the source format has no
+    /// such setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vert_overflow: Option<String>,
+    /// `<a:bodyPr@horzOverflow>` (§20.1.10.69): `overflow` (the default) or
+    /// `clip`. `None` when the source format has no such setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub horz_overflow: Option<String>,
     /// `<a:bodyPr@lIns>` — left text inset in EMU (ECMA-376 §21.1.2.1.1
     /// `CT_TextBodyProperties`). Emitted even at the default so the renderer uses
     /// the spec inset (91440 EMU = 7.2 pt) instead of an empirical constant.
@@ -1192,7 +1205,8 @@ pub struct ShapeText {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ShapeParagraph {
-    /// `<a:pPr@algn>` — `l` (default), `ctr`, `r`, `just`, `dist`.
+    /// `<a:pPr@algn>` — `l` (default), `ctr`, `r` (default when `rtl`),
+    /// `just`, `dist`.
     pub align: String,
     /// `<a:pPr@rtl>` — whether the paragraph reads right-to-left (ECMA-376
     /// §21.1.2.2.7). Omitted from JSON when false so existing output stays
@@ -1297,7 +1311,13 @@ pub enum ShapeTextRun {
         font_face_sym: Option<String>,
     },
     /// Soft line break (`<a:br>`).
-    Break,
+    #[serde(rename_all = "camelCase")]
+    Break {
+        /// `<a:br>/<a:rPr@sz>` in points: the height of a line that holds only
+        /// this break. `None` when unset.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        font_size: Option<f64>,
+    },
     /// OMML equation; `display` is true for one alone on its line, false for one
     /// beside text.
     ///
@@ -1546,8 +1566,7 @@ pub struct ImageAnchor {
     /// regardless of this value (ECMA-376 Part 1 §20.5.3.2).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit_as: Option<String>,
-    /// XML anchor element kind (normative fact; OOXML pictures parsed here are
-    /// `twoCellAnchor` or `oneCellAnchor`). `None` = not recorded (old models,
+    /// XML anchor element kind (normative fact). `None` = not recorded (old models,
     /// OLE/VML previews, producers without DrawingML anchors).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor_tag: Option<DrawingAnchorTag>,

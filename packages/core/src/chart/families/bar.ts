@@ -35,7 +35,6 @@ import {
   categoryTickLabelGapPx,
   axisTitleMargin,
   valueTickLabelGapPx,
-  resolveManualLayoutRect,
   axisTitleBreakThicknessPx,
 } from '../layout.js';
 import type { ChartFrame, ChartPad } from '../layout.js';
@@ -91,7 +90,7 @@ import {
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
+import type { DataLabelLegendKey } from '../shared/legend.js';
 import { drawAxisTick, horizontalLabelRoomPx, horizontalTickLabels, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, valueGridOrAxisVisible, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
 import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, planValueAxisPair, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisSpace } from '../shared/secondary-axis.js';
@@ -1236,14 +1235,6 @@ function* paintBarChart(
         pad.l = legLeftW + Math.max(primaryAxisRight ? secondaryW : primaryW, dataTableHeaderW);
         pad.r = legRightW + plotRightPad(leg, chart.legendOverlay === true, w * 0.03)
           + (primaryAxisRight ? primaryW : secondaryW);
-      }
-      pad.t = manualHorizontalLegendPlotInset(
-        chart, leg, 't', x, y, w, h, pad.t, secondaryTopBandH > 0,
-      );
-      if (secondaryBottomBandH > 0) {
-        pad.b = manualHorizontalLegendPlotInset(
-          chart, leg, 'b', x, y, w, h, pad.b, true,
-        );
       }
 
       // `layoutTarget="outer"` includes tick labels and axis titles, but not the
@@ -3511,52 +3502,4 @@ function categoryTickInwardExtentPx(
 ): number {
   return axisTickOutwardExtentPx(mode === 'in' ? 'out' : mode === 'cross' ? 'cross' : null,
     level, lineWidth, ptToPx, labelAscentPx);
-}
-
-/** Expand the automatic plot inset only when the authored legend box is
- * outside the plot on its reserved side. Keep the automatic gap for the
- * axis bands between the legend and the plot. */
-function manualHorizontalLegendPlotInset(
-  chart: ChartModel,
-  legend: MeasuredLegendLayout | null,
-  side: 't' | 'b',
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  automaticInset: number,
-  /** Only with a secondary category band on this side: without one, a top
-   *  legend keeps the long-standing rule that the plot clears the moved box
-   *  wherever it was dragged. */
-  gateByHalf: boolean,
-): number {
-  if (!legend?.office
-    || legend.side !== side
-    || chart.legendOverlay === true
-    || chart.legendManualLayout == null) return automaticInset;
-  const { box } = legend.office;
-  const defaultBox = { ...box, x: x + box.x, y: y + box.y };
-  const manualBox = resolveManualLayoutRect(
-    chart.legendManualLayout,
-    { x, y, w, h },
-    defaultBox,
-  );
-  if (!manualBox) return automaticInset;
-  // With a secondary category band on this side, a legend dragged to the
-  // opposite half of the chart (Excel keeps legendPos and writes the new box)
-  // no longer occupies the band, so it reserves only the automatic inset and
-  // the band keeps the plot sized. Otherwise the plot clears the moved box,
-  // however far into the chart it was dragged.
-  const boxCentreY = manualBox.y + manualBox.h / 2;
-  if (side === 'b') {
-    if (gateByHalf && boxCentreY < y + h / 2) return automaticInset;
-    const automaticGap = Math.max(0, defaultBox.y - (y + h - automaticInset));
-    return Math.max(automaticInset, y + h - manualBox.y + automaticGap);
-  }
-  if (gateByHalf && boxCentreY > y + h / 2) return automaticInset;
-  const automaticGap = Math.max(0, y + automaticInset - (defaultBox.y + defaultBox.h));
-  return Math.max(
-    automaticInset,
-    manualBox.y + manualBox.h - y + automaticGap,
-  );
 }

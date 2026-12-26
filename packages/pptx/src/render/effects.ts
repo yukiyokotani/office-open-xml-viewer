@@ -3,9 +3,9 @@
  * geometry.
  */
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
-import type { ShapeElement, Shadow, Glow } from '../types';
+import type { ShapeElement, Shadow } from '../types';
 import {
-  withInheritedPatternScope, applyOuterShadow, applyInnerShadow, createRasterCoveragePaint,
+  withInheritedPatternScope, applyOuterShadow, applyGlow, applyInnerShadow, createRasterCoveragePaint,
   rasterEffectCoverageBounds, applySoftEdge, applyReflection, computeScene3dQuad,
   expandProjectedQuad, projectQuadPoint, createAuxCanvas, clampCanvasSize, type CameraInput,
 } from '@silurus/ooxml-core';
@@ -19,19 +19,6 @@ function applyShadow(ctx: CanvasRenderingContext2D, shadow: Shadow | null, scale
   ctx.shadowBlur = 0;
   ctx.shadowOffsetX = Math.cos(dirRad) * dist;
   ctx.shadowOffsetY = Math.sin(dirRad) * dist;
-}
-
-/**
- * ECMA-376 §20.1.8.17 — apply glow as a coloured halo. The Canvas shadow
- * primitive is a fine fit: zero offset + the glow's blur radius produces a
- * symmetric coloured blur centred on every drawn pixel.
- */
-export function applyGlow(ctx: CanvasRenderingContext2D, glow: Glow | null | undefined, scale: number) {
-  if (!glow) return;
-  ctx.shadowColor = hexToRgba(glow.color, glow.alpha);
-  ctx.shadowBlur = emuToPx(glow.radius, scale);
-  ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = 0;
 }
 
 export function clearShadow(ctx: CanvasRenderingContext2D) {
@@ -278,8 +265,13 @@ export function paintWithRasterEffects(
     applyReflection(ctx, body as never, bbox, effects.reflection, effectScale, deviceW, deviceH);
     ctx.restore();
   }
+  if (effects.glow && haveAux) {
+    ctx.save();
+    ctx.setTransform(identity);
+    applyGlow(ctx, body as never, bbox, effects.glow, effectScale, deviceW, deviceH);
+    ctx.restore();
+  }
   if (nativeShadowFallback) applyShadow(ctx, effects.shadow ?? null, scale);
-  else if (effects.glow) applyGlow(ctx, effects.glow, scale);
 
   if (effects.softEdge && haveAux && haveMask) {
     ctx.save();
@@ -298,7 +290,7 @@ export function paintWithRasterEffects(
   } else {
     paintBody(ctx);
   }
-  if (nativeShadowFallback || effects.glow) clearShadow(ctx);
+  if (nativeShadowFallback) clearShadow(ctx);
 
   if (effects.innerShadow && hasInterior && haveAux && haveMask) {
     ctx.save();

@@ -143,7 +143,13 @@ function worksheet(): Worksheet {
 
 describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', () => {
   it.each(['projection', 'prepared'] as const)('keeps %s fitting on the worksheet language snapshot', (mode) => {
-    const ws = worksheet();
+    // Two words fit on a line at the English width, one at the Japanese.
+    const threeWords = (): Worksheet => {
+      const sheet = worksheet();
+      sheet.rows[0].cells[0].value = { type: 'text', text: 'abcd efgh ijkl' };
+      return sheet;
+    };
+    const ws = threeWords();
     ws.themeJapaneseMinorFont = 'Meiryo';
     const themedStyles: Styles = {
       ...styles,
@@ -168,7 +174,7 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
       expect(fit(ws).rowHeights[1]).toBe(englishHeight);
     }
     vi.stubGlobal('navigator', { language: 'ja-JP' });
-    const fresh = worksheet();
+    const fresh = threeWords();
     fresh.themeJapaneseMinorFont = ws.themeJapaneseMinorFont;
     expect(fit(fresh).rowHeights[1]).toBeGreaterThan(englishHeight);
     // A real size invalidation must still measure with the original language.

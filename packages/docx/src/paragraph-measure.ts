@@ -55,6 +55,7 @@ import {
   WORD_VML_HORIZONTAL_RULE_GAP_PT,
 } from './layout/line-compatibility.js';
 import { isLineSpace } from './line-breaker/pass-operations.js';
+import { fitsLineWidth } from './line-breaker/fit-search.js';
 import { justifiedGapCharacters } from './text-distribute.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import { FLOAT_OVERLAP_EPS } from './layout/floats.js';
@@ -952,6 +953,8 @@ export function measureParagraph(
   // rules instead, segments included (their seams depend on the rules). The
   // pass stops at the first such line.
   const fallsBack = context.established !== undefined;
+  const withoutFirstIndent = !continuation && context.firstIndentPt !== 0 && !paragraph.numbering
+    && equationIgnoresFirstIndent(segments, paragraphWidthPt);
   let lines: LayoutLine[];
   try {
     lines = layoutLines(
@@ -960,7 +963,7 @@ export function measureParagraph(
       paragraphWidthPt,
       // ECMA-376 §17.3.1.12: first-line and hanging indents apply only to the
       // paragraph's first line, not to a continuation measured in another column.
-      continuation ? 0 : context.firstIndentPt,
+      continuation || withoutFirstIndent ? 0 : context.firstIndentPt,
       1,
       [...context.tabStops],
       wrapContext,
@@ -1017,6 +1020,7 @@ export function measureParagraph(
       continuation);
   }
   if (!wrapContext) lines = resolveMarkLine(lines);
+  if (withoutFirstIndent && lines.length > 0) lines[0]!.withoutFirstIndent = true;
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
   // WORD_VERTICAL_LINE_CENTRED_BOX: the empty line a terminal manual break
   // opens (§17.3.3.1) holds only the paragraph mark, so a vertical line is
@@ -1097,6 +1101,22 @@ export function measureParagraph(
     ),
     placement: recordedPlacement,
   };
+}
+
+/** WORD_EQUATION_NO_FIRST_LINE_INDENT: whether nothing but display equations
+ * stands before the first line break, each with a drawing that fits between the
+ * left and right indents. */
+function equationIgnoresFirstIndent(segments: readonly LayoutSeg[], widthPt: number): boolean {
+  let equations = false;
+  for (const segment of segments) {
+    if ('lineBreak' in segment) break;
+    if (!('math' in segment) || !segment.display) return false;
+    let drawing = segment.mathMetadata;
+    while (drawing?.broken) drawing = drawing.broken;
+    if (drawing && drawing.available !== false && !fitsLineWidth(drawing.widthEm * segment.fontSize, widthPt)) return false;
+    equations = true;
+  }
+  return equations;
 }
 
 function horizontalRuleOf(

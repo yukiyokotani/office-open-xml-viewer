@@ -168,6 +168,8 @@ interface CellFontMemo {
   defaultDigit?: { readonly css: string; readonly advance: number };
   /** {@link cellFontBoxEm} by CSS font. */
   readonly boxes: Map<string, number | undefined>;
+  /** {@link padWidth} by canvas font and pad. */
+  readonly pads: Map<string, number>;
 }
 const cellFontMemoByContext = new WeakMap<object, CellFontMemo>();
 
@@ -181,7 +183,7 @@ export function bindXlsxCanvasFonts(
   fontSources?: XlsxLoadedFontSources,
   symbolFaces?: SymbolFaceOracleCache,
 ): void {
-  cellFontMemoByContext.set(ctx, { families: new Map(), boxes: new Map() });
+  cellFontMemoByContext.set(ctx, { families: new Map(), boxes: new Map(), pads: new Map() });
   bindThemeCellFontState(ctx, worksheet);
   // Symbol-font codes are judged in this context's realm: by the workbook's
   // oracle, kept while the realm's faces are unchanged, or by one of this
@@ -567,6 +569,17 @@ function indentSides(xf: CellXf, alignH: string, indentPx: number): { left: numb
   return { left: alignH === 'left' || !xf.alignH ? indentPx : 0, right: 0 };
 }
 
+/** The advance of a number format's pad (or of the space standing for it) in
+ *  the canvas's font. The cells of a column share both, so one measurement
+ *  serves them all. */
+function padWidth(ctx: CanvasRenderingContext2D, pad: string): number {
+  const memo = cellFontMemoByContext.get(ctx)?.pads;
+  const key = `${pad}|${ctx.font}`;
+  let width = memo?.get(key);
+  if (width === undefined) memo?.set(key, width = ctx.measureText(pad).width);
+  return width ?? ctx.measureText(pad).width;
+}
+
 /** What a cell keeps free beside its text: the indent (`authored`) and, on the
  *  aligned edge, the width that the number format's `_x` pad has beyond the
  *  space standing for it in a number's text. `ctx.font` is the cell's font. */
@@ -578,7 +591,7 @@ export function cellInsets(
   const pad = alignH === 'right' ? formatted.pads?.end
     : alignH === 'center' || alignH === 'centerContinuous' ? undefined : formatted.pads?.start;
   if (pad) {
-    const width = ctx.measureText(pad).width - (formatted.pads?.inText ? ctx.measureText(' ').width : 0);
+    const width = padWidth(ctx, pad) - (formatted.pads?.inText ? padWidth(ctx, ' ') : 0);
     if (alignH === 'right') right += width;
     else left += width;
   }

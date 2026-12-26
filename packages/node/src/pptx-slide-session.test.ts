@@ -87,6 +87,20 @@ describe('Node bounded PPTX presentation session', () => {
     }
   });
 
+  it('rejects a missing part with an Error and keeps the session open', async () => {
+    const session = await openPptxPresentation(bytes);
+    for (const read of [
+      () => session.getImage('ppt/media/none.png', 'image/png'),
+      () => session.getMedia('ppt/media/none.mp4'),
+    ]) {
+      const error: unknown = await read().then(() => undefined, (rejection: unknown) => rejection);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('entry not found: ppt/media/none.');
+    }
+    expect((await session.getImage('ppt/media/image1.jpeg', 'image/jpeg')).size).toBeGreaterThan(0);
+    await session.close();
+  });
+
   it('keeps raw-part extraction independent while a slide cursor awaits acknowledgement', async () => {
     const prototype = archivePrototype();
     const originalPullSlide = prototype.pull_slide;

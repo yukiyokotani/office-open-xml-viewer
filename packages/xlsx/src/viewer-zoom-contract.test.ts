@@ -4,7 +4,7 @@ import { zoomPosToScale, zoomScaleToPos } from './internal/viewer/zoom-control.j
 import { worksheetContentBounds } from './internal/worksheet-content-bounds.js';
 import { GridGeometry } from './internal/grid-geometry.js';
 import { installDom, makeContainer } from './viewer-destroy-test-dom.js';
-import { HEADER_W, HEADER_H, colWidthToPx, rowHeightToPx, getMdwForWorksheet } from './renderer.js';
+import { HEADER_W, HEADER_H, colWidthToPx, getGridGeometryForWorksheet, rowHeightToPx, getMdwForWorksheet } from './renderer.js';
 import type { Worksheet } from './types.js';
 
 afterEach(() => {
@@ -128,6 +128,20 @@ describe('XlsxViewer IX9 zoom contract', () => {
     expect(worksheetContentBounds(ws)).toEqual({ maxRow: 114, maxCol: 26 });
     expect(worksheetContentBounds(ws, { minRows: 0, minCols: 0 }))
       .toEqual({ maxRow: 114, maxCol: 18 });
+  });
+
+  it('extends the scrollable used range to an object placed on the sheet itself', () => {
+    const ws = makeSheet();
+    ws.images = [];
+    ws.charts = [{
+      fromCol: 0, fromColOff: 9525 * 100, fromRow: 0, fromRowOff: 9525 * 5000,
+      toCol: 0, toColOff: 9525 * 300, toRow: 0, toRowOff: 9525 * 5210,
+      chart: {} as never,
+    }];
+    const geometry = getGridGeometryForWorksheet(ws);
+    const { maxRow } = worksheetContentBounds(ws, {}, geometry);
+    expect(geometry.row.offsetOf(maxRow)).toBeLessThanOrEqual(5210);
+    expect(geometry.row.offsetOf(maxRow + 1)).toBeGreaterThan(5210);
   });
 
   it('allows the configured minimum to expose only the actual content bounds', () => {

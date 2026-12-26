@@ -781,6 +781,30 @@ describe('paragraph acquisition cache', () => {
     expect(low.measured.lines[0]!.layout).not.toBe(high.measured.lines[0]!.layout);
   });
 
+  it('lays a paragraph out once for one start reached by differently rounded sums', () => {
+    const services = scopedServices();
+    const paragraph = paragraphAcquisitionInput(textParagraph(), source);
+    const at = (startYPt: number, extra: Partial<ParagraphAcquisitionOptions> = {}) => {
+      const base = options(services, extra);
+      return acquireParagraphResult(paragraph, { ...base, placement: { ...base.placement, startYPt } });
+    };
+    // Lines of 13.62 pt: added to the cursor one by one, or as a height first.
+    const linePt = 13.62;
+    const oneByOne = 72 + linePt + linePt + linePt;
+    const together = 72 + (linePt + linePt + linePt);
+    expect(oneByOne).not.toBe(together);
+    expect(at(together)).toBe(at(oneByOne));
+    // The smallest step between authored positions stays one.
+    expect(at(oneByOne + 1 / 122_880_000)).not.toBe(at(oneByOne));
+    // Beside a float the exact start decides.
+    const wrap: WrapExclusion = {
+      id: 'float', wrap: 'square', wrapSide: 'bothSides',
+      bounds: { xPt: 100, yPt: 0, widthPt: 20, heightPt: together },
+      polygon: [],
+    } as unknown as WrapExclusion;
+    expect(at(oneByOne, { exclusions: [wrap] }).measured.placement.startYPt).toBe(oneByOne);
+  });
+
   it('keeps page-field text in the line-breaking identity', () => {
     const services = scopedServices();
     const field = {

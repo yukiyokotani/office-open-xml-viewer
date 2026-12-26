@@ -22,7 +22,7 @@ import { drawSecondaryValueAxis, secondaryAxisSpace, secondaryLabelLinePt } from
 import type { SecondaryAxisScale } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import type { BubbleGroupSettings } from '../shared/scatter-geometry.js';
-import { drawScatterSeriesLayer, scatterCoordinates } from '../shared/scatter-paint.js';
+import { bubbleSizeFollowsPlot, drawScatterSeriesLayer, largestBubblePx, scatterCoordinates } from '../shared/scatter-paint.js';
 import { axisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
 
@@ -600,6 +600,10 @@ export function renderScatterChart(
         x: secondary.x ? secondaryX?.logBase : chart.catAxisLogBase,
         y: secondary.y ? secondaryY?.logBase : chart.valAxisLogBase,
       },
+      bubbleSizeFollowsPlot(chart) ? Math.min(pw, ph) / 4 : largestBubblePx(
+        bubbleSettings?.bubbleScale ?? chart.bubbleScale,
+        w - legLeftW - legRightW, h - topH - legBottomH, ptToPx,
+      ),
     );
   };
   if (chart.plotGroups == null) {

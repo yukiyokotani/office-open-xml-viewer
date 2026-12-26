@@ -10,10 +10,9 @@ import {
 import {
   usesPathShade, measurePaintBounds, resolveFill as resolveFillCore, EMU_PER_INCH,
   EMU_PER_PT as PT_TO_EMU, peekCachedBitmapByPath, isSymbolFontFamily, hasTextWarp,
-  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM,
+  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM, shadowBlurDeviation,
 } from '@silurus/ooxml-core';
 import { segmentsHaveRtl, computeLineVisualOrder, type LineVisualOrder } from '../bidi-line';
-import { justifyLine, type Justified } from '../text-justify';
 import { isSmartArtFallbackShape } from '../smartart-fallback-contrast';
 import { resolveTabWidths } from '../tab-layout.js';
 import {
@@ -26,7 +25,7 @@ import {
 } from '../stacked-text.js';
 import {
   drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlFirstLine, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
-  drawingMlBlockTop, drawingMlTextRect, type DrawingMlLineSpacing,
+  drawingMlBlockTop, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type Justified,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
   type RenderContext, type TextRunCallback, emuToPx, hexToRgba, type FetchImage,
@@ -1620,11 +1619,16 @@ export function renderTextBody(
       ? (baseRtl ? line.segments : [...line.segments].reverse()).find((seg) => seg.math || seg.text.trim())?.letterSpacingPx ?? 0 : 0;
     // An rtl line that is not stretched stays at its leading, right edge.
     const alignedRight = alignment === 'r' || (baseRtl && alignment !== 'l' && alignment !== 'ctr');
+    // In a body that wraps, a right-aligned line wider than its region starts at
+    // the region's left edge, with or without letter spacing or a list marker; a
+    // centred one, or any line of a body that does not wrap, goes past it
+    // (PowerPoint's PDF).
+    const mayPassLeft = !alignedRight || baseRtl || sourceLineEnds || body.wrap === 'none';
     // Tab stops are absolute from the leading text-inset edge; paragraph
     // alignment must not add a second offset (#913/#916).
     const contentX = hasTab
       ? baseRtl ? regionLeft + regionWidth - lineWidth : regionLeft
-      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth + endSpacing, false, true);
+      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth + endSpacing, false, mayPassLeft);
     let penX = baseRtl ? contentX - hangingSpace : contentX;
     // The marker keeps its distance to the text wherever the alignment puts it.
     const { markerPx, markerWidth } = entry;
@@ -2026,10 +2030,12 @@ export function renderTextBody(
       // shadow of its already-mirrored pixels.
       if (segShadow && !seg.noFill) {
         const dirRad = (segShadow.dir * Math.PI) / 180;
-        const dist = emuToPx(segShadow.dist, scale);
+        // Canvas takes shadow lengths in device pixels, whatever the transform.
+        const deviceScale = scale * rc.dpr;
+        const dist = emuToPx(segShadow.dist, deviceScale);
         ctx.save();
         ctx.shadowColor = hexToRgba(segShadow.color, segShadow.alpha);
-        ctx.shadowBlur = emuToPx(segShadow.blur, scale);
+        ctx.shadowBlur = 2 * shadowBlurDeviation(emuToPx(segShadow.blur, deviceScale));
         ctx.shadowOffsetX = Math.cos(dirRad) * dist;
         ctx.shadowOffsetY = Math.sin(dirRad) * dist;
       }

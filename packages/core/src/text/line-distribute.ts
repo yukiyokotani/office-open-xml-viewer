@@ -29,7 +29,7 @@
 // reports, per segment, the interior split offsets and a trailing-edge flag.
 //
 // This file is format-agnostic: no ECMA-376 §-specific policy lives here, only
-// the gap geometry both renderers share. See packages/pptx/src/text-justify.ts
+// the gap geometry both renderers share. See ../drawingml-text/justify.ts
 // and packages/docx/src/text-distribute.ts for the format adapters.
 
 import { enumerateGaps, type GapScanState, type LineGap } from './line-gaps.js';

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { justifyLine } from './text-justify.js';
+import { justifyLine } from './justify.js';
 
 // A laid-out line is usually ONE merged segment per style run, so the tests
 // feed whole strings (not pre-split tokens) — that is the real input shape.

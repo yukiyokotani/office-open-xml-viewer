@@ -7,8 +7,8 @@
 //! document repeats itself, and joined text is written anew. So the producer
 //! names the source elements, and the names never leave the producer:
 //! - each source element has a number that is the same in both views
-//!   (`SourcePart::element`; the DOCX parser numbers the elements of a story,
-//!   the DOC reader takes the character position);
+//!   (`SourcePart::element`: the DOCX parser numbers the elements of a story;
+//!   another producer may take any number that is stable, such as a position);
 //! - [`DocParagraph::origin`] and `SectionPlacementWire::origin` name the
 //!   elements that a paragraph, its runs and a section break come from;
 //! - [`OriginIndex`] reads them off the markup view, then answers for the

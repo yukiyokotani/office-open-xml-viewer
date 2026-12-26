@@ -1,4 +1,4 @@
-// Justified text alignment for the pptx renderer.
+// Justified text alignment of DrawingML bodies (PowerPoint and Excel).
 //
 // DrawingML offers four "fill the column" alignments (ECMA-376 §20.1.10.59
 // ST_TextAlignType): `just` and `justLow` justify a line by widening its
@@ -28,7 +28,7 @@
 // The gap geometry itself lives in the shared kernel
 // `@silurus/ooxml-core` → `distributeLineSlack` (packages/core/src/text/
 // line-distribute.ts), shared with the docx justifier. This module is a thin
-// pptx adapter: it owns the DrawingML last-line policy and the slack threshold,
+// DrawingML adapter: it owns the DrawingML last-line policy and the slack threshold,
 // injects PowerPoint's whitespace predicate (every JS `\s` char is an inter-word
 // space — wider than Word's U+0020/U+3000 set), and re-expresses the kernel's
 // per-segment result as stretch annotations the renderer applies in place.
@@ -53,7 +53,8 @@
 // half-width collapse. The sum of all `jext` plus all `perGap × splits` equals
 // the slack, so the painted line reaches `availWidth`.
 
-import { distributeLineSlack, isCjkBreakChar, type DistributeSeg } from '@silurus/ooxml-core';
+import { isCjkBreakChar } from '../text/cjk-ranges.js';
+import { distributeLineSlack, type DistributeSeg } from '../text/line-distribute.js';
 
 /** A laid-out segment as seen by the justifier: structurally the shared core
  *  `DistributeSeg`, aliased (not re-declared) so there is a single structural

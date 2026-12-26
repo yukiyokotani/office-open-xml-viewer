@@ -576,6 +576,25 @@ fn numeric_chart_expansion_stops_at_aggregate_typed_slot_admission() {
     assert_eq!(calls.get(), 1); // no category/bubble expansion after failure
 }
 
+/// Pie (MS-XLS 2.4.198): anStart and pcDonut. A 3-D pie turns with its Chart3d.
+#[test]
+fn a_pie_starts_and_opens_as_its_record_states() {
+    let model = |data: [u16; 3], view: bool| {
+        let mut owned = bar_chart(true, None);
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at] = record(0x1019, u16s(&data));
+        if view {
+            let view = u16s(&[20, 15, 30, 125, 100, 150, 0]);
+            owned.insert(at + 1, record(0x103a, view));
+        }
+        let model = project_formats(&owned, &|_| None);
+        (model.first_slice_angle, model.hole_size)
+    };
+    assert_eq!(model([300, 0, 2], false), (Some(300), None));
+    assert_eq!(model([0, 60, 0], false), (Some(0), Some(60)));
+    assert_eq!(model([20, 0, 2], true), (None, None));
+}
+
 /// Chart3d is the BIFF view/group contract, not a different canonical family.
 /// Exercise the record -> shared-model boundary used by both native XLS hosts.
 #[test]
@@ -609,6 +628,21 @@ fn chart3d_projects_camera_and_bar_depth_grouping() {
         assert_eq!(view.height_percent_authored, Some(height.is_some()));
         assert_eq!(view.bar_grouping.as_deref(), Some(expected_grouping));
     }
+}
+
+/// Excel writes a c:overlap of -20 as a pcOverlap of 20, and the 100 of stacked
+/// bars as -100.
+#[test]
+fn bars_take_the_gap_and_the_overlap_of_their_record() {
+    let model = |overlap: i16, flags: u16| {
+        let mut owned = bar_chart(true, None);
+        let bars = owned.iter_mut().find(|r| r.0 == 0x1017).unwrap();
+        bars.1 = u16s(&[overlap as u16, 40, flags]);
+        let model = project_formats(&owned, &|_| None);
+        (model.bar_gap_width, model.bar_overlap)
+    };
+    assert_eq!(model(20, 1), (Some(40), Some(-20)));
+    assert_eq!(model(-100, 2), (Some(40), Some(100)));
 }
 
 #[test]
@@ -654,6 +688,27 @@ fn horizontal_chart3d_bars_take_the_view_chart3d_cannot_hold() {
     assert_eq!(view(0x37, &tokens[4..]), (true, 30, 15, 20));
     // The chain of another chart element.
     assert_eq!(view(0x04, &tokens), (true, 30, 15, 20));
+}
+
+/// Excel outlines the columns that AreaFormat.fInvertNeg fills with white, but
+/// keeps the line of a series that has one.
+#[test]
+fn inverted_columns_of_an_automatic_line_have_a_black_outline() {
+    let model = |automatic: u16| {
+        let mut owned = bar_chart(true, None);
+        for (kind, data) in owned.iter_mut() {
+            match *kind {
+                0x1007 => *data = line_format(0, automatic, 10),
+                0x100a => *data = area_format(2, 10),
+                _ => {}
+            }
+        }
+        let series = project_formats(&owned, &|_| None).series.remove(0);
+        assert_eq!(series.invert_if_negative, Some(true));
+        (series.inverted_line_color, series.inverted_line_width_emu)
+    };
+    assert_eq!(model(1), (Some("000000".into()), Some(9525)));
+    assert_eq!(model(0), (None, None));
 }
 
 #[test]
@@ -1229,9 +1284,69 @@ fn radar_keeps_the_gridlines_and_the_value_axis_line() {
         assert_eq!(automatic, (Some(true), Some(true), black(), false));
         assert!(model(group, line_format(5, 0, 8), false).3);
     }
-    // Other charts keep the axis line of the shared renderer.
     let bar = model(0x1017, line_format(0, 4, 10), true);
-    assert_eq!(bar, (Some(true), Some(true), None, false));
+    assert_eq!(bar, (Some(true), Some(true), Some("FF0000".into()), false));
+}
+
+/// In Excel's PDFs an empty shape stream is the text color at 75 %, as wide as
+/// the weight in LineFormat says, and a line that states its paint keeps it.
+#[test]
+fn the_primary_axes_have_the_lines_that_their_records_state() {
+    let black = || Palette {
+        theme: std::array::from_fn(|index| (index == 0).then(|| "000000".into())),
+        ..palette()
+    };
+    let model = |line: Vec<u8>, xml: Option<&str>| {
+        let mut owned = formatted_chart([None, None]);
+        let axes: Vec<usize> = (0..owned.len()).filter(|i| owned[*i].0 == 0x101d).collect();
+        let mut records = vec![record(0x1021, u16s(&[0])), record(0x1007, line.clone())];
+        if let Some(xml) = xml {
+            let valid = checksum::crc(&checksum::line_properties(&line).unwrap());
+            records.push(record(0x08a4, shape_props(0, valid, xml)));
+        }
+        for at in [axes[1], axes[0]] {
+            owned.splice(at + 2..at + 2, records.iter().cloned());
+        }
+        let raw = read(&as_records(&owned)).unwrap();
+        let model = project(&raw, &black(), &|_| None).unwrap();
+        let value = (
+            model.val_axis_line_color,
+            model.val_axis_line_width_emu,
+            model.val_axis_line_hidden,
+        );
+        let category = (
+            model.cat_axis_line_color,
+            model.cat_axis_line_width_emu,
+            model.cat_axis_line_hidden,
+        );
+        assert_eq!(value, category);
+        value
+    };
+    let line = |color: &str, width| (Some(color.to_string()), width, false);
+    let narrow = || {
+        let mut line = line_format(0, 4, 8);
+        line[6..8].fill(0);
+        line
+    };
+    let hairline = || line_format(0, 4, 8);
+    assert_eq!(model(hairline(), Some("")), line("898989", Some(9525)));
+    assert_eq!(model(narrow(), Some("")), line("898989", Some(12700)));
+    assert_eq!(model(line_format(0, 5, 8), None), line("000000", None));
+    let xml = |line: &str| {
+        format!(
+            r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{line}</a:spPr>"#
+        )
+    };
+    let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"#;
+    let stated = xml(&format!(r#"<a:ln w="3175">{red}"#));
+    assert_eq!(model(narrow(), Some(&stated)), line("FF0000", Some(3175)));
+    let unmeasured = xml(&format!("<a:ln>{red}"));
+    assert_eq!(
+        model(narrow(), Some(&unmeasured)),
+        line("FF0000", Some(12700))
+    );
+    let none = xml("<a:ln><a:noFill/></a:ln>");
+    assert!(model(line_format(5, 12, 8), Some(&none)).2);
 }
 
 #[test]
@@ -2563,6 +2678,49 @@ fn a_moved_title_takes_the_place_of_crt_layout12() {
     assert_eq!(title(2, 0x0a, 0), None);
     assert_eq!(title(2, 0, 1), None);
     assert!(title(2, 0, 0).is_some());
+}
+
+/// Text.trot counts counterclockwise up to 90 and clockwise from 91.
+#[test]
+fn axis_titles_take_their_place_and_turn() {
+    let model = |turn: u16| {
+        let mut layout = u16s(&[0x089d, 0, 0, 0, 0, 0]);
+        layout.extend((3u32 ^ 5 ^ 1).to_le_bytes());
+        layout.extend(u16s(&[0, 2, 2, 0, 0]));
+        let values = [0.125f64, 0.25, 0.0, 0.0];
+        layout.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+        layout.extend([0, 0]);
+        let place: Vec<u8> = [3i32, 5, 0, 0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let mut text = vec![0; 32];
+        text[28] = 0x0a;
+        text[30..].copy_from_slice(&turn.to_le_bytes());
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1014).unwrap();
+        let records = [
+            record(0x1025, text),
+            record(0x1033, vec![]),
+            record(0x104f, [u16s(&[2, 2]), place].concat()),
+            record(0x1027, u16s(&[3, 0, 0])),
+            record(0x100d, short_text("Title")),
+            record(0x089d, layout),
+            record(0x1034, vec![]),
+        ];
+        owned.splice(at..at, records);
+        let model = project_formats(&owned, &|_| None);
+        assert_eq!(model.val_axis_title_rotation, None);
+        assert!(model.val_axis_title_manual_layout.is_none());
+        let layout = model.cat_axis_title_manual_layout.unwrap();
+        assert_eq!((layout.x, layout.y), (0.125, 0.25));
+        model.cat_axis_title_rotation
+    };
+    assert_eq!(model(0), Some(0));
+    assert_eq!(model(90), Some(-5_400_000));
+    assert_eq!(model(110), Some(1_200_000));
+    assert_eq!(model(180), Some(5_400_000));
+    assert_eq!(model(255), None);
 }
 
 /// Two workbook fonts: the first bold and red, the second italic.

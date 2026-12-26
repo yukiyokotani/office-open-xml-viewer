@@ -42,6 +42,9 @@ export type DataLabelAnchor =
       /** `rect` is the bar as the plot does not cut it. The label moves into the
        * bounds rather than be cut, before a manual layout shifts it (inferred). */
       held?: boolean;
+      /** Distance of an outside label's box from the end of the bar, else half
+       * the font size. */
+      gapPx?: number;
     };
 
 export interface DataLabelPlacement {
@@ -410,7 +413,7 @@ export function resolveDataLabelPlacement(
         y = end + (anchor.negative ? -1 : 1) * (inset + textSize.h / 2);
         textBaseline = anchor.negative ? 'bottom' : 'top';
       } else if (pos !== 'ctr') {
-        y = end + (anchor.negative ? 1 : -1) * (inset + textSize.h / 2);
+        y = end + (anchor.negative ? 1 : -1) * ((anchor.gapPx ?? inset) + textSize.h / 2);
         textBaseline = anchor.negative ? 'top' : 'bottom';
       }
     } else {

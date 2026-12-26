@@ -148,6 +148,7 @@ struct ResolvedXf {
     indent: u16,
     shrink_to_fit: bool,
     reading_order: u8,
+    own_font_color: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -827,8 +828,10 @@ impl<'a> Styles<'a> {
                 indent,
                 shrink_to_fit: data[8] >> 4 & 1 != 0,
                 reading_order: reading,
+                own_font_color: false,
             });
         }
+        self.mark_own_font_colors(&mut xfs, &fonts);
         if xfs.is_empty() {
             xfs.push(ResolvedXf::default_xf());
         }
@@ -887,6 +890,22 @@ impl<'a> Styles<'a> {
         })
     }
 
+    /// Which XFs have a font color of their own, which Excel draws over that of a
+    /// table style: the color stated for the cell, or for its cell style
+    /// (ixfParent, MS-XLS 2.4.353), is not that of Normal (XF 0). As in
+    /// SpreadsheetML an automatic color is not the black of the theme.
+    fn mark_own_font_colors(&self, xfs: &mut [ResolvedXf], fonts: &[ResolvedStyleFont]) {
+        let color = |xf: &ResolvedXf| fonts[xf.font_id].color;
+        let Some(normal) = xfs.first().map(color) else {
+            return;
+        };
+        let own: Vec<bool> = xfs.iter().map(|xf| color(xf) != normal).collect();
+        for (index, (xf, data)) in xfs.iter_mut().zip(&self.xfs).enumerate() {
+            let parent = usize::from(u16::from_le_bytes([data[4], data[5]]) >> 4);
+            xf.own_font_color = own[index] || own.get(parent) == Some(&true);
+        }
+    }
+
     #[cfg(test)]
     fn model(&self) -> Result<xlsx_model::Styles, String> {
         Ok(self.resolve()?.into_model())
@@ -922,6 +941,7 @@ impl ResolvedXf {
             indent: 0,
             shrink_to_fit: false,
             reading_order: 0,
+            own_font_color: false,
         }
     }
 }
@@ -1065,9 +1085,7 @@ fn xf_model(value: ResolvedXf) -> xlsx_model::CellXf {
         text_rotation: (value.text_rotation != 0).then_some(value.text_rotation.into()),
         shrink_to_fit: value.shrink_to_fit,
         reading_order: (value.reading_order != 0).then_some(value.reading_order.into()),
-        // The SpreadsheetML table-color compatibility rule is not evidence
-        // for BIFF XF precedence; preserve this reader's existing behavior.
-        own_font_color: false,
+        own_font_color: value.own_font_color,
     }
 }
 
@@ -1721,6 +1739,44 @@ mod tests {
         assert_eq!(s.color(10).model().as_deref(), Some("#123456"));
         assert_eq!(s.color(0x7fff).model(), None);
     }
+    /// Excel's PDFs show the white and the automatic font of a cell over that of
+    /// the table style, which is drawn where the cell has the color of Normal.
+    #[test]
+    fn a_cell_font_color_is_its_own_when_normal_or_its_style_has_another() {
+        let colored = |icv: u16| {
+            let mut font = font();
+            font[4..6].copy_from_slice(&icv.to_le_bytes());
+            font
+        };
+        let fonts = [colored(0x7fff), colored(8), colored(9)];
+        let xf = |font: u16, parent: u16, style: u16| {
+            let mut xf = [0; 20];
+            xf[..2].copy_from_slice(&font.to_le_bytes());
+            xf[4..6].copy_from_slice(&(parent << 4 | style << 2).to_le_bytes());
+            xf
+        };
+        let xfs = [
+            xf(0, 0xfff, 1),
+            xf(2, 0xfff, 1),
+            xf(0, 0, 0),
+            xf(1, 0, 0),
+            xf(2, 0, 0),
+            xf(0, 1, 0),
+        ];
+        let fonts = fonts.iter().map(|data| (0x31, &data[..]));
+        let records: Vec<Record> = fonts
+            .chain(xfs.iter().map(|data| (0xe0, &data[..])))
+            .map(|(kind, data)| Record {
+                kind,
+                offset: 0,
+                data,
+            })
+            .collect();
+        let model = Styles::parse(&records).unwrap().model().unwrap();
+        let own: Vec<bool> = model.cell_xfs.iter().map(|xf| xf.own_font_color).collect();
+        assert_eq!(own, [false, true, false, true, true, true]);
+    }
+
     #[test]
     fn a_palette_of_another_count_applies_the_colors_it_holds() {
         let parsed = |count: i16, colors: usize| {

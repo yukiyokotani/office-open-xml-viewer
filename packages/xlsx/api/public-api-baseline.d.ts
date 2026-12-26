@@ -1279,7 +1279,7 @@ export interface DefinedName {
     name: string;
     formula: string;
 }
-type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor';
+type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor' | 'absoluteAnchor';
 export interface DrawingMLCustomDashSegment {
     dash: number;
     space: number;
@@ -2274,6 +2274,8 @@ export interface ShapeText {
     autoFit?: string;
     fontScale?: number | null;
     lnSpcReduction?: number | null;
+    vertOverflow?: 'overflow' | 'ellipsis' | 'clip';
+    horzOverflow?: 'overflow' | 'clip';
     lIns: number;
     tIns: number;
     rIns: number;
@@ -2295,6 +2297,7 @@ export type ShapeTextRun = {
     fontFaceSym?: string;
 } | {
     type: 'break';
+    fontSize?: number;
 } | {
     type: 'math';
     nodes: MathNode[];

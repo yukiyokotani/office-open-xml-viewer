@@ -118,6 +118,7 @@ import {
   type ChartExStyle,
 } from './renderer.js';
 import { resolveChartExLabel } from './chart-ex-label.js';
+import { waterfallLabelStyle } from './data-label-style.js';
 
 /** Bound structured label-shape work owned by ChartEx hierarchy painters. */
 /** @internal Exported for resource-boundary regression tests. */
@@ -748,6 +749,7 @@ function renderWaterfallChart(
       !bar.hasValue,
     );
     if (label) {
+      const position = label.position ?? 'outEnd';
       const perPointColor = series?.dataLabelColors?.[i] ?? label.fontColor ?? null;
       const labelColor = perPointColor
         ? `#${perPointColor}`
@@ -769,7 +771,8 @@ function renderWaterfallChart(
           rect: { x: bx, y: yTop, w: barW, h: bh },
           orientation: 'vertical',
           negative: rawVal < 0,
-          position: label.position ?? 'outEnd',
+          position,
+          gapPx: 0,
         },
         { x: px0, y: py0, w: pw, h: ph },
         dataLabelFontPx,
@@ -780,7 +783,7 @@ function renderWaterfallChart(
           chart, label.richRuns, ptToPx, dataLabelFont, dataLabelBold, label.textStyle,
         ),
         undefined,
-        label.textStyle,
+        waterfallLabelStyle(label.textStyle, position),
         ptToPx,
         label.labelBox,
         shapeRotationDeg,

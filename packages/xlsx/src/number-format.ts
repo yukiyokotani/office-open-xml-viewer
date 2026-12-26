@@ -301,25 +301,40 @@ const BUILTIN_DATE_FMT: Record<number, string> = {
 };
 
 // Built-in numeric numFmtIds with a well-defined pattern (§18.8.30 p.1776
-// "All Languages" table, and 41 and 43), formatted by the same grammar engine as custom codes.
+// "All Languages" table, and 5 to 8 and 41 to 44, which it leaves out),
+// formatted by the same grammar engine as custom codes. The chart parser's
+// `builtin_number_format_code` holds the same codes for labels linked to cells.
 const BUILTIN_NUMERIC_FMT: Record<number, string> = {
   1: '0',
   2: '0.00',
   3: '#,##0',
   4: '#,##0.00',
+  // Currency, as 42 and 44 below. The currency is that of the region Excel
+  // runs in; Excel writes these codes into the files it saves, so a file
+  // without one comes from another writer and does not tell the currency. Like
+  // the other built-ins of this table they have the en-US rendition, which is
+  // also how other readers and writers define these ids. The regional format
+  // gives the separators only: it does not name a currency, and another symbol
+  // would restate the amount.
+  5: '"$"#,##0_);\\("$"#,##0\\)',
+  6: '"$"#,##0_);[Red]\\("$"#,##0\\)',
+  7: '"$"#,##0.00_);\\("$"#,##0.00\\)',
+  8: '"$"#,##0.00_);[Red]\\("$"#,##0.00\\)',
   9: '0%',
   10: '0.00%',
   11: '0.00E+00',
+  12: '# ?/?',
+  13: '# ??/??',
   37: '#,##0 ;(#,##0)',
   38: '#,##0 ;[Red](#,##0)',
   39: '#,##0.00;(#,##0.00)',
   40: '#,##0.00;[Red](#,##0.00)',
-  // Accounting without a currency symbol. The table leaves out 41 to 44, but
-  // Excel reports this code for a cell of format 41 whose file has none; 43 is
-  // the same with decimals. 42 and 44 carry the currency of Excel's region,
-  // which a file without the code does not tell, and stay General.
+  // Accounting. Excel reports this code for a cell of format 41 whose file has
+  // none; 43 is the same with decimals, 42 and 44 with the currency symbol.
   41: '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)',
+  42: '_("$"* #,##0_);_("$"* (#,##0);_("$"* "-"_);_(@_)',
   43: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)',
+  44: '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)',
   48: '##0.0E+0',
 };
 
@@ -1259,7 +1274,9 @@ function renderNumericSection(
 
     let out = sign;
     if (hasWholePart) {
-      const wholeText = whole > 0 ? String(whole) : (wholeSpec.includes('0') ? '0' : '');
+      // Without a fraction to show, a zero whole shows also under `#`: a value
+      // of 0 is `0`, not a blank cell (as in chart labels).
+      const wholeText = whole > 0 || numr === 0 || wholeSpec.includes('0') ? String(whole) : '';
       if (numr === 0) {
         // Integral value: Excel blanks the whole " n/d" group (including the
         // slash) with spaces so the whole number lines up with fractional

@@ -111,6 +111,24 @@ export function dataLabelInsets(
   };
 }
 
+/** The style of a waterfall label with the insets resolved that separate it from
+ * its bar. Excel leaves an outside label the authored inset alone, none where the
+ * text body of the label or the chart leaves it out, and the default of
+ * `a:bodyPr` where neither has a text body. Not measured, so as for other labels:
+ * inside labels, the horizontal insets, and insets of the chart style part,
+ * which stand before that default. */
+export function waterfallLabelStyle(
+  style: DataLabelTextStyle, position: string,
+): DataLabelTextStyle {
+  if (position === 'ctr' || position === 'inEnd' || position === 'inBase') return style;
+  const inset = style.textBodyAuthored === true ? 0 : DEFAULT_TEXT_INSET_TB_EMU;
+  return {
+    ...style,
+    textTInsEmu: style.textTInsEmu ?? inset,
+    textBInsEmu: style.textBInsEmu ?? inset,
+  };
+}
+
 /** Resolve DrawingML body rotation for chart labels. ECMA-376 Part 1
  * §20.1.10.83 defines `vert` as 90° clockwise and `vert270` as 270°
  * clockwise. Other vertical modes require per-glyph layout and are retained in
