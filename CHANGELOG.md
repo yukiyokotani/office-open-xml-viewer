@@ -7,24 +7,21 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including the merge of #3117 (320dcc820). To
-extend the section, add the PRs of `git log --first-parent 320dcc820..main`. The
+<!-- DRAFT. Covers main up to and including the merge of #3158 (53fbed926). To
+extend the section, add the PRs of `git log --first-parent 53fbed926..main`. The
 times and memory under Performance were measured at d928c2f3e (#3004) against
 v0.91.2, the time of 400 equations at 8eae2727a, before #3067 and #3072.
 The sizes under "Download size" must be checked again at the final commit; the
 parser sizes of #3121 are left for that measurement.
 No entry, because no release had the defect: #3127, #3166, and #3139 except for
 its part on footnotes. #3156 has only specimens.
-NOT MERGED YET, written from the PR texts, to be checked after the merge:
-- #3158: #3124, #3128, #3129, #3132, #3135, #3137, #3138, #3142, #3145 to #3148,
-  #3152, #3154, #3155 and #3157.
-- #3165: #3082, #3105, #3134, #3140, #3141, #3143, #3144, #3149 to #3151, #3153
-  and #3159 to #3163.
-If one of them drops out, delete the bullets with its number, and its paragraph
-in the announcement. Some bullets hold two PRs, so delete only the sentences of
-one there: #3120 (merged) and #3129, #3109 (merged) and #3157, #3149 and #3151,
-#3142 and #3154. The bullet on values out of range belongs to #3165; only its
-group of drawings comes from #3158.
+NOT MERGED YET, written from the PR texts, to be checked after the merge of
+#3165: #3082, #3105, #3134, #3140, #3141, #3143, #3144, #3149 to #3151, #3153
+and #3159 to #3163. If one of them drops out, delete the bullets with its
+number, and its paragraph in the announcement; the bullet on VML shapes holds
+#3149 and #3151, so delete only the sentences of one there. Of the bullet on
+values out of range only the group of drawings is on main (#3158); the rest
+comes with #3165.
 Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
@@ -1260,8 +1257,8 @@ change; read the next section before upgrading.
   a group on a sheet are stacked in their order (#3011).
 - **Automatic text colour in ODP and ODS shapes:** the text is white on a dark
   background and black on a light one, as in LibreOffice, also over gradients,
-  hatches and transparent fills. In ODS shapes it used to be always black
-  (#3145).
+  hatches and transparent fills, and in the table cells of ODP files. In ODS
+  shapes it used to be always black (#3145).
 - **ODP hatch fills:** the lines of a hatch are thin, as in LibreOffice; dense
   hatches used to look much too dark (#3133). In Node, a slide with a hatch
   fill renders; it used to fail with an image dimension error (#3073).
