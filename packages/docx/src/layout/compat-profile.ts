@@ -231,6 +231,12 @@ export interface DocxCompatProfile {
    * @compatRule word-autofit-content-resolution
    */
   readonly tableMode15Geometry: boolean;
+  /** A positioned table stands with the content of its first cell at its
+   * position: before compatibility mode 15 and without a mode. Under the
+   * producer setting `__plainTableRowPagination` its edge does.
+   * @compatRule word-positioned-table-margin-hang
+   * @compatRule libreoffice-breaking-frame */
+  readonly positionedTableMarginHang: boolean;
   /**
    * Compatibility mode omitted, 14 or 15.
    * @compatRule word-autofit-leading-indent-band
@@ -611,6 +617,7 @@ export function buildDocxCompatProfile(
     tableOriginMeasuredMode: measuredMode,
     tableOriginPlacementMode: omitted || measuredMode,
     tableMode15Geometry: mode15,
+    positionedTableMarginHang: !mode15 && settings?.__plainTableRowPagination !== true,
     autofitLeadingIndentBandMode: omitted || mode14 || mode15,
     autofitOuterMarginsHangOutsideBand: omitted || mode14,
     textMarkerKeepsBodyDescent: omitted || measuredMode,
