@@ -453,9 +453,11 @@ function atProbeSize(font: string): string {
  * has the class when it draws East Asian letters; a canvas that cannot judge
  * its faces goes by the text.
  *
- * A body of natural lines takes the height of a line from the authored face or
- * its declared substitute only. Any other face of the stack says nothing about
- * the absent one, so its text keeps the line of 1.2 × size.
+ * Fitted text (SmartArt) takes the height of a line from the authored face or
+ * its declared substitute only: with the line of a taller stand-in it leaves
+ * the box it was fitted to, so there any other face keeps 1.2 × size. An
+ * ordinary body takes the line of the face that paints, which is nearer than
+ * 1.2 where an East Asian face with a taller line is absent.
  */
 export function lineMetricFor(
   family: string,
@@ -471,7 +473,7 @@ export function lineMetricFor(
   if (!ctx) return undefined;
   const charset = parseFontDataByte(fontData?.charset);
   const recorded = farEastClassFromCharset(charset);
-  const farEast = recorded ?? rc.naturalLines === true;
+  const farEast = recorded ?? rc.naturalLines !== undefined;
   const font = paintFont ?? buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, text, fontData);
   const [render, kept] = [renderLineFaces(rc), keptLineFaces(rc)];
   const owner = owningFace(ctx, render, kept, font, text || ' ', within);
@@ -479,11 +481,11 @@ export function lineMetricFor(
     if (!owner) return undefined;
     // A served or embedded alias identifies the same face. A generic or
     // substitute owns its measured box but has no claim to this charset.
-    const natural = rc.naturalLines === true;
-    const role = (farEast || natural) && !owner.generic ? faceRole(owner.family, family, rc) : 'other';
+    const fitted = rc.naturalLines === 'fitted';
+    const role = (farEast || fitted) && !owner.generic ? faceRole(owner.family, family, rc) : 'other';
     const ownerFarEast = farEast && role === 'authored' && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner, kept)));
     const metrics = powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
-    return natural && role === 'other' ? metrics?.unknown : metrics;
+    return fitted && role === 'other' ? metrics?.unknown : metrics;
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
   const normalized = normalizeFontFamily(family, rc);
