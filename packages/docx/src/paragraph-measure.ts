@@ -55,6 +55,7 @@ import {
   WORD_VML_HORIZONTAL_RULE_GAP_PT,
 } from './layout/line-compatibility.js';
 import { isLineSpace } from './line-breaker/pass-operations.js';
+import { fitsLineWidth } from './line-breaker/fit-search.js';
 import { justifiedGapCharacters } from './text-distribute.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import { FLOAT_OVERLAP_EPS } from './layout/floats.js';
@@ -76,8 +77,6 @@ export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
    * (WORD_VML_HORIZONTAL_RULE_PERCENT). Absent where no page frame is known;
    * the paragraph's own width then stands in. */
   readonly horizontalRuleReferenceWidthPt?: number;
-  /** Recovery windows need source-run cuts independent of field display width. */
-  readonly retainSourceRunBoundaries?: boolean;
   readonly documentHasEastAsianText: boolean;
   readonly paragraphMarkShapeInput?: NumberingMarkerShapeInput;
   /** Measured root-body class for effective inline drawing-run leading. */
@@ -149,7 +148,6 @@ export interface MeasuredLine {
 }
 
 export interface MeasuredParagraph {
-  readonly lineEndSourceRuns?: readonly Readonly<{ runIndex: number; offset: number }>[];
   readonly lines: readonly MeasuredLine[];
   readonly markOnly: boolean;
   /** Grid-only leading below the empty mark's own font/spacing box. */
@@ -922,6 +920,8 @@ export function measureParagraph(
   // rules instead, segments included (their seams depend on the rules). The
   // pass stops at the first such line.
   const fallsBack = context.established !== undefined;
+  const withoutFirstIndent = !continuation && context.firstIndentPt !== 0 && !paragraph.numbering
+    && equationIgnoresFirstIndent(segments, paragraphWidthPt);
   let lines: LayoutLine[];
   try {
     lines = layoutLines(
@@ -930,7 +930,7 @@ export function measureParagraph(
       paragraphWidthPt,
       // ECMA-376 §17.3.1.12: first-line and hanging indents apply only to the
       // paragraph's first line, not to a continuation measured in another column.
-      continuation ? 0 : context.firstIndentPt,
+      continuation || withoutFirstIndent ? 0 : context.firstIndentPt,
       1,
       [...context.tabStops],
       wrapContext,
@@ -987,6 +987,7 @@ export function measureParagraph(
       continuation);
   }
   if (!wrapContext) lines = resolveMarkLine(lines);
+  if (withoutFirstIndent && lines.length > 0) lines[0]!.withoutFirstIndent = true;
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
   // WORD_VERTICAL_LINE_CENTRED_BOX: the empty line a terminal manual break
   // opens (§17.3.3.1) holds only the paragraph mark, so a vertical line is
@@ -1050,45 +1051,7 @@ export function measureParagraph(
   }
 
   const lastLine = measuredLines[measuredLines.length - 1];
-  // Only bounded recovery windows request this projection. Segment indices
-  // belong to the shaped window; source-run positions survive a destination's
-  // changed PAGE width and a different window size. Use the segment builder's
-  // ownership, including coalesced sequences and consumed trailing spaces.
-  let lineEndSourceRuns: MeasuredParagraph['lineEndSourceRuns'];
-  if (environment.retainSourceRunBoundaries) {
-    const offsets = new Map<number, number>();
-    const starts = segments.map(segment => {
-      const runIndex = segment.sourceRunIndex;
-      if (runIndex === undefined || !('text' in segment)) throw new Error('Unsupported note source window segment');
-      const offset = offsets.get(runIndex) ?? 0;
-      offsets.set(runIndex, offset + segment.text.length);
-      return offset;
-    });
-    lineEndSourceRuns = measuredLines.map(({ layout }) => {
-      const boundary = layout.consumedEnd;
-      if (!boundary) throw new Error('Note source window omitted its consumed boundary');
-      const segment = segments[boundary.segIndex];
-      if (!segment) return { runIndex: paragraph.runs.length, offset: 0 };
-      const sequence = segment.sourceTextSequence;
-      if (sequence) {
-        const offset = (segment.sourceTextOffset ?? 0) + boundary.charOffset;
-        let low = 0, high = sequence.length;
-        while (low < high) {
-          const middle = Math.floor((low + high) / 2);
-          if (sequence[middle]!.end <= offset) low = middle + 1;
-          else high = middle;
-        }
-        const owner = sequence[low];
-        return owner ? { runIndex: owner.runIndex, offset: offset - owner.start }
-          : { runIndex: sequence.at(-1)!.runIndex + 1, offset: 0 };
-      }
-      const runIndex = segment.sourceRunIndex!;
-      const offset = starts[boundary.segIndex]! + boundary.charOffset;
-      return offset >= offsets.get(runIndex)! ? { runIndex: runIndex + 1, offset: 0 } : { runIndex, offset };
-    });
-  }
   return {
-    ...(lineEndSourceRuns ? { lineEndSourceRuns } : {}),
     lines: measuredLines,
     markOnly: false,
     requestedSpaceBeforePt,
@@ -1102,6 +1065,22 @@ export function measureParagraph(
     ),
     placement: recordedPlacement,
   };
+}
+
+/** WORD_EQUATION_NO_FIRST_LINE_INDENT: whether nothing but display equations
+ * stands before the first line break, each with a drawing that fits between the
+ * left and right indents. */
+function equationIgnoresFirstIndent(segments: readonly LayoutSeg[], widthPt: number): boolean {
+  let equations = false;
+  for (const segment of segments) {
+    if ('lineBreak' in segment) break;
+    if (!('math' in segment) || !segment.display) return false;
+    let drawing = segment.mathMetadata;
+    while (drawing?.broken) drawing = drawing.broken;
+    if (drawing && drawing.available !== false && !fitsLineWidth(drawing.widthEm * segment.fontSize, widthPt)) return false;
+    equations = true;
+  }
+  return equations;
 }
 
 function horizontalRuleOf(

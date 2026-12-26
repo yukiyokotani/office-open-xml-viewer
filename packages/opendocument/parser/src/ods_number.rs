@@ -329,9 +329,21 @@ impl DataStyles {
         if format.locales.iter().all(Option::is_none) {
             format.locales.clear();
         }
+        // LibreOffice writes a format with a text section (`h:mm;@`) as a text
+        // style that maps numbers to a time style: its numbers are times.
+        let kind = if section.kind == DataKind::Text {
+            section
+                .maps
+                .iter()
+                .filter_map(|(_, target)| Some(self.sections.get(target)?.kind))
+                .find(|kind| *kind != DataKind::Text)
+                .unwrap_or(section.kind)
+        } else {
+            section.kind
+        };
         self.resolved
-            .insert(name.to_string(), (format.clone(), section.kind));
-        Ok(Some((format, section.kind)))
+            .insert(name.to_string(), (format.clone(), kind));
+        Ok(Some((format, kind)))
     }
 
     /// Whether `name` is the plain "General" number style.
@@ -1123,6 +1135,20 @@ mod tests {
         assert_eq!(data.code("D2").unwrap().0.code, "d-mmm h:mm AM/PM");
         assert_eq!(data.code("T").unwrap().0.code, "[h]:mm:ss.00");
         assert_eq!(data.code("J").unwrap().0.code, "[$-411]ggge\"年\"");
+    }
+
+    #[test]
+    fn a_text_style_mapped_to_a_time_style_formats_times() {
+        let mut data = codes(concat!(
+            r##"<number:time-style style:name="P0" style:volatile="true"><number:hours/><number:text>:</number:text><number:minutes number:style="long"/></number:time-style>"##,
+            r##"<number:text-style style:name="T"><number:text-content/><style:map style:condition="value()&lt;=1.7976931348623157E+308" style:apply-style-name="P0"/></number:text-style>"##,
+        ));
+        let (format, kind) = data.code("T").unwrap();
+        assert_eq!(kind, DataKind::Time);
+        assert_eq!(
+            format.code,
+            "[<=1.7976931348623157E+308]h:mm;General;[<=1.7976931348623157E+308]h:mm;@"
+        );
     }
 
     #[test]
