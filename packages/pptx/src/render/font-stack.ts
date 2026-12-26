@@ -5,7 +5,7 @@ import {
 } from '@silurus/ooxml-core/internal/font-stack';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import {
-  type CjkLang, type FontGenericClass, normalizeLocalFontMetricFamily, farEastFaceClass,
+  type CjkLang, type FontGenericClass, normalizeLocalFontMetricFamily, farEastClassFromCharset,
   fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork,
   type CanvasFontBoxProbeContext, type OwningFamily, cjkFallbackChain, cjkLangFromCharset,
   cssGenericFamily, genericClassFromFontData, isArabicCharset, symbolTextToUnicodeSegments,
@@ -285,7 +285,7 @@ const PRINTABLE_ASCII_RE = /^[ -~]+$/u;
  *  asked one stay with their render, as does a generic's box. */
 const lineFacesByRealm = new WeakMap<object, RenderLineFaces>();
 
-export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), authored: new Map(), size: 0 });
+export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), farEast: new Map(), size: 0 });
 
 function renderLineFaces(rc: RenderContext): RenderLineFaces {
   return rc.lineFaces ??= createLineFaces();
@@ -386,6 +386,17 @@ function owningFace(
   return owner;
 }
 
+/** Whether the face of `font` (one family) draws the ideograph or the Hangul
+ *  syllable that every East Asian code page of its script has. */
+function drawsFarEast(ctx: CanvasFontBoxProbeContext, font: string, faces: RenderLineFaces): boolean {
+  let draws = faces.farEast.get(font);
+  if (draws === undefined) {
+    draws = !!fontFamilyOwningEach(ctx, font, '\u4e00\uac00', true);
+    faces.farEast.set(font, draws);
+  }
+  return draws;
+}
+
 /** A one-family Canvas font re-sized to the face-metrics probe size. */
 function atProbeSize(font: string): string {
   return font.replace(/\d*\.?\d+px(?=\s)/u, `${FACE_METRICS_PROBE_PX}px`);
@@ -409,7 +420,11 @@ function atProbeSize(font: string): string {
  *
  * `fontData` is the slot's DrawingML record of the AUTHORED face
  * (run-font-data.ts); its charset gives the #1604 Far East class (core
- * far-east-class.ts), only when that face paints.
+ * far-east-class.ts), only when that face paints. PowerPoint takes the class
+ * from the face itself: its PDFs give a face without a charset, as a theme
+ * font, the same line, also for Latin text alone. So a face without a record
+ * has the class when it draws East Asian letters; a canvas that cannot judge
+ * its faces goes by the text.
  */
 export function lineMetricFor(
   family: string,
@@ -424,8 +439,8 @@ export function lineMetricFor(
 ): PowerPointFaceMetrics | undefined {
   if (!ctx) return undefined;
   const charset = parseFontDataByte(fontData?.charset);
-  // Theme fonts carry no charset; a face that paints CJK text has the class.
-  const farEast = farEastFaceClass({ charset }) || (charset == null && containsCjkScript(text));
+  const recorded = farEastClassFromCharset(charset);
+  const farEast = recorded ?? rc.naturalLines === true;
   const font = paintFont ?? buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, text, fontData);
   const [render, kept] = [renderLineFaces(rc), keptLineFaces(rc)];
   const owner = owningFace(ctx, render, kept, font, text || ' ', within);
@@ -435,14 +450,9 @@ export function lineMetricFor(
     // substitute owns its measured box but has no claim to this charset.
     let ownerFarEast = farEast && !owner.generic;
     if (ownerFarEast) {
-      const pair = [family, rc.themeMajorFont, rc.themeMinorFont, owner.family].join("\0");
-      let authored = render.authored.get(pair);
-      if (authored === undefined) {
-        const key = fontFamilyKey(normalizeFontFamily(family, rc));
-        authored = fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key);
-        render.authored.set(pair, authored);
-      }
-      ownerFarEast = authored;
+      const key = fontFamilyKey(normalizeFontFamily(family, rc));
+      ownerFarEast = (fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key))
+        && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner.font, kept)));
     }
     return powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
   }
@@ -450,7 +460,8 @@ export function lineMetricFor(
   const normalized = normalizeFontFamily(family, rc);
   const embedded = rc.embeddedFontAuthoredFamilies?.has(normalized) === true;
   if (!embedded && !familyInstalled(authoredFamilyOf(normalized, rc), rc)) return undefined;
-  return powerPointFaceMetrics(ctx, buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, ''), farEast, render.metrics, text || ' ');
+  return powerPointFaceMetrics(ctx, buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, ''),
+    recorded ?? (farEast && containsCjkScript(text)), render.metrics, text || ' ');
 }
 
 /**
