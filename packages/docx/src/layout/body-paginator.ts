@@ -2266,10 +2266,9 @@ function* paginateBodyPassSteps(
    * here, which its widow control left free. */
   const carriedNoteLeavesLineFree = (): boolean => {
     if (!compat.wordFootnotePageEnds || noteController || activeRegion(state).writingMode !== 'horizontal-tb'
-      || state.footnoteReservePt <= 0 || pendingFootnotes.at(0)?.cursor == null) return false;
-    const last = footnoteLayoutsByPage.get(state.flow.pageIndex)?.at(-1)?.story.blocks.at(-1);
-    const line = last?.kind === 'paragraph' ? last.lines.at(-1) : undefined;
-    return line !== undefined && line.advancePt <= acquisitionLocation(state).availableBounds.heightPt + 1e-6;
+      || state.footnoteReservePt <= 0) return false;
+    const linePt = pendingFootnotes.at(0)?.cursor?.nextLinePt;
+    return linePt !== undefined && linePt <= acquisitionLocation(state).availableBounds.heightPt + 1e-6;
   };
   const commitTransition = function* (
     transition: ReturnType<typeof applyAuthoredBreak>,
@@ -6283,6 +6282,11 @@ function* paginateBodyPassSteps(
           const { count: whole, reserveOf } = linesWithWholeNotes(table, ids);
           const count = Math.max(1, whole);
           const extentPt = bandPt - reserveOf(count);
+          if (notesStayWhole) {
+            // No note counts of a line that goes on, and a note that no page
+            // holds whole goes on with its line: the lines above it stay.
+            return extentPt > 0 ? Math.min(extentPt, lines[count]?.abovePt ?? extentPt) : Math.min(bandPt, first.abovePt);
+          }
           const next = lines[whole];
           // WORD_FOOTNOTED_LINE_KEPT: the lines above the reference stay. Before
           // mode 15 the rule below a cut row has no room beside the last of
@@ -6410,7 +6414,7 @@ function* paginateBodyPassSteps(
             throw new LayoutInvariantError('NON_CONVERGENCE', 'Table footnote admission did not converge');
           }
           seenCandidates.add(fingerprint);
-          availableBlockExtentPt = Math.max(0, notes.ids.length < fewestNotes && !notesStayWhole
+          availableBlockExtentPt = Math.max(0, notes.ids.length < fewestNotes
             ? extentBesideOwnNotes(acquired, notes) : location.availableBounds.heightPt - notes.reservePt);
           fewestNotes = Math.min(fewestNotes, notes.ids.length);
           const previousAcquisition = acquired;
