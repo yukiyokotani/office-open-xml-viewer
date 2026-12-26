@@ -47,6 +47,9 @@ pub(crate) struct Paint {
     pub(crate) lined: Option<bool>,
     pub(crate) width: Option<u32>,
     pub(crate) dash: Option<u32>,
+    /// MS-ODRAW 2.3.8.16 lineStyle.
+    #[cfg(feature = "direct-ppt")]
+    pub(crate) line_style: Option<u32>,
     /// MS-ODRAW 2.3.13 fShadow, when its use bit is set.
     #[cfg(feature = "direct-ppt")]
     pub(crate) shadowed: Option<bool>,
@@ -174,6 +177,7 @@ impl Paint {
             lined: self.lined.or(parent.lined),
             width: self.width.or(parent.width),
             dash: self.dash.or(parent.dash),
+            line_style: self.line_style.or(parent.line_style),
             shadowed: self.shadowed.or(parent.shadowed),
             shadow: std::array::from_fn(|i| self.shadow[i].or(parent.shadow[i])),
             shadow_softness: self.shadow_softness.or(parent.shadow_softness),
@@ -236,6 +240,8 @@ impl Paint {
                 }
                 self.width = Some(value);
             }
+            #[cfg(feature = "direct-ppt")]
+            0x1cd => self.line_style = Some(value),
             0x1ce => {
                 if crate::officeart::stroke::preset_dash(value).is_none() {
                     return Err(unsupported("invalid OfficeArt line dashing"));

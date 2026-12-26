@@ -209,7 +209,16 @@ impl Paint {
             alignment: None,
             head_end: self.details.line_end(0).map(arrow),
             tail_end: self.details.line_end(1).map(arrow),
-            cmpd: None,
+            // MSOLINESTYLE (MS-ODRAW 2.4.14) lists the ST_CompoundLine values
+            // of ECMA-376 20.1.10.15 in the same order.
+            cmpd: match self.line_style {
+                Some(1) => Some("dbl"),
+                Some(2) => Some("thickThin"),
+                Some(3) => Some("thinThick"),
+                Some(4) => Some("tri"),
+                _ => None,
+            }
+            .map(str::to_owned),
         })
     }
 }
@@ -244,6 +253,26 @@ pub(super) fn model_color(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_style_is_a_compound_line() {
+        let compound = |local: Option<u32>, master: Option<u32>| {
+            let [mut child, mut parent] = [Paint::default(); 2];
+            child.property(0x1c0, 0).unwrap();
+            for (paint, style) in [(&mut child, local), (&mut parent, master)] {
+                if let Some(style) = style {
+                    paint.property(0x1cd, style).unwrap();
+                }
+            }
+            child.inherit(&parent).model_stroke(None).unwrap().cmpd
+        };
+        assert_eq!(compound(Some(0), None), None);
+        for (style, name) in [(1, "dbl"), (2, "thickThin"), (3, "thinThick"), (4, "tri")] {
+            assert_eq!(compound(Some(style), None).as_deref(), Some(name));
+            assert_eq!(compound(None, Some(style)).as_deref(), Some(name));
+            assert_eq!(compound(Some(0), Some(style)), None);
+        }
+    }
 
     #[test]
     fn a_shape_shadow_is_an_outer_shadow() {
