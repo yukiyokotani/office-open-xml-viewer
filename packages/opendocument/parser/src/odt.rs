@@ -260,6 +260,7 @@ fn read_documents<'a>(
         story: Story::Body,
         blocks: Vec::new(),
         pending_anchors: Vec::new(),
+        breaking_frames: Vec::new(),
         section_indent: (0.0, 0.0),
         current_master: initial.to_string(),
         sections: Vec::new(),
@@ -344,6 +345,8 @@ fn read_documents<'a>(
         // such a row past the page, and with header rows above it, was
         // measured in Word documents only.
         plain_table_row_pagination: true,
+        // LIBREOFFICE_BREAKING_FRAME.
+        page_tables_pass_margin: reader.settings.frames_pass_margin,
         ..DocumentSettings::default()
     });
     document.footnotes = std::mem::take(&mut reader.footnotes);
@@ -391,6 +394,9 @@ struct Collected {
     area: u32,
     page_break_after: bool,
     column_break_after: bool,
+    /// Breaking frames anchored to the paragraph (`Reader::breaking_frame`):
+    /// a DOCX floating table precedes the paragraph it is anchored to.
+    floating: Vec<DocTable>,
 }
 
 /// A table with the vertical margins it keeps outside its rows (§20.204 et
@@ -438,6 +444,8 @@ struct Reader<'a> {
     blocks: Vec<Block>,
     /// Page-anchored frames waiting for the next paragraph to carry them.
     pending_anchors: Vec<DocRun>,
+    /// Breaking frames waiting for the paragraph that anchors them.
+    breaking_frames: Vec<DocTable>,
     /// Indents of the enclosing `text:section`s (§20.204 on section
     /// properties), added to their paragraphs.
     section_indent: (f64, f64),
@@ -721,6 +729,7 @@ impl<'a> Reader<'a> {
         let saved_width = std::mem::replace(&mut self.text_width, width.max(1.0));
         let saved_indent = std::mem::replace(&mut self.section_indent, (0.0, 0.0));
         let saved_anchors = std::mem::take(&mut self.pending_anchors);
+        let saved_frames = std::mem::take(&mut self.breaking_frames);
         // A contained story (a text box in a group) anchors on its own.
         let saved_group_anchor = self.group_anchor.take();
         let saved_group_depth = std::mem::replace(&mut self.group_depth, 0);
@@ -734,6 +743,7 @@ impl<'a> Reader<'a> {
         let blocks = std::mem::replace(&mut self.blocks, saved_blocks);
         self.section_markers = saved_markers;
         self.story = saved_story;
+        self.breaking_frames = saved_frames;
         self.group_anchor = saved_group_anchor;
         self.group_depth = saved_group_depth;
         self.text_width = saved_width;
@@ -841,6 +851,7 @@ impl<'a> Reader<'a> {
                     styles,
                     parent: Some(0),
                     link: None,
+                    field_in: None,
                 });
                 (inline.contexts.len() - 1) as u32
             }
@@ -859,6 +870,7 @@ impl<'a> Reader<'a> {
         }
 
         self.inline(node, 0, &mut inline, 0)?;
+        collected.floating = std::mem::take(&mut self.breaking_frames);
         self.emit_runs(&mut inline, &mut collected.paragraph)?;
         let mut drop_cap = self.drop_cap(
             &properties,
@@ -871,7 +883,11 @@ impl<'a> Reader<'a> {
             Some(cap) => dotted_circle_base(&mut cap.runs),
             None => dotted_circle_base(&mut collected.paragraph.runs),
         }
-        if let Some(label) = list.and_then(|list| list.label) {
+        // A paragraph that shows nothing and whose mark is hidden is no line of
+        // its own (LibreOffice counts it in the list and draws no label).
+        let shown =
+            !mark.hidden || !collected.paragraph.runs.is_empty() || !collected.floating.is_empty();
+        if let Some(label) = list.and_then(|list| list.label).filter(|_| shown) {
             self.list_label(label, &mut inline.contexts, &mut collected.paragraph)?;
         }
         // Anchored frames whose anchor is this paragraph's page or an
@@ -912,6 +928,7 @@ impl<'a> Reader<'a> {
                 area: collected.area,
                 page_break_after: false,
                 column_break_after: false,
+                floating: std::mem::take(&mut collected.floating),
             };
             collected.top = 0.0;
             collected.paragraph.page_break_before = false;
@@ -1023,11 +1040,13 @@ impl<'a> Reader<'a> {
                     styles: paragraph_chain,
                     parent: None,
                     link: None,
+                    field_in: None,
                 },
                 TextContext {
                     styles: chain,
                     parent: Some(0),
                     link: None,
+                    field_in: None,
                 },
             ]
         });
@@ -1420,6 +1439,7 @@ impl<'a> Reader<'a> {
             page_break_after: breaking("break-after") == Some("page") && self.story == Story::Body,
             column_break_after: breaking("break-after") == Some("column")
                 && self.story == Story::Body,
+            floating: Vec::new(),
         })
     }
 
@@ -1633,6 +1653,25 @@ impl<'a> Reader<'a> {
                         collected.named_style,
                         collected.area,
                     ));
+                    if !collected.floating.is_empty() && paragraph.page_break_before {
+                        // The break comes before the frame, as the property
+                        // it is: a page that starts there satisfies it.
+                        paragraph.page_break_before = false;
+                        let mut start = page_break();
+                        if let BodyElement::PageBreak {
+                            page_break_before, ..
+                        } = &mut start
+                        {
+                            *page_break_before = Some(true);
+                        }
+                        out.push(Finished::Element(start));
+                    }
+                    out.extend(
+                        collected
+                            .floating
+                            .into_iter()
+                            .map(|table| Finished::Element(BodyElement::Table(Box::new(table)))),
+                    );
                     out.push(Finished::Element(BodyElement::Paragraph(Box::new(
                         paragraph,
                     ))));
@@ -1652,14 +1691,7 @@ impl<'a> Reader<'a> {
                         page_break_after,
                     } = *table;
                     if page_break_before || break_pending {
-                        out.push(Finished::Element(BodyElement::PageBreak {
-                            origin: None,
-                            parity: None,
-                            same_paragraph_as_previous: None,
-                            page_break_before: None,
-                            break_line: None,
-                            break_line_split_mark: None,
-                        }));
+                        out.push(Finished::Element(page_break()));
                     } else if let Some((bottom_before, ..)) = previous {
                         // The gap above the table: carried by the preceding
                         // paragraph's space after.
@@ -1693,14 +1725,7 @@ impl<'a> Reader<'a> {
             }
         }
         if break_pending && self.story == Story::Body {
-            out.push(Finished::Element(BodyElement::PageBreak {
-                origin: None,
-                parity: None,
-                same_paragraph_as_previous: None,
-                page_break_before: None,
-                break_line: None,
-                break_line_split_mark: None,
-            }));
+            out.push(Finished::Element(page_break()));
         }
         Ok(out)
     }
@@ -1761,6 +1786,17 @@ type SectionMarks = Vec<(usize, usize)>;
 enum Finished {
     Element(BodyElement),
     Section(usize),
+}
+
+fn page_break() -> BodyElement {
+    BodyElement::PageBreak {
+        origin: None,
+        parity: None,
+        same_paragraph_as_previous: None,
+        page_break_before: None,
+        break_line: None,
+        break_line_split_mark: None,
+    }
 }
 
 /// An empty paragraph carrying drawings left without a following paragraph.
