@@ -62,6 +62,27 @@ it('loads one shared table blip, paints the full background before alpha bands a
   expect(fills.at(-1)?.args.slice(1)).toEqual([400, 0, 400, 600, 0, 48, 96, 48]);
 });
 
+it.each([[1, 0, true], [2, 0, true], [1, 0.1, false]])(
+  'ends cell fills that meet on one whole device pixel, at %i device pixels and slant %f: %s', async (ratio, slant, whole) => {
+    const red: Fill = { fillType: 'solid', color: 'FF0000' };
+    const { canvas, paints } = recordingCanvas();
+    const ctx = canvas.getContext('2d') as unknown as Record<string, unknown>;
+    ctx.getTransform = () => ({ a: ratio, b: slant, c: -slant, d: ratio, e: 0.4, f: 0.3 });
+    const element = table(null as unknown as Fill, [red, red, red]);
+    const [cell] = element.rows[0]!.cells;
+    element.cols = [300_001, 299_999, 314_400];
+    for (const row of element.rows) row.cells = [cell!, { ...cell! }, { ...cell! }];
+    await renderSlide(canvas, slide(element), 914_400, 914_400, { width: 96, dpr: 1 });
+    const rects = paints.filter((p) => p.name === 'fillRect' && /255,\s*0,\s*0|FF0000/iu.test(String(p.style)))
+      .map((p) => p.args as [number, number, number, number]);
+    expect(rects).toHaveLength(9);
+    const onPixel = (at: number, origin: number) => Math.abs(at * ratio + origin - Math.round(at * ratio + origin)) < 1e-6;
+    expect(rects.every(([x, y, w, h]) => onPixel(x, 0.4) && onPixel(x + w, 0.4) && onPixel(y, 0.3) && onPixel(y + h, 0.3)))
+      .toBe(whole);
+    for (const at of [0, 1, 3, 4, 6, 7]) expect(rects[at]![0] + rects[at]![2]).toBeCloseTo(rects[at + 1]![0], 6);
+    for (const at of [0, 1, 2, 3, 4, 5]) expect(rects[at]![1] + rects[at]![3]).toBeCloseTo(rects[at + 3]![1], 6);
+  });
+
 it('plans every table image together under the decoded-image budget', async () => {
   const decode = vi.fn(async (_blob: Blob, options?: ImageBitmapOptions) => ({
     width: options?.resizeWidth ?? 800, height: options?.resizeHeight ?? 600, close() {},
