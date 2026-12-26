@@ -272,6 +272,7 @@ export function initParser(): Promise<unknown> {
  * area 468pt wide from (72, 72), or a tbRl section) with the oracle's
  * metrics, and paint its first page on the oracle. */
 export async function paintedDocument(body: string, options: Readonly<{
+  allowFootnoteContinuation?: boolean;
   vertical?: boolean;
   section?: string;
   /** Kerned pairs, by the ems the first character's advance loses. */
@@ -317,7 +318,9 @@ export async function paintedDocument(body: string, options: Readonly<{
   const model = parsed.document;
   kernedPairs = options.kerning ?? {};
   try {
-    const layout = layoutDocument(model, createLayoutServices(model, { measureContext: oracleMeasureContext() }), { currentDateMs: 0 });
+    const layout = layoutDocument(model, createLayoutServices(model, {
+      measureContext: oracleMeasureContext(), allowFootnoteContinuation: options.allowFootnoteContinuation,
+    }), { currentDateMs: 0 });
     const { canvas, glyphs, pictures, resources } = glyphRecordingCanvas();
     await paintLayoutPage(layout, 0, canvas, { dpr: 1, scale: 1 }, resources as never);
     return { layout, model, runs: textRunsForPage(layout, 0, { scale: 1 }), glyphs, pictures };

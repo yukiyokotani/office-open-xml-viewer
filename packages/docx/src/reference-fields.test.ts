@@ -105,13 +105,16 @@ describe('PAGEREF', () => {
     const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
     const note = `<w:p>${run('N')}${field('PAGEREF a', run('777'))}</w:p>${`<w:p>${run('n')}</w:p>`.repeat(lines)}<w:p>${field('PAGEREF a', run('777'))}${run('E')}</w:p>`;
     const { layout } = await withAdvances(() => 0.5, () => paintedDocument(
-      `<w:p>${run('R')}<w:r><w:${kind}Reference w:id="2"/></w:r></w:p>${BREAK}<w:p/>${BREAK}${target('a')}`, {
+      `<w:p>${field('PAGEREF a', run('777'))}${run('R')}<w:r><w:${kind}Reference w:id="2"/></w:r></w:p>${BREAK}<w:p/>${BREAK}${target('a')}`, {
         relationships: `<Relationship Id="f" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${kind}s" Target="${kind}s.xml"/>`,
         contentTypes: `<Override PartName="/word/${kind}s.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${kind}s+xml"/>`,
+        // As a document that a viewer loads.
+        allowFootnoteContinuation: true,
         parts: { [`word/${kind}s.xml`]: `<w:${kind}s ${ns}><w:${kind} w:id="2">${note}</w:${kind}></w:${kind}s>` },
       }));
     const shown = pageTexts({ layout } as Awaited<ReturnType<typeof laidOut>>);
     const page = shown.findIndex((text) => text.includes('T')) + 1;
+    expect(shown[0]).toMatch(new RegExp(`^${page}R`));
     expect(shown.join('')).toContain(`N${page}`);
     expect(shown.join('')).toContain(`${page}E`);
     expect(shown.join('')).not.toContain('777');

@@ -1,11 +1,11 @@
 import { LayoutInvariantError } from './diagnostics.js';
-import type { PageNoteFlow, PageNoteSource } from './page-note-area.js';
+import { atMostWithinLayoutPrecision } from './layout-precision.js';
+import { noteFlowSearch, type PageNoteFlow, type PageNoteSource } from './page-note-area.js';
 
 /** Internal control transfer to the live page's immutable source checkpoint. */
 export class PageNoteReplay extends Error {}
 
-type NoteAreaBuilder = (sources: readonly PageNoteSource[], capacityPt: number, balanced: boolean,
-  retainAllHeads?: boolean) => PageNoteFlow;
+type NoteAreaBuilder = (sources: readonly PageNoteSource[], capacityPt: number, balanced: boolean) => PageNoteFlow;
 
 interface NoteAreaSearch {
   readonly baseSources: readonly PageNoteSource[];
@@ -20,6 +20,8 @@ interface NoteAreaSearch {
   /** The balanced area lost a reference: the page keeps `best` unbalanced. */
   unbalanced?: true;
   readonly outcomes: Map<number, boolean>;
+  /** The area of these sources at a trial's capacity. */
+  readonly areaAt: (capacityPt: number) => PageNoteFlow;
 }
 
 const NOTHING_BEHIND = Object.freeze({ recovery: false, ids: () => Object.freeze([]) });
@@ -40,8 +42,8 @@ export class PageNoteController {
   private required: readonly string[] = [];
   private readonly actual = new Set<string>();
   private readonly blocked = new Set<string>();
-  /** Every reference that was turned down, also while it is tried again. */
-  private readonly refused = new Set<string>();
+  /** The references of a unit that the page keeps whatever room it leaves. */
+  private readonly held = new Set<string>();
   private readonly incoming: ReadonlySet<string>;
   private search: NoteAreaSearch | undefined;
   private evaluations = 0;
@@ -71,9 +73,8 @@ export class PageNoteController {
 
   private rowCut = false;
   /** The table row that starts the page is cut beside the notes, also within
-   * its minimum height: no trial placed them below that minimum. Not beside
-   * forced heads, whose references the page keeps with their rows. */
-  get cutsFirstRow(): boolean { return this.rowCut && !this.forcedHeads; }
+   * its minimum height: no trial placed them below that minimum. */
+  get cutsFirstRow(): boolean { return this.rowCut; }
   /** The page holds the rows above the first note that it turned down. */
   get holdsPartOfRows(): boolean { return this.rowCut; }
 
@@ -141,6 +142,7 @@ export class PageNoteController {
       baseSources, baseRequired, baseArea,
       addedIds: Object.freeze([...(prior?.addedIds ?? []), ...added]),
       lowerPt: 0, upperPt: this.maximumPt, capacityPt: this.maximumPt, finalizing: false, outcomes: new Map(),
+      areaAt: noteFlowSearch(capacityPt => this.evaluate(capacityPt, false)),
     };
     const first = this.evaluate(this.maximumPt, false);
     // A source-ordered prefix unable to reach every required head at full
@@ -153,28 +155,48 @@ export class PageNoteController {
     throw new PageNoteReplay();
   }
 
-  committed(ids: readonly string[]): void {
-    // A fresh-region body selector can force an indivisible reference unit
-    // after ordinary admission rejects it. That is permission for overflow,
-    // never permission to commit references without their note content.
-    // Replay with every required head retained; subsequent pages own tails.
-    const heads = this.recoveryAllowed(ids)
-      ? new Set(this.retained.chunks.map(chunk => chunk.layout.source.storyInstance)) : undefined;
-    if (heads && ids.some(id => !heads.has(id))) {
-      if (!ids.every(id => heads.has(id) || this.refused.has(id))) {
-        throw new Error('A committed reference has no retained note head');
-      }
-      const known = new Set(this.sources.map(source => source.id));
-      this.sources = Object.freeze([...this.sources,
-        ...ids.filter(id => !known.has(id)).map(id => Object.freeze({ id, cursor: null }))]);
-      this.required = Object.freeze([...new Set([...this.required, ...ids])]);
-      this.retained = this.build(this.sources, this.maximumPt, false, true);
-      this.forcedHeads = true;
-      const retainedHeads = new Set(this.retained.chunks.map(chunk => chunk.layout.source.storyInstance));
-      if (!this.required.every(id => retainedHeads.has(id))) throw new Error('Overflow omitted a required note head');
-      ids.forEach(id => this.blocked.delete(id));
-      throw new PageNoteReplay();
+  /** A page without content keeps an indivisible reference unit that ordinary
+   * admission rejected, because no page has more room for it. The notes `ids`
+   * then take the `roomPt` that the body leaves below that unit: they continue
+   * on the next page, and one that cannot start in it waits for that page.
+   * Over the body or past the end of the page their text would be lost. */
+  hold(ids: readonly string[], roomPt: number): void {
+    const capacityPt = Math.min(this.maximumPt, Math.max(0, roomPt));
+    if (this.holds(ids) && atMostWithinLayoutPrecision(this.retained.heightPt, capacityPt)) return;
+    // The references of a trial that did not end are not on the page yet.
+    if (this.search) {
+      this.sources = this.search.baseSources;
+      this.required = this.search.baseRequired;
     }
+    const known = new Set(this.sources.map(source => source.id));
+    this.sources = Object.freeze([...this.sources,
+      ...ids.filter(id => !known.has(id)).map(id => Object.freeze({ id, cursor: null }))]);
+    this.search = undefined;
+    this.retained = this.evaluate(capacityPt, false);
+    this.forcedHeads = true;
+    const started = new Set(this.retained.chunks.map(chunk => chunk.layout.source.storyInstance));
+    this.required = Object.freeze([...new Set([...this.required, ...ids])].filter(id => started.has(id)));
+    for (const id of ids) {
+      this.blocked.delete(id);
+      this.held.add(id);
+    }
+    throw new PageNoteReplay();
+  }
+
+  /** Whether the page keeps these references whatever room is left for the notes. */
+  holds(ids: readonly string[]): boolean { return ids.every(id => this.held.has(id)); }
+
+  /** The first line of the body on the page does not fit beside the notes. A
+   * trial of the area ends; otherwise the area gives up its last lines. */
+  covered(ids: readonly string[]): void {
+    if (this.search && !this.search.finalizing) this.beforePageClose();
+    this.hold(ids, this.retained.heightPt - 1);
+  }
+
+  /** `roomPt`: the block extent that the body on the page leaves. */
+  committed(ids: readonly string[], roomPt: number): void {
+    const heads = new Set(this.retained.chunks.map(chunk => chunk.layout.source.storyInstance));
+    if (ids.some(id => !heads.has(id))) this.hold(ids, roomPt);
     ids.forEach(id => this.actual.add(id));
     const search = this.search;
     if (!search || !this.required.every(id => this.actual.has(id))) return;
@@ -198,7 +220,17 @@ export class PageNoteController {
 
   beforePageClose(): void {
     const search = this.search;
-    if (!search) return;
+    if (!search) {
+      // A later group that the page turned down can end the body before a
+      // reference whose note the area already has. The note goes with it.
+      const lost = this.required.filter(id => !this.actual.has(id));
+      if (lost.length === 0) return;
+      lost.forEach(id => this.blocked.add(id));
+      this.sources = this.sources.filter(source => !lost.includes(source.id));
+      this.required = this.required.filter(id => !lost.includes(id));
+      this.retained = this.evaluate(this.retained.heightPt, false);
+      throw new PageNoteReplay();
+    }
     // The body can flow differently in the balanced area than in the trial
     // that this area was chosen from: around floats, or where a lower reserve
     // lets a row take a reference more.
@@ -232,11 +264,15 @@ export class PageNoteController {
 
   private nextTrial(): never {
     const search = this.search!;
+    // The work on recovered notes is limited (NoteOverflowPolicy), and their
+    // area is not balanced: a trial closer than a point gains no line.
+    const recovers = this.behind.recovery || this.recoveryAllowed(this.sources.map(source => source.id));
     for (;;) {
       const middlePt = search.lowerPt + (search.upperPt - search.lowerPt) / 2;
-      if (middlePt === search.lowerPt || middlePt === search.upperPt) this.finalizeSearch();
+      if (middlePt === search.lowerPt || middlePt === search.upperPt
+        || (recovers && search.upperPt - search.lowerPt <= 1)) this.finalizeSearch();
       search.capacityPt = middlePt;
-      const trial = this.evaluate(middlePt, false);
+      const trial = search.areaAt(middlePt);
       if (!this.containsRequired(trial)) {
         search.lowerPt = middlePt;
         continue;
@@ -260,7 +296,11 @@ export class PageNoteController {
     const search = this.search!;
     if (!search.best) return this.rejectGroup();
     this.retained = this.evaluate(search.best.heightPt, true);
-    if (!this.containsRequired(this.retained)) throw new Error('Balanced page note area lost a required note head');
+    if (!this.containsRequired(this.retained)) {
+      // Columns of even height leave no room for a note that is not divided.
+      search.unbalanced = true;
+      this.retained = search.best;
+    }
     search.finalizing = true;
     throw new PageNoteReplay();
   }
@@ -269,10 +309,7 @@ export class PageNoteController {
     const search = this.search!;
     const half = search.addedIds.slice(0, search.addedIds.length / 2);
     this.smaller = this.reached.length > half.length ? this.reached : half;
-    for (const id of search.addedIds) {
-      this.blocked.add(id);
-      this.refused.add(id);
-    }
+    search.addedIds.forEach(id => this.blocked.add(id));
     this.waiting = [];
     this.sources = search.baseSources;
     this.required = search.baseRequired;
