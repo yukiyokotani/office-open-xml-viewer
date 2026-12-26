@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { installOffscreenCanvasShim, installImageBitmapShim } from './render';
+import { installOffscreenCanvasShim, installImageBitmapShim, withNodeCanvasRuntime } from './render';
 import type { NodeCanvasFactory } from './render';
 import { loadSkiaForTests } from './test-imports';
 
@@ -104,6 +104,21 @@ describe.skipIf(!skia)('installOffscreenCanvasShim', () => {
     expect(outside[3]).toBeLessThan(255);
     restore();
     delete g.OffscreenCanvas;
+  });
+
+  it('blurs with the CSS deviation during a render, whatever the canvas does natively', async () => {
+    const spread = () => {
+      const ctx = factory.createCanvas(200, 200).getContext('2d') as unknown as CanvasRenderingContext2D;
+      ctx.filter = 'blur(12px)';
+      ctx.fillRect(100, 0, 100, 200);
+      const row = ctx.getImageData(0, 100, 100, 1).data;
+      let beyond = 0;
+      for (let i = 3; i < row.length; i += 4) beyond += row[i] / 255;
+      return beyond * Math.sqrt(2 * Math.PI);
+    };
+    const native = spread();
+    expect(Math.abs(await withNodeCanvasRuntime(factory, async () => spread()) - 12)).toBeLessThan(1);
+    expect(spread()).toBe(native);
   });
 
   it('shimmed OffscreenCanvas works as a drawImage source onto another canvas', () => {
