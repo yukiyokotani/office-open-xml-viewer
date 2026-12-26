@@ -81,9 +81,12 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
     expect(parts(row([lines]))).toEqual([60, 10]);
     // A part longer than the minimum keeps its own height.
     expect(parts(row([paras('l', 16)], 50))).toEqual([60, 100]);
-    // Unmeasured: a row of a vertical merge.
-    const merged = row([lines], 50);
-    expect(parts({ ...merged, cells: merged.cells.map((entry) => ({ ...entry, vMerge: true as never })) })).toEqual([60, 10]);
+    // A cell at the bottom is aligned in the first part only.
+    const bottom = row([lines, [para('b')]], 50);
+    const shifts = layout([...paras('p', 14), table({ ...bottom, cells: bottom.cells.map((entry) => ({ ...entry, vAlign: 'bottom' })) })], mode)
+      .pages.map((page) => (page.layers.body.at(-1) as TableLayout).rows[0]!.cells
+        .map((entry) => entry.blockShiftPt ?? 0));
+    expect(shifts).toEqual([[0, 50], [0, 0]]);
   });
 
   it('takes the first header rows along in compatibility mode 15 only', () => {
