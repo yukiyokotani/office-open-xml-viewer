@@ -7642,6 +7642,31 @@ export function acquireShapeTextBoxLayout(
   rect: LayoutRect,
   options: ShapeTextBoxAcquisitionOptions,
 ): TextBoxLayout | undefined {
+  if (!shape.textUpright || Math.abs((shape.rotation ?? 0) % 180) !== 90) {
+    return acquireShapeTextBoxLayoutInFrame(shape, rect, options);
+  }
+  // ECMA-376 §20.4.2.22 bodyPr@upright: the text does not turn with its shape.
+  // Word sets it in the box that the quarter-turned shape covers on the page;
+  // the shape keeps its own box.
+  const layout = acquireShapeTextBoxLayoutInFrame(shape, quarterTurnedRect(rect), options);
+  if (!layout) return undefined;
+  const flowBounds = quarterTurnedRect(layout.flowBounds);
+  return Object.freeze({ ...layout, flowBounds, inkBounds: flowBounds });
+}
+
+/** The box that `rect` covers after a quarter turn about its centre. */
+function quarterTurnedRect(rect: import('./types.js').DeepReadonly<LayoutRect>): LayoutRect {
+  const half = (rect.widthPt - rect.heightPt) / 2;
+  return Object.freeze({
+    xPt: rect.xPt + half, yPt: rect.yPt - half, widthPt: rect.heightPt, heightPt: rect.widthPt,
+  });
+}
+
+function acquireShapeTextBoxLayoutInFrame(
+  shape: TextBoxShape,
+  rect: LayoutRect,
+  options: ShapeTextBoxAcquisitionOptions,
+): TextBoxLayout | undefined {
   const stackedWordArt = shape.textVert === 'wordArtVert' || shape.textVert === 'wordArtVertRtl';
   // ECMA-376 §21.1.2.1.1 bodyPr@wrap, §20.1.10.85 ST_TextWrappingType: `none`
   // keeps lines unbroken ("words spill out of the bounding rectangle"); an
