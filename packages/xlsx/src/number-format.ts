@@ -83,8 +83,8 @@ type GeneralSectionAffixes = NonNullable<ReturnType<typeof generalSectionAffixes
 type CfNumFmt = { numFmtId: number; formatCode: string | null; sectionDivisors?: number[] };
 
 /** A `numFmtId` → `<numFmt>` lookup of one `styles.numFmts`, built once by a
- *  caller that formats many cells in one synchronous pass (the renderer)
- *  instead of a linear `numFmts` search per cell. */
+ *  caller that formats many cells in one pass (the renderer, find) instead
+ *  of a linear `numFmts` search per cell. */
 export interface StyleNumFmtIndex {
   get(numFmtId: number): NumFmt | undefined;
 }
@@ -100,9 +100,10 @@ export interface StyleNumFmtIndex {
  *  literal (data properties only, no getters), which no public API hands to
  *  callers for mutation (Node exposes its copy
  *  recursively frozen). The index reflects `numFmts` as it is now; build it
- *  per pass, never cache it across passes. Callers formatting caller-supplied
- *  styles (find, validation lists, the OpenDocument facade) keep the linear
- *  search by not passing an index. */
+ *  per pass, never cache it across passes. Find reads the workbook's own
+ *  parsed styles, so it builds one per sheet it searches. Callers formatting
+ *  single cells or caller-supplied styles (`cellText`, validation lists, the
+ *  OpenDocument facade) keep the linear search by not passing an index. */
 export function indexStyleNumFmts(numFmts: readonly NumFmt[] | undefined): StyleNumFmtIndex {
   if (Array.isArray(numFmts)) {
     let wellFormed = true;
@@ -680,8 +681,11 @@ export function cellDisplayTexts(
   cfNumFmt?: { numFmtId: number; formatCode: string | null } | null,
   date1904 = false,
   regionalFormat = resolveRegionalFormat(),
+  /** {@link indexStyleNumFmts} of `styles.numFmts`, built for the caller's
+   *  current pass; absent → a linear search per cell. */
+  numFmtIndex?: StyleNumFmtIndex,
 ): CellDisplayTexts {
-  const formatted = formatCellValueWithColor(cell, styles, cfNumFmt, date1904, undefined, regionalFormat);
+  const formatted = formatCellValueWithColor(cell, styles, cfNumFmt, date1904, numFmtIndex, regionalFormat);
   if (cell.value.type !== 'number' || !formatted.general) return { text: formatted.text };
   const value = formatted.generalValue ?? cell.value.number;
   const context = generalFormContext(formatted, regionalFormat);
