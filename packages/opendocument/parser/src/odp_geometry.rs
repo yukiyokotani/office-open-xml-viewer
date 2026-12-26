@@ -12,7 +12,7 @@ use crate::error::invalid;
 use crate::odp_units::{length_emu, EMU_PER_HMM};
 use std::collections::HashMap;
 
-use crate::xml::NS_DRAWOOO;
+use crate::xml::{self, NS_DRAWOOO};
 
 /// Implementation bound on the segments one shape may emit (all paths).
 pub const MAX_SEGMENTS_PER_SHAPE: usize = 200_000;
@@ -1109,10 +1109,7 @@ pub fn enhanced_geometry(
         work: 0,
         depth: 0,
     };
-    let path = node
-        .attribute((NS_DRAWOOO, "enhanced-path"))
-        .or_else(|| node.attribute((NS_DRAW, "enhanced-path")))
-        .unwrap_or("");
+    let path = xml::enhanced_path(node).unwrap_or("");
     let sub_views: Vec<f64> = node
         .attribute((NS_DRAWOOO, "sub-view-size"))
         .map(|s| {
