@@ -11,6 +11,7 @@ import { chartFormatSections, formatCategoryLabelText, formatChartValLabel, labe
 import type { ChartLabelSource } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartTextFontSizePx } from '../layout.js';
+import { chartLabelFrame } from '../effective-style.js';
 import { mergeChartLabelBoxes, paintChartLabelBox } from '../label-box.js';
 import { chartImageFillPaintWorkUpperBound } from '../image-fill.js';
 import type { ChartImageLookup } from '../image-fill.js';
@@ -690,7 +691,7 @@ export function drawCategoryDataLabels(
       richFontFamilyForFace,
       legendKey,
       effectiveDataLabelTextStyle(ovr, seriesDef),
-      mergeChartLabelBoxes(ovr?.labelBox, seriesDef?.labelBox),
+      chartLabelFrame(!office, mergeChartLabelBoxes(ovr?.labelBox, seriesDef?.labelBox)),
       shapeRotationDeg,
       undefined,
       office,

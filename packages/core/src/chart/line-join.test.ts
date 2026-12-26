@@ -5,7 +5,7 @@ import { renderChart } from './renderer.js';
 
 const COLORS = {
   chart: '#0055AA', plotArea: '#0055AB', legend: '#0055AC', series: '#0055AD',
-  marker: '#0055AE', label: '#0055AF',
+  marker: '#0055AE', label: '#0055AF', title: '#0055B0',
 } as const;
 
 /** The joins each outlined part of a chart is stroked with. */
@@ -44,11 +44,12 @@ function joins(chartType: string, join?: string, extra: (lineJoin?: string) => o
     series: [{
       name: 'S', color: hex('series'), lineColor: hex('series'), values: [3, 1, 2], showMarker: true, markerSymbol: 'square',
       chartexStyle: line('series'), markerStyle: line('marker'),
+      seriesDataLabels: { showVal: true, labelBox: {
+        borderColor: hex('label'), borderWidthEmu: 38_100, ...(join ? { borderJoin: join } : {}),
+      } },
     }],
     showDataLabels: true,
-    dataLabelBox: {
-      borderColor: hex('label'), borderWidthEmu: 38_100, ...(join ? { borderJoin: join } : {}),
-    },
+    title: 'T', titleStyle: { lineColors: [hex('title')], linePaintAuthored: true, ...(join ? { lineJoin: join } : {}) },
     showLegend: true,
     legendPos: 'r',
     legendLineColor: hex('legend'), legendLineWidthEmu: 38_100, legendLineJoin: join,
@@ -64,7 +65,7 @@ describe('chart line joins', () => {
     'are round in a %s chart unless the line states another', chartType => {
       const unstated = joins(chartType);
       expect(Object.keys(unstated)).toEqual(
-        expect.arrayContaining(['chart', 'legend', 'series']),
+        expect.arrayContaining(['chart', 'label', 'legend', 'series', 'title']),
       );
       for (const [stated, drawn] of [[undefined, 'round'], ['round', 'round'],
         ['bevel', 'bevel'], ['miter', 'miter']] as const) {
@@ -75,7 +76,7 @@ describe('chart line joins', () => {
   );
 
   // Office's PDFs of the chartex specimens (xlsx-017, xlsx-018, docx-090)
-  // mitre every line, frames included.
+  // mitre every line and the frames of chart, plot area and legend.
   const rows = [{ path: ['A'], size: 3 }, { path: ['B'], size: 2 }];
   it.each<[string, (lineJoin?: string) => object]>([
     ['waterfall', () => ({ subtotalIndices: [] })],
@@ -95,7 +96,7 @@ describe('chart line joins', () => {
   ])('are mitred in a %s chart unless the line states another', (chartType, extra) => {
     const unstated = joins(chartType, undefined, extra);
     const parts = Object.keys(unstated);
-    expect(parts).toEqual(expect.arrayContaining(['chart', 'plotArea', 'series']));
+    expect(parts).toEqual(expect.arrayContaining(['chart', 'plotArea', 'series', 'title']));
     for (const [drawn, joinsOf] of [['miter', unstated], ['round', joins(chartType, 'round', extra)]] as const) {
       expect(joinsOf).toEqual(Object.fromEntries(parts.map(part => [part, [drawn]])));
     }

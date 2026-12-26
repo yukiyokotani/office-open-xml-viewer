@@ -61,6 +61,7 @@ import {
 } from '../chart-ex-column-paint.js';
 import {
   chartDataPointStyleRole,
+  chartLabelFrame,
   chartModelIsChartEx,
   chartSeriesVariesByPoint,
   rawLinkedChartStyleRole,
@@ -2530,7 +2531,7 @@ function* paintBarChart(
                 : undefined,
               label.textStyle,
               ptToPx,
-              mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
+              chartLabelFrame(chartModelIsChartEx(chart), mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox)),
               shapeRotationDeg,
               labelSpan,
               isStackedGroup,
@@ -2631,7 +2632,7 @@ function* paintBarChart(
                 : undefined,
               label.textStyle,
               ptToPx,
-              mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
+              chartLabelFrame(chartModelIsChartEx(chart), mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox)),
               shapeRotationDeg,
               labelSpan,
               isStackedGroup,

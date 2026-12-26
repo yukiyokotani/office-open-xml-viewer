@@ -2,7 +2,7 @@
 import type { ChartDataLabelOverride, ChartDecorationLineStyle, ChartExElementStyle, ChartLabelBox, ChartModel, ChartRect, ChartSeries, ChartSeriesDataLabels, ChartStockUpDownBarStyle, ChartStyleRole, ChartTrendline, SecondaryValueAxis } from '../../types/chart';
 import { resolveNativeFill as resolveFill } from '../../shape/paint.js';
 import { axisLineWidthPx } from '../axis-style.js';
-import { chartSeriesVariesByPoint, chartStyleDashChoice, effectiveChartStyleRole, rawLinkedChartStyleRole } from '../effective-style.js';
+import { chartLabelFrame, chartModelIsChartEx, chartSeriesVariesByPoint, chartStyleDashChoice, effectiveChartStyleRole, rawLinkedChartStyleRole } from '../effective-style.js';
 import { chartStyleDirectFillDecision, chartStyleDirectLineDecision, chartStyleDirectNoFillDecision, chartStyleDirectNoLineDecision, chartStyleFillCascade, chartStyleFontColor, chartStyleLineCascade, chartStyleLineDecision } from '../style-paint.js';
 import { chartStyleEffectOwner } from '../style-effects.js';
 import { hasVisiblePointMarkerOverride, pointHasMarkerDetail } from '../marker-style.js';
@@ -870,7 +870,7 @@ export function effectiveLinkedLabelBox(
 ): ChartLabelBox | undefined {
   // A title of a chart without a style part or number has its own only.
   linked ??= createFromLinked && direct?.style ? {} : undefined;
-  if (!linked || (!direct && !createFromLinked)) return direct ?? undefined;
+  if (!linked || (!direct && !createFromLinked)) return chartLabelFrame(chartModelIsChartEx(chart), direct ?? undefined);
   const source = direct ?? {};
   const effectiveFill = effectiveChartLabelBoxFill(
     source, linked, rawLinked, createFromLinked, 0, linkedIndex,
@@ -889,7 +889,7 @@ export function effectiveLinkedLabelBox(
     hidden: source.borderHidden,
     paintAuthored: source.borderPaintAuthored,
   }, linked, rawLinked, 0, linkedIndex);
-  return {
+  return chartLabelFrame(chartModelIsChartEx(chart), {
     ...source,
     style: source.style,
     effectFallbackStyle: linked,
@@ -907,7 +907,7 @@ export function effectiveLinkedLabelBox(
     borderCompound: line.compound ?? undefined,
     borderHidden: line.hidden ?? undefined,
     borderPaintAuthored: line.paintAuthored ?? undefined,
-  };
+  });
 }
 
 
