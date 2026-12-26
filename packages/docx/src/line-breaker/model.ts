@@ -720,6 +720,9 @@ export interface LayoutImageSeg extends LayoutSegSource {
   mimeType: string;
   widthPt: number;
   heightPt: number;
+  /** WORD_INLINE_PICTURE_LINE_FIT: the width that has to fit the line, where
+   * it is not `widthPt`. */
+  lineFitWidthPt?: number;
   /** Participates in WORD_INLINE_PICTURE_AUTO_LEADING: an inline picture or
    * drawing shape (WPS/VML text box); chart boxes do not opt in. */
   inlinePicture?: true;

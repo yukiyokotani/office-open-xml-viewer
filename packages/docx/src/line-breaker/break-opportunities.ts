@@ -648,11 +648,12 @@ function processImageSegment(context: BreakOpportunityIteratorContext, seg: Layo
     seg.heightPt * scale, (seg.positionPt ?? 0) * scale,
   );
   seg.measuredWidth = w;
-  if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
+  const fitW = (seg.lineFitWidthPt ?? seg.widthPt) * scale;
+  if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + fitW, availW())
     && !recordOnDemandFixedUnit(context, w)) {
     flush(undefined, false, seg.src);
   }
-  if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
+  if (breakerState.currentLine.length === 0 && !fitsLineWidth(fitW, availW())) context.forcedPlacement(w);
   addToLine(seg, w, h, asc, desc);
   return;
 }
