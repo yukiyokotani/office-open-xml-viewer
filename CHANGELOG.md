@@ -7,16 +7,16 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including the merge of #3096. To extend the
-section, add the PRs of `git log --first-parent 535b753e6..main`. The times
+<!-- DRAFT. Covers main up to and including the merge of #3103. To extend the
+section, add the PRs of `git log --first-parent 7f2177453..main`. The times
 and memory under Performance were measured at d928c2f3e (#3004) against v0.91.2,
 the time of 400 equations at 8eae2727a, before #3067 and #3072.
 The sizes under "Download size" must be checked again at the final commit.
 Entries written before the merge, from the PR texts: #3059, #3061, #3068,
-#3073, #3075, #3079 to #3082, #3094, #3099 and #3100. #3083 to #3086, #3092
-and #3097 have no entry yet. Each of the PRs with entries has bullets of its
-own, with no other number in them. If one drops out, delete the bullets with
-its number, and its paragraph in the announcement. #3068 is also described in
+#3073, #3075, #3080 to #3082 and #3100. #3084 and #3085 have no entry yet.
+Each of the PRs with entries has bullets of its own, with no other number in
+them. If one drops out, delete the bullets with its number, and its paragraph
+in the announcement. #3068 is also described in
 docs/legacy-office-conversion.md (footnotes that restart on each page) and in
 the DOC row of site/src/pages/legacy-office.astro; without it, a restart per
 page counts on across pages.
@@ -337,8 +337,9 @@ change; read the next section before upgrading.
   take about 10% longer to repaint after a zoom. Rows without a stated height
   in a sheet with its own default height are now measured, once: about 60 ms
   for 100,000 rows (#3028).
-- **Excel search:** searching a workbook with many number formats and showing
-  many matches take less time (#3094).
+- **Excel search and narrow Word columns:** searching a workbook with many
+  number formats, showing many matches, and laying out Word tables with many
+  narrow columns take less time (#3094).
 - **Measuring with the drawn fonts:** without the built-in font metrics (see
   Changed), documents need more text measurements. To limit them, the text of
   slides, charts and Word documents is measured in whole runs instead of single
@@ -404,6 +405,10 @@ change; read the next section before upgrading.
   with a tab, spaces before the last tab are no longer narrowed to fit another
   word, so the line ends as in Word and the text after the tab stays at its
   stop (#3001).
+- **Lines wider than their space:** a centred or right-aligned line that is
+  wider than its space, for example with a wide picture, starts at the edge of
+  the text and runs out at its end only, as in Word. It used to run out at both
+  sides or at the start. Right-to-left lines are unchanged (#3097).
 - **Spaces between scripts:** the automatic gap between East Asian and Latin
   text takes its width from the character before it (#2873, #2916). With
   `w:balanceSingleByteDoubleByteWidth`, a single space beside East Asian text
@@ -490,6 +495,12 @@ change; read the next section before upgrading.
   15, a single line of a paragraph can stand alone where a table row is
   divided, except in header rows (#3020). A repeated header row that does not
   fit at the end of a page starts whole on the next page (#3026).
+- **Tall rows of floating tables:** a row of a floating table that is taller
+  than a page continues on the next pages. Its lines used to be printed twice
+  or lost. A row that Word keeps whole moves to the next page and, as in Word,
+  loses the lines that do not fit there: before compatibility mode 15 a row
+  with `w:cantSplit`, a minimum height or an exact height, and in mode 15 only
+  one with an exact height (#3083).
 - **Table widths and cells:** grid columns without a width take the width the
   table leaves (#2559), a table wider than the text keeps its width (#2863),
   and AutoFit columns measure tabs, indents, lists and marks beside words
@@ -608,6 +619,10 @@ change; read the next section before upgrading.
   the result cannot be computed, as for an unknown bookmark, for a bookmark in
   a paragraph that continues on the next page and for STYLEREF in the body, and
   in Markdown and DOC files (#3082).
+- **Restarted page numbers:** when a continuous section restarts the page
+  numbers and begins with a page break, the restart counts from the page of the
+  break. It used to come one page late, and an odd-page or even-page section
+  after it could get an empty page (#3092).
 - **Style separators:** a heading and the text behind its style separator stand
   on one line, as in Word. They used to be two paragraphs (#3020, #3021).
 - **Paragraph ids:** `paragraphId` is present again for documents saved by
@@ -817,7 +832,9 @@ change; read the next section before upgrading.
   there. Strikes in Word documents were a thick bar down to the baseline in
   WebKit and are thin lines now. In Firefox, empty paragraphs on a document
   grid keep their height with web fonts that are loaded in parts, so page
-  counts can change (#3079).
+  counts can change. Text of EMF pictures whose font is missing is drawn in the
+  serif, sans-serif or monospaced class of that font, and no longer in the
+  default font of the browser (#3079).
 
 ### Fixed: charts
 
@@ -892,6 +909,9 @@ change; read the next section before upgrading.
   charts that name a chart style in the form of Office 2010 (`c14:style`).
   Automatic line markers use nine shapes in the order of Excel and grow with
   the line (#3028).
+- **Markers and up/down bars:** in line charts with up/down bars, the markers
+  of a series whose line is hidden are drawn above the bars. The bars used to
+  cover them, also in stock charts of XLS files (#3086).
 - **3-D charts (`threeD` option):** the box, its angle and depth, the walls,
   pies and the legend stand where Excel draws them. Line and area charts draw
   their series axis. Axis labels are placed and turned by the slope of their
