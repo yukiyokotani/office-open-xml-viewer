@@ -32,6 +32,10 @@
 //! - a real projection, when dropping the construct would move the
 //!   surrounding content. No helper stands in for that.
 //!
+//! A reader that can go on without the part it was reading may instead pass
+//! the result of that part through [`left_out`], which covers every
+//! [`unsupported`] site inside it.
+//!
 //! The site argument of the best-effort helpers is the diagnostic of the
 //! rejection they replace, so a conversion stays traceable. It is recorded in
 //! unit tests only ([`take_best_effort`]); there is no runtime report.
@@ -157,9 +161,44 @@ pub(crate) fn approximated<T>(site: &'static str, nearest: T) -> T {
     nearest
 }
 
+/// The result of reading one part of the input: `None` when it was rejected
+/// for its content, so that the caller goes on without the part. Limits,
+/// encryption and misuse of the reader still fail.
+#[allow(dead_code)]
+pub(crate) fn left_out<T>(part: Result<T, String>) -> Result<Option<T>, String> {
+    match part {
+        Ok(part) => Ok(Some(part)),
+        Err(error) if error.starts_with(UNSUPPORTED) => {
+            #[cfg(test)]
+            note(
+                BestEffort::Skipped,
+                error[UNSUPPORTED.len()..].to_owned().leak(),
+            );
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_rejection_for_content_leaves_a_part_out() {
+        take_best_effort();
+        assert_eq!(left_out(Ok(1)), Ok(Some(1)));
+        assert_eq!(left_out::<u8>(Err(unsupported("odd value"))), Ok(None));
+        assert_eq!(take_best_effort(), [(BestEffort::Skipped, "odd value")]);
+        for error in [
+            resource("budget"),
+            encryption("input"),
+            format!("{MEASURED_RESOURCE_LIMIT}{{}}"),
+            "misuse".to_owned(),
+        ] {
+            assert_eq!(left_out::<u8>(Err(error.clone())), Err(error));
+        }
+    }
 
     #[test]
     fn forwarding_preserves_resource_and_encryption_classification() {

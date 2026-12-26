@@ -79,7 +79,11 @@ function strokeFill(fill: DeepReadonly<ShapeRun['strokeFill']>): Stroke['fill'] 
   return { fillType: 'pattern', fg: fill.fg, bg: fill.bg, preset: fill.preset };
 }
 
-function shapeStroke(shape: DeepReadonly<ShapeRun & VmlShapeAcquisitionFacts>): Stroke | null {
+export type ShapeStrokeFacts = DeepReadonly<Pick<ShapeRun,
+  | 'stroke' | 'strokeWidth' | 'strokeFill' | 'strokeDash' | 'strokeCustomDash' | 'strokeCap' | 'strokeJoin'
+  | 'strokeMiterLimit' | 'strokeAlignment' | 'strokeCompound' | 'headEnd' | 'tailEnd'>>;
+
+export function shapeStroke(shape: ShapeStrokeFacts): Stroke | null {
   if (!shape.stroke || !shape.strokeWidth || shape.strokeWidth <= 0) return null;
   const fill = strokeFill(shape.strokeFill);
   return {

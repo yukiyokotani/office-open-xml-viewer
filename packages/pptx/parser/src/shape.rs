@@ -25,7 +25,9 @@ use crate::{
     table_style_presets, PptxZip, ResolvedTableCellStyle, TableCellBorderStyle, TableLineStyle,
     TablePartStyle, TableStyleDef, TableStyleFlags, TableStyleFont, TableTextStyle,
 };
-use ooxml_common::blip::{mime_from_ext, parse_blip_duotone, parse_src_rect, svg_blip_rid};
+use ooxml_common::blip::{
+    mime_from_ext, parse_blip_duotone, parse_src_rect, parse_stretched_src_rect, svg_blip_rid,
+};
 use ooxml_common::depth::DepthGuard;
 use ooxml_common::line::{
     parse_line_properties, LineDash, LineEnd, LineJoin, LinePaint, LineProperties,
@@ -786,11 +788,20 @@ pub(crate) fn resolve_picture_shape_properties(
     } else {
         inherited.stroke
     };
-    let stroke = merge_local_stroke(
+    let mut stroke = merge_local_stroke(
         sp_pr.and_then(|node| child(node, "ln")),
         style_stroke,
         theme,
     );
+    // PowerPoint ignores a:ln@algn here: the outline of a flat p:pic lies
+    // outside the picture, that of a p:sp filled with a picture is centred on
+    // its edge. A picture element's `ctr` therefore marks the p:sp.
+    if let Some(stroke) = &mut stroke {
+        let filled_shape = sp_pr
+            .and_then(|node| node.parent())
+            .is_some_and(|node| node.tag_name().name() == "sp");
+        stroke.alignment = filled_shape.then(|| "ctr".to_owned());
+    }
 
     let effect_ref = style_node.and_then(|style| child(style, "effectRef"));
     let style_effects = effect_ref
@@ -933,24 +944,12 @@ pub(crate) fn parse_shape(
         return None; // non-placeholder with no xfrm — skip
     };
 
-    // cx=0 AND cy=0 → skip (zero-area invisible shape).
-    // cx=0 alone (vertical line/annotation) is permitted when cy > 0.
-    // cy=0 means "auto-height": keep 0 when anchor="b" (renderer grows shape upward from off_y),
-    // otherwise use a generous fallback so text has room to render.
+    // cx=0 AND cy=0 → skip (zero-area invisible shape). With one of them 0 the
+    // shape keeps its stated extent, as in PowerPoint: a rectangle is a rule
+    // and its text is anchored to it (`renderTextBody`).
     if t.cx == 0 && t.cy == 0 {
         return None;
     }
-    let inherited_anchor: Option<String> = if ph_node.is_some() {
-        lph.lookup_anchor(&ph_type, ph_idx)
-    } else {
-        None
-    };
-    let is_bottom_anchor = inherited_anchor.as_deref() == Some("b")
-        || child(sp_node, "txBody")
-            .and_then(|tb| child(tb, "bodyPr"))
-            .and_then(|bp| attr(&bp, "anchor"))
-            .map(|a| a == "b")
-            .unwrap_or(false);
     // Presentation slides inherit layout information unless they provide a
     // local override (ECMA-376 Part 1, Annex L.3.2.3). Geometry is part of the
     // shape properties: a placeholder with only a local xfrm can still inherit
@@ -985,44 +984,6 @@ pub(crate) fn parse_shape(
         .and_then(|rect| rect.resolve(t.cx as f64, t.cy as f64));
     let [adj, adj2, adj3, adj4, adj5, adj6, adj7, adj8] = shape_geometry.adjustments;
 
-    // cy=0 means "auto-height" for body-text shapes, but connector-type
-    // geometries (line, *Connector*) legitimately use cy=0 to represent
-    // a perfectly horizontal segment — don't inflate their height.
-    // A shape without text has nothing to grow for either: PowerPoint draws
-    // a zero-height rectangle as a horizontal rule (its top and bottom edges
-    // coincide), so inflating it would paint a tall outlined box instead.
-    let has_text = child(sp_node, "txBody").is_some_and(|text_body| {
-        text_body.descendants().any(|node| {
-            node.is_element()
-                && match node.tag_name().name() {
-                    "t" => node.text().is_some_and(|text| !text.is_empty()),
-                    "fld" => true,
-                    _ => false,
-                }
-        })
-    });
-    let is_connector_geom = matches!(
-        geometry.as_str(),
-        "line"
-            | "straightConnector1"
-            | "bentConnector2"
-            | "bentConnector3"
-            | "bentConnector4"
-            | "bentConnector5"
-            | "curvedConnector2"
-            | "curvedConnector3"
-            | "curvedConnector4"
-            | "curvedConnector5"
-    );
-    let cy = if t.cy == 0 && has_text && !is_connector_geom {
-        if is_bottom_anchor {
-            0_i64
-        } else {
-            2_000_000_i64
-        }
-    } else {
-        t.cy
-    };
     // --- Shape style (p:style) provides fill/stroke/text-color fallbacks ---
     let style_node = child(sp_node, "style");
 
@@ -1338,7 +1299,7 @@ pub(crate) fn parse_shape(
         x: t.x,
         y: t.y,
         width: t.cx,
-        height: cy,
+        height: t.cy,
         rotation: t.rot,
         flip_h: t.flip_h,
         flip_v: t.flip_v,
@@ -3183,7 +3144,7 @@ fn parse_sp_node(
                     fill: None,
                     prst_geom,
                     prst_adjust,
-                    src_rect: blip_fill_node.and_then(parse_src_rect),
+                    src_rect: blip_fill_node.and_then(parse_stretched_src_rect),
                     alpha: None, /* alpha is baked by the ordered blip chain */
                     duotone: blip_fill_node.and_then(|bf| {
                         parse_blip_duotone(
@@ -4501,21 +4462,20 @@ mod style_ref_tests {
     }
 
     #[test]
-    fn zero_height_rect_without_text_stays_a_rule() {
+    fn zero_height_rect_stays_a_rule() {
         assert_eq!(zero_height_rect_height(""), 0);
         assert_eq!(
             zero_height_rect_height(
                 r#"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr/></a:p></p:txBody>"#
             ),
-            0,
-            "an empty paragraph has nothing to grow for"
+            0
         );
         assert_eq!(
             zero_height_rect_height(
                 r#"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Caption</a:t></a:r></a:p></p:txBody>"#
             ),
-            2_000_000,
-            "text keeps the auto-height fallback"
+            0,
+            "text does not give the rectangle a height"
         );
     }
 
@@ -5366,6 +5326,39 @@ mod picture_property_resolution_tests {
         assert!(text.fill.is_none());
     }
 
+    /// Only the outline of a p:sp filled with a picture is centred, whatever
+    /// a:ln@algn says.
+    #[test]
+    fn a_picture_outline_is_centred_for_a_filled_shape_only() {
+        let blip = r#"<a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch>"#;
+        for algn in ["", r#" algn="ctr""#, r#" algn="in""#] {
+            let sp_pr = |fill: &str| {
+                format!(
+                    r#"<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>{fill}<a:ln w="12700"{algn}><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr>"#
+                )
+            };
+            let ns = r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+            let shape = format!(
+                r#"<p:sp {ns}><p:nvSpPr><p:cNvPr id="3" name="Card"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>{}</p:sp>"#,
+                sp_pr(&format!("<a:blipFill>{blip}</a:blipFill>"))
+            );
+            let picture = format!(
+                r#"<p:pic {ns}><p:nvPicPr><p:cNvPr id="4" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill>{blip}</p:blipFill>{}</p:pic>"#,
+                sp_pr("")
+            );
+            for (xml, expected) in [(shape, Some("ctr")), (picture, None)] {
+                let element = run_tree_child(
+                    &xml,
+                    &LayoutPlaceholders::default(),
+                    &PptxTheme::default(),
+                    &mut image_zip(),
+                );
+                let stroke = element.stroke.expect("the outline");
+                assert_eq!(stroke.alignment.as_deref(), expected, "{algn}");
+            }
+        }
+    }
+
     /// The text frame follows the group transform that maps the picture.
     #[test]
     fn picture_filled_shape_text_in_a_group_takes_the_group_transform() {
@@ -5394,6 +5387,25 @@ mod picture_property_resolution_tests {
             (text.x, text.y, text.width, text.height),
             (3_000_000, 2_000_000, 2_000_000, 2_000_000)
         );
+    }
+
+    /// The picture of a stretched fill reaches beyond the shape by its
+    /// `a:fillRect` (§20.1.8.30): the picture element shows the rest of it.
+    #[test]
+    fn picture_filled_shape_keeps_the_part_its_fill_rect_leaves() {
+        let xml = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <p:nvSpPr><p:cNvPr id="3" name="Card"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+            <a:blipFill><a:blip r:embed="rIdImg"/><a:srcRect/><a:stretch><a:fillRect l="-100000"/></a:stretch></a:blipFill></p:spPr></p:sp>"#;
+        let mut zip = image_zip();
+        let picture = run_tree_child(
+            xml,
+            &LayoutPlaceholders::default(),
+            &PptxTheme::default(),
+            &mut zip,
+        );
+        let src = picture.src_rect.expect("the source part");
+        assert_eq!((src.l, src.t, src.r, src.b), (0.5, 0.0, 0.0, 0.0));
     }
 
     /// The nested text shape is serialized with the `SlideElement` tag, as the

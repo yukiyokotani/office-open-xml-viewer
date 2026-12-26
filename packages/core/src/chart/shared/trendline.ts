@@ -14,7 +14,7 @@ import { elideToWidth } from '../text-elide.js';
 import { axisLineWidthPx } from '../axis-style.js';
 import { chartVariesColorsByPoint, legendIsCategoryDriven } from '../legend-entry-plan.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
-import { dashPatternForPreset, paintWithin } from './geometry.js';
+import { setPresetLineDash, paintWithin } from './geometry.js';
 
 
 export interface TrendlineLabelContext {
@@ -388,6 +388,7 @@ export function drawSeriesTrendlines(
   }
   if (xs.length < 2) return;
   const prevDash = ctx.getLineDash ? ctx.getLineDash() : [];
+  const prevCap = ctx.lineCap;
   for (const tl of tls) {
     const fit = fitTrendline(xs, ys, tl.trendlineType, {
       period: tl.period,
@@ -409,7 +410,7 @@ export function drawSeriesTrendlines(
         ctx.strokeStyle = tl.lineColor ? `#${tl.lineColor}` : seriesColor;
         ctx.lineWidth = tl.lineWidthEmu ? axisLineWidthPx(tl.lineWidthEmu, ptToPx) : 1.5;
         // DrawingML line presets are authored paint; omission means solid.
-        ctx.setLineDash(dashPatternForPreset(tl.lineDash ?? undefined, ctx.lineWidth));
+        setPresetLineDash(ctx, tl.lineDash, tl.style?.lineCap);
         ctx.beginPath();
         for (let i = 0; i < mapped.length; i++) {
           const { x: px, y: py } = mapped[i];
@@ -425,6 +426,7 @@ export function drawSeriesTrendlines(
     } : undefined, s.valFormatCode);
   }
   ctx.setLineDash(prevDash);
+  ctx.lineCap = prevCap;
 }
 
 
@@ -457,7 +459,7 @@ export function trendlineLegendSeries(series: readonly ChartSeries[]): ChartSeri
         lineColor: trendline.lineColor ?? fallbackColor,
         lineWidthEmu: trendline.lineWidthEmu,
         lineHidden: false,
-        chartexStyle: { lineDash: trendline.lineDash },
+        chartexStyle: { lineDash: trendline.lineDash, lineCap: trendline.style?.lineCap },
         values: [],
         seriesType: 'line',
         showMarker: false,

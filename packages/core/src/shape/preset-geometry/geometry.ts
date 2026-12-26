@@ -10,7 +10,7 @@ import { hasOwnKey, ownValue } from '../../internal/own-key';
  */
 
 import presetsJson from './presets.json';
-import { createEvaluator, compileFormula, type CompiledFormula } from './evaluator';
+import { createEvaluator, compileFormula, type CompiledFormula, type Evaluator } from './evaluator';
 import { applyPresetPath, type PresetPath, type PresetGeometryPathSink } from './path-executor';
 
 interface PresetDef {
@@ -63,6 +63,10 @@ function compiledDefFor(def: PresetDef): CompiledDef {
   return c;
 }
 
+/** The last evaluator, which no caller can change: a picture traces its
+ * silhouette several times in a row, for its clips and lines. */
+let last: { def: PresetDef; w: number; h: number; adj: (number | null | undefined)[]; evaluator: Evaluator } | undefined;
+
 /**
  * Build an evaluator for a def, drawing its adjust/guide formulas from the
  * compiled cache. The single choke point every `createEvaluator` call goes
@@ -75,8 +79,22 @@ function evaluatorForDef(
   h: number,
   adj: (number | null | undefined)[],
 ) {
+  if (last?.def === def && last.w === w && last.h === h
+    && last.adj.length === adj.length && last.adj.every((value, i) => value === adj[i])) return last.evaluator;
   const c = compiledDefFor(def);
-  return createEvaluator({ w, h, adj }, c.adj, c.gd);
+  const evaluator = createEvaluator({ w, h, adj }, c.adj, c.gd);
+  last = { def, w, h, adj: [...adj], evaluator };
+  return evaluator;
+}
+
+/**
+ * The sides the formulas and paths are drawn with. In a shape without width or
+ * height the guides divide by 0 and `at2` loses its quadrant, so a side of 0
+ * counts as one too short to be seen and the outline keeps its limit, a line.
+ */
+function drawnSides(w: number, h: number): [number, number] {
+  const least = (Math.max(w, h) || 1) * 1e-9;
+  return [w || least, h || least];
 }
 
 export function hasPreset(geom: string): boolean {
@@ -128,6 +146,7 @@ export function buildPresetGeometryPath(
 ): boolean {
   const def = ownValue(PRESETS, geom.toLowerCase());
   if (!def) return false;
+  [w, h] = drawnSides(w, h);
   const evaluator = evaluatorForDef(def, w, h, adj);
   for (const path of def.paths) {
     applyPresetPath(ctx, path, evaluator, x, y, w, h);
@@ -154,6 +173,7 @@ export function buildPresetGeometryFillPath(
 ): boolean {
   const def = ownValue(PRESETS, geom.toLowerCase());
   if (!def) return false;
+  [w, h] = drawnSides(w, h);
   const evaluator = evaluatorForDef(def, w, h, adj);
   for (const path of def.paths) {
     if (path.fill === 'none') continue;
@@ -274,6 +294,7 @@ export function getPresetGeometryBounds(
     },
     closePath() {},
   };
+  [w, h] = drawnSides(w, h);
   const evaluator = evaluatorForDef(selected.def, w, h, selected.adj);
   for (const path of selected.def.paths) {
     applyPresetPath(boundsCtx, path, evaluator, x, y, w, h);
@@ -292,12 +313,33 @@ export function resolvePresetGeometryPaths(
   const selected = effectivePreset(geom.toLowerCase(), w, h, adj);
   if (!selected) return null;
   charge(selected.def.adj.length + selected.def.gd.length);
+  [w, h] = drawnSides(w, h);
   const evaluator = evaluatorForDef(selected.def, w, h, selected.adj);
   return Object.freeze(selected.def.paths.map((source) => {
     const path = createGeometryPath(charge);
     applyPresetPath(path.sink, source, evaluator, x, y, w, h);
     return Object.freeze({ path: Object.freeze(path.commands), fill: source.fill, stroke: source.stroke });
   }));
+}
+
+/**
+ * Whether a preset strokes none of its filled paths, such as the faces of a
+ * cube, but unfilled paths of their own.
+ */
+export function hasPresetOwnOutline(geom: string): boolean {
+  const stroked = ownValue(PRESETS, geom.toLowerCase())?.paths.filter((path) => path.stroke);
+  return !!stroked?.length && stroked.every((path) => path.fill === 'none');
+}
+
+/** Trace the stroked paths of such a preset. The caller owns beginPath. */
+export function buildPresetOwnOutline(
+  ctx: PresetGeometryPathSink, geom: string, x: number, y: number, w: number, h: number,
+  adj: (number | null | undefined)[],
+): void {
+  const def = PRESETS[geom.toLowerCase()];
+  [w, h] = drawnSides(w, h);
+  const evaluator = evaluatorForDef(def, w, h, adj);
+  for (const path of def.paths) if (path.stroke) applyPresetPath(ctx, path, evaluator, x, y, w, h);
 }
 
 /**

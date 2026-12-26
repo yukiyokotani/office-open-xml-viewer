@@ -4290,6 +4290,31 @@ pub struct ImageRun {
     /// label font's ascent and centred in the line. DOCX never sets it.
     #[serde(rename = "__listLabel", skip_serializing_if = "Option::is_none")]
     pub list_label: Option<&'static str>,
+    /// The painted `pic:spPr/a:ln` (ECMA-376 §20.1.2.2.24) of the picture.
+    #[serde(rename = "__outline", skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Box<PictureOutline>>,
+}
+
+/// The line of a picture's outline, in the terms of the `ShapeRun` stroke.
+#[derive(Serialize, Debug, Clone)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PictureOutline {
+    pub stroke: String,
+    /// Width in pt.
+    pub stroke_width: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_fill: Option<ShapeStrokeFill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_dash: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stroke_custom_dash: Vec<ShapeLineDashSegment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_cap: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_join: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_miter_limit: Option<f64>,
 }
 
 #[derive(Serialize, Debug, Clone, Copy, Eq, PartialEq)]

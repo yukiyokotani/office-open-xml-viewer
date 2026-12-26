@@ -70,10 +70,12 @@ describe('local PP9 automatic numbering', () => {
     expect(await bullets(input(extension(), [[4, 0]], '___PPT9', 0))).toMatchObject([{ type: 'none' }, { type: 'none' }]);
   });
 
-  it('rejects malformed local numbering instead of dropping it', async () => {
-    await expect(materialize(input(extension(41)))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'ppt', reason: 'source-subset' } });
-    await expect(materialize(input(extension(3, 0)))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'ppt', reason: 'source-subset' } });
-    await expect(materialize(input(extension().slice(0, -1)))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'ppt', reason: 'source-subset' } });
+  it('draws the text of malformed local numbering without its formatting', async () => {
+    for (const malformed of [extension(41), extension(3, 0), extension().slice(0, -1)]) {
+      const presentation = await materialize(input(malformed));
+      expect(textOf(presentation)).toBe('A|B');
+      expect(paragraphs(presentation).map(p => p.bullet.type)).not.toContain('autoNum');
+    }
   });
 });
 
@@ -82,7 +84,9 @@ it.each([false, true])('validates the signed character position domain without i
     record(0, 4001, concat(little32(2), little16(0), little32(0), little32(2), little32(0x80000), little16(position & 65535))));
   for (const position of [-100, 100]) expect(textOf(await materialize(textSlide(body(position), outline)))).toBe('X');
   for (const position of [-101, 101]) {
-    await expect(materialize(textSlide(body(position), outline))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'ppt', reason: 'source-subset' } });
+    const presentation = await materialize(textSlide(body(position), outline));
+    expect(textOf(presentation)).toBe('X');
+    expect(paragraphs(presentation)[0].runs[0]).not.toMatchObject({ baseline: expect.any(Number) });
   }
 });
 
@@ -97,11 +101,13 @@ describe('local ruler tabs', () => {
     expect(paragraphs(presentation).map(p => p.tabStops)).toEqual([expected, expected]);
   });
 
-  it('rejects truncated tab arrays and invalid alignments', async () => {
+  it('leaves out a ruler with a truncated tab array or an invalid alignment', async () => {
     const invalid = stops.slice();
     new DataView(invalid.buffer).setUint16(4, 65535, true);
-    await expect(materialize(textSlide(body, false, ruler(invalid)))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'ppt', reason: 'source-subset' } });
-    await expect(materialize(textSlide(body, false, record(0, 4006, concat(little32(4), stops.slice(0, -1)))))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'ppt', reason: 'source-subset' } });
+    for (const damaged of [ruler(invalid), record(0, 4006, concat(little32(4), stops.slice(0, -1)))]) {
+      const presentation = await materialize(textSlide(body, false, damaged));
+      expect(paragraphs(presentation).map(p => p.tabStops)).toEqual([[], []]);
+    }
   });
 });
 
@@ -122,8 +128,12 @@ describe('paragraph text direction', () => {
     }
   });
 
-  it('rejects reserved direction values', async () => {
-    for (const direction of [2, 65535]) await expect(materialize(input(direction))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'ppt', reason: 'source-subset' } });
+  it('draws text with a reserved direction value without its formatting', async () => {
+    for (const direction of [2, 65535]) {
+      const presentation = await materialize(input(direction));
+      expect(textOf(presentation)).toBe(label);
+      expect(paragraphs(presentation)[0].rtl ?? false).toBe(false);
+    }
   });
 });
 
@@ -177,7 +187,8 @@ describe('text inheritance and placement', () => {
     expect(runs[0]).toMatchObject({ text: 'Text', fontSize: 36, bold: true, color: 'FFFFFF' });
     expect(runs[1]).toMatchObject({ text: 'Text', fontSize: 36, bold: true, color: '000000' });
     expect(runs[2]).toMatchObject({ text: 'Text', fontSize: null, bold: null });
-    await expect(materialize(buildPptFixture(drawing(shape(576, true, false, 999)), undefined, master))).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'ppt', reason: 'source-subset' } });
+    const unresolved = await materialize(buildPptFixture(drawing(shape(576, true, false, 999)), undefined, master));
+    expect(paragraphs(unresolved)[0].runs[0]).toMatchObject({ text: 'Text', fontSize: null, bold: null });
     if (!skia) return;
     // Against an explicit dark background only the inherited white frame shows white ink.
     presentation.slides[0].background = { fillType: 'solid', color: '10263F' };

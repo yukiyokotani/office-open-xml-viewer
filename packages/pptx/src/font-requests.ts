@@ -1,4 +1,4 @@
-import type { CjkLang, FontSubstituteScript } from '@silurus/ooxml-core';
+import type { Bullet, CjkLang, FontSubstituteScript } from '@silurus/ooxml-core';
 import {
   cjkFallbackForText,
   scriptPreloadNamesForText,
@@ -103,6 +103,11 @@ function runCjkRoute(run: TextRunData, fallback: CjkLang | null): CjkLang[] {
   return [];
 }
 
+/** The first number of a list, which stands for them all: each scheme writes
+ * every number in one script. */
+const firstNumber = (bullet: Extract<Bullet, { type: 'autoNum' }>): string =>
+  formatAutoNum(bullet.startAt ?? 1, bullet.numType);
+
 /**
  * A slide's CJK demand resolved run by run, so preload and paint agree:
  * `faces` are the library CJK faces each routed run's stack paints its CJK
@@ -112,17 +117,23 @@ function runCjkRoute(run: TextRunData, fallback: CjkLang | null): CjkLang[] {
  */
 function slideTextDemand(slide: Slide, fallback: CjkLang | null): { faces: string[]; texts: string[] } {
   const faces: string[] = [];
+  const numbers = new Set<string>();
   const routed = new Set<TextRunData>();
   for (const el of fontElements(slide.elements)) {
     const bodies = el.type === 'shape' ? [el.textBody]
       : el.type === 'table' ? el.rows.flatMap((row) => row.cells.map((cell) => cell.textBody)) : [];
-    for (const body of bodies) for (const run of textBodyTextRuns(body)) {
-      const route = runCjkRoute(run, fallback);
-      for (const lang of route) faces.push(...cjkPaintFaceNames(lang, run.text));
-      if (route.length) routed.add(run);
+    for (const body of bodies) {
+      for (const run of textBodyTextRuns(body)) {
+        const route = runCjkRoute(run, fallback);
+        for (const lang of route) faces.push(...cjkPaintFaceNames(lang, run.text));
+        if (route.length) routed.add(run);
+      }
+      for (const { bullet } of body?.paragraphs ?? []) {
+        if (bullet?.type === 'autoNum') numbers.add(firstNumber(bullet));
+      }
     }
   }
-  const texts = [...slideTexts(slide, (run) => (routed.has(run) ? run.text.replace(CJK_SCRIPT_RE, '') : run.text))];
+  const texts = [...slideTexts(slide, (run) => (routed.has(run) ? run.text.replace(CJK_SCRIPT_RE, '') : run.text)), ...numbers];
   return { faces, texts };
 }
 
@@ -308,8 +319,7 @@ export class PptxFontPreloadAccumulator {
           prove(bullet.char, [markerFamily]);
         }
       } else if (bullet.type === 'autoNum') {
-        // Each scheme labels every counter in one script.
-        const label = formatAutoNum(bullet.startAt ?? 1, bullet.numType);
+        const label = firstNumber(bullet);
         if (mayProveSubstituteScript(label)) prove(label, [markerFamily]);
       }
     }

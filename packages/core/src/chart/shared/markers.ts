@@ -9,6 +9,7 @@ import { seriesHasMarkerDetail } from '../marker-style.js';
 import { resolveNativeFill as resolveFill } from '../../shape/paint.js';
 import { paintChartImageFill } from '../image-fill.js';
 import { dashPatternForLine } from './geometry.js';
+import { canvasLineJoin } from '../../draw/line-join';
 
 
 // Three fixed gradients with 4 + 5 + 6 stops. Keep the work count aligned
@@ -373,9 +374,9 @@ export function drawMarker(
   if (resolvedLineStyle) {
     ctx.strokeStyle = resolvedLineStyle;
     ctx.lineWidth = lineWidthPx ?? 1;
-    ctx.setLineDash(dashPatternForLine(lineCustomDash, lineDash, lineWidthPx ?? 1));
+    ctx.setLineDash(dashPatternForLine(lineCustomDash, lineDash, lineWidthPx ?? 1, lineCap));
     ctx.lineCap = lineCap === 'rnd' ? 'round' : lineCap === 'sq' ? 'square' : 'butt';
-    ctx.lineJoin = lineJoin === 'round' || lineJoin === 'bevel' ? lineJoin : 'miter';
+    ctx.lineJoin = canvasLineJoin(lineJoin);
   }
   const imageFill = fillPaint?.fillType === 'image' ? fillPaint : undefined;
   const fillCurrentPath = () => {

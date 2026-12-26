@@ -5,6 +5,7 @@
 //! ECMA-376 DrawingML CT_(Group)Transform2D terms (`direct_transform`).
 use super::*;
 use crate::officeart::geometry;
+use crate::rejection::left_out;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rect {
@@ -39,22 +40,21 @@ impl Rect {
         } else {
             (values[0], values[1])
         };
-        // Group bounds (OfficeArtFSPGR) are checked where they are used: an
-        // ordinary group needs a positive child extent (`direct_transform::
-        // group`), and a patriarch's bounds define no coordinate space and are
-        // never read. Writers leave a patriarch's bounds uninitialized
-        // (observed: 0, 0, -32767, -32767 and arbitrary values).
-        if record.kind != 0xf009 && (values[2] < left || values[3] < top) {
-            return Err(unsupported("inverted PowerPoint shape anchor"));
-        }
+        // Reversed edges are read as the same rectangle: LibreOffice ends the
+        // anchor of a shape without a width or height before its start. A
+        // patriarch's group bounds (OfficeArtFSPGR) define no coordinate space
+        // and are never used; writers leave them uninitialized (observed: 0,
+        // 0, -32767, -32767 and arbitrary values).
+        let (left, right) = (left.min(values[2]), left.max(values[2]));
+        let (top, bottom) = (top.min(values[3]), top.max(values[3]));
         // One master unit = 1/576 inch = 1587.5 EMU. Signed rounding to nearest
         // keeps negative off-slide positions instead of clamping them to zero.
         let emu = master_to_emu;
         Ok(Self {
             x: emu(left),
             y: emu(top),
-            w: emu(values[2]) - emu(left),
-            h: emu(values[3]) - emu(top),
+            w: emu(right) - emu(left),
+            h: emu(bottom) - emu(top),
         })
     }
 }
@@ -260,13 +260,16 @@ impl<R: Clone, C: Default + Clone, S> ShapeStorage<R, C, S> {
                     }
                     textbox = Some(child);
                 }
-                0xf00b => source.primary(&child, &mut props, budget)?,
+                // The properties before an error in the table stay.
+                0xf00b => {
+                    left_out(source.primary(&child, &mut props, budget))?;
+                }
                 0xf122 => {
                     if tertiary_seen {
                         return Err(unsupported("duplicate PowerPoint tertiary properties"));
                     }
                     tertiary_seen = true;
-                    source.tertiary(&child, &mut props, budget)?;
+                    left_out(source.tertiary(&child, &mut props, budget))?;
                 }
                 0xf011 => {
                     if child_version != 15 {
@@ -389,7 +392,7 @@ struct PropertiesStorage<T> {
     /// pib_complex (MS-ODRAW 2.3.23.6): a picture named by file, not a BLIP.
     picture_linked: bool,
     /// First non-default MS-ODRAW 2.3.23 display adjustment without a
-    /// projection (recolor and color modifiers), if any; rejected.
+    /// projection (recolor and color modifiers), if any; left out.
     picture_adjustment: Option<&'static str>,
     /// MS-ODRAW 2.3.23.10 pictureTransparent (OfficeArtCOLORREF), when set.
     picture_transparent: Option<u32>,
@@ -409,7 +412,7 @@ struct PropertiesStorage<T> {
     crop: [i64; 4],
     paint: paint::Paint,
     rotation: i64,
-    margins: [u32; 4],
+    margins: [i32; 4],
     wrap: &'static str,
     anchor: &'static str,
     center: bool,
@@ -595,8 +598,11 @@ impl<T: Default + Clone> PropertiesStorage<T> {
                 let value = i64::from(value as i32) * 60000;
                 self.rotation = (value + value.signum() * 32768) / 65536;
             }
+            // MS-ODRAW 2.3.21.2-5 allows 0 to 0x132F540 EMU. LibreOffice writes
+            // negative margins, which move the text as they do in DrawingML.
             0x81..=0x84 => {
-                if value > 0x132f540 {
+                let value = value as i32;
+                if value.unsigned_abs() > 0x132f540 {
                     return Err(unsupported("invalid PowerPoint text margin"));
                 }
                 self.margins[usize::from(opid - 0x81)] = value;
@@ -641,7 +647,8 @@ impl SpannedProperties {
                     _ => VertexHeader::Included,
                 };
             }
-            self.apply_primary(property.opid, property.value, property.complex)
+            left_out(self.apply_primary(property.opid, property.value, property.complex))?;
+            Ok(())
         })
     }
 
@@ -652,7 +659,8 @@ impl SpannedProperties {
         budget: &mut usize,
     ) -> Result<(), String> {
         crate::officeart::properties::visit_tertiary_span(record, backing, budget, |property| {
-            self.apply_tertiary(property.opid, property.value, property.complex)
+            left_out(self.apply_tertiary(property.opid, property.value, property.complex))?;
+            Ok(())
         })
     }
 }
@@ -716,12 +724,14 @@ fn background_from<S: ShapeSource>(
                 flags.push(child);
             }
         }
-        if flags.len() != 1 {
-            return Err(unsupported("invalid PowerPoint background shape flags"));
-        }
-        let value = source.with_record(&flags[0], |flag| {
+        // A shape without valid flags is no background; where the shapes are
+        // drawn it is left out.
+        let [flags] = &flags[..] else {
+            continue;
+        };
+        let value = source.with_record(flags, |flag| {
             if flag.version != 2 || flag.payload.len() != 8 {
-                return Err(unsupported("invalid PowerPoint background shape flags"));
+                return Ok(0);
             }
             u32_at(flag.payload, 4)
         })?;
@@ -731,13 +741,30 @@ fn background_from<S: ShapeSource>(
         if result.is_some() {
             return Err(unsupported("duplicate PowerPoint background shapes"));
         }
-        let props = ShapeStorage::read_from(source, record, false, budget)?.props;
+        let Some(shape) = left_out(ShapeStorage::read_from(source, record, false, budget))? else {
+            continue;
+        };
+        let props = shape.props;
         result = Some(BackgroundStorage {
             paint: props.paint,
             gradient: props.gradient,
         });
     }
     Ok(result)
+}
+
+/// Fails when the records inside `record` do not fit in one another. A part
+/// of a drawing is left out for what it holds, not for a damaged file.
+fn check_framing(backing: &[u8], record: &RecordSpan, budget: &mut usize) -> Result<(), String> {
+    let mut open = vec![record.clone()];
+    while let Some(container) = open.pop() {
+        for child in parse_record_spans(backing, container.payload_span(), budget)? {
+            if child.view(backing)?.version == 15 {
+                open.push(child);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn master_shapes(
@@ -797,7 +824,7 @@ pub(super) fn master_shapes(
                 text_budget,
             )?;
             for child in &children[1..] {
-                visit(
+                visit_part(
                     backing,
                     child.clone(),
                     child_nested,
@@ -866,6 +893,34 @@ pub(super) fn master_shapes(
         }
         Ok(())
     }
+    /// A shape that cannot be read is left out; its links then find none.
+    #[allow(clippy::too_many_arguments)]
+    fn visit_part(
+        backing: &[u8],
+        record: RecordSpan,
+        nested: bool,
+        depth: usize,
+        base: &Option<std::rc::Rc<text_style::Master>>,
+        output: &mut shape_master::Resolver,
+        budget: &mut usize,
+        text_budget: &mut usize,
+    ) -> Result<(), String> {
+        let shape = record.clone();
+        let read = visit(
+            backing,
+            shape,
+            nested,
+            depth,
+            base,
+            output,
+            budget,
+            text_budget,
+        );
+        if left_out(read)?.is_none() {
+            check_framing(backing, &record, budget)?;
+        }
+        Ok(())
+    }
     for drawing in parse_record_spans(backing, slide.payload_span(), budget)? {
         if drawing.view(backing)?.kind != 1036 {
             continue;
@@ -876,7 +931,7 @@ pub(super) fn master_shapes(
                 return Err(unsupported("invalid master OfficeArt drawing"));
             }
             for child in parse_record_spans(backing, dg.payload_span(), budget)? {
-                visit(backing, child, false, 0, &base, output, budget, text_budget)?;
+                visit_part(backing, child, false, 0, &base, output, budget, text_budget)?;
             }
         }
     }
@@ -1252,7 +1307,63 @@ mod tests {
         // A shape with a type is its preset.
         let slide = project(&drawing(vec![freeform(1, &header, 24, &guided)])).unwrap();
         assert!(matches!(shapes(&slide).as_slice(), [rect] if rect.geometry == "rect"));
-        assert!(project(&drawing(vec![freeform(1, &[], 24, &literal)])).is_err());
+        let slide = project(&drawing(vec![freeform(1, &[], 24, &literal)])).unwrap();
+        assert_eq!(shapes(&slide)[0].geometry, "rect");
+    }
+
+    /// The slide of `shapes`, one of which left something out.
+    fn incomplete(shapes: Vec<Vec<u8>>) -> Slide {
+        crate::rejection::take_best_effort();
+        let slide = project(&drawing(shapes)).unwrap();
+        assert!(!crate::rejection::take_best_effort().is_empty());
+        slide
+    }
+
+    #[test]
+    fn a_shape_that_cannot_be_read_leaves_the_others() {
+        let good = |text: &str| {
+            sp(
+                0x200,
+                vec![
+                    record(0, 0xf010, &ints(&[0, 0, 576, 576])),
+                    ruled_text(text),
+                ],
+            )
+        };
+        let with = |bad: Vec<u8>| {
+            let patriarch = sp(0x005, vec![record(1, 0xf009, &[0; 16])]);
+            let shapes = [patriarch, good("Before"), bad, good("After")];
+            drawing(vec![record(15, 0xf003, &shapes.concat())])
+        };
+        let no_anchor = || sp(0x200, vec![]);
+        for bad in [
+            no_anchor(),
+            record(15, 0xf003, &[no_anchor(), no_anchor()].concat()),
+        ] {
+            crate::rejection::take_best_effort();
+            let slide = project(&with(bad)).unwrap();
+            assert_eq!(crate::rejection::take_best_effort().len(), 1);
+            let texts: Vec<_> = shapes(&slide).into_iter().map(shape_text).collect();
+            assert_eq!(texts, ["Before", "After"]);
+        }
+        // Records that do not fit in one another are damage of the file.
+        let mut broken = sp(0x200, vec![record(0, 0xf010, &[0; 8])]);
+        let at = broken.len() - 12;
+        broken[at..at + 4].copy_from_slice(&99u32.to_le_bytes());
+        assert!(project(&with(broken)).is_err());
+        // Limits refuse the file wherever they are reached.
+        let mut work = 40;
+        let (bytes, span) = slide_span(&with(no_anchor()));
+        let error = master_shapes(
+            &bytes,
+            &span,
+            None,
+            &mut shape_master::Resolver::default(),
+            &mut work,
+            &mut 10,
+        )
+        .unwrap_err();
+        assert!(error.starts_with("LEGACY_RESOURCE_LIMIT:"), "{error}");
     }
 
     #[test]
@@ -1353,33 +1464,32 @@ mod tests {
     }
 
     #[test]
-    fn tertiary_fill_properties_reject_duplicate_tables_and_boolean_conflicts() {
+    fn tertiary_fill_properties_leave_out_duplicate_tables_and_boolean_conflicts() {
         let base = vec![
             record(0, 0xf010, &ints(&[0, 0, 576, 288])),
             properties(&[(0x1bf, 0x00200020)]),
         ];
         let mut conflicting = base.clone();
         conflicting.push(tertiary_properties(&[(0x1bf, 0x00200000)]));
-        assert!(project(&drawing(vec![sp(0x200, conflicting)])).is_err());
+        assert_eq!(incomplete(vec![sp(0x200, conflicting)]).elements.len(), 1);
 
         let mut duplicate = base;
         duplicate.push(tertiary_properties(&[(0x1bf, 0x00200020)]));
         duplicate.push(tertiary_properties(&[(0x1bf, 0x00200020)]));
-        assert!(project(&drawing(vec![sp(0x200, duplicate)])).is_err());
+        let slide = incomplete(vec![sp(0x200, duplicate)]);
+        assert!(slide.elements.is_empty());
     }
 
     #[test]
     fn shape_picture_fill_validates_its_store_index() {
-        let tree = drawing(vec![sp(
+        let slide = incomplete(vec![sp(
             0x200,
             vec![
                 record(0, 0xf010, &ints(&[0, 0, 576, 288])),
                 properties(&[(0x180, 3), (0x4186, 2)]),
             ],
         )]);
-        assert!(project_slide(&tree, &[png_blip()], 100)
-            .unwrap_err()
-            .contains("index out of range"));
+        assert!(matches!(shapes(&slide)[0].fill, Some(Fill::None)));
     }
 
     #[test]
@@ -1448,7 +1558,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_ambiguous_local_ruler_ownership_without_guessing_precedence() {
+    fn leaves_out_text_with_ambiguous_local_ruler_ownership() {
         let ruler = record(
             0,
             4006,
@@ -1467,7 +1577,8 @@ mod tests {
                 0xa00,
                 vec![record(0, 0xf010, &ints(&[0, 0, 5760, 4320])), textbox],
             );
-            assert!(project(&drawing(vec![shape])).is_err());
+            let slide = incomplete(vec![shape]);
+            assert!(shapes(&slide)[0].text_body.is_none());
         }
     }
 
@@ -1487,8 +1598,10 @@ mod tests {
             let result = project(&drawing(vec![shape]));
             if omitted {
                 assert!(result.unwrap().elements.is_empty());
+                assert_eq!(crate::rejection::take_best_effort(), []);
             } else {
-                assert!(result.is_err());
+                assert!(result.unwrap().elements.is_empty());
+                assert_eq!(crate::rejection::take_best_effort().len(), 1);
             }
         }
         let hidden_group = record(
@@ -1599,7 +1712,25 @@ mod tests {
         assert_eq!(props.crop, [25000, -12500, 50000, 0]);
         let props = read_properties(&properties(&[(0x104, 7)]), &mut 100).unwrap();
         assert_eq!(props.picture, 0);
-        assert!(read_properties(&properties(&[(0x100, i32::MAX as u32)]), &mut 100).is_err());
+        let props = read_properties(&properties(&[(0x100, i32::MAX as u32)]), &mut 100).unwrap();
+        assert_eq!(props.crop, [0; 4]);
+    }
+
+    #[test]
+    fn a_shape_keeps_its_text_without_its_style_or_its_master_shape() {
+        let anchor = || record(0, 0xf010, &ints(&[0, 0, 576, 576]));
+        let styled = [
+            record(0, 3999, &4u32.to_le_bytes()),
+            record(0, 4008, b"Text"),
+            record(0, 4001, &[9; 3]),
+        ];
+        for children in [
+            vec![anchor(), record(15, 0xf00d, &styled.concat())],
+            vec![anchor(), ruled_text("Text"), properties(&[(0x301, 77)])],
+        ] {
+            let slide = incomplete(vec![sp(0x220, children)]);
+            assert_eq!(shape_text(shapes(&slide)[0]), "Text");
+        }
     }
 
     #[test]
@@ -1680,14 +1811,14 @@ mod tests {
             [record(0, 4001, &[]), record(0, 3998, &[0; 4])].concat(),
             [record(0, 3998, &[0; 4]), record(0, 4001, &[])].concat(),
         ] {
-            let tree = drawing(vec![sp(
+            let slide = incomplete(vec![sp(
                 0x200,
                 vec![
                     record(0, 0xf010, &ints(&[0, 0, 576, 576])),
                     record(15, 0xf00d, &atoms),
                 ],
             )]);
-            assert!(project(&tree).is_err());
+            assert!(shapes(&slide)[0].text_body.is_none());
         }
     }
 
@@ -1766,40 +1897,43 @@ mod tests {
     #[test]
     fn validates_text_direction_scalars_without_guessing_other_values() {
         let tree = |options: Vec<u8>| {
-            drawing(vec![sp(
+            vec![sp(
                 0xa00,
                 vec![
                     record(0, 0xf010, &ints(&[0, 0, 576, 576])),
                     ruled_text("Direction"),
                     options,
                 ],
-            )])
+            )]
+        };
+        let assert_horizontal = |shape| {
+            let slide = incomplete(shape);
+            assert_eq!(shapes(&slide)[0].text_body.as_ref().unwrap().vert, "horz");
         };
         for values in [
-            vec![(0x88, 1), (0x88, 1)],
+            vec![(0x88, 1), (0x88, 0)],
             vec![(0x89, 0), (0x89, 0)],
             vec![(0x88, 6)],
             vec![(0x89, 4)],
         ] {
-            assert!(project(&tree(properties(&values))).is_err());
+            assert_horizontal(tree(properties(&values)));
         }
         let complex = record((1 << 4) | 3, 0xf00b, &[0x88, 0x80, 0, 0, 0, 0]);
         let blip = properties(&[(0x4088, 1)]);
-        assert!(project(&tree(complex)).is_err());
-        assert!(project(&tree(blip)).is_err());
+        assert_horizontal(tree(complex));
+        assert_horizontal(tree(blip));
 
         // Direction fields in a tertiary table are outside this measured,
         // primary-owned mapping and remain horizontal rather than reinterpreted.
-        let slide = project(&tree(tertiary_properties(&[(0x88, 1)]))).unwrap();
+        let slide = project(&drawing(tree(tertiary_properties(&[(0x88, 1)])))).unwrap();
         assert_eq!(shapes(&slide)[0].text_body.as_ref().unwrap().vert, "horz");
     }
 
     #[test]
     fn validates_complex_property_tails_and_charges_property_work() {
-        let malformed = drawing(vec![sp(0x200, vec![properties(&[(0x8380, 100)])])]);
-        assert!(project(&malformed)
-            .unwrap_err()
-            .contains("complex shape property"));
+        let anchor = record(0, 0xf010, &ints(&[0, 0, 576, 576]));
+        let malformed = sp(0x200, vec![anchor, properties(&[(0x8380, 100)])]);
+        assert_eq!(incomplete(vec![malformed]).elements.len(), 1);
         let opts = properties(&[(4, 0), (0x85, 0)]);
         assert!(read_properties(&opts, &mut 1)
             .err()
@@ -1819,39 +1953,71 @@ mod tests {
             )]);
             assert_eq!(shapes(&project(&tree).unwrap()).len(), 1, "{bounds:?}");
         }
-        // An ordinary group's inverted bounds still give no coordinate space.
+        // An ordinary group's reversed bounds are the same coordinate space.
         let group = sp(
             0x201,
             vec![
                 record(0, 0xf010, &ints(&[0, 0, 576, 576])),
-                record(1, 0xf009, &ints(&[0, 0, -576, 576])),
+                record(1, 0xf009, &ints(&[576, 0, 0, 576])),
             ],
         );
-        assert!(project(&drawing(vec![record(15, 0xf003, &group)]))
-            .unwrap_err()
-            .contains("group coordinate space"));
-        // An inverted shape anchor still rejects.
-        let inverted = sp(0, vec![record(0, 0xf010, &ints(&[0, 0, -576, 576]))]);
-        assert!(project(&drawing(vec![inverted]))
-            .unwrap_err()
-            .contains("inverted PowerPoint shape anchor"));
+        let child = sp(2, vec![record(0, 0xf00f, &ints(&[288, 0, 576, 288]))]);
+        let tree = drawing(vec![record(15, 0xf003, &[group, child].concat())]);
+        let slide = project(&tree).unwrap();
+        let child = shapes(&slide)[0];
+        assert_eq!((child.x, child.width), (457200, 457200));
     }
 
     #[test]
-    fn rejects_zero_group_scale_missing_anchors_and_deep_nesting() {
-        let group_header = sp(
-            0x201,
-            vec![
-                record(0, 0xf010, &ints(&[0, 0, 576, 576])),
-                record(1, 0xf009, &ints(&[0, 0, 0, 576])),
-            ],
+    fn reads_reversed_anchor_edges_as_the_same_rectangle() {
+        let shorts = |v: [i16; 4]| v.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+        // PPT order is top, left, right, bottom, in 32 or 16 bits.
+        for anchor in [
+            ints(&[576, 1152, 576, 0]),
+            ints(&[0, 576, 1152, 576]),
+            shorts([576, 1152, 576, 0]),
+        ] {
+            let slide = project(&drawing(vec![sp(0, vec![record(0, 0xf010, &anchor)])])).unwrap();
+            let shape = shapes(&slide)[0];
+            assert_eq!(
+                (shape.x, shape.y, shape.width, shape.height),
+                (914400, 0, 914400, 914400)
+            );
+        }
+        let reversed = record(0, 0xf00f, &ints(&[1152, 576, 576, 0]));
+        let (span, _) = record_span_with_end(&reversed, 0, &mut 1, "anchor").unwrap();
+        let rect = Rect::read(span.view(&reversed).unwrap()).unwrap();
+        assert_eq!(
+            (rect.x, rect.y, rect.w, rect.h),
+            (914400, 0, 914400, 914400)
         );
-        assert!(project(&drawing(vec![record(15, 0xf003, &group_header)]))
+    }
+
+    #[test]
+    fn passes_signed_text_margins_and_ignores_those_out_of_range() {
+        let margins = |value: i32| {
+            read_properties(&properties(&[(0x82, value as u32)]), &mut 9)
+                .unwrap()
+                .margins
+        };
+        assert_eq!(margins(-149_760), [91440, -149_760, 91440, 45720]);
+        assert_eq!(margins(0x132f540)[1], 0x132f540);
+        crate::rejection::take_best_effort();
+        for value in [0x132f541, -0x132f541, i32::MIN] {
+            assert_eq!(margins(value)[1], 45720);
+        }
+        assert_eq!(crate::rejection::take_best_effort().len(), 3);
+    }
+
+    #[test]
+    fn rejects_a_patriarch_without_bounds_and_deep_nesting_but_not_missing_anchors() {
+        let group_header = sp(0x201, vec![record(0, 0xf010, &ints(&[0, 0, 576, 576]))]);
+        let group = record(15, 0xf003, &group_header);
+        assert!(project(&drawing(vec![group]))
             .unwrap_err()
             .contains("group coordinate space"));
-        assert!(project(&drawing(vec![sp(0, vec![text("missing")])]))
-            .unwrap_err()
-            .contains("missing PowerPoint shape anchor"));
+        let shape = sp(0, vec![text("missing")]);
+        assert!(incomplete(vec![shape]).elements.is_empty());
         let child_space = record(1, 0xf009, &ints(&[0, 0, 576, 576]));
         let unique = |mut shape: Vec<u8>, id: u32| {
             // The helper's first child is the FSP atom (8-byte headers).
@@ -1975,12 +2141,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_truncated_anchors() {
-        assert!(project(&drawing(vec![sp(
-            0x200,
-            vec![record(0, 0xf010, &[0; 7]), text("x")]
-        )]))
-        .unwrap_err()
-        .contains("invalid PowerPoint shape anchor"));
+    fn leaves_out_shapes_with_truncated_anchors() {
+        let shape = sp(0x200, vec![record(0, 0xf010, &[0; 7]), text("x")]);
+        assert!(incomplete(vec![shape]).elements.is_empty());
     }
 }

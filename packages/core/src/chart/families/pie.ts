@@ -53,7 +53,7 @@ import type { DataLabelLegendKey } from '../shared/legend.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { customRichDataLabelOptions, dataLabelHasContent, drawBoundedDataLabelText } from '../shared/data-labels.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleLeaderLine } from '../shared/style-roles.js';
-import { dashPatternForPreset } from '../shared/geometry.js';
+import { setPresetLineDash } from '../shared/geometry.js';
 import { paintClassicDataPointPath, paintClassicDataPointRect } from '../shared/chartex-style.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1060,7 +1060,8 @@ function drawPieCalloutLabels(
   const leaderPx = leader.widthEmu
     ? Math.max(0.5, (leader.widthEmu / EMU_PER_PT) * ptToPx)
     : 1;
-  ctx.setLineDash(dashPatternForPreset(leader.dash ?? undefined, leaderPx));
+  ctx.lineWidth = leaderPx;
+  setPresetLineDash(ctx, leader.dash, leader.cap);
 
   for (const l of labels) {
     // The box edge nearest the pie centre — where a leader line should meet.
@@ -1078,7 +1079,6 @@ function drawPieCalloutLabels(
       ctx.moveTo(l.rimX, l.rimY);
       ctx.lineTo(edgeX, edgeY);
       ctx.strokeStyle = leaderColor;
-      ctx.lineWidth = leaderPx;
       ctx.stroke();
     }
   }
