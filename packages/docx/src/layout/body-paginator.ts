@@ -6171,7 +6171,9 @@ function* paginateBodyPassSteps(
           if (next && compat.wordFootnotePageEnds && (whole > 0 || state.flow.pageHasContent)) {
             const keepsAll = compat.rowStaysAboveFootnoteStart || next.abovePt <= next.aboveRowPt + 1e-6
               || next.belowPt > (whole > 0 ? extentPt : bandPt);
-            return Math.min(bandPt, next.abovePt + (keepsAll ? 1 : -1) * endRulesPt(table));
+            const abovePt = Math.min(bandPt, next.abovePt + (keepsAll ? 1 : -1) * endRulesPt(table));
+            // A row that no page holds is cut in what its whole note leaves.
+            return keepsAll && whole === 0 && next.belowPt > extentPt ? Math.max(extentPt, abovePt) : abovePt;
           }
           if (whole > 0 && next) return next.belowPt <= extentPt || lines[count - 1]!.belowPt > extentPt
             ? Math.min(bandPt, next.abovePt) : extentPt;
