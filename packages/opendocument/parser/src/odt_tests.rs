@@ -1244,6 +1244,8 @@ fn frames_become_anchored_pictures_and_text_boxes() {
         panic!()
     };
     assert_eq!((shape.anchor_x_pt, shape.anchor_y_pt), (5.0, 6.0));
+    // LibreOffice draws the corners of a border square.
+    assert_eq!(shape.stroke_join.as_deref(), Some("miter"));
     assert_eq!(shape.wrap_mode.as_deref(), Some("topAndBottom"));
     assert_eq!(shape.text_inset_l, 4.0);
     assert_eq!(shape.text_autofit.as_deref(), Some("sp"));

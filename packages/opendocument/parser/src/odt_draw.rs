@@ -910,6 +910,8 @@ impl<'a> Reader<'a> {
                 .as_ref()
                 .map(|b| b.color.clone().unwrap_or_else(|| "000000".into())),
             stroke_width: border_width,
+            // The corners of a border are square.
+            stroke_join: Some("miter".into()),
             rotation,
             text_box_content: content.into_iter().map(TextBoxBlockWire::Body).collect(),
             text_anchor: Some(

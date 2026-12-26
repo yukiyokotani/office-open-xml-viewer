@@ -1227,7 +1227,14 @@ fn shape_info(
         }),
         stroke_custom_dash: Vec::new(),
         stroke_line_cap: None,
-        stroke_line_join: None,
+        // §20.170: an unstated join is the renderer's default, which is round
+        // as in LibreOffice.
+        stroke_line_join: get(chain, "graphic:draw:stroke-linejoin").and_then(|join| match join {
+            "round" | "bevel" | "miter" => Some(join.to_string()),
+            // LibreOffice leaves the lines unjoined; a bevel is nearest.
+            "none" => Some("bevel".to_string()),
+            _ => None,
+        }),
         stroke_miter_limit: None,
         stroke_alignment: None,
         stroke_cmpd: None,
