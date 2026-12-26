@@ -1005,6 +1005,17 @@ function paintResolvedPicture(
     // and a rectangle follow the parallel line half the width outside, but not
     // under a soft edge: its mask has the doubled stroke, dashes included.
     const isRect = !el.custGeom?.length && (!el.prstGeom || el.prstGeom === 'rect');
+    // A stroke of twice the width doubles its caps as well, which would close
+    // the gaps of a dotted line. Its dashes take the caps of the authored width
+    // into their length and end square.
+    const squareDashes = (target: CanvasRenderingContext2D): void => {
+      const dash = target.getLineDash();
+      if (target.lineCap === 'butt' || !dash.length) return;
+      const cap = target.lineWidth;
+      target.lineCap = 'butt';
+      target.setLineDash(dash.map((length, i) => (i % 2 ? Math.max(0, length - cap) : length + cap)));
+      target.lineDashOffset = cap / 2;
+    };
     const strokeOutsideBorder = (
       target: CanvasRenderingContext2D,
       ox: number,
@@ -1037,6 +1048,7 @@ function paintResolvedPicture(
         target.lineWidth = width + seam;
         target.stroke();
       } else {
+        squareDashes(target);
         // The outer half, then the seam inside.
         for (const inside of [false, true]) {
           target.save();
@@ -1253,11 +1265,11 @@ function paintResolvedPicture(
         // Not clipped to the outside: a seam to the fill, however thin, would
         // be an edge of its own and fade.
         applyStroke(target, { ...el.stroke, fill: undefined }, scale);
+        squareDashes(target);
         target.strokeStyle = color;
         target.lineWidth *= 2;
         tracePictureSilhouette(target, ox, oy, ow, oh);
         target.stroke();
-        target.setLineDash([]);
       }
       applyClipAt(target, ox, oy, ow, oh);
       target.fillRect(ox, oy, ow, oh);

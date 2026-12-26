@@ -5,7 +5,7 @@ import type { PictureElement, Slide } from './types.js';
 // The outline of a picture lies outside it; one with a bevel straddles its edge. PowerPoint ignores a:ln@algn on both.
 
 const PX = 9525;
-interface Op { op: 'image' | 'stroke' | 'clip' | 'fill'; path: string; width: number; dash: number[]; join?: string }
+interface Op { op: 'image' | 'stroke' | 'clip' | 'fill'; path: string; width: number; dash: number[]; join?: string; cap?: string; offset?: number }
 
 // The context of the last paint; the soft edge's own canvas records there too.
 let shared: unknown;
@@ -15,7 +15,7 @@ async function paint(extra: Partial<PictureElement>): Promise<Op[]> {
   const ops: Op[] = [];
   let path = '';
   let dash: number[] = [];
-  const stack: [number, number[]][] = [];
+  const stack: [number, number[], unknown, unknown][] = [];
   const n = (values: number[]) => values.map((v) => +v.toFixed(3)).join(' ');
   const base: Record<string, unknown> = {
     canvas: { width: 400, height: 400 }, lineWidth: 1,
@@ -26,15 +26,18 @@ async function paint(extra: Partial<PictureElement>): Promise<Op[]> {
     moveTo: (x: number, y: number) => { path += `${n([x, y])};`; },
     lineTo: (x: number, y: number) => { path += `${n([x, y])};`; },
     closePath: () => { path += 'z'; },
+    lineCap: 'butt', lineDashOffset: 0,
+    getLineDash: () => dash,
     setLineDash: (value: number[]) => { dash = value; },
-    save: () => { stack.push([base.lineWidth as number, dash]); },
-    restore: () => { const top = stack.pop(); if (top) [base.lineWidth, dash] = top; },
+    save: () => { stack.push([base.lineWidth as number, dash, base.lineCap, base.lineDashOffset]); },
+    restore: () => { const top = stack.pop(); if (top) [base.lineWidth, dash, base.lineCap, base.lineDashOffset] = top; },
     getImageData: (_x: number, _y: number, width: number, height: number) =>
       ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
     drawImage: () => { ops.push({ op: 'image', path: '', width: 0, dash: [] }); },
     clip: () => { ops.push({ op: 'clip', path, width: 0, dash: [] }); },
     fill: () => { ops.push({ op: 'fill', path, width: 0, dash: [] }); },
-    stroke: () => { ops.push({ op: 'stroke', path, width: base.lineWidth as number, dash, join: base.lineJoin as string }); },
+    stroke: () => { ops.push({ op: 'stroke', path, width: base.lineWidth as number, dash, join: base.lineJoin as string,
+      ...(base.lineDashOffset ? { cap: base.lineCap as string, offset: base.lineDashOffset as number } : {}) }); },
   };
   const context = new Proxy(base, {
     get: (target, key) => (key in target ? target[key as string] : () => undefined),
@@ -128,6 +131,23 @@ describe('picture outline', () => {
     expect(clip.op).toBe('clip');
     expect(outline).toEqual(mask);
     expect(mask.dash.length > 0).toBe(dashStyle === 'dash');
+  });
+
+  // Doubled caps would close the gaps: the ink of a dash and its caps at the
+  // authored width goes into the dash itself.
+  it.each([undefined, { radius: 20 * PX }])('keeps the round dots of a clipped stroke apart, soft edge %o', async (softEdge) => {
+    vi.stubGlobal('OffscreenCanvas', class { width = 400; height = 400; getContext = () => shared; });
+    const strokes = (await paint({
+      prstGeom: 'cloud', stroke: { color: 'FF0000', width: 20 * PX, lineCap: 'round', customDash: [{ dash: 1, space: 2 }, { dash: 3, space: 0.5 }] },
+      ...(softEdge ? { softEdge } : {}),
+    })).filter((op) => op.op === 'stroke');
+    expect(strokes.map((op) => op.width)).toEqual(softEdge ? [40, 40, 2] : [40, 2]);
+    const [on, off, longer, short] = strokes[0].dash;
+    expect(longer - on).toBeCloseTo(40);
+    expect([on, off, short].every((length) => length >= 0)).toBe(true);
+    for (const { dash, cap, offset } of strokes) {
+      expect({ dash, cap, offset }).toEqual({ dash: strokes[0].dash, cap: 'butt', offset: 10 });
+    }
   });
 
   it('gives an outline of many points the clipped stroke, dashed or not', async () => {
