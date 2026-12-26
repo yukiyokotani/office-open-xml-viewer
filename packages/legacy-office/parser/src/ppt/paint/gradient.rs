@@ -34,6 +34,22 @@ impl Paint {
             return Ok(None);
         };
         let mut projection = shade.projection;
+        let mut alphas = shade.alphas;
+        // PowerPoint 16 has no hard edge in a linear binary shade: of the
+        // colours at one position it draws the first, and shades on to the
+        // next position. Its concentric shades keep the edge (its PDFs of
+        // shapes and backgrounds saved from hard-edged DrawingML).
+        if shade.path.is_none() {
+            let mut index = 1;
+            while index < projection.stops.len() {
+                if projection.stops[index].position() == projection.stops[index - 1].position() {
+                    projection.stops.remove(index);
+                    alphas.remove(index);
+                } else {
+                    index += 1;
+                }
+            }
+        }
         for stop in &mut projection.stops {
             let Some(color) = scheme::drawing(stop.color, colors) else {
                 return Err(unsupported("PowerPoint gradient colour cannot be resolved"));
@@ -51,7 +67,7 @@ impl Paint {
         });
         Ok(Some(ResolvedGradient {
             projection,
-            alphas: shade.alphas,
+            alphas,
             scaled: shade.scaled,
             rotate_with_shape: shade.rotate_with_shape,
             path: shade.path,
@@ -284,6 +300,37 @@ mod tests {
         outside.fill_to = [Some(-0x8000), Some(0x2_0000), Some(0x4000), None];
         assert_eq!(rect(&model(&outside, &none)).1, [-0.5, 2.0, 0.75, 1.0]);
         assert_eq!(take_best_effort(), []);
+    }
+
+    #[test]
+    fn a_linear_shade_draws_the_first_of_two_colours_at_one_position() {
+        // A PowerPoint 97-2003 save of three hard bands.
+        let stops = source(&[
+            (0x0000_00c0, 0),
+            (0x0000_00c0, 0x4ccd),
+            (0x0040_a030, 0x4ccd),
+            (0x0040_a030, 0xb333),
+            (0x00c0_5000, 0xb333),
+            (0x00c0_5000, 0x1_0000),
+        ]);
+        let colors = |kind: u32| match model(
+            &Paint {
+                fill_type: Some(kind),
+                fill: Some(0x0000_00c0),
+                ..paint()
+            },
+            &stops,
+        ) {
+            Fill::Gradient { stops, .. } => {
+                stops.into_iter().map(|stop| stop.color).collect::<Vec<_>>()
+            }
+            other => panic!("gradient: {other:?}"),
+        };
+        for linear in [4, 7] {
+            assert_eq!(colors(linear), ["C00000", "C00000", "30A040", "0050C0"]);
+        }
+        // A concentric shade keeps its hard edges.
+        assert_eq!(colors(5).len(), 6);
     }
 
     #[test]
