@@ -385,13 +385,13 @@ function acquisitionWithCantSplit(retained: RetainedTableAcquisition, cantSplit:
   const cache = cantSplitAcquisitions[cantSplit ? 'kept' : 'cut'];
   let changed = cache.get(retained);
   if (!changed) {
-    changed = Object.freeze({
-      ...retained,
-      input: Object.freeze({
-        ...retained.input,
-        rows: Object.freeze(retained.input.rows.map((row) => Object.freeze({ ...row, cantSplit }))),
-      }),
+    const input = Object.freeze({
+      ...retained.input,
+      rows: Object.freeze(retained.input.rows.map((row) => Object.freeze({ ...row, cantSplit }))),
     });
+    // Rotated cells follow the height of the part of their row on each page.
+    shareRotatedCellReacquisition(retained.input, input);
+    changed = Object.freeze({ ...retained, input });
     cache.set(retained, changed);
   }
   return changed;
