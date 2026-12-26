@@ -128,6 +128,10 @@ impl Details {
             _ => "butt",
         }
     }
+    #[cfg(any(test, feature = "direct-ppt"))]
+    pub fn states_join(&self) -> bool {
+        self.values[6].is_some()
+    }
     #[cfg(any(
         test,
         feature = "direct-ppt",

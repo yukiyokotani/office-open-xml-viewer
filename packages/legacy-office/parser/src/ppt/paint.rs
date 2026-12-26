@@ -130,6 +130,10 @@ impl Paint {
             .flatten()
     }
 
+    pub(super) fn states_line_join(&self) -> bool {
+        self.details.states_join()
+    }
+
     fn model_stroke(&self, kind: u16, scheme: Option<&scheme::Scheme>) -> Option<Stroke> {
         let color = model_color(
             self.line.unwrap_or(0),

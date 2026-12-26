@@ -1058,6 +1058,7 @@ impl Context<'_> {
                     path_paint: authored_paths.take(),
                     adjust_bounds,
                     image_bytes: comparison_image,
+                    line_join_stated: paint.states_line_join(),
                 };
                 crate::ppt::metro::adopt(
                     &binary,
@@ -1076,7 +1077,21 @@ impl Context<'_> {
                 )));
             }
         }
-        let mut shape = adopted.unwrap_or(element);
+        let mut shape = match (adopted, &metro_blob) {
+            (Some(shape), _) => shape,
+            (None, Some(span)) if !paint.states_line_join() => {
+                let mut element = element;
+                if let Some(stroke) = &mut element.stroke {
+                    crate::ppt::metro::restate_join(
+                        stroke,
+                        span.view(self.backing)?,
+                        metro_theme.as_deref(),
+                    );
+                }
+                element
+            }
+            (None, _) => element,
+        };
         if let Some(body) = &mut shape.text_body {
             state_hanging_tab_stops(body);
         }
