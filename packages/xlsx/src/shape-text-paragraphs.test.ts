@@ -56,13 +56,16 @@ describe('paragraphs of shape text', () => {
     expect(paint({ runs: [run('ab')] })[0].dir).toBe('inherit');
   });
 
-  it('gives mixed text of a right-to-left paragraph its direction', () => {
-    const [mixed] = paint({ align: 'r', rtl: true, runs: [run('12 \u05d0\u05d1')] });
-    expect(mixed).toMatchObject({ x: 50, dir: 'rtl' });
-    // The space that ends the wrapped line hangs past the left end.
-    const calls = paint({ align: 'r', rtl: true, runs: [run('abc def ghi')] }, 80);
-    expect(calls.map(({ text, x, dir }) => [x + (text.endsWith(' ') ? 10 : 0) + text.trim().length * 10, dir]))
-      .toEqual([[80, 'rtl'], [80, 'rtl']]);
+  it('cuts a right-to-left line where the direction changes', () => {
+    const line = (runs: ShapeTextRun[], width?: number) =>
+      paint({ align: 'r', rtl: true, runs }, width).map(({ text, x, dir }) => [text, x, dir]);
+    const HE = '\u05d0\u05d1';
+    expect(line([run(`12 ${HE}`)])).toEqual([[` ${HE}`, 50, 'rtl'], ['12', 80, 'ltr']]);
+    // The space between two runs stays between them.
+    expect(line([run(`${HE} `), { ...run('ab'), bold: true } as ShapeTextRun, run(' cd')]))
+      .toEqual([['ab', 20, 'ltr'], [' cd', 40, 'ltr'], [`${HE} `, 70, 'rtl']]);
+    // The space that ends a wrapped line hangs past its left end.
+    expect(line([run('abc def ghi')], 80)).toEqual([[' ', 0, 'rtl'], ['abc def', 10, 'ltr'], ['ghi', 50, 'ltr']]);
   });
 
   it('keeps tab cells in the order of the paragraph', () => {

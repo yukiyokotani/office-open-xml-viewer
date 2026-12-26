@@ -47,7 +47,7 @@ import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { isSymbolFontFamily } from '@silurus/ooxml-core';
 import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import { cellBaseRtl, resolveCellBidi, segmentsHaveRtl } from './bidi-line.js';
-import { computeSegmentLineVisualOrder } from '@silurus/ooxml-core/internal/bidi-line';
+import { computeSegmentLineVisualOrder, resolveSegmentNativeLevelUnits } from '@silurus/ooxml-core/internal/bidi-line';
 import { formatA1, parseA1 } from './a1.js';
 import {
   addCoordinateIndexEntry,
@@ -4194,6 +4194,32 @@ export function drawShapeText(
     }) ?? segs;
   };
 
+  /** The segments of a right-to-left line in visual order (UAX #9; a tab is
+   * class S), cut where the embedding level changes, so that every piece reads
+   * in one direction and the spaces and marks between two pieces stay there. */
+  const visualSegs = (segs: Seg[]): Seg[] => {
+    const options = { isTab: (seg: unknown) => (seg as Seg).kind === 'tab' };
+    const units = resolveSegmentNativeLevelUnits(segs, true, options) ?? [];
+    const pieces = segs.flatMap((seg, index): Seg[] => {
+      if (seg.kind !== 'text') return [seg];
+      const own = units.filter((unit) => unit.parentIndex === index);
+      if (own.length < 2) return [seg];
+      ctx.font = seg.font;
+      let start = 0;
+      return own.map((unit, i) => {
+        const end = i === own.length - 1 ? seg.w : ctx.measureText(seg.text.slice(0, unit.endUTF16)).width;
+        const piece = { ...seg, text: seg.text.slice(unit.startUTF16, unit.endUTF16), w: end - start };
+        start = end;
+        return piece;
+      });
+    });
+    const { order, rtl } = computeSegmentLineVisualOrder(pieces, true, options);
+    return order.map((index) => {
+      const seg = pieces[index];
+      return seg.kind === 'text' ? { ...seg, rtl: rtl[index] } : seg;
+    });
+  };
+
   // Wrap each paragraph into lines (segments preserve run order).
   const wrap = txt.wrap !== 'none';
   const lines: Line[] = [];
@@ -4602,17 +4628,7 @@ export function drawShapeText(
     // wrap="none"); a wrapped one is wider only by a glyph that has no room.
     const x = drawingMlLineX(line.align, base, line.availW, totalW - hangingSpace, false, !wrap || innerW === 0)
       - (line.rtl ? hangingSpace : 0);
-    // The visual order of a right-to-left line (UAX #9; a tab is class S). A
-    // segment with right-to-left text takes the paragraph's direction, and so
-    // does the last one, whose trailing spaces and marks stand at the left end.
-    const visual = line.rtl ? computeSegmentLineVisualOrder(line.segs, true, {
-      isTab: (seg) => (seg as Seg).kind === 'tab',
-    }) : undefined;
-    const ordered = visual?.order.map((index): Seg => {
-      const seg = line.segs[index];
-      return seg.kind === 'text'
-        ? { ...seg, rtl: visual.rtl[index] || index === line.segs.length - 1 || segmentsHaveRtl([seg]) } : seg;
-    }) ?? line.segs;
+    const ordered = line.rtl ? visualSegs(line.segs) : line.segs;
     const paintSegments = ordered.map((seg) => ({ type: 'object' as const, style: seg, width: seg.w }));
 
     if (line.hasMath) {
