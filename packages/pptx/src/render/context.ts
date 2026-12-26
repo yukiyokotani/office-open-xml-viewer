@@ -1,6 +1,6 @@
 /** What every slide painter shares: the render context, the text-run callback and the EMU scale. */
 import {
-  type CjkLang, type OwningFamily, hexToRgba as hexToRgbaCore, type SymbolFaceOracle,
+  type CjkLang, type OwningFamily, hexToRgba as hexToRgbaCore, type SymbolFaceOracle, type SentinelControls,
   type FontSubstituteScript, type MathRenderer, type SvgImageSource, type HyperlinkTarget,
 } from '@silurus/ooxml-core';
 import type { MediaElement, TableElement, TableRowHeightRule, ChartElement } from '../types';
@@ -201,6 +201,8 @@ export interface RenderLineFaces {
   readonly metrics: PowerPointFaceMetricsCache;
   /** Whether a face draws East Asian letters, by its Canvas font. */
   readonly farEast: Map<string, boolean>;
+  /** The route sentinels' own drawing of those letters. */
+  readonly farEastControls: SentinelControls;
   /** Whether an owning family is the authored one, by both names. */
   readonly authored: Map<string, boolean>;
   /** Whether these faces can judge ownership at all (core sentinelsWork),

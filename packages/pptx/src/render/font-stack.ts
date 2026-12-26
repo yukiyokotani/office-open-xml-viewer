@@ -6,7 +6,7 @@ import {
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import {
   type CjkLang, type FontGenericClass, normalizeLocalFontMetricFamily, farEastClassFromCharset,
-  declaredRangesHold, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork,
+  faceDrawsAny, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork,
   type CanvasFontBoxProbeContext, type OwningFamily, cjkFallbackChain, cjkLangFromCharset,
   cssGenericFamily, genericClassFromFontData, isArabicCharset, symbolTextToUnicodeSegments,
   type SymbolTextSegment, substituteEntryCoversText,
@@ -285,7 +285,7 @@ const PRINTABLE_ASCII_RE = /^[ -~]+$/u;
  *  asked one stay with their render, as does a generic's box. */
 const lineFacesByRealm = new WeakMap<object, RenderLineFaces>();
 
-export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), farEast: new Map(), authored: new Map(), size: 0 });
+export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), farEast: new Map(), farEastControls: new Map(), authored: new Map(), size: 0 });
 
 function renderLineFaces(rc: RenderContext): RenderLineFaces {
   return rc.lineFaces ??= createLineFaces();
@@ -391,8 +391,7 @@ function owningFace(
 function drawsFarEast(ctx: CanvasFontBoxProbeContext, owner: OwningFamily, faces: RenderLineFaces): boolean {
   let draws = faces.farEast.get(owner.font);
   if (draws === undefined) {
-    draws = declaredRangesHold(ctx, owner.family, owner.font, '\u4e00\uac00')
-      ?? !!fontFamilyOwningEach(ctx, owner.font, '\u4e00\uac00', true);
+    draws = faceDrawsAny(ctx, owner.family, owner.font, '\u4e00\uac00', faces.farEastControls);
     faces.farEast.set(owner.font, draws);
   }
   return draws;
@@ -412,6 +411,13 @@ function ownsAuthored(owner: string, family: string, rc: RenderContext): boolean
     authored.set(pair, owns);
   }
   return owns;
+}
+
+/** Whether `owner` is a face a font source declares as the substitute of the
+ *  absent `family` for every script. */
+function ownsSubstitute(owner: string, family: string, rc: RenderContext): boolean {
+  const substitute = rc.fontSources?.substitutions.get(fontFamilyKey(authoredFamilyOf(normalizeFontFamily(family, rc), rc)));
+  return substitute !== undefined && !substitute.script && ownsAuthored(owner, substitute.family, rc);
 }
 
 /** A one-family Canvas font re-sized to the face-metrics probe size. */
@@ -442,6 +448,10 @@ function atProbeSize(font: string): string {
  * font, the same line, also for Latin text alone. So a face without a record
  * has the class when it draws East Asian letters; a canvas that cannot judge
  * its faces goes by the text.
+ *
+ * A body of natural lines takes the height of a line from the authored face or
+ * its declared substitute only. Any other face of the stack says nothing about
+ * the absent one, so its text keeps the line of 1.2 × size.
  */
 export function lineMetricFor(
   family: string,
@@ -465,9 +475,12 @@ export function lineMetricFor(
     if (!owner) return undefined;
     // A served or embedded alias identifies the same face. A generic or
     // substitute owns its measured box but has no claim to this charset.
-    const ownerFarEast = farEast && !owner.generic && ownsAuthored(owner.family, family, rc)
-      && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner, kept)));
-    return powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
+    const natural = rc.naturalLines === true;
+    const authored = (farEast || natural) && !owner.generic && ownsAuthored(owner.family, family, rc);
+    const ownerFarEast = farEast && authored && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner, kept)));
+    const metrics = powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
+    const known = !natural || authored || !owner.generic && ownsSubstitute(owner.family, family, rc);
+    return known ? metrics : metrics?.unknown;
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
   const normalized = normalizeFontFamily(family, rc);
