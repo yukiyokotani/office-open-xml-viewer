@@ -1,5 +1,4 @@
-export { presetOutlinePaths } from './preset-geometry/geometry';
-export { appendGeometryPath } from './path-data';
+export { buildPresetOwnOutline, hasPresetOwnOutline } from './preset-geometry/geometry';
 import { flattenFillOutline, type FillOutline, type ShadeBox } from './path-gradient';
 
 type Point = [number, number];
