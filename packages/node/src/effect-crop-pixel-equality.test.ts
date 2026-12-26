@@ -4,6 +4,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 // transitive dep here (node → pptx → core) but not symlinked into this package's
 // node_modules, so a relative source path is the reliable resolution for vitest.
 import {
+  applyGlow,
   applyInnerShadow,
   applySoftEdge,
   applyReflection,
@@ -412,6 +413,25 @@ describe.skipIf(!skia)('A4 effect crop — byte-exact vs full-canvas oracle (rea
     const oracle = freshLive();
     oracleSoftEdge(oracle.ctx, AT_ORIGIN.paint, AT_ORIGIN.bbox, se, SCALE, DEVICE_W, DEVICE_H, AT_ORIGIN.mask);
     expectExactPixels(pixels(real.ctx), pixels(oracle.ctx), 'softEdge origin');
+  });
+
+  // Coverage across an edge in PowerPoint's exports of glows of 8 and 32 pt.
+  it.each([24, 96])('glow of %i px: a solid band of half the radius, then the falloff', (radius) => {
+    const live = freshLive();
+    const bbox = { x: 110, y: 70, w: 100, h: 100 };
+    const paint: PaintShape = c => {
+      c.setTransform(new DOMMatrix() as never);
+      c.fillRect(bbox.x, bbox.y, bbox.w, bbox.h);
+    };
+    applyGlow(live.ctx as never, paint, bbox, { color: '000000', alpha: 1, radius: radius * 9525 }, SCALE, DEVICE_W, DEVICE_H);
+    const data = pixels(live.ctx);
+    const coverage = (part: number) => 1 - data[(120 * DEVICE_W + Math.round(bbox.x - part * radius)) * 4] / 255;
+    // The native canvas blurs by half the CSS deviation, so probe where the band
+    // ends rather than the slope.
+    expect(coverage(0.25)).toBeGreaterThan(0.9);
+    expect(coverage(0.4)).toBeGreaterThan(0.6);
+    expect(coverage(0.6)).toBeLessThan(0.4);
+    expect(coverage(0.75)).toBeLessThan(0.1);
   });
 
   // TRIPWIRES, not crop proofs: applyReflection stays FULL-CANVAS by design (its

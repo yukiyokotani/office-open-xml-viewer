@@ -570,6 +570,7 @@ export {
   createRasterCoveragePaint,
   rasterEffectCoverageBounds,
   applyOuterShadow,
+  applyGlow,
   applyInnerShadow,
   applySoftEdge,
   applyReflection,

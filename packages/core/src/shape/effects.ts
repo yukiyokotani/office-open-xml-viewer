@@ -1,4 +1,4 @@
-import type { Shadow, SoftEdge, Reflection } from '../types/common';
+import type { Glow, Shadow, SoftEdge, Reflection } from '../types/common';
 import { hexToRgba } from './paint';
 import { createAuxCanvas, type AuxCanvas, type AuxContext } from '../canvas/aux-canvas';
 import { clampCanvasSize } from '../canvas/clamp';
@@ -13,6 +13,7 @@ export { createAuxCanvas };
  * Canvas shadow primitive (a single offset+blur slot) cannot express:
  *
  *   - outerShdw — ECMA-376 §20.1.8.45 (CT_OuterShadowEffect)
+ *   - glow       — ECMA-376 §20.1.8.32 (CT_GlowEffect)
  *   - innerShdw  — ECMA-376 §20.1.8.40 (CT_InnerShadowEffect)
  *   - softEdge   — ECMA-376 §20.1.8.53 (CT_SoftEdgesEffect)
  *   - reflection — ECMA-376 §20.1.8.50 (CT_ReflectionEffect)
@@ -355,6 +356,79 @@ export function applyOuterShadow(
   liveCtx.drawImage(aux as CanvasImageSource, crop.x, crop.y);
   liveCtx.restore();
   return true;
+}
+
+interface GrownCoverage { canvas: AuxCanvas; ctx: AuxContext; w: number; h: number }
+
+/**
+ * Coverage of what `paint` draws on a `w`×`h` px surface, grown by `reach` px
+ * on every side. Callers blur the result by a third of `reach` or more, so it is
+ * built on a surface where `reach` is at most 6 px: that keeps the number of
+ * passes fixed and the pixels few for a large radius. Each pass adds eight copies
+ * on a circle no wider than what the earlier passes filled, turned against the
+ * pass before it so that the sum of the octagons stays close to a disc.
+ */
+function growCoverage(w: number, h: number, reach: number, paint: (c: AuxContext) => void): GrownCoverage | null {
+  const shrink = Math.max(1, reach / 6);
+  const surface = (): GrownCoverage | null => {
+    const canvas = createAuxCanvas(w / shrink, h / shrink);
+    const ctx = canvas ? get2d(canvas) : null;
+    return canvas && ctx && { canvas, ctx, w: canvas.width * shrink, h: canvas.height * shrink };
+  };
+  let from = surface(), to = surface();
+  if (!from || !to) return null;
+  from.ctx.save();
+  from.ctx.scale(1 / shrink, 1 / shrink);
+  paint(from.ctx);
+  from.ctx.restore();
+  let left = reach / shrink;
+  for (let pass = 1; left > 0; pass++) {
+    const step = Math.min(pass, left);
+    left -= step;
+    to.ctx.clearRect(0, 0, to.canvas.width, to.canvas.height);
+    to.ctx.drawImage(from.canvas as CanvasImageSource, 0, 0);
+    for (let i = 0; i < 8; i++) {
+      const angle = (i + pass / 2) * Math.PI / 4;
+      to.ctx.drawImage(from.canvas as CanvasImageSource, Math.cos(angle) * step, Math.sin(angle) * step);
+    }
+    [from, to] = [to, from];
+  }
+  return from;
+}
+
+/**
+ * glow — ECMA-376 §20.1.8.32, "a color blurred outline ... added outside the
+ * edges of the object". PowerPoint fills a band of half the radius around the
+ * object with the solid colour and lets it fall off over the same width on both
+ * sides of the band's edge, so the halo ends at `rad`: from 2 to 32 pt its PDF and
+ * picture exports cross half the colour at rad/2 with a deviation of rad/6.
+ * Paints behind the shape, which the caller draws afterwards.
+ */
+export function applyGlow(
+  liveCtx: AuxContext,
+  paintShape: PaintShape,
+  bbox: EffectBBox,
+  glow: Glow,
+  scale: number,
+  deviceW: number,
+  deviceH: number,
+): void {
+  const reach = emuToPx(glow.radius, scale) / 2;
+  if (!(reach > 0)) return;
+  const crop = computeCrop(bbox, Math.ceil(reach * 2) + 2, deviceW, deviceH);
+  const aux = createAuxCanvas(crop.w, crop.h);
+  const c = aux ? get2d(aux) : null;
+  if (!aux || !c) return;
+  paintShape(offsetPaintCtx(c, crop));
+  const halo = growCoverage(crop.w, crop.h, reach, target => target.drawImage(aux as CanvasImageSource, 0, 0));
+  if (!halo) return;
+  halo.ctx.globalCompositeOperation = 'source-in';
+  halo.ctx.fillStyle = hexToRgba(glow.color, glow.alpha);
+  halo.ctx.fillRect(0, 0, halo.canvas.width, halo.canvas.height);
+  liveCtx.save();
+  liveCtx.filter = `blur(${reach / 3}px)`;
+  liveCtx.drawImage(halo.canvas as CanvasImageSource, crop.x, crop.y, halo.w, halo.h);
+  liveCtx.restore();
 }
 
 /**
