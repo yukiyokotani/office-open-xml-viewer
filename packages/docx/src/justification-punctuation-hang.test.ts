@@ -271,7 +271,7 @@ describe('word-justification-punctuation-hang', () => {
           expect(all(full + first + rest.join('') + 'らりる').map(text), label).toEqual([line, 'らりる']);
           // A run of their own formatting that ends the paragraph too.
           const spaces = { ...textRun(' \u3000 '), underline: true };
-          expect(lines({ ...para([textRun(full), spaces]), defaultFontSize: 10 } as BodyElement,
+          expect(lines({ ...para([textRun(full), spaces], 'both'), defaultFontSize: 10 } as BodyElement,
             { compatibilityMode: mode }, docGridType ? { docGridType, docGridLinePitch: 20, docGridCharSpace: 0 } : undefined)
             .map(text), label).toEqual([full]);
           // The spaces take no part in the justification.
