@@ -181,7 +181,7 @@ const TEXT_VERTS: ReadonlySet<string> = new Set(['horz', 'vert', 'vert270', 'mon
  * (renderStackedTextBody). */
 const VERTICAL_FORM_VERTS: ReadonlySet<string> = new Set(['eaVert', 'mongolianVert', 'wordArtVert', 'wordArtVertRtl']);
 
-/** Every scalar `formatAutoNum` (autonum-label.ts) can write for any scheme
+/** Every scalar `formatAutoNum` can write for any scheme
  * and counter: Arabic digits and sign, Latin letters (alphabetic and roman
  * schemes), the scheme punctuation `.()`, and full-width digits (arabicDb*).
  * Printable ASCII is a small superset; kept static so the collector chunk

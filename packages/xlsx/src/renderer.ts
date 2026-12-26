@@ -5,7 +5,7 @@ import { cellXfAt, effectiveCellStyleIndex } from './internal/cell-style.js';
 import type { CjkLang } from '@silurus/ooxml-core';
 import {
   breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight,
-  drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlEquationX, drawingMlFirstLine, drawingMlHangingSpace, drawingMlLineX, justifyLine, paintDrawingMlLine,
+  drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlEquationX, drawingMlFirstLine, drawingMlHangingSpace, drawingMlLineX, drawingMlListLabel, justifyLine, paintDrawingMlLine,
   type DrawingMlInputRun, type DrawingMlTabStop,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { graphemeClusterOffsets, justifiedPiecePositions } from '@silurus/ooxml-core';
@@ -3945,6 +3945,40 @@ function symbolPaintShapeText(
   return changed ? { ...body, paragraphs } : body;
 }
 
+/**
+ * A right-to-left paragraph in Excel's order: a number whose next letter is a
+ * left-to-right one reads with it, so "12 abc" stands as one block (Excel's
+ * PDF), where UAX #9 rule W7 looks at the letter before the number only and
+ * puts "abc" to its left. A left-to-right mark before the number is that
+ * letter.
+ */
+function excelNumbersBeforeLatin(paragraph: import('./types.js').ShapeParagraph): import('./types.js').ShapeParagraph {
+  const text = paragraph.runs.map((run) => run.type === 'text' ? run.text : '\n').join('');
+  const marks: number[] = [];
+  // Every stretch ends in a letter, a break or the end, so the scan is linear.
+  for (const { 0: stretch, 1: letter, index } of text.matchAll(/[^\p{L}\n]+(\p{L}|\n|$)/gu)) {
+    // A sign that touches the number stays with it (rule W5).
+    const digit = stretch.search(/[\p{Sc}#%‰°±]*\d/u);
+    if (digit >= 0 && letter.trim() && !segmentsHaveRtl([{ text: letter }])) marks.push(index + digit);
+  }
+  if (marks.length === 0) return paragraph;
+  let end = text.length;
+  const runs = [...paragraph.runs];
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i];
+    if (run.type !== 'text') { end--; continue; }
+    const start = end - run.text.length;
+    let marked = run.text;
+    while (marks.length > 0 && marks[marks.length - 1] >= start) {
+      const at = marks.pop()! - start;
+      marked = `${marked.slice(0, at)}\u200E${marked.slice(at)}`;
+    }
+    if (marked !== run.text) runs[i] = { ...run, text: marked };
+    end = start;
+  }
+  return { ...paragraph, runs };
+}
+
 function symbolShapeRunPieces(
   ctx: CanvasRenderingContext2D,
   run: Extract<import('./types.js').ShapeTextRun, { type: 'text' }>,
@@ -4149,6 +4183,8 @@ export function drawShapeText(
     /** Sized by Excel's metric line box (one alphabetic baseline at `ascent`),
      * not the ordinary 1.2 em box. */
     metric?: boolean;
+    /** The list marker of a paragraph's first line, `gap` px before the text. */
+    marker?: { segs: Seg[]; width: number; gap: number };
   };
 
   // Real font ascent for a line's alphabetic baseline (used on lines that mix
@@ -4245,14 +4281,64 @@ export function drawShapeText(
     }
     return width;
   };
+  // The last number of each list level, and the marker it belongs to.
+  const listNumbers = new Map<number, number>();
+  const listMarkers = new Map<number, string>();
+  /** The list marker of a paragraph (§21.1.2.4). It takes the size, colour and
+   * face of the first text run where it states none, a number also its weight
+   * and slant, and does not raise the line (Excel's PDF). */
+  const listMarker = (p: import('./types.js').ShapeParagraph): Seg[] => {
+    const { bullet } = p;
+    const lvl = bullet?.lvl ?? 0;
+    const hasContent = p.runs.some((run) => run.type === 'text' ? run.text !== '' : run.type === 'math' && mathRenders.has(run.nodes));
+    if (bullet?.type === 'autoNum' && hasContent) {
+      // Another scheme or start is another list (Excel's PDF), and a number
+      // starts the levels below it anew.
+      const list = `${bullet.numType} ${bullet.startAt ?? 1}`;
+      if (listMarkers.get(lvl) !== list) listNumbers.delete(lvl);
+      listMarkers.set(lvl, list);
+      for (const level of listNumbers.keys()) if (level > lvl) listNumbers.delete(level);
+    }
+    let text = '';
+    if (bullet?.type === 'autoNum') text = drawingMlListLabel(bullet, lvl, hasContent, listNumbers);
+    else {
+      // Any other paragraph ends the lists of its level and those below it; the
+      // numbers of the levels above go on (Excel's PDF).
+      for (const level of listNumbers.keys()) if (level >= lvl) listNumbers.delete(level);
+      if (bullet?.type === 'char' && hasContent) text = bullet.char;
+    }
+    if (!text || (bullet?.type !== 'char' && bullet?.type !== 'autoNum')) return [];
+    const first = p.runs.find((run) => run.type === 'text' && run.text !== '') as ShapeTextRunPiece | undefined;
+    const size = first && first.size > 0 ? first.size : DEFAULT_FONT_SIZE;
+    const run: ShapeTextRunPiece = {
+      type: 'text', text,
+      bold: bullet.type === 'autoNum' && first?.bold === true, italic: bullet.type === 'autoNum' && first?.italic === true,
+      size: bullet.sizePts ?? size * (bullet.sizePct ?? 100) / 100,
+      color: bullet.color ?? first?.color,
+      fontFace: bullet.fontFamily ?? (first?.symbolSource ?? first)?.fontFace,
+    };
+    const pieces = symbolShapeRunPieces(ctx, run, (piece) => textFont(piece).font) ?? [run];
+    return pieces.map((piece): Seg => {
+      const { font } = textFont(piece);
+      ctx.font = font;
+      return { kind: 'text', text: piece.text, font, color: piece.color ?? '#000000', w: ctx.measureText(piece.text).width,
+        ...(p.rtl ? { rtl: true } : {}) };
+    });
+  };
   // The shared DrawingML break phase owns every soft opportunity. Excel keeps
   // the resource resolver, equation raster, line-box policy, and paint here.
-  for (const p of txt.paragraphs) {
+  for (const paragraph of txt.paragraphs) {
+    const p = paragraph.rtl ? excelNumbersBeforeLatin(paragraph) : paragraph;
     const align = p.align || 'l';
     const marLpx = ((p.marL ?? 0) / EMU_PER_PX) * cs;
     const marRpx = ((p.marR ?? 0) / EMU_PER_PX) * cs;
     const indentPx = ((p.indent ?? 0) / EMU_PER_PX) * cs;
-    const firstLineIndent = drawingMlFirstLine(marLpx, indentPx).text - marLpx;
+    const markerSegs = listMarker(p);
+    const markerWidth = markerSegs.reduce((w, seg) => w + seg.w, 0);
+    // A positive indent moves the marker, and the text follows it (Excel's PDF).
+    const markerIndent = markerSegs.length > 0 ? Math.max(0, indentPx) : 0;
+    const firstLine = drawingMlFirstLine(marLpx + markerIndent, indentPx - markerIndent, markerSegs.length > 0 ? markerWidth : undefined);
+    const firstLineIndent = firstLine.text - marLpx;
     const rtl = p.rtl === true;
     const tabStops: DrawingMlTabStop[] = (p.tabStops ?? []).map((tab) => ({
       pos: tab.pos / EMU_PER_PX * cs, algn: tab.algn,
@@ -4539,6 +4625,8 @@ export function drawShapeText(
         segs, align: display ? 'l' : rtl && align !== 'l' && align !== 'ctr' ? 'r' : align, height, ascent, hasMath, metric,
         // The leading edge of a right-to-left line is its right one.
         leftInset: rtl ? marRpx : marLpx + indent, availW: paraW - indent, gapBefore: 0, rtl,
+        marker: index === 0 && markerSegs.length > 0
+          ? { segs: markerSegs, width: markerWidth, gap: firstLine.text - firstLine.marker } : undefined,
       };
       if (display) {
         line.leftInset = drawingMlEquationX(display.jc, innerW, marLpx, segs.reduce((w, seg) => w + seg.w, 0));
@@ -4637,6 +4725,20 @@ export function drawShapeText(
       - (line.rtl ? hangingSpace : 0);
     const ordered = line.rtl ? visualSegs(line.segs) : line.segs;
     const paintSegments = ordered.map((seg) => ({ type: 'object' as const, style: seg, width: seg.w }));
+    /** The marker keeps its distance to the text wherever the text stands. */
+    const paintMarker = (baseline: number): void => {
+      if (!line.marker) return;
+      const { segs, width, gap } = line.marker;
+      let penX = line.rtl ? x + totalW + gap - width : x - gap;
+      ctx.textBaseline = 'alphabetic';
+      for (const seg of segs) {
+        if (seg.kind !== 'text') continue;
+        ctx.font = seg.font;
+        ctx.fillStyle = seg.color;
+        paintText(seg, penX, baseline);
+        penX += seg.w;
+      }
+    };
 
     if (line.hasMath) {
       // A line containing an equation aligns text AND the math raster to a
@@ -4667,6 +4769,7 @@ export function drawShapeText(
           drawMathRaster(ctx, img, penX, baseline - seg.ascent, seg.w, seg.ascent + seg.descent);
         }
       });
+      paintMarker(baseline);
     } else if (line.metric) {
       // Excel's metric line box: one alphabetic baseline at the line ascent.
       ctx.textBaseline = 'alphabetic';
@@ -4679,6 +4782,7 @@ export function drawShapeText(
           paintText(seg, penX, baseline);
         }
       });
+      paintMarker(baseline);
     } else {
       // Ordinary 1.2 em line box, centred on the line's largest run. Office
       // puts every run of a line on one baseline (#1604 mixed-run controls),
@@ -4706,6 +4810,7 @@ export function drawShapeText(
           } else paintText(seg, penX, y);
         }
       });
+      paintMarker(shared ?? drawY + (lead ? middleToAlphabetic(lead) : 0));
     }
     lineTop += line.height;
   }
