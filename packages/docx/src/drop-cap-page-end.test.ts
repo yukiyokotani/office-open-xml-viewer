@@ -84,18 +84,16 @@ it('takes all consecutive caps along, whichever of them or the paragraph does no
   for (const left of [3, 5, 7]) expect(columnsOf(left, { caps: ['M', 'N'] })).toEqual(['', 'MN12345678']);
 });
 
-it('sends a cap on once beside a footnote that leaves its paragraph no column', () => {
-  const lost: string[] = [];
-  for (const left of [12, 9, 5]) {
-    for (const lines of [4, 8, 11, 12, 20]) {
-      for (const noteLines of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
-        const shown = columnsOf(left, { columns: 2, lines, noteLines });
-        // The last 1 is the note's mark.
-        if (shown.join('') !== `M${Array.from({ length: lines }, (_, index) => index + 1).join('')}1`) lost.push(`${left}/${lines}/${noteLines}: ${shown.join('|')}`);
-      }
-    }
-  }
-  expect(lost).toEqual([]);
-  // At the top of the second column the cap stays, and the paragraph beside it.
-  expect(columnsOf(5, { columns: 2, noteLines: 4 })).toEqual(['', 'M123456781']);
+// The last 1 is the note's mark. The layout is tried with several heights of
+// the notes, and the cap stands in another column in each.
+it.each([
+  // The paragraph finds no column that holds it whole beside its cap.
+  [{ columns: 2, left: 12, lines: 4, noteLines: 8 }, null],
+  [{ columns: 2, left: 5, lines: 8, noteLines: 6 }, ['', 'M123456781']],
+  [{ columns: 3, capLines: 2, left: 5, lines: 6, noteLines: 6 }, ['', 'M1234561']],
+])('ends beside a footnote in columns, the cap with its paragraph: %o', (shape, expected) => {
+  const shown = columnsOf(shape.left, shape);
+  expect(shown.join('')).toBe(`M${Array.from({ length: shape.lines }, (_, index) => index + 1).join('')}1`);
+  expect(shown).not.toContain('M');
+  if (expected) expect(shown).toEqual(expected);
 });

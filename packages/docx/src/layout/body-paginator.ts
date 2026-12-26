@@ -4103,10 +4103,12 @@ function* paginateBodyPassSteps(
     });
   };
   // WORD_DROP_CAP_MOVES_WITH_PARAGRAPH: the run of consecutive caps placed
-  // last, by the entry of its first cap, and the column that each run sent on
-  // has left. A run is sent on once, wherever its paragraph goes afterwards.
+  // last, by the entry of its first cap, and the runs that leave a column, by
+  // that entry and the column. This ends: a run never leaves from the top of a
+  // column, which is where one that leaves arrives, and a run that is to leave
+  // a column is not placed in it, so each replay is for a new pair of the two.
   let placedDropCaps: Readonly<{ firstEntryIndex: number; column: string; startsColumn: boolean }> | null = null;
-  const dropCapsLeaving = new Map<number, string>();
+  const dropCapsLeaving = new Set<string>();
   /** The entry of the first of the consecutive drop caps right before
    * `entryIndex`, or `entryIndex` where there is none. */
   const dropCapRunStart = (entryIndex: number): number => {
@@ -4123,10 +4125,9 @@ function* paginateBodyPassSteps(
   const takeDropCapsAlong = (entryIndex: number): void => {
     if (!compat.dropCapMovesWithParagraph || !canRecoverOnPage || !placedDropCaps || placedDropCaps.startsColumn) return;
     const { firstEntryIndex, column } = placedDropCaps;
-    if (dropCapsLeaving.has(firstEntryIndex) || firstEntryIndex === entryIndex
-      || firstEntryIndex !== dropCapRunStart(entryIndex)
+    if (firstEntryIndex === entryIndex || firstEntryIndex !== dropCapRunStart(entryIndex)
       || column !== acquisitionLocation(state).flowDomainId) return;
-    dropCapsLeaving.set(firstEntryIndex, column);
+    dropCapsLeaving.add(keptRunKey(firstEntryIndex));
     throw new PinnedTablePageReplay();
   };
   settleAwaitedCutBeforeColumnClose = () => {
@@ -4792,17 +4793,15 @@ function* paginateBodyPassSteps(
           }
           if (block.framed === 'drop-cap' && acquired.relocationBlockExtentPt !== undefined
             && dropCapRunStart(entryIndex) === entryIndex) {
-            const column = acquisitionLocation(state).flowDomainId;
-            if (dropCapsLeaving.get(entryIndex) === column) {
+            // Nothing stands above it, whatever notes the page holds.
+            const startsColumn = !pageCanGainSpaceByRelocating()
+              || atMostWithinLayoutPrecision(location.cursorPt.yPt, state.flow.regionStartBlockPt);
+            if (!startsColumn && dropCapsLeaving.has(keptRunKey(entryIndex))) {
               yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
               continue;
             }
             placedDropCaps = Object.freeze({
-              firstEntryIndex: entryIndex,
-              column,
-              // Nothing stands above it, whatever notes the page holds.
-              startsColumn: !pageCanGainSpaceByRelocating()
-                || atMostWithinLayoutPrecision(location.cursorPt.yPt, state.flow.regionStartBlockPt),
+              firstEntryIndex: entryIndex, column: acquisitionLocation(state).flowDomainId, startsColumn,
             });
           }
           if (acquired.frameCarry && frameRunDeferred(acquired.frameCarry.runKey)) {
