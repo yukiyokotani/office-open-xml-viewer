@@ -214,6 +214,8 @@ struct Character {
     ea: Option<u16>,
     symbol: Option<u16>,
     color: Option<u32>,
+    /// MS-PPT 2.9.14 position: how far the text is raised, in percent.
+    position: i16,
 }
 impl Character {
     fn inherit(&self, base: Option<&Self>) -> Self {
@@ -232,6 +234,11 @@ impl Character {
             ea: self.ea.or(base.ea),
             symbol: self.symbol.or(base.symbol),
             color: self.color.or(base.color),
+            position: if self.mask & 0x80000 != 0 {
+                self.position
+            } else {
+                base.position
+            },
         }
     }
     fn read(r: &mut Reader<'_, '_>) -> Result<Self, String> {
@@ -255,13 +262,9 @@ impl Character {
         } else {
             None
         };
-        // MS-PPT 2.9.14: signed percentage of line height, in [-100, 100].
-        // Validate even though projection remains unsupported: DrawingML
-        // CT_TextCharacterProperties/@baseline is relative to font size, so
-        // multiplying by 1000 alone is not a justified conversion rule.
-        if r.optional16(mask, 0x80000)?
-            .is_some_and(|value| !(-100..=100).contains(&(value as i16)))
-        {
+        // MS-PPT 2.9.14: a signed percentage in [-100, 100].
+        let position = r.optional16(mask, 0x80000)?.unwrap_or(0) as i16;
+        if !(-100..=100).contains(&position) {
             return Err(unsupported(
                 "invalid PowerPoint character baseline position",
             ));
@@ -274,6 +277,7 @@ impl Character {
             ea,
             symbol,
             color,
+            position,
         })
     }
 }
@@ -288,6 +292,9 @@ struct Paragraph {
     margin: Option<i16>,
     indent: Option<i16>,
     default_tab: Option<i16>,
+    /// Tab stops from the left side of the text, with their MS-PPT 2.13.32
+    /// alignment.
+    tabs: Option<std::rc::Rc<[(i32, u16)]>>,
 }
 impl Paragraph {
     fn inherit(&self, base: Option<&Self>) -> Self {
@@ -303,6 +310,7 @@ impl Paragraph {
             margin: self.margin.or(base.margin),
             indent: self.indent.or(base.indent),
             default_tab: self.default_tab.or(base.default_tab),
+            tabs: self.tabs.as_ref().or(base.tabs.as_ref()).cloned(),
         }
     }
     fn read(r: &mut Reader<'_, '_>, level: u16) -> Result<Self, String> {
@@ -321,16 +329,28 @@ impl Paragraph {
         let margin = r.optional16(mask, 0x100)?.map(|v| v as i16);
         let indent = r.optional16(mask, 0x400)?.map(|v| v as i16);
         let default_tab = r.optional16(mask, 0x8000)?.map(|v| v as i16);
-        if mask & 0x100000 != 0 {
+        let tabs = if mask & 0x100000 != 0 {
             let count = usize::from(r.u16()?);
             *r.budget = r
                 .budget
                 .checked_sub(count)
                 .ok_or_else(|| crate::rejection::resource("PowerPoint tab work budget exceeded"))?;
+            // MS-PPT 2.9.24: from the paragraph's left margin when this
+            // exception states one.
+            let origin = i32::from(margin.unwrap_or(0));
+            let mut stops = Vec::new();
             for _ in 0..count {
-                r.u32()?;
+                let position = i32::from(r.u16()? as i16);
+                let alignment = r.u16()?;
+                if alignment > 3 {
+                    return Err(unsupported("invalid PowerPoint tab alignment"));
+                }
+                stops.push((origin + position, alignment));
             }
-        }
+            Some(stops.into())
+        } else {
+            None
+        };
         r.optional16(mask, 0x10000)?;
         r.optional16(mask, 0xe0000)?;
         // MS-PPT 2.9.20 / 2.13.30 TextDirectionEnum. Absence inherits;
@@ -350,6 +370,7 @@ impl Paragraph {
             margin,
             indent,
             default_tab,
+            tabs,
         })
     }
 }
@@ -381,6 +402,7 @@ impl Level {
                 margin: None,
                 indent: None,
                 default_tab: None,
+                tabs: None,
             },
             character: Character {
                 mask: 0,
@@ -390,6 +412,7 @@ impl Level {
                 ea: None,
                 symbol: None,
                 color: None,
+                position: 0,
             },
         }
     }
@@ -1320,10 +1343,8 @@ mod tests {
     }
 
     #[test]
-    fn character_position_accepts_only_the_signed_percentage_domain() {
+    fn character_position_is_a_signed_percentage() {
         // MS-PPT 2.9.14: position is signed and MUST be within [-100, 100].
-        // Its line-height reference does not establish an OOXML font-size
-        // percentage mapping. This test validates input, not superscript paint.
         for position in i16::MIN..=i16::MAX {
             let data = style(2, [u32s(0x80000), u16s(position as u16)].concat());
             let result = model("x", &data, &[]);
@@ -1333,7 +1354,10 @@ mod tests {
                 "{position}"
             );
             if let Ok(paragraphs) = result {
-                assert_eq!(first_run(&paragraphs).baseline, None);
+                assert_eq!(
+                    first_run(&paragraphs).baseline,
+                    (position != 0).then_some(i32::from(position) * 1000)
+                );
             }
         }
         assert!(model("x", &style(2, u32s(0x80000)), &[]).is_err());

@@ -2,6 +2,9 @@
 //! Keep the ruler origin; do not apply TextPFException's conditional origin.
 use super::*;
 
+/// MS-PPT 2.13.32 TextTabTypeEnum as ECMA-376 20.1.10.68 ST_TextTabAlignType.
+pub(super) const ALIGNMENTS: [&str; 4] = ["l", "ctr", "r", "dec"];
+
 #[derive(Clone, Copy)]
 pub(super) struct Tabs<'a> {
     entries: &'a [u8],
@@ -114,7 +117,7 @@ impl<'a> Tabs<'a> {
     pub(super) fn positions(self) -> impl ExactSizeIterator<Item = (i64, &'static str)> + 'a {
         self.entries.as_chunks::<4>().0.iter().map(|entry| {
             let position = master_to_emu(i64::from(i16::from_le_bytes([entry[0], entry[1]])));
-            let alignment = ["l", "ctr", "r", "dec"][usize::from(entry[2])];
+            let alignment = ALIGNMENTS[usize::from(entry[2])];
             (position, alignment)
         })
     }
