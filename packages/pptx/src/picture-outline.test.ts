@@ -20,6 +20,9 @@ async function paint(extra: Partial<PictureElement>): Promise<Op[]> {
     measureText: () => ({ width: 0 }),
     beginPath: () => { path = ''; },
     rect: (...args: number[]) => { path += `rect ${n(args)};`; },
+    moveTo: (x: number, y: number) => { path += `${n([x, y])};`; },
+    lineTo: (x: number, y: number) => { path += `${n([x, y])};`; },
+    closePath: () => { path += 'z'; },
     setLineDash: (value: number[]) => { dash = value; },
     save: () => { stack.push([base.lineWidth as number, dash]); },
     restore: () => { const top = stack.pop(); if (top) [base.lineWidth, dash] = top; },
@@ -50,23 +53,44 @@ async function paint(extra: Partial<PictureElement>): Promise<Op[]> {
   return ops;
 }
 
+const pointsOf = (path: string) =>
+  path.split(';').filter((part) => /^-?\d/.test(part)).map((part) => part.split(' ').map(Number));
+
 describe('picture outline', () => {
   it('lies outside a flat rectangular picture and reaches one pixel under it', async () => {
     const ops = await paint({});
     // Outer edge 20 px out (50 - 9.5 - 21 / 2 = 30), inner edge 1 px in.
     expect(ops.filter((op) => op.op !== 'clip')).toEqual([
-      { op: 'stroke', path: 'rect 40.5 50.5 219 119;', width: 21, dash: [] },
+      { op: 'stroke', path: '40.5 50.5;259.5 50.5;259.5 169.5;40.5 169.5;z', width: 21, dash: [] },
       { op: 'image', path: '', width: 0, dash: [] },
     ]);
   });
 
-  it('strokes another silhouette at twice the width, clipped to its outside', async () => {
-    const ops = await paint({ prstGeom: 'ellipse' });
-    const image = ops.findIndex((op) => op.op === 'image');
-    const strokes = ops.filter((op) => op.op === 'stroke');
-    expect(strokes.map((op) => op.width)).toEqual([40, 2]);
-    expect(ops.slice(0, image).filter((op) => op.op === 'clip')[0]!.path).toContain('rect ');
-    expect(ops.slice(image).some((op) => op.op === 'stroke')).toBe(false);
+  // Measured in PowerPoint: a parallel line at the authored width, whose
+  // corners are mitred and whose rounded corners grow by half the width.
+  it('strokes another silhouette once at its own width, along a parallel line', async () => {
+    const ops = await paint({ prstGeom: 'ellipse', stroke: { color: 'FF0000', width: 20 * PX, dashStyle: 'sysDot' } });
+    expect(ops.map((op) => op.op)).toEqual(['stroke', 'clip', 'image']);
+    expect(ops[0].width).toBe(21);
+    expect(ops[0].dash.length).toBeGreaterThan(0);
+    const points = pointsOf(ops[0].path);
+    const bounds = (axis: 0 | 1) => [Math.min, Math.max].map((edge) => edge(...points.map((p) => p[axis])));
+    expect(bounds(0)[0]).toBeCloseTo(50 - 9.5, 0);
+    expect(bounds(0)[1]).toBeCloseTo(250 + 9.5, 0);
+    expect(bounds(1)[0]).toBeCloseTo(60 - 9.5, 0);
+    expect(bounds(1)[1]).toBeCloseTo(160 + 9.5, 0);
+  });
+
+  it('mitres the corners of the parallel line', async () => {
+    const [stroke] = await paint({ prstGeom: 'triangle' });
+    // Half the apex angle is atan(100 / 100); the base angles are the same.
+    const reach = 9.5 / Math.sin(Math.PI / 4);
+    const foot = 9.5 / Math.tan(Math.PI / 8);
+    const points = pointsOf(stroke.path);
+    for (const [x, y] of [[150, 60 - reach], [250 + foot, 169.5], [50 - foot, 169.5]]) {
+      expect(points.some((p) => Math.hypot(p[0] - x, p[1] - y) < 0.01), `${x} ${y}`).toBe(true);
+    }
+    expect(points).toHaveLength(3);
   });
 
   it.each([

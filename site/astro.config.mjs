@@ -116,6 +116,9 @@ export default defineConfig({
         '@silurus/ooxml-core/internal/sha256': fileURLToPath(
           new URL('../packages/core/src/crypto/sha256.ts', import.meta.url),
         ),
+        '@silurus/ooxml-core/internal/outset-outline': fileURLToPath(
+          new URL('../packages/core/src/shape/outset-outline.ts', import.meta.url),
+        ),
         '@silurus/ooxml-core/internal/font-stack': fileURLToPath(
           new URL('../packages/core/src/fonts/font-stack.ts', import.meta.url),
         ),
