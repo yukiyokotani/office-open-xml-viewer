@@ -345,6 +345,8 @@ fn read_documents<'a>(
         // such a row past the page, and with header rows above it, was
         // measured in Word documents only.
         plain_table_row_pagination: true,
+        // LIBREOFFICE_BREAKING_FRAME.
+        page_tables_pass_margin: reader.settings.frames_pass_margin,
         ..DocumentSettings::default()
     });
     document.footnotes = std::mem::take(&mut reader.footnotes);
@@ -1652,9 +1654,17 @@ impl<'a> Reader<'a> {
                         collected.area,
                     ));
                     if !collected.floating.is_empty() && paragraph.page_break_before {
-                        // The break comes before the frame.
+                        // The break comes before the frame, as the property
+                        // it is: a page that starts there satisfies it.
                         paragraph.page_break_before = false;
-                        out.push(Finished::Element(page_break()));
+                        let mut start = page_break();
+                        if let BodyElement::PageBreak {
+                            page_break_before, ..
+                        } = &mut start
+                        {
+                            *page_break_before = Some(true);
+                        }
+                        out.push(Finished::Element(start));
                     }
                     out.extend(
                         collected

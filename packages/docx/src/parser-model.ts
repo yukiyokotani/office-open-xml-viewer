@@ -398,6 +398,9 @@ export interface ProducerDocumentSettings {
    *  word-nested-table-header-rows-once, word-over-band-exact-row and
    *  word-over-band-cell-unit. */
   readonly __plainTableRowPagination?: boolean;
+  /** With it: a table placed from the page may pass the bottom margin
+   *  (LIBREOFFICE_BREAKING_FRAME). */
+  readonly __pageTablesPassMargin?: boolean;
 }
 
 /** The producer settings of a model; none is set for a DOCX document. */

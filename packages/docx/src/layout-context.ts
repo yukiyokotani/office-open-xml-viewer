@@ -511,18 +511,18 @@ function resolveParagraphLayoutContextFor(
     && (!hasTableCellContainer(story) || settings.compat.adjustLineHeightInTable);
   // `word-header-footer-off-line-grid`: every paragraph of a header or footer
   // story (top level, framed, in table cells) and of the text boxes it hosts
-  // keeps its own line height.
+  // keeps its own line height and its characters' own advances.
   const headerFooterContent = story.story === 'header' || story.story === 'footer'
     || story.headerFooterHosted === true;
   const lineGridActive = paragraphLineGrid && !headerFooterContent;
-  const characterGridActive = isSectionCharacterGrid(section.grid.kind);
+  const characterGridActive = isSectionCharacterGrid(section.grid.kind) && !headerFooterContent;
   const baseRtl = paragraph.bidi === true;
   const paragraphOffAdmitted = paragraphOffJapaneseAdmitted(settings, section, story, paragraph);
   const insideTableCell = hasTableCellContainer(story);
   const characterPitchPt = characterGridActive
     ? settings.normalStyleFontSizePt + (section.grid.charSpacePt ?? 0)
     : null;
-  const rightIndentPitchPt = section.grid.kind === 'linesAndChars'
+  const rightIndentPitchPt = characterGridActive && section.grid.kind === 'linesAndChars'
     // WORD_GRID_RIGHT_INDENT_PITCH_ALIGNMENT
     && settings.compat.gridRightIndentPitchAlignment
     ? characterPitchPt
@@ -645,9 +645,10 @@ function resolveParagraphLayoutContextFor(
       settings.compat.cjkClosingMarkHangProfile,
       settings.kinsoku.enabled,
       paragraphOffAdmitted,
-      section.grid.kind === 'snapToChars',
+      // Off the grid, a header has no last cell for the mark to stand behind.
+      characterGridActive && section.grid.kind === 'snapToChars',
     ), (!isSectionLineGrid(section.grid.kind) && !characterGridActive)
-      || (section.grid.kind === 'snapToChars' && settings.compat.cjkClosingMarkHangProfile === 'mode15')
+      || (characterGridActive && section.grid.kind === 'snapToChars' && settings.compat.cjkClosingMarkHangProfile === 'mode15')
       || (paragraphOffAdmitted && paragraph.kinsoku === false)),
     ...(paragraph.topLinePunct === true && wordTopLinePunctuationInScope({
       story: story.story,

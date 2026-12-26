@@ -5,10 +5,10 @@ import { cellXfAt, effectiveCellStyleIndex } from './internal/cell-style.js';
 import type { CjkLang } from '@silurus/ooxml-core';
 import {
   breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight,
-  drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlEquationX, drawingMlHangingSpace, drawingMlLineX, paintDrawingMlLine,
-  type DrawingMlInputRun,
+  drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlEquationX, drawingMlFirstLine, drawingMlHangingSpace, drawingMlLineX, justifyLine, paintDrawingMlLine,
+  type DrawingMlInputRun, type DrawingMlTabStop,
 } from '@silurus/ooxml-core/internal/drawingml-text';
-import { graphemeClusterOffsets } from '@silurus/ooxml-core';
+import { graphemeClusterOffsets, justifiedPiecePositions } from '@silurus/ooxml-core';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
 import { buildStructuredStyleMap, type StructuredCellFormat } from './pivot-style.js';
 import { buildMergeCoverageIndex } from './merge-coverage-index.js';
@@ -46,7 +46,8 @@ import {
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { isSymbolFontFamily } from '@silurus/ooxml-core';
 import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf, textRules } from './conditional-format.js';
-import { cellBaseRtl, resolveCellBidi } from './bidi-line.js';
+import { cellBaseRtl, resolveCellBidi, segmentsHaveRtl } from './bidi-line.js';
+import { computeSegmentLineVisualOrder, resolveSegmentNativeLevelUnits } from '@silurus/ooxml-core/internal/bidi-line';
 import { formatA1, parseA1 } from './a1.js';
 import {
   addCoordinateIndexEntry,
@@ -3721,12 +3722,12 @@ function drawShape(
   }
   // Shape text body (ECMA-376 §20.5.2.34 `<xdr:txBody>`). Drawn after
   // fill/stroke so it sits on top of the shape's background.
-  // A box whose insets leave no room (squashed by hidden rows or columns, or by
-  // hand) shows no text. Excel writes `vertOverflow="clip" horzOverflow="clip"`
-  // (§20.1.10.84, §20.1.10.69) on the shapes it makes; the model does not carry
-  // them, and spilling the text would cover the cells around the box.
-  const room = shape.text ? drawingMlTextRect(sw, sh, shape.text, cs / EMU_PER_PX) : null;
-  if (!hitStroke && shape.text && room && room.width > 0 && room.height > 0) {
+  // Insets that leave no room set the text at their midpoint
+  // (drawingMlTextRect), as Excel does. A source that does not state the
+  // overflow shows none there, as it would cover the cells around the box.
+  const text = shape.text;
+  const room = text && !text.vertOverflow ? drawingMlTextRect(sw, sh, text, cs / EMU_PER_PX) : null;
+  if (!hitStroke && text && (!room || (room.width > 0 && room.height > 0))) {
     // The preset's own text rectangle (§20.1.9.22 `rect`) holds the text, the
     // insets within it (Excel's PDFs of preset shapes).
     const [left, top, right, bottom] = (shape.geom.type === 'preset'
@@ -3734,8 +3735,20 @@ function drawShape(
     const drawText = (mirrored: boolean) => {
       const tw = Math.max(0, right - left);
       ctx.save();
+      // Excel cuts text at the box, not at its insets, where `horzOverflow`
+      // is `clip` (§20.1.10.69) or `vertOverflow` is not `overflow`
+      // (§20.1.10.84); drawShapeText leaves out whole lines before that.
+      const clipX = text.horzOverflow === 'clip' && !shapeTextIsFitted(text);
+      const clipY = shapeTextCutsLines(text);
+      if (clipX || clipY) {
+        const open = 1e5; // px, beyond any canvas
+        ctx.beginPath();
+        ctx.rect(clipX ? 0 : -open, clipY ? 0 : -open,
+          clipX ? sw : 2 * open, clipY ? sh : 2 * open);
+        ctx.clip();
+      }
       ctx.translate(mirrored ? sw - right : left, top);
-      drawShapeText(ctx, shape.text!, tw, Math.max(0, bottom - top), cs, cjkFallback);
+      drawShapeText(ctx, text, tw, Math.max(0, bottom - top), cs, cjkFallback);
       ctx.restore();
     };
     if (shape.flipH || shape.flipV) {
@@ -3971,6 +3984,19 @@ function symbolShapeRunPieces(
   return unchanged ? undefined : pieces;
 }
 
+/** Whether the box was fitted to its text or the text to its box, by measures
+ * that are not repeated here: `spAutoFit`, or a stored `fontScale`, which is
+ * not applied. Such text crosses the box only here, so none of it is cut. */
+function shapeTextIsFitted(txt: import('./types.js').ShapeText): boolean {
+  return txt.autoFit === 'sp' || (txt.autoFit === 'norm' && (txt.fontScale ?? 1) < 1);
+}
+
+/** Whether lines past the box are left out (`a:bodyPr@vertOverflow`,
+ * ECMA-376 §20.1.10.84). */
+function shapeTextCutsLines(txt: import('./types.js').ShapeText): boolean {
+  return !shapeTextIsFitted(txt) && (txt.vertOverflow === 'clip' || txt.vertOverflow === 'ellipsis');
+}
+
 export function drawShapeText(
   ctx: CanvasRenderingContext2D,
   txt: import('./types.js').ShapeText,
@@ -4009,7 +4035,10 @@ export function drawShapeText(
     ctx.rotate(clockwise ? Math.PI / 2 : -Math.PI / 2);
     ctx.translate(-sh / 2, -sw / 2);
     const upright = txt.vert === 'eaVert' || txt.vert === 'mongolianVert';
-    drawShapeText(ctx, { ...txt, ...insets, vert: 'horz' }, sh, sw, cs, cjkFallback, upright,
+    // The overflow axes are read as the box's own, not the text's, so the
+    // turned frame swaps them. Excel's reading is not measured: its own shapes
+    // state `clip` on both.
+    drawShapeText(ctx, { ...txt, ...insets, vert: 'horz', vertOverflow: txt.horzOverflow }, sh, sw, cs, cjkFallback, upright,
       txt.vert === 'mongolianVert');
     ctx.restore();
     return;
@@ -4104,7 +4133,7 @@ export function drawShapeText(
   // A laid-out segment: measured text or a rasterized equation. `w` is the
   // advance width (px); math also carries baseline-relative ascent/descent.
   type Seg =
-    | { kind: 'text'; text: string; font: string; color: string; w: number }
+    | { kind: 'text'; text: string; font: string; color: string; w: number; rtl?: boolean }
     | { kind: 'tab'; w: number }
     | { kind: 'math'; render: MathRender; color: string; w: number; ascent: number; descent: number };
   // `leftInset` = px from padLeft to this line's left edge (paragraph left
@@ -4116,7 +4145,7 @@ export function drawShapeText(
   // precedes a paragraph's first line.
   type Line = {
     segs: Seg[]; align: string; height: number; ascent: number; hasMath: boolean;
-    leftInset: number; availW: number; gapBefore: number;
+    leftInset: number; availW: number; gapBefore: number; rtl: boolean;
     /** Sized by Excel's metric line box (one alphabetic baseline at `ascent`),
      * not the ordinary 1.2 em box. */
     metric?: boolean;
@@ -4152,6 +4181,52 @@ export function drawShapeText(
     return Number.isFinite(offset) ? offset : 0;
   };
 
+  const hangingWidth = (segs: Seg[]): number => drawingMlHangingSpace(segs,
+    (seg) => seg.kind === 'text' ? seg.text : undefined, (seg, text) => {
+      ctx.font = (seg as Extract<Seg, { kind: 'text' }>).font;
+      return ctx.measureText(text).width;
+    });
+  /** The segments of a line stretched to `width`, cut where a gap widens. */
+  const justifySegs = (segs: Seg[], width: number): Seg[] => {
+    const natural = segs.reduce((w, seg) => w + seg.w, 0) - hangingWidth(segs);
+    return justifyLine<Seg & { text?: string }>(segs, width, natural, 'just', false)?.flatMap((seg): Seg[] => {
+      // An equation is painted at its own width: the gap after it stands alone.
+      if (seg.kind !== 'text') return [seg, { kind: 'tab', w: seg.jext }];
+      if (!seg.splitBefore) return [{ ...seg, w: seg.w + seg.jext }];
+      ctx.font = seg.font;
+      const gap = seg.perGap ?? 0;
+      const pieces = justifiedPiecePositions([...seg.text], seg.splitBefore, gap, (text) => ctx.measureText(text).width);
+      const end = seg.w + seg.splitBefore.length * gap + seg.jext;
+      return pieces.map((piece, i) => ({ ...seg, text: piece.text, w: (pieces[i + 1]?.dx ?? end) - piece.dx }));
+    }) ?? segs;
+  };
+
+  /** The segments of a right-to-left line in visual order (UAX #9; a tab is
+   * class S), cut where the embedding level changes, so that every piece reads
+   * in one direction and the spaces and marks between two pieces stay there. */
+  const visualSegs = (segs: Seg[]): Seg[] => {
+    const options = { isTab: (seg: unknown) => (seg as Seg).kind === 'tab' };
+    const units = resolveSegmentNativeLevelUnits(segs, true, options) ?? [];
+    const pieces = segs.flatMap((seg, index): Seg[] => {
+      if (seg.kind !== 'text') return [seg];
+      const own = units.filter((unit) => unit.parentIndex === index);
+      if (own.length < 2) return [seg];
+      ctx.font = seg.font;
+      let start = 0;
+      return own.map((unit, i) => {
+        const end = i === own.length - 1 ? seg.w : ctx.measureText(seg.text.slice(0, unit.endUTF16)).width;
+        const piece = { ...seg, text: seg.text.slice(unit.startUTF16, unit.endUTF16), w: end - start };
+        start = end;
+        return piece;
+      });
+    });
+    const { order, rtl } = computeSegmentLineVisualOrder(pieces, true, options);
+    return order.map((index) => {
+      const seg = pieces[index];
+      return seg.kind === 'text' ? { ...seg, rtl: rtl[index] } : seg;
+    });
+  };
+
   // Wrap each paragraph into lines (segments preserve run order).
   const wrap = txt.wrap !== 'none';
   const lines: Line[] = [];
@@ -4176,7 +4251,14 @@ export function drawShapeText(
     const align = p.align || 'l';
     const marLpx = ((p.marL ?? 0) / EMU_PER_PX) * cs;
     const marRpx = ((p.marR ?? 0) / EMU_PER_PX) * cs;
-    const firstLineIndent = Math.max(0, ((p.indent ?? 0) / EMU_PER_PX) * cs);
+    const indentPx = ((p.indent ?? 0) / EMU_PER_PX) * cs;
+    const firstLineIndent = drawingMlFirstLine(marLpx, indentPx).text - marLpx;
+    const rtl = p.rtl === true;
+    const tabStops: DrawingMlTabStop[] = (p.tabStops ?? []).map((tab) => ({
+      pos: tab.pos / EMU_PER_PX * cs, algn: tab.algn,
+    }));
+    // A hanging first line tabs to the left margin (Excel's PDF).
+    if (firstLineIndent < 0) tabStops.push({ pos: marLpx, algn: 'l', implicit: true });
     const paraW = Math.max(0, innerW - marLpx - marRpx);
     type ShapeStyle = {
       kind: 'text' | 'math';
@@ -4201,6 +4283,8 @@ export function drawShapeText(
     const lineRatios = (style: ShapeStyle, text: string): ShapeRunLineRatios | undefined =>
       textLineRatios(style.source, style.font, text);
     const input: DrawingMlInputRun<ShapeStyle>[] = [];
+    /** Px size of each a:br that states one, by its index in `input`. */
+    const breakSizes = new Map<number, number>();
     // The fallback stack follows the scripts of the text a run paints
     // (fontStackFor). UAX #29 puts the extenders that open a run (combining
     // marks, variation selectors, joiners: GB9-GB9b, GB11) into the previous
@@ -4264,7 +4348,11 @@ export function drawShapeText(
       return family;
     };
     p.runs.forEach((run, index) => {
-      if (run.type === 'break') { input.push({ type: 'break' }); return; }
+      if (run.type === 'break') {
+        if (run.fontSize) breakSizes.set(input.length, run.fontSize * PT_TO_PX * cs);
+        input.push({ type: 'break' });
+        return;
+      }
       if (run.type === 'math') {
         const render = mathRenders.get(run.nodes);
         if (!render) return;
@@ -4310,9 +4398,7 @@ export function drawShapeText(
       sameStyle: (left, right) => left.kind === right.kind
         && left.font === right.font && left.color === right.color
         && left.pxSize === right.pxSize,
-      tabStops: p.tabStops?.map((tab) => ({
-        pos: tab.pos / EMU_PER_PX * cs, algn: tab.algn,
-      })),
+      tabStops,
       defaultTabSize: (p.defTabSz ?? EMU_PER_INCH) / EMU_PER_PX * cs,
       tabStartPen: (index) => marLpx + (index === 0 ? firstLineIndent : 0),
     });
@@ -4327,8 +4413,8 @@ export function drawShapeText(
     };
     const fallbackFont = (pxSize: number): string => `${pxSize}px ${contextScoped(ctx,
       fontStackFor(fallback?.face, undefined, '', contextSubstitutions(ctx), contextRegularAlias(ctx, fallback?.face)))}`;
-    const emptyLineBox = (): { height: number; ascent: number } => {
-      const pxSize = fallback?.pxSize ?? DEFAULT_FONT_SIZE * PT_TO_PX * cs;
+    const emptyLineBox = (breakSize?: number): { height: number; ascent: number } => {
+      const pxSize = breakSize ?? fallback?.pxSize ?? DEFAULT_FONT_SIZE * PT_TO_PX * cs;
       const ratios = fallback ? lineRatios(fallback, ' ') : undefined;
       if (ratios) {
         return {
@@ -4353,7 +4439,9 @@ export function drawShapeText(
     const equationGroup: Line[] = [];
     let displayFirst = false;
     for (const [index, brokenLine] of broken.entries()) {
-      const segs: Seg[] = [];
+      let segs: Seg[] = [];
+      // A line that holds only an a:br is as tall as the break (Excel's PDF).
+      const breakSize = breakSizes.get(brokenLine.endBreakRun ?? -1);
       let naturalHeight = 0;
       let ascent = 0;
       let metricAscent = 0;
@@ -4430,23 +4518,27 @@ export function drawShapeText(
         // ascents and descents (#1604 controls: Arial+Meiryo, Arial+MS Gothic,
         // 11+40 pt runs in one line).
         if (metricAscent + metricDescent === 0) {
-          const blank = emptyLineBox();
+          const blank = emptyLineBox(breakSize);
           metricAscent = blank.ascent;
           metricDescent = blank.height - blank.ascent;
         }
         naturalHeight = metricAscent + metricDescent;
         ({ height, ascent } = metricLine(metricAscent, metricDescent));
       } else {
-        if (naturalHeight === 0) ({ height: naturalHeight, ascent } = emptyLineBox());
+        if (naturalHeight === 0) ({ height: naturalHeight, ascent } = emptyLineBox(breakSize));
         height = lineHeightOf(naturalHeight);
       }
       // Classify this line by its own equation: an inline equation on a
       // paragraph's first line keeps the first-line indent even when a later
       // equation in the paragraph is display math.
       const indent = !display && index === 0 ? firstLineIndent : 0;
+      // Excel fills every line but the last one, also before an a:br.
+      if (wrap && !eaVertUpright && (align === 'just' || align === 'justLow') && index < broken.length - 1 && !rtl
+        && !segs.some((seg) => seg.kind === 'tab') && !segmentsHaveRtl(segs)) segs = justifySegs(segs, paraW - indent);
       const line: Line = {
-        segs, align: display ? 'l' : align, height, ascent, hasMath, metric,
-        leftInset: marLpx + indent, availW: paraW - indent, gapBefore: 0,
+        segs, align: display ? 'l' : rtl && align !== 'l' && align !== 'ctr' ? 'r' : align, height, ascent, hasMath, metric,
+        // The leading edge of a right-to-left line is its right one.
+        leftInset: rtl ? marRpx : marLpx + indent, availW: paraW - indent, gapBefore: 0, rtl,
       };
       if (display) {
         line.leftInset = drawingMlEquationX(display.jc, innerW, marLpx, segs.reduce((w, seg) => w + seg.w, 0));
@@ -4479,6 +4571,30 @@ export function drawShapeText(
   // Canvas px size of a CSS font string built by textFont.
   const fontPx = (font: string): number => Number(/(\d+(?:\.\d+)?)px/u.exec(font)?.[1] ?? 0);
 
+  // Excel leaves out the lines that do not fit between the insets, keeps at
+  // least the first one, and anchors the rest; `ellipsis` marks the last one
+  // (Excel's PDFs of five lines in boxes of 30 to 66 pt, every anchor). It
+  // wants the whole line inside. Here half of it is enough, so that a slightly
+  // taller substitute font does not lose a line that Excel shows.
+  if (shapeTextCutsLines(txt)) {
+    let used = 0;
+    const kept = lines.findIndex((line, i) => {
+      used += line.gapBefore + line.height;
+      return i > 0 && used - line.height / 2 > rect.height;
+    });
+    if (kept > 0) {
+      lines.length = kept;
+      const last = lines[kept - 1].segs.at(-1);
+      if (txt.vertOverflow === 'ellipsis' && last?.kind === 'text') {
+        ctx.font = last.font;
+        const w = ctx.measureText(`${last.text}\u2026`).width;
+        // Without room for it the mark is left out (Excel's PDF of a box whose
+        // insets leave no width).
+        if (w <= rect.width) Object.assign(last, { text: `${last.text}\u2026`, w });
+      }
+    }
+  }
+
   // Total text block height
   const blockH = lines.reduce((s, l) => s + l.gapBefore + l.height, 0);
 
@@ -4491,7 +4607,15 @@ export function drawShapeText(
   // takes its UAX #50 orientation over the same advance.
   const paintText = (seg: Extract<Seg, { kind: 'text' }>, penX: number, baseline: number): void => {
     if (eaVertUpright) drawEaVertRun(ctx, seg.text, penX, baseline, fontPx(seg.font), 0, 'fill', true);
-    else ctx.fillText(seg.text, penX, baseline);
+    else if (seg.rtl === undefined) ctx.fillText(seg.text, penX, baseline);
+    else {
+      const { direction, textAlign } = ctx;
+      ctx.direction = seg.rtl ? 'rtl' : 'ltr';
+      ctx.textAlign = 'left';
+      ctx.fillText(seg.text, penX, baseline);
+      ctx.direction = direction;
+      ctx.textAlign = textAlign;
+    }
   };
 
   let lineTop = y0;
@@ -4505,14 +4629,14 @@ export function drawShapeText(
     // (marL, plus first-line indent on the first line), and alignment happens
     // within the line's available width (paraW). ECMA-376 §21.1.2.2.7.
     const base = padLeft + line.leftInset;
-    const hangingSpace = wrap && (line.align === 'ctr' || line.align === 'r')
-      && !line.segs.some((seg) => seg.kind === 'tab')
-      ? drawingMlHangingSpace(line.segs, (seg) => seg.kind === 'text' ? seg.text : undefined, (seg, text) => {
-          ctx.font = (seg as Extract<Seg, { kind: 'text' }>).font;
-          return ctx.measureText(text).width;
-        }) : 0;
-    const x = drawingMlLineX(line.align, base, line.availW, totalW - hangingSpace);
-    const paintSegments = line.segs.map((seg) => ({ type: 'object' as const, style: seg, width: seg.w }));
+    const hangingSpace = wrap && (line.rtl || line.align === 'ctr' || line.align === 'r')
+      && !line.segs.some((seg) => seg.kind === 'tab') ? hangingWidth(line.segs) : 0;
+    // A line wider than its box keeps its alignment (Excel's PDF of
+    // wrap="none"); a wrapped one is wider only by a glyph that has no room.
+    const x = drawingMlLineX(line.align, base, line.availW, totalW - hangingSpace, false, !wrap || innerW === 0)
+      - (line.rtl ? hangingSpace : 0);
+    const ordered = line.rtl ? visualSegs(line.segs) : line.segs;
+    const paintSegments = ordered.map((seg) => ({ type: 'object' as const, style: seg, width: seg.w }));
 
     if (line.hasMath) {
       // A line containing an equation aligns text AND the math raster to a

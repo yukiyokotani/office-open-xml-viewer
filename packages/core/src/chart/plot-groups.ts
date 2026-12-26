@@ -107,9 +107,9 @@ export function usesVisibleSecondaryCategories(
  * primary axis pair come before those of a second one: horizontal bars, also on
  * one category axis, and columns on a visible second category axis. Word,
  * PowerPoint and Excel control exports; the file order of horizontal bars beside
- * a line on one category axis is not measured. LibreOffice lists the families in
- * this order for a second value axis alone; a group of OpenDocument has no axis
- * ids. */
+ * a line on one category axis is not measured. A group without axis ids comes
+ * from a model that is not an OOXML chart part: there a second value axis alone
+ * gives this order. */
 export function legendFollowsFamilyOrder(chart: ChartModel): boolean {
   const groups = (chart.plotGroups ?? []).filter(group => group.seriesCount > 0);
   return groups.every(({ kind }) => kind === 'area' || kind === 'bar' || kind === 'line')
