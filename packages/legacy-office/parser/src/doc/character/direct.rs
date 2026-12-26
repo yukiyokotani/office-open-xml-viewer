@@ -261,11 +261,16 @@ impl Properties {
             lang_bidi,
             lang_east_asia,
             kerning: self.direct_kerning_threshold_pt()?,
-            position: self
-                .signed_number("position")?
-                .map(|value| value / 2.0)
-                .filter(|&position| position != 0.0),
+            position: self.direct_position_pt()?,
         })
+    }
+
+    /// sprmCHpsPos (MS-DOC 2.6.1) in points, `None` on the baseline.
+    pub(in crate::doc) fn direct_position_pt(&self) -> Result<Option<f64>, String> {
+        Ok(self
+            .signed_number("position")?
+            .map(|value| value / 2.0)
+            .filter(|&position| position != 0.0))
     }
 
     /// The MS-DOC 2.9.129 LBCOperand of a U+000B line break with these
