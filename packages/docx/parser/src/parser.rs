@@ -28,7 +28,7 @@ use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
-use crate::final_view::{source_element, BodyBlocks, RevisionView};
+use crate::final_view::{source_element, BlockElements, BodyBlocks, RevisionView};
 use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
     validate_level_definitions, validate_paragraph_ilvls, LevelDef, NumberingMap, ResolvedLabel,
@@ -1656,11 +1656,13 @@ fn preflight_document_body(
             .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
         let root = document.root_element();
         validate_paragraph_ilvls(root)?;
-        environment.revision_view.observe_block(xml, root);
+        environment
+            .revision_view
+            .observe_block(block.elements, root);
         // Skip field checks for the common no-field block. A begin and its
         // instrText may occur in different projected blocks.
-        let possible_field = xml.contains("fldChar") || xml.contains("instrText");
-        let possible_move = xml.contains("moveFrom") || xml.contains("moveTo");
+        let possible_field = block.elements.hold(BlockElements::COMPLEX_FIELD);
+        let possible_move = block.elements.hold(BlockElements::MOVE);
         if let Some(sect_pr) = body_block_section_properties(root) {
             emitted_section_break_candidates = emitted_section_break_candidates.saturating_add(1);
             section_note_numbering.push(section_note_numbering_wire(sect_pr));
@@ -1687,7 +1689,8 @@ fn preflight_document_body(
         });
 
         if !environment.revision_view.is_final() {
-            let only_fact = !possible_field && !possible_move && !xml.contains("sectPr");
+            let only_fact =
+                !possible_field && !possible_move && !block.elements.hold(BlockElements::SECTION);
             source_sequence_facts.push(sequence_facts.last().filter(|_| only_fact).cloned());
         }
 
@@ -1866,7 +1869,10 @@ fn parse_markup_view(zip: &mut Zip) -> Result<(Document, bool), String> {
     };
     validate_paragraph_ilvls(xml_doc.root_element())?;
     let revision_view = Rc::clone(&environment.revision_view);
-    revision_view.observe_block(&doc_xml, xml_doc.root_element());
+    revision_view.observe_block(
+        BlockElements::of(doc_xml.as_bytes()),
+        xml_doc.root_element(),
+    );
     // ECMA-376 Part 3 §9.1 requires a MustUnderstand mismatch to be signaled
     // but does not mandate the mechanism. Library policy, not an Office
     // observation: a mismatch on the processed MCE path means the part cannot
@@ -2133,17 +2139,14 @@ struct BlockParseState {
 /// `BlockParseState` and the recorded labels do not cover: open fields and
 /// REF results, sections, counters of a text box, VML shape types. A shape
 /// whose type stands in a dropped row keeps the type it has in the markup view.
-fn depends_on_story(xml: &str) -> bool {
-    [
-        "fldChar",
-        "nstrText",
-        "fldSimple",
-        "sectPr",
-        "txbxContent",
-        "shapetype",
-    ]
-    .iter()
-    .any(|name| xml.contains(name))
+fn depends_on_story(elements: BlockElements) -> bool {
+    elements.hold(
+        BlockElements::COMPLEX_FIELD
+            .union(BlockElements::SIMPLE_FIELD)
+            .union(BlockElements::SECTION)
+            .union(BlockElements::TEXT_BOX)
+            .union(BlockElements::SHAPE_TYPE),
+    )
 }
 
 pub(crate) struct DocumentCursorFailure {
@@ -2454,7 +2457,7 @@ impl DocxBodyCursor {
                     !state.in_field
                         && !state.cover_break
                         && source.state == state
-                        && !depends_on_story(xml)
+                        && !depends_on_story(block.elements)
                         && environment.num_map.repeat_labels(&source.labels)
                 })
             {
@@ -10682,18 +10685,20 @@ fn math_run(
         crate::math::MathLook {
             size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
             color: fmt.color,
+            spacing: None,
             bold: fmt.bold == Some(true),
             italic: fmt.italic == Some(true),
         }
     };
-    // Word draws the characters of all objects at the size of the first one's
-    // control; each keeps its own colour. In its PDF, controls of 12 and 24 pt
-    // are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of 24 pt after
-    // an object without a control is at the size of the paragraph. With a run
-    // before that object it is at the size of the run: in docx-024 and
-    // docx-180, 9 pt paragraphs, the fraction bar of a 12 pt "x=a/b" is 0.84 pt
-    // thick, of one that starts with the fraction 0.6 pt.
-    let control_size = crate::math::first_control(om).and_then(|node| look(node).size);
+    // Word draws the characters of all objects at the size of the first run or
+    // object of the equation; each keeps its own colour. In its PDF, controls of
+    // 12 and 24 pt are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of
+    // 24 pt after an object without a control is at the size of the paragraph.
+    // A run before them decides instead of their controls, also in a tracked
+    // insertion or deletion: controls of 10 pt after a run of 20 pt are at 20 pt.
+    // In docx-024 and docx-180, 9 pt paragraphs, the fraction bar of a 12 pt
+    // "x=a/b" is 0.84 pt thick, of one that starts with the fraction 0.6 pt.
+    let control_size = crate::math::first_part(om).and_then(|node| look(node).size);
     let math = crate::math::parse_styled_omath(om, settings, &|node| {
         let own = look(node);
         crate::math::MathLook {
@@ -25163,6 +25168,18 @@ mod math_jc_tests {
         );
         assert_eq!(size, 20.0);
         assert!(!nodes.contains("__size"), "{nodes}");
+        // Also where the object states another one, and from a tracked run.
+        let run = r#"<m:r><w:rPr><w:sz w:val="24"/></w:rPr><m:t>x</m:t></m:r>"#;
+        for before in [
+            run.to_string(),
+            format!(r#"<w:ins w:id="1" w:author="A">{run}</w:ins>"#),
+            format!(r#"<w:del w:id="1" w:author="A">{run}</w:del>"#),
+        ] {
+            let (size, nodes) =
+                first_math(&format!("<m:oMath>{before}{}</m:oMath>", fraction(&large)));
+            assert_eq!(size, 12.0);
+            assert!(!nodes.contains("__size"), "{nodes}");
+        }
     }
 
     #[test]
@@ -29053,6 +29070,31 @@ mod svg_blip_tests {
         };
         assert_eq!(break_count(&separate), 3);
         assert_eq!(break_count(&nested), 1);
+
+        // The break stands before the field's result, so a heading before a
+        // style separator (§17.3.2.36) ends one run further on.
+        let mark = r#"<w:pPr><w:outlineLvl w:val="0"/><w:rPr><w:specVanish/></w:rPr></w:pPr>"#;
+        let heading = format!(
+            r#"<w:p>{mark}<w:r><w:t>A </w:t></w:r>{field}<w:r><w:t> B</w:t></w:r></w:p>
+<w:p><w:r><w:t>Text</w:t></w:r></w:p>{target}"#
+        );
+        let doc = parse_from_bytes_streamed_with_limits(
+            &build_docx_with_media(&heading),
+            None,
+            None,
+            "ref-test",
+        )
+        .expect("valid synthetic document");
+        let ends: Vec<Vec<usize>> = doc
+            .body
+            .iter()
+            .filter_map(|part| match part {
+                BodyElement::Paragraph(p) => p.heading_parts.as_ref(),
+                _ => None,
+            })
+            .map(|parts| parts.iter().map(|part| part.end).collect())
+            .collect();
+        assert_eq!(ends, [[1, 1], [2, 3]]);
     }
 
     /// End-to-end through `parse()`: an inline `<w:drawing>` whose `<a:blip>`

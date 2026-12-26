@@ -6824,7 +6824,7 @@ describe('bar chart authored layout and fills', () => {
     )).toBe(true);
   });
 
-  it('keeps a non-overlay manual top legend outside the automatic bar plot', () => {
+  it('leaves the automatic bar plot where it is when a legend is moved by hand', () => {
     const chart = baseModel({
       chartType: 'clusteredBar',
       title: 'Revenue',
@@ -6855,26 +6855,19 @@ describe('bar chart authored layout and fills', () => {
       return { legend, plotTop: Math.min(...horizontalGridLines.map(path => path.points[0].y)) };
     };
     const automatic = render();
-    const offset = (automatic.plotTop - automatic.legend.y - automatic.legend.h) / 2;
-    expect(offset).toBeGreaterThan(0);
-    chart.legendManualLayout = { x: 0, y: offset / RECT.h };
-    const { legend, plotTop } = render();
-    expect(plotTop - automatic.plotTop).toBeCloseTo(offset);
-    expect(plotTop).toBeGreaterThanOrEqual(legend.y + legend.h);
-    // Dragged past the automatic plot top (still in the upper half): the plot
-    // keeps clearing the legend instead of painting under it.
-    chart.legendManualLayout = { x: 0, y: (offset * 6) / RECT.h };
-    const far = render();
-    expect(far.legend.y + far.legend.h).toBeGreaterThan(automatic.plotTop);
-    expect(far.plotTop).toBeGreaterThanOrEqual(far.legend.y + far.legend.h);
-    // Without a secondary category band the half-chart gate does not apply:
-    // a top legend dragged into the lower half still pushes the plot below it.
-    for (const factor of [0.45, 0.55, 0.7]) {
-      chart.legendManualLayout = { x: 0, y: factor };
+    // PowerPoint's PDFs: a small move, moves across the plot and a taller box.
+    for (const box of [{ y: 0.15 }, { y: 0.3 }, { y: 0.65 }, { y: 0.15, w: 0.5, h: 0.25 }]) {
+      chart.legendManualLayout = { xMode: 'edge', yMode: 'edge', x: 0.1, ...box };
       const moved = render();
-      expect(moved.plotTop).toBeGreaterThan(RECT.y + RECT.h * 0.45);
-      expect(moved.plotTop).toBeGreaterThanOrEqual(moved.legend.y + moved.legend.h);
+      expect(moved.legend.y).toBeCloseTo(RECT.y + box.y * RECT.h);
+      expect(moved.plotTop).toBeCloseTo(automatic.plotTop);
     }
+    chart.legendManualLayout = null;
+    chart.legendPos = 'tr';
+    const topRight = render();
+    chart.legendManualLayout = { xMode: 'edge', yMode: 'edge', x: 0.35, y: 0.4, w: 0.25, h: 0.2 };
+    expect(topRight.plotTop).toBeGreaterThan(RECT.y);
+    expect(render().plotTop).toBeCloseTo(topRight.plotTop);
   });
 
   it('does not reserve plot space for an overlay legend and retains manual placement', () => {
@@ -8216,8 +8209,10 @@ describe('column plus line on visible secondary categories', () => {
 
   it.each([
     { side: 'b', y: 0.05, labelPosition: 'low' },
+    { side: 'b', y: 0.6, labelPosition: 'low' },
+    { side: 't', y: 0.3, labelPosition: 'nextTo' },
     { side: 't', y: 0.82, labelPosition: 'nextTo' },
-  ] as const)('keeps the automatic plot height when a manual $side legend moves to the opposite edge', ({
+  ] as const)('keeps the automatic plot height when a $side legend is moved by hand to $y', ({
     side, y, labelPosition,
   }) => {
     const chart = model({ showLegend: true, legendPos: side });
@@ -8280,22 +8275,6 @@ describe('column plus line on visible secondary categories', () => {
     expect(paint.text('Early').y).toBeGreaterThan(paint.ticks[0][0].y);
     expect(secondaryTitle.y).toBeGreaterThan(primaryTitle.y + 9);
     expect(paint.text('Columns').y).toBeGreaterThan(secondaryTitle.y + 5);
-  });
-
-  it('fits a detached label band and the plot above an authored bottom legend', () => {
-    const chart = model({ showLegend: true, legendPos: 'b' });
-    chart.secondaryCatAxis!.tickLabelPos = 'low';
-    const automatic = render(chart);
-    const legendTop = automatic.bottom + 1;
-    chart.legendManualLayout = {
-      x: 0.1, y: (legendTop - RECT.y) / RECT.h, w: 0.8, h: 0.12, xMode: 'edge', yMode: 'edge',
-    };
-    const paint = render(chart);
-    expect(paint.bottom).toBeLessThan(automatic.bottom);
-    expect(paint.bottom).toBeLessThan(paint.text('A').y);
-    expect(paint.text('A').y + 9).toBeLessThan(paint.text('Early').y);
-    expect(paint.text('Early').y + 9).toBeLessThan(legendTop);
-    expect(paint.text('Columns').y).toBeGreaterThan(paint.text('Early').y + 9);
   });
 
   it('clears the primary bottom label band when an interior crossing is just inside the plot', () => {
@@ -9794,6 +9773,33 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
     // it went through the §18.8.30 engine rather than toLocaleString().
     expect(rec.texts.some(t => t.text.includes('1234567'))).toBe(true);
     expect(rec.texts.every(t => !t.text.includes('1,234,567'))).toBe(true);
+  });
+
+  // Excel's PDFs: labels stand 0, 1.5, 3.6 and 10 pt from the bar with these insets.
+  it('separates waterfall labels from their bars by the inset of the text body alone', () => {
+    const labelY = (body: Partial<ChartSeriesDataLabels>, value = 50) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'waterfall', categories: ['A', 'B'],
+        series: [series({ values: [value === 50 ? 50 : 100, value], seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, ...body } })],
+        valMin: 0, valMax: 200, dataLabelFontSizeHpt: 800,
+      }), RECT, 1);
+      return rec.texts.filter(text => text.text === String(value)).at(-1)!.y;
+    };
+    const authored = labelY({ textBodyAuthored: true });
+    expect(labelY({ textBodyAuthored: true, textBInsEmu: 0 })).toBe(authored);
+    expect(authored - labelY({ textBodyAuthored: true, textBInsEmu: 127000 })).toBeCloseTo(10, 5);
+    expect(authored - labelY({})).toBeCloseTo(3.6, 5);
+    // Below a fall it is the top inset.
+    const below = labelY({ textBodyAuthored: true }, -40);
+    expect(labelY({ textBodyAuthored: true, textTInsEmu: 127000 }, -40) - below).toBeCloseTo(10, 5);
+    // Inside labels keep the insets of every other chart label.
+    for (const position of ['inEnd', 'inBase', 'ctr']) {
+      const plain = labelY({ position });
+      expect(labelY({ position, textTInsEmu: 0, textBInsEmu: 0 }), position).toBe(plain);
+      expect(labelY({ position, textBodyAuthored: true }), position)
+        .toBe(labelY({ position, textBodyAuthored: true, textTInsEmu: 45720, textBInsEmu: 45720 }));
+    }
   });
 
   it('waterfall negative data labels honor the authored negative number-format section', () => {
@@ -13135,19 +13141,29 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
     }
   });
 
-  it('rejects oversized public chart models before picture-prefetch traversal', () => {
+  /** Only the chart itself is refused: it paints its note, and collecting its
+   *  pictures neither finds one nor fails the page around it. */
+  function expectNoteWithoutPictures(model: ChartModel): void {
+    expect(collectChartMarkerImageFills(model)).toEqual([]);
+    const rec = recordingCtx();
+    renderChart(rec.ctx, model, RECT, 1);
+    expect(rec.texts.map(text => text.text)).toEqual(['(too many data points)']);
+  }
+
+  it('collects no picture of an oversized chart and keeps those of its peers', () => {
     const picture = {
       fillType: 'image' as const, stretch: true,
       imagePath: 'xl/media/oversized.png', mimeType: 'image/png',
     };
-    const model = baseModel({
+    const model = (points: number) => baseModel({
       chartType: 'line',
       series: [series({
-        values: Array.from({ length: 10_001 }, () => 1),
+        values: Array.from({ length: points }, () => 1),
         showMarker: true, markerSymbol: 'picture', markerFillPaint: picture,
       })],
     });
-    expect(() => collectChartMarkerImageFills(model)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(model(10_001));
+    expect(collectChartMarkerImageFillsForCharts([model(10_001), model(1)])).toEqual([picture]);
   });
 
   it('rejects oversized public chart models before effect-site traversal', () => {
@@ -13179,7 +13195,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
         values: [], showMarker: true, markerSymbol: 'picture',
       })),
     });
-    expect(() => collectChartMarkerImageFills(manySeries)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(manySeries);
 
     const manyLabels = baseModel({
       chartType: 'line', categories: ['A'],
@@ -13190,7 +13206,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
         })),
       })],
     });
-    expect(() => collectChartMarkerImageFills(manyLabels)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(manyLabels);
 
     let legendIndexReads = 0;
     const boundedLegend = baseModel({
@@ -13212,7 +13228,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
         trendLines: Array.from({ length: 101 }, () => ({ trendlineType: 'linear' })),
       })],
     });
-    expect(() => collectChartMarkerImageFills(trendlineWork)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(trendlineWork);
 
     const errorBar = {
       dir: 'y', barType: 'both', plus: values, minus: values, noEndCap: false,
@@ -13221,7 +13237,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
       chartType: 'line',
       series: [series({ values, errBars: Array.from({ length: 101 }, () => errorBar) })],
     });
-    expect(() => collectChartMarkerImageFills(errorBarWork)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(errorBarWork);
     const emptyErrorBars = baseModel({
       chartType: 'line',
       series: [series({
@@ -13231,7 +13247,7 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
         })),
       })],
     });
-    expect(() => collectChartMarkerImageFills(emptyErrorBars)).toThrowError(expect.objectContaining({ code: 'ooxml-decoded-image-limit' }));
+    expectNoteWithoutPictures(emptyErrorBars);
   });
 
   it('matches ChartEx box marker visibility and fill-layer precedence during prefetch', () => {
@@ -14975,8 +14991,32 @@ describe('CH9 — bubble scale and numeric-X trendlines', () => {
       }), RECT, 1);
       return Math.max(...rec.arcs.map(arc => arc.r));
     };
-    expect(render(100) / render(50)).toBeCloseTo(1.75, 5);
-    expect(render(200) / render(100)).toBeCloseTo(1.6, 5);
+    expect(render(100) / render(50)).toBeCloseTo(2 * 1.15 / 1.3, 5);
+    expect(render(200) / render(100)).toBeCloseTo(2 * 1.3 / 1.6, 5);
+  });
+
+  // Excel's PDF of 400 x 260 pt charts: 57.6 pt, also with axis titles, without
+  // axes and with a manual plot; 50.8 pt with a title of 18 pt.
+  it('sizes bubbles by the chart without its title and legend', () => {
+    const diameter = (extra: Partial<ChartModel>) => {
+      const rec = markerRecordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'bubble', categories: ['1'], series: [series({ values: [1], bubbleSizes: [4] })],
+        catAxisMin: 0, catAxisMax: 4, valMin: 0, valMax: 4, bubbleScale: 100, ...extra,
+      }), { x: 0, y: 0, w: 400, h: 260 }, 1);
+      return 2 * Math.max(...rec.arcs.map(arc => arc.r));
+    };
+    const plain = diameter({});
+    expect(plain).toBeCloseTo(57.6, 1);
+    expect(diameter({ catAxisTitle: 'X', valAxisTitle: 'Y' })).toBe(plain);
+    expect(diameter({ catAxisHidden: true, valAxisHidden: true })).toBe(plain);
+    expect(diameter({ title: 'Title', titleFontSizeHpt: 1800 })).toBeLessThan(plain - 5);
+    expect(diameter({ showLegend: true, legendPos: 'b' })).toBeLessThan(plain - 3);
+    expect(diameter({ showLegend: true, legendPos: 'r' })).toBe(plain);
+    // Without groups and scale: a quarter of the plot.
+    const plotAreaManualLayout = { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
+    expect(diameter({ plotAreaManualLayout })).toBe(plain);
+    expect(diameter({ plotAreaManualLayout, bubbleScale: null })).toBeCloseTo(130 / 4, 5);
   });
 
   it('normalizes every bubble series against one chart-group maximum', () => {

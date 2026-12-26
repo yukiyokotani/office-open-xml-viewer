@@ -99,6 +99,7 @@ pub(crate) enum GroupKind {
         stacked: bool,
         percent: bool,
         gap: u16,
+        /// As c:overlap counts: pcOverlap (MS-XLS 2.4.15) with the other sign.
         overlap: i16,
     },
     Line {
@@ -538,6 +539,8 @@ pub(crate) struct RawChart {
     /// The place of a moved title: CrtLayout12 of its Text.
     pub title_layout: Option<Layout>,
     pub axis_titles: BTreeMap<(usize, u16), String>,
+    /// The place and Text.trot (2.4.324) of an axis title.
+    pub axis_title_places: BTreeMap<(usize, u16), (Option<Layout>, u16)>,
     /// FontX.iFont of the axis titles, by axis group and ObjectLink like them.
     pub axis_title_fonts: BTreeMap<(usize, u16), u16>,
     /// The frames of the chart title, of the axis titles and of the legend.
@@ -596,6 +599,8 @@ struct Block {
     /// The checksum of CrtLayout12 (2.4.66) for a Text. While one opens, its
     /// parent holds the part of the Text record.
     text_checksum: u32,
+    /// Text.trot, held by the parent likewise.
+    text_rotation: u16,
     layout: Option<Layout>,
     group: Option<Group>,
     axis: Option<Axis>,
@@ -622,6 +627,7 @@ impl Block {
             label_separator: None,
             text: None,
             text_checksum: 0,
+            text_rotation: 0,
             layout: None,
             group: None,
             axis: None,
@@ -790,7 +796,10 @@ pub(crate) fn read(
                         Owner::ChartFormat => block.group = parent.group.take(),
                         Owner::Axis => block.axis = parent.axis.take(),
                         Owner::Legend => block.legend = parent.legend.take(),
-                        Owner::Text => block.text_checksum = parent.text_checksum,
+                        Owner::Text => {
+                            block.text_checksum = parent.text_checksum;
+                            block.text_rotation = parent.text_rotation;
+                        }
                         _ => {}
                     }
                 }
@@ -906,6 +915,7 @@ pub(crate) fn read(
                 let moved = u16_at(record.data, 28).is_ok_and(|flags| flags & 0xf == 0xa);
                 if let Some(block) = stack.last_mut() {
                     block.text_checksum = u32::from(moved);
+                    block.text_rotation = u16_at(record.data, 30).unwrap_or(0);
                 }
                 text_position = label_position(record.data);
                 pending = Some(Owner::Text);
@@ -1404,7 +1414,7 @@ fn group_kind(record: Record<'_>) -> Result<GroupKind, String> {
         id::BAR => {
             let flags = u16_at(data, 4)?;
             GroupKind::Bar {
-                overlap: u16_at(data, 0)? as i16,
+                overlap: (u16_at(data, 0)? as i16).saturating_neg(),
                 gap: u16_at(data, 2)?,
                 horizontal: flags & 1 != 0,
                 stacked: flags & 2 != 0,
@@ -1550,6 +1560,8 @@ fn finish_block(
                         if let Some(frame) = block.frame.take() {
                             chart.axis_title_frames.insert((axis_parent, link), frame);
                         }
+                        let place = (block.layout, block.text_rotation);
+                        chart.axis_title_places.insert((axis_parent, link), place);
                         chart.axis_titles.insert((axis_parent, link), text);
                     }
                     _ => {}

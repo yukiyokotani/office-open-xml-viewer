@@ -11,7 +11,6 @@ export {
 } from './mathjax';
 export {
   rasterizeMathSvg,
-  sizeMathSvgForRaster,
   tintMathRaster,
   cachedTintedMathRaster,
   drawMathRaster,

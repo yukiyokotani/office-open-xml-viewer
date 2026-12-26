@@ -753,7 +753,7 @@ mod tests {
     }
 
     #[test]
-    fn main_story_frame_classes_stay_refused_in_notes() {
+    fn main_story_frame_classes_stay_unprojected_in_notes() {
         let notes = ["\u{2} one\r"];
         let references = [(1, true)];
         let sections = [(3, 2, 12_240, 15_840, 1, 720)];
@@ -778,19 +778,22 @@ mod tests {
         ];
         for frame in [anchorless, left] {
             let project = |main: &[u8], note: &[u8]| {
-                let bytes = super::super::table_tests::with_papx(
+                super::super::table_tests::with_papx(
                     &bytes,
                     &[
                         (0, 3, main.to_vec()),
                         (3, 9, note.to_vec()),
                         (9, end, Vec::new()),
                     ],
-                );
-                super::super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+                )
             };
-            assert!(project(&frame, &[]).is_ok());
-            let error = project(&[], &frame).expect_err("a note frame stays refused");
-            assert!(error.contains("unsupported formatting"), "{error}");
+            let main = project(&frame, &[]);
+            assert!(super::super::super::direct_model(
+                &CompoundFile::open(&main).unwrap(),
+                1024 * 1024
+            )
+            .is_ok());
+            super::super::table_tests::assert_formatting_left_out(&project(&[], &frame));
         }
     }
 

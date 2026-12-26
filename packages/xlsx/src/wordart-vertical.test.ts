@@ -221,3 +221,15 @@ it.each(['cached', 'no engine', 'conversion', 'rasterization'] as const)('%s pre
     vi.mocked(rasterizeMathSvg).mockResolvedValue({ source: {} as CanvasImageSource, widthPx: 3, heightPx: 2 });
   }
 });
+
+it('draws equal equations of a sheet once', async () => {
+  const equation = (text: string) => ({ type: 'math', display: false, fontSize: 18,
+    nodes: [{ kind: 'run', text, style: 'italic' }] });
+  const mathMLToSvg = vi.fn(async () => ({ svg: '<svg/>', widthEm: 1, ascentEm: 1, descentEm: 0 }));
+  vi.mocked(rasterizeMathSvg).mockClear();
+  await prepareWorksheetMath({ shapeGroups: [{ shapes: [{ text: { paragraphs: [
+    { runs: [equation('x'), equation('y'), equation('x')] }] } }] }] } as never,
+  { loadMathJax: async () => {}, mathMLToSvg });
+  expect(mathMLToSvg).toHaveBeenCalledTimes(2);
+  expect(rasterizeMathSvg).toHaveBeenCalledTimes(2);
+});

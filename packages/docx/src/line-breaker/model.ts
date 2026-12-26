@@ -849,6 +849,9 @@ export interface LayoutLine {
    * first: it still starts at the first-line indent because the body has
    * not begun on an earlier line. */
   listLabelFirstIndent?: true;
+  /** WORD_EQUATION_NO_FIRST_LINE_INDENT: the paragraph's first line, broken
+   * and placed without its first-line or hanging indent. */
+  withoutFirstIndent?: true;
   /** Width an end- or centre-aligned list label starts before the label
    * position on this line (px). */
   listLabelShiftPx?: number;

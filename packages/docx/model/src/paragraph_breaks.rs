@@ -6,6 +6,8 @@
 //! additionally retains the final paragraph mark after a terminal page break;
 //! a terminal column break always retains it.
 
+use std::cmp::Ordering;
+
 use crate::origins::{ParagraphOrigin, RunOrigin};
 use crate::{
     BreakType, ComplexFieldBoundaryWire, DocParagraph, DocRun, DocxCommentMark, RunRevision,
@@ -56,11 +58,14 @@ pub fn split_para_on_page_breaks(
 }
 
 /// Remove rendered-page cache hints (§17.3.3.13 lastRenderedPageBreak) from a
-/// paragraph, remapping complex-field boundaries and comment marks onto the
-/// retained runs.
+/// paragraph, remapping complex-field boundaries, comment marks and heading
+/// parts onto the retained runs.
 /// Authored page and column breaks stay in place as runs.
 pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
-    if !para.complex_field_boundaries.is_empty() || !para.comment_marks.is_empty() {
+    if !para.complex_field_boundaries.is_empty()
+        || !para.comment_marks.is_empty()
+        || para.heading_parts.is_some()
+    {
         let mut retained_prefix = Vec::with_capacity(para.runs.len() + 1);
         retained_prefix.push(0);
         for run in &para.runs {
@@ -82,6 +87,10 @@ pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
         for mark in &mut para.comment_marks {
             work(1);
             mark.run_index = retained_prefix[(mark.run_index as usize).min(para.runs.len())] as u32;
+        }
+        for part in para.heading_parts.iter_mut().flatten() {
+            work(1);
+            part.end = retained_prefix[part.end.min(para.runs.len())];
         }
     }
     if !para.run_revisions.is_empty() {
@@ -213,6 +222,18 @@ pub fn visit_para_on_page_breaks<E>(
         .peekable();
     let mut placed_marks: Vec<(usize, DocxCommentMark)> = Vec::new();
 
+    // Each piece carries every paragraph of a line with style separators
+    // (§17.3.2.36), with the end of its runs in that piece: the rest of a
+    // heading behind a break is found under the same entry.
+    let heading_parts = para.heading_parts.take();
+    let mut heading_ends = heading_parts
+        .iter()
+        .flatten()
+        .map(|part| part.end)
+        .peekable();
+    // The chunk in which each of those paragraphs ends, with its place there.
+    let mut placed_heading_ends: Vec<(usize, usize)> = Vec::new();
+
     let mut chunks: Vec<Vec<DocRun>> = vec![Vec::new()];
     let mut boundary_chunks: Vec<Vec<ComplexFieldBoundaryWire>> = vec![Vec::new()];
     let mut revision_chunks: Vec<Vec<Option<RunRevision>>> = vec![Vec::new()];
@@ -224,6 +245,10 @@ pub fn visit_para_on_page_breaks<E>(
             work(1);
             mark.run_index = local_index as u32;
             placed_marks.push((chunks.len() - 1, mark));
+        }
+        while heading_ends.next_if(|end| *end <= index).is_some() {
+            work(1);
+            placed_heading_ends.push((chunks.len() - 1, local_index));
         }
         if let Some(boundaries_at) = &mut boundaries_at {
             for mut boundary in std::mem::take(&mut boundaries_at[index]) {
@@ -299,6 +324,11 @@ pub fn visit_para_on_page_breaks<E>(
     {
         let before = chunks.len() - 2;
         let first = chunks[before].len() as u32;
+        for (chunk, end) in &mut placed_heading_ends {
+            if *chunk == before + 1 {
+                (*chunk, *end) = (before, first as usize + *end);
+            }
+        }
         let objects = std::mem::take(&mut origin_chunks[before + 1]);
         origin_chunks[before].extend(objects.into_iter().map(|origin| RunOrigin {
             run: first + origin.run,
@@ -315,6 +345,7 @@ pub fn visit_para_on_page_breaks<E>(
         mark.run_index = local_index as u32;
         (chunks.len() - 1, mark)
     }));
+    placed_heading_ends.extend(heading_ends.map(|_| (chunks.len() - 1, local_index)));
     if let Some(boundaries_at) = &mut boundaries_at {
         for mut boundary in std::mem::take(&mut boundaries_at[run_count]) {
             boundary.run_index = local_index;
@@ -405,6 +436,18 @@ pub fn visit_para_on_page_breaks<E>(
             })?;
         }
         let mut chunk = para.clone();
+        chunk.heading_parts = heading_parts.as_ref().map(|parts| {
+            let mut parts = parts.clone();
+            for (part, (at, end)) in parts.iter_mut().zip(&placed_heading_ends) {
+                work(1);
+                part.end = match at.cmp(&index) {
+                    Ordering::Less => 0,
+                    Ordering::Equal => *end,
+                    Ordering::Greater => runs.len(),
+                };
+            }
+            parts
+        });
         chunk.runs = runs;
         chunk.run_revisions = std::mem::take(&mut revision_chunks[index]);
         clear_absent_revisions(&mut chunk.run_revisions);
@@ -460,6 +503,11 @@ pub fn visit_para_on_page_breaks<E>(
             para.frame_pr = None;
             para.outline_level = None;
             para.page_break_before = false;
+        } else {
+            para.heading_parts = heading_parts.map(|mut parts| {
+                parts.iter_mut().for_each(|part| part.end = 0);
+                parts
+            });
         }
         // The comment marks that no emitted piece took stay with the mark, at
         // the start of its empty paragraph.
@@ -856,6 +904,82 @@ mod tests {
             ] {
                 assert_eq!(split(written, hard.clone()), expected, "{written}");
             }
+        }
+    }
+
+    /// The paragraphs that style separators join (§17.3.2.36) keep their runs
+    /// in every piece, whichever breaks and page hints stand in the line.
+    #[test]
+    fn heading_parts_keep_their_runs() {
+        // A letter is a text run, '|' the break, '~' a rendered-page hint and
+        // '/' the end of a paragraph that a style separator joins to the next.
+        let split = |written: &str| {
+            let mut para = DocParagraph::default();
+            let mut parts = Vec::new();
+            for character in written.chars() {
+                let stop = match character {
+                    '/' => {
+                        parts.push(para.runs.len());
+                        continue;
+                    }
+                    '|' => Some(BreakType::Page),
+                    '~' => Some(BreakType::RenderedPage),
+                    _ => None,
+                };
+                para.runs.push(match stop {
+                    Some(break_type) => DocRun::Break {
+                        break_type,
+                        clear: None,
+                        font_facts: None,
+                    },
+                    None => DocRun::Text(Box::new(crate::TextRun {
+                        text: character.into(),
+                        ..Default::default()
+                    })),
+                });
+            }
+            parts.push(para.runs.len());
+            para.heading_parts = Some(
+                parts
+                    .into_iter()
+                    .map(|end| crate::HeadingPart {
+                        end,
+                        ..Default::default()
+                    })
+                    .collect(),
+            );
+            let mut shown = String::new();
+            for piece in split_para_on_page_breaks(para, false) {
+                let ParaPiece::Para(para) = piece else {
+                    shown.push('|');
+                    continue;
+                };
+                let mut start = 0;
+                for part in para.heading_parts.expect("every piece has the parts") {
+                    for run in &para.runs[start..part.end] {
+                        if let DocRun::Text(text) = run {
+                            shown.push_str(&text.text);
+                        }
+                    }
+                    start = part.end;
+                    shown.push('/');
+                }
+                assert_eq!(start, para.runs.len(), "{written}");
+            }
+            shown
+        };
+        for (written, expected) in [
+            ("a/b", "a/b/"),
+            ("~a/b", "a/b/"),
+            ("a~/~b/~c~", "a/b/c/"),
+            ("|a/b", "|a/b/"),
+            ("a|b/c", "a//|b/c/"),
+            ("a/|b", "a//|/b/"),
+            ("a|/b", "a//|/b/"),
+            ("~a|~b/c~d/e", "a///|b/cd/e/"),
+            ("a/b|", "a/b/|"),
+        ] {
+            assert_eq!(split(written), expected, "{written}");
         }
     }
 

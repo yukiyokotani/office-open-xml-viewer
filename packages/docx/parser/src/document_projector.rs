@@ -10,6 +10,7 @@
 
 use crate::break_line_source::{BreakLineSource, BreakLineSourceScan};
 use crate::chartex_choice::{self, Facts, Verdict, CHARTEX_NS, PATH};
+use crate::final_view::BlockElements;
 use crate::move_ranges::MoveRanges;
 use std::collections::HashSet;
 use std::io::BufRead;
@@ -52,6 +53,8 @@ pub(crate) struct ProjectedBodyBlock {
     pub(crate) source_offset: usize,
     pub(crate) local_name: String,
     pub(crate) xml: Vec<u8>,
+    /// The elements of `xml`; whoever changes `xml` updates it.
+    pub(crate) elements: BlockElements,
     /// word-page-break-line-occupancy: the verdict of the raw source scan
     /// (`break_line_source`), taken before any Part 3 processing.
     pub(crate) break_line_source: BreakLineSource,
@@ -63,6 +66,13 @@ pub(crate) struct ProjectedBodyBlock {
     /// Bookmarks that start between the block before and this one
     /// (`loose_bookmarks`).
     pub(crate) loose_bookmarks: Vec<String>,
+}
+
+#[cfg(test)]
+impl ProjectedBodyBlock {
+    pub(crate) fn assert_elements(&self) {
+        assert_eq!(self.elements, BlockElements::in_tags(&self.xml));
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +99,7 @@ enum ProcessedElementKind {
         selected_branch: bool,
         seen_choice: bool,
         seen_fallback: bool,
-        rollback_to: Option<usize>,
+        rollback_to: Option<Checkpoint>,
         choice_end_len: usize,
     },
     AlternateBranch {
@@ -121,7 +131,7 @@ impl ElementFrame {
 // sibling container from supplying descendants of the first container.
 struct ChoiceObserver {
     base_depth: usize,
-    capture_checkpoint: usize,
+    capture_checkpoint: Checkpoint,
     level: u8,
     open_level: u8,
     facts: Facts,
@@ -151,8 +161,38 @@ struct Capture {
     source_offset: usize,
     local_name: String,
     xml: Vec<u8>,
+    /// Elements retained in `xml`.
+    elements: BlockElements,
     /// Raw source scan of a body paragraph (`break_line_source`).
     scan: Option<BreakLineSourceScan>,
+}
+
+/// A length of `Capture::xml` to go back to, with the elements up to there.
+#[derive(Clone, Copy)]
+struct Checkpoint {
+    len: usize,
+    elements: BlockElements,
+}
+
+impl Checkpoint {
+    fn earlier(self, other: Option<Self>) -> Self {
+        other.filter(|other| other.len < self.len).unwrap_or(self)
+    }
+}
+
+impl Capture {
+    fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            len: self.xml.len(),
+            elements: self.elements,
+        }
+    }
+
+    /// Drop a Choice that turned out not to be the branch to keep.
+    fn truncate(&mut self, checkpoint: Checkpoint) {
+        self.xml.truncate(checkpoint.len);
+        self.elements = checkpoint.elements;
+    }
 }
 
 /// Streaming body projector. `next_block` retains at most one complete logical
@@ -488,11 +528,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             {
                 observer.discarded = true;
                 discarded_count += 1;
-                discard_checkpoint = Some(
-                    discard_checkpoint.map_or(observer.capture_checkpoint, |checkpoint: usize| {
-                        checkpoint.min(observer.capture_checkpoint)
-                    }),
-                );
+                discard_checkpoint = Some(observer.capture_checkpoint.earlier(discard_checkpoint));
                 continue;
             }
             if !path_match {
@@ -540,12 +576,8 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 if observer.capability_provisional && k == 4 && !observer.facts.chartex_uri {
                     observer.discarded = true;
                     discarded_count += 1;
-                    discard_checkpoint = Some(
-                        discard_checkpoint
-                            .map_or(observer.capture_checkpoint, |checkpoint: usize| {
-                                checkpoint.min(observer.capture_checkpoint)
-                            }),
-                    );
+                    discard_checkpoint =
+                        Some(observer.capture_checkpoint.earlier(discard_checkpoint));
                 }
             }
         }
@@ -554,7 +586,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             self.capture
                 .as_mut()
                 .expect("provisional observer requires capture")
-                .xml
                 .truncate(checkpoint);
             true
         } else {
@@ -578,7 +609,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         self.capture
             .as_mut()
             .expect("provisional observer requires capture")
-            .xml
             .truncate(*capture_checkpoint);
         if let Some(ElementFrame {
             kind:
@@ -660,7 +690,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 self.capture
                     .as_mut()
                     .expect("observer requires capture")
-                    .xml
                     .truncate(checkpoint);
                 *selected_branch = false;
             } else if verdict == Verdict::Unrenderable {
@@ -928,7 +957,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 } else if let Some(checkpoint) = rollback_to.take() {
                     let capture = self.capture.as_mut().expect("observer requires capture");
                     debug_assert_eq!(capture.xml.len(), *choice_end_len);
-                    capture.xml.truncate(checkpoint);
+                    capture.truncate(checkpoint);
                     true
                 } else {
                     !*selected_branch
@@ -945,7 +974,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         .then(|| {
                             self.capture.as_ref().map(|capture| ChoiceObserver {
                                 base_depth: self.depth + 1,
-                                capture_checkpoint: capture.xml.len(),
+                                capture_checkpoint: capture.checkpoint(),
                                 level: 0,
                                 open_level: 0,
                                 facts: Facts::default(),
@@ -1061,12 +1090,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             docx_understands_namespace(namespace)
                 || (is_paragraph && namespace == crate::xml_util::W14_NS)
         };
+        let capture = self.capture.as_mut().expect("retained element has capture");
+        capture.elements = capture.elements.union(BlockElements::named(local_name));
         let result = bounded_xml::append_projected_start_tag(
-            &mut self
-                .capture
-                .as_mut()
-                .expect("retained element has capture")
-                .xml,
+            &mut capture.xml,
             self.reader.reader(),
             element,
             bounded_xml::StartTagProjection {
@@ -1199,6 +1226,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 source_offset,
                 local_name,
                 xml: Vec::new(),
+                elements: BlockElements::default(),
                 scan: None,
             });
             return Ok(true);
@@ -1218,6 +1246,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 source_offset,
                 local_name,
                 xml: Vec::new(),
+                elements: BlockElements::default(),
                 scan: None,
             });
             return Ok(true);
@@ -1306,6 +1335,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             source_offset,
             local_name,
             xml: Vec::new(),
+            elements: BlockElements::default(),
             scan: None,
         });
         Ok(true)
@@ -1472,7 +1502,6 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             self.capture
                 .as_mut()
                 .expect("provisional observer requires capture")
-                .xml
                 .truncate(checkpoint);
             true
         } else {
@@ -1547,6 +1576,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             ordinal,
             source_offset: capture.source_offset,
             local_name: capture.local_name,
+            elements: capture.elements,
             xml: capture.xml,
             break_line_source,
             bare_tail,
@@ -1723,10 +1753,38 @@ mod tests {
         .with_break_line_classification();
         let mut blocks = Vec::new();
         while let Some(block) = projector.next_block().unwrap() {
+            block.assert_elements();
             blocks.push(block);
         }
         let plan = projector.plan().unwrap();
         (blocks, plan)
+    }
+
+    #[test]
+    fn the_elements_of_a_block_are_those_of_the_branch_it_keeps() {
+        // cx1 is understood only for a ChartEx drawing, which this Choice is not.
+        let xml = format!(
+            r#"<w:document xmlns:w="{W}" xmlns:mc="{MC}" xmlns:cx1="http://schemas.microsoft.com/office/drawing/2015/9/8/chartex"><w:body><w:p><w:del/><w:r><mc:AlternateContent><mc:Choice Requires="cx1"><w:drawing><w:txbxContent/></w:drawing></mc:Choice><mc:Fallback><w:fldChar/></mc:Fallback></mc:AlternateContent></w:r></w:p></w:body></w:document>"#,
+        );
+        let (blocks, _) = project(&xml);
+        assert_eq!(
+            blocks[0].elements,
+            BlockElements::DELETION.union(BlockElements::COMPLEX_FIELD)
+        );
+    }
+
+    #[test]
+    fn going_back_past_a_choice_does_not_walk_the_block() {
+        let choice = r#"<w:r><mc:AlternateContent><mc:Choice Requires="cx1"><w:drawing><w:txbxContent/></w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r>"#;
+        let xml = format!(
+            r#"<w:document xmlns:w="{W}" xmlns:mc="{MC}" xmlns:cx1="http://schemas.microsoft.com/office/drawing/2015/9/8/chartex"><w:body><w:p>{}</w:p></w:body></w:document>"#,
+            choice.repeat(20)
+        );
+        let walks = || crate::final_view::ELEMENT_WALKS.with(std::cell::Cell::get);
+        let before = walks();
+        let (blocks, _) = project(&xml);
+        assert!(!blocks[0].elements.hold(BlockElements::TEXT_BOX));
+        assert_eq!(walks(), before);
     }
 
     #[test]

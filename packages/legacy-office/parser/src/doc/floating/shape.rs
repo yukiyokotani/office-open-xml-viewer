@@ -145,6 +145,9 @@ pub(in crate::doc) struct Text {
     pub fit_shape: bool,
     /// WrapText msowrapNone (MS-ODRAW 2.3.21.6).
     pub no_wrap: bool,
+    /// ST_TextVerticalType of the flow (MS-ODRAW 2.3.21.9); `None` for
+    /// horizontal text.
+    pub vertical: Option<&'static str>,
 }
 
 /// MS-ODRAW 2.4.24 shape types whose unadjusted outline is the named
@@ -168,9 +171,11 @@ fn preset(kind: u16) -> &'static str {
 
 /// Types whose explicit OfficeArt path is their outline. Type 100 (0x64,
 /// "SHOULD NOT be used" in MS-ODRAW 2.4.24) carries explicit vertices in
-/// the corpus, and Word's DOCX writes that shape as custom geometry.
+/// the corpus, and Word's DOCX writes that shape as custom geometry. 0xFFF is
+/// not in that table: LibreOffice writes it for a shape without a type of its
+/// own, with the path of the shape.
 fn is_freeform(kind: u16) -> bool {
-    matches!(kind, 0 | 100)
+    matches!(kind, 0 | 100 | 0xfff)
 }
 
 fn is_line(kind: u16) -> bool {
@@ -400,7 +405,9 @@ impl<'a> Table<'a> {
         // fillBlip (MS-ODRAW 2.3.7.6) is resolved by the caller in the
         // drawing store. lineFillBlip (2.3.8.6) paints only a pattern or
         // texture line, which `facts` does not project.
-        if property.opid & 0x4000 != 0 && !matches!(id, 0x186 | 0x1c5) {
+        // An empty geometry array keeps the fBid of its complex form.
+        let empty_array = property.value == 0 && matches!(id, 0x145..=0x158);
+        if property.opid & 0x4000 != 0 && !empty_array && !matches!(id, 0x186 | 0x1c5) {
             return Err(unsupported(format!(
                 "Word drawing shape BLIP property {id:#06x} is not supported"
             )));
@@ -450,6 +457,7 @@ impl<'a> Table<'a> {
         let mut insets = [0x16530, 0xb298, 0x16530, 0xb298];
         let mut text_id = None;
         let mut no_wrap = false;
+        let mut vertical = None;
         for (&id, &value) in &self.values {
             match id {
                 // Transform (MS-ODRAW 2.3.18.5): a FixedPoint angle. Callers
@@ -480,7 +488,18 @@ impl<'a> Table<'a> {
                 // anchorText 2 (bottom) shows the title at the top, where the
                 // PDF of its DOCX shows it at the bottom.
                 0x87 | 0x89 | 0x8b => {}
-                0x88 if value == 0 => {}
+                // txflTextFlow (MSOTXFL, 2.4.5). The model keeps the glyphs
+                // of East Asian text upright only in "eaVert", the flow
+                // msotxflTtoBA has in PowerPoint as well.
+                0x88 => {
+                    vertical = match value {
+                        0 | 4 => None,
+                        1 => Some("eaVert"),
+                        2 => Some("vert270"),
+                        3 | 5 => Some("vert"),
+                        _ => crate::rejection::spec_default("invalid Word text flow", None),
+                    }
+                }
                 // hspNext naming the shape itself ends the chain at once:
                 // Word's own DOCX of a corpus document writes both such
                 // boxes as `mso-next-textbox` referencing itself, with their
@@ -506,15 +525,19 @@ impl<'a> Table<'a> {
                 // formulas and editing; a path that references a guide or an
                 // escape is not decoded and is rejected below.
                 0x140..=0x144 if freeform => geometry.scalar(id, value)?,
-                // shapePath (2.3.6.5) only says how the pVertices of a custom
-                // path connect. A preset shape without pVertices has none to
-                // connect, so its outline is the preset's.
-                0x144 if !self.values.contains_key(&0x145) => {}
                 0x145 | 0x146 if freeform => match self.complex.get(&id) {
                     Some(data) => geometry.complex(id, data),
                     None => geometry.scalar(id, value)?,
                 },
                 0x147..=0x150 | 0x151 | 0x155..=0x158 if freeform => {}
+                // LibreOffice repeats the outline of a preset type as an
+                // explicit path of formula guides. The type names the
+                // outline, so the preset is drawn.
+                0x145 if value != 0 => crate::rejection::approximated(
+                    "Word preset shape with its own path drawn as the preset",
+                    (),
+                ),
+                0x140..=0x146 | 0x151 | 0x155..=0x158 => {}
                 // Callout Boolean Properties (MS-ODRAW 2.3.3.7): only
                 // fCalloutMinusX/fCalloutMinusY are evidenced. They record
                 // the direction the authored callout points already have;
@@ -637,10 +660,20 @@ impl<'a> Table<'a> {
 
         let mut subpaths = Vec::new();
         let mut path_paint = (true, true);
-        if freeform {
-            let decoded = geometry
-                .decode(budget)?
-                .ok_or_else(|| unsupported("Word freeform uses guide formulas or path escapes"))?;
+        let outline = freeform
+            .then(|| geometry.decode(budget))
+            .transpose()?
+            .flatten()
+            // How Word measures a path in EMU is not established.
+            .filter(|decoded| !decoded.emu());
+        let undecoded = freeform && outline.is_none();
+        if undecoded {
+            // A path of guide formulas or escapes is not evaluated. The box
+            // keeps its place and its text, without a fill or a line.
+            crate::rejection::skipped("Word freeform uses guide formulas or path escapes");
+            path_paint = (false, false);
+        }
+        if let Some(decoded) = outline {
             // The DOCX shape model carries one fill and one line for all of
             // its paths, so per-path fill/stroke flags must agree.
             // Word fills open freeform paths: its own DOCX of two corpus
@@ -896,6 +929,7 @@ impl<'a> Table<'a> {
                     insets,
                     fit_shape: self.boolean(0xbf, 1) == Some(true),
                     no_wrap,
+                    vertical,
                 })
             }
             _ => return Err(unsupported("inconsistent Word shape textbox reference")),
@@ -1066,7 +1100,11 @@ impl<'a> Table<'a> {
             adjustments(kind, &legacy_adjust, extent)
         };
         Ok(Facts {
-            preset: (!freeform && !text_effect && !plain_arc).then(|| preset(kind)),
+            preset: if undecoded {
+                Some("rect")
+            } else {
+                (!freeform && !text_effect && !plain_arc).then(|| preset(kind))
+            },
             path_paint: subpath_paint,
             overhang: overhang(kind, &adjustments),
             fill_tile,
@@ -1385,6 +1423,23 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn text_flow_is_the_vertical_text_type() {
+        for (value, expected) in [
+            (0, None),
+            (1, Some("eaVert")),
+            (2, Some("vert270")),
+            (3, Some("vert")),
+            (4, None),
+            (5, Some("vert")),
+            (6, None),
+        ] {
+            let bytes = container(&[(0x80, 0x10000), (0x88, value)], &[], &[]);
+            let text = read(202, 0xa00, &bytes, [9, 9]).unwrap().text.unwrap();
+            assert_eq!(text.vertical, expected, "{value}");
+        }
+    }
+
+    #[test]
     fn explicit_solid_paint_margins_and_fit_shape_are_preserved() {
         let bytes = container(
             &[
@@ -1518,7 +1573,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn freeform_paint_and_formula_gaps_fail_closed() {
+    fn freeform_paint_gaps_fail_closed_and_formula_paths_draw_nothing() {
         let points = [[0, 0], [100, 0], [100, 50], [0, 50]];
         // Differing per-path fill flags cannot be expressed by one shape.
         let mixed = [
@@ -1527,25 +1582,29 @@ pub(super) mod tests {
         assert!(read(0, 0xa00, &freeform(&points, &mixed, &[]), [9, 9])
             .err()
             .is_some_and(|error| error.contains("differing")));
-        // Guide-referencing vertices and arc escapes are not decoded.
+        // Guide-referencing vertices and arc escapes are not decoded: the box
+        // stays, with its text and without a fill or a line. 0xfff is the
+        // type LibreOffice writes for such a shape.
         let guided = [[0, 0], [i32::MIN, 0]];
-        assert!(read(
-            0,
-            0xa00,
-            &freeform(&guided, &[0x4000, 0x0001, 0x8000], &[]),
-            [9, 9]
-        )
-        .is_err());
-        let arc = [0x4000, 0xa301, 0x8000];
-        assert!(read(0, 0xa00, &freeform(&points, &arc, &[]), [9, 9]).is_err());
-        // Geometry properties stay rejected on preset shapes.
-        assert!(read(
-            1,
-            0xa00,
-            &freeform(&points, &[0x4000, 0x0003, 0x8000], &[]),
-            [9, 9]
-        )
-        .is_err());
+        for (kind, points, segments) in [
+            (0, &guided[..], [0x4000, 0x0001, 0x8000]),
+            (0xfff, &guided, [0x4000, 0x0001, 0x8000]),
+            (0, &points, [0x4000, 0xa301, 0x8000]),
+        ] {
+            let bytes = freeform(points, &segments, &[(0x80, 0x10000)]);
+            let facts = read(kind, 0xa00, &bytes, [9, 9]).unwrap();
+            assert_eq!(facts.preset, Some("rect"), "{kind}");
+            assert!(facts.subpaths.is_empty());
+            assert!(facts.fill.is_none() && facts.line.is_none());
+            assert_eq!(facts.text.unwrap().index, 1);
+        }
+        // A preset shape with a path of its own is drawn as the preset. The
+        // empty handle array keeps the fBid of its complex form.
+        let bytes = freeform(&points, &[0x4000, 0x0003, 0x8000], &[(0x4155, 0)]);
+        let facts = read(1, 0xa00, &bytes, [9, 9]).unwrap();
+        assert_eq!(facts.preset, Some("rect"));
+        assert!(facts.subpaths.is_empty());
+        assert!(facts.fill.is_some() && facts.line.is_some());
     }
 
     #[test]
@@ -1643,8 +1702,9 @@ pub(super) mod tests {
             .unwrap()
             .adjustments
             .is_empty());
-        // Type 100 with no decodable path is rejected like a freeform.
-        assert!(read(100, 0xa00, &container(&[], &[], &[]), [9, 9]).is_err());
+        // Type 100 with no decodable path draws nothing, like a freeform.
+        let facts = read(100, 0xa00, &container(&[], &[], &[]), [9, 9]).unwrap();
+        assert!(facts.fill.is_none() && facts.line.is_none());
         let points = [[0, 0], [100, 0], [100, 50]];
         let facts = read(
             100,
@@ -2230,20 +2290,14 @@ pub(super) mod tests {
     #[allow(clippy::type_complexity)]
     fn unrepresented_display_properties_fail_closed() {
         let rejected: &[(u16, &[(u16, u32)], &[(u16, u32)])] = &[
-            // Unsupported shape type, adjusted preset geometry and a freeform
-            // without a decodable path.
-            (0, &[], &[]),
-            (0, &[(0x144, 4)], &[]),
             // System/palette/scheme colors and non-solid paint.
             (1, &[(0x1c0, 0x1000_0002)], &[]),
             (1, &[(0x1c0, 0x1001_0011)], &[]),
             (1, &[(0x181, 0x0800_0001)], &[]),
             (1, &[(0x1c4, 1)], &[]),
-            // Shadows, auto margins, an undefined wrap mode, flow and
-            // linked chains.
+            // Auto margins and an undefined wrap mode.
             (1, &[(0xbf, 0x80008)], &[]),
             (1, &[(0x85, 5)], &[]),
-            (1, &[(0x88, 1)], &[]),
             // Relative sizing, pseudo-inline, horizontal rule, unknown ids.
             (1, &[], &[(0x7c3, 0xc8)]),
             (1, &[], &[(0x7c1, 10_001)]),
