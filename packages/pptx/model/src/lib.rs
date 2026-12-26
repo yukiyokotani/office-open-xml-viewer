@@ -579,7 +579,8 @@ pub struct ShapeElement {
     /// Default text color from p:style > fontRef (hex). Overrides renderer default
     /// when present; individual run colors still take precedence.
     pub default_text_color: Option<String>,
-    /// Custom geometry paths (only set when geometry == "custGeom").
+    /// Custom geometry paths. They are the outline also beside a preset name
+    /// in `geometry`, which then only gives the text rectangle.
     /// Outer vec: one entry per <a:path>; inner vec: path commands with coords in [0,1].
     pub cust_geom: Option<Vec<Vec<PathCmd>>>,
     /// Per-path paint of `cust_geom` (ECMA-376 20.1.9.15 `a:path@fill` and

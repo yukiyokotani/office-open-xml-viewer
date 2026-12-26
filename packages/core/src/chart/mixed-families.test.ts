@@ -14,11 +14,11 @@ type Painter = (
 ) => unknown;
 
 function render(chart: ChartModel, painter: Painter = renderChart): {
-  marks: Mark[]; texts: { text: string; x: number; y: number }[]; clips: number;
+  marks: Mark[]; texts: { text: string; x: number; y: number; after: number }[]; clips: number;
 } {
   let clips = 0;
   const marks: Mark[] = [];
-  const texts: { text: string; x: number; y: number }[] = [];
+  const texts: { text: string; x: number; y: number; after: number }[] = [];
   let points: Point[] = [];
   const state: Record<string, unknown> = {
     font: '10px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, globalAlpha: 1,
@@ -38,7 +38,7 @@ function render(chart: ChartModel, painter: Painter = renderChart): {
     },
     fill: paint('fill', 'fillStyle'),
     stroke: paint('stroke', 'strokeStyle'),
-    fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); },
+    fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y, after: marks.length }); },
     clip: () => { clips++; },
     getLineDash: () => [],
   };
@@ -438,6 +438,84 @@ describe('area, column and line groups', () => {
       expect(strokes(marks, 'BB0004').length).toBeGreaterThan(0);
       expect(marks.filter(mark => mark.op === 'fill' && mark.color === 'BB0005')).toHaveLength(3);
     });
+  });
+
+  // Excel control export with hidden, visible and mixed lines in one group.
+  it.each([
+    ['alone', []],
+    ['with columns', [{ kind: 'bar', series: [{ values: [5, 5, 5] }] }]],
+    ['with an area', [{ kind: 'area', series: [{ values: [5, 5, 5] }] }]],
+  ] as [string, Group[]][])('paints markers above up/down bars where the series has no line, %s', (_, others) => {
+    const marker = { showMarker: true, markerSymbol: 'circle' };
+    const { marks } = render(model([
+      {
+        kind: 'line',
+        series: [
+          { values: [10, 20, 30], ...marker, markerFill: 'BB0001', lineHidden: true },
+          { values: [40, 50, 60], ...marker, markerFill: 'BB0002' },
+        ],
+      },
+      ...others,
+    ] as unknown as Group[], {
+      ...(others.length === 0 ? { chartType: 'line' } : {}),
+      lineGroupDecorations: [{ groupIndex: 0, upDownBars: { gapWidthPercent: 100, up: { fillColor: 'BB0005' }, down: {} } }],
+    } as unknown as Partial<ChartModel>));
+    const at = (color: string): number[] => marks
+      .flatMap((mark, index) => mark.op === 'fill' && mark.color === color ? [index] : []);
+    const [hidden, visible, bars] = ['BB0001', 'BB0002', 'BB0005'].map(at);
+    expect([hidden.length, visible.length, bars.length]).toEqual([3, 3, 3]);
+    expect(Math.min(...hidden)).toBeGreaterThan(Math.max(...bars));
+    expect(Math.max(...visible)).toBeLessThan(Math.min(...bars));
+  });
+
+  it('keeps centred labels readable on markers above up/down bars', () => {
+    const marker = { showMarker: true, markerSymbol: 'circle' };
+    const { marks, texts } = render(model([
+      { kind: 'area', series: [{ values: [5, 5, 5] }] },
+      {
+        kind: 'line',
+        series: [
+          {
+            values: [11, 13, 16], ...marker, markerFill: 'BB0001', lineHidden: true,
+            seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, position: 'ctr' },
+          },
+          { values: [40, 50, 60] },
+        ],
+      },
+    ] as unknown as Group[], {
+      lineGroupDecorations: [{ groupIndex: 0, upDownBars: { gapWidthPercent: 100, up: { fillColor: 'BB0005' }, down: {} } }],
+    } as unknown as Partial<ChartModel>));
+    const last = Math.max(...marks.flatMap((mark, index) => mark.color === 'BB0001' || mark.color === 'BB0005' ? [index] : []));
+    const labels = texts.filter(({ text }) => ['11', '13', '16'].includes(text));
+    expect(labels.map(({ text }) => text)).toEqual(['11', '13', '16']);
+    for (const { after } of labels) expect(after).toBeGreaterThan(last);
+  });
+
+  it.each([
+    ['over horizontal bars', 0, [{ kind: 'bar', series: [{ values: [5, 5, 5] }] }]],
+    ['for a group of one series', 1, [{ kind: 'area', series: [{ values: [5, 5, 5] }] }]],
+  ] as [string, number, Group[]][])('keeps markers in their series where no up/down bars are painted, %s', (_, second, others) => {
+    const horizontal = others[0].kind === 'bar';
+    const chart = model([
+      ...others,
+      {
+        kind: 'line',
+        series: [
+          { values: [10, 20, 30], showMarker: true, markerSymbol: 'circle', markerFill: 'BB0001', lineHidden: true },
+          { values: [40, 50, 60], lineColor: 'BB0002', lineGroupIndex: second },
+        ],
+      },
+    ] as unknown as Group[], {
+      ...(horizontal ? { chartType: 'clusteredBarH' } : {}),
+      lineGroupDecorations: [{ groupIndex: 0, upDownBars: { gapWidthPercent: 100, up: { fillColor: 'BB0005' }, down: { fillColor: 'BB0005' } } }],
+    } as unknown as Partial<ChartModel>);
+    if (horizontal) chart.plotGroups![0].barDirection = 'bar';
+    const { marks } = render(chart);
+    const at = (color: string): number[] => marks.flatMap((mark, index) => mark.color === color ? [index] : []);
+    expect(at('BB0005')).toEqual([]);
+    expect(at('BB0001').length).toBeGreaterThan(0);
+    expect(at('BB0002').length).toBeGreaterThan(0);
+    expect(Math.max(...at('BB0001'))).toBeLessThan(Math.min(...at('BB0002')));
   });
 
   it('places a stacked secondary area by its own axis', () => {

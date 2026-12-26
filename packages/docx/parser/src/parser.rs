@@ -28,7 +28,7 @@ use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
-use crate::final_view::{source_element, BodyBlocks, RevisionView};
+use crate::final_view::{source_element, BlockElements, BodyBlocks, RevisionView};
 use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
     validate_level_definitions, validate_paragraph_ilvls, LevelDef, NumberingMap, ResolvedLabel,
@@ -1638,11 +1638,13 @@ fn preflight_document_body(
             .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
         let root = document.root_element();
         validate_paragraph_ilvls(root)?;
-        environment.revision_view.observe_block(xml, root);
+        environment
+            .revision_view
+            .observe_block(block.elements, root);
         // Skip field checks for the common no-field block. A begin and its
         // instrText may occur in different projected blocks.
-        let possible_field = xml.contains("fldChar") || xml.contains("instrText");
-        let possible_move = xml.contains("moveFrom") || xml.contains("moveTo");
+        let possible_field = block.elements.hold(BlockElements::COMPLEX_FIELD);
+        let possible_move = block.elements.hold(BlockElements::MOVE);
         if let Some(sect_pr) = body_block_section_properties(root) {
             emitted_section_break_candidates = emitted_section_break_candidates.saturating_add(1);
             section_note_numbering.push(section_note_numbering_wire(sect_pr));
@@ -1669,7 +1671,8 @@ fn preflight_document_body(
         });
 
         if !environment.revision_view.is_final() {
-            let only_fact = !possible_field && !possible_move && !xml.contains("sectPr");
+            let only_fact =
+                !possible_field && !possible_move && !block.elements.hold(BlockElements::SECTION);
             source_sequence_facts.push(sequence_facts.last().filter(|_| only_fact).cloned());
         }
 
@@ -1848,7 +1851,10 @@ fn parse_markup_view(zip: &mut Zip) -> Result<(Document, bool), String> {
     };
     validate_paragraph_ilvls(xml_doc.root_element())?;
     let revision_view = Rc::clone(&environment.revision_view);
-    revision_view.observe_block(&doc_xml, xml_doc.root_element());
+    revision_view.observe_block(
+        BlockElements::of(doc_xml.as_bytes()),
+        xml_doc.root_element(),
+    );
     // ECMA-376 Part 3 §9.1 requires a MustUnderstand mismatch to be signaled
     // but does not mandate the mechanism. Library policy, not an Office
     // observation: a mismatch on the processed MCE path means the part cannot
@@ -2115,17 +2121,14 @@ struct BlockParseState {
 /// `BlockParseState` and the recorded labels do not cover: open fields and
 /// REF results, sections, counters of a text box, VML shape types. A shape
 /// whose type stands in a dropped row keeps the type it has in the markup view.
-fn depends_on_story(xml: &str) -> bool {
-    [
-        "fldChar",
-        "nstrText",
-        "fldSimple",
-        "sectPr",
-        "txbxContent",
-        "shapetype",
-    ]
-    .iter()
-    .any(|name| xml.contains(name))
+fn depends_on_story(elements: BlockElements) -> bool {
+    elements.hold(
+        BlockElements::COMPLEX_FIELD
+            .union(BlockElements::SIMPLE_FIELD)
+            .union(BlockElements::SECTION)
+            .union(BlockElements::TEXT_BOX)
+            .union(BlockElements::SHAPE_TYPE),
+    )
 }
 
 pub(crate) struct DocumentCursorFailure {
@@ -2436,7 +2439,7 @@ impl DocxBodyCursor {
                     !state.in_field
                         && !state.cover_break
                         && source.state == state
-                        && !depends_on_story(xml)
+                        && !depends_on_story(block.elements)
                         && environment.num_map.repeat_labels(&source.labels)
                 })
             {
