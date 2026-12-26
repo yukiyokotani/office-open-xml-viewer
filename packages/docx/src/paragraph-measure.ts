@@ -27,6 +27,7 @@ import {
   type WrapLayoutCtx,
   KinsokuTablesUnsafeStop,
 } from './line-layout.js';
+import { withReferenceResults } from './layout/reference-fields.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, ParagraphImageRun } from './layout/text.js';
 import type { WrapOracle } from './layout/float-wrap-oracle.js';
 import type { ClearBreakQuery } from './layout/float-wrap.js';
@@ -278,6 +279,7 @@ export function measureParagraph(
     readonly uniformRubyAdvancePt?: number;
   },
 ): MeasuredParagraph {
+  paragraph = withReferenceResults(paragraph, environment.layoutServices);
   const grid = paragraphGrid(context);
   if (context.characterGrid.cellsFillWidth && !placement.noWrap && grid.characterPitchPt) {
     grid.characterPitchPt = wordSnapToCharsCellPt(placement.availableWidthPt, grid.characterPitchPt);

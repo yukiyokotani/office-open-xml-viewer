@@ -53,6 +53,7 @@ import {
   type LayoutTableAcquisitionFact,
 } from './layout/layout-source-store.js';
 import { paginatedFlowHasPaginationDependentFields } from './layout/pagination-fields.js';
+import { hasReferenceField } from './layout/reference-fields.js';
 import { deepFreezePlainData } from './layout/plain-data.js';
 import { projectDocumentSnapshotResources } from './layout/production-paint-resources.js';
 import { sourceKey } from './layout/source-key.js';
@@ -794,10 +795,14 @@ function buildLayoutSourceModelAdapter(
   const paragraphFacts: LayoutParagraphAcquisitionFact[] = [];
   const tableFacts: LayoutTableAcquisitionFact[] = [];
   const textBoxStories: { source: SourceRef; body: BodyElement[] }[] = [];
+  const referenceParagraphs: SourceRef[] = [];
   traverseParagraphSources(privateDocument, privateProjections, (paragraph, source, retained) => {
     const key = sourceKey(source);
     if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
     paragraphInputs.set(key, retained);
+    if (hasReferenceField(retained)) {
+      referenceParagraphs.push(deepFreezePlainData({ ...source, path: [...source.path] }));
+    }
     if (collectRunLanguage && !carriesRunLanguage) {
       // (Classified only where the mark or numbering level holds language fields.)
       const markFacts = (paragraph as { paragraphMarkFontFacts?: Readonly<Record<string, unknown>> | null })
@@ -1079,6 +1084,7 @@ function buildLayoutSourceModelAdapter(
     hasPaginationFields,
     requiresDomVerticalGlyphLayout,
     carriesRunLanguage,
+    ...(referenceParagraphs.length > 0 ? { referenceParagraphs: Object.freeze(referenceParagraphs) } : {}),
     fatalParse: fatalParse === null ? null : deepFreezePlainData(fatalParse),
   });
   const adapter = Object.freeze({ document: publicInput.document, source });

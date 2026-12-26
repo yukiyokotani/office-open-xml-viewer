@@ -458,6 +458,18 @@ export interface FieldAcquisitionContext {
   ) => PageFieldAcquisitionContext | undefined;
   /** §17.11.19 eachPage: observed reference pages and cycle recovery labels. */
   readonly footnoteNumbering?: FootnoteNumberingFeedback;
+  /** Computed texts of the PAGEREF fields (reference-fields.ts). */
+  readonly references?: ReferenceResults;
+}
+
+/** Computed results of reference fields by field instruction or, for a result
+ * that depends on the place of the field, by field occurrence. */
+export type ReferenceResults = Readonly<Record<string, string>>;
+
+const referenceResults = new WeakMap<object, ReferenceResults>();
+
+export function referenceResultsOf(owner: object): ReferenceResults | undefined {
+  return referenceResults.get(owner);
 }
 
 export interface PageFieldAcquisitionContext {
@@ -490,6 +502,8 @@ export function createLayoutServicesRuntimeView(
   if (paragraphCache) paragraphAcquisitionCaches.set(view, paragraphCache);
   const storyCache = headerFooterLayoutCaches.get(services);
   if (storyCache) headerFooterLayoutCaches.set(view, storyCache);
+  const references = referenceResults.get(services);
+  if (references) referenceResults.set(view, references);
   const footnoteBudget = footnoteAcquisitionWorkBudgets.get(services);
   if (footnoteBudget) footnoteAcquisitionWorkBudgets.set(view, footnoteBudget);
   return view;
@@ -528,6 +542,7 @@ export function createFieldAcquisitionServicesView(
   }
   const view = createLayoutServicesRuntimeView(services);
   fieldAcquisitionContexts.set(view, Object.freeze({ ...context }));
+  if (context.references) referenceResults.set(view, context.references);
   return view;
 }
 

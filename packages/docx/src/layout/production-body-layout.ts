@@ -1040,6 +1040,8 @@ function acquireBodyStoryLayout(
     // Note numbers/settings are source-fixed in headerFooterContext; a header,
     // footer or text-box root has no numbered-note reference of its own.
     pageField ?? null, dependencies.state.pageNumberFormat ?? null,
+    // PAGEREF texts of this pass.
+    field.references ?? null,
   ]) : placement;
   return (pageStoryCache ?? dependencies.storyLayoutCache).layout({
     occurrence: pageStoryOccurrence,

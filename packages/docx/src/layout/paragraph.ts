@@ -180,8 +180,10 @@ import {
 } from './paragraph-wrap-registry.js';
 import {
   paragraphAcquisitionCacheOf,
+  referenceResultsOf,
   type ParagraphAcquisitionRuntimeCache,
 } from './runtime-state.js';
+import { withReferenceResults } from './reference-fields.js';
 import {
   wordLayoutInCellOwnsRowContainment,
   wordRotatedCellPictureFrames,
@@ -8896,6 +8898,11 @@ function percentageHorizontalRuleRun(run: ParagraphAcquisitionInput['runs'][numb
   return run.type === 'shape' && ((run as Partial<ParagraphShapeRun>).horizontalRule?.widthFraction ?? null) !== null;
 }
 
+function referenceKey(cache: ParagraphAcquisitionRuntimeCache, services: import('./types.js').LayoutServices | undefined): number | null {
+  const results = services && referenceResultsOf(services);
+  return results ? cache.objectIdentity(results) : null;
+}
+
 function paragraphAcquisitionKey(
   cache: ParagraphAcquisitionRuntimeCache,
   paragraph: ParagraphAcquisitionInput,
@@ -9053,6 +9060,9 @@ function paragraphAcquisitionKey(
       keysPageFields ? environment.displayPageNumber ?? null : null,
       keysPageFields ? environment.pageNumberFormat ?? null : null,
       keysPageFields ? environment.currentDateMs ?? null : null,
+      // The paragraph's own reference fields make it another object
+      // (withReferenceResults); a nested story reads them from the services.
+      nestsEnvironment ? referenceKey(cache, layoutServices) : null,
       // One ordinal per session's exact note numbers and per-note formats.
       !keysNotes ? null : cache.noteNumberingKey(
         environment.noteNumbers ?? EMPTY_NOTE_NUMBERS, environment.noteNumbering?.formats,
@@ -9465,7 +9475,8 @@ export function acquireParagraphResult(
       ).layout,
     });
   }
-  paragraph = fitInlineUnwrappedTextBoxes(paragraph, options);
+  paragraph = fitInlineUnwrappedTextBoxes(
+    withReferenceResults(paragraph, options.environment.layoutServices), options);
   const cache = options.environment.layoutServices
     ? paragraphAcquisitionCacheOf(options.environment.layoutServices)
     : undefined;
@@ -9975,6 +9986,7 @@ export function acquireRetainedFrameGroup(
     options.environment.displayPageNumber ?? null,
     options.environment.pageNumberFormat ?? null,
     options.environment.currentDateMs ?? null,
+    (options.environment.layoutServices && referenceResultsOf(options.environment.layoutServices)) ?? null,
     options.environment.documentHasEastAsianText,
     options.environment.layoutServices?.text.fingerprint ?? null,
     options.environment.layoutServices?.images.fingerprint ?? null,

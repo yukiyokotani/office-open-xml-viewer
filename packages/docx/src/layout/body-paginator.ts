@@ -227,6 +227,8 @@ import {
   convergeExactStateSteps,
 } from './convergence.js';
 import { paginationFieldPageContexts } from './pagination-fields.js';
+import { createPageReferences } from './reference-fields.js';
+import type { ReferenceResults } from './runtime-state.js';
 import { solveExactTranslation } from './story-page-frames.js';
 
 // Resource governance independent of compatibility thresholds: each physical
@@ -8359,6 +8361,8 @@ type ReserveRepaginationCarry = Readonly<{
   pageScopedFloorProof: boolean;
   /** §17.11.19 eachPage: numbering inputs for the next pass. */
   footnoteNumbering?: FootnoteNumberingFeedback;
+  /** PAGEREF texts of the next pass (reference-fields.ts). */
+  references?: ReferenceResults;
 }>;
 
 /** An unseeded run's second anchor pass, already advanced while the first
@@ -9383,9 +9387,11 @@ export function* paginateBodySteps(
     const footnoteNumbering = footnoteEachPage ? createFootnoteNumberingPagination() : undefined;
     const compat = input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE;
     const notePages = liftsFootnotes(input) ? new Set<number>() : undefined;
+    const references = createPageReferences(layoutSourceStoreOf(services));
     let seed: BodyPaginationPassResult | null = yield* paginateBodyWithColumnBalancingSteps(
       input, services, options, [], publisher,
     );
+    const referencesChanged = references?.changed(seed.layout) === true;
     const convergence = convergeHeaderFooterReserveSteps<
       BodyPaginationPassResult,
       number,
@@ -9399,6 +9405,7 @@ export function* paginateBodySteps(
       carry: (pass) => Object.freeze({
         fieldContexts: paginationFieldPageContexts(pass.layout),
         footnoteNumbering: footnoteNumbering?.feedback,
+        references: references?.next(pass.layout),
         // Page-owned tables need one geometry-discovery pass and one exclusion
         // pass. Reuse the accepted geometry for this later reserve iteration
         // when stable; changed ownership still runs exact convergence anew.
@@ -9411,6 +9418,7 @@ export function* paginateBodySteps(
           totalPages: contexts.length,
           resolveDestinationPage: (pageIndex) => contexts[pageIndex],
           ...(carried.footnoteNumbering ? { footnoteNumbering: carried.footnoteNumbering } : {}),
+          ...(carried.references ? { references: carried.references } : {}),
         });
         const refine = function* (pageScoped: boolean) {
           let observed = reserves;
@@ -9452,12 +9460,15 @@ export function* paginateBodySteps(
         }
       },
       identity: (pass, reserves, passesRemaining) => {
-        const fields = paginationFieldPageContexts(pass.layout);
+        const contexts = paginationFieldPageContexts(pass.layout);
+        const fields = references ? [contexts, references.next(pass.layout)] : contexts;
         return footnoteNumbering
           ? [fields, footnoteNumbering.observe(pass.layout, pass.session.eachPageFootnoteNumbers, [fields, reserves], passesRemaining)]
           : fields;
       },
-      requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage,
+      // A document whose PAGEREF results already name our pages needs no
+      // other pass.
+      requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage || referencesChanged,
       limit: scaleInternalLimit(DEFAULT_RESERVE_PASS_LIMIT, layoutLimitScaleOf(services)),
     });
     seed = null;
