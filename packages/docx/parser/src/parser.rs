@@ -23,6 +23,7 @@ use roxmltree::Document as XmlDoc;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::BufReader;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
@@ -1249,14 +1250,14 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
 /// together prevents header/footer rIds from borrowing body relationships.
 #[derive(Default)]
 struct ChartMap {
-    models: HashMap<String, ooxml_common::chart::ChartModel>,
+    models: HashMap<String, Arc<ooxml_common::chart::ChartModel>>,
     renderable_chartex_rids: Rc<HashSet<String>>,
     source_part: String,
     limit_reporter: Option<ooxml_common::package_session::PackageLimitReporter>,
     drawing_ordinal: std::cell::Cell<usize>,
 }
 impl std::ops::Deref for ChartMap {
-    type Target = HashMap<String, ooxml_common::chart::ChartModel>;
+    type Target = HashMap<String, Arc<ooxml_common::chart::ChartModel>>;
     fn deref(&self) -> &Self::Target {
         &self.models
     }
@@ -1268,10 +1269,11 @@ impl std::ops::DerefMut for ChartMap {
 }
 
 impl ChartMap {
-    fn clone_for_drawing(&self, rid: &str) -> Option<ooxml_common::chart::ChartModel> {
+    fn clone_for_drawing(&self, rid: &str) -> Option<Arc<ooxml_common::chart::ChartModel>> {
         let chart = self.models.get(rid)?;
-        let retained = chart.clone();
         if self.renderable_chartex_rids.contains(rid) {
+            // Each drawing is charged for a copy of its own: the parser holds
+            // one model, but the serialized document repeats it.
             let ordinal = self.drawing_ordinal.get();
             self.drawing_ordinal.set(ordinal.saturating_add(1));
             if let Some(reporter) = self.limit_reporter.as_ref() {
@@ -1282,12 +1284,12 @@ impl ChartMap {
                         &self.source_part,
                         &site,
                         ooxml_common::resource::HARD_MAX_CHARTEX_ALLOCATION_BYTES,
-                        ooxml_common::chart::RetainedBytes::heap_bytes(&retained),
+                        ooxml_common::chart::cloned_heap_bytes(&**chart),
                     )
                     .ok()?;
             }
         }
-        Some(retained)
+        Some(Arc::clone(chart))
     }
 }
 
@@ -8721,7 +8723,7 @@ fn load_chart_map(
             &mut exact_chartex_root,
             Some(reporter),
             // ChartMap is a parse-time lookup, not a model retained by the
-            // returned document. Each emitted DocRun clone is charged below.
+            // returned document. `clone_for_drawing` charges each drawing.
             None,
             Some(ooxml_common::chart::omitted_chart_switches(|part| {
                 read_zip_string(zip, part).ok()
@@ -8751,7 +8753,7 @@ fn load_chart_map(
             {
                 Rc::make_mut(&mut chart_map.renderable_chartex_rids).insert(rid.clone());
             }
-            chart_map.insert(rid.clone(), chart);
+            chart_map.insert(rid.clone(), Arc::new(chart));
         }
     }
     chart_map
@@ -13063,6 +13065,7 @@ struct InlineBlip {
     rotation: f64,
     flip_h: bool,
     flip_v: bool,
+    outline: Option<Box<PictureOutline>>,
 }
 
 /// Resolve a single picture drawing: the first `<a:blip>` of the container's
@@ -13103,7 +13106,8 @@ fn resolve_inline_blip(
     // picture's orientation. wp:extent owns layout size, while these facts
     // own paint and rotWithShape=false inside the recursive blip evaluator.
     // Restrict lookup to this blip's picture, never a nested text-box drawing.
-    let (rotation, flip_h, flip_v) = picture_orientation(blip_fill.and_then(|fill| fill.parent()));
+    let picture = blip_fill.and_then(|fill| fill.parent());
+    let (rotation, flip_h, flip_v) = picture_orientation(picture);
     Some(InlineBlip {
         image_path,
         mime_type,
@@ -13117,6 +13121,7 @@ fn resolve_inline_blip(
         rotation,
         flip_h,
         flip_v,
+        outline: picture.and_then(|pic| picture_outline(pic, theme)),
     })
 }
 
@@ -13785,6 +13790,7 @@ fn parse_drawing_container(
             rotation,
             flip_h,
             flip_v,
+            outline,
         } = match resolve_inline_blip(container, media_map, theme) {
             Some(b) => b,
             None => {
@@ -13834,6 +13840,7 @@ fn parse_drawing_container(
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline,
         }))];
     }
 
@@ -14048,6 +14055,7 @@ fn parse_drawing_container(
         rotation,
         flip_h,
         flip_v,
+        outline,
     } = match resolve_inline_blip(container, media_map, theme) {
         Some(b) => b,
         None => {
@@ -14104,6 +14112,7 @@ fn parse_drawing_container(
         anchor_y_relative_from: rel_v.clone(),
         anchor_acquisition: Some(anchor_acquisition),
         list_label: None,
+        outline,
     }))]
 }
 
@@ -15280,6 +15289,7 @@ fn parse_group_pic(
             ..Default::default()
         }),
         list_label: None,
+        outline: picture_outline(pic, theme),
     })
 }
 
@@ -15732,30 +15742,7 @@ fn parse_wsp_shape(
             })
             .and_then(|fr| resolve_fill_ref(fr, theme)),
     };
-    let style_line = style_node
-        .and_then(|st| {
-            st.children()
-                .find(|n| n.is_element() && n.tag_name().name() == "lnRef")
-        })
-        .and_then(|line_ref| resolve_wps_line_ref(line_ref, theme));
-    let ln_node = sp_pr
-        .children()
-        .find(|n| n.is_element() && n.tag_name().name() == "ln");
-    let effective_line = ln_node
-        .map(|line| {
-            let local = ooxml_common::line::parse_line_properties(
-                line,
-                &DocxSchemeResolver {
-                    theme,
-                    placeholder_color: None,
-                },
-                ooxml_common::color::TintMode::WordLiteral,
-            );
-            style_line
-                .as_ref()
-                .map_or_else(|| local.clone(), |style| local.with_fallback(style))
-        })
-        .or(style_line);
+    let effective_line = effective_drawing_line(sp_pr, style_node, theme);
     let line_wire = effective_line
         .as_ref()
         .map(docx_line_wire_properties)
@@ -17227,6 +17214,10 @@ fn parse_vml_shape(
                 .or_else(|| spt.is_none().then(|| "rect".into())),
         }
     };
+    // A shape type writes its rectangle as a path, which replaces the preset
+    // below; a path without a type number is a free form.
+    let is_rectangle = preset_geometry.as_deref() == Some("rect")
+        && (is_picture || spt.is_some() || vml_geometry::path_source(shape, shape_type).is_none());
     let primitive = if !is_picture && matches!(shape.tag_name().name(), "curve" | "polyline") {
         Some(vml_geometry::primitive(shape)?)
     } else {
@@ -17594,15 +17585,13 @@ fn parse_vml_shape(
         stroke_dash: resolved_stroke.dash,
         stroke_cap: resolved_stroke.cap,
         // ECMA-376 Part 4 §19.1.2.21 specifies round when joinstyle is
-        // omitted. Library policy: retain the pre-existing miter paint fallback
-        // for omission; applying round regresses rectangle outlines against
-        // Word-exported PDF paths. MS-OE376 §§2.1.1707/.1708/.1712 and the
-        // corresponding MS-OI29500 Part 4 rect/roundrect/stroke notes do not
-        // document a join-default deviation, so this is not a general Office
-        // compatibility rule. Explicit instance/shapetype joins still win;
-        // standalone and grouped leaves share this acquisition path.
-        stroke_join: vml_decoration_attr(shape, shape_type, "stroke", "joinstyle")
-            .map(str::to_string),
+        // omitted. Word does so for every outline but a rectangle's, whose
+        // corners it keeps sharp.
+        stroke_join: Some(
+            vml_decoration_attr(shape, shape_type, "stroke", "joinstyle")
+                .unwrap_or(if is_rectangle { "miter" } else { "round" })
+                .to_string(),
+        ),
         // Part 4 §19.1.2.21: VML's miter limit defaults to eight.
         stroke_miter_limit: Some(
             vml_decoration_attr(shape, shape_type, "stroke", "miterlimit")
@@ -18896,6 +18885,7 @@ fn vml_image_run(
         anchor_y_relative_from,
         anchor_acquisition,
         list_label: None,
+        outline: None,
     };
     // Every VML picture path shares the effective imagedata effects.
     vml_image::apply_effects(&mut picture, shape, definition);
@@ -19191,6 +19181,59 @@ fn resolve_wps_line_ref(
             .map(|color| ooxml_common::line::LinePaint::Solid { color: Some(color) });
     }
     Some(properties)
+}
+
+/// The `a:ln` of a `spPr`, completed by the theme line its `style` refers to.
+fn effective_drawing_line(
+    sp_pr: roxmltree::Node,
+    style_node: Option<roxmltree::Node>,
+    theme: &ThemeColors,
+) -> Option<ooxml_common::line::LineProperties> {
+    let style_line = style_node
+        .and_then(|st| {
+            st.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "lnRef")
+        })
+        .and_then(|line_ref| resolve_wps_line_ref(line_ref, theme));
+    let ln_node = sp_pr
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "ln");
+    ln_node
+        .map(|line| {
+            let local = ooxml_common::line::parse_line_properties(
+                line,
+                &DocxSchemeResolver {
+                    theme,
+                    placeholder_color: None,
+                },
+                ooxml_common::color::TintMode::WordLiteral,
+            );
+            style_line
+                .as_ref()
+                .map_or_else(|| local.clone(), |style| local.with_fallback(style))
+        })
+        .or(style_line)
+}
+
+/// The painted outline of a `pic:pic`. Word draws it outside the picture and
+/// ignores `a:ln@algn`.
+fn picture_outline(pic: roxmltree::Node, theme: &ThemeColors) -> Option<Box<PictureOutline>> {
+    let child = |name: &str| {
+        pic.children()
+            .find(|n| n.is_element() && n.tag_name().name() == name)
+    };
+    let line = effective_drawing_line(child("spPr")?, child("style"), theme)?;
+    let wire = docx_line_wire_properties(&line);
+    Some(Box::new(PictureOutline {
+        stroke: wire.stroke?,
+        stroke_width: wire.width,
+        stroke_fill: wire.fill,
+        stroke_dash: wire.dash,
+        stroke_custom_dash: wire.custom_dash,
+        stroke_cap: wire.cap,
+        stroke_join: wire.join,
+        stroke_miter_limit: wire.miter_limit,
+    }))
 }
 
 fn docx_line_end(end: &ooxml_common::line::LineEnd) -> Option<LineEnd> {
@@ -23977,6 +24020,7 @@ mod tests {
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline: None,
         };
         let cases: Vec<(DocRun, &str)> = vec![
             (DocRun::Text(Box::default()), "text"),
@@ -28637,6 +28681,7 @@ mod svg_blip_tests {
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline: None,
         };
         let json = serde_json::to_string(&run).expect("serialize");
         assert!(
@@ -30426,6 +30471,35 @@ mod anchor_image_relative_from_tests {
         }
     }
 
+    /// Inline, anchored and grouped pictures all carry their outline.
+    #[test]
+    fn every_drawingml_picture_carries_its_outline() {
+        let picture = r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="7" name="p"/><pic:cNvPicPr/></pic:nvPicPr>
+            <pic:blipFill><a:blip r:embed="rIdPng"/></pic:blipFill>
+            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/></a:xfrm><a:prstGeom prst="rect"/>
+            <a:ln><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln></pic:spPr></pic:pic>"#;
+        let group = format!(
+            r#"<wpg:wgp><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/><a:chOff x="0" y="0"/><a:chExt cx="508000" cy="254000"/></a:xfrm></wpg:grpSpPr>{picture}</wpg:wgp>"#
+        );
+        let extent = r#"<wp:extent cx="508000" cy="254000"/>"#;
+        let anchor = r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>"#;
+        for (container, position, payload) in [
+            ("inline", "", picture),
+            ("anchor", anchor, picture),
+            ("anchor", anchor, group.as_str()),
+        ] {
+            let body = format!(
+                r#"<w:p><w:r><w:drawing><wp:{container} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">{position}{extent}<wp:wrapNone/><wp:docPr id="7" name="d"/><a:graphic><a:graphicData uri="u">{payload}</a:graphicData></a:graphic></wp:{container}></w:drawing></w:r></w:p>"#
+            );
+            let doc = parse_from_bytes(&build_docx(&body)).expect("the picture parses");
+            let json = serde_json::to_string(&doc.body).unwrap();
+            assert!(
+                json.contains(r#""__outline":{"stroke":"00FF00","strokeWidth":0.75}"#),
+                "{container}: {json}"
+            );
+        }
+    }
+
     #[test]
     fn text_box_story_anchors_flow_inline() {
         const NS: &str = r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
@@ -31302,7 +31376,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one chart run expected");
@@ -31730,7 +31804,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("chartex model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChartEx".to_string(), model);
+        chart_map.insert("rIdChartEx".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one chartex chart run expected");
@@ -31807,7 +31881,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let mut runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         prepend_anchor_host_metrics(
@@ -31927,7 +32001,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one anchored chart run expected");
@@ -32021,7 +32095,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("chartex model");
         let mut m: ChartMap = ChartMap::default();
-        m.insert("rId8".to_string(), model);
+        m.insert("rId8".to_string(), model.into());
         Rc::make_mut(&mut m.renderable_chartex_rids).insert("rId8".to_string());
         m
     }
@@ -36383,6 +36457,40 @@ mod shape_preset_geometry_tests {
         assert_eq!(shape.stroke_width, 0.0);
     }
 
+    /// §20.1.2.2.24, §20.1.4.1.30: the painted outline of a picture, its own or
+    /// that of the theme; `algn` has no effect on it.
+    #[test]
+    fn picture_outline_takes_the_painted_line_of_the_picture() {
+        let outline = |line: &str, style: &str| {
+            let xml = format!(
+                r#"<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                <pic:spPr><a:prstGeom prst="rect"/>{line}</pic:spPr>{style}</pic:pic>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            picture_outline(doc.root_element(), &theme_with_complete_line_style())
+                .map(|line| serde_json::to_value(line).unwrap())
+        };
+        let styled =
+            r#"<pic:style><a:lnRef idx="1"><a:srgbClr val="FF0000"/></a:lnRef></pic:style>"#;
+        assert_eq!(
+            outline(
+                r#"<a:ln w="19050" algn="in"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:prstDash val="lgDash"/><a:round/></a:ln>"#,
+                ""
+            ),
+            Some(serde_json::json!({
+                "stroke": "FF0000", "strokeWidth": 1.5, "strokeDash": "lgDash", "strokeJoin": "round"
+            }))
+        );
+        assert_eq!(outline("", styled).unwrap()["strokeWidth"], 2.0);
+        for (line, style) in [
+            ("", ""),
+            (r#"<a:ln w="19050"/>"#, ""),
+            (r#"<a:ln><a:noFill/></a:ln>"#, styled),
+        ] {
+            assert_eq!(outline(line, style), None, "{line}");
+        }
+    }
+
     #[test]
     fn unpainted_outline_keeps_its_authored_or_style_width() {
         let width = |line: &str, style: &str| {
@@ -40738,8 +40846,41 @@ mod vml_pict_tests {
 
         assert_eq!(shapes[2].stroke.as_deref(), Some("000000"));
         assert!((shapes[2].stroke_width - 1.0).abs() < 1e-6);
-        assert_eq!(shapes[2].stroke_join, None);
+        // An outline that states no join is round, a rectangle's sharp.
+        assert_eq!(shapes[0].stroke_join.as_deref(), Some("round"));
+        assert_eq!(shapes[2].stroke_join.as_deref(), Some("miter"));
         assert_eq!(shapes[2].stroke_miter_limit, Some(8.0));
+    }
+
+    #[test]
+    fn vml_outline_without_a_joinstyle_is_sharp_on_rectangles_only() {
+        let shape = |id: &str, spt: &str, path: &str, stroke: &str| {
+            format!(
+                r##"<w:p><w:r><w:pict>
+                  <v:shapetype id="{id}" coordsize="21600,21600" {spt} path="{path}">{stroke}</v:shapetype>
+                  <v:shape type="#{id}" style="width:20pt;height:30pt"/>
+                </w:pict></w:r></w:p>"##
+            )
+        };
+        let rectangle = "m,l,21600r21600,l21600,xe";
+        let triangle = "m10800,l,21600r21600,xe";
+        let body = format!(
+            "<w:document{VML_NS}><w:body>{}{}{}{}</w:body></w:document>",
+            shape("a", r#"o:spt="202""#, rectangle, ""),
+            shape("b", r#"o:spt="5""#, triangle, ""),
+            shape("c", "", triangle, ""),
+            shape(
+                "d",
+                r#"o:spt="5""#,
+                triangle,
+                r#"<v:stroke joinstyle="miter"/>"#
+            ),
+        );
+        let joins: Vec<_> = shape_runs(&body, &HashMap::new())
+            .into_iter()
+            .map(|shape| shape.stroke_join.unwrap())
+            .collect();
+        assert_eq!(joins, ["miter", "round", "round", "miter"]);
     }
 
     #[test]
@@ -43893,7 +44034,7 @@ mod nested_story_payload_tests {
         )
         .expect("chart model");
         let mut chart_map = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
         chart_map
     }
 

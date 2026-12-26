@@ -10,7 +10,7 @@
 
 use crate::odp_media::Media;
 use crate::odp_style::{Nd, Props, Scope, Sheet, GRAPHIC, PARAGRAPH, TEXT};
-use crate::odp_units::{color, is_dark, length_emu, percent, with_alpha, EMU_PER_PT};
+use crate::odp_units::{color, length_emu, percent, with_alpha, EMU_PER_PT};
 use crate::xml::{self, NS_DRAW, NS_FO, NS_LOEXT, NS_STYLE, NS_TEXT, NS_XLINK};
 use ooxml_common::effect::Shadow;
 use ooxml_common::text::SpaceLine;
@@ -1521,15 +1521,18 @@ fn run_style(props: &Props<'_>, env: &TextEnv<'_, '_>) -> RunStyle {
         posture(props.get(NS_STYLE, "font-style-complex")),
     ];
     // Colour: the nearest of fo:color and style:use-window-font-color wins;
-    // an automatic colour is black, or white on a dark background.
+    // an automatic colour, also that of text without either, is black, or
+    // white on a dark background: the text's own, else the object's.
+    let highlight = props
+        .get(NS_FO, "background-color")
+        .filter(|v| *v != "transparent")
+        .and_then(color);
+    let mut automatic = true;
     let mut colour: Option<String> = None;
     for node in &props.nodes {
-        let auto = node.attribute((NS_STYLE, "use-window-font-color")) == Some("true");
-        if auto {
-            colour = Some(match &env.background {
-                Some(bg) if is_dark(bg) => "FFFFFF".into(),
-                _ => "000000".into(),
-            });
+        if node.attribute((NS_STYLE, "use-window-font-color")) == Some("true") {
+            colour = Some("000000".into());
+            automatic = true;
             break;
         }
         if let Some(c) = node.attribute((NS_FO, "color")).and_then(color) {
@@ -1538,8 +1541,13 @@ fn run_style(props: &Props<'_>, env: &TextEnv<'_, '_>) -> RunStyle {
                 .and_then(percent)
                 .unwrap_or(1.0);
             colour = Some(with_alpha(&c, opacity));
+            automatic = false;
             break;
         }
+    }
+    let ground = highlight.as_ref().or(env.background.as_ref());
+    if automatic && ground.is_some_and(|ground| crate::odf_props::is_dark(ground)) {
+        colour = Some("FFFFFF".into());
     }
     let underline_style = props
         .get(NS_STYLE, "text-underline-style")
@@ -1664,10 +1672,6 @@ fn run_style(props: &Props<'_>, env: &TextEnv<'_, '_>) -> RunStyle {
             }
         });
     let outline_on = props.get(NS_STYLE, "text-outline") == Some("true");
-    let highlight = props
-        .get(NS_FO, "background-color")
-        .filter(|v| *v != "transparent")
-        .and_then(color);
     let lang = props
         .get(NS_FO, "language")
         .filter(|l| *l != "none")

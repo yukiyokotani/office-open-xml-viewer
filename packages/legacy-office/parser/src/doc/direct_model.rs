@@ -76,6 +76,8 @@ pub(super) fn build(
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark,
             footnote_layout_like_ww8: settings.footnote_layout_like_ww8,
             do_not_use_html_paragraph_auto_spacing: settings.do_not_use_html_paragraph_auto_spacing,
+            do_not_use_indent_as_numbering_tab_stop: settings
+                .do_not_use_indent_as_numbering_tab_stop,
             balance_single_byte_double_byte_width: Some(
                 settings.balance_single_byte_double_byte_width,
             ),
@@ -113,7 +115,7 @@ pub(super) fn build(
             "Word story structure budget exceeded",
         ));
     }
-    let note_layout_settings = notes::validate(
+    let mut note_layout_settings = notes::validate(
         &facts.note_stories,
         &mut facts.note_references,
         facts.effective_nfib,
@@ -276,6 +278,20 @@ pub(super) fn build(
             &mut table_sequence,
             output,
         )?;
+    }
+
+    if let Some(settings) = note_layout_settings
+        .as_mut()
+        .filter(|_| !footnotes.is_empty())
+    {
+        settings.footnote_continuation_notice_story = header_resolver
+            .footnote_continuation_notice(
+                &mut facts.formatting,
+                &mut facts.pictures,
+                &mut facts.floating,
+                &mut budget,
+                &mut table_sequence,
+            )?;
     }
 
     if facts.formatting.unsupported_character_properties
@@ -2718,17 +2734,7 @@ mod tests {
                     None,
                     None,
                 );
-                let cfb = CompoundFile::open(&bytes).unwrap();
-                let mut word = cfb.stream("WordDocument").unwrap();
-                let mut table = cfb.stream("0Table").unwrap();
-                if modern {
-                    word[0x98..0x9a].copy_from_slice(&0x006cu16.to_le_bytes());
-                    word[0x3fa..0x3fc].copy_from_slice(&2u16.to_le_bytes());
-                    word[0x3fc..0x3fe].copy_from_slice(&0x00d9u16.to_le_bytes());
-                }
-                let dop = fib_dop_owner_dop(544, if enabled { 1 << 27 } else { 0 });
-                append_table_part(&mut word, &mut table, 0x192, &dop);
-                let bytes = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
+                let bytes = with_copts(&bytes, if enabled { 1 << 27 } else { 0 }, modern);
                 let document =
                     super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
                         .unwrap()
@@ -2750,6 +2756,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `bytes` with a Dop2000 holding the Copts `flags`, owned by a FIB of
+    /// Word 2000 when `modern`.
+    fn with_copts(bytes: &[u8], flags: u32, modern: bool) -> Vec<u8> {
+        let cfb = CompoundFile::open(bytes).unwrap();
+        let mut word = cfb.stream("WordDocument").unwrap();
+        let mut table = cfb.stream("0Table").unwrap();
+        if modern {
+            word[0x98..0x9a].copy_from_slice(&0x006cu16.to_le_bytes());
+            word[0x3fa..0x3fc].copy_from_slice(&2u16.to_le_bytes());
+            word[0x3fc..0x3fe].copy_from_slice(&0x00d9u16.to_le_bytes());
+        }
+        append_table_part(&mut word, &mut table, 0x192, &fib_dop_owner_dop(544, flags));
+        build_scoped_cfb(&[("WordDocument", word), ("0Table", table)])
+    }
+
+    #[test]
+    fn settings_state_whether_the_hanging_indent_is_the_tab_stop_of_a_number() {
+        let ignored = |flags, modern| {
+            let bytes = with_copts(&source("A\r"), flags, modern);
+            super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+                .unwrap()
+                .document
+                .settings
+                .unwrap()
+                .do_not_use_indent_as_numbering_tab_stop
+        };
+        assert_eq!(ignored(1 << 19, true), Some(true));
+        assert_eq!(ignored(!(1 << 19), true), Some(false));
+        assert_eq!(ignored(1 << 19, false), None);
     }
 
     fn fib_dop_owner_dop(size: usize, flags: u32) -> Vec<u8> {
@@ -2901,7 +2938,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clearing_line_break_keeps_only_the_both_sides_clear() {
+    fn a_clearing_line_break_keeps_its_side() {
         fn break_clear(value: &serde_json::Value) -> Option<Option<serde_json::Value>> {
             match value {
                 serde_json::Value::Object(map)
@@ -2941,21 +2978,13 @@ mod tests {
             break_clear(&document).expect("the line break is projected")
         };
         for rtl in [false, true] {
-            // MS-DOC 2.9.129 lbrBoth is ECMA-376 17.18.3 `all`.
-            best_effort();
-            assert_eq!(
-                project(&[0x79, 0x28, 3], rtl),
-                Some(serde_json::json!("all"))
-            );
-            assert!(best_effort().is_empty());
-            // lbrLeft/lbrRight have no ST_BrClear equivalent.
-            for lbc in [1u8, 2] {
+            for (lbc, clear) in [(1u8, "left"), (2, "right"), (3, "all")] {
                 best_effort();
-                assert_eq!(project(&[0x79, 0x28, lbc], rtl), None, "{lbc} {rtl}");
                 assert_eq!(
-                    best_effort(),
-                    ["Word line break that clears floating objects on one side shown as a plain line break"]
+                    project(&[0x79, 0x28, lbc], rtl),
+                    Some(serde_json::json!(clear))
                 );
+                assert!(best_effort().is_empty());
             }
             // lbrNone is an ordinary break.
             best_effort();

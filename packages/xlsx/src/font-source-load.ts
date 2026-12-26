@@ -28,6 +28,7 @@ import {
 import {
   FontDemandScalarCollector,
   VERTICAL_PRESENTATION_FORMS,
+  listNumberScalars,
   chartPaintTexts,
 } from '@silurus/ooxml-core/internal/font-scalar-demand';
 import { ScriptPreloadAccumulator, cjkPaintFaceNames } from '@silurus/ooxml-core/internal/script-preload-accumulator';
@@ -433,6 +434,14 @@ export class XlsxFontDemand {
         if (symbol) this.addFamily(symbol);
         this.addText(run.text, family, [symbol]);
         if (eastAsian) this.prove(eastAsian, run.text);
+      }
+      // The list marker's own face (`a:buFont`); without one it takes the
+      // text's.
+      const { bullet } = paragraph;
+      if (bullet?.type === 'char' || bullet?.type === 'autoNum') {
+        const family = bullet.fontFamily?.trim() || undefined;
+        if (family) this.addFamily(family);
+        this.addText(bullet.type === 'char' ? bullet.char : listNumberScalars(bullet.numType), family);
       }
     }
   }

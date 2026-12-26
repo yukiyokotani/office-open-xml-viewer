@@ -37,7 +37,7 @@ import type { ChartRegionMapRenderer } from './region-map-contract.js';
 import type { ChartExRenderer } from './chart-ex-contract.js';
 
 export { resolveChartExLabel } from './chart-ex-label.js';
-import { chartModelIsChartEx, withChartStyleIndexCache, withEffectiveChartStyleRoles } from './effective-style.js';
+import { chartFrameLineJoin, chartModelIsChartEx, withChartStyleIndexCache, withEffectiveChartStyleRoles } from './effective-style.js';
 import { withSparseStyleIndexCache } from './sparse-style-index.js';
 
 import { applyPlotVisibleOnly } from './source-visibility.js';
@@ -190,12 +190,11 @@ function strokeChartAreaOutline(
     ? Math.max(0.5, chart.chartBorderWidthEmu / EMU_PER_PT) * ptToPx
     : 1;
   ctx.setLineDash(dashPatternForLine(
-    chart.chartBorderCustomDash, chart.chartBorderDash, totalLineWidth,
+    chart.chartBorderCustomDash, chart.chartBorderDash, totalLineWidth, chart.chartBorderCap,
   ));
   ctx.lineCap = chart.chartBorderCap === 'rnd'
     ? 'round' : chart.chartBorderCap === 'sq' ? 'square' : 'butt';
-  ctx.lineJoin = chart.chartBorderJoin === 'round' || chart.chartBorderJoin === 'bevel'
-    ? chart.chartBorderJoin : 'miter';
+  ctx.lineJoin = chartFrameLineJoin(chart, chart.chartBorderJoin);
   const outset = chartAreaOutlineOutset(chart, ptToPx);
   strokeChartFrameRect(
     ctx, x - outset, y - outset, w + outset * 2, h + outset * 2,

@@ -6,7 +6,7 @@ import type {
   ChartSeries,
 } from '../types/chart.js';
 import { effectiveDataLabelLabel, labelCategoryFirst } from './data-label-content.js';
-import { chartModelIsChartEx } from './effective-style.js';
+import { chartLabelFrame, chartModelIsChartEx } from './effective-style.js';
 import { chartFormatSections } from './chart-number-format.js';
 import type { ChartLabelSource, ChartLabelText } from './chart-number-format.js';
 import {
@@ -116,7 +116,7 @@ export function resolveChartExLabel(
     fontBold: override?.fontBold ?? definition?.fontBold,
     fontFace: override?.fontFace ?? definition?.fontFace,
     manualLayout: override?.manualLayout,
-    labelBox: mergeChartLabelBoxes(override?.labelBox, definition?.labelBox),
+    labelBox: chartLabelFrame(chartEx, mergeChartLabelBoxes(override?.labelBox, definition?.labelBox)),
     richRuns: override?.text ? override.richRuns : undefined,
     textStyle: effectiveDataLabelTextStyle(override, definition),
   };

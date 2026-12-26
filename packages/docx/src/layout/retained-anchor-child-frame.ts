@@ -21,16 +21,18 @@ export function retainedAnchorChildFrame(
     || acquisition.extent.heightStatus !== 'valid'
     || authoredWidthPt === null
     || authoredHeightPt === null
-    || authoredWidthPt <= 0
-    || authoredHeightPt <= 0
+    || authoredWidthPt < 0
+    || authoredHeightPt < 0
   ) {
     throw new Error('resolved grouped anchor requires its authored wp:extent');
   }
   const physicalOuter = coordinateSpace === undefined
     ? outerFrame
     : transformRect(coordinateSpace.logicalToPhysical, outerFrame);
-  const scaleX = physicalOuter.widthPt / authoredWidthPt;
-  const scaleY = physicalOuter.heightPt / authoredHeightPt;
+  // §20.1.7.3 allows an extent of 0: a group that holds only a horizontal or
+  // vertical line. There is nothing to scale on that axis.
+  const scaleX = authoredWidthPt ? physicalOuter.widthPt / authoredWidthPt : 1;
+  const scaleY = authoredHeightPt ? physicalOuter.heightPt / authoredHeightPt : 1;
   const physicalChild = {
     xPt: physicalOuter.xPt + child.offsetXPt * scaleX,
     yPt: physicalOuter.yPt + child.offsetYPt * scaleY,

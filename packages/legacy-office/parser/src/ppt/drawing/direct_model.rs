@@ -735,7 +735,8 @@ impl Context<'_> {
         };
         if !admitted {
             let scheme = self.presentation.schemes[self.index].as_ref();
-            let (_, stroke) = paint.model_with_custom_geometry(scheme, false, true, None);
+            let (_, stroke) =
+                paint.model_with_custom_geometry(shape.kind, scheme, false, true, None);
             return self.placeholder_frame(&shape, &transform, stroke, inherited);
         }
         // Nothing is left of a picture whose crop covers it.
@@ -760,7 +761,8 @@ impl Context<'_> {
                     .image(shape.props.picture, self.backing, self.pictures)?
                     .ok_or_else(|| unsupported("PowerPoint picture was not retained"))?;
                 let scheme = self.presentation.schemes[self.index].as_ref();
-                let (_, stroke) = paint.model_with_custom_geometry(scheme, false, true, None);
+                let (_, stroke) =
+                    paint.model_with_custom_geometry(shape.kind, scheme, false, true, None);
                 let undecoded = extension == crate::officeart::raster::UNDECODED_JPEG;
                 let fill = if undecoded {
                     None
@@ -768,8 +770,8 @@ impl Context<'_> {
                     let fill = self.picture_frame_fill(&paint, &gradient, &transform);
                     self.part(fill)?.flatten()
                 } else {
-                    left_out(paint.picture_backing())?
-                        .flatten()
+                    paint
+                        .picture_backing()
                         .and_then(|(color, alpha)| paint::model_solid(color, alpha, scheme))
                 };
                 // The presentation renderer paints a picture's own fill
@@ -825,7 +827,8 @@ impl Context<'_> {
                             duotone: None,
                             blip_effects,
                             cust_geom: None,
-                            shadow: None,
+                            shadow: paint
+                                .model_shadow(self.presentation.schemes[self.index].as_ref()),
                             inner_shadow: None,
                             glow: None,
                             soft_edge: None,
@@ -843,7 +846,8 @@ impl Context<'_> {
                     (),
                 );
                 let scheme = self.presentation.schemes[self.index].as_ref();
-                let (_, stroke) = paint.model_with_custom_geometry(scheme, false, true, None);
+                let (_, stroke) =
+                    paint.model_with_custom_geometry(shape.kind, scheme, false, true, None);
                 self.placeholder_frame(&shape, &transform, stroke, inherited)?;
             }
         }
@@ -999,6 +1003,7 @@ impl Context<'_> {
             .clone()
             .filter(|_| paint.shape_texture_image().is_some());
         let (fill, stroke) = paint.model_with_custom_geometry(
+            shape.kind,
             self.presentation.schemes[self.index].as_ref(),
             allow_fill,
             allow_line,
@@ -1027,6 +1032,14 @@ impl Context<'_> {
             .map(|value| value.into_model(self.model_budget))
             .transpose()?;
         let fill = gradient_fill.or(fill);
+        // PowerPoint casts the shadow of what the shape paints; a shape
+        // without fill and line casts its text's, which has its own model.
+        let shadow = (stroke.is_some()
+            || fill
+                .as_ref()
+                .is_some_and(|fill| !matches!(fill, Fill::None)))
+        .then(|| paint.model_shadow(self.presentation.schemes[self.index].as_ref()))
+        .flatten();
         let element = ShapeElement {
             math_fallback: None,
             x: transform.x,
@@ -1052,7 +1065,7 @@ impl Context<'_> {
             adj6,
             adj7,
             adj8,
-            shadow: None,
+            shadow,
             inner_shadow: None,
             glow: None,
             soft_edge: None,
@@ -1118,6 +1131,7 @@ impl Context<'_> {
                     path_paint: authored_paths.take(),
                     adjust_bounds,
                     image_bytes: comparison_image,
+                    line_join_stated: paint.states_line_join(),
                 };
                 let adopted = crate::ppt::metro::adopt(
                     &binary,
@@ -1133,7 +1147,21 @@ impl Context<'_> {
         if adopted.is_none() && deferred_effect.get().is_some() {
             crate::rejection::skipped("PowerPoint text emboss effect is not projected");
         }
-        let mut shape = adopted.unwrap_or(element);
+        let mut shape = match (adopted, &metro_blob) {
+            (Some(shape), _) => shape,
+            (None, Some(span)) if !paint.states_line_join() => {
+                let mut element = element;
+                if let Some(stroke) = &mut element.stroke {
+                    crate::ppt::metro::restate_join(
+                        stroke,
+                        span.view(self.backing)?,
+                        metro_theme.as_deref(),
+                    );
+                }
+                element
+            }
+            (None, _) => element,
+        };
         if let Some(body) = &mut shape.text_body {
             state_hanging_tab_stops(body);
         }
@@ -1651,64 +1679,51 @@ impl Context<'_> {
         for atom in parse_record_spans(self.backing, textbox.payload_span(), self.work_budget)? {
             let view = atom.view(self.backing)?;
             match view.kind {
-                0x0ff2 if shape.props.metro.is_some() => {
+                0x0ff2 => {
                     // [MS-PPT] 2.6.8-10: a click (instance 0, 2.9.56) or
                     // mouse-over (instance 1, 2.9.58) action immediately
                     // precedes its text-range atom of the same instance
-                    // (2.9.57, 2.9.59) in a client textbox.
-                    if view.version != 15 || view.instance > 1 || pending_action.is_some() {
-                        return Err(unsupported("invalid PowerPoint text interaction"));
+                    // (2.9.57, 2.9.59) in a client textbox. A macro or program
+                    // action also holds a name record. A link that cannot be
+                    // read is left out; its text stays.
+                    pending_action = None;
+                    for child in
+                        parse_record_spans(self.backing, atom.payload_span(), self.work_budget)
+                            .unwrap_or_default()
+                    {
+                        let action = child.view(self.backing)?;
+                        if action.kind == 0x0ff3 && action.payload.len() == 16 {
+                            pending_action = Some((
+                                view.instance,
+                                u32_at(action.payload, 4)?,
+                                action.payload[8],
+                                action.payload[10],
+                            ));
+                        }
                     }
-                    let children =
-                        parse_record_spans(self.backing, atom.payload_span(), self.work_budget)?;
-                    if children.len() != 1 {
-                        return Err(unsupported("invalid PowerPoint text interaction"));
-                    }
-                    let action = children[0].view(self.backing)?;
-                    if action.kind != 0x0ff3 || action.version != 0 || action.payload.len() != 16 {
-                        return Err(unsupported("invalid PowerPoint text interaction atom"));
-                    }
-                    pending_action = Some((
-                        view.instance,
-                        u32_at(action.payload, 4)?,
-                        action.payload[8],
-                        action.payload[10],
-                    ));
                 }
-                0x0fdf if shape.props.metro.is_some() => {
-                    if view.version != 0 || view.instance > 1 || view.payload.len() != 8 {
-                        return Err(unsupported("invalid PowerPoint text link range"));
-                    }
-                    let (instance, id, action, jump) = pending_action
+                0x0fdf => {
+                    let Some((_, id, action, jump)) = pending_action
                         .take()
-                        .ok_or_else(|| unsupported("orphan PowerPoint text link range"))?;
-                    if instance != view.instance {
-                        return Err(unsupported("invalid PowerPoint text link range"));
-                    }
-                    let over = instance == 1;
+                        .filter(|pending| pending.0 == view.instance && view.payload.len() == 8)
+                    else {
+                        continue;
+                    };
                     // InteractiveInfoAtom.action: 4 is II_HyperlinkAction and
                     // 3 II_JumpAction. PowerPoint 16 PDF controls draw the
                     // range of a mouse-over hyperlink and of a click jump
                     // like a click hyperlink; a mouse-over jump (no control)
                     // states the same verb on `a:hlinkMouseOver`. The other
                     // actions state nothing.
-                    let link = match (action, over) {
-                        (4, _) => left_out(self.presentation.hyperlinks.get(id))?.map(if over {
-                            TextLink::Over
-                        } else {
-                            TextLink::Click
-                        }),
-                        (3, false) => jump_action(jump).map(TextLink::Jump),
-                        (3, true) => jump_action(jump).map(TextLink::OverJump),
+                    let target = || self.presentation.hyperlinks.get(id);
+                    let link = match (action, view.instance) {
+                        (4, 0) => target().map(TextLink::Click),
+                        (4, 1) => target().map(TextLink::Over),
+                        (3, 0) => jump_action(jump).map(TextLink::Jump),
+                        (3, 1) => jump_action(jump).map(TextLink::OverJump),
                         _ => None,
                     };
-                    let begin = u32_at(view.payload, 0)? as usize;
-                    let end = u32_at(view.payload, 4)? as usize;
-                    // [MS-PPT] 2.9.59 requires a range valid for the text,
-                    // for every action: end is greater than begin, and is
-                    // checked against the text once that is known. A link
-                    // without such a range is left out.
-                    if let Some(target) = link.filter(|_| begin < end) {
+                    if let Some(link) = link {
                         *self.model_budget = self
                             .model_budget
                             .checked_sub(2 * std::mem::size_of::<(usize, usize, TextLink<'_>)>())
@@ -1717,7 +1732,8 @@ impl Context<'_> {
                                     "PowerPoint text link model budget exceeded",
                                 )
                             })?;
-                        text_links.push((begin, end, target));
+                        let begin = u32_at(view.payload, 0)? as usize;
+                        text_links.push((begin, u32_at(view.payload, 4)? as usize, link));
                     }
                 }
                 3999 => {
@@ -1897,17 +1913,30 @@ impl Context<'_> {
             }
         };
         let mut paragraphs = project(self.work_budget, self.model_budget)?;
-        let units = blocks[0].encode_utf16().count();
-        text_links.retain(|(_, end, _)| *end <= units);
         if !text_links.is_empty() {
             // Click and mouse-over ranges are independent run properties
-            // and may cover the same characters.
+            // and may cover the same characters. LibreOffice counts the end of
+            // the last paragraph in a range. An edge inside a surrogate pair
+            // moves before its character, so adjacent ranges stay adjacent.
+            let units: Vec<_> = blocks[0].encode_utf16().collect();
+            let edge = |at: usize| match units.get(at) {
+                Some(0xdc00..=0xdfff) => at - 1,
+                Some(_) => at,
+                None => units.len(),
+            };
             for over in [false, true] {
-                let links: Vec<_> = text_links
+                let mut links: Vec<_> = text_links
                     .iter()
-                    .copied()
+                    .map(|&(begin, end, link)| (edge(begin), edge(end), link))
                     .filter(|(_, _, link)| link.over() == over)
                     .collect();
+                links.sort_by_key(|link| link.0);
+                let mut free = 0;
+                links.retain(|&(begin, end, _)| {
+                    let kept = free <= begin && begin < end;
+                    free = if kept { end } else { free };
+                    kept
+                });
                 if !links.is_empty() {
                     let applied = apply_text_links(
                         &mut paragraphs,
@@ -2376,7 +2405,7 @@ mod tests {
         let blob = zip.finish().unwrap().into_inner();
         let property = record(
             0x13,
-            0xf00b,
+            0xf122,
             &[
                 0x83a9u16.to_le_bytes().as_slice(),
                 &(blob.len() as u32).to_le_bytes(),
@@ -2431,8 +2460,68 @@ mod tests {
             && matches!(elements, [SlideElement::Shape(shape)] if shape.geometry == "rect")
     }
 
+    /// A line whose binary shape states no join takes the join of a DrawingML
+    /// copy that is not adopted, here round; the default of the shape type is
+    /// for shapes without such a copy.
+    #[test]
+    fn a_declined_alternative_restates_only_an_unstated_line_join() {
+        use std::io::Write;
+        let join = |kind: &str, theme: Option<crate::ppt::metro::Theme>, stated: Option<u32>| {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            zip.start_file("_rels/.rels", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            write!(zip, r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r" Type="http://schemas.microsoft.com/office/2006/relationships/{kind}" Target="part.xml"/></Relationships>"#).unwrap();
+            let blob = zip.finish().unwrap().into_inner();
+            let table = |kind: u16, properties: &[(u16, u32)], complex: &[u8]| {
+                let mut payload = Vec::new();
+                for (id, value) in properties {
+                    payload.extend(id.to_le_bytes());
+                    payload.extend(value.to_le_bytes());
+                }
+                payload.extend(complex);
+                record((properties.len() as u16) << 4 | 3, kind, &payload)
+            };
+            // lineColor, lineJoinStyle and the line booleans (MS-ODRAW 2.3.8).
+            let mut line = vec![(0x01c0, 0)];
+            line.extend(stated.map(|join| (0x01d6, join)));
+            line.push((0x01ff, 0x0008_0008));
+            let tables = vec![
+                table(0xf00b, &line, &[]),
+                table(0xf122, &[(0x83a9, blob.len() as u32)], &blob),
+            ];
+            let drawing = record(
+                15,
+                1036,
+                &record(15, 0xf002, &shape(1, 0, 0xf010, [0, 0, 100, 100], tables)),
+            );
+            let document = record(15, SLIDE_CONTAINER, &drawing);
+            let (span, _) = record_span_with_end(&document, 0, &mut 100, "slide").unwrap();
+            let mut presentation = presentation(span);
+            presentation.metro_themes = vec![theme.map(Into::into)];
+            let mut result = slide(
+                0,
+                &presentation,
+                &document,
+                None,
+                &mut media::SpanStore::new(Vec::new()),
+                &mut 10_000,
+                &mut 100_000,
+                &mut (16 * 1024 * 1024),
+            )
+            .unwrap();
+            match result.elements.remove(0) {
+                SlideElement::Shape(shape) => shape.stroke.unwrap().line_join.unwrap(),
+                _ => panic!("expected a shape"),
+            }
+        };
+        let declined = || Some(crate::ppt::metro::Theme::BudgetLimited);
+        assert_eq!(join("downRev", None, None), "miter");
+        assert_eq!(join("shapeXml", declined(), None), "round");
+        assert_eq!(join("shapeXml", declined(), Some(1)), "miter");
+    }
+
     /// A text box with one interaction (MS-PPT 2.6.8-10) on its first two
-    /// characters, in a shape that carries a checksum-only metroBlob.
+    /// characters.
     fn interactive_text(
         instance: u16,
         action: u8,
@@ -2440,38 +2529,42 @@ mod tests {
         range_instance: u16,
         range: (u8, u8),
     ) -> Result<Slide, String> {
-        use std::io::Write;
-        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        zip.start_file("_rels/.rels", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="downrev" Type="http://schemas.microsoft.com/office/2006/relationships/downRev" Target="downrev.xml"/></Relationships>"#).unwrap();
-        let blob = zip.finish().unwrap().into_inner();
-        let property = record(
-            0x13,
-            0xf122,
+        interactive_records(
             &[
-                0x83a9u16.to_le_bytes().as_slice(),
-                &(blob.len() as u32).to_le_bytes(),
-                &blob,
-            ]
-            .concat(),
-        );
-        let mut info = [0u8; 16];
-        info[4..8].copy_from_slice(&7u32.to_le_bytes());
-        info[8] = action;
-        info[10] = jump;
-        let textbox = record(
-            15,
-            0xf00d,
-            &[
-                record(0, 3999, &4u32.to_le_bytes()),
-                record(0, TEXT_CHARS_ATOM, &[b'a', 0, b'b', 0, b'c', 0]),
-                record((instance << 4) | 15, 0x0ff2, &record(0, 0x0ff3, &info)),
+                interaction(instance, action, jump, 7),
                 record(
                     range_instance << 4,
                     0x0fdf,
                     &[range.0, 0, 0, 0, range.1, 0, 0, 0],
                 ),
+            ]
+            .concat(),
+        )
+    }
+
+    fn interaction(instance: u16, action: u8, jump: u8, target: u32) -> Vec<u8> {
+        let mut info = [0u8; 16];
+        info[4..8].copy_from_slice(&target.to_le_bytes());
+        info[8] = action;
+        info[10] = jump;
+        record((instance << 4) | 15, 0x0ff2, &record(0, 0x0ff3, &info))
+    }
+
+    /// A text box of three characters with the interaction `records`; the
+    /// document lists a link target with the number 7.
+    fn interactive_records(records: &[u8]) -> Result<Slide, String> {
+        interactive_text_records("abc", records)
+    }
+
+    fn interactive_text_records(text: &str, records: &[u8]) -> Result<Slide, String> {
+        let text: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let textbox = record(
+            15,
+            0xf00d,
+            &[
+                record(0, 3999, &4u32.to_le_bytes()),
+                record(0, TEXT_CHARS_ATOM, &text),
+                records.to_vec(),
                 // An origin ruler: left margin and indent 0 at level 0.
                 record(
                     0,
@@ -2490,13 +2583,7 @@ mod tests {
                 &record(
                     15,
                     0xf002,
-                    &shape(
-                        202,
-                        0x200,
-                        0xf010,
-                        [0, 0, 100, 100],
-                        vec![property, textbox],
-                    ),
+                    &shape(202, 0x200, 0xf010, [0, 0, 100, 100], vec![textbox]),
                 ),
             ),
         );
@@ -2567,7 +2654,7 @@ mod tests {
         );
         assert_eq!(
             links(interactive_text(1, 4, 0, 1, (0, 2)).unwrap()),
-            [[None, None, url], [None, None, None]]
+            [[None, None, url.clone()], [None, None, None]]
         );
         assert_eq!(
             links(interactive_text(0, 3, 1, 0, (0, 2)).unwrap()),
@@ -2610,29 +2697,106 @@ mod tests {
                 (None, None)
             ]
         );
-        // [MS-PPT] 2.9.59: the end of a range is greater than its begin,
-        // whatever the action does.
-        for action in [4, 2] {
-            for range in [(2, 1), (1, 1)] {
-                assert_eq!(
-                    links(interactive_text(0, action, 0, 0, range).unwrap()),
-                    [[None, None, None]]
-                );
-            }
-        }
-        // [MS-PPT] 2.9.59: a range past the three characters is not valid
-        // for the text, which is drawn without the link.
-        for action in [4, 2] {
+        // A range past the three characters covers all of them.
+        assert_eq!(
+            links(interactive_text(0, 4, 0, 0, (0, 4)).unwrap()),
+            [[url.clone(), None, None]]
+        );
+        // Links that cannot be read leave the text: an empty range, a range
+        // of the other interaction, one without an action, a target the list
+        // does not hold.
+        let action = interaction(0, 4, 0, 7);
+        let range = |instance: u16, begin: u8, end: u8| {
+            record(instance << 4, 0x0fdf, &[begin, 0, 0, 0, end, 0, 0, 0])
+        };
+        for records in [
+            vec![action.clone(), range(0, 1, 1)],
+            vec![action.clone(), range(0, 2, 1)],
+            vec![action.clone(), range(1, 0, 2)],
+            vec![range(0, 0, 2)],
+            vec![interaction(0, 4, 0, 8), range(0, 0, 2)],
+        ] {
             assert_eq!(
-                links(interactive_text(0, action, 0, 0, (0, 4)).unwrap()),
+                links(interactive_records(&records.concat()).unwrap()),
                 [[None, None, None]]
             );
         }
-        // A range of the other interaction, or an unknown one, is malformed.
-        for (instance, range) in [(0, 1), (1, 0), (2, 2)] {
-            let slide = interactive_text(instance, 4, 0, range, (0, 2));
-            assert_eq!(without(slide, "PowerPoint text").len(), 1);
+        // The range takes the action right before it, and the first of two
+        // ranges on the same characters stands.
+        let jump = interaction(0, 3, 1, 7);
+        for records in [
+            vec![jump.clone(), action.clone(), range(0, 0, 2)],
+            vec![action.clone(), range(0, 0, 2), jump, range(0, 1, 3)],
+        ] {
+            assert_eq!(
+                links(interactive_records(&records.concat()).unwrap()),
+                [[url.clone(), None, None], [None, None, None]]
+            );
         }
+        // A program action holds the name of the program too.
+        let name = record(2 << 4, 0x0fba, &[b'x', 0]);
+        let mut info = [0u8; 16];
+        info[8] = 2;
+        let program = record(15, 0x0ff2, &[record(0, 0x0ff3, &info), name].concat());
+        assert_eq!(
+            links(interactive_records(&[program, range(0, 0, 2)].concat()).unwrap()),
+            [[None, None, None]]
+        );
+        // A damaged action: a child record longer than its container, and a
+        // cut record header.
+        let mut long = record(0, 0x0ff3, &info);
+        long[4] = 0xff;
+        for children in [long, vec![1, 2, 3]] {
+            let damaged = record(15, 0x0ff2, &children);
+            assert_eq!(
+                links(interactive_records(&[damaged, range(0, 0, 2)].concat()).unwrap()),
+                [[None, None, None]]
+            );
+        }
+    }
+
+    #[test]
+    fn a_text_link_that_cuts_a_character_ends_before_it() {
+        let linked = |ranges: &[(u8, u8)]| {
+            let records: Vec<u8> = ranges
+                .iter()
+                .flat_map(|&(begin, end)| {
+                    [
+                        interaction(0, 4, 0, 7),
+                        record(0, 0x0fdf, &[begin, 0, 0, 0, end, 0, 0, 0]),
+                    ]
+                    .concat()
+                })
+                .collect();
+            let slide = interactive_text_records("a\u{1f600}b", &records).unwrap();
+            let SlideElement::Shape(shape) = &slide.elements[0] else {
+                panic!("shape expected")
+            };
+            shape.text_body.as_ref().unwrap().paragraphs[0]
+                .runs
+                .iter()
+                .map(|run| match run {
+                    TextRun::Text(data) => (data.text.clone(), data.hyperlink.is_some()),
+                    _ => panic!("text run expected"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let run = |text: &str, link: bool| (text.to_string(), link);
+        // The character is the second and third code unit.
+        assert_eq!(
+            linked(&[(0, 2)]),
+            [run("a", true), run("\u{1f600}b", false)]
+        );
+        assert_eq!(
+            linked(&[(2, 4)]),
+            [run("a", false), run("\u{1f600}b", true)]
+        );
+        assert_eq!(
+            linked(&[(0, 2), (2, 4)]),
+            [run("a", true), run("\u{1f600}b", true)]
+        );
+        // Half of the character only: no link is left.
+        assert_eq!(linked(&[(1, 2)]), [run("a\u{1f600}b", false)]);
     }
 
     #[test]
@@ -2748,7 +2912,10 @@ mod tests {
         );
         assert_eq!(shape.geometry, "rect");
         assert!(matches!(shape.fill, Some(Fill::Solid { ref color }) if color == "112233"));
-        assert_eq!(shape.stroke.as_ref().unwrap().color, "445566");
+        let stroke = shape.stroke.as_ref().unwrap();
+        assert_eq!(stroke.color, "445566");
+        // The rectangle states no join; its type is mitered.
+        assert_eq!(stroke.line_join.as_deref(), Some("miter"));
         assert_eq!(shape.text_body.as_ref().unwrap().paragraphs.len(), 1);
     }
 
@@ -3411,8 +3578,8 @@ mod tests {
                 )),
             }
         }
-        // Picture-frame backing fill: only an explicit fFilled with a solid
-        // fillColor is painted; frames that leave fFilled alone stay unfilled.
+        // Picture-frame backing fill: only an explicit fFilled is
+        // painted; frames that leave fFilled alone stay unfilled.
         let backing = |values: &[(u16, u32)]| {
             project(
                 75,
@@ -3438,8 +3605,11 @@ mod tests {
             assert!(picture_fill(backing(&values).unwrap()).is_none());
         }
         let bare = |elements: &[SlideElement]| matches!(elements, [SlideElement::Picture(picture)] if picture.fill.is_none());
-        let model = backing(&[(0x1bf, 0x0010_0010)]);
-        assert!(bare(&without(model, "without a color")));
+        // PowerPoint leaves out the default colour, white.
+        assert!(matches!(
+            picture_fill(backing(&[(0x1bf, 0x0010_0010)]).unwrap()),
+            Some(Fill::Solid { ref color }) if color == "FFFFFF"
+        ));
         // A frame with another fill kind projects it as a shape would.
         take_best_effort();
         assert!(matches!(

@@ -203,6 +203,18 @@ describe('§20.1.10.83 textbox <wps:bodyPr vert> — vertical text-box rendering
     expect(norm(glyphs.find((g) => g.text === 'A')!.angleDeg)).toBeCloseTo(angle);
   });
 
+  it.each([
+    [90, [0, 85, 200, 30]], [-90, [0, 85, 200, 30]], [180, [85, 0, 30, 200]],
+  ] as const)('sets upright text of a shape turned by %s in the box seen on the page', (rotation, seen) => {
+    const layOut = (extra: object, [x, y, w, h]: readonly [number, number, number, number]) =>
+      acquireAndPaintShapeTextBox({ ...richTextbox([run('word word word word')]), ...extra },
+        x, y, w, h, makeMatrixCtx().ctx, 1, {})!;
+    const turned = layOut({ rotation, textUpright: true }, [85, 0, 30, 200]);
+    expect(turned.story).toEqual(layOut({}, seen).story);
+    // The shape keeps its own box, which its rotation then turns.
+    expect(turned.flowBounds).toEqual({ xPt: 85, yPt: 0, widthPt: 30, heightPt: 200 });
+  });
+
   it('draws every glyph of stacked text that holds runs of several colours, each in its run colour', () => {
     // FORMATTING_SEAM_NO_BREAK: the two runs are one piece in two paints.
     // The stacked projection replaces its operations with one per glyph;

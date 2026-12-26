@@ -768,6 +768,52 @@ describe('a line over columns', () => {
     expect(texts.filter(({ text }) => /^6[13]$/.test(text)).map(({ text }) => text)).toEqual(['61']);
   });
 
+  describe('of a deleted second date axis', () => {
+    /** Centres of the columns and of the points of the line. */
+    const centres = (extra: object = {}, own?: string[]) => {
+      const { marks } = render(model([bar(), { kind: 'line', axis: 'secondary', series: [{ values: [60, 40, 50], categories: own }] }], {
+        catAxisIsDate: true, categories: ['45292', '45293', '45298'],
+        secondaryCatAxis: { hidden: true, dateAxis: true, crosses: 'autoZero' }, ...extra,
+      } as unknown as Partial<ChartModel>));
+      return {
+        marks, columns: marksOf(marks, 0).filter(({ op }) => op === 'fill').map(mark => (xs(mark)[0] + xs(mark)[1]) / 2),
+        points: marksOf(marks, 1).find(({ op }) => op === 'stroke')!.points.map(([x]) => x),
+      };
+    };
+
+    it('stands on the dates of the columns', () => {
+      const { columns, points } = centres();
+      expect(points).toHaveLength(3);
+      points.forEach((x, index) => expect(x).toBeCloseTo(columns[index], 6));
+      expect((points[2] - points[1]) / (points[1] - points[0])).toBeCloseTo(5, 6);
+      // Its own dates count for nothing (PowerPoint control export date-order-review-r1).
+      expect(centres({}, ['45300', '45310', '45312']).points).toEqual(points);
+    });
+
+    it('joins its points in the order of those dates', () => {
+      const { columns, points } = centres({ categories: ['45298', '45292', '45293'] });
+      expect(points).toEqual([...points].sort((a, b) => a - b));
+      [...columns].sort((a, b) => a - b).forEach((x, index) => expect(points[index]).toBeCloseTo(x, 6));
+    });
+
+    it('takes the base unit of the first axis', () => {
+      // January, March and April: two slots, then one.
+      const { points } = centres({ categories: ['45292', '45366', '45390'], catAxisBaseTimeUnit: 'months' });
+      expect((points[1] - points[0]) / (points[2] - points[1])).toBeCloseTo(2, 6);
+    });
+
+    it('has its up/down bars there too', () => {
+      const { marks } = render(model([bar(), { kind: 'line', axis: 'secondary', series: [{ values: [60, 40, 60] }, { values: [40, 60, 80] }] }], {
+        catAxisIsDate: true, categories: ['45292', '45293', '45298'],
+        secondaryCatAxis: { hidden: true, dateAxis: true, crosses: 'autoZero' },
+        lineGroupDecorations: [{ groupIndex: 0, upDownBars: { gapWidthPercent: 100, up: { fillColor: 'BB0001' }, down: { fillColor: 'BB0001' } } }],
+      } as unknown as Partial<ChartModel>));
+      const bars = marks.filter(mark => mark.color === 'BB0001' && mark.op === 'fill').map(mark => (Math.min(...xs(mark)) + Math.max(...xs(mark))) / 2);
+      expect(bars).toHaveLength(3);
+      bars.forEach((x, index) => expect(x).toBeCloseTo(centres().points[index], 6));
+    });
+  });
+
   it('leaves out points before the minimum of a date axis', () => {
     const { texts } = render(model([
       bar(), { kind: 'line', series: [labelled([61, 62, 63])] },

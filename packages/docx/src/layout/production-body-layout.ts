@@ -686,7 +686,9 @@ function acquireBodyParagraphAtLocation(
   const ownContext = resolveBodyParagraphLayoutContext(state, paragraph);
   const context = foldedSpaceBeforePt > 0
     ? { ...ownContext, spaceBeforePt: Math.max(0, ownContext.spaceBeforePt - foldedSpaceBeforePt) } : ownContext;
-  const exclusions = paragraphWrapExclusions(state.floats, location.flowDomainId);
+  // WORD_DROP_CAP_ANCHOR: a cap in the page margin keeps no text out.
+  const exclusions = paragraphWrapExclusions(state.floats.filter((float) => !float.dropCap
+    || float.xRight > location.availableBounds.xPt + FLOAT_OVERLAP_EPS), location.flowDomainId);
   const sourceStore = state.layoutServices && layoutSourceStoreOf(state.layoutServices);
   const minimumBand = sourceStore && nativeUnitMinimumBodyBand(sourceStore,
     state.sectionLayout, state.storyContext, paragraph, context,
@@ -783,11 +785,6 @@ function acquireBodyParagraphAtLocation(
       ? undefined
       : {
           boundary: continuation.boundary,
-          ...(continuation.uniformRubyAdvancePt === undefined
-            ? {}
-            : {
-                uniformRubyAdvancePt: continuation.uniformRubyAdvancePt,
-              }),
         },
   );
 }
@@ -2082,6 +2079,9 @@ function measureBodyParagraphEntry(
       paragraphId: sessionState.floatRegistry.nextParagraphId,
       exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
       ...(frameGroup.framePr.wrap === 'none' ? {} : { avoidedByTablesAfter: request.input.source.path[0]! }),
+      ...(frameGroup.framePr.dropCap === 'drop' || frameGroup.framePr.dropCap === 'margin'
+        // The text stands on its right only (registerFrameFloat).
+        ? { dropCap: true as const, wrapSide: 'right' } : {}),
       bounds: Object.freeze({
         xPt: box.x,
         yPt: box.y,
@@ -2227,9 +2227,6 @@ function measureBodyParagraphEntry(
           ...(measured.markMultipleLeadingPt ? { markMultipleLeadingPt: measured.markMultipleLeadingPt } : {}),
         }
       : {}),
-    ...(measured.uniformRubyAdvancePt == null
-      ? {}
-      : { uniformRubyAdvancePt: measured.uniformRubyAdvancePt }),
     ...hostFloatDeferralFacts(state.layoutSettings.compat, layout),
     ...(floatEntries.length === 0 && collisionEntries.length === 0
       ? {}
@@ -3982,7 +3979,7 @@ function commitBodyFlowRegistryDelta(
           kind: 'table',
           tableOverlap: entry.overlap,
         }
-      : { ...core, kind: entry.kind };
+      : { ...core, kind: entry.kind, ...(entry.kind === 'frame' && entry.dropCap ? { dropCap: true as const } : {}) };
   });
   if (delta.floats) {
     state.floats.push(...retainedFloats);

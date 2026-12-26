@@ -60,26 +60,22 @@ impl Paint {
     /// corpus picture frames that do not set fFilled themselves as `noFill`
     /// (even though the drawing-group defaults set fFilled), and the frames
     /// with an explicit fFilled = 1 and fillColor as a solid spPr fill, which
-    /// its PDF export paints behind transparent pixels. `Ok(None)` for an
+    /// its PDF export paints behind transparent pixels. It leaves out a
+    /// fillColor of white, the default (MS-ODRAW 2.3.7.2). `None` for an
     /// unfilled frame and for a frame whose fill is not solid (the direct
-    /// model's `picture_frame_fill` projects those), `Err` for a solid fill
-    /// without a colour.
-    pub(super) fn picture_backing(&self) -> Result<Option<(u32, u32)>, String> {
-        if !self.frame_filled() {
-            return Ok(None);
-        }
-        match (self.fill_type.unwrap_or(0), self.fill) {
-            (0, Some(color)) => Ok(Some((color, self.fill_alpha.unwrap_or(65536)))),
-            (0, None) => Err(super::unsupported(
-                "PowerPoint picture frame fill without a color",
-            )),
-            // The caller projects the other fill kinds.
-            _ => Ok(None),
-        }
+    /// model's `picture_frame_fill` projects those).
+    pub(super) fn picture_backing(&self) -> Option<(u32, u32)> {
+        (self.frame_filled() && self.fill_type.unwrap_or(0) == 0).then(|| {
+            (
+                self.fill.unwrap_or(0xffffff),
+                self.fill_alpha.unwrap_or(65536),
+            )
+        })
     }
 
     pub(super) fn model_with_custom_geometry(
         &self,
+        kind: u16,
         scheme: Option<&scheme::Scheme>,
         allow_fill: bool,
         allow_line: bool,
@@ -96,7 +92,7 @@ impl Paint {
         };
         let stroke = self
             .solid_line_values(allow_line)
-            .and_then(|_| self.model_stroke(scheme));
+            .and_then(|_| self.model_stroke(kind, scheme));
         (Some(fill.unwrap_or(Fill::None)), stroke)
     }
 
@@ -129,13 +125,69 @@ impl Paint {
             .flatten()
     }
 
-    fn model_stroke(&self, scheme: Option<&scheme::Scheme>) -> Option<Stroke> {
+    /// The shape's own shadow (MS-ODRAW 2.3.13) as DrawingML's outer shadow.
+    /// PowerPoint 16 stores its presets this way: the offset is `dist` and
+    /// `dir`, shadowSoftness is `blurRad`, and the origin, in halves of the
+    /// shape from its centre, is `algn`. Its shadow keeps its direction when
+    /// the shape turns. A second shadow (msoshadowDouble) and the highlight
+    /// of an embossed one are not drawn.
+    pub(super) fn model_shadow(
+        &self,
+        scheme: Option<&scheme::Scheme>,
+    ) -> Option<ooxml_common::effect::Shadow> {
+        if self.shadowed != Some(true) {
+            return None;
+        }
+        let value = |id: usize| self.shadow[id - 0x200];
+        let color = model_color(value(0x201).unwrap_or(0x0080_8080), 65536, scheme)?;
+        let fixed = |id: usize| value(id).map(|value| f64::from(value as i32) / 65536.0);
+        let scale = |id: usize| fixed(id).filter(|value| *value != 1.0);
+        let offset = |id: usize| f64::from(value(id).map_or(0x6338, |value| value as i32));
+        // The offsets belong to the offset and double shadows (2.3.13.6-7).
+        let (x, y) = match value(0x200).unwrap_or(0) {
+            2 => (0.0, 0.0),
+            _ => (offset(0x205), offset(0x206)),
+        };
+        let side = |id: usize| fixed(id).map_or(0, |v| i8::from(v > 0.25) - i8::from(v < -0.25));
+        let algn = match (side(0x210), side(0x211)) {
+            (-1, -1) => "tl",
+            (0, -1) => "t",
+            (1, -1) => "tr",
+            (-1, 0) => "l",
+            (1, 0) => "r",
+            (-1, _) => "bl",
+            (0, 1) => "b",
+            (1, _) => "br",
+            _ => "ctr",
+        };
+        Some(ooxml_common::effect::Shadow {
+            color,
+            alpha: fixed(0x204).unwrap_or(1.0).clamp(0.0, 1.0),
+            blur: i64::from(self.shadow_softness.unwrap_or(0).min(0x0011_70d8)),
+            dist: x.hypot(y).round() as i64,
+            dir: y.atan2(x).to_degrees().rem_euclid(360.0),
+            sx: scale(0x209),
+            sy: scale(0x20c),
+            kx: fixed(0x20a)
+                .filter(|value| *value != 0.0)
+                .map(|value| value.atan().to_degrees()),
+            ky: None,
+            algn: Some(algn.to_owned()),
+            rot_with_shape: Some(false),
+        })
+    }
+
+    pub(super) fn states_line_join(&self) -> bool {
+        self.details.states_join()
+    }
+
+    fn model_stroke(&self, kind: u16, scheme: Option<&scheme::Scheme>) -> Option<Stroke> {
         let color = model_color(
             self.line.unwrap_or(0),
             self.line_alpha.unwrap_or(65536),
             scheme,
         )?;
-        let (line_join, miter_limit) = self.details.join();
+        let (line_join, miter_limit) = self.details.join(kind);
         let arrow = |end: crate::officeart::stroke::LineEnd<'_>| ArrowEnd {
             kind: end.kind.to_owned(),
             w: end.width.to_owned(),
@@ -157,7 +209,16 @@ impl Paint {
             alignment: None,
             head_end: self.details.line_end(0).map(arrow),
             tail_end: self.details.line_end(1).map(arrow),
-            cmpd: None,
+            // MSOLINESTYLE (MS-ODRAW 2.4.14) lists the ST_CompoundLine values
+            // of ECMA-376 20.1.10.15 in the same order.
+            cmpd: match self.line_style {
+                Some(1) => Some("dbl"),
+                Some(2) => Some("thickThin"),
+                Some(3) => Some("thinThick"),
+                Some(4) => Some("tri"),
+                _ => None,
+            }
+            .map(str::to_owned),
         })
     }
 }
@@ -193,10 +254,86 @@ pub(super) fn model_color(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_line_style_is_a_compound_line() {
+        let compound = |local: Option<u32>, master: Option<u32>| {
+            let [mut child, mut parent] = [Paint::default(); 2];
+            child.property(0x1c0, 0).unwrap();
+            for (paint, style) in [(&mut child, local), (&mut parent, master)] {
+                if let Some(style) = style {
+                    paint.property(0x1cd, style).unwrap();
+                }
+            }
+            child.inherit(&parent).model_stroke(1, None).unwrap().cmpd
+        };
+        assert_eq!(compound(Some(0), None), None);
+        for (style, name) in [(1, "dbl"), (2, "thickThin"), (3, "thinThick"), (4, "tri")] {
+            assert_eq!(compound(Some(style), None).as_deref(), Some(name));
+            assert_eq!(compound(None, Some(style)).as_deref(), Some(name));
+            assert_eq!(compound(Some(0), Some(style)), None);
+        }
+    }
+
+    #[test]
+    fn a_shape_shadow_is_an_outer_shadow() {
+        let mut paint = Paint::default();
+        // PowerPoint's own save of a theme effect: no x offset, 20000 EMUs
+        // down, 40000 EMUs of blur, 38% black, origin at the bottom middle.
+        for (id, value) in [
+            (0x201, 0),
+            (0x204, 0x6147),
+            (0x205, 0),
+            (0x206, 20_000),
+            (0x211, 0x8000),
+            (0x21c, 40_000),
+        ] {
+            paint.property(id, value).unwrap();
+        }
+        assert_eq!(paint.model_shadow(None), None);
+        // fShadow without its use bit is no shadow.
+        paint.property(0x23f, 2).unwrap();
+        assert_eq!(paint.model_shadow(None), None);
+        paint.property(0x23f, 0x0002_0002).unwrap();
+        let shadow = paint.model_shadow(None).unwrap();
+        assert_eq!(shadow.color, "000000");
+        assert_eq!(
+            (shadow.blur, shadow.dist, shadow.dir),
+            (40_000, 20_000, 90.0)
+        );
+        assert!((shadow.alpha - 0.38).abs() < 0.001);
+        assert_eq!(shadow.algn.as_deref(), Some("b"));
+        assert_eq!((shadow.sx, shadow.sy, shadow.kx), (None, None, None));
+        assert_eq!(shadow.rot_with_shape, Some(false));
+        // A shape takes its master shape's shadow and can turn it off.
+        let mut child = Paint::default();
+        assert!(child.inherit(&paint).model_shadow(None).is_some());
+        child.property(0x23f, 0x0002_0000).unwrap();
+        assert_eq!(child.inherit(&paint).model_shadow(None), None);
+        // The defaults (2.3.13.2, 5-7): opaque 808080, 25400 EMUs each way.
+        let mut plain = Paint::default();
+        plain.property(0x23f, 0x0002_0002).unwrap();
+        let shadow = plain.model_shadow(None).unwrap();
+        assert_eq!((shadow.color.as_str(), shadow.alpha), ("808080", 1.0));
+        assert_eq!((shadow.dist, shadow.dir), (35_921, 45.0));
+        // A msoshadowRich shadow is scaled about its origin, without offset.
+        plain.property(0x200, 2).unwrap();
+        plain.property(0x209, 0x1051e).unwrap();
+        let shadow = plain.model_shadow(None).unwrap();
+        assert_eq!(shadow.dist, 0);
+        assert!((shadow.sx.unwrap() - 1.02).abs() < 0.001);
+        assert_eq!(shadow.algn.as_deref(), Some("ctr"));
+    }
+
     /// The direct model's paint for a filled preset (allow_fill) or a line
     /// preset (no fill area); lines are always allowed.
     fn model(p: &Paint, allow_fill: bool) -> (Option<Fill>, Option<Stroke>) {
-        p.model_with_custom_geometry(None, allow_fill, true, None)
+        p.model_with_custom_geometry(
+            if allow_fill { 1 } else { 20 },
+            None,
+            allow_fill,
+            true,
+            None,
+        )
     }
 
     fn solid(fill: &Option<Fill>) -> Option<&str> {
@@ -227,7 +364,8 @@ mod tests {
                             && enabled != Some(false)
                             && ok != Some(false)
                             && kind.unwrap_or(0) == 0;
-                        let (fill, line) = p.model_with_custom_geometry(None, allow, allow, None);
+                        let (fill, line) =
+                            p.model_with_custom_geometry(1, None, allow, allow, None);
                         assert_eq!(solid(&fill), painted.then_some("112233"));
                         assert_eq!(
                             line.map(|line| line.color),
@@ -298,7 +436,7 @@ mod tests {
             p.background_model(None, Some(Fill::None)),
             Some(Fill::None)
         ));
-        let (fill, _) = p.model_with_custom_geometry(None, true, false, Some(Fill::None));
+        let (fill, _) = p.model_with_custom_geometry(1, None, true, false, Some(Fill::None));
         assert!(matches!(fill, Some(Fill::None)));
 
         p.property(0x1bf, 0x00100000).unwrap();
@@ -306,6 +444,7 @@ mod tests {
             .background_model(None, Some(Fill::None))
             .is_some_and(|fill| matches!(fill, Fill::None)));
         let (fill, _) = p.model_with_custom_geometry(
+            1,
             None,
             true,
             false,
@@ -520,7 +659,7 @@ mod tests {
         scheme[4] = 0x563412;
         let fill = |scheme: &scheme::Scheme| {
             inherited
-                .model_with_custom_geometry(Some(scheme), true, true, None)
+                .model_with_custom_geometry(1, Some(scheme), true, true, None)
                 .0
         };
         assert_eq!(solid(&fill(&scheme)), Some("123456"));

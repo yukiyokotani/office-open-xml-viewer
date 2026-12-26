@@ -155,13 +155,22 @@ describe('kinsoku across U+0020 spaces', () => {
   });
 
   it('ends no line at spaces after an opening mark when the grapheme search retracts', () => {
-    // 漢漢漢（ 幅 ） in a 70pt band, overflowPunct on in mode 14: ） may not
-    // begin the line, and the line may not end at the spaces after （
-    // either; （ moves down with 幅.
+    // 漢漢漢（ 幅 ） in a 70pt band without overflowPunct: ） may not begin the
+    // line, and the line may not end at the spaces after （ either; （ moves
+    // down with 幅.
+    const noHang: Options = { settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 14 } as DocSettings,
+      paragraph: { overflowPunct: false }, section: { pageWidth: 110 }, run: { langEastAsia: 'ja-jp' } };
+    expect(lines(['漢漢漢（ 幅 ） 漢'], noHang)).toEqual(['漢漢漢', '（ 幅 ） 漢']);
+    expect(lines(['漢漢漢（ ', '幅 ） 漢'], noHang)).toEqual(['漢漢漢', '（ 幅 ） 漢']);
+  });
+
+  it('keeps the space after a hanging mark on the line', () => {
+    // 漢漢漢（ 幅 ） in a 70pt band, overflowPunct on in mode 14: ） hangs, and
+    // the space after it starts no line (WORD_LINE_END_SPACES_START_NO_LINE).
     const hang: Options = { settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 14 } as DocSettings,
       paragraph: { overflowPunct: true }, section: { pageWidth: 110 }, run: { langEastAsia: 'ja-jp' } };
-    expect(lines(['漢漢漢（ 幅 ） 漢'], hang)).toEqual(['漢漢漢', '（ 幅 ） 漢']);
-    expect(lines(['漢漢漢（ ', '幅 ） 漢'], hang)).toEqual(['漢漢漢', '（ 幅 ） 漢']);
+    expect(lines(['漢漢漢（ 幅 ） 漢'], hang)).toEqual(['漢漢漢（ 幅 ） ', '漢']);
+    expect(lines(['漢漢漢（ ', '幅 ） 漢'], hang)).toEqual(['漢漢漢（ 幅 ） ', '漢']);
   });
 
   it('fits a word it moves down as it leads the next line, without the gap it leaves', () => {
@@ -599,7 +608,7 @@ describe('a mark hanging past the band under the tables', () => {
     // pass tracks admissions for it although the text is printable ASCII.
     // The overlong word cut after it makes the paragraph fall back to the
     // established rules, as every word cut does.
-    expect(lines(['x ', 'a', 'b', 'c ', 'abcdef'], grid)).toEqual(['x abc', ' ', 'abcde', 'f']);
+    expect(lines(['x ', 'a', 'b', 'c ', 'abcdef'], grid)).toEqual(['x abc ', 'abcde', 'f']);
   });
 
   it('measures an opening mark moved down as compressed at the line start only under the tables', () => {

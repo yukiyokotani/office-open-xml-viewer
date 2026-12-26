@@ -9,7 +9,7 @@ import {
   graphemeClusterOffsets, isSymbolFontFamily, type HyperlinkTarget,
 } from '@silurus/ooxml-core';
 import { classifyPptxHyperlink } from '../hyperlink';
-import type { PowerPointFaceMetrics } from '../powerpoint-line-metrics.js';
+import { convertedSymbolMetrics, type PowerPointFaceMetrics } from '../powerpoint-line-metrics.js';
 import { emptyEastAsianSlotCjkLang, isEastAsianSlotSymbol } from '../east-asian-default.js';
 import { runTextFontData, type PptxFontSlot, type PptxTextFontData } from '../run-font-data.js';
 import {
@@ -239,6 +239,45 @@ export function measureTextAdvance(
   }
   const internalBoundaries = Math.max(0, codePointCount(text) - 1);
   return ctx.measureText(text).width + letterSpacingPx * internalBoundaries;
+}
+
+/** The advance of a laid-out segment, or of `text`, a part of it. */
+export function segmentAdvance(ctx: CanvasRenderingContext2D, seg: LayoutSegment, text = seg.text): number {
+  return seg.uprightDigits
+    ? seg.uprightDigits.ascent + seg.uprightDigits.descent
+    : measureTextAdvance(ctx, text, seg.letterSpacingPx ?? 0);
+}
+
+/** The digit extent of the current font in a line of vertical table text. */
+function digitExtent(ctx: CanvasRenderingContext2D, sizePx: number): { ascent: number; descent: number } {
+  const metrics = ctx.measureText('0');
+  const ascent = metrics.fontBoundingBoxAscent;
+  const descent = metrics.fontBoundingBoxDescent;
+  return ascent > 0 && descent >= 0 ? { ascent, descent } : { ascent: sizePx, descent: 0 };
+}
+
+/**
+ * Upright digits, two at a time from the start of `text`, and what is between.
+ * A digit that carries a mark (a keycap emoji, say) is no digit here.
+ */
+function digitPieces(text: string): string[] {
+  return text.match(/(?:[0-9](?!\p{M})){1,2}|(?:[^0-9]|[0-9](?=\p{M}))+/gu) ?? [text];
+}
+const isDigitPiece = (text: string): boolean => /^[0-9]{1,2}$/.test(text);
+
+/** The styles of the runs whose first digit follows a digit of the run before:
+ * a pair never spans two runs, so such a run opens its own segment. */
+function digitSeams(input: readonly DrawingMlInputRun<LayoutSegment>[]): Set<LayoutSegment> {
+  const seams = new Set<LayoutSegment>();
+  let afterDigit = false;
+  for (const run of input) {
+    if (run.type !== 'text') afterDigit = false;
+    else if (run.text) {
+      if (afterDigit && /^[0-9]/.test(run.text)) seams.add(run.style);
+      afterDigit = /[0-9]$/.test(run.text);
+    }
+  }
+  return seams;
 }
 
 /**
@@ -530,12 +569,13 @@ export function paragraphInputRuns(
     // would without a metric (wholeFontMetrics settles which metric they keep).
     const splitShare = (share: PowerPointFaceMetrics | undefined) => share?.partial ? undefined : share;
     let groupFamily = family;
+    let groupSymbol = false;
     const latinShare = lineMetricFor(family, bold, italic, rc, measureCtx, fontDataFor('latin', family)) ?? null;
     const emitGroup = () => {
       if (group) {
         input.push({ type: 'text', text: group,
           style: { ...baseStyle, font: groupFont, lineMetric: groupShare,
-            lineMetricLatin: latinShare, faceFamily: groupFamily, faceFamilyLatin: family,
+            ...(groupSymbol ? { lineMetricMark: latinShare ?? undefined } : { lineMetricLatin: latinShare }), faceFamily: groupFamily, faceFamilyLatin: family,
             fontLatin: stackFontFor('latin', family, '') } });
       }
       group = '';
@@ -569,6 +609,7 @@ export function paragraphInputRuns(
       let font = eaSymbol ? stackFontFor('ea', familyEa, cluster)
         : eaGlyph ? eaFont : csGlyph ? csFontFor(csFace, cluster) : stackFontFor('latin', family, cluster);
       let face = eaGlyph ? familyEa : csFace;
+      let symbolGlyph = false;
       // Measured in the stack that paints the cluster (`font` above).
       let share = lineMetricFor(face, bold, italic, eaGlyph ? eaRc : rc, measureCtx,
         fontDataFor(eaGlyph ? eaSlot : csGlyph ? csSlot : 'latin', face), cluster, font, within);
@@ -589,7 +630,13 @@ export function paragraphInputRuns(
           glyph = segments.map((part) => part.text).join('') + cluster.slice(ch.length);
           font = buildFont(bold, italic, drawSizePx,
             converted ? 'sans-serif' : symbolFamily, rc, glyph);
-          share = undefined;
+          symbolGlyph = true;
+          // The symbol font sizes the line, whether the host paints it or its
+          // converted text, and the run's latin face does not beside it
+          // (PowerPoint's PDFs of 20 and 32 pt symbols of five fonts between
+          // runs of 20 pt Arial).
+          share = converted ? convertedSymbolMetrics(authoredFamilyOf(symbolFamily, rc))
+            : lineMetricFor(symbolFamily, bold, italic, rc, measureCtx, undefined, glyph, font);
           face = converted ? 'sans-serif' : symbolFamily;
         } else if (segments[0]!.text !== ch) {
           // A kept bare code written F0-shifted (core symbol-font.ts): the
@@ -608,6 +655,7 @@ export function paragraphInputRuns(
       groupShare = !group || groupShare === share ? share : undefined;
       group += glyph;
       groupFont = font;
+      groupSymbol = symbolGlyph;
       groupFamily = face;
       lastCluster = cluster;
     }
@@ -640,7 +688,7 @@ export function paragraphInputRuns(
     // stay apart, or the merged segment would drop one slot's share and a
     // purely visual difference (colour) would decide the line height.
     && a.lineMetric === b.lineMetric
-    && a.lineMetricLatin === b.lineMetricLatin;
+    && a.lineMetricLatin === b.lineMetricLatin && a.lineMetricMark === b.lineMetricMark;
   return { input, sameStyle, breakMarks };
 }
 
@@ -734,6 +782,13 @@ export function layoutParagraph(
   rc: RenderContext = { themeMajorFont: null, themeMinorFont: null, dpr: 1 },
   firstLineIndentPx: number = 0,
   keepTerminalSpaces: boolean = false,
+  // Vertical (`eaVert`, `mongolianVert`) table text: ASCII digits stand
+  // upright, two side by side in one position of the line, as long as the
+  // font's line is high. Pairs start with the digits of a run, and no rule
+  // breaks a line inside one. Letters and punctuation stay sideways, and a
+  // shape's vertical text lays its digits on their side too (PowerPoint's
+  // PDFs of both).
+  uprightDigits: boolean = false,
 ): LayoutLine[] {
   const { input, sameStyle, breakMarks } = paragraphInputRuns(
     para, defaultFontSizePx, defaultColor, scale, defaultBold, defaultItalic, fontScale, slideNumber, rc, true, ctx,
@@ -758,15 +813,22 @@ export function layoutParagraph(
   // The application whose table rows follow their own rule spaces only between
   // the characters of one run.
   const withinRun = rc.tableRowHeightRule === 'fixedUnlessSlack';
+  const seams = uprightDigits ? digitSeams(input) : undefined;
   const broken = breakDrawingMlText(input, {
     maxWidth: maxWidthPx,
     firstLineIndent: firstLineIndentPx,
     measureText(text, style) {
       ctx.font = style.font;
       const spacing = style.letterSpacingPx ?? 0;
-      return measureDrawingMlAdvance(ctx, text, spacing) + (withinRun || !text ? 0 : Math.min(0, spacing));
+      const trailing = withinRun || !text ? 0 : Math.min(0, spacing);
+      if (!uprightDigits || !/[0-9]/.test(text)) return measureDrawingMlAdvance(ctx, text, spacing) + trailing;
+      const { ascent, descent } = digitExtent(ctx, style.sizePx);
+      const pieces = digitPieces(text);
+      return pieces.reduce((sum, piece) => sum + (isDigitPiece(piece)
+        ? ascent + descent : measureDrawingMlAdvance(ctx, piece, spacing)), (pieces.length - 1) * spacing) + trailing;
     },
-    sameStyle,
+    sameStyle: seams?.size ? (a, b) => sameStyle(a, b) && (a === b || !seams.has(b)) : sameStyle,
+    ...(uprightDigits ? { joinClusters: (left, right) => /^[0-9]{2}$/.test(left + right) } : {}),
     boundaryAdvance: (left, right) => !withinRun ? Math.max(0, left.letterSpacingPx ?? 0)
       : left.sourceRunId === right.sourceRunId ? right.letterSpacingPx ?? 0 : 0,
     tabStops: paragraphTabStops(para, scale, rc),
@@ -811,7 +873,8 @@ export function layoutParagraph(
   //   24 pt and 60 pt runs, in the run's face or another;
   // - #1663: the same marks without a face of their own (a:br without rPr,
   //   lang-only or size-only rPr / endParaRPr) contribute the face they
-  //   inherit from the list style. An omitted endParaRPr contributes nothing.
+  //   inherit from the list style. An omitted endParaRPr contributes the
+  //   latin face of the last run, which shows after a symbol only (pptx-037).
   // A mark alone on its line keeps its own size (the empty-line rules above).
   const followingMark = (mark: LayoutSegment, lineSegments: readonly LayoutSegment[]): LayoutSegment => {
     const previous = lineSegments[lineSegments.length - 1];
@@ -835,23 +898,33 @@ export function layoutParagraph(
       && !(isLastLine && endStyle)
       && input[line.lineFeedRun]?.type === 'text'
       ? [{ ...(input[line.lineFeedRun] as { style: LayoutSegment }).style, text: '' }]
-      : line.segments.map((part, index): LayoutSegment => {
+      : line.segments.flatMap((part, index): LayoutSegment | LayoutSegment[] => {
       if (part.type === 'tab') return { ...part.style, text: '', isTab: true, tabWidthPx: part.width };
       const previous = line.segments[index - 1];
       const leadingLetterSpacingPx = previous?.type === 'text'
         && (!withinRun || previous.style.sourceRunId === part.style.sourceRunId)
         ? previous.style.letterSpacingPx : undefined;
-      return { ...part.style, text: part.type === 'text' ? part.text : '', leadingLetterSpacingPx };
+      const segment = { ...part.style, text: part.type === 'text' ? part.text : '', leadingLetterSpacingPx };
+      if (!uprightDigits || !/[0-9]/.test(segment.text)) return segment;
+      ctx.font = segment.font;
+      const extent = digitExtent(ctx, segment.sizePx);
+      return digitPieces(segment.text).map((text, piece) => ({
+        ...segment, text,
+        ...(piece > 0 ? { leadingLetterSpacingPx: segment.letterSpacingPx } : {}),
+        ...(isDigitPiece(text) ? { uprightDigits: extent } : {}),
+      }));
     })),
     ];
     const endsInBreak = line.endBreakRun !== undefined && input[line.endBreakRun]?.type === 'break';
     const breakStyle = endsInBreak ? (input[line.endBreakRun!] as { style?: LayoutSegment }).style : undefined;
     const breakMark = endsInBreak ? breakMarks.get(line.endBreakRun!) : undefined;
     const hasText = line.segments.length > 0;
+    const last = content[content.length - 1];
     const metricMarks = hasText
       ? [
           ...(breakMark ? [followingMark(breakMark, content)] : []),
           ...(isLastLine && endMark ? [followingMark(endMark, content)] : []),
+          ...(isLastLine && !endMark && last?.lineMetricMark ? [{ ...last, text: '', lineMetric: last.lineMetricMark }] : []),
         ]
       : [];
     return {

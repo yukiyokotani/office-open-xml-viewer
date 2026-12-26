@@ -464,6 +464,11 @@ impl Properties {
         }
     }
 
+    /// Drop the list tabs (MS-DOC 2.9.301 TBD.jc 6) set so far.
+    pub fn clear_list_tabs(&mut self) {
+        self.tabs.clear_list_tabs();
+    }
+
     /// MS-DOC sprmPIlfo: negative references retain the paragraph's logical
     /// left and first-line indent despite subsequent list/style formatting.
     pub fn preserve_list_indent(&mut self, source: &Self) {

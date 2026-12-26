@@ -794,13 +794,19 @@ impl<'a> Reader<'a> {
         };
         // The cell's content in its own story.
         let inner = (width - margins[1] - margins[3]).max(1.0);
+        // The renderer resolves automatic text over a cell's own background.
+        let saved_backdrop = self.backdrop.clone();
+        if background.is_some() {
+            self.backdrop = None;
+        }
         let elements = self.contained_story_in(
             node,
             inner,
             container.into(),
             !self.settings.no_cell_end_margin,
-        )?;
-        let mut content = self.finish_cell(elements);
+        );
+        self.backdrop = saved_backdrop;
+        let mut content = self.finish_cell(elements?);
         for element in &mut content {
             if let CellElement::Paragraph(paragraph) = element {
                 // LibreOffice cuts a cell paragraph at a page without its

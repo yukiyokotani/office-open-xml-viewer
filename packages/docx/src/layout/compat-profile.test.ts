@@ -23,6 +23,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageWideFootnoteArea: mode === 15,
     rowStaysAboveFootnoteStart: mode === 15 && s.__plainTableRowPagination !== true,
     keptRowsLeaveHeading: mode === 15 && s.__plainTableRowPagination !== true,
+    dropCapMovesWithParagraph: (mode !== undefined && mode >= 15) || s.__plainTableRowPagination === true,
     // Word's rules, off for a model that is not a Word document.
     rowMinimumInsideCellMargins: s.__plainTableRowPagination !== true,
     wordFootnotePageEnds: s.__plainTableRowPagination !== true,
@@ -59,7 +60,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageAnchoredTableCut: s.__plainTableRowPagination === true ? (s.__pageTablesPassMargin === true ? 'page' : 'margin') : 'none',
     neverTableSearch: s.__plainTableRowPagination === true ? 'below' : mode === 15 ? 'text-area' : mode === 12 || mode === 14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
-    spaceBeforeFollowsFloatPush: mode === 14 || mode === 15,
+    spaceBeforeFollowsFloatPush: mode === undefined || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     gridLineWrapBandExcludesTrailingLeading: mode === 15,
     lineEndJustificationBeforeMode15: mode !== 15,
     justifiesWordSpacesOnly: false,
@@ -92,9 +93,11 @@ function previousGates(s: DocxCompatSettingsInput) {
     doNotExpandShiftReturn: s.doNotExpandShiftReturn === true,
     doNotSuppressIndentation: s.doNotSuppressIndentation === true,
     ww11IndentRules: s.ww11IndentRules === true,
-    doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true,
+    doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true && !(mode !== undefined && mode >= 15),
     noTabHangInd: s.noTabHangInd === true,
+    sectionMarkDrawingsJoinNext: mode === undefined || mode < 15,
     loneSectionMarkCollapses: mode === undefined || [12, 14, 15].includes(mode),
+    sectionMarkBelowTableKeepsLine: mode === 15,
     // The OpenDocument reader's models only, never a Word document's.
     sectionEndKeepsEmptyParagraph: false,
   };
@@ -188,6 +191,7 @@ describe('DocxCompatProfile', () => {
       ]).toEqual(['continue', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true, false]);
       expect([plain.rowMinimumInsideCellMargins, plain.wordFootnotePageEnds]).toEqual([false, false]);
       expect(plain.keepsKoreanWords).toBe(false);
+      expect(plain.spaceBeforeFollowsFloatPush).toBe([11, 12, 14, 15].includes(mode ?? 0));
       expect(plain.sectionEndKeepsEmptyParagraph).toBe(true);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
         .toBe(mode === 15 || mode === 16 ? 'paragraphs'

@@ -162,7 +162,7 @@ export const WORD_SNAP_TO_CHARS_TERMINAL_UNDERLINE = defineCompatibilityRule({
     version: '16.111.1',
     platform: 'macOS 26.5.2',
   },
-  description: 'In the observed horizontal LTR snapToChars matrix, retain trailing character-cell slack in line advance while ending a terminal underline at the retained final-glyph ink extent. Authored trailing spaces remain content, and RTL/vertical text stays outside this rule.',
+  description: 'In the observed horizontal LTR snapToChars matrix, retain trailing character-cell slack in line advance while ending a terminal underline at the retained final-glyph ink extent. Line-end spaces carry an underline with ulTrailSpace only (WORD_LINE_END_SPACE_HANGS), and RTL/vertical text stays outside this rule.',
 });
 
 export const WORD_PARAGRAPH_BORDER_FLOW_RESERVATION = defineCompatibilityRule({
@@ -395,6 +395,15 @@ export const WORD_RUN_SHADOW_RIGHT = defineCompatibilityRule({
     reference: '[MS-OI29500] §2.1.93',
   },
   description: 'ECMA-376 §17.3.2.31 casts a run shadow beneath the text and to its right for left-to-right text and to its left for right-to-left text; Word always casts it beneath and to the right, whatever the direction of the text ([MS-OI29500] §2.1.93(a)).',
+});
+
+export const WORD_PICTURE_OUTLINE_OUTSIDE = defineCompatibilityRule({
+  id: 'word-picture-outline-outside',
+  evidence: {
+    kind: 'regression-test',
+    reference: 'packages/docx/src/paint/picture-outline.test.ts#lies outside the picture and reaches one device pixel under it',
+  },
+  description: 'ECMA-376 §20.1.2.2.24 knows a line centred on its edge or inset (a:ln@algn ctr, in), but none outside it. Word draws the line of a DrawingML picture (pic:spPr/a:ln) wholly outside the picture, with its centre half its width out on every side, and gives it no room in the layout. Evidence (observed Office behaviour): PDF exports of Word for Microsoft 365 on Windows for the 24 of 1457 surveyed documents that have such a line; the 74 of their 81 lines that could be located in the PDFs all lie so, at widths from 0.5pt to 6pt, on inline, anchored, grouped, cropped and dashed cases, and also where algn is ctr. No synthetic control was exported from Word. algn="in" does not occur in the survey; ignoring it follows PowerPoint, measured with controls.',
 });
 
 const OUTLINE_WIDTH_EM = 0.14 / 9;

@@ -236,6 +236,16 @@ pub fn parse(text: &str) -> Result<roxmltree::Document<'_>, String> {
     })
 }
 
+/// The path of a `draw:enhanced-geometry` (§19.145). LibreOffice writes one
+/// with `G` arcs or shades (`H` to `K`) twice: without them in the attribute of
+/// ODF, whole in its extension.
+pub fn enhanced_path<'a>(geometry: roxmltree::Node<'a, '_>) -> Option<&'a str> {
+    [NS_DRAWOOO, NS_DRAW]
+        .into_iter()
+        .filter_map(|ns| geometry.attribute((ns, "enhanced-path")))
+        .find(|path| !path.trim().is_empty())
+}
+
 pub fn is(node: roxmltree::Node<'_, '_>, namespace: &str, name: &str) -> bool {
     node.is_element()
         && node.tag_name().namespace() == Some(namespace)
