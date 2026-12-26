@@ -94,14 +94,15 @@ describe('decodeSvgBlobOnMainThread', () => {
   });
 
   it.each([
-    // [natural size, target, limit, decoded grid]
-    ['a square drawing on a 4:3 box', [150, 150], [1920, 1440], 1920 * 1440, [1920, 1440]],
+    // [natural size, target, limit, decoded grid, the drawing's own surface before it is stretched]
+    ['a square drawing on a 4:3 box', [150, 150], [1920, 1440], 1920 * 1440, [1920, 1440], [1920, 1920]],
     ['a 16:9 viewBox, which the browser rounds to 267 x 150', [267, 150], [3840, 2160], 3840 * 2160, [3840, 2160]],
-    ['a flat strip in a stretched box', [300, 3], [1000, 3000], 3_000_000, [1000, 3000]],
+    ['a flat strip in a stretched box', [300, 3], [1000, 3000], 3_000_000, [1000, 3000], [32767, 327]],
+    ['no room for a second surface', [150, 150], [7000, 4000], 28_000_000, [5291, 5291]],
     ['room for the whole drawing', [150, 150], [1920, 1440], 1920 * 1920, [1920, 1920]],
     ['a limit below the box', [150, 150], [1920, 1440], 1_000_000, [1000, 1000]],
-  ] as const)('keeps every axis of the box within a pixel limit: %s', async (_name, natural, target, maxPixels, grid) => {
-    const drawImage = vi.fn();
+  ] as const)('keeps every axis of the box within a pixel limit: %s', async (_name, natural, target, maxPixels, grid, own?: readonly [number, number]) => {
+    const drawn: unknown[] = [];
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:limited-svg');
     vi.stubGlobal('Image', class {
@@ -112,7 +113,9 @@ describe('decodeSvgBlobOnMainThread', () => {
     });
     vi.stubGlobal('OffscreenCanvas', class {
       constructor(readonly width: number, readonly height: number) {}
-      getContext() { return { drawImage }; }
+      getContext() {
+        return { drawImage: (source: object, ...at: number[]) => drawn.push(['naturalWidth' in source, ...at]) };
+      }
       transferToImageBitmap() { return { width: this.width, height: this.height, close() {} }; }
     });
     try {
@@ -120,7 +123,8 @@ describe('decodeSvgBlobOnMainThread', () => {
         targetWidthPx: target[0], targetHeightPx: target[1], maxPixels,
       });
       expect([bitmap.width, bitmap.height]).toEqual(grid);
-      expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, ...grid);
+      // Only a canvas is stretched: Firefox keeps the shape of an SVG.
+      expect(drawn).toEqual([[true, 0, 0, ...(own ?? grid)], ...(own ? [[false, 0, 0, ...grid]] : [])]);
     } finally {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();

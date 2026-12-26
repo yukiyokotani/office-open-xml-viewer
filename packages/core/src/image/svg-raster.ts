@@ -152,6 +152,16 @@ export async function svgScalesWithTarget(blob: Blob): Promise<boolean> {
   return states('viewBox') || (states('width') && states('height'));
 }
 
+function svgCanvas(width: number, height: number) {
+  const canvas = typeof OffscreenCanvas !== 'undefined'
+    ? new OffscreenCanvas(width, height)
+    : Object.assign(document.createElement('canvas'), { width, height });
+  const context = canvas.getContext('2d') as
+    CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (!context) throw new Error('SVG host raster target has no 2-D context');
+  return { canvas, context };
+}
+
 /** Decode SVG with the Window's standards-compliant image pipeline, then
  * transfer a bounded, display-sized ImageBitmap back to the render worker.
  * Dedicated workers cannot rely on `createImageBitmap(svgBlob)` in Chromium. */
@@ -183,17 +193,29 @@ export async function decodeSvgBlobOnMainThread(
     const sourceHeight = hasNaturalSize ? image.naturalHeight : 150;
     const maxPixels = Math.min(MAX_RASTER_PIXELS, finitePositive(target.maxPixels) ?? MAX_RASTER_PIXELS);
     let size = svgRasterCoverageSize(sourceWidth, sourceHeight, targetWidth, targetHeight);
+    let stretched: { width: number; height: number } | undefined;
     if (size.width * size.height > maxPixels) {
-      // A drawing of another shape than its box (or of the same shape, whose
-      // natural size the browser rounds to whole pixels) covers the box with
-      // more pixels than the box has. A limit that leaves room for the box
-      // still gives every pixel on screen its own: the drawing is stretched
-      // over the grid here instead of over the box when it is painted.
-      size = targetWidth !== undefined && targetHeight !== undefined
+      size = svgRasterCoverageSize(sourceWidth, sourceHeight, targetWidth, targetHeight, maxPixels);
+      // A drawing of another shape than its box covers the box with more pixels
+      // than the box has. A limit that leaves room for the box still gives every
+      // pixel on screen its own: the drawing is stretched over the grid here
+      // instead of over the box when it is painted.
+      if (targetWidth !== undefined && targetHeight !== undefined
         && targetWidth <= MAX_RASTER_DIMENSION && targetHeight <= MAX_RASTER_DIMENSION
-        && targetWidth * targetHeight <= maxPixels
-        ? { width: targetWidth, height: targetHeight }
-        : svgRasterCoverageSize(sourceWidth, sourceHeight, targetWidth, targetHeight, maxPixels);
+        && targetWidth * targetHeight <= maxPixels) {
+        const box = { width: targetWidth, height: targetHeight };
+        // The two surfaces of a stretched drawing share the quota of one image.
+        const room = MAX_RASTER_PIXELS - targetWidth * targetHeight;
+        if (Math.abs(sourceWidth * targetHeight - sourceHeight * targetWidth)
+          <= Math.max(targetWidth, targetHeight) / 2) {
+          // The same shape: the browser rounds the natural size to whole pixels
+          // (a 16:9 viewBox is 267 x 150).
+          size = box;
+        } else if (room > size.width * size.height) {
+          size = svgRasterCoverageSize(sourceWidth, sourceHeight, targetWidth, targetHeight, room);
+          stretched = box;
+        }
+      }
     }
     image.width = size.width;
     image.height = size.height;
@@ -202,22 +224,20 @@ export async function decodeSvgBlobOnMainThread(
     // loaded successfully. Worker render mode already requires OffscreenCanvas;
     // transferToImageBitmap moves that backing store without retaining a second
     // full-size surface on Window.
-    let bitmap: ImageBitmap;
-    if (typeof OffscreenCanvas !== 'undefined') {
-      const canvas = new OffscreenCanvas(size.width, size.height);
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('SVG host raster target has no 2-D context');
-      context.drawImage(image, 0, 0, size.width, size.height);
-      bitmap = canvas.transferToImageBitmap();
-    } else {
-      const canvas = document.createElement('canvas');
-      canvas.width = size.width;
-      canvas.height = size.height;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('SVG host raster target has no 2-D context');
-      context.drawImage(image, 0, 0, size.width, size.height);
-      bitmap = await createImageBitmap(canvas);
+    let { canvas, context } = svgCanvas(size.width, size.height);
+    context.drawImage(image, 0, 0, size.width, size.height);
+    if (stretched) {
+      // Firefox fits an SVG into another shape by its preserveAspectRatio and
+      // leaves bands; it stretches a canvas like the other browsers.
+      const own = canvas;
+      ({ canvas, context } = svgCanvas(stretched.width, stretched.height));
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(own, 0, 0, stretched.width, stretched.height);
+      own.width = own.height = 0;
     }
+    const bitmap = 'transferToImageBitmap' in canvas
+      ? canvas.transferToImageBitmap()
+      : await createImageBitmap(canvas);
     const pixels = bitmap.width * bitmap.height;
     if (
       bitmap.width > MAX_RASTER_DIMENSION
