@@ -124,9 +124,10 @@ function partitions(text: string): string[][] {
 }
 
 describe('formatting-only run boundaries are transparent to text acquisition', () => {
-  it.each(['paragraph', 'fixed'] as const)('rejects the narrow T-space prefix consistently in a %s', container => {
+  it.each(['paragraph', 'fixed'] as const)('keeps the space on the line its word fills in a %s', container => {
     const expected = geometry(acquire(['T i'], 10.8, container));
-    expect(expected[0]?.lines.map(l => l.text)).toEqual(['T', ' i']);
+    // WORD_LINE_END_SPACES_START_NO_LINE.
+    expect(expected[0]?.lines.map(l => l.text)).toEqual(['T ', 'i']);
     expect(expected[0]?.lines[0]?.glyphs[0]?.x).toBeCloseTo(-.1951171875, 8);
     for (const parts of partitions('T i')) expect(geometry(acquire(parts, 10.8, container)), parts.join('|')).toEqual(expected);
     const accepted = geometry(acquire(['T i'], 16, container));
@@ -465,7 +466,7 @@ it.each(['font', 'weight', 'threshold'] as const)('retains a real %s boundary in
   const runs = [run('T'), run(' i', boundary === 'font' ? { fontFamily: 'Georgia' }
     : boundary === 'weight' ? { bold: true } : { kerning: 18.5 })];
   const fixed = acquireRuns(runs, 'fixed');
-  expect(geometry(fixed)[0]?.lines[0]?.text).toBe('T');
+  expect(geometry(fixed)[0]?.lines[0]?.text).toBe('T ');
   expect(geometry(fixed)[0]?.lines[0]?.glyphs[0]?.advance).toBeCloseTo(10.9951171875, 8);
   expect(intrinsic(runs)).toEqual({ minWidthPt: 10.9951171875, maxWidthPt: 19.9951171875 });
 });

@@ -313,6 +313,11 @@ function processQueuedSegment(
   processTextSegment(context, seg as LayoutTextSeg);
 }
 
+/** Text of the spaces that hang at a line end, and nothing else. */
+function isLineEndSpace(context: Pick<BreakOpportunityIteratorContext, 'lineEndIdeographicSpaceHangs'>, text: string): boolean {
+  return text !== '' && !(context.lineEndIdeographicSpaceHangs ? /[^ \u3000]/u : /[^ ]/u).test(text);
+}
+
 function processTextSegment(context: BreakOpportunityIteratorContext, seg: LayoutTextSeg): void {
   const {
     breakerState,
@@ -596,7 +601,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   }
 
   // WORD_LINE_END_SPACES_START_NO_LINE.
-  if (s.text !== '' && !(context.lineEndIdeographicSpaceHangs ? /[^ \u3000]/u : /[^ ]/u).test(s.text)
+  if (isLineEndSpace(context, s.text)
     && !rubyCell && breakerState.currentLine.length > 0
     && context.widthPolicy === 'bounded' && !context.baseRtl
     && !fitsLineWidth(breakerState.currentWidth + wForFit, availW())) {
@@ -2434,6 +2439,10 @@ function prepareAtomicTextFit(
       && group.pieces.every((piece) => piece.segment.seaBreaks === undefined);
     if (
       !anchorOnlyLine &&
+      // WORD_LINE_END_SPACES_START_NO_LINE takes a unit of spaces piece by piece.
+      !(isLineEndSpace(context, s.text)
+        && group.pieces.every((piece) => piece.text === '' || isLineEndSpace(context, piece.text))
+        && (group.next === undefined || ('text' in group.next && isLineEndSpace(context, group.next.text)))) &&
       !fitsLineWidth(breakerState.currentWidth + groupFitWidth, availW()) &&
       !joinedUnitFitsWithHangingMark(context, group, groupFitWidth) &&
       onDemandUnitOverflow(context, group.pieces, groupFitWidth) === undefined &&
