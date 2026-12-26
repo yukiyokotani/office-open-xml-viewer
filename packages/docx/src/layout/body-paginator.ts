@@ -2255,10 +2255,15 @@ function* paginateBodyPassSteps(
   };
   let settleAwaitedCutBeforeColumnClose = (): void => {};
   /** WORD_FOOTNOTES_OF_LINE_WAIT: whether a note that the live page (its
-   * column) began with goes on after it. */
-  const carriedNoteGoesOn = (): boolean => compat.wordFootnotePageEnds && !noteController
-    && activeRegion(state).writingMode === 'horizontal-tb' && state.footnoteReservePt > 0
-    && pendingFootnotes.at(0)?.cursor != null;
+   * column) began with goes on after it although another of its lines has room
+   * here, which its widow control left free. */
+  const carriedNoteLeavesLineFree = (): boolean => {
+    if (!compat.wordFootnotePageEnds || noteController || activeRegion(state).writingMode !== 'horizontal-tb'
+      || state.footnoteReservePt <= 0 || pendingFootnotes.at(0)?.cursor == null) return false;
+    const last = footnoteLayoutsByPage.get(state.flow.pageIndex)?.at(-1)?.story.blocks.at(-1);
+    const line = last?.kind === 'paragraph' ? last.lines.at(-1) : undefined;
+    return line !== undefined && line.advancePt <= acquisitionLocation(state).availableBounds.heightPt + 1e-6;
+  };
   const commitTransition = function* (
     transition: ReturnType<typeof applyAuthoredBreak>,
     nextEntryIndex: number,
@@ -2354,9 +2359,8 @@ function* paginateBodyPassSteps(
           })
         : null;
     }
-    // Such a note has the page alone, also where its widow control leaves a
-    // line free.
-    if (scanBodyAnchors && carriedNoteGoesOn() && (state.flow.pageIndex !== previousPageIndex
+    // Such a note has the page alone.
+    if (scanBodyAnchors && carriedNoteLeavesLineFree() && (state.flow.pageIndex !== previousPageIndex
       || (perColumnFootnoteBands() && transition.events.some((event) => event.type === 'next-column')))) {
       yield* commitTransition(
         perColumnFootnoteBands() ? advanceColumnOrPage(state.flow, 'overflow')
