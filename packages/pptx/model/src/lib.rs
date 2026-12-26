@@ -255,7 +255,9 @@ pub struct ChartElement {
     pub rotation: f64,
     pub flip_h: bool,
     pub flip_v: bool,
-    pub chart: ChartModel,
+    // Shared, so that copying an element does not compile a deep copy of the
+    // whole chart model into the WASM.
+    pub chart: std::sync::Arc<ChartModel>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

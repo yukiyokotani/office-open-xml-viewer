@@ -140,7 +140,7 @@ pub use model::*;
 pub use related_parts::{
     load_chart_related_parts, load_chart_user_shapes_xml, omitted_chart_switches, ChartRelatedParts,
 };
-pub use retained::RetainedBytes;
+pub use retained::{cloned_heap_bytes, RetainedBytes};
 use style::*;
 
 #[cfg(test)]

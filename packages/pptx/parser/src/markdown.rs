@@ -611,7 +611,8 @@ mod tests {
                     ..ChartSeries::default()
                 }],
                 ..ChartModel::default()
-            },
+            }
+            .into(),
         };
         let mut out = MarkdownWriter::new(u64::MAX);
 

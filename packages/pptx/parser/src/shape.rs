@@ -4046,6 +4046,10 @@ fn parse_smartart_drawing(
         return;
     };
 
+    // The colour map without a format scheme, in the type that every other
+    // caller passes: a second theme type would compile the generic shape and
+    // connector parsers a second time.
+    let theme = &crate::theme::PptxTheme::from_source(theme);
     let empty_lph = LayoutPlaceholders::default();
 
     let start = out.len();

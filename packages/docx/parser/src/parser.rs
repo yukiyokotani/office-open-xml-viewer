@@ -23,6 +23,7 @@ use roxmltree::Document as XmlDoc;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::BufReader;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
@@ -1249,14 +1250,14 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
 /// together prevents header/footer rIds from borrowing body relationships.
 #[derive(Default)]
 struct ChartMap {
-    models: HashMap<String, ooxml_common::chart::ChartModel>,
+    models: HashMap<String, Arc<ooxml_common::chart::ChartModel>>,
     renderable_chartex_rids: Rc<HashSet<String>>,
     source_part: String,
     limit_reporter: Option<ooxml_common::package_session::PackageLimitReporter>,
     drawing_ordinal: std::cell::Cell<usize>,
 }
 impl std::ops::Deref for ChartMap {
-    type Target = HashMap<String, ooxml_common::chart::ChartModel>;
+    type Target = HashMap<String, Arc<ooxml_common::chart::ChartModel>>;
     fn deref(&self) -> &Self::Target {
         &self.models
     }
@@ -1268,10 +1269,11 @@ impl std::ops::DerefMut for ChartMap {
 }
 
 impl ChartMap {
-    fn clone_for_drawing(&self, rid: &str) -> Option<ooxml_common::chart::ChartModel> {
+    fn clone_for_drawing(&self, rid: &str) -> Option<Arc<ooxml_common::chart::ChartModel>> {
         let chart = self.models.get(rid)?;
-        let retained = chart.clone();
         if self.renderable_chartex_rids.contains(rid) {
+            // Each drawing is charged for a copy of its own: the parser holds
+            // one model, but the serialized document repeats it.
             let ordinal = self.drawing_ordinal.get();
             self.drawing_ordinal.set(ordinal.saturating_add(1));
             if let Some(reporter) = self.limit_reporter.as_ref() {
@@ -1282,12 +1284,12 @@ impl ChartMap {
                         &self.source_part,
                         &site,
                         ooxml_common::resource::HARD_MAX_CHARTEX_ALLOCATION_BYTES,
-                        ooxml_common::chart::RetainedBytes::heap_bytes(&retained),
+                        ooxml_common::chart::cloned_heap_bytes(&**chart),
                     )
                     .ok()?;
             }
         }
-        Some(retained)
+        Some(Arc::clone(chart))
     }
 }
 
@@ -8721,7 +8723,7 @@ fn load_chart_map(
             &mut exact_chartex_root,
             Some(reporter),
             // ChartMap is a parse-time lookup, not a model retained by the
-            // returned document. Each emitted DocRun clone is charged below.
+            // returned document. `clone_for_drawing` charges each drawing.
             None,
             Some(ooxml_common::chart::omitted_chart_switches(|part| {
                 read_zip_string(zip, part).ok()
@@ -8751,7 +8753,7 @@ fn load_chart_map(
             {
                 Rc::make_mut(&mut chart_map.renderable_chartex_rids).insert(rid.clone());
             }
-            chart_map.insert(rid.clone(), chart);
+            chart_map.insert(rid.clone(), Arc::new(chart));
         }
     }
     chart_map
@@ -31302,7 +31304,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one chart run expected");
@@ -31730,7 +31732,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("chartex model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChartEx".to_string(), model);
+        chart_map.insert("rIdChartEx".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one chartex chart run expected");
@@ -31807,7 +31809,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let mut runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         prepend_anchor_host_metrics(
@@ -31927,7 +31929,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one anchored chart run expected");
@@ -32021,7 +32023,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("chartex model");
         let mut m: ChartMap = ChartMap::default();
-        m.insert("rId8".to_string(), model);
+        m.insert("rId8".to_string(), model.into());
         Rc::make_mut(&mut m.renderable_chartex_rids).insert("rId8".to_string());
         m
     }
@@ -43893,7 +43895,7 @@ mod nested_story_payload_tests {
         )
         .expect("chart model");
         let mut chart_map = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
         chart_map
     }
 
