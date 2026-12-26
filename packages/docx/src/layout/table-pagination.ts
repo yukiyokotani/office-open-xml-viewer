@@ -1953,7 +1953,10 @@ function finalFrameRow(
     });
   };
 
-  const resolveCandidate = (candidate: TableRowLayoutInput) => {
+  const resolveCandidate = (
+    candidate: TableRowLayoutInput,
+    previous: readonly ResolvedFloatingTablePlacementLayout[] = [],
+  ) => {
     const laidOut = track(
       candidate,
       remainingRowAtCursor(source, candidate, cursor, context, requiredAnchorByCell),
@@ -1971,7 +1974,11 @@ function finalFrameRow(
       // resolved placements are painted). A text axis keeps the offset its
       // acquisition registered against the cell flow (acquiredTextOffsetPt),
       // so the anchor paragraphs' acquired wrap is unchanged.
-      const placement = placementFor(occurrence, laidOut.row, laidOut.input);
+      // A child that pushed its own anchor off the cut of the row stays where
+      // it was placed: dropping it would bring the anchor back.
+      const placement = placementFor(occurrence, laidOut.row, laidOut.input)
+        ?? previous.find((placed) => (
+          occurrenceSelectionKey(placed.source) === occurrenceSelectionKey(occurrence)))?.source;
       if (!placement) continue;
       const resolveWith = (child: TableLayout) => resolveFloatingTablePlacementInTransaction(
         child === placement.child ? placement : Object.freeze({ ...placement, child }),
@@ -2058,10 +2065,9 @@ function finalFrameRow(
     const result = convergeExactState<Pass>({
       seedState: convergenceKey(row, initialResolved),
       step: (previous) => {
-        const candidate = reacquireCandidate(
-          previous?.resolution.resolved ?? initialResolved,
-        );
-        const resolution = resolveCandidate(candidate);
+        const placed = previous?.resolution.resolved ?? initialResolved;
+        const candidate = reacquireCandidate(placed);
+        const resolution = resolveCandidate(candidate, placed);
         return Object.freeze({
           candidate,
           resolution,
@@ -4863,11 +4869,28 @@ function takeTableFragmentPass(
     let partialOf = cutRow;
     let selectedPrepared: ReturnType<typeof finalFrameRow> | null = null;
     const visitedOwnershipStates = new Set<string>();
+    // A selection that gave up a positioned child which had been placed: the
+    // child pushed the text of its anchor over the page end.
+    let withoutPushed: { partial: typeof partial; prepared: ReturnType<typeof finalFrameRow> } | null = null;
     while (partial.selected) {
       const transactionInputs = selectedOccurrenceKeys(source, partial.selected);
       const ownershipState = JSON.stringify([...transactionInputs].sort());
       if (visitedOwnershipStates.has(ownershipState)) {
-        throw new Error('Floating table selected ownership did not converge');
+        if (withoutPushed === null) throw new Error('Floating table selected ownership did not converge');
+        // Without the child the anchor fits again, and so on: the row is cut
+        // above the anchor, which takes the child to the next page with it.
+        const { prepared } = withoutPushed;
+        partial = withoutPushed.partial;
+        const kept = prepared.resolved.filter((placement) => (
+          selectedOwnsOccurrence(source, partial.selected!, placement.source)));
+        const occurrences = new Set(kept.map(({ occurrenceId }) => occurrenceId));
+        selectedPrepared = {
+          ...prepared,
+          resolved: kept,
+          registry: [...floatRegistry, ...prepared.registry.slice(floatRegistry.length)
+            .filter(({ occurrenceId }) => occurrences.has(occurrenceId))],
+        };
+        break;
       }
       visitedOwnershipStates.add(ownershipState);
       selectedPrepared = finalFrameRow(
@@ -4897,6 +4920,9 @@ function takeTableFragmentPass(
       const reselectedInputs = selectedOccurrenceKeys(source, reselection.selected);
       partial = reselection;
       if (sameStringSet(transactionInputs, reselectedInputs)) break;
+      if (reselectedInputs.size < transactionInputs.size && [...reselectedInputs].every((key) => transactionInputs.has(key))) {
+        withoutPushed = { partial, prepared: selectedPrepared };
+      }
       selectedPrepared = null;
     }
     if (partial.selected && selectedPrepared === null) {

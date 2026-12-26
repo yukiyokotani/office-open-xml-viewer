@@ -27,8 +27,8 @@ const context = {
 } as unknown as CanvasRenderingContext2D;
 
 /** The body of each page: the row, with `trPr`, below `before` lines of text. */
-function bodies(before: number, vertAnchor: string, tblpY: number, mode: number, trPr = '', vMerge = ''): string[] {
-  return tableBodies(before, vertAnchor, tblpY, mode, `<w:tr><w:trPr>${trPr}</w:trPr>${cell(names('L', 0, 25), vMerge)}</w:tr>`);
+function bodies(before: number, vertAnchor: string, tblpY: number, mode: number, trPr = '', vMerge = '', content = names('L', 0, 25).map(para).join('')): string[] {
+  return tableBodies(before, vertAnchor, tblpY, mode, `<w:tr><w:trPr>${trPr}</w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${vMerge}</w:tcPr>${content}</w:tc></w:tr>`);
 }
 const cell = (lines: string[], vMerge = '') => (
   `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${vMerge}</w:tcPr>${lines.map(para).join('')}</w:tc>`);
@@ -122,3 +122,16 @@ it.each([
     (JSON.parse(body) as { kind: string; flowBounds: { yPt: number } }[]).find((node) => node.kind === 'table')?.flowBounds.yPt ?? null));
   expect(pages.slice(0, 2)).toEqual(tops);
 });
+
+// The nested floating table fills the cell, so the text after it goes below
+// it, past the page end: the row is cut above that text, which takes the
+// nested table to the next page with it.
+it.each([14, 15].flatMap((mode) => [[mode, 0], [mode, 6]] as const))(
+  'cuts a row above a nested floating table taller than the page (mode %s, below %s lines)', (mode, before) => {
+    const nested = `<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="0" w:tblpY="0"/><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+      <w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${names('N', 0, 12).map(para).join('')}</w:tc></w:tr></w:tbl>`;
+    const content = `${para('L0')}${para('L1')}${nested}${para('L2')}${para('L3')}`;
+    const pages = bodies(before, 'text', 0, mode, '', '', content);
+    expect(pages.map(linesOf)).toEqual([['L0', 'L1'], ['L2'], ['L3']]);
+    expect(pages.map((body) => body.includes('"text":"N0"'))).toEqual([false, true, false]);
+  });

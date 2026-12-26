@@ -26,6 +26,7 @@ import type {
 import {
   beginFloatingTablePlacementTransaction,
   floatingTableRegistryDelta,
+  resolvePointSpaceFloatingTableBoxPt,
   resolveFloatingTablePlacementInTransaction,
   type FloatingTableStart,
 } from './floating-table-transaction.js';
@@ -2720,11 +2721,17 @@ function measurePositionedTable(
       heightPt: retained.layout.advancePt,
     }),
   });
-  const raw = resolveFloatingTableBoxPt(
+  const pageAnchored = positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin';
+  // LIBREOFFICE_BREAKING_FRAME: a table cut at the bottom margin is not moved
+  // up to fit the page.
+  const cut = state.layoutSettings.compat.pageAnchoredTableCut;
+  const cutsPageAnchored = pageAnchored && cut !== 'none';
+  const raw = resolvePointSpaceFloatingTableBoxPt(
     positioning,
     frames,
     tableWidthPt,
     retained.layout.advancePt,
+    cutsPageAnchored,
   );
   const ownPrescanOccurrenceId = bodyRootFloatingTablePlacementKey(
     request.input.source,
@@ -2755,14 +2762,27 @@ function measurePositionedTable(
     && cursor.rowIndex === 0 && cursor.rowFragmentIndex === 0
     && (request.cursor?.kind !== 'table' || request.cursor.floatingContinuationFrame === undefined)
     ? 'authored' as const : 'fresh-text' as const;
+  const marginBottomPt = frames.margin.yPt + frames.margin.heightPt;
+  const pageBottomPt = frames.page.yPt + frames.page.heightPt;
+  // One placed from the page may pass that margin: to the page end, by no more
+  // than a page body of its own height.
+  const passesMargin = cut === 'page' && positioning.vertAnchor === 'page';
+  const cutBottomAt = (topPt: number) => passesMargin
+    ? Math.max(marginBottomPt, Math.min(topPt + frames.margin.heightPt, pageBottomPt))
+    : marginBottomPt;
   const absoluteAnchorMustSplit =
-    (positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin') &&
-    retained.layout.advancePt > request.freshPageBlockExtentPt;
-  const raisedRowTopPt = raisedFloatingRowTopPt(context, request, retained, cursor, positioning, raw.y, frames);
+    pageAnchored &&
+    (retained.layout.advancePt > request.freshPageBlockExtentPt ||
+      (cutsPageAnchored && raw.y + raw.h > cutBottomAt(raw.y) + FLOAT_OVERLAP_EPS));
   // A page- or margin-anchored table is admitted against the page, as it is
   // clamped (resolveFloatingTableBoxPt); leaving the text area is decided
   // below, after placement (`word-page-anchored-table-text-area-move`).
-  const admissionBlockEndPt = raisedRowTopPt !== null ? frames.page.yPt + frames.page.heightPt : absoluteAnchorMustSplit
+  const keptRowEndAt = (topPt: number) => {
+    const endPt = firstRowContentFits(context, retained, cursor, topPt, cutBottomAt(topPt));
+    return endPt !== null && endPt > cutBottomAt(topPt) + FLOAT_OVERLAP_EPS ? endPt : null;
+  };
+  const raisedRowTopPt = raisedFloatingRowTopPt(context, request, retained, cursor, positioning, raw.y, frames);
+  const admissionBlockEndPt = raisedRowTopPt !== null ? pageBottomPt : absoluteAnchorMustSplit || cutsPageAnchored
     ? request.location.availableBounds.yPt + request.location.availableBounds.heightPt
     : positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin'
       ? frames.page.yPt + frames.page.heightPt
@@ -2772,7 +2792,7 @@ function measurePositionedTable(
     : positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin'
       ? frames.page.heightPt
       : request.freshPageBlockExtentPt;
-  const transactionAt = (start?: FloatingTableStart) =>
+  const transactionAt = (start?: FloatingTableStart, keptEndPt = keptRowEndAt(start?.yPt ?? raw.y)) =>
     convergeFloatingParentTransaction(context, request, operations, {
       table,
       retained,
@@ -2782,8 +2802,8 @@ function measurePositionedTable(
       raw,
       ...(start ? { start } : {}),
       nestedAcquisitionRegistry,
-      admissionBlockEndPt,
-      freshAdmissionHeightPt,
+      admissionBlockEndPt: keptEndPt ?? (passesMargin ? cutBottomAt(start?.yPt ?? raw.y) : admissionBlockEndPt),
+      freshAdmissionHeightPt: keptEndPt !== null ? keptEndPt - (start?.yPt ?? raw.y) : freshAdmissionHeightPt,
     });
   // The rest of a table that was moved right stays that far right
   // (`word-never-table-page-displacement`).
@@ -2798,11 +2818,12 @@ function measurePositionedTable(
   const unsettled = overPageTop ? { xPt: raw.x, yPt: authored.yPt, settled: false } : undefined;
   const blockers = ownPrescan ? [] : bodyTableBlockers(context, request, table, positioning);
   let transaction: FloatingParentTransactionPass;
+  let startPt = authored;
   if (ownPrescan) {
-    transaction = transactionAt(positioning.vertAnchor === 'text'
-      ? { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt, settled: true } : undefined);
+    if (positioning.vertAnchor === 'text' || cutsPageAnchored) startPt = { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt };
+    transaction = transactionAt(startPt === authored ? undefined : { ...startPt, settled: true });
   } else {
-    transaction = transactionAt(blockers.length > 0 || movedRightPt > 0 || raisedRowTopPt !== null ? { ...authored, settled: true } : unsettled);
+    transaction = transactionAt(blockers.length > 0 || movedRightPt > 0 || raisedRowTopPt !== null || keptRowEndAt(raw.y) !== null ? { ...authored, settled: true } : unsettled);
     if (blockers.length > 0 && transaction.kind === 'candidate') {
       const destination = displacedBodyTableDestination(
         context, request, { retained, cursor, positioning, frames, raw }, authored, transaction.fragment.advancePt, blockers,
@@ -2821,8 +2842,16 @@ function measurePositionedTable(
           ...(positioning.vertAnchor === 'text' ? {} : { requiresFreshPage: true as const }),
         });
       }
+      if (destination && destination !== 'unmeasured') startPt = destination;
       if (destination) transaction = transactionAt(destination === 'unmeasured' ? unsettled : { ...destination, settled: true });
     }
+  }
+  // LIBREOFFICE_BREAKING_FRAME: a first row of which nothing fits above the
+  // margin stays too, where its content still fits the page.
+  let firstRowEndPt = keptRowEndAt(startPt.yPt);
+  if (transaction.kind === 'fresh-flow-region' && cut !== 'none') {
+    firstRowEndPt = firstRowContentFits(context, retained, cursor, startPt.yPt, pageBottomPt);
+    if (firstRowEndPt !== null) transaction = transactionAt({ ...startPt, settled: true }, firstRowEndPt);
   }
   if (transaction.kind === 'fresh-flow-region') {
     return Object.freeze({
@@ -2847,6 +2876,7 @@ function measurePositionedTable(
   ].filter((placement) => placement.source.positioning.vertAnchor === 'text');
   if (
     !isFloatingContinuation &&
+    firstRowEndPt === null &&
     hostFlowPlacements.some(
       (placement) =>
         placement.exclusionBounds.yPt + placement.exclusionBounds.heightPt > admittedBlockEndPt,
@@ -2875,6 +2905,7 @@ function measurePositionedTable(
     (positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin') &&
     !isFloatingContinuation &&
     !absoluteAnchorMustSplit &&
+    !cutsPageAnchored &&
     request.pageHasContent === true &&
     (box.yPt + box.heightPt > textArea.yPt + textArea.heightPt + FLOAT_OVERLAP_EPS ||
       (box.yPt < raw.y - FLOAT_OVERLAP_EPS && box.yPt < textArea.yPt - FLOAT_OVERLAP_EPS))
@@ -2952,6 +2983,26 @@ function raisedFloatingRowTopPt(
   return Math.min(topPt, Math.max(page.yPt, page.yPt + page.heightPt - heightPt));
 }
 
+/** LIBREOFFICE_BREAKING_FRAME: where the first row of a table placed at
+ * `topPt` ends when none of its content reaches past `contentBottomPt`, so
+ * that it stays there whatever its height; null for any other row. */
+function firstRowContentFits(
+  { state }: BodyTableMeasurementContext,
+  { layout }: RetainedTableAcquisition,
+  cursor: ReturnType<typeof startTableFragmentCursor>,
+  topPt: number,
+  contentBottomPt: number,
+): number | null {
+  const row = layout.rows[0];
+  if (state.layoutSettings.compat.pageAnchoredTableCut === 'none' || !row
+    || cursor.rowIndex > 0 || cursor.rowFragmentIndex > 0) return null;
+  const bottomPt = contentBottomPt + FLOAT_OVERLAP_EPS;
+  const outerRulesPt = layout.advancePt - layout.rows.reduce((sum, { advancePt }) => sum + advancePt, 0);
+  const endPt = topPt + row.advancePt + Math.max(0, outerRulesPt);
+  return row.cells.every((cell) => cell.blocks.every((block) => (
+    topPt + block.offsetPt + block.advancePt <= bottomPt))) ? endPt : null;
+}
+
 /** Height of the rows a table still has to place, with the header rows a
  * continuation repeats (§17.4.49). */
 function remainingTableHeightPt(
@@ -2986,7 +3037,7 @@ function bodyTableBlockers(
     // Page- and margin-anchored tables beside columns are unmeasured.
     || (positioning.vertAnchor !== 'text' && request.location.section.columns.length > 1)) return [];
   const never = table.overlap === 'never';
-  const avoidsWrapped = never && search === 'text-area';
+  const avoidsWrapped = never && search !== 'beside';
   const sourceIndex = request.input.source.path[0]!;
   // The page registry also holds objects registered ahead of their place in
   // the source. A drawing enters the collision registry only when its
@@ -3042,7 +3093,8 @@ function displacedBodyTableDestination(
     },
     fragmentHeightPt,
     blockers,
-    search: context.state.layoutSettings.compat.neverTableSearch === 'beside' ? 'beside' : 'text-area',
+    search: context.state.layoutSettings.compat.neverTableSearch === 'page' ? 'text-area'
+      : context.state.layoutSettings.compat.neverTableSearch,
     area: {
       rightPt: inText ? column.xPt + column.widthPt : textArea.xPt + textArea.widthPt,
       slackPt: FLOAT_PAGE_RIGHT_SLACK,
@@ -3058,7 +3110,9 @@ function displacedBodyTableDestination(
     case 'clear': return null;
     case 'unmeasured': return 'unmeasured';
     case 'placed': return { xPt: displaced.xPt, yPt: displaced.yPt };
-    case 'next-page': return canMoveOn ? 'next-region' : { xPt: displaced.xPt, yPt: displaced.yPt };
+    case 'next-page': return canMoveOn
+      && firstRowContentFits(context, retained, cursor, displaced.yPt, frames.page.yPt + frames.page.heightPt) === null
+      ? 'next-region' : { xPt: displaced.xPt, yPt: displaced.yPt };
     case 'none': return canMoveOn
       && authored.yPt + heightPt > bottomPt + FLOAT_OVERLAP_EPS ? 'next-region' : null;
   }
