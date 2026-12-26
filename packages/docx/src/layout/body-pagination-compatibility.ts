@@ -785,7 +785,9 @@ export function wordSectionMarkRole(
   const next = sequence[index + 1];
   // A mark that is all its section shows keeps its line, and in mode 15 one
   // below a table does.
-  const previous = entryBeforeMark(sequence, index);
+  let before = index - 1;
+  while (sequence[before]?.kind === 'consume-source') before -= 1;
+  const previous = sequence[before];
   const suppressBefore = entry.block.inkless === true
     && previous !== undefined && previous.kind !== 'begin-section'
     && !(keepsLineBelowTable && previous.kind === 'body-block' && previous.block.kind === 'table')
@@ -793,12 +795,6 @@ export function wordSectionMarkRole(
     && next.section.startType === 'continuous';
   if (suppressBefore) return 'collapse-mark';
   return markCollapses && takesPageOfLoneMark(sequence, index + 1) ? 'collapse-mark' : undefined;
-}
-
-function entryBeforeMark(sequence: SectionStartSequence, index: number): SectionStartSequence[number] | undefined {
-  let before = index - 1;
-  while (sequence[before]?.kind === 'consume-source') before -= 1;
-  return sequence[before];
 }
 
 export const WORD_SECTION_MARK_OUTSIDE_BALANCE = defineCompatibilityRule({
@@ -813,15 +809,13 @@ export const WORD_SECTION_MARK_OUTSIDE_BALANCE = defineCompatibilityRule({
   description: 'ECMA-376 §17.18.77 balances the columns above a continuous section start and does not say whether the paragraph mark that carries the section properties counts. In compatibility mode 15 the empty mark below a table keeps its line there (WORD_CONTINUOUS_SECTION_MARK_SPACING), but Word divides the rows as if it had none, and the line then lengthens the last column alone. Windows Word PDF, tables of 4 to 10 rows of 14pt over two and three columns: with marks of 10 and of 24pt, 6 rows divide 3+3 and 8 rows 4+4, also with a rule of 6pt under the last row, where counting the line gives 4+2 and 5+3; a mark with text, or a paragraph with text before it, counts. 45 of the 54 divisions above an empty mark follow; the others have a rule of 6pt and one row more in the first column than the lowest height needs, or one less. Below a last row kept with the next paragraph (w:keepNext) the line counts, since the row goes with it (keep-rows-balance controls). LibreOffice has a paragraph there, which counts.',
 });
 
-/** {@link WORD_SECTION_MARK_OUTSIDE_BALANCE}: whether the entry at `index` is
- * the empty mark of a section directly below a table. */
+/** {@link WORD_SECTION_MARK_OUTSIDE_BALANCE}: whether the entry at `index`,
+ * which follows a balanced table row, is the empty mark of a section. */
 export function wordSectionMarkOutsideBalance(sequence: SectionStartSequence, index: number): boolean {
   void WORD_SECTION_MARK_OUTSIDE_BALANCE;
   const entry = sequence[index];
-  if (entry?.kind !== 'body-block' || entry.block.kind !== 'paragraph' || entry.block.inkless !== true
-    || sequence[index + 1]?.kind !== 'begin-section') return false;
-  const previous = entryBeforeMark(sequence, index);
-  return previous?.kind === 'body-block' && previous.block.kind === 'table';
+  return entry?.kind === 'body-block' && entry.block.kind === 'paragraph' && entry.block.inkless === true
+    && sequence[index + 1]?.kind === 'begin-section';
 }
 
 /** {@link WORD_CONTINUOUS_SECTION_MARK_SPACING}: how much of the space before

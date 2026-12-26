@@ -4,6 +4,9 @@ export interface ColumnBalanceFragment {
   /** What a column that ends after the fragment takes besides its extent: the
    * closing rule of a table cut there. At most the next fragment's extent. */
   readonly closingPt?: number;
+  /** What a column that starts with the fragment takes besides its extent: the
+   * outer cell spacing of a table cut there. At most the previous fragment's extent. */
+  readonly openingPt?: number;
 }
 
 export interface ExactColumnBalanceInput {
@@ -125,7 +128,8 @@ function solveColumnBalance(
         const start = endpoints[startPosition]!;
         return Math.max(
           previous[startPosition]!,
-          prefixPt[end]! - prefixPt[start]! + (input.fragments[end - 1]!.closingPt ?? 0),
+          prefixPt[end]! - prefixPt[start]! + (input.fragments[start]!.openingPt ?? 0)
+            + (input.fragments[end - 1]!.closingPt ?? 0),
         );
       };
       let selectedPosition = crossing;
