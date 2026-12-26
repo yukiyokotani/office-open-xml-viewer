@@ -131,8 +131,8 @@ const viewer = new PptxViewer(canvas, { legacyPpt });`;
         <p class="section-label">Supported subset</p>
         <h2>Supported content by reader</h2>
         <p>The readers are experimental. Some content without an equivalent in the viewer's models is
-          left out or approximated without a warning; other unsupported structures reject the whole
-          file. The readers do not execute macros, fields, formulas, actions or embedded objects.
+          left out or approximated without a warning; some structures of DOC and XLS files reject the
+          whole file. The readers do not execute macros, fields, formulas, actions or embedded objects.
           Stored results and supported layout fields can be displayed; this is not an Office fidelity guarantee.</p>
         <div class="table-wrap">
           <table>
@@ -140,7 +140,7 @@ const viewer = new PptxViewer(canvas, { legacyPpt });`;
             <tbody>
               <tr><th>DOC</th><td>Word 97–2003 binary content projected to the DOCX model, including supported text, tables, drawings, fields and notes.</td><td>Formatting and drawings without an equivalent are left out. Some unsupported fields, notes and other structures reject the document. Footnotes that restart on each page count on across pages where the reader has to write their marks as text.</td></tr>
               <tr><th>XLS</th><td>A BIFF8 subset: cell values and cached formula results, formatting, merged cells, outlines, frozen panes, tables, supported conditional formatting, charts and drawings.</td><td>Some unsupported variants reject the workbook. AutoFilter criteria are not shown; the rows they hide stay hidden. Stored formulas are not recalculated. Print setup, headers and footers do not drive a paginated spreadsheet view.</td></tr>
-              <tr><th>PPT</th><td>Supported binary slides, text, shapes, pictures and fills projected to the PPTX model. Embedded and linked objects and ActiveX controls display their stored picture only.</td><td>No audio/video or embedded fonts. Linked picture files and some unsupported variants reject the presentation.</td></tr>
+              <tr><th>PPT</th><td>Supported binary slides, text, shapes, pictures and fills projected to the PPTX model. Embedded and linked objects and ActiveX controls display their stored picture only.</td><td>No audio/video or embedded fonts. A part that cannot be read, such as a linked picture file, is left out; a damaged file rejects.</td></tr>
             </tbody>
           </table>
         </div>
@@ -168,9 +168,9 @@ const viewer = new PptxViewer(canvas, { legacyPpt });`;
           default input-size ceiling. To retain the former 256 MiB limit, explicitly set
           <code>maxInputBytes: 256 * 1024 * 1024</code>.</p>
         <h3>Difference from the OpenDocument readers</h3>
-        <p>The two optional reader packages currently follow different policies. The legacy readers
-          still reject the whole document with <code>unsupported-content</code> for some structures
-          they cannot map. The <a href="/opendocument#policy">OpenDocument readers</a> render every
+        <p>The two optional reader packages currently follow different policies. The legacy DOC and XLS
+          readers still reject the whole document with <code>unsupported-content</code> for some
+          structures they cannot map. The <a href="/opendocument#policy">OpenDocument readers</a> render every
           feature they read and reject only corrupt, encrypted or unsafe input, or input over a
           resource limit. Keep a conversion fallback for legacy input. The legacy behaviour may change
           in a later release: aligning it with the OpenDocument policy is tracked in

@@ -232,7 +232,8 @@ try {
       <p class="error-kicker">Experimental legacy input</p>
       <h2>When a legacy source is configured</h2>
       <h3 id="unsupported-content"><code>unsupported-content</code></h3>
-      <p>After a source claims a file, input outside its representable subset rejects with
+      <p>After a source claims a file, content it cannot represent is mostly left out or approximated.
+        Damaged input and some structures it cannot map reject the whole file with
         <code>OoxmlError.code === 'unsupported-content'</code>. Offer conversion to DOCX, XLSX or PPTX.
         The frozen <code>details</code> record contains <code>format</code> (the source identifier:
         <code>doc</code>, <code>xls</code> or <code>ppt</code> for this add-on) and

@@ -154,8 +154,9 @@ if (bitmap) {
         <p>
           Omit a module when the product does not need that content. Its main-mode implementation
           stays outside the ordinary format import graph, while built-in capabilities such as
-          classic 2-D charts remain available. The separately loaded render-worker asset is
-          self-contained so it can render enabled first-party modules without another download.
+          classic 2-D charts remain available. The separately loaded render-worker asset
+          contains the first-party modules, so it renders them without another module download; only
+          equations also fetch the MathJax asset, when a document contains one.
         </p>
         <p>
           Try Yours and the VS Code extension enable every first-party optional rendering module. Applications

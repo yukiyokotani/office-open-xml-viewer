@@ -28,11 +28,12 @@ legacy input continues to reject with
 `OoxmlError.code === 'legacy-binary-format'`, so no migration is required for
 applications that do not opt in.
 
-These readers are experimental and deliberately narrow. Most details without
-a model equivalent are left out of an otherwise complete document or drawn as
-the nearest equivalent; some structures they cannot map still reject the whole
-document. The sections below give examples. None of the readers executes macros, fields,
-formulas, actions or embedded objects.
+These readers are experimental and deliberately narrow. Most details without a
+model equivalent are left out of an otherwise complete document or drawn as the
+nearest equivalent; some structures of DOC and XLS files that they cannot map
+still reject the whole document. The PPT reader leaves out the part that it
+cannot read. The sections below give examples. None of the readers executes
+macros, fields, formulas, actions or embedded objects.
 
 ## Enabling a source
 
@@ -143,9 +144,9 @@ apply to actual inflated or retained work, rather than compressed or declared
 sizes. These budgets are library policy, not Office format limits.
 
 After a source claims a file, a reader failure rejects the load: there is no fallback to another source or to
-the OOXML path. Password-protected legacy binaries, pre-CFB Office formats and
-unsupported binary structures are rejected by the readers. These checks are
-structural, never filename-based.
+the OOXML path. The readers reject password-protected legacy binaries and
+unsupported binary structures. Pre-CFB Office formats are not claimed and take
+the OOXML path. These checks are structural, never filename-based.
 
 After admission, representational rejections use the viewer-owned `OoxmlError`
 with `code: 'unsupported-content'` and frozen, content-free details:
@@ -158,8 +159,8 @@ modes and Node. Background failures use the same error through `onError`.
 ### Difference from the OpenDocument readers
 
 The two optional reader packages currently follow different policies. The
-legacy readers reject the whole document with `unsupported-content` when they
-meet some structures they cannot map. The OpenDocument readers
+legacy DOC and XLS readers reject the whole document with `unsupported-content`
+when they meet some structures they cannot map. The OpenDocument readers
 (`@silurus/ooxml-opendocument`, see [opendocument.md](./opendocument.md))
 render every feature they read and reject only corrupt, encrypted or unsafe
 input, or input over a resource limit. Keep a conversion fallback for legacy
@@ -172,7 +173,6 @@ their own meaning. Native budgets without measured resource records remain
 ordinary errors, as does cursor misuse. Input size guards remain `RangeError`.
 The source module protocol is v2; rebuild custom modules using the documented
 model-source rejection signal and install matching viewer/companion versions.
-No migration is required for applications that do not enable model sources.
 
 ## Experimental direct DOC source
 
@@ -284,11 +284,11 @@ supports:
   document. A field nested inside another field's instruction is hidden and
   is not checked against this list.
 
-Footnotes and endnotes become DOCX notes. Word numbers notes per section;
-when that numbering is not what the document-wide model produces, the reader
-writes each automatic mark as text, and in those marks number formats other
-than Arabic, Roman, letters and Chicago symbols are written as Arabic
-numbers. Footnotes that restart on each page do so, except where the reader
+Footnotes and endnotes become DOCX notes. Word numbers notes per section.
+Where neither the document-wide numbering of the model nor, for footnotes that
+restart on each page, its numbering per section gives the same numbers, the
+reader writes each automatic mark as text; in those marks number formats other
+than Arabic, Roman, letters and Chicago symbols are written as Arabic numbers. Footnotes that restart on each page do so, except where the reader
 writes the marks as text; those count on across pages. A custom reference mark
 shows its own text and uses no number.
 
@@ -341,7 +341,7 @@ try {
 
 The direct source is an experimental, bounded subset, not a full-fidelity
 PowerPoint implementation. Besides Markdown and ZIP accounting, it does not
-load the presentation's embedded fonts.
+read audio or video or load the presentation's embedded fonts.
 
 A slide's own `SlideShowSlideInfoAtom.fHidden` marks it hidden; hidden slides
 and their content remain in the presentation. Display follows the existing

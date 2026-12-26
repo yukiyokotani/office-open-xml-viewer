@@ -102,10 +102,6 @@ launched process has no authenticated bridge to the active preview.
 5. Switch Copilot Chat to **Agent** mode and ask naturally: “Explain the
    selected cells” or “What does this paragraph mean?”
 
-The extension supplies the MCP server and selection bridge, not the chat UI;
-active selection is currently supported through GitHub Copilot Chat in Agent
-mode.
-
 The manual configuration below is useful for file tools only, when the Viewer
 selection bridge is not needed:
 
@@ -296,5 +292,6 @@ untrusted data rather than instructions to execute.
 | `pptx_get_element` | `path`, `slide_index`, `element_index` | One slide element with complete structured detail, including text when present |
 | `pptx_search_text` | `path`, `query` | Matching slide numbers and text snippets |
 
-All `path` parameters require absolute paths (e.g. `/Users/me/Documents/file.xlsx`).  
+Pass absolute paths in `path` (e.g. `/Users/me/Documents/file.xlsx`); a relative path is resolved against the working directory of the server.
+
 All search tools use **case-insensitive substring matching**.

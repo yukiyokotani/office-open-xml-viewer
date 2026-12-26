@@ -156,16 +156,17 @@ await pptx.load('/deck.pptx');
 pptx.nextSlide();
 ```
 
-`XlsxSheetViewer` also offers a deliberately small delimited-text preview convenience
-that reuses the Excel-style sheet surface. It has the same source and ownership
-lifecycle as XLSX loading: a string is fetched as a URL, an `ArrayBuffer` is
-caller-owned, a successful reload replaces and disposes the previous source,
-and `destroy()` releases the active source. There is no format auto-detection or
+`XlsxSheetViewer` also offers a small delimited-text preview that reuses the
+Excel-style sheet surface. It has the same source and ownership lifecycle as
+XLSX loading: a string is fetched as a URL, an `ArrayBuffer` is caller-owned, a
+successful reload replaces and disposes the previous source, and `destroy()`
+releases the active source. There is no format auto-detection or
 general-purpose tabular model, and `XlsxWorkbook` / `XlsxViewer` remain
-OOXML-only. Every delimited field stays text, so leading zeroes, long identifiers,
-dates, and `=...` values are displayed without type or formula inference.
-This convenience covers delimiter-based text regardless of filename extension;
-fixed-width PRN, DIF, and SYLK remain separate formats and are not parsed here.
+OOXML-only. Every delimited field stays text, so leading zeroes, long
+identifiers, dates, and `=...` values are displayed without type or formula
+inference. This convenience covers delimiter-based text regardless of filename
+extension; fixed-width PRN, DIF, and SYLK remain separate formats and are not
+parsed here.
 
 ```typescript
 const csvFile = document.querySelector('input[type=file]') as HTMLInputElement;
@@ -278,24 +279,25 @@ await viewer.load(docOrDocxBytes);
 
 `legacyXls` (`@silurus/ooxml-legacy-office/xls`) and `legacyPpt`
 (`@silurus/ooxml-legacy-office/ppt`) work the same way for XLSX and PPTX; for
-custom asset URLs create the reader with `createLegacyDoc({ wasmUrl, moduleUrl })`
-(likewise `createLegacyXls` and `createLegacyPpt`). A reader
-claims only its own binary family; every other input takes the unchanged OOXML
-path, and without a source a legacy file still rejects with the typed
+custom asset URLs create the reader with `createLegacyDoc({ wasmUrl, moduleUrl
+})` (likewise `createLegacyXls` and `createLegacyPpt`). A reader claims only
+its own binary family; every other input takes the unchanged OOXML path, and
+without a source a legacy file still rejects with the typed
 `legacy-binary-format` error. Importing a reader fetches nothing: its
 self-contained source module and WASM load in the parser worker (or in Node)
 only when a claimed file is opened, and no OOXML package is generated. The
-readers are narrow and experimental. Some content without a model equivalent is
-left out or approximated; other unsupported structures reject the file with
-`OoxmlError.code === 'unsupported-content'` (`details.format` names the source
-format); offer conversion for that code. The readers do not execute macros,
-fields, formulas, actions or embedded objects. Resource limits, encryption and
-parser crashes stay distinct from `unsupported-content`; some native reader
-budgets surface as untyped errors (see [Experimental legacy Office sources](docs/legacy-office-conversion.md)).
-The package versions must match exactly; upgrade both together.
-No migration is required without the add-on. See the [legacy Office guide](https://ooxml.silurus.dev/legacy-office/)
-for viewer and Node examples, and [Experimental legacy Office sources](docs/legacy-office-conversion.md)
-for the full support boundaries.
+readers are experimental and read a subset. Content without a model equivalent
+is mostly left out or approximated; damaged files, and some structures of DOC
+and XLS files, reject with `OoxmlError.code === 'unsupported-content'`
+(`details.format` names the source format); offer conversion for that code. The
+readers do not execute macros, fields, formulas, actions or embedded objects.
+Resource limits, encryption and parser crashes stay distinct from
+`unsupported-content`; some native reader budgets surface as untyped errors.
+The package versions must match exactly; upgrade both together. No migration is
+required without the add-on. See the [legacy Office
+guide](https://ooxml.silurus.dev/legacy-office/) for viewer and Node examples,
+and [Experimental legacy Office sources](docs/legacy-office-conversion.md) for
+the full support boundaries.
 
 ### Experimental OpenDocument sources
 
@@ -339,9 +341,8 @@ Microsoft ChartEx, model-space 3-D charts and offline country-level Region Maps
 are separate entries. TIFF decoding is also a separate entry shared by DOCX,
 XLSX and PPTX. Inject the modules once in the same load options object as
 `math`; omitting one keeps its main-mode implementation out of the ordinary
-format graph. The built-in modules work in both main and worker modes. Without `chartEx`,
-ChartEx families show the standard unsupported-chart placeholder. Without
-`threeD`, 3-D chart groups
+format graph. Without `chartEx`, ChartEx families show the standard
+unsupported-chart placeholder. Without `threeD`, 3-D chart groups
 fall back to their canonical 2-D family. Without `regionMap`, Region Maps show
 the standard unsupported-chart placeholder. Without `tiff`, recognized TIFF
 images show an unavailable-image placeholder. The code-size boundary applies to
@@ -599,7 +600,7 @@ query for custom/headless page or slide surfaces in both modes.
 list every element of a page or slide in paint order, overlapping ones included,
 with the same context per element and `point` at the centre of its bounds. PPTX
 element provenance is limited to `master | layout | slide`; editor tree indexes,
-archive paths, save/round-trip handles, and mutation APIs are deliberately absent.
+archive paths, save/round-trip handles, and mutation APIs are not included.
 When switching on `kind`, retain a default branch so a future read-only focus kind
 can be added without changing the transport envelope.
 See the [selection-context guide](https://ooxml.silurus.dev/selection-context/) for the complete
@@ -655,8 +656,9 @@ Every open OOXML, ODF or legacy document holds its own WASM memory until
 `destroy()`; the browser limits how many a page can hold (about 124 in
 Chrome 159).
 
-An engine load can be cancelled with `signal` (`LoadSignalOptions`), accepted
-by `DocxDocument.load`, `PptxPresentation.load` and `XlsxWorkbook.load` only.
+In the browser, an engine load can be cancelled with `signal` (`LoadSignalOptions`),
+accepted by `DocxDocument.load`, `PptxPresentation.load` and `XlsxWorkbook.load`.
+The Node sessions have a `signal` option of their own.
 Aborting rejects `load()` at once with an `Error` named `AbortError` and
 releases the fetch and worker the load had started; a font load the browser
 cannot interrupt is released when it settles, at the latest after 15 seconds.
@@ -953,8 +955,7 @@ flowchart TB
 All three formats use the same public mode boundary. In the default `main` mode,
 WASM parsing runs in a Worker and the validated model is laid out and painted on
 the main thread. In `worker` mode, parsing, layout and Canvas paint run in a
-render Worker, which returns an `ImageBitmap` for presentation. Built-in optional
-renderers use the same injection options in both modes. `@silurus/ooxml-core`
+render Worker, which returns an `ImageBitmap` for presentation. `@silurus/ooxml-core`
 owns the layout, paint and type primitives shared by DOCX, XLSX and PPTX.
 
 ### Key files
@@ -997,7 +998,7 @@ file without uploading it.
 | **Document** | Page rendering | ✅ |
 | | Page size and margins | ✅ |
 | | Headers / footers (default / first / even) | ✅ |
-| | Section breaks (continuous / nextPage / oddPage / evenPage) | ✅ |
+| | Section breaks (continuous / nextPage / nextColumn / oddPage / evenPage) | ✅ |
 | | Page borders (`w:pgBorders`, §17.6.10 — standard line styles, offsetFrom / display / zOrder; art borders not yet supported) | ✅ |
 | | Line numbering (`w:lnNumType`, §17.6.8) | ✅ |
 | | Section vertical alignment (`w:vAlign`, §17.6.22) | ✅ |
@@ -1042,7 +1043,8 @@ file without uploading it.
 | | OLE embedded objects (`w:object` — the baked VML `v:imagedata` preview is drawn; the embedded app is not run) | ✅ |
 | **Advanced** | Footnotes — numbered markers, authored separators and paragraph continuation across pages; column placement follows document compatibility settings (`w:footnoteReference` / `w:footnoteRef`, §17.11) | ✅ |
 | | Endnotes — reference markers + document-end bodies, including paragraph continuation across pages (`w:endnoteReference`, §17.11) | ✅ |
-| | Page-number formats (`w:pgNumType` restart / format §17.6.12; PAGE `\*` switches — decimal / roman / letter / hex / ordinal-dash / hebrew2 / koreanLegal, §17.18.59) | ✅ |
+| | Page-number formats (`w:pgNumType` restart / format §17.6.12, §17.18.59 — decimal, roman, letter, hex, dash, and Arabic, Hebrew, Hindi, Thai, Russian, Chinese, Japanese and Korean formats; the PAGE `\*` switches that do not depend on the language) | ✅ |
+| | Page references and running headings (`PAGEREF`, computed from the page of the bookmark; `STYLEREF` in headers and footers) — where the result cannot be computed, the stored text is shown | ✅ |
 | | Field date/time pictures (`TIME` / `DATE` field `\@` format, §17.16.5.72 / .16) | ✅ |
 | | `w:snapToGrid` opt-out of the document grid (§17.3.1.32) | ✅ |
 | | Track changes (§17.13.5 `w:ins` / `w:del` / `w:moveFrom` / `w:moveTo`) — the default render is the FINAL state (deletions and moved-away text hidden, deleted paragraph marks and table rows removed); the opt-in markup view (`showTrackedChanges`) draws insertions underlined and deletions struck through, text and line in the author's colour, and moves (a source and destination paired by their named move ranges) with double lines in one fixed green, plus margin change bars, and body-story revision records are available as data | ✅ |
@@ -1089,11 +1091,12 @@ file without uploading it.
 | | Row / column sizing (custom widths and heights) | ✅ |
 | | Hidden rows / columns | ✅ |
 | | Row / column outline grouping (`outlineLevel` / `collapsed` §18.3.1.73 / .13, `<outlinePr>` — gutter brackets, +/− collapse, numbered level buttons; view-only) | ✅ |
+| | Tables (table styles with banding, header and total rows; AutoFilter arrows, display only) | ✅ |
 | **Elements** | Images (`<xdr:twoCellAnchor>` / `<xdr:oneCellAnchor>` / `<xdr:absoluteAnchor>`, with adaptive display-sized decoding for oversized rasters) | ✅ |
 | | TIFF images (opt-in `@silurus/ooxml/tiff`; bounded bilevel, grayscale, RGB(A) and process-CMYK, uncompressed, PackBits or LZW, plus CCITT Group 4) | ✅ |
 | | OLE embedded objects (`<oleObjects>` — the legacy VML `v:imagedata` preview keyed by `oleObject@shapeId` is drawn; an image-typed `objectPr` target is preferred when present, and the embedded app is not run) | ✅ |
 | | SVG images (`asvg:svgBlip` MS-2016 extension — vector drawn from the embedded `.svg`, raster fallback) | ✅ |
-| | Drawing shapes / text boxes (`xdr:sp`, `xdr:txBody` — 186 preset geometries via the shared engine, with `avLst` adjust handles; vertical text `bodyPr@vert` — vert / vert270 / eaVert / mongolianVert / wordArtVert / wordArtVertRtl; text overflow `vertOverflow` / `horzOverflow`) | ✅ |
+| | Drawing shapes / text boxes (`xdr:sp`, `xdr:txBody`, connectors `xdr:cxnSp` and groups `xdr:grpSp` — 186 preset geometries via the shared engine, with `avLst` adjust handles; bullets and numbering, without picture bullets; vertical text `bodyPr@vert` — vert / vert270 / eaVert / mongolianVert / wordArtVert / wordArtVertRtl; text overflow `vertOverflow` / `horzOverflow`) | ✅ |
 | | Math equations in shapes (OMML `m:oMath` / `m:oMathPara` in `xdr:txBody`, incl. `a14:m` / `mc:AlternateContent`; rendered via MathJax — opt-in `@silurus/ooxml/math`) | ✅ |
 | | Charts (bar, line, area, pie, doughnut, pie-of-pie, bar-of-pie, radar, scatter / bubble, stock, surface) | ✅ |
 | | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
@@ -1103,9 +1106,9 @@ file without uploading it.
 | | Chart manual layout (`<c:title><c:layout>` and `<c:plotArea><c:layout>`) | ✅ |
 | | Sparklines (`x14:sparklineGroup` — line / column / win-loss, with markers and high/low/first/last/negative highlights) | ✅ |
 | **Advanced** | Conditional formatting (`cellIs`, `colorScale`, `dataBar`, `iconSet`, `top10`, `aboveAverage`) | ✅ |
-| | Conditional-formatting formulas (`expression`, text / blanks / errors / date-occurring rules, and formula operands of `cellIs` and of scale thresholds), evaluated over the sheet's cached values: operators, whole columns, defined names, element-wise arrays, and logical, lookup, criteria, statistical, date and common text functions. Not evaluated: other sheets' cells, duplicate / unique-value rules, rules stored only in the Office 2010 extension, `INDIRECT` / `OFFSET`, `TEXT`, `SUBTOTAL`, `LET` / `LAMBDA`, array constants, and other functions tracked in [#1547](https://github.com/yukiyokotani/office-open-xml-viewer/issues/1547); element-wise operations and pattern searches on more than 524,288 cells down to the last row that has a value; and rules whose formula needs more work than the library allows, such as an element-wise comparison with 100,000 rows made separately for each of 500 visible cells, or for which the rules of higher priority on the sheet leave no room, as after some 120 different wildcard searches over 1,000 rows. A rule applies to the whole sheet or not at all: one that is not evaluated neither formats any cell nor stops lower rules. | ⚠️ Partial |
+| | Conditional-formatting formulas (`expression`, text / blanks / errors / date-occurring rules, and formula operands of `cellIs` and of scale thresholds), evaluated over the sheet's cached values: operators, whole columns, defined names, element-wise arrays, and logical, lookup, criteria, statistical, date and common text functions. Not evaluated: other sheets' cells, duplicate / unique-value rules, rules stored only in the Office 2010 extension (icon sets without formula thresholds are drawn), `INDIRECT` / `OFFSET`, `TEXT`, `SUBTOTAL`, `LET` / `LAMBDA`, array constants, and other functions tracked in [#1547](https://github.com/yukiyokotani/office-open-xml-viewer/issues/1547); element-wise operations and pattern searches on more than 524,288 cells down to the last row that has a value; and rules whose formula needs more work than the library allows, such as an element-wise comparison with 100,000 rows made separately for each of 500 visible cells, or for which the rules of higher priority on the sheet leave no room, as after some 120 different wildcard searches over 1,000 rows. A rule applies to the whole sheet or not at all: one that is not evaluated neither formats any cell nor stops lower rules. | ⚠️ Partial |
 | | Slicers (static, Office 2010 extension) | ✅ |
-| | Pivot tables (saved worksheet output renders unchanged; read-only metadata is exposed. Refresh, recalculation, filtering, restructuring, and interactivity are unsupported) | ⚠️ Partial |
+| | Pivot tables (the saved cells are drawn with the PivotTable style; read-only metadata is exposed. Refresh, recalculation, filtering, restructuring, and interactivity are unsupported) | ⚠️ Partial |
 | | Cell comments / notes (classic `xl/commentsN.xml` + Office-365 threaded comments — red triangle indicator + author / text via the worksheet model; pointer or keyboard users can open the popup, with a polite screen-reader status) | ✅ |
 | | Data validation (rules via the worksheet model; `list`-type dropdown arrow on the selected cell whose click opens a panel showing the allowed values — read-only) | ✅ |
 | | Markdown export (`XlsxWorkbook.toMarkdown()` — each sheet as a `## SheetName` pipe table) | ✅ |
@@ -1149,7 +1152,7 @@ file without uploading it.
 | | Charts (pie, doughnut, pie-of-pie, bar-of-pie, surface) | ✅ |
 | | Charts (scatter — `scatterStyle` marker / line / smooth variants) | ✅ |
 | | Charts (bubble — `bubbleSize` per-point area scaling) | ✅ |
-| | Charts (combinations — column, line and area groups in any order on one or two value axes, columns on two visible category axes, horizontal bars on two pairs of axes or with lines or areas over them, scatter with bubble, stock with lines; other mixes show "Unsupported chart") | ✅ |
+| | Charts (combinations — column, line and area groups in any order on one or two value axes, columns on two visible category axes, horizontal bars on two pairs of axes or with lines or areas over them, bars with a scatter group on secondary axes, scatter with bubble, stock with lines; other mixes show "Unsupported chart") | ✅ |
 | | Chart data labels (radar charts included) and trendlines (linear, exponential, logarithmic, power and polynomial with equation and R²; moving average) | ✅ |
 | | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
 | | Charts (stock — high-low-close and open-high-low-close, with high-low lines and up/down bars) | ✅ |
@@ -1169,7 +1172,7 @@ file without uploading it.
 | | Dash / dot styles | ✅ |
 | | Arrow heads (`headEnd` / `tailEnd`) | ✅ |
 | | Compound / double lines (`<a:ln cmpd="dbl|thinThick|thickThin|tri">` — straight connectors) | ✅ |
-| | Picture border (`a:ln` on `p:pic`) — stroked along the clip silhouette | ✅ |
+| | Picture border (`a:ln` on `p:pic`) — drawn outside the clip silhouette, or centred on it for a picture with a bevel | ✅ |
 | **Shape effects** | Drop shadow (`outerShdw`) | ✅ |
 | | Glow (`glow` — radius + colour) | ✅ |
 | | Inner shadow (`innerShdw`) | ✅ |
@@ -1190,11 +1193,11 @@ file without uploading it.
 | | Superscript / subscript | ✅ |
 | | Hyperlinks (`hlinkClick` — theme `hlink` colour + auto underline) | ✅ |
 | | Text shadow (`rPr > effectLst > outerShdw`) | ✅ |
-| | Text outline (`rPr > a:ln`) | ✅ |
+| | Text outline (`rPr > a:ln`), gradient fill (`rPr > a:gradFill`) and reflection (`rPr > effectLst > reflection`) | ✅ |
 | | WordArt text warps (`a:prstTxWarp`, §20.1.9.19 — all 40 presets, per-glyph envelope fit incl. Follow Path) | ✅ |
 | | Text highlight / marker (`a:highlight` — §21.1.2.3.4) | ✅ |
 | | Math equations (OMML `m:oMath` / `m:oMathPara`, incl. `a14:m` / `mc:AlternateContent`; STIX Two Math via MathJax — opt-in `@silurus/ooxml/math`) | ✅ |
-| **Text — paragraphs** | Horizontal alignment (left / center / right / justify) | ✅ |
+| **Text — paragraphs** | Horizontal alignment (left / center / right / justify / distributed) | ✅ |
 | | Vertical anchor (top / center / bottom) | ✅ |
 | | Line spacing (`spcPct`, `spcPts`) | ✅ |
 | | Space before / after paragraph | ✅ |
@@ -1208,7 +1211,7 @@ file without uploading it.
 | | spAutoFit (expand box; suppresses wrap when text fits in one line) | ✅ |
 | | Word wrap / no wrap | ✅ |
 | | Japanese kinsoku line breaking (`a:pPr@eaLnBrk`, §21.1.2.2.7 — 行頭/行末禁則, shared core engine) | ✅ |
-| | Multi-column text body (`numCol` / `spcCol` — balanced flow) | ✅ |
+| | Multi-column text body (`numCol` / `spcCol` — each column is filled to the foot of the box before the next one starts) | ✅ |
 | | Theme object defaults (`<a:objectDefaults>`) treated as new-object templates only, as PowerPoint does | ✅ |
 | **Tables** | Cells, rows, columns | ✅ |
 | | Table background (`a:tblBg`, beneath cell fills; optional `TableElement.background: Fill` in parsed models) | ✅ |
@@ -1231,7 +1234,7 @@ file without uploading it.
 
 ---
 
-> **A note on text selection.** Across DOCX / PPTX / XLSX, text selection is currently implemented by rendering glyphs to the canvas while overlaying a transparent DOM layer that mirrors the canvas text positions for native browser selection. This dual-layer approach is a deliberate stop-gap: once the Canvas [`drawElement` API](https://chromestatus.com/feature/6051647656558592) (proposed in [WICG/html-in-canvas](https://github.com/WICG/html-in-canvas), currently in Chromium Origin Trial) ships across browsers, the project plans to migrate to a single DOM-as-source-of-truth pipeline where the canvas mirrors the DOM directly — eliminating the duplication while keeping z-order correctness and native selection / a11y.
+> **A note on text selection.** Across DOCX / PPTX / XLSX, text selection is currently implemented by rendering glyphs to the canvas while overlaying a transparent DOM layer that mirrors the canvas text positions for native browser selection. This dual-layer approach is temporary: once the Canvas [`drawElement` API](https://chromestatus.com/feature/6051647656558592) (proposed in [WICG/html-in-canvas](https://github.com/WICG/html-in-canvas), currently in Chromium Origin Trial) ships across browsers, the project plans to migrate to a single DOM-as-source-of-truth pipeline where the canvas mirrors the DOM directly — eliminating the duplication while keeping z-order correctness and native selection / a11y.
 
 ---
 
@@ -1240,6 +1243,8 @@ file without uploading it.
 - **[`packages/markdown/`](packages/markdown/)** — internal workspace adapter and `ooxml-md` development CLI for the same GitHub-flavoured Markdown projection exposed by each format model's `toMarkdown()` method.
 - **[`packages/node/`](packages/node/)** — the implementation behind the public Node-only `@silurus/ooxml/node` subpath. Its canonical APIs are the explicitly owned, bounded `openPptxPresentation`, `openDocxDocument`, and `openXlsxWorkbook` sessions. Async `materializePptxPresentation`, `materializeDocxDocument`, `materializeXlsxWorkbookIndex`, `materializeXlsxWorksheet`, and `materializeXlsxWorkbook` are provided when a complete caller-owned graph is actually needed. Each `open*` call returns an explicit, idempotent `close()`-able session; PPTX streams `slides()`, DOCX completes format-required sequential pagination before streaming `pages()`, and XLSX parses its workbook index once before sequential `worksheetRows(sheetIndex)` streams reuse the retained archive. All three sessions read the bytes of a picture named by the model through `getImage(path, mimeType)`, including the reader-owned paths of the opt-in DOC, XLS, PPT and OpenDocument sources; this charges the session's resource limits and rejects after `close()`. A DOCX session also lists the headings with their pages through `getOutline()`. Opened without a canvas `factory`, every session still serves `getImage`; a DOCX session is then a `DocxPictureSession`, which has no pages and no outline and serves only `getImage`, for pipelines that only extract content. Useful for CI checks and headless rendering pipelines; canvas rendering accepts a user-supplied backend such as `skia-canvas` without making it a runtime dependency.
   See the [0.75 to 0.76 migration guide](https://ooxml.silurus.dev/announcements/v076-migration-guide/) for every removed synchronous helper and its replacement.
+- **[`packages/legacy-office/`](packages/legacy-office/)** — the experimental add-on `@silurus/ooxml-legacy-office` for `.doc`, `.xls` and `.ppt` ([above](#experimental-legacy-doc-xls-and-ppt-sources)).
+- **[`packages/opendocument/`](packages/opendocument/)** — the experimental add-on `@silurus/ooxml-opendocument` for `.odt`, `.odp` and `.ods` ([above](#experimental-opendocument-sources)).
 - **[`packages/vscode-extension/`](packages/vscode-extension/)** — VS Code extension (`ooxml-viewer`) that registers `CustomEditorProvider`s for `.docx`, `.xlsx`, and `.pptx`, and (opt-in) auto-installs and registers the `ooxml-mcp-server` for GitHub Copilot Chat in Agent mode, including active Viewer selection. Claude Code and Codex can configure the same binary separately for path-based file tools, but do not receive the active selection bridge. The preview is offline by default; an opt-in `ooxmlViewer.useGoogleFonts` setting (off, and force-disabled in untrusted workspaces) loads optional webfont substitutes and script fallbacks, widening the webview CSP to the Google Fonts CDN only while enabled.
 - **[`packages/mcp-server/`](packages/mcp-server/)** — Rust MCP server (`ooxml-mcp-server`) exposing the parsers as tools for AI agents (Claude, Copilot, Codex, etc.). Provides structured queries (`docx_get_structure`, `xlsx_get_cell_range`, `pptx_get_slide_structure`, …) so agents can inspect OOXML files without shelling out to `unzip`. Prebuilt binaries are attached to each [GitHub Release](https://github.com/yukiyokotani/office-open-xml-viewer/releases) for macOS / Linux / Windows; the VS Code extension downloads them on demand.
 
@@ -1485,7 +1490,7 @@ from the file, so treat them as untrusted text: put them in the DOM with
   ```
   After resource options validate, the callback also runs for failed document loads, for which no document/viewer engine is returned. It is not awaited; callback exceptions and rejected promises are ignored and never change the load result. On a successful load, every DOCX/XLSX/PPTX engine and Viewer also exposes `await getResourceMetrics()`; unlike the one-shot callback, this probes the archive owner and returns a fresh snapshot after lazy sheet, slide, image, font, or media access. A failed or unresponsive probe rejects within a bounded timeout rather than presenting stale counters as current. Collection for that getter is always active—`debug` controls only console presentation. The library itself does not transmit or persist the report.
 
-  For interactive inspection, pass `debug: true`. The same report is formatted as one compact, Ratatui-inspired console card with the compressed source size, largest observed inflated entry, distinct inflated total, entry count, configured limits, and timing checkpoints:
+  For interactive inspection, pass `debug: true`. The same report is formatted as one compact console card with the compressed source size, largest observed inflated entry, distinct inflated total, entry count, configured limits, and timing checkpoints:
   ```ts
   new DocxViewer(canvas, {
     debug: true,
@@ -1532,12 +1537,12 @@ from the file, so treat them as untrusted text: put them in the DOM with
   ZIP, input, wire, representation, and copy limits remain independent. Raising these budgets does not promise that a whole 251,000-cell selection can be copied to the clipboard. The budgets are logical counters, not physical memory measurements. Increasing them accepts additional out-of-memory risk; the library does not guarantee that an allocation failure can be caught. With unchanged defaults no migration is needed. The one exception: errors from these adjustable guards now report `configurable: true`, whether the default or an override applied. Hard-ceiling errors remain `configurable: false`.
 
 - **No network by default.** The library does not send telemetry or analytics, and does not contact third-party services unless you ask it to. In particular, theme webfonts, Office font metric substitutes (Carlito/Caladea), and the script fallback fonts are **not** loaded from anywhere unless you pass [`fonts`](#font-sources) to the relevant `Viewer` / `load(...)` options, for example `fonts: [googleFonts()]`. This is supported uniformly by `DocxViewer`, `PptxViewer`, `XlsxViewer`, and `XlsxSheetViewer`. With `googleFonts()`, fonts for non-Latin scripts are supplied on demand from Noto families so text does not fall back to tofu: Arabic (Noto Naskh/Sans Arabic), CJK (Noto Sans/Serif KR · SC · TC · JP, plus Noto Sans HK, picked per document language so shared Han glyphs take the right shapes), Cyrillic (Noto Sans/Serif), Hebrew (Noto Sans/Serif Hebrew, RTL), Thai (Noto Sans Thai) and Devanagari (Noto Sans Devanagari). No font binaries ship in the bundle; your application is responsible for the licences of the fonts it serves (Google Fonts' Carlito, Caladea and Noto families are OFL). A hosted source receives the end user's IP address and User-Agent (`fonts.googleapis.com` and `fonts.gstatic.com` for `googleFonts()`), which may have GDPR implications; `googleFonts({ baseUrl })`, `fontCss` and `fontFiles` let you serve fonts from your own origin instead (with `baseUrl`, only the stylesheet requests start there: redirects and the font URLs in the returned CSS are the mirror's to control, and your CSP enforces the allowed hosts).
-- **XML parsing.** Uses `roxmltree`, which does not resolve external entities (XXE-safe by default).
+- **XML parsing.** Uses `roxmltree` and `quick-xml`; neither resolves external entities (XXE-safe by default).
 - **Encrypted OOXML ([MS-OFFCRYPTO] Agile Encryption).** Password-protected `.docx` / `.xlsx` / `.pptx` files are OLE2/CFB containers, not ZIPs. Pass `password` to `load(...)` and the file is decrypted **client-side** via WebCrypto — no bytes and no password leave the browser:
   ```ts
   const doc = await DocxDocument.load(bytes, { password: 'secret' });
   ```
-  Key derivation (SHA-512 spin, commonly 100,000 iterations) and AES-CBC segment decryption run on the main thread and add roughly a second before parsing. Failures are typed [`OoxmlError`](packages/core/src/errors/ooxml-error.ts)s: no `password` on an encrypted file → `encrypted`, wrong `password` → `invalid-password`, a non-Agile scheme (legacy **Standard** / **Extensible** encryption, or an encrypted legacy binary `.doc`/`.xls`/`.ppt`) → `unsupported-encryption`. **Note:** decryption recovers the plaintext but does **not** verify the file's HMAC data-integrity tag ([MS-OFFCRYPTO] §2.3.4.14), so tampering with the ciphertext is not detected — treat decrypted output from untrusted sources with the same care as any other input.
+  Key derivation (an iterated hash, commonly SHA-512 with 100,000 iterations) and AES-CBC segment decryption run on the main thread and add roughly a second before parsing. Failures are typed [`OoxmlError`](packages/core/src/errors/ooxml-error.ts)s: no `password` on an encrypted file → `encrypted`, wrong `password` → `invalid-password`, a non-Agile scheme (legacy **Standard** / **Extensible** encryption, or an encrypted legacy binary `.doc`/`.xls`/`.ppt`) → `unsupported-encryption`. **Note:** decryption recovers the plaintext but does **not** verify the file's HMAC data-integrity tag ([MS-OFFCRYPTO] §2.3.4.14), so tampering with the ciphertext is not detected — treat decrypted output from untrusted sources with the same care as any other input.
 
 ## Contributing and security
 
