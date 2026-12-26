@@ -992,6 +992,8 @@ export interface WrapLayoutCtx {
     sweepHints?: LineSweepHints;
     /** LineFloatReference.keepsHead of this line. */
     keepsHead?: boolean;
+    /** LineFloatReference.drawingHead of this line. */
+    drawingHead?: boolean;
   }) => {
     topYPt: number;
     xOffsetPt: number;
