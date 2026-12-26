@@ -1384,9 +1384,15 @@ impl<'a> Reader<'a> {
                 },
             }
         }
-        // style:join-border (default true) merges equal borders of
-        // consecutive paragraphs, as DOCX does for identical borders.
-        if any_border && borders.top.is_some() && borders.bottom.is_some() {
+        // style:join-border (default true) draws one box around consecutive
+        // paragraphs with equal borders, without a line between them, as the
+        // DOCX layout does for identical borders. Boxes that are not joined
+        // keep a line between them.
+        if any_border
+            && borders.top.is_some()
+            && borders.bottom.is_some()
+            && cascade.get(NS_STYLE, "join-border") == Some("false")
+        {
             borders.between = borders.bottom.clone();
         }
         let autospace = cascade.get(NS_STYLE, "text-autospace").map(|v| v != "none");

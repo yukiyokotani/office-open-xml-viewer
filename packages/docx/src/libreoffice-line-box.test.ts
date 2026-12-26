@@ -13,7 +13,7 @@ import { layoutDocument } from './document-layout.js';
 import { libreOfficeNormalLine, libreOfficeProducerLineMetric, openTypeNormalLine } from './layout/line-compatibility.js';
 import { snapshotFontMetrics } from './layout/text.js';
 import { projectedResourceMetric } from './line-breaker/font-metrics.js';
-import type { LineLayout, ParagraphLayout } from './layout/types.js';
+import type { LineLayout, ParagraphLayout, TableLayout } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocSettings, DocxDocumentModel, DocxTextRun, LineSpacing, SectionProps } from './types';
 
 // LIBREOFFICE_FONT_LINE_BOX and LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT: a
@@ -29,6 +29,7 @@ const GAP_FACE: ResolvedFontMetric = {
   lineHeightRatio: 1.3, designAscentRatio: 1.1, designDescentRatio: 0.2,
   normalAscentRatio: 0.8, normalDescentRatio: 0.2, normalLineGapRatio: 0.3,
 };
+type LayoutBlock = ParagraphLayout | TableLayout;
 const LIBREOFFICE = { __libreOfficeLineBoxes: true } as unknown as DocSettings;
 
 function linearCtx(): CanvasRenderingContext2D {
@@ -406,5 +407,89 @@ describe('LIBREOFFICE_GRID_LINE_CELLS', () => {
   it('leaves Word\'s cells alone', () => {
     // Word gives the mark the cells of its size.
     expect(advances([], {}, { defaultFontSize: 30 }).heightPt).toBeCloseTo(42, 6);
+  });
+});
+
+describe('LIBREOFFICE_PAGE_GRID_START', () => {
+  // A 14 pt grid from the body top at 20 pt; a line of the low face (13.2 pt) takes one cell.
+  const LOW: ResolvedFontMetric = { ...GAP_FACE, family: 'Low Face', requestedFamily: 'Low Face',
+    sourceIdentity: 'test-resource:low-face', normalAscentRatio: 0.7, normalDescentRatio: 0.2, normalLineGapRatio: 0.2 };
+  const PRODUCER = { ...LIBREOFFICE, __plainFontLineBoxes: true } as unknown as DocSettings;
+  const p = (text: string, extra: object = {}, spacing: LineSpacing | null = null) =>
+    para([run(text, 12, { fontFamily: 'Low Face' })], spacing, extra);
+  const table = (rows: BodyElement[][][], extra: object = {}, pad = 3): BodyElement => ({
+    type: 'table', colWidths: rows[0]!.map(() => 40), borders: { top: null, right: null, bottom: null, left: null, insideH: null, insideV: null },
+    cellMarginTop: pad, cellMarginRight: 0, cellMarginBottom: pad, cellMarginLeft: 0, jc: 'left',
+    rows: rows.map((cells) => ({ isHeader: false, rowHeight: null, rowHeightRule: 'auto', cells: cells.map((content) => ({
+      content, colSpan: 1, vMerge: null, borders: { top: null, right: null, bottom: null, left: null, insideH: null, insideV: null },
+      background: null, vAlign: 'top', widthPt: 40, ...extra,
+    })) })),
+  }) as unknown as BodyElement;
+  /** First line tops from the body top by text, on later pages after the page's index. */
+  const tops = (body: BodyElement[], settings = PRODUCER, page: object = {}) => {
+    const layout = layoutBodyModel(body, { ...section(), docGridType: 'lines', docGridLinePitch: 14, ...page } as SectionProps,
+      linearCtx(), {}, settings, { 'gap face': GAP_FACE, 'low face': LOW });
+    const found: Record<string, string | number> = {};
+    const visit = (block: LayoutBlock, dyPt: number, pageIndex: number): void => {
+      if (block.kind === 'paragraph') {
+        const [line] = block.lines;
+        if (!line) return;
+        const text = line.placements.map((item) => ('text' in item ? item.text : '')).join('');
+        const topPt = Math.round((line.bounds.yPt + dyPt - 20) * 100) / 100;
+        found[text] = pageIndex ? `${pageIndex}:${topPt}` : topPt;
+      } else for (const row of block.rows) for (const cell of row.cells) for (const child of cell.blocks) {
+        visit(child.layout as LayoutBlock, dyPt + cell.flowBounds.yPt + child.offsetPt - child.layout.flowBounds.yPt, pageIndex);
+      }
+    };
+    layout.pages.forEach((page, index) => { for (const block of page.layers.body as LayoutBlock[]) visit(block, 0, index); });
+    return found;
+  };
+
+  it('starts paragraphs on a line of the grid, after their spacing and border', () => {
+    expect(tops([p('a', { spaceBefore: 3 }), p('b'), p('c', { spaceBefore: 1 }), p('d', {}, { rule: 'exact', value: 9 } as LineSpacing), p('e')]))
+      .toEqual({ a: 14, b: 28, c: 56, d: 70, e: 84 });
+    const edge = { style: 'single', color: '000000', width: 1, space: 2 };
+    expect(tops([p('a', { borders: { top: edge, bottom: edge, left: edge, right: edge, between: null } }), p('b')])).toEqual({ a: 14, b: 42 });
+    // Not a paragraph off the grid, and nothing in a document of Word's.
+    expect(tops([p('a', {}, { rule: 'exact', value: 9 } as LineSpacing), p('b', { snapToGrid: false }), p('c')])).toEqual({ a: 0, b: 9, c: 28 });
+    expect(tops([p('a', { spaceBefore: 3 }), p('b')], {} as DocSettings).a).not.toBe(14);
+  });
+
+  it('puts the extra space of a proportional line below its cells', () => {
+    expect(tops([p('a', {}, { rule: 'auto', value: 1.5 } as LineSpacing), p('b')])).toEqual({ a: 0, b: 28 });
+    const layout = layoutBodyModel([p('a', {}, { rule: 'auto', value: 1.5 } as LineSpacing)],
+      { ...section(), docGridType: 'lines', docGridLinePitch: 14 } as SectionProps, linearCtx(), {}, PRODUCER, { 'low face': LOW });
+    // 13.2 pt centred in the first 14 pt.
+    expect((layout.pages[0]!.layers.body[0] as ParagraphLayout).lines[0]!.baselinePt).toBeCloseTo(20 + 0.4 + 8.4, 6);
+  });
+
+  it('counts an empty paragraph that holds a bookmark as text', () => {
+    const heightTo = (extra: object) => tops([para([], null, { defaultFontSize: 20, ...extra }), p('b')]).b;
+    expect(heightTo({})).toBe(14);
+    expect(heightTo({ bookmarks: ['x'] })).toBe(28);
+  });
+
+  it('starts tables, the text of their cells and nested tables on the grid', () => {
+    // The table at 14 (after 9); its cells' text at 17 and 45, so 28 and 56.
+    expect(tops([p('a', {}, { rule: 'exact', value: 9 } as LineSpacing), table([[[p('b')]], [[p('c')]]]), p('d')]))
+      .toEqual({ a: 0, b: 28, c: 56, d: 84 });
+    // The nested table starts at 14, its text at 28.
+    expect(tops([table([[[table([[[p('b')]]]), p('c')]]]), p('d')])).toEqual({ b: 28, c: 56, d: 84 });
+    expect(tops([table([[[p('b')]], [[p('c')]]])], {} as DocSettings).b).toBe(3);
+  });
+
+  it('starts the rows of each page from the top of that page', () => {
+    const rows = 'abcdefg'.split('').map((text) => [[p(text)]]);
+    // Rows of 31 pt: text at 14, 42, 70 and 98 on a page of 130 pt.
+    expect(tops([table(rows)], PRODUCER, { pageHeight: 170 })).toEqual({
+      a: 14, b: 42, c: 70, d: 98, e: '1:14', f: '1:42', g: '1:70',
+    });
+  });
+
+  it('goes on inside a row on the next page', () => {
+    const spaced = 'abcdef'.split('').map((text) => p(text, { spaceBefore: 3 }));
+    expect(tops([table([[spaced], [[p('g')]]])], PRODUCER, { pageHeight: 130 })).toEqual({
+      a: 14, b: 42, c: 70, d: '1:14', e: '1:42', f: '1:70', g: '2:14',
+    });
   });
 });

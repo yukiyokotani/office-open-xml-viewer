@@ -851,7 +851,10 @@ fn maps_line_heights_borders_and_padding() {
     // The border's outside sits at the margin; the text after the border and
     // its padding.
     assert_eq!(p[2].indent_left, 13.0);
-    let left = p[2].borders.as_ref().unwrap().left.as_ref().unwrap();
+    let borders = p[2].borders.as_ref().unwrap();
+    // Equal borders of neighbours join without a line between them.
+    assert!(borders.bottom.is_some() && borders.between.is_none());
+    let left = borders.left.as_ref().unwrap();
     assert_eq!(
         (left.width, left.space, left.color.as_deref()),
         (1.0, 2.0, Some("ff0000"))
