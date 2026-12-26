@@ -106,8 +106,8 @@ export function collectSlideFontDemand(
       // label its text, in the marker family (its a:buFont, else the text's:
       // bullet-marker-family.ts; renderer paragraphBullet), a char code
       // converted like run text when that face is symbol-encoded. The
-      // counter is unbounded across startAt values, so every scalar any
-      // scheme writes is demanded. A picture marker paints no text (its image
+      // counter is unbounded across startAt values, so every scalar
+      // its scheme writes is demanded. A picture marker paints no text (its image
       // is checked with the element's).
       const bullet = para.bullet as TextBody['paragraphs'][number]['bullet'] | { type: 'blip' };
       if (bullet?.type === 'char') {

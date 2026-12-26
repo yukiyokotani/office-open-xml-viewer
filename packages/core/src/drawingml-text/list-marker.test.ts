@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { listNumberScalars } from '../fonts/list-number-scalars.js';
+import { collectFontDemandScalars } from '../fonts/scalar-demand.js';
 import { formatAutoNum } from './list-marker.js';
 
 // What PowerPoint for Windows prints for these numbers.
@@ -75,6 +76,8 @@ describe('formatAutoNum', () => {
         const missing = [...formatAutoNum(value, scheme)].filter((char) => !demanded.has(char));
         expect(missing, `${scheme} ${value}`).toEqual([]);
       }
+      // 'all' would load every face of every family.
+      expect(collectFontDemandScalars([listNumberScalars(scheme)], { budget: 10000 }), scheme).not.toBe('all');
     }
   });
 });
