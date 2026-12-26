@@ -493,17 +493,6 @@ impl PathReader<'_, '_> {
         self.open = false;
     }
 }
-/// Whether an array of rectangles or points refers to guide formulas.
-#[cfg(any(test, feature = "direct-xls"))]
-pub(crate) fn uses_guides(array: &[u8]) -> bool {
-    array.get(6..).is_some_and(|values| {
-        values
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|value| is_guide(u32::from_le_bytes(*value)))
-    })
-}
 /// MS-ODRAW 2.3.6.6 pVertices: a coordinate of this range names a guide of pGuides.
 fn is_guide(value: u32) -> bool {
     (0x8000_0000..=0x8000_007f).contains(&value)
@@ -741,8 +730,6 @@ mod tests {
         let mut g = geometry(&guide, None);
         g.bounds = [Some(0); 4];
         assert_eq!(g.decode(&mut 100).unwrap().unwrap().paths().len(), 0);
-        assert!(uses_guides(&guide));
-        assert!(!uses_guides(&vertices(&[[0, -1], [9, i32::MAX]])));
     }
     #[test]
     fn quadrant_arc_escape_projects_its_cardinal_ellipse() {

@@ -917,21 +917,12 @@ impl Leaf {
         } else {
             None
         };
-        // A text rectangle of guide formulas is a speck like such a path
-        // (`Geometry::decode`), and Excel's PDFs show none of the text.
-        let mut text = text;
-        if decoded.as_ref().is_some_and(|decoded| decoded.emu())
-            && text.is_some()
-            && source
-                .complex
-                .iter()
-                .any(|(id, data)| *id == 0x157 && crate::officeart::geometry::uses_guides(data))
-        {
-            crate::rejection::skipped("XLS text in a rectangle of guide formulas");
-            text = None;
-        }
         // pInscribe: the text rectangle inside the path. The model lays
         // text out in the shape's bounds.
+        // Measured in Excel: its PDF of LibreOffice's files shows no text in
+        // a shape whose text rectangle is guide formulas in a space without
+        // an extent, as it reads that rectangle as a speck. The text is kept
+        // on purpose; LibreOffice shows it.
         if custom && inscribed && text.is_some() {
             crate::rejection::approximated("XLS freeform text rectangles are not projected", ());
         }

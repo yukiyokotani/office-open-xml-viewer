@@ -1316,7 +1316,7 @@ fn freeform_polygons_become_custom_geometry() {
 }
 
 #[test]
-fn libreoffice_freeforms_are_measured_in_emu_and_guide_text_is_not_shown() {
+fn libreoffice_freeforms_are_measured_in_emu_and_keep_their_text() {
     let array = |size: u8, words: &[i32]| {
         let count = (words.len() * 4 / usize::from(size)) as u8;
         let mut bytes = vec![count, 0, count, 0, size, 0];
@@ -1348,7 +1348,8 @@ fn libreoffice_freeforms_are_measured_in_emu_and_guide_text_is_not_shown() {
     let guided = [0, 0, guide, 0, 0, 600];
     let info = shape(4095, &guided, &[0, 0, guide, guide + 1]);
     assert!(matches!(&info.geom, xlsx_model::ShapeGeom::Custom { paths } if paths.is_empty()));
-    assert!(info.text.is_none());
+    // Excel hides this text; it is kept on purpose.
+    assert!(info.text.is_some());
     let mut info = shape(4095, &literal, &[0, 0, 900, 600]);
     measure_emu_paths(&mut info.geom, 900.0, 1200.0);
     assert!(matches!(&info.geom, xlsx_model::ShapeGeom::Custom { paths }
