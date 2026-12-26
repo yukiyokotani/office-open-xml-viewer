@@ -1,4 +1,5 @@
 import type { FootnoteCursor, FootnotePartition } from './footnote-fragmentation.js';
+import { LAYOUT_LENGTH_RESOLUTION_PT } from './layout-precision.js';
 import type { NoteLayout } from './types.js';
 
 /** One source-ordered note queue. A cursor always names the unpainted suffix. */
@@ -95,6 +96,39 @@ function compareProgress(left: PageNoteFlow['progress'], right: PageNoteFlow['pr
   return a.blockIndex - b.blockIndex || a.lineIndex - b.lineIndex;
 }
 
+/** The flow of one queue at every capacity a search asks for. Each capacity
+ * from the height of a flow up to the one it was given holds that same flow,
+ * so a search that closes in on a height lays out one flow and not one for
+ * each step. A capacity short of a height by less than the resolution of
+ * lengths gets that flow as well. Once a step repeated a flow, the flow just below the next known
+ * one answers for all capacities between the two. */
+export function noteFlowSearch(flow: (capacityPt: number) => PageNoteFlow): (capacityPt: number) => PageNoteFlow {
+  const known: { readonly flow: PageNoteFlow; readonly capacityPt: number }[] = [];
+  const holds = (entry: (typeof known)[number], capacityPt: number): boolean =>
+    entry.flow.heightPt - LAYOUT_LENGTH_RESOLUTION_PT <= capacityPt && capacityPt <= entry.capacityPt;
+  let repeated = false;
+  const run = (capacityPt: number): PageNoteFlow => {
+    const entry = { flow: flow(capacityPt), capacityPt };
+    repeated = known.some(other => other.flow.heightPt === entry.flow.heightPt);
+    if (entry.flow.heightPt <= capacityPt) known.push(entry);
+    return entry.flow;
+  };
+  return (capacityPt) => {
+    const held = known.find(entry => holds(entry, capacityPt));
+    if (held) return held.flow;
+    if (repeated) {
+      const belowPt = Math.min(...known.map(entry => entry.flow.heightPt).filter(heightPt => heightPt > capacityPt))
+        - LAYOUT_LENGTH_RESOLUTION_PT;
+      if (Number.isFinite(belowPt)) {
+        run(belowPt);
+        const below = known.at(-1)!;
+        if (holds(below, capacityPt)) return below.flow;
+      }
+    }
+    return run(capacityPt);
+  };
+}
+
 /** Balance the largest source prefix admitted by capacity, using exactly the
  * same acquisition/partition algorithm as final placement. Search accepts a
  * measured frontier, never a fitted point threshold. The evaluation ceiling is
@@ -102,7 +136,8 @@ function compareProgress(left: PageNoteFlow['progress'], right: PageNoteFlow['pr
  * This helper retains only the best plan and the current trial, not all suffix
  * acquisitions or all candidate layouts. */
 export function balancePageNoteArea(input: PageNoteAreaInput): PageNoteFlow {
-  const target = flowPageNoteArea(input);
+  const flow = noteFlowSearch(capacityPt => flowPageNoteArea({ ...input, capacityPt }));
+  const target = flow(input.capacityPt);
   if (target.chunks.length === 0 || target.heightPt === 0) return target;
   let best = target;
   let lowerPt = 0;
@@ -110,7 +145,7 @@ export function balancePageNoteArea(input: PageNoteAreaInput): PageNoteFlow {
   for (let evaluation = 0; evaluation < 128; evaluation++) {
     const middlePt = lowerPt + (upperPt - lowerPt) / 2;
     if (middlePt === lowerPt || middlePt === upperPt) return best;
-    const trial = flowPageNoteArea({ ...input, capacityPt: middlePt });
+    const trial = flow(middlePt);
     const progress = compareProgress(trial.progress, target.progress);
     if (progress > 0) throw new Error('Page note area source frontier is not monotone');
     if (trial.heightPt <= middlePt && progress === 0) {
