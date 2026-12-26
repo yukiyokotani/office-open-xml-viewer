@@ -3527,6 +3527,39 @@ fn a_breaking_frame_of_a_table_is_a_floating_table() {
 }
 
 #[test]
+fn a_breaking_frame_is_off_the_page_grid() {
+    fn snaps(table: &DocTable) -> Vec<Option<bool>> {
+        let cells = table.rows.iter().flat_map(|row| &row.cells);
+        cells
+            .flat_map(|cell| &cell.content)
+            .flat_map(|element| match element {
+                CellElement::Paragraph(p) => vec![p.snap_to_grid],
+                CellElement::Table(nested) => snaps(nested),
+            })
+            .collect()
+    }
+    let nested = format!(
+        r##"<table:table><table:table-column/><table:table-row><table:table-cell><text:p/>{FRAME_TABLE}</table:table-cell></table:table-row></table:table>"##
+    );
+    // A table alone, one with a table in it, and text, which is read as a
+    // table of one cell.
+    for content in [FRAME_TABLE, &nested, "<text:p>a</text:p>"] {
+        let document = read_breaking_frame("", r##"fo:padding="0pt" fo:border="none""##, content);
+        let snaps = snaps(floating_table(&document));
+        assert!(
+            !snaps.is_empty() && snaps.iter().all(|snap| *snap == Some(false)),
+            "{snaps:?}"
+        );
+    }
+    // A table of the body follows the grid.
+    let document = read_fixture(Fixture {
+        body: FRAME_TABLE,
+        ..Fixture::default()
+    });
+    assert_eq!(snaps(floating_table(&document)), [None]);
+}
+
+#[test]
 fn a_breaking_frame_with_text_on_one_side_leaves_the_other_no_room() {
     let document = read_breaking_frame(
         r##"svg:y="0pt""##,
