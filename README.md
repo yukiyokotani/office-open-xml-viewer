@@ -825,8 +825,8 @@ OS regional settings. The page’s HTML language describes its content and
 guides CJK font fallback. Explicit tags use BCP 47 and invalid values throw
 `TypeError` at load.
 
-The option does not choose a currency. A built-in currency or accounting format
-whose code is missing in the file is shown with `$`.
+The option does not choose a currency. A built-in currency format (5 to 8, 42
+and 44) whose code is missing in the file is shown with `$`.
 
 ### CJK fallback region
 
