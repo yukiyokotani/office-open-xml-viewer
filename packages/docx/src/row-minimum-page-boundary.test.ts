@@ -494,6 +494,9 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         const rows: Parameters<typeof kept>[2] = [[1, [1]], [1, []], [1, []], [1, []]];
         expect(kept(50, mode, rows, [8], { tblpPr: at })).toEqual(mode === 15 ? [[1, 3], [3, 5]] : [[0, 0], [4, 8]]);
         expect(kept(50, mode, rows, [8])).toEqual([[1, 3], [3, 5]]);
+        // The whole note leaves the table two lines, also with rules.
+        const long: typeof rows = [[5, [3]], [1, []]];
+        expect(kept(50, 14, long, [2], { tblpPr: at, borders: ruled })).toEqual([[2, 0], [4, 2]]);
       });
 
       it('does not cut the note of an earlier line', () => {

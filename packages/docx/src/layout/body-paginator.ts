@@ -6319,7 +6319,8 @@ function* paginateBodyPassSteps(
           const held = candidates.at(-1)!;
           return { acquired: held, notes: deferredFootnotes(footnoteIdsInRetainedSlice(held.layout)) };
         };
-        // Mode 14 does not divide the note of a positioned table.
+        // Mode 14 does not divide the note of a positioned table: the table gets
+        // what the whole note leaves (WORD_FOOTNOTED_LINE_KEPT).
         const notesStayWhole = acquired.placement?.coordinateSpace === 'logical-body'
           && acquired.placement.sectionFlowOwnership === 'host-flow' && !compat.rowStaysAboveFootnoteStart;
         const keptLine = !acquired.requiresFreshFlowRegion && !notesStayWhole
@@ -6382,7 +6383,7 @@ function* paginateBodyPassSteps(
             throw new LayoutInvariantError('NON_CONVERGENCE', 'Table footnote admission did not converge');
           }
           seenCandidates.add(fingerprint);
-          availableBlockExtentPt = Math.max(0, notes.ids.length < fewestNotes
+          availableBlockExtentPt = Math.max(0, notes.ids.length < fewestNotes && !notesStayWhole
             ? extentBesideOwnNotes(acquired, notes) : location.availableBounds.heightPt - notes.reservePt);
           fewestNotes = Math.min(fewestNotes, notes.ids.length);
           const previousAcquisition = acquired;
