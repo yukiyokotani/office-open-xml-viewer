@@ -254,6 +254,37 @@ describe('PPTX adaptive decoded-image budget', () => {
     });
   });
 
+  it('decodes an SVG slide background at its size on screen', async () => {
+    const svgDecoder = vi.fn(async (_blob: Blob, target?: {
+      targetWidthPx?: number;
+      targetHeightPx?: number;
+    }) => ({
+      width: target?.targetWidthPx ?? 1,
+      height: target?.targetHeightPx ?? 1,
+      close() {},
+    }) as unknown as ImageBitmap);
+    const fetchImage = vi.fn(async () => new Blob([
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"/>',
+    ], { type: 'image/svg+xml' }));
+    const slide = {
+      ...twoPictureSlide(),
+      background: { fillType: 'image', imagePath: 'ppt/media/bg.svg', mimeType: 'image/svg+xml' },
+      elements: [],
+    } as Slide;
+
+    await renderSlideWithEmbeddedFonts(canvas(), slide, 9_144_000, 6_858_000, {
+      width: 960,
+      dpr: 2,
+      fetchImage,
+      svgDecoder,
+    });
+
+    expect(svgDecoder).toHaveBeenCalledWith(expect.any(Blob), {
+      targetWidthPx: 1920,
+      targetHeightPx: 1440,
+    });
+  });
+
   it('keeps a strict mode that surfaces the typed aggregate quota crossing', async () => {
     vi.stubGlobal('createImageBitmap', vi.fn(async (_blob: Blob, options?: ImageBitmapOptions) => ({
       width: options?.resizeWidth ?? 4_000,

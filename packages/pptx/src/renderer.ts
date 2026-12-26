@@ -485,6 +485,7 @@ async function prepareBackground(
   canvasW: number,
   canvasH: number,
   scale: number,
+  dpr: number,
   fetchImage?: (path: string, mime: string) => Promise<Blob>,
   tiff?: TiffRenderer,
   svgDecoder?: SvgBlobDecoder,
@@ -529,6 +530,12 @@ async function prepareBackground(
       const planned = imagePlan && !pixelTransform(fill)
         ? plannedRasterOptions(imagePlan, imagePlanKey(fill.imagePath, pixelTransform(fill)))
         : undefined;
+      // The plan admits rasters only. Without a target an SVG decodes at the
+      // size it states, which says nothing about its size on screen.
+      const { l = 0, t = 0, r = 0, b = 0 } = fill.fillRect ?? {};
+      const target = fill.mimeType === 'image/svg+xml' && !fill.tile && !pixelTransform(fill)
+        ? rasterTargetOptions(canvasW * (1 - l - r), canvasH * (1 - t - b), dpr, fill.srcRect)
+        : planned;
       naturalSize = fill.tile ? await tileNaturalSize(fill, fetchImage) : undefined;
       bitmap = await getCachedDuotoneBitmapByPath(
         fill.imagePath,
@@ -540,7 +547,7 @@ async function prepareBackground(
             ? (frame => ({ widthPt: frame.width, heightPt: frame.height }))(stretchedSourceFrame(
               canvasW / scale / PT_TO_EMU, canvasH / scale / PT_TO_EMU, fill.srcRect, fill.fillRect))
             : tiledEffectExtent(fill, canvasW / scale / PT_TO_EMU, canvasH / scale / PT_TO_EMU)),
-          ...(planned ?? {}),
+          ...(target ?? {}),
           tiff,
           svgDecoder,
         },
@@ -1772,6 +1779,7 @@ async function renderSlideLeased(
     canvasW,
     canvasH,
     scale,
+    effectiveDpr,
     opts.fetchImage,
     opts.tiff,
     svgDecoder,
