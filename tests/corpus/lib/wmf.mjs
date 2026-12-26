@@ -28,7 +28,30 @@ const rec = (fn, params = []) => {
   return b;
 };
 const i16 = (...values) => values.flatMap((v) => [v & 0xff, (v >> 8) & 0xff]);
+const u32 = (value) => [value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, value >>> 24];
+const colorRef = (hex) => [0, 2, 4].map((o) => parseInt(hex.slice(o, o + 2), 16)).concat(0);
 const bytesOf = (text) => [...Buffer.from(text, 'latin1')];
+
+// MS-WMF 2.1.1.31 TernaryRasterOperation.
+export const PATCOPY = 0x00f00021;
+export const SRCCOPY = 0x00cc0020;
+export const BLACKNESS = 0x00000042;
+export const WHITENESS = 0x00ff0062;
+
+/** Packed DIB of 1 bit per pixel, bottom-up; at(x, y) is true where the pixel
+ * (from the top left) takes the second colour. */
+export function packedDib(width, height, [first, second], at) {
+  const stride = Math.ceil(width / 32) * 4;
+  const bits = new Array(stride * height).fill(0);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) if (at(x, y)) bits[(height - 1 - y) * stride + (x >> 3)] |= 0x80 >> (x & 7);
+  }
+  const rgbQuad = (hex) => [4, 2, 0].map((o) => parseInt(hex.slice(o, o + 2), 16)).concat(0);
+  return [
+    ...u32(40), ...u32(width), ...u32(height), ...i16(1, 1), ...u32(0), ...u32(bits.length),
+    ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...rgbQuad(first), ...rgbQuad(second), ...bits,
+  ];
+}
 
 /** Record builders; each returns a Buffer. */
 export const R = {
@@ -52,7 +75,20 @@ export const R = {
   select: (index) => rec(0x012d, i16(index)),
   remove: (index) => rec(0x01f0, i16(index)),
   /** META_CREATEPENINDIRECT (MS-WMF 2.2.1.4 Pen): PS_SOLID, colour RRGGBB. */
-  createPen: (width, hex) => rec(0x02fa, [...i16(0, width, 0), ...[0, 2, 4].map((o) => parseInt(hex.slice(o, o + 2), 16)), 0]),
+  createPen: (width, hex) => rec(0x02fa, [...i16(0, width, 0), ...colorRef(hex)]),
+  /** META_CREATEBRUSHINDIRECT (MS-WMF 2.2.1.1 LogBrush): BS_SOLID, colour RRGGBB. */
+  createBrush: (hex) => rec(0x02fc, [...i16(0), ...colorRef(hex), ...i16(0)]),
+  /** META_INTERSECTCLIPRECT: Bottom, Right, Top, Left. */
+  intersectClipRect: ([left, top, right, bottom]) => rec(0x0416, i16(bottom, right, top, left)),
+  /** META_SELECTCLIPREGION; index 0 where no region was selected (NULL). */
+  selectClipRegion: (index) => rec(0x012c, i16(index)),
+  /** META_PATBLT (MS-WMF 2.3.3.12): ROP, Height, Width, YLeft, XLeft. */
+  patBlt: (rop, x, y, cx, cy) => rec(0x061d, [...u32(rop), ...i16(cy, cx, y, x)]),
+  /** META_DIBBITBLT (MS-WMF 2.3.1.2): ROP, YSrc, XSrc, Height, Width, YDest,
+   *  XDest and the packed DIB; without a DIB a reserved word precedes Height. */
+  dibBitBlt: (rop, x, y, cx, cy, dib) => rec(0x0940, [...u32(rop), ...i16(0, 0, ...(dib ? [] : [0]), cy, cx, y, x), ...(dib ?? [])]),
+  /** META_DIBSTRETCHBLT (MS-WMF 2.3.1.3) of a whole srcCx × srcCy packed DIB. */
+  dibStretchBlt: (rop, x, y, cx, cy, srcCx, srcCy, dib) => rec(0x0b41, [...u32(rop), ...i16(srcCy, srcCx, 0, 0, cy, cx, y, x), ...dib]),
   moveTo: (x, y) => rec(0x0214, i16(y, x)),
   lineTo: (x, y) => rec(0x0213, i16(y, x)),
   /** META_EXTTEXTOUT without rectangle (MS-WMF 2.3.3.5); dx: the optional Dx
@@ -67,6 +103,25 @@ export const R = {
     return rec(0x0521, [...i16(s.length), ...s, ...(s.length & 1 ? [0] : []), ...i16(y, x)]);
   },
 };
+
+const COMMENT_DATA = 8192;
+const CHECKSUM_AT = 6 + 4 + 12; // record head, escape head, identifier, type, version
+
+/** META_ESCAPE_ENHANCED_METAFILE records (MS-WMF 2.3.6.25) that hold an EMF,
+ * as the conversion of an EMF to a WMF writes them. The checksum, filled in by
+ * wmf(), makes the 16-bit words of the metafile add up to 0. */
+export function embeddedEmf(emf) {
+  const chunks = Math.ceil(emf.length / COMMENT_DATA);
+  return Array.from({ length: chunks }, (_, i) => {
+    const data = emf.subarray(i * COMMENT_DATA, (i + 1) * COMMENT_DATA);
+    const record = rec(0x0626, [
+      ...i16(15, 34 + data.length), ...u32(0x43464d57), ...u32(1), ...u32(0x00010000), ...i16(0), ...u32(0),
+      ...u32(chunks), ...u32(data.length), ...u32(emf.length - i * COMMENT_DATA - data.length), ...u32(emf.length), ...data,
+    ]);
+    record.isEmfComment = true;
+    return record;
+  });
+}
 
 /**
  * A complete placeable WMF: META_PLACEABLE, META_HEADER, the records, then
@@ -95,5 +150,15 @@ export function wmf({ width, height, objects, records }) {
   header.writeUInt16LE(objects, 10); // NumberOfObjects
   header.writeUInt32LE(maxRecord, 12); // MaxRecord
   header.writeUInt16LE(0, 16); // NumberOfMembers
+  const comments = body.filter((r) => r.isEmfComment);
+  if (comments.length > 0) {
+    const all = Buffer.concat([header, ...body]);
+    let sum = 0;
+    for (let o = 0; o < all.length; o += 2) sum += all.readUInt16LE(o);
+    // Every chunk carries the same checksum, so it counts once per chunk.
+    let checksumWord = 0;
+    while (((sum + comments.length * checksumWord) & 0xffff) !== 0 && checksumWord < 0xffff) checksumWord++;
+    for (const r of comments) r.writeUInt16LE(checksumWord, CHECKSUM_AT);
+  }
   return Buffer.concat([placeable, header, ...body]);
 }
