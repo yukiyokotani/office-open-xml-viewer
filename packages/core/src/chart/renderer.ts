@@ -63,6 +63,7 @@ import { renderAreaChart } from './families/area.js';
 import { renderPieChart, renderOfPieChart } from './families/pie.js';
 import { renderRadarChart } from './families/radar.js';
 import { renderScatterChart } from './families/scatter.js';
+import { canvasLineJoin } from '../draw/line-join';
 
 export { CHART_PALETTE, chartColor, indexPointOverrides, chartExSeriesFormatIndex } from './shared/palette.js';
 export { chartFontFamily, chartFontCss } from './shared/fonts.js';
@@ -194,8 +195,7 @@ function strokeChartAreaOutline(
   ));
   ctx.lineCap = chart.chartBorderCap === 'rnd'
     ? 'round' : chart.chartBorderCap === 'sq' ? 'square' : 'butt';
-  ctx.lineJoin = chart.chartBorderJoin === 'round' || chart.chartBorderJoin === 'bevel'
-    ? chart.chartBorderJoin : 'miter';
+  ctx.lineJoin = canvasLineJoin(chart.chartBorderJoin);
   const outset = chartAreaOutlineOutset(chart, ptToPx);
   strokeChartFrameRect(
     ctx, x - outset, y - outset, w + outset * 2, h + outset * 2,

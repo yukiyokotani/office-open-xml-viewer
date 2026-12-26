@@ -7,6 +7,7 @@ import { valueAxisUnitInRendererSpace } from './axis.js';
 import { paintClassicDataPointRect } from './chartex-style.js';
 import { clamp, dashPatternForPreset } from './geometry.js';
 import { applyDecorationLineStyle, chartStyleRoleBarPaint, chartStyleRoleLine, drawDropLineEnvelopes } from './style-roles.js';
+import { canvasLineJoin } from '../../draw/line-join';
 
 
 export function drawUpDownBars(
@@ -79,8 +80,7 @@ export function drawUpDownBars(
         target.setLineDash(dashPatternForPreset(paint.lineDash ?? undefined, target.lineWidth));
         target.lineCap = paint.lineCap === 'rnd'
           ? 'round' : paint.lineCap === 'sq' ? 'square' : 'butt';
-        target.lineJoin = paint.lineJoin === 'round' || paint.lineJoin === 'bevel'
-          ? paint.lineJoin : 'miter';
+        target.lineJoin = canvasLineJoin(paint.lineJoin);
         target.strokeRect(barX, barY, barWidth, barHeight);
         target.setLineDash(previousDash);
         target.lineCap = previousCap;

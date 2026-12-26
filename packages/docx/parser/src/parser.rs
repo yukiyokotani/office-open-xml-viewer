@@ -17227,6 +17227,10 @@ fn parse_vml_shape(
                 .or_else(|| spt.is_none().then(|| "rect".into())),
         }
     };
+    // A shape type writes its rectangle as a path, which replaces the preset
+    // below; a path without a type number is a free form.
+    let is_rectangle = preset_geometry.as_deref() == Some("rect")
+        && (is_picture || spt.is_some() || vml_geometry::path_source(shape, shape_type).is_none());
     let primitive = if !is_picture && matches!(shape.tag_name().name(), "curve" | "polyline") {
         Some(vml_geometry::primitive(shape)?)
     } else {
@@ -17594,15 +17598,13 @@ fn parse_vml_shape(
         stroke_dash: resolved_stroke.dash,
         stroke_cap: resolved_stroke.cap,
         // ECMA-376 Part 4 §19.1.2.21 specifies round when joinstyle is
-        // omitted. Library policy: retain the pre-existing miter paint fallback
-        // for omission; applying round regresses rectangle outlines against
-        // Word-exported PDF paths. MS-OE376 §§2.1.1707/.1708/.1712 and the
-        // corresponding MS-OI29500 Part 4 rect/roundrect/stroke notes do not
-        // document a join-default deviation, so this is not a general Office
-        // compatibility rule. Explicit instance/shapetype joins still win;
-        // standalone and grouped leaves share this acquisition path.
-        stroke_join: vml_decoration_attr(shape, shape_type, "stroke", "joinstyle")
-            .map(str::to_string),
+        // omitted. Word does so for every outline but a rectangle's, whose
+        // corners it keeps sharp.
+        stroke_join: Some(
+            vml_decoration_attr(shape, shape_type, "stroke", "joinstyle")
+                .unwrap_or(if is_rectangle { "miter" } else { "round" })
+                .to_string(),
+        ),
         // Part 4 §19.1.2.21: VML's miter limit defaults to eight.
         stroke_miter_limit: Some(
             vml_decoration_attr(shape, shape_type, "stroke", "miterlimit")
@@ -40738,8 +40740,41 @@ mod vml_pict_tests {
 
         assert_eq!(shapes[2].stroke.as_deref(), Some("000000"));
         assert!((shapes[2].stroke_width - 1.0).abs() < 1e-6);
-        assert_eq!(shapes[2].stroke_join, None);
+        // An outline that states no join is round, a rectangle's sharp.
+        assert_eq!(shapes[0].stroke_join.as_deref(), Some("round"));
+        assert_eq!(shapes[2].stroke_join.as_deref(), Some("miter"));
         assert_eq!(shapes[2].stroke_miter_limit, Some(8.0));
+    }
+
+    #[test]
+    fn vml_outline_without_a_joinstyle_is_sharp_on_rectangles_only() {
+        let shape = |id: &str, spt: &str, path: &str, stroke: &str| {
+            format!(
+                r##"<w:p><w:r><w:pict>
+                  <v:shapetype id="{id}" coordsize="21600,21600" {spt} path="{path}">{stroke}</v:shapetype>
+                  <v:shape type="#{id}" style="width:20pt;height:30pt"/>
+                </w:pict></w:r></w:p>"##
+            )
+        };
+        let rectangle = "m,l,21600r21600,l21600,xe";
+        let triangle = "m10800,l,21600r21600,xe";
+        let body = format!(
+            "<w:document{VML_NS}><w:body>{}{}{}{}</w:body></w:document>",
+            shape("a", r#"o:spt="202""#, rectangle, ""),
+            shape("b", r#"o:spt="5""#, triangle, ""),
+            shape("c", "", triangle, ""),
+            shape(
+                "d",
+                r#"o:spt="5""#,
+                triangle,
+                r#"<v:stroke joinstyle="miter"/>"#
+            ),
+        );
+        let joins: Vec<_> = shape_runs(&body, &HashMap::new())
+            .into_iter()
+            .map(|shape| shape.stroke_join.unwrap())
+            .collect();
+        assert_eq!(joins, ["miter", "round", "round", "miter"]);
     }
 
     #[test]

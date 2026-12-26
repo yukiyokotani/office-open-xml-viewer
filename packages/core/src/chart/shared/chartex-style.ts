@@ -17,6 +17,7 @@ import { axisLineWidthPx } from '../axis-style.js';
 import { CHARTEX_DEFAULT_PALETTE } from './palette.js';
 import { dashPatternForLine } from './geometry.js';
 import { emptyChartExLegendSeries } from '../chart-ex-legend-series.js';
+import { canvasLineJoin } from '../../draw/line-join';
 
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -557,7 +558,7 @@ export function applyResolvedChartExLineStyle(
       : axisLineWidthPx(CHARTEX_DEFAULT_LINE_WIDTH_EMU, ptToPx);
   ctx.setLineDash(dashPatternForLine(line.customDash, line.dash, ctx.lineWidth));
   ctx.lineCap = line.cap === 'rnd' ? 'round' : line.cap === 'sq' ? 'square' : 'butt';
-  ctx.lineJoin = line.join === 'round' || line.join === 'bevel' ? line.join : 'miter';
+  ctx.lineJoin = canvasLineJoin(line.join);
   return true;
 }
 

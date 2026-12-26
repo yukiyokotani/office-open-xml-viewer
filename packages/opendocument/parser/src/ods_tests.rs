@@ -1573,6 +1573,35 @@ fn line_ends_take_their_size_from_the_marker_width() {
 }
 
 #[test]
+fn a_shape_keeps_the_line_join_its_style_states() {
+    let style = |name: &str, join: &str| {
+        format!(
+            r##"<style:style style:name="{name}" style:family="graphic"><style:graphic-properties draw:stroke="solid" svg:stroke-width="0.2cm"{join}/></style:style>"##
+        )
+    };
+    let automatic = style("g1", r#" draw:stroke-linejoin="miter""#) + &style("g2", "");
+    let shape = |name: &str| {
+        format!(r#"<draw:rect draw:style-name="{name}" svg:width="2cm" svg:height="1cm"/>"#)
+    };
+    let body = content(
+        &automatic,
+        &table(&format!(
+            "<table:table-row><table:table-cell>{}{}</table:table-cell></table:table-row>",
+            shape("g1"),
+            shape("g2")
+        )),
+    );
+    let workbook = read_text(&body, Some(&styles(""))).unwrap();
+    let joins: Vec<_> = workbook.sheets[0]
+        .worksheet
+        .shape_groups
+        .iter()
+        .map(|group| group.shapes[0].stroke_line_join.as_deref())
+        .collect();
+    assert_eq!(joins, [Some("miter"), None]);
+}
+
+#[test]
 fn white_space_is_read_as_libreoffice_reads_it() {
     let automatic = r#"<style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>"#;
     let body = content(
