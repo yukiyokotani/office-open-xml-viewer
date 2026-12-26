@@ -576,6 +576,25 @@ fn numeric_chart_expansion_stops_at_aggregate_typed_slot_admission() {
     assert_eq!(calls.get(), 1); // no category/bubble expansion after failure
 }
 
+/// Pie (MS-XLS 2.4.198): anStart and pcDonut. A 3-D pie turns with its Chart3d.
+#[test]
+fn a_pie_starts_and_opens_as_its_record_states() {
+    let model = |data: [u16; 3], view: bool| {
+        let mut owned = bar_chart(true, None);
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at] = record(0x1019, u16s(&data));
+        if view {
+            let view = u16s(&[20, 15, 30, 125, 100, 150, 0]);
+            owned.insert(at + 1, record(0x103a, view));
+        }
+        let model = project_formats(&owned, &|_| None);
+        (model.first_slice_angle, model.hole_size)
+    };
+    assert_eq!(model([300, 0, 2], false), (Some(300), None));
+    assert_eq!(model([0, 60, 0], false), (Some(0), Some(60)));
+    assert_eq!(model([20, 0, 2], true), (None, None));
+}
+
 /// Chart3d is the BIFF view/group contract, not a different canonical family.
 /// Exercise the record -> shared-model boundary used by both native XLS hosts.
 #[test]
