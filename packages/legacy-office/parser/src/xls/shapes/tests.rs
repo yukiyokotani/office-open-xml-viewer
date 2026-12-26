@@ -1316,6 +1316,51 @@ fn freeform_polygons_become_custom_geometry() {
 }
 
 #[test]
+fn libreoffice_freeforms_are_measured_in_emu_and_guide_text_is_not_shown() {
+    let array = |size: u8, words: &[i32]| {
+        let count = (words.len() * 4 / usize::from(size)) as u8;
+        let mut bytes = vec![count, 0, count, 0, size, 0];
+        bytes.extend(words.iter().flat_map(|v| v.to_le_bytes()));
+        bytes
+    };
+    let guide = i32::MIN;
+    let owned = workbook(0x0212, &compressed("x"), 1, &[(0, 0)]);
+    let shape = |kind: u16, points: &[i32], inscribe: &[i32]| {
+        let mut shape = source(
+            &owned,
+            kind,
+            &[
+                (0x0142, 0),
+                (0x0143, 0),
+                (0x0144, 1),
+                (0xc145, 30),
+                (0xc157, 22),
+                (0x0181, 0xff),
+                (0x01c0, 0),
+            ],
+        );
+        shape.complex = vec![(0x145, array(8, points)), (0x157, array(16, inscribe))];
+        project(&owned, &excel_defaults(), &shape, 0xa00)
+            .unwrap()
+            .unwrap()
+    };
+    let literal = [0, 0, 900, 0, 0, 600];
+    let guided = [0, 0, guide, 0, 0, 600];
+    let info = shape(4095, &guided, &[0, 0, guide, guide + 1]);
+    assert!(matches!(&info.geom, xlsx_model::ShapeGeom::Custom { paths } if paths.is_empty()));
+    assert!(info.text.is_none());
+    let mut info = shape(4095, &literal, &[0, 0, 900, 600]);
+    measure_emu_paths(&mut info.geom, 900.0, 1200.0);
+    assert!(matches!(&info.geom, xlsx_model::ShapeGeom::Custom { paths }
+        if paths.len() == 1 && paths[0].fill.is_none() && (paths[0].w, paths[0].h) == (900.0, 1200.0)));
+    assert!(info.text.is_some());
+    // A shape with a type keeps its box and its text.
+    let info = shape(1, &guided, &[0, 0, guide, guide + 1]);
+    assert!(matches!(&info.geom, xlsx_model::ShapeGeom::Preset { name, .. } if name == "rect"));
+    assert!(info.text.is_some());
+}
+
+#[test]
 fn grouped_pictures_reference_their_store_media_with_the_picture_crop() {
     let picture = drawing_anchors::PictureReference {
         store_index: 7,
