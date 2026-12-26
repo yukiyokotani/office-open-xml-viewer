@@ -95,6 +95,10 @@ impl Shading {
         self.pattern == "clear" && self.background == Color::Auto
     }
 
+    pub(in crate::doc) fn has_auto_background(&self) -> bool {
+        self.background == Color::Auto
+    }
+
     pub fn read(bytes: &[u8], old: bool) -> Result<Option<Self>, String> {
         if bytes.len() != if old { 2 } else { 10 } {
             return Err(unsupported("invalid Word shading length"));

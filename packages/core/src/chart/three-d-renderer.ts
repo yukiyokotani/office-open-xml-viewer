@@ -30,6 +30,7 @@ import { pptxPresetDashArray } from '../draw/dash.js';
 import {
   axisLabelAscentPx, axisLabelBox, axisLabelFontCss, catAxisReversed, catLabelRotationRad, clusteredBarsRunUp,
   OFFICE_AXIS_PT, percentAxisFormatCode, primaryAxisTitleExtents, tickLabelGapPx,
+  manualAxisTitleCentre,
 } from './shared/axis.js';
 import { categoryLabelSkip, linedCategoryLabels } from './shared/category-label-plan.js';
 import {
@@ -1714,6 +1715,7 @@ function drawThreeDAxisTitle(
   authoredVerticalMode: ChartModel['catAxisTitleVerticalMode'],
   manualLayout: ChartModel['catAxisTitleManualLayout'],
   maxPx: number,
+  ptToPx: number,
 ): void {
   ctx.save();
   ctx.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSizePx}px ${fontCssFamily}`;
@@ -1724,20 +1726,8 @@ function drawThreeDAxisTitle(
   const rotation = axisTitleRotationRad(side, authoredRotation, authoredVerticalMode);
   let center = anchor;
   if (manualLayout) {
-    const textWidth = measureAuthoredTextWidth(ctx, label);
-    const textHeight = fontSizePx + titleExtraLinesPx(label, fontSizePx);
-    const cos = Math.abs(Math.cos(rotation));
-    const sin = Math.abs(Math.sin(rotation));
-    const automatic = {
-      x: anchor.x - (textWidth * cos + textHeight * sin) / 2,
-      y: anchor.y - (textWidth * sin + textHeight * cos) / 2,
-      w: textWidth * cos + textHeight * sin,
-      h: textWidth * sin + textHeight * cos,
-    };
-    const resolved = resolveManualLayoutRect(
-      { ...manualLayout, w: undefined, h: undefined }, chartRect, automatic,
-    );
-    if (resolved) center = { x: resolved.x + resolved.w / 2, y: resolved.y + resolved.h / 2 };
+    const text = { x: 0, y: 0, w: measureAuthoredTextWidth(ctx, label), h: fontSizePx + titleExtraLinesPx(label, fontSizePx) };
+    center = manualAxisTitleCentre(manualLayout, chartRect, anchor, text, rotation, fontSizePx, ptToPx);
   }
   ctx.translate(center.x, center.y);
   if (rotation) ctx.rotate(rotation);
@@ -1788,7 +1778,7 @@ function drawThreeDAxisTitles(
       chart[`${axis}AxisTitleFontColor`],
       chart[`${axis}AxisTitleFontBold`] ?? true, chart[`${axis}AxisTitleFontItalic`] ?? false,
       chart[`${axis}AxisTitleRotation`], chart[`${axis}AxisTitleVerticalMode`],
-      chart[`${axis}AxisTitleManualLayout`], below ? plot.w : plot.h,
+      chart[`${axis}AxisTitleManualLayout`], below ? plot.w : plot.h, ptToPx,
     );
   }
 }
@@ -1883,6 +1873,7 @@ function drawThreeDSeriesAxis(
       spec.titleVerticalMode,
       spec.titleManualLayout,
       Math.max(projection.front.w, projection.front.h),
+      ptToPx,
     );
   }
 }

@@ -21,6 +21,9 @@ const MAX_NESTING: usize = 128;
 
 pub(super) struct Geometry {
     pub view_box: (f64, f64, f64, f64),
+    /// `drawooo:sub-view-size`: the size of each path set's own units, in
+    /// path order; a set past the list is in the view box's.
+    pub sub_views: Vec<(f64, f64)>,
     pub equations: HashMap<String, String>,
     pub modifiers: Vec<f64>,
     /// Shape size in 1/100 mm (logwidth/logheight).
@@ -29,9 +32,23 @@ pub(super) struct Geometry {
     pub has_stroke: bool,
 }
 
+impl Geometry {
+    /// The view box of the path set at `index`.
+    fn view_of(&self, index: usize) -> (f64, f64, f64, f64) {
+        match self.sub_views.get(index) {
+            // A line's set has no extent on one axis (LibreOffice writes
+            // `sub-view-size="2771775 0"`) and keeps the other's scale.
+            Some(&(width, height)) if width > 0.0 || height > 0.0 => (0.0, 0.0, width, height),
+            _ => self.view_box,
+        }
+    }
+}
+
 /// A formula or path parameter evaluator.
 pub(super) struct Evaluator<'g> {
     geometry: &'g Geometry,
+    /// The view box of the path set being read (`left`, `width`, …).
+    view_box: (f64, f64, f64, f64),
     cache: HashMap<String, f64>,
     depth: usize,
     /// Current parser recursion (equations, parentheses, arguments).
@@ -45,6 +62,7 @@ impl<'g> Evaluator<'g> {
     pub fn new(geometry: &'g Geometry) -> Self {
         Self {
             geometry,
+            view_box: geometry.view_of(0),
             cache: HashMap::new(),
             depth: 0,
             nesting: 0,
@@ -52,8 +70,19 @@ impl<'g> Evaluator<'g> {
         }
     }
 
+    /// Read the path set at `index` next: its view box is what `width` and
+    /// its companions name, so results read with another one are dropped.
+    fn enter_set(&mut self, index: usize) -> (f64, f64, f64, f64) {
+        let view_box = self.geometry.view_of(index);
+        if view_box != self.view_box {
+            self.view_box = view_box;
+            self.cache.clear();
+        }
+        view_box
+    }
+
     fn identifier(&self, name: &str) -> Option<f64> {
-        let (x, y, w, h) = self.geometry.view_box;
+        let (x, y, w, h) = self.view_box;
         Some(match name {
             "pi" => std::f64::consts::PI,
             "left" => x,
@@ -338,10 +367,21 @@ fn tokens(path: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The evaluated path: normalized sub-paths and their paint.
+/// The evaluated path: a normalized path per set (with a move per sub-path)
+/// and its paint.
 pub(super) struct Path {
     pub subpaths: Vec<Vec<PathCmd>>,
     pub paint: Vec<PathPaint>,
+}
+
+/// The paint of a path: LibreOffice fills its sub-paths together, alternately
+/// (one inside another is a hole).
+pub(super) fn alternate_fill() -> PathPaint {
+    PathPaint {
+        fill_rule: Some("evenodd".into()),
+        fill: None,
+        stroke: true,
+    }
 }
 
 struct Builder {
@@ -351,10 +391,10 @@ struct Builder {
     current: Vec<PathCmd>,
     point: (f64, f64),
     start: (f64, f64),
-    fill: bool,
+    /// The current set (up to its `N`), and how it is painted.
+    set: Vec<PathCmd>,
+    fill: Option<&'static str>,
     stroke: bool,
-    /// Sub-paths of the current set (one N-terminated group).
-    group_start: usize,
 }
 
 impl Builder {
@@ -368,12 +408,7 @@ impl Builder {
 
     fn finish_subpath(&mut self) {
         if self.current.len() > 1 {
-            self.subpaths.push(std::mem::take(&mut self.current));
-            self.paint.push(PathPaint {
-                fill_rule: None,
-                fill: None,
-                stroke: true,
-            });
+            self.set.append(&mut self.current);
         } else {
             self.current.clear();
         }
@@ -421,17 +456,18 @@ impl Builder {
         }
     }
 
-    /// End of a path set (N): apply the set's fill and stroke flags.
+    /// End of a path set (N).
     fn end_set(&mut self) {
         self.finish_subpath();
-        for paint in &mut self.paint[self.group_start..] {
-            if !self.fill {
-                paint.fill = Some("none".into());
-            }
-            paint.stroke = self.stroke;
+        if !self.set.is_empty() {
+            self.subpaths.push(std::mem::take(&mut self.set));
+            self.paint.push(PathPaint {
+                fill: self.fill.map(Into::into),
+                stroke: self.stroke,
+                ..alternate_fill()
+            });
         }
-        self.group_start = self.paint.len();
-        self.fill = true;
+        self.fill = None;
         self.stroke = true;
     }
 
@@ -471,18 +507,19 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
     let mut eval = Evaluator::new(geometry);
     let tokens = tokens(path)?;
     let mut builder = Builder {
-        view_box: geometry.view_box,
+        view_box: geometry.view_of(0),
         subpaths: Vec::new(),
         paint: Vec::new(),
         current: Vec::new(),
         point: (0.0, 0.0),
         start: (0.0, 0.0),
-        fill: true,
+        set: Vec::new(),
+        fill: None,
         stroke: true,
-        group_start: 0,
     };
     let mut command = 'M';
     let mut index = 0;
+    let mut set = 0;
     // X/Y alternate their tangent axis per quarter.
     let mut quadrant_x = true;
     while index < tokens.len() {
@@ -498,17 +535,28 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
                 }
                 'N' => {
                     builder.end_set();
+                    set += 1;
+                    builder.view_box = eval.enter_set(set);
                     continue;
                 }
                 'F' => {
-                    builder.fill = false;
+                    builder.fill = Some("none");
                     continue;
                 }
                 'S' => {
                     builder.stroke = false;
                     continue;
                 }
-                'H'..='K' => continue,
+                // LibreOffice's shades of a set's fill.
+                'H'..='K' => {
+                    builder.fill = Some(match command {
+                        'H' => "darken",
+                        'I' => "darkenLess",
+                        'J' => "lighten",
+                        _ => "lightenLess",
+                    });
+                    continue;
+                }
                 'X' => quadrant_x = true,
                 'Y' => quadrant_x = false,
                 _ => {}
@@ -560,8 +608,8 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
                 );
             }
             'T' | 'U' => {
-                // Angles in degrees, counter-clockwise on screen from the x
-                // axis (LibreOffice EnhancedCustomShape2d).
+                // Angles in degrees, clockwise on the page from the x axis,
+                // as LibreOffice draws them.
                 let (cx, cy, rx, ry) = (values[0], values[1], values[2], values[3]);
                 let mut start = values[4];
                 let mut end = values[5];
@@ -575,8 +623,8 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
                 builder.arc(
                     (cx, cy),
                     (rx, ry),
-                    -start.to_radians(),
-                    -(end - start).to_radians(),
+                    start.to_radians(),
+                    (end - start).to_radians(),
                     command == 'T',
                 );
             }
@@ -645,6 +693,29 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
     })
 }
 
+/// `draw:text-areas`: what the first area leaves of the shape's
+/// box at its left, top, right and bottom, as shares of the box. Its values
+/// are in the view box's units, also where the paths have their own. None for
+/// an area without a size or with its corners exchanged, as in LibreOffice.
+pub(super) fn text_margins(areas: &str, geometry: &Geometry) -> Result<Option<[f64; 4]>, String> {
+    let mut eval = Evaluator::new(geometry);
+    let tokens = tokens(areas)?;
+    let Some(area) = tokens.first_chunk::<4>() else {
+        return Ok(None);
+    };
+    budget::tick(1)?;
+    let [x1, y1, x2, y2] = area.each_ref().map(|token| eval.parameter(token));
+    let (vx, vy, vw, vh) = geometry.view_box;
+    if vw == 0.0 || vh == 0.0 {
+        return Ok(None);
+    }
+    let (x1, x2) = ((x1 - vx) / vw, (x2 - vx) / vw);
+    let (y1, y2) = ((y1 - vy) / vh, (y2 - vy) / vh);
+    let margins = [x1, y1, 1.0 - x2, 1.0 - y2];
+    let sized = x1 < x2 && y1 < y2 && margins.iter().all(|m| m.is_finite());
+    Ok(sized.then_some(margins))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -673,6 +744,7 @@ mod tests {
     fn geometry(equations: &[(&str, &str)], modifiers: &[f64]) -> Geometry {
         Geometry {
             view_box: (0.0, 0.0, 21600.0, 21600.0),
+            sub_views: Vec::new(),
             equations: equations
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))

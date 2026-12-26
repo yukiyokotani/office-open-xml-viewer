@@ -488,7 +488,6 @@ describe('measureParagraph', () => {
     expect(result.contentEndYPt).toBe(23);
     expect(result.requestedSpaceBeforePt).toBe(3);
     expect(result.requestedSpaceAfterPt).toBe(4);
-    expect(result.uniformRubyAdvancePt).toBe(0);
     expect(result.placement).toEqual(placement());
   });
 
@@ -847,94 +846,35 @@ describe('measureParagraph', () => {
     expect(result.contentEndYPt).toBe(23);
   });
 
-  it('uses one uniform snapped advance for every line in a ruby paragraph', () => {
-    const result = measureParagraph(
-      paragraph({
-        spaceBefore: 0,
-        // A ruby cell is indivisible (WORD_RUBY_ALIGN_PLACEMENT): the
-        // second line holds the following run.
-        runs: [
-          { type: 'text', ...textRun('aa ', { ruby: { text: 'ruby', fontSizePt: 8 } }) },
-          { type: 'text', ...textRun('aa') },
-        ],
-      }),
-      layoutContext({
-        lineGrid: { active: true, pitchPt: 10 },
-        spaceBeforePt: 0,
-        hasRuby: true,
-      }),
-      placement({ availableWidthPt: 12 }),
-      measurer,
-      environment(),
-    );
-
-    expect(result.lines.length).toBeGreaterThan(1);
-    // Base ink is 8pt above/2pt below the baseline. The selected 8pt ruby face
-    // contributes its exact 1.6pt descent above that base ink, so the natural
-    // 10pt line plus the 9.6pt ruby reserve snaps once to the 10pt grid: 20pt.
-    const baseNaturalPt = 10;
-    const rubyReservePt = 8 + 1.6;
-    const gridPitchPt = 10;
-    const expectedAdvancePt = Math.ceil((baseNaturalPt + rubyReservePt) / gridPitchPt)
-      * gridPitchPt;
-    expect(new Set(result.lines.map((line) => line.advancePt)))
-      .toEqual(new Set([expectedAdvancePt]));
-  });
-
-  it('carries the paragraph-wide ruby advance through continuations', () => {
-    const doc = paragraph({
-      spaceBefore: 0,
-      runs: [
-        { type: 'text', ...textRun('aa', { ruby: { text: 'ruby', fontSizePt: 12 } }) },
-        { type: 'text', ...textRun(' bb cc dd ee ff gg') },
-      ],
-    });
+  // WORD_RUBY_LINE_HEIGHT: lines before, with and after the guide.
+  it.each([
+    ['no grid', null, null, 20, [10, 27, 10]],
+    ['no grid', null, { rule: 'auto', value: 1.5 }, 20, [15, 40.5, 15]],
+    ['no grid', null, { rule: 'atLeast', value: 20 }, 9, [20, 20, 20]],
+    ['no grid', null, { rule: 'atLeast', value: 20 }, 20, [20, 27, 20]],
+    ['a grid of 18pt', 18, null, 9, [18, 18, 18]],
+    ['a grid of 18pt', 18, null, 20, [18, 36, 18]],
+    ['a grid of 18pt', 18, { rule: 'auto', value: 1.5 }, 9, [27, 27, 27]],
+    ['a grid of 18pt', 18, { rule: 'auto', value: 1.5 }, 20, [27, 36, 27]],
+    ['a grid of 18pt', 18, { rule: 'atLeast', value: 20 }, 20, [20, 36, 20]],
+    ['a grid of 18pt', 18, { rule: 'exact', value: 20 }, 20, [20, 20, 20]],
+  ] as const)('raises only the line that holds the guide (%s, %j %j, raised %dpt)', (_name, pitchPt, spacing, hpsRaisePt, advances) => {
+    const doc = paragraph({ spaceBefore: 0, runs: [
+      { type: 'text', ...textRun('漢字') },
+      { type: 'text', ...textRun('漢字', { ruby: { text: 'かん', fontSizePt: 5, hpsRaisePt } }) },
+      { type: 'text', ...textRun('漢字') },
+    ] });
     const context = layoutContext({
-      lineGrid: { active: true, pitchPt: 10 },
-      spaceBeforePt: 0,
-      hasRuby: true,
+      lineGrid: { active: pitchPt !== null, pitchPt }, lineSpacing: spacing && { ...spacing, explicit: true },
+      spaceBeforePt: 0, hasRuby: true, hasEastAsianText: true,
     });
-    const position = placement({ startYPt: 0, availableWidthPt: 18, wrap: createFloatWrapOracle([]) });
+    const position = placement({ startYPt: 0, availableWidthPt: 10 });
     const full = measureParagraph(doc, context, position, measurer, environment());
-    const uniformAdvancePt = full.lines[0].advancePt;
-
-    expect(full.lines.length).toBeGreaterThanOrEqual(3);
-    expect(new Set(full.lines.map((line) => line.advancePt)))
-      .toEqual(new Set([uniformAdvancePt]));
-
-    const continuation = measureParagraph(
-      doc,
-      context,
-      position,
-      measurer,
-      environment(),
-      {
-        boundary: full.lines[0].layout.consumedEnd!,
-        uniformRubyAdvancePt: uniformAdvancePt,
-      },
-    );
-
-    expect(continuation.lines.every((line) => line.advancePt === uniformAdvancePt)).toBe(true);
-    expect(full.uniformRubyAdvancePt).toBe(uniformAdvancePt);
-    expect(continuation.uniformRubyAdvancePt).toBe(uniformAdvancePt);
-    expect(continuation.lines.map(line => line.topYPt))
-      .toEqual(continuation.lines.map((_, index) => index * uniformAdvancePt));
-
-    const secondContinuation = measureParagraph(
-      doc,
-      context,
-      position,
-      measurer,
-      environment(),
-      {
-        boundary: continuation.lines[0].layout.consumedEnd!,
-        uniformRubyAdvancePt: continuation.uniformRubyAdvancePt,
-      },
-    );
-
-    expect(continuation.lines.length).toBeGreaterThan(1);
-    expect(secondContinuation.lines.every((line) => line.advancePt === uniformAdvancePt)).toBe(true);
-    expect(secondContinuation.uniformRubyAdvancePt).toBe(uniformAdvancePt);
+    expect(full.lines.map((line) => line.advancePt)).toEqual(advances.map((advance) => expect.closeTo(advance)));
+    // The rest of the paragraph on the next page has no guide.
+    const rest = measureParagraph(doc, context, position, measurer, environment(),
+      { boundary: full.lines[1].layout.consumedEnd! });
+    expect(rest.lines.map((line) => line.advancePt)).toEqual([expect.closeTo(advances[2])]);
   });
 
   it('passes bidi policy through to RTL tab layout', () => {
@@ -1302,12 +1242,13 @@ describe('ruby physical-line allocation', () => {
     lineGrid: { active: true, pitchPt: 10 }, spaceBeforePt: 0, hasRuby: true,
   });
 
-  it('starts every physical line at its paragraph-wide allocated advance', () => {
+  it('starts every physical line at the end of the line before it', () => {
     const measured = measureParagraph(rubyParagraph(), rubyContext(),
       placement({ startYPt: 0, availableWidthPt: 18, wrap: createFloatWrapOracle([]) }),
       measurer, environment());
-    expect(measured.lines.map(line => line.topYPt)).toEqual([0, 30, 60, 90, 120, 150, 180]);
-    expect(measured.contentEndYPt).toBe(210);
+    expect(measured.lines.map(line => line.topYPt)).toEqual(
+      [0, 20.4, 30.4, 40.4, 50.4, 60.4, 70.4].map((top) => expect.closeTo(top)));
+    expect(measured.contentEndYPt).toBeCloseTo(80.4);
   });
 
   it('probes and starts wrapped gaps with one allocated advance per physical baseline', () => {
@@ -1335,7 +1276,7 @@ describe('ruby physical-line allocation', () => {
     }
     for (const line of measured.lines) {
       expect(probes).toContainEqual(expect.objectContaining({
-        topYPt: line.topYPt, probeHeightPt: 30,
+        topYPt: line.topYPt, probeHeightPt: line.advancePt,
       }));
       expect(line.topYPt).toBe(physical[line.layout.physicalLineIndex!].topYPt);
     }
