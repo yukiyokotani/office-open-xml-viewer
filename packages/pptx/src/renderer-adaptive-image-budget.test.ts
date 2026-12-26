@@ -254,6 +254,101 @@ describe('PPTX adaptive decoded-image budget', () => {
     });
   });
 
+  it('decodes an SVG slide background at its size on screen', async () => {
+    const svgDecoder = vi.fn(async (_blob: Blob, target?: {
+      targetWidthPx?: number;
+      targetHeightPx?: number;
+    }) => ({
+      width: target?.targetWidthPx ?? 1,
+      height: target?.targetHeightPx ?? 1,
+      close() {},
+    }) as unknown as ImageBitmap);
+    const fetchImage = vi.fn(async () => new Blob([
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"/>',
+    ], { type: 'image/svg+xml' }));
+    const slide = {
+      ...twoPictureSlide(),
+      background: { fillType: 'image', imagePath: 'ppt/media/bg.svg', mimeType: 'image/svg+xml' },
+      elements: [],
+    } as Slide;
+
+    await renderSlideWithEmbeddedFonts(canvas(), slide, 9_144_000, 6_858_000, {
+      width: 960,
+      dpr: 2,
+      fetchImage,
+      svgDecoder,
+    });
+
+    expect(svgDecoder).toHaveBeenCalledWith(expect.any(Blob), {
+      targetWidthPx: 1920,
+      targetHeightPx: 1440,
+      maxPixels: 1920 * 1440,
+    });
+  });
+
+  it('counts an SVG slide background in the decoded-image budget', async () => {
+    let retained = 0;
+    const bitmap = (width: number, height: number) => {
+      retained += width * height;
+      return { width, height, close() {} } as unknown as ImageBitmap;
+    };
+    vi.stubGlobal('createImageBitmap', vi.fn(async (_blob: Blob, options?: ImageBitmapOptions) =>
+      bitmap(options?.resizeWidth ?? 4_000, options?.resizeHeight ?? 3_000)));
+    // A square drawing covers the 4:3 slide with more pixels than the slide has.
+    const svgDecoder = vi.fn(async (_blob: Blob, target?: {
+      targetWidthPx?: number;
+      maxPixels?: number;
+    }) => {
+      const side = Math.floor(Math.min(target?.targetWidthPx ?? 1, Math.sqrt(target?.maxPixels ?? Infinity)));
+      return bitmap(side, side);
+    });
+    const fetchImage = vi.fn(async (path: string) => path.endsWith('.svg')
+      ? new Blob(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"/>'], { type: 'image/svg+xml' })
+      : new Blob([pngHeader(4_000, 3_000) as BlobPart], { type: 'image/png' }));
+    const slide = {
+      ...twoPictureSlide(),
+      background: { fillType: 'image', imagePath: 'ppt/media/bg.svg', mimeType: 'image/svg+xml' },
+      elements: Array.from({ length: 9 }, (_, i) => ({
+        ...picture(`ppt/media/p${i}.png`, 0),
+        width: 3_048_000,
+        height: 2_286_000,
+      })),
+    } as Slide;
+
+    await renderSlideWithEmbeddedFonts(canvas(), slide, 9_144_000, 6_858_000, {
+      width: 1920,
+      dpr: 2,
+      fetchImage,
+      svgDecoder,
+    });
+
+    expect(svgDecoder).toHaveBeenCalledTimes(1);
+    expect(svgDecoder.mock.calls[0][1]?.targetWidthPx).toBe(3840);
+    expect(retained * 4).toBeLessThanOrEqual(128 * 1024 * 1024);
+  });
+
+  it.each([
+    '<svg xmlns="http://www.w3.org/2000/svg"/>',
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"/>',
+  ])('decodes an SVG slide background that does not scale at its own size: %s', async (source) => {
+    const svgDecoder = vi.fn(async () => (
+      { width: 300, height: 150, close() {} }) as unknown as ImageBitmap);
+    const slide = {
+      ...twoPictureSlide(),
+      background: { fillType: 'image', imagePath: 'ppt/media/bg.svg', mimeType: 'image/svg+xml' },
+      elements: [],
+    } as Slide;
+
+    await renderSlideWithEmbeddedFonts(canvas(), slide, 9_144_000, 6_858_000, {
+      width: 960,
+      dpr: 2,
+      fetchImage: async () => new Blob([source], { type: 'image/svg+xml' }),
+      svgDecoder,
+    });
+
+    expect(svgDecoder).toHaveBeenCalledWith(expect.any(Blob), {});
+  });
+
   it('keeps a strict mode that surfaces the typed aggregate quota crossing', async () => {
     vi.stubGlobal('createImageBitmap', vi.fn(async (_blob: Blob, options?: ImageBitmapOptions) => ({
       width: options?.resizeWidth ?? 4_000,

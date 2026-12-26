@@ -5,6 +5,7 @@ import {
   decodeSvgBlobOnMainThread,
   type WorkerSvgDecodeRequest,
 } from './svg-decode-bridge';
+import { svgScalesWithTarget } from '../image/svg-raster';
 
 describe('WorkerSvgDecodeClient', () => {
   it('correlates a transferred SVG decode without losing the display target', async () => {
@@ -38,6 +39,20 @@ describe('WorkerSvgDecodeClient', () => {
     expect(Number.isSafeInteger(size.width)).toBe(true);
     expect(Number.isSafeInteger(size.height)).toBe(true);
     expect(size.width * size.height).toBeLessThanOrEqual(1 << 25);
+  });
+});
+
+describe('svgScalesWithTarget', () => {
+  it.each([
+    ['<svg viewBox="0 0 10 6"/>', true],
+    ["<?xml version='1.0'?><!-- <svg> --><s:svg xmlns:s='x' width='10' height = '6mm'/>", true],
+    ['<svg width="10" height="100%" viewBox="0 0 10 6"/>', true],
+    ['<svg/>', false],
+    ['<svg width="100%" height="100%"/>', false],
+    ['<svg width="10"/>', false],
+    ['<!-- viewBox="0 0 1 1" --><svg stroke-width="1" height="1"><svg viewBox="0 0 1 1"/></svg>', false],
+  ])('%s: %s', async (source, expected) => {
+    expect(await svgScalesWithTarget(new Blob([source]))).toBe(expected);
   });
 });
 
@@ -138,6 +153,12 @@ describe('decodeSvgBlobOnMainThread', () => {
         { targetWidthPx: 400, targetHeightPx: 240 },
       )).resolves.toBe(bitmap);
       expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 480, 240);
+
+      await decodeSvgBlobOnMainThread(
+        new Blob(['<svg viewBox="0 0 16 8"/>'], { type: 'image/svg+xml' }),
+        { targetWidthPx: 400, targetHeightPx: 240, maxPixels: 20_500 },
+      );
+      expect(drawImage).toHaveBeenLastCalledWith(expect.anything(), 0, 0, 202, 101);
     } finally {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
