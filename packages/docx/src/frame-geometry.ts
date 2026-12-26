@@ -258,16 +258,23 @@ export function computeFrameBox(
           : contentH;
   }
 
+  // Exclusion padding: hSpace L/R applies only with wrap="around" (§17.3.1.11
+  // hSpace); vSpace top/bottom always.
+  const hSpacePt = fp.wrap === 'around' || fp.wrap === 'auto' ? fp.hSpace : 0;
+  const vSpacePt = fp.vSpace;
+
   // Horizontal placement.
   //   dropCap="drop"   → inside the column/text margin (frame at band left).
-  //   dropCap="margin" → outside the margin (frame left = band left − frameW).
+  //   dropCap="margin" → outside the text margin of the anchor paragraph
+  //                      whatever hAnchor is, hSpace before the text
+  //                      (WORD_MARGIN_DROP_CAP_PLACE).
   //   generic frame    → xAlign (left/center/right/inside/outside) supersedes x;
   //                      else absolute x offset from the hAnchor's left edge.
   let frameX: number;
   if (fp.dropCap === 'drop') {
     frameX = hx.left;
   } else if (fp.dropCap === 'margin') {
-    frameX = hx.left - frameW;
+    frameX = state.contentX - frameW - hSpacePt;
   } else if (fp.xAlign) {
     frameX = resolveAlignedPosH(fp.xAlign, hx.left, hx.right, frameW);
   } else {
@@ -299,11 +306,6 @@ export function computeFrameBox(
       overflowBand === 'page' ? frameYContainer('page', paraTop, contentH, state) : vBand,
     );
   }
-
-  // Exclusion padding: hSpace L/R applies only with wrap="around" (§17.3.1.11
-  // hSpace); vSpace top/bottom always.
-  const hSpacePt = fp.wrap === 'around' || fp.wrap === 'auto' ? fp.hSpace : 0;
-  const vSpacePt = fp.vSpace;
 
   return {
     x: frameX,

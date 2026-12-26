@@ -95,6 +95,20 @@ describe('frame geometry (§17.3.1.11) — drop cap placement', () => {
     expect(b.h).toBe(2 * 12);
   });
 
+  it.each(['text', 'margin', 'page'])('dropCap="margin", hAnchor="%s": the frame ends hSpace before the text', (hAnchor) => {
+    const st = makeState();
+    const fp = frame({ dropCap: 'margin', lines: 3, hAnchor, hSpace: 8 });
+    const b = box(fp, st, 150, 39, 40, 12);
+    expect(b.x).toBe(100 - 39 - 8);
+    // The text keeps its place beside the frame.
+    expect(b.exRight).toBe(100);
+  });
+
+  it('dropCap="margin" stands beside its own column', () => {
+    const st = makeState({ contentX: 320, contentW: 180 });
+    expect(box(frame({ dropCap: 'margin', lines: 3, hAnchor: 'page' }), st, 150, 39, 40, 12).x).toBe(320 - 39);
+  });
+
   it('drop cap emits a right-side square float (text wraps to the right only)', () => {
     const st = makeState();
     const fp = frame({ dropCap: 'drop', lines: 3, wrap: 'around', hSpace: 8 });
