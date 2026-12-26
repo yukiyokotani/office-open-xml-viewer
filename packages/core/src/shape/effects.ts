@@ -1,4 +1,4 @@
-import type { Shadow, SoftEdge, Reflection } from '../types/common';
+import type { Glow, Shadow, SoftEdge, Reflection } from '../types/common';
 import { hexToRgba } from './paint';
 import { createAuxCanvas, type AuxCanvas, type AuxContext } from '../canvas/aux-canvas';
 import { clampCanvasSize } from '../canvas/clamp';
@@ -13,6 +13,7 @@ export { createAuxCanvas };
  * Canvas shadow primitive (a single offset+blur slot) cannot express:
  *
  *   - outerShdw — ECMA-376 §20.1.8.45 (CT_OuterShadowEffect)
+ *   - glow       — ECMA-376 §20.1.8.32 (CT_GlowEffect)
  *   - innerShdw  — ECMA-376 §20.1.8.40 (CT_InnerShadowEffect)
  *   - softEdge   — ECMA-376 §20.1.8.53 (CT_SoftEdgesEffect)
  *   - reflection — ECMA-376 §20.1.8.50 (CT_ReflectionEffect)
@@ -118,6 +119,17 @@ function emuToPx(emu: number, scale: number): number {
   return emu * scale;
 }
 
+/**
+ * Standard deviation, in the unit of `blurRad`, of a shadow's Gaussian.
+ * CT_OuterShadowEffect and CT_InnerShadowEffect (ECMA-376 §20.1.8.45, §20.1.8.40)
+ * call `blurRad` a radius and leave the kernel open. PowerPoint's falloff ends at
+ * the radius: from 2 to 32 pt it is a Gaussian of a third of it, as for softEdge.
+ * CSS `blur()` takes this value; Canvas `shadowBlur` is twice the deviation.
+ */
+export function shadowBlurDeviation(blurRad: number): number {
+  return blurRad / 3;
+}
+
 function get2d(canvas: AuxCanvas): AuxContext | null {
   // The union return of getContext('2d') across HTMLCanvasElement /
   // OffscreenCanvas is awkward to type; narrow via unknown.
@@ -141,9 +153,9 @@ function get2d(canvas: AuxCanvas): AuxContext | null {
 // kernel extent makes the cropped result IDENTICAL, pixel for pixel, to the
 // full-canvas version everywhere the shape+effect actually paints.
 //
-// SCOPE: this applies to innerShadow and softEdge, whose final blit is an
-// INTEGER-offset, identity-transform drawImage — a pure pixel copy, byte-exact
-// for any source canvas size. applyReflection is deliberately EXEMPT: its final
+// SCOPE: this applies to every effect here but one: their final blit is an
+// INTEGER-offset, identity-transform drawImage, a pure pixel copy, byte-exact for
+// any source canvas size unless growCoverage resampled the source. applyReflection is deliberately EXEMPT: its final
 // blit resamples the aux under a fractional mirror transform, and skia's texture
 // sampling (edge behaviour + fixed-point phase) depends on the source's
 // size/offset — a cropped source produced platform-dependent 1–7/255 diffs on
@@ -163,27 +175,34 @@ interface EffectCrop {
  * Crop rectangle = the shape's device bbox grown by `margin` px on every side,
  * clamped to `[0, deviceW] × [0, deviceH]`. `margin` must cover the effect's
  * spatial reach (blur kernel extent + any offset), so no painted/blurred pixel
- * the full-canvas version would have produced falls outside the crop.
+ * the full-canvas version would have produced falls outside the crop. `beyond`
+ * widens the canvas for effects whose source may lie outside it.
  */
 function computeCrop(
   bbox: EffectBBox,
   margin: number,
   deviceW: number,
   deviceH: number,
+  beyond = 0,
 ): EffectCrop {
-  const x0 = Math.max(0, Math.floor(bbox.x - margin));
-  const y0 = Math.max(0, Math.floor(bbox.y - margin));
-  const x1 = Math.min(deviceW, Math.ceil(bbox.x + bbox.w + margin));
-  const y1 = Math.min(deviceH, Math.ceil(bbox.y + bbox.h + margin));
+  const x0 = Math.max(0 - beyond, Math.floor(bbox.x - margin));
+  const y0 = Math.max(0 - beyond, Math.floor(bbox.y - margin));
+  const x1 = Math.min(deviceW + beyond, Math.ceil(bbox.x + bbox.w + margin));
+  const y1 = Math.min(deviceH + beyond, Math.ceil(bbox.y + bbox.h + margin));
   return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
 }
 
-function softEdgeMargin(softEdge: SoftEdge, scale: number): number {
-  return Math.ceil(emuToPx(softEdge.radius, scale)) + 2;
+/** Where the outline counts for a soft edge: the shape with room around it, and as
+ * far outside the canvas as an edge there still feathers what is inside. */
+function softEdgeSource(
+  bbox: EffectBBox, softEdge: SoftEdge, scale: number, deviceW: number, deviceH: number,
+): EffectCrop {
+  const radius = emuToPx(softEdge.radius, scale);
+  return computeCrop(bbox, Math.ceil(radius) + 2, deviceW, deviceH, Math.ceil(radius * 2) + 2);
 }
 
 function innerShadowMargin(shadow: Shadow, scale: number): number {
-  return Math.ceil(3 * emuToPx(shadow.blur, scale) + Math.abs(emuToPx(shadow.dist, scale))) + 2;
+  return Math.ceil(emuToPx(shadow.blur, scale) + Math.abs(emuToPx(shadow.dist, scale))) + 2;
 }
 
 /**
@@ -207,11 +226,20 @@ export function rasterEffectCoverageBounds(
   deviceW: number,
   deviceH: number,
 ): EffectBBox {
-  const margin = Math.max(
-    effects.softEdge ? softEdgeMargin(effects.softEdge, scale) : 0,
-    effects.innerShadow ? innerShadowMargin(effects.innerShadow, scale) : 0,
+  const inner = computeCrop(
+    bbox, effects.innerShadow ? innerShadowMargin(effects.innerShadow, scale) : 0, deviceW, deviceH,
   );
-  return computeCrop(bbox, margin, deviceW, deviceH);
+  if (!effects.softEdge) return inner;
+  const soft = softEdgeSource(bbox, effects.softEdge, scale, deviceW, deviceH);
+  const x = Math.min(inner.x, soft.x), y = Math.min(inner.y, soft.y);
+  const source = {
+    x, y,
+    w: Math.max(inner.x + inner.w, soft.x + soft.w) - x,
+    h: Math.max(inner.y + inner.h, soft.y + soft.h) - y,
+  };
+  // At the size limit keep the canvas itself and lose only what lies outside it.
+  return clampCanvasSize(source.w, source.h).clamped
+    ? computeCrop(source, 0, deviceW, deviceH) : source;
 }
 
 /** The subset of a 2D affine matrix `setTransform(m)` reads (DOMMatrix-shaped). */
@@ -232,13 +260,15 @@ interface Matrix2D {
  * Doing the arithmetic by hand avoids depending on a global `DOMMatrix`, which is
  * absent in some runtimes (plain Node) where core effect code can run.
  *
+ * `shrink` divides the result for a coarser surface.
+ *
  * The paint callbacks only ever set the transform via the single-matrix
  * `setTransform(m)` form (they never call `getTransform`, `transform`,
  * `resetTransform`, or the 6-number `setTransform` overload), so this one trap is
  * sufficient; a passthrough covers fills, paths, blurs and save/restore.
  */
-function offsetPaintCtx(real: AuxContext, crop: EffectCrop): AuxContext {
-  if (crop.x === 0 && crop.y === 0) return real; // no shift needed
+function offsetPaintCtx(real: AuxContext, crop: EffectCrop, shrink = 1): AuxContext {
+  if (crop.x === 0 && crop.y === 0 && shrink === 1) return real; // no shift needed
   const cx = crop.x;
   const cy = crop.y;
   return new Proxy(real as unknown as Record<string | symbol, unknown>, {
@@ -246,7 +276,7 @@ function offsetPaintCtx(real: AuxContext, crop: EffectCrop): AuxContext {
       if (prop === 'setTransform') {
         return (m: Matrix2D) => {
           (target as unknown as AuxContext).setTransform(
-            m.a, m.b, m.c, m.d, m.e - cx, m.f - cy,
+            m.a / shrink, m.b / shrink, m.c / shrink, m.d / shrink, (m.e - cx) / shrink, (m.f - cy) / shrink,
           );
         };
       }
@@ -297,9 +327,9 @@ export function applyOuterShadow(
   const dirRad = ((shadow.dir + effectRotation) * Math.PI) / 180;
   const dx = Math.cos(dirRad) * dist;
   const dy = Math.sin(dirRad) * dist;
-  // CSS blur has an unbounded Gaussian tail. Three radii cover the visible
-  // contribution while the extra offset/safety band prevents crop-edge cuts.
-  const margin = Math.ceil(blur * 3 + Math.max(Math.abs(dx), Math.abs(dy))) + 2;
+  // The Gaussian's visible tail (three deviations) ends at the blur radius; the
+  // extra offset/safety band prevents crop-edge cuts.
+  const margin = Math.ceil(blur + Math.max(Math.abs(dx), Math.abs(dy))) + 2;
   const crop = computeCrop(bbox, margin, deviceW, deviceH);
   const aux = createAuxCanvas(crop.w, crop.h);
   if (!aux) return false;
@@ -320,7 +350,7 @@ export function applyOuterShadow(
   c.restore();
 
   liveCtx.save();
-  if (blur > 0) liveCtx.filter = `blur(${blur}px)`;
+  if (blur > 0) liveCtx.filter = `blur(${shadowBlurDeviation(blur)}px)`;
   // ECMA-376 defines the order as alignment origin, scale/skew, then offset.
   // The source aux is already in absolute device coordinates; compose the
   // page-space offset separately so it is not itself scaled or skewed.
@@ -347,10 +377,117 @@ export function applyOuterShadow(
 }
 
 /**
+ * Grow coverage by `reach` px, in place: the alpha of a pixel becomes 1 where its
+ * distance to the covered area is less, with a 1 px ramp. `outside` measures from
+ * the uncovered area instead. Partial alpha moves the edge within its pixel; it is
+ * read against the strongest one, so a translucent body has the same outline.
+ */
+function growAlpha(data: Uint8ClampedArray, w: number, h: number, reach: number, outside: boolean): void {
+  let peak = outside ? 255 : 1;
+  if (!outside) for (let i = 3; i < data.length; i += 4) peak = Math.max(peak, data[i]);
+  // Per pixel, the nearest covered one of its row: steps to it, and its coverage.
+  const steps = new Float32Array(w * h), cover = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (const [from, to, dir] of [[0, w, 1], [w - 1, -1, -1]]) {
+      let run = Infinity, held = 0;
+      for (let x = from; x !== to; x += dir) {
+        const i = y * w + x;
+        const own = outside ? 1 - data[i * 4 + 3] / peak : data[i * 4 + 3] / peak;
+        run++;
+        if (own > 0 && -own <= run - held) { run = 0; held = own; }
+        if (dir > 0 || run - held < steps[i] - cover[i]) { steps[i] = run; cover[i] = held; }
+      }
+    }
+  }
+  const window = Math.ceil(reach) + 1;
+  for (let y = 0; y < h; y++) {
+    const top = Math.max(0, y - window), bottom = Math.min(h - 1, y + window);
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      let near = steps[i] - cover[i];
+      if (near > -1) for (let row = top; row <= bottom; row++) {
+        const at = row * w + x;
+        if (steps[at] > window) continue;
+        near = Math.min(near, Math.sqrt(steps[at] * steps[at] + (row - y) * (row - y)) - cover[at]);
+      }
+      // `near` is short of the distance to the covered edge by half a pixel, which
+      // the ramp around `reach` adds again.
+      data[i * 4 + 3] = 255 * Math.min(1, Math.max(0, reach - near));
+    }
+  }
+}
+
+/** Paint a surface of growAlpha() into device space; it covers `area`. */
+type Halo = { ctx: AuxContext; draw: (target: AuxContext, originX: number, originY: number) => void };
+
+/**
+ * The coverage of what `paint` draws in `area`, grown by `reach` px and blurred.
+ * It is painted straight onto a surface where `reach` is at most 4 px: the blur
+ * hides the coarser grid, and the work follows the size of the shape against the
+ * radius and not its pixels.
+ */
+function growCoverage(
+  paint: PaintShape, area: EffectCrop, reach: number, deviation: number, outside: boolean,
+): Halo | null {
+  const shrink = Math.max(1, reach / 4);
+  const w = Math.ceil(area.w / shrink), h = Math.ceil(area.h / shrink);
+  if (clampCanvasSize(w, h).clamped) return null;
+  const source = createAuxCanvas(w, h), result = createAuxCanvas(w, h);
+  const c = source?.getContext('2d', { willReadFrequently: true }) as AuxContext | null | undefined;
+  const ctx = result ? get2d(result) : null;
+  if (!source || !result || !c || !ctx) return null;
+  c.imageSmoothingQuality = 'high';
+  paint(offsetPaintCtx(c, area, shrink));
+  const image = c.getImageData(0, 0, w, h);
+  growAlpha(image.data, w, h, reach / shrink, outside);
+  c.putImageData(image, 0, 0);
+  ctx.filter = `blur(${deviation / shrink}px)`;
+  ctx.drawImage(source as CanvasImageSource, 0, 0);
+  ctx.filter = 'none';
+  return {
+    ctx,
+    draw: (target, originX, originY) => target.drawImage(
+      result as CanvasImageSource, area.x - originX, area.y - originY, w * shrink, h * shrink,
+    ),
+  };
+}
+
+/**
+ * glow — ECMA-376 §20.1.8.32, "a color blurred outline ... added outside the
+ * edges of the object". PowerPoint fills a band of half the radius around the
+ * object with the solid colour and lets it fall off over the same width on both
+ * sides of the band's edge, so the halo ends at `rad`: from 2 to 32 pt its PDF and
+ * picture exports cross half the colour at rad/2 with a deviation of rad/6.
+ * Paints behind the shape, which the caller draws afterwards.
+ */
+export function applyGlow(
+  liveCtx: AuxContext,
+  paintShape: PaintShape,
+  bbox: EffectBBox,
+  glow: Glow,
+  scale: number,
+  deviceW: number,
+  deviceH: number,
+): void {
+  const radius = emuToPx(glow.radius, scale);
+  if (!(radius > 0)) return;
+  // What lies up to `radius` outside the canvas still glows into it.
+  const reach = Math.ceil(radius) + 2;
+  const halo = growCoverage(
+    paintShape, computeCrop(bbox, reach, deviceW, deviceH, reach), radius / 2, radius / 6, false,
+  );
+  if (!halo) return;
+  halo.ctx.globalCompositeOperation = 'source-in';
+  halo.ctx.fillStyle = hexToRgba(glow.color, glow.alpha);
+  halo.ctx.fillRect(0, 0, halo.ctx.canvas.width, halo.ctx.canvas.height);
+  halo.draw(liveCtx, 0, 0);
+}
+
+/**
  * innerShdw — ECMA-376 §20.1.8.40. "A shadow is applied within the edges of the
  * object." The shadow colour shows through where the shape's interior is NOT
- * covered by an offset copy of the shape — i.e. it hugs the inside of the edge
- * opposite the offset direction.
+ * covered by a copy of the shape moved away from the shadow's direction — i.e.
+ * it hugs the inside of the edge that `dir` points to.
  *
  * Construction (on cropped device-space surfaces with effect padding):
  *   1. Capture the silhouette, then recolour it with the shadow colour.
@@ -360,10 +497,9 @@ export function applyOuterShadow(
  *      clipped to the shape interior.
  *   4. Blit over the live shape with `source-over` (drawn AFTER the fill).
  *
- * Offset uses dir (degrees clockwise from East) and dist (EMU). The shadow is
- * cast toward `dir`, so the colour collects on the far side — we punch the
- * offset copy toward `dir` and the surviving colour sits opposite it, matching
- * PowerPoint's inset shadow.
+ * Offset uses dir (degrees clockwise from East) and dist (EMU). PowerPoint
+ * gathers the shadow at the edge that `dir` points to (its PDF and picture
+ * exports agree), so the copy we punch out moves the opposite way.
  */
 export function applyInnerShadow(
   liveCtx: AuxContext,
@@ -377,14 +513,14 @@ export function applyInnerShadow(
   const blur = emuToPx(shadow.blur, scale);
   const dist = emuToPx(shadow.dist, scale);
   const dirRad = (shadow.dir * Math.PI) / 180;
-  const dx = Math.cos(dirRad) * dist;
-  const dy = Math.sin(dirRad) * dist;
+  const dx = -Math.cos(dirRad) * dist;
+  const dy = -Math.sin(dirRad) * dist;
 
   // Margin: the destination-out pass blurs an offset copy of the silhouette. The
   // offset reaches |dist| beyond the bbox and the CSS blur kernel a further ~3σ =
-  // 3·blur px (CSS `blur(r)` takes r as the Gaussian std-dev), so the blurred
+  // blur px (see shadowBlurDeviation), so the blurred
   // offset silhouette near the bbox edge (which carves the shadow just INSIDE the
-  // edge) is fully represented within bbox + (|dist| + 3·blur). +2 px guards the
+  // edge) is fully represented within bbox + (|dist| + blur). +2 px guards the
   // fractional-pixel silhouette edge. The step-3 destination-in additionally clips
   // the result to the interior (⊆ bbox), so nothing outside the crop survives.
   const margin = innerShadowMargin(shadow, scale);
@@ -410,7 +546,7 @@ export function applyInnerShadow(
 
   // Carve with an offset/blurred mask, then clip to the unshifted interior.
   cReal.globalCompositeOperation = 'destination-out';
-  cReal.filter = blur > 0 ? `blur(${blur}px)` : 'none';
+  cReal.filter = blur > 0 ? `blur(${shadowBlurDeviation(blur)}px)` : 'none';
   cReal.drawImage(maskAux as CanvasImageSource, dx, dy);
   cReal.globalCompositeOperation = 'destination-in';
   cReal.filter = 'none';
@@ -424,21 +560,15 @@ export function applyInnerShadow(
 
 /**
  * softEdge — ECMA-376 §20.1.8.53. "The edges of the shape are blurred, while the
- * fill is not affected." PowerPoint feathers the shape's alpha SYMMETRICALLY
- * about the geometry by `rad` EMU: edge colours bleed OUTWARD past the rect and
- * fade inward, so the perimeter dissolves smoothly into the background.
+ * fill is not affected." PowerPoint's feather lies inside the shape and ends at
+ * its edge: from 2 to 32 pt, in its PDF and picture exports, the alpha is a
+ * Gaussian ramp of deviation rad/3 that crosses one half 0.9 rad inside the edge,
+ * so a shape smaller than twice the radius fades as a whole.
  *
- * Masking a hard-clipped image with a feathered silhouette would feather only
- * inward and leave a hard outer step (the image has no pixels outside the rect).
- * Instead this helper extends the colour layer (with its source opacity) past
- * the geometry via an edge-clamp stretch, then clips it to the blurred
- * silhouette — yielding a clean, symmetric Gaussian falloff. The blur std-dev is
- * `rad/3` (the soft-edge `rad` spans ~3σ), matching PowerPoint's rasterised
- * falloff.
- *
- * `paintMask` paints opaque geometric coverage, including any painted edges
- * and holes, independently of source opacity. When omitted, `paintShape` is
- * reused (correct only for an opaque body).
+ * The outside of the shape is grown inward by that distance, blurred, and taken
+ * out of the painted shape. `paintMask` paints opaque geometric coverage,
+ * including any painted edges and holes, independently of source opacity. When
+ * omitted, `paintShape` is reused (correct only for an opaque body).
  */
 export function applySoftEdge(
   liveCtx: AuxContext,
@@ -457,86 +587,26 @@ export function applySoftEdge(
     return;
   }
 
-  // Margin: the opaque colour layer is the bbox stretched OUTWARD by `radius`
-  // (edge-clamp bleed), so no soft-edge pixel exists past bbox + radius; the
-  // radius/3-σ mask blur (≤3σ = radius extent) can only carve within that band.
-  // +2 px covers the fractional silhouette edge. So `radius` is the exact reach.
-  const margin = softEdgeMargin(softEdge, scale);
-  const crop = computeCrop(bbox, margin, deviceW, deviceH);
-  // bbox expressed in the cropped canvas's local coordinates.
-  const bx = bbox.x - crop.x;
-  const by = bbox.y - crop.y;
-
+  const crop = computeCrop(bbox, Math.ceil(radius) + 2, deviceW, deviceH);
   const aux = createAuxCanvas(crop.w, crop.h);
-  if (!aux) {
+  const c = aux ? get2d(aux) : null;
+  if (!aux || !c) {
     paintShape(liveCtx);
     return;
   }
-  const cReal = get2d(aux);
-  if (!cReal) {
-    paintShape(liveCtx);
-    return;
+  paintShape(offsetPaintCtx(c, crop));
+  const outside = growCoverage(
+    paintMask ?? paintShape, softEdgeSource(bbox, softEdge, scale, deviceW, deviceH), radius * 0.9, radius / 3, true,
+  );
+  if (outside) {
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalCompositeOperation = 'destination-out';
+    outside.draw(c, crop.x, crop.y);
+    c.restore();
   }
-  const c = offsetPaintCtx(cReal, crop);
-
-  const mask = paintMask ?? paintShape;
-
-  // 1. Sharp shape (fill + stroke) in device-pixel space (cropped).
-  paintShape(c);
-
-  // PowerPoint's soft edge (ECMA-376 §20.1.8.31) feathers the alpha
-  // SYMMETRICALLY about the geometry: edge colours bleed OUTWARD past the rect
-  // and fade inward, so the perimeter dissolves smoothly into the background.
-  // Masking a hard-clipped image with a feathered silhouette feathers only
-  // inward and leaves a hard outer step (the image has no pixels outside the
-  // rect). Compose three cropped layers at identity to get the outward bleed:
-  const maskAux = createAuxCanvas(crop.w, crop.h);
-  const composeAux = createAuxCanvas(crop.w, crop.h);
-  const mcReal = maskAux ? get2d(maskAux) : null;
-  const cc = composeAux ? get2d(composeAux) : null;
-  if (maskAux && mcReal && composeAux && cc) {
-    const mc = offsetPaintCtx(mcReal, crop);
-    // a. Solid silhouette of the shape (device space; mask applies the live
-    //    transform itself). Blurred in step (c) into the alpha ramp.
-    mc.fillStyle = '#000';
-    mask(mc);
-    // b. Extend the colour layer past the geometry: draw the
-    //    image's bbox stretched outward by `radius` (edge-clamp → border colours
-    //    bleed out), then the sharp image on top to keep the interior crisp.
-    //    Source/dest rects are in the cropped canvas's local space (bx,by).
-    //    Step (c) multiplies this source opacity by the blurred geometric
-    //    coverage, giving the existing symmetric falloff without treating
-    //    material opacity as a second geometric mask.
-    cc.drawImage(
-      aux as CanvasImageSource,
-      bx, by, bbox.w, bbox.h,
-      bx - radius, by - radius, bbox.w + radius * 2, bbox.h + radius * 2,
-    );
-    // Replace the stretched layer beneath the actual geometry before drawing
-    // the sharp source. Source-over twice would raise a translucent interior's
-    // opacity, contrary to §20.1.8.53 (the fill is not affected).
-    cc.globalCompositeOperation = 'destination-out';
-    cc.drawImage(maskAux as CanvasImageSource, 0, 0);
-    cc.globalCompositeOperation = 'source-over';
-    cc.drawImage(aux as CanvasImageSource, 0, 0);
-    // c. Attenuate source alpha by the blurred coverage → symmetric feather. The
-    //    soft-edge `rad` is a blur radius spanning ~3σ (the kernel extent), so
-    //    the Gaussian std-dev — which is what CSS blur() takes — is rad/3. This
-    //    matches PowerPoint's rasterised falloff (measured σ ≈ rad/3).
-    cc.globalCompositeOperation = 'destination-in';
-    cc.filter = `blur(${radius / 3}px)`;
-    cc.drawImage(maskAux as CanvasImageSource, 0, 0);
-    cc.filter = 'none';
-    cc.globalCompositeOperation = 'source-over';
-    liveCtx.save();
-    liveCtx.drawImage(composeAux as CanvasImageSource, crop.x, crop.y);
-    liveCtx.restore();
-    return;
-  }
-
-  // Fallback (e.g. no OffscreenCanvas): paint the shape un-feathered.
   liveCtx.save();
-  liveCtx.drawImage(aux as CanvasImageSource, 0, 0);
+  liveCtx.drawImage(aux as CanvasImageSource, crop.x, crop.y);
   liveCtx.restore();
 }
 

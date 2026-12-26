@@ -293,6 +293,7 @@ export type MeasuredTextPlanSegment = Readonly<
     rtl?: boolean;
     digitsAsAN?: boolean;
     runIsolate?: 'own' | 'ltr';
+    bidiSpan?: LayoutTextSeg['bidiSpan'];
     /** A fitText region, a character-grid cell or a horizontal-in-vertical
      * cell is an atom for paragraph justification. */
     fixedPitch?: boolean;
@@ -2072,7 +2073,10 @@ export function planLine(input: PlanLineInput): LineLayout {
   const chargedNativeUnits = segments[0]?.kind === 'text'
     && segments[0].nativeBaseDirection !== undefined
     && segments.every(segment => segment.kind === 'text' && segment.nativeBaseDirection !== undefined);
-  if (bidi && !characterSpreadBidi && !input.runDirectionUnauthored
+  // (Compatibility shape text keeps its established gaps; text ordered with its
+  // paragraph, LIBREOFFICE_PARAGRAPH_BIDI, justifies as authored text does.)
+  if (bidi && !characterSpreadBidi && (!input.runDirectionUnauthored
+    || segments.some((segment) => segment.kind === 'text' && segment.bidiSpan !== undefined))
     && (justification === 'word' || justification === 'word-or-centre'
       || chargedNativeUnits)
     && kashidaLevel(input.alignment) === null
@@ -2099,6 +2103,7 @@ export function planLine(input: PlanLineInput): LineLayout {
     return {
       text: segment.text, rtl: segment.rtl, digitsAsAN: segment.digitsAsAN, runIsolate: segment.runIsolate,
       ...(segment.rubyBasePiece ? { rubyCell } : {}),
+      ...(segment.bidiSpan ? { bidiSpan: segment.bidiSpan } : {}),
     };
   });
   const hasChargedNativeSpace = chargedNativeUnits
@@ -2591,6 +2596,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         rtl: _rtl,
         digitsAsAN: _digitsAsAN,
         runIsolate: _runIsolate,
+        bidiSpan: _bidiSpan,
         fixedPitch: _fixedPitch,
         listLabel: _listLabel,
         widestSpacePt: _widestSpacePt,
@@ -5167,6 +5173,7 @@ function textPlanSegment(
     rtl: segment.rtl,
     digitsAsAN: segment.digitsAsAN,
     ...(segment.runIsolate ? { runIsolate: segment.runIsolate } : {}),
+    ...(segment.bidiSpan ? { bidiSpan: segment.bidiSpan } : {}),
     fixedPitch: segment.fitTextRegionIndex !== undefined || segment.snapGridClass !== undefined
       || segment.tateChuYoko === true,
     ...(segment.listLabel !== undefined ? { listLabel: true as const } : {}),
@@ -5792,7 +5799,7 @@ function planMeasuredLines(
       ...(paragraph.alignment === 'thaiDistribute' && compat.thaiDistributeProportionalSpread
         && !context.characterGrid.active ? { thaiProportionalSpread: true } : {}),
       ...(context.wordWrap === false ? { wordWrap: false } : {}),
-      firstLineIndentPt: context.firstIndentPt,
+      firstLineIndentPt: raw.withoutFirstIndent ? 0 : context.firstIndentPt,
       ...(lineIndex === 0 && numberingPlan
         ? { numbering: { bodyOffsetPt: raw.numberingFirstLine?.lineStartOffsetPx ?? numberingPlan.bodyOffsetPt } }
         : {}),
@@ -5887,11 +5894,11 @@ function planMeasuredLines(
  * edge is the resolved start (the marker sits there), so shading stays out
  * of the float's exclusion. */
 function firstLineWrapShiftPt(
-  raw: Readonly<{ numberingFirstLine?: unknown }>,
+  raw: Readonly<{ numberingFirstLine?: unknown; withoutFirstIndent?: true }>,
   lineIndex: number,
   context: ParagraphLayoutContext,
 ): number {
-  return lineIndex === 0 && raw.numberingFirstLine === undefined ? Math.min(0, context.firstIndentPt) : 0;
+  return lineIndex === 0 && raw.numberingFirstLine === undefined && !raw.withoutFirstIndent ? Math.min(0, context.firstIndentPt) : 0;
 }
 
 /** Retain §17.18.84 bar-tab rules for every laid-out line. A bar is measured
@@ -9207,11 +9214,46 @@ export function paragraphAcquisitionCacheKey(
 function lineBreakingDependsOnPosition(
   paragraph: ParagraphAcquisitionInput,
   options: ParagraphAcquisitionOptions,
+  ownsAnchor = paragraph.runs.some(anchoredPayloadRun),
 ): boolean {
   return options.placement.wrap !== undefined
     || options.exclusions.length > 0
     || options.context.lineGrid.active
-    || paragraph.runs.some(anchoredPayloadRun);
+    || ownsAnchor;
+}
+
+/** Steps per point of an acquired start position (settledStart). */
+const START_STEPS_PER_PT = 2 ** 30;
+
+/**
+ * The start position without the rounding of the sums that led to it.
+ *
+ * A keep-with-next look-ahead and the placement after it add the same line
+ * heights in another order. Heights that are not dyadic fractions (measured
+ * lines of served faces) then give starts that differ in their last bits, and
+ * the exact key would lay the paragraph out again for each of them.
+ *
+ * The step cannot join two positions that differ in a text layout. Those
+ * are sums of twips, eighths of a point (borders) and line advances: font
+ * design units at half-point sizes, times a multiple in 240ths. For faces of
+ * 1000 and 2048 units these are all multiples of 1/122,880,000 pt, more
+ * than eight steps, while the rounding of a sum over a page is under a
+ * hundredth of one. The settled start is both the key and the
+ * position laid out, so a hit is what a fresh acquisition gives, whichever came
+ * first. Only a paragraph whose lines do not depend on the position is
+ * settled: contact with a float or a line grid is decided on the exact one.
+ * A drawing that the final view omits decides nothing: the paragraph is placed
+ * as it is without the drawing.
+ */
+function settledStart(
+  paragraph: ParagraphAcquisitionInput,
+  options: ParagraphAcquisitionOptions,
+): ParagraphAcquisitionOptions {
+  const { startYPt } = options.placement;
+  const settled = Math.round(startYPt * START_STEPS_PER_PT) / START_STEPS_PER_PT;
+  return settled === startYPt || lineBreakingDependsOnPosition(paragraph, options, paragraph.runs.some((run) => (
+    anchoredPayloadRun(run) && !revisionIsOmitted('revision' in run ? run.revision?.kind : undefined, options.environment.showTrackedChanges))))
+    ? options : { ...options, placement: { ...options.placement, startYPt: settled } };
 }
 
 /** Reapply the same cursor arithmetic as measureParagraph to immutable lines. */
@@ -9466,6 +9508,7 @@ export function acquireParagraphResult(
     });
   }
   paragraph = fitInlineUnwrappedTextBoxes(paragraph, options);
+  options = settledStart(paragraph, options);
   const cache = options.environment.layoutServices
     ? paragraphAcquisitionCacheOf(options.environment.layoutServices)
     : undefined;
@@ -9822,24 +9865,6 @@ export interface RetainedFrameGroupAcquisition {
   }>[];
 }
 
-/** Maximum downward baseline shift carried by retained frame glyph paint.
- * Consumers receive immutable retained geometry and do not reconstruct run
- * positioning from parser fields. */
-export function retainedFrameMaximumBaselineLoweringPt(
-  acquisition: RetainedFrameGroupAcquisition,
-): number {
-  let maximumPt = 0;
-  for (const member of acquisition.members) {
-    for (const line of member.fragment.lines) {
-      for (const placement of line.placements) {
-        if (placement.kind !== 'text') continue;
-        maximumPt = Math.max(maximumPt, -(placement.positionPt ?? 0));
-      }
-    }
-  }
-  return maximumPt;
-}
-
 export interface RetainedFrameGroupOptions {
   readonly contexts: readonly ParagraphLayoutContext[];
   readonly inputs: readonly ParagraphAcquisitionInput[];
@@ -10046,10 +10071,9 @@ export function acquireRetainedFrameGroup(
           context,
           placement,
           measurer: options.measurer,
-          // `word-lowered-drop-cap-anchor-leading`: only a drop cap keeps its
-          // authored line count/height fixed while separately retained glyph
-          // lowering expands the following anchor exclusion. Ordinary frames
-          // keep positioned ink in their line boxes.
+          // `word-lowered-drop-cap-box`: only a drop cap keeps its authored
+          // line count/height when its glyph is lowered. Ordinary frames keep
+          // positioned ink in their line boxes.
           environment: {
             ...options.environment,
             positionExtendsLineBox: wordFramePositionExtendsLineBox(group.framePr.dropCap),

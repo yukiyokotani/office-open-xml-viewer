@@ -43,7 +43,7 @@ export function acquireNoteColumnPartition(
     && (cursor.inlineExtentPt !== request.container.bounds.widthPt || request.wrapsUprightBlocks === true
       || cursor.uprightWrapped === true);
   let sourceStart = reflow ? cursor!.sourceContinuation : cursor?.acquisitionStart;
-  const acquire = () => session.layoutNotes!({ ...request, deferNoteFields: true,
+  const acquire = () => session.layoutNotes!({ ...request,
     ...(sourceStart ? { sourceStart } : {}),
   })[0];
   let acquired = acquire();

@@ -5683,6 +5683,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         libre_office_ms_word_grid_metrics: false,
         libre_office_no_external_leading: false,
         plain_table_row_pagination: false,
+        page_tables_pass_margin: false,
         east_asian_default_font: false,
         wp_justification,
         no_leading,
@@ -10646,18 +10647,20 @@ fn math_run(
         crate::math::MathLook {
             size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
             color: fmt.color,
+            spacing: None,
             bold: fmt.bold == Some(true),
             italic: fmt.italic == Some(true),
         }
     };
-    // Word draws the characters of all objects at the size of the first one's
-    // control; each keeps its own colour. In its PDF, controls of 12 and 24 pt
-    // are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of 24 pt after
-    // an object without a control is at the size of the paragraph. With a run
-    // before that object it is at the size of the run: in docx-024 and
-    // docx-180, 9 pt paragraphs, the fraction bar of a 12 pt "x=a/b" is 0.84 pt
-    // thick, of one that starts with the fraction 0.6 pt.
-    let control_size = crate::math::first_control(om).and_then(|node| look(node).size);
+    // Word draws the characters of all objects at the size of the first run or
+    // object of the equation; each keeps its own colour. In its PDF, controls of
+    // 12 and 24 pt are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of
+    // 24 pt after an object without a control is at the size of the paragraph.
+    // A run before them decides instead of their controls, also in a tracked
+    // insertion or deletion: controls of 10 pt after a run of 20 pt are at 20 pt.
+    // In docx-024 and docx-180, 9 pt paragraphs, the fraction bar of a 12 pt
+    // "x=a/b" is 0.84 pt thick, of one that starts with the fraction 0.6 pt.
+    let control_size = crate::math::first_part(om).and_then(|node| look(node).size);
     let math = crate::math::parse_styled_omath(om, settings, &|node| {
         let own = look(node);
         crate::math::MathLook {
@@ -12077,6 +12080,7 @@ fn parse_run_inner(
                         symbol_character: false,
                         space_advance_pt: None,
                         list_label: None,
+                        field_value: false,
                         bold,
                         italic,
                         underline,
@@ -12178,6 +12182,7 @@ fn parse_run_inner(
                     optional_hyphen: false,
                     space_advance_pt: None,
                     list_label: None,
+                    field_value: false,
                     bold,
                     italic,
                     underline,
@@ -12274,6 +12279,7 @@ fn parse_run_inner(
                         symbol_character: true,
                         space_advance_pt: None,
                         list_label: None,
+                        field_value: false,
                         bold,
                         italic,
                         underline,
@@ -12348,6 +12354,7 @@ fn parse_run_inner(
                     symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
+                    field_value: false,
                     bold,
                     italic,
                     underline,
@@ -12487,6 +12494,7 @@ fn parse_run_inner(
                     symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
+                    field_value: false,
                     // If the hyphen cannot merge with the previous text run,
                     // this provenance closes the otherwise breakable run
                     // boundary for every formatting/revision/comment reason.
@@ -12743,6 +12751,7 @@ fn parse_run_inner(
                     symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
+                    field_value: false,
                     bold,
                     italic,
                     underline,
@@ -25087,6 +25096,18 @@ mod math_jc_tests {
         );
         assert_eq!(size, 20.0);
         assert!(!nodes.contains("__size"), "{nodes}");
+        // Also where the object states another one, and from a tracked run.
+        let run = r#"<m:r><w:rPr><w:sz w:val="24"/></w:rPr><m:t>x</m:t></m:r>"#;
+        for before in [
+            run.to_string(),
+            format!(r#"<w:ins w:id="1" w:author="A">{run}</w:ins>"#),
+            format!(r#"<w:del w:id="1" w:author="A">{run}</w:del>"#),
+        ] {
+            let (size, nodes) =
+                first_math(&format!("<m:oMath>{before}{}</m:oMath>", fraction(&large)));
+            assert_eq!(size, 12.0);
+            assert!(!nodes.contains("__size"), "{nodes}");
+        }
     }
 
     #[test]
@@ -28977,6 +28998,31 @@ mod svg_blip_tests {
         };
         assert_eq!(break_count(&separate), 3);
         assert_eq!(break_count(&nested), 1);
+
+        // The break stands before the field's result, so a heading before a
+        // style separator (§17.3.2.36) ends one run further on.
+        let mark = r#"<w:pPr><w:outlineLvl w:val="0"/><w:rPr><w:specVanish/></w:rPr></w:pPr>"#;
+        let heading = format!(
+            r#"<w:p>{mark}<w:r><w:t>A </w:t></w:r>{field}<w:r><w:t> B</w:t></w:r></w:p>
+<w:p><w:r><w:t>Text</w:t></w:r></w:p>{target}"#
+        );
+        let doc = parse_from_bytes_streamed_with_limits(
+            &build_docx_with_media(&heading),
+            None,
+            None,
+            "ref-test",
+        )
+        .expect("valid synthetic document");
+        let ends: Vec<Vec<usize>> = doc
+            .body
+            .iter()
+            .filter_map(|part| match part {
+                BodyElement::Paragraph(p) => p.heading_parts.as_ref(),
+                _ => None,
+            })
+            .map(|parts| parts.iter().map(|part| part.end).collect())
+            .collect();
+        assert_eq!(ends, [[1, 1], [2, 3]]);
     }
 
     /// End-to-end through `parse()`: an inline `<w:drawing>` whose `<a:blip>`

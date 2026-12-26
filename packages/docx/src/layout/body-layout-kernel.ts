@@ -292,15 +292,9 @@ export interface AcquiredTableBlock {
 export interface NoteSourceContinuation {
   readonly blockIndex: number;
   readonly paragraph: ParagraphFragmentCursor;
-  /** Bounded recovery windows encode boundary as source run/UTF-16 offset,
-   * rather than an index into an obsolete full-paragraph segment stream. */
-  readonly sourceRunCursor?: true;
 }
 
 export interface StoryLayoutAcquisitionInput {
-  /** Recovery partitioning will resolve visited field blocks before fitting.
-   * Whole-note admission must instead receive destination-complete content. */
-  readonly deferNoteFields?: boolean;
   readonly sourceStart?: NoteSourceContinuation;
   /** Section occurrence selecting this header/footer. Direct root acquisition
    * defaults to source ownership; production page composers supply the section. */
@@ -349,7 +343,6 @@ export interface StoryLayoutAcquisitionInput {
 }
 
 export interface NoteLayoutAcquisitionInput {
-  readonly deferNoteFields?: boolean;
   /** Page-wide area only: the first column's measured separator advance,
    * retained as a blank top band in another column. No separator is acquired
    * or painted there; its text width must not change the shared top edge. */
@@ -363,6 +356,11 @@ export interface NoteLayoutAcquisitionInput {
   readonly firstOnPage: boolean;
   /** The first note on this page resumes a note begun on an earlier page. */
   readonly continuing?: boolean;
+  /** The page of a note's reference where that is an earlier page. A PAGE
+   * field of a note shows the number of that page on every page the note
+   * goes on (Windows Word, compatibility modes 14 and 15, footnotes over two
+   * and three pages and document-end endnotes). */
+  readonly referencePageIndexOf?: (id: string) => number | undefined;
   /**
    * Present when the container already states the notes' final page
    * position (document-end endnotes are laid out where they are painted):

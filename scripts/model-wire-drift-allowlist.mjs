@@ -59,11 +59,13 @@ const COMMON = {
   'MathNode<kind=fraction>.__skewed: missing-in-ts': 'internal channel',
   'MathNode<kind=group>.__color: missing-in-ts': 'internal channel',
   'MathNode<kind=group>.__size: missing-in-ts': 'internal channel',
+  'MathNode<kind=group>.__spacing: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__break: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__color: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__nor: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__script: missing-in-ts': 'internal channel',
   'MathNode<kind=run>.__size: missing-in-ts': 'internal channel',
+  'MathNode<kind=run>.__spacing: missing-in-ts': 'internal channel',
 
   // ---- Intentional: shared TS interfaces ------------------------------------
   // One TS interface serves several Rust shapes (MathScript for sub and sup;
@@ -200,6 +202,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'DocumentSettings(ts DocSettings).__libreOfficeMsWordGridMetrics: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__libreOfficeNoExternalLeading: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__noLeading: missing-in-ts': 'internal channel',
+    'DocumentSettings(ts DocSettings).__pageTablesPassMargin: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__plainFontLineBoxes: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__physicalSectionParity: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__plainTableRowPagination: missing-in-ts': 'internal channel',
@@ -225,6 +228,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'ShapeRun<type=shape>.__inlineGroupRotation: missing-in-ts': 'internal channel',
     'ShapeRun<type=shape>.__inlinePosition: missing-in-ts': 'internal channel',
     'ShapeRun<type=shape>.__vmlHorizontalRule: missing-in-ts': 'internal channel (parser-model.ts projects it to ParagraphShapeRun.horizontalRule)',
+    'TextRun<type=text>.__fieldValue: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__listLabel: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakAfter: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakBefore: missing-in-ts': 'internal channel',
@@ -418,6 +422,8 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'ShapeInfo.strokeAlignment: ts-narrower-literal ["ctr","in"]': 'OOXML closed vocabulary',
     'ShapeInfo.strokeLineCap: ts-narrower-literal ["butt","round","square"]': 'OOXML closed vocabulary',
     'ShapeInfo.strokeLineJoin: ts-narrower-literal ["bevel","miter","round"]': 'OOXML closed vocabulary',
+    'ShapeText.horzOverflow: ts-narrower-literal ["clip","overflow"]': 'OOXML closed vocabulary',
+    'ShapeText.vertOverflow: ts-narrower-literal ["clip","ellipsis","overflow"]': 'OOXML closed vocabulary',
   },
   pptx: {
     ...COMMON,

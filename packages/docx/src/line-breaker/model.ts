@@ -445,6 +445,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  of a PAGE or NUMPAGES field its own, a w:sym character that of the text
    *  without w:rtl (WORD_RUN_DIRECTION_ISOLATE). */
   runIsolate?: 'own' | 'ltr';
+  /** LIBREOFFICE_PARAGRAPH_BIDI: where this text stands in the resolved levels
+   *  of its paragraph (SegmentLineBidiOptions.paragraphLevels). */
+  bidiSpan?: import('@silurus/ooxml-core/internal/bidi-line').ParagraphLevelSpan;
   /** ECMA-376 §17.3.2.26 eastAsia axis (`<w:rFonts w:eastAsia>`) DECLARED on the
    *  originating run, retained for a line-box design floor. The floor is read
    *  from the resolved font resource; the authored family name itself carries
@@ -846,6 +849,9 @@ export interface LayoutLine {
    * first: it still starts at the first-line indent because the body has
    * not begun on an earlier line. */
   listLabelFirstIndent?: true;
+  /** WORD_EQUATION_NO_FIRST_LINE_INDENT: the paragraph's first line, broken
+   * and placed without its first-line or hanging indent. */
+  withoutFirstIndent?: true;
   /** Width an end- or centre-aligned list label starts before the label
    * position on this line (px). */
   listLabelShiftPx?: number;
