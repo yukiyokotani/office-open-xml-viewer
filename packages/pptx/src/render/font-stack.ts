@@ -285,7 +285,7 @@ const PRINTABLE_ASCII_RE = /^[ -~]+$/u;
  *  asked one stay with their render, as does a generic's box. */
 const lineFacesByRealm = new WeakMap<object, RenderLineFaces>();
 
-export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), farEast: new Map(), farEastControls: new Map(), authored: new Map(), size: 0 });
+export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), farEast: new Map(), farEastControls: new Map(), roles: new Map(), size: 0 });
 
 function renderLineFaces(rc: RenderContext): RenderLineFaces {
   return rc.lineFaces ??= createLineFaces();
@@ -397,27 +397,31 @@ function drawsFarEast(ctx: CanvasFontBoxProbeContext, owner: OwningFamily, faces
   return draws;
 }
 
-/** Whether `owner` is the face of the authored `family`: the family itself or
- *  the private one a source serves it under. Asked for every cluster of a body
- *  of natural lines, so kept with the render, whose sources do not change. */
-function ownsAuthored(owner: string, family: string, rc: RenderContext): boolean {
-  const { authored } = renderLineFaces(rc);
-  const name = normalizeFontFamily(family, rc);
-  const pair = `${name}\0${owner}`;
-  let owns = authored.get(pair);
-  if (owns === undefined) {
-    const key = fontFamilyKey(name);
-    owns = fontFamilyKey(owner) === key || owner === rc.fontSources?.families.get(key);
-    authored.set(pair, owns);
+/** What `owner` is to the authored `family`: the face itself, or the private
+ *  one a source serves it under; the face a font source declares as the
+ *  substitute of the absent family for every script; or neither. Asked for
+ *  every cluster of a body of natural lines, so kept with the render, whose
+ *  sources do not change. */
+function faceRole(owner: string, family: string, rc: RenderContext): 'authored' | 'substitute' | 'other' {
+  const { roles } = renderLineFaces(rc);
+  let byOwner = roles.get(family);
+  if (!byOwner) roles.set(family, byOwner = new Map());
+  let role = byOwner.get(owner);
+  if (!role) {
+    const owns = (name: string): boolean => {
+      const key = fontFamilyKey(normalizeFontFamily(name, rc));
+      return fontFamilyKey(owner) === key || owner === rc.fontSources?.families.get(key);
+    };
+    if (owns(family)) {
+      role = 'authored';
+    } else {
+      const substitute = rc.fontSources?.substitutions
+        .get(fontFamilyKey(authoredFamilyOf(normalizeFontFamily(family, rc), rc)));
+      role = substitute && !substitute.script && owns(substitute.family) ? 'substitute' : 'other';
+    }
+    byOwner.set(owner, role);
   }
-  return owns;
-}
-
-/** Whether `owner` is a face a font source declares as the substitute of the
- *  absent `family` for every script. */
-function ownsSubstitute(owner: string, family: string, rc: RenderContext): boolean {
-  const substitute = rc.fontSources?.substitutions.get(fontFamilyKey(authoredFamilyOf(normalizeFontFamily(family, rc), rc)));
-  return substitute !== undefined && !substitute.script && ownsAuthored(owner, substitute.family, rc);
+  return role;
 }
 
 /** A one-family Canvas font re-sized to the face-metrics probe size. */
@@ -476,11 +480,10 @@ export function lineMetricFor(
     // A served or embedded alias identifies the same face. A generic or
     // substitute owns its measured box but has no claim to this charset.
     const natural = rc.naturalLines === true;
-    const authored = (farEast || natural) && !owner.generic && ownsAuthored(owner.family, family, rc);
-    const ownerFarEast = farEast && authored && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner, kept)));
+    const role = (farEast || natural) && !owner.generic ? faceRole(owner.family, family, rc) : 'other';
+    const ownerFarEast = farEast && role === 'authored' && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner, kept)));
     const metrics = powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
-    const known = !natural || authored || !owner.generic && ownsSubstitute(owner.family, family, rc);
-    return known ? metrics : metrics?.unknown;
+    return natural && role === 'other' ? metrics?.unknown : metrics;
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
   const normalized = normalizeFontFamily(family, rc);

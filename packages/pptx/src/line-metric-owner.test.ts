@@ -3,6 +3,7 @@ import type { TextRunData } from '@silurus/ooxml-core';
 import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/internal/font-sources';
 import { layoutParagraph, prepareSlideMath, renderTextBody, type RenderContext } from './renderer.js';
 import type { Paragraph, TextBody } from './types.js';
+import { powerPointCompatOffNaturalLine } from './powerpoint-line-metrics.js';
 
 // The line metric of a run is the box of the face that paints its text in the
 // stack the renderer builds, proven with the route sentinels; the Far East
@@ -277,6 +278,40 @@ describe('PowerPoint line metric of the painting face', () => {
       expect(height(measured)).not.toBe(1.2);
       expect(box.ascent / 1.2).toBeCloseTo(measured.ascent / height(measured), 6);
     }
+  });
+
+  it('keeps a line of natural height that mixes faces within the higher of its known and its assumed box', () => {
+    const face = (ascent: number, descent: number, standIn?: true) =>
+      ({ share: ascent / (ascent + descent), glyph: { ascent, descent }, excel: { ascent, descent }, standIn });
+    const line = (...runs: [number, ReturnType<typeof face>][]) => {
+      const box = powerPointCompatOffNaturalLine(runs.map(([sizePx, metrics]) => ({ sizePx, face: metrics })));
+      return [box.ascent, box.ascent + box.descent].map((value) => +value.toFixed(6));
+    };
+    const [high, low] = [face(1.0, 0.2, true), face(0.8, 0.4, true)];
+    // Two absent faces share one line of 1.2 × size, split where both reach.
+    expect(line([10, high], [10, low])).toEqual([+(12 * 10 / 14).toFixed(6), 12]);
+    expect(line([10, high], [20, low])[1]).toBe(24);
+    // A known face beside one: the higher of the two.
+    expect(line([10, face(0.8, 0.3)], [10, high])[1]).toBe(12);
+    expect(line([10, face(0.7, 0.6)], [10, high])[1]).toBe(13);
+    expect(line([10, face(1.1, 0.5)], [10, high])).toEqual([11, 16]);
+    // Known faces alone keep their union.
+    expect(line([10, face(1.0, 0.2)], [10, face(0.8, 0.4)])).toEqual([10, 14]);
+  });
+
+  it('spaces the lines of a present face with a symbol of a fallback face by 1.2 × size', () => {
+    const ctx = realm('Latin Face', '__served', true, [0.7, 0.3]);
+    const tops: number[] = [];
+    ctx.fillText = (_piece: string, _x: number, y: number) => { if (y !== tops[tops.length - 1]) tops.push(y); };
+    const body = {
+      verticalAnchor: 't', paragraphs: Array.from({ length: 3 }, () => paragraph('Step \u25a0 gyp', 'Latin Face')),
+      defaultFontSize: 24, defaultBold: null, defaultItalic: null, compatLnSpc: false,
+      lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none',
+    } as unknown as TextBody;
+    renderTextBody(ctx, body, 0, 0, 4000, 400, 1 / 12700, null, 0, false, false, '#000000', undefined, renderContext());
+    expect(tops).toHaveLength(3);
+    expect(tops[1]! - tops[0]!).toBeCloseTo(1.2 * 24, 5);
+    expect(tops[2]! - tops[1]!).toBeCloseTo(1.2 * 24, 5);
   });
 
   it('asks an installed face for East Asian letters once in the process, with one measurement', () => {
