@@ -968,6 +968,8 @@ pub fn page_fill(
 }
 
 /// The colour behind text on the area of a cascade, for its automatic colour.
+/// None also for a picture, where the caller falls back to the slide:
+/// LibreOffice takes the mean of the picture, whose pixels are not read here.
 pub fn text_ground(props: &Props<'_>, sheet: &Sheet<'_>) -> Option<String> {
     if props.get(NS_LOEXT, "fill-use-slide-background") == Some("true") {
         return None;

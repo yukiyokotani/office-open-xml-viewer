@@ -634,6 +634,8 @@ fn build_cell<'a>(
     base: &'a str,
     frame_styles: &ObjectStyles<'a>,
     // The slide's colour, behind the text of a cell without a fill.
+    // LibreOffice 26.8 contrasts the automatic text of cells too; 24.2 and
+    // 26.2 export it black on every fill.
     slide_color: Option<&str>,
     slide_index: usize,
     slide_count: usize,
