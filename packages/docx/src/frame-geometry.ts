@@ -264,17 +264,17 @@ export function computeFrameBox(
   const vSpacePt = fp.vSpace;
 
   // Horizontal placement.
-  //   dropCap="drop"   → inside the column/text margin (frame at band left).
-  //   dropCap="margin" → outside the text margin of the anchor paragraph
-  //                      whatever hAnchor is, hSpace before the text
-  //                      (WORD_MARGIN_DROP_CAP_PLACE).
+  //   drop cap         → the anchor decides, not the value of dropCap
+  //                      (WORD_DROP_CAP_ANCHOR): hAnchor="page" ends the frame
+  //                      hSpace before the text margin of the page, but not
+  //                      past the page edge; others start it at the band left.
   //   generic frame    → xAlign (left/center/right/inside/outside) supersedes x;
   //                      else absolute x offset from the hAnchor's left edge.
   let frameX: number;
-  if (fp.dropCap === 'drop') {
-    frameX = hx.left;
-  } else if (fp.dropCap === 'margin') {
-    frameX = state.contentX - frameW - hSpacePt;
+  if (isDropCap) {
+    frameX = fp.hAnchor === 'page'
+      ? Math.max(0, state.marginLeft - frameW - hSpacePt)
+      : hx.left;
   } else if (fp.xAlign) {
     frameX = resolveAlignedPosH(fp.xAlign, hx.left, hx.right, frameW);
   } else {
