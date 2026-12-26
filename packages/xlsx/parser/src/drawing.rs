@@ -1017,6 +1017,7 @@ fn shape_text_run(
     level: Option<roxmltree::Node>,
     text: &str,
     theme_colors: &[String],
+    theme_fonts: ThemeLatinFonts<'_>,
 ) -> ShapeTextRun {
     let attr = |name: &str| {
         [r_pr, level]
@@ -1035,7 +1036,19 @@ fn shape_text_run(
                 .rfind(|n| n.is_element() && n.tag_name().name() == name)
         })
     };
-    let face = |name: &str| child(name).and_then(|n| n.attribute("typeface").map(String::from));
+    // `+mj-lt` and `+mn-lt` name the theme faces. An empty face, or one of the
+    // theme's East Asian and complex-script faces, which are not in the model,
+    // counts as unstated.
+    let face = |name: &str| {
+        let face = child(name)?.attribute("typeface")?;
+        match face {
+            "+mj-lt" => theme_fonts.0,
+            "+mn-lt" => theme_fonts.1,
+            "" | "+mj-ea" | "+mn-ea" | "+mj-cs" | "+mn-cs" => None,
+            _ => Some(face),
+        }
+        .map(String::from)
+    };
     ShapeTextRun::Text {
         text: text.to_owned(),
         bold: attr("b") == Some("1"),
@@ -1227,6 +1240,7 @@ pub(crate) fn parse_tx_body(
                                     def_r_pr,
                                     text,
                                     theme_colors,
+                                    theme_fonts,
                                 ));
                             }
                         }
@@ -1257,7 +1271,13 @@ pub(crate) fn parse_tx_body(
                     let mark = c
                         .children()
                         .find(|n| n.is_element() && n.tag_name().name() == "endParaRPr");
-                    runs.push(shape_text_run(mark, def_r_pr, "", theme_colors));
+                    runs.push(shape_text_run(
+                        mark,
+                        def_r_pr,
+                        "",
+                        theme_colors,
+                        theme_fonts,
+                    ));
                 }
                 paragraphs.push(ShapeParagraph {
                     // Without `algn` a right-to-left paragraph stands at
@@ -3806,6 +3826,13 @@ mod style_lnref_tests {
         assert_eq!(face_of("", "").as_deref(), Some("Calibri"));
         let own = r#"<a:latin typeface="Arial"/>"#;
         assert_eq!(face_of(&style("minor"), own).as_deref(), Some("Arial"));
+        // The theme aliases name a face too, whatever the style says.
+        let alias = r#"<a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/>"#;
+        assert_eq!(face_of(&style("major"), alias).as_deref(), Some("Calibri"));
+        let alias = r#"<a:latin typeface="+mj-lt"/>"#;
+        assert_eq!(face_of(&style("minor"), alias).as_deref(), Some("Cambria"));
+        let empty = r#"<a:latin typeface=""/>"#;
+        assert_eq!(face_of(&style("major"), empty).as_deref(), Some("Cambria"));
     }
 
     /// ECMA-376 §20.5.2.24: a true `oneCellAnchor` records its anchor-level
