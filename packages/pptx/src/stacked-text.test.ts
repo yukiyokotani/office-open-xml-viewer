@@ -512,3 +512,15 @@ it.each(['horz', 'wordArtVert', 'wordArtVertRtl'])('replaces a complete inline e
     { themeMajorFont: null, themeMinorFont: null, dpr: 1, math });
   expect(calls.map(c => c.text)).toEqual(['authored preview']);
 });
+
+it('draws equal equations of a slide once', async () => {
+  const equation = (text: string) => ({ type: 'math', display: false, fontSize: 18,
+    nodes: [{ kind: 'run', text, style: 'italic' }] });
+  const mathMLToSvg = vi.fn(async () => ({ svg: '<svg/>', widthEm: 1, ascentEm: 1, descentEm: 0 }));
+  vi.mocked(rasterizeMathSvg).mockClear();
+  await prepareSlideMath({ elements: [{ type: 'shape', textBody: { paragraphs: [
+    { runs: [equation('x'), equation('y'), equation('x')] }] } }]  } as never,
+  { loadMathJax: async () => {}, mathMLToSvg });
+  expect(mathMLToSvg).toHaveBeenCalledTimes(2);
+  expect(rasterizeMathSvg).toHaveBeenCalledTimes(2);
+});

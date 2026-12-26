@@ -440,6 +440,22 @@ fn text_box(
     })
 }
 
+/// The place of an axis title and its turn as `a:bodyPr@rot`. Text.trot (MS-XLS
+/// 2.4.324) counts the degrees counterclockwise up to 90, and from 91 those above
+/// 90 clockwise. 255 is stacked text.
+fn axis_title_place(raw: &RawChart, key: (usize, u16)) -> (Option<ChartManualLayout>, Option<i32>) {
+    let Some((layout, turn)) = raw.axis_title_places.get(&key) else {
+        return (None, None);
+    };
+    let degrees = match i32::from(*turn) {
+        turn @ 0..=90 => Some(-turn),
+        turn @ 91..=180 => Some(turn - 90),
+        _ => None,
+    };
+    let layout = layout.as_ref().map(manual_layout);
+    (layout, degrees.map(|degrees| degrees * 60_000))
+}
+
 /// The frame around a title. An automatic paint has none.
 fn frame_style(frame: Option<&Format>, palette: &Palette<'_>) -> Option<ChartExElementStyle> {
     let paint = paint(frame?, palette);
@@ -478,6 +494,44 @@ fn paint(format: &Format, palette: &Palette<'_>) -> Paint {
     }
 }
 
+/// The width of an automatic line, or of one whose shape XML states no width, by
+/// the weight that LineFormat records (2.4.156). Excel's PDFs show 0.75 pt for
+/// "hairline" and 1 pt for "narrow"; no file shows the other weights.
+fn recorded_width(format: &Format) -> Option<u32> {
+    match format.line?[6..8] {
+        [0xff, 0xff] => Some(9525),
+        [0, 0] => Some(12700),
+        _ => None,
+    }
+}
+
+/// The line of an axis. In Excel's PDFs an automatic one (an empty
+/// ShapePropsStream) is the text color at 75 %, the automatic axis line of
+/// Office 2007 in DrawingML, and an automatic LineFormat alone is black.
+fn axis_line(axis: &Axis, palette: &Palette<'_>) -> Paint {
+    let mut line = paint(&axis.format, palette);
+    if line.line_hidden || axis.format.line.is_none() {
+        return line;
+    }
+    let styled = axis.format.shape_xml.contains_key(&0);
+    if line.line.is_none() {
+        line.line = if styled {
+            const AUTOMATIC: &str = concat!(
+                r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ln>"#,
+                r#"<a:solidFill><a:schemeClr val="tx1"><a:tint val="75000"/></a:schemeClr>"#,
+                "</a:solidFill></a:ln></a:spPr>",
+            );
+            xml_paint(AUTOMATIC, palette).and_then(|paint| paint.line)
+        } else {
+            Some("000000".into())
+        };
+    }
+    if styled {
+        line.line_width_emu = line.line_width_emu.or_else(|| recorded_width(&axis.format));
+    }
+    line
+}
+
 /// The major (0) or minor (1) gridlines of an axis, as in DrawingML: an axis
 /// without them has none, and automatic ones carry no paint.
 fn gridlines(axis: &Axis, minor: usize, palette: &Palette<'_>) -> Option<Paint> {
@@ -488,6 +542,7 @@ fn gridlines(axis: &Axis, minor: usize, palette: &Palette<'_>) -> Option<Paint> 
         // colour Excel resolved for it.
         let record = biff_paint(&Format::of_line(axis.gridlines[minor]?, None), palette);
         paint.line = record.line;
+        paint.line_width_emu = recorded_width(&Format::of_line(axis.gridlines[minor]?, None));
     }
     (!paint.line_hidden).then_some(paint)
 }
@@ -535,9 +590,8 @@ fn axis_gridlines(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>)
 
 /// The paint of high-low lines, up bars and down bars. Unlike other elements,
 /// automatic ones (an empty or missing shape XML) are drawn as their BIFF records
-/// say: Excel's PDFs show the color of GelFrame, and lines of 0.75 pt for the
-/// weight "hairline" and of 1 pt for "narrow". No file shows the other weights.
-/// A line that the shape XML does not state is an automatic one, too.
+/// say: Excel's PDFs show the color of GelFrame, and the `recorded_width`. A line
+/// that the shape XML does not state is an automatic one, too.
 fn decoration_paint(format: &Format, palette: &Palette<'_>) -> Paint {
     let mut paint = biff_paint(format, palette);
     if paint.fill.is_some() {
@@ -545,11 +599,7 @@ fn decoration_paint(format: &Format, palette: &Palette<'_>) -> Paint {
         paint.fill = gel.and_then(solid_gel_fill).or(paint.fill);
     }
     if paint.line.is_some() {
-        paint.line_width_emu = match format.line {
-            Some([_, _, _, _, _, _, 0xff, 0xff, ..]) => Some(9525),
-            Some([_, _, _, _, _, _, 0, 0, ..]) => Some(12700),
-            _ => None,
-        };
+        paint.line_width_emu = recorded_width(format);
     }
     let xml = format.shape_xml.get(&0);
     let xml = xml.filter(|xml| !xml.trim().is_empty());
@@ -749,7 +799,7 @@ fn secondary_axis(
     let crossed = axes.find(|a| {
         a.axis_group == 1 && a.kind == 1 - axis.kind && !(a.kind == 1 && axis_deleted(a))
     });
-    let line = paint(&axis.format, palette);
+    let line = axis_line(axis, palette);
     let font = axis.font.and_then(|index| palette.font(raw, index));
     let [major, minor] = [0, 1].map(|index| gridlines(axis, index, palette));
     let mut model = SecondaryValueAxis {
@@ -806,6 +856,7 @@ fn secondary_axis(
         model.title_font_face = Some(font.name);
     }
     model.title_style = frame_style(raw.axis_title_frames.get(&(1, link)), palette);
+    (model.title_manual_layout, model.title_rotation) = axis_title_place(raw, (1, link));
     model
 }
 
@@ -1561,6 +1612,12 @@ pub(crate) fn project_bounded(
                     model_series.inverted_fill =
                         Some(ooxml_common::chart::ChartStyleFill::Solid { color: hex(color) });
                 }
+                // Excel's PDF outlines the inverted columns of a series with an
+                // automatic line in black.
+                if model_series.line_color.is_none() && model_series.line_hidden.is_none() {
+                    model_series.inverted_line_color = Some("000000".into());
+                    model_series.inverted_line_width_emu = Some(9525);
+                }
             }
             model_series.explosion = format.explosion.map(u32::from);
             if format.smooth {
@@ -1681,6 +1738,11 @@ pub(crate) fn project_bounded(
         GroupKind::Pie { .. } | GroupKind::OfPie => Some(primary.varied_colors),
         _ => (raw.groups.len() == 1 && varied(0)).then_some(true),
     };
+    // MS-XLS 2.4.198 Pie: anStart and pcDonut. A 3-D pie turns with its view.
+    if let GroupKind::Pie { start_angle, hole } = primary.kind {
+        model.first_slice_angle = primary.three_d.is_none().then(|| start_angle.into());
+        model.hole_size = (hole > 0).then(|| hole.into());
+    }
     let [primary_formats, secondary_formats] = axis_formats.map(Option::unwrap_or_default);
     let [categories, values] = primary_formats;
     (model.cat_axis_format_code, model.cat_axis_number_format) = categories;
@@ -1765,6 +1827,13 @@ pub(crate) fn project_bounded(
             bubble_size_represents: None,
             show_negative_bubbles: None,
         }]);
+    }
+    if let Some((gap, overlap)) = raw.groups.iter().find_map(|group| match group.kind {
+        GroupKind::Bar { gap, overlap, .. } => Some((gap, overlap)),
+        _ => None,
+    }) {
+        model.bar_gap_width = Some(gap.into());
+        model.bar_overlap = Some(overlap.into());
     }
     if let Some(legend) = raw.groups.iter().find_map(|g| g.legend) {
         model.show_legend = true;
@@ -1874,6 +1943,25 @@ pub(crate) fn project_bounded(
     }
     if matches!(primary.kind, GroupKind::Radar { .. }) {
         radar_axis(&mut model, raw, palette);
+    } else {
+        for axis in raw.axes.iter().filter(|a| a.axis_group == 0) {
+            let line = axis_line(axis, palette);
+            match axis.kind {
+                0 => {
+                    model.cat_axis_line_hidden = line.line_hidden;
+                    model.cat_axis_line_color = line.line;
+                    model.cat_axis_line_width_emu = line.line_width_emu;
+                    model.cat_axis_line_dash = line.line_dash;
+                }
+                1 => {
+                    model.val_axis_line_hidden = line.line_hidden;
+                    model.val_axis_line_color = line.line;
+                    model.val_axis_line_width_emu = line.line_width_emu;
+                    model.val_axis_line_dash = line.line_dash;
+                }
+                _ => {}
+            }
+        }
     }
     // Font records carry twips; the shared model uses hundredths of a point.
     let hpt = |twips: u16| i32::from(twips) * 5;
@@ -1885,6 +1973,7 @@ pub(crate) fn project_bounded(
             let line_authored = axis_paint.line_hidden || axis_paint.line.is_some();
             // Excel keeps the title of a deleted axis.
             let title = raw.axis_titles.get(&(0, 7)).cloned();
+            let (title_manual_layout, title_rotation) = axis_title_place(raw, (0, 7));
             let deleted = axis_deleted(axis);
             let ticks = axis.ticks.filter(|_| !deleted);
             let absent = if deleted { "none" } else { "out" };
@@ -1912,6 +2001,8 @@ pub(crate) fn project_bounded(
                 title_font_color: title_font.as_ref().and_then(color),
                 title_font_face: title_font.map(|f| f.name),
                 title_style: frame_style(raw.axis_title_frames.get(&(0, 7)), palette),
+                title_manual_layout,
+                title_rotation,
                 line_color: axis_paint.line,
                 line_hidden: axis_paint.line_hidden,
                 line_width_emu: axis_paint.line_width_emu,
@@ -1959,6 +2050,14 @@ pub(crate) fn project_bounded(
             model.cat_axis_font_face = face;
         }
     }
+    (
+        model.val_axis_title_manual_layout,
+        model.val_axis_title_rotation,
+    ) = axis_title_place(raw, (0, 2));
+    (
+        model.cat_axis_title_manual_layout,
+        model.cat_axis_title_rotation,
+    ) = axis_title_place(raw, (0, 3));
     model.val_axis_title = raw.axis_titles.get(&(0, 2)).cloned();
     model.cat_axis_title = raw.axis_titles.get(&(0, 3)).cloned();
     let title_font = |link: u16| {

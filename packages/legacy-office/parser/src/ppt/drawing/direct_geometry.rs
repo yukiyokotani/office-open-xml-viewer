@@ -18,19 +18,28 @@ pub(super) struct ModelGeometry {
     pub authored: Vec<(bool, bool)>,
 }
 
+impl ModelGeometry {
+    /// An outline that shows nothing: the shape keeps its place and text.
+    pub(super) fn invisible() -> Self {
+        Self {
+            paths: Vec::new(),
+            fill: false,
+            stroke: false,
+            paint: None,
+            authored: Vec::new(),
+        }
+    }
+}
+
 pub(super) fn project(
     decoded: &Decoded,
+    // The shape's own size in EMU, which paths in EMU are measured by.
+    extent: (i64, i64),
     model_budget: &mut usize,
 ) -> Result<ModelGeometry, String> {
     let mut paths = decoded.paths();
     let Some(first) = paths.next() else {
-        return Ok(ModelGeometry {
-            paths: Vec::new(),
-            fill: true,
-            stroke: true,
-            paint: None,
-            authored: Vec::new(),
-        });
+        return Ok(ModelGeometry::invisible());
     };
     let flags = (first.fill(), first.stroke());
     let mut mixed = false;
@@ -70,8 +79,11 @@ pub(super) fn project(
             .paths()
             .map(|path| (path.authored_fill(), path.stroke())),
     );
-    let width = decoded.width() as f64;
-    let height = decoded.height() as f64;
+    let (width, height) = if decoded.emu() {
+        (extent.0.max(1) as f64, extent.1.max(1) as f64)
+    } else {
+        (decoded.width() as f64, decoded.height() as f64)
+    };
     let mut result = Vec::new();
     result
         .try_reserve_exact(decoded.paths().len())
@@ -185,7 +197,7 @@ mod tests {
         let required = 6 * std::mem::size_of::<PathCmd>()
             + 2 * (std::mem::size_of::<Vec<PathCmd>>() + std::mem::size_of::<(bool, bool)>());
         let mut model_budget = required;
-        let model = project(&decoded, &mut model_budget).unwrap();
+        let model = project(&decoded, (1, 1), &mut model_budget).unwrap();
         assert_eq!(model_budget, 0);
         assert!(model.fill && model.stroke);
         assert_eq!(model.paths.len(), 2);
@@ -212,7 +224,7 @@ mod tests {
         assert!(matches!(model.paths[1][2], PathCmd::Close));
 
         let mut exhausted = required - 1;
-        assert!(project(&decoded, &mut exhausted).is_err());
+        assert!(project(&decoded, (1, 1), &mut exhausted).is_err());
         assert_eq!(exhausted, required - 1);
     }
 
@@ -226,7 +238,7 @@ mod tests {
         let decoded = geometry.decode(&mut 100).unwrap().unwrap();
         // Path 1 ends with msopathEscape noFill (0xaa00); path 2 is closed
         // and painted normally.
-        let model = project(&decoded, &mut 1000).unwrap();
+        let model = project(&decoded, (1, 1), &mut 1000).unwrap();
         assert!(model.fill && model.stroke);
         assert_eq!(
             model.paint,

@@ -371,7 +371,8 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
   private failPartRead(error: unknown): never {
     const normalized = parseResourceLimitError(error) ?? error;
     if (normalized instanceof OoxmlResourceLimitError) this.failOperation(normalized);
-    throw normalized;
+    // The parser throws a missing entry as a plain string.
+    throw normalized instanceof Error ? normalized : new Error(String(normalized));
   }
 
   private failOperation(error: unknown): never {
