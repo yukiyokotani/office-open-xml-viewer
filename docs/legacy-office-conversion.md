@@ -84,7 +84,7 @@ custom asset pipeline pass absolute `moduleUrl` and `wasmUrl` values:
 import { createLegacyPpt } from '@silurus/ooxml-legacy-office/ppt';
 
 const legacyPpt = createLegacyPpt({
-  moduleUrl: new URL('/assets/legacy-ppt-source-module.js', location.href).href,
+  moduleUrl: new URL('/assets/legacy-ppt-source-module.mjs', location.href).href,
   wasmUrl: new URL('/assets/legacy_ppt_direct_bg.wasm', location.href).href,
 });
 const viewer = new PptxViewer(canvas, { legacyPpt });
