@@ -37,7 +37,8 @@
 //!   back on itself): the binary projection;
 //! - an alternative that agrees on every applicable compared attribute: the
 //!   alternative, with the binary's transform, identifier and characters;
-//!   a binary freeform keeps its outline, and a placeholder inherits locally
+//!   a binary freeform keeps its outline and takes the text rectangle of an
+//!   XML preset, and a placeholder inherits locally
 //!   omitted shape properties from the binary projection;
 //! - an alternative whose only disagreements are restatements (`Verdict::
 //!   Restated`: gradient stops, an XML gradient rotation flag `1` over a
@@ -1374,7 +1375,15 @@ fn verify(
             *mime_type = binary_mime.clone();
         }
     }
-    if binary_freeform_preset || local.is_some_and(|p| !p.geometry) {
+    if binary_freeform_preset && shape.text_body.is_some() && !local.is_some_and(|p| !p.geometry) {
+        // The outline is the binary's and the text rectangle the preset's:
+        // PowerPoint 16 sets the text of a two-corner round rectangle inside
+        // its corners, and at the shape's box once the alternative is gone
+        // (its PDFs of one deck with and without the alternatives). The
+        // binary path states the whole box (pInscribe).
+        shape.cust_geom = element.cust_geom.clone();
+        shape.cust_geom_paint = element.cust_geom_paint.clone();
+    } else if binary_freeform_preset || local.is_some_and(|p| !p.geometry) {
         shape.geometry = element.geometry.clone();
         shape.cust_geom = element.cust_geom.clone();
         shape.cust_geom_paint = element.cust_geom_paint.clone();
@@ -5033,6 +5042,42 @@ mod tests {
             assert_eq!(adopted.geometry, "custGeom");
             assert!(adopted.cust_geom.is_some());
             assert!(matches!(adopted.fill, Some(Fill::Solid { color }) if color == "FF0000"));
+            // With text, the preset stays named for its text rectangle.
+            let xml = SHAPE_XML
+                .replace(
+                    r#"prst="rect"><a:avLst/>"#,
+                    r#"prst="round2SameRect"><a:avLst><a:gd name="adj1" fmla="val 5564"/><a:gd name="adj2" fmla="val 0"/></a:avLst>"#,
+                )
+                .replace(
+                    "</p:sp>",
+                    "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr/><a:t>_____</a:t></a:r></a:p></p:txBody></p:sp>",
+                );
+            element.text_body = body(&[&[run("HELLO")]]);
+            let leaf = pptx_model::Transform {
+                cx: element.width,
+                cy: element.height,
+                ..Default::default()
+            };
+            let mut binary = binary(&element, &leaf);
+            binary.text = Some("HELLO");
+            let (mut work, mut text, mut model) = AMPLE;
+            let adopted = verify(
+                &binary,
+                &blob(&xml),
+                &theme(),
+                &mut super::media::SpanStore::new(Vec::new()),
+                &mut work,
+                &mut text,
+                &mut model,
+            )
+            .unwrap()
+            .expect("alternative with text");
+            assert_eq!(adopted.geometry, "round2SameRect");
+            assert_eq!((adopted.adj, adopted.adj2), (Some(5564.0), Some(0.0)));
+            assert_eq!(
+                serde_json::to_value(&adopted.cust_geom).unwrap(),
+                serde_json::to_value(&element.cust_geom).unwrap()
+            );
         }
 
         fn inflation_package(sizes: &[usize]) -> Vec<u8> {

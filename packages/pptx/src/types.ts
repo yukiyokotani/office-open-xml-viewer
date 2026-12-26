@@ -369,7 +369,8 @@ export interface ShapeElement {
   textBody: TextBody | null;
   /** Default text color from p:style > fontRef (hex). Used when run/para has no explicit color. */
   defaultTextColor: string | null;
-  /** Custom geometry sub-paths (set only when geometry === "custGeom").
+  /** Custom geometry sub-paths. They are the outline also when `geometry`
+   *  names a preset, which then only places the text.
    *  Outer array: one entry per <a:path>; inner: path commands with coords in [0,1]. */
   custGeom: PathCmd[][] | null;
   /**
