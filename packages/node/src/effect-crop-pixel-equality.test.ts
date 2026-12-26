@@ -406,6 +406,45 @@ describe.skipIf(!skia)('A4 effect crop — byte-exact vs full-canvas oracle (rea
     expect(coverage(1.9)).toBeGreaterThan(0.98);
   });
 
+  const rectPaint = (box: EffectBBox): PaintShape => c => {
+    c.setTransform(new DOMMatrix() as never);
+    c.fillStyle = '#000000';
+    c.fillRect(box.x, box.y, box.w, box.h);
+  };
+  const darkness = (data: Uint8ClampedArray, x: number, y: number) => 255 - data[(y * DEVICE_W + x) * 4];
+
+  it.each([1.3, 5, 20, 40])('softEdge of %d px: a shape past every edge of the canvas fills it', (radius) => {
+    const live = freshLive();
+    const bbox = { x: -100.4, y: -100.3, w: DEVICE_W + 200.7, h: DEVICE_H + 200.6 };
+    applySoftEdge(live.ctx as never, rectPaint(bbox), bbox, { radius: radius * 9525 }, SCALE, DEVICE_W, DEVICE_H);
+    const data = pixels(live.ctx);
+    let faded = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] !== 0) faded++;
+    expect(faded).toBe(0);
+  });
+
+  it('glow: reaches in from the canvas edge and past it as it does inside', () => {
+    const probe = (box: EffectBBox, x: number, y: number) => {
+      const live = freshLive();
+      applyGlow(live.ctx as never, rectPaint(box), box, { color: '000000', alpha: 1, radius: 20 * 9525 }, SCALE, DEVICE_W, DEVICE_H);
+      return darkness(pixels(live.ctx), x, y);
+    };
+    // 10 px beside a shape inside, one just outside, and one running over the top.
+    const inside = probe({ x: 60, y: 60, w: 50, h: 120 }, 119, 120);
+    expect(inside).toBeGreaterThan(100);
+    expect(Math.abs(probe({ x: -55, y: 60, w: 50, h: 120 }, 4, 120) - inside)).toBeLessThan(8);
+    expect(Math.abs(probe({ x: 60, y: -60, w: 50, h: 180 }, 119, 0) - inside)).toBeLessThan(8);
+  });
+
+  it.each([[1, 100], [2, 120]])('glow: a line of %i px keeps its halo of %i px', (width, radius) => {
+    const live = freshLive();
+    const line = { x: 20.5, y: 120.5, w: 280, h: width };
+    applyGlow(live.ctx as never, rectPaint(line), line, { color: '000000', alpha: 1, radius: radius * 9525 }, SCALE, DEVICE_W, DEVICE_H);
+    const data = pixels(live.ctx);
+    expect(darkness(data, 160, Math.round(120 - radius * 0.3))).toBeGreaterThan(220);
+    expect(darkness(data, 160, Math.round(120 - radius * 0.8))).toBeLessThan(40);
+  });
+
   // TRIPWIRES, not crop proofs: applyReflection stays FULL-CANVAS by design (its
   // mirror blit resamples the aux under a fractional transform — see the file
   // header and the note in effects.ts). Real helper vs verbatim oracle is code-

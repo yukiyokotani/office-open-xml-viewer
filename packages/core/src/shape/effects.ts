@@ -175,23 +175,30 @@ interface EffectCrop {
  * Crop rectangle = the shape's device bbox grown by `margin` px on every side,
  * clamped to `[0, deviceW] × [0, deviceH]`. `margin` must cover the effect's
  * spatial reach (blur kernel extent + any offset), so no painted/blurred pixel
- * the full-canvas version would have produced falls outside the crop.
+ * the full-canvas version would have produced falls outside the crop. `beyond`
+ * widens the canvas for effects whose source may lie outside it.
  */
 function computeCrop(
   bbox: EffectBBox,
   margin: number,
   deviceW: number,
   deviceH: number,
+  beyond = 0,
 ): EffectCrop {
-  const x0 = Math.max(0, Math.floor(bbox.x - margin));
-  const y0 = Math.max(0, Math.floor(bbox.y - margin));
-  const x1 = Math.min(deviceW, Math.ceil(bbox.x + bbox.w + margin));
-  const y1 = Math.min(deviceH, Math.ceil(bbox.y + bbox.h + margin));
+  const x0 = Math.max(0 - beyond, Math.floor(bbox.x - margin));
+  const y0 = Math.max(0 - beyond, Math.floor(bbox.y - margin));
+  const x1 = Math.min(deviceW + beyond, Math.ceil(bbox.x + bbox.w + margin));
+  const y1 = Math.min(deviceH + beyond, Math.ceil(bbox.y + bbox.h + margin));
   return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
 }
 
-function softEdgeMargin(softEdge: SoftEdge, scale: number): number {
-  return Math.ceil(emuToPx(softEdge.radius, scale)) + 2;
+/** Where the outline counts for a soft edge: the shape with room around it, and as
+ * far outside the canvas as an edge there still feathers what is inside. */
+function softEdgeSource(
+  bbox: EffectBBox, softEdge: SoftEdge, scale: number, deviceW: number, deviceH: number,
+): EffectCrop {
+  const reach = Math.ceil(emuToPx(softEdge.radius, scale) * 2) + 2;
+  return computeCrop(bbox, reach, deviceW, deviceH, reach);
 }
 
 function innerShadowMargin(shadow: Shadow, scale: number): number {
@@ -219,11 +226,20 @@ export function rasterEffectCoverageBounds(
   deviceW: number,
   deviceH: number,
 ): EffectBBox {
-  const margin = Math.max(
-    effects.softEdge ? softEdgeMargin(effects.softEdge, scale) : 0,
-    effects.innerShadow ? innerShadowMargin(effects.innerShadow, scale) : 0,
+  const inner = computeCrop(
+    bbox, effects.innerShadow ? innerShadowMargin(effects.innerShadow, scale) : 0, deviceW, deviceH,
   );
-  return computeCrop(bbox, margin, deviceW, deviceH);
+  if (!effects.softEdge) return inner;
+  const soft = softEdgeSource(bbox, effects.softEdge, scale, deviceW, deviceH);
+  const x = Math.min(inner.x, soft.x), y = Math.min(inner.y, soft.y);
+  const source = {
+    x, y,
+    w: Math.max(inner.x + inner.w, soft.x + soft.w) - x,
+    h: Math.max(inner.y + inner.h, soft.y + soft.h) - y,
+  };
+  // At the size limit keep the canvas itself and lose only what lies outside it.
+  return clampCanvasSize(source.w, source.h).clamped
+    ? computeCrop(source, 0, deviceW, deviceH) : source;
 }
 
 /** The subset of a 2D affine matrix `setTransform(m)` reads (DOMMatrix-shaped). */
@@ -244,13 +260,15 @@ interface Matrix2D {
  * Doing the arithmetic by hand avoids depending on a global `DOMMatrix`, which is
  * absent in some runtimes (plain Node) where core effect code can run.
  *
+ * `shrink` divides the result for a coarser surface.
+ *
  * The paint callbacks only ever set the transform via the single-matrix
  * `setTransform(m)` form (they never call `getTransform`, `transform`,
  * `resetTransform`, or the 6-number `setTransform` overload), so this one trap is
  * sufficient; a passthrough covers fills, paths, blurs and save/restore.
  */
-function offsetPaintCtx(real: AuxContext, crop: EffectCrop): AuxContext {
-  if (crop.x === 0 && crop.y === 0) return real; // no shift needed
+function offsetPaintCtx(real: AuxContext, crop: EffectCrop, shrink = 1): AuxContext {
+  if (crop.x === 0 && crop.y === 0 && shrink === 1) return real; // no shift needed
   const cx = crop.x;
   const cy = crop.y;
   return new Proxy(real as unknown as Record<string | symbol, unknown>, {
@@ -258,7 +276,7 @@ function offsetPaintCtx(real: AuxContext, crop: EffectCrop): AuxContext {
       if (prop === 'setTransform') {
         return (m: Matrix2D) => {
           (target as unknown as AuxContext).setTransform(
-            m.a, m.b, m.c, m.d, m.e - cx, m.f - cy,
+            m.a / shrink, m.b / shrink, m.c / shrink, m.d / shrink, (m.e - cx) / shrink, (m.f - cy) / shrink,
           );
         };
       }
@@ -358,42 +376,80 @@ export function applyOuterShadow(
   return true;
 }
 
-interface GrownCoverage { canvas: AuxCanvas; ctx: AuxContext; w: number; h: number }
+/**
+ * Grow coverage by `reach` px, in place: the alpha of a pixel becomes 1 where its
+ * distance to the covered area is less, with a 1 px ramp. `outside` measures from
+ * the uncovered area instead. Partial alpha moves the edge within its pixel; it is
+ * read against the strongest one, so a translucent body has the same outline.
+ */
+function growAlpha(data: Uint8ClampedArray, w: number, h: number, reach: number, outside: boolean): void {
+  let peak = outside ? 255 : 1;
+  if (!outside) for (let i = 3; i < data.length; i += 4) peak = Math.max(peak, data[i]);
+  // Per pixel, the nearest covered one of its row: steps to it, and its coverage.
+  const steps = new Float32Array(w * h), cover = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (const [from, to, dir] of [[0, w, 1], [w - 1, -1, -1]]) {
+      let run = Infinity, held = 0;
+      for (let x = from; x !== to; x += dir) {
+        const i = y * w + x;
+        const own = outside ? 1 - data[i * 4 + 3] / peak : data[i * 4 + 3] / peak;
+        run++;
+        if (own > 0 && -own <= run - held) { run = 0; held = own; }
+        if (dir > 0 || run - held < steps[i] - cover[i]) { steps[i] = run; cover[i] = held; }
+      }
+    }
+  }
+  const window = Math.ceil(reach) + 1;
+  for (let y = 0; y < h; y++) {
+    const top = Math.max(0, y - window), bottom = Math.min(h - 1, y + window);
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      let near = steps[i] - cover[i];
+      if (near > -1) for (let row = top; row <= bottom; row++) {
+        const at = row * w + x;
+        if (steps[at] > window) continue;
+        near = Math.min(near, Math.sqrt(steps[at] * steps[at] + (row - y) * (row - y)) - cover[at]);
+      }
+      // `near` is short of the distance to the covered edge by half a pixel, which
+      // the ramp around `reach` adds again.
+      data[i * 4 + 3] = 255 * Math.min(1, Math.max(0, reach - near));
+    }
+  }
+}
+
+/** Paint a surface of growAlpha() into device space; it covers `area`. */
+type Halo = { ctx: AuxContext; draw: (target: AuxContext, originX: number, originY: number) => void };
 
 /**
- * Coverage of what `paint` draws on a `w`×`h` px surface, grown by `reach` px
- * on every side. Callers blur the result by a third of `reach` or more, so it is
- * built on a surface where `reach` is at most 6 px: that keeps the number of
- * passes fixed and the pixels few for a large radius. Each pass adds eight copies
- * on a circle no wider than what the earlier passes filled, turned against the
- * pass before it so that the sum of the octagons stays close to a disc.
+ * The coverage of what `paint` draws in `area`, grown by `reach` px and blurred.
+ * It is painted straight onto a surface where `reach` is at most 4 px: the blur
+ * hides the coarser grid, and the work follows the size of the shape against the
+ * radius and not its pixels.
  */
-function growCoverage(w: number, h: number, reach: number, paint: (c: AuxContext) => void): GrownCoverage | null {
-  const shrink = Math.max(1, reach / 6);
-  const surface = (): GrownCoverage | null => {
-    const canvas = createAuxCanvas(w / shrink, h / shrink);
-    const ctx = canvas ? get2d(canvas) : null;
-    return canvas && ctx && { canvas, ctx, w: canvas.width * shrink, h: canvas.height * shrink };
+function growCoverage(
+  paint: PaintShape, area: EffectCrop, reach: number, deviation: number, outside: boolean,
+): Halo | null {
+  const shrink = Math.max(1, reach / 4);
+  const w = Math.ceil(area.w / shrink), h = Math.ceil(area.h / shrink);
+  if (clampCanvasSize(w, h).clamped) return null;
+  const source = createAuxCanvas(w, h), result = createAuxCanvas(w, h);
+  const c = source?.getContext('2d', { willReadFrequently: true }) as AuxContext | null | undefined;
+  const ctx = result ? get2d(result) : null;
+  if (!source || !result || !c || !ctx) return null;
+  c.imageSmoothingQuality = 'high';
+  paint(offsetPaintCtx(c, area, shrink));
+  const image = c.getImageData(0, 0, w, h);
+  growAlpha(image.data, w, h, reach / shrink, outside);
+  c.putImageData(image, 0, 0);
+  ctx.filter = `blur(${deviation / shrink}px)`;
+  ctx.drawImage(source as CanvasImageSource, 0, 0);
+  ctx.filter = 'none';
+  return {
+    ctx,
+    draw: (target, originX, originY) => target.drawImage(
+      result as CanvasImageSource, area.x - originX, area.y - originY, w * shrink, h * shrink,
+    ),
   };
-  let from = surface(), to = surface();
-  if (!from || !to) return null;
-  from.ctx.save();
-  from.ctx.scale(1 / shrink, 1 / shrink);
-  paint(from.ctx);
-  from.ctx.restore();
-  let left = reach / shrink;
-  for (let pass = 1; left > 0; pass++) {
-    const step = Math.min(pass, left);
-    left -= step;
-    to.ctx.clearRect(0, 0, to.canvas.width, to.canvas.height);
-    to.ctx.drawImage(from.canvas as CanvasImageSource, 0, 0);
-    for (let i = 0; i < 8; i++) {
-      const angle = (i + pass / 2) * Math.PI / 4;
-      to.ctx.drawImage(from.canvas as CanvasImageSource, Math.cos(angle) * step, Math.sin(angle) * step);
-    }
-    [from, to] = [to, from];
-  }
-  return from;
 }
 
 /**
@@ -413,22 +469,18 @@ export function applyGlow(
   deviceW: number,
   deviceH: number,
 ): void {
-  const reach = emuToPx(glow.radius, scale) / 2;
-  if (!(reach > 0)) return;
-  const crop = computeCrop(bbox, Math.ceil(reach * 2) + 2, deviceW, deviceH);
-  const aux = createAuxCanvas(crop.w, crop.h);
-  const c = aux ? get2d(aux) : null;
-  if (!aux || !c) return;
-  paintShape(offsetPaintCtx(c, crop));
-  const halo = growCoverage(crop.w, crop.h, reach, target => target.drawImage(aux as CanvasImageSource, 0, 0));
+  const radius = emuToPx(glow.radius, scale);
+  if (!(radius > 0)) return;
+  // What lies up to `radius` outside the canvas still glows into it.
+  const reach = Math.ceil(radius) + 2;
+  const halo = growCoverage(
+    paintShape, computeCrop(bbox, reach, deviceW, deviceH, reach), radius / 2, radius / 6, false,
+  );
   if (!halo) return;
   halo.ctx.globalCompositeOperation = 'source-in';
   halo.ctx.fillStyle = hexToRgba(glow.color, glow.alpha);
-  halo.ctx.fillRect(0, 0, halo.canvas.width, halo.canvas.height);
-  liveCtx.save();
-  liveCtx.filter = `blur(${reach / 3}px)`;
-  liveCtx.drawImage(halo.canvas as CanvasImageSource, crop.x, crop.y, halo.w, halo.h);
-  liveCtx.restore();
+  halo.ctx.fillRect(0, 0, halo.ctx.canvas.width, halo.ctx.canvas.height);
+  halo.draw(liveCtx, 0, 0);
 }
 
 /**
@@ -535,8 +587,7 @@ export function applySoftEdge(
     return;
   }
 
-  const margin = softEdgeMargin(softEdge, scale);
-  const crop = computeCrop(bbox, margin, deviceW, deviceH);
+  const crop = computeCrop(bbox, Math.ceil(radius) + 2, deviceW, deviceH);
   const aux = createAuxCanvas(crop.w, crop.h);
   const c = aux ? get2d(aux) : null;
   if (!aux || !c) {
@@ -544,33 +595,14 @@ export function applySoftEdge(
     return;
   }
   paintShape(offsetPaintCtx(c, crop));
-  let mask = aux;
-  if (paintMask) {
-    const canvas = createAuxCanvas(crop.w, crop.h);
-    const mc = canvas ? get2d(canvas) : null;
-    if (canvas && mc) {
-      mc.fillStyle = '#000';
-      paintMask(offsetPaintCtx(mc, crop));
-      mask = canvas;
-    }
-  }
-
-  // The crop ends at the canvas edge while the shape may end there too or run on
-  // past it. A band around the crop, where the shape is taken as its bbox, keeps
-  // the outside near enough for the first and away for the second.
-  const outside = growCoverage(crop.w + margin * 2, crop.h + margin * 2, radius * 0.9, target => {
-    target.fillRect(0, 0, crop.w + margin * 2, crop.h + margin * 2);
-    target.clearRect(bbox.x - crop.x + margin, bbox.y - crop.y + margin, bbox.w, bbox.h);
-    target.fillRect(margin, margin, crop.w, crop.h);
-    target.globalCompositeOperation = 'destination-out';
-    target.drawImage(mask as CanvasImageSource, margin, margin);
-  });
+  const outside = growCoverage(
+    paintMask ?? paintShape, softEdgeSource(bbox, softEdge, scale, deviceW, deviceH), radius * 0.9, radius / 3, true,
+  );
   if (outside) {
     c.save();
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalCompositeOperation = 'destination-out';
-    c.filter = `blur(${radius / 3}px)`;
-    c.drawImage(outside.canvas as CanvasImageSource, -margin, -margin, outside.w, outside.h);
+    outside.draw(c, crop.x, crop.y);
     c.restore();
   }
   liveCtx.save();

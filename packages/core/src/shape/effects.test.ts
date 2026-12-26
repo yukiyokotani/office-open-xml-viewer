@@ -51,6 +51,8 @@ class RecordingCtx {
   clip(...a: unknown[]) { this.ops.push({ op: 'clip', args: a }); }
   beginPath() { this.ops.push({ op: 'beginPath' }); }
   rect(...a: number[]) { this.ops.push({ op: 'rect', args: a }); }
+  getImageData(_x: number, _y: number, w: number, h: number) { return { data: new Uint8ClampedArray(w * h * 4) }; }
+  putImageData() {}
   drawImage(...a: unknown[]) { this.ops.push({ op: 'drawImage', args: a }); }
   createLinearGradient() {
     this.ops.push({ op: 'createLinearGradient' });
@@ -304,10 +306,10 @@ describe('applySoftEdge (ECMA-376 §20.1.8.53)', () => {
 
     expect(paint).toHaveBeenCalledTimes(1);
     expect(mask).toHaveBeenCalledTimes(1);
-    const [body, coverage] = fake.auxCtxs;
+    const [body, coverage, blurred] = fake.auxCtxs;
     expect(coverage.ops.some(o => o.op === 'paintMask')).toBe(true);
     expect(body.usedCompositeOps).toEqual(['destination-out']);
-    expect(body.usedBlurFilters).toEqual(['blur(1px)']);
+    expect(blurred.usedBlurFilters).toEqual(['blur(1px)']);
     // The crop is the bbox and ceil(radius) + 2 px on every side.
     const blits = live.ops.filter(o => o.op === 'drawImage');
     expect(blits.map(o => o.args?.slice(1))).toEqual([[BBOX.x - 5, BBOX.y - 5]]);
