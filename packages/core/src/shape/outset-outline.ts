@@ -4,15 +4,24 @@ type Point = [number, number];
 
 // Resource policy, not an OOXML rule: each point is held against each edge.
 const MAX_POINTS = 2048;
+/** The points on a round corner stand this far apart, in radians. */
+const ROUND_STEP = Math.PI / 36;
+/** 1 - cos of the largest turn that belongs to a curve, 10 degrees. */
+const BEND = 0.015;
 
 /** A fill outline of one closed line, with or without holes, as a tracer of the
  * closed line that runs `distance` outside it; a hole's line runs inside the
- * hole. Null for an outline of several faces, which may overlap, and for one of
- * more points than are worth it. Corners are mitred up to the canvas's default
- * limit and cut beyond it. The caller owns beginPath. */
+ * hole. Null for an outline of several faces, which may overlap, for one of
+ * more points than are worth it, and for one with a hole too narrow for a line
+ * `distance` inside it.
+ *
+ * Outer corners take `join`; mitres reach up to the canvas's default limit and
+ * are cut beyond it. Stroke the line with mitres: the corner of a stroke on the
+ * side of the outline is that of an inner corner, which a round or bevelled
+ * join would leave open. The caller owns beginPath. */
 export function outsetOutline(
-  ctx: CanvasRenderingContext2D, outline: FillOutline, box: ShadeBox,
-): ((ctx: CanvasRenderingContext2D, distance: number) => void) | null {
+  ctx: CanvasRenderingContext2D, outline: FillOutline, box: ShadeBox, distance: number,
+): ((ctx: CanvasRenderingContext2D, distance: number, join: CanvasLineJoin) => void) | null {
   // The joins of flattened arcs leave edges of rounding size, whose direction
   // says nothing.
   const least = Math.hypot(box.w, box.h) * 1e-6;
@@ -25,15 +34,16 @@ export function outsetOutline(
   if (holes.some((hole) => area(hole) * winding >= 0 || !hole.every((p) => contains(first, p)))) return null;
   // The filled area lies on the same side of every edge.
   const side = Math.sign(winding);
-  return (target, distance) => {
+  if (holes.some((hole) => parallel(hole, side, distance, 'miter').length < 3)) return null;
+  return (target, at, join) => {
     for (const polygon of polygons) {
-      parallel(polygon, side, distance).forEach(([x, y], i) => (i ? target.lineTo(x, y) : target.moveTo(x, y)));
+      parallel(polygon, side, at, join).forEach(([x, y], i) => (i ? target.lineTo(x, y) : target.moveTo(x, y)));
       target.closePath();
     }
   };
 }
 
-function parallel(polygon: readonly Point[], side: number, distance: number): Point[] {
+function parallel(polygon: readonly Point[], side: number, distance: number, join: CanvasLineJoin): Point[] {
   const count = polygon.length;
   // Unit normals of the edges, out of the filled area.
   const edges = polygon.map((p, i) => {
@@ -48,7 +58,17 @@ function parallel(polygon: readonly Point[], side: number, distance: number): Po
     const mitre = 1 + a.nx * b.nx + a.ny * b.ny;
     const outward = (a.nx * b.ny - a.ny * b.nx) * side >= 0;
     const along = distance * Math.sqrt(Math.max(0, 2 - mitre) / mitre);
-    return (outward ? mitre >= 0.02 : along <= Math.min(a.size, b.size))
+    if (outward && join === 'round') {
+      const from = Math.atan2(a.ny, a.nx);
+      const turn = Math.atan2(a.nx * b.ny - a.ny * b.nx, a.nx * b.nx + a.ny * b.ny);
+      const steps = Math.ceil(Math.abs(turn) / ROUND_STEP) || 1;
+      return Array.from({ length: steps + 1 }, (_, k) => {
+        const angle = from + turn * k / steps;
+        return [x + distance * Math.cos(angle), y + distance * Math.sin(angle)];
+      });
+    }
+    // The bends of a flattened curve are no corners to cut.
+    return (outward ? mitre >= (join === 'bevel' ? 2 - BEND : 0.02) : along <= Math.min(a.size, b.size))
       ? [[x + distance * (a.nx + b.nx) / mitre, y + distance * (a.ny + b.ny) / mitre]]
       : [[x + distance * a.nx, y + distance * a.ny], [x + distance * b.nx, y + distance * b.ny]];
   });

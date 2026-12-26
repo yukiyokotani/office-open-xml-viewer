@@ -1018,11 +1018,11 @@ function paintResolvedPicture(
       const seam = 1 / ctxDevScale;
       const box = { x: ox, y: oy, w: ow, h: oh };
       const outset = isRect || (el.stroke.dashStyle ?? 'solid') !== 'solid' || el.stroke.customDash?.length
-        ? outsetOutline(target, tracePictureSilhouetteSubpath, box) : null;
+        ? outsetOutline(target, tracePictureSilhouetteSubpath, box, half) : null;
       const trace = (distance: number): void => {
         if (!outset) return tracePictureSilhouette(target, ox, oy, ow, oh);
         target.beginPath();
-        outset(target, distance);
+        outset(target, distance, el.stroke?.lineJoin ?? target.lineJoin);
       };
       target.save();
       trace(half);
@@ -1032,6 +1032,8 @@ function paintResolvedPicture(
       const width = target.lineWidth;
       if (outset) {
         trace((width - seam) / 2);
+        target.lineJoin = 'miter';
+        target.miterLimit = 10;
         target.lineWidth = width + seam;
         target.stroke();
       } else {

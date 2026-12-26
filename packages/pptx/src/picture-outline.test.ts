@@ -5,7 +5,7 @@ import type { PictureElement, Slide } from './types.js';
 // The outline of a picture lies outside it; one with a bevel straddles its edge. PowerPoint ignores a:ln@algn on both.
 
 const PX = 9525;
-interface Op { op: 'image' | 'stroke' | 'clip' | 'fill'; path: string; width: number; dash: number[] }
+interface Op { op: 'image' | 'stroke' | 'clip' | 'fill'; path: string; width: number; dash: number[]; join?: string }
 
 // The context of the last paint; the soft edge's own canvas records there too.
 let shared: unknown;
@@ -32,7 +32,7 @@ async function paint(extra: Partial<PictureElement>): Promise<Op[]> {
     drawImage: () => { ops.push({ op: 'image', path: '', width: 0, dash: [] }); },
     clip: () => { ops.push({ op: 'clip', path, width: 0, dash: [] }); },
     fill: () => { ops.push({ op: 'fill', path, width: 0, dash: [] }); },
-    stroke: () => { ops.push({ op: 'stroke', path, width: base.lineWidth as number, dash }); },
+    stroke: () => { ops.push({ op: 'stroke', path, width: base.lineWidth as number, dash, join: base.lineJoin as string }); },
   };
   const context = new Proxy(base, {
     get: (target, key) => (key in target ? target[key as string] : () => undefined),
@@ -66,7 +66,7 @@ describe('picture outline', () => {
     const ops = await paint({});
     // Outer edge 20 px out (50 - 9.5 - 21 / 2 = 30), inner edge 1 px in.
     expect(ops.filter((op) => op.op !== 'clip')).toEqual([
-      { op: 'stroke', path: '40.5 50.5;259.5 50.5;259.5 169.5;40.5 169.5;z', width: 21, dash: [] },
+      { op: 'stroke', path: '40.5 50.5;259.5 50.5;259.5 169.5;40.5 169.5;z', width: 21, dash: [], join: 'miter' },
       { op: 'image', path: '', width: 0, dash: [] },
     ]);
   });
@@ -92,6 +92,16 @@ describe('picture outline', () => {
     expect(ops[0].path).toMatch(/^rect/);
     expect(ops[1].width).toBe(40);
     expect(ops[3].width).toBe(2);
+  });
+
+  it('draws round corners into the parallel line, whose own stroke is mitred', async () => {
+    const [stroke] = await paint({ prstGeom: 'chevron',
+      stroke: { color: 'FF0000', width: 20 * PX, dashStyle: 'dash', lineJoin: 'round' } });
+    expect(stroke.join).toBe('miter');
+    const points = pointsOf(stroke.path);
+    expect(Math.min(...points.map(([x]) => x))).toBeCloseTo(50 - 9.5, 1);
+    // The notch of the chevron keeps one mitred corner on its axis.
+    expect(points.filter(([, y]) => Math.abs(y - 110) < 0.01 && y > 0).some(([x]) => x < 150)).toBe(true);
   });
 
   it('mitres the corners of the parallel line', async () => {
