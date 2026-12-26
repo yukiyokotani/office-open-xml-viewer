@@ -315,6 +315,25 @@ export function resolvePresetGeometryPaths(
 }
 
 /**
+ * Whether a preset strokes none of its filled paths, such as the faces of a
+ * cube, but unfilled paths of their own.
+ */
+export function hasPresetOwnOutline(geom: string): boolean {
+  const stroked = ownValue(PRESETS, geom.toLowerCase())?.paths.filter((path) => path.stroke);
+  return !!stroked?.length && stroked.every((path) => path.fill === 'none');
+}
+
+/** Trace the stroked paths of such a preset. The caller owns beginPath. */
+export function buildPresetOwnOutline(
+  ctx: PresetGeometryPathSink, geom: string, x: number, y: number, w: number, h: number,
+  adj: (number | null | undefined)[],
+): void {
+  const def = PRESETS[geom.toLowerCase()];
+  const evaluator = evaluatorForDef(def, w, h, adj);
+  for (const path of def.paths) if (path.stroke) applyPresetPath(ctx, path, evaluator, x, y, w, h);
+}
+
+/**
  * For connector AND callout presets, return the canvas-space tip points and
  * outgoing tangent angles at the two ends of the geometry's *leader line*
  * (its last `<path>`). Used by the renderer to place line-end decorations
