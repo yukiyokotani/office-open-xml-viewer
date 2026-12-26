@@ -285,7 +285,7 @@ const PRINTABLE_ASCII_RE = /^[ -~]+$/u;
  *  asked one stay with their render, as does a generic's box. */
 const lineFacesByRealm = new WeakMap<object, RenderLineFaces>();
 
-export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), size: 0 });
+export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), authored: new Map(), size: 0 });
 
 function renderLineFaces(rc: RenderContext): RenderLineFaces {
   return rc.lineFaces ??= createLineFaces();
@@ -435,8 +435,14 @@ export function lineMetricFor(
     // substitute owns its measured box but has no claim to this charset.
     let ownerFarEast = farEast && !owner.generic;
     if (ownerFarEast) {
-      const key = fontFamilyKey(normalizeFontFamily(family, rc));
-      ownerFarEast = fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key);
+      const pair = [family, rc.themeMajorFont, rc.themeMinorFont, owner.family].join("\0");
+      let authored = render.authored.get(pair);
+      if (authored === undefined) {
+        const key = fontFamilyKey(normalizeFontFamily(family, rc));
+        authored = fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key);
+        render.authored.set(pair, authored);
+      }
+      ownerFarEast = authored;
     }
     return powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
   }

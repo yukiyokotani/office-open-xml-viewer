@@ -196,6 +196,8 @@ export interface RenderLineFaces {
   readonly fonts: Map<string, FontOwners>;
   readonly lists: Map<string, FontOwners>;
   readonly metrics: PowerPointFaceMetricsCache;
+  /** Whether a painting family is the authored one, by both names. */
+  readonly authored: Map<string, boolean>;
   /** Whether these faces can judge ownership at all (core sentinelsWork),
    *  once asked. */
   judgeable?: boolean;
