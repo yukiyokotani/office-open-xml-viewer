@@ -1,6 +1,6 @@
 import { LayoutInvariantError } from './diagnostics.js';
 import { atMostWithinLayoutPrecision } from './layout-precision.js';
-import type { PageNoteFlow, PageNoteSource } from './page-note-area.js';
+import { noteFlowSearch, type PageNoteFlow, type PageNoteSource } from './page-note-area.js';
 
 /** Internal control transfer to the live page's immutable source checkpoint. */
 export class PageNoteReplay extends Error {}
@@ -20,6 +20,8 @@ interface NoteAreaSearch {
   /** The balanced area lost a reference: the page keeps `best` unbalanced. */
   unbalanced?: true;
   readonly outcomes: Map<number, boolean>;
+  /** The area of these sources at a trial's capacity. */
+  readonly areaAt: (capacityPt: number) => PageNoteFlow;
 }
 
 const NOTHING_BEHIND = Object.freeze({ recovery: false, ids: () => Object.freeze([]) });
@@ -142,6 +144,7 @@ export class PageNoteController {
       baseSources, baseRequired, baseArea,
       addedIds: Object.freeze([...(prior?.addedIds ?? []), ...added]),
       lowerPt: 0, upperPt: this.maximumPt, capacityPt: this.maximumPt, finalizing: false, outcomes: new Map(),
+      areaAt: noteFlowSearch(capacityPt => this.evaluate(capacityPt, false)),
     };
     const first = this.evaluate(this.maximumPt, false);
     // A source-ordered prefix unable to reach every required head at full
@@ -225,8 +228,10 @@ export class PageNoteController {
     const search = this.search;
     if (!search) {
       // A later group that the page turned down can end the body before a
-      // reference whose note the area already has. The note goes with it.
-      const lost = this.required.filter(id => !this.actual.has(id));
+      // reference whose note the area already has. The note goes with it, also
+      // one that waits in the queue of the page (hold).
+      const lost = this.sources.map(source => source.id)
+        .filter(id => !this.incoming.has(id) && !this.actual.has(id));
       if (lost.length === 0) return;
       for (const id of lost) {
         this.blocked.add(id);
@@ -280,7 +285,7 @@ export class PageNoteController {
       if (middlePt === search.lowerPt || middlePt === search.upperPt
         || (recovers && search.upperPt - search.lowerPt <= 1)) this.finalizeSearch();
       search.capacityPt = middlePt;
-      const trial = this.evaluate(middlePt, false);
+      const trial = search.areaAt(middlePt);
       if (!this.containsRequired(trial)) {
         search.lowerPt = middlePt;
         continue;

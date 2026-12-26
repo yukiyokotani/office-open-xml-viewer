@@ -6,7 +6,7 @@ import { stableFingerprint } from './fingerprint.js';
 import { wordParagraphBorderThicknessPt } from './paragraph-border-adjacency.js';
 import type { ParagraphLayoutSource, ParagraphAcquisitionInput } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
-import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableBorderInput, UprightResourceOrientation } from './types.js';
+import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableRowLayoutInput, TableBorderInput, UprightResourceOrientation } from './types.js';
 
 export const WORD_CELL_OWNED_GRID_FRAME = defineCompatibilityRule({
   id: 'word-cell-owned-grid-frame',
@@ -839,7 +839,7 @@ export const WORD_MERGED_CELL_PAGE_CUT = defineCompatibilityRule({
 });
 
 /** Whether a table context cuts merged cells by WORD_MERGED_CELL_PAGE_CUT:
- * the flow of a page. A floating table keeps its rows whole, an empty body
+ * the flow of a page. A floating table keeps its merged cells whole, an empty body
  * interval takes one row a page, and notes admit their own units. */
 export function wordCutsMergedCellsBetweenRows(context: Readonly<{
   compatibility: 'word' | 'standard';
@@ -929,6 +929,18 @@ export const WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT = defineCompatibilityRule
     platform: 'Windows',
   },
   description: 'With collapsed cell boundaries each horizontal rule counts once, at its full width, inside the table box: a row\'s top rule (the table top rule for the first row, the winning inside rule otherwise) lies at the top of that row and its cell content starts below it, and the table\'s bottom rule is appended below the last row with the content ending above it. An automatic or at-least row adds its top rule to its content or minimum height; an exact row\'s authored height already holds its top rule, and its content is clipped to that authored box. Page-local slices treat their first and last rows as the table\'s. Cell spacing keeps independent edges out of this footprint. Evidence: issue #1904 Windows controls (body and full-width page-anchored floating tables; two exact, at-least and automatic rows; no borders, all 0.5/3/6pt, outer-only 3pt and inside-only 3pt; modes 14 and 15): all 38 match within 0.3pt. Word 16.111.1 on macOS had been observed charging half of each adjacent rule to automatic and at-least rows and none to exact rows; the Windows behaviour is followed where the two differ.',
+});
+
+export const LIBREOFFICE_BREAKING_FRAME = defineCompatibilityRule({
+  id: 'libreoffice-breaking-frame',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'odt-breaking-frames',
+    application: 'LibreOffice',
+    version: '26.8.2.2',
+    platform: 'macOS (headless PDF export)',
+  },
+  description: 'ODF 1.3 has no text frame that breaks between pages; LibreOffice writes loext:may-break-between-pages="true" on the frame it makes of each floating table of a Word file. The OpenDocument reader gives such a frame of the body as a floating table (DocumentSettings.__plainTableRowPagination; DOCX never sets it). It is cut at the bottom margin wherever it is anchored: one placed 353pt below the page top with 30 rows holds 18 of them on that page and 12 on the next, one anchored to the page 650pt below its top with 20 rows holds 5 and 15, where Word moves a page-anchored table whole (word-page-anchored-table-text-area-move). Where settings.xml has TabOverMargin (DocumentSettings.__pageTablesPassMargin; LibreOffice writes true on a Word file of compatibility mode 14), a frame placed from the page itself passes the bottom margin, down to the page end and by no more than the height of the page body from its own top: on a page of 842pt with 50pt margins, 36 rows of 20pt from 100pt down and 16 from 500pt stay whole, 60 rows from 100pt hold 37 on that page and 23 on the next, 10 rows from 700pt hold 7 and 3, and 40 rows from 10pt end at the margin (39 and 1); false, or a frame placed from the page content or its paragraph, is cut at the margin. A frame in a page margin is placed from the page. The edge of its table stands at that place, whatever the cell margins (word-positioned-table-margin-hang does not apply). Text runs through a frame of style:wrap="run-through", which stays a drawing and is not cut. A first row of which only the height passes the bottom margin, or of which nothing fits above it while its content still fits the page, stays at the place of the frame, past the page end too, and the rows after it start the next page (a row of 20pt placed 785pt down that page; a row of 72pt pushed to 779pt on a page of 792pt with a margin of 54pt, the text around it unmoved: controls-1902). LibreOffice keeps every first row there and does not show what lies below the page or starts below the margin, so a first row whose content passes the page end moves on here instead. A row or a frame of paragraphs taller than a page is cut between its lines instead of being placed once past the page end. Evidence: odt-breaking-frames controls with frames at the page foot, taller than a page and on top of it, of tables, paragraphs and both, in each wrap mode, and with first rows of 300 to 900pt. A frame with loext:allow-overlap="false" goes straight down below the frames it meets and is cut there, however much room there is beside them: 14 of 20 rows below a frame 400pt down the page, 100 or 430pt wide.',
 });
 
 export const WORD_EFFECTIVE_FLOATING_TABLE_POSITIONING = defineCompatibilityRule({
@@ -1309,6 +1321,34 @@ export function wordOverPageCantSplitRow(input: Readonly<{
   return input.policy ?? 'clip';
 }
 
+export const WORD_FLOATING_TABLE_TALL_ROW = defineCompatibilityRule({
+  id: 'word-floating-table-tall-row',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'floating-table-tall-row',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'A row of a floating table (§17.4.57) that no page holds. ECMA-376 lets a row continue on the next page unless it is cantSplit (§17.4.6) and does not say what a floating table does. Windows Word PDF controls: 34 documents in compatibility modes 14 and 15, a page with 648pt of text, a table of one row with 60 lines of 14pt (130 in one pair) at the top of the page, below 20 and 42 lines, and 300pt below the page top (w:vertAnchor="page"). In both modes a row of automatic height is cut where the page ends, at once and over as many pages as it needs, the row after it following its last lines. Mode 15: cantSplit is ignored; an atLeast row whose minimum (860pt) no page holds moves to the next page and is cut from there on; an exact row moves to the next page and is placed whole, not from the top margin but as high as it needs to end on the page, at most at the page top. Mode 14: cantSplit, atLeast and exact rows move to the next page and are placed whole from the top margin, their lines past the page edge on no page; a page-anchored cantSplit row stays on its page, moved up as word-page-anchored-table-text-area-move has it, and takes no page from the text. No line is printed twice in any case. Not measured: the other earlier modes and an omitted mode, which follow mode 14; w:vertAnchor="margin" and page-anchored atLeast and exact rows, which are raised like the page-anchored cantSplit row; and vertical sections, where every row is cut. Not reproduced: Word places the page-anchored table of automatic row height 110.5pt above its authored place (43 lines in mode 14, 37 in mode 15); it is cut at its authored place here. Rows of a vertical merge are cut, so that the rows after them show the rest of the merged cell.',
+});
+
+/** {@link WORD_FLOATING_TABLE_TALL_ROW} for a row taller than a page band:
+ * cut where it stands (`continue`), cut from a page start on, or placed whole
+ * at one. Null where the rule is off. */
+export function wordFloatingTableTallRow(
+  policy: 'continue' | 'whole' | undefined,
+  row: Pick<TableRowLayoutInput, 'heightRule' | 'heightPt' | 'cantSplit' | 'cells'>,
+  freshHeightPt: number,
+): 'continue' | 'continue-from-page-start' | 'whole' | null {
+  if (policy === undefined) return null;
+  if (row.cells.some((cell) => cell.verticalMerge !== 'none')) return 'continue';
+  if (row.heightRule === 'exact') return 'whole';
+  const tallMinimum = row.heightRule === 'atLeast' && (row.heightPt ?? 0) > freshHeightPt;
+  if (policy === 'whole') return row.cantSplit || tallMinimum ? 'whole' : 'continue';
+  return tallMinimum ? 'continue-from-page-start' : 'continue';
+}
+
 /** Word observation under {@link WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY}.
  * ECMA-376 §§17.4.6, 17.4.80 define cantSplit and row-height constraints but
  * do not prescribe this page-cut choice. A row moves only to a page that gains
@@ -1510,12 +1550,12 @@ export const WORD_POSITIONED_TABLE_MARGIN_HANG = defineCompatibilityRule({
 
 /** WORD_POSITIONED_TABLE_MARGIN_HANG. */
 export function wordPositionedTableHangPt(
-  compat: Pick<DocxCompatProfile, 'tableMode15Geometry'>,
+  compat: Pick<DocxCompatProfile, 'positionedTableMarginHang'>,
   xAlign: string | undefined,
   indentPt: number,
   leftMarginPt: number,
 ): number {
-  if (compat.tableMode15Geometry || xAlign === 'center') return 0;
+  if (!compat.positionedTableMarginHang || xAlign === 'center') return 0;
   return xAlign === 'right' || xAlign === 'outside' ? leftMarginPt : indentPt - leftMarginPt;
 }
 

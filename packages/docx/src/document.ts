@@ -71,7 +71,7 @@ import {
   type LayoutSourceStore,
 } from './layout/layout-source-store.js';
 import type { DeepReadonly, DocumentLayout } from './layout/types.js';
-import { snapshotPlainData } from './layout/plain-data.js';
+import { deepFreezePlainData, snapshotPlainData } from './layout/plain-data.js';
 import type {
   DocumentLayoutPartial,
   DocumentMeta,
@@ -2319,7 +2319,8 @@ export class DocxDocument {
           showTrackedChanges: view.showTrackedChanges === true,
         }) satisfies RenderWorkerRequest,
       );
-      return (res as Extract<RenderWorkerResponse, { type: 'outlineCollected' }>).outline;
+      // Structured clone drops the freeze that main mode returns entries with.
+      return deepFreezePlainData((res as Extract<RenderWorkerResponse, { type: 'outlineCollected' }>).outline);
     }
     const runtime = documentLayoutRuntimeOf(this);
     if (!this._document || !runtime.services) throw new Error('Document not loaded');

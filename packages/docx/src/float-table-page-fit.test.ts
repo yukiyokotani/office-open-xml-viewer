@@ -770,6 +770,16 @@ describe('canonical layout — floating-table page-fit / row-split (§17.4.57, W
     expect(hasAnchorText(pages[1], 'x')).toBe(true);
   });
 
+  it('keeps a page-anchored floating table taller than a page body on the page of its anchor', () => {
+    const body = [
+      para({ text: 'a' }),
+      floatTableRows(tblp({ vertAnchor: 'page', tblpY: 20 }), 1, 150),
+      para({ text: 'x' }),
+    ];
+    const pages = layoutPages(body, section(), makeCtx());
+    expect(hasFloatTable(pages[0])).toBe(true);
+  });
+
   it('(e) moves a margin-anchored floating table ending below the bottom margin to the next page, unsplit', () => {
     // vertAnchor="margin", tblpY=70: margin-top(20)+70 = 90, bottom 150 > 140
     // ⇒ clamped to the page bottom (y=80), still below the bottom margin ⇒

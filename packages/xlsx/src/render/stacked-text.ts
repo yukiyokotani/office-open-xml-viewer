@@ -63,8 +63,8 @@ const ROUNDED_HEIGHT_SLACK = 0.5;
 /**
  * Wrap Text breaks a stacked value into columns, at its line feeds and at the
  * height of the cell. So does justified or distributed alignment of either
- * axis, without Wrap Text. Fill never breaks. A text of explicit breaks (an
- * OpenDocument cell) has those alone.
+ * axis, without Wrap Text. Fill never breaks. A text of explicit breaks
+ * (`explicitBreaks`) has those alone.
  */
 export function stackedBreaks(cell: Cell, xf: CellXf): StackedBreaks {
   const spreads = (align: string | null | undefined) => align === 'justify' || align === 'distributed';

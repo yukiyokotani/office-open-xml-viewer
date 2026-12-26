@@ -15,15 +15,16 @@ import * as tableAcquisition from './table-acquisition.js';
 import * as budgets from './resource-budgets.js';
 import * as runtimeState from './runtime-state.js';
 import * as noteColumns from './note-column-acquisition.js';
-import * as noteBlocks from './note-block-acquisition.js';
 import * as pageFactory from './page-factory.js';
 import * as bodyPagination from './body-pagination.js';
 import { NoteRecoveryProgress } from './note-recovery-progress.js';
 import { NOTE_RECOVERY_WORK_MULTIPLIER, NOTE_TABLE_CUT_WORK_MULTIPLIER, NoteOverflowPolicy, NoteOverflowRecoveryRequired } from './note-overflow-policy.js';
 
 /** The retained glyph advances of text clusters (overlay geometry, not
- * placement) are left out, so the digests pin the placement bytes. */
-const withoutGlyphAdvances = (key: string, value: unknown) => key === 'glyphAdvancePt' ? undefined : value;
+ * placement) are left out, so the digests pin the placement bytes; so are the
+ * node ids, which name the place where a shared note was first laid out. */
+const withoutGlyphAdvances = (key: string, value: unknown) =>
+  key === 'glyphAdvancePt' || key === 'id' ? undefined : value;
 
 type Kind = 'footnote' | 'endnote';
 const context = {
@@ -171,56 +172,56 @@ function assertLinearRecovery(results: readonly { work: number }[]) {
 // (font-routes.ts tailList), for the same reason.
 const ordinaryLayouts = [
   { kind: 'footnote', continuation: false, shape: 'unequal-tables',
-    digest: '4573f777e4315d621557ed6d4ae6d75bea12b1a6abb839721d2b680fa65bce66',
-    admissionDigest: '47cbe264095a8e319a993e73c3c68cde69e18fdc9e216764b440c9f6cec99087' },
+    digest: '6a0e192ee7e64b991cede300b43d1fe0e8bf425a772e7752872bfacb5f7f69a8',
+    admissionDigest: '7cdc332f3a5776d3216d854cdee5a6b8160b5c76654247771cb63ac31a533087' },
   { kind: 'footnote', continuation: false, shape: 'paragraph-balance',
-    digest: '185464a04cb4102c7e54a1b195608b820af302103c616f9b349d68e704b15fcc',
-    admissionDigest: '6d1f0a7d0d7074d00ddf86b6e0cf40f06edc5ce3da1303e7050b5ba6187ed1d6' },
+    digest: '3210bbd52ac76d7cc29e0e298263b4cad82d23a8e19d7d49fe3d8b735bad4a9a',
+    admissionDigest: '46f332d21d89b6a5ff5dce3c78127ccbf875eff593eca625e324a24d7d12c77f' },
   { kind: 'footnote', continuation: false, shape: 'fitting-table',
-    digest: 'f7eac864e92b9bf151df79267815dac8ffc5d89578214cf0a5e5aba89f7ead11',
-    admissionDigest: '5b552ec29be06fec3d33e59591a1ce8d1fd6b9ea733de438f65a4f8c588322ad' },
+    digest: 'cc013ef41cd3a1de11d157d86aa4dd9e513a3c6dfb1659dba98a2b8d541f6433',
+    admissionDigest: '34e4ea89afdac6a266ce1faf7f166587f651976a8ea2a2909ee6ff45e211145f' },
   { kind: 'footnote', continuation: true, shape: 'unequal-tables',
-    digest: '4573f777e4315d621557ed6d4ae6d75bea12b1a6abb839721d2b680fa65bce66',
-    admissionDigest: '47cbe264095a8e319a993e73c3c68cde69e18fdc9e216764b440c9f6cec99087' },
+    digest: '6a0e192ee7e64b991cede300b43d1fe0e8bf425a772e7752872bfacb5f7f69a8',
+    admissionDigest: '7cdc332f3a5776d3216d854cdee5a6b8160b5c76654247771cb63ac31a533087' },
   { kind: 'footnote', continuation: true, shape: 'paragraph-balance',
-    digest: '185464a04cb4102c7e54a1b195608b820af302103c616f9b349d68e704b15fcc',
-    admissionDigest: '6d1f0a7d0d7074d00ddf86b6e0cf40f06edc5ce3da1303e7050b5ba6187ed1d6' },
+    digest: '3210bbd52ac76d7cc29e0e298263b4cad82d23a8e19d7d49fe3d8b735bad4a9a',
+    admissionDigest: '46f332d21d89b6a5ff5dce3c78127ccbf875eff593eca625e324a24d7d12c77f' },
   { kind: 'footnote', continuation: true, shape: 'fitting-table',
-    digest: 'f7eac864e92b9bf151df79267815dac8ffc5d89578214cf0a5e5aba89f7ead11',
-    admissionDigest: '5b552ec29be06fec3d33e59591a1ce8d1fd6b9ea733de438f65a4f8c588322ad' },
+    digest: 'cc013ef41cd3a1de11d157d86aa4dd9e513a3c6dfb1659dba98a2b8d541f6433',
+    admissionDigest: '34e4ea89afdac6a266ce1faf7f166587f651976a8ea2a2909ee6ff45e211145f' },
   { kind: 'footnote', continuation: true, shape: 'text-continuation',
-    digest: '655f0a41fd61ec3c421f4b7181f5adfcca670a5ae0ae2132d2a05a8efb2f113f',
-    admissionDigest: 'c8bdd4883a444169ddf65f0c13c2186dd88c99e589169c62bfcb3aa00e5497d5' },
+    digest: 'cd186d67a6a4495197534b9fb8b14964f9914932ed708904942a497dc991686d',
+    admissionDigest: 'e9144f93283f2c86233a6f8dd2656c1e49caf3afac5b263b11d3ecb55b447758' },
   { kind: 'endnote', continuation: false, shape: 'unequal-tables',
-    digest: '5b77dfe408bef8e43c1e227c9d7fbafbcd7ebdc610a5b9f0d16822d4ba508341',
-    admissionDigest: 'bdf2cc5ad2446f4e3dba66954d94a9876d1ef7baa557e18b355b594583739059' },
+    digest: 'c52fb76f44594a5ab10883f8d17db8279a284f0d4c0107675f6e6cc986343149',
+    admissionDigest: 'ddc717496508cd1ae15ca2fec4b610a92f992ebf63e96a3811aaa59c63d5f328' },
   { kind: 'endnote', continuation: false, shape: 'paragraph-balance',
-    digest: '680807d1278371ca94b73e047e74c6e19998ecdab8c99d8a080a4b7563552d4c',
-    admissionDigest: 'adc2e189e760679915eab6d1bad66cdc2b2990bd42de2c347abc6aab0c068fc2' },
+    digest: '9c61af6f26988ae77edcfd7521faeddbfdedd398c32be4747c97a4320cec0ebf',
+    admissionDigest: 'abf8e9bca1aa5057e12e3a04dc93d56b72acd97283986aac74855b21c029ad51' },
   { kind: 'endnote', continuation: false, shape: 'fitting-table',
-    digest: 'ae0e61e5370b79abf3790dca120cac9b67e22e4d68285e39a9f686f0e2a18468',
-    admissionDigest: 'b22cbea6ec32e64f95cccf31c6b2292adee0ee249c73af1ac164f64032e30592' },
+    digest: 'a8408fe5a6832e3337c3c39bead0f27c189833d1006ccbdc337b1d7995ed5547',
+    admissionDigest: 'c6de5e65ae4aacee316db7648bfca7ba72329cbb94b6a6017a2eabb7a609b713' },
   { kind: 'endnote', continuation: false, shape: 'text-continuation',
-    digest: '12683ab87bf5d425c02f8a038d254a6d90fe8c9a6134494fe1a3394a5874421a',
-    admissionDigest: 'e701b99f099e3a574d7522e6b5e00abbad330b3ecfe5afa4718f7b483e4dbc01' },
+    digest: '1850bd7540608975e392957bb42acde9a394a3fa8e0f1557e6a8e1e363375f9f',
+    admissionDigest: '8e58dd5cbcc18c45e357e22c438d10d05d02b19bdc65f3089451b4083a23f585' },
   { kind: 'endnote', continuation: false, shape: 'three-heads',
-    digest: '2c3f8c0f9994e29a955a2ab7061aaba789c717883f7f395b0e582a3abee09724',
-    admissionDigest: '57323adb770371d6c4ff22137b64a267ade087e8f21423cf6065a7ae34dcc730' },
+    digest: '59c326b8349ab5282bcef8659f0fe775d53e0f067f2962fc5fa981cd7983c893',
+    admissionDigest: 'd2ab2fac2f0dd640f736e7f3450bdf3486e5d3962aff401a04278bc3731f3798' },
   { kind: 'endnote', continuation: true, shape: 'unequal-tables',
-    digest: '5b77dfe408bef8e43c1e227c9d7fbafbcd7ebdc610a5b9f0d16822d4ba508341',
-    admissionDigest: 'bdf2cc5ad2446f4e3dba66954d94a9876d1ef7baa557e18b355b594583739059' },
+    digest: 'c52fb76f44594a5ab10883f8d17db8279a284f0d4c0107675f6e6cc986343149',
+    admissionDigest: 'ddc717496508cd1ae15ca2fec4b610a92f992ebf63e96a3811aaa59c63d5f328' },
   { kind: 'endnote', continuation: true, shape: 'paragraph-balance',
-    digest: '680807d1278371ca94b73e047e74c6e19998ecdab8c99d8a080a4b7563552d4c',
-    admissionDigest: 'adc2e189e760679915eab6d1bad66cdc2b2990bd42de2c347abc6aab0c068fc2' },
+    digest: '9c61af6f26988ae77edcfd7521faeddbfdedd398c32be4747c97a4320cec0ebf',
+    admissionDigest: 'abf8e9bca1aa5057e12e3a04dc93d56b72acd97283986aac74855b21c029ad51' },
   { kind: 'endnote', continuation: true, shape: 'fitting-table',
-    digest: 'ae0e61e5370b79abf3790dca120cac9b67e22e4d68285e39a9f686f0e2a18468',
-    admissionDigest: 'b22cbea6ec32e64f95cccf31c6b2292adee0ee249c73af1ac164f64032e30592' },
+    digest: 'a8408fe5a6832e3337c3c39bead0f27c189833d1006ccbdc337b1d7995ed5547',
+    admissionDigest: 'c6de5e65ae4aacee316db7648bfca7ba72329cbb94b6a6017a2eabb7a609b713' },
   { kind: 'endnote', continuation: true, shape: 'text-continuation',
-    digest: '12683ab87bf5d425c02f8a038d254a6d90fe8c9a6134494fe1a3394a5874421a',
-    admissionDigest: 'e701b99f099e3a574d7522e6b5e00abbad330b3ecfe5afa4718f7b483e4dbc01' },
+    digest: '1850bd7540608975e392957bb42acde9a394a3fa8e0f1557e6a8e1e363375f9f',
+    admissionDigest: '8e58dd5cbcc18c45e357e22c438d10d05d02b19bdc65f3089451b4083a23f585' },
   { kind: 'endnote', continuation: true, shape: 'three-heads',
-    digest: '2c3f8c0f9994e29a955a2ab7061aaba789c717883f7f395b0e582a3abee09724',
-    admissionDigest: '57323adb770371d6c4ff22137b64a267ade087e8f21423cf6065a7ae34dcc730' },
+    digest: '59c326b8349ab5282bcef8659f0fe775d53e0f067f2962fc5fa981cd7983c893',
+    admissionDigest: 'd2ab2fac2f0dd640f736e7f3450bdf3486e5d3962aff401a04278bc3731f3798' },
 ] as const;
 
 describe('reviewed note admission regressions', () => {
@@ -466,32 +467,35 @@ describe('reviewed note admission regressions', () => {
       } finally { spy.mockRestore(); }
     });
 
-  it.each(['footnote', 'endnote'] as const)('opens a %s whose destination reflow is unsupported with settled fields', kind => {
-    const original = noteBlocks.noteBlockAcquirer;
-    let rejected = 0;
-    const spy = vi.spyOn(noteBlocks, 'noteBlockAcquirer').mockImplementation(note => {
-      const acquire = original(note);
-      return acquire && ((block, start) => {
-        if (start?.paragraph.boundary) { rejected++; throw new Error('Unsupported recovery source cursor'); }
-        return acquire(block, start);
-      });
+  it.each([1, 3])('lays a PAGE note over many pages out once for its width (%i columns)', columns => {
+    // The page number of a note is that of its reference (Windows Word), so
+    // neither a new page nor a new column lays the paragraph out again.
+    const p = paragraph('');
+    const run = p.runs[0]!;
+    if (run.type !== 'text') throw new Error('Expected text fixture');
+    const count = 900;
+    p.runs = Array.from({ length: count }, () => [
+      { ...run, type: 'field' as const, fieldType: 'page', instruction: 'PAGE', fallbackText: '1' },
+      { ...run, text: '; ' },
+    ]).flat();
+    const model = document('footnote', [p as unknown as BodyElement], 15, columns);
+    let charged = 0;
+    let units = 0;
+    const original = budgets.createFootnoteAcquisitionWorkBudget;
+    const spy = vi.spyOn(budgets, 'createFootnoteAcquisitionWorkBudget').mockImplementation(() => {
+      const budget = original();
+      return { ...budget, charge(source) {
+        units = Math.max(units, budget.sourceUnits(source));
+        charged += budget.sourceUnits(source);
+        budget.charge(source);
+      } };
     });
-    try {
-      const p = paragraph('');
-      const run = p.runs[0]!;
-      if (run.type !== 'text') throw new Error('Expected text fixture');
-      p.runs = Array.from({ length: 240 }, () => [
-        { ...run, text: 'x=' },
-        { ...run, type: 'field' as const, fieldType: 'page', instruction: 'PAGE', fallbackText: '1' },
-        { ...run, text: '; ' },
-      ]).flat();
-      // The document opens with the fields of the first acquisition.
-      const layout = render(document(kind, [table([paragraph('tall;', 120)]), p], undefined, 1));
-      const printed = layout.pages.flatMap(page => page.layers.notes.flatMap(note =>
-        note.kind === 'note' ? note.story.blocks.map(text) : [])).join('');
-      expect(printed.match(/x=\d+;/g)).toHaveLength(240);
-      expect(rejected).toBe(1);
-    } finally { spy.mockRestore(); }
+    let layout: DocumentLayout;
+    try { layout = render(model); } finally { spy.mockRestore(); }
+    expectConserved(layout, { '7': '1; '.repeat(count) });
+    expect(layout.pages.length).toBeGreaterThan(3);
+    // Once for each pass over the pages at most, and never for each page.
+    expect(charged / units).toBeLessThanOrEqual(3);
   });
 
   it('retains a table reference beside its recovered reserve in three columns', () => {
@@ -637,45 +641,6 @@ describe('reviewed note admission regressions', () => {
     const layout = render(model);
     expectConserved(layout, { '7': `tall;${before}${referencePageIndex(layout) + 99}${after}` });
     expect(layout.pages.length).toBeGreaterThan(3);
-  });
-
-  it.each(['footnote', 'endnote'] as const)('stops repeated %s refresh trials at the note-local work allowance', kind => {
-    const p = paragraph('page=');
-    const run = p.runs[0]!;
-    if (run.type !== 'text') throw new Error('Expected text fixture');
-    p.runs.push({ ...run, type: 'field', fieldType: 'page', instruction: 'PAGE', fallbackText: '1' });
-    let originalFailure: Error | undefined;
-    let attempts = 0;
-    const recover = NoteOverflowPolicy.prototype.recover;
-    const policy = vi.spyOn(NoteOverflowPolicy.prototype, 'recover').mockImplementation(function (this: NoteOverflowPolicy, error) {
-      if (error instanceof NoteOverflowRecoveryRequired) originalFailure ??= error.failure;
-      return recover.call(this, error);
-    });
-    const original = noteBlocks.noteBlockAcquirer;
-    const refresh = vi.spyOn(noteBlocks, 'noteBlockAcquirer').mockImplementation(note => {
-      const acquire = original(note);
-      return acquire && ((block, start, capacity, maximumLines) => {
-        if (block.kind !== 'paragraph') return acquire(block, start, capacity, maximumLines);
-        // Model a future reserve solver repeatedly trying a field block on
-        // one destination. Each capacity misses the latest-only cache, and
-        // no progress/physical-page guard can see this inner acquisition loop.
-        for (let trial = 0; trial < 1000; trial++) {
-          attempts++;
-          acquire(block, start, (capacity ?? 80) / (trial + 1), maximumLines);
-        }
-        throw new Error('Recovery did not stop acquisition fan-out');
-      });
-    });
-    try {
-      let failure: unknown;
-      try { render(document(kind, [table([paragraph('tall;', 120)]), p], 15, 1)); }
-      catch (error) { failure = error; }
-      expect(originalFailure).toBeDefined();
-      // The second attempt settles the fields and makes no such trials.
-      expect(failure).toBeUndefined();
-      expect(attempts).toBeGreaterThan(1);
-      expect(attempts).toBeLessThan(1000);
-    } finally { refresh.mockRestore(); policy.mockRestore(); }
   });
 
   it.each(['page', 'numPages'] as const)('bounds continuation-off %s table recovery under doubling', fieldType => {
