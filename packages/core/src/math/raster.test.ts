@@ -3,7 +3,6 @@ import {
   drawMathJaxSvg,
   drawMathRaster,
   rasterizeMathSvg,
-  sizeMathSvgForRaster,
   tintMathRaster,
 } from './raster.js';
 import { MAX_CANVAS_AREA } from '../canvas/clamp.js';
@@ -14,14 +13,6 @@ afterEach(() => {
 });
 
 describe('worker-safe math SVG rasterization', () => {
-  it('pins MathJax SVGs to a deterministic high-resolution pixel size', () => {
-    expect(sizeMathSvgForRaster(
-      '<svg width="2ex" height="1ex" viewBox="0 -800 2000 1000"></svg>',
-      2,
-      1,
-    )).toContain('<svg viewBox="0 -800 2000 1000" width="512" height="256">');
-  });
-
   it('draws MathJax paths and rules through the same Canvas path in workers', async () => {
     const path = { rect: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn() };
     const context = {
@@ -55,10 +46,10 @@ describe('worker-safe math SVG rasterization', () => {
 
     expect(raster.widthPx).toBe(128);
     expect(raster.heightPx).toBe(64);
-    expect(context.drawImage).toHaveBeenCalledTimes(2);
+    expect(context.drawImage).toHaveBeenCalledTimes(1);
     expect(context.imageSmoothingEnabled).toBe(true);
-    expect(context.imageSmoothingQuality).toBe('high');
-    expect(context.setTransform).toHaveBeenCalledWith(0.256, 0, 0, 0.256, -0, 204.8);
+    expect(context.imageSmoothingQuality).toBe('low');
+    expect(context.setTransform).toHaveBeenCalledWith(0.128, 0, 0, 0.128, -0, 102.4);
     expect(context.scale).toHaveBeenCalledWith(1, -1);
     expect(context.fill).toHaveBeenCalledTimes(2);
     expect(path.rect).toHaveBeenCalledWith(1, 2, 3, 4);
@@ -166,6 +157,7 @@ describe('worker-safe math SVG rasterization', () => {
     }, '#000000');
     fills.length = 0;
 
+    expect(tintMathRaster(raster, '#000000')).toBe(raster.source);
     tintMathRaster(raster, '#ffffff');
 
     expect(fills).toEqual(['#ffffff', '#ff0000']);
