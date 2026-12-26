@@ -10650,14 +10650,15 @@ fn math_run(
             italic: fmt.italic == Some(true),
         }
     };
-    // Word draws the characters of all objects at the size of the first one's
-    // control; each keeps its own colour. In its PDF, controls of 12 and 24 pt
-    // are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of 24 pt after
-    // an object without a control is at the size of the paragraph. With a run
-    // before that object it is at the size of the run: in docx-024 and
-    // docx-180, 9 pt paragraphs, the fraction bar of a 12 pt "x=a/b" is 0.84 pt
-    // thick, of one that starts with the fraction 0.6 pt.
-    let control_size = crate::math::first_control(om).and_then(|node| look(node).size);
+    // Word draws the characters of all objects at the size of the first run or
+    // object of the equation; each keeps its own colour. In its PDF, controls of
+    // 12 and 24 pt are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of
+    // 24 pt after an object without a control is at the size of the paragraph.
+    // A run before them decides instead of their controls, also in a tracked
+    // insertion or deletion: controls of 10 pt after a run of 20 pt are at 20 pt.
+    // In docx-024 and docx-180, 9 pt paragraphs, the fraction bar of a 12 pt
+    // "x=a/b" is 0.84 pt thick, of one that starts with the fraction 0.6 pt.
+    let control_size = crate::math::first_part(om).and_then(|node| look(node).size);
     let math = crate::math::parse_styled_omath(om, settings, &|node| {
         let own = look(node);
         crate::math::MathLook {
@@ -25093,6 +25094,18 @@ mod math_jc_tests {
         );
         assert_eq!(size, 20.0);
         assert!(!nodes.contains("__size"), "{nodes}");
+        // Also where the object states another one, and from a tracked run.
+        let run = r#"<m:r><w:rPr><w:sz w:val="24"/></w:rPr><m:t>x</m:t></m:r>"#;
+        for before in [
+            run.to_string(),
+            format!(r#"<w:ins w:id="1" w:author="A">{run}</w:ins>"#),
+            format!(r#"<w:del w:id="1" w:author="A">{run}</w:del>"#),
+        ] {
+            let (size, nodes) =
+                first_math(&format!("<m:oMath>{before}{}</m:oMath>", fraction(&large)));
+            assert_eq!(size, 12.0);
+            assert!(!nodes.contains("__size"), "{nodes}");
+        }
     }
 
     #[test]

@@ -884,17 +884,16 @@ fn is_object(n: Node) -> bool {
         )
 }
 
-/// What states the look of the first object of an equation: its `m:ctrlPr`;
-/// without one the run before it in the equation, or else the object itself.
-pub fn first_control<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
-    let object = equation.descendants().find(|n| is_object(*n))?;
-    let run_before = || {
-        object
-            .prev_siblings()
-            .skip(1)
-            .find(|n| crate::ns::is_m_ns(n.tag_name().namespace()) && n.tag_name().name() == "r")
-    };
-    Some(control(object).or_else(run_before).unwrap_or(object))
+/// What states the size of the objects in a Word equation: its first run or
+/// object in document order, tracked ones included; of an object the
+/// `m:ctrlPr`, or without one the object itself.
+pub fn first_part<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    let is_run =
+        |n: Node| crate::ns::is_m_ns(n.tag_name().namespace()) && n.tag_name().name() == "r";
+    let first = equation
+        .descendants()
+        .find(|n| is_run(*n) || is_object(*n))?;
+    Some(control(first).unwrap_or(first))
 }
 
 /// The look PowerPoint and Excel give the parts of an equation: every object has
