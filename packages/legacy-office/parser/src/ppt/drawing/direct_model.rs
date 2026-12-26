@@ -2307,7 +2307,7 @@ mod tests {
         let blob = zip.finish().unwrap().into_inner();
         let property = record(
             0x13,
-            0xf00b,
+            0xf122,
             &[
                 0x83a9u16.to_le_bytes().as_slice(),
                 &(blob.len() as u32).to_le_bytes(),
@@ -2341,6 +2341,66 @@ mod tests {
         assert!(
             matches!(result.elements.as_slice(), [SlideElement::Shape(shape)] if shape.geometry == "rect")
         );
+    }
+
+    /// A line whose binary shape states no join takes the join of a DrawingML
+    /// copy that is not adopted, here round; the default of the shape type is
+    /// for shapes without such a copy.
+    #[test]
+    fn a_declined_alternative_restates_only_an_unstated_line_join() {
+        use std::io::Write;
+        let join = |kind: &str, theme: Option<crate::ppt::metro::Theme>, stated: Option<u32>| {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            zip.start_file("_rels/.rels", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            write!(zip, r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r" Type="http://schemas.microsoft.com/office/2006/relationships/{kind}" Target="part.xml"/></Relationships>"#).unwrap();
+            let blob = zip.finish().unwrap().into_inner();
+            let table = |kind: u16, properties: &[(u16, u32)], complex: &[u8]| {
+                let mut payload = Vec::new();
+                for (id, value) in properties {
+                    payload.extend(id.to_le_bytes());
+                    payload.extend(value.to_le_bytes());
+                }
+                payload.extend(complex);
+                record((properties.len() as u16) << 4 | 3, kind, &payload)
+            };
+            // lineColor, lineJoinStyle and the line booleans (MS-ODRAW 2.3.8).
+            let mut line = vec![(0x01c0, 0)];
+            line.extend(stated.map(|join| (0x01d6, join)));
+            line.push((0x01ff, 0x0008_0008));
+            let tables = vec![
+                table(0xf00b, &line, &[]),
+                table(0xf122, &[(0x83a9, blob.len() as u32)], &blob),
+            ];
+            let drawing = record(
+                15,
+                1036,
+                &record(15, 0xf002, &shape(1, 0, 0xf010, [0, 0, 100, 100], tables)),
+            );
+            let document = record(15, SLIDE_CONTAINER, &drawing);
+            let (span, _) = record_span_with_end(&document, 0, &mut 100, "slide").unwrap();
+            let mut presentation = presentation(span);
+            presentation.metro_themes = vec![theme.map(Into::into)];
+            let mut result = slide(
+                0,
+                &presentation,
+                &document,
+                None,
+                &mut media::SpanStore::new(Vec::new()),
+                &mut 10_000,
+                &mut 100_000,
+                &mut (16 * 1024 * 1024),
+            )
+            .unwrap();
+            match result.elements.remove(0) {
+                SlideElement::Shape(shape) => shape.stroke.unwrap().line_join.unwrap(),
+                _ => panic!("expected a shape"),
+            }
+        };
+        let declined = || Some(crate::ppt::metro::Theme::BudgetLimited);
+        assert_eq!(join("downRev", None, None), "miter");
+        assert_eq!(join("shapeXml", declined(), None), "round");
+        assert_eq!(join("shapeXml", declined(), Some(1)), "miter");
     }
 
     /// A text box with one interaction (MS-PPT 2.6.8-10) on its first two
