@@ -54,6 +54,14 @@ describe('svgScalesWithTarget', () => {
   ])('%s: %s', async (source, expected) => {
     expect(await svgScalesWithTarget(new Blob([source]))).toBe(expected);
   });
+
+  it('reads a blob once', async () => {
+    const blob = new Blob(['<svg viewBox="0 0 1 1"/>']);
+    const slice = vi.spyOn(blob, 'slice');
+    expect(await svgScalesWithTarget(blob)).toBe(true);
+    expect(await svgScalesWithTarget(blob)).toBe(true);
+    expect(slice).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('decodeSvgBlobOnMainThread', () => {
@@ -93,6 +101,10 @@ describe('decodeSvgBlobOnMainThread', () => {
     }
   });
 
+  it('keeps every pixel of a size at the pixel limit', () => {
+    expect(boundedSvgRasterSize(1280, 720, 1280 * 720)).toEqual({ width: 1280, height: 720 });
+  });
+
   it.each([
     // [natural size, target, limit, decoded grid, the drawing's own surface before it is stretched]
     ['a square drawing on a 4:3 box', [150, 150], [1920, 1440], 1920 * 1440, [1920, 1440], [1920, 1920]],
@@ -101,6 +113,7 @@ describe('decodeSvgBlobOnMainThread', () => {
     ['no room for a second surface', [150, 150], [7000, 4000], 28_000_000, [5291, 5291]],
     ['room for the whole drawing', [150, 150], [1920, 1440], 1920 * 1920, [1920, 1920]],
     ['a limit below the box', [150, 150], [1920, 1440], 1_000_000, [1000, 1000]],
+    ['a limit that the drawing fills', [640, 360], [2560, 1440], 1280 * 720, [1280, 720]],
   ] as const)('keeps every axis of the box within a pixel limit: %s', async (_name, natural, target, maxPixels, grid, own?: readonly [number, number]) => {
     const drawn: unknown[] = [];
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);

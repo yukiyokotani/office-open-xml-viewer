@@ -42,7 +42,10 @@ export function boundedSvgRasterSize(
   // Divide the square roots separately: `width * height` can overflow to
   // Infinity for finite hostile inputs, which would collapse the scale to zero
   // and produce NaN dimensions after multiplication.
-  const pixelScale = Math.sqrt(maxPixels) / Math.sqrt(width) / Math.sqrt(height);
+  // The roots are not exact either: a size at the limit would lose a pixel.
+  const pixelScale = width * height <= maxPixels
+    ? 1
+    : Math.sqrt(maxPixels) / Math.sqrt(width) / Math.sqrt(height);
   const scale = Math.min(
     1,
     MAX_RASTER_DIMENSION / width,
@@ -78,7 +81,8 @@ function svgRasterCoverageSize(
   const quotaScale = Math.min(
     MAX_RASTER_DIMENSION / sourceWidth,
     MAX_RASTER_DIMENSION / sourceHeight,
-    Math.sqrt(maxPixels) / Math.sqrt(sourceWidth) / Math.sqrt(sourceHeight),
+    // One root, exact where the limit is a multiple of the drawing.
+    Math.sqrt(maxPixels / sourceWidth / sourceHeight),
   );
   if (!Number.isFinite(requiredScale) || !(requiredScale > 0)
     || !Number.isFinite(quotaScale) || !(quotaScale > 0)) {
@@ -140,16 +144,23 @@ export function assertSvgRasterCoverage(
   );
 }
 
+const scalingBlobs = new WeakMap<Blob, boolean>();
+
 /** Whether the drawing scales with the surface it is rasterized to: its root
  * states a viewBox, or a width and a height. Without them the browser lays the
  * drawing out on the surface in CSS pixels, so a larger surface shows more
  * empty room around it rather than a sharper drawing. A root that does not
- * start within the first 64 KiB counts as not scaling. */
+ * start within the first 64 KiB counts as not scaling. A slide asks at every
+ * paint, so the answer is kept for each blob. */
 export async function svgScalesWithTarget(blob: Blob): Promise<boolean> {
+  const known = scalingBlobs.get(blob);
+  if (known !== undefined) return known;
   const source = (await blob.slice(0, 1 << 16).text()).replace(/<!--[\s\S]*?-->/g, '');
   const root = /<(?:[\w.-]+:)?svg(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/.exec(source)?.[0] ?? '';
   const states = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(["'])\\s*[\\d.+-][^%"']*\\1`).test(root);
-  return states('viewBox') || (states('width') && states('height'));
+  const scales = states('viewBox') || (states('width') && states('height'));
+  scalingBlobs.set(blob, scales);
+  return scales;
 }
 
 function svgCanvas(width: number, height: number) {
