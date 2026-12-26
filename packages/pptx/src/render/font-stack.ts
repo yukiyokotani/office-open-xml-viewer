@@ -6,7 +6,7 @@ import {
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import {
   type CjkLang, type FontGenericClass, normalizeLocalFontMetricFamily, farEastClassFromCharset,
-  fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork,
+  declaredRangesHold, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork,
   type CanvasFontBoxProbeContext, type OwningFamily, cjkFallbackChain, cjkLangFromCharset,
   cssGenericFamily, genericClassFromFontData, isArabicCharset, symbolTextToUnicodeSegments,
   type SymbolTextSegment, substituteEntryCoversText,
@@ -386,13 +386,14 @@ function owningFace(
   return owner;
 }
 
-/** Whether the face of `font` (one family) draws the ideograph or the Hangul
- *  syllable that every East Asian code page of its script has. */
-function drawsFarEast(ctx: CanvasFontBoxProbeContext, font: string, faces: RenderLineFaces): boolean {
-  let draws = faces.farEast.get(font);
+/** Whether the owning face draws the ideograph or the Hangul syllable that
+ *  every East Asian code page of its script has. */
+function drawsFarEast(ctx: CanvasFontBoxProbeContext, owner: OwningFamily, faces: RenderLineFaces): boolean {
+  let draws = faces.farEast.get(owner.font);
   if (draws === undefined) {
-    draws = !!fontFamilyOwningEach(ctx, font, '\u4e00\uac00', true);
-    faces.farEast.set(font, draws);
+    draws = declaredRangesHold(ctx, owner.family, owner.font, '\u4e00\uac00')
+      ?? !!fontFamilyOwningEach(ctx, owner.font, '\u4e00\uac00', true);
+    faces.farEast.set(owner.font, draws);
   }
   return draws;
 }
@@ -465,7 +466,7 @@ export function lineMetricFor(
     // A served or embedded alias identifies the same face. A generic or
     // substitute owns its measured box but has no claim to this charset.
     const ownerFarEast = farEast && !owner.generic && ownsAuthored(owner.family, family, rc)
-      && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner.font, kept)));
+      && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner, kept)));
     return powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;

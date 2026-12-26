@@ -194,6 +194,25 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(measurements('abcdefghijklmnopqrstuvwxyz') - few).toBeLessThanOrEqual(24);
   });
 
+  it('takes the East Asian letters of a web font in parts from its ranges, without measuring them', () => {
+    const asked = (...ranges: string[]) => {
+      const faces = ranges.map((unicodeRange) => ({ family: 'Web Face', style: 'normal', weight: '400', unicodeRange }));
+      const ctx = realm('Latin Face', 'Web Face', true, [0.8, 0.2], faces);
+      const measure = ctx.measureText.bind(ctx);
+      let probed = false;
+      ctx.measureText = (text: string) => { probed ||= /[\u4e00\uac00]/u.test(text); return measure(text); };
+      const rc = renderContext({ officeInstalledFamilies: ['web face'], naturalLines: true });
+      const box = metricOf(ctx, paragraph('Ab', 'Web Face'), rc, 'A')!;
+      return { farEast: box.excel!.ascent > box.glyph!.ascent, probed };
+    };
+    expect(asked('U+0-FF', 'U+4E00-4EFF')).toEqual({ farEast: true, probed: false });
+    expect(asked('U+0-FF', 'U+AC00-ACFF')).toEqual({ farEast: true, probed: false });
+    expect(asked('U+0-FF', 'U+100-17F')).toEqual({ farEast: false, probed: false });
+    // No range stated, or no registered face: the face is measured.
+    expect(asked('U+0-10FFFF')).toEqual({ farEast: true, probed: true });
+    expect(asked()).toEqual({ farEast: true, probed: true });
+  });
+
   it('compares the names of a painting face once per render in bodies of natural lines', async () => {
     const compared = async (bodies: number, natural: boolean, charset?: string) => {
       const { fontFamilyKey } = await import('@silurus/ooxml-core/internal/font-sources');

@@ -114,6 +114,20 @@ export function fontBoxCoverage(context: CanvasFontBoxProbeContext, font: string
   return true;
 }
 
+/** Whether the FontFaces registered for `family` in the style and weight of
+ * `font` declare a range that holds one of `characters`. Measuring them would
+ * make the browser fetch the part that does. Undefined when none does and one
+ * declares no range (or the full one, its default), or none is registered:
+ * only a measurement tells then. */
+export function declaredRangesHold(context: CanvasFontBoxProbeContext, family: string, font: string, characters: string): boolean | undefined {
+  const set = contextFontSet(context);
+  if (!set || typeof set.forEach !== 'function') return undefined;
+  const ranges = fontFacesForTuple(set, family, font).map((face) => parseUnicodeRangePairs(face.unicodeRange));
+  const stated = ranges.filter((range) => range && !(range[0] === 0 && range[1] === 0x10ffff));
+  if (stated.some((range) => [...characters].some((character) => inPairs(range, character.codePointAt(0)!)))) return true;
+  return stated.length > 0 && stated.length === ranges.length ? false : undefined;
+}
+
 /** Whether the Canvas font box of `font` cannot be attributed to the one face
  * that paints `text`; without a text, to one face for every text. */
 export function fontBoxAmbiguous(context: CanvasFontBoxProbeContext, font: string, text?: string): boolean {
