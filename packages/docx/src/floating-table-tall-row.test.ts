@@ -242,6 +242,15 @@ it.each([[10, ''], [60, ''], [60, '<w:vMerge w:val="restart"/>']] as const)('goe
   expect(pages.flat()).toEqual(text);
 });
 
+// The pieces of a line stand in visual order: the last lines of both widths end
+// with the same right-to-left word and do not start at the same one.
+it.each([[1500, 1900], [2000, 1700]])('goes on with right-to-left text of a table cell cut in a column of %s in one of %s', (first, second) => {
+  const text = names('L', 100, 109);
+  const pages = documentBodies(`<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/></w:tblPr><w:tblGrid><w:gridCol w:w="600"/></w:tblGrid><w:tr><w:tc><w:p><w:pPr><w:widowControl w:val="0"/><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">${text.join(' ')} </w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>
+    <w:sectPr><w:pgSz w:w="${800 + first + second}" w:h="1200"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/><w:cols w:num="2" w:equalWidth="0"><w:col w:w="${first}" w:space="0"/><w:col w:w="${second}"/></w:cols></w:sectPr>`, 15).map(wordsOf);
+  expect(pages.flat()).toEqual(text);
+});
+
 // The second column holds only a row lower than a line: the merged cell is still
 // cut where the first column cut it.
 it('goes on with a merged cell after a column that holds none of its lines', () => {

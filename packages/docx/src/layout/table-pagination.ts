@@ -4169,6 +4169,16 @@ function cellAtColumns(
     cell.columnStart === place.columnStart && cell.columnSpan === place.columnSpan));
 }
 
+/** Whether two cursors of one position (cursorPosition) go on in the same lines,
+ * those of nested tables included. */
+function sameCutParagraphs(a: TableFragmentCursor, b: TableFragmentCursor): boolean {
+  return a.cells.every((cell, index) => {
+    const other = b.cells[index];
+    return cell.cutParagraph === other?.cutParagraph && (cell.nestedCursor === null
+      || (!!other?.nestedCursor && sameCutParagraphs(cell.nestedCursor, other.nestedCursor)));
+  }) && (a.mergedCells ?? []).every((carry, index) => carry.cutParagraph === b.mergedCells?.[index]?.cutParagraph);
+}
+
 /** The latest continuation of a table (carriedMergeSource): a page may ask for
  * its own again, the next page does not. Only one is kept, because each has
  * row lists as long as the table's. */
@@ -4193,10 +4203,7 @@ function carriedMergeSource(
   const { headerPages: _pagesOnly, ...position } = cursor;
   const key = cursorPosition(position);
   const latest = carriedMergeSources.get(acquired);
-  if (latest?.key === key
-    && cursor.cells.every((cell, index) => cell.cutParagraph === latest.cursor.cells[index]?.cutParagraph)
-    && cursor.mergedCells?.every((carry, index) => (
-      carry.cutParagraph === latest.cursor.mergedCells?.[index]?.cutParagraph))) return latest.source;
+  if (latest?.key === key && sameCutParagraphs(cursor, latest.cursor)) return latest.source;
   const { rowIndex } = cursor;
   const row = acquired.input.rows[rowIndex]!;
   const cells = [...row.cells];

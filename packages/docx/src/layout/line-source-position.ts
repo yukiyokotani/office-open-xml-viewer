@@ -41,8 +41,13 @@ export function lineSourcePosition(block: ParagraphLayout, lineIndex: number,
   index: ParagraphContinuationIndex): LineSourcePosition {
   const line = block.lines[lineIndex];
   if (!line) return null;
-  const first = line.placements.find(placement => placement.kind !== 'text'
-    || placement.role !== 'numbering-marker');
+  // Placements stand in visual order (UAX #9): the first one of a line with
+  // right-to-left text may hold its end.
+  let first: (typeof line.placements)[number] | undefined;
+  for (const placement of line.placements) {
+    if (placement.kind === 'text' && placement.role === 'numbering-marker') continue;
+    if (!first || placement.range.start < first.range.start) first = placement;
+  }
   // Coalesced glyph sequences retain each original run's ownership range.
   // sourceRunIndex alone names only the sequence's first run and would reject
   // an unchanged cut whenever an earlier resolved field changes display length.
