@@ -6140,7 +6140,8 @@ function* paginateBodyPassSteps(
               if (atRowEnd && at === 0) return null;
               const start = admitFootnotesInOrder(ids, widthPt, Math.max(0, bandPt - flowChargePt(held)));
               const cut = start.continuations[0];
-              if (atRowEnd && !cut) return null;
+              // Without a cursor the note has not started.
+              if (cut ? !cut.cursor : atRowEnd) return null;
               // The notes of the lines above stay whole. §17.3.1.44: a note
               // does not start with one line of several.
               if (cut && (lines.slice(0, index).some((above) => above.ids.includes(cut.id))
