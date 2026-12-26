@@ -56,6 +56,7 @@ import {
   wordDashJoinsAfter,
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
+  wordInlinePictureLineFitWidthPt,
   WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
 } from '../layout/line-compatibility.js';
 import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment, type RubyGroup } from './model.js';
@@ -1285,15 +1286,18 @@ type ImageSegmentSource = Readonly<{
 /** The line segment of a picture, available or not (§20.4.2.8 inline,
  * §20.4.2.3 anchor). */
 function imageSegment(img: ImageSegmentSource, environment: LineLayoutEnvironment): LayoutImageSeg {
+  const box = img.anchor ? { widthPt: img.widthPt, heightPt: img.heightPt } : inlineEffectExtentBox(
+    img.inlineEffectExtent, img.widthPt, img.heightPt, environment.uprightResourceOrientation,
+    wordInlineDrawingTurnsFootprint(drawingMlInlinePictureTurn(img)),
+  );
   return {
     imagePath: img.imagePath,
     mimeType: img.mimeType,
     ...(img.anchor ? {} : { inlinePicture: true as const }),
     ...(!img.anchor && img.inlinePositionPt ? { positionPt: img.inlinePositionPt } : {}),
-    ...(img.anchor ? { widthPt: img.widthPt, heightPt: img.heightPt } : inlineEffectExtentBox(
-      img.inlineEffectExtent, img.widthPt, img.heightPt, environment.uprightResourceOrientation,
-      wordInlineDrawingTurnsFootprint(drawingMlInlinePictureTurn(img)),
-    )),
+    ...box,
+    ...(!img.anchor && environment.layoutServices?.text.libreOfficeLineBoxes !== true
+      ? { lineFitWidthPt: wordInlinePictureLineFitWidthPt(box.widthPt) } : {}),
     ...(!img.anchor && wordInlinePictureClipsToLine(drawingMlInlinePictureTurn(img))
       ? { clipToLine: true as const } : {}),
     rotation: img.rotation,

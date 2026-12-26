@@ -612,6 +612,9 @@ export function measureParagraph(
       && environment.pageWritingMode === 'horizontal-tb'
       && environment.verticalCJK !== true && environment.verticalPageFrame !== true
       && !context.lineGrid.active && !context.characterGrid.active && !context.baseRtl;
+    // The leading of a line that holds drawings only is that of the Latin face.
+    const drawingsOnly = !context.lineGrid.active && !context.characterGrid.active
+      && paragraph.runs.every(isInlineDrawingRun);
     let fallbackSinglePx: number | undefined;
     for (const segment of segments) {
       if (!('imagePath' in segment) || segment.inlinePicture !== true) continue;
@@ -622,7 +625,7 @@ export function measureParagraph(
         : undefined;
       const shapeInput = useRunFont ? objectRun?.inlineObjectShapeInput : undefined;
       const measureSingle = () => paragraphMarkLineMetrics(
-        paragraph, 1, undefined, false, markUsesEastAsianGrid,
+        paragraph, 1, undefined, false, markUsesEastAsianGrid && !drawingsOnly,
         measurer.context, fontFamilyClasses, null, environment.resolvedLocalFonts,
         environment.layoutServices?.text, shapeInput ?? environment.paragraphMarkShapeInput,
       ).advancePx;
@@ -636,10 +639,11 @@ export function measureParagraph(
   // ECMA-376 §17.3.1.33: a line height never specified in the style hierarchy
   // sizes each line automatically from its contents, the same allocation as
   // authored auto single spacing, so both take this minimum.
-  if ((context.lineSpacing == null
-    || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value >= 1))
+  if ((context.lineSpacing == null || context.lineSpacing.rule === 'auto')
     && environment.inlineObjectRunLeadingAdmitted === true
-    && compat.inlinePictureAutoLeading && !paragraph.numbering && !paragraph.framePr
+    // LibreOffice gives a line of pictures their height alone.
+    && (compat.inlinePictureAutoLeading || environment.layoutServices?.text.libreOfficeLineBoxes !== true)
+    && !paragraph.numbering && !paragraph.framePr
     && environment.pageWritingMode === 'horizontal-tb'
     && environment.verticalCJK !== true && environment.verticalPageFrame !== true
     && !context.lineGrid.active && !context.characterGrid.active && !context.baseRtl
@@ -655,9 +659,12 @@ export function measureParagraph(
       if (!run || (run.type !== 'shape' && run.type !== 'image' && run.type !== 'unavailableDrawing')
         || !run.inlineObjectShapeInput) continue;
       if (run.inlineObjectOrigin !== 'drawingml' && !(run.inlineObjectOrigin === 'vmlStaticTextbox' && boxOnly)) continue;
-      const minimum = paragraphMarkLineMetrics(paragraph, 1, undefined, false, markUsesEastAsianGrid,
+      // The object is no East Asian character: its run, or the mark, gives the
+      // Latin face whatever its hint and the scripts of the document.
+      const font = compat.inlinePictureLeastLine === 'run' ? run.inlineObjectShapeInput : environment.paragraphMarkShapeInput;
+      const minimum = paragraphMarkLineMetrics(paragraph, 1, undefined, false, false,
         measurer.context, fontFamilyClasses, null, environment.resolvedLocalFonts,
-        environment.layoutServices?.text, run.inlineObjectShapeInput).advancePx;
+        environment.layoutServices?.text, font && { ...font, fontHint: undefined }).advancePx;
       if (run.inlineObjectOrigin === 'drawingml') segment.objectRunBaselineMinimumPx = minimum;
       else segment.objectRunAdvanceMinimumPx = minimum;
     }

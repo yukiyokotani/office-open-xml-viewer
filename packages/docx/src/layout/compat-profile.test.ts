@@ -57,6 +57,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     specifiedTextLineBoxMode: mode === 14 || mode === 15,
     specifiedTextLineBoxMode15: mode === 15,
     inlinePictureAutoLeading: mode === 15,
+    inlinePictureLeastLine: mode === 15 ? 'run' : 'mark',
     gridEdgeBesideFloatKeepsRelief: mode === 15,
     hostFloatBottomMarginDeferral: mode === 15,
     pageAnchoredTableCut: s.__plainTableRowPagination === true ? (s.__pageTablesPassMargin === true ? 'page' : 'margin') : 'none',

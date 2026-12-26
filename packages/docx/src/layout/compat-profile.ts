@@ -350,6 +350,12 @@ export interface DocxCompatProfile {
    */
   readonly inlinePictureAutoLeading: boolean;
   /**
+   * What gives a line of inline drawings its least height: the paragraph mark
+   * before compatibility mode 15, the run of each drawing in it.
+   * @compatRule word-inline-picture-auto-leading
+   */
+  readonly inlinePictureLeastLine: 'mark' | 'run';
+  /**
    * Compatibility mode other than 15 (including omitted).
    * @compatRule word-line-end-justification
    */
@@ -657,6 +663,7 @@ export function buildDocxCompatProfile(
     specifiedTextLineBoxMode15: mode15,
     verticalExactLineAxisMode15: mode15,
     inlinePictureAutoLeading: mode15,
+    inlinePictureLeastLine: mode15 ? 'run' : 'mark',
     gridEdgeBesideFloatKeepsRelief: mode15,
     hostFloatBottomMarginDeferral: mode15,
     neverTableSearch: settings?.__plainTableRowPagination === true ? 'below' : mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
