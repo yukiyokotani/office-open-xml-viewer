@@ -1166,12 +1166,14 @@ function layoutBodyStory(
   const storyFramed = request.pageFrames !== undefined;
   const band = request.bandTranslationPt ?? (storyFramed ? Object.freeze({ xPt: 0, yPt: 0 }) : undefined);
   // WORD_HEADER_ANCHOR_WRAP: how a paragraph states the drawings of a header.
+  const { headerTextOverDrawings } = state.layoutSettings.compat;
   const headerWrap = request.source.story !== 'header' ? {}
-    : !state.layoutSettings.compat.headerFooterTextWrapsTables ? { headerWrapBand: 'none' as const }
+    : headerTextOverDrawings !== 'none' ? { headerWrapBand: headerTextOverDrawings }
     : band ? { headerWrapBand: band.yPt } : {};
   const headerFloats = candidate.floats;
-  if (headerWrap.headerWrapBand === 'none') {
-    candidate.floats = headerFloats.filter(({ mode }) => mode !== 'topAndBottom');
+  if (typeof headerWrap.headerWrapBand === 'string') {
+    candidate.floats = headerFloats.filter(({ mode, kind }) => (
+      headerWrap.headerWrapBand === 'every' ? kind !== 'shape' : mode !== 'topAndBottom'));
   } else if (headerWrap.headerWrapBand !== undefined) {
     const shiftPt = headerWrap.headerWrapBand;
     candidate.floats = headerFloats.map((float) => ({
@@ -1506,7 +1508,7 @@ function layoutBodyStory(
       // WORD_HEADER_ANCHOR_WRAP: such a drawing wraps the story where the band
       // places it. As beside a page-placed frame, the band of a header does
       // not depend on what it pushes down.
-      if (request.source.story === 'header' && state.layoutSettings.compat.headerFooterTextWrapsTables
+      if (request.source.story === 'header' && headerTextOverDrawings === 'none'
         && result.layout.anchorFrames?.some((frame) => frame.status === 'resolved' && frame.geometry.wrapBounds !== null
           && frame.geometry.wrap.kind !== 'none' && anchorAxisOwnership(frame, 'vertical') === 'page')) bandDependent = true;
       const retained = request.source.story === 'footnote' || request.source.story === 'endnote'

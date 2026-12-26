@@ -74,14 +74,14 @@ function paragraph(text: string, ...drawings: Run[]): BodyElement {
   } as BodyElement;
 }
 
-function tops(header: BodyElement[], compatibilityMode: number, marginTop = 40) {
+function tops(header: BodyElement[], compatibilityMode: number, marginTop = 40, settings: object = {}) {
   const model: DocxDocumentModel = {
     body: [paragraph('body')],
     section: {
       pageWidth: 400, pageHeight: 300, marginTop, marginRight: 40, marginBottom: 40, marginLeft: 40,
       headerDistance: 10, footerDistance: 10, titlePage: false, evenAndOddHeaders: false,
     },
-    settings: { compatibilityMode },
+    settings: { compatibilityMode, ...settings },
     headers: { default: { body: header }, first: null, even: null },
     footers: { default: null, first: null, even: null },
     footnotes: [], endnotes: [], fontFamilyClasses: {},
@@ -116,6 +116,14 @@ describe('a topAndBottom drawing of a header', () => {
     expect(tops([paragraph('', logo('page', 40, 30, 20, 340, 'square'))], 15)).toEqual({ header: [10], body: [60] });
     // 60pt are left to the right of it.
     expect(tops([paragraph('', logo('page', 60, 30, 0, 270, 'square'))], 15).body).toEqual([40]);
+  });
+
+  it('moves the body and never the header text where stories are shown whole', () => {
+    const whole = { __wholeHeaderFooterStories: true };
+    for (const kind of ['topAndBottom', 'square'] as const) {
+      expect(tops([paragraph('h1'), paragraph('h2', logo('page', 80, 0, 0, 400, kind))], 15, 40, whole)).toEqual({ header: [10, 20], body: [80] });
+      expect(tops([paragraph('h', logo('paragraph', 80, 0, 0, 400, kind))], 15, 40, whole)).toEqual({ header: [10], body: [90] });
+    }
   });
 
   it('moves the body below it under an exact top margin', () => {

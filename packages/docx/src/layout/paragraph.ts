@@ -3314,9 +3314,9 @@ export interface ParagraphAcquisitionOptions {
   readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
   /** WORD_HEADER_ANCHOR_WRAP, set for a paragraph of a header: the block
    * translation its flow still receives, through which the exclusion of a
-   * page-placed drawing is stated in the story; `'none'` where the text of the
-   * story does not keep clear of a topAndBottom drawing. */
-  readonly headerWrapBand?: number | 'none';
+   * page-placed drawing is stated in the story; or the drawings that the text
+   * of the story is laid out over (DocxCompatProfile.headerTextOverDrawings). */
+  readonly headerWrapBand?: number | 'topAndBottom' | 'every';
   /**
    * The page frames that translation reaches, when they are not the
    * `anchorFrames` page: in a text box story, the destination page carried
@@ -7225,7 +7225,7 @@ function acquireAnchorOccurrence(
   const storyShiftPt = typeof headerWrapBand === 'number' && wrapOwnership === 'page' ? -headerWrapBand : 0;
   const wrapPolygon = wrapBounds ? effectiveResult.geometry.wrap.polygon?.points ?? rectanglePolygon(wrapBounds) : [];
   const exclusion = wrapBounds && effectiveResult.geometry.wrap.kind !== 'none'
-    && !(headerWrapBand === 'none' && effectiveResult.geometry.wrap.kind === 'topAndBottom') ? {
+    && headerWrapBand !== 'every' && headerWrapBand !== effectiveResult.geometry.wrap.kind ? {
     id: `${options.id}:anchor-exclusion:${occurrenceId}`,
     wrap: effectiveResult.geometry.wrap.kind,
     ...(effectiveResult.geometry.wrap.side
