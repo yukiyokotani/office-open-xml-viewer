@@ -102,9 +102,9 @@ describe('frame geometry (§17.3.1.11) — drop cap placement', () => {
     expect([b.x, b.exRight]).toEqual([0, 130]);
   });
 
-  it.each([['text', 320], ['margin', 100]] as const)('dropCap="margin", hAnchor="%s": the frame starts at the text', (hAnchor, left) => {
+  it.each(['text', 'margin'])('dropCap="margin", hAnchor="%s": the frame starts at the text of its column', (hAnchor) => {
     const st = makeState({ contentX: 320, contentW: 180 });
-    expect(box(frame({ dropCap: 'margin', lines: 3, hAnchor, hSpace: 8 }), st, 150, 39, 40, 12).x).toBe(left);
+    expect(box(frame({ dropCap: 'margin', lines: 3, hAnchor, hSpace: 8 }), st, 150, 39, 40, 12).x).toBe(320);
   });
 
   it('drop cap emits a right-side square float (text wraps to the right only)', () => {
