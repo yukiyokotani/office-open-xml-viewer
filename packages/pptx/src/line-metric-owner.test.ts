@@ -159,6 +159,52 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(metricOf(ctx, paragraph('Ab', 'Latin Face'), latin, 'A')?.excel).toEqual({ ascent: 0.8, descent: 0.2 });
   });
 
+  it('sizes a line with a symbol by the symbol font, so its text box keeps the metric lines', () => {
+    const arrow = (sym: string) => {
+      const para = paragraph('Ab ', 'Latin Face');
+      return { ...para, runs: [...para.runs, { ...para.runs[0], text: '\uf0df', fontFamilySym: sym }] } as Paragraph;
+    };
+    const rc = {
+      themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'],
+    } as RenderContext;
+    // No Wingdings on the host: the arrow is converted, its line is not.
+    const converted = metricOf(realm('Latin Face', '__served'), arrow('Wingdings'), rc, '←');
+    expect(converted?.share).toBeCloseTo(1841 / (1841 + 432), 6);
+    // The host's own face is measured.
+    const kept = { ...rc, symbolFaces: {
+      draws: () => true, segments: (text: string) => [{ text, mapped: false }],
+    } } as unknown as RenderContext;
+    expect(metricOf(realm('Latin Face', 'Wingdings'), arrow('Wingdings'), kept, '\uf0df')?.glyph)
+      .toEqual({ ascent: 0.9, descent: 0.3 });
+    // An arrow in the second line does not move the first one.
+    const baselines = (second: Paragraph, context = rc) => {
+      const ctx = realm('Latin Face', '__served');
+      const at: number[] = [];
+      ctx.fillText = (_text: string, _x: number, y: number) => { at.push(y); };
+      renderTextBody(ctx, {
+        verticalAnchor: 't', paragraphs: [paragraph('Ab', 'Latin Face'), second],
+        defaultFontSize: 24, defaultBold: null, defaultItalic: null,
+        lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'none', vert: 'horz', autoFit: 'sp',
+      } as unknown as TextBody, 0, 0, 400, 100, 1 / 12700, null, 0, false, false, '#000000', undefined, context);
+      return at;
+    };
+    expect(baselines(arrow('Wingdings'))[0]).toBeCloseTo(baselines(paragraph('Ab', 'Latin Face'))[0]!, 6);
+    // A larger symbol between runs opens the line by the symbol font alone:
+    // the descent of a 24 pt line and the ascent of a 38.4 pt line of Symbol.
+    const large = arrow('Symbol');
+    const text = large.runs[0]!;
+    large.runs = [text, { ...large.runs[1]!, fontSize: 38.4 } as TextRunData, text];
+    const convert = { ...rc, symbolFaces: {
+      draws: () => false, segments: () => [{ text: '⇓', mapped: true }],
+    } } as unknown as RenderContext;
+    const [first, second] = baselines(large, convert);
+    expect(second! - first!).toBeCloseTo(1.2 * (24 * 0.2 + 38.4 * (2059 / 2509)), 4);
+    // At the end of the paragraph, its mark has the run's latin face.
+    large.runs = large.runs.slice(0, 2);
+    const [above, last] = baselines(large, convert);
+    expect(last! - above!).toBeCloseTo(1.2 * (24 * 0.2 + 38.4 * (2059 / 2509) / (2059 / 2509 + 0.2)), 4);
+  });
+
   it('keeps answers per render, so another canvas or replaced faces are measured afresh', () => {
     const render = (): RenderContext => ({
       themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'],
