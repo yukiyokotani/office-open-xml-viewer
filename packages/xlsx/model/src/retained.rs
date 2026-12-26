@@ -76,6 +76,7 @@ impl RetainedBytes for CfRule {
                 color,
                 min,
                 max,
+                lengths,
                 priority,
                 gradient,
                 active_formula,
@@ -86,6 +87,7 @@ impl RetainedBytes for CfRule {
                 .saturating_add(color.heap_bytes())
                 .saturating_add(min.heap_bytes())
                 .saturating_add(max.heap_bytes())
+                .saturating_add(lengths.heap_bytes())
                 .saturating_add(priority.heap_bytes())
                 .saturating_add(gradient.heap_bytes())
                 .saturating_add(active_formula.heap_bytes())
@@ -671,7 +673,9 @@ impl RetainedBytes for ShapeTextRun {
             Self::Math {
                 nodes,
                 color,
+                jc,
                 display: _,
+                continues: _,
                 font_size: _,
             } => {
                 // Nonempty OMML trees cannot receive a bounded-copy admission
@@ -680,7 +684,7 @@ impl RetainedBytes for ShapeTextRun {
                 // RetainedBytes resource policy; parsing, rendering and
                 // serialization do not use this estimate to reject math.
                 if nodes.is_empty() {
-                    color.heap_bytes()
+                    color.heap_bytes().saturating_add(jc.heap_bytes())
                 } else {
                     u64::MAX
                 }

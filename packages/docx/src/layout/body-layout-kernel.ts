@@ -72,6 +72,9 @@ export interface BodyParagraphAcquisitionInput {
   readonly location: BodyAcquisitionLocation;
   readonly availableInlineExtentPt: number;
   readonly suppressSpaceBefore: boolean;
+  /** WORD_AUTOMATIC_COLUMN_TOP_SPACING: the part of the space before that the
+   * space after left in the column above already gave. */
+  readonly foldedSpaceBeforePt?: number;
   readonly continuation: ParagraphFragmentCursor;
   /** WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL: host-float keys (HostFloatAnchor)
    * whose anchor line moves on; acquired without their text wrap. */
@@ -360,6 +363,11 @@ export interface NoteLayoutAcquisitionInput {
   readonly firstOnPage: boolean;
   /** The first note on this page resumes a note begun on an earlier page. */
   readonly continuing?: boolean;
+  /** The page of a note's reference where that is an earlier page. A PAGE
+   * field of a note shows the number of that page on every page the note
+   * goes on (Windows Word, compatibility modes 14 and 15, footnotes over two
+   * and three pages and document-end endnotes). */
+  readonly referencePageIndexOf?: (id: string) => number | undefined;
   /**
    * Present when the container already states the notes' final page
    * position (document-end endnotes are laid out where they are painted):

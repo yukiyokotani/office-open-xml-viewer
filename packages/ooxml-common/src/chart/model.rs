@@ -1757,7 +1757,7 @@ pub struct ChartSeries {
     pub cat_format_codes: Option<Vec<Option<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marker_symbol: Option<String>,
-    /// Application automatic scatter marker when the series omits a direct
+    /// Application automatic line or scatter marker when the series omits a direct
     /// `<c:marker><c:symbol>`. Kept separate from `marker_symbol` so source
     /// filtering can distinguish automatic style from authored formatting.
     #[serde(default, skip_serializing_if = "Option::is_none")]

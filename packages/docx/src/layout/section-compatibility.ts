@@ -10,7 +10,7 @@ export const WORD_NOTE_SEPARATOR_OFF_GRID = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'Issue #2362: in compatibility mode 15, the separator story keeps its natural single-line advance in lrTb and tbRl sections with an 18pt lines or linesAndChars grid, while numbered note paragraphs take the grid pitch. Explicit single automatic spacing and style snapToGrid=0 leave the separator unchanged. The typed conventional -1/0 stories load with or without settings listings. The PDF controls measure ordinary footnote separators; the same story acquisition handles continuation and endnote separators.',
+  description: 'Issue #2362: in compatibility mode 15, the separator story keeps its natural single-line advance in lrTb and tbRl sections with an 18pt lines or linesAndChars grid, while numbered note paragraphs take the grid pitch. Explicit single automatic spacing and style snapToGrid=0 leave the separator unchanged. Which story is used: word-note-separator-geometry. The PDF controls measure ordinary footnote separators; the same story acquisition handles continuation and endnote separators.',
 });
 
 export const WORD_DEFAULT_LINE_NUMBER_DISTANCE = defineCompatibilityRule({
@@ -55,7 +55,7 @@ export const WORD_SECTION_MARK_BLANK_PAGE_SUPPRESSION = defineCompatibilityRule(
     version: '16.111.1',
     platform: 'macOS 26.5.2',
   },
-  description: 'For the observed nextPage boundary, Word consumes an undecorated inkless paragraph that carries the section boundary on the outgoing page instead of creating an otherwise empty intermediate page solely for that non-painting mark. The following section still starts its requested page. Other section-start kinds remain outside this observation. Word for Windows 16.0.20625 does the same where a three-line footer, or a three-line header, moves the body edge (controls sb-footer-nextpage, sb-footer-nextpage-auto, sb-header-nextpage: 25 exact 24pt lines leave 12pt, the mark needs 24pt or one automatic line, and the next section starts at the top of page 2); a plain empty paragraph in the same place moves to page 2 (sb-footer-empty). A page with a footnote area stays outside this observation.',
+  description: 'Where the next section starts a page, Word consumes an undecorated inkless paragraph that carries the section boundary on the outgoing page instead of creating an otherwise empty intermediate page solely for that non-painting mark. The following section still starts its requested page. Word for Windows 16.0.20625 does the same where a three-line footer, or a three-line header, moves the body edge (controls sb-footer-nextpage, sb-footer-nextpage-auto, sb-header-nextpage: 25 exact 24pt lines leave 12pt, the mark needs 24pt or one automatic line, and the next section starts at the top of page 2); a plain empty paragraph in the same place moves to page 2 (sb-footer-empty). Windows PDFs of 12 documents (nextPage, evenPage and oddPage, modes 14 and 15, with and without a footnote on the page) show the same for each of 21 marks: with 0, 6 or 12pt left for a 12pt line, plain, numbered, with keepNext, with 10pt before and 8pt after, or with a heading style that has both, and after a table. A mark with text starts a page of its own. Not measured: a paragraph with keepNext before such a mark, and a mark with borders or shading, which draws neither here and is consumed like a plain one.',
 });
 
 export const WORD_BOOK_FOLD_GUTTER_RIGHT_EDGE = defineCompatibilityRule({
@@ -103,25 +103,17 @@ export function wordTrailingEmptyMarkAdmissionAllowancePt(input: Readonly<{
   /** No footnote area on the page; a header or footer may still reserve. */
   pageBottomIsFootnoteFree: boolean;
   physicalRegionBottomIsActive: boolean;
-  followsNextPageSectionBoundary: boolean;
+  /** The mark ends its section and the next one starts a page. */
+  endsPageSection: boolean;
   markExtentPt: number;
   markOnLineGrid: boolean;
   markGridAfterLeadingPt?: number;
   markMultipleLeadingPt?: number;
 }>): number {
-  const eligible = !input.hasContinuationBoundary
-    && input.inkless
-    && input.undecorated
-    && !input.keepNext
-    && input.markReservePt === 0
-    && input.physicalRegionBottomIsActive;
-  if (!eligible) return 0;
-  // `word-section-mark-blank-page-suppression`: also where a tall header or
-  // footer moved the body edge, on a page without a footnote in any column.
-  if (input.followsNextPageSectionBoundary
-    && (input.pageBottomIsUnreserved || input.pageBottomIsFootnoteFree)) {
-    return Math.max(0, input.markExtentPt);
-  }
+  if (input.hasContinuationBoundary || !input.inkless || !input.undecorated || input.markReservePt !== 0) return 0;
+  // `word-section-mark-blank-page-suppression`: whatever ends the body here.
+  if (input.endsPageSection) return Math.max(0, input.markExtentPt);
+  if (input.keepNext || !input.physicalRegionBottomIsActive) return 0;
   // Off the grid a bottom the footer raised is judged as the physical one.
   if (!input.pageBottomIsUnreserved && (input.markOnLineGrid || !input.pageBottomIsFootnoteFree)) return 0;
   // Windows trr3 family D contradicts the earlier full-cell empty-mark

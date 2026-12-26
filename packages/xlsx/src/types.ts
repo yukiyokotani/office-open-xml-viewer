@@ -145,9 +145,10 @@ export interface Worksheet {
    *  §18.3.1.13) rather than a stored width. Omitted when false. */
   defaultColWidthIsUi?: boolean;
   defaultRowHeight: number;
-  /** `<sheetFormatPr customHeight>` (ECMA-376 §18.3.1.81). When true, rows
-   *  without their own `ht` use the manually authored sheet default instead of
-   *  display-time auto-fit. Omitted when false. */
+  /** `<sheetFormatPr customHeight>` (ECMA-376 §18.3.1.81). When true, the
+   *  manually authored default is the height of the rows without a `<row>`
+   *  element; `<row>` elements without `ht` are fitted to their cells either
+   *  way. Omitted when false. */
   defaultRowHeightCustom?: boolean;
   mergeCells: MergeCell[];
   freezeRows: number;
@@ -773,9 +774,9 @@ export type ShapeTextRun =
       type: 'math';
       /** OMML AST (shared `MathNode` model) for the equation. */
       nodes: MathNode[];
-      /** true = block (`m:oMathPara`), false = inline (`m:oMath`). */
+      /** true = alone on its line, false = beside text. */
       display: boolean;
-      /** Point size when the run carries an explicit `rPr@sz`; else inherit. */
+      /** Point size when the run carries an explicit `rPr@sz`; else 11. */
       fontSize?: number;
       color?: string;
     };
@@ -1163,6 +1164,9 @@ export interface SharedString {
 
 export interface NumFmt {
   numFmtId: number;
+  /** The format code. For an OpenDocument sheet a section may end in `[.]`,
+   *  which SpreadsheetML does not have: its decimal point shows only before a
+   *  decimal (`0.##[.]` writes 1 as `1`). */
   formatCode: string;
   /** Per numeric section of `formatCode` (the text section excluded), the
    *  divisor applied to the value once the section is selected: an

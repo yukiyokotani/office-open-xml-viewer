@@ -20,7 +20,7 @@
 //! (§20.1.8.46) with its focus rectangle (§20.1.8.30 `a:fillToRect`).
 
 use crate::iri::Target;
-use crate::odf_props::{get, hex_color, length_pt, percent, Style};
+use crate::odf_props::{get, hex_color, length_pt, mix_colour, percent, Style};
 use crate::xml::{self, NS_DRAW, NS_LOEXT, NS_SVG, NS_XLINK};
 use ooxml_common::fill::{FillRect, GradStop};
 use std::collections::HashMap;
@@ -544,18 +544,6 @@ fn mix_number(a: &f64, b: &f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-fn mix_colour(a: &str, b: &str, t: f64) -> String {
-    let channel = |at: usize| {
-        let of = |hex: &str| {
-            hex.get(at..at + 2)
-                .and_then(|v| u8::from_str_radix(v, 16).ok())
-                .unwrap_or(0) as f64
-        };
-        mix_number(&of(a), &of(b), t).round().clamp(0.0, 255.0) as u8
-    };
-    format!("{:02X}{:02X}{:02X}", channel(0), channel(2), channel(4))
-}
-
 /// The mean of an opacity gradient along its axis.
 fn mean(stops: &[(f64, f64)]) -> f64 {
     let mut total = 0.0;
@@ -628,6 +616,7 @@ fn translucent(fill: Fill, opacity: Opacity) -> Fill {
                     }
                 }
             }
+            state_middle(&mut gradient.stops);
             Fill::Gradient(gradient)
         }
         (Fill::Hatch(hatch), opacity) => Fill::Hatch(Hatch {
@@ -697,6 +686,21 @@ fn stop(position: f64, color: &str) -> GradStop {
     GradStop {
         position: position.clamp(0.0, 1.0),
         color: color.to_string(),
+    }
+}
+
+/// LibreOffice blends two colours evenly; the renderers give a fill of only two
+/// opaque stops Office's curve (core `twoStopRamp`). The middle colour states
+/// the even blend.
+pub fn state_middle(stops: &mut Vec<GradStop>) {
+    if let [from, to] = stops.as_slice() {
+        if from.color.len() == 6 && to.color.len() == 6 {
+            let middle = stop(
+                (from.position + to.position) / 2.0,
+                &mix_colour(&from.color, &to.color, 0.5),
+            );
+            stops.insert(1, middle);
+        }
     }
 }
 
@@ -1070,8 +1074,28 @@ mod tests {
         let Fill::Gradient(g) = stops else { panic!() };
         assert_eq!(
             g.stops.iter().map(|s| s.color.as_str()).collect::<Vec<_>>(),
-            ["FF0000", "0000FF"]
+            ["FF0000", "800080", "0000FF"]
         );
+    }
+
+    /// Two colours alone would take Office's curve in the renderer.
+    #[test]
+    fn a_two_colour_gradient_states_its_middle() {
+        for style in ["linear", "radial", "square"] {
+            let fill = resolve(
+                &format!(
+                    r##"<draw:gradient draw:name="G" draw:style="{style}" draw:start-color="#000000" draw:end-color="#ff8000"/>"##
+                ),
+                r#"draw:fill="gradient" draw:fill-gradient-name="G""#,
+            );
+            let Fill::Gradient(g) = fill else { panic!() };
+            assert_eq!(g.stops.len(), 3, "{style}");
+            assert_eq!(
+                (g.stops[1].position, g.stops[1].color.as_str()),
+                (0.5, "804000"),
+                "{style}"
+            );
+        }
     }
 
     #[test]

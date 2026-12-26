@@ -55,7 +55,7 @@ const COMMON = {
   'MathNode<kind=box>.__operator: missing-in-ts': 'internal channel',
   'MathNode<kind=delimiter>.__fixed: missing-in-ts': 'internal channel',
   'MathNode<kind=delimiter>.__sep: missing-in-ts': 'internal channel',
-  'MathNode<kind=fraction>.__full: missing-in-ts': 'internal channel',
+  'MathNode<kind=fraction>.__level: missing-in-ts': 'internal channel',
   'MathNode<kind=fraction>.__skewed: missing-in-ts': 'internal channel',
   'MathNode<kind=group>.__color: missing-in-ts': 'internal channel',
   'MathNode<kind=group>.__size: missing-in-ts': 'internal channel',
@@ -225,6 +225,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'ShapeRun<type=shape>.__inlineGroupRotation: missing-in-ts': 'internal channel',
     'ShapeRun<type=shape>.__inlinePosition: missing-in-ts': 'internal channel',
     'ShapeRun<type=shape>.__vmlHorizontalRule: missing-in-ts': 'internal channel (parser-model.ts projects it to ParagraphShapeRun.horizontalRule)',
+    'TextRun<type=text>.__fieldValue: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__listLabel: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakAfter: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakBefore: missing-in-ts': 'internal channel',
@@ -380,11 +381,15 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
   },
   xlsx: {
     ...COMMON,
+    'ShapeTextRun<type=math>.__continues: missing-in-ts': 'internal channel',
+    'ShapeTextRun<type=math>.__jc: missing-in-ts': 'internal channel',
     'NumFmt.__sectionLocales: missing-in-ts': 'internal ODF separator metadata',
     'Worksheet.__defaultFontScheme: missing-in-ts': 'internal channel',
     // showValue="0"; read by conditional-format.ts through its own type.
     'CfRule<type=dataBar>.hideValue: missing-in-ts': 'internal channel',
     'CfRule<type=iconSet>.hideValue: missing-in-ts': 'internal channel',
+    // minLength and maxLength; read there in the same way.
+    'CfRule<type=dataBar>.lengths: missing-in-ts': 'internal channel',
     // ---- Intentional: parser-private or stripped values ---------------------
     // UnavailableDrawing runs are parser-private (recovered through a sidecar and
     // typed as layout/text.ts UnavailableDrawingAcquisitionRun); Word rendered-page
@@ -417,6 +422,8 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
   },
   pptx: {
     ...COMMON,
+    'TextRun<type=math>.__continues: missing-in-ts': 'internal channel',
+    'TextRun<type=math>.__jc: missing-in-ts': 'internal channel',
     // ---- Intentional: DrawingML line paints ---------------------------------
     // A DrawingML line (`a:ln`, ECMA-376 §20.1.2.2.24) cannot hold a blipFill, so
     // the TS line-paint types exclude the image variant of ChartStyleFill. The

@@ -643,6 +643,10 @@ document.destroy(); // release it yourself when every pane is gone
 `PptxViewer` and `PptxScrollViewer` use `fromPresentation(...)`; `XlsxViewer`
 and `XlsxSheetViewer` use `fromWorkbook(...)`.
 
+Every open OOXML, ODF or legacy document holds its own WASM memory until
+`destroy()`; the browser limits how many a page can hold (about 124 in
+Chrome 159).
+
 An engine load can be cancelled with `signal` (`LoadSignalOptions`), accepted
 by `DocxDocument.load`, `PptxPresentation.load` and `XlsxWorkbook.load` only.
 Aborting rejects `load()` at once with an `Error` named `AbortError` and
@@ -1517,6 +1521,12 @@ from the file, so treat them as untrusted text: put them in the DOM with
   const doc = await DocxDocument.load(bytes, { password: 'secret' });
   ```
   Key derivation (SHA-512 spin, commonly 100,000 iterations) and AES-CBC segment decryption run on the main thread and add roughly a second before parsing. Failures are typed [`OoxmlError`](packages/core/src/errors/ooxml-error.ts)s: no `password` on an encrypted file → `encrypted`, wrong `password` → `invalid-password`, a non-Agile scheme (legacy **Standard** / **Extensible** encryption, or an encrypted legacy binary `.doc`/`.xls`/`.ppt`) → `unsupported-encryption`. **Note:** decryption recovers the plaintext but does **not** verify the file's HMAC data-integrity tag ([MS-OFFCRYPTO] §2.3.4.14), so tampering with the ciphertext is not detected — treat decrypted output from untrusted sources with the same care as any other input.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for how the project is maintained, API
+stability and how to contribute, and [SECURITY.md](./SECURITY.md) for reporting
+vulnerabilities.
 
 ## License
 

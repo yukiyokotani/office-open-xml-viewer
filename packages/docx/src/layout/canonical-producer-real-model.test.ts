@@ -1234,8 +1234,8 @@ describe('canonical producer with a real document model', () => {
     expect(continuedBody.flatMap(note => note.story.blocks).filter(block => block.kind === 'paragraph')).toHaveLength(30);
   });
 
-  it.each([{ prefix: 0, rejects: true }, { prefix: 35, rejects: false }])(
-    'validates the source cut after a page-field reflow (prefix $prefix)', ({ prefix, rejects }) => {
+  it.each([0, 35])(
+    'keeps the number and the source cut of a note that goes on after a PAGE field (prefix %i)', (prefix) => {
     const note = ordinaryParagraph('x'.repeat(prefix));
     note.runs = [
       ...note.runs,
@@ -1254,19 +1254,15 @@ describe('canonical producer with a real document model', () => {
     const services = createLayoutServices(model, {
       measureContext: measureContext(), allowFootnoteContinuation: true,
     });
-    // PAGE 9 -> 10 moves a word across the old line-six cut. Resuming at the
-    // same shaped line would paint 81 copies of "tail" from a source of 80.
-    if (rejects) {
-      expect(() => layoutDocument(model, services, { currentDateMs: 0 }))
-        .toThrow('Footnote continuation source cut changed during reflow');
-    } else {
-      const layout = layoutDocument(model, services, { currentDateMs: 0 });
-      const text = layout.pages.flatMap(page => page.layers.notes).flatMap(note =>
-        note.kind === 'note' ? note.story.blocks.flatMap(block => block.kind === 'paragraph'
-          ? block.lines.flatMap(line => line.placements.flatMap(placement => placement.kind === 'text'
-            ? [placement.text] : [])) : []) : []).join('');
-      expect(text).toBe('x'.repeat(prefix) + '9' + ' tail'.repeat(80));
-    }
+    // The reference is on page 9. The number 10 of the next page would move a
+    // word across the cut after line six: 81 copies of "tail" from 80.
+    const layout = layoutDocument(model, services, { currentDateMs: 0 });
+    const text = layout.pages.flatMap(page => page.layers.notes).flatMap(note =>
+      note.kind === 'note' ? note.story.blocks.flatMap(block => block.kind === 'paragraph'
+        ? block.lines.flatMap(line => line.placements.flatMap(placement => placement.kind === 'text'
+          ? [placement.text] : [])) : []) : []).join('');
+    expect(layout.pages.length).toBeGreaterThan(1);
+    expect(text).toBe('x'.repeat(prefix) + '9' + ' tail'.repeat(80));
   });
 
   it('rejects an over-budget note before shaping its source text', () => {
@@ -1692,9 +1688,10 @@ function sizedParagraph(text: string, fontSize: number, noteId?: string): DocPar
   return result;
 }
 
-/** A long note continues from page 1 while a later body line on that page
- * references a short second note that still fits beneath it. */
-function mixedNoteLayout(notice: unknown, options: Readonly<{ fillers?: number; longPt?: number }> = {}) {
+/** A two-line paragraph under widow control: its first line references a long
+ * note, which continues from page 1, its second line a short note that still
+ * fits beneath it. A line without a reference follows. */
+function mixedNoteLayout(notice: unknown) {
   const model = {
     section: {
       pageWidth: 200, pageHeight: 100,
@@ -1703,14 +1700,16 @@ function mixedNoteLayout(notice: unknown, options: Readonly<{ fillers?: number; 
       evenAndOddHeaders: false, sectionStart: 'nextPage', columns: null,
     },
     body: [
-      sizedParagraph('a', 4, '7'),
-      ...Array.from({ length: options.fillers ?? 0 }, () => sizedParagraph('b', 4)),
-      sizedParagraph('c', 4, '8'),
+      { ...sizedParagraph('a', 4), widowControl: true, runs: [
+        ...sizedParagraph('a', 4, '7').runs, { type: 'break', breakType: 'line' },
+        ...sizedParagraph('b', 4, '8').runs,
+      ] },
+      sizedParagraph('c', 4),
     ],
     headers: { default: null, first: null, even: null },
     footers: { default: null, first: null, even: null },
     footnotes: [
-      { id: '7', content: Array.from({ length: 30 }, (_, index) => sizedParagraph(`long-${index};`, options.longPt ?? 20)) },
+      { id: '7', content: Array.from({ length: 30 }, (_, index) => sizedParagraph(`long-${index};`, 20)) },
       { id: '8', content: [sizedParagraph('short;', 4)] },
     ],
     endnotes: [], fontFamilyClasses: {},
@@ -1726,6 +1725,11 @@ function mixedNoteLayout(notice: unknown, options: Readonly<{ fillers?: number; 
   }) };
 }
 
+const bodyTextByPage = (layout: ReturnType<typeof layoutDocument>) => layout.pages.map((page) =>
+  page.layers.body.flatMap((block) => block.kind === 'paragraph'
+    ? block.lines.flatMap((line) => line.placements.flatMap((placement) =>
+      placement.kind === 'text' && /[a-z]/.test(placement.text) ? [placement.text] : [])) : []).join(''));
+
 describe('reserved note separator consumer', () => {
   const stories = (separator: unknown) => ({
     separator, continuationSeparator: reservedRule('full'), continuationNotice: reservedEmpty(),
@@ -1737,13 +1741,13 @@ describe('reserved note separator consumer', () => {
   };
 
   it.each([
-    // Fresh 180pt region: body 20 + reserved separator 10 + 13 lines of note 1
-    // + the later note's 1-line minimum + ONE continuation notice 10 = 180.
-    { pageHeight: 200, heads: [13, 1], bandPt: 160 },
-    // Fresh 60pt region, exact fit: body 20 + separator 10 + one line of each
-    // note + one notice = 60. Both notes then continue together on every
-    // following page under the continuation separator and one notice.
-    { pageHeight: 80, heads: [1, 1], bandPt: 40 },
+    // Fresh 180pt region: body 20 + reserved separator 10 + 14 lines of note 1
+    // + ONE continuation notice 10 = 180. Note 2 starts behind note 1
+    // (WORD_FOOTNOTES_OF_LINE_WAIT).
+    { pageHeight: 200, heads: [14], bandPt: 160 },
+    // Fresh 60pt region, exact fit: body 20 + separator 10 + two lines + one
+    // notice = 60.
+    { pageHeight: 80, heads: [2], bandPt: 40 },
   ])('reserves the single reserved notice once for a widow unit with two continuing references (page $pageHeight)', ({
     pageHeight, heads, bandPt,
   }) => {
@@ -1791,9 +1795,9 @@ describe('reserved note separator consumer', () => {
     expect(layout.pages[0]!.layers.body.flatMap((block) => block.kind === 'paragraph' ? block.lines : []))
       .toHaveLength(2);
     const first = pages[0]!;
-    expect(first.map((note) => note.source.storyInstance)).toEqual(['1', '2']);
+    expect(first.map((note) => note.source.storyInstance)).toEqual(['1']);
     expect(first.map(lineCount)).toEqual(heads);
-    expect(first.map((note) => note.leading !== undefined)).toEqual([true, false]);
+    expect(first.map((note) => note.leading !== undefined)).toEqual([true]);
     expect(first.filter((note) => note.trailing)).toHaveLength(1);
     expect(first.reduce((sum, note) => sum + note.advancePt, 0)).toBe(bandPt);
     // Every source line of both notes is retained once across the pages, and
@@ -2022,19 +2026,22 @@ describe('reserved note separator consumer', () => {
     const { model, services } = mixedNoteLayout(reservedNotice());
     const layout = layoutDocument(model, services(), { currentDateMs: 0 });
     const pages = notes(layout);
-    const first = pages[0]!;
-    // Both references stay on page 1, in reference order.
-    expect(first.map((note) => note.source.storyInstance)).toEqual(['7', '8']);
-    const [continuing, later] = first as [NoteLayout, NoteLayout];
+    // The page on which note 7 ends and note 8 follows it.
+    const last = pages.findIndex((page) => page.length === 2);
+    // The split note ends the text of page 1 (WORD_SPLIT_FOOTNOTE_ENDS_TEXT);
+    // the following line is kept once, on the page where the note ends.
+    expect(bodyTextByPage(layout)).toEqual(['ab', ...pages.slice(2).map(() => ''), 'c']);
+    // Note 8 starts where note 7 ends (WORD_FOOTNOTES_OF_LINE_WAIT).
+    expect(pages[0]!.map((note) => note.source.storyInstance)).toEqual(['7']);
+    expect(pages[last]!.map((note) => note.source.storyInstance)).toEqual(['7', '8']);
     // §17.18.33: the one notice ends the band and is charged exactly once.
-    expect(continuing.trailing).toBeUndefined();
-    expect(continuing.advancePt).toBeCloseTo((continuing.leading?.advancePt ?? 0) + continuing.story.advancePt);
-    expect(later.trailing?.role).toBe('continuationNotice');
-    expect(later.advancePt).toBeCloseTo(later.story.advancePt + later.trailing!.advancePt);
-    expect(later.trailing!.flowBounds.yPt + later.trailing!.advancePt)
-      .toBeCloseTo(later.flowBounds.yPt + later.advancePt);
-    expect(later.trailing!.paragraph?.flowDomainId).toBe(later.flowDomainId);
-    expect(first.flatMap((note) => note.trailing ? [note] : [])).toHaveLength(1);
+    const continuing = pages[0]![0]!;
+    expect(continuing.trailing?.role).toBe('continuationNotice');
+    expect(continuing.advancePt).toBeCloseTo((continuing.leading?.advancePt ?? 0)
+      + continuing.story.advancePt + continuing.trailing!.advancePt);
+    expect(continuing.trailing!.flowBounds.yPt + continuing.trailing!.advancePt)
+      .toBeCloseTo(continuing.flowBounds.yPt + continuing.advancePt);
+    expect(continuing.trailing!.paragraph?.flowDomainId).toBe(continuing.flowDomainId);
     // Every source row of the continued note is retained once, in order.
     const text = pages.flat().filter((note) => note.source.storyInstance === '7')
       .flatMap((note) => note.story.blocks).flatMap((block) => block.kind === 'paragraph'
@@ -2260,8 +2267,10 @@ describe('multiple pending footnote continuations', () => {
     const layout = layoutDocument(model, services(), { currentDateMs: 0 });
     const pages = layout.pages.map((page) => page.layers.notes
       .filter((node): node is NoteLayout => node.kind === 'note'));
-    // Both notes start with their references before their cursors are pending.
-    expect(pages[0]!.map((note) => note.source.storyInstance)).toEqual(['7', '8']);
+    // The line after the references has no room beside the notes' last part.
+    expect(bodyTextByPage(layout)).toEqual(['ab', ...pages.slice(2).map(() => ''), 'c']);
+    // The second note starts behind the first one (WORD_FOOTNOTES_OF_LINE_WAIT).
+    expect(pages.flat().map((note) => note.source.storyInstance).join('')).toMatch(/^7+8+$/);
     for (const [id, prefix] of [['7', 'long'], ['8', 'second']]) {
       const text = pages.flat().filter((note) => note.source.storyInstance === id)
         .flatMap((note) => note.story.blocks).flatMap((block) => block.kind === 'paragraph'

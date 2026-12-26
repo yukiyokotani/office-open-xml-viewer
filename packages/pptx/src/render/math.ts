@@ -1,7 +1,7 @@
 /** OMML equations of a slide: preparation, cache and painting. */
 import type { Slide, SlideElement, TextBody } from '../types';
 import {
-  mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, isOoxmlDecodedImageLimitError,
+  mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, drawMathRaster, isOoxmlDecodedImageLimitError,
   OoxmlResourceLimitError, paintOptionalImagePlaceholder, type MathNode, type MathRenderer,
   type RasterizedMathSvg,
 } from '@silurus/ooxml-core';
@@ -74,19 +74,30 @@ export async function prepareSlideMath(slide: Slide, math: MathRenderer): Promis
     for (const r of runs) if (!renders.has(r.nodes)) failed.add(r.nodes);
     return;
   }
+  // Equal equations of a slide share one conversion and one picture.
+  const equal = new Map<string, MathRender>();
   for (const r of runs) {
     if (renders.has(r.nodes)) continue;
     try {
-      const out = await math.mathMLToSvg(mathToMathML(r.nodes, r.display));
+      const mathml = mathToMathML(r.nodes, r.display);
+      const known = equal.get(mathml);
+      if (known) {
+        failed.delete(r.nodes);
+        renders.set(r.nodes, known);
+        continue;
+      }
+      const out = await math.mathMLToSvg(mathml);
       const raster = await rasterizeMathSvg(out, '#000000');
       failed.delete(r.nodes);
-      renders.set(r.nodes, {
+      const render: MathRender = {
         raster,
         widthEm: out.widthEm,
         ascentEm: out.ascentEm,
         descentEm: out.descentEm,
         tinted: new Map(),
-      });
+      };
+      renders.set(r.nodes, render);
+      equal.set(mathml, render);
     } catch (error) {
       // Resource governance is fail-closed; only conversion failures select
       // an authored preview or the unavailable-equation diagnostic.
@@ -103,7 +114,7 @@ export function paintEquation(ctx: CanvasRenderingContext2D, style: LayoutSegmen
   const { render } = equation;
   const height = equation.ascent + equation.descent;
   if (!(equation.width > 0 && height > 0)) return;
-  if (render) ctx.drawImage(cachedTintedMathRaster(render, style.color), x, y, equation.width, height);
+  if (render) drawMathRaster(ctx, cachedTintedMathRaster(render, style.color), x, y, equation.width, height);
   else if (equation.fallbackText) {
     ctx.font = style.font;
     ctx.fillStyle = style.color;

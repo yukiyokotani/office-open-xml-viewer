@@ -6,9 +6,9 @@ import type { BodyElement, DocParagraph, DocxDocumentModel, SectionProps } from 
 // ECMA-376): an EMPTY paragraph that carries the properties of a section
 // followed by a continuous start takes no space at all, whatever its own
 // spacing; across it the previous paragraph keeps its space after and the
-// first paragraph of the new section keeps its space before. Windows Word
-// controls of #2405 vary the mark's before/after, line and size. A normal
-// empty paragraph (not followed by a section break) keeps its line and before.
+// first paragraph of the new section its space before less the mark's space
+// after. Windows Word controls of #2405 vary the mark's before/after, line and
+// size. A normal empty paragraph (not followed by a section break) keeps its line and before.
 
 interface Call { text: string; y: number; }
 
@@ -227,22 +227,96 @@ describe('collapsed continuous-section spacer — Word section-mark collapse (sa
     expect(bKeep).toBeCloseTo(bCollapse, 3);
   });
 
-  // NEW-b (leadsCollapsedRun): the empty paragraph that begins the section-break
-  // run (immediately before the collapsed spacer) sits FLUSH below the preceding
-  // paragraph — its space-after is dropped (sample-12: "[Format…]"'s 6pt after
-  // vanishes, placing the heading at Word's 446pt). No-op when not collapsing.
-  it('drops the previous paragraph space-after when an empty run leads into a collapsed spacer', async () => {
-    const mk = (aAfter: number): BodyElement[] => [
-      para('A', 0, aAfter) as unknown as BodyElement, // A carries a space-after
-      para('') as unknown as BodyElement, // empty-run start (inkless), leads the spacer
-      para('') as unknown as BodyElement, // spacer before=0 → collapses
+  // The space after of the collapsed mark folds with the space before of the
+  // paragraph that opens the section; that of the text above stays.
+  it('folds the space after of the mark with the first space before of the new section', async () => {
+    const mk = (textAfter: number, markAfter: number, before: number): BodyElement[] => [
+      para('A', 0, textAfter) as unknown as BodyElement,
+      para('') as unknown as BodyElement,
+      para('', 0, markAfter) as unknown as BodyElement,
       { type: 'sectionBreak', kind: 'continuous', geom: MATCHING_SECTION_GEOMETRY } as unknown as BodyElement,
-      para('B') as unknown as BodyElement,
+      para('B', before) as unknown as BodyElement,
     ];
-    const bNoAfter = await baselineOf(mk(0), 'B');
-    const bBigAfter = await baselineOf(mk(40), 'B');
-    // A's 40pt space-after is dropped at the section-break run, so B does NOT move
-    // down — it stays within rounding of the no-after case.
-    expect(bBigAfter - bNoAfter).toBeCloseTo(0, 1);
+    const plain = await baselineOf(mk(0, 0, 0), 'B');
+    const distance = async (...spaces: [number, number, number]) => await baselineOf(mk(...spaces), 'B') - plain;
+    expect(await distance(40, 0, 0)).toBeCloseTo(40, 1);
+    expect(await distance(40, 6, 0)).toBeCloseTo(40, 1);
+    expect(await distance(40, 6, 12)).toBeCloseTo(46, 1);
+    expect(await distance(40, 14, 12)).toBeCloseTo(40, 1);
+  });
+
+  it('folds the space after of a text paragraph that ends the section', async () => {
+    const mk = (after: number, before: number): BodyElement[] => [
+      para('A', 0, after) as unknown as BodyElement,
+      { type: 'sectionBreak', kind: 'continuous', geom: MATCHING_SECTION_GEOMETRY } as unknown as BodyElement,
+      para('B', before) as unknown as BodyElement,
+    ];
+    const plain = await baselineOf(mk(0, 0), 'B');
+    // docx-097-column-top-spacing: the opening heading stands at the region top.
+    expect(await baselineOf(mk(12, 12), 'B') - plain).toBeCloseTo(12, 1);
+    expect(await baselineOf(mk(72, 12), 'B') - plain).toBeCloseTo(72, 1);
+  });
+
+  it('folds the space before at an overflowed column top with the text above it, not with the mark', async () => {
+    const geometry = { ...MATCHING_SECTION_GEOMETRY, pageHeight: 200 };
+    const opening = async (markAfter: number, columnAfter: number, before: number) => {
+      const doc = docOf([
+        para('A') as unknown as BodyElement,
+        para('', 0, markAfter) as unknown as BodyElement,
+        { type: 'sectionBreak', kind: 'continuous', geom: geometry } as unknown as BodyElement,
+        para('B', 12) as unknown as BodyElement,
+        ...Array.from({ length: 13 }, () => para('x') as unknown as BodyElement),
+        para('L', 0, columnAfter) as unknown as BodyElement,
+        para('C', before) as unknown as BodyElement,
+      ]);
+      Object.assign(doc.section, geometry, {
+        columns: { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] },
+      });
+      const { canvas, calls } = makeRecordingCanvas();
+      await renderDocumentToCanvas(doc, canvas, 0, { dpr: 1, width: 400 });
+      const y = (text: string) => calls.find((call) => call.text === text)!.y;
+      expect(y('L')).toBeGreaterThan(y('C'));
+      return y('C') - y('A');
+    };
+    // Windows Word, relative to the region top controls.
+    const top = await opening(0, 6, 0);
+    expect(await opening(0, 0, 12) - top).toBeCloseTo(12, 1);
+    expect(await opening(6, 0, 12) - top).toBeCloseTo(12, 1);
+    expect(await opening(0, 6, 12) - top).toBeCloseTo(6, 1);
+    expect(await opening(6, 6, 12) - top).toBeCloseTo(6, 1);
+    expect(await opening(14, 10, 12) - top).toBeCloseTo(2, 1);
+    expect(await opening(0, 14, 12) - top).toBeCloseTo(0, 1);
+  });
+
+  // Windows Word controls: 0, 10 and 30pt after against 24pt before keep 24, 14
+  // and 0pt at the page top.
+  it.each([
+    ['a nextPage section', 14, true, 'nextPage', false, [24, 14, 0]],
+    ['a nextPage section', 15, true, 'nextPage', false, [24, 14, 0]],
+    ['pageBreakBefore in a continuous section', 14, true, 'continuous', true, [24, 14, 0]],
+    ['pageBreakBefore in a continuous section', 15, true, 'continuous', true, [24, 14, 0]],
+    ['pageBreakBefore alone', 14, false, 'continuous', true, [24, 14, 0]],
+    ['pageBreakBefore alone', 15, false, 'continuous', true, [0, 0, 0]],
+  ] as const)('keeps the unfolded space before at the page top of %s in mode %i', async (
+    _, mode, section, sectionStart, pageBreakBefore, expected,
+  ) => {
+    const top = async (after: number, before: number) => {
+      const doc = docOf([
+        para('A', 0, after) as unknown as BodyElement,
+        ...(section
+          ? [{ type: 'sectionBreak', kind: sectionStart, geom: MATCHING_SECTION_GEOMETRY } as unknown as BodyElement]
+          : []),
+        { ...para('B', before), pageBreakBefore } as unknown as BodyElement,
+      ]);
+      doc.section = { ...doc.section, sectionStart } as typeof doc.section;
+      Object.assign(doc, { settings: { compatibilityMode: mode } });
+      const { canvas, calls } = makeRecordingCanvas();
+      await renderDocumentToCanvas(doc, canvas, 1, { dpr: 1, width: 400 });
+      return calls.find((call) => call.text === 'B')!.y;
+    };
+    const plain = await top(0, 0);
+    for (const [index, after] of [0, 10, 30].entries()) {
+      expect(await top(after, 24) - plain).toBeCloseTo(expected[index]!, 1);
+    }
   });
 });

@@ -406,6 +406,7 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
   let percent = false;
   let exponent: { plus: boolean; digits: number } | null = null;
   let fraction = false;
+  let barePoint = true;
   const isPlaceholder = (ch: string | undefined): boolean => ch === '0' || ch === '#' || ch === '?';
   while (i < section.length) {
     const c = section[i];
@@ -436,8 +437,9 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
       continue;
     }
     if (c === '[') {
-      i++;
+      const from = ++i;
       while (i < section.length && section[i] !== ']') i++;
+      if (section.slice(from, i) === '.') barePoint = false;
       if (i < section.length) i++;
       continue;
     }
@@ -449,6 +451,8 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
         (section[i] === '#' || section[i] === '0' || section[i] === '.' ||
          section[i] === ',' || section[i] === '?')
       ) { run += section[i]; i++; }
+      // A point apart from every placeholder (`0 р.`) is text.
+      if (/^\.+$/.test(run)) { toks.push({ kind: 'lit', text: run }); continue; }
       toks.push({ kind: 'num', text: run });
       pushedNum = true;
       continue;
@@ -493,10 +497,10 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
     const places = Math.max(1, (pattern.split('.')[0].match(/[#0?]/g) ?? []).length);
     const [digits, power] = value === 0 ? ['0', '0'] : value.toExponential().split('e');
     let exp = Math.floor(Number(power) / places) * places;
-    let mantissa = formatNumericPattern(Number(`${digits}e${Number(power) - exp}`), pattern, symbols, 1);
+    let mantissa = formatNumericPattern(Number(`${digits}e${Number(power) - exp}`), pattern, symbols, 1, barePoint);
     if (mantissaValue(mantissa, symbols) >= 10 ** places) {
       exp += places;
-      mantissa = formatNumericPattern(Number(`${digits}e${Number(power) - exp}`), pattern, symbols, 1);
+      mantissa = formatNumericPattern(Number(`${digits}e${Number(power) - exp}`), pattern, symbols, 1, barePoint);
     }
     const sign = exp < 0 ? '-' : exponent.plus ? '+' : '';
     const exponentText = `E${sign}${String(Math.abs(exp)).padStart(exponent.digits, '0')}`;
@@ -513,7 +517,7 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
   // single pattern even when flanked by literals. We keep the literal tokens
   // where they are and replace the first num token with the formatted number,
   // dropping subsequent num tokens (they're all part of the same pattern).
-  const formatted = formatNumericPattern(value, pattern, symbols);
+  const formatted = formatNumericPattern(value, pattern, symbols, 0, barePoint);
   let seenNum = false;
   return joinLabelText(toks.map(t => {
     if (t.kind === 'lit') return t.text;
@@ -585,9 +589,10 @@ function formatFractionSection(
   }));
 }
 
-/** `leastIntDigits` is 1 for a mantissa, whose zero shows with any placeholder. */
+/** `leastIntDigits` is 1 for a mantissa, whose zero shows with any placeholder.
+ *  `barePoint`: the point shows also where no decimal does, as in a cell. */
 function formatNumericPattern(
-  value: number, pattern: string, symbols: NumberSymbols, leastIntDigits = 0,
+  value: number, pattern: string, symbols: NumberSymbols, leastIntDigits = 0, barePoint = true,
 ): ChartLabelText {
   // Detect thousands separator (a `,` between digit placeholders) and the
   // number of decimal places (digit chars after `.`).
@@ -604,9 +609,9 @@ function formatNumericPattern(
   const [ints, fracs = ''] = rounded.split('.');
   // `#` shows nothing and `?` a space for a zero that is not significant
   // (§18.8.30), so the zero section `"-"??` is a dash alone.
-  const paddedInts = ints === '0' && minIntDigits === 0
-    ? ' '.repeat((intPart.match(/\?/g) ?? []).length)
-    : ints.padStart(minIntDigits, '0');
+  const significant = ints === '0' && minIntDigits === 0 ? '' : ints.padStart(minIntDigits, '0');
+  const unfilled = intPart.replace(/,/g, '').slice(0, -significant.length || undefined);
+  const paddedInts = ' '.repeat((unfilled.match(/\?/g) ?? []).length) + significant;
   let grouped = paddedInts;
   let heldBreaks = NO_HELD_BREAKS;
   if (thousands) {
@@ -632,8 +637,7 @@ function formatNumericPattern(
   let shown = fracs.length;
   while (shown > 0 && fracs[shown - 1] === '0' && places[shown - 1] !== '0') shown--;
   const decimals = fracs.slice(0, shown) + ' '.repeat((places.slice(shown).match(/\?/g) ?? []).length);
-  // As in a cell, a format of `#` alone leaves no separator without a digit.
-  return { text: decimals ? `${grouped}${symbols.decimal}${decimals}` : grouped, heldBreaks };
+  return { text: dotIdx >= 0 && (barePoint || decimals) ? `${grouped}${symbols.decimal}${decimals}` : grouped, heldBreaks };
 }
 
 /** The value of a mantissa {@link formatNumericPattern} painted. */

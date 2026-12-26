@@ -40,7 +40,7 @@ import { chartDateAxisPlan, drawAxisTitles, drawCategoryTickLabel, tickLabelGapP
 import { categoryPlotSpace } from '../shared/category-plot.js';
 import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { catLabelRotationRad, catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent } from '../shared/axis.js';
+import { catLabelRotationRad, catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, catAxisReversed, drawValMajorGridlines, valueGridOrAxisVisible, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines } from '../shared/trendline.js';
 import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, planValueAxisPair, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
@@ -456,7 +456,7 @@ export function renderAreaChart(
   // axis rules, tick marks and value/category labels stay AFTER the series (drawn
   // further below) so they sit atop the plot. `<c:valAx><c:majorGridlines>` is on
   // by default (`drawValMajorGridlines`); `<c:minorGridlines>` only when declared.
-  if (!chart.valAxisHidden) {
+  if (valueGridOrAxisVisible(chart)) {
     const grid = valGridStroke(chart, ptToPx);
     const minorGrid = valMinorGridStroke(chart, ptToPx);
     // Minor gridlines (`<c:valAx><c:minorGridlines>`, §21.2.2.129) drawn first,

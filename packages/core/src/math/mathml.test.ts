@@ -146,6 +146,8 @@ describe('mathToMathML', () => {
     const bar = (pos: 'top' | 'bot') => mathToMathML([{ kind: 'bar', pos, base }], true);
     expect(bar('bot')).toContain('<munder accentunder="true">');
     expect(bar('top')).toContain('<mover accent="true">');
+    // The overline of an accent is lower than the rule of m:bar.
+    expect(mathToMathML([{ kind: 'accent', char: '\u0305', base }], true)).toContain('<mo stretchy="true">\u203E</mo>');
     // The arrow and the hat widen with a long base only in the accent glyphs.
     for (const char of ['\u20D7', '\u0302', '\u0307']) {
       expect(mathToMathML([{ kind: 'accent', char, base }], true))
@@ -257,6 +259,10 @@ describe('mathToMathML', () => {
       .toContain('<mtext mathvariant="normal">real-x\u00A0=\u00A01</mtext>');
   });
 
+  it('sets italic normal text in italics', () => {
+    expect(wire(italic('ab', { __nor: true }))).toContain('<mtext mathvariant="italic">ab</mtext>');
+  });
+
   it('keeps the spaces of a math run', () => {
     expect(wire(italic('if x'))).toContain('<mi>f</mi><mtext>\u00A0</mtext><mi>x</mi>');
   });
@@ -297,7 +303,8 @@ describe('mathToMathML', () => {
 
   it('keeps a nested display fraction at text size', () => {
     const f = (extra: object) => wire({ kind: 'fraction', num: [italic('a')], den: [italic('b')], ...extra });
-    expect(f({ __full: true })).toContain('<mfrac><mstyle scriptlevel="0"><mi>a</mi></mstyle>');
+    expect(f({ __level: 0 })).toContain('<mfrac><mstyle scriptlevel="0"><mi>a</mi></mstyle>');
+    expect(f({ __level: 1 })).toContain('<mstyle scriptlevel="1"><mi>b</mi></mstyle></mfrac>');
     expect(f({})).not.toContain('mstyle');
   });
 
@@ -306,6 +313,7 @@ describe('mathToMathML', () => {
     const array = (extra: object) => wire({ kind: 'array', align: 'center', rows, ...extra });
     expect(array({ __format: { gap: 1.5, columns: 'left right', line: -1 } }))
       .toContain('<mtable columnalign="left right" align="baseline -1" rowspacing="0.3em" columnspacing="1.5em" data-mjx-smallmatrix="true">');
+    expect(array({ __format: { display: true } })).toContain('<mtable columnalign="center" displaystyle="true" ');
     // Alignment points leave no gap; the relation keeps its own space.
     expect(array({ align: 'eq' })).toContain('columnspacing="0em" data-mjx-smallmatrix="true"><mtr><mtd><mi>a</mi></mtd><mtd><mi></mi><mi>b</mi></mtd>');
   });
@@ -322,15 +330,23 @@ describe('mathToMathML', () => {
     const split = (ml: string) => ml.split('<mtr>').slice(1);
     const plain = split(lines([first, italic('+d', { __break: 0 }), italic('=e', { __break: 0 })]));
     expect(plain).toHaveLength(3);
-    expect(plain[1]).toContain('<mtd><mo>+</mo><mi>d</mi></mtd>');
+    expect(plain[1]).toContain('<mtd><mo rspace="0.222em">+</mo><mi>d</mi></mtd>');
     // m:alnAt counts the operators of the first line.
     expect(split(lines([first, italic('+d', { __break: 2 })]))[1])
-      .toContain('<mtd><mphantom><mi>a</mi><mo>+</mo><mi>b</mi></mphantom><mo>+</mo>');
+      .toContain('<mtd><mphantom><mi>a</mi><mo>+</mo><mi>b</mi></mphantom><mo rspace="0.222em">+</mo>');
+    expect(split(lines([first, italic('+d', { __break: 0, __indent: 6 })]))[1]).toContain('<mtd><mspace width="6em"/><mo rspace="0.222em">+</mo>');
     // The equation's own look is one group around it.
     expect(split(lines([{ kind: 'group', items: [first, italic('+d', { __break: 0 })], __color: 'FF0000' }]))).toHaveLength(2);
-    // Word ignores a break before anything else; text lines hold one line.
+    // Office ignores a break before anything else; text lines hold one line.
     expect(lines([first, italic('d', { __break: 0 })])).not.toContain('mtable');
     expect(lines([first, italic('+d', { __break: 0 })], false)).not.toContain('mtable');
+  });
+
+  it('starts a line of a display equation at a line break', () => {
+    const nodes = [italic('x=1'), { kind: 'run', text: '\u2028', style: 'roman' }, italic('y')] as MathNode[];
+    expect(mathToMathML(nodes, true).split('<mtr>')).toHaveLength(3);
+    expect(mathToMathML(nodes, true)).toContain('<mtr><mtd><mi>y</mi></mtd></mtr>');
+    expect(mathToMathML(nodes, false)).toContain('<mn>1</mn><mi>y</mi>');
   });
 
   it('states the size and colour of single runs and controls', () => {

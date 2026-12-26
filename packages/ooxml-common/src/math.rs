@@ -9,8 +9,9 @@
 //! which keeps it independent of how each host document declares the math prefix
 //! (e.g. PowerPoint wraps `m:oMathPara` in `a14:m` / `mc:AlternateContent`).
 
-use roxmltree::Node;
+use roxmltree::{Node, NodeId};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::depth::DepthGuard;
 use crate::xml_node::child as mchild;
@@ -28,6 +29,11 @@ pub struct MathLook {
     /// Hex RGB as the host reader writes it. In a node, `currentColor` is the equation's colour.
     #[serde(rename = "__color", default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// From a host reader only: `m:nor` text takes bold and italic from it.
+    #[serde(skip)]
+    pub bold: bool,
+    #[serde(skip)]
+    pub italic: bool,
 }
 
 /// Properties of `m:mPr` and `m:eqArrPr`, private wire like [`MathLook`].
@@ -45,6 +51,9 @@ pub struct ArrayFormat {
     /// equation, -1 when the last one does; absent when the array is centred.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<i8>,
+    /// The cells are in display style, as the equation is.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub display: bool,
 }
 
 // `Deserialize` is derived for symmetry with the pptx/xlsx parser type trees
@@ -66,9 +75,10 @@ pub enum MathNode {
         #[serde(rename = "__nor", default, skip_serializing_if = "is_false")]
         nor: bool,
         /// §22.1.2.15 `m:brk`: a manual line break before the run. The value is
-        /// `m:alnAt`, 0 without one.
+        /// `m:alnAt`, 0 without one; in WordprocessingML the indent of the line
+        /// in twips (`MathSettings::wrap_indent`).
         #[serde(rename = "__break", default, skip_serializing_if = "Option::is_none")]
-        line_break: Option<u8>,
+        line_break: Option<u32>,
         #[serde(flatten)]
         look: MathLook,
     },
@@ -80,9 +90,10 @@ pub enum MathNode {
         /// `m:type` `skw`: numerator and denominator beside a slanted bar.
         #[serde(rename = "__skewed", default, skip_serializing_if = "is_false")]
         skewed: bool,
-        /// A nested fraction of a display keeps the text size (`m:smallFrac` off).
-        #[serde(rename = "__full", default, skip_serializing_if = "is_false")]
-        full: bool,
+        /// The script level of numerator and denominator (0 text, 1 script)
+        /// where it is not the one TeX gives them.
+        #[serde(rename = "__level", default, skip_serializing_if = "Option::is_none")]
+        level: Option<u8>,
     },
     Sup {
         base: Vec<MathNode>,
@@ -205,10 +216,9 @@ pub enum MathNode {
         /// §22.1.2.80 `m:opEmu`: the box is spaced as a binary operator.
         #[serde(rename = "__operator", default, skip_serializing_if = "is_false")]
         operator: bool,
-        /// As on `Run`; it needs `operator`, because Word breaks a line only
-        /// before an operator ([MS-OI29500] §22.1.2.15).
+        /// As on `Run`; only where `MathSettings::box_breaks` reads it.
         #[serde(rename = "__break", default, skip_serializing_if = "Option::is_none")]
-        line_break: Option<u8>,
+        line_break: Option<u32>,
     },
     /// ECMA-376 §22.1.2.11 `m:borderBox` — a border drawn around mathematical
     /// text. `borderBoxPr` (§22.1.2.12) selects which edges/strikes appear;
@@ -285,7 +295,8 @@ pub fn parse_omath_nodes(el: Node) -> Vec<MathNode> {
             depth: DepthGuard::root(),
             looks: None,
             settings: MathSettings::default(),
-            nested: false,
+            display: false,
+            level: 0,
         },
     )
 }
@@ -302,6 +313,18 @@ pub struct MathSettings {
     pub integral_limits_over: bool,
     /// §22.1.2.71 `m:naryLim` is `subSup`.
     pub nary_limits_beside: bool,
+    /// PowerPoint ignores the alignment and gap of the columns of a matrix
+    /// (`m:mcJc`, `m:cGpRule`, `m:cGp`; not `m:baseJc`; its PDF). Excel is not
+    /// measured.
+    pub plain_matrices: bool,
+    /// Whether `m:brk` (§22.1.2.15) of an operator emulator box starts a new
+    /// line. In PowerPoint it does not (Windows PDF), in Word where the equation
+    /// is too wide; Excel is not measured.
+    pub box_breaks: bool,
+    /// WordprocessingML only: §22.1.2.120 `m:wrapIndent` in twips, the indent of
+    /// the lines after the first. Word starts them there and ignores `m:alnAt`
+    /// (its Windows PDF); PowerPoint aligns with `m:alnAt`.
+    pub wrap_indent: Option<u32>,
 }
 
 impl MathSettings {
@@ -315,6 +338,9 @@ impl MathSettings {
             small_fractions: on_off(pr, "smallFrac", false),
             integral_limits_over: mval(pr, "intLim").as_deref() == Some("undOvr"),
             nary_limits_beside: mval(pr, "naryLim").as_deref() == Some("subSup"),
+            plain_matrices: false,
+            box_breaks: false,
+            wrap_indent: mval(pr, "wrapIndent").and_then(|v| v.parse().ok()),
         }
     }
 
@@ -322,16 +348,99 @@ impl MathSettings {
     /// operator without `m:limLoc`. Empty is the renderer's default, beside an
     /// integral and over and under the others.
     fn default_limits(self, op: &str) -> &'static str {
-        let integral = op
-            .chars()
-            .next()
-            .is_some_and(|c| matches!(c, '\u{222B}'..='\u{2233}' | '\u{2A0C}'..='\u{2A17}'));
-        match integral {
+        match is_integral(op) {
             true if self.integral_limits_over => "undOvr",
             false if self.nary_limits_beside => "subSup",
             _ => "",
         }
     }
+}
+
+/// The equations of an `a:p` that stand alone on their line, those PowerPoint
+/// and Excel draw as displays; beside text even one in an `m:oMathPara` is
+/// drawn like a bare `m:oMath`. A line ends at an `a:br` and between the equations of one
+/// `m:oMathPara`. Any character is text, a space or a tab too; an empty run is
+/// none. Measured in the PDFs of both.
+pub fn display_equations(paragraph: Node) -> HashSet<NodeId> {
+    #[derive(Default)]
+    struct Line {
+        text: bool,
+        equations: Vec<NodeId>,
+        displays: HashSet<NodeId>,
+    }
+    impl Line {
+        fn end(&mut self) {
+            if !std::mem::take(&mut self.text) {
+                self.displays.extend(self.equations.drain(..));
+            }
+            self.equations.clear();
+        }
+    }
+    fn walk(node: Node, line: &mut Line) {
+        match node.tag_name().name() {
+            "oMath" => line.equations.push(node.id()),
+            "oMathPara" => {
+                let equations = node.children().filter(|n| n.tag_name().name() == "oMath");
+                for (i, om) in equations.enumerate() {
+                    if i > 0 {
+                        line.end();
+                    }
+                    line.equations.push(om.id());
+                }
+            }
+            "br" => line.end(),
+            "r" | "fld" => {
+                line.text |= mchild(node, "t")
+                    .and_then(|t| t.text())
+                    .is_some_and(|t| !t.is_empty())
+            }
+            "p" | "m" | "AlternateContent" | "Choice" => {
+                for c in node.children().filter(|n| n.is_element()) {
+                    walk(c, line);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut line = Line::default();
+    walk(paragraph, &mut line);
+    line.end();
+    line.displays
+}
+
+/// Whether a `w:p` holds nothing but the bare `m:oMath`, or several side by
+/// side. Word then draws it like one in an `m:oMathPara` without properties,
+/// although §22.1.2.77 calls it inline; a space, a tab or a hyperlink around it
+/// makes it inline. Measured in its Windows PDFs. `without_deletions`: tracked deletions show nothing.
+pub fn is_alone_in_paragraph(equation: Node, without_deletions: bool) -> bool {
+    let empty = |n: &Node| match n.tag_name().name() {
+        "pPr" | "oMath" | "endParaRPr" | "bookmarkStart" | "bookmarkEnd" | "proofErr"
+        | "commentRangeStart" | "commentRangeEnd" => true,
+        "del" | "moveFrom" | "moveFromRangeStart" | "moveFromRangeEnd" => without_deletions,
+        "r" => n.children().filter(|n| n.is_element()).all(|n| {
+            n.tag_name().name() == "rPr" || n.tag_name().name() == "t" && n.text().is_none()
+        }),
+        _ => false,
+    };
+    let mut node = equation;
+    while let Some(parent) = node.parent_element() {
+        let level = parent.tag_name().name();
+        // The branches of an mc:AlternateContent are not siblings on the page.
+        if level != "AlternateContent"
+            && !parent
+                .children()
+                .filter(|n| n.is_element() && *n != node)
+                .all(|n| empty(&n))
+        {
+            return false;
+        }
+        match level {
+            "p" => return true,
+            "ins" | "m" | "Choice" | "AlternateContent" => node = parent,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// One equation with the font size (pt) and colour the host gives it.
@@ -341,13 +450,19 @@ pub struct StyledMath {
     pub color: Option<String>,
 }
 
+/// §22.1.2.88 `m:jc` of an `m:oMathPara`.
+pub fn justification(display: Node) -> Option<String> {
+    mval(mchild(display, "oMathParaPr")?, "jc")
+}
+
 /// Reads the run properties below one `m:r` or `m:ctrlPr`.
 pub type LookReader<'a> = &'a dyn Fn(Node) -> MathLook;
 
 /// Parse one `m:oMath` with its font sizes and colours. Office draws each run
 /// with its own properties and the characters an object adds (fraction bar,
 /// radical, delimiters, n-ary operator, group character) with the object's
-/// `m:ctrlPr`; verified in a Word PDF with 12 pt runs and 9 pt controls. The
+/// `m:ctrlPr`; verified in a Word PDF with 20 pt runs and controls of 8, 14, 20
+/// and 36 pt, in displays and in text, with and without a font or a colour. The
 /// equation takes the size of its first run. When everything has one size and
 /// one colour the nodes carry nothing; otherwise every run and control states
 /// its own, so that a run never inherits from the object around it.
@@ -387,7 +502,8 @@ pub fn parse_styled_omath(el: Node, settings: MathSettings, read: LookReader) ->
                 depth: DepthGuard::root(),
                 looks: Some(&context),
                 settings,
-                nested: false,
+                display: settings.display,
+                level: 0,
             },
         ),
         size,
@@ -410,15 +526,36 @@ struct Context<'a> {
     depth: DepthGuard,
     looks: Option<&'a Looks<'a>>,
     settings: MathSettings,
-    /// Inside the numerator or denominator of a fraction, at text size.
-    nested: bool,
+    /// In display style, which a fraction and a script end.
+    display: bool,
+    /// 0 for text size, 1 for script, 2 for a script of a script.
+    level: u8,
 }
 
 impl Context<'_> {
-    /// Below an object whose content the renderer sets smaller than a display.
-    fn reduced(mut self) -> Self {
-        self.settings.display = false;
+    /// A script, limit or degree `levels` smaller.
+    fn script(mut self, levels: u8) -> Self {
+        self.display = false;
+        self.level = std::cmp::min(self.level + levels, 2);
         self
+    }
+
+    /// Inside a bar or noBar fraction, with the level the wire has to state. TeX
+    /// sets the parts of every fraction but a display's one level smaller.
+    /// Office makes them smaller once: in a display not at all, unless
+    /// `m:smallFrac` is on ([MS-OI29500] §22.1.2.98), and in a line of text or a
+    /// script never below script size. Measured in Word and PowerPoint PDFs.
+    fn fraction(mut self) -> (Self, Option<u8>) {
+        let tex = match self.display {
+            true => self.level,
+            false => std::cmp::min(self.level + 1, 2),
+        };
+        let text = self.display || self.settings.display && !self.settings.small_fractions;
+        if self.level > 0 || !text {
+            self.level = std::cmp::max(self.level, 1);
+        }
+        self.display = false;
+        (self, (self.level != tex).then_some(self.level))
     }
 
     /// The font size in points of an object's control characters.
@@ -446,6 +583,7 @@ impl Context<'_> {
             color: looks
                 .mixed_color
                 .then(|| own.color.unwrap_or_else(|| "currentColor".to_string())),
+            ..Default::default()
         }
     }
 }
@@ -462,22 +600,46 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
         let start = out.len();
         match child.tag_name().name() {
             "r" => {
-                let text = run_text(child);
-                if !text.is_empty() {
+                for (line, text) in run_text(child).split(LINE_BREAK).enumerate() {
+                    if line > 0 {
+                        out.push(symbol(LINE_BREAK));
+                    }
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let nor = mchild(child, "rPr").is_some_and(|pr| on_off(pr, "nor", false));
+                    // §22.1.2.74: m:nor turns the math style off, not the host's.
+                    let style = match context.looks.filter(|_| nor).map(|l| (l.read)(child)) {
+                        Some(look) => match (look.bold, look.italic) {
+                            (true, true) => "boldItalic",
+                            (true, false) => "bold",
+                            (false, true) => "italic",
+                            (false, false) => "roman",
+                        }
+                        .to_string(),
+                        None => run_style(child),
+                    };
                     out.push(MathNode::Run {
-                        text,
-                        style: run_style(child),
+                        text: text.to_string(),
+                        style,
                         script: run_script(child),
-                        nor: mchild(child, "rPr").is_some_and(|pr| on_off(pr, "nor", false)),
-                        line_break: mchild(child, "rPr").and_then(line_break),
+                        nor,
+                        line_break: mchild(child, "rPr")
+                            .and_then(|pr| line_break(pr, context.settings)),
                         look: context.look(child),
                     });
                 }
             }
             "f" => {
                 let kind = mchild(child, "fPr").and_then(|pr| mval(pr, "type"));
-                let num = nodes_in(child, "num", context);
-                let den = nodes_in(child, "den", context);
+                let (parts, level) = match kind.as_deref() {
+                    Some("lin") => (context, None),
+                    Some("skw") if !context.display => (context.script(1), None),
+                    Some("skw") => (context.script(0), None),
+                    _ => context.fraction(),
+                };
+                let num = nodes_in(child, "num", parts);
+                let den = nodes_in(child, "den", parts);
                 if kind.as_deref() == Some("lin") {
                     // §22.1.2.36: numerator, slash and denominator on one line.
                     out.push(group(vec![group(num), symbol("/"), group(den)]));
@@ -487,12 +649,7 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                         den,
                         bar: (kind.as_deref() == Some("noBar")).then_some(false),
                         skewed: kind.as_deref() == Some("skw"),
-                        // [MS-OI29500] §22.1.2.98: only this setting reduces
-                        // a bar or noBar fraction inside another in a display.
-                        full: context.nested
-                            && context.settings.display
-                            && !context.settings.small_fractions
-                            && kind.as_deref() != Some("skw"),
+                        level,
                     });
                 }
             }
@@ -514,9 +671,14 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 let op = pr
                     .and_then(|p| mval(p, "chr"))
                     .unwrap_or_else(|| "\u{222B}".to_string()); // default ∫
-                let lim_loc = pr
-                    .and_then(|p| mval(p, "limLoc"))
-                    .unwrap_or_else(|| context.settings.default_limits(&op).to_string());
+                                                                // Word and PowerPoint keep the limits of an integral in a line of
+                                                                // text beside it, whatever m:limLoc says (Windows PDFs).
+                let lim_loc = if is_integral(&op) && !context.settings.display {
+                    "subSup".to_string()
+                } else {
+                    pr.and_then(|p| mval(p, "limLoc"))
+                        .unwrap_or_else(|| context.settings.default_limits(&op).to_string())
+                };
                 out.push(MathNode::Nary {
                     op,
                     lim_loc,
@@ -564,8 +726,8 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 lower: Vec::new(),
                 upper: nodes_in(child, "lim", context),
             }),
-            "m" => out.push(parse_matrix(child, context.reduced())),
-            "eqArr" => out.push(parse_eqarr(child, context.reduced())),
+            "m" => out.push(parse_matrix(child, context)),
+            "eqArr" => out.push(parse_eqarr(child, context)),
             "groupChr" => {
                 let pr = mchild(child, "groupChrPr");
                 let pos = pr
@@ -656,7 +818,9 @@ fn parse_omath_nodes_d(el: Node, context: Context) -> Vec<MathNode> {
                 out.push(MathNode::Box {
                     base: nodes_in(child, "e", context),
                     operator,
-                    line_break: pr.filter(|_| operator).and_then(line_break),
+                    line_break: pr
+                        .filter(|_| operator && context.settings.box_breaks)
+                        .and_then(|pr| line_break(pr, context.settings)),
                 });
             }
             "borderBox" => {
@@ -720,6 +884,65 @@ fn is_object(n: Node) -> bool {
         )
 }
 
+/// What states the look of the first object of an equation: its `m:ctrlPr`;
+/// without one the run before it in the equation, or else the object itself.
+pub fn first_control<'a, 'input>(equation: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    let object = equation.descendants().find(|n| is_object(*n))?;
+    let run_before = || {
+        object
+            .prev_siblings()
+            .skip(1)
+            .find(|n| crate::ns::is_m_ns(n.tag_name().namespace()) && n.tag_name().name() == "r")
+    };
+    Some(control(object).or_else(run_before).unwrap_or(object))
+}
+
+/// The look PowerPoint and Excel give the parts of an equation: every object has
+/// the size of the first run or control that states one, whatever its own
+/// `m:ctrlPr` says, and keeps its colour. The fraction bars in their PDFs prove
+/// it: 0.6 pt for 10 pt and 1.32 pt for 20 pt, for controls of 10 and 20 pt in
+/// either order, a 10 pt run before a fraction with or without a control, and a
+/// fraction without a control before or behind one with it.
+///
+/// An object without a control has the colour of the run or control before it in
+/// the markup, else of the first one behind it. In their PDFs a fraction after a
+/// blue run or right inside green parentheses has a blue or green bar, a radical
+/// in the denominator of a red numerator is red, and parentheses at the start
+/// take the green of the fraction in them. A control without a colour has that
+/// of the text around the equation, as in Word, which gives it to an object
+/// without a control too.
+pub fn drawing_look<'a>(equation: Node, read: LookReader<'a>) -> impl Fn(Node) -> MathLook + 'a {
+    let part = |n: &Node| matches!(n.tag_name().name(), "r" | "ctrlPr");
+    let parts: Vec<_> = equation
+        .descendants()
+        .filter(|n| part(n) && crate::ns::is_m_ns(n.tag_name().namespace()))
+        .map(|n| (n.id().get(), read(n)))
+        .collect();
+    let first = parts
+        .iter()
+        .find_map(|(_, look)| look.size.filter(|size| *size > 0.0));
+    move |node| {
+        let own = read(node);
+        if node.tag_name().name() == "r" {
+            return own;
+        }
+        let color = match node.tag_name().name() {
+            "ctrlPr" => own.color,
+            _ => {
+                let before = parts.partition_point(|(id, _)| *id < node.id().get());
+                parts
+                    .get(before.saturating_sub(1))
+                    .and_then(|(_, look)| look.color.clone())
+            }
+        };
+        MathLook {
+            size: first,
+            color,
+            ..own
+        }
+    }
+}
+
 /// The control character properties of an object (§22.1.2.23).
 fn control<'a, 'input>(object: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
     object
@@ -747,6 +970,12 @@ fn symbol(text: &str) -> MathNode {
     }
 }
 
+fn is_integral(op: &str) -> bool {
+    op.chars()
+        .next()
+        .is_some_and(|c| matches!(c, '\u{222B}'..='\u{2233}' | '\u{2A0C}'..='\u{2A17}'))
+}
+
 /// Unicode arrow blocks: Arrows, Supplemental Arrows-A and -B.
 fn is_arrow(chr: &str) -> bool {
     chr.chars().next().is_some_and(|c| {
@@ -759,6 +988,7 @@ pub fn nodes_to_text(nodes: &[MathNode]) -> String {
     let mut s = String::new();
     for n in nodes {
         match n {
+            MathNode::Run { text, .. } if text == LINE_BREAK => s.push(' '),
             MathNode::Run { text, .. } => s.push_str(text),
             MathNode::Fraction { num, den, .. } => {
                 s.push_str(&nodes_to_text(num));
@@ -889,10 +1119,11 @@ fn parse_matrix(el: Node, context: Context) -> MathNode {
         rows.push(cells);
     }
     let pr = mchild(el, "mPr");
+    let own = pr.filter(|_| !context.settings.plain_matrices);
     // §22.1.2.64: one m:mc describes `m:count` adjacent columns; without it a
     // column is centred.
     let mut columns: Vec<String> = Vec::new();
-    for mc in pr
+    for mc in own
         .and_then(|pr| mchild(pr, "mcs"))
         .into_iter()
         .flat_map(|mcs| mcs.children().filter(|n| n.tag_name().name() == "mc"))
@@ -913,7 +1144,7 @@ fn parse_matrix(el: Node, context: Context) -> MathNode {
         }
     }
     let gap = |name: &str| {
-        pr.and_then(|pr| mval(pr, name))
+        own.and_then(|pr| mval(pr, name))
             .and_then(|v| v.parse::<f64>().ok())
             .filter(|v| *v >= 0.0)
             .unwrap_or(0.0)
@@ -945,6 +1176,7 @@ fn parse_matrix(el: Node, context: Context) -> MathNode {
                 .then(|| columns.join(" ")),
             gap: Some(column_gap),
             line: base_line(pr),
+            display: context.display,
         }),
     }
 }
@@ -964,10 +1196,12 @@ fn parse_eqarr(el: Node, context: Context) -> MathNode {
     MathNode::Array {
         rows,
         align: "eq".to_string(),
-        format: base_line(mchild(el, "eqArrPr")).map(|line| ArrayFormat {
-            line: Some(line),
+        format: Some(ArrayFormat {
+            line: base_line(mchild(el, "eqArrPr")),
+            display: context.display,
             ..Default::default()
-        }),
+        })
+        .filter(|format| *format != ArrayFormat::default()),
     }
 }
 
@@ -980,10 +1214,11 @@ fn base_line(properties: Option<Node>) -> Option<i8> {
     }
 }
 
-/// `m:brk` with the operator of the first line it aligns with (`m:alnAt`).
-fn line_break(properties: Node) -> Option<u8> {
+/// `m:brk` with the operator of the first line it aligns with (`m:alnAt`), or
+/// Word's indent of the line.
+fn line_break(properties: Node, settings: MathSettings) -> Option<u32> {
     let brk = mchild(properties, "brk")?;
-    Some(
+    settings.wrap_indent.or(Some(
         crate::ns::attr_ns(
             &brk,
             crate::ns::math::TRANSITIONAL,
@@ -992,7 +1227,7 @@ fn line_break(properties: Node) -> Option<u8> {
         )
         .and_then(|v| v.parse().ok())
         .unwrap_or(0),
-    )
+    ))
 }
 
 /// Split a row's nodes into alignment cells at run-text `&` markers.
@@ -1039,25 +1274,35 @@ fn split_align_cells(nodes: Vec<MathNode>) -> Vec<Vec<MathNode>> {
 
 /// Parse the math content of the named child element (`m:<name>`).
 fn nodes_in(parent: Node, name: &str, context: Context) -> Vec<MathNode> {
-    let mut context = match name {
-        // Scripts, limits and a degree are never at text size.
-        "sub" | "sup" | "lim" | "deg" => context.reduced(),
+    let context = match name {
+        "sub" | "sup" | "lim" => context.script(1),
+        "deg" => context.script(2),
         _ => context,
     };
-    context.nested |= matches!(name, "num" | "den");
     match mchild(parent, name) {
         Some(n) => parse_omath_nodes_d(n, context),
         None => Vec::new(),
     }
 }
 
-/// Concatenate all `m:t` text under a math run.
+/// The text of the run that stands for a `w:br` in an equation. Word starts a
+/// new line of the equation there (its PDF).
+const LINE_BREAK: &str = "\u{2028}";
+
+/// Whether a node stands for a line break in an equation (`w:br`, `a:br`).
+pub fn is_line_break(node: &MathNode) -> bool {
+    matches!(node, MathNode::Run { text, .. } if text == LINE_BREAK)
+}
+
+/// Concatenate all `m:t` text under a math run, with its line breaks.
 fn run_text(r: Node) -> String {
     let mut s = String::new();
-    for t in r
-        .children()
-        .filter(|n| n.is_element() && n.tag_name().name() == "t")
-    {
+    for t in r.children().filter(|n| n.is_element()) {
+        match t.tag_name().name() {
+            "br" => s.push_str(LINE_BREAK),
+            "t" => {}
+            _ => continue,
+        }
         for tn in t.children() {
             if let Some(txt) = tn.text() {
                 s.push_str(txt);
@@ -1123,7 +1368,8 @@ mod tests {
                 depth: DepthGuard::with_limit(1),
                 looks: None,
                 settings: MathSettings::default(),
-                nested: false,
+                display: false,
+                level: 0,
             },
         );
         let error = governor
@@ -1229,7 +1475,24 @@ mod tests {
         parse_styled_omath(doc.root_element(), MathSettings::default(), &|n| MathLook {
             size: n.attribute("size").and_then(|v| v.parse().ok()),
             color: n.attribute("color").map(str::to_string),
+            bold: n.attribute("bold").is_some(),
+            italic: n.attribute("italic").is_some(),
         })
+    }
+
+    #[test]
+    fn normal_text_is_bold_and_italic_as_the_host_says() {
+        let style = |look: &str, nor: &str| {
+            let math = styled(&format!(
+                "<m:r {look}><m:rPr>{nor}</m:rPr><m:t>x</m:t></m:r>"
+            ));
+            serde_json::to_string(&math.nodes).unwrap()
+        };
+        assert!(style("", "<m:nor/>").contains(r#""style":"roman""#));
+        assert!(style(r#"bold="1""#, "<m:nor/>").contains(r#""style":"bold""#));
+        assert!(style(r#"bold="1" italic="1""#, "<m:nor/>").contains(r#""style":"boldItalic""#));
+        // Math text has its style from m:sty alone.
+        assert!(style(r#"bold="1""#, "").contains(r#""style":"italic""#));
     }
 
     #[test]
@@ -1242,6 +1505,83 @@ mod tests {
             (Some(12.0), Some("FF0000"))
         );
         assert!(!serde_json::to_string(&math.nodes).unwrap().contains("__"));
+    }
+
+    #[test]
+    fn objects_have_the_size_of_the_first_stated_one() {
+        let sizes = |body: &str| {
+            let xml = format!(r#"<m:oMath xmlns:m="{M}">{body}</m:oMath>"#);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let read = |n: Node| MathLook {
+                size: n.attribute("size").and_then(|v| v.parse().ok()),
+                ..Default::default()
+            };
+            let look = drawing_look(doc.root_element(), &read);
+            doc.descendants()
+                .filter(|n| is_object(*n) || n.tag_name().name() == "ctrlPr")
+                .map(|n| look(n).size.unwrap())
+                .collect::<Vec<_>>()
+        };
+        let run = |size: u8| format!(r#"<m:r size="{size}"><m:t>x</m:t></m:r>"#);
+        let fraction = |control: &str| {
+            let part = run(20);
+            format!("<m:f>{control}<m:num>{part}</m:num><m:den>{part}</m:den></m:f>")
+        };
+        let control = |size: &str| fraction(&format!("<m:fPr><m:ctrlPr {size}/></m:fPr>"));
+        let (small, large) = (control(r#"size="10""#), control(r#"size="20""#));
+        assert_eq!(sizes(&(small.clone() + &large)), [10.0; 4]);
+        assert_eq!(sizes(&(large + &small)), [20.0; 4]);
+        assert_eq!(sizes(&(small.clone() + &fraction(""))), [10.0; 3]);
+        assert_eq!(sizes(&(fraction("") + &small)), [20.0; 3]);
+        // The run before counts, and the first one, not the nearest.
+        assert_eq!(sizes(&(run(10) + &run(20) + &fraction(""))), [10.0]);
+        assert_eq!(sizes(&(run(10) + &control(""))), [10.0; 2]);
+    }
+
+    #[test]
+    fn a_drawing_object_without_a_control_has_the_colour_before_it() {
+        // The objects of `math-colour-ppt` and `-excel`, in document order.
+        let colors = |body: &str| {
+            let xml = format!(r#"<m:oMath xmlns:m="{M}">{body}</m:oMath>"#);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let read = |n: Node| MathLook {
+                color: n.attribute("color").map(str::to_string),
+                ..Default::default()
+            };
+            let look = drawing_look(doc.root_element(), &read);
+            doc.descendants()
+                .filter(|n| is_object(*n))
+                .map(|n| look(control(n).unwrap_or(n)).color.unwrap_or("-".into()))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let run = |color: &str| format!(r#"<m:r color="{color}"><m:t>x</m:t></m:r>"#);
+        let (red, blue) = (run("red"), run("blue"));
+        let plain = "<m:r><m:t>x</m:t></m:r>";
+        let green = |pr: &str| format!(r#"<m:{pr}><m:ctrlPr color="green"/></m:{pr}>"#);
+        let fraction = |pr: &str, num: &str, den: &str| {
+            format!("<m:f>{pr}<m:num>{num}</m:num><m:den>{den}</m:den></m:f>")
+        };
+        let radical = |pr: &str| format!("<m:rad>{pr}<m:e>{red}</m:e></m:rad>");
+        let paren = |pr: &str, e: &str| format!("<m:d>{pr}<m:e>{e}</m:e></m:d>");
+        let bare = fraction("", &red, &blue);
+        assert_eq!(colors(&bare), "red");
+        assert_eq!(colors(&(blue.clone() + &bare)), "blue");
+        assert_eq!(
+            colors(&(plain.to_string() + &bare + &radical(""))),
+            "- blue"
+        );
+        let colourless = "<m:fPr><m:ctrlPr/></m:fPr>";
+        assert_eq!(colors(&(fraction(colourless, &red, &red))), "-");
+        let inner = |f: &str, rad: &str| fraction(f, &red, &radical(rad));
+        assert_eq!(
+            colors(&paren(&green("dPr"), &inner("", ""))),
+            "green green red"
+        );
+        assert_eq!(
+            colors(&paren("", &inner(&green("fPr"), &green("radPr")))),
+            "green green green"
+        );
     }
 
     #[test]
@@ -1275,7 +1615,7 @@ mod tests {
         let math = doc.root_element().last_element_child().unwrap();
         let look = MathLook {
             size: Some(12.0),
-            color: None,
+            ..Default::default()
         };
         serde_json::to_string(&parse_styled_omath(math, settings, &|_| look.clone()).nodes).unwrap()
     }
@@ -1288,43 +1628,59 @@ mod tests {
                 run("x")
             )
         };
-        let limits = |chr, lim_loc, pr| {
-            let json = with_settings(&nary(chr, lim_loc), pr, true);
+        let limits_in = |display, chr, lim_loc, pr| {
+            let json = with_settings(&nary(chr, lim_loc), pr, display);
             // An empty value stays off the wire.
             json.split(r#""limLoc":""#)
                 .nth(1)
                 .map(|rest| rest.split('"').next().unwrap().to_string())
                 .unwrap_or_default()
         };
+        let limits = |chr, lim_loc, pr| limits_in(true, chr, lim_loc, pr);
         let swapped = r#"<m:intLim m:val="undOvr"/><m:naryLim m:val="subSup"/>"#;
         assert_eq!([limits("∑", "", ""), limits("∮", "", "")], ["", ""]);
         assert_eq!(limits("∑", "", swapped), "subSup");
         assert_eq!(limits("∮", "", swapped), "undOvr");
         let authored = r#"<m:limLoc m:val="undOvr"/>"#;
         assert_eq!(limits("∑", authored, swapped), "undOvr");
+        assert_eq!(limits("∫", authored, ""), "undOvr");
+        // In a line of text an integral has them beside it.
+        assert_eq!(limits_in(false, "∫", authored, swapped), "subSup");
+        assert_eq!(limits_in(false, "∑", authored, ""), "undOvr");
     }
 
     #[test]
     fn nested_fractions_of_a_display_keep_the_text_size() {
         let f = |num: &str| format!("<m:f><m:num>{num}</m:num><m:den>{}</m:den></m:f>", run("b"));
-        let full = |body: &str, pr: &str, display| {
-            with_settings(body, pr, display).matches("__full").count()
+        let levels = |body: &str, pr: &str, display| {
+            let json = with_settings(body, pr, display);
+            [r#""__level":0"#, r#""__level":1"#].map(|level| json.matches(level).count())
         };
         let three = f(&f(&f(&run("a"))));
-        assert_eq!(full(&three, "", true), 2);
-        assert_eq!(full(&three, "", false), 0);
-        assert_eq!(full(&three, "<m:smallFrac/>", true), 0);
-        // A fraction in a script stays small.
+        assert_eq!(levels(&three, "", true), [2, 0]);
+        // In text and with m:smallFrac the parts have script size, and those of
+        // the inner fractions are no smaller.
+        assert_eq!(levels(&three, "", false), [0, 2]);
+        assert_eq!(levels(&three, "<m:smallFrac/>", true), [0, 1]);
+        // A fraction in a script has the size of the script.
         let script = format!(
             "<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>",
             run("x"),
             f(&run("a"))
         );
-        assert_eq!(full(&f(&script), "", true), 0);
-        // So does one in a cell, whose own size is not a display's.
-        let cell = f(&f(&run("a")));
-        let matrix = format!("<m:m><m:mr><m:e>{cell}</m:e></m:mr></m:m>");
-        assert_eq!(full(&matrix, "", true), 0);
+        assert_eq!(levels(&script, "", true), [0, 1]);
+        // The cells of an array have the style of the equation around it.
+        for array in [
+            "<m:m><m:mr><m:e>F</m:e></m:mr></m:m>",
+            "<m:eqArr><m:e>F</m:e></m:eqArr>",
+        ] {
+            let array = array.replace('F', &f(&f(&run("a"))));
+            assert_eq!(levels(&array, "", true), [1, 0]);
+            let display = r#""display":true"#;
+            assert!(with_settings(&array, "", true).contains(display));
+            assert!(!with_settings(&array, "", false).contains(display));
+            assert!(!with_settings(&f(&array), "", true).contains(display));
+        }
     }
 
     #[test]
@@ -1339,7 +1695,7 @@ mod tests {
         };
         let plain = m("");
         assert!(
-            plain.ends_with(r#""align":"center","__format":{"gap":1.0}}]"#),
+            plain.ends_with(r#""align":"center","__format":{"gap":1.0,"display":true}}]"#),
             "{plain}"
         );
         let columns = m(
@@ -1365,17 +1721,88 @@ mod tests {
     }
 
     #[test]
-    fn manual_breaks_and_operator_emulators_reach_the_wire() {
-        let r = |brk: &str| format!("<m:r><m:rPr>{brk}</m:rPr><m:t>+b</m:t></m:r>");
-        assert!(json(&r("<m:brk/>")).contains(r#""__break":0"#));
-        assert!(json(&r(r#"<m:brk m:alnAt="2"/>"#)).contains(r#""__break":2"#));
+    fn a_line_break_parts_the_runs() {
+        let nodes = parse(&format!(
+            r#"<m:oMath xmlns:m="{M}" xmlns:w="w"><m:r><m:t>x</m:t><w:br/></m:r><m:r><m:t>y</m:t></m:r></m:oMath>"#
+        ));
+        let json = serde_json::to_string(&nodes).unwrap();
+        assert!(
+            json.contains(r#""text":"x""#) && json.contains("\u{2028}"),
+            "{json}"
+        );
+        assert_eq!(nodes_to_text(&nodes), "x y");
+    }
+
+    #[test]
+    fn a_plain_matrix_keeps_only_its_place_on_the_line() {
+        let xml = format!(
+            r#"<m:oMath xmlns:m="{M}"><m:m><m:mPr><m:baseJc m:val="top"/><m:cGpRule m:val="2"/><m:mcs><m:mc><m:mcPr><m:mcJc m:val="left"/></m:mcPr></m:mc></m:mcs></m:mPr></m:m></m:oMath>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let settings = MathSettings {
+            plain_matrices: true,
+            ..Default::default()
+        };
+        let math = parse_styled_omath(doc.root_element(), settings, &|_| MathLook::default());
+        let json = serde_json::to_string(&math.nodes).unwrap();
+        assert!(
+            json.ends_with(r#""__format":{"gap":1.0,"line":1}}]"#),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn manual_breaks_reach_the_wire() {
+        let wire = |math: &str, box_breaks: bool| {
+            let xml = format!(r#"<m:oMath xmlns:m="{M}">{math}</m:oMath>"#);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let settings = MathSettings {
+                box_breaks,
+                ..Default::default()
+            };
+            let math = parse_styled_omath(doc.root_element(), settings, &|_| MathLook::default());
+            serde_json::to_string(&math.nodes).unwrap()
+        };
+        let r = |brk: &str| {
+            let run = format!("<m:r><m:rPr>{brk}</m:rPr><m:t>+b</m:t></m:r>");
+            wire(&run, false)
+        };
+        assert!(r("<m:brk/>").contains(r#""__break":0"#));
+        assert!(r(r#"<m:brk m:alnAt="2"/>"#).contains(r#""__break":2"#));
+        let boxed = "<m:box><m:boxPr><m:opEmu/><m:brk/></m:boxPr><m:e/></m:box>";
+        assert!(wire(boxed, true).contains(r#""__break":0"#));
+        assert!(!wire(boxed, false).contains("__break"));
+    }
+
+    #[test]
+    fn a_word_document_breaks_to_its_wrap_indent() {
+        let read = |indent: &str| {
+            let xml = format!(
+                r#"<s xmlns:m="{M}"><m:mathPr>{indent}</m:mathPr><m:oMath><m:r><m:rPr>
+                  <m:brk m:alnAt="2"/></m:rPr><m:t>+b</m:t></m:r></m:oMath></s>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let settings = MathSettings::read(doc.root_element());
+            let math = parse_styled_omath(
+                doc.root_element().last_element_child().unwrap(),
+                settings,
+                &|_| MathLook::default(),
+            );
+            serde_json::to_string(&math.nodes).unwrap()
+        };
+        assert!(read(r#"<m:wrapIndent m:val="720"/>"#).contains(r#""__break":720"#));
+        assert!(read(r#"<m:wrapIndent m:val="0"/>"#).contains(r#""__break":0"#));
+    }
+
+    #[test]
+    fn operator_emulators_reach_the_wire() {
         let boxed = |pr: &str| {
             json(&format!(
                 "<m:box><m:boxPr>{pr}</m:boxPr><m:e>{}</m:e></m:box>",
                 run("==")
             ))
         };
-        assert!(boxed("<m:opEmu/><m:brk/>").ends_with(r#""__operator":true,"__break":0}]"#));
+        assert!(boxed("<m:opEmu/><m:brk/>").ends_with(r#""__operator":true}]"#));
         assert!(!boxed("<m:brk/>").contains("__"));
     }
 

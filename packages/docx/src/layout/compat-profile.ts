@@ -154,6 +154,17 @@ export interface DocxCompatProfile {
    * `__plainTableRowPagination`.
    * @compatRule word-footnote-paragraph-widow-control */
   readonly wordFootnotePageEnds: boolean;
+  /** Above footnotes the space after a paragraph (§17.3.1.33) must fit the
+   * page: where the page has any footnote (`page`), or only where the
+   * paragraph's last lines refer to one (`own`). Not a model under the producer setting
+   * `__plainTableRowPagination` (`none`).
+   * @compatRule word-space-after-above-footnotes */
+  readonly spaceAfterAboveFootnotes: 'page' | 'own' | 'none';
+  /** Whether the footnotes that a line refers to behind one that ends the page
+   * start on a later page; otherwise the line moves to the next page. Not a
+   * model under the producer setting `__plainTableRowPagination`.
+   * @compatRule word-footnotes-of-line-wait */
+  readonly footnotesOfLineWait: boolean;
   /** The fields of a header row (§17.4.49) repeated on a later page: Word
    * shows the results of the row's first occurrence in every compatibility
    * mode (`first-occurrence`). A model under the producer setting
@@ -409,8 +420,9 @@ export interface DocxCompatProfile {
    */
   readonly closedPairSurvivesLineEnd: boolean;
   /**
-   * Compatibility mode 15: characterSpacingControl leaves full-width
-   * punctuation at its natural cell (kana compression stays with the rule).
+   * Compatibility mode 15 (and any later mode): characterSpacingControl
+   * leaves full-width punctuation at its natural cell (kana compression stays
+   * with the rule).
    * @compatRule word-mode15-character-spacing-keeps-punctuation-cells
    */
   readonly characterSpacingKeepsPunctuationCells: boolean;
@@ -426,6 +438,12 @@ export interface DocxCompatProfile {
   readonly dashLineBreaks: DashLineBreaks;
 
   // Document and paragraph context.
+  /**
+   * The source names no direction of runs (w:rtl): a line is ordered by plain
+   * UAX #9 over its text (a producer laying text out as LibreOffice does).
+   * @compatRule libreoffice-paragraph-bidi
+   */
+  readonly runDirectionUnauthored: boolean;
   /**
    * Compatibility mode omitted or below 15.
    * @compatRule word-grid-right-indent-pitch-alignment
@@ -519,6 +537,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
     readonly __wpJustification?: boolean;
     readonly __noLeading?: boolean;
     readonly __plainTableRowPagination?: boolean;
+    readonly __libreOfficeLineBoxes?: boolean;
   };
 
 /** Build the profile of one document. Pure, O(1) and allocation-light: it
@@ -570,6 +589,8 @@ export function buildDocxCompatProfile(
     rotatedTextSizesTable: settings?.__plainTableRowPagination === true || mode === 11,
     rowMinimumInsideCellMargins: settings?.__plainTableRowPagination !== true,
     wordFootnotePageEnds: settings?.__plainTableRowPagination !== true,
+    spaceAfterAboveFootnotes: settings?.__plainTableRowPagination === true ? 'none' : mode15 ? 'page' : 'own',
+    footnotesOfLineWait: !mode15 && settings?.__plainTableRowPagination !== true,
     repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
@@ -612,9 +633,10 @@ export function buildDocxCompatProfile(
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
     closedPairSurvivesLineEnd: preMode15,
-    characterSpacingKeepsPunctuationCells: mode15,
+    characterSpacingKeepsPunctuationCells: !preMode15,
     dashLineBreaks: settings?.__plainTableRowPagination === true ? 'uax14'
       : !preMode15 || !compressesPunctuation ? 'all' : mode14 ? 'en-dash' : 'none',
+    runDirectionUnauthored: settings?.__libreOfficeLineBoxes === true,
     gridRightIndentPitchAlignment: preMode15,
     snapToCharsCellsFillWidth: mode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',

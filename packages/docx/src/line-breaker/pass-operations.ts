@@ -16,6 +16,7 @@ import { candidateUnit, lineGapModel, type GapSegment, type LineGapModel } from 
 import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { BreakClear } from '../types';
 import {
+  MATH_LEADING_EM,
   SYNTHETIC_ASCENT_EM,
   SYNTHETIC_DESCENT_EM,
   enumerateGaps,
@@ -200,6 +201,11 @@ export interface PassOperationState extends LineBreakerPassInput {
     s: LayoutTextSeg,
   ) => Readonly<{ width: number; height: number; ascent: number; descent: number }>;
   readonly appendQueuedIdeographicSpaceSegment: (source: LayoutTextSeg) => void;
+  /** Size an equation; its box is the line's. A tab measures the equations of
+   * its cell before they are placed. */
+  readonly measureMath: (
+    seg: LayoutMathSeg, availablePx?: number,
+  ) => Readonly<{ width: number; ascent: number; descent: number }>;
   readonly tabFollowWidth: (q: LayoutSeg) => number;
   readonly decimalAlignmentPoint: (
     segments: readonly LayoutSeg[],
@@ -238,12 +244,8 @@ export interface PassOperationState extends LineBreakerPassInput {
 /** WORD_LATIN_INTERWORD_XAVG_FLOOR: a line with `piece` may still narrow its
  * spaces. Every gap has its own floor, so faces, sizes, spacing and scale may
  * differ; East Asian text puts the line under WORD_COMPRESSED_SPACE_LINE_FIT. */
-export function latinSpacePieceEligible(
-  piece: LayoutTextSeg,
-  characterGrid: PassOperationState['characterGrid'],
-): boolean {
-  return piece.script !== 'eastAsia' &&
-    (characterGrid?.type !== 'linesAndChars' || piece.widthBalanceGridDeltaFactor === 0.5);
+export function latinSpacePieceEligible(piece: LayoutTextSeg): boolean {
+  return piece.script !== 'eastAsia';
 }
 
 /** The line's last item, anchor characters and mark metrics aside: they have
@@ -449,7 +451,8 @@ function markIsHangable(
     range ? range.langEastAsia : s.eastAsiaLanguage,
     s.overflowPunctuationEastAsianRun === true,
     s.script === 'ascii' || s.script === 'highAnsi',
-    s.script === 'complexScript',
+    // (LibreOffice lets no mark of right-to-left text hang: LIBREOFFICE_PARAGRAPH_BIDI.)
+    s.script === 'complexScript' && s.bidiSpan === undefined,
     range ? range.langBidi : s.overflowPunctuationBidiLanguage,
   )
     // word-justification-punctuation-hang, the following character taken
@@ -1094,7 +1097,7 @@ function headUnitLowerBound(operationState: PassOperationState, segment: LayoutS
   if (!segment) return 0;
   if ('text' in segment) return operationState.minimalLegalTextWidth(segment);
   if ('imagePath' in segment) return segment.anchor ? 0 : segment.widthPt * operationState.scale;
-  if ('math' in segment) return segment.measuredWidth;
+  if ('math' in segment) return operationState.measureMath(segment).width;
   return 0;
 }
 
@@ -2182,7 +2185,7 @@ export function performAddToLine(
     breakerState.snapBlock = null;
   }
   const followedGap = trailingLatinGap(breakerState);
-  commitMixedLineItem(breakerState, s, scale);
+  commitMixedLineItem(breakerState, s, scale, operationState.characterGrid);
   if (!breakerState.lineHasInk && !isTopLineInkless(s)) breakerState.lineHasInk = true;
   breakerState.currentWidth += placed.penAdvancePx;
   breakerState.lineLabelShiftPx += committedWidth - placed.penAdvancePx;
@@ -2203,7 +2206,7 @@ export function performAddToLine(
     breakerState.latinLineRoomPx = 0;
   } else if (!('text' in s) || isInklessLineItem(s)) {
     // A picture or formula fixes the spaces beside it, not those of the line.
-  } else if (latinSpacePieceEligible(s, operationState.characterGrid)) {
+  } else if (latinSpacePieceEligible(s)) {
     if (followedGap !== undefined) {
       followedGap.roomPx = latinGapRoomPx(followedGap, s, placed.seamPairPx);
       breakerState.latinLineRoomPx += followedGap.roomPx;
@@ -2840,7 +2843,7 @@ export function latinSpacesMayNarrow(
     characterGrid?.type !== 'snapToChars' &&
     breakerState.latinLineEligible &&
     breakerState.latinLineGaps.length > breakerState.latinFirstGap &&
-    latinSpacePieceEligible(next, characterGrid);
+    latinSpacePieceEligible(next);
 }
 
 export function performFitLatinSpaces(
@@ -3041,7 +3044,7 @@ function justifiedPieceEnd(
  * Natural width and the candidate-only tail use the model's exact fold and
  * subtraction order. No model receipt is needed for this proven refusal. */
 function certifiedCapRefusalOverflow(state: Pick<PassOperationState,
-  'breakerState' | 'scale' | 'characterGrid' | 'availW'>, first: LayoutTextSeg): number | undefined {
+  'breakerState' | 'scale' | 'characterGrid' | 'availW'>, first: LayoutTextSeg, markPx: () => number): number | undefined {
   const { breakerState: breaker } = state;
   if (breaker.currentLine.length === 0 || breaker.justifiedGapModel !== undefined
     || breaker.justifiedCompressionPx > 0 || breaker.latinLineGaps.length > 0
@@ -3087,7 +3090,9 @@ function certifiedCapRefusalOverflow(state: Pick<PassOperationState,
   }
   const overflow = (naturalWidth - candidateTail) - state.availW();
   return Number.isFinite(overflow) && overflow > 0
-    && wordJustifiedCompressionExceedsCap(overflow, upperGapSum) ? overflow : undefined;
+    && wordJustifiedCompressionExceedsCap(overflow, upperGapSum)
+    // Nor without the mark that hangs at its end.
+    && wordJustifiedCompressionExceedsCap(overflow - markPx(), upperGapSum) ? overflow : undefined;
 }
 
 /** Admit the whole unit against the same natural gap model that layout uses
@@ -3102,6 +3107,8 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
    * measured, both as placed after the line's last item; in place of a
    * plain flush. */
   endLineBefore?: (width: number, pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[], piecesWidth: number) => void,
+  /** The advance of the mark that ends the unit `pieces` and may hang, or 0. */
+  unitEndMarkPx?: (pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[]) => number,
 ): boolean {
   if (!justifiedCompressionApplies(state) || first.fitTextRegionIndex !== undefined) return false;
   const { breakerState: breaker } = state;
@@ -3171,12 +3178,14 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
       }
     }
   }
+  const markPx = (): number =>
+    unitEndMarkPx?.((members as LayoutTextSeg[]).map((segment) => ({ segment, text: segment.text }))) ?? 0;
   // Keep the default/full-plan path unchanged. A certified cap failure omits
   // only an unused lazy prefix cache and still takes the common refusal path.
   // Later fits rebuild when absent; accepted final contraction rebuilds fresh,
   // while the admission-only C0 finalizer consumes no such cache.
   const refusedOverflow = state.justifiedCompressionAdmissionOnly === true && members.length === 1
-    ? certifiedCapRefusalOverflow(state, first) : undefined;
+    ? certifiedCapRefusalOverflow(state, first, markPx) : undefined;
   let overflow = refusedOverflow ?? 0;
   let factor: number | undefined;
   let kept: ReturnType<typeof justifiedPieceEnd> | undefined;
@@ -3194,16 +3203,25 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     const previous = breaker.justifiedGapModel;
     const model = lineGapModel(members.map(s => gapSegment(state, s)), previous, false);
     overflow = model.visibleWidthPx - state.availW();
-    factor = overflow > 0 ? wordJustifiedInterwordCompressionFactor({
-      overflow, naturalGapSum: model.S,
+    const compressionFor = (overflowPx: number): number | undefined => wordJustifiedInterwordCompressionFactor({
+      overflow: overflowPx, naturalGapSum: model.S,
       candidateLineEndSeparator: model.lineEndSeparatorPx,
       previousOpportunitySum: previous.S + previous.lineEndSeparatorPx,
       expansionWithoutCandidate: state.availW() - previous.visibleWidthPx,
-    }) : 0;
+    });
+    factor = overflow > 0 ? compressionFor(overflow) : 0;
     if (overflow > 0 && first.explicitBreaks !== undefined && breaker.currentLine.length > 0
       && state.justifiedCompressionAdmissionOnly !== true) {
       kept = justifiedPieceEnd(state, first, boundaries[0]!, previous, model);
       if (kept.end !== Number.POSITIVE_INFINITY) factor = undefined;
+    }
+    if (factor === undefined && !(kept && kept.end !== Number.POSITIVE_INFINITY) && breaker.currentLine.length > 0) {
+      // The mark that ends the unit hangs where the gaps cannot take it too.
+      const insidePx = overflow - markPx();
+      if (insidePx > 0 && insidePx < overflow) {
+        factor = compressionFor(insidePx);
+        if (factor !== undefined) overflow = insidePx;
+      }
     }
   }
   if (factor === undefined) {
@@ -3548,12 +3566,51 @@ export function performAppendQueuedIdeographicSpaceSegment(
   addToLine(follower, followerBox.width, followerBox.height, followerBox.ascent, followerBox.descent);
 }
 
+/** The box of an equation (WORD_EQUATION_LINE_BOX). */
+export function performMeasureMath(
+  { scale, setMeasureFont, fontFamilyClasses, measurement }: PassOperationState,
+  seg: LayoutMathSeg,
+  availablePx = Infinity,
+): Readonly<{ width: number; ascent: number; descent: number }> {
+  const emPx = seg.fontSize * scale;
+  const render = seg.mathMetadata;
+  let leading = 0;
+  if (!render || render.available === false) {
+    setMeasureFont(buildFont(false, false, emPx, null, fontFamilyClasses));
+    const m = measurement.measureCurrentText(seg.fallbackText);
+    seg.measuredWidth = m.width;
+    seg.mathAscent = m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? emPx * SYNTHETIC_ASCENT_EM;
+    seg.mathDescent = m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? emPx * SYNTHETIC_DESCENT_EM;
+  } else {
+    let drawn = render;
+    while (drawn.broken && !fitsLineWidth(drawn.widthEm * emPx, availablePx)) drawn = drawn.broken;
+    seg.mathResourceKey = drawn.resourceKey;
+    // Ink extents (from the MathJax SVG viewBox) position the rasterized
+    // glyph relative to the baseline when drawing.
+    seg.measuredWidth = drawn.widthEm * emPx;
+    seg.mathAscent = drawn.ascentEm * emPx;
+    seg.mathDescent = drawn.descentEm * emPx;
+    leading = emPx * MATH_LEADING_EM;
+  }
+  // The LINE BOX must reserve at least a normal single line for the
+  // run's font size. A short equation — e.g. a lone "−" — has near-zero ink
+  // height; using that as the line height would collapse the line (and the
+  // table row) and pin the glyph to the very top of the cell. Floor to the
+  // font's natural ascent/descent so math occupies a full line like text
+  // does (tall math — fractions, big operators — keeps its larger ink box).
+  return {
+    width: seg.measuredWidth,
+    ascent: Math.max(seg.mathAscent + leading, emPx * SYNTHETIC_ASCENT_EM),
+    descent: Math.max(seg.mathDescent, emPx * SYNTHETIC_DESCENT_EM),
+  };
+}
+
 export function performTabFollowWidth(operationState: PassOperationState, q: LayoutSeg): number {
   const { segAdvance, scale } = operationState;
 
   if ('isTab' in q) return q.measuredWidth || 0;
   if ('imagePath' in q) return q.widthPt * scale;
-  if ('math' in q) return q.measuredWidth || 0;
+  if ('math' in q) return operationState.measureMath(q).width;
   if ('lineBreak' in q) return 0;
   return segAdvance(q);
 }

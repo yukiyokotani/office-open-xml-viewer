@@ -324,7 +324,7 @@ export { measurePaintBounds } from './shape/measure-paint-bounds';
 export type { FillOutline } from './shape/path-gradient';
 export { buildShapePath } from './shape/preset';
 export { EM_BOX_CENTER_FALLBACK_EM, emBoxCenterAboveBaseline } from './text/em-box-center';
-export { SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from './text/synthetic-em-box';
+export { MATH_LEADING_EM, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from './text/synthetic-em-box';
 export {
   paintDrawingMLShape,
   clipDrawingMLShape,
@@ -632,9 +632,9 @@ export {
   svgExtents,
   recolorSvg,
   rasterizeMathSvg,
-  sizeMathSvgForRaster,
   tintMathRaster,
   cachedTintedMathRaster,
+  drawMathRaster,
   type MathSvg,
   type MathRenderer,
   type RasterizedMathSvg,

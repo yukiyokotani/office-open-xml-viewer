@@ -596,9 +596,9 @@ export interface TableElement {
  * line keeps its line box and may take the resolved font's design box.
  *
  * Cells whose text is not effectively horizontal (rotated, stacked or
- * unknown `vert`), warped (`prstTxWarp` other than textNoShape) or
- * holding an equation object follow `fixedUnlessSlack` in every table,
- * and shrink-to-fit cells never grow a row. PowerPoint ignores
+ * unknown `vert`) or warped (`prstTxWarp` other than textNoShape) follow
+ * `fixedUnlessSlack` in every table, and shrink-to-fit cells never grow a
+ * row. An equation counts with the height of its line, as in a text body. PowerPoint ignores
  * `numCol` in a table cell: a cell set in several columns is sized and
  * painted as one column at its full width (public corpus pptx-021
  * slide 8 and a PowerPoint for Mac control). That column layout follows

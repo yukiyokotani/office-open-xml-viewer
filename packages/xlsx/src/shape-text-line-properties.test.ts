@@ -48,7 +48,9 @@ describe('xlsx shape text line properties (parity with the pre-shared renderer)'
       paragraphs: [{
         align: 'l', indent: 20 * EMU_PER_PX,
         runs: [
+          { type: 'text', text: 'ab', bold: false, italic: false, size: 11 },
           { type: 'math', nodes: inline, display: false },
+          { type: 'break' },
           { type: 'math', nodes: display, display: true },
         ],
       }],
@@ -61,39 +63,68 @@ describe('xlsx shape text line properties (parity with the pre-shared renderer)'
 
     const { ctx, images } = recordingContext();
     drawShapeText(ctx, text, 300, 300, 1);
-    // The inline equation's line is the paragraph's first line (indent 20 px);
-    // the display equation sits on its own line at the paragraph margin.
-    expect(images).toEqual([20, 0]);
+    // The inline equation's line is the paragraph's first line (indent 20 px,
+    // after 20 px of text);
+    // the display equation is centred on its own line, whatever the paragraph's
+    // alignment (Excel's PDF).
+    expect(images[0]).toBe(40);
+    expect(images[1]).toBeCloseTo((300 - 11 * PT) / 2, 5);
   });
 
-  it('reserves an empty line before a display equation that opens a paragraph', async () => {
-    const text: ShapeText = {
-      anchor: 't', wrap: 'square', lIns: 0, tIns: 0, rIns: 0, bIns: 0,
-      paragraphs: [
-        { align: 'l', runs: [{ type: 'text', text: 'ab', bold: false, italic: false, size: 20 }] },
-        { align: 'l', runs: [{ type: 'math', nodes: equation(), display: true, fontSize: 10 }] },
-      ],
-    } as ShapeText;
-    await prepare(text);
-    const { ctx, imageTops } = recordingContext();
-    drawShapeText(ctx, text, 300, 300, 1);
-    // 'ab' (20pt) line, then the pending empty line of the equation's
-    // paragraph (no preceding text in that paragraph: the 11pt default), then
-    // the equation seated top-flush on its own line.
-    expect(imageTops[0]).toBeCloseTo(20 * PT * 1.2 + 11 * PT * 1.2, 5);
-  });
-
-  it('starts the next paragraph right after the line of a display equation', async () => {
-    const paragraph = () => ({ align: 'l', runs: [{ type: 'math', nodes: equation(), display: true, fontSize: 10 }] });
+  type Run = ShapeText['paragraphs'][number]['runs'][number];
+  const words = (text: string, size: number): Run => ({ type: 'text', text, bold: false, italic: false, size }) as Run;
+  const display = (more: object = {}): Run => ({ type: 'math', nodes: equation(), display: true, fontSize: 10, ...more }) as Run;
+  /** Where `paragraphs` put their equations and text in a 300 px box. */
+  const draw = async (...paragraphs: (Run[] | object)[]) => {
     const text = {
       anchor: 't', wrap: 'square', lIns: 0, tIns: 0, rIns: 0, bIns: 0,
-      paragraphs: [paragraph(), paragraph()],
+      paragraphs: paragraphs.map((p) => Array.isArray(p) ? { align: 'l', runs: p } : { align: 'l', ...p }),
     } as ShapeText;
     await prepare(text);
-    const { ctx, imageTops } = recordingContext();
+    const { ctx, images, imageTops, texts } = recordingContext();
     drawShapeText(ctx, text, 300, 300, 1);
-    // One line of the equation and one pending empty line (11pt default).
-    expect(imageTops[1] - imageTops[0]).toBeCloseTo(10 * PT + 11 * PT * 1.2, 5);
+    return { lefts: images, tops: imageTops.map((top) => top / PT), texts };
+  };
+  // An equation 0.8 em over and 0.2 em under the baseline, with its leading of
+  // 0.15 em, in a text line of 0.6 em over and under (this canvas measures no
+  // difference between the middle and the alphabetic baseline).
+  const LINE = 0.95 + 0.6;
+
+  it('starts a display equation right after the line before it, below its leading', async () => {
+    // Excel's PDF: no empty line at the start of a paragraph or after a:br.
+    expect((await draw([words('ab', 20)], [display()])).tops[0]).toBeCloseTo(24 + 1.5, 5);
+    expect((await draw([words('ab', 20), { type: 'break' }, display()])).tops[0]).toBeCloseTo(24 + 1.5, 5);
+    expect((await draw([display()], [display()])).tops[1]).toBeCloseTo(LINE * 10 + 1.5, 5);
+    expect((await draw([display(), { type: 'break' }, display()])).tops[1]).toBeCloseTo(LINE * 10 + 1.5, 5);
+    // One a:br before it is one empty line, one behind it none.
+    expect((await draw([{ type: 'break' }, display()])).tops[0]).toBeCloseTo(11 * 1.2 + 1.5, 5);
+    expect((await draw([display(), { type: 'break' }], [display()])).tops[1]).toBeCloseTo(LINE * 10 + 1.5, 5);
+  });
+
+  it('puts the equations of a paragraph on lines and starts them together', async () => {
+    const small = { fontSize: 5 };
+    const center = (300 - 10 * PT) / 2;
+    // The second m:oMath of an m:oMathPara starts a line, a second m:oMathPara does not.
+    const one = await draw([display(), display({ __continues: true, ...small })]);
+    expect(one.lefts).toEqual([center, center]);
+    expect(one.tops[1]).toBeCloseTo(LINE * 10 + 0.75, 5);
+    const two = await draw([display(), display()]);
+    expect(two.lefts[1] - two.lefts[0]).toBeCloseTo(10 * PT, 5);
+    expect(two.tops[1]).toBe(two.tops[0]);
+  });
+
+  it('leaves out the space before a paragraph that starts with a display equation', async () => {
+    const spaceBefore = { type: 'pts', val: 10 };
+    expect((await draw([words('ab', 20)], { spaceBefore, runs: [display()] })).tops[0]).toBeCloseTo(24 + 1.5, 5);
+    expect((await draw([words('ab', 20)], { spaceBefore, runs: [words('ab', 20)] })).texts[1][1])
+      .toBeCloseTo((24 + 10 + 12) * PT, 5);
+  });
+
+  it('draws an equation without a size at the default size', async () => {
+    const { tops, texts } = await draw([words('ab', 30), display({ display: false, fontSize: undefined })]);
+    // Both on the baseline of the 30 pt text.
+    expect(texts[0][1]).toBeCloseTo(30 * 0.6 * PT, 5);
+    expect(tops[0]).toBeCloseTo(30 * 0.6 - 11 * 0.8, 5);
   });
 
   it('sizes a line by a run that paints nothing, such as a trimmed terminal space', () => {

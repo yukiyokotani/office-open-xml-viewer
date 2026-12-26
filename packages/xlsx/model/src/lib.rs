@@ -1298,7 +1298,8 @@ pub enum ShapeTextRun {
     },
     /// Soft line break (`<a:br>`).
     Break,
-    /// Inline (`display:false`) or block (`display:true`) OMML equation.
+    /// OMML equation; `display` is true for one alone on its line, false for one
+    /// beside text.
     ///
     /// Like `Text`, the multi-word `font_size` needs a per-variant
     /// `rename_all = "camelCase"` so it serializes as `fontSize` (the key the
@@ -1309,8 +1310,15 @@ pub enum ShapeTextRun {
     Math {
         nodes: Vec<ooxml_common::math::MathNode>,
         display: bool,
+        /// §22.1.2.88 `m:jc` of the display equation; private wire.
+        #[serde(rename = "__jc", skip_serializing_if = "Option::is_none")]
+        jc: Option<String>,
+        /// Not the first equation of its `m:oMathPara`, so a line starts here;
+        /// private wire.
+        #[serde(rename = "__continues", skip_serializing_if = "std::ops::Not::not")]
+        continues: bool,
         /// Point size for the equation, when the run carries an explicit
-        /// `rPr@sz`; otherwise the renderer inherits the surrounding size.
+        /// `rPr@sz`; otherwise the renderer takes the default size.
         #[serde(skip_serializing_if = "Option::is_none")]
         font_size: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1700,6 +1708,10 @@ pub enum CfRule {
         color: String,
         min: CfValue,
         max: CfValue,
+        /// `minLength` and `maxLength` (§18.3.1.28), the percentages of the
+        /// cell width the bars run between. Absent means 0 to 100.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lengths: Option<(u8, u8)>,
         priority: i32,
         gradient: bool,
         /// `showValue="0"` (§18.3.1.28, §18.3.1.49): the cell shows the bar or

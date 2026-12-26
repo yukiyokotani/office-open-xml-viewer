@@ -11,11 +11,12 @@ use crate::theme::resolve_theme_typeface;
 use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, attr_r, child, children_vec, resolve_path, PptxZip};
 use ooxml_common::blip::mime_from_ext;
-use ooxml_common::math::{parse_styled_omath, MathLook, MathSettings};
+use ooxml_common::math::{display_equations, parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::text::{parse_lnspc, SpaceLine};
 use ooxml_common::units::{coordinate32_to_emu, text_point_to_pt};
-use std::collections::{BTreeMap, HashMap};
+use roxmltree::NodeId;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 type PropertyAttributes = BTreeMap<String, String>;
@@ -1907,6 +1908,11 @@ pub(crate) fn parse_text_body(
 /// `sz` is in hundredths of a point (ECMA-376 §21.1.2.3.9).
 fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> MathLook {
     let properties = |n: &roxmltree::Node<'_, '_>| n.is_element() && n.tag_name().name() == "rPr";
+    let toggle = |name: &str| {
+        node.children()
+            .filter(properties)
+            .any(|rpr| matches!(attr(&rpr, name).as_deref(), Some("1" | "true")))
+    };
     MathLook {
         size: node
             .children()
@@ -1917,6 +1923,8 @@ fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> 
             .children()
             .filter(properties)
             .find_map(|rpr| child(rpr, "solidFill").and_then(|sf| parse_color_node(sf, theme))),
+        bold: toggle("b"),
+        italic: toggle("i"),
     }
 }
 
@@ -1925,18 +1933,24 @@ fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> 
 fn math_run(
     om: roxmltree::Node<'_, '_>,
     display: bool,
+    jc: Option<String>,
+    continues: bool,
     font_size: Option<f64>,
     theme: &HashMap<String, String>,
 ) -> Option<TextRun> {
     let settings = MathSettings {
         display,
+        plain_matrices: true,
         ..Default::default()
     };
-    let math = parse_styled_omath(om, settings, &|node| math_look(node, theme));
+    let read = |node: roxmltree::Node<'_, '_>| math_look(node, theme);
+    let math = parse_styled_omath(om, settings, &ooxml_common::math::drawing_look(om, &read));
     (!math.nodes.is_empty()).then_some(TextRun::Math {
         fallback_text: None,
         nodes: math.nodes,
         display,
+        jc,
+        continues,
         font_size: math.size.or(font_size),
         color: math.color,
     })
@@ -2011,18 +2025,33 @@ fn inline_math_preview_text(fallback: roxmltree::Node<'_, '_>) -> String {
 
 pub(crate) fn push_math_runs(
     node: roxmltree::Node<'_, '_>,
+    displays: &HashSet<NodeId>,
     font_size: Option<f64>,
     theme: &HashMap<String, String>,
     runs: &mut Vec<TextRun>,
     fallbacks: &mut Vec<InlineEquationFallback>,
 ) {
     match node.tag_name().name() {
-        "oMath" => runs.extend(math_run(node, false, font_size, theme)),
-        "oMathPara" => runs.extend(
-            node.children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
-                .filter_map(|om| math_run(om, true, font_size, theme)),
-        ),
+        "oMath" => {
+            let display = displays.contains(&node.id());
+            runs.extend(math_run(node, display, None, false, font_size, theme));
+        }
+        "oMathPara" => {
+            let jc = ooxml_common::math::justification(node);
+            let first = runs.len();
+            for om in children_vec(node, "oMath") {
+                let display = displays.contains(&om.id());
+                let continues = runs.len() > first;
+                runs.extend(math_run(
+                    om,
+                    display,
+                    jc.clone(),
+                    continues,
+                    font_size,
+                    theme,
+                ));
+            }
+        }
         "AlternateContent" => {
             // Part 3 §§9.3–9.4 selects complete alternatives. Keep one preview
             // beside the entire emitted range: a Choice may hold several a14:m
@@ -2033,7 +2062,7 @@ pub(crate) fn push_math_runs(
             ) {
                 let start = runs.len();
                 for c in sel.children().filter(|n| n.is_element()) {
-                    push_math_runs(c, font_size, theme, runs, fallbacks);
+                    push_math_runs(c, displays, font_size, theme, runs, fallbacks);
                 }
                 if sel.tag_name().name() == "Choice" && runs.len() > start {
                     let text = node
@@ -2054,7 +2083,7 @@ pub(crate) fn push_math_runs(
         // a14:m wrapper (local name "m") holds an m:oMathPara.
         "m" => {
             for c in node.children().filter(|n| n.is_element()) {
-                push_math_runs(c, font_size, theme, runs, fallbacks);
+                push_math_runs(c, displays, font_size, theme, runs, fallbacks);
             }
         }
         _ => {}
@@ -2225,6 +2254,7 @@ pub(crate) fn parse_paragraph(
 
     let mut runs = Vec::new();
     let mut math_fallbacks = Vec::new();
+    let mut displays = None;
     for node in p_node.children().filter(|n| n.is_element()) {
         match node.tag_name().name() {
             "r" => {
@@ -2266,7 +2296,15 @@ pub(crate) fn parse_paragraph(
             // math as a bare `a14:m` (local name "m") directly under `a:p`, and
             // also inside `mc:AlternateContent`; both reach push_math_runs.
             "oMath" | "oMathPara" | "AlternateContent" | "m" => {
-                push_math_runs(node, def_font_size, theme, &mut runs, &mut math_fallbacks);
+                let displays = displays.get_or_insert_with(|| display_equations(p_node));
+                push_math_runs(
+                    node,
+                    displays,
+                    def_font_size,
+                    theme,
+                    &mut runs,
+                    &mut math_fallbacks,
+                );
             }
             // ECMA-376 §21.1.2.2.7: a:fld has the same rPr/t content as a:r.
             // Resolve its formatting through the run cascade so defRPr and

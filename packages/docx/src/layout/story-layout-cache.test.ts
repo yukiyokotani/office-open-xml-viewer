@@ -69,7 +69,7 @@ describe('createStoryLayoutCache', () => {
     expect(acquired).toBe(3);
   });
 
-  it('replaces a latest-retained context and never retains an uncached one', () => {
+  it('replaces a latest-retained context and charges its trials', () => {
     let charged = 0;
     const cache = createStoryLayoutCache(() => { charged += 1; });
     // A shared separator root: one active context, replaced (not accumulated)
@@ -80,16 +80,17 @@ describe('createStoryLayoutCache', () => {
     expect(separator('w1', 'x')).toMatchObject({ label: 'a' });
     expect(separator('w2', 'b')).toMatchObject({ label: 'b' });
     expect(separator('w1', 'c')).toMatchObject({ label: 'c' });
-    // A destination-dependent continued note: every request is acquired, and
-    // a trial placement is charged before each acquisition.
+    // A destination-dependent continued note: a trial placement is charged
+    // before each acquisition, and only then.
     let acquired = 0;
-    const note = (trial: boolean) => cache.layout(
-      { occurrence: 'note:page:1', placement: 'band', trial, retention: 'none' },
+    const note = (placement: string) => cache.layout(
+      { occurrence: 'note', placement, trial: true, retention: 'latest' },
       () => { acquired += 1; return story(`n${acquired}`); });
-    expect(note(true)).toMatchObject({ label: 'n1' });
-    expect(note(true)).toMatchObject({ label: 'n2' });
-    expect(note(false)).toMatchObject({ label: 'n3' });
-    expect(charged).toBe(2);
+    expect(note('page 1')).toMatchObject({ label: 'n1' });
+    expect(note('page 1')).toMatchObject({ label: 'n1' });
+    expect(note('page 2')).toMatchObject({ label: 'n2' });
+    expect(note('page 1')).toMatchObject({ label: 'n3' });
+    expect(charged).toBe(3);
   });
 
   it('retains nothing from an acquisition that throws', () => {

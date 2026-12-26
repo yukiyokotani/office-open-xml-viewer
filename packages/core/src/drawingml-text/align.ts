@@ -21,6 +21,24 @@ export function drawingMlLineX(
 }
 
 /**
+ * Where a display equation alone on its line starts, from the inset edge of a
+ * text rectangle of `width`. PowerPoint and Excel centre it, whatever
+ * `a:pPr@algn` says, unless `m:jc` (ECMA-376 §22.1.2.88) is `left` or `right`.
+ * `margin` is where the line's text starts (`marL` with the first-line indent).
+ * PowerPoint takes it off the width once and does not shift the result by it,
+ * but keeps the equation out of it (PDF of boxes with margins of 0 and 36 pt).
+ * `start` is where this line's text starts: the later equations of one
+ * `m:oMathPara` start at `marL`, but their width loses the first line's margin.
+ */
+export function drawingMlEquationX(
+  justification: string | undefined, width: number, margin: number, equationWidth: number, start = margin,
+): number {
+  if (justification === 'left') return start;
+  const slack = width - margin - equationWidth;
+  return Math.max(start, justification === 'right' ? slack : slack / 2);
+}
+
+/**
  * Where a paragraph's first line starts, as distances from the leading text
  * edge in the unit of `marL` and `indent` (`a:pPr@marL`, `@indent`,
  * §21.1.2.2.7): `marker` for the list marker, `text` for the text. A line

@@ -2,6 +2,7 @@
 //! Part 3 §20: `style:graphic-properties` and `style:drawing-page-properties`)
 //! mapped onto the PPTX paint model.
 
+use crate::odf_fill::state_middle;
 use crate::odp_media::Media;
 use crate::odp_style::{Nd, Props, Sheet};
 use crate::odp_units::{
@@ -357,6 +358,7 @@ fn ramp_fill(r: &Ramp, ramp_stops: &[(f64, String)]) -> Fill {
                     color: first.clone(),
                 });
             }
+            state_middle(&mut stops);
             let path = if matches!(r.style.as_str(), "square" | "rectangular") {
                 "rect"
             } else {
@@ -386,14 +388,7 @@ fn ramp_fill(r: &Ramp, ramp_stops: &[(f64, String)]) -> Fill {
             for (o, c) in ramp_stops {
                 push(&mut stops, b + (1.0 - b) * o, c.clone());
             }
-            // LibreOffice blends two colours evenly; the presentation renderer
-            // gives a fill of only two stops PowerPoint's curve.
-            if let [from, to] = stops.as_slice() {
-                if let Some(color) = middle_color(&from.color, &to.color) {
-                    let position = (from.position + to.position) / 2.0;
-                    stops.insert(1, GradStop { position, color });
-                }
-            }
+            state_middle(&mut stops);
             Fill::Gradient {
                 stops,
                 angle: ooxml_angle,
@@ -418,19 +413,6 @@ fn gradient_fill(g: Nd<'_>, _props: &Props<'_>) -> Option<Fill> {
             .map(|s| (s.0, s.2.clone()))
             .collect::<Vec<_>>(),
     ))
-}
-
-/// The even blend of two opaque `RRGGBB` colours.
-fn middle_color(a: &str, b: &str) -> Option<String> {
-    if a.len() != 6 || b.len() != 6 {
-        return None;
-    }
-    let (a, b) = (
-        u32::from_str_radix(a, 16).ok()?,
-        u32::from_str_radix(b, 16).ok()?,
-    );
-    let channel = |shift: u32| (((a >> shift) & 0xff) + ((b >> shift) & 0xff)).div_ceil(2) << shift;
-    Some(format!("{:06X}", channel(16) | channel(8) | channel(0)))
 }
 
 fn same_geometry(a: &Ramp, b: &Ramp) -> bool {

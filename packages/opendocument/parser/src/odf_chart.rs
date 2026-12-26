@@ -1574,7 +1574,8 @@ impl Reader<'_> {
                             "diamond" => "diamond",
                             "arrow-down" | "arrow-up" | "arrow-left" | "arrow-right" => "triangle",
                             "circle" => "circle",
-                            "star" => "star",
+                            // Five points; the `star` of the model is the asterisk of Office.
+                            "star" => "star5",
                             "x" => "x",
                             "plus" => "plus",
                             "asterisk" => "star",

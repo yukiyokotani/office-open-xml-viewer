@@ -1057,6 +1057,19 @@ pub fn view_box(value: &str) -> Option<ViewBox> {
     parts.next().is_none().then_some(v)
 }
 
+/// The blend of two `RRGGBB` colours, `t` of the way from `a` to `b`.
+pub fn mix_colour(a: &str, b: &str, t: f64) -> String {
+    let channel = |at: usize| {
+        let of = |hex: &str| {
+            hex.get(at..at + 2)
+                .and_then(|v| u8::from_str_radix(v, 16).ok())
+                .unwrap_or(0) as f64
+        };
+        (of(a) + (of(b) - of(a)) * t).round().clamp(0.0, 255.0) as u8
+    };
+    format!("{:02X}{:02X}{:02X}", channel(0), channel(2), channel(4))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

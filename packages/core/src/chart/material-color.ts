@@ -8,16 +8,6 @@ export function isObservedAutomaticSurfaceCamera(view: ChartThreeD): boolean {
     && view.perspective === 30;
 }
 
-/**
- * Office's omitted Surface view uses a wider perspective response than the
- * DrawingML angle alone produces in the shared camera. That compatibility
- * gain is observed only for the effective S1-S5 camera; authored cameras keep
- * the specification-derived projection until their own boundaries exist.
- */
-export function surfacePerspectiveTangentGain(view: ChartThreeD): number {
-  return isObservedAutomaticSurfaceCamera(view) ? 2 : 1;
-}
-
 /** Multiply an sRGB chart material by a bounded diffuse-light factor. */
 export function scaleHexColor(color: string, factor: number): string {
   const value = color.replace(/^#/, '');

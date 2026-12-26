@@ -19,6 +19,8 @@ pub(in crate::doc) struct DirectResolvedParagraph {
 pub(in crate::doc) struct DirectInlinePictureFacts {
     pub(in crate::doc) location: Option<usize>,
     pub(in crate::doc) vanish: bool,
+    /// The raise (+) or lowering (-) of the picture with its character.
+    pub(in crate::doc) position: Option<f64>,
 }
 
 /// Effective semantics and visual formatting of a native rule control. The
@@ -412,7 +414,21 @@ impl Formatting<'_> {
         Ok(DirectInlinePictureFacts {
             location: properties.picture.inline_location()?,
             vanish: properties.direct_vanish(),
+            position: properties.direct_position_pt()?,
         })
+    }
+
+    /// The raise (+) or lowering (-) of a character, in points.
+    pub(in crate::doc) fn direct_position_pt(
+        &mut self,
+        paragraph_style: usize,
+        table_style: Option<TableFormattingKey>,
+        fc: usize,
+        prm: u16,
+        prcs: &[&[u8]],
+    ) -> Result<Option<f64>, String> {
+        self.run_properties_with_table(paragraph_style, table_style, fc, prm, prcs)?
+            .direct_position_pt()
     }
 }
 

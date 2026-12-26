@@ -1711,6 +1711,14 @@ fn gradient(node: roxmltree::Node<'_, '_>) -> ShapeFill {
             ]
         };
     }
+    // LibreOffice's even blend, as `odf_fill::state_middle`.
+    if let [from, to] = stops.as_slice() {
+        let middle = GradientStop {
+            position: (from.position + to.position) / 2.0,
+            color: crate::odf_props::mix_colour(&from.color, &to.color, 0.5),
+        };
+        stops.insert(1, middle);
+    }
     ShapeFill::Gradient {
         stops,
         // DrawingML angles run clockwise from left-to-right.
@@ -2252,6 +2260,23 @@ mod path_tests {
             paths[0][4],
             PathCmd::QuadBezTo { x1, y1, .. } if (x1, y1) == (0.4, 0.0)
         ));
+    }
+
+    /// Two colours alone would take Office's curve in the renderer.
+    #[test]
+    fn a_two_colour_gradient_states_its_middle() {
+        let xml = format!(
+            r##"<d:gradient xmlns:d="{NS_DRAW}" d:start-color="#000000" d:end-color="#ff8000"/>"##
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let ShapeFill::Gradient { stops, .. } = gradient(doc.root_element()) else {
+            panic!()
+        };
+        assert_eq!(stops.len(), 3);
+        assert_eq!(
+            (stops[1].position, stops[1].color.as_str()),
+            (0.5, "804000")
+        );
     }
 
     #[test]

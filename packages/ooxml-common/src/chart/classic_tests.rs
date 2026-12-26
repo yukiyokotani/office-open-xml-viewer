@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(extract_data_label_font_italic(root), None);
 
         let title = child(root, "title").unwrap();
-        let runs = parse_chart_title_rich_runs(title, &StubResolver).unwrap();
+        let runs = parse_chart_title_rich_runs(title, &StubResolver, None).unwrap();
         assert_eq!((runs[0].bold, runs[0].italic), (None, None));
 
         let absent = format!(
@@ -1319,7 +1319,7 @@ mod tests {
             </c:ser>"#
         );
         let d = root_of(&xml);
-        let bars = parse_error_bars(d.root_element(), &[Some(1.0)], &FixtureResolver);
+        let bars = parse_error_bars(d.root_element(), &[Some(1.0)], &FixtureResolver, None);
         assert_eq!(bars.len(), 1);
         assert!(bars[0].no_end_cap, "bare <c:noEndCap/> ⇒ true");
     }
@@ -3356,5 +3356,197 @@ mod tests {
         assert_eq!(value_axes(&at_max), value_axes(&scatter("")));
         assert!(!value_axes(&at_max).contains(&"secondary".to_string()));
         assert!(at_max.secondary_val_axis.is_none());
+    }
+
+    /// A classic chart, its own `<c:chartSpace>` children before `<c:chart>`.
+    fn chart_with(space: &str, chart: &str, groups: &str, omitted: Option<bool>) -> ChartModel {
+        let axes = r#"<c:catAx><c:axId val="1"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:axPos val="l"/><c:majorGridlines/><c:crossAx val="1"/></c:valAx>"#;
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart">{space}<c:chart>{chart}<c:plotArea>{groups}{axes}</c:plotArea></c:chart></c:chartSpace>"#
+        );
+        parse_chart_part(
+            chart_space_of(&xml).root_element(),
+            &ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                omitted_switches: omitted,
+                ..Default::default()
+            },
+        )
+        .expect("chart parses")
+    }
+
+    fn ser(idx: usize, inner: &str) -> String {
+        format!(
+            r#"<c:ser><c:idx val="{idx}"/>{inner}<c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>"#
+        )
+    }
+
+    fn bars(inner: &str) -> String {
+        format!(
+            r#"<c:barChart><c:barDir val="col"/>{}<c:axId val="1"/><c:axId val="2"/></c:barChart>"#,
+            ser(0, inner)
+        )
+    }
+
+    fn lines(marker: &str, series: &[&str]) -> String {
+        let series: String = series
+            .iter()
+            .enumerate()
+            .map(|(idx, inner)| ser(idx, inner))
+            .collect();
+        format!(r#"<c:lineChart>{series}{marker}<c:axId val="1"/><c:axId val="2"/></c:lineChart>"#)
+    }
+
+    #[test]
+    fn omitted_switches_follow_the_writer() {
+        let labels = "<c:dLbls/>";
+        let title =
+            "<c:title><c:tx><c:rich><a:p><a:r><a:t>T</a:t></a:r></a:p></c:rich></c:tx></c:title>";
+        let parse = |omitted| chart_with("", title, &bars(labels), omitted);
+        let (on, off) = (parse(Some(true)), parse(Some(false)));
+        assert_eq!((on.val_axis_hidden, off.val_axis_hidden), (true, false));
+        assert_eq!(
+            (on.title_overlay, off.title_overlay),
+            (Some(true), Some(false))
+        );
+        assert_eq!(on.series[0].invert_if_negative, Some(true));
+        assert_eq!(
+            on.series[0].inverted_fill,
+            Some(ChartStyleFill::Solid {
+                color: "FFFFFF".to_owned()
+            })
+        );
+        assert_eq!(on.series[0].inverted_line_width_emu, Some(9_525));
+        assert_eq!(off.series[0].inverted_fill, None);
+        assert_ne!(off.series[0].invert_if_negative, Some(true));
+        let shows = |chart: &ChartModel| {
+            chart.series[0]
+                .series_data_labels
+                .as_ref()
+                .is_some_and(|labels| labels.show_val)
+        };
+        assert_eq!((shows(&on), shows(&off)), (true, false));
+        assert_eq!((on.date1904, off.date1904), (true, false));
+
+        // A bar has no percentage and only a bubble a size to show.
+        let on = on.series[0].series_data_labels.as_ref().unwrap();
+        assert!(on.show_legend_key && !on.show_percent && !on.show_bubble_size);
+        let pie = r#"<c:pieChart><c:ser><c:dLbls/><c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:pieChart>"#;
+        let pie = chart_with("", "", pie, Some(true));
+        let pie = pie.series[0].series_data_labels.as_ref().unwrap();
+        assert!(pie.show_percent && !pie.show_bubble_size);
+        assert_eq!(off.show_data_labels_over_max, Some(false));
+
+        // One that is there counts, whatever the writer.
+        let stated = r#"<c:invertIfNegative/><c:dLbls><c:showVal/></c:dLbls>"#;
+        let stated = chart_with("<c:date1904/>", title, &bars(stated), Some(false));
+        assert_eq!(stated.series[0].invert_if_negative, Some(true));
+        assert!(shows(&stated) && stated.date1904);
+    }
+
+    #[test]
+    fn axis_lines_are_grey_for_office_2007_and_for_a_stated_extended_style() {
+        let grid = |space: &str, omitted| {
+            let chart = chart_with(space, "", &bars(""), omitted);
+            chart.classic_chart_style_roles.expect("roles")["gridlineMajor"]
+                .line_colors
+                .clone()
+        };
+        let black = grid("", Some(true));
+        let grey = grid("", Some(false));
+        assert_ne!(black, grey);
+        let extended = |value: u8| {
+            format!(
+                r#"<mc:AlternateContent><mc:Choice Requires="c14"><c14:style val="{}"/></mc:Choice><mc:Fallback><c:style val="{value}"/></mc:Fallback></mc:AlternateContent>"#,
+                value + 100
+            )
+        };
+        assert_eq!(grid(&extended(2), Some(true)), grey);
+        assert_eq!(grid(r#"<c:style val="2"/>"#, Some(true)), black);
+        assert_eq!(
+            chart_with(&extended(34), "", &bars(""), None).legacy_chart_style,
+            Some(34)
+        );
+    }
+
+    #[test]
+    fn titles_without_paragraph_defaults_are_plain_text() {
+        let title = |ppr: &str, rpr: &str| {
+            format!(
+                r#"<c:title><c:tx><c:rich><a:p>{ppr}<a:r>{rpr}<a:t>T</a:t></a:r></a:p></c:rich></c:tx></c:title>"#
+            )
+        };
+        let text = r#"<c:txPr><a:p><a:pPr><a:defRPr sz="1000"/></a:pPr></a:p></c:txPr>"#;
+        let parse = |ppr: &str, rpr: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart>{0}<c:plotArea>{1}<c:catAx><c:axId val="1"/><c:axPos val="b"/>{0}<c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx></c:plotArea></c:chart>{text}</c:chartSpace>"#,
+                title(ppr, rpr),
+                bars(""),
+            );
+            let chart = parse_chart_part(
+                chart_space_of(&xml).root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses");
+            (
+                (chart.title_font_size_hpt, chart.title_font_bold),
+                (
+                    chart.cat_axis_title_font_size_hpt,
+                    chart.cat_axis_title_font_bold,
+                ),
+            )
+        };
+        let plain = (Some(1800), Some(false));
+        assert_eq!(parse("", ""), (plain, plain));
+        // The axis title takes the size of the chart's text.
+        let defaults = "<a:pPr><a:defRPr/></a:pPr>";
+        assert_eq!(
+            parse(defaults, ""),
+            ((Some(1200), Some(true)), (None, Some(true)))
+        );
+        let sized = r#"<a:rPr sz="900"/>"#;
+        let nine = |bold| (Some(900), Some(bold));
+        assert_eq!(parse("", sized), (nine(false), nine(false)));
+        assert_eq!(parse(defaults, sized), (nine(true), nine(true)));
+        let regular = r#"<a:rPr sz="900" b="0"/>"#;
+        assert_eq!(parse(defaults, regular), (nine(false), nine(false)));
+    }
+
+    #[test]
+    fn automatic_line_markers_take_turns_and_grow_with_the_line() {
+        let line = |emu: u32| format!(r#"<c:spPr><a:ln w="{emu}"/></c:spPr>"#);
+        let (thin, wide) = (line(3_175), line(127_000));
+        let authored = r#"<c:marker><c:symbol val="circle"/></c:marker>"#;
+        let sized = r#"<c:marker><c:size val="9"/></c:marker>"#;
+        let series = [&thin, &wide, "", authored, sized];
+        let got = |marker: &str| {
+            chart_with("", "", &lines(marker, &series), None)
+                .series
+                .iter()
+                .map(|series| {
+                    (
+                        series.automatic_marker_symbol.clone().unwrap_or_default(),
+                        series.marker_size,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let automatic = |symbol: &str, size: f64| (symbol.to_owned(), Some(size));
+        let expected = vec![
+            automatic("diamond", 3.0),
+            automatic("square", 23.0),
+            // The theme's 0.75 pt line, three times as wide in this style.
+            automatic("triangle", 7.0),
+            (String::new(), None),
+            automatic("star", 9.0),
+        ];
+        assert_eq!(got(""), expected);
+        assert_eq!(got(r#"<c:marker val="1"/>"#), expected);
+        assert!(got(r#"<c:marker val="0"/>"#)
+            .iter()
+            .all(|(symbol, _)| symbol.is_empty()));
     }
 }

@@ -1,6 +1,7 @@
 import type { ShapeTextBodyAcquisitionFacts, VmlShapeAcquisitionFacts } from './layout/types.js';
 import {
   automaticSpacingNeighbourhood,
+  paragraphGapFoldOf,
   resolveAutomaticParagraphMarginsPt,
   type AutomaticSpacingNeighbourhood,
 } from './layout/paragraph-spacing.js';
@@ -47,6 +48,8 @@ import {
   documentPageObjects,
   type PageObjectStoryWire,
 } from './page-object-wire.js';
+import { mathOccurrence, withLineRoom } from './layout/math-drawings.js';
+import { computeSectionColumns } from './layout-context.js';
 import { anchorOccurrenceKey, chartResourceKey, mathResourceKey, sourceKey } from './layout/source-key.js';
 import { mathFallbackText } from './layout/math-fallback-text.js';
 import type {
@@ -114,6 +117,7 @@ import {
   WORD_CONTEXTUAL_SPACING_CELL_EDGES,
   WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT,
   wordHiddenParagraphRetainedBreaks,
+  wordSectionMarkSpaceAfterFoldPt,
   type WordHiddenParagraphRunFact,
 } from './layout/body-pagination-compatibility.js';
 import {
@@ -202,6 +206,9 @@ interface InternalNoBreakHyphenWire {
   /** The run belongs to a list label emitted as leading runs by producers
    * other than DOCX, with the label's alignment at its start position. */
   readonly __listLabel?: 'start' | 'end' | 'center';
+  /** The shown value of a text field, in right-to-left text of producers
+   * other than DOCX. */
+  readonly __fieldValue?: boolean;
   readonly __noBreakBefore?: boolean;
   readonly __noBreakAfter?: boolean;
   /** UTF-16 offsets immediately after the injected U+002D glyph. */
@@ -273,6 +280,11 @@ const inlineObjectPositions = new WeakMap<object, number>();
  * their next sibling, decided again by every normalization of their story
  * (never a field of the public model). */
 const joinsNextParagraphs = new WeakSet<object>();
+
+/** WORD_CONTINUOUS_SECTION_MARK_SPACING: the part of its space before that a
+ * paragraph opening a continuous section shares with the space after of the
+ * section mark above it (never a change of the public model). */
+const sectionMarkFoldsPt = new WeakMap<object, number>();
 
 /** Body paragraphs after a break paragraph, of measured text source, from the parser's private
  * `__measuredText` (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
@@ -369,7 +381,8 @@ export interface ProducerDocumentSettings {
   /** Unsnapped lines take each face's own normal line with its line gap
    *  below the baseline, and a proportional line's extra space may hang
    *  below a page's bottom, as LibreOffice lays lines out
-   *  (LIBREOFFICE_FONT_LINE_BOX, LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT). */
+   *  (LIBREOFFICE_FONT_LINE_BOX, LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT);
+   *  its runs name no direction (LIBREOFFICE_PARAGRAPH_BIDI). */
   readonly __libreOfficeLineBoxes?: boolean;
   /** With `__libreOfficeLineBoxes`: lines in a Far East face keep Word's
    *  projection (LibreOffice's MsWordCompGridMetrics). */
@@ -1076,20 +1089,15 @@ function effectiveTableCellMargins(
   tableMargins: TableMarginAcquisitionWire | null | undefined,
   styleMargins: TableMarginAcquisitionWire | null | undefined,
 ): TableFormatInput['rows'][number]['cells'][number] {
-  const bidi = table.bidiVisual === true;
   const physical = (
     margins: TableMarginAcquisitionWire | null | undefined,
     edge: 'left' | 'right',
   ): Readonly<{ width: TableWidthAcquisitionWire | null | undefined; edge: 'start' | 'end'; physicalLeftAuthored: boolean }> => {
-    const logicalEdge = edge === 'left'
-      ? (bidi ? 'end' : 'start')
-      : (bidi ? 'start' : 'end');
-    // Word takes the logical start/end over a physical left/right for the
-    // same edge, whichever comes first (#2125 controls, merged tcMar).
-    // `word-table-margin-hang-scope`: the start margin of a left-to-right row
-    // is its left margin; under bidiVisual the logical spelling is unmeasured.
-    return { width: margins?.[logicalEdge] ?? margins?.[edge], edge: logicalEdge,
-      physicalLeftAuthored: edge === 'left' && (margins?.[logicalEdge] == null ? margins?.left != null : !bidi) };
+    // WORD_TABLE_MARGIN_HANG_SCOPE: start is the left margin and end the right
+    // one, also under bidiVisual, and they win over left and right.
+    const logicalEdge = edge === 'left' ? 'start' : 'end';
+    const width = margins?.[logicalEdge] ?? margins?.[edge];
+    return { width, edge: logicalEdge, physicalLeftAuthored: edge === 'left' && width != null };
   };
   const selectMargin = (
     edge: TableMarginEdge,
@@ -1120,10 +1128,7 @@ function effectiveTableCellMargins(
     !hasPrivateCellWire && value != null && Number.isFinite(value) ? value : null
   );
   const publicLeft = publicCellMargin(cell.marginLeft);
-  // Preserve provenance at the same cascade decision as the value. Under
-  // bidiVisual a logical cell override above a legacy table margin is outside
-  // the observed origin rule, even though a lower layer still contains a
-  // legacy left element.
+  // Preserve provenance at the same cascade decision as the value.
   const left = selectMargin(cellLeft.edge, { ...cellLeft, scope: 'cell' })
     ?? (publicLeft === null ? null : { value: publicLeft, originLeftMarginPt: null })
     ?? selectMargin(exceptionLeft.edge,
@@ -1381,6 +1386,9 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     onlyTextualContent: !paragraphHasUnavailableDrawing(paragraph)
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),
+    ...(paragraph.runs.some((run) => run.type === 'image')
+      && paragraph.runs.every((run) => run.type === 'text' || (run.type === 'image' && run.anchor !== true))
+      ? { onlyTextAndPictures: true as const } : {}),
     // WORD_PAGE_BREAK_LINE_OCCUPANCY facts.
     // A picture-bullet marker (§17.9.9/§17.9.20) is not text: unmeasured.
     ...(isMeasuredTextParagraph(paragraph) && paragraph.numbering?.picBulletImagePath === undefined
@@ -1973,12 +1981,28 @@ export function bodyLayoutAcquisitionInput(doc: DocxDocumentModel): BodyLayoutAc
     if (occurrence.startBodyIndex === 0) continue;
     incomingByMarker.set(occurrence.startBodyIndex - 1, occurrence);
   }
-  const sequence = bodyLayoutSequenceInput(doc.body, (markerBodyIndex) => {
+  const authoredSequence = bodyLayoutSequenceInput(doc.body, (markerBodyIndex) => {
     const occurrence = incomingByMarker.get(markerBodyIndex);
     if (!occurrence) throw new Error(`Missing incoming body section at ${markerBodyIndex}`);
     return Object.freeze({
       sectionOccurrenceId: occurrence.sectionOccurrenceId,
       startType: occurrence.startType,
+    });
+  });
+  const compat = buildDocxCompatProfile(doc.settings as DocxCompatSettingsInput | undefined);
+  const foldsMark = !compat.sectionEndKeepsEmptyParagraph && paragraphGapFoldOf(compat) === 'maximum';
+  const sequence = authoredSequence.map((entry, index) => {
+    if (authoredSequence[index - 1]?.kind !== 'begin-section'
+      || entry.kind !== 'body-block' || entry.block.kind !== 'paragraph') return entry;
+    const foldPt = foldsMark ? wordSectionMarkSpaceAfterFoldPt(authoredSequence, index - 2) : 0;
+    const paragraph = doc.body[entry.block.source.path[0]!]!;
+    if (foldPt === 0) {
+      sectionMarkFoldsPt.delete(paragraph);
+      return entry;
+    }
+    sectionMarkFoldsPt.set(paragraph, foldPt);
+    return Object.freeze({
+      ...entry, block: Object.freeze({ ...entry.block, spaceBeforePt: entry.block.spaceBeforePt - foldPt }),
     });
   });
   // Producer page objects: each page's story and its wrapping drawings
@@ -1997,7 +2021,7 @@ export function bodyLayoutAcquisitionInput(doc: DocxDocumentModel): BodyLayoutAc
     ...(pageObjects.length > 0 ? { pageObjects: Object.freeze(pageObjects) } : {}),
     sectionIndex,
     // Producer settings (__footnoteColumnBands) ride on the same settings object.
-    compat: buildDocxCompatProfile(doc.settings as DocxCompatSettingsInput | undefined),
+    compat,
     evenAndOddHeaders: doc.section.evenAndOddHeaders,
     endnoteIds: (doc.endnotes ?? []).map((note) => note.id),
     repeatedFootnoteLastEntries: repeatedFootnoteLastEntries(doc.body, sequence),
@@ -2491,6 +2515,7 @@ export function paragraphAcquisitionInput(
         __symbolCharacter: symbolCharacter,
         __spaceAdvancePt: spaceAdvancePt,
         __listLabel: listLabel,
+        __fieldValue: fieldValue,
         ...publicRun
       } = run as typeof run & InternalNoBreakHyphenWire & {
         __typographyAcquisition?: InternalRunTypographyWire;
@@ -2508,6 +2533,7 @@ export function paragraphAcquisitionInput(
         ...(run.type === 'text' && typeof spaceAdvancePt === 'number'
           && Number.isFinite(spaceAdvancePt) && spaceAdvancePt >= 0 ? { spaceAdvancePt } : {}),
         ...(run.type === 'text' && isListLabel(listLabel) ? { listLabel } : {}),
+        ...(run.type === 'text' && fieldValue === true ? { fieldValue: true } : {}),
         ...(noBreakBefore === true ? { noBreakBefore: true } : {}),
         ...(noBreakAfter === true ? { noBreakAfter: true } : {}),
         ...(noBreakRanges?.length ? { noBreakRanges: Object.freeze(noBreakRanges) } : {}),
@@ -2526,6 +2552,8 @@ export function paragraphAcquisitionInput(
     runs: runs as readonly ParagraphAcquisitionRun[],
     ...(carriedAnchorRuns.length > 0 ? { carriedAnchorRuns } : {}),
     ...(joinsNextParagraphs.has(paragraph) ? { joinsNextParagraph: true as const } : {}),
+    ...(sectionMarkFoldsPt.has(paragraph)
+      ? { spaceBefore: paragraph.spaceBefore - sectionMarkFoldsPt.get(paragraph)! } : {}),
     ...(complexFieldBoundaries?.length
       ? { complexFieldBoundaries }
       : {}),
@@ -2906,6 +2934,44 @@ function withNoteShapeHostParagraph(doc: DocxDocumentModel): DocxDocumentModel {
   } as DocxDocumentModel;
 }
 
+/** Whether anything in the model can narrow the lines beside it. */
+function hasWrappedObject(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  const { wrapMode, framePr, tblpPr } = value as { wrapMode?: string; framePr?: unknown; tblpPr?: unknown };
+  return isWrapFloat(wrapMode) || framePr != null || tblpPr != null
+    || (Array.isArray(value) ? value : Object.values(value)).some(hasWrappedObject);
+}
+
+/** Paragraphs that the final view does not have as they are: there one can join
+ * another and take its indents and number. */
+export const paragraphsOfMarkupOnly = new WeakSet<BodyElement>();
+
+/** Each conversion takes the math engine long, so an equation with manual
+ * breaks states the room that it has in any section (MathOccurrence.broken).
+ * It is known in the body where the equation is alone in a paragraph without a
+ * number, in both views, and nothing wraps text. */
+function withEquationRoom(
+  occurrences: readonly MathOccurrence[], doc: InternalDocxDocumentModel, sections: () => BodySectionIndexInput,
+): readonly MathOccurrence[] {
+  if (!occurrences.some(({ broken }) => broken)) return occurrences;
+  if ([doc.body, doc.headers, doc.footers, sections().occurrences.map(({ headers, footers }) => [headers, footers]), doc.__pageObjects]
+    .some(hasWrappedObject)) return occurrences;
+  const columnPt = Math.min(...sections().occurrences.map(({ geometry, columns, gutterPt, textDirection, sectionFlow }) => (
+    sectionFlow || (textDirection ?? 'lrTb') !== 'lrTb' ? 0
+      : Math.min(...computeSectionColumns({ ...doc.section, ...geometry, columns }).map(({ wPt }) => wPt)) - gutterPt)));
+  return occurrences.map((occurrence) => {
+    const { source: { story, path }, broken } = occurrence;
+    const paragraph = story === 'body' && path.length === 2 ? doc.body[path[0]!] : undefined;
+    if (!broken || paragraph?.type !== 'paragraph' || paragraph.numbering || paragraphsOfMarkupOnly.has(paragraph)
+      || !paragraph.runs.every(({ type }) => type === 'math' || type === 'break')) return occurrence;
+    const run = paragraph.runs.find((candidate) => (candidate as InternalMathRun).resourceKey === occurrence.resourceKey);
+    if (run?.type !== 'math') return occurrence;
+    const roomPt = columnPt - paragraph.indentLeft - paragraph.indentRight - Math.max(0, paragraph.indentFirst);
+    // Less one em: a document grid can shorten a line by a character.
+    return Object.freeze(withLineRoom(occurrence, roomPt / run.fontSize - 1));
+  });
+}
+
 function normalizeInternalDocumentModelWithOwnership(
   doc: DocxDocumentModel,
   consumeOwned: boolean,
@@ -2992,12 +3058,7 @@ function normalizeInternalDocumentModelWithOwnership(
             path: Object.freeze([...path, runIndex]),
           });
           const resourceKey = mathResourceKey(source, run.display ? 'display' : 'inline');
-          occurrences.push(Object.freeze({
-            nodes: run.nodes,
-            display: run.display,
-            source,
-            resourceKey,
-          }));
+          occurrences.push(Object.freeze(mathOccurrence(run, source, resourceKey)));
           runs.push(Object.freeze({ ...run, source, resourceKey }) as InternalMathRun);
           return;
         }
@@ -3312,7 +3373,7 @@ function normalizeInternalDocumentModelWithOwnership(
   const acquisitionInputs = documentScopedBodyAcquisitionInputProjections(retainedInput);
   return Object.freeze({
     document,
-    mathOccurrences: Object.freeze(occurrences),
+    mathOccurrences: Object.freeze(withEquationRoom(occurrences, document, () => acquiredBodyLayout().sectionIndex)),
     fontFamilyCharsets: Object.freeze({ ...(internalDocumentModel(document).fontFamilyCharsets ?? {}) }),
     get bodyLayoutInput() {
       return projectBodyLayoutInput(acquiredBodyLayout());
@@ -3383,7 +3444,7 @@ function sharedParagraphAcquisitionInput(
     && known.carriedAnchorRuns === undefined
     && known.runs.length === paragraph.runs.length
     && runsProjectWithoutSource(known.runs)
-    && known.spaceBefore === paragraph.spaceBefore
+    && known.spaceBefore === paragraph.spaceBefore - (sectionMarkFoldsPt.get(paragraph) ?? 0)
     && known.spaceAfter === paragraph.spaceAfter
     && (known.joinsNextParagraph === true) === joinsNextParagraphs.has(paragraph);
   return same ? Object.freeze({ ...known }) : undefined;

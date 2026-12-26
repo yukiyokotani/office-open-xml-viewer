@@ -13,7 +13,7 @@ import { type RenderContext, type TextRunCallback, emuToPx, type FetchImage } fr
 import {
   shapeFillKey, shapeImageFillModeIsPaintable, paintPreparedShapeImageFill,
 } from './image-fill.js';
-import { resolveShapeFill, buildCustomPath, drawCompoundLine, applyStroke } from './stroke.js';
+import { resolveShapeFill, buildCustomPath, drawCompoundLine, applyStroke, strokeFrame } from './stroke.js';
 import {
   applyGlow, clearShadow, transformedEffectBounds, type EffectPaint, authoredAlignmentAnchor,
   projectedEffectGeometry, cacheDevicePaint, paintWithRasterEffects,
@@ -78,7 +78,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
       ctx.beginPath();
       ctx.moveTo(x, y);
       ctx.lineTo(x + w, y);
-      applyStroke(ctx, el.stroke, scale, { x, y, w, h: 1 }, el.rotation);
+      applyStroke(ctx, el.stroke, scale, { x, y, w, h: 0 }, el.rotation);
       ctx.stroke();
       ctx.restore();
     }
@@ -610,7 +610,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
           );
         }
       }
-      drawPresetLineEndArrows(target, anchors, el.stroke, scale, PT_TO_EMU, { x, y, w, h }, el.rotation, scale * PT_TO_EMU);
+      drawPresetLineEndArrows(target, anchors, el.stroke, scale, PT_TO_EMU, strokeFrame(el.stroke, { x, y, w, h }, scale), el.rotation, scale * PT_TO_EMU);
       return;
     }
 
@@ -634,7 +634,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
         scale,
         PT_TO_EMU,
         resolveArrowPaint(target, el.stroke, scale, PT_TO_EMU, x + start.x * w, y + start.y * h,
-          Math.atan2(start.dy * h, start.dx * w), el.stroke.headEnd, { x, y, w, h }, el.rotation, scale * PT_TO_EMU),
+          Math.atan2(start.dy * h, start.dx * w), el.stroke.headEnd, strokeFrame(el.stroke, { x, y, w, h }, scale), el.rotation, scale * PT_TO_EMU),
       );
     }
     if (end && el.stroke.tailEnd && el.stroke.tailEnd.type !== 'none') {
@@ -648,7 +648,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
         scale,
         PT_TO_EMU,
         resolveArrowPaint(target, el.stroke, scale, PT_TO_EMU, x + end.x * w, y + end.y * h,
-          Math.atan2(end.dy * h, end.dx * w), el.stroke.tailEnd, { x, y, w, h }, el.rotation, scale * PT_TO_EMU),
+          Math.atan2(end.dy * h, end.dx * w), el.stroke.tailEnd, strokeFrame(el.stroke, { x, y, w, h }, scale), el.rotation, scale * PT_TO_EMU),
       );
     }
   };

@@ -10,7 +10,7 @@ import {
 import {
   usesPathShade, measurePaintBounds, resolveFill as resolveFillCore, EMU_PER_INCH,
   EMU_PER_PT as PT_TO_EMU, peekCachedBitmapByPath, isSymbolFontFamily, hasTextWarp,
-  justifiedPiecePositions, drawEaVertRun,
+  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM,
 } from '@silurus/ooxml-core';
 import { segmentsHaveRtl, computeLineVisualOrder, type LineVisualOrder } from '../bidi-line';
 import { justifyLine, type Justified } from '../text-justify';
@@ -25,7 +25,7 @@ import {
   renderStackedText, type StackedPaintFrame, type StackedParagraphInput,
 } from '../stacked-text.js';
 import {
-  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
+  drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlFirstLine, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
   drawingMlBlockTop, drawingMlTextRect, type DrawingMlLineSpacing,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
@@ -38,7 +38,7 @@ import {
 } from './font-stack.js';
 import { paintEquation } from './math.js';
 import {
-  paragraphFirstLine, lineOverflowsWidth, naturalWidthExceedsBbox,
+  paragraphFirstLine, paragraphHasBullet, lineOverflowsWidth, naturalWidthExceedsBbox,
   codePointCount, hasNativeLetterSpacing, measureTextAdvance, paragraphInputRuns, paragraphTabStops,
 } from './text-layout.js';
 import {
@@ -493,10 +493,13 @@ function renderStackedTextBody(
   }
 }
 
-/** The ink of one segment in the font Canvas resolved: an equation's box,
- * or the glyphs' actual bounding box (0 where the canvas reports none). */
+/** The ink of one segment in the font Canvas resolved: an equation's box with
+ * the leading above it, or the glyphs' actual bounding box (0 where the canvas reports none). */
 function segmentInk(seg: LayoutSegment, metrics: TextMetrics | null): { ascent: number; descent: number } {
-  if (seg.math) return { ascent: seg.math.ascent, descent: seg.math.descent };
+  if (seg.math) {
+    const leading = seg.math.render ? seg.sizePx * MATH_LEADING_EM : 0;
+    return { ascent: seg.math.ascent + leading, descent: seg.math.descent };
+  }
   return {
     ascent: metrics && metrics.actualBoundingBoxAscent > 0 ? metrics.actualBoundingBoxAscent : 0,
     descent: metrics && metrics.actualBoundingBoxDescent > 0 ? metrics.actualBoundingBoxDescent : 0,
@@ -620,9 +623,7 @@ export function renderTextBody(
   // without spAutoFit, Arial and Cambria Math, keep identical rows and
   // baselines), so it stays out of table cells on the growth rule,
   // in measurement and in paint alike (baseline and vertical anchor), so the
-  // row sizing and the glyph placement use one geometry. A cell whose body
-  // holds an equation object keeps the earlier rule (renderTable) and never
-  // takes this flag.
+  // row sizing and the glyph placement use one geometry.
   const paintedLineBox = tableCell?.paintedLineBox === true;
   // Stacked vertical text (wordArtVert / wordArtVertRtl): upright glyphs one
   // above another in columns; see stacked-text.ts and core layoutStackedText.
@@ -902,6 +903,7 @@ export function renderTextBody(
     const spaceBeforePx = para.spaceBefore != null ? (para.spaceBefore / 100) * PT_TO_EMU * scale * paraSpacingScale : 0;
     const spaceAfterPx  = para.spaceAfter  != null ? (para.spaceAfter  / 100) * PT_TO_EMU * scale * paraSpacingScale : 0;
 
+    let equationGroup: { first: number; start: number; width: number } | undefined;
     for (let i = 0; i < lines.length; i++) {
       // Not const: fontAlgn below gives this pass its own copy of the line.
       let line = lines[i];
@@ -915,6 +917,7 @@ export function renderTextBody(
       // inflate lineHeight and push real 24pt runs far below the anchor.
       let maxSizePx = 0;
       const metricRuns: { sizePx: number; face: PowerPointFaceMetrics }[] = [];
+      const equations = { sizePx: 0, ascent: 0, descent: 0 };
       // Measure the fonts Canvas actually resolved (including browser
       // substitutions). A tall live font box is retained for containment under
       // spAutoFit, but PowerPoint does not repeat that box as the implicit
@@ -927,10 +930,17 @@ export function renderTextBody(
         // tight ink box), AND tall enough for its visual box (fractions, norms,
         // big operators) to fit inside the 1.2× leading.
         const effSize = seg.math
-          ? Math.max(seg.sizePx, (seg.math.ascent + seg.math.descent) / 1.2)
+          ? Math.max(seg.sizePx, (segmentInk(seg, null).ascent + seg.math.descent) / 1.2)
           : seg.sizePx;
         if (effSize > maxSizePx) maxSizePx = effSize;
-        if (seg.math) metricOk = false;
+        if (seg.math) {
+          const ink = segmentInk(seg, null);
+          equations.sizePx = Math.max(equations.sizePx, seg.sizePx);
+          equations.ascent = Math.max(equations.ascent, ink.ascent);
+          equations.descent = Math.max(equations.descent, ink.descent);
+          // Its place under fontAlgn is not measured.
+          if (para.fontAlgn) metricOk = false;
+        }
         else if (!seg.isTab) {
           if (seg.lineMetric === undefined) metricOk = false;
           else metricRuns.push({ sizePx: seg.sizePx, face: seg.lineMetric });
@@ -961,6 +971,15 @@ export function renderTextBody(
       // metric model.
       for (const mark of line.metricMarks ?? []) {
         if (mark.lineMetric !== undefined) metricRuns.push({ sizePx: mark.sizePx, face: mark.lineMetric });
+      }
+      // An equation claims the line of text of its size (PowerPoint's PDF of 12
+      // and 32 pt in either order). A mark after it gives that line already;
+      // before text it takes the text's face, for PowerPoint takes the box of
+      // the math font, which the host may not have.
+      const largestRun = metricRuns.reduce<typeof metricRuns[number] | undefined>(
+        (largest, run) => (largest && largest.sizePx >= run.sizePx ? largest : run), undefined);
+      if (largestRun && equations.sizePx > largestRun.sizePx) {
+        metricRuns.push({ sizePx: equations.sizePx, face: largestRun.face });
       }
       if (maxSizePx === 0) maxSizePx = paraDefaultFontSizePx;
       const textMaxSizePx = maxSizePx;
@@ -1011,7 +1030,7 @@ export function renderTextBody(
       // its tall design box and 20pt Arial "Hg" (both 24/24/24, baseline
       // 18.96) are identical, so in a table cell spAutoFit changes neither
       // the row height nor the baseline, and a tall design box does not move
-      // the baseline. (A cell holding an equation is not paintedLineBox.)
+      // the baseline.
       const useResolvedFontMetrics = isSpAutoFit && !paintedLineBox
         && resolvedFontLine > naturalSingle;
       // A live resolved font box describes containment, not baseline advance.
@@ -1104,11 +1123,19 @@ export function renderTextBody(
         }
       }
       if (metric && metricOk && !(measureOnly && !isSpAutoFit && !measureNaturalLineSpacing && !para.spaceLine)) {
-        const natural = alignedLine ?? (compatOff
+        const emptyLinePx = equations.sizePx > 0 ? equations.sizePx * 1.2 : naturalSingle;
+        const textLine = alignedLine ?? (compatOff
           ? powerPointCompatOffNaturalLine(metricRuns.map((r) => ({ sizePx: r.sizePx, box: r.face.excel! })))
           : metricRuns.length > 0
             ? powerPointNaturalLine(metricRuns.map((r) => ({ sizePx: r.sizePx, share: r.face.share })))
-            : { ascent: naturalSingle * 0.8, descent: naturalSingle * 0.2 });
+            : { ascent: emptyLinePx * 0.8, descent: emptyLinePx * 0.2 });
+        // An equation keeps the line of the text beside it and extends it only
+        // where its own box is taller (PowerPoint's PDFs: the lines of a box
+        // with equations stand as in one without).
+        const natural = {
+          ascent: Math.max(textLine.ascent, equations.ascent),
+          descent: Math.max(textLine.descent, equations.descent),
+        };
         if (compatOff) pctSpacingUnit = natural.ascent + natural.descent;
         const spacing = para.spaceLine?.type === 'pts'
           ? { type: 'pts' as const, val: powerPointExactLinePoints(para.spaceLine.val) }
@@ -1151,7 +1178,36 @@ export function renderTextBody(
       const topGap  = isFirst && (respectEdges || paraIdx > 0) ? lineSpaceBeforePx : 0;
       // Preserve the signed first-line indent in draw, wrapping and spAutoFit
       // measurement alike. Continuation lines remain at marL.
-      const textXOffset = isFirst ? firstLineIndentPx : 0;
+      let textXOffset = isFirst ? firstLineIndentPx : 0;
+      let alignment = para.alignment;
+      // A display equation follows its own justification, but not beside a list
+      // marker: that line is aligned like text, whatever m:jc says. Only
+      // algn="ctr" with an explicit m:jc="center" centres it as it does text.
+      // Right-to-left paragraphs are not measured.
+      const equation = !para.rtl && !(isFirst && paragraphHasBullet(para))
+        && line.segments.every((s) => s.math?.display) ? line.segments[0]?.math : undefined;
+      const grouped = equation?.jc === undefined || equation.jc === 'centerGroup';
+      if (!equation?.continues || !grouped) equationGroup = undefined;
+      if (equation) {
+        const marginPx = emuToPx(drawingMlFirstLine(para.marL, para.indent).text, scale);
+        let width = line.segments.reduce((sum, s) => sum + s.math!.width, 0);
+        let first = allLines.length;
+        let start = marLPx + textXOffset;
+        if (equationGroup) {
+          // The equations of one m:oMathPara start together, and the widest of
+          // them is where it would be alone (PowerPoint's PDF of two and three
+          // equations with every m:jc; its `center` centres each).
+          width = Math.max(equationGroup.width, width);
+          ({ first, start } = equationGroup);
+        }
+        if (grouped) equationGroup = { first, start, width };
+        if (alignment === 'ctr' && equation.jc === 'center') textXOffset = marginPx - marLPx;
+        else {
+          alignment = 'l';
+          textXOffset = drawingMlEquationX(equation.jc, colWidth, marginPx, width, start) - marLPx;
+        }
+        for (let k = first; k < allLines.length; k++) Object.assign(allLines[k], { textXOffset, alignment });
+      }
 
       // Picture bullets, like char/number markers, are drawn only on the
       // paragraph's first line and only when that line carries content (an
@@ -1172,7 +1228,7 @@ export function renderTextBody(
         bulletFont, bulletColor, bulletFollowsText, markerPx, markerWidth,
         bulletImage: entryBulletImage,
         textX, textMaxW,
-        alignment: para.alignment,
+        alignment,
         isLastLine: isLast,
         para,
         useResolvedFontMetrics: metricAscent === undefined && useResolvedFontMetrics,
@@ -1446,7 +1502,7 @@ export function renderTextBody(
       const noStopGap = entry.para.defTabSz === 0 ? 0 : ctx.measureText(FONT_SPACE_SENTINEL).width;
       const items = line.segments.map((seg) => {
         if (seg.isTab) return { isTab: true, width: 0 };
-        if (seg.math) return { isTab: false, width: seg.math.width };
+        if (seg.math) return { isTab: false, width: (seg.leadingLetterSpacingPx ?? 0) + seg.math.width };
         ctx.font = seg.font;
         const ls = seg.letterSpacingPx ?? 0;
         return {
@@ -1473,6 +1529,7 @@ export function renderTextBody(
     // resolved metrics as the line-height pass above. Ordinary text retains the
     // established PowerPoint-compatible baseline.
     const hasGradient = line.segments.some(seg => seg.gradientFill);
+    let hasEquation = false;
     let lineWidth = 0;
     let maxAscent = 0;
     let mathDescent = 0;
@@ -1484,7 +1541,8 @@ export function renderTextBody(
         continue;
       }
       if (seg.math) {
-        lineWidth += seg.math.width;
+        hasEquation = true;
+        lineWidth += (seg.leadingLetterSpacingPx ?? 0) + seg.math.width;
         maxAscent = Math.max(maxAscent, segmentInk(seg, null).ascent);
         mathDescent = Math.max(mathDescent, seg.math.descent);
         continue;
@@ -1526,10 +1584,10 @@ export function renderTextBody(
       // A growth-rule table cell seats a line of glyph runs by its line box,
       // as it was sized: glyph ink may cross the row edges (PowerPoint for
       // Mac control6, see the measureOnly return), so tall ink does not push
-      // the baseline. control6 covers glyph ink only: a cell holding an
-      // equation object is not paintedLineBox and keeps the ordinary
-      // placement, which seats the object's box below the line top.
-      : paintedLineBox
+      // the baseline. control6 covers glyph ink only: the line of an equation,
+      // whose own box sizes it, keeps the placement that seats the box below
+      // the line top.
+      : paintedLineBox && !hasEquation
         ? lineHeight * 0.8
         : ordinaryBaselineOffset(lineHeight, maxAscent, mathDescent);
     // Under pPr@fontAlgn t / ctr / b, metricAscent is the line's alignment
@@ -1553,13 +1611,20 @@ export function renderTextBody(
           return measureTextAdvance(ctx, text, seg.letterSpacingPx ?? 0) + (seg.leadingLetterSpacingPx ?? 0);
         }) : 0;
     const contentWidth = lineWidth - hangingSpace;
+    // rPr@spc also follows the last glyph of a line, which moves a centred or
+    // right-aligned line off its edge (PowerPoint's PDFs). The application
+    // whose table rows follow their own rule does so at a wrap only.
+    // A right-to-left line has it at the right edge too, beside its first glyph.
+    const endSpacing = alignment !== 'l' && !hasTab
+      && !(sourceLineEnds && (paraNeedsBidi || isLastLine || hangingSpace === 0))
+      ? (baseRtl ? line.segments : [...line.segments].reverse()).find((seg) => seg.math || seg.text.trim())?.letterSpacingPx ?? 0 : 0;
     // An rtl line that is not stretched stays at its leading, right edge.
     const alignedRight = alignment === 'r' || (baseRtl && alignment !== 'l' && alignment !== 'ctr');
     // Tab stops are absolute from the leading text-inset edge; paragraph
     // alignment must not add a second offset (#913/#916).
     const contentX = hasTab
       ? baseRtl ? regionLeft + regionWidth - lineWidth : regionLeft
-      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth, false, true);
+      : drawingMlLineX(alignedRight ? 'r' : alignment, regionLeft, regionWidth, contentWidth + endSpacing, false, true);
     let penX = baseRtl ? contentX - hangingSpace : contentX;
     // The marker keeps its distance to the text wherever the alignment puts it.
     const { markerPx, markerWidth } = entry;
@@ -1601,13 +1666,7 @@ export function renderTextBody(
       : null;
     const visualBoundarySpacing = (previousLi: number, currentLi: number): number => {
       if (Math.abs(previousLi - currentLi) !== 1) return 0;
-      const before = line.segments[Math.min(previousLi, currentLi)];
       const after = line.segments[Math.max(previousLi, currentLi)];
-      if (
-        before.isTab || before.math || after.isTab || after.math
-        || before.sourceRunId == null
-        || before.sourceRunId !== after.sourceRunId
-      ) return 0;
       // `after` owns the logical boundary metadata. Place that advance between
       // the two segments in VISUAL order, even when bidi reverses them.
       return after.leadingLetterSpacingPx ?? 0;
@@ -1626,7 +1685,7 @@ export function renderTextBody(
               ? Math.max(maxAscent, resolvedFontAscent + (h / 1.2 - resolvedFontHeight) / 2)
               : maxAscent
             : Math.max(maxAscent, resolvedFontAscent + Math.max(0, h - resolvedFontHeight) / 2)
-          : paintedLineBox ? h * 0.8 : ordinaryBaselineOffset(h, maxAscent, mathDescent)
+          : paintedLineBox && !hasEquation ? h * 0.8 : ordinaryBaselineOffset(h, maxAscent, mathDescent)
       );
       let advance = 0;
       let left = Infinity;

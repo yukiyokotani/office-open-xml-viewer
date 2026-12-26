@@ -50,6 +50,22 @@ describe('matched PowerPoint and Excel DrawingML wrap controls', () => {
     expect(lines(['abc ', '$', '100'], 55)).toEqual(['abc', '$100']);
   });
 
+  it('counts the spacing of a text before an object, in every way of fitting', () => {
+    // 'abc' 30, its spacing 5, the object 20; the tab reaches 72.
+    for (const [parts, width] of [[['abc'], 55], [['\t', 'abc'], 127]] as const) {
+      for (const nonMonotoneMeasure of [false, true]) {
+        const count = (maxWidth: number) => breakDrawingMlText<string>([
+          ...parts.map((text) => ({ type: 'text' as const, text, style: 'same' })),
+          { type: 'object', width: 20, style: 'object' },
+        ], {
+          maxWidth, measureText: measure, boundaryAdvance: () => 5, sameStyle: (l, r) => l === r,
+          defaultTabSize: 72, nonMonotoneMeasure,
+        }).length;
+        expect([count(width), count(width - 1)]).toEqual([1, 2]);
+      }
+    }
+  });
+
   it('does not reserve a visual continuation for terminal ordinary spaces (C05/C06)', () => {
     expect(lines(['abc  '], 35)).toEqual(['abc']);
     expect(lines(['abc', '  '], 35)).toEqual(['abc']);

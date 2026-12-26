@@ -61,6 +61,7 @@ import {
   performFitLatinSpaces,
   performTextSegmentBox,
   performAppendQueuedIdeographicSpaceSegment,
+  performMeasureMath,
   performTabFollowWidth,
   performDecimalAlignmentPoint,
   performDecimalAlignmentPrefixWidth,
@@ -118,6 +119,9 @@ export interface LineBreakerPassInput {
   /** The paragraph is one of WORD_MODE15_JUSTIFIED_SHARES, where the
    * boundaries of these characters count. */
   readonly justifiedShares?: JustifiedGapCharacters;
+  /** WORD_JUSTIFIED_INTERWORD_COMPRESSION: the mark that ends a word hangs
+   * where the spaces take the rest (WORD_LATIN_LINE_END_ROOM). */
+  readonly justifiedMarksHang?: boolean;
   /** The U+3000 that end a line hang past it
    * (WORD_IDEOGRAPHIC_SPACE_LINE_END); false where w:wordWrap is off. */
   readonly lineEndIdeographicSpaceHangs: boolean;
@@ -371,6 +375,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     performAppendQueuedIdeographicSpaceSegment(operationState, source);
 
   // Width of a queued segment, for right/center tab look-ahead.
+  const measureMath = (seg: LayoutMathSeg, availablePx?: number) => performMeasureMath(operationState, seg, availablePx);
   const tabFollowWidth = (q: LayoutSeg): number => performTabFollowWidth(operationState, q);
 
   /** Resolve the registered decimal alignment point independently of run/style
@@ -492,6 +497,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     markMixedSpacesCompressed,
     textSegmentBox,
     appendQueuedIdeographicSpaceSegment,
+    measureMath,
     tabFollowWidth,
     decimalAlignmentPoint,
     decimalAlignmentPrefixWidth,

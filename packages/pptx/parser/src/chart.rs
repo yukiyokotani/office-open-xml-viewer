@@ -80,6 +80,7 @@ fn parse_chart_with_images(
     is_chartex: bool,
     limit_reporter: Option<&ooxml_common::package_session::PackageLimitReporter>,
     retention_key: Option<ooxml_common::chart::ChartRetentionKey<'_>>,
+    omitted_switches: Option<bool>,
 ) -> Option<ChartElement> {
     let doc = parse_preflighted_pptx_xml(xml).ok()?;
     let root = doc.root_element();
@@ -96,6 +97,7 @@ fn parse_chart_with_images(
         color_style_xml,
         images: Some(image_resolver),
         references: std::cell::Cell::new(None),
+        omitted_switches,
     };
     let mut chart = if is_chartex {
         ooxml_common::chart::parse_chartex_part(root, &context)?
@@ -175,9 +177,11 @@ pub(crate) fn parse_legacy_chart_with_style_parts(
         theme,
         theme_format_scheme,
         &images,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn parse_legacy_chart_with_style_parts_and_images(
     xml: &str,
     style_xml: Option<&str>,
@@ -186,6 +190,7 @@ pub(crate) fn parse_legacy_chart_with_style_parts_and_images(
     theme: &HashMap<String, String>,
     theme_format_scheme: Option<&ooxml_common::theme::ThemeFormatScheme>,
     image_resolver: &dyn ooxml_common::chart::ChartImageResolver,
+    omitted_switches: Option<bool>,
 ) -> Option<ChartElement> {
     parse_chart_with_images(
         xml,
@@ -198,6 +203,7 @@ pub(crate) fn parse_legacy_chart_with_style_parts_and_images(
         false,
         None,
         None,
+        omitted_switches,
     )
 }
 
@@ -253,6 +259,7 @@ pub(crate) fn parse_chartex_with_images(
         true,
         limit_reporter,
         retention_key,
+        None,
     )
 }
 

@@ -3,10 +3,11 @@ import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
   attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
 import { bodyLayoutPageLimit } from './resource-budgets.js';
-import { wordNoteNumberFormat } from './line-compatibility.js';
+import { isInlineDrawingRun, wordNoteNumberFormat } from './line-compatibility.js';
 import { registerFootnoteTable, registerFootnoteTableDestination } from './footnote-table-fragmentation.js';
+import { storyHasPaginationFields } from './pagination-fields.js';
 import { registerNoteBlockAcquisition, registerNoteBlockDestination } from './note-block-acquisition.js';
-import { acquireNoteParagraphWindow, projectNoteParagraphWindow, type NoteParagraphWindow } from './note-paragraph-window.js';
+import { acquireNoteParagraphWindow, projectNoteParagraphWindow, supportsNoteParagraphWindow, type NoteParagraphWindow } from './note-paragraph-window.js';
 import { deepFreezePlainData, deepFreezePlainDataWithFrozenAliases } from './plain-data.js';
 import { quarterTurnMathMetadataService } from './resources.js';
 import { hostWrappingFloatsByLine, pageOwnedAnchorKeysByLine, type HostFloatAnchor } from './anchor-line-deferral.js';
@@ -346,7 +347,7 @@ function buildMeasureState(
       rotatedTextSizesTable: (state) => state.layoutSettings.compat.rotatedTextSizesTable,
       rowMinimumHoldsCellMargins: (state) => !state.layoutSettings.compat.rowMinimumInsideCellMargins,
       nestedTablesRepeatHeaderRows: (state) => state.layoutSettings.compat.nestedTableHeaderRows === 'repeat',
-      withFieldPage: (state, fieldPageIndex) => ({ ...state, ...repeatedHeaderFieldPage(state, fieldPageIndex) }),
+      withFieldPage: (state, fieldPageIndex) => ({ ...state, ...fieldPageNumber(state, fieldPageIndex) }),
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
@@ -678,12 +679,15 @@ function acquireBodyParagraphAtLocation(
   deferredAnchorOccurrenceIds?: readonly string[],
   hostAnchorLiftsPt?: readonly (readonly [string, number])[],
   plannedUprightTableBoxes?: readonly LayoutRect[],
+  foldedSpaceBeforePt = 0,
 ) {
   const edges = bodyParagraphBorderEdgesFor(paragraph) ?? {
     top: 'top' as const,
     bottom: 'bottom' as const,
   };
-  const context = resolveBodyParagraphLayoutContext(state, paragraph);
+  const ownContext = resolveBodyParagraphLayoutContext(state, paragraph);
+  const context = foldedSpaceBeforePt > 0
+    ? { ...ownContext, spaceBeforePt: Math.max(0, ownContext.spaceBeforePt - foldedSpaceBeforePt) } : ownContext;
   const exclusions = paragraphWrapExclusions(state.floats, location.flowDomainId);
   const sourceStore = state.layoutServices && layoutSourceStoreOf(state.layoutServices);
   const minimumBand = sourceStore && nativeUnitMinimumBodyBand(sourceStore,
@@ -922,6 +926,7 @@ function acquireBodyStoryLayout(
     workBudget?.sourceUnits(root);
     let hasFields = false;
     let destinationDependent = false;
+    const settledFields = overflowingNote && noteOverflowPolicyOf(services)?.settledFields === true;
     const reusableBlock = (element: LayoutStoryBlock
       | TableLayoutSource['rows'][number]['cells'][number]['content'][number]): boolean => {
       if (element.type === 'paragraph') return !element.framePr
@@ -933,7 +938,8 @@ function acquireBodyStoryLayout(
             // Whole-note callers below still require destination-complete fields.
             return overflowingNote || request.source.story === 'endnote' || services.allowFootnoteContinuation === true;
           }
-          return run.type === 'text';
+          // With settled fields the inline objects of a paragraph are kept too.
+          return run.type === 'text' || (settledFields && isInlineDrawingRun(run));
         });
       // A plain table's cell-relative acquisition is just as independent of
       // the destination as a plain paragraph. Reuse the complete shaped note
@@ -955,7 +961,10 @@ function acquireBodyStoryLayout(
       : root.every(element => element.type === 'paragraph'
         && !element.framePr && element.runs.every(run => run.type === 'text'));
     sourceReuse.set(root, reusableNote);
-    if (overflowingNote && reusableNote && fieldBlocks.size > 0) dependencies.noteFieldBlocks.set(root, fieldBlocks);
+    if (overflowingNote && !settledFields && (fieldBlocks.size > 0 || !reusableNote)) {
+      noteOverflowPolicyOf(services)!.repeatsAcquisition = true;
+      if (reusableNote) dependencies.noteFieldBlocks.set(root, fieldBlocks);
+    }
   }
   // A note wrapped around its page's upright blocks is laid out for that
   // page position alone (StoryLayoutAcquisitionInput.uprightExclusions).
@@ -979,10 +988,15 @@ function acquireBodyStoryLayout(
   const runtime = paragraphAcquisitionCacheOf(services);
   const field = fieldAcquisitionContextOf(services);
   const pageField = field.resolveDestinationPage?.(request.pageIndex);
+  // A continued note that depends on its page keeps its latest layout in each
+  // note column, whatever the page: the lines of a page ask for it again.
+  const pageLocalNote = continuedNote && !reusableNote;
+  const occurrencePage = sharedAcquisition ? null : pageLocalNote ? { xPt: request.container.bounds.xPt } : request.pageIndex;
   const occurrence = JSON.stringify(overflowingNote
-    ? [request.source, sharedAcquisition ? null : request.pageIndex, 'overflow']
-    : [request.source, sharedAcquisition ? null : request.pageIndex]);
+    ? [request.source, occurrencePage, 'overflow']
+    : [request.source, occurrencePage]);
   const placement = JSON.stringify({
+    ...(pageLocalNote ? { pageLocal: [request.pageIndex, request.pageNumber ?? pageField ?? null, field.totalPages, dependencies.state.pageNumberFormat ?? null] } : {}),
     section: request.section,
     container: sharedAcquisition ? { ...request.container, id: null } : request.container,
     band: sharedAcquisition ? null : request.bandTranslationPt ?? null,
@@ -1033,15 +1047,15 @@ function acquireBodyStoryLayout(
     placement: pageStoryPlacement,
     trial: !sharedAcquisition
       && (request.bandTranslationPt !== undefined || request.pageFrames !== undefined),
-    // Replace, never accumulate, a separator root's context; never retain a
-    // destination-dependent full continued note once per page.
+    // Replace, never accumulate, a separator root's context or a
+    // destination-dependent full continued note.
     // Reflow candidates replace their prior suffix rather than retaining a
     // full suffix for every source cut. Equal-width whole-note acquisitions
     // keep their existing shared cache; width-changing cuts retain one latest.
     retention: reservedRole !== undefined || request.sourceStart !== undefined
       || (fieldBlocks && request.deferNoteFields !== true)
-      ? 'latest'
-      : continuedNote && !reusableNote ? 'none' : 'session',
+      || pageLocalNote
+      ? 'latest' : 'session',
   }, () => {
     // This ledger is shared by all passes/service views of this pagination,
     // rather than this shorter-lived concrete acquisition session. Debit
@@ -1069,18 +1083,23 @@ function acquireBodyStoryLayout(
         // must instead resume the source suffix before destination reflow.
         const sourceStart = block.kind === 'paragraph' && fieldBlocks.get(index) ? start : undefined;
         const startKey = JSON.stringify(sourceStart ?? null);
+        const element = root[index]!;
+        // A cut that an ordinary acquisition of this paragraph made names its
+        // segments, not its runs: the paragraph goes on without a window.
+        const windowed = block.kind === 'paragraph' && fieldBlocks.get(index) === true && element.type === 'paragraph'
+          && supportsNoteParagraphWindow(element) && (!sourceStart?.paragraph.boundary || sourceStart.sourceRunCursor === true);
         if (hit && ((block.kind === 'paragraph' && !fieldBlocks.get(index))
-          || (hit.pageIndex === destination.pageIndex && hit.start === startKey && hit.capacityPt === capacityPt && hit.maximumLines === maximumLines))) return hit.block;
+          || (hit.pageIndex === destination.pageIndex && hit.start === startKey
+            && (!windowed || (hit.capacityPt === capacityPt && hit.maximumLines === maximumLines))))) return hit.block;
         const refreshRequest = {
-          ...request, pageIndex: destination.pageIndex,
+          ...request, pageIndex: destination.pageIndex, pageNumber: destination.pageNumber,
           ...(sourceStart ? { sourceStart } : {}),
           container: { ...request.container, bounds: { ...request.container.bounds, yPt: block.flowBounds.yPt } },
         };
         const refresh = (window?: NoteParagraphWindow) => layoutBodyStory(
           dependencies, refreshRequest, root, false, index, window,
         ).blocks[0];
-        const element = root[index]!;
-        const refreshed = block.kind === 'paragraph' && fieldBlocks.get(index) && element.type === 'paragraph'
+        const refreshed = windowed
           ? acquireNoteParagraphWindow(element, sourceStart, capacityPt, maximumLines,
               input => workBudget!.sourceUnits(input), charge, window => {
                 const result = refresh(window);
@@ -2244,6 +2263,7 @@ function measureBodyParagraphEntry(
     request.deferredHostAnchorKeys,
     request.hostAnchorLiftsPt,
     plannedTableBoxes,
+    request.foldedSpaceBeforePt,
   );
   const { measured, layout } = acquired;
   const markOnLineGrid =
@@ -2479,6 +2499,13 @@ function uprightClearedRuleSpan(
   return toXPt > fromXPt ? { fromXPt, toXPt } : { fromXPt: span.toXPt, toXPt: span.toXPt };
 }
 
+const notesWithPageNumbers = new WeakMap<readonly LayoutStoryBlock[], boolean>();
+function noteHasPageNumber(root: readonly LayoutStoryBlock[]): boolean {
+  let has = notesWithPageNumbers.get(root);
+  if (has === undefined) notesWithPageNumbers.set(root, has = storyHasPaginationFields(root as readonly BodyElement[]));
+  return has;
+}
+
 function layoutBodyNotes(
   context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['layoutNotes']>>[0],
@@ -2579,6 +2606,12 @@ function layoutBodyNotes(
     const plannedTopPt = request.plannedTopsPt?.[noteBandKey(request.container.id, id)];
     const bandTranslationPt = request.bandTranslationPt
       ?? (plannedTopPt === undefined ? undefined : { xPt: 0, yPt: plannedTopPt - noteTopPt });
+    const referencePageIndex = request.referencePageIndexOf && noteHasPageNumber(bodyStoryRoot(context.source, source))
+      ? request.referencePageIndexOf(id) : undefined;
+    const referencePage = referencePageIndex === request.pageIndex ? undefined
+      : fieldPageNumber(context.state, referencePageIndex);
+    const pageNumber = referencePage
+      ? { displayNumber: referencePage.displayPageNumber!, format: referencePage.pageNumberFormat ?? 'decimal' as const } : undefined;
     let story: StoryLayout;
     try {
       story = acquireBodyStoryLayout(storyAcquisitionContext, {
@@ -2588,6 +2621,7 @@ function layoutBodyNotes(
         container: storyContainer,
         ...(request.sourceStart ? { sourceStart: request.sourceStart } : {}),
         ...(request.deferNoteFields ? { deferNoteFields: true } : {}),
+        ...(pageNumber ? { pageNumber } : {}),
         ...(bandTranslationPt ? { bandTranslationPt } : {}),
         ...(uprightExclusions ? { uprightExclusions } : {}),
       });
@@ -2733,6 +2767,7 @@ function layoutBodyNotes(
     });
     registerNoteBlockDestination(note, {
       source, pageIndex: request.pageIndex, section: request.section, container: storyContainer,
+      ...(pageNumber ? { pageNumber } : {}),
     });
     notes.push(note);
     stack.append(advancePt);
@@ -4386,10 +4421,10 @@ function retainedBodyParagraphFloatEntries(
   );
 }
 
-/** WORD_REPEATED_HEADER_ROW_FIELD_COPY: the page-number facts of the page a
- * repeated header row was first placed on, which its PAGE fields show on
- * every later page. */
-function repeatedHeaderFieldPage(
+/** The number of another page that the PAGE fields of a copy or a part of
+ * their content show: the page a repeated header row was first placed on
+ * (WORD_REPEATED_HEADER_ROW_FIELD_COPY), or that of a note's reference. */
+function fieldPageNumber(
   state: BodyAcquisitionState,
   fieldPageIndex: number | undefined,
 ): Pick<BodyAcquisitionState, 'displayPageNumber' | 'pageNumberFormat'> | undefined {
@@ -4457,7 +4492,7 @@ function reacquireBodyTableBlock(
     pageAnchorPrescanned: new Set<ParagraphLayoutSource>(),
     cellHostFlowPageTranslationPt: request.hostFlowPageTranslationPt,
     cellParagraphAnchorReferenceDeltaPt: referenceDelta,
-    ...repeatedHeaderFieldPage(state, request.fieldPageIndex),
+    ...fieldPageNumber(state, request.fieldPageIndex),
   };
   const inheritedAuthority = inheritedParagraphAuthorityForReacquisition(request.acquired);
   const tableAcquisition = state.retainedTableAcquisition;

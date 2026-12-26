@@ -19,6 +19,11 @@ import { getWorksheetPolicy } from './worksheet-policy-context.js';
 interface HiddenValueRule {
   hideValue?: boolean;
 }
+/** `minLength` and `maxLength` of a data bar (ECMA-376 §18.3.1.28), sent in the
+ *  same way: the percentages of the cell width that its bars run between. */
+interface BarLengthsRule {
+  lengths?: [number, number];
+}
 
 export interface CompiledCfRule {
   rule: CfRule;
@@ -630,7 +635,9 @@ export function evaluateCf(
       result.hideValue ||= (rule as HiddenValueRule).hideValue;
       if (!result.dataBar) {
         const range = barMax - barMin;
-        const ratio = range === 0 ? 0 : Math.max(0, Math.min(1, (numVal - barMin) / range));
+        const [shortest, longest] = (rule as BarLengthsRule).lengths ?? [0, 100];
+        const ratio = range === 0 ? 0
+          : (shortest + (longest - shortest) * Math.max(0, Math.min(1, (numVal - barMin) / range))) / 100;
         result.dataBar = { color: rule.color, ratio, gradient: rule.gradient };
       }
     }

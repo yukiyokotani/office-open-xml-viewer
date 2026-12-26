@@ -84,7 +84,7 @@ export function lineOverflowsWidth(
     if (seg.isTab) {
       width += seg.tabWidthPx ?? 0;
     } else if (seg.math) {
-      width += seg.math.width;
+      width += (seg.leadingLetterSpacingPx ?? 0) + seg.math.width;
     } else if (seg.text) {
       ctx.font = seg.font;
       width += (seg.leadingLetterSpacingPx ?? 0)
@@ -149,6 +149,7 @@ export function naturalWidthExceedsBbox(
       '', scale, body.defaultBold ?? false, body.defaultItalic ?? false, 1, slideNumber, rc, false, ctx,
     );
     let lineW = 0;
+    const withinRun = rc.tableRowHeightRule === 'fixedUnlessSlack';
     let previous: LayoutSegment | undefined;
     for (const item of input) {
       if (item.type !== 'text') {
@@ -158,8 +159,9 @@ export function naturalWidthExceedsBbox(
       ctx.font = item.style.font;
       const letterSpacingPx = item.style.letterSpacingPx ?? 0;
       lineW += measureTextAdvance(ctx, item.text, letterSpacingPx);
-      // A run split at a font-slot seam keeps the spacing between its parts.
-      if (previous?.sourceRunId === item.style.sourceRunId) lineW += letterSpacingPx;
+      // As in layoutParagraph's fit.
+      if (!withinRun) lineW += Math.min(0, letterSpacingPx) + Math.max(0, previous?.letterSpacingPx ?? 0);
+      else if (previous?.sourceRunId === item.style.sourceRunId) lineW += letterSpacingPx;
       previous = item.style;
       if (lineW > textMaxW) return true;
     }
@@ -375,6 +377,9 @@ export function paragraphInputRuns(
       continue;
     }
     if (run.type === 'math') {
+      // Each m:oMath of one m:oMathPara stands on its own line.
+      const continues = (run as { __continues?: true }).__continues;
+      if (continues) input.push({ type: 'break' });
       const render = preview ? undefined : equations?.renders.get(run.nodes);
       const emPx = run.fontSize != null
         ? run.fontSize * PT_TO_EMU * scale * fontScale : defaultFontSizePx;
@@ -389,6 +394,8 @@ export function paragraphInputRuns(
         underline: false, strikethrough: false,
         math: {
           nodes: run.nodes, render, display: run.display, width,
+          jc: (run as { __jc?: string }).__jc,
+          continues,
           ascent: render ? render.ascentEm * emPx : unavailable ? emPx : 0,
           descent: render ? render.descentEm * emPx : 0,
           fallbackText, unavailable,
@@ -731,16 +738,37 @@ export function layoutParagraph(
   const { input, sameStyle, breakMarks } = paragraphInputRuns(
     para, defaultFontSizePx, defaultColor, scale, defaultBold, defaultItalic, fontScale, slideNumber, rc, true, ctx,
   );
+  // A break after a display equation ends its line and opens no empty one
+  // (PowerPoint's PDF, a:br last in the paragraph).
+  let last = input.length - 1;
+  if (input[last]?.type === 'break') {
+    let item: (typeof input)[number] | undefined;
+    do item = input[--last]; while (item?.type === 'text' && !item.text);
+    if (item?.type === 'object' && item.display) input.length = last + 1;
+  }
+  // Two display equations beside each other share a line (PDF: two m:oMathPara
+  // in one paragraph), so neither opens its own. Stacked text is not measured
+  // and keeps a column for each.
+  for (const item of input) if (item.type === 'object') item.display = false;
+  // rPr@spc follows every glyph with its own run's value, at the end of a run
+  // and of a line as well, and PowerPoint fits the line with it, positive or
+  // negative (its PDFs). The fit here deliberately leaves out a positive one
+  // after the last glyph: host fonts are often a fraction wider than the
+  // authored one, and a title that just fits would break inside a word.
+  // The application whose table rows follow their own rule spaces only between
+  // the characters of one run.
+  const withinRun = rc.tableRowHeightRule === 'fixedUnlessSlack';
   const broken = breakDrawingMlText(input, {
     maxWidth: maxWidthPx,
     firstLineIndent: firstLineIndentPx,
     measureText(text, style) {
       ctx.font = style.font;
-      return measureDrawingMlAdvance(ctx, text, style.letterSpacingPx ?? 0);
+      const spacing = style.letterSpacingPx ?? 0;
+      return measureDrawingMlAdvance(ctx, text, spacing) + (withinRun || !text ? 0 : Math.min(0, spacing));
     },
     sameStyle,
-    boundaryAdvance: (left, right) => left.sourceRunId === right.sourceRunId
-      ? right.letterSpacingPx ?? 0 : 0,
+    boundaryAdvance: (left, right) => !withinRun ? Math.max(0, left.letterSpacingPx ?? 0)
+      : left.sourceRunId === right.sourceRunId ? right.letterSpacingPx ?? 0 : 0,
     tabStops: paragraphTabStops(para, scale, rc),
     defaultTabSize: emuToPx(para.defTabSz ?? EMU_PER_INCH, scale),
     zeroAdvanceForUnstoppedTab: para.defTabSz === 0,
@@ -808,15 +836,12 @@ export function layoutParagraph(
       && input[line.lineFeedRun]?.type === 'text'
       ? [{ ...(input[line.lineFeedRun] as { style: LayoutSegment }).style, text: '' }]
       : line.segments.map((part, index): LayoutSegment => {
-      if (part.type === 'text') {
-        const previous = line.segments[index - 1];
-        const leadingLetterSpacingPx = previous?.type === 'text'
-          && previous.style.sourceRunId === part.style.sourceRunId
-          ? part.style.letterSpacingPx : undefined;
-        return { ...part.style, text: part.text, leadingLetterSpacingPx };
-      }
       if (part.type === 'tab') return { ...part.style, text: '', isTab: true, tabWidthPx: part.width };
-      return { ...part.style, text: '' };
+      const previous = line.segments[index - 1];
+      const leadingLetterSpacingPx = previous?.type === 'text'
+        && (!withinRun || previous.style.sourceRunId === part.style.sourceRunId)
+        ? previous.style.letterSpacingPx : undefined;
+      return { ...part.style, text: part.type === 'text' ? part.text : '', leadingLetterSpacingPx };
     })),
     ];
     const endsInBreak = line.endBreakRun !== undefined && input[line.endBreakRun]?.type === 'break';

@@ -313,14 +313,11 @@ it.each(['cached', 'no engine', 'conversion', 'rasterization'] as const)('%s pre
           expect(image).toMatchObject({ w: 54, h: 36, rot: 0 });
           if (vert === 'horz') {
             horizontalImage = image;
-            if (!display) {
-              expect(image.x - calls[0].x).toBeCloseTo(14.4);
-              expect(calls[1].x - image.x).toBeCloseTo(image.w);
-              expect(calls[1].y).toBeCloseTo(calls[0].y);
-            } else {
-              expect(image.y).toBeGreaterThan(calls[0].y);
-              expect(calls[1].y).toBeGreaterThan(image.y + image.h);
-            }
+            // Beside text a display equation stays in the line; a stacked
+            // column of its own is not measured in PowerPoint.
+            expect(image.x - calls[0].x).toBeCloseTo(14.4);
+            expect(calls[1].x - image.x).toBeCloseTo(image.w);
+            expect(calls[1].y).toBeCloseTo(calls[0].y);
           } else {
             expect(image.w).toBe(horizontalImage!.w);
             expect(image.h).toBe(horizontalImage!.h);
@@ -332,8 +329,8 @@ it.each(['cached', 'no engine', 'conversion', 'rasterization'] as const)('%s pre
           }
         } else if (failure === 'no engine') {
           // Explicit engine opt-out preserves the existing empty geometry.
-          // Horizontal reserves a blank display line, but no inline advance.
-          // Its stacked counterpart uses the mark cell for that blank column.
+          // Horizontal text reserves no advance; stacked text uses the mark
+          // cell for the blank column of a display equation.
           const control = mockCtx();
           const blank = { ...b, paragraphs: [{ ...b.paragraphs[0], runs: [text,
             ...(display ? [{ type: 'break' as const }, { type: 'break' as const }] : []),
@@ -346,10 +343,9 @@ it.each(['cached', 'no engine', 'conversion', 'rasterization'] as const)('%s pre
             expect(calls[1].y - calls[0].y).toBeCloseTo(display ? 0 : CELL);
           } else {
             const lines = layoutParagraph(ctx, b.paragraphs[0], 300, 24, '#000', SCALE, 0);
-            expect(lines).toHaveLength(display ? 3 : 1);
-            expect(calls[1].x - calls[0].x).toBeCloseTo(display ? 0 : 14.4);
-            // Mock font box = 1.1 em; horizontal default line leading = -1.2 px.
-            expect(calls[1].y - calls[0].y).toBeCloseTo(display ? 2 * (24 * 1.1 - 1.2) : 0);
+            expect(lines).toHaveLength(1);
+            expect(calls[1].x - calls[0].x).toBeCloseTo(14.4);
+            expect(calls[1].y - calls[0].y).toBeCloseTo(0);
           }
         }
         if (failure === 'conversion' || failure === 'rasterization') {
@@ -515,4 +511,16 @@ it.each(['horz', 'wordArtVert', 'wordArtVertRtl'])('replaces a complete inline e
   renderTextBody(ctx, b, 0, 0, 200, 200, SCALE, null, 0, false, false, '#000000', undefined,
     { themeMajorFont: null, themeMinorFont: null, dpr: 1, math });
   expect(calls.map(c => c.text)).toEqual(['authored preview']);
+});
+
+it('draws equal equations of a slide once', async () => {
+  const equation = (text: string) => ({ type: 'math', display: false, fontSize: 18,
+    nodes: [{ kind: 'run', text, style: 'italic' }] });
+  const mathMLToSvg = vi.fn(async () => ({ svg: '<svg/>', widthEm: 1, ascentEm: 1, descentEm: 0 }));
+  vi.mocked(rasterizeMathSvg).mockClear();
+  await prepareSlideMath({ elements: [{ type: 'shape', textBody: { paragraphs: [
+    { runs: [equation('x'), equation('y'), equation('x')] }] } }]  } as never,
+  { loadMathJax: async () => {}, mathMLToSvg });
+  expect(mathMLToSvg).toHaveBeenCalledTimes(2);
+  expect(rasterizeMathSvg).toHaveBeenCalledTimes(2);
 });
