@@ -50,7 +50,7 @@ it.each(['main', 'worker'] as const)('rasterizes SVG through the supported %s de
   expect(images.size).toBe(1);
   expect(written).toEqual([[230, 230, 230, 255, 230, 230, 230, 255]]);
   if (realm === 'worker') expect(workerDecoder).toHaveBeenCalledWith(expect.any(Blob), {
-    targetWidthPx: 2, targetHeightPx: 1,
+    targetWidthPx: 2, targetHeightPx: 1, maxPixels: MAX_IMAGE_EFFECT_BASE_PIXELS,
   });
 });
 

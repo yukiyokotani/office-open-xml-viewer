@@ -1089,6 +1089,7 @@ fn custom_geometry(decoded: &crate::officeart::geometry::Decoded) -> xlsx_model:
             fill: (!path.authored_fill() || (decoded.emu() && !path.fill()))
                 .then(|| "none".to_owned()),
             stroke: path.stroke(),
+            even_odd: false,
             commands: path
                 .commands()
                 .map(|command| match command {
@@ -1110,13 +1111,19 @@ fn custom_geometry(decoded: &crate::officeart::geometry::Decoded) -> xlsx_model:
                             y3: y3 as f64,
                         }
                     }
-                    // MS-ODRAW quarter ellipse decoded in degree units; XLSX
-                    // arcTo uses 60000ths of a degree (ECMA-376 20.1.9.3).
-                    DecodedCommand::Arc { wr, hr, start, .. } => xlsx_model::PathCmd::ArcTo {
-                        wr: wr as f64,
-                        hr: hr as f64,
-                        st_ang: f64::from(start) * 60_000.0,
-                        sw_ang: -90.0 * 60_000.0,
+                    // XLSX arcTo uses 60000ths of a degree (ECMA-376
+                    // 20.1.9.3).
+                    DecodedCommand::Arc {
+                        wr,
+                        hr,
+                        start,
+                        sweep,
+                        ..
+                    } => xlsx_model::PathCmd::ArcTo {
+                        wr,
+                        hr,
+                        st_ang: start * 60_000.0,
+                        sw_ang: sweep * 60_000.0,
                     },
                     DecodedCommand::Close => xlsx_model::PathCmd::Close,
                 })
@@ -1691,6 +1698,7 @@ fn text(
             space_line: None,
             space_before: None,
             space_after: None,
+            bullet: None,
             def_tab_sz: None,
             tab_stops: Vec::new(),
             runs: paragraph_runs,

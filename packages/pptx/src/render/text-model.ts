@@ -16,6 +16,9 @@ export type LayoutSegment = {
    * latin face even when an East Asian segment draws none of its glyphs
    * (#1610 powerpoint-line-supplement-3); null when unresolved. */
   lineMetricLatin?: PowerPointFaceMetrics | null;
+  /** Of a symbol: the metric of its run's latin face, which only the
+   *  paragraph mark after it takes. */
+  lineMetricMark?: PowerPointFaceMetrics;
   /** The authored face that draws this segment's glyphs (latin, ea, cs or
    * symbol slot after theme resolution). */
   faceFamily?: string;

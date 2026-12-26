@@ -1600,6 +1600,33 @@ export function drawCategoryTickLabel(
   (above ? fillAuthoredText : fillAuthoredTextDownward)(ctx, text, x, y, lineH, maxWidthPx);
 }
 
+/**
+ * Centre of an axis title with a CT_Title manual layout. Its x/y name the corner
+ * of the title's turned frame ({@link titleFrameRect}), which Office fits to the
+ * text (w/h are ignored) and keeps inside the chart. Measured in PDFs of Excel:
+ * 8 pt titles, level and turned, of one and two lines.
+ */
+export function manualAxisTitleCentre(
+  layout: ChartManualLayout, chartRect: ChartRect, anchor: { x: number; y: number },
+  text: ChartRect, rotation: number, fontPx: number, ptToPx: number,
+): { x: number; y: number } {
+  const frame = titleFrameRect(text, fontPx, ptToPx);
+  const cos = Math.abs(Math.cos(rotation));
+  const sin = Math.abs(Math.sin(rotation));
+  const w = frame.w * cos + frame.h * sin;
+  const h = frame.w * sin + frame.h * cos;
+  const resolved = resolveManualLayoutRect(
+    { ...layout, w: undefined, h: undefined }, chartRect, { x: anchor.x - w / 2, y: anchor.y - h / 2, w, h },
+  );
+  if (!resolved) return anchor;
+  const inside = (start: number, size: number, from: number, room: number): number =>
+    Math.max(from, Math.min(start, from + room - size)) + size / 2;
+  return {
+    x: inside(resolved.x, w, chartRect.x, chartRect.w),
+    y: inside(resolved.y, h, chartRect.y, chartRect.h),
+  };
+}
+
 /** Draw an axis title at an explicit anchor in the outer gutter band. The
  *  side-based compatibility rotation is resolved in one place, with authored
  *  DrawingML body orientation remaining authoritative. */
@@ -1641,33 +1668,12 @@ export function drawAxisTitle(
   let resolvedAnchorX = anchorX;
   let resolvedAnchorY = anchorY;
   if (manualLayout && chartRect) {
-    const textWidth = measureAuthoredTextWidth(ctx, label);
-    // CT_Title manual-layout x/y position the title's axis-aligned box after
-    // DrawingML rotation. A vertical title therefore has a box approximately
-    // one font line wide and one text run tall; using the unrotated dimensions
-    // shifts it into the tick-label/plot bands by half the text length.
-    const cos = Math.abs(Math.cos(rotation));
-    const sin = Math.abs(Math.sin(rotation));
-    const fittedWidth = textWidth * cos + textHeight * sin;
-    const fittedHeight = textWidth * sin + textHeight * cos;
-    const automatic = {
-      x: anchorX - fittedWidth / 2,
-      y: anchorY - fittedHeight / 2,
-      w: fittedWidth,
-      h: fittedHeight,
-    };
-    // CT_Title manual layout positions the title box, while Office keeps the
-    // box fitted to its text. Match the existing chart-title rule: x/y win,
-    // authored w/h do not stretch or shrink the text box.
-    const resolved = resolveManualLayoutRect(
-      { ...manualLayout, w: undefined, h: undefined },
-      chartRect,
-      automatic,
+    const centre = manualAxisTitleCentre(
+      manualLayout, chartRect, { x: anchorX, y: anchorY },
+      { x: 0, y: 0, w: measureAuthoredTextWidth(ctx, label), h: textHeight }, rotation, fontSizePx, ptToPx,
     );
-    if (resolved) {
-      resolvedAnchorX = resolved.x + resolved.w / 2;
-      resolvedAnchorY = resolved.y + resolved.h / 2;
-    }
+    resolvedAnchorX = centre.x;
+    resolvedAnchorY = centre.y;
   } else if (wrapped && chartRect) {
     // A title longer than the plot starts at the left or upper end of it. Excel
     // then lets it run out of the chart; it is kept inside here.

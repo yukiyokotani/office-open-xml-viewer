@@ -83,11 +83,14 @@ export function imagePlanKey(
 export function plannedRasterOptions(
   plan: DecodedImageTargetPlan,
   key: string,
+  vector = false,
 ): PlannedRasterOptions | undefined {
   const target = plan.targets.get(key);
   return target ? {
-    targetWidthPx: target.width,
-    targetHeightPx: target.height,
+    // A spare budget lets the plan ask a decoder for up to twice the display
+    // size. A raster never decodes above its source; an SVG would.
+    targetWidthPx: vector ? target.retainedWidth : target.width,
+    targetHeightPx: vector ? target.retainedHeight : target.height,
     // A restricted variant key prevents a larger cached zoom level from being
     // substituted into a pass whose aggregate plan charged only this surface.
     maxRetainedPixels: target.maxRetainedPixels,

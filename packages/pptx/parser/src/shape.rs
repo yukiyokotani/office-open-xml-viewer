@@ -4046,6 +4046,10 @@ fn parse_smartart_drawing(
         return;
     };
 
+    // The colour map without a format scheme, in the type that every other
+    // caller passes: a second theme type would compile the generic shape and
+    // connector parsers a second time.
+    let theme = &crate::theme::PptxTheme::from_source(theme);
     let empty_lph = LayoutPlaceholders::default();
 
     let start = out.len();
@@ -4150,8 +4154,17 @@ fn parse_smartart_drawing(
         }
     }
 
-    // Translate all emitted elements by the graphicFrame's position.
     for el in &mut out[start..] {
+        // PowerPoint gives a line of SmartArt text the natural height of its
+        // font, and the text of any other shape without compatLnSpc 1.2 times
+        // the size. In its PDFs SmartArt lines are the same with compatLnSpc
+        // omitted, 0 and 1 (Calibri 1.22, Meiryo 1.95 times the size).
+        if let SlideElement::Shape(shape) = el {
+            if let Some(body) = &mut shape.text_body {
+                body.compat_ln_spc = Some(false);
+            }
+        }
+        // Translate all emitted elements by the graphicFrame's position.
         offset_slide_element(el, gf_xfrm.x, gf_xfrm.y);
     }
 }
@@ -7352,6 +7365,20 @@ mod smartart_hidden_tests {
         let out = run(&dsp_sp("Visible", ""));
         assert_eq!(out.len(), 1);
         assert!(matches!(out[0], SlideElement::Shape(_)));
+    }
+
+    #[test]
+    fn smartart_text_takes_the_natural_line_whatever_the_file_says() {
+        let compat = |xml: &str| match &run(xml)[0] {
+            SlideElement::Shape(shape) => shape.text_body.as_ref().unwrap().compat_ln_spc,
+            other => panic!("not a shape: {other:?}"),
+        };
+        let shape = dsp_sp("A", "");
+        assert_eq!(compat(&shape), Some(false));
+        assert_eq!(
+            compat(&shape.replace("<a:bodyPr/>", r#"<a:bodyPr compatLnSpc="1"/>"#)),
+            Some(false)
+        );
     }
 
     #[test]

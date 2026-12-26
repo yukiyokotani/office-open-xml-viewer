@@ -330,6 +330,50 @@ export function createFontDrawsTextProbe(
   };
 }
 
+/** What each sentinel alone draws of a text in one style and weight. Undefined
+ * for incomplete metrics, or when no sentinel draws the text: a list then
+ * cannot be told from the system fallback. */
+interface SentinelControl { readonly a: readonly number[]; readonly b: readonly number[]; readonly alike: boolean }
+
+function sentinelControl(context: CanvasFontBoxProbeContext, prefix: string, text: string): SentinelControl | undefined {
+  const [a, b] = SENTINEL_FAMILIES
+    .map((family) => drawnGeometry(context, `${prefix}${quoteCssFontFamily(family)}`, text)) as [readonly number[], readonly number[]];
+  const alike = sameDrawn(a, b);
+  return alike === undefined || (alike && !paintsNoGlyph(a)) ? undefined : { a, b, alike };
+}
+
+/** Sentinel drawings kept by {@link fontDrawsAny}'s caller, by style and text. */
+export type SentinelControls = Map<string, SentinelControl | undefined>;
+
+/**
+ * Whether the family list of the Canvas font `font` draws any character of
+ * `text`, which has ink. One measurement per font: the list followed by a
+ * sentinel measures as that sentinel alone exactly when the list draws
+ * nothing of it. What the sentinel draws is asked once per `controls`, which
+ * stands for one state of the realm's faces with working sentinels
+ * ({@link sentinelsWork}). Undefined: not judged.
+ */
+export function fontDrawsAny(
+  context: CanvasFontBoxProbeContext, font: string, text: string, controls: SentinelControls,
+): boolean | undefined {
+  const split = /^(.*?)\d*\.?\d+px\s+(.+)$/su.exec(font);
+  if (!split) return undefined;
+  const prefix = `${split[1]}${DRAWN_PROBE_PX}px `;
+  return withProbeTextState(context, () => {
+    try {
+      const key = `${prefix}${text}`;
+      if (!controls.has(key)) controls.set(key, sentinelControl(context, prefix, text));
+      const control = controls.get(key);
+      if (!control || control.alike) return undefined;
+      const same = sameDrawn(
+        drawnGeometry(context, `${prefix}${split[2]}, ${quoteCssFontFamily(SENTINEL_FAMILIES[0]!)}`, text), control.a);
+      return same === undefined ? undefined : !same;
+    } catch {
+      return undefined;
+    }
+  });
+}
+
 /** How much of `text` a family list draws by itself, asked list by list under
  * the probe text state (withProbeTextState), with the sentinels' own drawing
  * of `text` measured once for all lists. Undefined: not judged.
@@ -344,15 +388,16 @@ function drawnShares(
   context: CanvasFontBoxProbeContext, prefix: string, text: string, whole: boolean,
 ): (list: string) => 'all' | 'some' | 'none' | undefined {
   const [a, b] = SENTINEL_FAMILIES.map(quoteCssFontFamily) as [string, string];
-  let control: { readonly a: readonly number[]; readonly b: readonly number[]; readonly alike: boolean | undefined } | undefined;
+  let control: SentinelControl | undefined;
+  let asked = false;
   return (list) => {
     try {
-      if (!control) {
-        const [aloneA, aloneB] = [drawnGeometry(context, `${prefix}${a}`, text), drawnGeometry(context, `${prefix}${b}`, text)];
-        control = { a: aloneA, b: aloneB, alike: sameDrawn(aloneA, aloneB) };
+      if (!asked) {
+        control = sentinelControl(context, prefix, text);
+        asked = true;
       }
+      if (!control) return undefined;
       const { alike } = control;
-      if (alike === undefined || (alike && !paintsNoGlyph(control.a))) return undefined;
       const [listA, listB] = [`${prefix}${list}, ${a}`, `${prefix}${list}, ${b}`];
       if (alike) {
         // A blank is the first available family's: whether the list has one.
