@@ -139,4 +139,21 @@ describe('a text frame that may break between pages', () => {
     expect(await placesOf(true)).toEqual([[[150, 100], [150, 200]]]);
     expect(await placesOf(false)).toEqual([[[150, 100], [150, 350]]]);
   });
+
+  // Two columns of 231pt, 57 and 308pt from the page edge; the frame is 100pt
+  // wide and its table narrower or wider, at the left of the frame. A column
+  // holds 72 lines.
+  it.each([['right', 80, [188, 439]], ['right', 99.9, [188, 439]], ['right', 130, [188, 439]], ['center', 80, [122, 373]]] as const)(
+    'stands in its own column (%s, a table of %dpt)', async (position, width, lefts) => {
+      const frame = (name: string) => `<text:p text:style-name="L"><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:loext="${LOEXT}" draw:name="${name}" draw:style-name="F" text:anchor-type="paragraph" svg:width="100pt" loext:may-break-between-pages="true"><draw:text-box><table:table table:style-name="W"><table:table-column table:style-name="WC"/>${row('r0')}</table:table></draw:text-box></draw:frame>anchor</text:p>`;
+      const lines = (count: number) => '<text:p text:style-name="L">line</text:p>'.repeat(count);
+      const model = await materializeDocxDocument(buildOdtFixture({
+        styles: '<style:style style:name="L" style:family="paragraph"><style:paragraph-properties fo:line-height="10pt" fo:margin-top="0pt" fo:margin-bottom="0pt"/></style:style>',
+        automaticStyles: `<style:style style:name="S" style:family="section"><style:section-properties><style:columns fo:column-count="2" fo:column-gap="20pt"/></style:section-properties></style:style><style:style style:name="W" style:family="table"><style:table-properties style:width="${width}pt" table:align="left" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"/></style:style><style:style style:name="WC" style:family="table-column"><style:table-column-properties style:column-width="${width}pt"/></style:style><style:style style:name="F" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="${position}" style:horizontal-rel="paragraph" style:vertical-pos="from-top" style:vertical-rel="paragraph" fo:border="none" fo:padding="0pt"/></style:style>`,
+        body: `<text:section text:style-name="S" text:name="s">${frame('A')}${lines(80)}${frame('B')}${lines(5)}</text:section>`,
+      }), { odt: testOdtSource() }) as unknown as DocxDocumentModel;
+      const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
+      expect(pages.flatMap((page) => page.layers.body.filter((node) => node.kind === 'table'))
+        .map((node) => Math.round(node.flowBounds.xPt))).toEqual(lefts);
+    });
 });

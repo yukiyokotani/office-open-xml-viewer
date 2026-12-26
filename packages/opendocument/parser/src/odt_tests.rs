@@ -3119,6 +3119,34 @@ fn a_breaking_frame_wider_than_its_table_is_aligned_itself() {
     }
 }
 
+/// The text of a frame in a section of columns is its column: the columns have
+/// one width, or the frame keeps the alignment.
+#[test]
+fn a_breaking_frame_in_columns_is_aligned_in_its_column() {
+    let place = |widths: [u32; 2]| {
+        let automatic = format!(
+            r##"<style:style style:name="T" style:family="table"><style:table-properties style:width="80pt" table:align="left"/></style:style><style:style style:name="fr" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="right" style:horizontal-rel="paragraph"/></style:style><style:style style:name="S" style:family="section"><style:section-properties><style:columns fo:column-count="2"><style:column style:rel-width="{}*" fo:end-indent="10pt"/><style:column style:rel-width="{}*" fo:start-indent="10pt"/></style:columns></style:section-properties></style:style>"##,
+            widths[0], widths[1]
+        );
+        let body = format!(
+            r##"<text:section text:name="s" text:style-name="S"><text:p><draw:frame draw:style-name="fr" text:anchor-type="paragraph" svg:width="100pt" loext:may-break-between-pages="true"><draw:text-box>{FRAME_TABLE}</draw:text-box></draw:frame>anchor</text:p></text:section>"##
+        );
+        let document = read_fixture(Fixture {
+            automatic: &automatic,
+            body: &body,
+            ..Fixture::default()
+        });
+        let place = floating_table(&document).tblp_pr.clone().unwrap();
+        (place.horz_anchor, place.tblp_x_spec, place.tblp_x)
+    };
+    let section = read_breaking_frame("", "", FRAME_TABLE).section;
+    let text = section.page_width - section.margin_left - section.margin_right;
+    let (anchor, spec, x) = place([1, 1]);
+    assert_eq!((anchor.as_str(), spec), ("text", None));
+    assert!((x - (text / 2.0 - 10.0 - 100.0)).abs() < 0.01);
+    assert_eq!(place([1, 2]).1.as_deref(), Some("right"));
+}
+
 #[test]
 fn a_breaking_frame_that_text_runs_through_stays_a_shape() {
     let document = read_breaking_frame("", r##"style:wrap="run-through""##, FRAME_TABLE);

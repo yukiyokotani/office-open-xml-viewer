@@ -992,10 +992,11 @@ impl<'a> Reader<'a> {
         let region = match placement.horizontal.0.as_str() {
             "leftMargin" => Some((0.0, page.left, "page")),
             "rightMargin" => Some((page_width - page.right, page.right, "page")),
-            _ if aligned_inset == inset => None,
+            // (Widths written in centimeters differ by a rounding.)
+            _ if (aligned_inset - inset).abs() < 0.05 => None,
             "page" => Some((0.0, page_width, "page")),
             "margin" => Some((0.0, page_width - page.left - page.right, "margin")),
-            _ => Some((0.0, self.text_width, "text")),
+            _ => self.column_width().map(|width| (0.0, width, "text")),
         };
         if let Some((start, extent, frame)) = region {
             x = start

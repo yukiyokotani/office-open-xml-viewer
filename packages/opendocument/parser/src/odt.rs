@@ -1108,6 +1108,19 @@ impl<'a> Reader<'a> {
         self.blocks.len() > self.section_markers
     }
 
+    /// The width of every text column at the current block, or None where the
+    /// columns differ: the column a block falls in is known to the layout only.
+    fn column_width(&self) -> Option<f64> {
+        let columns = self.sections.last().and_then(|s| s.columns.as_ref());
+        match columns.map(|columns| columns.cols.as_slice()) {
+            None | Some([]) => Some(self.text_width),
+            Some([first, rest @ ..]) => rest
+                .iter()
+                .all(|column| (column.width_pt - first.width_pt).abs() < 0.05)
+                .then_some(first.width_pt),
+        }
+    }
+
     /// Text area of the current master page.
     fn apply_page_geometry(&mut self) {
         let geometry = self.pages.geometry(&self.current_master);
