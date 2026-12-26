@@ -5370,7 +5370,6 @@ function* paginateBodyPassSteps(
             (fragment) => notePlans
               ? notePlans.reservePt(fragment.lines.length)
               : footnoteAdmission(fragment, location.availableBounds.widthPt).reservePt,
-            measured.uniformRubyAdvancePt,
             (reservePt) => !footnoteReserveInvadesCommittedPageContent(reservePt),
           );
           return {
