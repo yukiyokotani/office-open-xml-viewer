@@ -1335,6 +1335,7 @@ fn shape_text(
             space_line: None,
             space_before: None,
             space_after: None,
+            bullet: None,
             runs,
         });
     }

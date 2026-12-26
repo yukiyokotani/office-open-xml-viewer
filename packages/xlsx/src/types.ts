@@ -2,6 +2,7 @@ import type {
   OoxmlResourceUsageSnapshot,
   ChartModel,
   MathNode,
+  Bullet,
   SpaceLine,
   Fill,
   ArrowEnd,
@@ -720,8 +721,9 @@ export interface ShapeParagraph {
    *  (ECMA-376 §21.1.2.2.7). Omitted (undefined) when false. */
   rtl?: boolean;
   /** `<a:pPr@marL>` — left margin in EMU (ECMA-376 §21.1.2.2.7,
-   *  `CT_TextParagraphProperties`). Direct attribute only — xlsx text boxes
-   *  have no lstStyle/level cascade. Omitted (undefined) when unset. */
+   *  `CT_TextParagraphProperties`), from the paragraph or its level in the
+   *  body's `a:lstStyle`, like the fields below. Omitted (undefined) when
+   *  unset. */
   marL?: number;
   /** `<a:pPr@marR>` — right margin in EMU (ECMA-376 §21.1.2.2.7).
    *  Omitted (undefined) when unset. */
@@ -733,15 +735,20 @@ export interface ShapeParagraph {
   defTabSz?: number;
   /** Authored `<a:pPr>/<a:tabLst>/<a:tab>` stops, in EMU. */
   tabStops?: { pos: number; algn: string }[];
-  /** `<a:pPr>/<a:lnSpc>` line spacing (ECMA-376 §21.1.2.2.5). Direct-only;
+  /** `<a:pPr>/<a:lnSpc>` line spacing (ECMA-376 §21.1.2.2.5);
    *  omitted when unset. */
   spaceLine?: SpaceLine | null;
-  /** `<a:pPr>/<a:spcBef>` space before the paragraph (ECMA-376 §21.1.2.2.10).
-   *  Direct-only; omitted when unset. */
+  /** `<a:pPr>/<a:spcBef>` space before the paragraph (ECMA-376 §21.1.2.2.10);
+   *  omitted when unset. */
   spaceBefore?: SpaceLine | null;
-  /** `<a:pPr>/<a:spcAft>` space after the paragraph (ECMA-376 §21.1.2.2.9).
-   *  Direct-only; omitted when unset. */
+  /** `<a:pPr>/<a:spcAft>` space after the paragraph (ECMA-376 §21.1.2.2.9);
+   *  omitted when unset. */
   spaceAfter?: SpaceLine | null;
+  /** The list marker (ECMA-376 §21.1.2.4), `char` or `autoNum`, from the
+   *  paragraph or its level in the body's `a:lstStyle`. `color` is a CSS
+   *  colour, as in the runs; `lvl` is `<a:pPr@lvl>`, the level the numbers
+   *  count on, omitted when 0. Omitted (undefined) without a marker. */
+  bullet?: Bullet & { lvl?: number };
   runs: ShapeTextRun[];
 }
 

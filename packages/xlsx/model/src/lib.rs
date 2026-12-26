@@ -1145,6 +1145,7 @@ pub struct ShapeLineEnd {
 /// Paragraph line spacing (`<a:pPr>/<a:lnSpc>`, ECMA-376 §21.1.2.2.5). Shared
 /// with the pptx parser (and mirroring core's TS `SpaceLine`): a percentage of
 /// the natural single line, or an absolute per-line height in points.
+pub use ooxml_common::bullet::Bullet;
 pub use ooxml_common::text::SpaceLine;
 
 /// Text body inside a shape (`<xdr:txBody>`, ECMA-376 §20.1.2.2). Holds
@@ -1214,9 +1215,9 @@ pub struct ShapeParagraph {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub rtl: bool,
     /// `<a:pPr@marL>` — left margin (EMU). ECMA-376 §21.1.2.2.7
-    /// (`CT_TextParagraphProperties`). Direct attribute only (xlsx text boxes
-    /// have no lstStyle/level cascade). `None` = unset. Omitted from JSON when
-    /// `None` so existing output stays byte-identical (additive).
+    /// (`CT_TextParagraphProperties`), from the paragraph or its level in the
+    /// body's `a:lstStyle`, like the fields below. `None` = unset. Omitted from
+    /// JSON when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mar_l: Option<i64>,
     /// `<a:pPr@marR>` — right margin (EMU). ECMA-376 §21.1.2.2.7. `None` = unset.
@@ -1232,21 +1233,37 @@ pub struct ShapeParagraph {
     /// Authored `<a:tabLst>/<a:tab>` positions and alignment.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tab_stops: Vec<ShapeTabStop>,
-    /// `<a:pPr>/<a:lnSpc>` line spacing (ECMA-376 §21.1.2.2.5). Direct-only.
+    /// `<a:pPr>/<a:lnSpc>` line spacing (ECMA-376 §21.1.2.2.5).
     /// `None` = unset. Omitted from JSON when `None` so existing output stays
     /// byte-identical (additive).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_line: Option<SpaceLine>,
     /// `<a:pPr>/<a:spcBef>` space before the paragraph (ECMA-376 §21.1.2.2.10,
-    /// the same `CT_TextSpacing` grammar as `lnSpc`). Direct-only; `None` =
-    /// unset and omitted from JSON.
+    /// the same `CT_TextSpacing` grammar as `lnSpc`). `None` = unset and
+    /// omitted from JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_before: Option<SpaceLine>,
     /// `<a:pPr>/<a:spcAft>` space after the paragraph (ECMA-376 §21.1.2.2.9).
-    /// Direct-only; `None` = unset and omitted from JSON.
+    /// `None` = unset and omitted from JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_after: Option<SpaceLine>,
+    /// The list marker (ECMA-376 §21.1.2.4), from the paragraph or its level in
+    /// the body's `a:lstStyle`. Omitted from JSON without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet: Option<ShapeBullet>,
     pub runs: Vec<ShapeTextRun>,
+}
+
+/// A paragraph's `char` or `autoNum` marker and the list level it counts on.
+/// `color` is a CSS colour, as in the runs.
+#[derive(Debug, Serialize, Clone)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ShapeBullet {
+    #[serde(flatten)]
+    pub bullet: Bullet,
+    /// `<a:pPr@lvl>` (0..=8), omitted from JSON on the first level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lvl: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Clone)]

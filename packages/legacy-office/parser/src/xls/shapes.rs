@@ -1691,6 +1691,7 @@ fn text(
             space_line: None,
             space_before: None,
             space_after: None,
+            bullet: None,
             def_tab_sz: None,
             tab_stops: Vec::new(),
             runs: paragraph_runs,
