@@ -472,6 +472,10 @@ impl Store<'_> {
             // As an inline shape (`direct_shape`).
             ImageRun {
                 inline_object_origin: inline_origin(facts),
+                inline_effect_extent: inline_turned_extent(
+                    [image.width_pt, image.height_pt],
+                    facts.rotation,
+                ),
                 anchor: false,
                 anchor_x_pt: 0.0,
                 anchor_y_pt: 0.0,
@@ -1066,6 +1070,10 @@ fn direct_shape(
         ShapeRun {
             inline: true,
             inline_object_origin: inline_origin(facts),
+            inline_effect_extent: inline_turned_extent(
+                [run.width_pt, run.height_pt],
+                facts.rotation,
+            ),
             anchor_x_pt: 0.0,
             anchor_y_pt: 0.0,
             anchor_x_from_margin: false,
@@ -1098,6 +1106,22 @@ fn direct_shape(
 /// turned `wp:inline`, as which Word's own DOCX writes such a drawing.
 fn inline_origin(facts: &ResolvedDrawing) -> Option<docx_model::InlineObjectOrigin> {
     (facts.rotation != 0.0).then_some(docx_model::InlineObjectOrigin::DrawingMl)
+}
+
+/// The room (left, top, right, bottom) a turned pseudo-inline drawing takes in
+/// its line beyond its line box. Word lays such a line out at the turned
+/// bounds: its PDF of its own DOC with a picture turned by 30 degrees agrees
+/// within 1.2 pt in width and 0.3 pt in height. The file states no room.
+fn inline_turned_extent(unturned: [f64; 2], rotation: f64) -> Option<[f64; 4]> {
+    let (line_box, _) = super::oriented([0.0, 0.0, unturned[0], unturned[1]], rotation, [false; 2]);
+    let [x, y] = super::turned_margins([line_box[2], line_box[3]], rotation).map(|margin| {
+        if margin < 0.001 {
+            0.0
+        } else {
+            margin
+        }
+    });
+    (x > 0.0 || y > 0.0).then_some([x, y, x, y])
 }
 
 /// The passive BLIP reader admits PNG/JPEG rasters and validated EMF/WMF

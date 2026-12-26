@@ -500,7 +500,10 @@ pub(super) fn project(
                                 DocRun::Image(Box::new(ImageRun {
                                     inline_object_font_facts: None,
                                     inline_position: facts.position,
-                                    inline_object_origin: None,
+                                    // The line box of a DrawingML inline
+                                    // is the turned one too.
+                                    inline_object_origin: (image.rotation % 180.0 != 0.0)
+                                        .then_some(docx_model::InlineObjectOrigin::DrawingMl),
                                     inline_effect_extent: None,
                                     image_path: image.resource_key,
                                     mime_type,
