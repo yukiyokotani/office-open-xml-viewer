@@ -127,10 +127,17 @@ describe('a word wider than the gap', () => {
     expect(lines('ab', [picture(40, 200)], 14, { indentLeft: -10 })).toEqual([['ab', -10, 20]]);
   });
 
-  it.each(ALL)('sets a wider inline picture below the drawing in mode %s', (mode) => {
+  it.each(ALL)('keeps a wider inline picture on its line before mode 15 only (mode %s)', (mode) => {
+    // The column is 200pt wide; an anchor in the same paragraph takes no line.
     const inline = picture(0, 60, { anchor: false, inlinePicture: true });
-    const [line] = paragraphs([para([picture(40, 200), inline])], mode)[0]!.lines;
-    expect(Math.round(line!.bounds.yPt)).toBe(BOTTOM);
+    const line = (...drawings: Run[]) =>
+      Math.round(paragraphs([para([...drawings, inline])], mode)[0]!.lines[0]!.bounds.yPt);
+    const y = mode === 15 ? BOTTOM : 20;
+    expect(line(picture(40, 200))).toBe(y);
+    expect(line(picture(0, 160))).toBe(y);
+    // The first of two gaps, though the second one holds it.
+    expect(line(picture(40, 100))).toBe(20);
+    expect(line(picture(40, 160))).toBe(y);
   });
 
   it('starts at the only gap where the paragraph lies outside it, before mode 15', () => {
