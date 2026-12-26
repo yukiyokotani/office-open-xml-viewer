@@ -21,10 +21,9 @@ export function drawableHandle(
   return resource.handle as CanvasImageSource;
 }
 
-/** Word draws the outline of a picture (§20.1.2.2.24) wholly outside it and
- * ignores `a:ln@algn`; it takes no room in the layout. Painted before the
- * picture, a solid line reaches one device pixel under it, so that no
- * background shows between the two antialiased edges. */
+/** The outline of a picture lies outside it (WORD_PICTURE_OUTLINE_OUTSIDE).
+ * Painted before the picture, a solid line reaches one device pixel under it,
+ * so that no background shows between the two antialiased edges. */
 function paintPictureOutline(
   descriptor: ImagePaintResourceDescriptor,
   outline: NonNullable<ImagePaintResourceDescriptor['outline']>,

@@ -397,6 +397,15 @@ export const WORD_RUN_SHADOW_RIGHT = defineCompatibilityRule({
   description: 'ECMA-376 §17.3.2.31 casts a run shadow beneath the text and to its right for left-to-right text and to its left for right-to-left text; Word always casts it beneath and to the right, whatever the direction of the text ([MS-OI29500] §2.1.93(a)).',
 });
 
+export const WORD_PICTURE_OUTLINE_OUTSIDE = defineCompatibilityRule({
+  id: 'word-picture-outline-outside',
+  evidence: {
+    kind: 'regression-test',
+    reference: 'packages/docx/src/paint/picture-outline.test.ts#lies outside the picture and reaches one device pixel under it',
+  },
+  description: 'ECMA-376 §20.1.2.2.24 knows a line centred on its edge or inset (a:ln@algn ctr, in), but none outside it. Word draws the line of a DrawingML picture (pic:spPr/a:ln) wholly outside the picture, with its centre half its width out on every side, and gives it no room in the layout. Evidence (observed Office behaviour): PDF exports of Word for Microsoft 365 on Windows for the 24 of 1457 surveyed documents that have such a line; the 74 of their 81 lines that could be located in the PDFs all lie so, at widths from 0.5pt to 6pt, on inline, anchored, grouped, cropped and dashed cases, and also where algn is ctr. No synthetic control was exported from Word. algn="in" does not occur in the survey; ignoring it follows PowerPoint, measured with controls.',
+});
+
 const OUTLINE_WIDTH_EM = 0.14 / 9;
 const SHADOW_OFFSET_EM = 0.36 / 9;
 const RELIEF_STEP_EM = 0.96 / 9;

@@ -36454,7 +36454,7 @@ mod shape_preset_geometry_tests {
     }
 
     /// §20.1.2.2.24, §20.1.4.1.30: the painted outline of a picture, its own or
-    /// that of the theme; Word ignores `algn`.
+    /// that of the theme; `algn` has no effect on it.
     #[test]
     fn picture_outline_takes_the_painted_line_of_the_picture() {
         let outline = |line: &str, style: &str| {
