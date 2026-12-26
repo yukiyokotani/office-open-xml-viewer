@@ -3126,7 +3126,9 @@ mod tests {
                     .map(|group| (group.category_axis.clone(), group.value_axis.clone()))
                     .collect::<Vec<_>>(),
                 model.cat_axis_hidden,
-                model.secondary_cat_axis.map(|axis| axis.hidden),
+                model
+                    .secondary_cat_axis
+                    .map(|axis| (axis.hidden, axis.paired_beside_primary == Some(true))),
             )
         };
         let primary_cat =
@@ -3144,12 +3146,12 @@ mod tests {
         let excel_order = format!("{primary_cat}{primary_val}{secondary_val}{secondary_cat}");
         assert_eq!(
             parse(&excel_order, line_ids),
-            (resolved.clone(), false, Some(true))
+            (resolved.clone(), false, Some((true, true)))
         );
         let secondary_first = format!("{secondary_cat}{secondary_val}{primary_cat}{primary_val}");
         assert_eq!(
             parse(&secondary_first, line_ids),
-            (resolved.clone(), false, Some(true))
+            (resolved.clone(), false, Some((true, true)))
         );
         let swapped_cross = format!(
             "{}{}{}{}",
@@ -3163,18 +3165,24 @@ mod tests {
         let visible = excel_order.replace(r#"<c:delete val="1"/>"#, "");
         assert_eq!(
             parse(&visible, line_ids),
-            (resolved.clone(), false, Some(false))
+            (resolved.clone(), false, Some((false, true)))
         );
         // Date axes pair the same way, also beside a category axis.
         let date = |axis: &str| axis.replace("c:catAx>", "c:dateAx>");
         for dates in [date(&excel_order), date(&secondary_first)] {
             assert_eq!(
                 parse(&dates, line_ids),
-                (resolved.clone(), false, Some(true))
+                (resolved.clone(), false, Some((true, true)))
             );
         }
-        let mixed = excel_order.replace(primary_cat, &date(primary_cat));
-        assert_eq!(parse(&mixed, line_ids).0, resolved);
+        // Their kinds tell a date axis and a category axis apart without the pairing.
+        for axis in [primary_cat, secondary_cat] {
+            let mixed = excel_order.replace(axis, &date(axis));
+            assert_eq!(
+                parse(&mixed, line_ids),
+                (resolved.clone(), false, Some((true, false)))
+            );
+        }
         // Groups that pair one category axis with both value axes stay ambiguous.
         let conflicting = parse(&excel_order, r#"<c:axId val="30"/><c:axId val="20"/>"#).0;
         assert_eq!(conflicting[0].0, "unresolved");

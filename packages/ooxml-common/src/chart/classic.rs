@@ -2863,9 +2863,12 @@ pub(super) fn parse_classic_impl(
         SecondaryValueAxis {
             // Only the same-side pairing above (`paired_category_axes`) sets this;
             // the dispatcher keeps a group on such an axis to the shared-category
-            // routes that pairing opened.
+            // routes that pairing opened. A category axis and a date axis were
+            // told apart by their kind before, so their groups keep their routes.
             paired_beside_primary: paired_category_axes
-                .is_some_and(|(_, secondary)| secondary == axis)
+                .is_some_and(|(primary, secondary)| {
+                    secondary == axis && primary.tag_name() == secondary.tag_name()
+                })
                 .then_some(true),
             format_code: secondary_cat_source_code.or(parsed.format_code),
             ..parsed
