@@ -360,7 +360,53 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
 
     it.each([12, 14, 15])('starts the note of a reference that follows its minimum, or is cut above it (mode %d)', (mode) => {
       expect(pages(100, mode, 8)).toEqual([[8, 1], [1, 7]]);
-      expect(pages(90, mode, 8)).toEqual([[mode === 15 ? 7 : 6, 0], [mode === 15 ? 2 : 3, 8]]);
+      expect(pages(90, mode, 8)).toEqual([[7, 0], [2, 8]]);
+    });
+
+    describe('without a minimum height that decides it', () => {
+      const edge = { width: 1, color: null, style: 'single' };
+      const ruled = { top: edge, bottom: edge, left: edge, right: edge, insideH: edge, insideV: edge };
+      /** Per page, the lines of the rows and of the notes, `leftPt` above the end of the page. Each row: its
+       * lines, the lines that refer to a note, more of the row. The first note has `noteLines[0]` lines, and so on. */
+      const kept = (leftPt: number, mode: number, rows: readonly (readonly [number, readonly number[], object?])[],
+        noteLines: readonly number[], borders?: object) => {
+        let id = 0;
+        const body = table(...rows.map(([size, refs, more]) => ({ ...row([paras('l', size).map((entry, index) => (refs.includes(index + 1)
+          ? { ...entry, runs: [...entry.runs, referring(`n${++id}`)] } : entry))]), ...more })));
+        const { pages: laid } = layout([...paras('p', 20 - Math.ceil(leftPt / 10)), { ...body, ...(borders ? { borders } : {}) }, para('z')], mode,
+          noteLines.map((count, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', count) })), { allowFootnoteContinuation: true });
+        return laid.map((page) => [page.layers.body.flatMap((node) => textOf(node as Block)).filter((value) => value.startsWith('l')).length,
+          Math.max(0, page.layers.notes.reduce((sum, node) => sum + node.flowBounds.heightPt, -6) / 10)]);
+      };
+
+      it.each([14, 15])('keeps the line of the reference, and its note takes the rest of the page (mode %d)', (mode) => {
+        expect(kept(70, mode, [[1, [1]], [1, []], [1, []]], [8])).toEqual([[1, 5], [2, 3]]);
+        expect(kept(70, mode, [[5, [3]], [1, []]], [8])).toEqual([[3, 3], [3, 5]]);
+      });
+
+      it.each([14, 15])('keeps a row that is not cut whole (mode %d)', (mode) => {
+        expect(kept(80, mode, [[5, [1], { cantSplit: true }], [1, []]], [8])).toEqual([[5, 2], [1, 6]]);
+        expect(kept(50, mode, [[5, [1], { cantSplit: true }], [1, []]], [8])).toEqual([[0, 0], [6, 8]]);
+      });
+
+      it('keeps a header row alone before mode 15, and then with the first line of the next row', () => {
+        const rows = [[1, [1], { isHeader: true }], [4, []], [1, []]] as const;
+        expect(kept(70, 14, rows, [8])[0]).toEqual([1, 5]);
+        expect(kept(70, 15, rows, [8])[0]).toEqual([2, 4]);
+      });
+
+      it('leaves the lines above a reference whose note cannot start', () => {
+        expect(kept(50, 15, [[5, [5]], [1, []]], [8])).toEqual([[4, 0], [2, 8]]);
+        expect(kept(50, 14, [[5, [5]], [1, []]], [8])).toEqual([[4, 0], [2, 8]]);
+        // The rule below the cut row has no room beside the last of them before mode 15.
+        expect(kept(50, 15, [[5, [4]], [1, []]], [8], ruled)).toEqual([[3, 0], [3, 8]]);
+        expect(kept(50, 14, [[5, [4]], [1, []]], [8], ruled)).toEqual([[2, 0], [4, 8]]);
+      });
+
+      it('does not cut the note of an earlier line', () => {
+        expect(kept(120, 15, [[5, [1, 3]], [1, []]], [8, 2])[0]).toEqual([2, 8]);
+        expect(kept(80, 14, [[5, [1, 3]], [1, []]], [1, 8])[0]).toEqual([3, 4]);
+      });
     });
 
     it('is cut above a reference whose note cannot start, in mode 15', () => {
