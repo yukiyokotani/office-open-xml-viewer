@@ -55,10 +55,12 @@ function rasterCoverageUnavailable(): null {
  * rasterEffectCoverageBounds when the consumer is a cropped edge effect.
  * The bounded mask belongs to this paint call; allocation failure warns once
  * and lets callers omit mask-dependent effects while painting the original body.
+ * `fillOnly` leaves the outlines that `paint` strokes out of the mask.
  */
 export function createRasterCoveragePaint(
   paint: PaintShape,
   bbox: EffectBBox,
+  fillOnly = false,
 ): PaintShape | null {
   // bbox is the consumer's complete source domain, including its effect
   // padding and viewport clipping. Round out to cover its raster samples, but
@@ -73,7 +75,8 @@ export function createRasterCoveragePaint(
   try { canvas = createAuxCanvas(w, h); } catch { return rasterCoverageUnavailable(); }
   const ctx = canvas ? get2d(canvas) : null;
   if (!canvas || !ctx) return rasterCoverageUnavailable();
-  paint(offsetPaintCtx(ctx, { x, y, w, h }));
+  const target = offsetPaintCtx(ctx, { x, y, w, h });
+  if (fillOnly) withoutCalls(target, STROKE_CALLS, paint); else paint(target);
   const image = ctx.getImageData(0, 0, w, h);
   for (let i = 0; i < image.data.length; i += 4) {
     image.data[i] = image.data[i + 1] = image.data[i + 2] = 0;
@@ -241,7 +244,7 @@ function innerShadowMargin(shadow: Shadow, scale: number): number {
 
 /**
  * Union of the source domains read by the mask-dependent edge effects.
- * ECMA-376 §§20.1.8.40/.53 apply to the painted object, including its outline.
+ * ECMA-376 §20.1.8.53 applies to the painted object, including its outline.
  * A geometry bbox (even expanded by half the line width) need not contain a
  * miter join, square cap, arrowhead or contour. Capture all raster support in
  * the consumers' source domains instead of imposing a second, tighter clip.
@@ -623,6 +626,53 @@ export function applyInnerShadow(
   liveCtx.save();
   liveCtx.drawImage(aux as CanvasImageSource, crop.x, crop.y);
   liveCtx.restore();
+}
+
+const STROKE_CALLS = ['stroke', 'strokeRect', 'strokeText'] as const;
+const FILL_CALLS = ['fill', 'fillRect', 'fillText', 'drawImage'] as const;
+
+/** Run `paint` with some of the target's drawing calls doing nothing. */
+function withoutCalls(target: AuxContext, calls: readonly string[], paint: PaintShape): void {
+  const own = calls.map((name) => Object.getOwnPropertyDescriptor(target, name));
+  const methods = target as unknown as Record<string, unknown>;
+  for (const name of calls) methods[name] = () => {};
+  try {
+    paint(target);
+  } finally {
+    calls.forEach((name, index) => {
+      const before = own[index];
+      if (before) Object.defineProperty(target, name, before);
+      else delete methods[name];
+    });
+  }
+}
+
+/**
+ * Paint a body that has an inner shadow. PowerPoint casts the shadow from the
+ * fill alone and paints the outline over it, on slide shapes, pictures and
+ * chart marks alike: the fill is equally dark at the same distance from the
+ * geometry under outlines of 0, 1, 6 and 20 pt, and no outline is shaded.
+ *
+ * `paintBody` runs once for its fills and once for its strokes, so it must not
+ * depend on running only once. `fillMask` paints the coverage of the fill.
+ */
+export function paintBodyWithInnerShadow(
+  target: AuxContext,
+  paintBody: PaintShape,
+  fillMask: PaintShape,
+  bbox: EffectBBox,
+  shadow: Shadow,
+  scale: number,
+  deviceW: number,
+  deviceH: number,
+): void {
+  withoutCalls(target, STROKE_CALLS, paintBody);
+  target.save();
+  target.setTransform({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } as DOMMatrix);
+  target.shadowColor = 'transparent';
+  applyInnerShadow(target, fillMask, bbox, shadow, scale, deviceW, deviceH);
+  target.restore();
+  withoutCalls(target, FILL_CALLS, paintBody);
 }
 
 /**
