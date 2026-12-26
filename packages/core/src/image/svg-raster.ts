@@ -11,6 +11,9 @@ export interface SvgDecodeTarget {
   readonly targetWidthPx?: number;
   /** Minimum retained source-grid height in device pixels. */
   readonly targetHeightPx?: number;
+  /** Pixels the caller can retain. Beats the target axes: the surface is then
+   * less sharp instead of over the budget of the page. */
+  readonly maxPixels?: number;
 }
 
 export type SvgBlobDecoder = (
@@ -27,14 +30,18 @@ function finitePositive(value: number | undefined): number | undefined {
 /** Bound a requested SVG raster surface to the same per-image hard quota used
  * by ordinary decoded OOXML images. Both axes scale together, preserving the
  * authored vector aspect ratio when a host asks for an oversized target. */
-export function boundedSvgRasterSize(width: number, height: number): { width: number; height: number } {
+export function boundedSvgRasterSize(
+  width: number,
+  height: number,
+  maxPixels: number = MAX_RASTER_PIXELS,
+): { width: number; height: number } {
   if (!Number.isFinite(width) || !Number.isFinite(height) || !(width > 0) || !(height > 0)) {
     throw new Error(`invalid SVG raster size: ${width}x${height}`);
   }
   // Divide the square roots separately: `width * height` can overflow to
   // Infinity for finite hostile inputs, which would collapse the scale to zero
   // and produce NaN dimensions after multiplication.
-  const pixelScale = Math.sqrt(MAX_RASTER_PIXELS) / Math.sqrt(width) / Math.sqrt(height);
+  const pixelScale = Math.sqrt(maxPixels) / Math.sqrt(width) / Math.sqrt(height);
   const scale = Math.min(
     1,
     MAX_RASTER_DIMENSION / width,
@@ -59,6 +66,7 @@ function svgRasterCoverageSize(
   sourceHeight: number,
   targetWidth: number | undefined,
   targetHeight: number | undefined,
+  maxPixels: number = MAX_RASTER_PIXELS,
 ): { width: number; height: number } {
   const widthScale = targetWidth === undefined ? 0 : targetWidth / sourceWidth;
   const heightScale = targetHeight === undefined ? 0 : targetHeight / sourceHeight;
@@ -68,7 +76,7 @@ function svgRasterCoverageSize(
   const quotaScale = Math.min(
     MAX_RASTER_DIMENSION / sourceWidth,
     MAX_RASTER_DIMENSION / sourceHeight,
-    Math.sqrt(MAX_RASTER_PIXELS) / Math.sqrt(sourceWidth) / Math.sqrt(sourceHeight),
+    Math.sqrt(maxPixels) / Math.sqrt(sourceWidth) / Math.sqrt(sourceHeight),
   );
   if (!Number.isFinite(requiredScale) || !(requiredScale > 0)
     || !Number.isFinite(quotaScale) || !(quotaScale > 0)) {
@@ -80,6 +88,7 @@ function svgRasterCoverageSize(
     return boundedSvgRasterSize(
       Math.max(1, Math.floor(sourceWidth * quotaScale)),
       Math.max(1, Math.floor(sourceHeight * quotaScale)),
+      maxPixels,
     );
   }
   // Assign the scale-dominating requested axis directly before deriving the
@@ -88,15 +97,17 @@ function svgRasterCoverageSize(
     return boundedSvgRasterSize(
       targetWidth,
       Math.max(1, Math.ceil(sourceHeight * targetWidth / sourceWidth)),
+      maxPixels,
     );
   }
   if (targetHeight !== undefined) {
     return boundedSvgRasterSize(
       Math.max(1, Math.ceil(sourceWidth * targetHeight / sourceHeight)),
       targetHeight,
+      maxPixels,
     );
   }
-  return boundedSvgRasterSize(Math.ceil(sourceWidth), Math.ceil(sourceHeight));
+  return boundedSvgRasterSize(Math.ceil(sourceWidth), Math.ceil(sourceHeight), maxPixels);
 }
 
 /** Fail closed when a decoded SVG raster is larger than the coverage grid its
@@ -125,6 +136,18 @@ export function assertSvgRasterCoverage(
     admitted.width * admitted.height,
     width * height,
   );
+}
+
+/** Whether the drawing scales with the surface it is rasterized to: its root
+ * states a viewBox, or a width and a height. Without them the browser lays the
+ * drawing out on the surface in CSS pixels, so a larger surface shows more
+ * empty room around it rather than a sharper drawing. A root that does not
+ * start within the first 64 KiB counts as not scaling. */
+export async function svgScalesWithTarget(blob: Blob): Promise<boolean> {
+  const source = (await blob.slice(0, 1 << 16).text()).replace(/<!--[\s\S]*?-->/g, '');
+  const root = /<(?:[\w.-]+:)?svg(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/.exec(source)?.[0] ?? '';
+  const states = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(["'])\\s*[\\d.+-][^%"']*\\1`).test(root);
+  return states('viewBox') || (states('width') && states('height'));
 }
 
 /** Decode SVG with the Window's standards-compliant image pipeline, then
@@ -156,7 +179,13 @@ export async function decodeSvgBlobOnMainThread(
       && Number.isFinite(image.naturalHeight) && image.naturalHeight > 0;
     const sourceWidth = hasNaturalSize ? image.naturalWidth : 300;
     const sourceHeight = hasNaturalSize ? image.naturalHeight : 150;
-    const size = svgRasterCoverageSize(sourceWidth, sourceHeight, targetWidth, targetHeight);
+    const size = svgRasterCoverageSize(
+      sourceWidth,
+      sourceHeight,
+      targetWidth,
+      targetHeight,
+      Math.min(MAX_RASTER_PIXELS, finitePositive(target.maxPixels) ?? MAX_RASTER_PIXELS),
+    );
     image.width = size.width;
     image.height = size.height;
     // Rasterize explicitly instead of createImageBitmap(image): Chromium can

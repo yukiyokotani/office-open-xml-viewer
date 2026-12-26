@@ -365,7 +365,7 @@ export {
   type SvgImageSource,
   type SvgImageDecodeOptions,
 } from './image/svg-image-by-path';
-export { decodeSvgBlobOnMainThread } from './image/svg-raster';
+export { boundedSvgRasterSize, decodeSvgBlobOnMainThread, svgScalesWithTarget } from './image/svg-raster';
 export type { SvgBlobDecoder, SvgDecodeTarget } from './image/svg-raster';
 // Shared per-document decoded-raster owner: one weighted LRU, decode gate and
 // render-pass lease covers base blips, media posters, and derived effects across

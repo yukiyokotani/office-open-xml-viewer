@@ -43,7 +43,9 @@ import {
   defaultDpr,
   clampCanvasSize,
   getCachedSvgImageByPath,
+  boundedSvgRasterSize,
   decodeSvgBlobOnMainThread,
+  svgScalesWithTarget,
   getCachedBitmapByPath,
   getCachedDuotoneBitmapByPath,
   imageEffectError,
@@ -240,14 +242,31 @@ async function planSlideImages(
     const fr = background.fillRect ?? {};
     const width = canvasW * (1 - (fr.l ?? 0) - (fr.r ?? 0));
     const height = canvasH * (1 - (fr.t ?? 0) - (fr.b ?? 0));
-    push(
-      imagePlanKey(background.imagePath, pixelTransform(background)),
-      rasterTargetOptions(width, height, dpr, background.srcRect),
-      background.imagePath,
-      background.mimeType,
-      fetchImage,
-      1,
-    );
+    const key = imagePlanKey(background.imagePath, pixelTransform(background));
+    const target = rasterTargetOptions(width, height, dpr, background.srcRect);
+    if (background.mimeType === 'image/svg+xml') {
+      // The size an SVG states says nothing about its size on screen. Its
+      // bitmap counts in the plan at the target size; an SVG that does not
+      // scale stays out and decodes at its own size.
+      if (target && fetchImage) {
+        const size = boundedSvgRasterSize(target.targetWidthPx, target.targetHeightPx);
+        pending.push(fetchImage(background.imagePath, background.mimeType)
+          .then(svgScalesWithTarget)
+          .then((scales) => scales
+            ? {
+                key,
+                targetWidthPx: size.width,
+                targetHeightPx: size.height,
+                sourceWidthPx: size.width,
+                sourceHeightPx: size.height,
+              }
+            : null)
+          // The decode reports a part that cannot be read.
+          .catch(() => null));
+      }
+    } else {
+      push(key, target, background.imagePath, background.mimeType, fetchImage, 1);
+    }
   }
 
   for (const element of slide.elements) {
@@ -485,7 +504,6 @@ async function prepareBackground(
   canvasW: number,
   canvasH: number,
   scale: number,
-  dpr: number,
   fetchImage?: (path: string, mime: string) => Promise<Blob>,
   tiff?: TiffRenderer,
   svgDecoder?: SvgBlobDecoder,
@@ -528,14 +546,9 @@ async function prepareBackground(
       // through the shared duotone cache (keyed by path + colours). No duotone ⇒
       // this is exactly the former `getCachedBitmapByPath` decode, byte-identical.
       const planned = imagePlan && !pixelTransform(fill)
-        ? plannedRasterOptions(imagePlan, imagePlanKey(fill.imagePath, pixelTransform(fill)))
+        ? plannedRasterOptions(
+            imagePlan, imagePlanKey(fill.imagePath, pixelTransform(fill)), fill.mimeType === 'image/svg+xml')
         : undefined;
-      // The plan admits rasters only. Without a target an SVG decodes at the
-      // size it states, which says nothing about its size on screen.
-      const { l = 0, t = 0, r = 0, b = 0 } = fill.fillRect ?? {};
-      const target = fill.mimeType === 'image/svg+xml' && !fill.tile && !pixelTransform(fill)
-        ? rasterTargetOptions(canvasW * (1 - l - r), canvasH * (1 - t - b), dpr, fill.srcRect)
-        : planned;
       naturalSize = fill.tile ? await tileNaturalSize(fill, fetchImage) : undefined;
       bitmap = await getCachedDuotoneBitmapByPath(
         fill.imagePath,
@@ -547,7 +560,7 @@ async function prepareBackground(
             ? (frame => ({ widthPt: frame.width, heightPt: frame.height }))(stretchedSourceFrame(
               canvasW / scale / PT_TO_EMU, canvasH / scale / PT_TO_EMU, fill.srcRect, fill.fillRect))
             : tiledEffectExtent(fill, canvasW / scale / PT_TO_EMU, canvasH / scale / PT_TO_EMU)),
-          ...(target ?? {}),
+          ...(planned ?? {}),
           tiff,
           svgDecoder,
         },
@@ -1779,7 +1792,6 @@ async function renderSlideLeased(
     canvasW,
     canvasH,
     scale,
-    effectiveDpr,
     opts.fetchImage,
     opts.tiff,
     svgDecoder,

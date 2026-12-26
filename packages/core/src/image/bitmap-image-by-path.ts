@@ -1107,6 +1107,7 @@ export function getCachedBitmapByPath(
         const bitmap = await svgDecoder(await fetchImage(imagePath, mimeType), {
           targetWidthPx,
           targetHeightPx,
+          maxPixels: maxRetainedPixels,
         });
         // The host decoder has the ordinary image ceiling; effect callers can
         // require a smaller base because several pixel surfaces coexist. Check
