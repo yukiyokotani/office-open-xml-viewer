@@ -20,6 +20,9 @@ type Point = Readonly<{x: number; y: number}>;
 export function acquireCanvasGlyphContours(
   request: GlyphContourRequest,
   advances?: TextAdvancePlanner,
+  // Node has neither OffscreenCanvas nor a document: its layout passes the
+  // canvas backend of the session.
+  createCanvas: typeof createAuxCanvas = createAuxCanvas,
 ): readonly (readonly Point[])[] | undefined {
   let ink = request.ink;
   // A Canvas implementation may quantize measured ink differently from its
@@ -31,7 +34,7 @@ export function acquireCanvasGlyphContours(
     if (!(width > 0 && height > 0 && request.maximumScale > 0)) return [];
     const scale = Math.min(32 * request.maximumScale, 2046 / Math.max(width, height));
     if (!Number.isFinite(scale) || scale <= 0) throw new RangeError('Invalid glyph contour scale');
-    const canvas = createAuxCanvas(width * scale + 2, height * scale + 2);
+    const canvas = createCanvas(width * scale + 2, height * scale + 2);
     if (!canvas) return undefined;
     try {
       const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;

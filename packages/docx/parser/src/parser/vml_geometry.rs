@@ -382,6 +382,34 @@ impl Builder {
     }
 }
 
+/// The `adj` list. A shape states only what it changes: an omitted value, in
+/// the list or after its end, keeps the one of the shape type. Word writes an
+/// arc of another end angle as `adj=",2132962"` over the five values of the
+/// type, whose formulas read all five.
+fn adjustments(shape: roxmltree::Node, definition: Option<roxmltree::Node>) -> Option<Vec<f64>> {
+    let list = |node: roxmltree::Node| -> Option<Vec<Option<f64>>> {
+        let Some(raw) = node.attribute("adj") else {
+            return Some(Vec::new());
+        };
+        raw.split(',')
+            .map(|value| match value.trim() {
+                "" => Some(None),
+                value => value.parse().ok().map(Some),
+            })
+            .collect()
+    };
+    let own = list(shape)?;
+    let inherited = definition.map_or(Some(Vec::new()), list)?;
+    Some(
+        (0..own.len().max(inherited.len()))
+            .map(|i| {
+                let value = |list: &[Option<f64>]| list.get(i).copied().flatten();
+                value(&own).or_else(|| value(&inherited)).unwrap_or(0.0)
+            })
+            .collect(),
+    )
+}
+
 type GeometryContext = (Values, (f64, f64), (f64, f64));
 
 fn context(
@@ -400,17 +428,7 @@ fn context(
         .unwrap_or((0.0, 0.0));
     let mut values = Values {
         guides: Vec::new(),
-        adjustments: attr(shape, definition, "adj")
-            .unwrap_or("")
-            .split(',')
-            .map(|v| {
-                if v.trim().is_empty() {
-                    Some(0.0)
-                } else {
-                    v.trim().parse().ok()
-                }
-            })
-            .collect::<Option<_>>()?,
+        adjustments: adjustments(shape, definition)?,
         named: HashMap::from([
             ("width", size.0),
             ("height", size.1),
@@ -698,7 +716,10 @@ pub(super) fn shadow(
             .and_then(|n| n.attribute(name))
             .or_else(|| inherited.and_then(|n| n.attribute(name)))
     };
-    if attr("on").and_then(parse_vml_true_false) == Some(false)
+    // Word paints no shadow where `on` is omitted: it writes a bare
+    // `<v:shadow color="#868686"/>` on every shape without one. ECMA-376 Part 4
+    // §19.1.2.18 names true as the default.
+    if attr("on").and_then(parse_vml_true_false) != Some(true)
         || path_attr(shape, definition, "shadowok").and_then(parse_vml_true_false) == Some(false)
     {
         return None;
@@ -1286,7 +1307,7 @@ pub(super) fn incomplete_leaf(
     }
     effective("shadow").is_some()
         && vml_decoration_attr(shape, definition, "shadow", "on").and_then(parse_vml_true_false)
-            != Some(false)
+            == Some(true)
         && path_attr(shape, definition, "shadowok").and_then(parse_vml_true_false) != Some(false)
         && shadow(shape, definition).is_none()
 }
@@ -1407,6 +1428,49 @@ mod tests {
                 .count();
             assert_eq!(starts, if command.ends_with('r') { 2 } else { 1 });
         }
+    }
+
+    #[test]
+    fn a_shadow_is_painted_only_where_it_is_switched_on() {
+        let xml = r##"<v:g xmlns:v="urn:schemas-microsoft-com:vml">
+          <v:shape><v:shadow color="#868686"/></v:shape><v:shape><v:shadow on="f"/></v:shape><v:shape><v:shadow on="t"/></v:shape>
+        </v:g>"##;
+        let doc = XmlDoc::parse(xml).unwrap();
+        let painted: Vec<_> = doc
+            .root_element()
+            .children()
+            .filter(|n| n.is_element())
+            .map(|shape| {
+                assert!(!incomplete_leaf(shape, None, true));
+                shadow(shape, None).is_some()
+            })
+            .collect();
+        assert_eq!(painted, [false, false, true]);
+    }
+
+    #[test]
+    fn omitted_adjustments_keep_the_values_of_the_shape_type() {
+        let xml = r##"<v:g xmlns:v="urn:schemas-microsoft-com:vml">
+          <v:shapetype coordsize="100,100" adj="10,,30,40" path="m#0,#1l#2,#3e"><v:formulas><v:f eqn="val #3"/></v:formulas></v:shapetype>
+          <v:shape adj=",20"/><v:shape/><v:shape adj="1,2,3,4"/>
+        </v:g>"##;
+        let doc = XmlDoc::parse(xml).unwrap();
+        let mut nodes = doc.root_element().children().filter(|n| n.is_element());
+        let definition = nodes.next();
+        let lists: Vec<_> = nodes
+            .map(|shape| {
+                assert!(acquire(shape, definition, 10.0, 10.0).is_some());
+                adjustments(shape, definition).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            lists,
+            [
+                [10.0, 20.0, 30.0, 40.0],
+                [10.0, 0.0, 30.0, 40.0],
+                [1.0, 2.0, 3.0, 4.0]
+            ]
+        );
     }
 
     #[test]
