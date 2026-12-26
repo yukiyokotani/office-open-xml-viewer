@@ -460,6 +460,15 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
           .toEqual([5, 3]);
       });
 
+      it.each([12, 14, 15])('moves an exact row whose reference is hidden as a whole (mode %d)', (mode) => {
+        // The row shows six of its nine lines; the note does not fit beside it.
+        const rows = [...Array.from({ length: 10 }, () => [1, []] as const),
+          [9, [9], { rowHeight: 60, rowHeightRule: 'exact' }], [1, []]] as const;
+        expect(kept(170, mode, rows, [8])[0]).toEqual([10, 0]);
+        // The row would fit without its note: the rule below the last row above has no room before mode 15.
+        expect(kept(180, mode, rows, [8], { borders: ruled })[0]).toEqual([mode === 15 ? 10 : 9, 0]);
+      });
+
       it.each([14, 15])('leaves a positioned table and its notes as they are (mode %d)', (mode) => {
         // Its rows take no room of the text: the start of the note would print over them.
         const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
