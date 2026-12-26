@@ -180,6 +180,9 @@ export function* convergeHeaderFooterReserveSteps<T, Y, C>(
     repaginate: (reserves: readonly HeaderFooterReserve[], carried: C) => Generator<Y, T, void>;
     identity: (result: T, reserves: readonly HeaderFooterReserve[], passesRemaining: number) => unknown;
     requiresConvergence?: boolean;
+    /** Whether the seed was laid out with the reserves it measures. Without
+     * it the seed was laid out with none. */
+    settled?: (result: T, reserves: readonly HeaderFooterReserve[]) => boolean;
     limit?: number;
   }>,
 ): Generator<Y, HeaderFooterReserveIteration<T>, void> {
@@ -201,10 +204,10 @@ export function* convergeHeaderFooterReserveSteps<T, Y, C>(
   };
   let initial: HeaderFooterReserveIteration<T> | null = iteration(seed);
   seed = undefined as unknown as T;
-  if (!input.requiresConvergence && initial.reserves.every(
+  if (!input.requiresConvergence && (input.settled ? input.settled(initial.result, initial.reserves) : initial.reserves.every(
     (reserve) => reserve.top === 0 && reserve.bottom === 0 && reserve.footnoteTopsPt === undefined
       && reserve.tableExclusions === undefined,
-  )) return initial;
+  ))) return initial;
   const steps = convergeLayoutSteps<HeaderFooterReserveIteration<T>, Y, Carried>(
     initial,
     function* reservePass(current) {

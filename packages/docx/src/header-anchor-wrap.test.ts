@@ -1,9 +1,28 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
+import type * as RuntimeState from './layout/runtime-state.js';
 import type { AnchorEdgesInput, AnchorAcquisitionInput } from './layout/anchor-input.js';
 import type { PaintNode } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocxDocumentModel, ImageRun } from './types.js';
+
+/** The layout sessions opened, one a pass, and the header layouts they gave. */
+const acquired = vi.hoisted(() => ({ sessions: 0, headers: new Set<unknown>() }));
+vi.mock('./layout/runtime-state.js', async (original) => {
+  const actual = await original<typeof RuntimeState>();
+  return { ...actual, bodyLayoutKernelOf: (services: Parameters<typeof actual.bodyLayoutKernelOf>[0]) => {
+    const kernel = actual.bodyLayoutKernelOf(services);
+    return kernel && { ...kernel, openBodyLayoutSession: (...args: Parameters<typeof kernel.openBodyLayoutSession>) => {
+      const session = kernel.openBodyLayoutSession(...args);
+      acquired.sessions += 1;
+      return { ...session, layoutStory: (request: Parameters<NonNullable<typeof session.layoutStory>>[0]) => {
+        const story = session.layoutStory!(request);
+        acquired.headers.add(story);
+        return story;
+      } };
+    } };
+  } };
+});
 
 /** Glyphs one em wide, a font box of 0.8 and 0.2 em. */
 function measureContext(): CanvasRenderingContext2D {
@@ -74,9 +93,9 @@ function paragraph(text: string, ...drawings: Run[]): BodyElement {
   } as BodyElement;
 }
 
-function tops(header: BodyElement[], compatibilityMode: number, marginTop = 40, settings: object = {}) {
+function headerModel(header: BodyElement[], compatibilityMode: number, marginTop = 40, settings: object = {}, body = [paragraph('body')]) {
   const model: DocxDocumentModel = {
-    body: [paragraph('body')],
+    body,
     section: {
       pageWidth: 400, pageHeight: 300, marginTop, marginRight: 40, marginBottom: 40, marginLeft: 40,
       headerDistance: 10, footerDistance: 10, titlePage: false, evenAndOddHeaders: false,
@@ -86,6 +105,11 @@ function tops(header: BodyElement[], compatibilityMode: number, marginTop = 40, 
     footers: { default: null, first: null, even: null },
     footnotes: [], endnotes: [], fontFamilyClasses: {},
   };
+  return model;
+}
+
+function tops(...input: Parameters<typeof headerModel>) {
+  const model = headerModel(...input);
   const services = createLayoutServices(model, { measureContext: measureContext() });
   const [page] = layoutDocument(model, services, { currentDateMs: 0 }).pages;
   const of = (nodes: readonly PaintNode[]) => nodes.flatMap((node) => node.kind === 'paragraph'
@@ -128,5 +152,23 @@ describe('a topAndBottom drawing of a header', () => {
 
   it('moves the body below it under an exact top margin', () => {
     expect(tops([paragraph('h', logo('paragraph', 60, 0, -10))], 15, -40).body).toEqual([60]);
+  });
+
+  it('does not lay out the body or the header again on each page', () => {
+    const body = Array.from({ length: 60 }, (_, index) => paragraph(`b${index}`));
+    const counts = (heightPt: number, mode: number) => {
+      const model = headerModel([paragraph('h', logo('page', heightPt))], mode, 40, {}, body);
+      const services = createLayoutServices(model, { measureContext: measureContext() });
+      acquired.sessions = 0;
+      acquired.headers.clear();
+      const { pages } = layoutDocument(model, services, { currentDateMs: 0 });
+      return { pages: pages.length, sessions: acquired.sessions, headers: acquired.headers.size };
+    };
+    // One pass, after a session that measured the first page. Only the first
+    // page lays the header out without its band too.
+    expect(counts(80, 15)).toEqual({ pages: 4, sessions: 2, headers: 5 });
+    expect(counts(80, 14)).toEqual({ pages: 4, sessions: 2, headers: 4 });
+    // The header stays above the body.
+    expect(counts(25, 15)).toEqual({ pages: 3, sessions: 1, headers: 4 });
   });
 });

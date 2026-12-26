@@ -283,6 +283,52 @@ class OpenedPageReserveObservation extends Error {
   }
 }
 
+/** The first pages of a measuring pass differ from what the pass took for them. */
+class FirstPagesReserveObservation extends OpenedPageReserveObservation {}
+
+/** An opening pass that measures the header and footer of each page when it
+ * opens it. Without this a story that reaches into the body costs a whole pass
+ * laid out with no reserve, and further ones until the reserves of all the
+ * pages are known. */
+interface MeasuringPass {
+  /** Whether a reserve is not zero, so that the pass differs from one laid out
+   * with none. */
+  narrowed: boolean;
+  /** The last reserve of each story selection: what a page not opened yet is
+   * taken to have. */
+  readonly known: Map<string, HeaderFooterReserve>;
+}
+/** The measuring passes, by the reserves (none, or those of the first pages)
+ * that they begin with. */
+const measuringPasses = new WeakMap<readonly HeaderFooterReserve[], MeasuringPass>();
+/** The first pages (cover, odd and even) that a measuring pass begins again
+ * for, where it took another reserve for one than it measured. */
+const MEASURING_PASS_FIRST_PAGES = 3;
+/** The reserves that a measuring pass took for each page index. */
+const sessionUsedReserves = new WeakMap<BodyLayoutSession, ReadonlyMap<number, readonly HeaderFooterReserve[]>>();
+
+function reserveSelection({ owner, firstPageOfSection, pageNumber }: PageStoryContext): string {
+  return JSON.stringify([owner.sectionOccurrenceId, owner.titlePage && firstPageOfSection,
+    owner.evenAndOddHeaders && pageNumber.displayNumber % 2 === 0]);
+}
+
+function sameReserve(a: HeaderFooterReserve, b: HeaderFooterReserve): boolean {
+  const facts = ({ top, bottom, tableExclusions, noteLift }: HeaderFooterReserve) => JSON.stringify([top, bottom, tableExclusions, noteLift]);
+  return a === b || facts(a) === facts(b);
+}
+
+function reservesRoom(reserve: HeaderFooterReserve): boolean {
+  return reserve.top > 0 || reserve.bottom > 0 || reserve.tableExclusions !== undefined;
+}
+
+/** Whether a measuring pass used just the reserves that its pages have: a pass
+ * laid out with those would repeat it. */
+function usedMeasuredReserves(session: BodyLayoutSession, measured: readonly HeaderFooterReserve[]): boolean {
+  const used = sessionUsedReserves.get(session);
+  return used !== undefined && measured.every((reserve, pageIndex) => reserve.footnoteTopsPt === undefined
+    && used.get(pageIndex)?.every((one) => sameReserve(one, reserve)) === true);
+}
+
 class FootnoteAdmissionOverflowError extends Error {
   readonly code = 'FOOTNOTE_RESERVE_EXCEEDS_FRESH_PAGE' as const;
 
@@ -1510,6 +1556,22 @@ function* paginateBodyPassSteps(
   };
   const storyReferences = fieldAcquisitionContextOf(services).pageStoryReferences;
   const measuredOpeningReserves = new Map<number, HeaderFooterReserve>();
+  const measuring = measuringPasses.get(reserves);
+  const usedReserves = new Map<number, HeaderFooterReserve[]>();
+  const useReserve = (pageIndex: number, reserve: HeaderFooterReserve): void => {
+    const used = usedReserves.get(pageIndex);
+    if (!used) usedReserves.set(pageIndex, [reserve]);
+    else if (!used.includes(reserve)) used.push(reserve);
+  };
+  const openMeasured = (pageIndex: number, reserve: HeaderFooterReserve): void => {
+    if (reservesRoom(reserve)) measuring!.narrowed = true;
+    measuring!.known.set(reserveSelection(previousPageContext!), reserve);
+    if (pageIndex < MEASURING_PASS_FIRST_PAGES && usedReserves.get(pageIndex)?.some((used) => !sameReserve(used, reserve))) {
+      throw new FirstPagesReserveObservation(Object.freeze(Array.from({ length: pageIndex + 1 },
+        (_, index) => index === pageIndex ? reserve : openedReserves.get(index)!)));
+    }
+    useReserve(pageIndex, reserve);
+  };
   // ECMA-376 §17.6.11: when a repeat pass opens an unseen physical page,
   // measure its selected story with that page's owner/slot/number. Discovery
   // stays observation-free; no other page's reserve or note plan is borrowed.
@@ -1565,19 +1627,23 @@ function* paginateBodyPassSteps(
       && observed.observedPage.parityBlank === parityBlank
       && observed.observedPage.pageNumber.displayNumber === pageNumber.displayNumber
       && observed.observedPage.pageNumber.format === pageNumber.format;
-    if (parityBlank || reserves.length === 0) return { top: 0, bottom: 0 };
+    // A measuring pass has no session yet for its first page: see below.
+    if (parityBlank || (measuring ? !matching && !reserveSession : reserves.length === 0)) return { top: 0, bottom: 0 };
     if (matching) return observed!;
     if (!reserveSession) throw new Error('Unobserved page reserve requires an open story session');
-    const reserve = Object.freeze({
-      ...measurePageHeaderFooterReserve(reserveSession, context, compat.headerFooterDisplayedExtent, liftsFootnotes(input) ? 'measure' : undefined,
-        storyReferencesOf(storyReferences, pageIndex)),
-      observedPage: { owner: owner.sectionOccurrenceId, firstPageOfSection, parityBlank, pageNumber,
-        ...(context.firstContentPageIndex === undefined ? {}
-          : { firstContentPageIndex: context.firstContentPageIndex }) },
-    });
-    measuredOpeningReserves.set(pageIndex, reserve);
+    const reserve = observedReserve(reserveSession, context);
+    // A measuring pass takes a page without a reserve as a pass without reserves does.
+    if (!measuring || reservesRoom(reserve)) measuredOpeningReserves.set(pageIndex, reserve);
     return reserve;
   };
+  const observedReserve = (session: BodyLayoutSession, context: PageStoryContext): HeaderFooterReserve => Object.freeze({
+    ...measurePageHeaderFooterReserve(session, context, compat.headerFooterDisplayedExtent, liftsFootnotes(input) ? 'measure' : undefined,
+      storyReferencesOf(storyReferences, context.pageIndex)),
+    observedPage: { owner: context.owner.sectionOccurrenceId, firstPageOfSection: context.firstPageOfSection,
+      parityBlank: context.parityBlank, pageNumber: context.pageNumber,
+      ...(context.firstContentPageIndex === undefined ? {}
+        : { firstContentPageIndex: context.firstContentPageIndex }) },
+  });
   const openedReserves = new Map<number, HeaderFooterReserve>();
   // The positioned header and footer tables of each opened page.
   const openedStoryTables = new Map<number, readonly PageStoryTableExclusion[]>();
@@ -1585,6 +1651,7 @@ function* paginateBodyPassSteps(
     const reserve = measureReserveForOpening(owner, pageIndex, ...rest);
     const attempt = bodiesAtStoryTables.get(input);
     openedReserves.set(pageIndex, reserve);
+    if (measuring) openMeasured(pageIndex, reserve);
     if (reserve.tableExclusions && attempt !== 'ignored') {
       openedStoryTables.set(pageIndex, reserve.tableExclusions);
       if (!attempt) bodiesAtStoryTables.set(input, 'met');
@@ -1626,6 +1693,15 @@ function* paginateBodyPassSteps(
     initialLocation: acquisitionLocation(state),
     ...(bodiesWithoutFloatMoves.has(input) ? { withoutFloatMoves: true } : {}),
   }, services, options);
+  if (measuring && reserves.length === 0) {
+    // The first page was opened before the session that measures its stories.
+    const first = observedReserve(session, previousPageContext!);
+    openMeasured(0, first);
+    openedReserves.set(0, first);
+  }
+  /** The reserve that the page of the flow was opened with. */
+  const currentReserve = (): HeaderFooterReserve | undefined => (measuring
+    ? openedReserves.get(state.flow.pageIndex) : reserves[state.flow.pageIndex]);
   const notePolicy = noteOverflowPolicyOf(services);
   notePolicy?.openBodyPass();
   // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT in the reserve-free first pass:
@@ -1689,12 +1765,15 @@ function* paginateBodyPassSteps(
     }
   }
   reserveSession = session;
+  if (measuring) sessionUsedReserves.set(session, usedReserves);
   const registerPageStoryTables = () => {
     const tables = openedStoryTables.get(state.flow.pageIndex);
     if (tables) session.registerPageStoryTables?.(tables);
   };
   registerPageStoryTables();
   const recoveredFreshReserves = new Map<string, HeaderFooterReserve>();
+  /** The page after this one as a measuring pass takes it. */
+  let foreseen: Readonly<{ owner: BodySectionLayoutInput; pageIndex: number; reserve: HeaderFooterReserve }> | undefined;
   const freshPageExtent = (target: BodyPaginationState): number => {
     const owner = owners.get(target.flow.section.sectionOccurrenceId);
     if (!owner) {
@@ -1702,7 +1781,16 @@ function* paginateBodyPassSteps(
     }
     const nextPageIndex = target.flow.pageIndex + 1;
     let reserve: HeaderFooterReserve | undefined = reserves[nextPageIndex];
-    if (reserves.length > 0 && notePolicy?.recovering && (!reserve
+    if (measuring) {
+      if (foreseen?.pageIndex !== nextPageIndex || foreseen.owner !== owner) {
+        const context = resolvePageStoryContext(owner, nextPageIndex,
+          previousPageContext?.pageNumber, contentFirstAppearance.get(owner.sectionOccurrenceId), 'content');
+        foreseen = { owner, pageIndex: nextPageIndex, reserve: measuring.known.get(reserveSelection(context))
+          ?? openedReserves.get(target.flow.pageIndex)! };
+        useReserve(nextPageIndex, foreseen.reserve);
+      }
+      reserve = foreseen.reserve;
+    } else if (reserves.length > 0 && notePolicy?.recovering && (!reserve
       || (target.flow.pageContentEndBlockPt <= target.flow.pageContentStartBlockPt
         && reserve.observedPage?.owner !== owner.sectionOccurrenceId))) {
       // On a covered page, the next section’s first page is also unseen for this section. Borrowing
@@ -4672,7 +4760,7 @@ function* paginateBodyPassSteps(
       const incomingInterval = pageBodyInterval(
         entry.section,
         state.flow.pageIndex,
-        reserves[state.flow.pageIndex] ?? { top: 0, bottom: 0 },
+        currentReserve() ?? { top: 0, bottom: 0 },
       );
       const notesBeforeBoundary = hasFootnoteReferenceOnPage(state.flow.pageIndex);
       // WORD_CONTINUOUS_SECTION_FOOTNOTE_PAGE separates the mode15 observation
@@ -4904,7 +4992,7 @@ function* paginateBodyPassSteps(
           - Math.abs(region.section.geometry.marginBottom);
         const unreservedBodyBottomPt = region.writingMode === 'horizontal-tb'
           && activeBlockEndPt(state) === physicalBodyBottomPt
-          && (reserves[state.flow.pageIndex]?.bottom ?? 0) === 0
+          && (currentReserve()?.bottom ?? 0) === 0
           && state.footnoteReservePt === 0
           ? physicalBodyBottomPt : undefined;
         // WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL is measured at the physical
@@ -4915,7 +5003,7 @@ function* paginateBodyPassSteps(
         // the edge a tall footer raised (not one raised for the page's
         // notes, `noteLift`), and in a tbRl section at the left margin its
         // pages end at.
-        const reserve = reserves[state.flow.pageIndex];
+        const reserve = currentReserve();
         const noteFreeBodyBottom = unreservedBodyBottomPt !== undefined
           || (region.writingMode === 'horizontal-tb'
             ? (reserve?.bottom ?? 0) > 0 && !reserve?.noteLift
@@ -5402,7 +5490,7 @@ function* paginateBodyPassSteps(
           const markReservePt = markReserveMatters
             ? footnoteAdmission(measured.layout, location.availableBounds.widthPt).reservePt
             : 0;
-          const pageBottomIsUnreserved = (reserves[state.flow.pageIndex]?.bottom ?? 0) === 0
+          const pageBottomIsUnreserved = (currentReserve()?.bottom ?? 0) === 0
             && state.footnoteReservePt === 0;
           const physicalRegionBottomIsActive = activeBlockEndPt(state) === activeRegion(state).blockEndPt;
           // Compatibility-owned physical-edge empty-mark admission.
@@ -5949,7 +6037,7 @@ function* paginateBodyPassSteps(
         // track exceeds it, which no pass could admit, kept whole or clipped
         // at the band end): the page's stories are then measured, and the
         // rule applies as it will on the page.
-        if (!atStoryNarrowedPageStart && compat.storyNarrowedBandRowFirstUnit && reserves.length === 0
+        if (!atStoryNarrowedPageStart && compat.storyNarrowedBandRowFirstUnit && reserves.length === 0 && !measuring
           && !acquired.requiresFreshFlowRegion
           && (acquired.clipsAuthoredTrack === true || (acquired.layout.clipBounds === undefined
             && acquired.blockExtentPt > availableBlockExtentPt + 1e-6))
@@ -7164,6 +7252,7 @@ function layoutBandStory(
   layoutStory: (band?: BandTranslation, pagePlacedFrameWrap?: false) => StoryLayout,
   kind: 'header' | 'footer',
   geometry: Readonly<{ pageHeight: number; headerDistance: number; footerDistance: number }>,
+  source?: object,
 ): Readonly<{ story: StoryLayout; translation: BandTranslation; extentPt: number }> {
   if (kind === 'footer') {
     // A footer without page-placed frames acquires this as its ordinary
@@ -7176,7 +7265,7 @@ function layoutBandStory(
       return { story: layoutStory(translation), translation, extentPt: banded.advancePt };
     }
   }
-  const { story, translation } = solveBandStory(layoutStory, kind, geometry);
+  const { story, translation } = solveBandStory(layoutStory, kind, geometry, source);
   return { story, translation, extentPt: story.advancePt };
 }
 
@@ -7199,10 +7288,15 @@ function bodyStartBelowHeaderDrawings(
   return bounds.reduce((atPt, { topPt, bottomPt }) => (topPt <= atPt && bottomPt < endPt ? Math.max(atPt, bottomPt) : atPt), startPt);
 }
 
+/** Whether the last band-dependent layout of a header source was accepted in
+ * the band that keeps its flow origin at the header distance. */
+const headersInOriginBand = new WeakMap<object, boolean>();
+
 function solveBandStory(
   layoutStory: (band?: BandTranslation) => StoryLayout,
   kind: 'header' | 'footer',
   geometry: Readonly<{ pageHeight: number; headerDistance: number; footerDistance: number }>,
+  source?: object,
 ): Readonly<{ story: StoryLayout; translation: BandTranslation }> {
   // A band-dependent header places its flow origin (the story container's
   // top, HEADER_STORY_FLOW_ORIGIN_PT) at headerDistance: content its
@@ -7219,6 +7313,15 @@ function solveBandStory(
       ? geometry.headerDistance
       : geometry.pageHeight - geometry.footerDistance - story.advancePt) - flowTopOf(story),
   });
+  const originBandYPt = geometry.headerDistance - HEADER_STORY_FLOW_ORIGIN_PT;
+  if (kind === 'header' && source && headersInOriginBand.get(source)) {
+    // An earlier page settled there: the layout without a band only finds the
+    // band to begin with. Acceptance is as exact as below.
+    const translation = Object.freeze({ xPt: 0, yPt: originBandYPt });
+    const story = layoutStory(translation);
+    if (story.bandDependent && translationOf(story).yPt === originBandYPt) return { story, translation };
+    headersInOriginBand.set(source, false);
+  }
   const unbanded = layoutStory();
   if (!unbanded.bandDependent) {
     return { story: unbanded, translation: translationOf(unbanded) };
@@ -7226,11 +7329,13 @@ function solveBandStory(
   try {
     // The limit is a resource guard only (evaluations); exact equality of the
     // translation a pass was laid out with and the one it implies accepts.
-    return solveExactTranslation(translationOf(unbanded).yPt, (yPt) => {
+    const settled = solveExactTranslation(translationOf(unbanded).yPt, (yPt) => {
       const story = layoutStory(Object.freeze({ xPt: 0, yPt }));
       const translation = translationOf(story);
       return { value: { story, translation }, implied: translation.yPt };
     }, 16);
+    if (source && !headersInOriginBand.has(source)) headersInOriginBand.set(source, settled.translation.yPt === originBandYPt);
+    return settled;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {
       throw new LayoutInvariantError(
@@ -7500,7 +7605,7 @@ function measurePageHeaderFooterReserve(
       ...(band ? { bandTranslationPt: band } : {}),
       ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
       ...(references ? { references } : {}),
-    }), displayedExtentPt), kind, section.geometry);
+    }), displayedExtentPt), kind, section.geometry, source);
     return {
       extentPt: kind === 'header' ? headerStoryBodyReserveExtentPt(story) : extentPt,
       story,
@@ -7712,7 +7817,7 @@ function composePageStories(
         ...(band ? { bandTranslationPt: band } : {}),
         ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
         ...(references ? { references: storyReferencesOf(references, pageIndex)! } : {}),
-      }), displayedExtentPt), kind, geometry);
+      }), displayedExtentPt), kind, geometry, source);
       return translateStoryLayout(story, translation);
     };
     const header = page.parityBlank ? null : acquire('header');
@@ -9687,6 +9792,7 @@ export function* paginateBodySteps(
     input: BodyLayoutInput,
     documentServices: LayoutServices,
     observer?: BodyPaginationObserver,
+    measuring?: MeasuringPass,
   ): PaginationSteps<DocumentLayout> {
     // Every convergence pass and its field-acquisition service views share this
     // private memo, while a later variant/document pagination starts fresh.
@@ -9736,9 +9842,19 @@ export function* paginateBodySteps(
     const compat = input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE;
     const notePages = liftsFootnotes(input) ? new Set<number>() : undefined;
     const references = createPageReferences(layoutSourceStoreOf(services));
-    let seed: BodyPaginationPassResult | null = yield* paginateBodyWithColumnBalancingSteps(
-      input, services, options, [], publisher,
-    );
+    const openingPass = (reserves: readonly HeaderFooterReserve[]) => {
+      if (measuring) measuringPasses.set(reserves, measuring);
+      return paginateBodyWithColumnBalancingSteps(input, services, options, reserves, publisher);
+    };
+    let seed: BodyPaginationPassResult | null = null;
+    for (let first: readonly HeaderFooterReserve[] = [], restarts = 0; !seed; restarts += 1) {
+      try {
+        seed = yield* openingPass(first);
+      } catch (error) {
+        if (!(error instanceof FirstPagesReserveObservation) || restarts === MEASURING_PASS_FIRST_PAGES) throw error;
+        first = error.reserves;
+      }
+    }
     const referencesChanged = Object.keys(references?.(seed.layout) ?? {}).length > 0;
     // The header texts that first gave the reserves of the pass. A pass that
     // measures the same reserves again is the last one, whatever its texts; one
@@ -9829,6 +9945,8 @@ export function* paginateBodySteps(
       // A document whose PAGEREF results already name our pages needs no
       // other pass.
       requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage || referencesChanged,
+      ...(measuring?.narrowed ? { settled: (pass: BodyPaginationPassResult, reserves: readonly HeaderFooterReserve[]) => (
+        !styleReferences && usedMeasuredReserves(pass.session, reserves)) } : {}),
       limit: scaleInternalLimit(DEFAULT_RESERVE_PASS_LIMIT, layoutLimitScaleOf(services)),
     });
     seed = null;
@@ -9861,12 +9979,25 @@ export function* paginateBodySteps(
   };
   const acquireConverging = function* (): PaginationSteps<DocumentLayout> {
     let body = input;
+    // The room that notes take is settled from the passes before it, so a body
+    // with notes begins without reserves.
+    const blocks = layoutSourceStoreOf(services)?.blocks;
+    let measuring: MeasuringPass | undefined = blocks?.footnotes.length === 0 && blocks.endnotes.length === 0
+      ? { narrowed: false, known: new Map() } : undefined;
     // One attempt only is observed: the pages published so far stay until the
     // exact layout.
     for (let observed = observer; ; observed = undefined) {
+      const storyTables = bodiesAtStoryTables.get(body);
       try {
-        return yield* acquire(body, services, observed);
+        return yield* acquire(body, services, observed, measuring);
       } catch (caught) {
+        if (measuring?.narrowed) {
+          // Ends as a pass that begins without reserves ends.
+          measuring = undefined;
+          if (!storyTables) bodiesAtStoryTables.delete(body);
+          policy = new NoteOverflowPolicy();
+          continue;
+        }
         const error = policy.errorForAttempt(caught);
         const unsettled = caught instanceof LayoutInvariantError && caught.code === 'NON_CONVERGENCE';
         const compat = withoutFloatMoves(body.compat ?? DEFAULT_DOCX_COMPAT_PROFILE);

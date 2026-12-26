@@ -199,14 +199,12 @@ describe('preview pages match the final layout', () => {
     const counts = previews.map((preview) => preview.layout.pages.length);
     expect(counts).toEqual([...counts].sort((left, right) => left - right));
     expect(new Set(counts).size).toBe(counts.length);
-    // The seed deliberately uses zero header/footer body reserves. At least one
-    // preview must therefore differ from the authoritative converged geometry:
-    // consumers may paint it immediately, but must replace it when a newer
-    // generation arrives instead of treating it as exact layout.
+    // The opening pass measures the header and footer of each page it opens, so
+    // the preview pages already have the geometry of the exact layout.
     expect(previews.some((preview) => preview.layout.pages.some((page, pageIndex) => (
       pageFingerprint(page as LayoutPage)
         !== pageFingerprint(final.pages[pageIndex] as LayoutPage)
-    )))).toBe(true);
+    )))).toBe(false);
   }, 300_000);
 
   it('keeps a keepNext chain beyond the checkpoint in the canonical lookahead', async () => {
