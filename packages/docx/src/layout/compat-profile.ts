@@ -106,6 +106,11 @@ export interface DocxCompatProfile {
    * (and any later mode). Earlier modes cut them below it, and use them.
    * @compatRule word-keep-next-row */
   readonly keptRowsLeaveHeading: boolean;
+  /** Compatibility mode 15, and a producer whose drop caps are letters of
+   * their paragraph (`__plainTableRowPagination`): a drop cap follows its
+   * paragraph to the next column or page.
+   * @compatRule word-drop-cap-moves-with-paragraph */
+  readonly dropCapMovesWithParagraph: boolean;
   /** Where a page may end within a paragraph kept with the next
    * (§17.3.1.15): where the paragraph itself does not fit (`overflow`), and
    * in compatibility mode 15 (and any later mode) also before the last lines
@@ -607,6 +612,7 @@ export function buildDocxCompatProfile(
     repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true ? 'header-rows'
       : omitted ? 'whole-row' : preMode15 ? 'header-rows' : 'next-unit',
     keptRowsLeaveHeading: mode15 && settings?.__plainTableRowPagination !== true,
+    dropCapMovesWithParagraph: !preMode15 || settings?.__plainTableRowPagination === true,
     keepNextSplit: settings?.__plainTableRowPagination === true ? 'none' : mode15 ? 'last-lines' : 'overflow',
     overBandExactRow: settings?.__plainTableRowPagination === true ? 'plain'
       : preMode15 ? 'band-clip' : 'unclipped',

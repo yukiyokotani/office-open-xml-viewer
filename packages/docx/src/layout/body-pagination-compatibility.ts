@@ -481,6 +481,18 @@ export const WORD_DROP_CAP_ANCHOR = defineCompatibilityRule({
   description: 'ECMA-376 §17.18.20 places a drop cap of w:dropCap="margin" outside the text margin and one of w:dropCap="drop" inside it; §17.3.1.11 does not say what w:hAnchor does to either. Word goes by the anchor alone. w:hAnchor="page", which Word writes for a cap in the margin, ends the frame w:hSpace before the left text margin of the page, also for w:dropCap="drop" and for a paragraph in the second column. w:hAnchor="text" or "margin" starts the frame at the text of its column, also for w:dropCap="margin". The text stands to the right of a cap in the text, never to its left, and is not kept out of the page margin by a cap there. Evidence: with a left margin of 70.8pt a cap 32.6pt wide starts at 38.2, 31.0 and 16.6pt for a w:hSpace of 0, 7.2 and 21.6pt, and at 70.8pt, or 340.8pt in the second column, for the other anchors; a frame of w:w 60pt starts at 10.8pt. A cap wider than the margin starts at the page edge, and the text after it. With either value of w:dropCap in the modes 14 and 15, caps of the anchors text and margin start at 70.8 and 340.8pt in two columns and at 70.8, 238.8 and 406.8pt in three, and text with a left indent of -36pt starts at 34.8pt beside a cap in the page margin and at 103.6pt, right of the cap, beside one in the text. Not reproduced: before mode 15 Word sets two caps of different columns that meet in the page margin below each other, and it does not print a cap that a negative indent takes out of its frame. Indents of the text and right-to-left paragraphs or sections change nothing. Modes 11, 12, 14 and 15 and no mode are alike.',
 });
 
+export const WORD_DROP_CAP_MOVES_WITH_PARAGRAPH = defineCompatibilityRule({
+  id: 'word-drop-cap-moves-with-paragraph',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'cap-page-end',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.11 anchors a drop cap to the paragraph after it and does not say what happens where that paragraph starts on the next page. In every mode a cap whose lines do not all fit starts the next column or page, and its paragraph with it. In mode 15 a cap also leaves a place where all of it fits when no line of its paragraph stays there. In mode 14 Word leaves the cap behind alone, and so does this library. Evidence: Windows Word PDFs in the modes 14 and 15 of a page with room for 0 to 8 lines before a cap of 2, 3 or 5 lines, in the text and in the page margin, and a paragraph of 8 lines, plain, with w:keepLines, with w:keepNext or without widow control, 216 cases in one column and 54 in two; 12 cases of a cap without w:keepNext are alike. A kept paragraph with room for 3 to 7 lines beside a cap of three starts the next page together with the cap in mode 15 and without it in mode 14. Not measured: other earlier modes and no mode, which follow mode 14, and a paragraph that widow control moves whole, which follows the kept one. A producer whose format makes the cap the first letters of its paragraph (ProducerDocumentSettings.__plainTableRowPagination) never parts the two: LibreOffice 26.8.2.2 moves both to the next page for a kept paragraph of 8 lines with room for 2 to 7 beside a cap of three, and for one of 4 lines that must not be cut with room for 3.',
+});
+
 export const WORD_LOWERED_DROP_CAP_BOX = defineCompatibilityRule({
   id: 'word-lowered-drop-cap-box',
   evidence: {
