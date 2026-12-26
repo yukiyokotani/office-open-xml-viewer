@@ -1442,12 +1442,7 @@ impl<'a> Reader<'a> {
         let kind = node.attribute((NS_DRAW, "type")).unwrap_or("non-primitive");
         shape.flip_h = node.attribute((NS_DRAW, "mirror-horizontal")) == Some("true");
         shape.flip_v = node.attribute((NS_DRAW, "mirror-vertical")) == Some("true");
-        // LibreOffice writes a path with arc commands (`G`) twice: without
-        // the arcs in the ODF attribute, whole in its own namespace.
-        if let Some(path) = node
-            .attribute((NS_DRAWOOO, "enhanced-path"))
-            .or_else(|| node.attribute((NS_DRAW, "enhanced-path")))
-        {
+        if let Some(path) = xml::enhanced_path(node) {
             // `draw:modifiers` (§19.196): the numbers `$n` refers to.
             let mut modifiers: Vec<f64> = Vec::new();
             for value in node

@@ -2444,6 +2444,14 @@ fn custom_shape_text_stays_in_its_text_area() {
         [30.0, 25.0, 0.0, 0.0]
     );
     assert_eq!(insets(&format!("{view} {path}")), [5.0, 0.0, 0.0, 0.0]);
+    // An area that is none leaves the text the whole box.
+    for area in ["50 50 50 50", "a b c d", "0 0 1e999 100", "70 100 10 20"] {
+        assert_eq!(
+            insets(&format!(r##"{view} draw:text-areas="{area}" {path}"##)),
+            [5.0, 0.0, 0.0, 0.0],
+            "{area}"
+        );
+    }
 }
 
 #[test]

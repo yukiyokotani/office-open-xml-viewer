@@ -2323,7 +2323,8 @@ fn bars_on_two_scales(model: &ChartModel, series: &[ChartSeries]) -> bool {
 /// second value axis over columns on the first, the mix compared with
 /// LibreOffice's PDF. Columns and areas on the second axis pair keep the first
 /// row only. LibreOffice runs the line with a reversed first axis; the renderer
-/// would leave it in file order over the turned columns.
+/// would leave it in file order over the turned columns. With a reversed value
+/// axis the renderer puts both rows on one side.
 fn line_on_second_categories(model: &ChartModel, series: &[ChartSeries]) -> bool {
     let reversed = |axis: &SecondaryValueAxis| axis.orientation.is_some();
     let runs = series
@@ -2333,6 +2334,8 @@ fn line_on_second_categories(model: &ChartModel, series: &[ChartSeries]) -> bool
     model.three_d.is_none()
         && !bars_run_across(model)
         && model.cat_axis_orientation.is_none()
+        && model.val_axis_orientation.is_none()
+        && !model.secondary_val_axis.as_ref().is_some_and(reversed)
         && model
             .secondary_cat_axis
             .as_ref()
@@ -3392,6 +3395,13 @@ mod tests {
         assert!(line_on_second_categories(&turned, &series));
         turned.cat_axis_orientation = Some("maxMin".into());
         assert!(!line_on_second_categories(&turned, &series));
+        // A reversed value axis: LibreOffice keeps a row on each side.
+        turned.cat_axis_orientation = None;
+        turned.val_axis_orientation = Some("maxMin".into());
+        assert!(!line_on_second_categories(&turned, &series));
+        let y2 = r##"chart:axis-position="end" chart:reverse-direction="true""##;
+        let model = two_axis_pairs("", "bar line2", END, y2);
+        assert!(model.secondary_cat_axis.is_none());
         // Nothing of it where the axis is hidden, stands on the first one or is
         // reversed, or for another mix.
         let reversed = r##"chart:axis-position="end" chart:reverse-direction="true""##;

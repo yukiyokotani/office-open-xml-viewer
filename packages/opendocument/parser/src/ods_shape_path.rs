@@ -352,12 +352,7 @@ pub fn custom_geometry(
     else {
         return Ok(None);
     };
-    // LibreOffice writes a path with `G` arcs or shades (`H` to `K`) whole in
-    // its extension only.
-    let Some(path) = geometry
-        .attribute((NS_DRAWOOO, "enhanced-path"))
-        .or_else(|| geometry.attribute((NS_DRAW, "enhanced-path")))
-    else {
+    let Some(path) = xml::enhanced_path(geometry) else {
         return Ok(None);
     };
     let view: Vec<f64> = geometry
@@ -1099,6 +1094,14 @@ mod tests {
         }
         assert_eq!((paths[1].w, paths[1].h), (10.0, 10.0));
         assert!(matches!(paths[1].commands.last(), Some(PathCmd::Close)));
+    }
+
+    #[test]
+    fn an_empty_extended_path_leaves_the_other_one() {
+        let xml = format!(
+            r#"<draw:custom-shape xmlns:draw="{NS_DRAW}" xmlns:drawooo="{NS_DRAWOOO}"><draw:enhanced-geometry draw:enhanced-path="M 0 0 L 9 9 N" drawooo:enhanced-path=" "/></draw:custom-shape>"#
+        );
+        assert_eq!(geometry(&xml).unwrap().unwrap()[0].commands.len(), 2);
     }
 
     #[test]

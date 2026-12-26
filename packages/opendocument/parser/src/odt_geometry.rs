@@ -679,7 +679,8 @@ pub(super) fn evaluate(path: &str, geometry: &Geometry) -> Result<Path, String> 
 
 /// `draw:text-areas`: what the first area leaves of the shape's
 /// box at its left, top, right and bottom, as shares of the box. Its values
-/// are in the view box's units, also where the paths have their own.
+/// are in the view box's units, also where the paths have their own. None for
+/// an area without a size or with its corners exchanged, as in LibreOffice.
 pub(super) fn text_margins(areas: &str, geometry: &Geometry) -> Result<Option<[f64; 4]>, String> {
     let mut eval = Evaluator::new(geometry);
     let tokens = tokens(areas)?;
@@ -694,12 +695,9 @@ pub(super) fn text_margins(areas: &str, geometry: &Geometry) -> Result<Option<[f
     }
     let (x1, x2) = ((x1 - vx) / vw, (x2 - vx) / vw);
     let (y1, y2) = ((y1 - vy) / vh, (y2 - vy) / vh);
-    Ok(Some([
-        x1.min(x2),
-        y1.min(y2),
-        1.0 - x1.max(x2),
-        1.0 - y1.max(y2),
-    ]))
+    let margins = [x1, y1, 1.0 - x2, 1.0 - y2];
+    let sized = x1 < x2 && y1 < y2 && margins.iter().all(|m| m.is_finite());
+    Ok(sized.then_some(margins))
 }
 
 #[cfg(test)]
