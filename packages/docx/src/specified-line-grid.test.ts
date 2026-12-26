@@ -99,9 +99,12 @@ describe('a line with authored spacing on a line grid', () => {
     expect(line.baselinePt - TOP).toBeCloseTo(40 - 28 * DESCENT, 6);
   });
 
-  it('keeps the uniform line of a ruby paragraph on the grid under a minimum of zero', () => {
+  it('takes a line with ruby off the grid too under a minimum of zero', () => {
     const ruby = run('ab', 10, { ruby: { text: 'cd', fontSizePt: 5 } });
-    expect(textLine(10, authored('atLeast', 0), GRID, 15, [ruby]).advancePt).toBeCloseTo(36, 6);
+    const zero = authored('atLeast', 0);
+    const line = textLine(10, zero, GRID, 15, [ruby]);
+    expect(line.advancePt).toBeCloseTo(textLine(10, zero, SECTION, 15, [ruby]).advancePt, 6);
+    expect(line.advancePt).toBeGreaterThan(textLine(10, zero, GRID).advancePt);
   });
 
   it('leaves the grid under an atLeast minimum of zero', () => {
@@ -252,10 +255,10 @@ describe('the space an atLeast minimum adds', () => {
     expect(line.baselinePt - TOP).toBeCloseTo((36 - 24) / 2 + 19, 6);
   });
 
-  it('leaves a ruby paragraph\'s lines without ruby centred in their uniform height', () => {
+  it('lies above a line without ruby beside a line that has it', () => {
     const ruby = run('ab', 10, { ruby: { text: 'cd', fontSizePt: 5 } });
     const base = lines(para([ruby, { type: 'break', breakType: 'line' } as Run, run('ef', 10)], authored('atLeast', 40), 10), SECTION);
     const last = base.at(-1)!;
-    expect(last.baselinePt - (base[0]!.advancePt + TOP)).toBeCloseTo((last.advancePt - 12) / 2 + 9.5, 6);
+    expect(last.baselinePt - (base[0]!.advancePt + TOP)).toBeCloseTo(40 - 10 * DESCENT, 6);
   });
 });

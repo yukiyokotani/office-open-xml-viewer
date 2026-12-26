@@ -5,7 +5,7 @@ import {
   substituteEntryCoversText,
   symbolFontToUnicode,
 } from '@silurus/ooxml-core';
-import { formatAutoNum } from './autonum-label.js';
+import { formatAutoNum } from '@silurus/ooxml-core/internal/drawingml-text';
 import { bulletMarkerFamily } from './bullet-marker-family.js';
 import {
   ScriptPreloadAccumulator,

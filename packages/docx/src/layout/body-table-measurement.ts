@@ -385,13 +385,13 @@ function acquisitionWithCantSplit(retained: RetainedTableAcquisition, cantSplit:
   const cache = cantSplitAcquisitions[cantSplit ? 'kept' : 'cut'];
   let changed = cache.get(retained);
   if (!changed) {
-    changed = Object.freeze({
-      ...retained,
-      input: Object.freeze({
-        ...retained.input,
-        rows: Object.freeze(retained.input.rows.map((row) => Object.freeze({ ...row, cantSplit }))),
-      }),
+    const input = Object.freeze({
+      ...retained.input,
+      rows: Object.freeze(retained.input.rows.map((row) => Object.freeze({ ...row, cantSplit }))),
     });
+    // Rotated cells follow the height of the part of their row on each page.
+    shareRotatedCellReacquisition(retained.input, input);
+    changed = Object.freeze({ ...retained, input });
     cache.set(retained, changed);
   }
   return changed;
@@ -2757,6 +2757,12 @@ function measurePositionedTable(
         ),
       })
     : sessionState.floatRegistry;
+  // WORD_FLOATING_TABLE_MOVES_WITH_OFFSET. A table that finds no room there
+  // either starts at the text top, so that every page takes something.
+  const movedFrame = positioning.vertAnchor === 'text' && request.pageHasContent === true
+    && cursor.rowIndex === 0 && cursor.rowFragmentIndex === 0
+    && (request.cursor?.kind !== 'table' || request.cursor.floatingContinuationFrame === undefined)
+    ? 'authored' as const : 'fresh-text' as const;
   const marginBottomPt = frames.margin.yPt + frames.margin.heightPt;
   const pageBottomPt = frames.page.yPt + frames.page.heightPt;
   // One placed from the page may pass that margin: to the page end, by no more
@@ -2858,7 +2864,7 @@ function measurePositionedTable(
       nextCursor: Object.freeze({
         kind: 'table' as const,
         cursor,
-        floatingContinuationFrame: 'fresh-text' as const,
+        floatingContinuationFrame: movedFrame,
       }),
       requiresFreshFlowRegion: true,
     });
@@ -2886,7 +2892,7 @@ function measurePositionedTable(
       nextCursor: Object.freeze({
         kind: 'table' as const,
         cursor,
-        floatingContinuationFrame: 'fresh-text' as const,
+        floatingContinuationFrame: movedFrame,
       }),
       requiresFreshFlowRegion: true,
     });

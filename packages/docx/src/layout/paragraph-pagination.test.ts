@@ -485,7 +485,6 @@ describe('paragraph page-local reserve selection', () => {
         { segIndex: 0, charOffset: 3 },
       ]), 40, 40, false, { keepLines: false, widowControl: false },
       (fragment) => fragment.lines.length >= 2 ? 10 : 0,
-      undefined,
       (reservePt) => reservePt <= 5,
     );
 
@@ -493,21 +492,18 @@ describe('paragraph page-local reserve selection', () => {
     expect(selected.additionalReservePt).toBe(0);
   });
 
-  it('carries the uniform ruby advance into the exact next source cursor', () => {
+  it('carries the exact next source cursor', () => {
     const selected = selectParagraphFragment(
       paragraph(), { boundary: null }, splittable([
         { segIndex: 0, charOffset: 1 },
         { segIndex: 0, charOffset: 2 },
         { segIndex: 0, charOffset: 3 },
       ]), 15, 40, false, { keepLines: false, widowControl: false },
-      undefined,
-      30,
     );
 
     expect(selected.nextCursor).toEqual({
       boundary: { segIndex: 0, charOffset: 1 },
       sourceRangeStart: 1,
-      uniformRubyAdvancePt: 30,
       wholeParagraphHasPlacements: true,
     });
   });

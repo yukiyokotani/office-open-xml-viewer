@@ -95,9 +95,11 @@ impl Geometry<'_> {
             return Ok(None);
         };
         let (count, size, bytes) = array(vertices)?;
-        // Compact/truncated points and guide coordinates need separate decoding;
-        // do not infer their values from a different element representation.
-        if size != 8 || count == 0 {
+        // MS-ODRAW 2.2.51: an array of 0xFFF0 stores each element truncated.
+        // For a POINT that is the low half of either coordinate, and the rest
+        // is zero: PowerPoint stores a path that has a negative coordinate in
+        // full.
+        if !matches!(size, 4 | 8) || count == 0 {
             return Ok(None);
         }
         charge(budget, count)?;
@@ -118,9 +120,14 @@ impl Geometry<'_> {
         let emu = dx == 0 && dy == 0;
         let mut points = Vec::with_capacity(count);
         let mut guided = Vec::new();
-        for point in bytes.as_chunks::<8>().0 {
-            let x = u32::from_le_bytes(point[..4].try_into().unwrap());
-            let y = u32::from_le_bytes(point[4..].try_into().unwrap());
+        let coordinate = |bytes: &[u8]| {
+            let mut value = [0; 4];
+            value[..bytes.len()].copy_from_slice(bytes);
+            u32::from_le_bytes(value)
+        };
+        for point in bytes.chunks_exact(size) {
+            let x = coordinate(&point[..size / 2]);
+            let y = coordinate(&point[size / 2..]);
             if is_guide(x) || is_guide(y) {
                 if !emu {
                     return Ok(None);
@@ -201,12 +208,12 @@ impl Geometry<'_> {
                     3 if count == 1 => reader.close()?,
                     4 if count == 0 => reader.end(),
                     5 => match ((word >> 8) & 31, word & 255) {
-                        (3, n) if n != 0 && n % 4 == 0 => {
-                            reader.quarter_arcs(usize::from(n) / 4)?
+                        (kind @ 3..=6, n) if n != 0 && n % 4 == 0 => {
+                            reader.arcs(kind, usize::from(n) / 4)?
                         }
                         (10, 0) => reader.current.fill = false,
                         (11, 0) => reader.current.stroke = false,
-                        // Arc/guide/editing escapes are not guessed as lines.
+                        // Other escapes are not guessed as lines.
                         _ => return Ok(false),
                     },
                     6 => return Ok(false),
@@ -246,16 +253,18 @@ impl Geometry<'_> {
 }
 
 type Point = [i64; 2];
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum DecodedCommand {
     Move(Point),
     Line(Point),
     Cubic([Point; 3]),
-    /// A proven OfficeArt ArcTo quarter ellipse, in DrawingML degree units.
+    /// An elliptical arc from the current point, in the angles of an
+    /// ECMA-376 20.1.9.3 `arcTo` in degrees: clockwise for a positive sweep.
     Arc {
-        wr: i64,
-        hr: i64,
-        start: i32,
+        wr: f64,
+        hr: f64,
+        start: f64,
+        sweep: f64,
         end: Point,
     },
     Close,
@@ -404,49 +413,57 @@ impl PathReader<'_, '_> {
         }
         Ok(())
     }
-    fn quarter_arcs(&mut self, count: usize) -> Result<(), String> {
-        if !self.open {
-            return Err(unsupported("OfficeArt arc without current point"));
-        }
+    /// MS-ODRAW 2.4.31 ArcTo (3), Arc (4), ClockwiseArcTo (5) and
+    /// ClockwiseArc (6): the corners of the ellipse's box, then a point in the
+    /// direction of the arc's start and one in that of its end.
+    fn arcs(&mut self, kind: u16, count: usize) -> Result<(), String> {
         for _ in 0..count {
-            // MS-ODRAW 2.4.31 ArcTo uses bounding-rectangle corners then
-            // radial points. PowerPoint 16 saves quarter arcs with these
-            // cardinal endpoints as DrawingML elliptical arcs. Other arcs
-            // remain unprojected rather than guessed from one control.
             let [tl, br, start, end] = [self.point()?, self.point()?, self.point()?, self.point()?];
             let (dx, dy) = (br[0] - tl[0], br[1] - tl[1]);
-            if dx <= 0 || dy <= 0 || dx % 2 != 0 || dy % 2 != 0 {
-                return Err(unsupported("OfficeArt non-quarter arc is not projected"));
+            if dx <= 0 || dy <= 0 {
+                return Err(unsupported("OfficeArt arc without an ellipse"));
             }
-            let (wr, hr) = (dx / 2, dy / 2);
-            let (cx, cy) = (tl[0] + wr, tl[1] + hr);
-            let near = |a: i64, b: i64| (a - b).abs() <= 1;
-            let angle = if near(start[0], cx)
-                && near(start[1], tl[1])
-                && near(end[0], tl[0])
-                && near(end[1], cy)
-            {
-                270
-            } else if near(start[0], tl[0])
-                && near(start[1], cy)
-                && near(end[0], cx)
-                && near(end[1], br[1])
-            {
-                180
-            } else if near(start[0], cx)
-                && near(start[1], br[1])
-                && near(end[0], br[0])
-                && near(end[1], cy)
-            {
-                90
-            } else if near(start[0], br[0])
-                && near(start[1], cy)
-                && near(end[0], cx)
-                && near(end[1], tl[1])
-            {
-                0
+            let (wr, hr) = (dx as f64 / 2.0, dy as f64 / 2.0);
+            let (cx, cy) = (tl[0] as f64 + wr, tl[1] as f64 + hr);
+            let near = |a: i64, b: f64, by: f64| (a as f64 - b).abs() <= by;
+            // The stored points are whole units: one within half a unit of an
+            // axis of the ellipse is on it.
+            let angle = |[x, y]: Point| -> f64 {
+                if near(x, cx, 0.5) && !near(y, cy, 0.5) {
+                    if (y as f64) < cy {
+                        270.0
+                    } else {
+                        90.0
+                    }
+                } else if near(y, cy, 0.5) && !near(x, cx, 0.5) {
+                    if (x as f64) < cx {
+                        180.0
+                    } else {
+                        0.0
+                    }
+                } else {
+                    ((y as f64 - cy) / hr)
+                        .atan2((x as f64 - cx) / wr)
+                        .to_degrees()
+                }
+            };
+            // The point of the ellipse in that direction, which Office stores.
+            let on_ellipse = |point: Point, angle: f64| -> Point {
+                let (sin, cos) = angle.to_radians().sin_cos();
+                let (x, y) = (cx + wr * cos, cy + hr * sin);
+                if near(point[0], x, 1.0) && near(point[1], y, 1.0) {
+                    point
+                } else {
+                    [x.round() as i64, y.round() as i64]
+                }
+            };
+            let (from, to) = (angle(start), angle(end));
+            let (start, end) = (on_ellipse(start, from), on_ellipse(end, to));
+            // One direction for both ends is the whole ellipse.
+            let sweep = if kind >= 5 {
+                360.0 - (from - to).rem_euclid(360.0)
             } else {
-                return Err(unsupported("OfficeArt non-quarter arc is not projected"));
+                (to - from).rem_euclid(360.0) - 360.0
             };
             let current = self
                 .current
@@ -459,13 +476,18 @@ impl PathReader<'_, '_> {
                     DecodedCommand::Arc { end, .. } => Some(*end),
                     DecodedCommand::Close => None,
                 });
-            if current != Some(start) {
+            if !self.open || matches!(kind, 4 | 6) {
+                self.current.has_open_subpath |= self.open;
+                self.current.commands.push(DecodedCommand::Move(start));
+                self.open = true;
+            } else if current != Some(start) {
                 self.current.commands.push(DecodedCommand::Line(start));
             }
             self.current.commands.push(DecodedCommand::Arc {
                 wr,
                 hr,
-                start: angle,
+                start: from,
+                sweep,
                 end,
             });
         }
@@ -611,9 +633,13 @@ mod tests {
                         }
                     }
                     DecodedCommand::Close => out.push_str(" Z"),
-                    DecodedCommand::Arc { wr, hr, start, .. } => {
-                        out.push_str(&format!(" A{wr},{hr},{start}"))
-                    }
+                    DecodedCommand::Arc {
+                        wr,
+                        hr,
+                        start,
+                        sweep,
+                        ..
+                    } => out.push_str(&format!(" A{wr},{hr},{start:.1},{sweep:.1}")),
                 }
             }
         }
@@ -695,9 +721,17 @@ mod tests {
         assert!(geometry(&bad, None).decode(&mut 100).is_err());
     }
     #[test]
-    fn unsupported_compact_points_and_guides_are_not_guessed() {
-        let compact = [1, 0, 1, 0, 0xf0, 0xff, 0, 0, 0, 0];
-        assert!(geometry(&compact, None).decode(&mut 100).unwrap().is_none());
+    fn compact_points_store_the_low_half_of_each_coordinate() {
+        let mut compact = array_bytes(4, vec![0, 0, 12, 0, 6, 0, 0x40, 0x9c]);
+        compact[4..6].copy_from_slice(&0xfff0u16.to_le_bytes());
+        let d = geometry(&compact, None).decode(&mut 100).unwrap().unwrap();
+        assert_eq!(
+            describe(&d),
+            "w=21600 h=21600 | fill=true stroke=true: M(0,12) L(6,40000) Z"
+        );
+    }
+    #[test]
+    fn guides_are_not_guessed() {
         let guide = vertices(&[[i32::MIN, 0]]);
         assert!(geometry(&guide, None).decode(&mut 100).unwrap().is_none());
         let v = vertices(&[[0, 0]]);
@@ -716,29 +750,59 @@ mod tests {
             describe(&d),
             "w=0 h=0 | fill=true stroke=false: M(0,0) L(900,0) L(900,600) Z"
         );
-        // An arc by guide formulas, and an arc that is not a quarter.
-        for angle in [i32::MIN, 7] {
-            let v = vertices(&[[0, 0], [20, 20], [angle, 0], [angle, 1]]);
-            let s = segments(&[0xa304, 0x6001, 0x8000]);
-            let mut g = geometry(&v, Some(&s));
-            assert!(!matches!(g.decode(&mut 100), Ok(Some(_))));
-            g.bounds = [Some(0); 4];
-            assert_eq!(g.decode(&mut 100).unwrap().unwrap().paths().len(), 0);
-            assert!(g.decode(&mut 4).is_err());
-        }
+        // An arc by guide formulas.
+        let v = vertices(&[[0, 0], [20, 20], [i32::MIN, 0], [i32::MIN, 1]]);
+        let s = segments(&[0xa304, 0x6001, 0x8000]);
+        let mut g = geometry(&v, Some(&s));
+        assert!(!matches!(g.decode(&mut 100), Ok(Some(_))));
+        g.bounds = [Some(0); 4];
+        assert_eq!(g.decode(&mut 100).unwrap().unwrap().paths().len(), 0);
+        assert!(g.decode(&mut 4).is_err());
         let guide = vertices(&[[0, 0], [5, i32::MIN + 0x7f]]);
         let mut g = geometry(&guide, None);
         g.bounds = [Some(0); 4];
         assert_eq!(g.decode(&mut 100).unwrap().unwrap().paths().len(), 0);
     }
     #[test]
-    fn quadrant_arc_escape_projects_its_cardinal_ellipse() {
-        let v = vertices(&[[10, 0], [0, 0], [20, 20], [10, 0], [0, 10], [10, 0]]);
-        let s = segments(&[0x4000, 0xa304, 1, 0x6001, 0x8000]);
-        let out = geometry(&v, Some(&s)).decode(&mut 100).unwrap().unwrap();
-        assert!(describe(&out).contains("A10,10,270"));
-        let invalid = vertices(&[[10, 0], [0, 0], [20, 20], [8, 0], [0, 10], [10, 0]]);
-        assert!(geometry(&invalid, Some(&s)).decode(&mut 100).is_err());
+    fn arc_escapes_follow_the_ellipse_of_their_box() {
+        let draw = |points: &[[i32; 2]], words: &[u16]| {
+            let (v, s) = (vertices(points), segments(words));
+            let mut g = geometry(&v, Some(&s));
+            g.scalar(0x142, 100).unwrap();
+            g.scalar(0x143, 100).unwrap();
+            let d = g.decode(&mut 100).unwrap().unwrap();
+            let out = describe(&d);
+            out.split_once(": ").unwrap().1.to_string()
+        };
+        let quarter = [[10, 0], [0, 0], [20, 20], [10, 0], [0, 10], [10, 0]];
+        assert_eq!(
+            draw(&quarter, &[0x4000, 0xa304, 1, 0x6001, 0x8000]),
+            "M(10,0) A10,10,270.0,-90.0 L(10,0) Z"
+        );
+        // Clockwise the other way round, over a box of odd size.
+        let odd = [[10, 0], [0, 0], [21, 21], [10, 0], [0, 10], [10, 0]];
+        assert_eq!(
+            draw(&odd, &[0x4000, 0xa504, 1, 0x6001, 0x8000]),
+            "M(10,0) A10.5,10.5,270.0,270.0 L(10,0) Z"
+        );
+        // Ends off the axes; the start is a direction, not a point of the
+        // ellipse, and a line leads to its place on it.
+        let any = [[0, 0], [0, 0], [40, 20], [40, 20], [6, 3]];
+        assert_eq!(
+            draw(&any, &[0x4000, 0xa304, 0x8000]),
+            "M(0,0) L(34,17) A20,10,45.0,-180.0"
+        );
+        // Arc and ClockwiseArc start a path of their own.
+        assert_eq!(
+            draw(&any, &[0x4000, 0xa604, 0x8000]),
+            "M(0,0) M(34,17) A20,10,45.0,180.0"
+        );
+        // The whole ellipse.
+        let whole = [[0, 0], [40, 20], [40, 10], [40, 10]];
+        assert_eq!(
+            draw(&whole, &[0xa504, 0x6001, 0x8000]),
+            "M(40,10) A20,10,0.0,360.0 Z"
+        );
     }
     #[test]
     fn rejects_vertex_underflow_unused_points_and_malformed_segment_state() {

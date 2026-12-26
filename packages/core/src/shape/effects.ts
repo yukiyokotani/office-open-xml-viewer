@@ -485,9 +485,15 @@ type Halo = { ctx: AuxContext; draw: (target: AuxContext, originX: number, origi
  * radius and not its pixels.
  */
 function growCoverage(
-  paint: PaintShape, area: EffectCrop, reach: number, deviation: number, outside: boolean,
+  paint: PaintShape, bounds: EffectCrop, reach: number, deviation: number, outside: boolean,
 ): Halo | null {
   const shrink = Math.max(1, reach / 4);
+  // What lies beyond the bounds is uncovered. Seen from outside it counts, so the
+  // surface holds as much of it as the blur reads: an outline painted beyond the
+  // geometry ends near the bounds, and its rim would stay visible there. Whole
+  // steps of the grid leave every other sample where it was.
+  const pad = outside ? Math.ceil(deviation * 3 / shrink) * shrink : 0;
+  const area = { x: bounds.x - pad, y: bounds.y - pad, w: bounds.w + pad * 2, h: bounds.h + pad * 2 };
   const w = Math.ceil(area.w / shrink), h = Math.ceil(area.h / shrink);
   if (clampCanvasSize(w, h).clamped) return null;
   const source = createAuxCanvas(w, h), result = createAuxCanvas(w, h);

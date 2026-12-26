@@ -23,6 +23,7 @@ pub use ooxml_common::chart::ChartModel;
 /// `ooxml_common::fill` (shared DrawingML fill grammar); re-exported here under
 /// the former name so `Fill::Gradient { stops: Vec<GradStop> }` and its
 /// byte-identical `{"position":..,"color":".."}` JSON are unchanged.
+pub use ooxml_common::bullet::Bullet;
 pub use ooxml_common::fill::GradStop;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -254,7 +255,9 @@ pub struct ChartElement {
     pub rotation: f64,
     pub flip_h: bool,
     pub flip_v: bool,
-    pub chart: ChartModel,
+    // Shared, so that copying an element does not compile a deep copy of the
+    // whole chart model into the WASM.
+    pub chart: std::sync::Arc<ChartModel>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1198,76 +1201,6 @@ pub fn is_zero_i64(n: &i64) -> bool {
 
 pub fn is_false(b: &bool) -> bool {
     !*b
-}
-
-/// Bullet / list-item marker for a paragraph
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum Bullet {
-    /// Explicitly no bullet (buNone)
-    None,
-    /// No bullet element present – inherit from layout/master
-    Inherit,
-    /// Character bullet (buChar)
-    #[serde(rename_all = "camelCase")]
-    Char {
-        #[serde(rename = "char")]
-        ch: String,
-        color: Option<String>,
-        /// Size as % of text size (100.0 = same size)
-        size_pct: Option<f64>,
-        /// `<a:buSzPts>` (ECMA-376 §21.1.2.4.10) — an ABSOLUTE marker size in
-        /// points (18.0 = 18pt), independent of the run size. Mutually exclusive
-        /// with `size_pct` (both are the one `EG_TextBulletSize` choice). Omitted
-        /// from the JSON when absent (serde skip), so existing bullets that carry
-        /// no `buSzPts` serialize byte-identically.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(default)]
-        size_pts: Option<f64>,
-        font_family: Option<String>,
-    },
-    /// Auto-numbered bullet (buAutoNum)
-    #[serde(rename_all = "camelCase")]
-    AutoNum {
-        num_type: String,
-        start_at: Option<u32>,
-        /// `<a:buClr>` (ECMA-376 §21.1.2.4.4) — the marker colour. `None` means
-        /// no explicit buClr, so the renderer falls back to the buClrTx default
-        /// (§21.1.2.4.5 — the first run's colour). Always serialized (like the
-        /// `Char` variant's `color`) so the TS side sees a stable `color` key.
-        color: Option<String>,
-        /// `<a:buSzPct>` as a percentage of the first run's text size.
-        size_pct: Option<f64>,
-        /// `<a:buSzPts>` as an absolute marker size in points.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(default)]
-        size_pts: Option<f64>,
-        /// Explicit `<a:buFont typeface>`; None means follow the first run.
-        font_family: Option<String>,
-    },
-    /// Picture bullet (buBlip) — ECMA-376 §21.1.2.4.2 `<a:buBlip><a:blip
-    /// r:embed="rIdN"/></a:buBlip>`. The `r:embed` is resolved to the blip's
-    /// embedded **zip path** (e.g. "ppt/media/image1.png") + mime at parse time,
-    /// exactly like `Fill::Image`; the renderer fetches the bytes lazily by path.
-    /// `size_pct` carries `<a:buSzPct>` (§21.1.2.4.9) as a fraction of 100 (e.g.
-    /// 80.0 = 80% of the text size); None means the spec default of 100%.
-    #[serde(rename_all = "camelCase")]
-    Blip {
-        /// Embedded zip path of the bullet image (e.g. "ppt/media/image1.png").
-        image_path: String,
-        /// MIME type of the blip at `image_path` (e.g. `image/png`).
-        mime_type: String,
-        /// `<a:buSzPct val>` as a percentage (100.0 = same size as text). None
-        /// when no explicit `<a:buSzPct>` is present (renderer uses 100%).
-        size_pct: Option<f64>,
-        /// `<a:buSzPts val>` (ECMA-376 §21.1.2.4.10) — an ABSOLUTE marker size in
-        /// points, independent of the text size. Mutually exclusive with
-        /// `size_pct`. Omitted from the JSON when absent (serde skip).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(default)]
-        size_pts: Option<f64>,
-    },
 }
 
 /// A tab stop defined in a paragraph's pPr > tabLst.

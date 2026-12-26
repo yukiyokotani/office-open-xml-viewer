@@ -561,7 +561,7 @@ describe('layoutDocument — exact source-boundary paragraph continuation', () =
     }))).toEqual([{ start: 0, end: 10 }, { start: 10, end: 15 }]);
   });
 
-  it('preserves the uniform ruby advance when the exact suffix enters a narrower column', () => {
+  it('raises the line of the guide only when the exact suffix enters a narrower column', () => {
     const filler = cjkParagraph('う'.repeat(140), 10);
     const text = 'あ'.repeat(10) + 'い'.repeat(20);
     const target = para('', {
@@ -582,6 +582,7 @@ describe('layoutDocument — exact source-boundary paragraph continuation', () =
 
     expect(fragments.length).toBeGreaterThan(1);
     expect(fragmentText(fragments)).toBe(text);
-    expect(new Set(advances)).toEqual(new Set([advances[0]]));
+    expect(advances[0]).toBeGreaterThan(advances[1]!);
+    expect(new Set(advances.slice(1)).size).toBe(1);
   });
 });

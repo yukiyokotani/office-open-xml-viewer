@@ -1660,3 +1660,30 @@ fn fills_and_lines_keep_their_opacity() {
     assert_eq!(shape.fill_color.as_deref(), Some("#FF000080"));
     assert_eq!(shape.stroke_color.as_deref(), Some("#0000FF40"));
 }
+
+#[test]
+fn a_mirror_reverses_the_turn_of_a_custom_shape() {
+    for (mirror, degrees) in [
+        ("", 30.0),
+        (r#"draw:mirror-horizontal="true""#, -30.0),
+        (r#"draw:mirror-vertical="true""#, -30.0),
+        (
+            r#"draw:mirror-horizontal="true" draw:mirror-vertical="true""#,
+            30.0,
+        ),
+    ] {
+        let shape = format!(
+            r#"<draw:custom-shape svg:width="2cm" svg:height="1cm" draw:transform="rotate(-0.5235988) translate(3cm 3cm)"><draw:enhanced-geometry svg:viewBox="0 0 100 100" {mirror} draw:enhanced-path="M 0 0 L 100 50 0 100 Z N"/></draw:custom-shape>"#
+        );
+        let body = content(
+            "",
+            &table(&format!(
+                "<table:table-row><table:table-cell>{shape}</table:table-cell></table:table-row>"
+            )),
+        );
+        let workbook = read_text(&body, Some(&styles(""))).unwrap();
+        let rot = workbook.sheets[0].worksheet.shape_groups[0].shapes[0].rot;
+        let difference = (rot - degrees).rem_euclid(360.0);
+        assert!(!(0.01..359.99).contains(&difference), "{mirror}: {rot}");
+    }
+}

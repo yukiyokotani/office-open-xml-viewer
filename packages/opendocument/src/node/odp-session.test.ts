@@ -72,7 +72,8 @@ describe('ODP through the PPTX Node session', () => {
         + '</draw:page>',
     }));
     const shape = model.slides[0]!.elements[0]!;
-    expect(shape.rotation).toBeCloseTo(90, 6);
+    // The mirror reverses the authored turn.
+    expect(shape.rotation).toBeCloseTo(-90, 6);
     expect(shape).toMatchObject({ width: cm(4), height: cm(2), flipH: true });
     // rotate about the origin then translate: the centre lands at (4cm, 8cm).
     expect(shape.x + shape.width / 2).toBeCloseTo(cm(4), -1);

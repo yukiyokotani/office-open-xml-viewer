@@ -50,6 +50,7 @@ export function paragraphWrapExclusions(
         ? {} : { anchorLineExemptTopPt: float.exemptLineTopPt }),
       ...(float.bandStartInclusive === true ? { bandStartInclusive: true as const } : {}),
       ...(float.leastBoundedGapPt === undefined ? {} : { leastBoundedGapPt: float.leastBoundedGapPt }),
+      ...(float.dropCap === true ? { dropCap: true as const } : {}),
     }];
   });
 }

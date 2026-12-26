@@ -195,8 +195,8 @@ export { bindVertAliasSession, type VertAliasSession } from './fonts/vert-alias-
 export { createVertAliasSession, vertAliasRouteApplies } from './fonts/vert-feature-aliases';
 export { farEastClassFromCharset, farEastClassFromCodePages, farEastFaceClass } from './fonts/far-east-class';
 export { measureWeightedAverageCharWidth, weightedAverageCharWidth } from './fonts/measured-face';
-export { fontDrawsText, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork, type OwningFamily } from './fonts/route-sentinels';
-export { canvasFontFaceBox, fontBoxAmbiguous, fontBoxCoverage } from './fonts/face-box';
+export { fontDrawsText, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork, type OwningFamily, type SentinelControls } from './fonts/route-sentinels';
+export { canvasFontFaceBox, faceDrawsAny, fontBoxAmbiguous, fontBoxCoverage } from './fonts/face-box';
 export { canvasFontRouteFaces, canvasFontRouteWithLanguage, canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
 // Size-proportional Canvas advances: a shorthand the host grid-fits at its own
 // size is measured and painted at a reference em under a linear scale.
@@ -365,7 +365,7 @@ export {
   type SvgImageSource,
   type SvgImageDecodeOptions,
 } from './image/svg-image-by-path';
-export { decodeSvgBlobOnMainThread } from './image/svg-raster';
+export { boundedSvgRasterSize, decodeSvgBlobOnMainThread, svgScalesWithTarget } from './image/svg-raster';
 export type { SvgBlobDecoder, SvgDecodeTarget } from './image/svg-raster';
 // Shared per-document decoded-raster owner: one weighted LRU, decode gate and
 // render-pass lease covers base blips, media posters, and derived effects across

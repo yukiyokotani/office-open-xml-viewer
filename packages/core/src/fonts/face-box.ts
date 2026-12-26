@@ -1,5 +1,5 @@
 import type { CanvasFontBoxProbeContext } from './canvas-font-box.js';
-import { withProbeTextState } from './route-sentinels.js';
+import { fontDrawsAny, withProbeTextState, type SentinelControls } from './route-sentinels.js';
 import { parseFamilyList } from '../internal/css-font-family.js';
 import { fontFamilyKey } from './substitutions.js';
 import { parseUnicodeRangePairs } from './unicode-range.js';
@@ -112,6 +112,40 @@ export function fontBoxCoverage(context: CanvasFontBoxProbeContext, font: string
     if (faces.length > 0) return faces.length === 1 || compositeCoverage(faces);
   }
   return true;
+}
+
+/** Answers of {@link faceDrawsAny} for installed faces, by font and text. An
+ * installed face does not change while the page lives, so they outlast the
+ * presentations that ask; only families the host has are kept. */
+const installedDraws = new Map<string, boolean>();
+
+/**
+ * Whether the face of the one family `family` that the Canvas font `font`
+ * names draws any of `characters`, which have ink. Registered FontFaces that
+ * declare ranges are judged by them: measuring would make the browser fetch
+ * the part that holds the character. Other faces are measured
+ * ({@link fontDrawsAny}; `controls` is the caller's). False when the realm
+ * cannot judge.
+ */
+export function faceDrawsAny(
+  context: CanvasFontBoxProbeContext, family: string, font: string, characters: string, controls: SentinelControls,
+): boolean {
+  const set = contextFontSet(context);
+  const faces = set && typeof set.forEach === 'function' ? fontFacesForTuple(set, family, font) : undefined;
+  if (faces?.length) {
+    const ranges = faces.map((face) => parseUnicodeRangePairs(face.unicodeRange));
+    const stated = ranges.filter((range) => range && !(range[0] === 0 && range[1] === 0x10ffff));
+    if (stated.some((range) => [...characters].some((character) => inPairs(range, character.codePointAt(0)!)))) return true;
+    if (stated.length === ranges.length) return false;
+  }
+  // Without a font set (a Node canvas) a family may be registered unseen.
+  const installed = faces?.length === 0;
+  const key = `${font}\0${characters}`;
+  const known = installed ? installedDraws.get(key) : undefined;
+  if (known !== undefined) return known;
+  const draws = fontDrawsAny(context, font, characters, controls);
+  if (installed && draws !== undefined) installedDraws.set(key, draws);
+  return draws ?? false;
 }
 
 /** Whether the Canvas font box of `font` cannot be attributed to the one face

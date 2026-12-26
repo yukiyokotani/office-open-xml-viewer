@@ -6565,7 +6565,8 @@ describe('bar chart authored layout and fills', () => {
     }), RECT, 1);
     const title = rec.texts.find(text => text.text === 'Readiness score');
     expect(title).toBeDefined();
-    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + (title?.width ?? 0) / 2, 4);
+    // 3 pt between the frame and the text.
+    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + 3 + (title?.width ?? 0) / 2, 4);
     expect(title?.x).toBeLessThan(RECT.w / 2);
   });
 
@@ -6581,7 +6582,8 @@ describe('bar chart authored layout and fills', () => {
 
     const title = rec.texts.find(text => text.text === 'Readiness score by pillar');
     expect(title).toBeDefined();
-    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + (title?.width ?? 0) / 2, 4);
+    // 3 pt between the frame and the text.
+    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + 3 + (title?.width ?? 0) / 2, 4);
   });
 
   it('uses a series pattern fill for bars and legend swatches', () => {
@@ -9773,6 +9775,38 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
     // it went through the §18.8.30 engine rather than toLocaleString().
     expect(rec.texts.some(t => t.text.includes('1234567'))).toBe(true);
     expect(rec.texts.every(t => !t.text.includes('1,234,567'))).toBe(true);
+  });
+
+  // Excel's PDFs of xlsx-018: the last two labels stand on the axis, the last one
+  // also left of the middle of its bar.
+  it('keeps outside waterfall labels within the plot', () => {
+    const values = [1, -0.5, -0.25, -0.125, -0.1, -0.00625];
+    const categories = ['a', 'b', 'c', 'd', 'e', 'a long last category'];
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'waterfall', categories,
+      catAxisHidden: true, valMin: 0, valMax: 1.5, dataLabelFontSizeHpt: 800,
+      series: [series({ values, seriesDataLabels: { showVal: true, showCatName: true, showSerName: false, showPercent: false, textBodyAuthored: true } })],
+    }), RECT, 1);
+    const labels = categories.map(category => rec.texts.find(({ text }) => text.startsWith(`${category} `))!);
+    expect(labels[5].y).toBeCloseTo(labels[4].y, 5);
+    expect(labels[4].y).toBeGreaterThan(labels[3].y);
+    // The bars stand evenly apart, and only the last label moves to the left.
+    const step = labels[1].x - labels[0].x;
+    expect(labels[4].x - labels[3].x).toBeCloseTo(step, 5);
+    expect(labels[5].x - labels[4].x).toBeLessThan(step - 1);
+  });
+
+  it('does not bring back the label of a waterfall bar that ends outside the plot', () => {
+    const top = (valMax: number): number => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'waterfall', categories: ['a'], valMin: 0, valMax, dataLabelFontSizeHpt: 800,
+        series: [series({ values: [100], seriesDataLabels: { showVal: true, showCatName: true, showSerName: false, showPercent: false } })],
+      }), RECT, 1);
+      return rec.texts.find(({ text }) => text === 'a 100')?.y ?? -Infinity;
+    };
+    expect(top(50)).toBeLessThan(top(100));
   });
 
   // Excel's PDFs: labels stand 0, 1.5, 3.6 and 10 pt from the bar with these insets.

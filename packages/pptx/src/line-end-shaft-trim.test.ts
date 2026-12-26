@@ -99,6 +99,13 @@ describe('PPTX line-end shaft trimming', () => {
     }))).toEqual([]);
   });
 
+  it('strokes nothing but the two lines of a compound connector', async () => {
+    // A third stroke, erasing the middle, took the slide background with it.
+    expect(await shaftEnds(shape({
+      geometry: 'line', height: 0, stroke: { color: '000000', width: LINE_EMU, cmpd: 'dbl' },
+    }))).toEqual([{ x: 400, y: 96 }, { x: 400, y: 104 }]);
+  });
+
   it('trims both lines of a compound straight connector', async () => {
     const ends = await shaftEnds(shape({
       geometry: 'straightConnector1', height: 0,

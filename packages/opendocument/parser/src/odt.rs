@@ -35,8 +35,8 @@ use crate::style::{
     Cascade, Family, Group, Scope, Style, StyleRef, StyleSheet, LOEXT_GRAPHIC, PARAGRAPH, TEXT,
 };
 use crate::xml::{
-    self, Stepped, NS_DRAW, NS_FO, NS_LOEXT, NS_OFFICE, NS_STYLE, NS_SVG, NS_TABLE, NS_TEXT,
-    NS_XLINK,
+    self, Stepped, NS_DRAW, NS_DRAWOOO, NS_FO, NS_LOEXT, NS_OFFICE, NS_STYLE, NS_SVG, NS_TABLE,
+    NS_TEXT, NS_XLINK,
 };
 use docx_model::owned_cursor::OwnedDocumentResource;
 use docx_model::{
@@ -280,6 +280,7 @@ fn read_documents<'a>(
         intrinsic: HashMap::new(),
         page_objects: BTreeMap::new(),
         group_anchor: None,
+        backdrop: None,
         group_depth: 0,
         page_object_nodes: HashSet::new(),
         rejected_images: HashSet::new(),
@@ -482,8 +483,11 @@ struct Reader<'a> {
     level_cache: HashMap<(Scope, String, u32), list::Level<'a>>,
     /// Each master page's own region stories, built once.
     region_cache: HashMap<String, Rc<page::MasterStories>>,
-    /// The anchor type of the enclosing drawing group (its members take it).
-    group_anchor: Option<&'static str>,
+    /// The anchor of the enclosing drawing group (its members take it).
+    group_anchor: Option<Rc<draw::GroupAnchor<'a>>>,
+    /// The colour behind the text of the enclosing shape or frame
+    /// (`backdrop_of`), where its paragraphs have none of their own.
+    backdrop: Option<String>,
     /// Drawing groups enclosing the current drawing: their members are not
     /// anchored objects of their own (never page objects).
     group_depth: usize,
@@ -903,16 +907,23 @@ impl<'a> Reader<'a> {
             }
             collected.paragraph.runs.splice(0..0, hosted);
         }
-        if let Some(shading) = collected.paragraph.shading.clone() {
+        let shading = collected.paragraph.shading.as_ref();
+        if let Some(ground) = shading.or(self.backdrop.as_ref()) {
             // §20.395 automatic colour (also an unset colour) over the
-            // paragraph background, resolved as LibreOffice paints it.
-            let resolved = text::libreoffice_automatic_color(&shading);
-            for run in &mut collected.paragraph.runs {
-                if let DocRun::Text(text) = run {
-                    if text.color.is_none() && text.background.is_none() {
+            // paragraph background, else over the fill of the shape or
+            // frame, resolved as LibreOffice paints it.
+            let resolved = text::libreoffice_automatic_color(ground);
+            let cap = drop_cap.iter_mut().flat_map(|cap| &mut cap.runs);
+            for run in collected.paragraph.runs.iter_mut().chain(cap) {
+                match run {
+                    DocRun::Text(text) if text.color.is_none() && text.background.is_none() => {
                         text.color = Some(resolved.to_string());
                         text.color_auto = false;
                     }
+                    DocRun::Field(field) if field.color.is_none() && field.background.is_none() => {
+                        field.color = Some(resolved.to_string());
+                    }
+                    _ => {}
                 }
             }
         }

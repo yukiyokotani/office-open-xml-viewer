@@ -6,6 +6,7 @@ import {
   markWithoutNestedPageOrigins,
   needsNestedPageOrigins,
   rowNeedsPageOrigins,
+  shareRotatedCellReacquisition,
   type RetainedTableAcquisition,
 } from './table-acquisition.js';
 import {
@@ -1749,6 +1750,24 @@ function resolveFinalFrameChild<R extends Readonly<{ placement: ResolvedFloating
   }
 }
 
+/** WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY: the height of one part of a row
+ * that is cut over pages. The atLeast minimum holds for each part. A row that
+ * refers to a footnote is unmeasured and keeps parts as high as their
+ * content, as does a part in a band the minimum does not fit. Where the
+ * minimum counts once for the whole row (minimumOfWholeRow), its first part
+ * takes it. */
+function rowPartHeight(
+  source: RetainedTableAcquisition,
+  row: TableRowLayoutInput,
+  rowFragmentIndex: number,
+  bandPt: number,
+): Pick<TableRowLayoutInput, 'heightPt' | 'heightRule'> {
+  return row.heightRule === 'atLeast' && (row.heightPt ?? 0) <= bandPt + EPSILON_PT
+    && (rowFragmentIndex === 0 || row.minimumOfWholeRow !== true) && !rowRefersToFootnote(source, row)
+    ? { heightPt: row.heightPt, heightRule: 'atLeast' }
+    : { heightPt: null, heightRule: 'auto' };
+}
+
 function remainingRowAtCursor(
   source: RetainedTableAcquisition,
   row: TableRowLayoutInput,
@@ -1761,8 +1780,7 @@ function remainingRowAtCursor(
   const rowContext = cellUnitRowContext(source, row, context);
   return {
     ...row,
-    heightPt: null,
-    heightRule: 'auto',
+    ...rowPartHeight(source, row, cursor.rowFragmentIndex, context.freshPageHeightPt),
     cells: row.cells.map((cell, cellIndex) => {
       const cellCursor = cursor.cells[cellIndex] ?? emptyCellCursor();
       return {
@@ -2683,7 +2701,7 @@ function partialRow(
   const separated = row.cellSpacingPt > 0 ? row.spacingGeometry : undefined;
   const spacingInsetsPt = Math.max(0, row.cellSpacingPt) * (separated ? 4 : 2)
     + 2 * (separated?.borderPt ?? 0);
-  // A continued row has an auto-height track. The standalone path reserves
+  // The insets are measured on an auto-height track. The standalone path reserves
   // the page-local collapsed top/bottom rules that layoutTable will add.
   const fragmentRow: TableRowLayoutInput = {
     ...row,
@@ -2936,19 +2954,21 @@ function partialRow(
   }
   // Reaching this branch means content genuinely continues from or onto another
   // fragment: a fully retained first fragment returned as a whole row above.
-  // Authored exact/atLeast height constrains that logical row once, not every
-  // continuation, so fragment-local tracks must derive from retained content.
+  // A fragment clipped at the band end keeps the height of its content.
+  const partHeight = rowPartHeight(source, row, cursor.rowFragmentIndex, clipsRecoveredUnits || boxExceedsBand ? 0 : contentBandPt + verticalInsetsPt);
+  // What the minimum adds to a part after the first stands below its content.
+  const partFromTop = partHeight.heightRule === 'atLeast' && cursor.rowFragmentIndex > 0;
   const fragmentInput: TableRowLayoutInput = {
     ...fragmentRow,
     id: `${row.id}:fragment:${cursor.rowFragmentIndex}`,
-    heightPt: null,
-    heightRule: 'auto',
+    ...partHeight,
     // `word-layout-in-cell-reference-box` states an overlay from the content
     // top and authored height of a whole cell, which no fragment of a split
     // row has: there the overlay keeps the frames it had before the rule.
-    cells: selectedCells.map((cell, index) => recovered(
-      cellInSplitRow(cell.input, `${cell.input.id}:fragment:${cursor.rowFragmentIndex}:${index}`),
-    )),
+    cells: selectedCells.map((cell, index) => {
+      const part = recovered(cellInSplitRow(cell.input, `${cell.input.id}:fragment:${cursor.rowFragmentIndex}:${index}`));
+      return partFromTop ? { ...part, vAlign: 'top' as const } : part;
+    }),
   };
   return {
     selected: {
@@ -4144,6 +4164,7 @@ function carriedMergeSource(
   const rows = [...acquired.input.rows];
   rows[rowIndex] = carried;
   const input: TableLayoutInput = { ...acquired.input, rows };
+  shareRotatedCellReacquisition(acquired.input, input);
   const source: RetainedTableAcquisition = { ...acquired, input };
   // Only the rows of the merges have other tracks than before
   // (completedPartialRowWindowEnd), and the row after them ends their window.
@@ -4273,9 +4294,9 @@ function mergedCellPageCut(
       blocks: blocksFrom(cell, selections[index]!.next, context),
     });
   });
-  const page: RetainedTableAcquisition = {
-    ...source, input: { ...source.input, rows: pageRows }, layout: { ...source.layout, rows: layoutRows },
-  };
+  const input: TableLayoutInput = { ...source.input, rows: pageRows };
+  shareRotatedCellReacquisition(source.input, input);
+  const page: RetainedTableAcquisition = { ...source, input, layout: { ...source.layout, rows: layoutRows } };
   floatingTableIndexes.set(page, floatingTableIndexOf(source));
   return {
     source: page,
@@ -4881,7 +4902,9 @@ function takeTableFragmentPass(
       const transactionInputs = selectedOccurrenceKeys(source, partial.selected);
       const ownershipState = JSON.stringify([...transactionInputs].sort());
       if (visitedOwnershipStates.has(ownershipState)) {
-        if (withoutPushed === null) throw new Error('Floating table selected ownership did not converge');
+        if (withoutPushed === null) {
+          throw new LayoutInvariantError('NON_CONVERGENCE', 'Floating table selected ownership did not converge');
+        }
         // Without the child the anchor fits again, and so on: the row is cut
         // above the anchor, which takes the child to the next page with it.
         const { prepared } = withoutPushed;
@@ -4931,7 +4954,7 @@ function takeTableFragmentPass(
       selectedPrepared = null;
     }
     if (partial.selected && selectedPrepared === null) {
-      throw new Error('Floating table selected ownership did not converge');
+      throw new LayoutInvariantError('NON_CONVERGENCE', 'Floating table selected ownership did not converge');
     }
     if (partial.selected) {
       const ownedResolved = selectedPrepared?.resolved ?? [];

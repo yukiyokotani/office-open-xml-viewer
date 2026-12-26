@@ -16,7 +16,9 @@ function recordAll(paths: PathInfo[]) {
         return () => ({ addColorStop() {} });
       }
       if (prop === 'fill' || prop === 'stroke' || prop === 'beginPath') {
-        return () => ops.push(`${prop}:${String(prop === 'stroke' ? target.strokeStyle : target.fillStyle)}`);
+        return (rule?: string) => ops.push(
+          `${prop}:${String(prop === 'stroke' ? target.strokeStyle : target.fillStyle)}${rule === 'evenodd' ? ':evenodd' : ''}`,
+        );
       }
       if (typeof prop === 'string') return () => undefined;
     },
@@ -74,5 +76,15 @@ describe('XLSX custom geometry per-path paint', () => {
     const all = recordAll([square({ fill: 'darken', stroke: false })]);
     const at = all.indexOf('fill:rgba(255,0,0,1)');
     expect(all[at + 1]).toBe('fill:rgba(0,0,0,0.4)');
+  });
+
+  it('fills the sub-paths of an OpenDocument path alternately', () => {
+    const path = { ...square({ fill: 'darken', stroke: false }), __evenOdd: true };
+    const all = recordAll([path, square()]);
+    const at = all.indexOf('fill:rgba(255,0,0,1):evenodd');
+    expect(at).toBeGreaterThan(-1);
+    expect(all[at + 1]).toBe('fill:rgba(0,0,0,0.4):evenodd');
+    // DrawingML's are filled where any of them is.
+    expect(all.slice(at + 2)).toContain('fill:rgba(255,0,0,1)');
   });
 });

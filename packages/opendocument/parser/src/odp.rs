@@ -32,6 +32,7 @@ use pptx_model::{
 };
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub const MEDIA_TYPES: [&str; 2] = [
     "application/vnd.oasis.opendocument.presentation",
@@ -197,7 +198,7 @@ fn read_documents<'a>(
     let mut marker_paths = HashMap::new();
     // Masters whose theme was already searched (one scan each).
     let mut themes_searched: Vec<roxmltree::NodeId> = Vec::new();
-    let mut charts: HashMap<String, Option<pptx_model::ChartModel>> = HashMap::new();
+    let mut charts: HashMap<String, Option<Arc<pptx_model::ChartModel>>> = HashMap::new();
     let mut slides = Vec::with_capacity(pages.len());
     #[cfg(test)]
     let mut models = Vec::new();
@@ -302,7 +303,7 @@ struct SlideReader<'a, 'r, 'p> {
     master_frames: &'r mut HashMap<roxmltree::NodeId, HashMap<&'a str, Nd<'a>>>,
     /// Chart objects read so far by package path (`None`: not a chart),
     /// so a chart a master shows on every slide is read once.
-    charts: &'r mut HashMap<String, Option<pptx_model::ChartModel>>,
+    charts: &'r mut HashMap<String, Option<Arc<pptx_model::ChartModel>>>,
     /// Model bytes left for this slide (see [`MAX_SLIDE_MODEL_BYTES`]).
     slide_model: usize,
     /// Parsed marker paths by their definition's `svg:d` (address, length).
@@ -998,6 +999,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
         let mut placed = placed.unwrap_or_else(|| Self::placement(node, w, h));
         placed.x += ctx.offset.0;
         placed.y += ctx.offset.1;
+        placed.rot = crate::odf_props::turned_angle(placed.rot, flip_h, flip_v);
         flip_v ^= placed.flip_v;
         // Line ends: markers drawn as filled shapes; the line is shortened
         // under them (LibreOffice's arrow docking).
@@ -1396,7 +1398,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                     // replacement; a resource limit or package failure
                     // rejects the deck.
                     let read = match read {
-                        Ok(read) => read,
+                        Ok(read) => read.map(Arc::new),
                         Err(error) if crate::error::is_invalid(&error) => None,
                         Err(error) => return Err(error),
                     };
@@ -2640,6 +2642,44 @@ mod tests {
     }
 
     #[test]
+    fn a_mirror_reverses_the_turn_of_a_custom_shape() {
+        for (mirror, degrees) in [
+            ("", 30.0),
+            (r#"draw:mirror-horizontal="true""#, -30.0),
+            (r#"draw:mirror-vertical="true""#, -30.0),
+            (
+                r#"draw:mirror-horizontal="true" draw:mirror-vertical="true""#,
+                30.0,
+            ),
+        ] {
+            let body = format!(
+                r#"<draw:custom-shape svg:width="2cm" svg:height="1cm" draw:transform="rotate(-0.5235988) translate(3cm 3cm)"><draw:enhanced-geometry svg:viewBox="0 0 100 100" {mirror} draw:enhanced-path="M 0 0 L 100 50 0 100 Z N"/></draw:custom-shape>"#
+            );
+            let deck = deck("", "", "", &page(&body)).unwrap();
+            let slide = model(&deck, 0);
+            let rotation = shapes(&slide)[0].rotation;
+            let difference = (rotation - degrees).rem_euclid(360.0);
+            assert!(
+                !(0.01..359.99).contains(&difference),
+                "{mirror}: {rotation}"
+            );
+        }
+        // An extruded shape turns with the camera of its scene.
+        let revolution = |angle: &str, mirror: &str| {
+            let body = format!(
+                r#"<draw:custom-shape svg:width="2cm" svg:height="1cm" draw:transform="rotate({angle}) translate(3cm 3cm)"><draw:enhanced-geometry svg:viewBox="0 0 100 100" {mirror} draw:extrusion="true" draw:enhanced-path="M 0 0 L 100 50 0 100 Z N"/></draw:custom-shape>"#
+            );
+            let deck = deck("", "", "", &page(&body)).unwrap();
+            let slide = model(&deck, 0);
+            let scene = shapes(&slide)[0].scene3d.as_ref().unwrap();
+            scene.camera.rot.as_ref().unwrap().rev
+        };
+        let mirrored = revolution("-0.5235988", r#"draw:mirror-horizontal="true""#);
+        assert!((mirrored - revolution("0.5235988", "")).abs() < 0.01);
+        assert!((mirrored - revolution("-0.5235988", "")).abs() > 1.0);
+    }
+
+    #[test]
     fn the_text_limit_covers_every_paragraph_of_an_object() {
         // Each paragraph alone is far below the limit; together they exceed it.
         let spaces = r#"<text:s text:c="1024"/>"#.repeat(2_000);
@@ -2704,6 +2744,22 @@ mod tests {
         assert!(crate::budget::work() > 0);
         assert!(crate::budget::allocated_bytes() > before);
         assert!(scope.finish().is_ok());
+    }
+
+    #[test]
+    fn a_hatch_picture_states_its_area_in_css_pixels() {
+        let styles = r##"<draw:hatch draw:name="h1" draw:style="single" draw:color="#000000" draw:distance="0.1cm" draw:rotation="0"/><style:style style:name="gr1" style:family="graphic"><style:graphic-properties draw:fill="hatch" draw:fill-hatch-name="h1"/></style:style>"##;
+        let body = r#"<draw:rect draw:style-name="gr1" svg:width="2in" svg:height="1in"/>"#;
+        let deck = deck(styles, "", "", &page(body)).unwrap();
+        let svg = deck.converted.values().next().unwrap();
+        let svg = std::str::from_utf8(svg).unwrap();
+        assert!(
+            svg.contains(r#"viewBox="0 0 1828800 914400" width="192.000" height="96.000""#),
+            "{}",
+            &svg[..200.min(svg.len())]
+        );
+        // Under half a CSS pixel, one pixel of a 2x screen.
+        assert!(svg.contains(r#"stroke-width="4700""#));
     }
 
     #[test]

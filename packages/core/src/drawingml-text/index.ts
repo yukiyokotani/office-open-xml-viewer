@@ -12,6 +12,7 @@ export {
 } from './metrics.js';
 export type { DrawingMlInsets, DrawingMlTextRect, DrawingMlLineSpacing, DrawingMlLineBox } from './metrics.js';
 export { drawingMlEquationX, drawingMlFirstLine, drawingMlHangingSpace, drawingMlLineX, drawingMlLineShouldJustify } from './align.js';
+export { drawingMlListLabel, formatAutoNum } from './list-marker.js';
 export { justifyLine } from './justify.js';
 export type { Justified, JustifyMode, JustifySeg } from './justify.js';
 export { paintDrawingMlLine } from './paint.js';

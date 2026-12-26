@@ -125,18 +125,80 @@ impl<'a, 'h> Resolver<'a, 'h> {
         table_sequence: &mut usize,
     ) -> Result<HeaderFooter, String> {
         let source = self.source.expect("entry belongs to a header source");
-        let text = source.entry_text(entry);
+        let body = self.project_story(
+            source.entry_text(entry),
+            entry.cp,
+            formatting,
+            pictures,
+            drawings,
+            budget,
+            table_sequence,
+        )?;
+        Ok(HeaderFooter { body })
+    }
+
+    /// The paragraphs of the footnote continuation notice (MS-DOC 2.3.3), or
+    /// `None` when the document states no text there.
+    pub(super) fn footnote_continuation_notice(
+        &self,
+        formatting: &mut formatting::Formatting<'a>,
+        pictures: &mut pictures::Store<'a>,
+        drawings: &mut floating::Store<'a>,
+        budget: &mut ModelBudget,
+        table_sequence: &mut usize,
+    ) -> Result<Option<Vec<docx_model::DocParagraph>>, String> {
+        let Some(notice) = self.source.map(|source| source.separator(2)) else {
+            return Ok(None);
+        };
+        if notice.content.trim_end_matches('\r').is_empty() {
+            return Ok(None);
+        }
+        let body = self.project_story(
+            notice.content,
+            notice.content_cp.start,
+            formatting,
+            pictures,
+            drawings,
+            budget,
+            table_sequence,
+        )?;
+        let paragraphs: Option<Vec<_>> = body
+            .into_iter()
+            .map(|element| match element {
+                BodyElement::Paragraph(paragraph) => Some(*paragraph),
+                _ => None,
+            })
+            .collect();
+        if paragraphs.is_none() {
+            // As in the DOCX parser, only paragraphs are a notice.
+            crate::rejection::skipped("Word footnote continuation notice with a table");
+        }
+        Ok(paragraphs)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn project_story(
+        &self,
+        text: &str,
+        cp: usize,
+        formatting: &mut formatting::Formatting<'a>,
+        pictures: &mut pictures::Store<'a>,
+        drawings: &mut floating::Store<'a>,
+        budget: &mut ModelBudget,
+        table_sequence: &mut usize,
+    ) -> Result<Vec<BodyElement>, String> {
+        let source = self.source.expect("story belongs to a header source");
         // Inherited entries are intentionally re-projected so no infallible
         // deep clone can allocate before admission. Charge their source bytes as
         // cumulative scratch work before each tokenization as well: a long
         // hidden-only header otherwise has tiny retained output but can multiply
         // scanning and temporary allocation by the section count.
         budget.charge(text.len())?;
-        let mut paragraphs = tokenize_with_fields(text, &mut Fields::default(), entry.cp, true);
+        let mut paragraphs = tokenize_with_fields(text, &mut Fields::default(), cp, true);
         self.fields
             .as_ref()
             .expect("header fields accompany their source")
-            .apply(entry.cp, &mut paragraphs)?;
+            .apply(cp, &mut paragraphs)?;
         let mut body = Vec::new();
         let mut numbering = numbering::direct::Store::default();
         numbering.begin_story()?;
@@ -168,7 +230,7 @@ impl<'a, 'h> Resolver<'a, 'h> {
         if crate::doc::character::Properties::unrenderable_east_asian_vertical(&body, false) {
             formatting.unsupported_character_properties = true;
         }
-        Ok(HeaderFooter { body })
+        Ok(body)
     }
 }
 
