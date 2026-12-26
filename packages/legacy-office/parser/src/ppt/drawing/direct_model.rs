@@ -708,7 +708,7 @@ impl Context<'_> {
                 } else if paint.frame_filled() && paint.fill_type.unwrap_or(0) != 0 {
                     self.picture_frame_fill(&paint, &gradient, &transform)?
                 } else {
-                    match paint.picture_backing()? {
+                    match paint.picture_backing() {
                         Some((color, alpha)) => {
                             Some(paint::model_solid(color, alpha, scheme).ok_or_else(|| {
                                 unsupported("unresolved PowerPoint picture frame fill color")
@@ -3387,8 +3387,8 @@ mod tests {
                 )),
             }
         }
-        // Picture-frame backing fill: only an explicit fFilled with a solid
-        // fillColor is painted; frames that leave fFilled alone stay unfilled.
+        // Picture-frame backing fill: only an explicit fFilled is
+        // painted; frames that leave fFilled alone stay unfilled.
         let backing = |values: &[(u16, u32)]| {
             project(
                 75,
@@ -3413,9 +3413,11 @@ mod tests {
         ] {
             assert!(picture_fill(backing(&values).unwrap()).is_none());
         }
-        assert!(backing(&[(0x1bf, 0x0010_0010)])
-            .unwrap_err()
-            .contains("without a color"));
+        // PowerPoint leaves out the default colour, white.
+        assert!(matches!(
+            picture_fill(backing(&[(0x1bf, 0x0010_0010)]).unwrap()),
+            Some(Fill::Solid { ref color }) if color == "FFFFFF"
+        ));
         // A frame with another fill kind projects it as a shape would.
         take_best_effort();
         assert!(matches!(
