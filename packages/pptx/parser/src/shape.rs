@@ -933,10 +933,9 @@ pub(crate) fn parse_shape(
         return None; // non-placeholder with no xfrm — skip
     };
 
-    // cx=0 AND cy=0 → skip (zero-area invisible shape).
-    // cx=0 alone (vertical line/annotation) is permitted when cy > 0.
-    // cy=0 means "auto-height": keep 0 when anchor="b" (renderer grows shape upward from off_y),
-    // otherwise use a generous fallback so text has room to render.
+    // cx=0 AND cy=0 → skip (zero-area invisible shape). With one of them 0 the
+    // shape keeps its stated extent, as in PowerPoint: a rectangle is a rule
+    // and its text is anchored to it (`renderTextBody`).
     if t.cx == 0 && t.cy == 0 {
         return None;
     }
@@ -945,12 +944,6 @@ pub(crate) fn parse_shape(
     } else {
         None
     };
-    let is_bottom_anchor = inherited_anchor.as_deref() == Some("b")
-        || child(sp_node, "txBody")
-            .and_then(|tb| child(tb, "bodyPr"))
-            .and_then(|bp| attr(&bp, "anchor"))
-            .map(|a| a == "b")
-            .unwrap_or(false);
     // Presentation slides inherit layout information unless they provide a
     // local override (ECMA-376 Part 1, Annex L.3.2.3). Geometry is part of the
     // shape properties: a placeholder with only a local xfrm can still inherit
@@ -985,44 +978,6 @@ pub(crate) fn parse_shape(
         .and_then(|rect| rect.resolve(t.cx as f64, t.cy as f64));
     let [adj, adj2, adj3, adj4, adj5, adj6, adj7, adj8] = shape_geometry.adjustments;
 
-    // cy=0 means "auto-height" for body-text shapes, but connector-type
-    // geometries (line, *Connector*) legitimately use cy=0 to represent
-    // a perfectly horizontal segment — don't inflate their height.
-    // A shape without text has nothing to grow for either: PowerPoint draws
-    // a zero-height rectangle as a horizontal rule (its top and bottom edges
-    // coincide), so inflating it would paint a tall outlined box instead.
-    let has_text = child(sp_node, "txBody").is_some_and(|text_body| {
-        text_body.descendants().any(|node| {
-            node.is_element()
-                && match node.tag_name().name() {
-                    "t" => node.text().is_some_and(|text| !text.is_empty()),
-                    "fld" => true,
-                    _ => false,
-                }
-        })
-    });
-    let is_connector_geom = matches!(
-        geometry.as_str(),
-        "line"
-            | "straightConnector1"
-            | "bentConnector2"
-            | "bentConnector3"
-            | "bentConnector4"
-            | "bentConnector5"
-            | "curvedConnector2"
-            | "curvedConnector3"
-            | "curvedConnector4"
-            | "curvedConnector5"
-    );
-    let cy = if t.cy == 0 && has_text && !is_connector_geom {
-        if is_bottom_anchor {
-            0_i64
-        } else {
-            2_000_000_i64
-        }
-    } else {
-        t.cy
-    };
     // --- Shape style (p:style) provides fill/stroke/text-color fallbacks ---
     let style_node = child(sp_node, "style");
 
@@ -1338,7 +1293,7 @@ pub(crate) fn parse_shape(
         x: t.x,
         y: t.y,
         width: t.cx,
-        height: cy,
+        height: t.cy,
         rotation: t.rot,
         flip_h: t.flip_h,
         flip_v: t.flip_v,
@@ -4488,21 +4443,20 @@ mod style_ref_tests {
     }
 
     #[test]
-    fn zero_height_rect_without_text_stays_a_rule() {
+    fn zero_height_rect_stays_a_rule() {
         assert_eq!(zero_height_rect_height(""), 0);
         assert_eq!(
             zero_height_rect_height(
                 r#"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr/></a:p></p:txBody>"#
             ),
-            0,
-            "an empty paragraph has nothing to grow for"
+            0
         );
         assert_eq!(
             zero_height_rect_height(
                 r#"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Caption</a:t></a:r></a:p></p:txBody>"#
             ),
-            2_000_000,
-            "text keeps the auto-height fallback"
+            0,
+            "text does not give the rectangle a height"
         );
     }
 
