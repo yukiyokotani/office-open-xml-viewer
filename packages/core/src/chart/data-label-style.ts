@@ -111,19 +111,21 @@ export function dataLabelInsets(
   };
 }
 
-/** The style of a waterfall label with its insets resolved. In Excel's PDFs the
- * inset alone separates a label from its bar: the authored one (0, 1.5, 3.6 and
- * 10 pt), none where the text body leaves it out, and the default of
- * `a:bodyPr` where neither the labels nor the chart have a text body. */
-export function waterfallLabelStyle(style: DataLabelTextStyle): DataLabelTextStyle {
-  const horizontal = style.textBodyAuthored === true ? 0 : DEFAULT_TEXT_INSET_LR_EMU;
-  const vertical = style.textBodyAuthored === true ? 0 : DEFAULT_TEXT_INSET_TB_EMU;
+/** The style of a waterfall label with the insets resolved that separate it from
+ * its bar. Excel leaves an outside label the authored inset alone, none where the
+ * text body of the label or the chart leaves it out, and the default of
+ * `a:bodyPr` where neither has a text body. Not measured, so as for other labels:
+ * inside labels, the horizontal insets, and insets of the chart style part,
+ * which stand before that default. */
+export function waterfallLabelStyle(
+  style: DataLabelTextStyle, position: string,
+): DataLabelTextStyle {
+  if (position === 'ctr' || position === 'inEnd' || position === 'inBase') return style;
+  const inset = style.textBodyAuthored === true ? 0 : DEFAULT_TEXT_INSET_TB_EMU;
   return {
     ...style,
-    textLInsEmu: style.textLInsEmu ?? horizontal,
-    textTInsEmu: style.textTInsEmu ?? vertical,
-    textRInsEmu: style.textRInsEmu ?? horizontal,
-    textBInsEmu: style.textBInsEmu ?? vertical,
+    textTInsEmu: style.textTInsEmu ?? inset,
+    textBInsEmu: style.textBInsEmu ?? inset,
   };
 }
 

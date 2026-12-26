@@ -749,6 +749,7 @@ function renderWaterfallChart(
       !bar.hasValue,
     );
     if (label) {
+      const position = label.position ?? 'outEnd';
       const perPointColor = series?.dataLabelColors?.[i] ?? label.fontColor ?? null;
       const labelColor = perPointColor
         ? `#${perPointColor}`
@@ -770,7 +771,7 @@ function renderWaterfallChart(
           rect: { x: bx, y: yTop, w: barW, h: bh },
           orientation: 'vertical',
           negative: rawVal < 0,
-          position: label.position ?? 'outEnd',
+          position,
           gapPx: 0,
         },
         { x: px0, y: py0, w: pw, h: ph },
@@ -782,7 +783,7 @@ function renderWaterfallChart(
           chart, label.richRuns, ptToPx, dataLabelFont, dataLabelBold, label.textStyle,
         ),
         undefined,
-        waterfallLabelStyle(label.textStyle),
+        waterfallLabelStyle(label.textStyle, position),
         ptToPx,
         label.labelBox,
         shapeRotationDeg,
