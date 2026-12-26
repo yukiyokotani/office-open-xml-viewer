@@ -34,6 +34,18 @@ pub fn prefix(namespace: Option<&str>) -> &'static str {
     }
 }
 
+/// The angle a custom shape is turned by, from the one of its `draw:transform`.
+/// LibreOffice mirrors the turned shape (`draw:mirror-horizontal` and
+/// `draw:mirror-vertical`), which reverses its angle once per mirrored axis.
+/// The drawing models turn the mirrored shape.
+pub fn turned_angle(angle: f64, flip_h: bool, flip_v: bool) -> f64 {
+    if flip_h != flip_v {
+        0.0 - angle
+    } else {
+        angle
+    }
+}
+
 pub const NS_CHART: &str = "urn:oasis:names:tc:opendocument:xmlns:chart:1.0";
 /// OpenFormula (ODF 1.3 Part 4), the default namespace of `style:map`
 /// conditions (§19.472).

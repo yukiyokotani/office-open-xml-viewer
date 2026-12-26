@@ -1425,14 +1425,13 @@ fn build_paths(
                 let (t0, t1) = (v[4], v[5]);
                 let full = ((t0 as i64).rem_euclid(360)) == ((t1 as i64).rem_euclid(360))
                     && (t0.fract() == t1.fract());
-                // Angles are counter-clockwise on the page; the parametric
-                // y-down angle is their negation.
-                let start_t = -t0.to_radians();
-                let mut sweep = -(t1 - t0).to_radians();
+                // Clockwise on the page, as LibreOffice draws them.
+                let start_t = t0.to_radians();
+                let mut sweep = (t1 - t0).to_radians();
                 if full {
-                    sweep = -std::f64::consts::TAU;
-                } else if sweep > 0.0 {
-                    sweep -= std::f64::consts::TAU;
+                    sweep = std::f64::consts::TAU;
+                } else if sweep < 0.0 {
+                    sweep += std::f64::consts::TAU;
                 }
                 let first = (cx + rx * start_t.cos(), cy + ry * start_t.sin());
                 if cmd == 'U' || pen.is_none() {
@@ -1981,5 +1980,23 @@ mod tests {
         assert_eq!(segs, vec![Seg::Move(2.0, 0.0), Seg::Line(7.0, 0.0)]);
         let (p, d) = start_tangent(&[Seg::Move(0.0, 0.0), Seg::Line(0.0, 5.0)]).unwrap();
         assert_eq!((p, d), ((0.0, 0.0), (0.0, -1.0)));
+    }
+
+    #[test]
+    fn ellipse_segments_run_clockwise() {
+        for path in ["U 50 50 50 50 0 180 N", "M 50 50 T 50 50 50 50 0 180 N"] {
+            let xml = format!(
+                r#"<draw:enhanced-geometry {NS} svg:viewBox="0 0 100 100" draw:enhanced-path="{path}"/>"#
+            );
+            let d = doc(&xml);
+            let g = enhanced_geometry(d.root_element(), &frame()).unwrap();
+            // From 3 o'clock to 9 o'clock below the centre.
+            let below = |y: f64| y > 180_000.0 - 1.0;
+            assert!(g.paths[0].segs.iter().all(|seg| match seg {
+                Seg::Move(_, y) | Seg::Line(_, y) => below(*y),
+                Seg::Cubic(.., y) => below(*y),
+                _ => true,
+            }));
+        }
     }
 }
