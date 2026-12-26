@@ -928,11 +928,12 @@ pub fn svg_arc(
 
 /// A `draw:stroke-dash` (§16.41): dot runs and distance relative to the
 /// line width, matched to the DrawingML preset with the same pattern
-/// (ECMA-376 §20.1.10.48).
-pub fn dash_preset(node: roxmltree::Node<'_, '_>) -> &'static str {
+/// (ECMA-376 §20.1.10.48). `line_width_pt` turns absolute lengths into
+/// relative ones.
+pub fn dash_preset(node: roxmltree::Node<'_, '_>, line_width_pt: f64) -> &'static str {
     let length = |key: &str| -> f64 {
         node.attribute((xml::NS_DRAW, key))
-            .and_then(|v| percent(v).or_else(|| length_pt(v).map(|pt| pt / 0.75)))
+            .and_then(|v| percent(v).or_else(|| length_pt(v).map(|pt| pt / line_width_pt)))
             .unwrap_or(1.0)
     };
     let count = |key: &str| -> u32 {
@@ -1158,8 +1159,22 @@ mod tests {
                 xml::NS_DRAW
             );
             let document = roxmltree::Document::parse(&xml).unwrap();
-            assert_eq!(dash_preset(document.root_element()), preset, "{xml}");
+            assert_eq!(dash_preset(document.root_element(), 1.0), preset, "{xml}");
         }
+    }
+
+    #[test]
+    fn absolute_dash_lengths_are_relative_to_the_line() {
+        let xml = format!(
+            r#"<draw:stroke-dash xmlns:draw="{}" draw:dots1="1" draw:dots1-length="3pt" draw:distance="3pt"/>"#,
+            xml::NS_DRAW
+        );
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        let preset = |width| dash_preset(document.root_element(), width);
+        assert_eq!(
+            [preset(0.5), preset(1.0), preset(3.0)],
+            ["lgDash", "dash", "sysDot"]
+        );
     }
 
     #[test]

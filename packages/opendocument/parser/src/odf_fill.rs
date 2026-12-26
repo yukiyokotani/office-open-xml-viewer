@@ -289,7 +289,7 @@ impl FillDefs {
                 );
             } else if xml::is(node, NS_DRAW, "stroke-dash") {
                 self.dashes
-                    .insert(name.to_string(), crate::odf_props::dash_preset(node));
+                    .insert(name.to_string(), crate::odf_props::dash_preset(node, 0.75));
             } else if xml::is(node, NS_DRAW, "marker") {
                 if let Some(d) = node.attribute((NS_SVG, "d")) {
                     let view_box = node

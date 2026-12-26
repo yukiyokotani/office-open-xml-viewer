@@ -1503,7 +1503,12 @@ impl<'a> Reader<'a> {
                 Some(name) => self.definition("stroke-dash", name)?,
                 None => None,
             };
-            shape.stroke_dash = Some(dash.map_or("dash", crate::odf_props::dash_preset).into());
+            shape.stroke_dash = Some(
+                dash.map_or("dash", |node| {
+                    crate::odf_props::dash_preset(node, shape.stroke_width)
+                })
+                .into(),
+            );
         }
         // The DOCX model carries canvas cap names (`butt`, not DrawingML's
         // `flat`); the renderer rejects any other token.
