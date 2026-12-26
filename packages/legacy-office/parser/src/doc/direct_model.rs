@@ -76,6 +76,8 @@ pub(super) fn build(
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark,
             footnote_layout_like_ww8: settings.footnote_layout_like_ww8,
             do_not_use_html_paragraph_auto_spacing: settings.do_not_use_html_paragraph_auto_spacing,
+            do_not_use_indent_as_numbering_tab_stop: settings
+                .do_not_use_indent_as_numbering_tab_stop,
             balance_single_byte_double_byte_width: Some(
                 settings.balance_single_byte_double_byte_width,
             ),
@@ -2772,25 +2774,19 @@ mod tests {
     }
 
     #[test]
-    fn numbers_ignore_the_hanging_indent_as_their_tab_stop() {
-        let ignored = |bytes: &[u8]| {
-            let cfb = CompoundFile::open(bytes).unwrap();
-            let document = super::super::direct_model(&cfb, 1024 * 1024)
+    fn settings_state_whether_the_hanging_indent_is_the_tab_stop_of_a_number() {
+        let ignored = |flags, modern| {
+            let bytes = with_copts(&source("A\r"), flags, modern);
+            super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
                 .unwrap()
-                .document;
-            let BodyElement::Paragraph(paragraph) = &document.body[0] else {
-                panic!("paragraph")
-            };
-            paragraph.no_hanging_indent_tab
+                .document
+                .settings
+                .unwrap()
+                .do_not_use_indent_as_numbering_tab_stop
         };
-        assert!(ignored(&with_copts(&numbered_source("A\r"), 1 << 19, true)));
-        assert!(!ignored(&with_copts(
-            &numbered_source("A\r"),
-            !(1 << 19),
-            true
-        )));
-        // Another paragraph keeps the stop of its hanging indent.
-        assert!(!ignored(&with_copts(&source("A\r"), 1 << 19, true)));
+        assert_eq!(ignored(1 << 19, true), Some(true));
+        assert_eq!(ignored(!(1 << 19), true), Some(false));
+        assert_eq!(ignored(1 << 19, false), None);
     }
 
     fn fib_dop_owner_dop(size: usize, flags: u32) -> Vec<u8> {

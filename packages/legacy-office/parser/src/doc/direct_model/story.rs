@@ -313,8 +313,6 @@ pub(super) fn project(
                     None => formatting.unsupported_character_properties = true,
                 }
             }
-            paragraph.no_hanging_indent_tab =
-                formatting.no_numbering_tab_at_indent && numbering_info.suff == "tab";
             paragraph.numbering = Some(Box::new(numbering_info));
         }
         budget.paragraph(&paragraph)?;

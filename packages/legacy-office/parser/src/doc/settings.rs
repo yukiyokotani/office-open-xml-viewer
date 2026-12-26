@@ -25,11 +25,8 @@ pub(super) struct Properties {
     /// a cell and its DOCX counterpart without the setting with none.
     pub space_of_same_style_in_tables: bool,
     /// MS-DOC 2.7.13 Copts.fDontUseIndentAsNumberingTabStop (bit T, bit19),
-    /// ECMA-376 Part 4 14.8.3.16: the tab after a number does not stop at the
-    /// hanging indent. False when the DOP predates Dop2000. Word sets it in
-    /// the DOC files it writes and exports their numbers with the text at the
-    /// next default tab stop.
-    pub no_numbering_tab_at_indent: bool,
+    /// ECMA-376 Part 4 14.8.3.16. None when the DOP predates Dop2000.
+    pub do_not_use_indent_as_numbering_tab_stop: Option<bool>,
     /// MS-DOC 2.7.12 Copts80.fNoExtLeading, ECMA-376 Part 4 14.8.3.29
     /// noLeading.
     pub no_leading: bool,
@@ -179,7 +176,11 @@ pub(super) fn read(
     // Copts60. Dop2000 repeats the Copts80, equal in every file read.
     let no_leading = dop.len() >= 88 && u32_at(dop, 84)? & (1 << 19) != 0;
     let space_of_same_style_in_tables = owns_copts && u32_at(dop, 512)? & (1 << 21) != 0;
-    let no_numbering_tab_at_indent = owns_copts && u32_at(dop, 512)? & (1 << 19) != 0;
+    let do_not_use_indent_as_numbering_tab_stop = if owns_copts {
+        Some(u32_at(dop, 512)? & (1 << 19) != 0)
+    } else {
+        None
+    };
     // MS-DOC 2.7.2 DopBase.copts60 (offset 8), 2.7.11 bit P.
     let balance_single_byte_double_byte_width = u16_at(dop, 8)? & (1 << 15) == 0;
     // 2.7.11 bit N, two bits before P.
@@ -217,7 +218,7 @@ pub(super) fn read(
         footnote_layout_like_ww8,
         do_not_use_html_paragraph_auto_spacing,
         space_of_same_style_in_tables,
-        no_numbering_tab_at_indent,
+        do_not_use_indent_as_numbering_tab_stop,
         no_leading,
         balance_single_byte_double_byte_width,
         do_not_expand_shift_return,
