@@ -1127,7 +1127,7 @@ export function renderTextBody(
       if (metric && metricOk && !(measureOnly && !isSpAutoFit && !measureNaturalLineSpacing && !para.spaceLine)) {
         const emptyLinePx = equations.sizePx > 0 ? equations.sizePx * 1.2 : naturalSingle;
         const textLine = alignedLine ?? (compatOff
-          ? powerPointCompatOffNaturalLine(metricRuns.map((r) => ({ sizePx: r.sizePx, box: r.face.excel! })))
+          ? powerPointCompatOffNaturalLine(metricRuns)
           : metricRuns.length > 0
             ? powerPointNaturalLine(metricRuns.map((r) => ({ sizePx: r.sizePx, share: r.face.share })))
             : { ascent: emptyLinePx * 0.8, descent: emptyLinePx * 0.2 });

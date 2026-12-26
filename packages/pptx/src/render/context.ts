@@ -203,8 +203,8 @@ export interface RenderLineFaces {
   readonly farEast: Map<string, boolean>;
   /** The route sentinels' own drawing of those letters. */
   readonly farEastControls: SentinelControls;
-  /** Whether an owning family is the authored one, by both names. */
-  readonly authored: Map<string, boolean>;
+  /** What each owning family is to an authored one (font-stack faceRole). */
+  readonly roles: Map<string, Map<string, 'authored' | 'substitute' | 'other'>>;
   /** Whether these faces can judge ownership at all (core sentinelsWork),
    *  once asked. */
   judgeable?: boolean;

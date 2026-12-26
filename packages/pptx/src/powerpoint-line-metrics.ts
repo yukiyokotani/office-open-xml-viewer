@@ -60,6 +60,8 @@ export interface PowerPointFaceMetrics {
   /** The same face standing in for one whose natural box is not known: its
    * line is 1.2 × size under compatLnSpc="0" too. */
   readonly unknown?: PowerPointFaceMetrics;
+  /** This is such a stand-in (`powerPointCompatOffNaturalLine`). */
+  readonly standIn?: true;
   /** The box is that of one unicode-range part of the family, so it stands for
    * a text only when that part paints all of it (core fontBoxCoverage). */
   readonly partial?: true;
@@ -136,7 +138,7 @@ function metricsOfBox(glyph: ExcelLineBox, farEast: boolean): PowerPointFaceMetr
   const face = { share, glyph: Object.freeze(glyph) };
   return Object.freeze({
     ...face,
-    unknown: Object.freeze({ ...face, excel: Object.freeze({ ascent: 1.2 * share, descent: 1.2 * (1 - share) }) }),
+    unknown: Object.freeze({ ...face, standIn: true, excel: Object.freeze({ ascent: 1.2 * share, descent: 1.2 * (1 - share) }) }),
     excel: ratios ? Object.freeze({ ascent: ratios.ascentRatio, descent: ratios.descentRatio }) : undefined,
   });
 }
@@ -219,18 +221,36 @@ export function powerPointExactLinePoints(points: number): number {
  * All 546 baselines with fontAlgn omitted/auto/base, in both models, land on
  * the export's 1/100 in unit (3 sit within 0.005 unit of a rounding tie).
  * fontAlgn t/ctr/b are outside this rule (tracked separately).
+ *
+ * A face that stands in for an absent one tells the line where its glyphs
+ * reach, not how high the line of the absent face is. So such runs share a
+ * line of 1.2 × the largest of their sizes, as in `powerPointNaturalLine`, and
+ * beside known boxes the line is as high as the higher of the two, not as
+ * their union.
  */
-export function powerPointCompatOffNaturalLine(runs: readonly { sizePx: number; box: ExcelLineBox }[]): {
+export function powerPointCompatOffNaturalLine(runs: readonly PowerPointAlignedRun[]): {
   ascent: number;
   descent: number;
 } {
   let ascent = 0;
   let descent = 0;
-  for (const run of runs) {
-    ascent = Math.max(ascent, run.box.ascent * run.sizePx);
-    descent = Math.max(descent, run.box.descent * run.sizePx);
+  let knownAscent = 0;
+  let knownDescent = 0;
+  let assumed = 0;
+  for (const { sizePx, face } of runs) {
+    const box = face.excel!;
+    ascent = Math.max(ascent, box.ascent * sizePx);
+    descent = Math.max(descent, box.descent * sizePx);
+    if (face.standIn) {
+      assumed = Math.max(assumed, 1.2 * sizePx);
+    } else {
+      knownAscent = Math.max(knownAscent, box.ascent * sizePx);
+      knownDescent = Math.max(knownDescent, box.descent * sizePx);
+    }
   }
-  return { ascent, descent };
+  if (assumed === 0) return { ascent, descent };
+  const scale = Math.max(knownAscent + knownDescent, assumed) / (ascent + descent);
+  return { ascent: ascent * scale, descent: descent * scale };
 }
 
 /** `a:pPr@fontAlgn` values that move runs off the baseline (ST_TextFontAlignType,
