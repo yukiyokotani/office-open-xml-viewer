@@ -507,14 +507,21 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(pages(true, 1, 1, 9, 10)).toEqual([[10, 0], [2, 9], [0, 9]]);
       });
 
-      it('counts only the notes of the lines that stay for a positioned table in mode 14', () => {
+      // Windows Word, tables of three and four rows with one or two notes (WORD_FOOTNOTED_LINE_KEPT).
+      it('counts the notes of the rows that stay for a positioned table in mode 14', () => {
         const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
           horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
-        // The notes of all rows together leave no room.
-        const rows: Parameters<typeof kept>[2] = [[6, [2]], [6, [3]], [6, [3]]];
-        expect(kept(200, 14, rows, [8, 8, 8], { tblpPr: at })[0]).toEqual([8, 8]);
-        // No page holds the note: the lines above its reference stay.
-        expect(kept(100, 14, [[8, [7]], [1, []]], [25], { tblpPr: at })[0]).toEqual([6, 0]);
+        const positioned = (leftPt: number, rows: Parameters<typeof kept>[2], notes: number[]) => kept(leftPt, 14, rows, notes, { tblpPr: at });
+        // The notes of all rows together leave no room. The second row has none beside its own note.
+        expect(positioned(200, [[6, [2]], [6, [3]], [6, [3]]], [8, 8, 8])).toEqual([[6, 8], [6, 8], [6, 8]]);
+        // The first line of the second row stays: its reference lies below the page's room.
+        expect(positioned(160, [[6, [2]], [6, [3]]], [8, 8])[0]).toEqual([7, 8]);
+        // The note counts although its line goes on; a row without room beside it goes on whole.
+        expect(positioned(70, [[8, [5]]], [3])[0]).toEqual([3, 0]);
+        expect(positioned(70, [[8, [5]]], [8])[0]).toEqual([0, 0]);
+        expect(positioned(100, [[8, [7]], [1, []]], [25])[0]).toEqual([0, 0]);
+        // Without the reference in the lines that fit, it does not.
+        expect(positioned(40, [[8, [5]]], [8])[0]).toEqual([4, 0]);
       });
 
       it.each([14, 15])('keeps the rows above an exact row of a nested table (mode %d)', (mode) => {

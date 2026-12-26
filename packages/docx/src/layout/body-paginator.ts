@@ -6280,13 +6280,28 @@ function* paginateBodyPassSteps(
           const first = lines[0];
           if (!first) return bandPt - reservePt;
           const { count: whole, reserveOf } = linesWithWholeNotes(table, ids);
+          if (notesStayWhole) {
+            // Row by row, in the room beside the notes of the rows above it: the
+            // notes of the lines that reach into that room take their part of
+            // it, also where their line then goes on. A row that has no room
+            // left beside them goes on with them.
+            let roomPt = bandPt;
+            for (let count = 0; count < lines.length;) {
+              const { aboveRowPt } = lines[count]!;
+              const start = count;
+              while (count < lines.length && lines[count]!.aboveRowPt === aboveRowPt && lines[count]!.belowPt <= roomPt + 1e-6) count += 1;
+              if (count === start) return roomPt;
+              const besidePt = bandPt - reserveOf(count);
+              const isFirstRow = start === 0 && aboveRowPt < flowOffsetPt(table) + table.layout.rows[0]!.flowBounds.heightPt;
+              if (besidePt <= aboveRowPt) return isFirstRow ? besidePt : Math.min(roomPt, aboveRowPt);
+              roomPt = besidePt;
+              // What is left of the row goes on.
+              while (count < lines.length && lines[count]!.aboveRowPt === aboveRowPt) count += 1;
+            }
+            return roomPt;
+          }
           const count = Math.max(1, whole);
           const extentPt = bandPt - reserveOf(count);
-          if (notesStayWhole) {
-            // No note counts of a line that goes on, and a note that no page
-            // holds whole goes on with its line: the lines above it stay.
-            return extentPt > 0 ? Math.min(extentPt, lines[count]?.abovePt ?? extentPt) : Math.min(bandPt, first.abovePt);
-          }
           const next = lines[whole];
           // WORD_FOOTNOTED_LINE_KEPT: the lines above the reference stay. Before
           // mode 15 the rule below a cut row has no room beside the last of
