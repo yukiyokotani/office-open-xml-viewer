@@ -486,6 +486,27 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(kept(180, mode, rows, [8], { borders: ruled })[0]).toEqual([mode === 15 ? 10 : 9, 0]);
       });
 
+      it.each([12, 14, 15])('cuts a nested table with an exact row that refers to a note like one that is not nested (mode %d)', (mode) => {
+        const pages = (nested: boolean, count: number, every: number, noteLines: number, lead = 0) => {
+          let id = 0;
+          const refer = (entry: ReturnType<typeof para>) => ({ ...entry, runs: [...entry.runs, referring(`n${++id}`)] });
+          const rows = table(row([paras('l', count).map((entry, index) => (index % every === 0 ? refer(entry) : entry))]),
+            { ...row([[refer(para('l'))]]), rowHeight: 20, rowHeightRule: 'exact' });
+          const around = lead ? table(row([paras('l', lead)]), { ...row([[rows]]), rowHeight: 100, rowHeightRule: 'exact' }) : table(row([[rows]]));
+          const { pages: laid } = layout([nested ? around : rows, para('z')], mode,
+            Array.from({ length: id }, (_, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', noteLines) })), { allowFootnoteContinuation: true });
+          return laid.map((page) => [page.layers.body.flatMap((node) => textOf(node as Block)).filter((value) => value.startsWith('l')).length,
+            Math.max(0, page.layers.notes.reduce((sum, node) => sum + node.flowBounds.heightPt, -6) / 10)]);
+        };
+        for (const [count, every, noteLines] of [[8, 2, 3], [12, 3, 2], [24, 3, 2], [24, 6, 4]] as const) {
+          expect(pages(true, count, every, noteLines)).toEqual(pages(false, count, every, noteLines));
+        }
+        // The last lines stay together: none of the pages between is left without a line.
+        expect(pages(true, 24, 3, 4)).toEqual([[7, 12], [9, 10], [8, 10], [1, 4]]);
+        // An exact row around it is not cut either.
+        expect(pages(true, 1, 1, 9, 10)).toEqual([[10, 0], [2, 9], [0, 9]]);
+      });
+
       it.each([14, 15])('leaves a positioned table and its notes as they are (mode %d)', (mode) => {
         // Its rows take no room of the text: the start of the note would print over them.
         const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
