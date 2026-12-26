@@ -364,6 +364,8 @@ pub(in crate::ppt) struct BinaryShape<'a> {
     /// Already admitted OfficeArt image bytes for a picture fill. The image
     /// path in `element.fill` identifies the same retained resource.
     pub image_bytes: Option<Vec<u8>>,
+    /// The binary line states its join (MS-ODRAW 2.3.8.26).
+    pub line_join_stated: bool,
 }
 
 /// The fill a binary shape records (MS-ODRAW 2.3.7), as a model fill.
@@ -1148,26 +1150,15 @@ fn resource_rejection(error: &str) -> bool {
     error.starts_with("LEGACY_RESOURCE_LIMIT:") || error.starts_with("OOXML_RESOURCE_LIMIT:")
 }
 
-/// Verify one alternative using attempt-local ledgers. The metered preflight
-/// covers actual input/output, including unselected entries; legacy projection
-/// rereads spend input work without double-charging inflated text.
+/// The alternative part of `blob`, parsed against the master theme, with the
+/// part's name and the theme XML; `None` for a checksum-only package. The
+/// caller has bounded the package with `measure_inflation`.
 #[cfg(feature = "direct-ppt")]
-fn verify(
-    binary: &BinaryShape<'_>,
+fn parsed_alternative(
     blob: &[u8],
     theme: &Theme,
-    media: &mut super::media::SpanStore,
     work_budget: &mut usize,
-    text_budget: &mut usize,
-    model_budget: &mut usize,
-) -> Result<Option<ShapeElement>, String> {
-    // One parse attempt of work. Preflight charges actual decoder input and
-    // output for every entry, including unselected entries. Legacy projection
-    // re-reads share the input-work ledger without charging decoded text twice.
-    *work_budget = work_budget.checked_sub(1).ok_or_else(|| {
-        crate::rejection::resource("PowerPoint alternative shape XML work budget exceeded")
-    })?;
-    measure_inflation(blob, work_budget, text_budget)?;
+) -> Result<Option<(String, pptx_parser::StandaloneShape)>, String> {
     let Some((kind, part)) = alternative_part(blob, work_budget)? else {
         return Ok(None);
     };
@@ -1204,6 +1195,63 @@ fn verify(
         // Keep measured modern-parser resource envelopes byte-for-byte.
         .map_err(unsupported)?
         .ok_or_else(|| unverifiable("part"))?;
+    Ok(Some((part, parsed)))
+}
+
+/// The join PowerPoint draws a line with that the binary shape states none
+/// for, when the shape carries an alternative this reader does not adopt: the
+/// one of the alternative's line or theme line, else the DrawingML default,
+/// round. `None` for a checksum-only package, whose shape has no DrawingML.
+#[cfg(feature = "direct-ppt")]
+pub(in crate::ppt) fn restate_join(
+    stroke: &mut pptx_model::Stroke,
+    blob: &[u8],
+    theme: Option<&Theme>,
+) {
+    let mut work = MAX_INPUT_WORK;
+    let mut text = MAX_PACKAGE_BYTES as usize;
+    let parsed = measure_inflation(blob, &mut work, &mut text)
+        .and_then(|()| parsed_alternative(blob, theme.unwrap_or(&Theme::Unreadable), &mut work));
+    match parsed {
+        Ok(None) => {}
+        Ok(Some((_, parsed))) => state_join(stroke, parsed.element.stroke.as_ref()),
+        Err(_) => state_join(stroke, None),
+    }
+}
+
+#[cfg(all(test, not(feature = "direct-ppt")))]
+pub(in crate::ppt) fn restate_join(_: &mut pptx_model::Stroke, _: &[u8], _: Option<&Theme>) {}
+
+#[cfg(feature = "direct-ppt")]
+fn state_join(stroke: &mut pptx_model::Stroke, source: Option<&pptx_model::Stroke>) {
+    let join = source.and_then(|source| source.line_join.clone());
+    stroke.miter_limit = source.and_then(|source| source.miter_limit);
+    stroke.line_join = Some(join.unwrap_or_else(|| "round".to_owned()));
+}
+
+/// Verify one alternative using attempt-local ledgers. The metered preflight
+/// covers actual input/output, including unselected entries; legacy projection
+/// rereads spend input work without double-charging inflated text.
+#[cfg(feature = "direct-ppt")]
+fn verify(
+    binary: &BinaryShape<'_>,
+    blob: &[u8],
+    theme: &Theme,
+    media: &mut super::media::SpanStore,
+    work_budget: &mut usize,
+    text_budget: &mut usize,
+    model_budget: &mut usize,
+) -> Result<Option<ShapeElement>, String> {
+    // One parse attempt of work. Preflight charges actual decoder input and
+    // output for every entry, including unselected entries. Legacy projection
+    // re-reads share the input-work ledger without charging decoded text twice.
+    *work_budget = work_budget.checked_sub(1).ok_or_else(|| {
+        crate::rejection::resource("PowerPoint alternative shape XML work budget exceeded")
+    })?;
+    measure_inflation(blob, work_budget, text_budget)?;
+    let Some((part, parsed)) = parsed_alternative(blob, theme, work_budget)? else {
+        return Ok(None);
+    };
     // PowerPoint 16 controls retain XML-only picture crop edits when the
     // relationship-backed image bytes equal the binary BLIP, and switch to
     // binary after a BLIP-index edit changes those bytes. Compare the passive
@@ -1431,6 +1479,11 @@ fn verify(
         }
         if !local.stroke {
             shape.stroke = element.stroke.clone();
+            if !binary.line_join_stated {
+                if let Some(stroke) = &mut shape.stroke {
+                    state_join(stroke, None);
+                }
+            }
         }
         if !local.effects {
             shape.shadow = element.shadow.clone();
@@ -2836,6 +2889,7 @@ mod tests {
                 .map(|paths| vec![(true, true); paths.len()]),
             adjust_bounds: adjusts(element).map(|v| v.map(|v| (v, v))),
             image_bytes: None,
+            line_join_stated: true,
         }
     }
 
@@ -4351,6 +4405,52 @@ mod tests {
             );
         }
 
+        fn stroke(color: &str) -> pptx_model::Stroke {
+            pptx_model::Stroke {
+                color: color.into(),
+                width: 38100,
+                fill: None,
+                dash_style: None,
+                custom_dash: Vec::new(),
+                line_cap: None,
+                line_join: None,
+                miter_limit: None,
+                alignment: None,
+                head_end: None,
+                tail_end: None,
+                cmpd: None,
+            }
+        }
+
+        #[test]
+        fn an_unstated_join_follows_the_alternatives_line_or_is_round() {
+            let shape = |line: &str| {
+                SHAPE_XML.replace("</p:spPr>", &format!("<a:ln w=\"38100\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill>{line}</a:ln></p:spPr>"))
+            };
+            let restated = |package: &[u8]| {
+                let mut stroke = pptx_model::Stroke {
+                    line_join: Some("miter".into()),
+                    miter_limit: Some(8.0),
+                    ..stroke("000000")
+                };
+                restate_join(&mut stroke, package, Some(&theme()));
+                (stroke.line_join.unwrap(), stroke.miter_limit)
+            };
+            assert!(shape("").contains("<a:ln"));
+            assert_eq!(restated(&blob(&shape(""))), ("round".into(), None));
+            assert_eq!(
+                restated(&blob(&shape("<a:bevel/>"))),
+                ("bevel".into(), None)
+            );
+            assert_eq!(
+                restated(&blob(&shape("<a:miter lim=\"600000\"/>"))),
+                ("miter".into(), Some(6.0))
+            );
+            // A checksum-only package brings no DrawingML.
+            let checksums = package(&[("downrev.xml", "<x/>")], &[("downRev", "downrev.xml")]);
+            assert_eq!(restated(&checksums), ("miter".into(), Some(8.0)));
+        }
+
         #[test]
         fn forged_theme_expanded_size_is_not_retained() {
             let theme_xml = format!("<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><!--{}--></a:theme>", "x".repeat(65536));
@@ -4956,6 +5056,31 @@ mod tests {
             assert_eq!(adopted.geometry, "rect");
             assert!(matches!(adopted.fill, Some(Fill::Solid { color }) if color == "FF0000"));
             assert_eq!((adopted.width, adopted.height), (1587500, 793750));
+            // The binary line it inherits keeps its join only when stated.
+            let mut element = element("FF0000");
+            element.stroke = Some(pptx_model::Stroke {
+                line_join: Some("miter".into()),
+                ..stroke("000000")
+            });
+            for (stated, join) in [(true, "miter"), (false, "round")] {
+                let leaf = pptx_model::Transform {
+                    cx: element.width,
+                    cy: element.height,
+                    ..Default::default()
+                };
+                let mut shape = binary(&element, &leaf);
+                shape.line_join_stated = stated;
+                let adopted = adopt(
+                    &shape,
+                    &blob(&placeholder),
+                    &theme(),
+                    &mut super::media::SpanStore::new(Vec::new()),
+                    &mut usize::MAX.clone(),
+                )
+                .unwrap()
+                .unwrap();
+                assert_eq!(adopted.stroke.unwrap().line_join.as_deref(), Some(join));
+            }
         }
 
         #[test]

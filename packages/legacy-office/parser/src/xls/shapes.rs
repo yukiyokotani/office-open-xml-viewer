@@ -970,7 +970,7 @@ impl Leaf {
                 )
             }
         };
-        let (join, miter) = paint.details.join();
+        let (join, miter) = paint.details.join(source.kind);
         let end = |index: usize| {
             line.as_ref()
                 .and(paint.details.line_end(index))
