@@ -2,8 +2,9 @@ import { flattenFillOutline, type FillOutline, type ShadeBox } from './path-grad
 
 type Point = [number, number];
 
-// Resource policy, not an OOXML rule: each point is held against each edge.
-const MAX_POINTS = 2048;
+// Resource policy, not an OOXML rule: each point is held against each edge. Up
+// to here that costs no more than the caller's other way, a clipped stroke.
+const MAX_POINTS = 300;
 /** The points on a round corner stand this far apart, in radians. */
 const ROUND_STEP = Math.PI / 36;
 /** 1 - cos of the largest turn that belongs to a curve, 10 degrees. */
@@ -25,7 +26,9 @@ export function outsetOutline(
   // The joins of flattened arcs leave edges of rounding size, whose direction
   // says nothing.
   const least = Math.hypot(box.w, box.h) * 1e-6;
-  const polygons = flattenFillOutline(outline, ctx, box, 4)
+  // More points on larger curves, whose chords would show.
+  const detail = Math.min(3, Math.ceil(Math.sqrt(Math.max(box.w, box.h)) / 8));
+  const polygons = flattenFillOutline(outline, ctx, box, detail)
     .map((polygon) => polygon.filter((p, i) => length(p, polygon[(i + 1) % polygon.length]) > least))
     .filter((polygon) => polygon.length > 2);
   const [first, ...holes] = polygons;
@@ -51,12 +54,14 @@ function parallel(polygon: readonly Point[], side: number, distance: number, joi
     const size = length(p, next);
     return { size, nx: side * (next[1] - p[1]) / size, ny: side * (p[0] - next[0]) / size };
   });
+  let inward = false;
   const line = polygon.flatMap(([x, y], i): Point[] => {
     const a = edges[(i + count - 1) % count];
     const b = edges[i];
     // 1 + cos of the turn, or 2 / (mitre length per width)².
     const mitre = 1 + a.nx * b.nx + a.ny * b.ny;
-    const outward = (a.nx * b.ny - a.ny * b.nx) * side >= 0;
+    const outward = (a.nx * b.ny - a.ny * b.nx) * side >= -1e-9;
+    if (!outward) inward = true;
     const along = distance * Math.sqrt(Math.max(0, 2 - mitre) / mitre);
     if (outward && join === 'round') {
       const from = Math.atan2(a.ny, a.nx);
@@ -72,10 +77,10 @@ function parallel(polygon: readonly Point[], side: number, distance: number, joi
       ? [[x + distance * (a.nx + b.nx) / mitre, y + distance * (a.ny + b.ny) / mitre]]
       : [[x + distance * a.nx, y + distance * a.ny], [x + distance * b.nx, y + distance * b.ny]];
   });
+  if (!inward) return line;
   // Inside a tight corner the line crosses itself: what runs nearer to the
   // outline than `distance` goes, and the ends meet where they cross.
-  const kept = line.map((p) => polygon.every((from, i) =>
-    distanceTo(p, from, polygon[(i + 1) % count]) > distance * 0.999));
+  const kept = clearOf(polygon, line, distance * 0.999);
   const result: Point[] = [];
   const total = line.length;
   line.forEach((p, i) => {
@@ -99,10 +104,26 @@ function crossing(a: Point, b: Point, c: Point, d: Point): Point | null {
   return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [a[0] + t * ux, a[1] + t * uy] : null;
 }
 
-function distanceTo([x, y]: Point, a: Point, b: Point): number {
-  const [ux, uy] = [b[0] - a[0], b[1] - a[1]];
-  const t = Math.min(1, Math.max(0, ((x - a[0]) * ux + (y - a[1]) * uy) / (ux * ux + uy * uy)));
-  return Math.hypot(a[0] + t * ux - x, a[1] + t * uy - y);
+/** Which points are farther than `distance` from every edge of the polygon. */
+function clearOf(polygon: readonly Point[], points: readonly Point[], distance: number): boolean[] {
+  const count = polygon.length;
+  const edges = new Float64Array(count * 5);
+  polygon.forEach(([x, y], i) => {
+    const next = polygon[(i + 1) % count];
+    const ux = next[0] - x, uy = next[1] - y;
+    edges.set([x, y, ux, uy, 1 / (ux * ux + uy * uy)], i * 5);
+  });
+  const least = distance * distance;
+  return points.map(([x, y]) => {
+    for (let i = 0; i < edges.length; i += 5) {
+      const px = x - edges[i], py = y - edges[i + 1];
+      const ux = edges[i + 2], uy = edges[i + 3];
+      const t = Math.min(1, Math.max(0, (px * ux + py * uy) * edges[i + 4]));
+      const dx = px - t * ux, dy = py - t * uy;
+      if (dx * dx + dy * dy <= least) return false;
+    }
+    return true;
+  });
 }
 
 const length = (a: Point, b: Point): number => Math.hypot(b[0] - a[0], b[1] - a[1]);
