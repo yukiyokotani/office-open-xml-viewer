@@ -573,6 +573,7 @@ export {
   applyInnerShadow,
   applySoftEdge,
   applyReflection,
+  shadowBlurDeviation,
   createAuxCanvas,
   type PaintShape,
   type EffectBBox,

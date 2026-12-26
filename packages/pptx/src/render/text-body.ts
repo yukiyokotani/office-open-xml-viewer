@@ -10,7 +10,7 @@ import {
 import {
   usesPathShade, measurePaintBounds, resolveFill as resolveFillCore, EMU_PER_INCH,
   EMU_PER_PT as PT_TO_EMU, peekCachedBitmapByPath, isSymbolFontFamily, hasTextWarp,
-  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM,
+  justifiedPiecePositions, drawEaVertRun, MATH_LEADING_EM, shadowBlurDeviation,
 } from '@silurus/ooxml-core';
 import { segmentsHaveRtl, computeLineVisualOrder, type LineVisualOrder } from '../bidi-line';
 import { justifyLine, type Justified } from '../text-justify';
@@ -2029,7 +2029,7 @@ export function renderTextBody(
         const dist = emuToPx(segShadow.dist, scale);
         ctx.save();
         ctx.shadowColor = hexToRgba(segShadow.color, segShadow.alpha);
-        ctx.shadowBlur = emuToPx(segShadow.blur, scale);
+        ctx.shadowBlur = 2 * shadowBlurDeviation(emuToPx(segShadow.blur, scale));
         ctx.shadowOffsetX = Math.cos(dirRad) * dist;
         ctx.shadowOffsetY = Math.sin(dirRad) * dist;
       }

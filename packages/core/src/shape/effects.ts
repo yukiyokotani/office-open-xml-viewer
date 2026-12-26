@@ -118,6 +118,17 @@ function emuToPx(emu: number, scale: number): number {
   return emu * scale;
 }
 
+/**
+ * Standard deviation, in the unit of `blurRad`, of a shadow's Gaussian.
+ * CT_OuterShadowEffect and CT_InnerShadowEffect (ECMA-376 §20.1.8.45, §20.1.8.40)
+ * call `blurRad` a radius and leave the kernel open. PowerPoint's falloff ends at
+ * the radius: from 2 to 32 pt it is a Gaussian of a third of it, as for softEdge.
+ * CSS `blur()` takes this value; Canvas `shadowBlur` is twice the deviation.
+ */
+export function shadowBlurDeviation(blurRad: number): number {
+  return blurRad / 3;
+}
+
 function get2d(canvas: AuxCanvas): AuxContext | null {
   // The union return of getContext('2d') across HTMLCanvasElement /
   // OffscreenCanvas is awkward to type; narrow via unknown.
@@ -297,9 +308,9 @@ export function applyOuterShadow(
   const dirRad = ((shadow.dir + effectRotation) * Math.PI) / 180;
   const dx = Math.cos(dirRad) * dist;
   const dy = Math.sin(dirRad) * dist;
-  // CSS blur has an unbounded Gaussian tail. Three radii cover the visible
-  // contribution while the extra offset/safety band prevents crop-edge cuts.
-  const margin = Math.ceil(blur * 3 + Math.max(Math.abs(dx), Math.abs(dy))) + 2;
+  // The Gaussian's visible tail (three deviations) ends at the blur radius; the
+  // extra offset/safety band prevents crop-edge cuts.
+  const margin = Math.ceil(blur + Math.max(Math.abs(dx), Math.abs(dy))) + 2;
   const crop = computeCrop(bbox, margin, deviceW, deviceH);
   const aux = createAuxCanvas(crop.w, crop.h);
   if (!aux) return false;
@@ -320,7 +331,7 @@ export function applyOuterShadow(
   c.restore();
 
   liveCtx.save();
-  if (blur > 0) liveCtx.filter = `blur(${blur}px)`;
+  if (blur > 0) liveCtx.filter = `blur(${shadowBlurDeviation(blur)}px)`;
   // ECMA-376 defines the order as alignment origin, scale/skew, then offset.
   // The source aux is already in absolute device coordinates; compose the
   // page-space offset separately so it is not itself scaled or skewed.

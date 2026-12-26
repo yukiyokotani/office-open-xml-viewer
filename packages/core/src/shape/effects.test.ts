@@ -206,10 +206,11 @@ describe('applyOuterShadow (ECMA-376 §20.1.8.45)', () => {
       op: 'setTransform',
       args: [1, 0, 0, 1, 0, 0],
     });
-    expect(live.usedBlurFilters).toEqual(['blur(4px)']);
+    // 38,100 EMU is 4 px; the falloff ends there, three deviations out.
+    expect(live.usedBlurFilters).toEqual([`blur(${4 / 3}px)`]);
     const finalBlit = live.ops.filter(o => o.op === 'drawImage');
     expect(finalBlit).toHaveLength(1);
-    expect(finalBlit[0].args?.slice(1)).toEqual([84, 34]);
+    expect(finalBlit[0].args?.slice(1)).toEqual([92, 42]);
     expect(live.ops.filter(o => o.op === 'translate')[0].args?.[1]).toBeCloseTo(2, 6);
   });
 

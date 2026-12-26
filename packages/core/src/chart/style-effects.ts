@@ -7,6 +7,7 @@ import {
   createRasterCoveragePaint,
   rasterEffectCoverageBounds,
   applyOuterShadow,
+  shadowBlurDeviation,
   applyReflection,
   applySoftEdge,
   type EffectBBox,
@@ -181,7 +182,7 @@ export function chartEffectRasterWorkUpperBound(
     : 0;
   const outerReach = effects.shadow
     ? Math.ceil(
-        (effects.shadow.blur * 3 + Math.abs(effects.shadow.dist)) * effectScale,
+        (effects.shadow.blur + Math.abs(effects.shadow.dist)) * effectScale,
       ) + 2
     : 0;
   const reflectionCost = effects.reflection ? deviceW * deviceH : 0;
@@ -204,7 +205,7 @@ function nativeShadow(
   const direction = shadow.dir * Math.PI / 180;
   const distance = shadow.dist / EMU_PER_PT * ptToPx;
   ctx.shadowColor = hexToRgba(shadow.color, shadow.alpha);
-  ctx.shadowBlur = Math.max(0, shadow.blur / EMU_PER_PT * ptToPx);
+  ctx.shadowBlur = 2 * shadowBlurDeviation(Math.max(0, shadow.blur) / EMU_PER_PT * ptToPx);
   ctx.shadowOffsetX = Math.cos(direction) * distance;
   ctx.shadowOffsetY = Math.sin(direction) * distance;
 }

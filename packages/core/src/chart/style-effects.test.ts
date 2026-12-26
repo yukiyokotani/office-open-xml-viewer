@@ -260,7 +260,7 @@ describe('chart style effect painting', () => {
 
   it('composites only allocation-free outer effects behind a completed 3-D scene', () => {
     const ctx = recordingContext();
-    const observations: Array<[string, string]> = [];
+    const observations: Array<[string, string, number]> = [];
     paintChartStyleOuterEffectBehind(
       ctx,
       undefined,
@@ -270,9 +270,11 @@ describe('chart style effect painting', () => {
       target => observations.push([
         target.globalCompositeOperation,
         target.shadowColor as string,
+        target.shadowBlur,
       ]),
     );
-    expect(observations).toEqual([['destination-over', 'rgba(17,34,51,0.5)']]);
+    // The 1 pt blurRad is three deviations; Canvas shadowBlur is two.
+    expect(observations).toEqual([['destination-over', 'rgba(17,34,51,0.5)', 2 / 3]]);
     expect(ctx.globalCompositeOperation).toBe('source-over');
 
     const rasterOnlyBody = vi.fn();

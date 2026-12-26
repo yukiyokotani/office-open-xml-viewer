@@ -10,7 +10,7 @@ const PT = 12700;
 const BOX = 200;
 
 function paint(para: Partial<Paragraph> & { text: string | object[] }, body: Partial<TextBody> = {}, rc = {}) {
-  const drawn: { text: string; x: number; y: number }[] = [];
+  const drawn: { text: string; x: number; y: number; shadowBlur?: number }[] = [];
   let font = '';
   const ctx = {
     get font() { return font; }, set font(v: string) { font = v; },
@@ -20,7 +20,8 @@ function paint(para: Partial<Paragraph> & { text: string | object[] }, body: Par
       fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,
     }),
     fillText: (text: string, x: number, y: number) => {
-      if (text.trim()) drawn.push({ text, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 });
+      if (text.trim()) drawn.push({ text, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100,
+        ...(ctx.shadowBlur ? { shadowBlur: ctx.shadowBlur } : {}) });
     },
     save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, beginPath() {}, moveTo() {}, lineTo() {},
     stroke() {}, fill() {}, clip() {}, rect() {}, fillRect() {}, setLineDash() {}, closePath() {},
@@ -167,4 +168,10 @@ describe('insets larger than the box', () => {
       paint({ text: 'ab', alignment }, { wrap: 'none', lIns: 150 * PT, rIns: 90 * PT })[0].x;
     expect([at('l'), at('ctr'), at('r')]).toEqual([130, 120, 110]);
   });
+});
+
+it('ends the blur of a run shadow at its blurRad (§20.1.8.45)', () => {
+  // Three deviations reach 6 pt and Canvas shadowBlur is two of them.
+  const shadow = { color: '000000', alpha: 1, blur: 6 * PT, dist: 0, dir: 0 };
+  expect(paint({ text: [{ text: 'ab', shadow }] }).map(({ shadowBlur }) => shadowBlur)).toEqual([4]);
 });
