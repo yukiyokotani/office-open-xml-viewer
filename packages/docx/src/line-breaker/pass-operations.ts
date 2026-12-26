@@ -320,6 +320,11 @@ export class KinsokuTablesUnsafeStop extends Error {
   }
 }
 
+/** The one that is thrown. It carries no data, and making an error records the
+ * call stack, a measurable cost where a table of narrow columns stops once per
+ * paragraph. */
+const KINSOKU_TABLES_UNSAFE_STOP = /* @__PURE__ */ new KinsokuTablesUnsafeStop();
+
 /**
  * WORD_FLOAT_GAP_FLOW (#1670): one physical line may be split into fragments,
  * one per free gap, filled in reading order. ECMA-376 §20.4.2.17–.19 permits
@@ -1742,7 +1747,7 @@ export function performFlush(
     && breakerState.currentLine.every(isListLabelItem);
   const unsafe = kinsokuTablesUnsafe(operationState);
   const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesForbiddenEnd(operationState);
-  if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw new KinsokuTablesUnsafeStop();
+  if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw KINSOKU_TABLES_UNSAFE_STOP;
   if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
   breakerState.lines.push({
     ...(unsafe ? { kinsokuTablesUnsafe: true as const } : {}),
