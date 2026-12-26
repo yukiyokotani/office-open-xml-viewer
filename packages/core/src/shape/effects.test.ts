@@ -92,9 +92,9 @@ describe('raster effect coverage allocation', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
   it.each([
-    { width: 4096, height: 4096, bbox: { x: 10, y: 10, w: 4076, h: 4076 } },
-    { width: 32767, height: 1, bbox: { x: 10, y: 0, w: 32747, h: 1 } },
-  ])('keeps coverage available at the supported $width × $height boundary', ({ width, height, bbox }) => {
+    { width: 4096, height: 4096, bbox: { x: 10, y: 10, w: 4076, h: 4076 }, rows: 0 },
+    { width: 32767, height: 1, bbox: { x: 10, y: 0, w: 32747, h: 1 }, rows: 10 }, // the outline outside the canvas
+  ])('keeps coverage available at the supported $width × $height boundary', ({ width, height, bbox, rows }) => {
     const allocations: number[][] = [];
     vi.stubGlobal('OffscreenCanvas', class {
       constructor(w: number, h: number) { allocations.push([w, h]); }
@@ -116,10 +116,10 @@ describe('raster effect coverage allocation', () => {
     const coverage = createRasterCoveragePaint(() => {}, bounds);
 
     expect(coverage).toBeTypeOf('function');
-    expect(allocations).toEqual([[width, height]]);
+    expect(allocations).toEqual([[width, height + 2 * rows]]);
     const live = new RecordingCtx();
     coverage?.(live as never);
-    expect(live.ops.find(op => op.op === 'drawImage')?.args?.slice(1)).toEqual([0, 0]);
+    expect(live.ops.find(op => op.op === 'drawImage')?.args?.slice(1)).toEqual([0, 0 - rows]);
   });
 
   it('rejects an oversized source before allocation and warns once about omitted effects', () => {

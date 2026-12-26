@@ -197,8 +197,8 @@ function computeCrop(
 function softEdgeSource(
   bbox: EffectBBox, softEdge: SoftEdge, scale: number, deviceW: number, deviceH: number,
 ): EffectCrop {
-  const reach = Math.ceil(emuToPx(softEdge.radius, scale) * 2) + 2;
-  return computeCrop(bbox, reach, deviceW, deviceH, reach);
+  const radius = emuToPx(softEdge.radius, scale);
+  return computeCrop(bbox, Math.ceil(radius) + 2, deviceW, deviceH, Math.ceil(radius * 2) + 2);
 }
 
 function innerShadowMargin(shadow: Shadow, scale: number): number {

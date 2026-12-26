@@ -121,6 +121,34 @@ describe.skipIf(!skia)('installOffscreenCanvasShim', () => {
     expect(spread()).toBe(native);
   });
 
+  it('scales the blur of a canvas that takes twice the deviation', async () => {
+    class HalvingContext {
+      native = '';
+      get filter() { return this.native; }
+      set filter(value: string) { this.native = value; }
+      fillRect() {}
+      // The columns before an edge blurred with half the length asked for.
+      getImageData(_x: number, _y: number, w: number, h: number) {
+        const deviation = Number(/[\d.]+/.exec(this.native)?.[0]) / 2;
+        const data = new Uint8ClampedArray(w * h * 4);
+        for (let x = 0; x < w; x++) {
+          let share = 0;
+          for (let d = w - x - 0.5; d < 6 * deviation; d += 0.1) {
+            share += 0.1 * Math.exp(-((d / deviation) ** 2) / 2) / (deviation * Math.sqrt(2 * Math.PI));
+          }
+          data[x * 4 + 3] = 255 * share;
+        }
+        return { data };
+      }
+    }
+    const halving = { createCanvas: () => ({ getContext: () => new HalvingContext() }) } as unknown as NodeCanvasFactory;
+    const ctx = new HalvingContext();
+    await withNodeCanvasRuntime(halving, async () => { ctx.filter = 'blur(6px)'; });
+    expect(Number(/[\d.]+/.exec(ctx.native)?.[0])).toBeCloseTo(12, 0);
+    ctx.filter = 'blur(6px)';
+    expect(ctx.native).toBe('blur(6px)');
+  });
+
   it('shimmed OffscreenCanvas works as a drawImage source onto another canvas', () => {
     const restore = installOffscreenCanvasShim(factory);
     const oc = new (g.OffscreenCanvas as new (w: number, h: number) => unknown)(50, 50) as {
