@@ -477,7 +477,8 @@ export const LIBREOFFICE_PAGE_GRID_START = defineCompatibilityRule({
  * page body down to the grid line there or below. */
 export function pageGridGapPt(offsetPt: number, pitchPt: number): number {
   void LIBREOFFICE_PAGE_GRID_START;
-  return Math.max(0, Math.ceil((offsetPt - 0.025) / pitchPt) * pitchPt - offsetPt);
+  const gapPt = Math.ceil((offsetPt - 0.025) / pitchPt) * pitchPt - offsetPt;
+  return gapPt > 0.025 ? gapPt : 0;
 }
 
 /** LIBREOFFICE_GRID_LINE_CELLS: whether a paragraph without content takes one

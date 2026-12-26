@@ -10,7 +10,7 @@ import type { ResolvedFontMetric } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
-import { libreOfficeNormalLine, libreOfficeProducerLineMetric, openTypeNormalLine } from './layout/line-compatibility.js';
+import { libreOfficeNormalLine, libreOfficeProducerLineMetric, openTypeNormalLine, pageGridGapPt } from './layout/line-compatibility.js';
 import { snapshotFontMetrics } from './layout/text.js';
 import { projectedResourceMetric } from './line-breaker/font-metrics.js';
 import type { LineLayout, ParagraphLayout, TableLayout } from './layout/types.js';
@@ -476,6 +476,13 @@ describe('LIBREOFFICE_PAGE_GRID_START', () => {
     // The nested table starts at 14, its text at 28.
     expect(tops([table([[[table([[[p('b')]]]), p('c')]]]), p('d')])).toEqual({ b: 28, c: 56, d: 84 });
     expect(tops([table([[[p('b')]], [[p('c')]]])], {} as DocSettings).b).toBe(3);
+  });
+
+  it('does not move what stands on a grid line but for rounding', () => {
+    for (const offsetPt of [14 * 7 - 1e-12, 14 * 7 - 0.02, 14 * 7, 14 * 7 + 1e-12, 14 * 7 + 0.02]) {
+      expect(pageGridGapPt(offsetPt, 14)).toBe(0);
+    }
+    expect(pageGridGapPt(14 * 7 + 0.05, 14)).toBeCloseTo(13.95, 9);
   });
 
   it('starts the rows of each page from the top of that page', () => {
