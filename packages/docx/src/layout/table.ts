@@ -875,6 +875,18 @@ function rowRuleInsetsPt(
   };
 }
 
+/** The bottom rule of `row` as the last row of a fragment: the outer bottom
+ * edge of its cells (physicalCellEdges). */
+function rowClosingRulePt(input: TableLayoutInput, row: TableRowLayoutInput): number {
+  if (row.spacingGeometry && effectiveCellSpacingPt(row) > 0) return row.spacingGeometry.borderPt;
+  const outer = firstAuthoredTableBorder(row.exceptionBorders?.bottom ?? null, input.borders.bottom);
+  return row.cells.reduce((widestPt, { borders }) => {
+    const own = firstAuthoredTableBorder(borders.bottom, null);
+    return Math.max(widestPt, visibleBorder(own
+      ? toConflictCandidate(own, 'cell') : toConflictCandidate(outer, 'table'))?.widthPt ?? 0);
+  }, 0);
+}
+
 function rowBoundaryFootprintsPt(
   input: TableLayoutInput,
   boundaries: ReturnType<typeof resolvedBoundaries>,
@@ -1907,6 +1919,7 @@ function materializeTableRow(
   const rowBounds = { xPt: rowOriginXPt, yPt: rowTopPt, widthPt, heightPt: rowHeightPt };
   const rowInkBounds = unionLayoutRects([rowBounds, ...cells.map((cell) => cell.inkBounds)])
     ?? rowBounds;
+  const closingRulePt = rowClosingRulePt(input, row);
   return {
     kind: 'table-row',
     id: row.id,
@@ -1919,6 +1932,7 @@ function materializeTableRow(
     heightPt: rowHeightPt,
     contentHeightPt: frame.contentHeightsPt[rowIndex] ?? 0,
     ...(row.repeatedHeader ? { repeatedHeader: true } : {}),
+    ...(closingRulePt > 0 ? { closingRulePt } : {}),
     ...(row.keepNext ? { keepNext: true as const } : {}),
     cells,
   };
