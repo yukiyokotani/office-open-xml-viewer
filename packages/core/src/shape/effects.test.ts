@@ -45,6 +45,7 @@ class RecordingCtx {
   rotate(angle: number) { this.ops.push({ op: 'rotate', args: [angle] }); }
   transform(...a: number[]) { this.ops.push({ op: 'transform', args: a }); }
   setTransform(...a: number[]) { this.ops.push({ op: 'setTransform', args: a }); }
+  clearRect(...a: number[]) { this.ops.push({ op: 'clearRect', args: a }); }
   fillRect(...a: number[]) { this.ops.push({ op: 'fillRect', args: a }); }
   fill(...a: unknown[]) { this.ops.push({ op: 'fill', args: a }); }
   clip(...a: unknown[]) { this.ops.push({ op: 'clip', args: a }); }
@@ -294,64 +295,22 @@ describe('applySoftEdge (ECMA-376 §20.1.8.53)', () => {
     expect(live.ops.some(o => o.op === 'drawImage')).toBe(false);
   });
 
-  it('builds an edge-clamp colour layer, replaces alpha with a blurred silhouette, then blits once', () => {
+  it('paints the body once and takes the blurred outside of its mask out of it', () => {
     const live = new RecordingCtx();
     const paint = vi.fn((c: unknown) => { (c as RecordingCtx).ops.push({ op: 'paintShape' }); });
     const mask = vi.fn((c: unknown) => { (c as RecordingCtx).ops.push({ op: 'paintMask' }); });
-    const se: SoftEdge = { radius: 28575 }; // 3 px (radius/3 = 1px blur)
+    const se: SoftEdge = { radius: 28575 }; // 3 px
     applySoftEdge(live as never, paint as never, BBOX, se, SCALE, DEVICE_W, DEVICE_H, mask as never);
 
-    // THREE aux canvases: the sharp image, the silhouette mask, and the compose
-    // layer. PowerPoint's soft edge feathers symmetrically (outward + inward), so
-    // we cannot just mask the hard-clipped image (that feathers inward only and
-    // leaves a hard outer step). Build an opaque colour layer that extends past
-    // the geometry, then replace its alpha with the blurred silhouette.
-    expect(fake.auxCtxs).toHaveLength(3);
-    const [imageAux, maskAux, composeAux] = fake.auxCtxs;
-
-    // Sharp image: one full-shape paint. Mask layer: one silhouette paint.
-    expect(imageAux.ops.filter(o => o.op === 'paintShape')).toHaveLength(1);
-    expect(maskAux.ops.filter(o => o.op === 'paintMask')).toHaveLength(1);
-    expect(maskAux.ops.some(o => o.op === 'paintShape')).toBe(false);
-
-    // Compose layer: the edge-clamp STRETCH is a 9-arg drawImage (src bbox →
-    // dst bbox expanded by radius on every side), followed by the sharp image
-    // drawn 1:1 (3-arg) to keep the interior crisp.
-    const composeDraws = composeAux.ops.filter(o => o.op === 'drawImage');
-    expect(composeDraws.length).toBeGreaterThanOrEqual(3); // 2 colour-layer draws + mask draw
-    const stretch = composeDraws[0];
-    expect(stretch.args).toHaveLength(9);
-    // The aux canvases are cropped to bbox+margin (perf: A4), so coordinates are
-    // in the CROPPED canvas's LOCAL space. radius=3px → margin=ceil(3)+2=5, so
-    // crop origin = (bbox.x−5, bbox.y−5) = (95, 45); bbox in local space is
-    // (bx,by)=(5,5). The stretch dst is the local bbox grown by `radius` on all
-    // sides = (bx−3, by−3, w+6, h+6) = (2, 2, 206, 86).
-    const CROP_MARGIN = 5;            // ceil(radius)+2 = ceil(3)+2
-    // When the crop is unclamped, crop.x = bbox.x − margin, so bbox in local
-    // space sits exactly `margin` in from the crop edge: bx = by = CROP_MARGIN.
-    const bx = CROP_MARGIN;
-    const by = CROP_MARGIN;
-    expect(stretch.args?.[5]).toBeCloseTo(bx - 3, 6);       // dx (local)
-    expect(stretch.args?.[6]).toBeCloseTo(by - 3, 6);       // dy (local)
-    expect(stretch.args?.[7]).toBeCloseTo(BBOX.w + 6, 6);   // dWidth (unchanged)
-    expect(stretch.args?.[8]).toBeCloseTo(BBOX.h + 6, 6);   // dHeight (unchanged)
-    const sharp = composeDraws[1];
-    expect(sharp.args).toHaveLength(3);
-    // The final live blit is at the crop origin (95, 45), not (0, 0).
-    const liveBlit = live.ops.find(o => o.op === 'drawImage');
-    expect(liveBlit?.args?.[1]).toBeCloseTo(BBOX.x - CROP_MARGIN, 6);
-    expect(liveBlit?.args?.[2]).toBeCloseTo(BBOX.y - CROP_MARGIN, 6);
-
-    // Then the alpha is replaced by the blurred silhouette: a destination-in
-    // pass and a blur(...) filter were used on the compose layer.
-    expect(composeAux.usedCompositeOps).toContain('destination-in');
-    expect(composeAux.usedBlurFilters.length).toBeGreaterThan(0);
-    // Soft-edge `rad` spans ~3σ, so the blur std-dev is radius/3 = 1px.
-    expect(composeAux.usedBlurFilters[0]).toBe('blur(1px)');
-
-    // The compose layer is blitted onto live exactly once; the image/mask auxes
-    // are not blitted directly.
-    expect(live.ops.filter(o => o.op === 'drawImage')).toHaveLength(1);
+    expect(paint).toHaveBeenCalledTimes(1);
+    expect(mask).toHaveBeenCalledTimes(1);
+    const [body, coverage] = fake.auxCtxs;
+    expect(coverage.ops.some(o => o.op === 'paintMask')).toBe(true);
+    expect(body.usedCompositeOps).toEqual(['destination-out']);
+    expect(body.usedBlurFilters).toEqual(['blur(1px)']);
+    // The crop is the bbox and ceil(radius) + 2 px on every side.
+    const blits = live.ops.filter(o => o.op === 'drawImage');
+    expect(blits.map(o => o.args?.slice(1))).toEqual([[BBOX.x - 5, BBOX.y - 5]]);
   });
 });
 

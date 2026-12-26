@@ -11,7 +11,7 @@ import {
   type EffectBBox,
   type PaintShape,
 } from '../../core/src/shape/effects';
-import type { Shadow, SoftEdge, Reflection } from '../../core/src/types/common';
+import type { Shadow, Reflection } from '../../core/src/types/common';
 import { installOffscreenCanvasShim, type NodeCanvasFactory } from './render';
 import { loadSkiaForTests } from './test-imports';
 
@@ -19,18 +19,19 @@ import { loadSkiaForTests } from './test-imports';
  * A4 pixel-equality oracle — cropped aux canvases vs the full-canvas version.
  *
  * `packages/core/src/shape/effects.ts` was changed (perf: A4) to allocate the
- * innerShadow / softEdge auxiliary canvases at the shape's device bbox + effect
+ * innerShadow auxiliary canvases at the shape's device bbox + effect
  * margin instead of the whole live canvas. Cropping must preserve the on-screen
  * pixels for the same effect semantics, one channel at a time. This suite
  * checks that invariant on real skia-canvas pixels:
  *
  *   1. Independent FULL-CANVAS oracles use aux canvas = deviceW × deviceH,
  *      blit at (0,0). Inner shadow uses the current color/offset contract;
- *      soft edge and reflection retain their pre-A4 construction.
+ *      reflection retains its pre-A4 construction. Soft edge and glow, built on
+ *      a reduced surface, are probed against their extent instead.
  *   2. The SAME shape + effect is rendered twice into two identical live skia
  *      canvases: once by the real core helper, once by the oracle.
- *   3. Deterministic paths must match to the byte. The two interior filter
- *      cases use tightly bounded edge equivalence because Skia can choose a
+ *   3. Deterministic paths must match to the byte. The interior filter
+ *      case uses tightly bounded edge equivalence because Skia can choose a
  *      different antialias sample for a cropped surface under native load.
  *
  * The paint callback mimics the pptx renderer: it `setTransform(liveTransform)`
@@ -161,34 +162,6 @@ function oracleInnerShadow(
   c.drawImage(mask.canvas as never, 0, 0);
   liveCtx.save();
   liveCtx.drawImage(c.canvas as never, 0, 0);
-  liveCtx.restore();
-}
-
-function oracleSoftEdge(
-  liveCtx: Ctx2D, paintShape: PaintShape, bbox: EffectBBox, se: SoftEdge,
-  scale: number, dW: number, dH: number, paintMask: PaintShape,
-): void {
-  const radius = se.radius * scale;
-  if (radius <= 0) { paintShape(liveCtx as never); return; }
-  const c = newAux(dW, dH);
-  const mc = newAux(dW, dH);
-  const cc = newAux(dW, dH);
-  paintShape(c as never);
-  mc.fillStyle = '#000';
-  paintMask(mc as never);
-  cc.drawImage(
-    c.canvas as never,
-    bbox.x, bbox.y, bbox.w, bbox.h,
-    bbox.x - radius, bbox.y - radius, bbox.w + radius * 2, bbox.h + radius * 2,
-  );
-  cc.drawImage(c.canvas as never, 0, 0);
-  cc.globalCompositeOperation = 'destination-in';
-  cc.filter = `blur(${radius / 3}px)`;
-  cc.drawImage(mc.canvas as never, 0, 0);
-  cc.filter = 'none';
-  cc.globalCompositeOperation = 'source-over';
-  liveCtx.save();
-  liveCtx.drawImage(cc.canvas as never, 0, 0);
   liveCtx.restore();
 }
 
@@ -392,29 +365,6 @@ describe.skipIf(!skia)('A4 effect crop — byte-exact vs full-canvas oracle (rea
     expectExactPixels(pixels(real.ctx), pixels(oracle.ctx), 'innerShadow origin');
   });
 
-  it('softEdge: cropped output equals full-canvas, interior shape', () => {
-    const se: SoftEdge = { radius: 47625 }; // 5 px feather
-    const real = freshLive();
-    applySoftEdge(real.ctx as never, INTERIOR.paint, INTERIOR.bbox, se, SCALE, DEVICE_W, DEVICE_H, INTERIOR.mask);
-    const oracle = freshLive();
-    oracleSoftEdge(oracle.ctx, INTERIOR.paint, INTERIOR.bbox, se, SCALE, DEVICE_W, DEVICE_H, INTERIOR.mask);
-    expectBoundedEdgePixels(
-      pixels(real.ctx),
-      pixels(oracle.ctx),
-      'softEdge interior',
-      { diffPixels: 128, maxDelta: 64, totalDelta: 16_384 },
-    );
-  });
-
-  it('softEdge: cropped output equals full-canvas, shape clamped at origin', () => {
-    const se: SoftEdge = { radius: 28575 }; // 3 px feather
-    const real = freshLive();
-    applySoftEdge(real.ctx as never, AT_ORIGIN.paint, AT_ORIGIN.bbox, se, SCALE, DEVICE_W, DEVICE_H, AT_ORIGIN.mask);
-    const oracle = freshLive();
-    oracleSoftEdge(oracle.ctx, AT_ORIGIN.paint, AT_ORIGIN.bbox, se, SCALE, DEVICE_W, DEVICE_H, AT_ORIGIN.mask);
-    expectExactPixels(pixels(real.ctx), pixels(oracle.ctx), 'softEdge origin');
-  });
-
   // Coverage across an edge in PowerPoint's exports of glows of 8 and 32 pt.
   it.each([24, 96])('glow of %i px: a solid band of half the radius, then the falloff', (radius) => {
     const live = freshLive();
@@ -432,6 +382,28 @@ describe.skipIf(!skia)('A4 effect crop — byte-exact vs full-canvas oracle (rea
     expect(coverage(0.4)).toBeGreaterThan(0.6);
     expect(coverage(0.6)).toBeLessThan(0.4);
     expect(coverage(0.75)).toBeLessThan(0.1);
+  });
+
+  // PowerPoint's soft edge crosses one half 0.9 of its radius inside the shape and
+  // is through at the edge; a shape may end where the canvas does.
+  it.each([
+    ['inside the canvas', { x: 60, y: 40, w: 200, h: 160 }],
+    ['filling the canvas', { x: 0, y: 0, w: DEVICE_W, h: DEVICE_H }],
+  ])('softEdge: feathers inward from the edge of a shape %s', (_, bbox) => {
+    const live = freshLive();
+    const radius = 30;
+    const paint: PaintShape = c => {
+      c.setTransform(new DOMMatrix() as never);
+      c.fillStyle = '#000000';
+      c.fillRect(bbox.x, bbox.y, bbox.w, bbox.h);
+    };
+    applySoftEdge(live.ctx as never, paint, bbox, { radius: radius * 9525 }, SCALE, DEVICE_W, DEVICE_H);
+    const data = pixels(live.ctx);
+    const coverage = (part: number) => 1 - data[(120 * DEVICE_W + bbox.x + Math.round(part * radius)) * 4] / 255;
+    expect(coverage(0)).toBeLessThan(0.02);
+    expect(coverage(0.6)).toBeLessThan(0.3);
+    expect(coverage(1.2)).toBeGreaterThan(0.7);
+    expect(coverage(1.9)).toBeGreaterThan(0.98);
   });
 
   // TRIPWIRES, not crop proofs: applyReflection stays FULL-CANVAS by design (its

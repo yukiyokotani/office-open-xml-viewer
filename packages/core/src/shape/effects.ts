@@ -153,9 +153,9 @@ function get2d(canvas: AuxCanvas): AuxContext | null {
 // kernel extent makes the cropped result IDENTICAL, pixel for pixel, to the
 // full-canvas version everywhere the shape+effect actually paints.
 //
-// SCOPE: this applies to innerShadow and softEdge, whose final blit is an
-// INTEGER-offset, identity-transform drawImage — a pure pixel copy, byte-exact
-// for any source canvas size. applyReflection is deliberately EXEMPT: its final
+// SCOPE: this applies to every effect here but one: their final blit is an
+// INTEGER-offset, identity-transform drawImage, a pure pixel copy, byte-exact for
+// any source canvas size unless growCoverage resampled the source. applyReflection is deliberately EXEMPT: its final
 // blit resamples the aux under a fractional mirror transform, and skia's texture
 // sampling (edge behaviour + fixed-point phase) depends on the source's
 // size/offset — a cropped source produced platform-dependent 1–7/255 diffs on
@@ -508,21 +508,15 @@ export function applyInnerShadow(
 
 /**
  * softEdge — ECMA-376 §20.1.8.53. "The edges of the shape are blurred, while the
- * fill is not affected." PowerPoint feathers the shape's alpha SYMMETRICALLY
- * about the geometry by `rad` EMU: edge colours bleed OUTWARD past the rect and
- * fade inward, so the perimeter dissolves smoothly into the background.
+ * fill is not affected." PowerPoint's feather lies inside the shape and ends at
+ * its edge: from 2 to 32 pt, in its PDF and picture exports, the alpha is a
+ * Gaussian ramp of deviation rad/3 that crosses one half 0.9 rad inside the edge,
+ * so a shape smaller than twice the radius fades as a whole.
  *
- * Masking a hard-clipped image with a feathered silhouette would feather only
- * inward and leave a hard outer step (the image has no pixels outside the rect).
- * Instead this helper extends the colour layer (with its source opacity) past
- * the geometry via an edge-clamp stretch, then clips it to the blurred
- * silhouette — yielding a clean, symmetric Gaussian falloff. The blur std-dev is
- * `rad/3` (the soft-edge `rad` spans ~3σ), matching PowerPoint's rasterised
- * falloff.
- *
- * `paintMask` paints opaque geometric coverage, including any painted edges
- * and holes, independently of source opacity. When omitted, `paintShape` is
- * reused (correct only for an opaque body).
+ * The outside of the shape is grown inward by that distance, blurred, and taken
+ * out of the painted shape. `paintMask` paints opaque geometric coverage,
+ * including any painted edges and holes, independently of source opacity. When
+ * omitted, `paintShape` is reused (correct only for an opaque body).
  */
 export function applySoftEdge(
   liveCtx: AuxContext,
@@ -541,86 +535,46 @@ export function applySoftEdge(
     return;
   }
 
-  // Margin: the opaque colour layer is the bbox stretched OUTWARD by `radius`
-  // (edge-clamp bleed), so no soft-edge pixel exists past bbox + radius; the
-  // radius/3-σ mask blur (≤3σ = radius extent) can only carve within that band.
-  // +2 px covers the fractional silhouette edge. So `radius` is the exact reach.
   const margin = softEdgeMargin(softEdge, scale);
   const crop = computeCrop(bbox, margin, deviceW, deviceH);
-  // bbox expressed in the cropped canvas's local coordinates.
-  const bx = bbox.x - crop.x;
-  const by = bbox.y - crop.y;
-
   const aux = createAuxCanvas(crop.w, crop.h);
-  if (!aux) {
+  const c = aux ? get2d(aux) : null;
+  if (!aux || !c) {
     paintShape(liveCtx);
     return;
   }
-  const cReal = get2d(aux);
-  if (!cReal) {
-    paintShape(liveCtx);
-    return;
-  }
-  const c = offsetPaintCtx(cReal, crop);
-
-  const mask = paintMask ?? paintShape;
-
-  // 1. Sharp shape (fill + stroke) in device-pixel space (cropped).
-  paintShape(c);
-
-  // PowerPoint's soft edge (ECMA-376 §20.1.8.31) feathers the alpha
-  // SYMMETRICALLY about the geometry: edge colours bleed OUTWARD past the rect
-  // and fade inward, so the perimeter dissolves smoothly into the background.
-  // Masking a hard-clipped image with a feathered silhouette feathers only
-  // inward and leaves a hard outer step (the image has no pixels outside the
-  // rect). Compose three cropped layers at identity to get the outward bleed:
-  const maskAux = createAuxCanvas(crop.w, crop.h);
-  const composeAux = createAuxCanvas(crop.w, crop.h);
-  const mcReal = maskAux ? get2d(maskAux) : null;
-  const cc = composeAux ? get2d(composeAux) : null;
-  if (maskAux && mcReal && composeAux && cc) {
-    const mc = offsetPaintCtx(mcReal, crop);
-    // a. Solid silhouette of the shape (device space; mask applies the live
-    //    transform itself). Blurred in step (c) into the alpha ramp.
-    mc.fillStyle = '#000';
-    mask(mc);
-    // b. Extend the colour layer past the geometry: draw the
-    //    image's bbox stretched outward by `radius` (edge-clamp → border colours
-    //    bleed out), then the sharp image on top to keep the interior crisp.
-    //    Source/dest rects are in the cropped canvas's local space (bx,by).
-    //    Step (c) multiplies this source opacity by the blurred geometric
-    //    coverage, giving the existing symmetric falloff without treating
-    //    material opacity as a second geometric mask.
-    cc.drawImage(
-      aux as CanvasImageSource,
-      bx, by, bbox.w, bbox.h,
-      bx - radius, by - radius, bbox.w + radius * 2, bbox.h + radius * 2,
-    );
-    // Replace the stretched layer beneath the actual geometry before drawing
-    // the sharp source. Source-over twice would raise a translucent interior's
-    // opacity, contrary to §20.1.8.53 (the fill is not affected).
-    cc.globalCompositeOperation = 'destination-out';
-    cc.drawImage(maskAux as CanvasImageSource, 0, 0);
-    cc.globalCompositeOperation = 'source-over';
-    cc.drawImage(aux as CanvasImageSource, 0, 0);
-    // c. Attenuate source alpha by the blurred coverage → symmetric feather. The
-    //    soft-edge `rad` is a blur radius spanning ~3σ (the kernel extent), so
-    //    the Gaussian std-dev — which is what CSS blur() takes — is rad/3. This
-    //    matches PowerPoint's rasterised falloff (measured σ ≈ rad/3).
-    cc.globalCompositeOperation = 'destination-in';
-    cc.filter = `blur(${radius / 3}px)`;
-    cc.drawImage(maskAux as CanvasImageSource, 0, 0);
-    cc.filter = 'none';
-    cc.globalCompositeOperation = 'source-over';
-    liveCtx.save();
-    liveCtx.drawImage(composeAux as CanvasImageSource, crop.x, crop.y);
-    liveCtx.restore();
-    return;
+  paintShape(offsetPaintCtx(c, crop));
+  let mask = aux;
+  if (paintMask) {
+    const canvas = createAuxCanvas(crop.w, crop.h);
+    const mc = canvas ? get2d(canvas) : null;
+    if (canvas && mc) {
+      mc.fillStyle = '#000';
+      paintMask(offsetPaintCtx(mc, crop));
+      mask = canvas;
+    }
   }
 
-  // Fallback (e.g. no OffscreenCanvas): paint the shape un-feathered.
+  // The crop ends at the canvas edge while the shape may end there too or run on
+  // past it. A band around the crop, where the shape is taken as its bbox, keeps
+  // the outside near enough for the first and away for the second.
+  const outside = growCoverage(crop.w + margin * 2, crop.h + margin * 2, radius * 0.9, target => {
+    target.fillRect(0, 0, crop.w + margin * 2, crop.h + margin * 2);
+    target.clearRect(bbox.x - crop.x + margin, bbox.y - crop.y + margin, bbox.w, bbox.h);
+    target.fillRect(margin, margin, crop.w, crop.h);
+    target.globalCompositeOperation = 'destination-out';
+    target.drawImage(mask as CanvasImageSource, margin, margin);
+  });
+  if (outside) {
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalCompositeOperation = 'destination-out';
+    c.filter = `blur(${radius / 3}px)`;
+    c.drawImage(outside.canvas as CanvasImageSource, -margin, -margin, outside.w, outside.h);
+    c.restore();
+  }
   liveCtx.save();
-  liveCtx.drawImage(aux as CanvasImageSource, 0, 0);
+  liveCtx.drawImage(aux as CanvasImageSource, crop.x, crop.y);
   liveCtx.restore();
 }
 
