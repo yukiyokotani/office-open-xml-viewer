@@ -536,6 +536,18 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(pages(2)).toEqual([[0, 0], [33, 6]]);
       });
 
+      // Windows Word, rows of 14 and 30 lines at the top of a page, notes of 14 and 16 lines (WORD_FOOTNOTED_LINE_KEPT).
+      it.each([12, 14])('goes on with a positioned row beside room for its whole note (mode %d)', (mode) => {
+        const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
+          horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
+        const pages = (size: number, ref: number, note: number) => kept(20, mode, [[size, [ref]], [1, []]], [note], { tblpPr: at });
+        expect(pages(14, 12, 14)).toEqual([[2, 0], [5, 0], [5, 14], [3, 0]]);
+        expect(pages(30, 12, 14)).toEqual([[2, 0], [5, 0], [5, 14], [19, 0]]);
+        expect(pages(14, 5, 16)).toEqual([[2, 0], [3, 16], [10, 0]]);
+        // Room for one line: no page takes one line after another.
+        expect(pages(14, 12, 18).map(([lines]) => lines)).toEqual([2, 10, 3]);
+      });
+
       it('cuts a row at the top of a page like one of another table where the page does not hold it with its notes (mode 14)', () => {
         const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
           horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
