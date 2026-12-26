@@ -61,6 +61,8 @@ async function renderCase(route: string, fill: DecorationFill, painters: Pick<Pr
   ]] } : { kind: 'preset', name: body ? 'rightArrow' : 'line', adjustments: [] };
   const size = main && !custom ? 'sm' as const : 'lg' as const;
   const stroke = { color: '000000', width: main && !custom && !body ? 25 : 20, fill,
+    // A line that states no join is round now (core line-join.ts); main mitred it.
+    ...(body ? { lineJoin: 'miter' as const, miterLimit: 10 } : {}),
     ...(body || main === 'shaft' ? {} : { tailEnd: { type: custom && !main ? 'arrow' as const : 'triangle' as const, w: size, len: size } }),
   };
   if (route.startsWith('core')) {
