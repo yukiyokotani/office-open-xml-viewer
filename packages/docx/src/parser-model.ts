@@ -206,6 +206,9 @@ interface InternalNoBreakHyphenWire {
   /** The run belongs to a list label emitted as leading runs by producers
    * other than DOCX, with the label's alignment at its start position. */
   readonly __listLabel?: 'start' | 'end' | 'center';
+  /** The shown value of a text field, in right-to-left text of producers
+   * other than DOCX. */
+  readonly __fieldValue?: boolean;
   readonly __noBreakBefore?: boolean;
   readonly __noBreakAfter?: boolean;
   /** UTF-16 offsets immediately after the injected U+002D glyph. */
@@ -2512,6 +2515,7 @@ export function paragraphAcquisitionInput(
         __symbolCharacter: symbolCharacter,
         __spaceAdvancePt: spaceAdvancePt,
         __listLabel: listLabel,
+        __fieldValue: fieldValue,
         ...publicRun
       } = run as typeof run & InternalNoBreakHyphenWire & {
         __typographyAcquisition?: InternalRunTypographyWire;
@@ -2529,6 +2533,7 @@ export function paragraphAcquisitionInput(
         ...(run.type === 'text' && typeof spaceAdvancePt === 'number'
           && Number.isFinite(spaceAdvancePt) && spaceAdvancePt >= 0 ? { spaceAdvancePt } : {}),
         ...(run.type === 'text' && isListLabel(listLabel) ? { listLabel } : {}),
+        ...(run.type === 'text' && fieldValue === true ? { fieldValue: true } : {}),
         ...(noBreakBefore === true ? { noBreakBefore: true } : {}),
         ...(noBreakAfter === true ? { noBreakAfter: true } : {}),
         ...(noBreakRanges?.length ? { noBreakRanges: Object.freeze(noBreakRanges) } : {}),

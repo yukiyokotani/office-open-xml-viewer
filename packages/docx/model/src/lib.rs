@@ -3596,6 +3596,11 @@ pub struct TextRun {
     /// other geometry do.
     #[serde(rename = "__listLabel", skip_serializing_if = "Option::is_none")]
     pub list_label: Option<&'static str>,
+    /// The run is the shown value of a text field (or its part in one font).
+    /// DOCX never sets it; the producer of a paragraph with right-to-left
+    /// text does where its format orders a field as one neutral character.
+    #[serde(rename = "__fieldValue", skip_serializing_if = "std::ops::Not::not")]
+    pub field_value: bool,
     /// The authored run begins with `<w:noBreakHyphen/>` but could not be
     /// coalesced with its predecessor because a zero-width semantic boundary
     /// (such as a comment anchor) must remain addressable. Layout keeps this

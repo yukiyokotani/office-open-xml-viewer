@@ -225,6 +225,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'ShapeRun<type=shape>.__inlineGroupRotation: missing-in-ts': 'internal channel',
     'ShapeRun<type=shape>.__inlinePosition: missing-in-ts': 'internal channel',
     'ShapeRun<type=shape>.__vmlHorizontalRule: missing-in-ts': 'internal channel (parser-model.ts projects it to ParagraphShapeRun.horizontalRule)',
+    'TextRun<type=text>.__fieldValue: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__listLabel: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakAfter: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__noBreakBefore: missing-in-ts': 'internal channel',

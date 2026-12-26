@@ -984,6 +984,35 @@ fn a_label_in_right_to_left_text_carries_the_complex_font() {
     assert_eq!(number.font_size_cs, Some(16.0));
 }
 
+/// LibreOffice orders a text field as one neutral character: in a paragraph
+/// with right-to-left text its value is a marked run of its own, elsewhere it
+/// joins the text around it.
+#[test]
+fn marks_the_value_of_a_field_in_right_to_left_text() {
+    let automatic = r##"<style:style style:name="R" style:family="paragraph"><style:paragraph-properties style:writing-mode="rl-tb"/></style:style>"##;
+    let text = r##"MOJ <text:date>2026</text:date><text:meta> x</text:meta>"##;
+    let body = format!(
+        r##"<text:p text:style-name="R">{text}</text:p><text:p>{text}</text:p><text:p>א <text:date>2026</text:date></text:p>"##
+    );
+    let document = read_fixture(Fixture {
+        automatic,
+        body: &body,
+        ..Fixture::default()
+    });
+    let values: Vec<Vec<(&str, bool)>> = paragraphs(&document.body)
+        .iter()
+        .map(|paragraph| {
+            text_runs(paragraph)
+                .iter()
+                .map(|run| (run.text.as_str(), run.field_value))
+                .collect()
+        })
+        .collect();
+    assert_eq!(values[0], [("MOJ ", false), ("2026", true), (" x", false)]);
+    assert_eq!(values[1], [("MOJ 2026 x", false)]);
+    assert_eq!(values[2].last(), Some(&("2026", true)));
+}
+
 #[test]
 fn maps_tables_with_spans_and_covered_cells() {
     let automatic = r##"<style:style style:name="Tb" style:family="table"><style:table-properties style:width="200pt" table:align="left"/></style:style><style:style style:name="Cl" style:family="table-column"><style:table-column-properties style:column-width="100pt"/></style:style><style:style style:name="Cell" style:family="table-cell"><style:table-cell-properties fo:border="0.5pt solid #000000" fo:padding="2pt" fo:background-color="#00ff00" style:vertical-align="middle"/></style:style><style:style style:name="R" style:family="table-row"><style:table-row-properties style:min-row-height="30pt"/></style:style>"##;

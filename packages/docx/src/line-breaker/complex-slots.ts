@@ -15,12 +15,33 @@ export interface ComplexSlots {
   readonly start: number;
 }
 
-/** {@link ParagraphBidiText} of the joined `texts` of a paragraph. The slot is
+/** The text of one run, or of a field: a page number or a note mark
+ * (`number`), or other text. */
+export interface BidiPart {
+  readonly text: string;
+  readonly field?: 'number' | 'text';
+}
+
+/** {@link ParagraphBidiText} of the joined `parts` of a paragraph. A field is
+ * one neutral character there; the text in it has levels of its own above
+ * that character's. The slot is
  * that of the text of right-to-left level runs, and of raised left-to-right
  * ones without a left-to-right letter (numbers beside right-to-left text). */
-export function paragraphBidiText(texts: readonly string[], baseRtl: boolean): ParagraphBidiText {
-  const full = texts.join('');
-  const { levels } = getDefaultBidiEngine().computeLevels(full, baseRtl ? 'rtl' : 'ltr');
+export function paragraphBidiText(parts: readonly BidiPart[], baseRtl: boolean): ParagraphBidiText {
+  const full = parts.map(({ text }) => text).join('');
+  const engine = getDefaultBidiEngine();
+  const { levels } = engine.computeLevels(
+    parts.map(({ text, field }) => (field ? '\ufffc'.repeat(text.length) : text)).join(''), baseRtl ? 'rtl' : 'ltr');
+  let at = 0;
+  for (const { text, field } of parts) {
+    const base = levels[at]!;
+    if (field === 'text' && text.length > 0) {
+      const odd = base & 1;
+      engine.computeLevels(text, odd ? 'rtl' : 'ltr').levels
+        .forEach((level, index) => { levels[at + index] = level === 255 ? level : level + base - odd; });
+    }
+    at += text.length;
+  }
   const classes = Array.from(full, (character) => {
     const type = bidiClass(character.codePointAt(0)!);
     return character.length > 1 ? [type, type] : [type];

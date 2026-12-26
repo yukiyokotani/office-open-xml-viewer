@@ -841,6 +841,7 @@ impl<'a> Reader<'a> {
                     styles,
                     parent: Some(0),
                     link: None,
+                    field_in: None,
                 });
                 (inline.contexts.len() - 1) as u32
             }
@@ -1023,11 +1024,13 @@ impl<'a> Reader<'a> {
                     styles: paragraph_chain,
                     parent: None,
                     link: None,
+                    field_in: None,
                 },
                 TextContext {
                     styles: chain,
                     parent: Some(0),
                     link: None,
+                    field_in: None,
                 },
             ]
         });

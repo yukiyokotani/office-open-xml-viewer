@@ -126,6 +126,27 @@ describe('LIBREOFFICE_PARAGRAPH_BIDI', () => {
     expect(lines(runs('אבג 123) זח'), bidi, 56).map((line) => bare(line).trim())).toEqual(['גבא', 'חז )123']);
   });
 
+  it('orders a field as one neutral character', () => {
+    const field = (value: string): Run => ({ ...runs(value)[0]!, text: value, __fieldValue: true }) as unknown as Run;
+    const page = { ...runs('1')[0]!, type: 'field', fieldType: 'other', fallbackText: '7', instruction: 'X' } as unknown as Run;
+    const drawn = (content: readonly Run[], bidi: boolean): string => bare(lines(content, bidi)[0]!);
+    expect(drawn([...runs('Page '), page], true)).toBe('7 Page');
+    expect(drawn([...runs('Page '), page, ...runs(' of')], true)).toBe('Page 7 of');
+    expect(drawn([...runs('Page '), page], false)).toBe('Page 7');
+    expect(drawn(runs('Page 7'), true)).toBe('Page 7');
+    expect(drawn([...runs('(c) MOJ '), field('2026')], true)).toBe('2026 MOJ )c(');
+    expect(drawn([...runs('MOJ '), field('5 Dec 2026')], true)).toBe('Dec 2026 5 MOJ');
+    expect(drawn([...runs('אב '), field('Smith 5, Jones'), ...runs(' גד')], false)).toBe('דג Smith 5, Jones בא');
+    expect(drawn([field('Smith Jones'), ...runs(' (12)')], true)).toBe(')12( Smith Jones');
+  });
+
+  it('orders a list label by itself', () => {
+    const label = (text: string): Run => ({ ...runs(text)[0]!, text, __listLabel: 'start' }) as unknown as Run;
+    for (const [bidi, expected] of [[true, '3 ,12 )a'], [false, 'a) 12, 3']] as const) {
+      expect(bare(lines([label('a)'), label(' '), ...runs('12, 3')], bidi)[0]!)).toBe(expected);
+    }
+  });
+
   it('keeps a symbol in its own font', () => {
     // A bullet a word processor stores as a Symbol code (LibreOffice: OpenSymbol, 12 pt).
     const [bullet] = runs('\uf0b7');
@@ -140,7 +161,7 @@ describe('LIBREOFFICE_PARAGRAPH_BIDI', () => {
   it('gives every line the levels it has in the whole paragraph', () => {
     const texts = ['אב, 12 (AB, c) גד. xy 5% אב', 'مرح، 12/5 (نص) AB 7. 3 نص', 'AB, 12 אב-3 cd, 4. אב!', '12, 34. (אב) [c]'];
     for (const text of texts) for (const baseRtl of [true, false]) {
-      const bidi = paragraphBidiText([text], baseRtl);
+      const bidi = paragraphBidiText([{ text }], baseRtl);
       const whole = getDefaultBidiEngine().computeLevels(text, baseRtl ? 'rtl' : 'ltr').levels;
       for (let from = 0; from < text.length; from += 1) for (let to = from + 1; to <= text.length; to += 1) {
         // A line ends at a space, and never between the parts of a number.
