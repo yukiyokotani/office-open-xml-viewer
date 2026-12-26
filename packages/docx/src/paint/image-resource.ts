@@ -4,7 +4,7 @@ import {
   paintOptionalImagePlaceholder, withDrawingMLShapeTransform,
 } from '@silurus/ooxml-core';
 import type { DrawingMLShapePaintPlan, PathCmd } from '@silurus/ooxml-core';
-import { outsetOutline, presetOutlinePaths } from '@silurus/ooxml-core/internal/outset-outline';
+import { hasPresetOwnOutline, outsetOutline } from '@silurus/ooxml-core/internal/outset-outline';
 import type { ImagePaintResourceDescriptor, LayoutRect } from '../layout/types.js';
 import { isUnavailablePaintResourceHandle, type ResolvedPaintResource } from './resource-session.js';
 import type { PaintCanvas2D } from './types.js';
@@ -181,8 +181,7 @@ export function paintImageResource(
   const options = { transform: { rotation: descriptor.rotation, flipH: descriptor.flipH, flipV: descriptor.flipV, alpha: descriptor.alpha } };
   const { geometry, outline } = descriptor;
   // A preset with outline paths of its own, such as a cube, is stroked on them, over the picture.
-  const ownOutline = outline && geometry?.kind === 'preset' && presetOutlinePaths(
-    geometry.name, 0, 0, bounds.widthPt, bounds.heightPt, [...geometry.adjustments]);
+  const ownOutline = outline && geometry?.kind === 'preset' && hasPresetOwnOutline(geometry.name);
   if (outline && !ownOutline) paintPictureOutline(descriptor, outline, bounds, ctx);
   if (image) {
     const draw = (projection: typeof options): void => drawImageCropped(ctx as CanvasRenderingContext2D, image,

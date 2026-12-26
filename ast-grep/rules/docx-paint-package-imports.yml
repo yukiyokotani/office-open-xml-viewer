@@ -189,7 +189,7 @@ utils:
   outset-outline-value:
     any:
       - regex: "^outsetOutline$"
-      - regex: "^presetOutlinePaths$"
+      - regex: "^hasPresetOwnOutline$"
   from-core:
     has: { field: source, regex: "^['\"]@silurus/ooxml-core['\"]$" }
   from-chart-font-sources:
