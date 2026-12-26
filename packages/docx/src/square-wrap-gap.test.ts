@@ -211,11 +211,11 @@ describe('word-keep-lines-picture-strips', () => {
 
   describe('beside a dropped letter', () => {
     // Three lines high and 20pt wide, after one line of 10pt.
-    const letter = para([text('MMMM')], { framePr: {
-      dropCap: 'drop', lines: 3, wrap: 'around', vAnchor: 'text', hAnchor: 'text', hRule: 'auto', hSpace: 0, vSpace: 0,
+    const letter = (hAnchor: string) => para([text('MMMM')], { framePr: {
+      dropCap: 'drop', lines: 3, wrap: 'around', vAnchor: 'text', hAnchor, hRule: 'auto', hSpace: 0, vSpace: 0,
     } });
-    const beside = (mode: Mode, extra: object) =>
-      paragraphs([para([text('z')]), letter, para([text(line)], { indentRight: 80, ...extra })], mode)
+    const beside = (mode: Mode, extra: object, hAnchor = 'text') =>
+      paragraphs([para([text('z')]), letter(hAnchor), para([text(line)], { indentRight: 80, ...extra })], mode)
         .at(-1)!.lines.map((item) => [Math.round(item.bounds.yPt),
           Math.round(item.placements.find((part) => part.kind === 'text')!.bounds.xPt - 20)]);
     const wrapped = [[30, 20], [40, 20]];
@@ -225,6 +225,15 @@ describe('word-keep-lines-picture-strips', () => {
       expect(beside(mode, { indentRight: 150 }).slice(0, 2)).toEqual(wrapped);
       // All of it stands beside the letter.
       expect(beside(mode, kept)).toEqual(wrapped);
+    });
+
+    // WORD_DROP_CAP_ANCHOR: a negative indent of the text leaves a gap that
+    // holds a word to the left of a letter in the text.
+    it.each([14, 15])('stands to its right only, and beside none in the page margin, in mode %s', (mode) => {
+      const out = { indentLeft: -40, indentRight: 150 };
+      const [first, second, , fourth] = beside(mode, out);
+      expect([first, second, fourth]).toEqual([[30, 20], [40, 20], [60, -40]]);
+      expect(beside(mode, out, 'page').map(([, x]) => x)).toEqual([-40, -40]);
     });
 
     it('stays beside it in mode 15', () => {
