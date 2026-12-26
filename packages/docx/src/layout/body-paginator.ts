@@ -6314,8 +6314,9 @@ function* paginateBodyPassSteps(
             return keepsAll && whole === 0 && next.belowPt > extentPt ? Math.max(extentPt, abovePt) : abovePt;
           }
           const after = lines[count];
+          // The rows that end there fit, whatever the rounding of their sum.
           if (after) return after.belowPt <= extentPt || lines[count - 1]!.belowPt > extentPt
-            ? Math.min(bandPt, after.abovePt) : extentPt;
+            ? Math.min(bandPt, after.abovePt + 1e-6) : extentPt;
           // The rows above the only reference stay on a page that its note does not fit.
           return first.belowPt > extentPt && (state.flow.pageHasContent || !atStoryNarrowedPageStart)
             ? Math.max(extentPt, Math.min(bandPt, first.aboveRowPt)) : extentPt;
@@ -6357,7 +6358,8 @@ function* paginateBodyPassSteps(
         // Mode 14 does not divide the note of a positioned table: the table gets
         // what the whole note leaves (WORD_FOOTNOTED_LINE_KEPT).
         const notesStayWhole = acquired.placement?.coordinateSpace === 'logical-body'
-          && acquired.placement.sectionFlowOwnership === 'host-flow' && !compat.rowStaysAboveFootnoteStart;
+          && acquired.placement.sectionFlowOwnership === 'host-flow' && compat.wordFootnotePageEnds
+          && !compat.rowStaysAboveFootnoteStart;
         const keptLine = !acquired.requiresFreshFlowRegion && !notesStayWhole
           && (notes.continuations.length > 0 || !admittedEndFits(flowChargePt(acquired), notes.reservePt))
           ? footnotedLineKept(offered) : null;

@@ -84,6 +84,17 @@ describe('a text frame that may break between pages', () => {
     expect(pages[0]!.tops).toEqual([600]);
   });
 
+  // Rows of 20pt, each with a footnote of `lines` lines of 10pt.
+  it.each([
+    ['10pt', 12, [5, 5, 2]],
+    // The first two rows end exactly where their notes start.
+    ['0.139in', 24, [2, 2, 2, 2, 2, 2]],
+  ])('keeps the rows whose notes fit the page beside them (at %s, notes of %d lines)', async (y, lines, counts) => {
+    const note = `<text:note text:note-class="footnote"><text:note-body>${'<text:p text:style-name="L">note</text:p>'.repeat(lines)}</text:note-body></text:note>`;
+    const pages = await pagesOf(table(names(0, 12).map((text) => row(`${text}${note}`)).join('')), y, 'paragraph');
+    expect(pages.map((page) => page.texts.length)).toEqual(counts);
+  });
+
   it('starts no page of its own where the break of its paragraph starts the document', async () => {
     const pages = await pagesOf(table(row('r0') + row('r1')), '0pt', 'paragraph', { before: null });
     expect(pages.map((page) => page.texts)).toEqual([['r0', 'r1']]);
