@@ -57,7 +57,7 @@ export const WORD_PAGE_ANCHOR_REGION_REGISTRATION = defineCompatibilityRule({
     version: '16.113.2',
     platform: 'macOS 27.0',
   },
-  description: 'A page-owned drawing belongs to its page, not to the newspaper column its anchor line reaches: in a two-column control Word keeps column 1 wrapped below a margin-relative topAndBottom picture over column 1 while the anchor paragraph moves into column 2. Register such drawings where their section region opens on the page. Page- and margin-anchored floating tables (§17.4.57) are registered there too, without a Word control: registered in the column that reaches the table, a table that moves its preceding text into that column would no longer cover the column it moved it from, and the layout would not settle.',
+  description: 'A page-owned drawing belongs to its page, not to the newspaper column its anchor line reaches: in a two-column control Word keeps column 1 wrapped below a margin-relative topAndBottom picture over column 1 while the anchor paragraph moves into column 2. Register such drawings where their section region opens on the page. A page- or margin-anchored floating table (§17.4.57) is registered in the column that reaches it; only a table that then alternates between columns of one page is registered where the region opens, without a Word control: it moved its preceding text out of a column that it no longer covers, and the layout would not settle.',
 });
 
 export const WORD_ZERO_RELATIVE_SIZE_EXTENT_FALLBACK = defineCompatibilityRule({
