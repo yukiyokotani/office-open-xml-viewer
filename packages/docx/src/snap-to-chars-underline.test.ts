@@ -238,17 +238,6 @@ describe('snap-to-chars-terminal-underline-boundaries', () => {
     expect(horizontal[0]!.x2).toBeCloseTo(31, 6);
   });
 
-  it('does not discard an explicitly authored terminal space', async () => {
-    const plain = recordingCanvas();
-    const spaced = recordingCanvas();
-    await renderDocumentToCanvas(document('あ'), plain.canvas, 0, { dpr: 1, width: 80 });
-    await renderDocumentToCanvas(document('あ '), spaced.canvas, 0, { dpr: 1, width: 80 });
-
-    const end = (lines: readonly StrokeLine[]) => lines
-      .filter((line) => Math.abs(line.y1 - line.y2) < 1e-6)[0]!.x2;
-    expect(end(spaced.strokes)).toBeGreaterThan(end(plain.strokes));
-  });
-
   it('keeps the underline through trailing spaces under ulTrailSpace', async () => {
     // §17.15.3.8: ulTrailSpace underlines trailing spaces; the terminal ink
     // extent must not cut them.
@@ -265,6 +254,25 @@ describe('snap-to-chars-terminal-underline-boundaries', () => {
     const nbsp = recordingCanvas();
     await renderDocumentToCanvas(document('あ\u00a0', { ulTrailSpace: true }), nbsp.canvas, 0, { dpr: 1, width: 80 });
     expect(end(nbsp.strokes)).toBeCloseTo(40, 6);
+  });
+
+  it.each([['あい', 3], ['あ', 1], ['あ', 140]])('underlines none of the line-end spaces after %s (%d)', async (text, spaces) => {
+    // WORD_LINE_END_SPACE_HANGS.
+    for (const underlined of [false, true]) {
+      const { canvas, strokes } = recordingCanvas();
+      const doc = document('', { runs: [textRun(text, underlined), textRun(' '.repeat(spaces))] });
+      Object.assign(doc.section, { pageWidth: 80, marginRight: 40 });
+      await renderDocumentToCanvas(doc, canvas, 0, { dpr: 1, width: 80 });
+      const ends = strokes.filter((line) => Math.abs(line.y1 - line.y2) < 1e-6).map((line) => line.x2);
+      expect(Math.max(0, ...ends)).toBeLessThanOrEqual(underlined ? text.length * 20 : 0);
+    }
+    // §17.15.3.8 ulTrailSpace: to their end or to the edge of the text.
+    const { canvas, strokes } = recordingCanvas();
+    const doc = document('', { runs: [textRun(text, false), textRun(' '.repeat(spaces))], ulTrailSpace: true });
+    Object.assign(doc.section, { pageWidth: 80, marginRight: 40 });
+    await renderDocumentToCanvas(doc, canvas, 0, { dpr: 1, width: 80 });
+    const ends = strokes.filter((line) => Math.abs(line.y1 - line.y2) < 1e-6).map((line) => line.x2);
+    expect(Math.max(0, ...ends)).toBeCloseTo(text.length === 2 ? 0 : 40, 6);
   });
 
   it('trims each authored hard-break line at its final glyph', async () => {

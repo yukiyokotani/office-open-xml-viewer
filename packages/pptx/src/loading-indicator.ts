@@ -23,12 +23,24 @@ export function createPptxLoadingIndicator(wrapper: HTMLElement): CanvasLoadingI
 
   const reducedMotion = ownerDocument.defaultView
     ?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-  if (!reducedMotion && typeof circle.animate === 'function') {
-    circle.animate(
-      [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }],
-      { duration: 800, iterations: Infinity, easing: 'linear' },
-    );
-  }
+  if (reducedMotion || typeof circle.animate !== 'function') return indicator;
 
+  // The document's timeline keeps the target of a running animation alive, and
+  // with it the whole slide wrapper and its canvas, also after the viewer has
+  // removed them. So the endless rotation runs only while a slide loads.
+  let rotation: Animation | null = null;
+  const setLoading = indicator.setLoading.bind(indicator);
+  indicator.setLoading = (loading) => {
+    setLoading(loading);
+    if (loading) {
+      rotation ??= circle.animate(
+        [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }],
+        { duration: 800, iterations: Infinity, easing: 'linear' },
+      );
+    } else {
+      rotation?.cancel();
+      rotation = null;
+    }
+  };
   return indicator;
 }

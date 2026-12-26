@@ -325,6 +325,10 @@ export interface GapTransaction {
   /** The rejected head is an object: WORD_SQUARE_WRAP_GAP breaks words only,
    * so the line keeps asking for a window that holds it. */
   objectHead?: true;
+  /** WORD_TAB_GLUED_TO_FOLLOWING_TEXT: whether a window, given by its edges
+   * in the paragraph's coordinates, holds the rejected tab that starts the
+   * line together with the text after it. */
+  tabHead?: (leftPx: number, rightPx: number) => boolean;
   /** The clear of the previous line's break (§17.3.3.1 `w:clear`): only a
    * window whose cleared side(s) are free admits this line, which is then
    * float-conditioned. */

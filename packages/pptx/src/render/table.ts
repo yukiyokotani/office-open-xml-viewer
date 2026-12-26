@@ -448,6 +448,15 @@ export function renderTableWithLayoutMemo(
   // rasterizer difference is not a colour compensation rule for Canvas.
   // Image fills share shape decoding, effects, crop/tile placement and cache
   // ownership; ordinary fills keep the canvas-aware gradient/pattern resolver.
+  // Two antialiased fills that meet inside a device pixel let what is behind the
+  // table through, a line along every column without a rule. So both end at the
+  // same whole device pixel, unless the table is turned.
+  const device = ctx.getTransform?.();
+  const upright = device && device.b === 0 && device.c === 0 && device.a !== 0 && device.d !== 0;
+  // The two cells of an edge reach it by different sums: the offset keeps a
+  // half pixel on one side for both.
+  const wholePixel = (at: number, step: number, origin: number) =>
+    (Math.round(at * step + origin + 1e-4) - origin) / step;
   const paintTableFill = (fill: Fill | null, x: number, y: number, w: number, h: number, authoredWidth: number, authoredHeight: number) => {
     if (fill?.fillType === 'image') {
       ctx.beginPath();
@@ -458,7 +467,11 @@ export function renderTableWithLayoutMemo(
       const paint = resolveShapeFill(fill, ctx, x, y, w, h, el.rotation, scale * PT_TO_EMU);
       if (paint) {
         ctx.fillStyle = paint;
-        ctx.fillRect(x, y, w, h);
+        if (upright) {
+          const [left, top] = [wholePixel(x, device.a, device.e), wholePixel(y, device.d, device.f)];
+          ctx.fillRect(left, top,
+            wholePixel(x + w, device.a, device.e) - left, wholePixel(y + h, device.d, device.f) - top);
+        } else ctx.fillRect(x, y, w, h);
       }
     }
   };

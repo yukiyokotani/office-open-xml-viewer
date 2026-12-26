@@ -103,6 +103,29 @@ describe('normAutofit without stored fontScale (PowerPoint PDF controls)', () =>
     expect(Math.max(...baselines)).toBeLessThanOrEqual(60);
   });
 
+  it('paints text columns filled to the foot, and anchors them by their height', () => {
+    // Lines of 28.8 pt in a 100 pt box: three fit (86.4 pt), a fourth does not.
+    const place = (count: number, verticalAnchor: 't' | 'ctr' | 'b', rtlCol = false) => {
+      const { ctx } = context();
+      const at: [number, number][] = [];
+      (ctx as unknown as { fillText: (t: string, x: number, y: number) => void }).fillText =
+        (_t, x, y) => at.push([x, y]);
+      const one = body().paragraphs[0]!;
+      renderTextBody(ctx, body({ autoFit: 'none', numCol: 2, spcCol: 0, verticalAnchor, rtlCol,
+        paragraphs: Array.from({ length: count }, () => one) }), 0, 0, 400, 100, SCALE);
+      return at;
+    };
+    const top = place(5, 't');
+    expect(top.map(([x]) => x)).toEqual([0, 0, 0, 200, 200]);
+    expect(top[3]![1]).toBeCloseTo(top[0]![1]);
+    expect(place(5, 't', true).map(([x]) => x)).toEqual([200, 200, 200, 0, 0]);
+    // Eight lines need four in each column, 115.2 pt.
+    const bottom = place(8, 'b');
+    expect(bottom.map(([x]) => x)).toEqual([0, 0, 0, 0, 200, 200, 200, 200]);
+    expect(bottom[0]![1]).toBeCloseTo(top[0]![1] - 15.2);
+    expect(place(8, 'ctr')[0]![1]).toBeCloseTo(top[0]![1] - 7.6);
+  });
+
   it('shrink-to-fit shrinks wrapped text wider than its box', () => {
     // A 9.6 pt wide box: no single 24 pt glyph (13.2 pt) fits, however the
     // line breaks; at the 0.7 level (16.8 pt, 9.24 pt) it does.

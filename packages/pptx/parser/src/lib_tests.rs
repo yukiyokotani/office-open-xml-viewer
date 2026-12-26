@@ -5,6 +5,7 @@ use crate::comments::*;
 use crate::markdown::{render_presentation_md, render_runs_md, MarkdownWriter};
 use crate::slide::*;
 use crate::text::*;
+use ooxml_common::bullet::{parse_bu_sz_pct, parse_bu_sz_pts, BuColor, BuFont, BuSize};
 use ooxml_common::depth::xml_dom_complexity_exceeds;
 use ooxml_common::json_measurement::measure_json;
 use ooxml_common::math::{display_equations, nodes_to_text};

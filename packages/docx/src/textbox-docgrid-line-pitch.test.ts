@@ -181,27 +181,24 @@ describe('text-box lines snap to the section docGrid line pitch (ECMA-376 §17.6
   });
 
   // §17.3.3.25 ruby in a text box flows through the SAME shared line engine as
-  // body ruby, so a ruby line must take lineBoxHeight's ruby branch (measured
-  // glyph box), NOT the plain-EA design-height cell count. The ruby box keeps
-  // 游明朝 (tabled since issue #1013): its 18 pt design line is 25.79 pt, so
-  // the plain-EA rule would round to ceil(25.79/18) = 2 cells = 36 pt — while
-  // the ruby branch keeps the measured 1.0×em glyph box, exactly one 18 pt
-  // cell. `line.hasRuby` (built by layoutLines from the run's ruby annotation)
-  // must reach lineBoxHeight in BOTH text-box paths.
-  it('keeps a ruby line on its measured glyph box (1 cell), not the design cell count', () => {
+  // body ruby, so a line with ruby takes at least the cells of the same line
+  // without it (WORD_RUBY_LINE_HEIGHT). The ruby box keeps 游明朝 (tabled since
+  // issue #1013): its 18 pt design line is 25.79 pt, ceil(25.79/18) = 2 cells,
+  // and the guide fits in them.
+  it('keeps the design cells of a line whose guide fits in them', () => {
     const { ctx, fillTexts } = makeRecordingCanvas();
     acquireAndPaintShapeTextBox(rubyTextbox(), 0, 0, 60, 400, ctx, 1, {}, new Map(),
       stateWithGrid(ctx, { type: 'lines', linePitchPt: PITCH }));
     // Ruby annotations draw at their own y; measure the BASE lines only (18 px
-    // mock font). Base baselines are 18 pt apart (1 cell), not 36 (2 cells).
+    // mock font). Base baselines are 36 pt apart (2 cells).
     const baseYs = [...new Set(
       fillTexts.filter((f) => !/[るび]/.test(f.text)).map((f) => f.y),
     )].sort((a, b) => a - b);
     expect(baseYs.length).toBeGreaterThanOrEqual(2);
-    expect(baseYs[1] - baseYs[0]).toBeCloseTo(PITCH, 3);
+    expect(baseYs[1] - baseYs[0]).toBeCloseTo(2 * PITCH, 3);
   });
 
-  it('retained spAutoFit acquisition totals ruby lines at the measured glyph box (1 cell each)', () => {
+  it('retained spAutoFit acquisition totals the design cells of lines with ruby', () => {
     const { ctx } = makeRecordingCanvas();
     const shape = rubyTextbox();
     shape.textAutofit = 'sp';
@@ -210,9 +207,8 @@ describe('text-box lines snap to the section docGrid line pitch (ECMA-376 §17.6
       shape, 0, 0, 60, 400, ctx, 1, {}, gridState,
     )?.flowBounds.heightPt ?? 0;
     // rubyTextbox lands each of its three runs on its own line (3 × 18 pt runs
-    // exactly fill the 60 pt width). Each ruby line is ONE 18 pt cell (its
-    // measured 1.0×em glyph box), not the 2 cells the 游明朝 design height
-    // (25.79 pt) would claim through the plain-EA rule.
-    expect(hGrid).toBeCloseTo(3 * PITCH, 3);
+    // exactly fill the 60 pt width). Each takes the 2 cells of the 游明朝 design
+    // height (25.79 pt).
+    expect(hGrid).toBeCloseTo(3 * 2 * PITCH, 3);
   });
 });

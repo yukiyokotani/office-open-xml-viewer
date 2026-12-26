@@ -9,7 +9,7 @@ import {
   graphemeClusterOffsets, isSymbolFontFamily, type HyperlinkTarget,
 } from '@silurus/ooxml-core';
 import { classifyPptxHyperlink } from '../hyperlink';
-import type { PowerPointFaceMetrics } from '../powerpoint-line-metrics.js';
+import { convertedSymbolMetrics, type PowerPointFaceMetrics } from '../powerpoint-line-metrics.js';
 import { emptyEastAsianSlotCjkLang, isEastAsianSlotSymbol } from '../east-asian-default.js';
 import { runTextFontData, type PptxFontSlot, type PptxTextFontData } from '../run-font-data.js';
 import {
@@ -530,12 +530,13 @@ export function paragraphInputRuns(
     // would without a metric (wholeFontMetrics settles which metric they keep).
     const splitShare = (share: PowerPointFaceMetrics | undefined) => share?.partial ? undefined : share;
     let groupFamily = family;
+    let groupSymbol = false;
     const latinShare = lineMetricFor(family, bold, italic, rc, measureCtx, fontDataFor('latin', family)) ?? null;
     const emitGroup = () => {
       if (group) {
         input.push({ type: 'text', text: group,
           style: { ...baseStyle, font: groupFont, lineMetric: groupShare,
-            lineMetricLatin: latinShare, faceFamily: groupFamily, faceFamilyLatin: family,
+            ...(groupSymbol ? { lineMetricMark: latinShare ?? undefined } : { lineMetricLatin: latinShare }), faceFamily: groupFamily, faceFamilyLatin: family,
             fontLatin: stackFontFor('latin', family, '') } });
       }
       group = '';
@@ -569,6 +570,7 @@ export function paragraphInputRuns(
       let font = eaSymbol ? stackFontFor('ea', familyEa, cluster)
         : eaGlyph ? eaFont : csGlyph ? csFontFor(csFace, cluster) : stackFontFor('latin', family, cluster);
       let face = eaGlyph ? familyEa : csFace;
+      let symbolGlyph = false;
       // Measured in the stack that paints the cluster (`font` above).
       let share = lineMetricFor(face, bold, italic, eaGlyph ? eaRc : rc, measureCtx,
         fontDataFor(eaGlyph ? eaSlot : csGlyph ? csSlot : 'latin', face), cluster, font, within);
@@ -589,7 +591,13 @@ export function paragraphInputRuns(
           glyph = segments.map((part) => part.text).join('') + cluster.slice(ch.length);
           font = buildFont(bold, italic, drawSizePx,
             converted ? 'sans-serif' : symbolFamily, rc, glyph);
-          share = undefined;
+          symbolGlyph = true;
+          // The symbol font sizes the line, whether the host paints it or its
+          // converted text, and the run's latin face does not beside it
+          // (PowerPoint's PDFs of 20 and 32 pt symbols of five fonts between
+          // runs of 20 pt Arial).
+          share = converted ? convertedSymbolMetrics(authoredFamilyOf(symbolFamily, rc))
+            : lineMetricFor(symbolFamily, bold, italic, rc, measureCtx, undefined, glyph, font);
           face = converted ? 'sans-serif' : symbolFamily;
         } else if (segments[0]!.text !== ch) {
           // A kept bare code written F0-shifted (core symbol-font.ts): the
@@ -608,6 +616,7 @@ export function paragraphInputRuns(
       groupShare = !group || groupShare === share ? share : undefined;
       group += glyph;
       groupFont = font;
+      groupSymbol = symbolGlyph;
       groupFamily = face;
       lastCluster = cluster;
     }
@@ -640,7 +649,7 @@ export function paragraphInputRuns(
     // stay apart, or the merged segment would drop one slot's share and a
     // purely visual difference (colour) would decide the line height.
     && a.lineMetric === b.lineMetric
-    && a.lineMetricLatin === b.lineMetricLatin;
+    && a.lineMetricLatin === b.lineMetricLatin && a.lineMetricMark === b.lineMetricMark;
   return { input, sameStyle, breakMarks };
 }
 
@@ -811,7 +820,8 @@ export function layoutParagraph(
   //   24 pt and 60 pt runs, in the run's face or another;
   // - #1663: the same marks without a face of their own (a:br without rPr,
   //   lang-only or size-only rPr / endParaRPr) contribute the face they
-  //   inherit from the list style. An omitted endParaRPr contributes nothing.
+  //   inherit from the list style. An omitted endParaRPr contributes the
+  //   latin face of the last run, which shows after a symbol only (pptx-037).
   // A mark alone on its line keeps its own size (the empty-line rules above).
   const followingMark = (mark: LayoutSegment, lineSegments: readonly LayoutSegment[]): LayoutSegment => {
     const previous = lineSegments[lineSegments.length - 1];
@@ -848,10 +858,12 @@ export function layoutParagraph(
     const breakStyle = endsInBreak ? (input[line.endBreakRun!] as { style?: LayoutSegment }).style : undefined;
     const breakMark = endsInBreak ? breakMarks.get(line.endBreakRun!) : undefined;
     const hasText = line.segments.length > 0;
+    const last = content[content.length - 1];
     const metricMarks = hasText
       ? [
           ...(breakMark ? [followingMark(breakMark, content)] : []),
           ...(isLastLine && endMark ? [followingMark(endMark, content)] : []),
+          ...(isLastLine && !endMark && last?.lineMetricMark ? [{ ...last, text: '', lineMetric: last.lineMetricMark }] : []),
         ]
       : [];
     return {

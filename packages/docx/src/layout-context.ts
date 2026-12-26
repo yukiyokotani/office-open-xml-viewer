@@ -355,13 +355,8 @@ function normalizeGridKind(type: string | null | undefined): SectionGridContext[
   }
 }
 
-/** `hangMeasured`: a hang is measured without a document grid, and in the
- * bounded Japanese paragraph-OFF class (w2144-kinoff controls) on one too.
- * A policy that hangs nothing holds on a grid. */
-function withCjkClosingMarkHang(
-  policy: CjkClosingMarkHang | undefined, hangMeasured: boolean,
-): { cjkClosingMarkHang?: CjkClosingMarkHang } {
-  return policy === undefined || (policy !== 'none' && !hangMeasured) ? {} : { cjkClosingMarkHang: policy };
+function withCjkClosingMarkHang(policy: CjkClosingMarkHang | undefined): { cjkClosingMarkHang?: CjkClosingMarkHang } {
+  return policy === undefined ? {} : { cjkClosingMarkHang: policy };
 }
 
 /** A paragraph context outside the measured class of
@@ -647,9 +642,7 @@ function resolveParagraphLayoutContextFor(
       paragraphOffAdmitted,
       // Off the grid, a header has no last cell for the mark to stand behind.
       characterGridActive && section.grid.kind === 'snapToChars',
-    ), (!isSectionLineGrid(section.grid.kind) && !characterGridActive)
-      || (characterGridActive && section.grid.kind === 'snapToChars' && settings.compat.cjkClosingMarkHangProfile === 'mode15')
-      || (paragraphOffAdmitted && paragraph.kinsoku === false)),
+    )),
     ...(paragraph.topLinePunct === true && wordTopLinePunctuationInScope({
       story: story.story,
       headerFooter: story.headerFooterHosted === true,
