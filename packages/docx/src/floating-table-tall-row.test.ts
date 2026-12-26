@@ -38,7 +38,7 @@ function tableBodies(before: number, vertAnchor: string, tblpY: number, mode: nu
       </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${rows}</w:tbl>${note === undefined ? para('AFTER') : '<w:p><w:r><w:footnoteReference w:id="1"/></w:r></w:p>'}
       <w:sectPr><w:pgSz w:w="6000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/>${section}</w:sectPr>`, mode, note);
 }
-function documentBodies(content: string, mode: number | 'plain', note?: string): string[] {
+function documentBodies(content: string, mode: number | 'plain', note?: string, layer: 'body' | 'notes' = note === undefined ? 'body' : 'notes'): string[] {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>${note === undefined ? '' : '<Relationship Id="f" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>'}</Relationships>`],
@@ -51,7 +51,7 @@ function documentBodies(content: string, mode: number | 'plain', note?: string):
   if (mode === 'plain') parsed.settings.__plainTableRowPagination = true;
   const { document } = normalizeInternalDocumentModel(parsed);
   const { pages } = layoutDocument(document, createLayoutServices(document, { measureContext: context, allowFootnoteContinuation: note !== undefined }), { currentDateMs: 0 });
-  return pages.map((page) => JSON.stringify(note === undefined ? page.layers.body : page.layers.notes));
+  return pages.map((page) => JSON.stringify(page.layers[layer]));
 }
 const linesOf = (body: string) => [...body.matchAll(/"kind":"text"[^{}]*?"text":"(L\d+)"/g)].map((match) => match[1]!);
 const rowLines = (...args: Parameters<typeof bodies>) => bodies(...args).map(linesOf);
@@ -228,4 +228,24 @@ it('settles a floating table that moves between two places on the page', () => {
     tableOf('w:horzAnchor="margin" w:tblpX="95" w:tblpY="99"/>', 3, 3120, [['', words('L', 29)]])}
     <w:sectPr><w:pgSz w:w="12240" w:h="12000"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>`, 14).map(wordsOf);
   expect(pages.flat()).toEqual(names('L', 10000, 10029));
+});
+
+// The row, or the header row with the merged row below it, is taller than a
+// page and is not cut. A note in another column leaves it less room still.
+const beside = (columns: number, rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="1400" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="700"/><w:gridCol w:w="700"/></w:tblGrid>${rows}</w:tbl>
+  <w:p/><w:sectPr><w:pgSz w:w="6000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/><w:cols w:num="${columns}" w:space="400"/></w:sectPr>`;
+const noted = (lines: string[]) => `<w:tc>${lines.map(para).join('')}</w:tc>`.replace(/<\/w:p><\/w:tc>$/, '<w:r><w:footnoteReference w:id="1"/></w:r></w:p></w:tc>');
+const bodyLines = (columns: number, mode: number, words: number, rows: string) =>
+  documentBodies(beside(columns, rows), mode, para(names('N', 10, 10 + words).join(' ')), 'body').map(linesOf);
+
+it.each([14, 15])('places a tall row with rotated text beside a note of another column (mode %s)', (mode) => {
+  const pages = bodyLines(2, mode, 60, `<w:tr>${noted(['R'])}${cell(['S'])}</w:tr><w:tr><w:trPr>${height('atLeast', 120)}</w:trPr>
+    <w:tc><w:tcPr><w:textDirection w:val="btLr"/></w:tcPr>${para('T')}</w:tc>${cell(names('L', 10, 18))}</w:tr>`);
+  expect(pages.flat()).toEqual(names('L', 10, 18));
+});
+
+it.each([[14, 1], [15, 7]] as const)('places a row below a header row whose merged text makes both taller than the page (mode %s)', (mode, count) => {
+  const pages = bodyLines(3, mode, 1, `<w:tr><w:trPr><w:tblHeader/>${height('exact', 30)}</w:trPr>${cell(['H'])}${cell(names('M', 10, 28), '<w:vMerge w:val="restart"/>')}</w:tr>
+    <w:tr>${noted(names('L', 10, 10 + count))}${cell(['X'], '<w:vMerge/>')}</w:tr>`);
+  expect(pages.flat()).toEqual(names('L', 10, 10 + count));
 });

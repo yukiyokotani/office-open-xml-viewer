@@ -5985,6 +5985,9 @@ function* paginateBodyPassSteps(
         // placed paragraph frame. Other tables charge their block advance.
         const flowChargePt = (block: typeof acquired): number =>
           block.relocationBlockExtentPt ?? block.blockExtentPt;
+        const inFreshRegion = (block: typeof acquired): typeof acquired => Object.freeze({
+          ...block, blockExtentPt: 0, nextCursor: cursor ?? null, requiresFreshFlowRegion: true,
+        });
         // #2505, Windows Word mode 15: the over-page line occupies
         // the band alone. Its reference stays here, its note starts on
         // the following page through the normal continuation queue, with no
@@ -6278,7 +6281,9 @@ function* paginateBodyPassSteps(
             const started = admitFootnotesInOrder(footnoteIdsInRetainedSlice(candidate.layout), widthPt, roomPt);
             if (admittedEndFits(flowChargePt(candidate), started.reservePt)) return { acquired: candidate, notes: started };
           }
-          const held = candidates.at(-1)!;
+          // Offered the page without notes, a part that is not cut stays inside it.
+          const last = candidates.at(-1)!;
+          const held = last.layout.clipBounds === undefined && flowChargePt(last) > bandPt ? requestAt(bandPt) : last;
           return { acquired: held, notes: deferredFootnotes(footnoteIdsInRetainedSlice(held.layout)) };
         };
         const keptLine = !acquired.requiresFreshFlowRegion && !admittedEndFits(flowChargePt(acquired), notes.reservePt)
@@ -6307,6 +6312,18 @@ function* paginateBodyPassSteps(
             if (acquired.uprightBlockEndPt !== undefined && !(cannotMove
               && lastFootnoteAdmission.ids.length > 0 && lastFootnoteAdmission.reservePt === Number.MAX_VALUE)) break;
             assertAdmission(lastFootnoteAdmission.ids, lastFootnoteAdmission.reservePt, lastFootnoteAdmission.chargePt);
+            // A part taller than an empty page that is not cut in less extent (a
+            // row of rotated text, header rows with a merged row below them)
+            // crosses the end of a region that has other content or a note, and
+            // the layout fails (BOTTOM_MARGIN_INVASION). It goes on until a
+            // region is empty.
+            const crossesRegion = acquired.layout.clipBounds === undefined
+              && (state.flow.pageHasContent || state.footnoteReservePt > 0)
+              && flowChargePt(acquired) > freshPageExtent(state);
+            if (crossesRegion && notes.ids.length === 0) {
+              acquired = inFreshRegion(acquired);
+              break;
+            }
             if (lastFootnoteAdmission.reservePt > 0
               && lastFootnoteAdmission.chargePt > freshNotePageExtent(state)) break;
             if ((state.flow.pageHasContent || state.footnoteReservePt > 0) && lastFootnoteAdmission.reservePt > 0
@@ -6318,12 +6335,7 @@ function* paginateBodyPassSteps(
               // region cannot also hold its notes. A fresh page can (the
               // oversized case broke out above): the fragment moves there
               // with its notes, as a paragraph whose notes do not fit does.
-              acquired = Object.freeze({
-                ...acquired,
-                blockExtentPt: 0,
-                nextCursor: cursor ?? null,
-                requiresFreshFlowRegion: true,
-              });
+              acquired = inFreshRegion(acquired);
               break;
             }
             if (!state.flow.pageHasContent && acquired.placement?.coordinateSpace === 'upright-physical'
@@ -6336,6 +6348,10 @@ function* paginateBodyPassSteps(
             }
             // No page holds the fragment with its notes (atPageStartWithNotes).
             if (!state.flow.pageHasContent && services.allowFootnoteContinuation === true) break;
+            if (crossesRegion) {
+              acquired = inFreshRegion(acquired);
+              break;
+            }
             throw new LayoutInvariantError('NON_CONVERGENCE', 'Table footnote admission did not converge');
           }
           seenCandidates.add(fingerprint);
@@ -6427,9 +6443,7 @@ function* paginateBodyPassSteps(
           if (noteController && !covered && state.flow.pageHasContent) {
             // An empty page has more room for the row and its notes. Only
             // there does the page keep what it cannot admit.
-            acquired = Object.freeze({
-              ...acquired, blockExtentPt: 0, nextCursor: cursor ?? null, requiresFreshFlowRegion: true,
-            });
+            acquired = inFreshRegion(acquired);
           } else if (noteController) {
             if (covered) noteController.covered(notes.ids);
             noteController.hold(notes.ids, Math.min(
@@ -6441,9 +6455,7 @@ function* paginateBodyPassSteps(
             notes = deferredFootnotes(notes.ids);
           } else {
             // An empty page takes the part that leaves the notes their room.
-            acquired = Object.freeze({
-              ...acquired, blockExtentPt: 0, nextCursor: cursor ?? null, requiresFreshFlowRegion: true,
-            });
+            acquired = inFreshRegion(acquired);
           }
         }
         if (acquired.requiresFreshFlowRegion && pageStoryTableIds && fittedToStoryTables
