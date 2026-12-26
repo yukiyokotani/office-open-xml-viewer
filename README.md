@@ -643,6 +643,9 @@ document.destroy(); // release it yourself when every pane is gone
 `PptxViewer` and `PptxScrollViewer` use `fromPresentation(...)`; `XlsxViewer`
 and `XlsxSheetViewer` use `fromWorkbook(...)`.
 
+Every open document, of any format, holds its own WASM memory until
+`destroy()`, and Chrome allows about 124 of them per page.
+
 An engine load can be cancelled with `signal` (`LoadSignalOptions`), accepted
 by `DocxDocument.load`, `PptxPresentation.load` and `XlsxWorkbook.load` only.
 Aborting rejects `load()` at once with an `Error` named `AbortError` and
