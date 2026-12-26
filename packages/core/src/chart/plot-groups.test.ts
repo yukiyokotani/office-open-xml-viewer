@@ -90,10 +90,16 @@ test('a visible or reversed secondary category axis stays outside the shared pai
     .toBe('unsupported');
 });
 
-test('date axes keep a deleted secondary category axis outside', () => {
-  expect(classicPlotDispatch(combo(['line', 'line'], { hidden: true, dateAxis: true }))).toBe('unsupported');
-  expect(classicPlotDispatch({ ...combo(['line', 'line'], { hidden: true }), catAxisIsDate: true }))
-    .toBe('unsupported');
+test('a group on a deleted secondary category axis shares the dates of the first axis', () => {
+  // The first axis decides, whatever type the deleted one has.
+  for (const dateAxis of [true, false]) {
+    const dated = { ...combo(['line', 'line'], { hidden: true, dateAxis }), catAxisIsDate: true };
+    expect(classicPlotDispatch(dated)).toBe('line-groups');
+    expect(classicPlotDispatch({ ...dated, catAxisIsDate: false })).toBe('line-groups');
+  }
+  // Shown, a second date axis has dates of its own, which no painter has yet.
+  const shown = { ...combo(['bar', 'line'], { hidden: false, dateAxis: true }), catAxisIsDate: true };
+  expect(classicPlotDispatch(shown)).toBe('unsupported');
 });
 
 test('a line on deleted secondary categories shares the plot of horizontal bars', () => {

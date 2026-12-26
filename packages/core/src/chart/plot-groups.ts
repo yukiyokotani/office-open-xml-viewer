@@ -155,8 +155,10 @@ function drawsHorizontalBarPairs(chart: ChartModel, groups: readonly ChartPlotGr
       || (!chart.valAxisHidden && chart.secondaryValAxis?.hidden !== true));
 }
 
+/** An automatic category axis takes the dates of all its series only if they agree;
+ * no control has a deleted second axis over other dates beside one. */
 function automaticDatesAreShared(chart: ChartModel): boolean {
-  return chart.catAxisAutoType === true && chart.series.every(({ categories }) => !categories?.length
+  return chart.catAxisAutoType !== true || chart.series.every(({ categories }) => !categories?.length
     || categories.length === chart.categories.length && categories.every((date, index) => date === chart.categories[index]));
 }
 
@@ -192,8 +194,10 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   //   the shared painters take one count for every group, so every category
   //   series must carry the same count (group order does not matter: the
   //   model's categories come from the first series, whichever axis it uses);
-  // - date axes keep their own date scales, unless an automatic axis found the
-  //   same dates in every series (chart 71 of the control exports auto-date-r1);
+  // - dates: the points stand on the dates of the first axis, in the order of the
+  //   file, whatever dates or type the deleted one has (chart 10 of the PowerPoint
+  //   control export date-order-review-r1, charts 71 and 73 of auto-date-r1, chart
+  //   11 of the Excel one gap3-updown);
   // - horizontal bars on two axis pairs are painted before; beside another
   //   family only a line over them has secondary axes
   //   (`drawsLinesOverHorizontalBars`).
@@ -222,7 +226,6 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   const sharesCategories = chart.secondaryCatAxis?.hidden === true
     && (chart.secondaryCatAxis.orientation ?? 'minMax') === 'minMax'
     && (chart.catAxisOrientation ?? 'minMax') === 'minMax'
-    && chart.secondaryCatAxis.dateAxis !== true
     && (chart.catAxisIsDate !== true || automaticDatesAreShared(chart))
     && (!horizontalBars || drawsLinesOverHorizontalBars(chart))
     // A series without categories of its own (`categories` absent, which the

@@ -3165,11 +3165,16 @@ mod tests {
             parse(&visible, line_ids),
             (resolved.clone(), false, Some(false))
         );
-        // Two same-side date axes keep independent date scales.
-        let dates = excel_order
-            .replace("<c:catAx>", "<c:dateAx>")
-            .replace("</c:catAx>", "</c:dateAx>");
-        assert_eq!(parse(&dates, line_ids).0[0].0, "unresolved");
+        // Date axes pair the same way, also beside a category axis.
+        let date = |axis: &str| axis.replace("c:catAx>", "c:dateAx>");
+        for dates in [date(&excel_order), date(&secondary_first)] {
+            assert_eq!(
+                parse(&dates, line_ids),
+                (resolved.clone(), false, Some(true))
+            );
+        }
+        let mixed = excel_order.replace(primary_cat, &date(primary_cat));
+        assert_eq!(parse(&mixed, line_ids).0, resolved);
         // Groups that pair one category axis with both value axes stay ambiguous.
         let conflicting = parse(&excel_order, r#"<c:axId val="30"/><c:axId val="20"/>"#).0;
         assert_eq!(conflicting[0].0, "unresolved");

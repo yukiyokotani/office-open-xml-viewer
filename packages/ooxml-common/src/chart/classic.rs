@@ -870,22 +870,15 @@ pub(super) fn parse_classic_impl(
     // primary category axis, in either XML order of the axes (observed in Excel
     // 365). The pairing is adopted only when every group agrees with it. A
     // visible second axis takes the row below the first one, or the top with
-    // crosses="max" (PowerPoint control chart-2332-trend3). Two same-side date
-    // axes stay ambiguous.
+    // crosses="max" (PowerPoint control chart-2332-trend3). Date axes pair the
+    // same way; whether the second one has a date scale of its own is up to the
+    // renderer.
     let paired_category_axes = (|| {
         if is_scatter_axes || !combo_scatter_axis_ids.is_empty() || bar_pairs.is_some() {
             return None;
         }
         let positional = positional_real_cat_ax?;
-        // Date axes carry their own scale (base unit, bounds), so two of them
-        // are not assumed to share one category mapping.
-        if positional.tag_name().name() != "catAx" {
-            return None;
-        }
-        let same_side = |axis: &roxmltree::Node| {
-            axis.tag_name().name() == positional.tag_name().name()
-                && ax_pos(axis) == ax_pos(&positional)
-        };
+        let same_side = |axis: &roxmltree::Node| ax_pos(axis) == ax_pos(&positional);
         if !real_cat_ax_nodes
             .iter()
             .any(|axis| *axis != positional && same_side(axis))
