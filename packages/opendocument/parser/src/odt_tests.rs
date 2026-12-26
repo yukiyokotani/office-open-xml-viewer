@@ -3065,6 +3065,34 @@ fn a_breaking_frame_in_a_page_margin_is_placed_from_the_page() {
     );
 }
 
+/// A frame is placed from the end of the margin above its paragraph, but not
+/// below the top margin of that paragraph: 36pt here, of a gap of 50pt or, where
+/// the margins add, 86pt.
+#[test]
+fn a_breaking_frame_is_placed_below_the_margin_above_it() {
+    let automatic = r##"<style:style style:name="A" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="36pt"/></style:style><style:style style:name="B" style:family="paragraph"><style:paragraph-properties fo:margin-top="50pt"/></style:style>"##;
+    let spaces = |frame: &str| {
+        let body = format!(
+            r##"<text:p text:style-name="A">before</text:p><text:p text:style-name="B">{frame}anchor</text:p>"##
+        );
+        let document = read_fixture(Fixture {
+            automatic,
+            body: &body,
+            ..Fixture::default()
+        });
+        let paragraphs = paragraphs(&document.body);
+        (paragraphs[0].space_after, paragraphs[1].space_before)
+    };
+    let frame = format!(
+        r##"<draw:frame text:anchor-type="paragraph" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>{FRAME_TABLE}</draw:text-box></draw:frame>"##
+    );
+    let gap = spaces("").1;
+    assert_eq!(spaces(""), (0.0, gap));
+    // The gap is split, so the anchor paragraph stays where it was.
+    assert!(gap > 36.0);
+    assert_eq!(spaces(&frame), (36.0, gap - 36.0));
+}
+
 /// LibreOffice aligns the frame, and the table lies where it does within it:
 /// here 50pt from the left edge of a frame of 200pt.
 #[test]

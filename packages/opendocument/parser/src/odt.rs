@@ -1645,6 +1645,18 @@ impl<'a> Reader<'a> {
                         .min((self.text_height - line).max(0.0));
                     paragraph.space_after = 0.0;
                     paragraph.contextual_spacing = false;
+                    if let (false, false, Some((bottom, ..))) =
+                        (collected.floating.is_empty(), restart, previous)
+                    {
+                        // A frame is placed below the bottom margin above it,
+                        // not below the top margin of its own paragraph. No
+                        // spaces fold across the table, so the gap is split
+                        // and the paragraph itself stays.
+                        if let Some(Finished::Element(BodyElement::Paragraph(p))) = out.last_mut() {
+                            p.space_after = bottom.min(paragraph.space_before);
+                            paragraph.space_before -= p.space_after;
+                        }
+                    }
                     break_pending = collected.page_break_after;
                     column_pending = false;
                     previous = Some((
