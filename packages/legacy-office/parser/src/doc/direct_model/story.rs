@@ -411,34 +411,15 @@ pub(super) fn project(
                         .position(cp)
                         .ok_or_else(|| unsupported("Word line break outside piece table"))?;
                     // MS-DOC 2.6.1 sprmCLbcCRJ makes the break clear floating
-                    // objects. lbrBoth ("the next available line that is not
-                    // broken by an object") is ECMA-376 17.18.3 `all`.
-                    // lbrLeft/lbrRight are stated by the break's logical side
-                    // of the object: on one side text takes the next region,
-                    // on the other the next unbroken line (lbrBoth). ST_BrClear
-                    // left/right clear the objects on one physical side and
-                    // only in the first region on the paragraph's start side,
-                    // so neither side, in either paragraph direction, equals
-                    // them; such a break stays a plain line break.
-                    let clear = match formatting.direct_line_break_lbc(
+                    // objects. Word saves the `left`, `right` and `all` of
+                    // ECMA-376 17.18.3 as lbrLeft, lbrRight and lbrBoth.
+                    let clear = formatting.direct_line_break_lbc(
                         style,
                         table_style,
                         fc,
                         piece.prm,
                         &story.prcs,
-                    )? {
-                        crate::doc::character::LineBreakClear::Both => {
-                            Some(docx_model::BreakClear::All)
-                        }
-                        crate::doc::character::LineBreakClear::Side => {
-                            crate::rejection::approximated(
-                                "Word line break that clears floating objects on one side shown as a plain line break",
-                                (),
-                            );
-                            None
-                        }
-                        crate::doc::character::LineBreakClear::None => None,
-                    };
+                    )?;
                     budget.push(
                         &mut paragraph.runs,
                         DocRun::Break {

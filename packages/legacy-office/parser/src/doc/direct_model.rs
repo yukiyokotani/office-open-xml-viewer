@@ -2928,7 +2928,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clearing_line_break_keeps_only_the_both_sides_clear() {
+    fn a_clearing_line_break_keeps_its_side() {
         fn break_clear(value: &serde_json::Value) -> Option<Option<serde_json::Value>> {
             match value {
                 serde_json::Value::Object(map)
@@ -2968,21 +2968,13 @@ mod tests {
             break_clear(&document).expect("the line break is projected")
         };
         for rtl in [false, true] {
-            // MS-DOC 2.9.129 lbrBoth is ECMA-376 17.18.3 `all`.
-            best_effort();
-            assert_eq!(
-                project(&[0x79, 0x28, 3], rtl),
-                Some(serde_json::json!("all"))
-            );
-            assert!(best_effort().is_empty());
-            // lbrLeft/lbrRight have no ST_BrClear equivalent.
-            for lbc in [1u8, 2] {
+            for (lbc, clear) in [(1u8, "left"), (2, "right"), (3, "all")] {
                 best_effort();
-                assert_eq!(project(&[0x79, 0x28, lbc], rtl), None, "{lbc} {rtl}");
                 assert_eq!(
-                    best_effort(),
-                    ["Word line break that clears floating objects on one side shown as a plain line break"]
+                    project(&[0x79, 0x28, lbc], rtl),
+                    Some(serde_json::json!(clear))
                 );
+                assert!(best_effort().is_empty());
             }
             // lbrNone is an ordinary break.
             best_effort();

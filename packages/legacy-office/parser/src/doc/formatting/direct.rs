@@ -374,7 +374,7 @@ impl Formatting<'_> {
         fc: usize,
         prm: u16,
         prcs: &[&[u8]],
-    ) -> Result<crate::doc::character::LineBreakClear, String> {
+    ) -> Result<Option<docx_model::BreakClear>, String> {
         Ok(self
             .run_properties_with_table(paragraph_style, table_style, fc, prm, prcs)?
             .direct_line_break_lbc())
