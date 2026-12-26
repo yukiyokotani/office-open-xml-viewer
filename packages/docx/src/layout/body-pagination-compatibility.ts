@@ -469,28 +469,20 @@ export const WORD_VERTICAL_RL_FINAL_LINE_BASELINE_ADMISSION = defineCompatibilit
   description: 'In a vertical-rl section, Word admits the final visible text column when its transformed baseline and retained visible ink remain inside the block-end edge even if the complete logical line box crosses that edge. The complete retained advance remains authoritative after admission. Windows Word 16.0.20625 does not admit such columns of upright vertical text (vert2 position controls: final 10.5pt Meiryo and 14pt MS Mincho exact-24pt columns whose line boxes crossed the edge by 1.7 and 2.2pt while their axes and glyph ink stayed inside moved to the next page), and the library follows Windows: lines of vertical runs, whose boxes are centred (WORD_VERTICAL_LINE_CENTRED_BOX), keep the whole line box as their extent.',
 });
 
-export const WORD_LOWERED_DROP_CAP_ANCHOR_LEADING = defineCompatibilityRule({
-  id: 'word-lowered-drop-cap-anchor-leading',
+export const WORD_LOWERED_DROP_CAP_BOX = defineCompatibilityRule({
+  id: 'word-lowered-drop-cap-box',
   evidence: {
     kind: 'office-observation',
-    syntheticFixtureId: 'lowered-drop-cap-anchor-leading',
+    syntheticFixtureId: 'docx-046-lists-contents-dropcap',
     application: 'Microsoft Word',
-    version: '16.111.1',
-    platform: 'macOS 26.5.2',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'Word keeps the following anchor text below a baseline-lowered drop-cap glyph while preserving the drop cap exclusion height authored by framePr lines. ECMA-376 specifies those two inputs independently but does not prescribe this interaction.',
+  description: 'The glyph of a drop cap is lowered by the w:position of its run. ECMA-376 does not say whether that grows its line or moves the paragraph beside it. Word does neither: the first line of that paragraph stands where it would stand without the drop cap, and w:lines gives the height of the cap. Evidence: the Word PDFs of docx-046 for Windows and Mac (a 36pt cap lowered by 7pt; the text follows the caption above it at the same distance as the paragraph after the next caption), and a Windows PDF of a 58.5pt cap lowered by 5pt.',
 });
 
-/** Compatibility projection governed by
- * {@link WORD_LOWERED_DROP_CAP_ANCHOR_LEADING}. */
-export function wordLoweredDropCapAnchorLeadingPt(
-  maximumBaselineLoweringPt: number,
-): number {
-  return Math.max(0, maximumBaselineLoweringPt);
-}
-
 /** Whether a framed paragraph's baseline shift contributes to its line box.
- * Only the observed lowered-drop-cap interaction suppresses that contribution;
+ * Only a drop cap suppresses that contribution ({@link WORD_LOWERED_DROP_CAP_BOX});
  * an ordinary `w:framePr` remains governed by §17.3.2.24 metrics. */
 export function wordFramePositionExtendsLineBox(dropCap: string): boolean {
   return dropCap === 'none';
