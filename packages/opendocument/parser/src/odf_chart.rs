@@ -1125,6 +1125,12 @@ impl Reader<'_> {
                     })
                     .map(|g| self.paint(&self.chain(g)))
             };
+            // LibreOffice leaves out the colour of a black axis, also where the
+            // style names no `draw:stroke`; without one the shared model draws
+            // the automatic grey line of Office.
+            let line =
+                (!paint.line_hidden).then(|| paint.line.clone().unwrap_or_else(|| "000000".into()));
+            let dash = |paint: &Paint| paint.dash.map(str::to_string);
             // §20.35: an axis linked to its source shows the number format
             // of the cells it plots.
             let format_code = if prop("link-data-style-to-source") == Some("true") {
@@ -1161,8 +1167,9 @@ impl Reader<'_> {
                         model.cat_axis_cross_between = "between".into();
                     }
                     model.cat_axis_line_hidden = paint.line_hidden;
-                    model.cat_axis_line_color = paint.line;
+                    model.cat_axis_line_color = line;
                     model.cat_axis_line_width_emu = paint.line_width;
+                    model.cat_axis_line_dash = dash(&paint);
                     model.cat_axis_major_tick_mark = major_tick;
                     model.cat_axis_minor_tick_mark = Some(minor_tick);
                     model.cat_axis_tick_label_pos = label_position;
@@ -1194,23 +1201,23 @@ impl Reader<'_> {
                     }
                     if let Some(grid) = grid("major") {
                         model.cat_axis_major_gridlines = Some(true);
+                        model.cat_axis_gridline_dash = dash(&grid);
                         model.cat_axis_gridline_color = grid.line;
                         model.cat_axis_gridline_width_emu = grid.line_width;
                     }
                     if let Some(grid) = grid("minor") {
                         model.cat_axis_minor_gridlines = Some(true);
+                        model.cat_axis_minor_gridline_dash = dash(&grid);
+                        model.cat_axis_minor_gridline_width_emu = grid.line_width;
                         model.cat_axis_minor_gridline_color = grid.line;
                     }
                 }
                 ("y", false) => {
                     model.val_axis_hidden = !visible;
                     model.val_axis_line_hidden = paint.line_hidden;
-                    // On every spoke of a radar chart; the shared renderer draws
-                    // none for a line without a color, which is black here.
-                    model.val_axis_line_color = paint
-                        .line
-                        .or_else(|| (primary == "radar").then(|| "000000".into()));
+                    model.val_axis_line_color = line;
                     model.val_axis_line_width_emu = paint.line_width;
+                    model.val_axis_line_dash = dash(&paint);
                     model.val_axis_major_tick_mark = major_tick;
                     model.val_axis_minor_tick_mark = Some(minor_tick);
                     model.val_axis_tick_label_pos = label_position;
@@ -1245,6 +1252,7 @@ impl Reader<'_> {
                     }
                     if let Some(grid) = grid("major") {
                         model.val_axis_major_gridlines = Some(true);
+                        model.val_axis_gridline_dash = dash(&grid);
                         model.val_axis_gridline_color = grid.line;
                         model.val_axis_gridline_width_emu = grid.line_width;
                     } else {
@@ -1252,18 +1260,30 @@ impl Reader<'_> {
                     }
                     if let Some(grid) = grid("minor") {
                         model.val_axis_minor_gridlines = Some(true);
+                        model.val_axis_minor_gridline_dash = dash(&grid);
+                        model.val_axis_minor_gridline_width_emu = grid.line_width;
                         model.val_axis_minor_gridline_color = grid.line;
                     }
                 }
                 ("y", true) => {
                     let (title, title_font) = title.unzip();
                     let title_font = title_font.unwrap_or_default();
+                    let (major, minor) = (grid("major"), grid("minor"));
                     model.secondary_val_axis = Some(SecondaryValueAxis {
                         hidden: !visible,
                         major_tick_mark: major_tick,
-                        minor_gridlines: grid("minor").is_some(),
-                        major_gridlines: grid("major").is_some(),
+                        minor_tick_mark: Some(minor_tick),
+                        minor_gridlines: minor.is_some(),
+                        minor_gridline_dash: minor.as_ref().and_then(dash),
+                        minor_gridline_width_emu: minor.as_ref().and_then(|g| g.line_width),
+                        minor_gridline_color: minor.and_then(|g| g.line),
+                        major_gridlines: major.is_some(),
+                        major_gridline_dash: major.as_ref().and_then(dash),
+                        major_gridline_width_emu: major.as_ref().and_then(|g| g.line_width),
+                        major_gridline_color: major.and_then(|g| g.line),
                         line_hidden: paint.line_hidden,
+                        line_width_emu: paint.line_width,
+                        line_dash: dash(&paint),
                         min: number("minimum"),
                         max: number("maximum"),
                         major_unit: number("interval-major"),
@@ -1276,7 +1296,7 @@ impl Reader<'_> {
                         font_color: font.color,
                         font_size_hpt: font.size,
                         font_bold: font.bold,
-                        line_color: paint.line,
+                        line_color: line,
                         format_code,
                         format_divisors,
                         format_locales,
@@ -3570,20 +3590,89 @@ mod tests {
     }
 
     #[test]
-    fn the_value_axis_of_a_radar_chart_has_a_line_without_a_color() {
-        for (class, color) in [
-            ("radar", Some("000000")),
-            ("filled-radar", Some("000000")),
-            ("line", None),
-        ] {
+    fn an_axis_line_without_a_color_is_black() {
+        for class in ["radar", "filled-radar", "line", "bar"] {
             let body = format!(
                 r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:axis chart:dimension="y"/><chart:series chart:values-cell-range-address="local-table.B2:.B3"/></chart:plot-area>{LOCAL}</chart:chart>"##
             );
             let model = read_chart_document(&chart(&body, ""), None, Some(&Fixed))
                 .unwrap()
                 .unwrap();
-            assert_eq!(model.val_axis_line_color.as_deref(), color, "{class}");
+            assert_eq!(
+                model.val_axis_line_color.as_deref(),
+                Some("000000"),
+                "{class}"
+            );
             assert!(!model.val_axis_line_hidden);
+        }
+    }
+
+    #[test]
+    fn axes_and_grids_keep_their_line_styles() {
+        let axis = |dimension: &str, name: &str| {
+            format!(
+                r##"<chart:axis chart:dimension="{dimension}" chart:name="{name}" chart:style-name="a"><chart:grid chart:style-name="g" chart:class="major"/><chart:grid chart:style-name="g" chart:class="minor"/></chart:axis>"##
+            )
+        };
+        let body = format!(
+            r##"<chart:chart chart:class="chart:bar"><chart:plot-area>{}{}{}<chart:series chart:values-cell-range-address="local-table.B2:.B3"/><chart:series chart:attached-axis="secondary-y" chart:values-cell-range-address="local-table.C2:.C3"/></chart:plot-area>{LOCAL}</chart:chart>"##,
+            axis("x", "primary-x"),
+            axis("y", "primary-y"),
+            axis("y", "secondary-y"),
+        );
+        // The dash is not defined, which reads as the preset "dash".
+        let styles = concat!(
+            r##"<style:style style:name="a" style:family="chart"><style:chart-properties chart:display-label="true" chart:tick-marks-minor-outer="true"/><style:graphic-properties svg:stroke-width="0.035cm"/></style:style>"##,
+            r##"<style:style style:name="g" style:family="chart"><style:graphic-properties draw:stroke="dash" draw:stroke-dash="d" svg:stroke-width="0.026cm" svg:stroke-color="#cccccc"/></style:style>"##
+        );
+        let model = read_chart_document(&chart(&body, styles), None, Some(&Fixed))
+            .unwrap()
+            .unwrap();
+        let second = model.secondary_val_axis.as_ref().unwrap();
+        for color in [
+            &model.cat_axis_line_color,
+            &model.val_axis_line_color,
+            &second.line_color,
+        ] {
+            assert_eq!(color.as_deref(), Some("000000"));
+        }
+        assert_eq!(second.minor_tick_mark, model.val_axis_minor_tick_mark);
+        assert_eq!(second.line_width_emu, model.val_axis_line_width_emu);
+        for (color, width, dash) in [
+            (
+                &model.cat_axis_gridline_color,
+                model.cat_axis_gridline_width_emu,
+                &model.cat_axis_gridline_dash,
+            ),
+            (
+                &model.val_axis_gridline_color,
+                model.val_axis_gridline_width_emu,
+                &model.val_axis_gridline_dash,
+            ),
+            (
+                &second.major_gridline_color,
+                second.major_gridline_width_emu,
+                &second.major_gridline_dash,
+            ),
+            (
+                &model.cat_axis_minor_gridline_color,
+                model.cat_axis_minor_gridline_width_emu,
+                &model.cat_axis_minor_gridline_dash,
+            ),
+            (
+                &model.val_axis_minor_gridline_color,
+                model.val_axis_minor_gridline_width_emu,
+                &model.val_axis_minor_gridline_dash,
+            ),
+            (
+                &second.minor_gridline_color,
+                second.minor_gridline_width_emu,
+                &second.minor_gridline_dash,
+            ),
+        ] {
+            assert_eq!(color.as_deref(), Some("CCCCCC"));
+            assert!(width.is_some());
+            assert_eq!(dash.as_deref(), Some("dash"));
         }
     }
 
