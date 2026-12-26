@@ -1073,8 +1073,9 @@ export interface TableRowLayout extends LayoutNodeBase {
   readonly heightPt: number;
   readonly contentHeightPt: number;
   readonly repeatedHeader?: boolean;
-  /** Width of the bottom rule the row draws where a fragment of the table ends
-   * after it, for the balance of columns; absent when none. */
+  /** What the row needs below its advance where a fragment of the table ends
+   * after it (its bottom rule, the outer cell spacing), for the balance of
+   * columns; absent when none. */
   readonly closingRulePt?: number;
   /** {@link TableRowLayoutInput.keepNext}, for the balance of columns. */
   readonly keepNext?: true;

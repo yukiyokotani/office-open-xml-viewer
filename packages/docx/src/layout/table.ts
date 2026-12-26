@@ -875,10 +875,12 @@ function rowRuleInsetsPt(
   };
 }
 
-/** The bottom rule of `row` as the last row of a fragment: the outer bottom
- * edge of its cells (physicalCellEdges). */
+/** What `row` needs below its advance as the last row of a fragment: the
+ * bottom rule, the outer bottom edge of its cells (physicalCellEdges), or in a
+ * table with cell spacing the outer half of the spacing (rowSpacingInsets). */
 function rowClosingRulePt(input: TableLayoutInput, row: TableRowLayoutInput): number {
-  if (row.spacingGeometry && effectiveCellSpacingPt(row) > 0) return row.spacingGeometry.borderPt;
+  const spacingPt = effectiveCellSpacingPt(row);
+  if (spacingPt > 0) return row.spacingGeometry ? row.spacingGeometry.borderPt + spacingPt : spacingPt / 2;
   const outer = firstAuthoredTableBorder(row.exceptionBorders?.bottom ?? null, input.borders.bottom);
   return row.cells.reduce((widestPt, { borders }) => {
     const own = firstAuthoredTableBorder(borders.bottom, null);

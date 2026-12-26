@@ -1,4 +1,5 @@
 import { adjustForWidowOrphan } from '../line-fit-policy.js';
+import { wordSectionMarkOutsideBalance } from './body-pagination-compatibility.js';
 import type { BodyLayoutInput } from './body-layout-input.js';
 import {
   solveExactColumnBalance,
@@ -80,6 +81,8 @@ function retainedColumnBalanceFragments(
   const domains = new Set(outgoing.flowDomainIds);
   const nodes = new Map(page.layers.body.map((node) => [node.id, node]));
   const policies = balanceSourcePolicies(input);
+  const markOutside = input.compat?.sectionMarkBelowTableKeepsLine === true
+    && !input.compat.sectionEndKeepsEmptyParagraph;
   const fragments: Array<{
     extentPt: number;
     closingPt: number | undefined;
@@ -96,7 +99,7 @@ function retainedColumnBalanceFragments(
     if (!node || !node.ordinaryFlow) continue;
     const identity = sourceKey(node.source);
     const policy = policies.get(identity);
-    if (!policy) continue;
+    if (!policy || (markOutside && wordSectionMarkOutsideBalance(input.sequence, policy.sequenceIndex))) continue;
     // The page admits a last line by less than its advance where its extra
     // space may hang below the body bottom (WORD_AUTO_MULTIPLE_LINE_PAGE_FIT,
     // WORD_GRID_LINE_CONTENT_FIT_ADMISSION, LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT).
