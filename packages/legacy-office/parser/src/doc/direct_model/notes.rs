@@ -114,6 +114,10 @@ pub(super) fn validate(
             .as_ref()
             .map(|numbering| numbering.format.to_string()),
         footnote_number_start: footnote_numbering.as_ref().map(|numbering| numbering.start),
+        footnote_number_restart: footnote_numbering
+            .as_ref()
+            .filter(|numbering| numbering.each_page)
+            .map(|_| "eachPage".to_string()),
         endnote_number_format: endnote_numbering
             .as_ref()
             .map(|numbering| numbering.format.to_string()),
@@ -1032,7 +1036,7 @@ mod tests {
     }
 
     #[test]
-    fn per_page_restart_counts_continuously() {
+    fn per_page_restart_is_left_to_the_layout() {
         let notes = ["\u{2} one\r", "\u{2} two\r"];
         let references = [(1, true), (3, true)];
         best_effort();
@@ -1044,6 +1048,19 @@ mod tests {
             runs(&document.body[0]),
             ["A", "footnote:1:1:super", "B", "footnote:2:2:super"]
         );
+        assert!(best_effort().is_empty());
+        let settings = document.note_layout_settings.unwrap();
+        assert_eq!(
+            settings.footnote_number_restart.as_deref(),
+            Some("eachPage")
+        );
+        // Symbols, which the layout does not count, stay numbered here.
+        let document = with_dop(&notes, &references, "A\u{2}B\u{2}\r", |dop| {
+            dop[2..4].copy_from_slice(&(2u16 | (1 << 2)).to_le_bytes());
+            dop[492] = 9;
+        });
+        let settings = document.note_layout_settings.unwrap();
+        assert_eq!(settings.footnote_number_restart, None);
         assert_eq!(
             best_effort(),
             ["Word per-page note numbering restart counts continuously"]
