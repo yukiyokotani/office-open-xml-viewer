@@ -1137,7 +1137,7 @@ file without uploading it.
 | | Charts (combinations — column, line and area groups in any order on one or two value axes, columns on two visible category axes, horizontal bars on two pairs of axes or with lines or areas over them, scatter with bubble, stock with lines; other mixes show "Unsupported chart") | ✅ |
 | | Chart data labels (radar charts included) and trendlines (linear, exponential, logarithmic, power and polynomial with equation and R²; moving average) | ✅ |
 | | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
-| | Charts (stock — high / low / close candlesticks) | ✅ |
+| | Charts (stock — high-low-close and open-high-low-close, with high-low lines and up/down bars) | ✅ |
 | | SmartArt (renders the PowerPoint-saved drawing layout `dsp:drawing`, or a staged fallback to a text list when no drawing part is present; no native diagram layout engine) | ✅ |
 | | OLE embedded objects (`p:oleObj` — the baked preview `p:pic` is drawn; the embedded app is not run) | ✅ |
 | | Video / audio (poster + interactive playback) | ✅ |
@@ -1362,7 +1362,7 @@ const viewer = new DocxViewer(canvas, {
 });
 
 try {
-  await viewer.load(file);
+  await viewer.load(await file.arrayBuffer());
 } catch (error) {
   reportUnexpectedError(error);
 }
@@ -1392,7 +1392,7 @@ const viewer = new XlsxViewer(container, {
     statusLine.textContent = `Part could not be read: ${failure.message}`;
   },
 });
-await viewer.load(file);
+await viewer.load(await file.arrayBuffer());
 console.log(viewer.partFailures);
 ```
 
