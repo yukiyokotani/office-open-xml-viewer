@@ -6,8 +6,6 @@ import { bodyLayoutPageLimit } from './resource-budgets.js';
 import { isInlineDrawingRun, wordNoteNumberFormat } from './line-compatibility.js';
 import { registerFootnoteTable, registerFootnoteTableDestination } from './footnote-table-fragmentation.js';
 import { storyHasPaginationFields } from './pagination-fields.js';
-import { registerNoteBlockAcquisition, registerNoteBlockDestination } from './note-block-acquisition.js';
-import { acquireNoteParagraphWindow, projectNoteParagraphWindow, supportsNoteParagraphWindow, type NoteParagraphWindow } from './note-paragraph-window.js';
 import { deepFreezePlainData, deepFreezePlainDataWithFrozenAliases } from './plain-data.js';
 import { quarterTurnMathMetadataService } from './resources.js';
 import { hostWrappingFloatsByLine, pageOwnedAnchorKeysByLine, type HostFloatAnchor } from './anchor-line-deferral.js';
@@ -80,7 +78,7 @@ import {
   headerFooterLayoutCacheOf,
   verticalGlyphMeasurementServiceOf,
 } from './runtime-state.js';
-import { attachStoryBlockLayoutAlgorithms, layoutStory as layoutSharedStory } from './stories.js';
+import { attachStoryBlockLayoutAlgorithms, layoutStory as layoutSharedStory, translateStoryLayout } from './stories.js';
 import { buildSectionedNoteNumbers, footnoteIdsInRetainedLines, footnoteIdsInRetainedSlice, indexNotes } from './note-reference-ownership.js';
 import type {
   BodyAcquisitionLocation,
@@ -824,11 +822,8 @@ interface BodyStoryAcquisitionContext {
    * acquisition context (at most six roots); its page occurrences are
    * projections, never per-page copies. */
   readonly storyLayoutCache: StoryLayoutCache;
-  /** Ordinary text-only reuse and admitted overflow text/table reuse are
-   * separate inference epochs; a failed admission may change permission. */
+  /** Whether every page that a note continues on can share its layout. */
   readonly noteSourceReuse: WeakMap<object, boolean>;
-  readonly overflowingNoteSourceReuse: WeakMap<object, boolean>;
-  readonly noteFieldBlocks: WeakMap<object, ReadonlyMap<number, boolean>>;
   readonly source: LayoutSourceStore;
   readonly publicAnchorBridge: typeof publicAnchorBridge;
   readonly headerFooterContext: string;
@@ -880,11 +875,6 @@ function acquireBodyStoryLayout(
       || (block.type === 'table' && source.acquisition.effectiveTablePositioning(block) !== null)))
     ? (({ pagePlacedFrameWrap: _unused, ...ordinary }) => ordinary)(requested)
     : requested;
-  if (request.sourceStart?.sourceRunCursor) {
-    // Width-changing whole-story reflow still uses the canonical segment
-    // stream. A bounded field window's run cursor must never enter that API.
-    throw new Error('Source-run note windows cannot reflow a whole story');
-  }
   // A reserved or DOCX selected separator root is a shared source
   // definition, not a numbered (continued) note: it has no number and no note
   // cursor. Without fields it has no page-dependent content, so one
@@ -895,11 +885,10 @@ function acquireBodyStoryLayout(
   const overflowingNote = (request.source.story === 'footnote' || request.source.story === 'endnote')
     && noteOverflowAllowed(services, request.source.story, [request.source.storyInstance]);
   const recoverySource = overflowingNote ? request.source : noteRecoveryOwnerOf(services);
-  // Notes containing only ordinary text and in-flow tables share acquisition
-  // across equal-width pages. After failed admission, field-bearing blocks can
-  // join that epoch: partitionFootnote refreshes them on demand before fitting.
-  // Other continued stories are page-local and must not retain a full copy
-  // for every destination page in this session cache.
+  // Notes containing only ordinary text, inline drawings and in-flow tables
+  // share acquisition across equal-width pages. Other continued stories are
+  // page-local and must not retain a full copy for every destination page in
+  // this session cache.
   const continuedNote = reservedRole === undefined
     && (request.source.story === 'endnote'
       || (request.source.story === 'footnote'
@@ -920,64 +909,32 @@ function acquireBodyStoryLayout(
     }
     workBudget.charge(input);
   };
-  const sourceReuse = overflowingNote ? dependencies.overflowingNoteSourceReuse : dependencies.noteSourceReuse;
-  let reusableNote = continuedNote && sourceReuse.get(root);
+  let reusableNote = continuedNote && dependencies.noteSourceReuse.get(root);
   if (continuedNote && reusableNote === undefined) {
     workBudget?.sourceUnits(root);
-    let hasFields = false;
-    let destinationDependent = false;
-    const settledFields = overflowingNote && noteOverflowPolicyOf(services)?.settledFields === true;
+    // Frames, anchored drawings and positioned tables are placed on their
+    // page. A plain table is as independent of it as a plain paragraph, and a
+    // PAGE field of a note shows the page of the note's reference on every
+    // page that the note continues on (`fields` below). A text box is laid out
+    // for its own page, so a field in it is not shared.
     const reusableBlock = (element: LayoutStoryBlock
-      | TableLayoutSource['rows'][number]['cells'][number]['content'][number]): boolean => {
+      | TableLayoutSource['rows'][number]['cells'][number]['content'][number], inTextBox: boolean): boolean => {
       if (element.type === 'paragraph') return !element.framePr
-        && element.runs.every(run => {
-          if (run.type === 'field') {
-            hasFields = true;
-            if (run.fieldType !== 'numPages') destinationDependent = true;
-            // Recovery uses partitioning even with continuation disabled.
-            // Whole-note callers below still require destination-complete fields.
-            return overflowingNote || request.source.story === 'endnote' || services.allowFootnoteContinuation === true;
-          }
-          // With settled fields the inline objects of a paragraph are kept too.
-          return run.type === 'text' || (settledFields && isInlineDrawingRun(run));
-        });
-      // A plain table's cell-relative acquisition is just as independent of
-      // the destination as a plain paragraph. Reuse the complete shaped note
-      // epoch instead of reacquiring every table for each continuation page.
-      // Frames, drawings and positioned tables still require destination
-      // acquisition. Field blocks are acquired lazily before fragment fitting.
+        && element.runs.every(run => run.type === 'text' || (run.type === 'field' && !inTextBox)
+          || (isInlineDrawingRun(run) && !('textBoxInput' in run && run.textBoxInput?.kind === 'complete'
+            && !bodyStoryRoot(source, run.textBoxInput.source).every(block => reusableBlock(block, true)))));
       return element.type === 'table' && !source.acquisition.effectiveTablePositioning(element)
-        && element.rows.every(row => row.cells.every(cell => cell.content.every(reusableBlock)));
+        && element.rows.every(row => row.cells.every(cell => cell.content.every(block => reusableBlock(block, inTextBox))));
     };
-    const fieldBlocks = new Map<number, boolean>();
-    reusableNote = overflowingNote
-      ? root.every((block, index) => {
-          hasFields = false;
-          destinationDependent = false;
-          const reusable = reusableBlock(block);
-          if (hasFields) fieldBlocks.set(index, destinationDependent);
-          return reusable;
-        })
-      : root.every(element => element.type === 'paragraph'
-        && !element.framePr && element.runs.every(run => run.type === 'text'));
-    sourceReuse.set(root, reusableNote);
-    if (overflowingNote && !settledFields && (fieldBlocks.size > 0 || !reusableNote)) {
-      noteOverflowPolicyOf(services)!.repeatsAcquisition = true;
-      if (reusableNote) dependencies.noteFieldBlocks.set(root, fieldBlocks);
-    }
+    reusableNote = root.every(block => reusableBlock(block, false));
+    dependencies.noteSourceReuse.set(root, reusableNote);
   }
   // A note wrapped around its page's upright blocks is laid out for that
   // page position alone (StoryLayoutAcquisitionInput.uprightExclusions).
   if (request.uprightExclusions?.length) reusableNote = false;
-  const fieldBlocks = overflowingNote && dependencies.noteFieldBlocks.get(root);
-  // A whole-note admission may retain its input directly, without partitioning
-  // (including atomic overflow or several notes in one mandatory body unit).
-  // Only callers promising to partition may share a deferred-field template.
-  if (fieldBlocks && request.deferNoteFields !== true) reusableNote = false;
-  // These epochs hold no frames, text boxes or anchors, so band/page frames
-  // cannot change their acquisition. Recovery field blocks are destination-
-  // acquired before fit, not painted from this shared template. All other
-  // stories keep their page and placement facts in the cache key.
+  // These epochs hold no frames or anchors, so band/page frames cannot change
+  // their acquisition. All other stories keep their page and placement facts
+  // in the cache key.
   // A separator story holding a field (PAGE, §17.16.5.44; NUMPAGES) reads
   // its destination page and the page count, so each page acquires its own
   // occurrence, keyed by that field context.
@@ -988,13 +945,20 @@ function acquireBodyStoryLayout(
   const runtime = paragraphAcquisitionCacheOf(services);
   const field = fieldAcquisitionContextOf(services);
   const pageField = field.resolveDestinationPage?.(request.pageIndex);
-  // A continued note that depends on its page keeps its latest layout in each
-  // note column, whatever the page: the lines of a page ask for it again.
   const pageLocalNote = continuedNote && !reusableNote;
-  const occurrencePage = sharedAcquisition ? null : pageLocalNote ? { xPt: request.container.bounds.xPt } : request.pageIndex;
+  // Each trial height of a page's note area asks again for the same rest of a
+  // note in every note column, below its separator or at its top: the latest
+  // layout is kept for each of these places.
+  const latestNote = continuedNote && (pageLocalNote || request.sourceStart !== undefined);
+  const occurrencePage = latestNote ? { xPt: request.container.bounds.xPt, yPt: request.container.bounds.yPt }
+    : sharedAcquisition ? null : request.pageIndex;
   const occurrence = JSON.stringify(overflowingNote
     ? [request.source, occurrencePage, 'overflow']
     : [request.source, occurrencePage]);
+  const fields = separatorFields ? [field.totalPages, pageField ?? null, dependencies.state.pageNumberFormat ?? null]
+    : reusableNote && noteHasPageNumber(root) ? [field.totalPages,
+      request.pageNumber?.displayNumber ?? pageField?.displayPageNumber ?? request.pageIndex + 1,
+      request.pageNumber?.format ?? pageField?.pageNumberFormat ?? dependencies.state.pageNumberFormat ?? null] : null;
   const placement = JSON.stringify({
     ...(pageLocalNote ? { pageLocal: [request.pageIndex, request.pageNumber ?? pageField ?? null, field.totalPages, dependencies.state.pageNumberFormat ?? null] } : {}),
     section: request.section,
@@ -1003,7 +967,7 @@ function acquireBodyStoryLayout(
     pageFrames: sharedAcquisition ? null : request.pageFrames ?? null,
     sourceStart: request.sourceStart ?? null,
     upright: request.uprightExclusions?.length ? request.uprightExclusions : null,
-    fields: separatorFields ? [field.totalPages, pageField ?? null, dependencies.state.pageNumberFormat ?? null] : null,
+    fields,
   });
   const pageStoryCache = (request.source.story === 'header' || request.source.story === 'footer')
     ? headerFooterLayoutCacheOf(services) : undefined;
@@ -1042,6 +1006,29 @@ function acquireBodyStoryLayout(
     // footer or text-box root has no numbered-note reference of its own.
     pageField ?? null, dependencies.state.pageNumberFormat ?? null,
   ]) : placement;
+  const acquire = (): StoryLayout => {
+    // This ledger is shared by all passes/service views of this pagination,
+    // rather than this shorter-lived concrete acquisition session. Debit
+    // every miss before destination-field resolution, shaping, geometry or
+    // resource acquisition; cache hits are free.
+    charge(root);
+    return layoutBodyStory(dependencies, request, root, reservedRole !== undefined);
+  };
+  // A page's note area asks for the same note in every column and below or
+  // without a separator, and each pass over the pages asks again. A note of
+  // plain paragraphs is laid out once for its width and its page numbers, and
+  // the other places move that layout.
+  const acquireNote = (): StoryLayout => {
+    const { widthPt, xPt, yPt } = request.container.bounds;
+    const key = JSON.stringify(['note', dependencies.headerFooterContext, request.section, widthPt, fields]);
+    const known = runtime!.get(root, key) as StoryLayout | undefined;
+    // The allowance of a recovered note is measured by its source.
+    if (overflowingNote) noteOverflowPolicyOf(services)?.registerSource(request.source, workBudget!.sourceUnits(root));
+    if (known) return movedNoteStory(known, { xPt: xPt - known.flowBounds.xPt, yPt: yPt - known.flowBounds.yPt });
+    const story = acquire();
+    runtime!.set(root, key, story);
+    return story;
+  };
   return (pageStoryCache ?? dependencies.storyLayoutCache).layout({
     occurrence: pageStoryOccurrence,
     placement: pageStoryPlacement,
@@ -1051,75 +1038,23 @@ function acquireBodyStoryLayout(
     // destination-dependent full continued note.
     // Reflow candidates replace their prior suffix rather than retaining a
     // full suffix for every source cut. Equal-width whole-note acquisitions
-    // keep their existing shared cache; width-changing cuts retain one latest.
-    retention: reservedRole !== undefined || request.sourceStart !== undefined
-      || (fieldBlocks && request.deferNoteFields !== true)
-      || pageLocalNote
+    // keep their existing shared cache.
+    retention: reservedRole !== undefined || request.sourceStart !== undefined || pageLocalNote
       ? 'latest' : 'session',
-  }, () => {
-    // This ledger is shared by all passes/service views of this pagination,
-    // rather than this shorter-lived concrete acquisition session. Debit
-    // every miss before destination-field resolution, shaping, geometry or
-    // resource acquisition; cache hits are free.
-    charge(root);
-    const story = layoutBodyStory(dependencies, request, root, reservedRole !== undefined);
-    if (fieldBlocks && reusableNote) {
-      // Recovery only: the v0.89 admission must already have failed. PAGE
-      // (§17.16.5.44) is evaluated on its destination, while unrelated tables
-      // keep their acquisition. Retain just the latest occurrence per field
-      // block, not a full story per page. Partitioning never visits consumed
-      // blocks, so a field at the tail cannot cause quadratic reacquisition.
-      const latest = new WeakMap<ParagraphLayout | TableLayout, {
-        pageIndex: number; start: string; capacityPt: number; maximumLines: number; block: ParagraphLayout | TableLayout;
-      }>();
-      registerNoteBlockAcquisition(story, (block, destination, start, capacityPt = destination.container.bounds.heightPt, maximumLines = Infinity) => {
-        noteOverflowPolicyOf(services)?.chargeWork(request.source, 1);
-        const index = block.source.path[0]!;
-        if (!fieldBlocks.has(index)) return block;
-        const hit = latest.get(block);
-        // NUMPAGES (§17.16.5.42) is fixed throughout this acquisition
-        // session/pass. Its result and width cannot change across destinations;
-        // reuse the shaped epoch including its line cursor. PAGE (§17.16.5.44)
-        // must instead resume the source suffix before destination reflow.
-        const sourceStart = block.kind === 'paragraph' && fieldBlocks.get(index) ? start : undefined;
-        const startKey = JSON.stringify(sourceStart ?? null);
-        const element = root[index]!;
-        // A cut that an ordinary acquisition of this paragraph made names its
-        // segments, not its runs: the paragraph goes on without a window.
-        const windowed = block.kind === 'paragraph' && fieldBlocks.get(index) === true && element.type === 'paragraph'
-          && supportsNoteParagraphWindow(element) && (!sourceStart?.paragraph.boundary || sourceStart.sourceRunCursor === true);
-        if (hit && ((block.kind === 'paragraph' && !fieldBlocks.get(index))
-          || (hit.pageIndex === destination.pageIndex && hit.start === startKey
-            && (!windowed || (hit.capacityPt === capacityPt && hit.maximumLines === maximumLines))))) return hit.block;
-        const refreshRequest = {
-          ...request, pageIndex: destination.pageIndex, pageNumber: destination.pageNumber,
-          ...(sourceStart ? { sourceStart } : {}),
-          container: { ...request.container, bounds: { ...request.container.bounds, yPt: block.flowBounds.yPt } },
-        };
-        const refresh = (window?: NoteParagraphWindow) => layoutBodyStory(
-          dependencies, refreshRequest, root, false, index, window,
-        ).blocks[0];
-        const refreshed = windowed
-          ? acquireNoteParagraphWindow(element, sourceStart, capacityPt, maximumLines,
-              input => workBudget!.sourceUnits(input), charge, window => {
-                const result = refresh(window);
-                if (result?.kind !== 'paragraph') throw new Error('Note paragraph refresh lost its block');
-                return result;
-              })
-          : (() => { charge(element); return refresh(); })();
-        if (!refreshed || (refreshed.kind !== 'paragraph' && refreshed.kind !== 'table')) {
-          throw new Error('Note field acquisition lost its source block');
-        }
-        latest.set(block, { pageIndex: destination.pageIndex, start: startKey, capacityPt, maximumLines, block: refreshed });
-        return refreshed;
-      });
-    }
-    return story;
-  });
+  }, runtime && reusableNote && !latestNote && root.every(block => block.type === 'paragraph')
+    ? acquireNote : acquire);
 }
 
 /** A placed positioned table of a header or footer root (placeStoryTable). */
 type PlacedStoryTable = Readonly<{ layout: TableLayout; registered: FloatRect; pagePlaced: boolean }>;
+
+/** The layout of a note of plain paragraphs in another place. */
+function movedNoteStory(story: StoryLayout, delta: Readonly<{ xPt: number; yPt: number }>): StoryLayout {
+  if (delta.xPt === 0 && delta.yPt === 0) return story;
+  const moved = translateStoryLayout(story, delta);
+  return deepFreezePlainDataWithFrozenAliases({ ...moved, blocks: Object.freeze(moved.blocks.map((block, index) =>
+    deepFreezePlainDataWithFrozenAliases(block, story.blocks[index]!))) }, story);
+}
 
 /** The one story layout algorithm behind {@link acquireBodyStoryLayout}'s
  * cache admission; it never reads or writes a cache itself. */
@@ -1128,9 +1063,6 @@ function layoutBodyStory(
   request: import('./body-layout-kernel.js').StoryLayoutAcquisitionInput,
   root: readonly LayoutStoryBlock[],
   separatorRoot: boolean,
-  /** A field-only refresh in an admitted, anchor/frame-free recovery epoch. */
-  fieldBlockIndex?: number,
-  fieldWindow?: NoteParagraphWindow,
   /** Text-anchored tables that keep the place an earlier layout gave them. */
   settledTables?: ReadonlyMap<string, PlacedStoryTable>,
 ): StoryLayout {
@@ -1214,7 +1146,7 @@ function layoutBodyStory(
         && !request.container.withinRotatedFrame ? { closingMarkHangAdmitted: 'none' as const } : {}),
     },
   };
-  if (fieldBlockIndex === undefined) preRegisterPageFloats(root, request.sourceStart?.blockIndex ?? 0, candidate);
+  preRegisterPageFloats(root, request.sourceStart?.blockIndex ?? 0, candidate);
   const recoveryPolicy = noteOverflowAllowed(services, request.source.story as 'footnote' | 'endnote', [request.source.storyInstance])
     ? noteOverflowPolicyOf(services) : undefined;
   const storyServices = createLayoutServicesRuntimeView(services, {
@@ -1283,9 +1215,7 @@ function layoutBodyStory(
     : Number.NEGATIVE_INFINITY;
   let bandDependent = false;
   let pagePlacedFrames = false;
-  const selectedBlocks = fieldBlockIndex === undefined ? root : [root[fieldBlockIndex]!];
-  const blockInputs: StoryBlockInput[] = selectedBlocks.flatMap((element, selectedIndex): StoryBlockInput[] => {
-    const index = fieldBlockIndex ?? selectedIndex;
+  const blockInputs: StoryBlockInput[] = root.flatMap((element, index): StoryBlockInput[] => {
     if (request.sourceStart && index < request.sourceStart.blockIndex) return [];
     const source: SourceRef = {
       story: request.source.story,
@@ -1340,12 +1270,11 @@ function layoutBodyStory(
       return projected;
     });
   });
-  const preceding = fieldBlockIndex === undefined ? undefined : root[fieldBlockIndex - 1];
-  let previousParagraph: LayoutParagraphBlock | null = preceding?.type === 'paragraph' ? preceding : null;
+  let previousParagraph: LayoutParagraphBlock | null = null;
   // ECMA-376 §17.3.1.11 frames are story-local: adjacent paragraphs with
   // identical framePr form one frame anchored to the next non-frame
   // paragraph of the same story. Every story paragraph above gets a block.
-  const storyFrameGroups = collectBodyFrameGroups(selectedBlocks, () => true);
+  const storyFrameGroups = collectBodyFrameGroups(root, () => true);
   const storyFrameAcquisitions = new Map<
     BodyFrameGroup<LayoutParagraphBlock>,
     Readonly<{
@@ -1358,7 +1287,7 @@ function layoutBodyStory(
   >();
   const algorithms: BlockLayoutAlgorithms = {
     layoutParagraph(block, placement) {
-      const paragraph = fieldWindow?.paragraph ?? bodyStoryElement(source, block.source);
+      const paragraph = bodyStoryElement(source, block.source);
       if (paragraph.type !== 'paragraph') throw new Error('Story paragraph source kind mismatch');
       const sourceIndex = block.source.path[0]!;
       const frameGroup = paragraph.framePr
@@ -1505,7 +1434,7 @@ function layoutBodyStory(
         source: block.source,
         flowDomainId: placement.container.id,
         ordinaryFlow: true,
-        context: fieldWindow && continuing ? { ...topBorder.context, firstIndentPt: 0 } : topBorder.context,
+        context: topBorder.context,
         placement: {
           startYPt,
           paragraphXPt: placement.container.bounds.xPt,
@@ -1521,8 +1450,7 @@ function layoutBodyStory(
           context: candidate.ctx,
           fontFamilyClasses: candidate.fontFamilyClasses,
         },
-        environment: { ...paragraphMeasurementEnvironment(candidate),
-          ...(fieldWindow ? { retainSourceRunBoundaries: true } : {}) },
+        environment: paragraphMeasurementEnvironment(candidate),
         exclusions: paragraphWrapExclusions(request.uprightExclusions?.length
           ? [...candidate.floats, ...storyUprightExclusionFloats(
               request.uprightExclusions, context, startYPt,
@@ -1556,13 +1484,11 @@ function layoutBodyStory(
         // (no page band reaches the story) they get no page frames.
         ...(request.bandTranslationPt ? { hostFlowPageTranslationPt: request.bandTranslationPt } : {}),
         ...textBoxStoryHostOptions(candidate, { xPt: 0, yPt: 0 }),
-      }, undefined, continuing && !fieldWindow ? { boundary: continuation!.boundary! } : undefined);
+      }, undefined, continuing ? { boundary: continuation!.boundary! } : undefined);
       const retained = request.source.story === 'footnote' || request.source.story === 'endnote'
         ? deepFreezePlainDataWithFrozenAliases({
-            ...(fieldWindow
-              ? projectNoteParagraphWindow(result.layout, result.measured.lineEndSourceRuns!, fieldWindow)
-              : { ...result.layout,
-                  noteLineEndBoundaries: result.measured.markOnly ? Object.freeze([]) : paragraphSourceBoundaries(result.measured) }),
+            ...result.layout,
+            noteLineEndBoundaries: result.measured.markOnly ? Object.freeze([]) : paragraphSourceBoundaries(result.measured),
             ...(continuation ? { noteSourceStart: continuation } : {}),
             ...(request.source.story === 'footnote' && paragraph.widowControl === false
               ? { noteWidowControlOff: true as const } : {}),
@@ -1959,7 +1885,7 @@ function layoutBodyStory(
           && layout.flowBounds.yPt < block.flowBounds.yPt + block.flowBounds.heightPt - FLOAT_OVERLAP_EPS);
       });
       if (covers) {
-        return layoutBodyStory(dependencies, request, root, separatorRoot, fieldBlockIndex, fieldWindow,
+        return layoutBodyStory(dependencies, request, root, separatorRoot,
           new Map([...placedStoryTables].filter(([, { pagePlaced }]) => !pagePlaced)));
       }
     }
@@ -2620,7 +2546,6 @@ function layoutBodyNotes(
         section: request.section,
         container: storyContainer,
         ...(request.sourceStart ? { sourceStart: request.sourceStart } : {}),
-        ...(request.deferNoteFields ? { deferNoteFields: true } : {}),
         ...(pageNumber ? { pageNumber } : {}),
         ...(bandTranslationPt ? { bandTranslationPt } : {}),
         ...(uprightExclusions ? { uprightExclusions } : {}),
@@ -2764,10 +2689,6 @@ function layoutBodyNotes(
       displayPageNumber: fieldAcquisitionContextOf(services).resolveDestinationPage?.(request.pageIndex)?.displayPageNumber
         ?? request.pageIndex + 1,
       occurrenceId: note.id,
-    });
-    registerNoteBlockDestination(note, {
-      source, pageIndex: request.pageIndex, section: request.section, container: storyContainer,
-      ...(pageNumber ? { pageNumber } : {}),
     });
     notes.push(note);
     stack.append(advancePt);
@@ -4703,8 +4624,6 @@ function openConcreteBodyLayoutSession(
     services,
     storyLayoutCache,
     noteSourceReuse: new WeakMap(),
-    overflowingNoteSourceReuse: new WeakMap(),
-    noteFieldBlocks: new WeakMap(),
     publicAnchorBridge,
     // All of these are immutable for this concrete session. Intern large exact
     // fingerprints in the pagination scope rather than copying font snapshots
