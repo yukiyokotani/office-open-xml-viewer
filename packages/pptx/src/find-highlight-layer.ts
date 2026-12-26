@@ -22,7 +22,7 @@ import {
 } from '@silurus/ooxml-core';
 import type { PptxTextRunInfo } from './renderer';
 import { pptxRunFrameKey, pptxRunFrameTransform } from './run-frame-transform.js';
-import { createPptxRunFrame } from './run-frame-dom.js';
+import { createPptxRunFrame, type PptxRunFrame } from './run-frame-dom.js';
 
 export interface PptxHighlightMatch {
   slices: MatchRunSlice[];
@@ -74,8 +74,8 @@ export function buildPptxHighlightLayer(
   // with % width/height too, so the boxes inside (positioned as % of THIS frame)
   // scale with it under the shape's rotate().
   const ownerDocument = layer.ownerDocument ?? document;
-  const shapeMap = new Map<string, { div: HTMLDivElement; w: number; h: number }>();
-  const shapeDiv = (run: PptxTextRunInfo): { div: HTMLDivElement; w: number; h: number } => {
+  const shapeMap = new Map<string, PptxRunFrame>();
+  const shapeDiv = (run: PptxTextRunInfo): PptxRunFrame => {
     const transform = pptxRunFrameTransform(run);
     const key = pptxRunFrameKey(run, transform);
     let entry = shapeMap.get(key);
@@ -102,7 +102,7 @@ export function buildPptxHighlightLayer(
       // the frame when the whole overlay is scaled down by external CSS.
       box.style.cssText =
         `position:absolute;` +
-        `left:${overlayPercent(run.inShapeX + x, shape.w)};top:${overlayPercent(run.inShapeY, shape.h)};` +
+        `left:${overlayPercent(run.inShapeX + x + shape.x, shape.w)};top:${overlayPercent(run.inShapeY + shape.y, shape.h)};` +
         `width:${overlayPercent(width, shape.w)};height:${overlayPercent(run.h, shape.h)};` +
         `background:${fill};pointer-events:none;`;
       shape.div.appendChild(box);
