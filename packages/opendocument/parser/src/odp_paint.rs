@@ -967,6 +967,28 @@ pub fn page_fill(
     fill(props, ctx, area)
 }
 
+/// The colour behind text on the area of a cascade, for its automatic colour.
+pub fn text_ground(props: &Props<'_>, sheet: &Sheet<'_>) -> Option<String> {
+    if props.get(NS_LOEXT, "fill-use-slide-background") == Some("true") {
+        return None;
+    }
+    let colour = |node: Nd<'_>, name: &str| node.attribute((NS_DRAW, name)).and_then(color);
+    crate::odf_props::text_ground(
+        |name| props.get(NS_DRAW, name),
+        |name| {
+            let node = sheet.named("gradient", name)?;
+            Some((
+                colour(node, "start-color").unwrap_or_else(|| "000000".into()),
+                colour(node, "end-color").unwrap_or_else(|| "FFFFFF".into()),
+            ))
+        },
+        |name| {
+            let node = sheet.named("hatch", name)?;
+            Some(colour(node, "color").unwrap_or_else(|| "000000".into()))
+        },
+    )
+}
+
 /// Whether the cascade states its own area fill (`draw:fill`).
 pub fn has_fill_attribute(props: &Props<'_>) -> bool {
     props.get(NS_DRAW, "fill").is_some()

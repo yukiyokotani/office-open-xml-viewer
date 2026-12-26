@@ -1070,6 +1070,68 @@ pub fn mix_colour(a: &str, b: &str, t: f64) -> String {
     format!("{:02X}{:02X}{:02X}", channel(0), channel(2), channel(4))
 }
 
+/// Whether LibreOffice paints automatic text white over an opaque
+/// `background` (hex rrggbb), else black: `Color::IsDark()`
+/// (tools/source/generic/color.cxx, LibreOffice 25.2 to 26.8), the WCAG
+/// relative luminance scaled to 255 and truncated, at most 87;
+/// LibreOffice's default shape fill #729fcf instead uses the integer
+/// luminance (76 R + 151 G + 29 B) >> 8, at most 62. Measured identical on
+/// 953 backgrounds.
+pub fn is_dark(background: &str) -> bool {
+    let channel = |at: usize| {
+        background
+            .get(at..at + 2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            .unwrap_or(255)
+    };
+    let (r, g, b) = (channel(0), channel(2), channel(4));
+    if (r, g, b) == (0x72, 0x9f, 0xcf) {
+        return (29 * u32::from(b) + 151 * u32::from(g) + 76 * u32::from(r)) >> 8 <= 62;
+    }
+    let linear = |c: u8| {
+        let v = f64::from(c) / 255.0;
+        if v < 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = linear(r) * 0.2126 + linear(g) * 0.7152 + linear(b) * 0.0722;
+    (luminance * 255.0) as u8 <= 87
+}
+
+/// The colour LibreOffice takes an area for when it chooses the automatic
+/// colour of the text on it: a gradient is the mean of its two colours, a
+/// hatch the mean of its lines and the area colour (white without one), and
+/// a transparent area lies on white, whatever is behind it. `property` reads
+/// the `draw:` properties of the area; `gradient` and `hatch` the colours of
+/// a named definition. None without a fill, and for a picture, whose pixels
+/// are not read here.
+#[cfg(feature = "odf-chart")]
+pub fn text_ground<'a>(
+    property: impl Fn(&str) -> Option<&'a str>,
+    gradient: impl Fn(&str) -> Option<(String, String)>,
+    hatch: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let white = || "FFFFFF".to_string();
+    let area = || property("fill-color").and_then(hex_color);
+    let color = match property("fill")? {
+        "solid" => area()?,
+        "gradient" => {
+            let (start, end) = gradient(property("fill-gradient-name")?)?;
+            mix_colour(&start, &end, 0.5)
+        }
+        "hatch" => {
+            let solid = property("fill-hatch-solid") == Some("true");
+            let under = solid.then(area).flatten().unwrap_or_else(white);
+            mix_colour(&hatch(property("fill-hatch-name")?)?, &under, 0.5)
+        }
+        _ => return None,
+    };
+    let share = property("opacity").and_then(percent).unwrap_or(1.0);
+    Some(mix_colour(&white(), &color, share.clamp(0.0, 1.0)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
