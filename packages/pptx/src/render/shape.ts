@@ -298,7 +298,9 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
     ctx.translate(-(x + w / 2), -(y + h / 2));
   }
 
-  const geom = el.geometry.toLowerCase();
+  // Custom paths are the outline whatever the geometry is called; a preset
+  // name beside them only selects the text rectangle below.
+  const geom = el.custGeom ? 'custgeom' : el.geometry.toLowerCase();
   const fillOutline: import('@silurus/ooxml-core').FillOutline = (target, bx, by, bw, bh) => {
     if (el.custGeom) {
       const paths = el.custGeomPaint?.length === el.custGeom.length
@@ -741,7 +743,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
       const custom = geom === 'custgeom' ? el.custGeomTextRect : undefined;
       const rect = custom
         ? [custom[0] * w, custom[1] * h, custom[2] * w, custom[3] * h]
-        : getPresetTextRect(geom, w, h,
+        : getPresetTextRect(el.geometry.toLowerCase(), w, h,
           [el.adj, el.adj2, el.adj3, el.adj4, el.adj5, el.adj6, el.adj7, el.adj8]);
       if (rect) {
         const [left, top, right, bottom] = rect;

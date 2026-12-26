@@ -1374,7 +1374,15 @@ fn verify(
             *mime_type = binary_mime.clone();
         }
     }
-    if binary_freeform_preset || local.is_some_and(|p| !p.geometry) {
+    if binary_freeform_preset {
+        // The outline is the binary one, the text stands in the rectangle of
+        // the XML preset: PowerPoint's PDF of a real deck of 22 freeforms with
+        // a `round2SameRect` alternative insets their text by that preset's
+        // 0.29 radii, and does not when the alternatives are removed. The
+        // renderer reads the rectangle from the name and the adjustments.
+        shape.cust_geom = element.cust_geom.clone();
+        shape.cust_geom_paint = element.cust_geom_paint.clone();
+    } else if local.is_some_and(|p| !p.geometry) {
         shape.geometry = element.geometry.clone();
         shape.cust_geom = element.cust_geom.clone();
         shape.cust_geom_paint = element.cust_geom_paint.clone();
@@ -5030,7 +5038,8 @@ mod tests {
                 .0
                 .unwrap()
                 .expect("alternative formatting with binary outline");
-            assert_eq!(adopted.geometry, "custGeom");
+            // The preset only names the text rectangle.
+            assert_eq!(adopted.geometry, "rect");
             assert!(adopted.cust_geom.is_some());
             assert!(matches!(adopted.fill, Some(Fill::Solid { color }) if color == "FF0000"));
         }
