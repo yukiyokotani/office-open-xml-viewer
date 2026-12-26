@@ -140,6 +140,17 @@ describe('a word wider than the gap', () => {
     expect(line(picture(40, 160))).toBe(y);
   });
 
+  it.each(ALL)('sets a picture wider than the column on the line of the anchor before it in mode %s', (mode) => {
+    const wide = picture(0, 260, { anchor: false, inlinePicture: true });
+    // The parser puts the anchor character of a drawing before it.
+    const anchor = { type: 'anchorHost', fontSize: 10, __anchorOccurrenceId: 'drawing' } as unknown as Run;
+    const [host, next] = paragraphs([para([anchor, picture(40, 100, { wrapMode: 'none' }), wide]), para([text('z')])], mode);
+    expect(host!.lines).toHaveLength(1);
+    expect(Math.round(host!.lines[0]!.bounds.yPt)).toBe(20);
+    // As far below as without the anchor.
+    expect(next!.lines[0]!.bounds.yPt).toBe(paragraphs([para([wide]), para([text('z')])], mode)[1]!.lines[0]!.bounds.yPt);
+  });
+
   it('starts at the only gap where the paragraph lies outside it, before mode 15', () => {
     expect(lines('ab', [picture(0, 100)], 14, { indentRight: 150 }))
       .toEqual([['a', 100, 20], ['b', 100, 30]]);
