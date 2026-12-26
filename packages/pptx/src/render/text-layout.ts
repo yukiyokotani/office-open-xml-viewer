@@ -84,7 +84,7 @@ export function lineOverflowsWidth(
     if (seg.isTab) {
       width += seg.tabWidthPx ?? 0;
     } else if (seg.math) {
-      width += seg.math.width;
+      width += (seg.leadingLetterSpacingPx ?? 0) + seg.math.width;
     } else if (seg.text) {
       ctx.font = seg.font;
       width += (seg.leadingLetterSpacingPx ?? 0)
@@ -836,15 +836,12 @@ export function layoutParagraph(
       && input[line.lineFeedRun]?.type === 'text'
       ? [{ ...(input[line.lineFeedRun] as { style: LayoutSegment }).style, text: '' }]
       : line.segments.map((part, index): LayoutSegment => {
-      if (part.type === 'text') {
-        const previous = line.segments[index - 1];
-        const leadingLetterSpacingPx = previous?.type === 'text'
-          && (!withinRun || previous.style.sourceRunId === part.style.sourceRunId)
-          ? previous.style.letterSpacingPx : undefined;
-        return { ...part.style, text: part.text, leadingLetterSpacingPx };
-      }
       if (part.type === 'tab') return { ...part.style, text: '', isTab: true, tabWidthPx: part.width };
-      return { ...part.style, text: '' };
+      const previous = line.segments[index - 1];
+      const leadingLetterSpacingPx = previous?.type === 'text'
+        && (!withinRun || previous.style.sourceRunId === part.style.sourceRunId)
+        ? previous.style.letterSpacingPx : undefined;
+      return { ...part.style, text: part.type === 'text' ? part.text : '', leadingLetterSpacingPx };
     })),
     ];
     const endsInBreak = line.endBreakRun !== undefined && input[line.endBreakRun]?.type === 'break';

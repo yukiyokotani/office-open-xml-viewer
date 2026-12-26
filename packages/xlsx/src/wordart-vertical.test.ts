@@ -183,14 +183,10 @@ it.each(['cached', 'no engine', 'conversion', 'rasterization'] as const)('%s pre
           expect(image).toMatchObject({ w: 72, h: 48, angle: 0 });
           if (vert === 'horz') {
             horizontalImage = image;
-            if (!display) {
-              expect(image.x - calls[0].x).toBeCloseTo(10);
-              expect(calls[1].x - image.x).toBeCloseTo(image.w);
-              expect(calls[1].y).toBeCloseTo(calls[0].y);
-            } else {
-              expect(image.y).toBeGreaterThan(calls[0].y);
-              expect(calls[1].y).toBeGreaterThan(image.y + image.h);
-            }
+            // Beside text every equation shares the line (Excel's PDF).
+            expect(image.x - calls[0].x).toBeCloseTo(10);
+            expect(calls[1].x - image.x).toBeCloseTo(image.w);
+            expect(calls[1].y).toBeCloseTo(calls[0].y);
           } else {
             expect(image.w).toBe(horizontalImage!.w);
             expect(image.h).toBe(horizontalImage!.h);

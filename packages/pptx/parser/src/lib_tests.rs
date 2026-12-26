@@ -7,7 +7,7 @@ use crate::slide::*;
 use crate::text::*;
 use ooxml_common::depth::xml_dom_complexity_exceeds;
 use ooxml_common::json_measurement::measure_json;
-use ooxml_common::math::nodes_to_text;
+use ooxml_common::math::{display_equations, nodes_to_text};
 use ooxml_common::resource::{
     HardResourceLimitKind, HARD_MAX_PPTX_SLIDE_JSON_BYTES, HARD_MAX_PPTX_SLIDE_XML_BYTES,
     HARD_MAX_PPTX_SLIDE_XML_DOM_COMPLEXITY, HARD_MAX_XML_DOM_COMPLEXITY,
