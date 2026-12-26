@@ -612,8 +612,12 @@ export function measureParagraph(
       && environment.pageWritingMode === 'horizontal-tb'
       && environment.verticalCJK !== true && environment.verticalPageFrame !== true
       && !context.lineGrid.active && !context.characterGrid.active && !context.baseRtl;
-    // The leading of a line that holds drawings only is that of the Latin face.
-    const drawingsOnly = !context.lineGrid.active && !context.characterGrid.active
+    // The leading of a line that holds drawings only is that of the Latin face
+    // in Word; vertical pages were not measured.
+    const drawingsOnly = environment.layoutServices?.text.libreOfficeLineBoxes !== true
+      && environment.pageWritingMode === 'horizontal-tb'
+      && environment.verticalCJK !== true && environment.verticalPageFrame !== true
+      && !context.lineGrid.active && !context.characterGrid.active
       && paragraph.runs.every(isInlineDrawingRun);
     let fallbackSinglePx: number | undefined;
     for (const segment of segments) {
