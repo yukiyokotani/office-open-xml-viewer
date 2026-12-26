@@ -440,16 +440,17 @@ it.each([undefined, 15 as const].flatMap((mode) => [
 });
 
 it.each([
-  ['before mode 15', undefined],
-  ['mode 15', 15 as const],
-])('charges the hidden overflow of a floating cantSplit row as before the policy (%s)', (_name, mode) => {
-  const body = `${para('ANCHOR')}${gridTable(1, gridRow([{ content: nested(1), margins: top(300) }], '<w:cantSplit/>'), FLOATING)}${para('AFTER')}`;
-  const withPolicy = outcome(() => layout(body, mode));
-  expect(withPolicy).toContain('"unpaintedOverflowPt":210');
-  policy.disabled = true;
-  try {
-    expect(outcome(() => layout(body, mode)) === withPolicy).toBe(true);
-  } finally { policy.disabled = false; }
+  ['before mode 15', undefined, 310],
+  ['mode 15', 15 as const, 300],
+])('places a floating cantSplit row over the band as WORD_FLOATING_TABLE_TALL_ROW has it (%s)', (_name, mode, heightPt) => {
+  // Whole before mode 15, and in mode 15 as the same row without cantSplit.
+  const body = (properties: string) => `${para('ANCHOR')}${gridTable(1, gridRow([{ content: nested(1), margins: top(300) }], properties), FLOATING)}${para('AFTER')}`;
+  const run = outcome(() => layout(body('<w:cantSplit/>'), mode));
+  expect(run).not.toContain('"unpaintedOverflowPt":210');
+  expect(tablesOf(layout(body('<w:cantSplit/>'), mode))[1]![0]!.flowBounds.heightPt).toBe(heightPt);
+  if (mode === 15) {
+    expect(tablesOf(layout(body(''), mode))[1]![0]!.flowBounds.heightPt).toBe(heightPt);
+  }
 });
 
 it.each([

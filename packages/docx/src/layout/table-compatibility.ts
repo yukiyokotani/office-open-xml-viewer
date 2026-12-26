@@ -6,7 +6,7 @@ import { stableFingerprint } from './fingerprint.js';
 import { wordParagraphBorderThicknessPt } from './paragraph-border-adjacency.js';
 import type { ParagraphLayoutSource, ParagraphAcquisitionInput } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
-import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableBorderInput, UprightResourceOrientation } from './types.js';
+import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableRowLayoutInput, TableBorderInput, UprightResourceOrientation } from './types.js';
 
 export const WORD_CELL_OWNED_GRID_FRAME = defineCompatibilityRule({
   id: 'word-cell-owned-grid-frame',
@@ -1307,6 +1307,34 @@ export function wordOverPageCantSplitRow(input: Readonly<{
   if (input.policy === 'continue'
     && ((input.freshPageHeightPt <= input.epsilonPt && input.refersToFootnote()) || !input.hasSelectableUnit())) return 'clip';
   return input.policy ?? 'clip';
+}
+
+export const WORD_FLOATING_TABLE_TALL_ROW = defineCompatibilityRule({
+  id: 'word-floating-table-tall-row',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'floating-table-tall-row',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'A row of a floating table (§17.4.57) that no page holds. ECMA-376 lets a row continue on the next page unless it is cantSplit (§17.4.6) and does not say what a floating table does. Windows Word PDF controls: 34 documents in compatibility modes 14 and 15, a page with 648pt of text, a table of one row with 60 lines of 14pt (130 in one pair) at the top of the page, below 20 and 42 lines, and 300pt below the page top (w:vertAnchor="page"). In both modes a row of automatic height is cut where the page ends, at once and over as many pages as it needs, the row after it following its last lines. Mode 15: cantSplit is ignored; an atLeast row whose minimum (860pt) no page holds moves to the next page and is cut from there on; an exact row moves to the next page and is placed whole, not from the top margin but as high as it needs to end on the page, at most at the page top. Mode 14: cantSplit, atLeast and exact rows move to the next page and are placed whole from the top margin, their lines past the page edge on no page; a page-anchored cantSplit row stays on its page, moved up as word-page-anchored-table-text-area-move has it, and takes no page from the text. No line is printed twice in any case. Not measured: the other earlier modes and an omitted mode, which follow mode 14; w:vertAnchor="margin" and page-anchored atLeast and exact rows, which are raised like the page-anchored cantSplit row; and vertical sections, where every row is cut. Not reproduced: Word places the page-anchored table of automatic row height 110.5pt above its authored place (43 lines in mode 14, 37 in mode 15); it is cut at its authored place here. Rows of a vertical merge are cut, so that the rows after them show the rest of the merged cell.',
+});
+
+/** {@link WORD_FLOATING_TABLE_TALL_ROW} for a row taller than a page band:
+ * cut where it stands (`continue`), cut from a page start on, or placed whole
+ * at one. Null where the rule is off. */
+export function wordFloatingTableTallRow(
+  policy: 'continue' | 'whole' | undefined,
+  row: Pick<TableRowLayoutInput, 'heightRule' | 'heightPt' | 'cantSplit' | 'cells'>,
+  freshHeightPt: number,
+): 'continue' | 'continue-from-page-start' | 'whole' | null {
+  if (policy === undefined) return null;
+  if (row.cells.some((cell) => cell.verticalMerge !== 'none')) return 'continue';
+  if (row.heightRule === 'exact') return 'whole';
+  const tallMinimum = row.heightRule === 'atLeast' && (row.heightPt ?? 0) > freshHeightPt;
+  if (policy === 'whole') return row.cantSplit || tallMinimum ? 'whole' : 'continue';
+  return tallMinimum ? 'continue-from-page-start' : 'continue';
 }
 
 /** Word observation under {@link WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY}.

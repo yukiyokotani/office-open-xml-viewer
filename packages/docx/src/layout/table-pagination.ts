@@ -46,6 +46,7 @@ import {
   wordOverBandExactRow,
   wordOverPageCantSplitRow,
   WORD_CELL_OWNED_ANCHOR_PAGE_CUT,
+  wordFloatingTableTallRow,
   wordRelocatesAuthoredHeightRowAtPageBoundary,
   wordRelocatesParallelParagraphRowCut,
   wordGridFramePreservesEmptyCarrierReference,
@@ -255,6 +256,9 @@ export interface TableFragmentContext {
   /** `atomic`: a floating table, whose merged cells are not cut between the
    * rows (wordCutsMergedCellsBetweenRows). Its rows are cut like any other. */
   readonly oversizedRowPolicy?: 'split' | 'atomic';
+  /** WORD_FLOATING_TABLE_TALL_ROW, for the rows of a floating table of the
+   * body itself, not for the tables in its cells. */
+  readonly floatingTallRow?: 'continue' | 'whole';
   /** Note admission may measure/retain the first indivisible cell unit even
    * beyond a fresh band. Following cell content still gets a continuation. */
   readonly oversizedCellPolicy?: 'overflow-first-unit';
@@ -772,7 +776,7 @@ function nestedTableFragmentContext(
     pagePlacement: parentPagePlacement, emptyBodyBand: _bodyOnly,
     narrowedBodyBand: _narrowedBodyOnly, wholeRowChargePt: _wholeRowOnly,
     omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly,
-    repeatedHeaderRowAdmission: _outermostOnly,
+    repeatedHeaderRowAdmission: _outermostOnly, floatingTallRow: _outermostRowsOnly,
     pageBandBoundPt: _bodyBandsOnly, breakBeforeRowIndex: _bodyRowsOnly, keepNextRows: _bodyTablesOnly,
     // WORD_REPEATED_HEADER_ROW_FIELD_COPY: where it applies, a nested table
     // repeats no header row (WORD_NESTED_TABLE_HEADER_ROWS_ONCE; both rules
@@ -4694,6 +4698,27 @@ function takeTableFragmentPass(
       }
     }
 
+    // WORD_FLOATING_TABLE_TALL_ROW: such a row moves to a fresh page before
+    // it is placed whole, once, or cut; any other is cut where it stands.
+    const floatingRow = canTakeWhole && wholeHeightPt > availablePt + EPSILON_PT
+      && wholeHeightPt > freshSourceHeightPt + EPSILON_PT
+      ? wordFloatingTableTallRow(context.floatingTallRow, row, freshSourceHeightPt) : null;
+    if (floatingRow === 'whole' || floatingRow === 'continue-from-page-start') {
+      if (selected.some((item) => item.ownership === 'source')) break;
+      if (context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt) {
+        return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
+      }
+    }
+    if (floatingRow === 'whole') {
+      selected.push(selectedWholeRow(row, 'source', 0, false, preparedRow.resolved));
+      floatRegistry = preparedRow.registry;
+      floatParagraphId = preparedRow.nextParagraphId;
+      nextCursor = rowIndex + 1 < source.input.rows.length
+        ? Object.freeze({ rowIndex: rowIndex + 1, rowFragmentIndex: 0, cells: Object.freeze([]) })
+        : null;
+      break;
+    }
+
     // Windows Word #2505, no compatibilityMode: a band-filling
     // header repeats with one whole row below it (2, 4, 1 lines).
     // The 84pt header likewise stays above a footnoted 110pt line.
@@ -4726,7 +4751,7 @@ function takeTableFragmentPass(
     const keptHeaderRow = !row.cantSplit && row.repeatedHeader && row.heightRule !== 'exact'
       && context.overBandCantSplitRow !== undefined && !emptyBand
       && rowIndex < leadingHeaderCountOf(source.input);
-    if ((row.cantSplit || keptHeaderRow) && canTakeWhole) {
+    if ((row.cantSplit || keptHeaderRow) && canTakeWhole && floatingRow === null) {
       const selectedSourceRows = selected.some((item) => item.ownership === 'source');
       if (selectedSourceRows) break;
       const freshHeaderHeightPt = context.availableHeightPt - availablePt;

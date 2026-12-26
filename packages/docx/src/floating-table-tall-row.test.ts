@@ -26,22 +26,24 @@ const context = {
   }),
 } as unknown as CanvasRenderingContext2D;
 
-/** The lines of the row on each page, below `before` lines of text. */
-function rowLines(before: number, vertAnchor: string, tblpY: number, mode: number): string[][] {
+/** The body of each page: the row, with `trPr`, below `before` lines of text. */
+function bodies(before: number, vertAnchor: string, tblpY: number, mode: number, trPr = '', vMerge = ''): string[] {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>'],
     ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${names('B', 0, before).map(para).join('')}<w:tbl><w:tblPr>
       <w:tblpPr w:vertAnchor="${vertAnchor}" w:horzAnchor="margin" w:tblpX="0" w:tblpY="${tblpY}"/><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
-      </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${names('L', 0, 25).map(para).join('')}</w:tc></w:tr></w:tbl>${para('AFTER')}
+      </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr>${trPr}</w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${vMerge}</w:tcPr>${names('L', 0, 25).map(para).join('')}</w:tc></w:tr></w:tbl>${para('AFTER')}
       <w:sectPr><w:pgSz w:w="6000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`],
     ['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat></w:settings>`],
   ]);
   const { document } = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes))));
   const { pages } = layoutDocument(document, createLayoutServices(document, { measureContext: context }), { currentDateMs: 0 });
-  return pages.map((page) => [...JSON.stringify(page.layers.body).matchAll(/"kind":"text"[^{}]*?"text":"(L\d+)"/g)].map((match) => match[1]!));
+  return pages.map((page) => JSON.stringify(page.layers.body));
 }
+const linesOf = (body: string) => [...body.matchAll(/"kind":"text"[^{}]*?"text":"(L\d+)"/g)].map((match) => match[1]!);
+const rowLines = (...args: Parameters<typeof bodies>) => bodies(...args).map(linesOf);
 
 it.each([14, 15].flatMap((mode) => [
   [mode, 'at the page top', 0, 'text', 0, [10, 20]],
@@ -51,4 +53,33 @@ it.each([14, 15].flatMap((mode) => [
   const edges = [0, ...cuts, 25];
   expect(rowLines(before, anchor, y, mode).slice(0, edges.length - 1))
     .toEqual(cuts.map((cut, index) => names('L', edges[index]!, cut)).concat([names('L', cuts.at(-1)!, 25)]));
+});
+
+const height = (rule: string, pt: number) => `<w:trHeight w:val="${pt * 20}" w:hRule="${rule}"/>`;
+/** The lines per page and the top of the page's table. */
+const placed = (...args: Parameters<typeof bodies>) => bodies(...args).map((body) => {
+  const table = (JSON.parse(body) as { kind: string; flowBounds: { yPt: number } }[]).find((node) => node.kind === 'table');
+  return [linesOf(body).length, table ? Math.round(table.flowBounds.yPt) : null];
+});
+
+// WORD_FLOATING_TABLE_TALL_ROW: six lines of text on a page of 20-120pt, 140pt tall.
+it.each([
+  ['cantSplit', 15, '<w:cantSplit/>', [[4, 80], [10, 20], [10, 20], [1, 20]]],
+  ['cantSplit', 14, '<w:cantSplit/>', [[0, null], [25, 20]]],
+  ['atLeast', 15, height('atLeast', 250), [[0, null], [10, 20], [10, 20], [5, 20]]],
+  ['atLeast', 14, height('atLeast', 250), [[0, null], [25, 20]]],
+  ['exact', 15, height('exact', 130), [[0, null], [25, 10]]],
+  ['exact', 15, height('exact', 250), [[0, null], [25, 0]]],
+  ['exact', 14, height('exact', 130), [[0, null], [25, 20]]],
+] as const)('places a tall %s row by mode %s', (_name, mode, trPr, expected) => {
+  expect(placed(6, 'text', 0, mode, trPr)).toEqual(expected);
+});
+
+it('raises a page-anchored cantSplit row before mode 15 and cuts it in mode 15', () => {
+  expect(placed(1, 'page', 1200, 14, '<w:cantSplit/>')).toEqual([[25, 0]]);
+  expect(placed(1, 'page', 1200, 15, '<w:cantSplit/>').map(([lines]) => lines)).toEqual([6, 10, 9]);
+});
+
+it('cuts a tall cantSplit row that opens a vertical merge', () => {
+  expect(rowLines(0, 'text', 0, 14, '<w:cantSplit/>', '<w:vMerge w:val="restart"/>').map((lines) => lines.length)).toEqual([10, 10, 5]);
 });
