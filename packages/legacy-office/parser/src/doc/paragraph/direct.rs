@@ -66,7 +66,7 @@ impl Properties {
             bookmarks: Vec::new(),
             comment_marks: Vec::new(),
             shading: match &self.shading {
-                Some(ShadingFill::Rgb(fill)) => Some(fill.clone()),
+                Some(ShadingFill::Rgb(fill) | ShadingFill::OverAuto(fill)) => Some(fill.clone()),
                 Some(ShadingFill::None) | None => None,
             },
             page_break_before: self.flag("pageBreakBefore", false),

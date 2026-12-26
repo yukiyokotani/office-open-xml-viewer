@@ -445,10 +445,9 @@ fn model_run(
         pattern_fill: None,
         no_fill: false,
         font_family_sym,
-        // MS-PPT baseline is a percentage of line height, whereas this model's
-        // baseline is thousandths of a point. Character::read validates it, but
-        // no dimensionally invalid conversion is invented here.
-        baseline: None,
+        // PowerPoint stores an `a:rPr/@baseline` (ECMA-376 21.1.2.3.9) in
+        // whole percent.
+        baseline: (character.position != 0).then_some(i32::from(character.position) * 1000),
         caps: None,
         letter_spacing: None,
         field_type: None,
@@ -539,10 +538,25 @@ fn model_paragraph(
             val: -f64::from(v) / 8.0,
         }),
     };
-    let tab_stops = if let Some(tabs) = context.ruler_tabs {
-        let positions = tabs.positions();
+    // The ruler of the text body wins over the stops of the text style.
+    let positions: Option<Vec<(i64, &'static str)>> = match (context.ruler_tabs, &paragraph.tabs) {
+        (Some(tabs), _) => Some(tabs.positions().collect()),
+        (None, Some(stops)) => Some(
+            stops
+                .iter()
+                .map(|&(position, alignment)| {
+                    (
+                        master_to_emu(i64::from(position)),
+                        ruler::ALIGNMENTS[usize::from(alignment)],
+                    )
+                })
+                .collect(),
+        ),
+        (None, None) => None,
+    };
+    let tab_stops = if let Some(positions) = positions {
         let count = positions.len();
-        *budget = budget.checked_sub(positions.len()).ok_or_else(|| {
+        *budget = budget.checked_sub(count).ok_or_else(|| {
             crate::rejection::resource("PowerPoint ruler tab work budget exceeded")
         })?;
         model_charge::<TabStop>(model_budget, count)?;
@@ -1422,6 +1436,28 @@ mod tests {
     }
 
     #[test]
+    fn tab_stops_of_the_style_count_from_a_margin_beside_them() {
+        let stops = |margin: u16| {
+            let tabs = [u16s(2), u16s(576), u16s(0), u16s(1152), u16s(2)].concat();
+            // leftMargin and indent, then the stops.
+            let pf = [u32s(0x100500), u16s(margin), u16s(0), tabs].concat();
+            let style = [u32s(2), u16s(0), pf, u32s(2), u32s(0)].concat();
+            let model =
+                paragraphs("x", &style, Context::default(), &mut 100, &mut 100_000).unwrap();
+            model[0]
+                .tab_stops
+                .iter()
+                .map(|tab| (tab.pos, tab.algn.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stops(0), [(914_400, "l".into()), (1_828_800, "r".into())]);
+        assert_eq!(
+            stops(288),
+            [(1_371_600, "l".into()), (2_286_000, "r".into())]
+        );
+    }
+
+    #[test]
     fn projects_inherited_binary_styles_breaks_and_signed_geometry() {
         let base = Level {
             paragraph: Paragraph {
@@ -1437,6 +1473,7 @@ mod tests {
                 margin: Some(-10),
                 indent: Some(20),
                 default_tab: Some(576),
+                tabs: None,
             },
             character: Character {
                 mask: 0x20003,
@@ -1446,6 +1483,7 @@ mod tests {
                 ea: None,
                 symbol: None,
                 color: Some(0xfe33_2211),
+                position: 0,
             },
         };
         // One paragraph run and one character run, both covering "A\nB" + CR.

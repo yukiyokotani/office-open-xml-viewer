@@ -354,6 +354,14 @@ export function resolveNumberingMarkerGeometry(
           [...input.tabStops, { pos: Math.max(input.leadingIndentPt, origin) - origin, alignment: 'num', leader: 'none' }],
           input.defaultTabPt);
       bodyOffsetPt = stop ? stop.pos + (origin ?? 0) - input.leadingIndentPt : markerEndPt;
+    } else if (markerEndPt < 0) {
+      // `word-numbering-suffix-stop-inside-hanging-indent`
+      const ignoresIndent = input.compat?.doNotUseIndentAsNumberingTabStop === true;
+      const indentPt = input.leadingIndentPt - (input.suffixFrameOriginPt ?? 0);
+      const fromPt = indentPt + markerEndPt;
+      const custom = nextTabStop(fromPt, input.tabStops, 0);
+      const stop = custom ?? (ignoresIndent ? nextTabStop(fromPt, [], input.defaultTabPt) : null);
+      if (stop && (stop.pos < indentPt || (custom && ignoresIndent))) bodyOffsetPt = stop.pos - indentPt;
     }
   }
   // `word-numbering-hanging-region-suffix-body`: a nothing or space suffix

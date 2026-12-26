@@ -287,6 +287,40 @@ mod tests {
     }
 
     #[test]
+    fn two_colours_at_one_position_stay_a_hard_edge() {
+        // PowerPoint 16 for Windows shows the edge on the slide (its picture
+        // export) and for Mac in its PDF. The PDF export of the Windows
+        // version shades from the first colour to the next position instead,
+        // which is no evidence for the slide.
+        let stops = source(&[
+            (0x0000_00c0, 0),
+            (0x0000_00c0, 0x8000),
+            (0x00c0_5000, 0x8000),
+            (0x00c0_5000, 0x1_0000),
+        ]);
+        let fill = Paint {
+            fill: Some(0x0000_00c0),
+            ..paint()
+        };
+        let Fill::Gradient { stops, .. } = model(&fill, &stops) else {
+            panic!("gradient expected")
+        };
+        let stops: Vec<_> = stops
+            .iter()
+            .map(|stop| (stop.position, stop.color.as_str()))
+            .collect();
+        assert_eq!(
+            stops,
+            [
+                (0.0, "C00000"),
+                (0.5, "C00000"),
+                (0.5, "0050C0"),
+                (1.0, "0050C0")
+            ]
+        );
+    }
+
+    #[test]
     fn a_fill_colour_that_differs_from_the_first_shade_colour_marks_an_edited_binary() {
         let stops = source(&[(0x0033_2211, 0), (0x0066_5544, 0x1_0000)]);
         assert!(!resolved(&paint(), &stops).unwrap().binary_edited());

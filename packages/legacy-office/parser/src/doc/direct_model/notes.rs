@@ -43,6 +43,7 @@ use crate::doc::{
 };
 use docx_model::{
     DocxNote, NoteLayoutSettingsWire, ReservedNoteSeparatorStoriesWire, ReservedNoteSeparatorsWire,
+    SectionNoteNumberingWire,
 };
 
 mod separators;
@@ -109,15 +110,29 @@ pub(super) fn validate(
     };
     let footnote_numbering = number(footnotes)?;
     let endnote_numbering = number(endnotes)?;
+    let section_note_numbering: Vec<_> = footnote_numbering
+        .iter()
+        .flat_map(|numbering| &numbering.sections)
+        .map(|numbering| SectionNoteNumberingWire {
+            footnote: Some(numbering.clone()),
+            ..Default::default()
+        })
+        .collect();
+    budget.charge(section_note_numbering.len() * size_of::<SectionNoteNumberingWire>())?;
     let mut settings = NoteLayoutSettingsWire {
         footnote_number_format: footnote_numbering
             .as_ref()
             .map(|numbering| numbering.format.to_string()),
         footnote_number_start: footnote_numbering.as_ref().map(|numbering| numbering.start),
+        footnote_number_restart: footnote_numbering
+            .as_ref()
+            .filter(|numbering| numbering.each_page)
+            .map(|_| "eachPage".to_string()),
         endnote_number_format: endnote_numbering
             .as_ref()
             .map(|numbering| numbering.format.to_string()),
         endnote_number_start: endnote_numbering.as_ref().map(|numbering| numbering.start),
+        section_note_numbering,
         ..NoteLayoutSettingsWire::default()
     };
     // MS-DOC 2.7.2 DopBase.fpc and 2.6.4 sprmSFpc: 0 end of section, 1 bottom
@@ -197,6 +212,11 @@ pub(super) fn validate(
             && [&ordinary, &continuation, &notice]
                 .iter()
                 .all(|story| story.metric_only());
+        // The text of a footnote notice is its own story in the model
+        // (headers::Resolver::footnote_continuation_notice), which the layout
+        // takes only without the reserved shapes below.
+        let own_notice =
+            base == 0 && !matches!(headers.separator_text(base + 2), "" | "\r" | "\r\r");
         // MS-DOC 2.3.3 explicitly permits zero-length reserved stories. The
         // shared native-story consumer already represents empty stories with
         // no ink or flow. Preserve the equal CPs and explicit None mark;
@@ -204,13 +224,17 @@ pub(super) fn validate(
         // A paragraph-only story (one empty paragraph, no rule) reserves
         // that paragraph without ink in the shared reserved-story consumer.
         // Endnote continuation keeps its existing envelope (see above).
-        if !(ordinary.standard_rule(separators::RuleKind::Short)
+        let standard_rules = (ordinary.standard_rule(separators::RuleKind::Short)
             || ordinary.empty_story()
             || ordinary.paragraph_only())
-            || !(continuation.standard_rule(separators::RuleKind::Full)
+            && (continuation.standard_rule(separators::RuleKind::Full)
                 || short_continuation
                 || continuation.empty_story()
-                || (base == 0 && continuation.paragraph_only()))
+                || (base == 0 && continuation.paragraph_only()));
+        if own_notice && standard_rules {
+            continue;
+        }
+        if !standard_rules
             || !matches!(headers.separator_text(base + 2), "" | "\r\r")
             || !(ordinary.wire_shape() && continuation.wire_shape() && notice.wire_shape())
         {
@@ -1032,7 +1056,7 @@ mod tests {
     }
 
     #[test]
-    fn per_page_restart_counts_continuously() {
+    fn per_page_restart_is_left_to_the_layout() {
         let notes = ["\u{2} one\r", "\u{2} two\r"];
         let references = [(1, true), (3, true)];
         best_effort();
@@ -1044,6 +1068,19 @@ mod tests {
             runs(&document.body[0]),
             ["A", "footnote:1:1:super", "B", "footnote:2:2:super"]
         );
+        assert!(best_effort().is_empty());
+        let settings = document.note_layout_settings.unwrap();
+        assert_eq!(
+            settings.footnote_number_restart.as_deref(),
+            Some("eachPage")
+        );
+        // Symbols, which the layout does not count, stay numbered here.
+        let document = with_dop(&notes, &references, "A\u{2}B\u{2}\r", |dop| {
+            dop[2..4].copy_from_slice(&(2u16 | (1 << 2)).to_le_bytes());
+            dop[492] = 9;
+        });
+        let settings = document.note_layout_settings.unwrap();
+        assert_eq!(settings.footnote_number_restart, None);
         assert_eq!(
             best_effort(),
             ["Word per-page note numbering restart counts continuously"]
@@ -1133,6 +1170,27 @@ mod tests {
     }
 
     #[test]
+    fn the_text_of_a_continuation_notice_is_its_own_story() {
+        let notes = ["\u{2} one\r"];
+        let references = [(1, true)];
+        let mut properties = fixture(&notes, &references);
+        properties.separators[2] = "Continued\r\r";
+        best_effort();
+        let settings = document("A\u{2}\r", &properties)
+            .unwrap()
+            .note_layout_settings
+            .unwrap();
+        assert!(best_effort().is_empty());
+        let story = settings.footnote_continuation_notice_story.unwrap();
+        assert_eq!(story.len(), 1);
+        let DocRun::Text(text) = &story[0].runs[0] else {
+            panic!("text expected");
+        };
+        assert_eq!(text.text, "Continued");
+        assert!(settings.reserved_separators.unwrap().footnote.is_none());
+    }
+
+    #[test]
     fn missing_properties_and_custom_separators() {
         let notes = ["\u{2} one\r"];
         let references = [(1, true)];
@@ -1144,7 +1202,7 @@ mod tests {
         for separators in [
             ["\u{3}\r\r\r", "\u{4}\r\r", "", "", "", ""],
             ["\u{4}\r\r", "\u{3}\r\r", "", "", "", ""],
-            ["\u{3}\r\r", "\u{4}\r\r", "x\r\r", "", "", ""],
+            ["\u{3}\r\r", "x\r\r", "\r\r", "", "", ""],
         ] {
             let mut properties = fixture(&notes, &references);
             properties.separators = separators;
