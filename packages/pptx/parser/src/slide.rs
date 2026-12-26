@@ -4,7 +4,8 @@ use crate::comments::load_pptx_comments;
 use crate::fill::parse_background;
 use crate::limits::{note_layout_master_parse, pptx_internal_limits};
 use crate::master::{
-    read_show_master_sp, EffectiveMaster, LayoutPlaceholders, ParsedLayout, ParsedMaster,
+    read_show_master_sp, EffectiveMaster, LayoutPlaceholders, MasterStyleTier, ParsedLayout,
+    ParsedMaster,
 };
 use crate::package::{
     parse_preflighted_pptx_xml, parse_preflighted_pptx_xml_with_limit, read_zip_str, PptxZip,
@@ -125,6 +126,23 @@ pub(crate) fn parse_slide(
         lph.by_type_reflection
             .entry(t.clone())
             .or_insert_with(|| reflection.clone());
+    }
+    for (idx, slot) in lph.by_idx_defaults.iter_mut() {
+        let Some(t) = lph.by_idx_placeholder_type.get(idx) else {
+            continue;
+        };
+        slot.bold = slot
+            .bold
+            .or_else(|| MasterStyleTier::get(master_bold, t).copied());
+        slot.italic = slot
+            .italic
+            .or_else(|| MasterStyleTier::get(master_italic, t).copied());
+        if slot.caps.is_none() {
+            slot.caps = MasterStyleTier::get(master_caps, t).cloned();
+        }
+        if slot.reflection.is_none() {
+            slot.reflection = MasterStyleTier::get(master_reflection, t).cloned();
+        }
     }
     for (t, c) in master_color.iter() {
         lph.by_type_master_color
