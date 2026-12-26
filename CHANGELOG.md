@@ -17,6 +17,8 @@ Entries written before the merge, from the PR texts: #3059, #3061, #3068,
 #3104, #3106, #3108 to #3112, #3114, #3116, #3120 to #3123, #3125, #3130, #3131,
 #3133, #3139 and #3144. #3127 has no entry: no release had its defect. #3139
 has one for footnotes only, for the same reason.
+Waiting for the merge as well, added after those: #3124, #3128, #3129, #3138,
+#3140 to #3143 and #3145 to #3147. #3129 replaces a part of #3120.
 If one of them drops out, delete the bullets with its number, and its paragraph
 in the announcement. Three bullets hold two of these PRs: #3073 and #3133,
 #3080 and #3131, #3108 and #3130; delete only the sentences of one there.
@@ -580,6 +582,18 @@ change; read the next section before upgrading.
   type no longer pushes the text aside (#3015). The size of a picture tile
   follows the resolution of the picture and no longer the `dpi` value of the
   fill, also in charts (#3022).
+- **Inline pictures as wide as their line:** a picture that is wider than the
+  rest of its line by less than a twentieth of a point stays on the line, as in
+  Word. It used to move to the next line with everything after it (#3140).
+- **Inline pictures beside square-wrapped drawings:** before compatibility mode
+  15, a picture that is wider than the gap beside the drawing stays in the gap,
+  as in Word. It used to move below the drawing. In every mode, a drawing that
+  is anchored in front of such a picture no longer takes a line of its own
+  (#3141).
+- **Pictures at the page end on a document grid:** the last line of a page may
+  reach into the bottom margin with half of the spare room of its grid cells
+  also when it holds an inline picture or shape, and so may a paragraph that
+  holds only anchored drawings. They used to move to the next page (#3143).
 - **Space below floating objects:** in compatibility modes 11 and 12 and in
   documents that state no mode, the space before a paragraph is kept below a
   floating object, as in modes 14 and 15 (#3068).
@@ -799,9 +813,15 @@ change; read the next section before upgrading.
 - **PowerPoint text boxes without height:** text at the bottom of a box of
   height 0 stands where PowerPoint puts it. It used to stand up to about 16 pt
   too high, depending on the insets (#3120).
+- **PowerPoint shapes without height:** a shape with text whose height is 0
+  keeps that height, and its text stands around that line as in PowerPoint. Its
+  outline used to be a tall box, and centred text stood too low (#3129).
 - **PowerPoint table fills:** the fills of neighbouring table cells meet
   without a gap. What lies behind the table used to show through as thin lines
   between the columns (#3122).
+- **PowerPoint vertical table text:** in cells with East Asian or Mongolian
+  vertical text, digits stand upright, two side by side, and are no longer
+  turned (#3138).
 - **PowerPoint double and triple connectors:** the slide shows between the
   lines of such a connector. The connector used to erase what lies under it
   (#3068).
@@ -824,6 +844,18 @@ change; read the next section before upgrading.
   effects of the layout. Links take the link colour of the theme unless the
   file asks for the colour of the text. A slide that hides the background
   graphics also hides the shapes of its layout (#3010).
+- **Pictures that reach beyond their PowerPoint shape:** a stretched picture
+  fill with negative insets is cut off at the shape. It used to be squeezed
+  into it (#3124).
+- **Dashed lines in all formats:** the preset dashes of shapes, connectors,
+  PowerPoint table borders and charts have the lengths that Office uses. Most
+  of them were too long. Dashes with round or square caps no longer run
+  together. Update image baselines that contain dashed lines (#3128).
+- **Corners of lines in all formats:** the outlines of shapes and the lines of
+  charts have round corners where neither the line nor its theme states a
+  corner, as in Office. They used to be sharp. The outlines of old Word shapes
+  (VML) follow the same rule, except for rectangles, and shapes in ODS files
+  take the corner that the file states (#3147).
 - **Gradients in all formats:** gradients of two colours blend as in Office
   also in Word, Excel and charts and along a path. OpenDocument files keep an
   even blend, as in LibreOffice. On slides, a gradient line spans the width of
@@ -873,6 +905,9 @@ change; read the next section before upgrading.
   share one size, the first that the equation states. Their colour is the one
   that the file gives them, or else that of the text before them in the
   equation (#3030, #3044, #3056).
+- **Commas in numbers of equations:** a comma between two digits belongs to the
+  number and has no space after it, as in PowerPoint. This applies to all
+  formats (#3146).
 - **PowerPoint equations:** rendering one slide with different `math` options
   no longer mixes their results (#2882). An equation breaks at its manual
   breaks (#3008). Display equations follow their own alignment and are centred
@@ -1095,6 +1130,8 @@ change; read the next section before upgrading.
   (#2548, #2554, #2583, #2586, #2587, #2589, #2650). Text in shapes linked to
   the master takes its paragraph levels, subtitles are centred where the master
   says so, and links take the link colour of the colour scheme (#3010).
+- **Filled picture frames in PPT:** a file with a picture frame that is filled
+  with the default colour, white, opens. It used to be rejected (#3142).
 - **OpenDocument charts:** charts that mix columns, lines and areas draw every
   series (#2936, #2937). Pies and rings take LibreOffice's direction, hole size
   and pulled-out slices (#2921, #2930, #2935). Smooth lines set for the whole
@@ -1150,6 +1187,10 @@ change; read the next section before upgrading.
 - **ODP hatch fills:** the lines of a hatch are thin, as in LibreOffice; dense
   hatches used to look much too dark (#3133). In Node, a slide with a hatch
   fill renders; it used to fail with an image dimension error (#3073).
+- **Automatic text colour in ODP and ODS shapes:** the text is white on a dark
+  background and black on a light one, as in LibreOffice, also over gradients,
+  hatches and transparent fills. In ODS shapes it used to be always black
+  (#3145).
 - **ODP and ODS:** objects that are hidden, or visible on the printer only, are
   left out. Table rows on slides are as high as their content and fill the
   frame of the table. Straight lines stored as paths keep their length.
