@@ -194,7 +194,10 @@ impl<'a> Store<'a> {
             store_seen = true;
             self.entries = records(child.payload, &mut self.budget)?;
             if self.entries.len() != usize::from(child.instance) {
-                return Err(unsupported("Word floating image store count mismatch"));
+                // MS-ODRAW 2.2.20: the instance repeats the number of the
+                // framed entries. LibreOffice can state fewer when both the
+                // header and the main document have pictures.
+                crate::rejection::ignored_value("Word floating image store count mismatch");
             }
         }
         let mut seen = [false; 2];
@@ -366,7 +369,10 @@ impl<'a> Store<'a> {
             return Ok(None);
         };
         if anchor_index.is_some_and(|anchor_index| anchor_index != index) {
-            return Err(unsupported("Word shape/anchor index mismatch"));
+            // The lid of the Spa names its shape (MS-DOC 2.9.253). The index
+            // in the client anchor restates that; LibreOffice writes 0 for
+            // every shape.
+            crate::rejection::ignored_value("Word shape/anchor index mismatch");
         }
         if shape.kind == 0xf003 {
             // A top-level OfficeArt group, resolved in `group`.
@@ -448,7 +454,7 @@ impl<'a> Store<'a> {
                 return Ok(None);
             }
             if facts.pseudo_inline {
-                let align = pseudo_inline_alignment(anchor, &placement)?;
+                let align = pseudo_inline_alignment(anchor, &placement, facts.rotation)?;
                 let mut drawing = self.finish(
                     anchor,
                     &placement,
@@ -474,10 +480,20 @@ impl<'a> Store<'a> {
             drawing.rotation = rotation;
             return Ok(Some(drawing));
         }
-        let align = direct_alignment(anchor, &placement);
+        // As for a pseudo-inline shape. LibreOffice writes every inline
+        // picture of a document so; one away from its character floats.
+        let in_line = picture
+            .pseudo_inline
+            .then(|| {
+                let rotation = picture.rotation as f64 / 60_000.0;
+                pseudo_inline_alignment(anchor, &placement, rotation).ok()
+            })
+            .flatten();
+        let inline = in_line.is_some();
+        let align = in_line.unwrap_or_else(|| direct_alignment(anchor, &placement));
         // An authored tight/through contour is projected as the drawing's
-        // wrap polygon; one this reader does not decode keeps the gate. The
-        // implicit full-envelope contour stands only for an absent one.
+        // wrap polygon. The implicit full-envelope contour stands for an
+        // absent one and for one this reader does not decode.
         let wrap_polygon = if matches!(anchor.wrapping, 4 | 5) && picture.authored_wrap_contour {
             ContourOptions {
                 vertices: contour_vertices,
@@ -487,6 +503,12 @@ impl<'a> Store<'a> {
         } else {
             None
         };
+        if matches!(anchor.wrapping, 4 | 5)
+            && picture.authored_wrap_contour
+            && wrap_polygon.is_none()
+        {
+            crate::rejection::approximated("Word picture wrap contour is not decoded", ());
+        }
         if kind != Some(75)
             // MS-ODRAW 2.2.40 identifies fOleShape (0x10) as shape
             // metadata, not permission to execute or inspect an OLE payload.
@@ -495,9 +517,6 @@ impl<'a> Store<'a> {
             || flags & 0x10f != 0
             || placement.hidden
             || placement.script
-            || (matches!(anchor.wrapping, 4 | 5)
-                && picture.authored_wrap_contour
-                && wrap_polygon.is_none())
         {
             self.omitted = true;
             return Ok(None);
@@ -538,6 +557,7 @@ impl<'a> Store<'a> {
         );
         let extent = [frame[2].round() as i64, frame[3].round() as i64];
         let mut drawing = self.finish(anchor, &placement, order, extent, flags, align, content)?;
+        drawing.inline = inline;
         drawing.wrap_polygon = wrap_polygon;
         drawing.x_emu += frame[0].round() as i64;
         drawing.y_emu += frame[1].round() as i64;
@@ -701,11 +721,11 @@ const MAX_WRAP_POLYGON_POINTS: usize = 256;
 
 impl ContourOptions<'_> {
     /// The authored contour, or `None` for one this reader does not decode,
-    /// which keeps the picture omitted as before: MS-ODRAW 2.2.51's compact
-    /// 0xFFF0 POINTs, as in custom geometry, are not guessed, and an array
-    /// whose size disagrees with its header (including the header-exclusive
-    /// size some writers store) is not reinterpreted. An empty or inverted
-    /// coordinate space has no contour.
+    /// whose picture then wraps around its bounding rectangle: MS-ODRAW
+    /// 2.2.51's compact 0xFFF0 POINTs, as in custom geometry, are not
+    /// guessed, and an array whose size disagrees with its header (including
+    /// the header-exclusive size some writers store) is not reinterpreted.
+    /// An empty or inverted coordinate space has no contour.
     /// Decoding charges one unit of the OfficeArt work budget per vertex.
     fn polygon(&self, budget: &mut usize) -> Result<Option<WrapPolygon>, String> {
         let Some(header) = self.vertices.and_then(|bytes| bytes.get(..6)) else {
@@ -780,7 +800,7 @@ impl ContourOptions<'_> {
 /// the interval boundaries (see `group`). A turned top-level shape or
 /// picture, whose anchor is the MS-DOC SPA rectangle, and a turned shape with
 /// a flip have no Word control and follow the same rule.
-fn oriented(frame: [f64; 4], stored: f64, flip: [bool; 2]) -> ([f64; 4], f64) {
+pub(super) fn oriented(frame: [f64; 4], stored: f64, flip: [bool; 2]) -> ([f64; 4], f64) {
     let turn = stored.rem_euclid(360.0);
     let [x, y, width, height] = frame;
     let frame = if (45.0..135.0).contains(&turn) || (225.0..315.0).contains(&turn) {
@@ -801,6 +821,19 @@ fn oriented(frame: [f64; 4], stored: f64, flip: [bool; 2]) -> ([f64; 4], f64) {
         turn
     };
     (frame, rotation)
+}
+
+/// How far the bounds of a turned drawing reach beyond its anchor rectangle
+/// of `size` on each side of both axes; negative where they stay inside.
+fn turned_margins(size: [f64; 2], rotation: f64) -> [f64; 2] {
+    let (frame, _) = oriented([0.0, 0.0, size[0], size[1]], rotation, [false; 2]);
+    let (sin, cos) = rotation.to_radians().sin_cos();
+    let [width, height] = [frame[2], frame[3]];
+    let bounds = [
+        width * cos.abs() + height * sin.abs(),
+        width * sin.abs() + height * cos.abs(),
+    ];
+    [0, 1].map(|axis| (bounds[axis] - size[axis]) / 2.0)
 }
 
 /// Content the DOCX shape model turns with its shape although no Word
@@ -1022,16 +1055,24 @@ impl Placement {
 /// (posrelh/posrelv 3, character and line, with a zero SPA offset). Word's
 /// own DOCX of the corpus documents writes each pseudo-inline shape as an
 /// ordinary `wp:inline` WPS shape of the SPA size in the field's place, and
-/// Word's PDFs draw pseudo-inline groups at that place too. Any offset,
-/// alignment or wrapping other than none has no such evidence.
-fn pseudo_inline_alignment(anchor: &Anchor, placement: &Placement) -> Result<Alignment, String> {
-    let [left, top, _, _] = anchor.rect;
+/// Word's PDFs draw pseudo-inline groups at that place too. LibreOffice
+/// puts the bounds of a turned picture at the origin, which offsets its
+/// anchor rectangle; Word keeps such a picture in its line. Any other offset,
+/// an alignment or wrapping other than none has no such evidence.
+fn pseudo_inline_alignment(
+    anchor: &Anchor,
+    placement: &Placement,
+    rotation: f64,
+) -> Result<Alignment, String> {
+    let [left, top, right, bottom] = anchor.rect.map(f64::from);
+    let margins = turned_margins([right - left, bottom - top], rotation);
+    // The offsets are whole twips.
+    let bounds_at_origin = (left - margins[0]).abs() < 1.0 && (top - margins[1]).abs() < 1.0;
     if placement.relative_horizontal != Some(3)
         || placement.relative_vertical != Some(3)
         || placement.horizontal != 0
         || placement.vertical != 0
-        || left != 0
-        || top != 0
+        || (left != 0.0 || top != 0.0) && !bounds_at_origin
         || anchor.wrapping != 3
     {
         return Err(unsupported(
@@ -1055,16 +1096,19 @@ pub(super) struct Alignment {
 
 /// Resolve MS-ODRAW posh/posv alignment (2.3.4.19/21) for the direct model.
 ///
-/// The MS-DOC SPA origin (2.9.253 bx/by: margin, page, column/paragraph) is
-/// the origin of the absolute rca rectangle. An aligned position is placed in
-/// the container posrelh/posrelv names (2.3.4.20/22). Word writes them as
+/// Both an alignment and an absolute distance (msophAbs, 2.3.4.19) refer to
+/// the page element posrelh/posrelv names (2.3.4.20/22). Word writes them as
 /// 0 margin, 1 page, 2 text, 3 character/line, one less than the published
-/// enumeration (1-4); an absent value, or one outside the enumeration, is the
-/// documented msoprhText / msoprvText default (column/paragraph). An
-/// alignment outside its enumeration leaves the absolute SPA position.
+/// enumeration (1-4); an absent value, or one outside the enumeration, is for
+/// an alignment the documented msoprhText / msoprvText default
+/// (column/paragraph), and for a distance the MS-DOC SPA origin (2.9.253
+/// bx/by: margin, page, column/paragraph). An alignment outside its
+/// enumeration leaves the absolute position.
 ///
-/// Evidence: every aligned shape in the local private corpus has
-/// bx = posrelh and by = posrelv under that numbering. A Word control with a
+/// Evidence: every shape with the property in the local private corpus has
+/// bx = posrelh and by = posrelv under that numbering, or 2 for the character
+/// and the line, which bx and by cannot name. LibreOffice writes bx = by = 2
+/// for every shape and measures from the element of the property. A Word control with a
 /// centred shape, posrelh 3 and a column SPA origin (bx cannot name a
 /// character) is printed by Word centred on its anchor character, so the
 /// property, not the SPA origin, names the container. The remaining
@@ -1085,7 +1129,7 @@ fn direct_alignment(anchor: &Anchor, placement: &Placement) -> Alignment {
             None,
         ),
     };
-    if horizontal.is_some() {
+    if horizontal.is_some() || matches!(placement.relative_horizontal, Some(0..=3)) {
         frames[0] = match placement.relative_horizontal.unwrap_or(2) {
             0 => "margin",
             1 => "page",
@@ -1109,7 +1153,7 @@ fn direct_alignment(anchor: &Anchor, placement: &Placement) -> Alignment {
             None,
         ),
     };
-    if vertical.is_some() {
+    if vertical.is_some() || matches!(placement.relative_vertical, Some(0..=3)) {
         frames[1] = match placement.relative_vertical.unwrap_or(2) {
             0 => "margin",
             1 => "page",
@@ -1807,6 +1851,33 @@ mod tests {
         assert!(resources(store).is_empty());
     }
     #[test]
+    fn restated_shape_and_picture_numbers_do_not_reject_a_drawing() {
+        let (word, table) = drawing_input(0xa00, 0);
+        let expected = {
+            let mut store = Store::read(&word, &table, 20).unwrap();
+            picture(&mut store).unwrap().unwrap().image.width_pt
+        };
+        let patched = |header: &[u8], at: usize, value: &[u8]| {
+            let mut table = table.clone();
+            let offset = table
+                .windows(header.len())
+                .position(|bytes| bytes == header)
+                .unwrap();
+            table[offset + at..offset + at + value.len()].copy_from_slice(value);
+            table
+        };
+        for table in [
+            // OfficeArtClientAnchor naming another anchor.
+            patched(&[0, 0, 0x10, 0xf0, 4, 0, 0, 0], 8, &7u32.to_le_bytes()),
+            // OfficeArtBStoreContainer counting other pictures than it has.
+            patched(&[31, 0, 1, 0xf0], 0, &47u16.to_le_bytes()),
+        ] {
+            let mut store = Store::read(&word, &table, 20).unwrap();
+            let picture = picture(&mut store).unwrap().unwrap();
+            assert_eq!(picture.image.width_pt, expected);
+        }
+    }
+    #[test]
     fn delayed_pictures_use_word_stream_and_share_resources_across_occurrences() {
         let (word, table) = drawing_input(0xa00, 0);
         let mut store = Store::read(&word, &table, 20).unwrap();
@@ -1875,7 +1946,13 @@ mod tests {
         // its anchor character. An absent value is the text default.
         type Axes = (Option<&'static str>, &'static str);
         type Case = (&'static [(u16, u32)], Axes, Axes);
-        let cases: [Case; 8] = [
+        let cases: [Case; 9] = [
+            // An absolute distance refers to the same container.
+            (
+                &[(0x38f, 0), (0x390, 0), (0x392, 2)],
+                (None, "margin"),
+                (None, "paragraph"),
+            ),
             (
                 &[(0x38f, 2), (0x390, 0)],
                 (Some("center"), "margin"),
@@ -2216,10 +2293,13 @@ mod tests {
             table[28..30].copy_from_slice(&flags.to_le_bytes());
             let mut store = Store::read(&word, &table, 20).unwrap();
             let picture = store.direct_picture(12, &mut usize::MAX.clone()).unwrap();
-            let polygon = picture.map(|picture| {
+            // None for the implicit contour of the frame.
+            let polygon = picture.and_then(|picture| {
                 let wrap = picture.image.anchor_acquisition.unwrap().wrap;
                 let polygon = wrap.polygon.unwrap();
-                assert!(polygon.edited);
+                if !polygon.edited {
+                    return None;
+                }
                 assert_eq!(
                     (
                         polygon.coordinate_space.width,
@@ -2227,11 +2307,13 @@ mod tests {
                     ),
                     (21600, 21600)
                 );
-                polygon
-                    .points
-                    .iter()
-                    .map(|point| (point.x.unwrap(), point.y.unwrap()))
-                    .collect::<Vec<_>>()
+                Some(
+                    polygon
+                        .points
+                        .iter()
+                        .map(|point| (point.x.unwrap(), point.y.unwrap()))
+                        .collect::<Vec<_>>(),
+                )
             });
             (polygon, store.omitted)
         };
@@ -2287,7 +2369,7 @@ mod tests {
         assert!(!omitted);
         // Compact POINTs, fewer than three vertices, an empty array or one
         // whose size disagrees with its header are not guessed: the picture
-        // stays omitted as before.
+        // keeps its implicit contour.
         let mut short = points(8, &[[0, 0], [1, 1], [2, 0]]);
         short[0] = 4;
         let mut compact = points(0xfff0, &[]);
@@ -2302,14 +2384,13 @@ mod tests {
             Vec::new(),
         ] {
             let (polygon, omitted) = project(&[(0xc383, contour.len() as u32)], &contour);
-            assert!(polygon.is_none() && omitted, "{contour:?}");
+            assert!(polygon.is_none() && !omitted, "{contour:?}");
         }
     }
 
     #[test]
-    fn an_empty_authored_wrap_contour_keeps_tight_and_through_pictures_gated() {
-        // A pWrapPolygonVertices without data has no contour to project:
-        // only an absent property takes the implicit full envelope.
+    fn an_empty_authored_wrap_contour_leaves_tight_and_through_pictures_their_frame() {
+        // A pWrapPolygonVertices without data has no contour to project.
         for wrapping in [2u16, 4, 5] {
             let (word, mut table) = drawing_with_options(0xa00, 0, &[(0xc383, 0)]);
             let flags = (1 << 1) | (1 << 3) | (wrapping << 5);
@@ -2317,8 +2398,7 @@ mod tests {
             let mut store = Store::read(&word, &table, 20).unwrap();
             let mut budget = usize::MAX;
             let picture = store.direct_picture(12, &mut budget).unwrap();
-            assert_eq!(picture.is_some(), wrapping == 2, "{wrapping}");
-            assert_eq!(store.omitted, wrapping != 2, "{wrapping}");
+            assert!(picture.is_some() && !store.omitted, "{wrapping}");
         }
     }
 
@@ -2516,6 +2596,59 @@ mod tests {
         // A single flip reverses the stored angle.
         assert_eq!(turned(0xa40, 30).2, 330.0);
         assert_eq!(turned(0xac0, 30).2, 30.0);
+    }
+    #[test]
+    fn a_pseudo_inline_picture_takes_part_in_line_flow() {
+        // An anchor rectangle of 20 x 15 pt at the origin or 5 pt below it.
+        let read = |[left, top]: [i32; 2], options: &[(u16, u32)]| {
+            let (word, mut table) = drawing_with_options(0xa00, 0, options);
+            for (index, value) in [left, top, left + 400, top + 300].into_iter().enumerate() {
+                table[12 + index * 4..][..4].copy_from_slice(&value.to_le_bytes());
+            }
+            let flags = (2u16 << 1) | (2 << 3) | (3 << 5);
+            table[28..30].copy_from_slice(&flags.to_le_bytes());
+            let mut store = Store::read(&word, &table, 20).unwrap();
+            let mut drawing = store
+                .direct_drawing(Part::Main, 12, &mut usize::MAX.clone())
+                .unwrap()
+                .unwrap();
+            let direct::DirectRun::Image(image) = drawing.runs.pop().unwrap() else {
+                panic!("a picture")
+            };
+            (drawing.inline, image)
+        };
+        let at_character = [(0x390, 3), (0x392, 3), (0x53f, 0x10001)];
+        let (inline, image) = read([0, 0], &at_character);
+        assert!(inline && !image.anchor && image.anchor_acquisition.is_none());
+        assert_eq!((image.width_pt, image.height_pt), (20.0, 15.0));
+        // A turned one has its unrotated extent, as a DOCX inline has.
+        let turned = [&[(4, 90 << 16)], &at_character[..]].concat();
+        let (inline, image) = read([0, 0], &turned);
+        assert!(inline);
+        assert_eq!(
+            (image.width_pt, image.height_pt, image.rotation),
+            (15.0, 20.0, 90.0)
+        );
+        assert!(image.inline_object_origin.is_some());
+        // The line of any other angle holds the turned bounds.
+        let tilted = [&[(4, 30 << 16)], &at_character[..]].concat();
+        let (inline, image) = read([0, 0], &tilted);
+        assert!(inline);
+        assert_eq!((image.width_pt, image.height_pt), (20.0, 15.0));
+        let [left, top, right, bottom] = image.inline_effect_extent.unwrap();
+        assert!((20.0 + left + right - 24.82).abs() < 0.01);
+        assert!((15.0 + top + bottom - 22.99).abs() < 0.01);
+        // LibreOffice puts those bounds at the character, not the rectangle.
+        let (inline, offset) = read([48, 80], &tilted);
+        assert!(inline);
+        assert_eq!(offset.inline_effect_extent, image.inline_effect_extent);
+        assert!(!read([48, 90], &tilted).0);
+        // Without the property, or away from its character, it floats.
+        let (inline, image) = read([0, 0], &at_character[..2]);
+        assert!(!inline && image.anchor);
+        let (inline, image) = read([0, 100], &at_character);
+        assert!(!inline && image.anchor);
+        assert_eq!(image.anchor_y_pt, 5.0);
     }
     #[test]
     fn enforces_media_occurrence_and_operation_budgets() {

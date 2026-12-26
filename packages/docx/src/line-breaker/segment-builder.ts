@@ -1,6 +1,7 @@
 import { deferPunctuationCompressions } from './punctuation-on-demand.js';
 import { seamLeadForbidden, textBreakForbidden } from './kinsoku.js';
 import { compatOf } from '../layout/compat-profile.js';
+import { complexSlotSlices, paragraphBidiText, type BidiPart, type ComplexSlots } from './complex-slots.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
@@ -179,6 +180,8 @@ export interface SegmentBuildContext {
   /** The last strong letter before the text being appended in its stretch of
    * w:rtl text (WORD_RUN_DIRECTION_ISOLATE); undefined at the stretch's start. */
   lastLetter?: 'L' | 'R' | 'AL';
+  /** LIBREOFFICE_PARAGRAPH_BIDI: the text that takes the complex-script slot. */
+  complexSlots?: ComplexSlots;
 }
 
 /** The §17.3.2.26 slots a run's text is shaped with (as pushSegmentPiece
@@ -621,6 +624,29 @@ export function appendTextPiece(
   const korean = isKorean(r.langEastAsia);
   const koreanWords = environment.koreanWords === true
     && (korean || holdsHangul(text) || emissionState.languageRanges?.some((range) => isKorean(range.langEastAsia)) === true);
+  const emitWord = (word: string): void => {
+    // Mixed Arabic+Latin word (no w:rtl / w:cs): split at script boundaries
+    // so each side gets its own (cs vs Latin) size and typeface; the non-cs
+    // side then sub-splits at CJK boundaries for the eastAsia face.
+    // ECMA-376 §17.3.2.26 selects the cs axis only when w:cs/w:rtl
+    // forces the run. Arabic/Hebrew code points in an ordinary run stay
+    // on ascii/hAnsi; the text service performs the remaining grapheme-
+    // safe East Asian slot split.
+    if (!koreanWords) {
+      emitNonCs(word);
+      return;
+    }
+    const ranges = emissionState.languageRanges;
+    const offset = emissionState.scopeContext.cursor;
+    for (const part of koreanWordParts(word, ranges
+      ? (at) => isKorean(ranges[languageRangeIndex(ranges, offset + at)]!.langEastAsia) : () => korean)) {
+      const first = segs.length;
+      emitNonCs(part.text);
+      if (part.whole) for (const seg of segs.slice(first)) {
+        if ('text' in seg && hasCJKBreakOpportunity(seg.text)) seg.wholeWord = true;
+      }
+    }
+  };
   // Small caps split the run into full-size (uppercase-origin / non-cased) and
   // reduced (lowercase-origin) case-pieces; everything else is one piece. Each
   // piece is still UPPERCASED for display (allCaps or smallCaps), and `reduced`
@@ -636,7 +662,19 @@ export function appendTextPiece(
     prevPieceText = piece.text;
     const displayText = base.allCaps || base.smallCaps ? piece.text.toUpperCase() : piece.text;
     for (const word of splitTextForLayout(displayText)) {
-      if (forceCs) {
+      if (state.complexSlots) {
+        for (const slice of complexSlotSlices(state.complexSlots, emissionState.scopeContext.cursor, word)) {
+          const first = segs.length;
+          // A symbol keeps its font: its code means nothing in another one.
+          if (forceCs || (slice.complex && !(symbolicRun(false) ?? isSymbolFontFamily(base.fontFamily)))) emit(slice.text, 'cs');
+          else emitWord(slice.text);
+          let { start } = slice;
+          for (const seg of segs.slice(first) as LayoutTextSeg[]) {
+            seg.bidiSpan = { levels: state.complexSlots.bidi.levels, start };
+            start += seg.text.length;
+          }
+        }
+      } else if (forceCs) {
         // The numbers of a w:rtl run are segments of their own (digitSlices).
         if (r.rtl !== true) {
           emit(word, 'cs');
@@ -648,27 +686,7 @@ export function appendTextPiece(
           emit(slice.text, 'cs');
         }
       } else {
-        // Mixed Arabic+Latin word (no w:rtl / w:cs): split at script boundaries
-        // so each side gets its own (cs vs Latin) size and typeface; the non-cs
-        // side then sub-splits at CJK boundaries for the eastAsia face.
-        // ECMA-376 §17.3.2.26 selects the cs axis only when w:cs/w:rtl
-        // forces the run. Arabic/Hebrew code points in an ordinary run stay
-        // on ascii/hAnsi; the text service performs the remaining grapheme-
-        // safe East Asian slot split.
-        if (!koreanWords) {
-          emitNonCs(word);
-          continue;
-        }
-        const ranges = emissionState.languageRanges;
-        const offset = emissionState.scopeContext.cursor;
-        for (const part of koreanWordParts(word, ranges
-          ? (at) => isKorean(ranges[languageRangeIndex(ranges, offset + at)]!.langEastAsia) : () => korean)) {
-          const first = segs.length;
-          emitNonCs(part.text);
-          if (part.whole) for (const seg of segs.slice(first)) {
-            if ('text' in seg && hasCJKBreakOpportunity(seg.text)) seg.wholeWord = true;
-          }
-        }
+        emitWord(word);
       }
     }
   }
@@ -2691,6 +2709,90 @@ function tabFaceLineBox(
     : {};
 }
 
+/** The number a note reference shows; '' for a custom mark. */
+function noteReferenceLabel(
+  run: Pick<ParagraphTextBearingRun, 'text'>, noteRef: NonNullable<ParagraphTextBearingRun['noteRef']>,
+  environment: LineLayoutEnvironment,
+): string {
+  const noteText = noteRef.id
+    ? environment.noteNumbers?.get(`${noteRef.kind}:${noteRef.id}`)
+    : environment.noteReferenceNumber;
+  // CT_FtnEdnRef/@customMarkFollows suppresses the automatic glyph, not
+  // the note relationship. Keep an immutable zero-width host so a note
+  // remains attached to the physical line/page of this reference.
+  // A negative number is the acquisition map's custom-note sentinel
+  // (CUSTOM_NOTE_MARK); the note's own automatic *Ref placeholder is
+  // suppressed by the same contract.
+  if (noteRef.customMarkFollows === true || (noteText !== undefined && noteText < 0)) return '';
+  return noteText != null
+    ? formatNoteNumber(noteText, noteNumberingOf(environment.noteNumbering, noteRef.kind, noteRef.id))
+    : run.text || '';
+}
+
+/** LIBREOFFICE_PARAGRAPH_BIDI: the complex-script slots of each run (of a
+ * sequence, under its first run), resolved over the text between two line
+ * breaks. Undefined where nothing takes one: the paragraph runs from left to
+ * right and holds no right-to-left character. */
+function paragraphComplexSlots(
+  runs: readonly ParagraphLayoutRun[],
+  sequences: ReturnType<typeof acquireTextSequences>,
+  environment: LineLayoutEnvironment,
+): ReadonlyMap<number, ComplexSlots> | undefined {
+  const baseRtl = environment.paragraphRtl === true;
+  if (!baseRtl && !runs.some((run) => run.type === 'text' && hasStrongRtl(run.text))) return undefined;
+  const found = new Map<number, ComplexSlots>();
+  let parts: BidiPart[] = [];
+  let members: [runIndex: number, start: number][] = [];
+  let length = 0;
+  const resolve = (): void => {
+    const bidi = paragraphBidiText(parts, baseRtl);
+    for (const [runIndex, start] of members) found.set(runIndex, { bidi, start });
+    parts = [];
+    members = [];
+    length = 0;
+  };
+  const add = (text: string, field?: BidiPart['field']): void => {
+    parts.push({ text, field });
+    length += text.length;
+  };
+  let label = false;
+  let sequenceEnd = -1;
+  for (const [runIndex, sourceRun] of runs.entries()) {
+    if (runIndex <= sequenceEnd) continue;
+    const sequence = sequences.get(runIndex);
+    const run = sequence?.run ?? sourceRun;
+    if (sequence) sequenceEnd = sequence.sources.at(-1)!.runIndex;
+    if (revisionIsOmitted((run as { revision?: { kind?: string } }).revision?.kind, environment.showTrackedChanges)) continue;
+    if (run.type === 'break') {
+      resolve();
+      continue;
+    }
+    // (A list label is no text of the paragraph: it is ordered by itself.)
+    const isLabel = (run as { listLabel?: string }).listLabel !== undefined;
+    if (label && !isLabel) resolve();
+    label = isLabel;
+    members.push([runIndex, length]);
+    for (const source of sequence?.sources ?? [undefined]) {
+      // (An optional hyphen shows nothing inside a sequence.)
+      if (source && source.end === source.start) continue;
+      const part = source === undefined ? run : runs[source.runIndex]!;
+      if (part.type === 'field') {
+        add(transformedRunText(resolveFieldText(part as FieldRun, environment), part, environment), 'number');
+      } else if (part.type !== 'text') {
+        add('\ufffc');
+      } else if (part.noteRef) {
+        add(transformedRunText(noteReferenceLabel(part, part.noteRef, environment), part, environment), 'number');
+      } else {
+        const bearing = part as ParagraphTextBearingRun;
+        add(transformedRunText(bearing.optionalHyphen ? '-' : part.text, part, environment),
+          bearing.fieldValue ? 'text' : undefined);
+      }
+    }
+  }
+  resolve();
+  return found;
+}
+
 function appendRunsToSegments(
   runs: readonly ParagraphLayoutRun[],
   environment: LineLayoutEnvironment,
@@ -2704,6 +2806,8 @@ function appendRunsToSegments(
     && (run as ParagraphTextBearingRun).noteSeparatorCharacter !== undefined)
     ? new Map<number, never>()
     : acquireTextSequences(runs, environment, (text, run) => transformedRunText(text, run, environment));
+  const complexSlots = environment.layoutServices?.text.libreOfficeLineBoxes === true
+    ? paragraphComplexSlots(runs, sequences, environment) : undefined;
   let sequenceEnd = -1;
   let joinNextVisibleText = false;
   // The last strong letter of the stretch of w:rtl text so far (digitSlices).
@@ -2718,12 +2822,13 @@ function appendRunsToSegments(
     && environment.wordLineBoxes !== true;
   const characterOf = (run: ParagraphTextBearingRun, runIndex: number) => (): LayoutTextSeg => {
     const probe: LayoutSeg[] = [];
-    appendTextPiece({ ...segmentBuildContext, segs: probe }, 'x', run, run.vertAlign, runIndex,
+    appendTextPiece({ ...segmentBuildContext, segs: probe, complexSlots: undefined }, 'x', run, run.vertAlign, runIndex,
       ownRunContext('x', run, environment));
     return probe[0] as LayoutTextSeg;
   };
   for (const [runIndex, sourceRun] of runs.entries()) {
     if (runIndex <= sequenceEnd) continue;
+    segmentBuildContext.complexSlots = complexSlots?.get(runIndex);
     const sequence = sequences.get(runIndex);
     const run = sequence?.run ?? sourceRun;
     if (sequence) sequenceEnd = sequence.sources.at(-1)!.runIndex;
@@ -2813,28 +2918,11 @@ function appendRunsToSegments(
       // currently being drawn. Numbering and formatting are independent: the
       // mark takes its run's effective §17.3.2.42 w:vertAlign (direct §17.3.2.28
       // rPr or style), and no superscript is synthesized when it is absent.
-      const noteText = t.noteRef
-        ? t.noteRef.id
-          ? environment.noteNumbers?.get(`${t.noteRef.kind}:${t.noteRef.id}`)
-          : environment.noteReferenceNumber
-        : undefined;
       if (t.noteRef) {
-        // CT_FtnEdnRef/@customMarkFollows suppresses the automatic glyph, not
-        // the note relationship. Keep an immutable zero-width host so a note
-        // remains attached to the physical line/page of this reference.
-        // A negative number is the acquisition map's custom-note sentinel
-        // (CUSTOM_NOTE_MARK); the note's own automatic *Ref placeholder is
-        // suppressed by the same contract.
-        const customMark = t.noteRef.customMarkFollows === true || (noteText !== undefined && noteText < 0);
-        const label = customMark ? '' : noteText != null
-          ? formatNoteNumber(
-              noteText,
-              noteNumberingOf(environment.noteNumbering, t.noteRef.kind, t.noteRef.id),
-            )
-          : t.text || '';
+        const label = noteReferenceLabel(t, t.noteRef, environment);
         // A suppressed label (§17.18.59 numFmt none) keeps the same
         // zero-width host as a custom mark, so the note stays attached.
-        if (customMark || label.length === 0) {
+        if (label.length === 0) {
           // As for an empty/anchor-only mark, a bounded Latin probe resolves
           // the four font slots and selected-face metrics through the ordinary
           // text service. Discard its ink/text, never its font authority.
@@ -3140,7 +3228,7 @@ function appendRunsToSegments(
             && sequence.optionalHyphens[markerIndex]!.offset <= end) {
             const marker = sequence.optionalHyphens[markerIndex++]!;
             const glyphs: LayoutSeg[] = [];
-            appendTextPiece({ ...segmentBuildContext, segs: glyphs }, '-', marker.run,
+            appendTextPiece({ ...segmentBuildContext, segs: glyphs, complexSlots: undefined }, '-', marker.run,
               marker.run.vertAlign ?? null, marker.runIndex, ownRunContext('-', marker.run, environment));
             if (glyphs.length !== 1 || !('text' in glyphs[0]!)) {
               throw new Error('An optional hyphen lost its single conditional glyph');

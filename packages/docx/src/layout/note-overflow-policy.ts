@@ -21,6 +21,9 @@ export const NOTE_REFRESH_PREFIX_WORK_MULTIPLIER = 4;
  * the original rejection. Each note has its own allowance; unrelated source
  * buys no work. */
 export const NOTE_RECOVERY_WORK_MULTIPLIER = 8 * NOTE_REFRESH_PREFIX_WORK_MULTIPLIER;
+/** The same sweeps for the table of a note, in copies of its whole layout:
+ * each of them cuts the table at the end of a column by at most eight trials. */
+export const NOTE_TABLE_CUT_WORK_MULTIPLIER = 8 * NOTE_RECOVERY_WORK_MULTIPLIER;
 
 /** Internal control transfer, raised only at an established note-capacity
  * failure. Successful pagination never enables recovery. This is content
@@ -40,6 +43,8 @@ export class NoteOverflowPolicy {
   private readonly permitted = new Map<string, Error>();
   private readonly work = new Map<string, number>();
   private readonly sourceSizes = new Map<string, number>();
+  /** The largest layout of each note that was copied whole, in visits. */
+  private readonly layoutSizes = new Map<string, number>();
   private readonly retainedSizes = new WeakMap<object, number>();
   private readonly sourceTraversalSizes = new WeakMap<object, number>();
   private readonly textViews = new WeakMap<TextLayoutService, Map<string, TextLayoutService>>();
@@ -114,7 +119,8 @@ export class NoteOverflowPolicy {
     const spent = this.work.get(key) ?? 0;
     // Even if a later oversized group exhausts its allowance, v0.89 would
     // already have stopped at the execution's first rejected group.
-    if (units > NOTE_RECOVERY_WORK_MULTIPLIER * (sourceUnits + 1) - spent) {
+    if (units > NOTE_RECOVERY_WORK_MULTIPLIER * (sourceUnits + 1)
+      + NOTE_TABLE_CUT_WORK_MULTIPLIER * (this.layoutSizes.get(key) ?? 0) - spent) {
       throw this.originalFailure ?? failure;
     }
     this.work.set(key, spent + units);
@@ -167,7 +173,10 @@ export class NoteOverflowPolicy {
       if (sealed) sizes.set(value, size);
       return size;
     };
-    visit(input);
+    const size = visit(input);
+    // One sweep of a table visits its cells, many more than its characters:
+    // the allowance counts sweeps in the unit that they are charged in.
+    if (!sourceTraversal) this.layoutSizes.set(`${kind}:${id}`, Math.max(size, this.layoutSizes.get(`${kind}:${id}`) ?? 0));
   }
   recover(error: unknown): boolean {
     if (!(error instanceof NoteOverflowRecoveryRequired)) return false;

@@ -90,7 +90,7 @@ export class NoteRecoveryProgress {
         : [0, block.lines.at(-1)?.range.end ?? 0]);
     } else if (block.kind === 'table') {
       for (const row of block.rows) {
-        if (('ownership' in row && row.ownership === 'repeated-header') || row.repeatedHeader) continue;
+        if ('ownership' in row ? row.ownership === 'repeated-header' : row.repeatedHeader) continue;
         // Empty source rows/cells still consume an authored unit.
         if (row.cells.length === 0) this.commit(row.source, [0, 0]);
         for (const cell of row.cells) {

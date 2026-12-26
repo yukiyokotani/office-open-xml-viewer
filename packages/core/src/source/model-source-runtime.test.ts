@@ -139,13 +139,14 @@ describe('direct source WASM trap containment', () => {
     await expect(freeRuntime.open(new Uint8Array(), wasmUrl)).rejects.toThrow('WASM runtime trapped');
   });
 
-  it('makes an initialization trap sticky without constructing', async () => {
-    const glue = { default: vi.fn(async () => { throw new WebAssembly.RuntimeError('init'); }) };
+  it('passes on the error of a failed start and keeps it without constructing', async () => {
+    const outOfMemory = new RangeError('WebAssembly.instantiate(): Out of memory');
+    const glue = { default: vi.fn(async () => { throw outOfMemory; }) };
     const construct = vi.fn(() => new Archive());
     const runtime = engine(glue, construct);
-    const failure = await captureAsync(() => runtime.open(new Uint8Array(), wasmUrl));
-    expect(failure).toBeInstanceOf(Error);
-    expect(await captureAsync(() => runtime.open(new Uint8Array(), wasmUrl))).toBe(failure);
+    expect(await captureAsync(() => runtime.open(new Uint8Array(), wasmUrl))).toBe(outOfMemory);
+    expect(await captureAsync(() => runtime.open(new Uint8Array(), wasmUrl))).toBe(outOfMemory);
+    expect(await captureAsync(() => engine(glue, construct).open(new Uint8Array(), wasmUrl))).toBe(outOfMemory);
     expect(glue.default).toHaveBeenCalledOnce();
     expect(construct).not.toHaveBeenCalled();
   });
