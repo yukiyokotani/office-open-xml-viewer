@@ -719,7 +719,9 @@ export interface PictureElement {
    * `p:pic`'s spPr is `CT_ShapeProperties` (§19.3.1.37), so a picture carries
    * the same line model as a shape. Absent when there is no `<a:ln>` or it
    * resolves to `<a:noFill/>` (border explicitly suppressed). The border is
-   * stroked along the picture's clip silhouette (roundRect / custGeom / rect).
+   * stroked along the picture's clip silhouette (roundRect / custGeom / rect):
+   * outside it for a flat `p:pic`, centred on it (`alignment: 'ctr'`) for a
+   * `p:sp` with a picture fill.
    */
   stroke?: Stroke | null;
   /**

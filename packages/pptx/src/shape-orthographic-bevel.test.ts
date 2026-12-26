@@ -125,6 +125,36 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
     expect(opaqueStrokePixels).toBeGreaterThan(100);
   });
 
+  // Faces that overlap, tight inner corners, and a hole.
+  it.each(['can', 'cube', 'curvedDownArrow', 'cloud', 'heart', 'donut'])('surrounds a %s picture with its outline', async (prstGeom) => {
+    const picture = (extra: Partial<PictureElement>) => render({
+      type: 'picture', x: 130 * 9525, y: 130 * 9525, width: 140 * 9525, height: 140 * 9525,
+      rotation: 0, flipH: false, flipV: false, imagePath: 'a.png', mimeType: 'image/png', prstGeom, ...extra,
+    } as PictureElement);
+    const width = 12;
+    const plain = await picture({});
+    const isBody = (x: number, y: number) => pixel(plain, x, y)[1] < 250;
+    for (const dashStyle of ['solid', 'dash']) {
+      const drawn = await picture({ stroke: { color: 'FF0000', width: width * 9525, dashStyle } as never });
+      let [band, painted, beyond] = [0, 0, 0];
+      for (let y = 90; y < 310; y += 3) for (let x = 90; x < 310; x += 3) {
+        if (isBody(x, y)) continue;
+        let near = Infinity;
+        for (let v = y - 20; v <= y + 20; v++) for (let u = x - 20; u <= x + 20; u++) {
+          if (isBody(u, v)) near = Math.min(near, Math.hypot(u - x, v - y));
+        }
+        const [r, g, b] = pixel(drawn, x, y);
+        const red = r > 200 && g < 128 && b < 128;
+        if (near < width - 1) { band++; painted += +red; }
+        // A right-angled mitre reaches 1.42 widths, that of a face of the cube more.
+        if (near > width * 1.45 && red) beyond++;
+      }
+      if (dashStyle === 'solid') expect(painted / band).toBeGreaterThan(0.99);
+      else expect(painted / band).toBeGreaterThan(0.4);
+      expect(beyond).toBeLessThan(band * 0.05);
+    }
+  });
+
   for (const projected of [false, true]) {
     it(`applies translucent material once (${projected ? 'projected' : 'identity'} camera)`, async () => {
       const shape = projected ? projectedBeveledShape() : orthographicBeveledShape();

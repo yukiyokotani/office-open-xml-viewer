@@ -106,6 +106,7 @@ import {
   shapeImageFillModeIsPaintable,
 } from './render/image-fill.js';
 import { resolveShapeFill, buildCustomPath, applyStroke } from './render/stroke.js';
+import { outsetOutline } from '@silurus/ooxml-core/internal/outset-outline';
 import {
   transformedEffectBounds, type EffectPaint, authoredAlignmentAnchor, projectedEffectGeometry,
   cacheDevicePaint, paintWithRasterEffects,
@@ -982,9 +983,8 @@ function paintResolvedPicture(
       ow: number,
       oh: number,
     ): void => {
-      // a:ln picture border (ECMA-376 §20.1.2.2.24). Centre-aligned stroke,
-      // the Canvas default — PowerPoint draws the picture frame straddling
-      // the silhouette edge.
+      // The border (ECMA-376 §20.1.2.2.24) of a picture with a:sp3d, or of a
+      // p:sp filled with a picture, is centred on its edge.
       if (el.stroke) {
         if (usesPathShade(el.stroke?.fill)) target = trackPaintPath(target);
         target.save();
@@ -993,6 +993,66 @@ function paintResolvedPicture(
         target.stroke();
         target.restore();
       }
+    };
+    // The border of a picture without a:sp3d lies wholly outside the
+    // silhouette, for every preset geometry, rotated, under a camera or not.
+    // That of a p:sp filled with a picture is centred; the parser marks it with `ctr`. It is painted
+    // before the bitmap and reaches one device pixel under it, so that no
+    // background shows between the two antialiased edges.
+    const outsideBorder = !el.sp3d && el.stroke?.alignment !== 'ctr';
+    //
+    // A solid border is the outer half of a stroke of twice its width. Dashes
+    // and a rectangle follow the parallel line half the width outside.
+    const isRect = !el.custGeom?.length && (!el.prstGeom || el.prstGeom === 'rect');
+    const strokeOutsideBorder = (
+      target: CanvasRenderingContext2D,
+      ox: number,
+      oy: number,
+      ow: number,
+      oh: number,
+      color?: string,
+    ): void => {
+      if (!el.stroke) return;
+      if (usesPathShade(el.stroke.fill)) target = trackPaintPath(target);
+      const half = (el.stroke.width * scale) / 2;
+      const seam = 1 / ctxDevScale;
+      const box = { x: ox, y: oy, w: ow, h: oh };
+      const outset = isRect || (el.stroke.dashStyle ?? 'solid') !== 'solid' || el.stroke.customDash?.length
+        ? outsetOutline(target, tracePictureSilhouetteSubpath, box, half) : null;
+      const trace = (distance: number): void => {
+        if (!outset) return tracePictureSilhouette(target, ox, oy, ow, oh);
+        target.beginPath();
+        outset(target, distance, el.stroke?.lineJoin ?? target.lineJoin);
+      };
+      target.save();
+      trace(half);
+      applyStroke(target, el.stroke, scale,
+        { x: ox - half, y: oy - half, w: ow + 2 * half, h: oh + 2 * half }, el.rotation);
+      if (color) target.strokeStyle = color;
+      const width = target.lineWidth;
+      if (outset) {
+        trace((width - seam) / 2);
+        target.lineJoin = 'miter';
+        target.miterLimit = 10;
+        target.lineWidth = width + seam;
+        target.stroke();
+      } else {
+        // The outer half, then the seam inside.
+        for (const inside of [false, true]) {
+          target.save();
+          target.beginPath();
+          // Twice the width reaches as far as its mitres, up to the limit of 10.
+          const pad = width * 11;
+          if (!inside) target.rect(ox - ow - pad, oy - oh - pad, 3 * ow + 2 * pad, 3 * oh + 2 * pad);
+          tracePictureSilhouetteSubpath(target, ox, oy, ow, oh);
+          target.clip('evenodd');
+          tracePictureSilhouette(target, ox, oy, ow, oh);
+          target.lineWidth = 2 * (inside ? seam : width);
+          target.stroke();
+          target.restore();
+        }
+      }
+      target.restore();
     };
     const strokeContourEdge = (
       target: CanvasRenderingContext2D,
@@ -1077,8 +1137,7 @@ function paintResolvedPicture(
 
     // Paint the full picture body (bitmap + edges) at a local rect. Used by the
     // effect aux re-paints (reflection / soft edge) and the headless flat path,
-    // which don't apply bevel. Border (a:ln) and the flat sp3d contour edge are
-    // stroked AFTER the bitmap so they sit on top of / around the image.
+    // which don't apply bevel.
     const paintImageAt = (
       target: CanvasRenderingContext2D,
       ox: number,
@@ -1086,8 +1145,7 @@ function paintResolvedPicture(
       ow: number,
       oh: number,
     ): void => {
-      paintBitmapBodyAt(target, ox, oy, ow, oh);
-      strokeLnBorder(target, ox, oy, ow, oh);
+      paintFaceAt(target, ox, oy, ow, oh);
       strokeContourEdge(target, ox, oy, ow, oh);
     };
 
@@ -1102,8 +1160,9 @@ function paintResolvedPicture(
       ow: number,
       oh: number,
     ): void => {
+      if (outsideBorder) strokeOutsideBorder(target, ox, oy, ow, oh);
       paintBitmapBodyAt(target, ox, oy, ow, oh);
-      strokeLnBorder(target, ox, oy, ow, oh);
+      if (!outsideBorder) strokeLnBorder(target, ox, oy, ow, oh);
     };
 
     // ── sp3d bevel (ECMA-376 §20.1.5.12 bevelT/bevelB, Phase B). Device-px lip
@@ -1130,16 +1189,16 @@ function paintResolvedPicture(
       : null;
 
     // Offscreen edge margin (CSS px) for the bevel/scene3d paths: everything a
-    // picture legitimately paints OUTSIDE its w×h box. Half the centre-aligned
-    // border, the outside-aligned contour, the extrusion's screen sweep, plus
+    // picture legitimately paints OUTSIDE its w×h box. The part of the border
+    // outside it, the outside-aligned contour, the extrusion's screen sweep, plus
     // 2 px so the silhouette's antialiasing never touches the offscreen border
     // (the bevel EDT treats that border as background). See edgePadCss docs.
-    const strokeHalfCss = el.stroke ? (el.stroke.width * scale) / 2 : 0;
+    const borderCss = el.stroke ? (el.stroke.width * scale) / (outsideBorder ? 1 : 2) : 0;
     const contourCss = el.sp3d?.contourW ? el.sp3d.contourW * scale : 0;
     const extrusionCss = extrusion
       ? Math.hypot(extrusion.offsetX, extrusion.offsetY) / ctxDevScale
       : 0;
-    const edgePadCss = strokeHalfCss + contourCss + extrusionCss + 2;
+    const edgePadCss = borderCss + contourCss + extrusionCss + 2;
 
     // Draw the (clipped, optionally cropped) bitmap into a target context. This
     // is the picture "body" that the effect helpers re-paint onto aux canvases,
@@ -1179,6 +1238,7 @@ function paintResolvedPicture(
 
     // Flat unbeveled pictures retain their opaque clip mask. Rasterized 3-D
     // bodies supply full mesh geometry to the dedicated coverage pass below.
+    // A soft edge fades the picture and the border outside it as one.
     const paintMaskAt = (
       target: CanvasRenderingContext2D,
       color: string,
@@ -1188,8 +1248,9 @@ function paintResolvedPicture(
       oh: number,
     ): void => {
       target.save();
-      applyClipAt(target, ox, oy, ow, oh);
       target.fillStyle = color;
+      if (el.softEdge && outsideBorder) strokeOutsideBorder(target, ox, oy, ow, oh, color);
+      applyClipAt(target, ox, oy, ow, oh);
       target.fillRect(ox, oy, ow, oh);
       target.restore();
     };
@@ -1201,7 +1262,7 @@ function paintResolvedPicture(
       liveTransform.a * liveTransform.d - liveTransform.b * liveTransform.c,
     );
     const devScale = det > 0 ? Math.sqrt(det) : 1;
-    const paintedPad = strokeHalfCss + contourCss;
+    const paintedPad = borderCss + contourCss;
     const clipGeometryBounds = el.custGeom && el.custGeom.length > 0
       ? getCustomGeometryBounds(el.custGeom, x, y, w, h)
       : el.prstGeom && hasPreset(el.prstGeom.toLowerCase())
