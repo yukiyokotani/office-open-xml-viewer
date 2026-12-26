@@ -259,6 +259,26 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(asked()).toEqual({ farEast: true, probed: true });
   });
 
+  it('takes a natural line from the authored face or its declared substitute, not from another of the stack', () => {
+    const line = (family: string, charset?: string, substitutions = new Map(), natural = true) => metricOf(
+      realm('Latin Face', '__served'), paragraph('Ab', family, charset), renderContext({
+        officeInstalledFamilies: ['latin face'], ...(natural ? { naturalLines: true as const } : {}),
+        fontSources: { substitutions, families: new Map([['served face', '__served']]) } as never,
+      }), 'A')!.excel!;
+    const height = (box: { ascent: number; descent: number }) => +(box.ascent + box.descent).toFixed(6);
+    expect(height(line('Served Face', '0'))).toBe(1.2);
+    expect(line('Served Face', '0')).toEqual({ ascent: 0.9, descent: 0.3 });
+    expect(line('Absent Face', '0', new Map([['absent face', { family: 'Served Face' }]]))).toEqual({ ascent: 0.9, descent: 0.3 });
+    // The stack ends in a library face or a generic with a box of its own.
+    for (const charset of [undefined, '0', '-128']) {
+      const box = line('Absent Face', charset);
+      expect(height(box)).toBe(1.2);
+      const measured = line('Absent Face', charset, new Map(), false);
+      expect(height(measured)).not.toBe(1.2);
+      expect(box.ascent / 1.2).toBeCloseTo(measured.ascent / height(measured), 6);
+    }
+  });
+
   it('asks an installed face for East Asian letters once in the process, with one measurement', () => {
     const render = (family: string, faces: FakeFace[] = [], realmFaces = {}) => {
       const ctx = realm('Latin Face', '__served', true, [0.8, 0.2], faces);

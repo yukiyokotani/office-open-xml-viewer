@@ -413,6 +413,13 @@ function ownsAuthored(owner: string, family: string, rc: RenderContext): boolean
   return owns;
 }
 
+/** Whether `owner` is a face a font source declares as the substitute of the
+ *  absent `family` for every script. */
+function ownsSubstitute(owner: string, family: string, rc: RenderContext): boolean {
+  const substitute = rc.fontSources?.substitutions.get(fontFamilyKey(authoredFamilyOf(normalizeFontFamily(family, rc), rc)));
+  return substitute !== undefined && !substitute.script && ownsAuthored(owner, substitute.family, rc);
+}
+
 /** A one-family Canvas font re-sized to the face-metrics probe size. */
 function atProbeSize(font: string): string {
   return font.replace(/\d*\.?\d+px(?=\s)/u, `${FACE_METRICS_PROBE_PX}px`);
@@ -441,6 +448,10 @@ function atProbeSize(font: string): string {
  * font, the same line, also for Latin text alone. So a face without a record
  * has the class when it draws East Asian letters; a canvas that cannot judge
  * its faces goes by the text.
+ *
+ * A body of natural lines takes the height of a line from the authored face or
+ * its declared substitute only. Any other face of the stack says nothing about
+ * the absent one, so its text keeps the line of 1.2 × size.
  */
 export function lineMetricFor(
   family: string,
@@ -464,9 +475,12 @@ export function lineMetricFor(
     if (!owner) return undefined;
     // A served or embedded alias identifies the same face. A generic or
     // substitute owns its measured box but has no claim to this charset.
-    const ownerFarEast = farEast && !owner.generic && ownsAuthored(owner.family, family, rc)
-      && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner, kept)));
-    return powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
+    const natural = rc.naturalLines === true;
+    const authored = (farEast || natural) && !owner.generic && ownsAuthored(owner.family, family, rc);
+    const ownerFarEast = farEast && authored && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner, kept)));
+    const metrics = powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
+    const known = !natural || authored || !owner.generic && ownsSubstitute(owner.family, family, rc);
+    return known ? metrics : metrics?.unknown;
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
   const normalized = normalizeFontFamily(family, rc);
