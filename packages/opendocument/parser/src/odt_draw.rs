@@ -1658,15 +1658,21 @@ impl<'a> Reader<'a> {
                 })
             }),
         };
+        let anchored = self.group_anchor.is_none() && anchor.is_some();
         let saved = std::mem::replace(&mut self.group_anchor, anchor);
         self.group_depth += 1;
-        let result = self.group_members(node);
+        let result = self.group_members(node, anchored);
         self.group_depth -= 1;
         self.group_anchor = saved;
         result
     }
 
-    fn group_members(&mut self, node: roxmltree::Node<'a, 'a>) -> Result<Option<DocRun>, String> {
+    /// `anchored`: the group is the anchored object, not a member itself.
+    fn group_members(
+        &mut self,
+        node: roxmltree::Node<'a, 'a>,
+        anchored: bool,
+    ) -> Result<Option<DocRun>, String> {
         let mut runs = Vec::new();
         for child in node.kids().filter(|n| n.is_element()) {
             budget::tick(1)?;
@@ -1677,6 +1683,9 @@ impl<'a> Reader<'a> {
             runs.extend(self.pending_anchors.drain(before..));
             runs.extend(run);
         }
+        if anchored {
+            wrap_as_one(&mut runs);
+        }
         // Later members paint over earlier ones, and all share the group's
         // place in the stack: the last member stands here, and the ones
         // before it go to the paragraph's pending anchors, which precede its
@@ -1684,6 +1693,123 @@ impl<'a> Reader<'a> {
         let last = runs.pop();
         self.pending_anchors.extend(runs);
         Ok(last)
+    }
+}
+
+/// Text wraps an anchored group as one object: around the box of all its
+/// members, never between them. One member's distances cover that box, and
+/// the others leave the text alone.
+fn wrap_as_one(runs: &mut [DocRun]) {
+    // The place of each member that text wraps, and whether it is turned.
+    let place = |run: &DocRun| {
+        let (x, y, width, height, rotation, wrap) = match run {
+            DocRun::Shape(s) => (
+                s.anchor_x_pt,
+                s.anchor_y_pt,
+                s.width_pt,
+                s.height_pt,
+                s.rotation,
+                &s.wrap_mode,
+            ),
+            DocRun::Image(i) => (
+                i.anchor_x_pt,
+                i.anchor_y_pt,
+                i.width_pt,
+                i.height_pt,
+                i.rotation,
+                &i.wrap_mode,
+            ),
+            _ => return None,
+        };
+        (wrap.as_deref() != Some("none")).then_some(([x, y, x + width, y + height], rotation))
+    };
+    let mut members = 0;
+    let mut around: Option<[f64; 4]> = None;
+    let mut carrier: Option<(usize, bool, [f64; 4])> = None;
+    for (index, run) in runs.iter().enumerate() {
+        let Some((at, rotation)) = place(run) else {
+            continue;
+        };
+        members += 1;
+        // The box of the turned member.
+        let (sin, cos) = rotation.to_radians().sin_cos();
+        let (width, height) = (at[2] - at[0], at[3] - at[1]);
+        let dx = (width * cos.abs() + height * sin.abs() - width) / 2.0;
+        let dy = (width * sin.abs() + height * cos.abs() - height) / 2.0;
+        let turned = [at[0] - dx, at[1] - dy, at[2] + dx, at[3] + dy];
+        around = Some(around.map_or(turned, |a| {
+            [
+                a[0].min(turned[0]),
+                a[1].min(turned[1]),
+                a[2].max(turned[2]),
+                a[3].max(turned[3]),
+            ]
+        }));
+        // An upright member's own box lies within the group's.
+        let upright = rotation == 0.0;
+        if carrier.is_none_or(|(_, found, _)| upright && !found) {
+            carrier = Some((index, upright, at));
+        }
+    }
+    let (Some(around), Some((carrier, _, at))) = (around, carrier) else {
+        return;
+    };
+    if members < 2 {
+        return;
+    }
+    // Top, right, bottom and left, as the distances are kept.
+    let more = [
+        at[1] - around[1],
+        around[2] - at[2],
+        around[3] - at[3],
+        at[0] - around[0],
+    ]
+    .map(|more| more.max(0.0));
+    for (index, run) in runs.iter_mut().enumerate() {
+        let (mode, distances, acquisition) = match run {
+            DocRun::Shape(s) => (
+                &mut s.wrap_mode,
+                [
+                    &mut s.dist_top,
+                    &mut s.dist_right,
+                    &mut s.dist_bottom,
+                    &mut s.dist_left,
+                ],
+                &mut s.anchor_acquisition,
+            ),
+            DocRun::Image(i) => (
+                &mut i.wrap_mode,
+                [
+                    &mut i.dist_top,
+                    &mut i.dist_right,
+                    &mut i.dist_bottom,
+                    &mut i.dist_left,
+                ],
+                &mut i.anchor_acquisition,
+            ),
+            _ => continue,
+        };
+        let wrap = acquisition.as_mut().map(|a| &mut a.wrap);
+        if index != carrier {
+            *mode = Some("none".into());
+            if let Some(wrap) = wrap {
+                wrap.kind = AnchorWrapKindWire::None;
+                wrap.authored_kinds = vec!["wrapNone".into()];
+                wrap.polygon = None;
+            }
+            continue;
+        }
+        let mut sums = [0.0; 4];
+        for ((sum, distance), more) in sums.iter_mut().zip(distances).zip(more) {
+            *distance += more;
+            *sum = *distance;
+        }
+        if let Some(wrap) = wrap {
+            wrap.distances.top_pt = Some(sums[0]);
+            wrap.distances.right_pt = Some(sums[1]);
+            wrap.distances.bottom_pt = Some(sums[2]);
+            wrap.distances.left_pt = Some(sums[3]);
+        }
     }
 }
 

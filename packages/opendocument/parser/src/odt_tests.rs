@@ -2601,6 +2601,50 @@ fn group_members_are_placed_by_their_group_and_their_offsets() {
 }
 
 #[test]
+fn text_wraps_a_group_as_one_object() {
+    // Two shapes apart, one of them turned by a quarter, in a nested group.
+    let read = |wrap: &str| {
+        let document = read_fixture(Fixture {
+            automatic: &format!(
+                r##"<style:style style:name="gr1" style:family="graphic"><style:graphic-properties style:wrap="{wrap}" fo:margin-left="9pt"/></style:style>"##
+            ),
+            body: r##"<text:p><draw:g text:anchor-type="char" draw:style-name="gr1"><draw:g><draw:rect svg:width="40pt" svg:height="20pt" draw:transform="rotate (1.5707963267949) translate (10pt 60pt)"/></draw:g><draw:rect svg:x="100pt" svg:y="30pt" svg:width="50pt" svg:height="10pt"/><draw:rect svg:x="60pt" svg:y="35pt" svg:width="10pt" svg:height="10pt"/></draw:g>x</text:p>"##,
+            ..Fixture::default()
+        });
+        paragraphs(&document.body)[0]
+            .runs
+            .iter()
+            .filter_map(|run| match run {
+                DocRun::Shape(s) => Some((
+                    s.wrap_mode.clone().unwrap(),
+                    [s.dist_top, s.dist_right, s.dist_bottom, s.dist_left].map(f64::round),
+                    s.anchor_acquisition
+                        .as_ref()
+                        .unwrap()
+                        .wrap
+                        .distances
+                        .left_pt
+                        .map(f64::round),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let none = || ("none".to_string(), [0.0, 0.0, 0.0, 9.0], Some(9.0));
+    // The group's box is 10,20 to 150,60; the first upright member, at
+    // 100,30 to 150,40, holds it, with the group's margin.
+    assert_eq!(
+        read("parallel"),
+        [
+            none(),
+            ("square".into(), [10.0, 0.0, 20.0, 99.0], Some(99.0)),
+            none()
+        ]
+    );
+    assert!(read("run-through").iter().all(|member| *member == none()));
+}
+
+#[test]
 fn anchored_formulas_keep_their_frame() {
     let math: &[u8] = br#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mtable><mtr><mtd><mi>a</mi></mtd><mtd/></mtr><mtr/></mtable></math>"#;
     let frame = |anchor: &str| {
