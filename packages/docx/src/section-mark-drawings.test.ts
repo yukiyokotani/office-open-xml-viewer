@@ -31,13 +31,14 @@ const box = (wrap = '<wp:wrapNone/>') => `<w:r><w:drawing><wp:anchor distT="0" d
   <wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="381000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
 
 /** The tops of the text line after the section mark and of the drawing. */
-function tops(mode: number, mark: string, { next = 'continuous', before = para(run('before')), pPr = '', after = para(run('after')) } = {}) {
+function tops(mode: number, mark: string, { type = 'nextPage', next = 'continuous', before = para(run('before')), pPr = '', after = para(run('after')) } = {}) {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
-    ['word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>'],
+    ['word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/><Relationship Id="f" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>'],
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body>
-      ${before}${para(mark, pPr + section('nextPage'))}${after}${section(next)}</w:body></w:document>`],
+      ${before}${para(mark, pPr + section(type))}${after}${section(next)}</w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="20"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`],
+    ['word/footnotes.xml', `<w:footnotes xmlns:w="${w}"><w:footnote w:id="1">${para(run('note'))}</w:footnote></w:footnotes>`],
     ['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat></w:settings>`],
   ]);
   const { document } = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes))));
@@ -83,4 +84,15 @@ it.each([
   [15, 'moves on with a hidden mark', VANISH, undefined, { drawingPage: 2, drawing: 20 }],
 ])('mode %s: a drawing at the mark of a full page %s', (mode, _name, pPr, wrap, expected) => {
   expect(tops(mode, box(wrap), { pPr, before: para(run('before')).repeat(13) })).toMatchObject({ pages: 2, after: 20, ...expected });
+});
+
+it('leaves such a mark among the notes that the space before it reaches', () => {
+  const spacing = (value: string) => `<w:spacing ${value} w:line="400" w:lineRule="exact"/>`;
+  const continuous = (columns: string) => section('continuous')
+    .replace('w:bottom="400"', 'w:bottom="600"').replace('</w:sectPr>', `${columns}</w:sectPr>`);
+  const before = para(run('x')).repeat(8) + para(run('x'), continuous(''))
+    + para(run('x'), spacing('w:after="200"')) + para(run('x'))
+    + para('<w:r><w:footnoteReference w:id="1"/></w:r>', spacing('w:before="400" w:after="200"'))
+    + para(box(), continuous('<w:cols w:num="2" w:space="300"/>'));
+  expect(tops(14, '', { before, type: 'continuous' })).toMatchObject({ drawingPage: 1, drawing: 250 });
 });
