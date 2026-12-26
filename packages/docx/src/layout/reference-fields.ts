@@ -209,7 +209,7 @@ export function createPageReferences(
   source: LayoutSourceStore | undefined,
 ): ((layout: Pick<DocumentLayout, 'pages'>) => ReferenceResults) | undefined {
   const fields = placedFields(source, false);
-  return fields.length > 0 ? settlingTexts((layout) => pageReferenceTexts(fields, layout.pages)) : undefined;
+  return fields.length > 0 ? settlingTexts((layout) => pageReferenceTexts(fields, source!.bookmarkParagraphs ?? [], layout.pages)) : undefined;
 }
 
 interface Place {
@@ -220,14 +220,47 @@ interface Place {
   unknown?: boolean;
 }
 
-function pageReferenceTexts(fields: readonly PlacedReferenceField[], pages: readonly LayoutPage[]): Record<string, string> {
+function comparePaths(a: SourceRef, b: SourceRef): number {
+  const at = a.path.findIndex((step, index) => step !== b.path[index]);
+  return at < 0 ? a.path.length - b.path.length : a.path[at]! - (b.path[at] ?? -1);
+}
+
+/** Bookmarks that no paragraph of the pages names: those between two blocks
+ * or rows, and those of a paragraph that is not laid out (a hidden one). They
+ * get the place of the next paragraph that is. */
+function placeOtherBookmarks(
+  bookmarks: Map<string, Place>,
+  named: NonNullable<LayoutSourceStore['bookmarkParagraphs']>,
+  placed: { source: SourceRef; place: Place }[],
+): void {
+  const others = named.flatMap(({ source, names }) => names.map((name) => ({ source, key: name.toLowerCase() })))
+    .filter(({ key }) => !bookmarks.has(key));
+  if (others.length === 0) return;
+  // A float can stand before its place in the source.
+  placed.sort((a, b) => comparePaths(a.source, b.source));
+  let next = 0;
+  for (const { source, key } of others) {
+    while (next < placed.length && comparePaths(placed[next]!.source, source) < 0) next += 1;
+    if (next < placed.length && !bookmarks.has(key)) bookmarks.set(key, placed[next]!.place);
+  }
+}
+
+function pageReferenceTexts(
+  fields: readonly PlacedReferenceField[],
+  named: NonNullable<LayoutSourceStore['bookmarkParagraphs']>,
+  pages: readonly LayoutPage[],
+): Record<string, string> {
   const paragraphs = new Map<string, Place>();
+  const placed: { source: SourceRef; place: Place }[] = [];
   const bookmarks = new Map<string, Place>();
   for (const page of pages) {
     for (const { source, continuation, bookmarkStarts } of bodyParagraphs(page.layers.body)) {
       const paragraph = sourceKey(source);
       const place = { page, index: paragraphs.size, paragraph };
-      if (!paragraphs.has(paragraph)) paragraphs.set(paragraph, place);
+      if (!paragraphs.has(paragraph)) {
+        paragraphs.set(paragraph, place);
+        placed.push({ source, place });
+      }
       for (const name of bookmarkStarts ?? []) {
         const key = name.toLowerCase();
         const mark = bookmarks.get(key) ?? { ...place };
@@ -242,6 +275,7 @@ function pageReferenceTexts(fields: readonly PlacedReferenceField[], pages: read
       if (!bookmarks.has(name.toLowerCase())) bookmarks.set(name.toLowerCase(), { page });
     }
   }
+  placeOtherBookmarks(bookmarks, named, placed);
   // Keys are occurrences or instructions, which start with the field's name.
   // ast-grep-ignore: no-plain-object-string-map
   const texts: Record<string, string> = {};

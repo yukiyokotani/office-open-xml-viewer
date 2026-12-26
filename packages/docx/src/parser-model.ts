@@ -255,6 +255,8 @@ export interface InternalDocParagraph extends DocParagraph {
   /** Note shapes the paragraph carries (withNoteShapeHostParagraph), numbered
    * after its runs. */
   __carriedAnchorRuns?: readonly DocRun[];
+  /** Names of the bookmarks between the block before and this paragraph. */
+  readonly __bookmarksBefore?: readonly string[];
 }
 
 type UnavailableDrawingRunWire = Omit<

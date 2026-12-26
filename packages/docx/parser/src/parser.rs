@@ -1392,7 +1392,7 @@ fn validate_referenced_story_ilvls(
         let Ok(xml) = read_zip_string(zip, &path) else {
             continue;
         };
-        *names_styles |= xml.contains("STYLEREF")
+        *names_styles |= crate::style_references::in_story(&xml)
             && rel
                 .relationship_type
                 .as_deref()
@@ -2496,6 +2496,7 @@ impl DocxBodyCursor {
             let semantic = &mut self.semantic;
             semantic.break_line_source = block.break_line_source;
             semantic.bare_tail = block.bare_tail;
+            semantic.loose_bookmarks.extend(block.loose_bookmarks);
             let diagnostics = &mut self.diagnostics;
             let emitted_body_len = self.emitted_body_len;
             let vml_shape_types = &mut self.vml_shape_types;
@@ -7167,6 +7168,9 @@ struct BodyParseCursor {
     /// break that only its mark follows. False outside the streamed main body.
     bare_tail: bool,
     after_bare_break: bool,
+    /// Bookmarks between the blocks, for the next paragraph
+    /// (`DocParagraph::bookmarks_before`).
+    loose_bookmarks: Vec<String>,
 }
 
 impl BodyParseCursor {
@@ -7550,8 +7554,10 @@ impl BodyParseCursor {
                 ));
                 self.section_ordinal += 1;
             }
+            "bookmarkStart" => self.loose_bookmarks.extend(attr_w(child, "name")),
             _ => {}
         }
+        crate::loose_bookmarks::attach(&mut self.loose_bookmarks, &mut output);
         Self::commit_block(output, child_diagnostics, source_body_index, diagnostics)
     }
 
@@ -10014,6 +10020,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         break_line_spaces: false,
         heading_parts: None,
         bookmarks,
+        bookmarks_before: Vec::new(),
         comment_marks,
         shading: base_para.shading.clone(),
         page_break_before: base_para.page_break_before.unwrap_or(false),
@@ -10921,7 +10928,7 @@ fn end_complex_field(
                     .stack
                     .iter()
                     .all(|outer| outer.past_separate && !outer.substitute)
-                && frame.instruction.trim_start().starts_with("STYLEREF")
+                && crate::style_references::is_field(&frame.instruction)
             {
                 let fmt = frame.fmt.as_ref().unwrap_or(base_run);
                 runs.push(make_field_run(
@@ -20964,6 +20971,7 @@ fn parse_table_cell(
                 if style_map.keeps_space_of_same_style_in_tables {
                     paragraph.contextual_spacing = false;
                 }
+                paragraph.bookmarks_before = crate::loose_bookmarks::before_cell_paragraph(child);
                 content.push(CellElement::Paragraph(Box::new(paragraph)));
             }
             // A nested table resolves its OWN table style + conditional

@@ -60,6 +60,9 @@ pub(crate) struct ProjectedBodyBlock {
     /// The ordinal of the source block this is, unchanged. The final view
     /// (`final_view`) also writes blocks of its own.
     pub(crate) source_ordinal: Option<usize>,
+    /// Bookmarks that start between the block before and this one
+    /// (`loose_bookmarks`).
+    pub(crate) loose_bookmarks: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,6 +188,7 @@ pub(crate) struct DocumentBodyProjector<R: BufRead> {
     /// Move ranges whose markers stand between body blocks (`move_ranges`).
     /// The preflight pass adds each block's own elements in document order.
     pub(crate) move_ranges: MoveRanges,
+    loose_bookmarks: Vec<String>,
     finished: bool,
 }
 
@@ -219,6 +223,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             break_line_successor: false,
             classify_break_lines: false,
             move_ranges: MoveRanges::default(),
+            loose_bookmarks: Vec::new(),
             finished: false,
         }
     }
@@ -1199,7 +1204,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             return Ok(true);
         }
         self.observe_sdt_metadata(is_word, &local_name, start, next_depth)?;
-        self.observe_move_range(is_word, &local_name, start)?;
+        self.observe_marker(is_word, &local_name, start)?;
         if self.at_logical_level() && is_word && local_name == "sdt" {
             self.sdts.push(SdtFrame {
                 open_depth: next_depth,
@@ -1285,7 +1290,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         let local_name = local_name(empty)?;
         let is_word = is_w_ns(namespace);
         self.observe_sdt_metadata(is_word, &local_name, empty, self.depth)?;
-        self.observe_move_range(is_word, &local_name, empty)?;
+        self.observe_marker(is_word, &local_name, empty)?;
         if !(self.is_document_background(is_word, &local_name)
             || self.at_logical_level() && is_word && is_body_block(&local_name))
         {
@@ -1382,8 +1387,9 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         Ok(())
     }
 
-    /// A move range marker outside every body block (`move_ranges`).
-    fn observe_move_range(
+    /// A move range marker (`move_ranges`) or the start of a bookmark
+    /// (`loose_bookmarks`) outside every body block.
+    fn observe_marker(
         &mut self,
         is_word: bool,
         local_name: &str,
@@ -1396,6 +1402,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 })
             });
             self.move_ranges.observe(local_name, id?, name?);
+        } else if is_word && local_name == "bookmarkStart" && self.at_logical_level() {
+            let word = |namespace: &str| is_w_ns(Some(namespace));
+            let name = attribute_value(self.reader.reader(), element, "name", &word)?;
+            self.loose_bookmarks.extend(name);
         }
         Ok(())
     }
@@ -1541,6 +1551,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             break_line_source,
             bare_tail,
             source_ordinal: Some(ordinal),
+            loose_bookmarks: std::mem::take(&mut self.loose_bookmarks),
         }))
     }
 

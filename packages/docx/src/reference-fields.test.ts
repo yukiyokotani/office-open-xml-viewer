@@ -30,6 +30,45 @@ describe('PAGEREF', () => {
     expect((await texts(`<w:p>${field('PAGEREF A')}</w:p>${BREAK}${target('a')}`))[0]).toBe('2');
   });
 
+  describe('a bookmark outside the paragraphs of the pages', () => {
+    const start = '<w:bookmarkStart w:id="1" w:name="a"/>';
+    const end = '<w:bookmarkEnd w:id="1"/>';
+    const paragraph = (text: string) => `<w:p>${run(text)}</w:p>`;
+    const cell = (content: string, properties = '') => `<w:tc><w:tcPr>${properties}</w:tcPr>${content}</w:tc>`;
+    const table = (rows: string) => `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${rows}</w:tbl><w:p/>`;
+    const row = (content: string) => `<w:tr>${content}</w:tr>`;
+    const plain = row(cell(paragraph('x')) + cell(paragraph('x')));
+    const hidden = `<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>${start}<w:r><w:rPr><w:vanish/></w:rPr><w:t>h</w:t></w:r>${end}</w:p>`;
+    const merged = (value: string) => cell(paragraph('m'), `<w:vMerge${value}/>`);
+    // A page holds fewer than 90 of these rows.
+    const rows = (last: string) => table(plain.repeat(90) + last + plain);
+    it.each([
+      ['between two paragraphs', `${BREAK}${start}${paragraph('T')}${end}`, 1],
+      ['before a paragraph that goes on in the next page', `${BREAK}${start}${paragraph('T '.repeat(9000))}`, 1],
+      ['in a block content control', `${BREAK}<w:sdt><w:sdtContent>${start}${paragraph('T')}</w:sdtContent></w:sdt>`, 1],
+      ['before a table', `${BREAK}${start}${table(plain)}`, 1],
+      ['between two rows', rows(start + row(cell(paragraph('T')) + cell(paragraph('x')))), undefined],
+      ['before the first cell of a row', rows(row(start + cell(paragraph('T')) + cell(paragraph('x')))), undefined],
+      ['before the second cell of a row', rows(row(cell(paragraph('x')) + start + cell(paragraph('T')))), undefined],
+      ['in a cell, before a nested table', rows(row(cell(start + table(row(cell(paragraph('T'))))) + cell(paragraph('x')))), undefined],
+      ['in a cell that goes on from the row before',
+        rows(row(merged(' w:val="restart"') + cell(paragraph('x'))) + row(start + merged('') + cell(paragraph('T')))), undefined],
+      ['in a hidden paragraph', `${BREAK}${hidden}${paragraph('T')}`, 1],
+    ])('%s', async (_name, content, page) => {
+      const shown = await texts(`<w:p>${field('PAGEREF a', run('77'))}${run('|')}</w:p>${content}`);
+      expect(shown[0]!.split('|')[0]).toBe(String((page ?? shown.findIndex((text) => text.includes('T'))) + 1));
+      expect(shown.length).toBeGreaterThan(1);
+    });
+
+    it.each([
+      ['no content', `${start}${end}`],
+      ['a page break', `${start}${BREAK}${paragraph('T')}`],
+      ['a page break after a hidden paragraph', `${hidden}${BREAK}${paragraph('T')}`],
+    ])('keeps the stored result where %s follows', async (_name, content) => {
+      expect((await texts(`<w:p>${field('PAGEREF a', run('77'))}</w:p>${content}`))[0]).toBe('77');
+    });
+  });
+
   it('keeps the stored result where the bookmark is in a paragraph of two pages', async () => {
     const broken = `<w:p>${run('U')}<w:r><w:br w:type="page"/></w:r><w:bookmarkStart w:id="1" w:name="a"/>${run('T')}<w:bookmarkEnd w:id="1"/></w:p>`;
     expect(await texts(`<w:p>${field('PAGEREF a', run('7'))}</w:p>${broken}`)).toEqual(['7U', 'T']);
@@ -184,6 +223,15 @@ describe('STYLEREF in a header', () => {
       + `<w:fldSimple w:instr="STYLEREF 1">${run('stored')}</w:fldSimple>`, cell)).toEqual(['A|A|A']);
   });
 
+  it('reads the field name without regard to case, also in an instruction of several runs', async () => {
+    const divided = (...parts: string[]) => mark('begin') + parts.map((part) => `<w:r><w:instrText xml:space="preserve">${part}</w:instrText></w:r>`).join('');
+    const body = `${head('A')}${BREAK}${head('B')}`;
+    expect(await headers(field('styleref 1', run('stored')), body)).toEqual(['A', 'B']);
+    expect(await headers(`<w:fldSimple w:instr="StyleRef 1">${run('stored')}</w:fldSimple>`, body)).toEqual(['A', 'B']);
+    expect(await headers(`${divided(' STY', 'LEREF ', '1 ')}${mark('separate')}${run('stored')}${mark('end')}`, body)).toEqual(['A', 'B']);
+    expect(await headers(`${divided(' Style', 'ref 1')}${mark('end')}`, body)).toEqual(['A', 'B']);
+  });
+
   it.each([
     ['"HEADING 1"', 'A'], ['"1"', 'A'], ['\u201cheading 1\u201d', 'A'], ['Heading 1', 'stored'], ['H1', 'stored'],
     ['"kapitel titel"', 'K'], ['Three', 'K'], ['X9', 'stored'], ['"Überschrift 2"', 'U'], ['1 \\* Upper', 'A'], ['1 \\* Caps', 'stored'],
@@ -214,6 +262,13 @@ describe('STYLEREF in a header', () => {
     const shown = await headers(styleref('1'), `${head('A')}${head('B')}<w:p>${run('x')}<w:r><w:endnoteReference w:id="1"/></w:r></w:p>`);
     expect(new Set(shown.slice(1))).toEqual(new Set(['B']));
     expect(shown.length).toBeGreaterThan(1);
+  });
+
+  it('keeps the texts of each page in the text boxes of the body', async () => {
+    const box = '<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape style="width:200pt;height:40pt" type="#_x0000_t202"><v:textbox><w:txbxContent>'
+      + `<w:p>${field('PAGEREF a', run('7'))}</w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+    const shown = await texts(`<w:p>${box}</w:p>${BREAK}<w:p>${box}</w:p>${target('a')}`);
+    expect(shown.map((text) => text.replace(/[^\d]/g, ''))).toEqual(['2', '2']);
   });
 
   it('adds nothing to the model of a document without such a header field', async () => {

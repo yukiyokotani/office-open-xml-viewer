@@ -163,6 +163,9 @@ export interface LayoutSourceStoreInput {
   /** Paragraphs with a reference field (reference-fields.ts); absent when the
    * document has none. */
   readonly referenceParagraphs?: readonly SourceRef[];
+  /** With referenceParagraphs: the bookmarks of the body in source order, by
+   * the paragraph that holds them or follows them. */
+  readonly bookmarkParagraphs?: readonly Readonly<{ source: SourceRef; names: readonly string[] }>[];
   /** The styles that a STYLEREF field of a header or footer can name. */
   readonly styleReferences?: readonly StyleReference[];
   readonly fatalParse: FatalParseFact | null;
@@ -721,6 +724,7 @@ function sealLayoutSourceStoreWithBody(
     requiresDomVerticalGlyphLayout: input.requiresDomVerticalGlyphLayout,
     ...(input.carriesRunLanguage !== undefined ? { carriesRunLanguage: input.carriesRunLanguage } : {}),
     ...(input.referenceParagraphs ? { referenceParagraphs: input.referenceParagraphs } : {}),
+    ...(input.bookmarkParagraphs ? { bookmarkParagraphs: input.bookmarkParagraphs } : {}),
     ...(input.styleReferences ? { styleReferences: input.styleReferences } : {}),
     fatalParse: input.fatalParse,
     acquisition,

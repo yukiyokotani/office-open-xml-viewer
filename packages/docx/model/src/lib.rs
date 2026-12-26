@@ -1605,6 +1605,12 @@ pub struct DocParagraph {
     /// is free to make instead.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub bookmarks: Vec<String>,
+    /// Bookmarks that start between the block before this paragraph and the
+    /// paragraph: in the body, a cell, a row or a table (§17.13.6.2 allows a
+    /// bookmark beside any block). Apart from `bookmarks`, since the paragraph
+    /// itself anchors nothing.
+    #[serde(rename = "__bookmarksBefore", skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks_before: Vec<String>,
     /// ECMA-376 §17.13.4 comment-anchor boundaries inside this paragraph, in
     /// document order. Empty (and omitted from JSON) for the common paragraph
     /// that anchors no comment, so existing snapshots are unchanged.

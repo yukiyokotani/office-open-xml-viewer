@@ -1096,6 +1096,8 @@ struct ResolvedBlocks {
     source_finished: bool,
     /// Each with the number of blocks written before it.
     dropped_sections: Vec<(usize, String)>,
+    /// Those of the source blocks since the last written one.
+    loose_bookmarks: Vec<String>,
 }
 
 impl<R: BufRead> BodyBlocks<R> {
@@ -1119,6 +1121,7 @@ impl<R: BufRead> BodyBlocks<R> {
                 written: 0,
                 source_finished: false,
                 dropped_sections: Vec::new(),
+                loose_bookmarks: Vec::new(),
             }),
         }
     }
@@ -1175,6 +1178,7 @@ impl<R: BufRead> BodyBlocks<R> {
             self.separated.push(last);
             last = next.ordinal;
             block.xml.splice(end..end, next.xml);
+            block.loose_bookmarks.extend(next.loose_bookmarks);
             block.break_line_source = BreakLineSource::Unmeasured;
             block.bare_tail = false;
             separated = role.ends_in_separator;
@@ -1250,7 +1254,8 @@ impl<R: BufRead> BodyBlocks<R> {
 }
 
 impl ResolvedBlocks {
-    fn accept(&mut self, block: ProjectedBodyBlock) -> Result<(), String> {
+    fn accept(&mut self, mut block: ProjectedBodyBlock) -> Result<(), String> {
+        self.loose_bookmarks.append(&mut block.loose_bookmarks);
         let xml = std::str::from_utf8(&block.xml)
             .map_err(|error| format!("projected block is not UTF-8: {error}"))?;
         let may_delete = may_delete_structure(xml);
@@ -1343,6 +1348,7 @@ impl ResolvedBlocks {
                 xml: wrapped[node.range()].as_bytes().to_vec(),
                 break_line_source: BreakLineSource::Unmeasured,
                 bare_tail: false,
+                loose_bookmarks: Vec::new(),
             });
         }
         Ok(())
@@ -1350,6 +1356,7 @@ impl ResolvedBlocks {
 
     fn push(&mut self, mut block: ProjectedBodyBlock) {
         block.ordinal = self.written;
+        block.loose_bookmarks = std::mem::take(&mut self.loose_bookmarks);
         self.written += 1;
         self.ready.push_back(block);
     }
