@@ -478,6 +478,44 @@ fn paint(format: &Format, palette: &Palette<'_>) -> Paint {
     }
 }
 
+/// The width of an automatic line, or of one whose shape XML states no width, by
+/// the weight that LineFormat records (2.4.156). Excel's PDFs show 0.75 pt for
+/// "hairline" and 1 pt for "narrow"; no file shows the other weights.
+fn recorded_width(format: &Format) -> Option<u32> {
+    match format.line?[6..8] {
+        [0xff, 0xff] => Some(9525),
+        [0, 0] => Some(12700),
+        _ => None,
+    }
+}
+
+/// The line of an axis. In Excel's PDFs an automatic one (an empty
+/// ShapePropsStream) is the text color at 75 %, the automatic axis line of
+/// Office 2007 in DrawingML, and an automatic LineFormat alone is black.
+fn axis_line(axis: &Axis, palette: &Palette<'_>) -> Paint {
+    let mut line = paint(&axis.format, palette);
+    if line.line_hidden || axis.format.line.is_none() {
+        return line;
+    }
+    let styled = axis.format.shape_xml.contains_key(&0);
+    if line.line.is_none() {
+        line.line = if styled {
+            const AUTOMATIC: &str = concat!(
+                r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ln>"#,
+                r#"<a:solidFill><a:schemeClr val="tx1"><a:tint val="75000"/></a:schemeClr>"#,
+                "</a:solidFill></a:ln></a:spPr>",
+            );
+            xml_paint(AUTOMATIC, palette).and_then(|paint| paint.line)
+        } else {
+            Some("000000".into())
+        };
+    }
+    if styled {
+        line.line_width_emu = line.line_width_emu.or_else(|| recorded_width(&axis.format));
+    }
+    line
+}
+
 /// The major (0) or minor (1) gridlines of an axis, as in DrawingML: an axis
 /// without them has none, and automatic ones carry no paint.
 fn gridlines(axis: &Axis, minor: usize, palette: &Palette<'_>) -> Option<Paint> {
@@ -488,6 +526,7 @@ fn gridlines(axis: &Axis, minor: usize, palette: &Palette<'_>) -> Option<Paint> 
         // colour Excel resolved for it.
         let record = biff_paint(&Format::of_line(axis.gridlines[minor]?, None), palette);
         paint.line = record.line;
+        paint.line_width_emu = recorded_width(&Format::of_line(axis.gridlines[minor]?, None));
     }
     (!paint.line_hidden).then_some(paint)
 }
@@ -535,9 +574,8 @@ fn axis_gridlines(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>)
 
 /// The paint of high-low lines, up bars and down bars. Unlike other elements,
 /// automatic ones (an empty or missing shape XML) are drawn as their BIFF records
-/// say: Excel's PDFs show the color of GelFrame, and lines of 0.75 pt for the
-/// weight "hairline" and of 1 pt for "narrow". No file shows the other weights.
-/// A line that the shape XML does not state is an automatic one, too.
+/// say: Excel's PDFs show the color of GelFrame, and the `recorded_width`. A line
+/// that the shape XML does not state is an automatic one, too.
 fn decoration_paint(format: &Format, palette: &Palette<'_>) -> Paint {
     let mut paint = biff_paint(format, palette);
     if paint.fill.is_some() {
@@ -545,11 +583,7 @@ fn decoration_paint(format: &Format, palette: &Palette<'_>) -> Paint {
         paint.fill = gel.and_then(solid_gel_fill).or(paint.fill);
     }
     if paint.line.is_some() {
-        paint.line_width_emu = match format.line {
-            Some([_, _, _, _, _, _, 0xff, 0xff, ..]) => Some(9525),
-            Some([_, _, _, _, _, _, 0, 0, ..]) => Some(12700),
-            _ => None,
-        };
+        paint.line_width_emu = recorded_width(format);
     }
     let xml = format.shape_xml.get(&0);
     let xml = xml.filter(|xml| !xml.trim().is_empty());
@@ -749,7 +783,7 @@ fn secondary_axis(
     let crossed = axes.find(|a| {
         a.axis_group == 1 && a.kind == 1 - axis.kind && !(a.kind == 1 && axis_deleted(a))
     });
-    let line = paint(&axis.format, palette);
+    let line = axis_line(axis, palette);
     let font = axis.font.and_then(|index| palette.font(raw, index));
     let [major, minor] = [0, 1].map(|index| gridlines(axis, index, palette));
     let mut model = SecondaryValueAxis {
@@ -1874,6 +1908,25 @@ pub(crate) fn project_bounded(
     }
     if matches!(primary.kind, GroupKind::Radar { .. }) {
         radar_axis(&mut model, raw, palette);
+    } else {
+        for axis in raw.axes.iter().filter(|a| a.axis_group == 0) {
+            let line = axis_line(axis, palette);
+            match axis.kind {
+                0 => {
+                    model.cat_axis_line_hidden = line.line_hidden;
+                    model.cat_axis_line_color = line.line;
+                    model.cat_axis_line_width_emu = line.line_width_emu;
+                    model.cat_axis_line_dash = line.line_dash;
+                }
+                1 => {
+                    model.val_axis_line_hidden = line.line_hidden;
+                    model.val_axis_line_color = line.line;
+                    model.val_axis_line_width_emu = line.line_width_emu;
+                    model.val_axis_line_dash = line.line_dash;
+                }
+                _ => {}
+            }
+        }
     }
     // Font records carry twips; the shared model uses hundredths of a point.
     let hpt = |twips: u16| i32::from(twips) * 5;

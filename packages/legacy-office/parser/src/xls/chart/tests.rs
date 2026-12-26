@@ -1229,9 +1229,69 @@ fn radar_keeps_the_gridlines_and_the_value_axis_line() {
         assert_eq!(automatic, (Some(true), Some(true), black(), false));
         assert!(model(group, line_format(5, 0, 8), false).3);
     }
-    // Other charts keep the axis line of the shared renderer.
     let bar = model(0x1017, line_format(0, 4, 10), true);
-    assert_eq!(bar, (Some(true), Some(true), None, false));
+    assert_eq!(bar, (Some(true), Some(true), Some("FF0000".into()), false));
+}
+
+/// In Excel's PDFs an empty shape stream is the text color at 75 %, as wide as
+/// the weight in LineFormat says, and a line that states its paint keeps it.
+#[test]
+fn the_primary_axes_have_the_lines_that_their_records_state() {
+    let black = || Palette {
+        theme: std::array::from_fn(|index| (index == 0).then(|| "000000".into())),
+        ..palette()
+    };
+    let model = |line: Vec<u8>, xml: Option<&str>| {
+        let mut owned = formatted_chart([None, None]);
+        let axes: Vec<usize> = (0..owned.len()).filter(|i| owned[*i].0 == 0x101d).collect();
+        let mut records = vec![record(0x1021, u16s(&[0])), record(0x1007, line.clone())];
+        if let Some(xml) = xml {
+            let valid = checksum::crc(&checksum::line_properties(&line).unwrap());
+            records.push(record(0x08a4, shape_props(0, valid, xml)));
+        }
+        for at in [axes[1], axes[0]] {
+            owned.splice(at + 2..at + 2, records.iter().cloned());
+        }
+        let raw = read(&as_records(&owned)).unwrap();
+        let model = project(&raw, &black(), &|_| None).unwrap();
+        let value = (
+            model.val_axis_line_color,
+            model.val_axis_line_width_emu,
+            model.val_axis_line_hidden,
+        );
+        let category = (
+            model.cat_axis_line_color,
+            model.cat_axis_line_width_emu,
+            model.cat_axis_line_hidden,
+        );
+        assert_eq!(value, category);
+        value
+    };
+    let line = |color: &str, width| (Some(color.to_string()), width, false);
+    let narrow = || {
+        let mut line = line_format(0, 4, 8);
+        line[6..8].fill(0);
+        line
+    };
+    let hairline = || line_format(0, 4, 8);
+    assert_eq!(model(hairline(), Some("")), line("898989", Some(9525)));
+    assert_eq!(model(narrow(), Some("")), line("898989", Some(12700)));
+    assert_eq!(model(line_format(0, 5, 8), None), line("000000", None));
+    let xml = |line: &str| {
+        format!(
+            r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{line}</a:spPr>"#
+        )
+    };
+    let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"#;
+    let stated = xml(&format!(r#"<a:ln w="3175">{red}"#));
+    assert_eq!(model(narrow(), Some(&stated)), line("FF0000", Some(3175)));
+    let unmeasured = xml(&format!("<a:ln>{red}"));
+    assert_eq!(
+        model(narrow(), Some(&unmeasured)),
+        line("FF0000", Some(12700))
+    );
+    let none = xml("<a:ln><a:noFill/></a:ln>");
+    assert!(model(line_format(5, 12, 8), Some(&none)).2);
 }
 
 #[test]
