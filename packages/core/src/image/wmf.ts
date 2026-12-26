@@ -699,8 +699,9 @@ function createBrush(c: Cursor): Brush {
 
 /** META_DIBCREATEPATTERNBRUSH (MS-WMF 2.3.4.8): u16 Style, u16 ColorUsage and
  * a packed DIB, repeated from the top left of the picture. Word sets one pixel
- * of it to one logical unit and smooths nothing (docx-182, picture H). Read at
- * the first fill. */
+ * of it to one logical unit (docx-182, picture H). Smoothing stays on: a unit
+ * is seldom a whole number of canvas pixels, and repeated pixels of unequal
+ * size show as moire. Read at the first fill. */
 function createDibPatternBrush(dv: DataView, dibOffset: number, recEnd: number): Brush {
   let pattern: CanvasPattern | null | undefined;
   return {
@@ -714,7 +715,6 @@ function createDibPatternBrush(dv: DataView, dibOffset: number, recEnd: number):
       const a = Math.abs(s.vpW / s.extX);
       const d = Math.abs(s.vpH / s.extY);
       pattern?.setTransform({ a, b: 0, c: 0, d, e: 0, f: 0 });
-      s.ctx.imageSmoothingEnabled = Math.min(a, d) < 1;
       return pattern;
     },
   };
