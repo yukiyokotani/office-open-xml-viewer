@@ -670,9 +670,12 @@ const nothing = (): Draw => () => {};
  * geometry under outlines of 0, 1, 6 and 20 pt, and no outline is shaded.
  *
  * Each use runs `paintBody` once for its fills and again for its strokes, if it
- * has any on the target. A fill painted after a stroke covers it: such strokes go
- * through a layer in which the later fills erase them. `fillMask` paints the
- * coverage of the fill, its strokes being left out; its shadow is built once.
+ * has any above a fill. Strokes below every fill, as the outline of a picture, are
+ * painted with the fills: cut at the edge of the fill, they would let the
+ * background through beside it. A fill painted after another stroke covers it:
+ * such strokes go through a layer in which the later fills erase them. `fillMask`
+ * paints the coverage of the fill, its strokes being left out; its shadow is built
+ * once.
  */
 export function innerShadowPainter(
   paintBody: PaintShape,
@@ -699,8 +702,12 @@ function paintShaded(
   deviceW: number,
   deviceH: number,
 ): void {
-  let stroked = false, covered = false;
-  withDraws(target, () => () => { stroked = true; }, (draw) => (...args) => {
+  let filled = false, under = 0, stroked = false, covered = false;
+  withDraws(target, (draw) => (...args) => {
+    if (filled) stroked = true;
+    else { under++; draw(...args); }
+  }, (draw) => (...args) => {
+    filled = true;
     covered ||= stroked;
     draw(...args);
   }, paintBody);
@@ -713,14 +720,18 @@ function paintShaded(
   };
   if (shade) atDevice(() => target.drawImage(shade.canvas as CanvasImageSource, shade.x, shade.y));
   if (!stroked) return;
-  const strokes = () => withDraws(target, same, nothing, paintBody);
+  const over = (): ((draw: Draw) => Draw) => {
+    let skip = under;
+    return (draw) => (...args) => { if (skip > 0) skip--; else draw(...args); };
+  };
+  const strokes = () => withDraws(target, over(), nothing, paintBody);
   const layer = covered ? createAuxCanvas(crop.w, crop.h) : null;
   const layerCtx = layer && get2d(layer);
   if (!layer || !layerCtx) {
     strokes();
     return;
   }
-  withDraws(offsetPaintCtx(layerCtx, crop), same, (draw) => (...args) => {
+  withDraws(offsetPaintCtx(layerCtx, crop), over(), (draw) => (...args) => {
     const operation = layerCtx.globalCompositeOperation;
     layerCtx.globalCompositeOperation = 'destination-out';
     draw(...args);
