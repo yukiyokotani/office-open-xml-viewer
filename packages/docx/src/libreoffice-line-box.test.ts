@@ -365,3 +365,46 @@ describe('LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT', () => {
     expect(pageOf(31.2 + 15.5)).toEqual([2, 2]);
   });
 });
+
+describe('LIBREOFFICE_GRID_LINE_CELLS', () => {
+  // A 14 pt grid. The low face's 12 pt box is 13.2 pt high (0.7 and 0.4 em),
+  // the gap face's 15.6 pt (0.8 and 0.5 em).
+  const LOW: ResolvedFontMetric = { ...GAP_FACE, family: 'Low Face', requestedFamily: 'Low Face',
+    sourceIdentity: 'test-resource:low-face', normalAscentRatio: 0.7, normalDescentRatio: 0.2, normalLineGapRatio: 0.2 };
+  const low = (text: string, size = 12, extra: Partial<DocxTextRun> = {}) => run(text, size, { fontFamily: 'Low Face', ...extra });
+  const advances = (runs: DocParagraph['runs'], settings: object, extra: object = {}) => {
+    const page = { ...section(), docGridType: 'lines', docGridLinePitch: 14 };
+    const layout = layoutBodyModel([para(runs, null, extra), para([run('After', 1)])], page as SectionProps, linearCtx(), {},
+      settings as DocSettings, { 'gap face': GAP_FACE, 'low face': LOW });
+    const [first, after] = layout.pages[0]!.layers.body as ParagraphLayout[];
+    return { lines: first!.lines.map((line) => [line.advancePt, line.baselinePt]), heightPt: after!.flowBounds.yPt - first!.flowBounds.yPt };
+  };
+  const PRODUCER = { ...LIBREOFFICE, __plainFontLineBoxes: true };
+
+  it('counts the cells of the whole line, whatever its script', () => {
+    // 13.2 pt in one cell, centred.
+    expect(advances([low('\u6f22')], PRODUCER).lines).toEqual([[14, expect.closeTo(20 + 0.4 + 8.4, 6)]]);
+    // Latin text of the taller face beside it: 9.6 above and 6 below.
+    expect(advances([low('\u6f22'), run('ab')], PRODUCER).lines).toEqual([[28, expect.closeTo(20 + 6.2 + 9.6, 6)]]);
+    expect(advances([run('ab')], PRODUCER).lines).toEqual([[28, expect.closeTo(20 + 6.2 + 9.6, 6)]]);
+    // Two boxes of 13.2 pt, one raised by 6 pt: 19.2 pt together.
+    expect(advances([low('\u6f22'), low('a', 12, { position: 6 } as Partial<DocxTextRun>)], PRODUCER).lines[0]![0]).toBe(28);
+    // The anchor of a floating object adds nothing beside text.
+    const anchor = { type: 'anchorHost', fontSize: 24, fontFamily: 'Gap Face', bold: false, italic: false } as unknown as DocParagraph['runs'][number];
+    expect(advances([anchor, low('\u6f22')], PRODUCER).lines[0]![0]).toBe(14);
+    // MsWordCompGridMetrics adds nothing on the grid.
+    expect(advances([low('\u6f22')], { ...PRODUCER, __libreOfficeMsWordGridMetrics: true }).lines[0]![0]).toBe(14);
+  });
+
+  it('gives an empty start-aligned paragraph one cell whatever its size', () => {
+    const height = (extra: object) => advances([], PRODUCER, { defaultFontSize: 30, ...extra }).heightPt;
+    expect(height({})).toBeCloseTo(14, 6);
+    // 39 pt of the mark, aligned otherwise.
+    expect(height({ alignment: 'center' })).toBeCloseTo(42, 6);
+  });
+
+  it('leaves Word\'s cells alone', () => {
+    // Word gives the mark the cells of its size.
+    expect(advances([], {}, { defaultFontSize: 30 }).heightPt).toBeCloseTo(42, 6);
+  });
+});

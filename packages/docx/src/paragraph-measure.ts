@@ -208,6 +208,7 @@ function paragraphGrid(context: ParagraphLayoutContext): DocGridCtx {
       ? characterGrid.type
       : context.lineGrid.active ? 'lines' : null,
     linePitchPt: context.lineGrid.active ? context.lineGrid.pitchPt : null,
+    ...(context.lineGrid.countsLineBoxes ? { countsLineBoxes: true as const } : {}),
     characterPitchPt: context.characterGrid.active ? context.characterGrid.pitchPt : null,
     charSpacePt: context.characterGrid.active ? context.characterGrid.deltaPt : null,
   };

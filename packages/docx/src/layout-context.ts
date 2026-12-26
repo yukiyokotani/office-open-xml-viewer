@@ -188,6 +188,9 @@ export function withoutClosingMarkHangAdmission(story: StoryContext): StoryConte
 export interface LineGridPolicy {
   readonly active: boolean;
   readonly pitchPt: number | null;
+  /** The cells hold the line's whole box, whatever its script
+   * (LIBREOFFICE_GRID_LINE_CELLS). */
+  readonly countsLineBoxes?: true;
 }
 
 export interface CharacterGridPolicy {
@@ -563,6 +566,8 @@ function resolveParagraphLayoutContextFor(
     lineGrid: {
       active: lineGridActive,
       pitchPt: lineGridActive ? section.grid.linePitchPt : null,
+      ...(lineGridActive && settings.compat.gridCountsLineBoxes && section.textDirection === 'lrTb'
+        ? { countsLineBoxes: true as const } : {}),
     },
     ...(isSectionLineGrid(section.grid.kind) ? { sectionDocumentGrid: true as const } : {}),
     characterGrid: {

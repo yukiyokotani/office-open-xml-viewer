@@ -59,6 +59,14 @@ pub(super) struct LayoutFlags {
     /// files of compatibility mode 14 and earlier): a breaking frame placed
     /// from the page may pass the bottom margin.
     pub frames_pass_margin: bool,
+    /// ApplyParagraphMarkFormatToEmptyLineAtEndOfParagraph (set on documents
+    /// imported from Word): an empty line has the script of LibreOffice's own
+    /// language, otherwise it is Latin. On a line grid that script is read as
+    /// Asian here, so that a file has the same lines for every reader.
+    pub asian_empty_lines: bool,
+    /// AdjustTableLineHeightsToGridHeight false: lines in table cells keep
+    /// their own height on a line grid. A missing item or set means true.
+    pub no_table_grid: bool,
 }
 
 pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags, String> {
@@ -95,6 +103,10 @@ pub(super) fn read_settings(root: roxmltree::Node<'_, '_>) -> Result<LayoutFlags
             Some("AddParaSpacingToTableCells") => cell_end_margin = value,
             Some("TabOverMargin") => flags.frames_pass_margin = value,
             Some("HeaderSpacingBelowLastPara") => flags.header_end_margin = value,
+            Some("ApplyParagraphMarkFormatToEmptyLineAtEndOfParagraph") => {
+                flags.asian_empty_lines = value;
+            }
+            Some("AdjustTableLineHeightsToGridHeight") => flags.no_table_grid = !value,
             _ => {}
         }
     }

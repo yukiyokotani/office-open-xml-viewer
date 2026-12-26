@@ -3596,3 +3596,65 @@ fn a_breaking_frame_outside_the_body_text_stays_a_shape() {
         .iter()
         .any(|run| matches!(run, DocRun::Shape(_))));
 }
+
+/// settings.xml with one LibreOffice layout item.
+fn settings_item(name: &str, value: bool) -> String {
+    format!(
+        r##"<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office"><office:settings><config:config-item-set config:name="ooo:configuration-settings"><config:config-item config:name="{name}" config:type="boolean">{value}</config:config-item></config:config-item-set></office:settings></office:document-settings>"##
+    )
+}
+
+#[test]
+fn an_empty_line_on_a_grid_of_an_imported_document_is_asian() {
+    let automatic = r##"<style:style style:name="E" style:family="paragraph"><style:text-properties style:font-name="Latin" style:font-name-asian="Asian" fo:font-size="18pt" style:font-size-asian="20pt"/></style:style>"##;
+    let grid = r##" style:layout-grid-mode="line" style:layout-grid-base-height="20pt""##;
+    let mark = |page: &str, item: bool| {
+        let settings = settings_item("ApplyParagraphMarkFormatToEmptyLineAtEndOfParagraph", item);
+        let document = read_fixture(Fixture {
+            automatic,
+            page,
+            body: r##"<text:p text:style-name="E"/><text:p text:style-name="E">a</text:p>"##,
+            files: &[("settings.xml", settings.as_bytes())],
+            ..Fixture::default()
+        });
+        let p = paragraphs(&document.body);
+        let facts = |i: usize| {
+            let facts = p[i].paragraph_mark_font_facts.as_ref().unwrap();
+            assert_eq!(p[i].default_font_size, facts.font_size);
+            assert_eq!(p[i].default_font_family, facts.font_family);
+            (facts.font_family.clone().unwrap(), facts.font_size.unwrap())
+        };
+        // Text after all: the mark stays Latin.
+        assert_eq!(facts(1), ("Latin".into(), 18.0));
+        facts(0)
+    };
+    assert_eq!(mark(grid, true), ("Asian".into(), 20.0));
+    assert_eq!(mark(grid, false), ("Latin".into(), 18.0));
+    assert_eq!(mark("", true), ("Latin".into(), 18.0));
+}
+
+#[test]
+fn a_page_grid_reaches_table_lines_unless_the_settings_say_no() {
+    let read = |files: &[(&str, &[u8])]| {
+        read_fixture(Fixture {
+            body: "<text:p>a</text:p>",
+            files,
+            ..Fixture::default()
+        })
+        .settings
+        .unwrap()
+        .adjust_line_height_in_table
+    };
+    assert_eq!(read(&[]), Some(true));
+    for (name, value, expected) in [
+        ("MsWordCompGridMetrics", true, true),
+        ("AdjustTableLineHeightsToGridHeight", true, true),
+        ("AdjustTableLineHeightsToGridHeight", false, false),
+    ] {
+        let settings = settings_item(name, value);
+        assert_eq!(
+            read(&[("settings.xml", settings.as_bytes())]),
+            Some(expected)
+        );
+    }
+}

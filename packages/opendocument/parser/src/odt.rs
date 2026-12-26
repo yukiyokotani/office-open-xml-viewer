@@ -342,6 +342,9 @@ fn read_documents<'a>(
         // (LIBREOFFICE_FONT_LINE_BOX).
         libre_office_ms_word_grid_metrics: reader.settings.word_grid_metrics,
         libre_office_no_external_leading: reader.settings.no_external_leading,
+        // AdjustTableLineHeightsToGridHeight: a page's line grid reaches the
+        // lines in table cells, as adjustLineHeightInTable does (§17.15.3.1).
+        adjust_line_height_in_table: Some(!reader.settings.no_table_grid),
         // fo:keep-together on a row maps to cantSplit; what Word does with
         // such a row past the page, and with header rows above it, was
         // measured in Word documents only.
@@ -876,6 +879,15 @@ impl<'a> Reader<'a> {
         self.inline(node, 0, &mut inline, 0)?;
         collected.floating = std::mem::take(&mut self.breaking_frames);
         self.emit_runs(&mut inline, &mut collected.paragraph)?;
+        // An empty line of a page with a line grid (LayoutFlags::
+        // asian_empty_lines): its height is that of the Asian text.
+        let grid_page = self.page_writing.1 && !self.page_writing.0;
+        if self.settings.asian_empty_lines && grid_page && collected.paragraph.runs.is_empty() {
+            let family = mark_asian.family.to_string();
+            collected.paragraph.default_font_size = Some(mark_asian.size);
+            collected.paragraph.default_font_family = Some(family);
+            collected.paragraph.paragraph_mark_font_facts = Some(mark_asian.font_facts());
+        }
         let mut drop_cap = self.drop_cap(
             &properties,
             inline.contexts[0].styles.clone(),

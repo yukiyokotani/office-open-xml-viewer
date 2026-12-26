@@ -459,6 +459,13 @@ export interface DocxCompatProfile {
    */
   readonly runDirectionUnauthored: boolean;
   /**
+   * The cells of a line grid hold a line's whole box, whatever its script,
+   * instead of Word's design height of its East Asian text (the producer
+   * setting `__plainFontLineBoxes`).
+   * @compatRule libreoffice-grid-line-cells
+   */
+  readonly gridCountsLineBoxes: boolean;
+  /**
    * Compatibility mode omitted or below 15.
    * @compatRule word-grid-right-indent-pitch-alignment
    */
@@ -552,6 +559,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
     readonly __noLeading?: boolean;
     readonly __plainTableRowPagination?: boolean;
     readonly __pageTablesPassMargin?: boolean;
+    readonly __plainFontLineBoxes?: boolean;
     readonly __libreOfficeLineBoxes?: boolean;
   };
 
@@ -655,6 +663,7 @@ export function buildDocxCompatProfile(
     dashLineBreaks: settings?.__plainTableRowPagination === true ? 'uax14'
       : !preMode15 || !compressesPunctuation ? 'all' : mode14 ? 'en-dash' : 'none',
     runDirectionUnauthored: settings?.__libreOfficeLineBoxes === true,
+    gridCountsLineBoxes: settings?.__plainFontLineBoxes === true,
     gridRightIndentPitchAlignment: preMode15,
     snapToCharsCellsFillWidth: mode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',
