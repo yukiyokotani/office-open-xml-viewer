@@ -399,6 +399,17 @@ describe('blur on a context without filter (WebKit)', () => {
     expect(canvases).toHaveLength(surfaces);
   });
 
+  it('casts the inner shadow without the strokes of the mask', () => {
+    const calls: string[] = [];
+    vi.spyOn(NoFilterCtx.prototype, 'fillRect').mockImplementation(() => { calls.push('fillRect'); });
+    Object.assign(NoFilterCtx.prototype, { stroke: () => { calls.push('stroke'); } });
+    innerShadowPainter(() => {}, (target) => { target.stroke(); target.fillRect(0, 0, 1, 1); },
+      BBOX, shadow, SCALE, DEVICE_W, DEVICE_H)(new NoFilterCtx() as never);
+    expect(calls).toContain('fillRect');
+    expect(calls).not.toContain('stroke');
+    vi.restoreAllMocks();
+  });
+
   it('carves the inner shadow with the blurred mask and clips it with the sharp one', () => {
     const live = new NoFilterCtx();
     applyInnerShadow(live as never, () => {}, BBOX, shadow, SCALE, DEVICE_W, DEVICE_H);

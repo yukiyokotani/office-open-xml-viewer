@@ -672,7 +672,7 @@ const nothing = (): Draw => () => {};
  * Each use runs `paintBody` once for its fills and again for its strokes, if it
  * has any on the target. A fill painted after a stroke covers it: such strokes go
  * through a layer in which the later fills erase them. `fillMask` paints the
- * coverage of the fill; its shadow is built once.
+ * coverage of the fill, its strokes being left out; its shadow is built once.
  */
 export function innerShadowPainter(
   paintBody: PaintShape,
@@ -683,9 +683,10 @@ export function innerShadowPainter(
   deviceW: number,
   deviceH: number,
 ): PaintShape {
+  const fill: PaintShape = (target) => withDraws(target, nothing, same, fillMask);
   let shade: ReturnType<typeof innerShadowLayer> | undefined;
   return (target) => {
-    if (shade === undefined) shade = innerShadowLayer(fillMask, bbox, shadow, scale, deviceW, deviceH);
+    if (shade === undefined) shade = innerShadowLayer(fill, bbox, shadow, scale, deviceW, deviceH);
     paintShaded(target, paintBody, shade, computeCrop(bbox, 0, deviceW, deviceH), deviceW, deviceH);
   };
 }
