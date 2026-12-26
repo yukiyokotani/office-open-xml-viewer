@@ -158,13 +158,14 @@ describe('DocxCompatProfile', () => {
       const {
         cjkClosingMarkHangProfile: _hang,
         verticalExactLineAxisMode15: _verticalExactLineAxis,
-        latinLineEndMarksInside, dashLineBreaks, overBandCantSplitRow, repeatedHeaderRowAdmission, nestedTableHeaderRows,
+        latinLineEndMarksInside, dashLineBreaks, overBandCantSplitRow, overBandHeaderRowMoves, repeatedHeaderRowAdmission, nestedTableHeaderRows,
         repeatedHeaderRowFields, overBandExactRow, overBandCellUnit, squareWrapGap, rotatedTextSizesTable,
         ...booleans
       } = profile;
       const mode = settings.compatibilityMode;
       expect(overBandCantSplitRow, JSON.stringify(settings))
         .toBe(mode === undefined || mode < 15 ? 'whole' : 'continue');
+      expect(overBandHeaderRowMoves, JSON.stringify(settings)).toBe(true);
       expect(repeatedHeaderRowAdmission, JSON.stringify(settings))
         .toBe(mode === undefined ? 'whole-row' : mode < 15 ? 'header-rows' : 'next-unit');
       expect(overBandExactRow, JSON.stringify(settings))
@@ -183,8 +184,8 @@ describe('DocxCompatProfile', () => {
       expect([
         plain.overBandCantSplitRow, plain.repeatedHeaderRowAdmission, plain.nestedTableHeaderRows,
         plain.repeatedHeaderRowFields, plain.overBandExactRow, plain.overBandCellUnit, plain.squareWrapGap,
-        plain.rotatedTextSizesTable,
-      ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true]);
+        plain.rotatedTextSizesTable, plain.overBandHeaderRowMoves,
+      ]).toEqual(['continue', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true, false]);
       expect([plain.rowMinimumInsideCellMargins, plain.wordFootnotePageEnds]).toEqual([false, false]);
       expect(plain.keepsKoreanWords).toBe(false);
       expect(plain.sectionEndKeepsEmptyParagraph).toBe(true);

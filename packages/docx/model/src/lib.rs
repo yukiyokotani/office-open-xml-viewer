@@ -738,7 +738,7 @@ pub struct DocumentSettings {
     /// Private producer flag (never set by the DOCX parsers): Word's measured
     /// table row rules (word-over-page-cant-split-clip,
     /// word-repeated-header-row-admission) do not apply. A row that may not
-    /// split and that no page band holds keeps the band-end clip, and header
+    /// split and that no page band holds is cut between its lines, and header
     /// rows repeat wherever they fit.
     #[serde(
         rename = "__plainTableRowPagination",
