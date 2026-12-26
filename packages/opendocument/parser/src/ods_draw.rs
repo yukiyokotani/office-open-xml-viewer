@@ -1300,6 +1300,12 @@ fn shape_text(
         .map(|name| ctx.store.chain_own("paragraph", name))
         .unwrap_or_default();
     let shape_set = PartialFont::of(&shape_chain, &ctx.faces).over(&graphic);
+    // Automatic colour (§20.395, also text without a colour): white in a dark
+    // shape, else black, as LibreOffice paints it.
+    let ground = ctx.fills.text_ground(chain);
+    let automatic = ground
+        .is_some_and(|ground| crate::odf_props::is_dark(&ground))
+        .then_some("#FFFFFF");
     let mut out = Vec::new();
     for p in paragraphs {
         budget::tick(1)?;
@@ -1324,6 +1330,13 @@ fn shape_text(
         let mut runs = Vec::new();
         let mut collapse = crate::odf_text::Collapse::default();
         collect_shape_runs(ctx, p, &p_set, &p_font, &mut collapse, &mut runs)?;
+        for run in &mut runs {
+            if let xlsx_model::ShapeTextRun::Text { color, .. } = run {
+                if color.is_none() {
+                    *color = automatic.map(str::to_string);
+                }
+            }
+        }
         out.push(xlsx_model::ShapeParagraph {
             align: align.into(),
             rtl: false,

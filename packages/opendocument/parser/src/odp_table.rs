@@ -27,6 +27,8 @@ pub fn table<'a>(
     base: &'a str,
     placed: &Placed,
     frame_styles: &ObjectStyles<'a>,
+    // The slide's colour, behind the text of a cell without a fill.
+    slide_color: Option<&str>,
     slide_index: usize,
     slide_count: usize,
     pages: &HashMap<String, usize>,
@@ -164,6 +166,7 @@ pub fn table<'a>(
                     scope,
                     base,
                     frame_styles,
+                    slide_color,
                     slide_index,
                     slide_count,
                     pages,
@@ -630,6 +633,10 @@ fn build_cell<'a>(
     scope: Scope,
     base: &'a str,
     frame_styles: &ObjectStyles<'a>,
+    // The slide's colour, behind the text of a cell without a fill.
+    // LibreOffice 26.8 contrasts the automatic text of cells too; 24.2 and
+    // 26.2 export it black on every fill.
+    slide_color: Option<&str>,
     slide_index: usize,
     slide_count: usize,
     pages: &HashMap<String, usize>,
@@ -669,10 +676,12 @@ fn build_cell<'a>(
     } else {
         paint::background_color(&cell_props).map(|c| pptx_model::Fill::Solid { color: c })
     };
-    let background = match &fill {
-        Some(pptx_model::Fill::Solid { color }) => Some(color[..6.min(color.len())].to_string()),
-        _ => None,
-    };
+    let background = if paint::has_fill_attribute(&graphic) {
+        paint::text_ground(&graphic, sheet)
+    } else {
+        paint::background_color(&cell_props)
+    }
+    .or_else(|| slide_color.map(str::to_string));
     let mut object = frame_styles.clone();
     let mut cell_chain = chain.to_vec();
     cell_chain.extend(object.chain.iter().copied());
