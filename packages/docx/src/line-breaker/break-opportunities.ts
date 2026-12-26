@@ -595,6 +595,15 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     }
   }
 
+  // WORD_LINE_END_SPACES_START_NO_LINE.
+  if (trimmed === '' && s.text !== '' && !rubyCell && breakerState.currentLine.length > 0
+    && context.widthPolicy === 'bounded' && !context.baseRtl
+    && !fitsLineWidth(breakerState.currentWidth + wForFit, availW())) {
+    s.measuredWidth = w;
+    addToLine(s, w, h, asc, desc);
+    return;
+  }
+
   placeOrSplitText(context, {
     s,
     w,

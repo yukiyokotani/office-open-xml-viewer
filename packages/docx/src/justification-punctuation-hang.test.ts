@@ -253,6 +253,29 @@ describe('word-justification-punctuation-hang', () => {
     }
   });
 
+  it('starts no line with the spaces after a full line (word-line-end-spaces-start-no-line)', () => {
+    const grids = [undefined, 'lines', 'linesAndChars', 'snapToChars'];
+    for (const docGridType of grids) {
+      for (const mode of [14, 15]) {
+        const all = (...runs: string[]) => lines(
+          { ...para(runs.map((content) => textRun(content)), 'both'), defaultFontSize: 10 } as BodyElement,
+          { compatibilityMode: mode }, docGridType ? { docGridType, docGridLinePitch: 20, docGridCharSpace: 0 } : undefined);
+        const full = KANA.slice(0, 36);
+        const label = `${docGridType} ${mode}`;
+        for (const [line, ...runs] of [[full + '。', '。 '], [full + '。', '。  '], [full + '。', '。', '      '], [full, '  ']]) {
+          const [first, ...rest] = runs;
+          expect(all(full + first, ...rest).map(text), label).toEqual([line]);
+          const [head, next] = all(full + first, ...rest, 'らりる');
+          expect([text(head!), text(next!)], label).toEqual([line, 'らりる']);
+          // The spaces take no part in the justification.
+          const plain = all(line!, 'らりる')[0]!;
+          expect(characters(head!).map(({ xPt }) => xPt), label)
+            .toEqual(characters(plain).map(({ xPt }) => xPt));
+        }
+      }
+    }
+  });
+
   it('hangs one mark in every alignment on a snapToChars grid in mode 15', () => {
     // Cells of 10 pt: 36 fill the band.
     const grid = (docGridType: string) => ({ docGridType, docGridLinePitch: 20, docGridCharSpace: 0 });
