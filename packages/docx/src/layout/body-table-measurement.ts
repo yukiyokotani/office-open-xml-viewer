@@ -55,12 +55,8 @@ import {
 } from './table-acquisition.js';
 import { combineAdjacentTableLayoutInputs } from './adjacent-table-layout-input.js';
 import { layoutTable as layoutRetainedTableInput } from './table.js';
-import { tableOnPageGrid } from './table-page-grid.js';
-import { pageGridStartPitchPt } from '../layout-context.js';
-import { pageGridGapPt } from './line-compatibility.js';
 import {
   acceptTableAnchorReferenceRefinement,
-  leadingHeaderCountOf,
   startTableFragmentCursor,
   takeTableFragment,
   keptRowsStart,
@@ -164,28 +160,6 @@ export function bodyTableAcquisitionState(
     && !state.acquisitionInputs.tableFormatInput(table).positioning
     && !effectiveTablePositioning(table);
   return upright ? { ...state, uprightPhysicalTable: true } : state;
-}
-
-/** LIBREOFFICE_PAGE_GRID_START: how far an in-flow table goes down to start on
- * the page's grid, and its rows on that grid from there. */
-function onPageGrid(
-  context: BodyTableMeasurementContext,
-  request: Pick<BodyTableRequest, 'location'>,
-  table: RetainedTableAcquisition,
-  cursor: ReturnType<typeof startTableFragmentCursor>,
-): Readonly<{ gapPt: number; table: RetainedTableAcquisition }> {
-  const { state, services } = context;
-  const { cursorPt, pageContentStartPt, pageExtentPt } = request.location;
-  const pitchPt = pageGridStartPitchPt(state.sectionLayout, state.layoutSettings.compat);
-  if (pitchPt === undefined || pageContentStartPt === undefined) return { gapPt: 0, table };
-  const topPt = cursorPt.yPt - pageContentStartPt;
-  const gapPt = pageGridGapPt(topPt, pitchPt);
-  const startPt = topPt + gapPt;
-  return {
-    gapPt,
-    table: tableOnPageGrid(table, cursor, leadingHeaderCountOf(table.input),
-      { pitchPt, startPt, roomPt: Math.max(0, (pageExtentPt ?? Infinity) - startPt) }, services),
-  };
 }
 
 /** The destination page and margin rectangles of the body page. */
@@ -357,16 +331,7 @@ export function measureBodyTableEntry(
       }),
     });
   }
-  const onGrid = onPageGrid(context, request, retained, cursor);
-  if (onGrid.gapPt > 0) {
-    return Object.freeze({
-      layout: retained.layout,
-      blockExtentPt: 0,
-      nextCursor: request.cursor ?? null,
-      retryAtBlockStartPt: request.location.cursorPt.yPt + onGrid.gapPt,
-    });
-  }
-  const taken = takeInFlowTableFragment(context, request, operations, onGrid.table, cursor, true);
+  const taken = takeInFlowTableFragment(context, request, operations, retained, cursor, true);
   if (taken.kind === 'retry') {
     return Object.freeze({
       layout: retained.layout,
@@ -2283,26 +2248,24 @@ export function keptTableLead(
   context: BodyTableMeasurementContext,
   request: BodyTableRequest,
   operations: BodyTableMeasurementOperations,
-  acquired: RetainedTableAcquisition,
+  retained: RetainedTableAcquisition,
 ): Pick<FollowingBodyBlockMeasurement, 'leadContentExtentPt' | 'startsFreshRegion' | 'startsFreshPage' | 'keptWithNextBlock' | 'keptAboveRows'> | null {
   const { state } = context;
   const table = request.input.kind === 'adjacent-table-group' ? null
     : operations.sourceElement(context.dependencies.source, request.input.source);
-  if (state.verticalPhys || acquired.input.rows.length === 0 || tableOwnerSegments(acquired.input)
+  if (state.verticalPhys || retained.input.rows.length === 0 || tableOwnerSegments(retained.input)
     || (table?.type === 'table' && state.acquisitionInputs.tableFormatInput(table).positioning)
-    || footnoteIdsInRetainedSlice({ ...acquired.layout, rows: acquired.layout.rows.slice(0, 1) }).length > 0) return null;
-  const { gapPt, table: retained } = onPageGrid(context, request, acquired, startTableFragmentCursor());
-  const availableBlockExtentPt = Math.max(0, request.availableBlockExtentPt - gapPt);
+    || footnoteIdsInRetainedSlice({ ...retained.layout, rows: retained.layout.rows.slice(0, 1) }).length > 0) return null;
   // A table that fits the page whole, with nothing to clear, is not cut.
   const whole = context.sessionState.floatRegistry.entries.length === 0
-    && retained.layout.advancePt <= availableBlockExtentPt;
+    && retained.layout.advancePt <= request.availableBlockExtentPt;
   const taken = whole ? null
-    : takeInFlowTableFragment(context, { ...request, availableBlockExtentPt }, operations, retained, startTableFragmentCursor());
+    : takeInFlowTableFragment(context, request, operations, retained, startTableFragmentCursor());
   if (taken?.kind === 'retry') return null;
   return {
     keptAboveRows: true,
     ...(taken === null || taken.kind === 'fragment'
-      ? { leadContentExtentPt: gapPt + ((taken?.fragment ?? retained.layout).rows[0]?.advancePt ?? 0) }
+      ? { leadContentExtentPt: (taken?.fragment ?? retained.layout).rows[0]?.advancePt ?? 0 }
       : { leadContentExtentPt: 0, startsFreshRegion: true, ...(taken.freshPage ? { startsFreshPage: true as const } : {}) }),
     // Decided for a page of its own, not for the room left here: rows that
     // reach the next page do not end the rows and paragraphs kept together.

@@ -3,7 +3,7 @@ import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
   attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
 import { bodyLayoutPageLimit } from './resource-budgets.js';
-import { isInlineDrawingRun, pageGridGapPt, wordNoteNumberFormat } from './line-compatibility.js';
+import { isInlineDrawingRun, wordNoteNumberFormat } from './line-compatibility.js';
 import { registerFootnoteTable, registerFootnoteTableDestination } from './footnote-table-fragmentation.js';
 import { storyHasPaginationFields } from './pagination-fields.js';
 import { deepFreezePlainData, deepFreezePlainDataWithFrozenAliases } from './plain-data.js';
@@ -465,9 +465,7 @@ function buildMeasureState(
           },
           inheritedAuthority,
         ).layout;
-        const { startPitchPt } = context.lineGrid;
-        if (paragraph.spaceBefore === 0 && borderBeforePt === 0 && borderAfterPt === 0
-          && startPitchPt === undefined) return layout;
+        if (paragraph.spaceBefore === 0 && borderBeforePt === 0 && borderAfterPt === 0) return layout;
         return Object.freeze({
           ...layout,
           flowBounds: Object.freeze({
@@ -480,7 +478,6 @@ function buildMeasureState(
             beforePt: (layout.spacing?.beforePt ?? 0) + paragraph.spaceBefore,
             ...(borderBeforePt > 0 ? { borderBeforePt } : {}),
             ...(borderAfterPt > 0 ? { borderAfterPt } : {}),
-            ...(startPitchPt === undefined ? {} : { startPitchPt }),
           }),
         });
       },
@@ -698,21 +695,13 @@ function acquireBodyParagraphAtLocation(
   const environment = minimumBand === undefined ? measurementEnvironment : {
     ...measurementEnvironment, nativeUnitMinimumBandPt: minimumBand,
   };
-  let topBorder = paragraphContextWithTopBorder(
+  const topBorder = paragraphContextWithTopBorder(
     context,
     paragraph,
     edges.top,
     suppressSpaceBefore,
     continuation.boundary !== null,
   );
-  const { startPitchPt } = context.lineGrid;
-  if (startPitchPt !== undefined && continuation.boundary === null && location.pageContentStartPt !== undefined) {
-    const beforePt = topBorder.suppressSpaceBefore ? 0 : topBorder.context.spaceBeforePt;
-    const gapPt = pageGridGapPt(state.y + beforePt - location.pageContentStartPt, startPitchPt);
-    if (gapPt > 0) {
-      topBorder = { context: { ...topBorder.context, spaceBeforePt: beforePt + gapPt }, suppressSpaceBefore: false };
-    }
-  }
   return acquireParagraphResult(
     paragraph,
     {

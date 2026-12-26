@@ -170,7 +170,6 @@ export function lineBoxHeight(
   }
   if (ls.rule === 'auto') {
     if (hasGrid) {
-      if (grid!.countsLineBoxes) return gridSingleCell() * Math.max(1, ls.value);
       if (inheritedOnly) {
         const allocated = gridSingleCell();
         return eastAsian

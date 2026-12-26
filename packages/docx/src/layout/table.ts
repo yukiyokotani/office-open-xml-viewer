@@ -102,13 +102,12 @@ function resolveCellFlow(
       const gapPt = previousParagraph
         ? paragraphGapPt(previousParagraph, layout, previousAfterPt, beforePt, paragraphGapFoldOf(layout))
         : beforePt;
-      const gridGapPt = layout.continuation?.continuesFromPrevious ? 0 : block.gridGapPt ?? 0;
       const advancePt = block.ownsNoCellFlow ? 0 : Math.max(0, layout.advancePt - beforePt - afterPt);
-      const offsetPt = cursorPt + (block.ownsNoCellFlow ? 0 : gapPt + gridGapPt);
+      const offsetPt = cursorPt + (block.ownsNoCellFlow ? 0 : gapPt);
       placements.push({ layout, offsetPt, advancePt });
       if (!block.ownsNoCellFlow) {
         cursorPt = offsetPt + advancePt;
-        firstInkTopPt ??= offsetPt - gridGapPt;
+        firstInkTopPt ??= offsetPt;
         lastInkBottomPt = Math.max(lastInkBottomPt, cursorPt);
         previousParagraph = layout;
         previousAfterPt = afterPt;
@@ -156,9 +155,8 @@ function resolveCellFlow(
 
     if (previousParagraph) cursorPt += previousAfterPt;
     const advancePt = layout.advancePt;
-    firstInkTopPt ??= cursorPt;
-    cursorPt += block.gridGapPt ?? 0;
     placements.push({ layout, offsetPt: cursorPt, advancePt });
+    firstInkTopPt ??= cursorPt;
     cursorPt += advancePt;
     lastInkBottomPt = cursorPt;
     previousParagraph = null;
@@ -290,37 +288,6 @@ function verticalCellTransform(
   return mode === 'vert270'
     ? { a: 0, b: -1, c: 1, d: 0, e: content.xPt, f: content.yPt + content.heightPt }
     : { a: 0, b: 1, c: -1, d: 0, e: content.xPt + content.widthPt, f: content.yPt };
-}
-
-/** `rows` in place of the rows of `table`, one below the other. `place` gives
- * each row for the offset at which the margins of its cells start; the
- * offset of the next one follows from the row it gives, or from `left`, what
- * the page has left of it. */
-export function placeTableRows(
-  table: TableLayoutInput,
-  rows: readonly TableRowLayoutInput[],
-  place: (row: TableRowLayoutInput, offsetPt: number) => Readonly<{ row: TableRowLayoutInput; left?: TableRowLayoutInput }>,
-): Readonly<{ rows: readonly TableRowLayoutInput[]; heights: readonly number[]; contentHeights: readonly number[] }> {
-  const input = { ...table, rows };
-  const boundaries = resolvedBoundaries(input);
-  const insets = rowRuleInsetsPt(input, boundaries);
-  const footprints = rowBoundaryFootprintsPt(input, boundaries, insets);
-  const { store, heights, contentHeights } = rowTracks();
-  const placed = [...rows];
-  let open: readonly OpenMergeTrack[] = [];
-  let rulesPt = 0;
-  rows.forEach((row, index) => {
-    const topRulePt = insets.top[index] ?? 0;
-    const { row: onPage, left } = place(
-      row, store.sum(0, index - 1) + rulesPt + rowSpacingInsets(rows, index).topPt + topRulePt,
-    );
-    placed[index] = left ?? onPage;
-    open = resolveRowTrack(store, placed, index, open, cellFlow, table.segmentOpeningLogicalRowIndex,
-      trackTopRulePt(row, topRulePt));
-    placed[index] = onPage;
-    rulesPt += footprints[index] ?? 0;
-  });
-  return { rows: placed, heights: heights.map((height, index) => height + (footprints[index] ?? 0)), contentHeights };
 }
 
 export function mergeEndRow(
@@ -525,8 +492,13 @@ function resolveRowTrack(
 const trackTopRulePt = (row: TableRowLayoutInput, topRulePt: number | undefined): number =>
   row.heightRule === 'exact' ? 0 : topRulePt ?? 0;
 
-/** Tracks of rows resolved one after another. */
-function rowTracks(): Readonly<{ store: RowTrackStore; heights: number[]; contentHeights: number[] }> {
+function resolveRowHeights(
+  input: TableLayoutInput,
+  flows: ReadonlyMap<string, CellFlowGeometry>,
+  boundaryFootprintsPt: readonly number[],
+  topRulesPt: readonly number[],
+): Readonly<{ heights: readonly number[]; contentHeights: readonly number[] }> {
+  const rows = input.rows;
   const heights: number[] = [];
   const contentHeights: number[] = [];
   const lastNonExact: number[] = [];
@@ -548,17 +520,6 @@ function rowTracks(): Readonly<{ store: RowTrackStore; heights: number[]; conten
       contentHeights[rowIndex] = Math.max(contentHeights[rowIndex] ?? 0, requiredPt);
     },
   };
-  return { store, heights, contentHeights };
-}
-
-function resolveRowHeights(
-  input: TableLayoutInput,
-  flows: ReadonlyMap<string, CellFlowGeometry>,
-  boundaryFootprintsPt: readonly number[],
-  topRulesPt: readonly number[],
-): Readonly<{ heights: readonly number[]; contentHeights: readonly number[] }> {
-  const rows = input.rows;
-  const { store, heights, contentHeights } = rowTracks();
   const flowOf = (cell: TableCellLayoutInput) => flows.get(cell.id) ?? resolveCellFlow([]);
   let open: readonly OpenMergeTrack[] = [];
   for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {

@@ -1785,7 +1785,7 @@ function remainingRowAtCursor(
                   'Floating table anchor cannot follow an incomplete nested-table candidate',
                 );
               }
-              if (remaining.fragment) return { ...block, layout: remaining.fragment, gridGapPt: 0 };
+              if (remaining.fragment) return { ...block, layout: remaining.fragment };
             }
           }
           if (blockOffset !== 0
@@ -2378,10 +2378,9 @@ function selectCell(
 
     const nested = source.nestedById[child.id];
     if (nested) {
-      const gridGapPt = nestedCursor ? 0 : sourceBlock.gridGapPt ?? 0;
       const remainingPt = Math.max(
         0,
-        availableContentHeightPt - measureTableCellBlockFlowHeightPt(blocks, containmentLimitPt) - gridGapPt,
+        availableContentHeightPt - measureTableCellBlockFlowHeightPt(blocks, containmentLimitPt),
       );
       const taken = nestedTakes.get(sourceBlock);
       const nestedResult = taken && taken.cursor === nestedCursor
@@ -2404,11 +2403,7 @@ function selectCell(
       if (nestedResult.wholePastBand === true) wholePastBand = true;
       if (nestedResult.exactRowPastBand === true) exactRowPastBand = true;
       if (nestedResult.cellUnitPastBand === true) cellUnitPastBand = true;
-      blocks.push({
-        layout: nestedResult.fragment,
-        sourceBlockIndex: sourceBlock.sourceBlockIndex,
-        ...(gridGapPt > 0 ? { gridGapPt } : {}),
-      });
+      blocks.push({ layout: nestedResult.fragment, sourceBlockIndex: sourceBlock.sourceBlockIndex });
       flowBlockCount += 1;
       range.push({
         kind: 'nested-table',
@@ -4042,7 +4037,7 @@ function retainedRemainderFitsWithin(source: RetainedTableAcquisition, rowIndex:
 // The leading header run of a retained table input, walked once per input
 // rather than once per fragment.
 const leadingHeaderCounts = new WeakMap<TableLayoutInput, number>();
-export function leadingHeaderCountOf(input: TableLayoutInput): number {
+function leadingHeaderCountOf(input: TableLayoutInput): number {
   let count = leadingHeaderCounts.get(input);
   if (count === undefined) leadingHeaderCounts.set(input, count = leadingHeaderCount(input));
   return count;

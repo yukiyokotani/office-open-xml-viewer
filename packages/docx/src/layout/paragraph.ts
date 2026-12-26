@@ -3784,12 +3784,9 @@ function plannedBaselinePt(
     && (!context.hasRuby || measuredRubyLine(raw))
     && !context.lineGrid.active;
   const compressedAuto = autoMultiple && (context.lineSpacing?.value ?? 1) < 1;
-  // LIBREOFFICE_PAGE_GRID_START: the extra space of a multiple lies below the cells.
-  const cellsPt = context.lineGrid.countsLineBoxes && context.lineSpacing?.rule === 'auto'
-    ? measuredLine.advancePt / Math.max(1, context.lineSpacing.value) : measuredLine.advancePt;
   const centerBoxPt = autoMultiple && !compressedAuto
     ? Math.max(visibleNaturalPt, raw.visibleIntendedSingle ?? raw.intendedSingle)
-    : cellsPt;
+    : measuredLine.advancePt;
   return measuredLine.topYPt + (centerBoxPt - visibleNaturalPt) / 2 + visibleAscentPt;
 }
 

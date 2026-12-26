@@ -456,30 +456,8 @@ export const LIBREOFFICE_GRID_LINE_CELLS = defineCompatibilityRule({
     version: '26.8.2.2',
     platform: 'macOS (headless PDF export)',
   },
-  description: 'LibreOffice takes the line as it would be without the grid (LIBREOFFICE_FONT_LINE_BOX: the largest ascent and the largest descent of all its parts, whatever their script, raised and lowered text and pictures included, the anchor of a floating object not, the line gap below the text unless AddExternalLeading is off, never the 27% of MsWordCompGridMetrics), counts the whole grid lines that hold it and centres it there. So 20 pt Times New Roman (23.0 pt) beside 20 pt MS Mincho (20.0 pt) takes two lines of a 20 pt grid, as it does alone. Exception: a paragraph without content that is aligned to the start of the line and has no minimum or fixed line height takes one grid line whatever its font size; with any other alignment its mark counts as text. Evidence: 440 paragraphs in Times New Roman, Arial, MS Mincho, Hiragino Mincho, Hiragino Sans and Meiryo at 10 to 28 pt (Latin, Asian and mixed lines, mixed sizes, superscripts, subscripts, raised text, inline pictures) on a 20 pt grid of the modes line and both, with MsWordCompGridMetrics and AddExternalLeading on and off, and 210 paragraphs without content in 22 forms, and 72 lines with a character or paragraph anchor before the text. Only the body has the grid, its tables included; headers, footers, notes and text boxes have none. Not covered: vertical text, which keeps its own cell count, and a reduced superscript or subscript, which counts with the box of its full size there.',
+  description: 'LibreOffice takes the line as it would be without the grid (LIBREOFFICE_FONT_LINE_BOX: the largest ascent and the largest descent of all its parts, whatever their script, raised and lowered text and pictures included, the anchor of a floating object not, the line gap below the text unless AddExternalLeading is off, never the 27% of MsWordCompGridMetrics), counts the whole grid lines that hold it and centres it there. So 20 pt Times New Roman (23.0 pt) beside 20 pt MS Mincho (20.0 pt) takes two lines of a 20 pt grid, as it does alone. Exception: a paragraph without content that is aligned to the start of the line and has no minimum or fixed line height takes one grid line whatever its font size; with any other alignment, or with a bookmark in it, its mark counts as text. Evidence: 440 paragraphs in Times New Roman, Arial, MS Mincho, Hiragino Mincho, Hiragino Sans and Meiryo at 10 to 28 pt (Latin, Asian and mixed lines, mixed sizes, superscripts, subscripts, raised text, inline pictures) on a 20 pt grid of the modes line and both, with MsWordCompGridMetrics and AddExternalLeading on and off, and 210 paragraphs without content in 22 forms, and 72 lines with a character or paragraph anchor before the text. Only the body has the grid, its tables included; headers, footers, notes and text boxes have none. Not covered: vertical text, which keeps its own cell count; a reduced superscript or subscript, which counts with the box of its full size there; a proportional line height above 100%, which adds that share of the font\'s own line below the cells; and the square page mode (style:default-page-layout without style:layout-grid-standard-mode="true"), where paragraphs and tables also start on a line of the page\'s grid. Documents imported from Word are in standard mode.',
 });
-
-/** Starts of paragraphs and tables on a page with a line grid, for a model
- * source with `__plainFontLineBoxes`; DOCX never uses it. */
-export const LIBREOFFICE_PAGE_GRID_START = defineCompatibilityRule({
-  id: 'libreoffice-page-grid-start',
-  evidence: {
-    kind: 'office-observation',
-    syntheticFixtureId: 'odt-page-grid-start',
-    application: 'LibreOffice',
-    version: '26.8.2.2',
-    platform: 'macOS (headless PDF export)',
-  },
-  description: 'LibreOffice moves the text of every paragraph and the top of every table in the body of a page with a line grid down to the next line of that grid, counted from the top of the page body, also in columns and sections. The space between two blocks, and the border and padding above a paragraph, come first; the lines inside a paragraph follow one another. In a table cell the text starts on the page\'s grid too, whatever the padding and also where its lines are off the grid, as does a nested table; what this adds counts as content where the cell is centred. A paragraph off the grid and the rest of a paragraph on a new page do not move. A proportional line height above 100% multiplies the cells and puts the extra below them. Rule: down to a whole number of pitches, less half a twip, as LibreOffice rounds lengths to twips. Measured in 195 pages with the settings of an imported document and without. Not covered: added leading between lines, the rows of a nested table on its later pages, and PropLineSpacingShrinksFirstLine off, which puts the extra above.',
-});
-
-/** LIBREOFFICE_PAGE_GRID_START: the way from `offsetPt` below the top of the
- * page body down to the grid line there or below. */
-export function pageGridGapPt(offsetPt: number, pitchPt: number): number {
-  void LIBREOFFICE_PAGE_GRID_START;
-  const gapPt = Math.ceil((offsetPt - 0.025) / pitchPt) * pitchPt - offsetPt;
-  return gapPt > 0.025 ? gapPt : 0;
-}
 
 /** LIBREOFFICE_GRID_LINE_CELLS: whether a paragraph without content takes one
  * grid line whatever the size of its mark. */

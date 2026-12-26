@@ -942,8 +942,6 @@ export interface ParagraphSpacingLayout {
    * its neighbours (paragraph-spacing.ts authoredParagraphSpacing). */
   readonly borderBeforePt?: number;
   readonly borderAfterPt?: number;
-  /** LineGridPolicy.startPitchPt of a cell paragraph. */
-  readonly startPitchPt?: number;
 }
 
 export interface ParagraphLayout extends LayoutNodeBase {
@@ -1692,9 +1690,6 @@ export interface TableCellBlockInput {
   /** The paragraph owns no cell flow: no row-height ink, no spacing and no
    * paragraph neighbourhood (table-cell-blocks.ts cellParagraphOwnsNoFlow). */
   readonly ownsNoCellFlow?: boolean;
-  /** The way down to the page's grid above the block's first line or row,
-   * below its space before (table-page-grid.ts). It counts as content. */
-  readonly gridGapPt?: number;
 }
 
 export type TablePreferredWidthConstraint = Readonly<{

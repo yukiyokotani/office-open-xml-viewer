@@ -191,9 +191,6 @@ export interface LineGridPolicy {
   /** The cells hold the line's whole box, whatever its script
    * (LIBREOFFICE_GRID_LINE_CELLS). */
   readonly countsLineBoxes?: true;
-  /** The pitch of the page grid the paragraph's text starts on, whether or
-   * not its lines snap to it (LIBREOFFICE_PAGE_GRID_START). */
-  readonly startPitchPt?: number;
 }
 
 export interface CharacterGridPolicy {
@@ -502,17 +499,6 @@ export function resolveParagraphLayoutContext(
   };
 }
 
-/** LIBREOFFICE_PAGE_GRID_START: the pitch of the page grid that paragraphs and
- * tables of the body start on, where the section has one. */
-export function pageGridStartPitchPt(
-  section: Pick<SectionLayoutContext, 'grid' | 'textDirection'>,
-  compat: Pick<DocxCompatProfile, 'gridCountsLineBoxes'>,
-): number | undefined {
-  const pitchPt = section.grid.linePitchPt;
-  return compat.gridCountsLineBoxes && section.textDirection === 'lrTb'
-    && isSectionLineGrid(section.grid.kind) && pitchPt != null && pitchPt > 0 ? pitchPt : undefined;
-}
-
 function resolveParagraphLayoutContextFor(
   settings: DocumentLayoutSettings,
   section: SectionLayoutContext,
@@ -531,11 +517,9 @@ function resolveParagraphLayoutContextFor(
   // keeps its own line height and its characters' own advances.
   const headerFooterContent = story.story === 'header' || story.story === 'footer'
     || story.headerFooterHosted === true;
-  // LIBREOFFICE_GRID_LINE_CELLS, LIBREOFFICE_PAGE_GRID_START: the grid of the page's body alone.
+  // LIBREOFFICE_GRID_LINE_CELLS: the grid of the page's body alone.
   const wholeLineGrid = settings.compat.gridCountsLineBoxes;
   const lineGridActive = paragraphLineGrid && !headerFooterContent && (!wholeLineGrid || story.mainBodyFlow === true);
-  const startPitchPt = story.mainBodyFlow === true && paragraph.snapToGrid !== false
-    ? pageGridStartPitchPt(section, settings.compat) : undefined;
   const characterGridActive = isSectionCharacterGrid(section.grid.kind) && !headerFooterContent;
   const baseRtl = paragraph.bidi === true;
   const paragraphOffAdmitted = paragraphOffJapaneseAdmitted(settings, section, story, paragraph);
@@ -586,7 +570,6 @@ function resolveParagraphLayoutContextFor(
       pitchPt: lineGridActive ? section.grid.linePitchPt : null,
       ...(lineGridActive && wholeLineGrid && section.textDirection === 'lrTb'
         ? { countsLineBoxes: true as const } : {}),
-      ...(startPitchPt === undefined ? {} : { startPitchPt }),
     },
     ...(isSectionLineGrid(section.grid.kind) ? { sectionDocumentGrid: true as const } : {}),
     characterGrid: {
