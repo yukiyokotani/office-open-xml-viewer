@@ -9524,8 +9524,21 @@ export function* paginateBodySteps(
     });
     seed = null;
     const converged = (yield* convergence).result;
-    const layout = composeBodyPaginationResult(converged, input, owners, options, true,
-      styleReferences?.next(converged.layout));
+    // Texts that did not settle (settlingTexts) can name a paragraph of another
+    // page. A page shows its own texts where they need no more room than those
+    // that its body was laid out for.
+    let storyTexts = styleReferences?.next(converged.layout);
+    const ownTexts = styleReferences?.of(converged.layout);
+    if (storyTexts && JSON.stringify(ownTexts) !== JSON.stringify(storyTexts)) {
+      const [own, reserved] = [ownTexts, storyTexts].map((texts) =>
+        headerFooterReserves(converged, compat.headerFooterDisplayedExtent, notePages, texts));
+      storyTexts = storyTexts.map((text, index) => {
+        const [needed, room] = [own![index], reserved![index]];
+        return needed && room && needed.top <= room.top && needed.bottom <= room.bottom
+          && JSON.stringify(needed.tableExclusions) === JSON.stringify(room.tableExclusions) ? ownTexts![index]! : text;
+      });
+    }
+    const layout = composeBodyPaginationResult(converged, input, owners, options, true, storyTexts);
     return finalView ? finalViewLayout(layout, finalView) : layout;
   };
   // Moving placed lines for a float feeds the placement of the floats that

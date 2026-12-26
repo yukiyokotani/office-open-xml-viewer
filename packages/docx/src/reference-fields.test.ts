@@ -323,4 +323,18 @@ describe('STYLEREF in a header', () => {
     }
     expect(seen).toEqual(new Set(['l', 'll', 'A', 'Al']));
   });
+
+  it('names a paragraph of the page itself where the texts exchange but its own needs no more room', async () => {
+    const large = field('STYLEREF 1 \\l', '<w:r><w:rPr><w:sz w:val="72"/></w:rPr><w:t>stored</w:t></w:r>');
+    const lines = (count: number) => `<w:p>${run('x')}</w:p>`.repeat(count);
+    const body = `${lines(18)}${head('A')}${lines(38)}${head('B '.repeat(61))}${lines(59)}${head('C')}${lines(2)}`;
+    const shown = await headers(large, body, (text) => text);
+    expect(shown.length).toBeGreaterThan(2);
+    let last = '';
+    for (const text of shown) {
+      const [, header, page] = text.split('§');
+      last = page!.match(/[ABC]/g)?.at(-1) ?? last;
+      expect(header![0]).toBe(last);
+    }
+  });
 });
