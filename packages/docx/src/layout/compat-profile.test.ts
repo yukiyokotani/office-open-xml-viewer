@@ -94,7 +94,9 @@ function previousGates(s: DocxCompatSettingsInput) {
     ww11IndentRules: s.ww11IndentRules === true,
     doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true,
     noTabHangInd: s.noTabHangInd === true,
+    sectionMarkDrawingsJoinNext: mode === undefined || mode < 15,
     loneSectionMarkCollapses: mode === undefined || [12, 14, 15].includes(mode),
+    sectionMarkBelowTableKeepsLine: mode === 15,
     // The OpenDocument reader's models only, never a Word document's.
     sectionEndKeepsEmptyParagraph: false,
   };

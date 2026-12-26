@@ -53,7 +53,7 @@ export function gapParagraph(physicalLines = 3, justify = false, pictureInSecond
   const measured: MeasuredParagraph = {
     lines: raw.map(layout => ({ layout, topYPt: layout.topY ?? 0, advancePt: 10 })),
     markOnly: false, requestedSpaceBeforePt: 0, requestedSpaceAfterPt: 0,
-    uniformRubyAdvancePt: 0, contentStartYPt: 0, contentEndYPt: physicalLines * 10,
+    contentStartYPt: 0, contentEndYPt: physicalLines * 10,
     lastLineBelowBaselinePt: 2, placement,
   };
   const paragraph = paragraphLayoutFromMeasurement({

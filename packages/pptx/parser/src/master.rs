@@ -45,6 +45,16 @@ use std::collections::HashMap;
 
 type MasterTextBodyPropertyMaps = HashMap<String, InheritedBodyPr>;
 
+/// First-level text defaults of one layout slot.
+#[derive(Clone, Default, serde::Serialize)]
+pub(crate) struct SlotDefaults {
+    pub(crate) bold: Option<bool>,
+    pub(crate) italic: Option<bool>,
+    pub(crate) caps: Option<String>,
+    pub(crate) reflection: Option<Reflection>,
+    pub(crate) ea_ln_brk: Option<bool>,
+}
+
 /// Keyed first by idx (integer), then by type string.
 // `Clone` lets `parse_layout` cache one resolved `LayoutPlaceholders` per layout
 // and hand each slide a copy to layer its per-slide master txStyles fallbacks
@@ -126,6 +136,9 @@ pub(crate) struct LayoutPlaceholders {
     /// Default run reflection per placeholder type, inherited from layout or
     /// master `lvl1pPr/defRPr/effectLst`.
     pub(crate) by_type_reflection: HashMap<String, Reflection>,
+    /// The first-level defaults above and eaLnBrk per bound layout slot (idx):
+    /// what the slot itself sets, else the master value for its type.
+    pub(crate) by_idx_defaults: HashMap<u32, SlotDefaults>,
     /// Vertical anchor ("t"/"ctr"/"b") per placeholder idx/type, from
     /// layout/master bodyPr. The idx tier prevents one of several same-type
     /// layout slots from leaking its alignment into its siblings.
@@ -624,9 +637,10 @@ impl LayoutPlaceholders {
     /// Look up inherited bold for this placeholder type.
     pub(crate) fn lookup_bold(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<bool> {
         if let Some(i) = ph_idx {
-            if !self.by_idx_placeholder_type.contains_key(&i) {
-                return MasterStyleTier::get(&self.styles.bold, ph_type).cloned();
-            }
+            return match self.by_idx_defaults.get(&i) {
+                Some(slot) => slot.bold,
+                None => MasterStyleTier::get(&self.styles.bold, ph_type).cloned(),
+            };
         }
         self.by_type_bold.get(ph_type).copied().or_else(|| {
             if ph_type == "body" {
@@ -640,9 +654,10 @@ impl LayoutPlaceholders {
     /// Look up inherited italic for this placeholder type.
     pub(crate) fn lookup_italic(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<bool> {
         if let Some(i) = ph_idx {
-            if !self.by_idx_placeholder_type.contains_key(&i) {
-                return MasterStyleTier::get(&self.styles.italic, ph_type).cloned();
-            }
+            return match self.by_idx_defaults.get(&i) {
+                Some(slot) => slot.italic,
+                None => MasterStyleTier::get(&self.styles.italic, ph_type).cloned(),
+            };
         }
         self.by_type_italic.get(ph_type).copied().or_else(|| {
             if ph_type == "body" {
@@ -656,9 +671,10 @@ impl LayoutPlaceholders {
     /// Look up inherited caps ("all"/"small") for this placeholder type.
     pub(crate) fn lookup_caps(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<String> {
         if let Some(i) = ph_idx {
-            if !self.by_idx_placeholder_type.contains_key(&i) {
-                return MasterStyleTier::get(&self.styles.caps, ph_type).cloned();
-            }
+            return match self.by_idx_defaults.get(&i) {
+                Some(slot) => slot.caps.clone(),
+                None => MasterStyleTier::get(&self.styles.caps, ph_type).cloned(),
+            };
         }
         self.by_type_caps.get(ph_type).cloned().or_else(|| {
             if ph_type == "body" {
@@ -675,9 +691,10 @@ impl LayoutPlaceholders {
         ph_idx: Option<u32>,
     ) -> Option<Reflection> {
         if let Some(i) = ph_idx {
-            if !self.by_idx_placeholder_type.contains_key(&i) {
-                return MasterStyleTier::get(&self.styles.reflection, ph_type).cloned();
-            }
+            return match self.by_idx_defaults.get(&i) {
+                Some(slot) => slot.reflection.clone(),
+                None => MasterStyleTier::get(&self.styles.reflection, ph_type).cloned(),
+            };
         }
         self.by_type_reflection.get(ph_type).cloned().or_else(|| {
             if ph_type == "body" {
@@ -688,12 +705,10 @@ impl LayoutPlaceholders {
         })
     }
 
-    /// Look up inherited vertical anchor for this placeholder. An anchor on the
-    /// exact idx-matched layout slot wins. PowerPoint otherwise retains the
-    /// layout's type-level placeholder fallback before consulting the master;
-    /// this preserves layouts whose first same-type slot carries the shared
-    /// anchor while still preventing it from overriding an explicitly authored
-    /// anchor on a later idx.
+    /// Look up inherited vertical anchor for this placeholder. One bound to a
+    /// layout slot by idx reads that slot, then the master, and never a sibling
+    /// slot of the same type: PowerPoint's PDF of a layout with a centred first
+    /// body slot starts the text of the others at the top.
     pub(crate) fn lookup_anchor(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<String> {
         let master = || {
             self.by_type_master_anchor
@@ -708,11 +723,13 @@ impl LayoutPlaceholders {
                 })
         };
         if let Some(i) = ph_idx {
+            if self.by_idx_placeholder_type.contains_key(&i) {
+                return self.by_idx_anchor.get(&i).cloned().or_else(master);
+            }
             return self
-                .by_idx_anchor
-                .get(&i)
+                .by_type_anchor
+                .get(ph_type)
                 .cloned()
-                .or_else(|| self.by_type_anchor.get(ph_type).cloned())
                 .or_else(|| {
                     if ph_type == "body" || ph_type == "obj" {
                         self.by_type_anchor.get("").cloned()
@@ -766,25 +783,17 @@ impl LayoutPlaceholders {
     ///
     /// A placeholder identified by `idx` resolves through its own slot
     /// (`by_idx_alignment`), which `parse_layout_placeholders` pre-seeds with the
-    /// master per-type default. Unlike `lookup_fill`, falling through to the
-    /// type map on an idx miss is intentional and safe (the seed already encodes
-    /// the master tier) — but the `""` (typeless) fallback is gated to
-    /// `ph_idx.is_none()` so an idx/typed placeholder never borrows an unrelated
-    /// typeless sibling's alignment (ECMA-376 §19.3.1.36 idx matching).
+    /// master per-type default, and never through a sibling slot of the same type
+    /// (ECMA-376 §19.3.1.36 idx matching).
     pub(crate) fn lookup_alignment(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<String> {
         if let Some(i) = ph_idx {
-            if !self.by_idx_placeholder_type.contains_key(&i) {
-                return MasterStyleTier::get(&self.styles.alignment, ph_type).cloned();
-            }
+            return if self.by_idx_placeholder_type.contains_key(&i) {
+                self.by_idx_alignment.get(&i).cloned()
+            } else {
+                MasterStyleTier::get(&self.styles.alignment, ph_type).cloned()
+            };
         }
-        if let Some(i) = ph_idx {
-            if let Some(a) = self.by_idx_alignment.get(&i) {
-                return Some(a.clone());
-            }
-        }
-        // The `""` fallback represents a typeless (idx-less, body-category)
-        // placeholder; only a placeholder that is itself typeless may use it.
-        let allow_empty = ph_idx.is_none() && ph_type == "body";
+        let allow_empty = ph_type == "body";
         self.by_type_alignment
             .get(ph_type)
             .cloned()
@@ -811,9 +820,10 @@ impl LayoutPlaceholders {
     // applies the spec default of true).
     pub(crate) fn lookup_ea_ln_brk(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<bool> {
         if let Some(i) = ph_idx {
-            if !self.by_idx_placeholder_type.contains_key(&i) {
-                return MasterStyleTier::get(&self.styles.ea_ln_brk, ph_type).cloned();
-            }
+            return match self.by_idx_defaults.get(&i) {
+                Some(slot) => slot.ea_ln_brk,
+                None => MasterStyleTier::get(&self.styles.ea_ln_brk, ph_type).cloned(),
+            };
         }
         self.by_type_ea_ln_brk
             .get(ph_type)
@@ -2439,6 +2449,20 @@ pub(crate) fn parse_layout_placeholders(
                 if new_slot && !has_text_body {
                     lph.by_idx_without_text_body.insert(idx);
                 }
+                if new_slot {
+                    lph.by_idx_defaults.insert(
+                        idx,
+                        SlotDefaults {
+                            bold: layout_bold,
+                            italic: layout_italic,
+                            caps: layout_caps.clone(),
+                            reflection: layout_reflection.clone(),
+                            ea_ln_brk: layout_ea_ln_brk.or_else(|| {
+                                MasterStyleTier::get(master_ea_ln_brk, &ph_type).copied()
+                            }),
+                        },
+                    );
+                }
                 if let Some(ref t) = t_opt {
                     lph.by_idx.entry(idx).or_insert_with(|| t.clone());
                 }
@@ -2534,7 +2558,7 @@ pub(crate) fn parse_layout_placeholders(
                 // (incl. master txStyles, now folded into master_alignments).
                 let idx_algn = layout_alignment
                     .clone()
-                    .or_else(|| master_alignments.get(&ph_type).cloned());
+                    .or_else(|| MasterStyleTier::get(master_alignments, &ph_type).cloned());
                 if let Some(a) = idx_algn {
                     lph.by_idx_alignment.entry(idx).or_insert(a);
                 }
@@ -5001,7 +5025,7 @@ mod placeholder_geometry_tests {
     }
 
     #[test]
-    fn idx_placeholder_without_anchor_retains_layout_type_fallback() {
+    fn idx_placeholder_does_not_borrow_defaults_of_a_same_type_slot() {
         let placeholders = parse_layout_geometry(
             r#"
               <p:sp>
@@ -5009,7 +5033,8 @@ mod placeholder_geometry_tests {
                   <p:nvPr><p:ph type="body" idx="1"/></p:nvPr>
                 </p:nvSpPr>
                 <p:spPr/>
-                <p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p/></p:txBody>
+                <p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle>
+                  <a:lvl1pPr algn="r" eaLnBrk="0"><a:defRPr b="1" i="1" cap="all"/></a:lvl1pPr></a:lstStyle><a:p/></p:txBody>
               </p:sp>
               <p:sp>
                 <p:nvSpPr><p:cNvPr id="3" name="Body instance"/><p:cNvSpPr/>
@@ -5020,10 +5045,30 @@ mod placeholder_geometry_tests {
               </p:sp>"#,
         );
 
+        let of = |idx| {
+            let p = &placeholders;
+            (
+                p.lookup_anchor("body", Some(idx)),
+                p.lookup_alignment("body", Some(idx)),
+                p.lookup_ea_ln_brk("body", Some(idx)),
+                p.lookup_bold("body", Some(idx)),
+                p.lookup_italic("body", Some(idx)),
+                p.lookup_caps("body", Some(idx)),
+            )
+        };
+        let own = |v: &str| Some(v.to_owned());
         assert_eq!(
-            placeholders.lookup_anchor("body", Some(10)).as_deref(),
-            Some("ctr"),
+            of(1),
+            (
+                own("ctr"),
+                own("r"),
+                Some(false),
+                Some(true),
+                Some(true),
+                own("all")
+            ),
         );
+        assert_eq!(of(10), (None, None, None, None, None, None));
     }
 
     const LAYOUT_ELLIPSE: &str = r#"

@@ -1155,6 +1155,11 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout, seal: boole
         const boundsOf = (candidate: PaintNode, domain: FlowDomain | undefined): LayoutRect =>
           bodyAndNote && domain?.kind === 'body' && candidate.kind === 'table'
             ? withinInlineExtent(domain.logicalBounds, candidate.flowBounds) : candidate.flowBounds;
+        // A mark that joins the next section (WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT)
+        // has no line: after a space that runs on under the notes it lies
+        // among them and covers nothing.
+        const bodyNode = firstDomain?.kind === 'body' ? first : second;
+        if (bodyAndNote && bodyNode.flowBounds.heightPt === 0) continue;
         if (
           (sameDomain || bodyAndNote || distinctNoteStories)
           && overlaps(boundsOf(first, firstDomain), boundsOf(second, secondDomain), pageMagnitudePt)

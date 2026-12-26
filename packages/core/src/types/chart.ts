@@ -2162,7 +2162,8 @@ export interface SecondaryValueAxis {
   /** The axis shares the primary category axis's position and was
    *  paired with it through the chart groups' axis IDs (only when used as
    *  `secondaryCatAxis`): the form Excel writes for a secondary-axis combo.
-   *  Absent when the axis sits on another side and was resolved by position. */
+   *  Absent when the axis sits on another side, or is a date axis beside a
+   *  category axis or the reverse, and was resolved without them. */
   pairedBesidePrimary?: boolean | null;
   /** `<c:crosses>` / `<c:crossesAt>` retained for axis placement. */
   crosses?: string | null;
