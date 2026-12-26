@@ -130,6 +130,8 @@ describe('mathToMathML', () => {
     );
     expect(ml).toContain('<mtable');
     expect(ml).toContain('columnalign="right left"');
+    const one = mathToMathML([{ kind: 'array', align: 'eq', rows: [[[{ kind: 'run', text: 'a', style: 'italic' }]]] }], true);
+    expect(one).toContain('columnalign="center"');
     expect(ml).toContain('<mtr>');
   });
 

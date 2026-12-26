@@ -284,9 +284,10 @@ function arrayToMathML(node: InternalArray): string {
   const eq = node.align === 'eq';
   // An equation array aligns its rows at every odd `&`: cells alternate
   // right/left without a gap, and the empty <mi> opening a left cell gives a
-  // relation there its usual space.
+  // relation there its usual space. Without an `&` the rows are centered (Windows
+  // PDFs of Word, PowerPoint and Excel).
   const colalign = eq
-    ? Array.from({ length: cols }, (_, i) => (i % 2 === 0 ? 'right' : 'left')).join(' ')
+    ? cols === 1 ? 'center' : Array.from({ length: cols }, (_, i) => (i % 2 === 0 ? 'right' : 'left')).join(' ')
     : columns ?? node.align;
   // Office sets the baselines of small rows one line apart and keeps a gap
   // between tall ones; above the first row and below the last it adds nothing.
