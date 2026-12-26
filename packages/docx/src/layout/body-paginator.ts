@@ -6291,8 +6291,16 @@ function* paginateBodyPassSteps(
               const start = count;
               while (count < lines.length && lines[count]!.aboveRowPt === aboveRowPt && lines[count]!.belowPt <= roomPt + 1e-6) count += 1;
               if (count === start) return roomPt;
-              const besidePt = bandPt - reserveOf(count);
               const isFirstRow = start === 0 && aboveRowPt < flowOffsetPt(table) + table.layout.rows[0]!.flowBounds.heightPt;
+              let besidePt = bandPt - reserveOf(count);
+              // Library policy, not measured: a row at the top of a page's column
+              // gains nothing by moving. It takes the lines whose whole notes the
+              // page holds, else those above its first reference, where the notes of
+              // the lines that go on would leave page after page only a line.
+              if (isFirstRow && whole < count && besidePt > 0
+                && state.flow.cursorBlockPt <= state.flow.pageContentStartBlockPt + 1e-6) {
+                besidePt = Math.max(besidePt, Math.min(whole > 0 ? bandPt - reserveOf(whole) : bandPt, lines[whole]!.abovePt));
+              }
               if (besidePt <= aboveRowPt) return isFirstRow ? besidePt : Math.min(roomPt, aboveRowPt);
               roomPt = besidePt;
               // What is left of the row goes on.

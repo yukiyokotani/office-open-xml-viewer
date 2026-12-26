@@ -524,6 +524,13 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(positioned(40, [[8, [5]]], [8])[0]).toEqual([4, 0]);
       });
 
+      it('does not take a line a page up to the reference of a positioned table in mode 14', () => {
+        const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
+          horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
+        const positioned = (rows: Parameters<typeof kept>[2], notes: number[]) => kept(20, 14, rows, notes, { tblpPr: at }).map(([lines]) => lines);
+        expect(positioned([[14, [12]]], [18])).toEqual([2, 9, 1, 2]);
+      });
+
       it.each([14, 15])('keeps the rows above an exact row of a nested table (mode %d)', (mode) => {
         const exact = { ...row([[{ ...para('x'), runs: [run('x'), referring('n1')] }]], 40), rowHeightRule: 'exact' };
         const body = [...paras('p', 8), table(row([[table(row([paras('l', 8)]), exact), para('e')]])), para('z')];
