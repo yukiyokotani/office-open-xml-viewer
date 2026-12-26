@@ -1715,6 +1715,11 @@ pub(crate) fn project_bounded(
         GroupKind::Pie { .. } | GroupKind::OfPie => Some(primary.varied_colors),
         _ => (raw.groups.len() == 1 && varied(0)).then_some(true),
     };
+    // MS-XLS 2.4.198 Pie: anStart and pcDonut. A 3-D pie turns with its view.
+    if let GroupKind::Pie { start_angle, hole } = primary.kind {
+        model.first_slice_angle = primary.three_d.is_none().then(|| start_angle.into());
+        model.hole_size = (hole > 0).then(|| hole.into());
+    }
     let [primary_formats, secondary_formats] = axis_formats.map(Option::unwrap_or_default);
     let [categories, values] = primary_formats;
     (model.cat_axis_format_code, model.cat_axis_number_format) = categories;
