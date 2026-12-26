@@ -2718,17 +2718,7 @@ mod tests {
                     None,
                     None,
                 );
-                let cfb = CompoundFile::open(&bytes).unwrap();
-                let mut word = cfb.stream("WordDocument").unwrap();
-                let mut table = cfb.stream("0Table").unwrap();
-                if modern {
-                    word[0x98..0x9a].copy_from_slice(&0x006cu16.to_le_bytes());
-                    word[0x3fa..0x3fc].copy_from_slice(&2u16.to_le_bytes());
-                    word[0x3fc..0x3fe].copy_from_slice(&0x00d9u16.to_le_bytes());
-                }
-                let dop = fib_dop_owner_dop(544, if enabled { 1 << 27 } else { 0 });
-                append_table_part(&mut word, &mut table, 0x192, &dop);
-                let bytes = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
+                let bytes = with_copts(&bytes, if enabled { 1 << 27 } else { 0 }, modern);
                 let document =
                     super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
                         .unwrap()
@@ -2750,6 +2740,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `bytes` with a Dop2000 holding the Copts `flags`, owned by a FIB of
+    /// Word 2000 when `modern`.
+    fn with_copts(bytes: &[u8], flags: u32, modern: bool) -> Vec<u8> {
+        let cfb = CompoundFile::open(bytes).unwrap();
+        let mut word = cfb.stream("WordDocument").unwrap();
+        let mut table = cfb.stream("0Table").unwrap();
+        if modern {
+            word[0x98..0x9a].copy_from_slice(&0x006cu16.to_le_bytes());
+            word[0x3fa..0x3fc].copy_from_slice(&2u16.to_le_bytes());
+            word[0x3fc..0x3fe].copy_from_slice(&0x00d9u16.to_le_bytes());
+        }
+        append_table_part(&mut word, &mut table, 0x192, &fib_dop_owner_dop(544, flags));
+        build_scoped_cfb(&[("WordDocument", word), ("0Table", table)])
+    }
+
+    #[test]
+    fn numbers_ignore_the_hanging_indent_as_their_tab_stop() {
+        let ignored = |bytes: &[u8]| {
+            let cfb = CompoundFile::open(bytes).unwrap();
+            let document = super::super::direct_model(&cfb, 1024 * 1024)
+                .unwrap()
+                .document;
+            let BodyElement::Paragraph(paragraph) = &document.body[0] else {
+                panic!("paragraph")
+            };
+            paragraph.no_hanging_indent_tab
+        };
+        assert!(ignored(&with_copts(&numbered_source("A\r"), 1 << 19, true)));
+        assert!(!ignored(&with_copts(
+            &numbered_source("A\r"),
+            !(1 << 19),
+            true
+        )));
+        // Another paragraph keeps the stop of its hanging indent.
+        assert!(!ignored(&with_copts(&source("A\r"), 1 << 19, true)));
     }
 
     fn fib_dop_owner_dop(size: usize, flags: u32) -> Vec<u8> {

@@ -226,6 +226,9 @@ fn with_acquired_doc<T>(
     formatting.space_of_same_style_in_tables = document_settings
         .as_ref()
         .is_some_and(|settings| settings.space_of_same_style_in_tables);
+    formatting.no_numbering_tab_at_indent = document_settings
+        .as_ref()
+        .is_some_and(|settings| settings.no_numbering_tab_at_indent);
     let note_references = notes::References::read(&note_stories, &story, &mut formatting)?;
     let mut pictures = pictures::Store::new(&data);
     // Read-only, lazy-failing acquisition of the hidden Bullet Pictures

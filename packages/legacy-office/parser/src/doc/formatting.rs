@@ -125,6 +125,8 @@ pub struct Formatting<'a> {
     styles: Vec<Option<Style<'a>>>,
     /// `settings::Properties::space_of_same_style_in_tables`.
     pub(in crate::doc) space_of_same_style_in_tables: bool,
+    /// `settings::Properties::no_numbering_tab_at_indent`.
+    pub(in crate::doc) no_numbering_tab_at_indent: bool,
     paragraph_cache: BTreeMap<(usize, Option<TableFormattingKey>), Properties>,
     paragraph_marker_styles: BTreeMap<usize, Properties>,
     paragraph_layout_cache:
@@ -210,6 +212,7 @@ impl<'a> Formatting<'a> {
             defaults,
             styles,
             space_of_same_style_in_tables: false,
+            no_numbering_tab_at_indent: false,
             paragraph_cache: BTreeMap::new(),
             paragraph_marker_styles: BTreeMap::new(),
             paragraph_layout_cache: BTreeMap::new(),
@@ -1428,6 +1431,7 @@ mod tests {
             defaults: Properties::default(),
             styles: vec![],
             space_of_same_style_in_tables: false,
+            no_numbering_tab_at_indent: false,
             paragraph_cache: BTreeMap::new(),
             paragraph_marker_styles: BTreeMap::new(),
             paragraph_layout_cache: BTreeMap::new(),

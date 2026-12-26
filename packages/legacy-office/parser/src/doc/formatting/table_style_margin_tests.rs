@@ -17,6 +17,7 @@ fn empty<'a>() -> Formatting<'a> {
         defaults: Properties::default(),
         styles: vec![],
         space_of_same_style_in_tables: false,
+        no_numbering_tab_at_indent: false,
         paragraph_cache: BTreeMap::new(),
         paragraph_marker_styles: BTreeMap::new(),
         paragraph_layout_cache: BTreeMap::new(),
