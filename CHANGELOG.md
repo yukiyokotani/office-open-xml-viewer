@@ -18,13 +18,13 @@ Entries written before the merge, from the PR texts: #3059, #3061, #3068,
 #3133, #3139 and #3144. #3127 has no entry: no release had its defect. #3139
 has one for footnotes only, for the same reason.
 Waiting for the merge as well, added after those: #3124, #3128, #3129, #3138,
-#3132, #3134, #3135, #3140 to #3143, #3145 to #3152 and #3154. #3129 replaces a
-part of #3120. The parser sizes of #3121 are left for the final measurement.
-If one of them drops out, delete the bullets with its number, and its paragraph
-in the announcement. Some bullets hold two of these PRs: #3073 and #3133, #3080
-and #3131, #3108 and #3130, #3120 and #3129, #3149 and #3151, #3142 and #3154;
-delete only the sentences of one there. #3110 and #3111 also have a sentence in
-a bullet of a merged PR.
+#3132, #3134, #3135, #3140 to #3143, #3145 to #3152, #3154 and #3157. #3129
+replaces a part of #3120. The parser sizes of #3121 are left for the final
+measurement. If one of them drops out, delete the bullets with its number, and
+its paragraph in the announcement. Some bullets hold two of these PRs: #3073
+and #3133, #3080 and #3131, #3108 and #3130, #3120 and #3129, #3149 and #3151,
+#3142 and #3154, #3109 and #3157; delete only the sentences of one there. #3110
+and #3111 also have a sentence in a bullet of a merged PR.
 #3068 is also described in
 docs/legacy-office-conversion.md (footnotes that restart on each page) and in
 the DOC row of site/src/pages/legacy-office.astro; without it, a restart per
@@ -239,7 +239,8 @@ change; read the next section before upgrading.
   their colour, size and font, on all levels. Margins, alignment and text
   defaults also come from the list styles of the shape. Pictures as bullets are
   not drawn. In the model, a paragraph has the new optional field
-  `ShapeParagraph.bullet` (#3109).
+  `ShapeParagraph.bullet` (#3109). All number schemes of the format are drawn
+  (#3157).
 - **Excel conditional-format formulas:** many more are evaluated from the
   cached cell values: lookup functions such as MATCH, INDEX and VLOOKUP;
   SUMPRODUCT, RANK, PERCENTILE, COUNTIFS, SUMIFS and related functions; date
@@ -823,6 +824,13 @@ change; read the next section before upgrading.
   text, also in Excel shapes. The left margin is a tab stop beside the stops of
   the file, and insets larger than the shape no longer make the text disappear
   or move it out of place (#3022).
+- **PowerPoint list numbers:** a bullet or a paragraph without a marker on a
+  deeper level no longer makes the numbers of the levels above start again. A
+  list starts again after a change of its number scheme or start value, and when
+  its level comes back after a number of a higher level. Lists with letters
+  continue after Z with AA, BB and so on, and circled, East Asian, Arabic,
+  Hebrew, Thai and Hindi numbers are written in their own characters. All of
+  these used to be plain digits. PPT files count in the same way (#3157).
 - **PowerPoint text wider than its box:** in a right-aligned paragraph, a
   character that is wider than its text box, where the box wraps its text,
   starts at the left edge of the box and no longer outside it (#3062).
