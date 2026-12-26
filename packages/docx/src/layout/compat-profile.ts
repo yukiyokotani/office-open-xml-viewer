@@ -8,6 +8,19 @@ export type HeaderFooterDisplayedExtentMode = 'whole-story' | 'mode15' | 'pre-mo
 /** Dashes that break words (word-dash-line-breaks). */
 export type DashLineBreaks = 'all' | 'en-dash' | 'none' | 'uax14';
 
+/** Where bordered neighbours with other left or right edges do not join. */
+export type ParagraphBoxSplit = boolean | 'every-border';
+
+/** The split in the main body, or in a detached story (header, footer, note,
+ * text box), which only `'every-border'` reaches. */
+export function paragraphBoxSplit(
+  compat: Readonly<{ paragraphBorderBoxSplitsOnEdgeChange: ParagraphBoxSplit }>,
+  mainBody: boolean,
+): ParagraphBoxSplit {
+  const split = compat.paragraphBorderBoxSplitsOnEdgeChange;
+  return split === 'every-border' ? split : mainBody && split;
+}
+
 /**
  * Document-level compatibility profile.
  *
@@ -412,10 +425,13 @@ export interface DocxCompatProfile {
    * paragraphs and cells of main-body tables (StoryContext.mainBodyFlow);
    * headers, footers, notes and text boxes keep the group. Every other
    * mode keeps the ECMA-376 §17.3.1.24 group; that includes a binary Word
-   * document, whose model is compatibility mode 11.
+   * document, whose model is compatibility mode 11. `'every-border'`:
+   * LibreOffice joins no paragraphs whose left or right edges differ,
+   * whatever sides have a border (24.2 PDFs: another left or right margin or
+   * a hanging indent; four sides or top and bottom only; body, cells, notes).
    * @compatRule word-paragraph-border-flow-reservation
    */
-  readonly paragraphBorderBoxSplitsOnEdgeChange: boolean;
+  readonly paragraphBorderBoxSplitsOnEdgeChange: ParagraphBoxSplit;
 
   // Line breaking.
   /**
@@ -675,7 +691,7 @@ export function buildDocxCompatProfile(
     mode14ColumnLineStartOrigin: mode14,
     throughWrapStepsLines: mode15,
     squareWrapGap: settings?.__plainTableRowPagination === true ? 'fit' : preMode15 ? 'sole' : 'least',
-    paragraphBorderBoxSplitsOnEdgeChange: mode15,
+    paragraphBorderBoxSplitsOnEdgeChange: settings?.__libreOfficeLineBoxes === true ? 'every-border' : mode15,
     tabDisplacedReadingFrame: preMode15,
     latinInterwordXavgFloor: latinLineEndRoom,
     compressedSpaceLineFitMode: authoredPreMode15,

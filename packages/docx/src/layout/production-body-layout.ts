@@ -141,7 +141,7 @@ import {
 } from './table-owner-runs.js';
 import { solveExactTranslation, storyAnchorPageFrames, type StoryPageFrames } from './story-page-frames.js';
 import { ExactConvergenceError } from './convergence.js';
-import { withoutFloatMoves } from './compat-profile.js';
+import { paragraphBoxSplit, withoutFloatMoves } from './compat-profile.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { measureParagraphIntrinsicWidths, measureTableCellIntrinsicWidths } from './intrinsic-width.js';
 import { measureParagraph } from '../paragraph-measure.js';
@@ -338,8 +338,8 @@ function buildMeasureState(
       layoutServices: (state) => state.layoutServices,
       // Measured in the main body only: cells of a header, footer, note or
       // text-box table keep the group.
-      splitsChangedBorderBox: (state) => state.storyContext?.mainBodyFlow === true
-        && state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
+      splitsChangedBorderBox: (state) => paragraphBoxSplit(
+        state.layoutSettings.compat, state.storyContext?.mainBodyFlow === true),
       paragraphGapFold: (state) => paragraphGapFoldOf(state.layoutSettings.compat),
       cellWidowControl: (state) => state.layoutSettings.compat.tableMode15Geometry,
       rotatedTextSizesTable: (state) => state.layoutSettings.compat.rotatedTextSizesTable,
@@ -1415,9 +1415,10 @@ function layoutBodyStory(
       }
       const context = resolveStateParagraphLayoutContext(candidate, paragraph);
       // A detached story (header, footer, note, text box) keeps the
-      // §17.3.1.24 group: the changed-box split is main-body policy.
+      // §17.3.1.24 group: Word's changed-box split is main-body policy.
       const borderEdges = resolveParagraphBorderEdges(
-        previous, paragraph, next, false, false, paragraphGapFoldOf(state.layoutSettings.compat),
+        previous, paragraph, next, false, paragraphBoxSplit(state.layoutSettings.compat, false),
+        paragraphGapFoldOf(state.layoutSettings.compat),
       );
       const topBorder = paragraphContextWithTopBorder(
         context,
