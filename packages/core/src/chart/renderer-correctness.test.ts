@@ -14975,8 +14975,32 @@ describe('CH9 — bubble scale and numeric-X trendlines', () => {
       }), RECT, 1);
       return Math.max(...rec.arcs.map(arc => arc.r));
     };
-    expect(render(100) / render(50)).toBeCloseTo(1.75, 5);
-    expect(render(200) / render(100)).toBeCloseTo(1.6, 5);
+    expect(render(100) / render(50)).toBeCloseTo(2 * 1.15 / 1.3, 5);
+    expect(render(200) / render(100)).toBeCloseTo(2 * 1.3 / 1.6, 5);
+  });
+
+  // Excel's PDF of 400 x 260 pt charts: 57.6 pt, also with axis titles, without
+  // axes and with a manual plot; 50.8 pt with a title of 18 pt.
+  it('sizes bubbles by the chart without its title and legend', () => {
+    const diameter = (extra: Partial<ChartModel>) => {
+      const rec = markerRecordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'bubble', categories: ['1'], series: [series({ values: [1], bubbleSizes: [4] })],
+        catAxisMin: 0, catAxisMax: 4, valMin: 0, valMax: 4, bubbleScale: 100, ...extra,
+      }), { x: 0, y: 0, w: 400, h: 260 }, 1);
+      return 2 * Math.max(...rec.arcs.map(arc => arc.r));
+    };
+    const plain = diameter({});
+    expect(plain).toBeCloseTo(57.6, 1);
+    expect(diameter({ catAxisTitle: 'X', valAxisTitle: 'Y' })).toBe(plain);
+    expect(diameter({ catAxisHidden: true, valAxisHidden: true })).toBe(plain);
+    expect(diameter({ title: 'Title', titleFontSizeHpt: 1800 })).toBeLessThan(plain - 5);
+    expect(diameter({ showLegend: true, legendPos: 'b' })).toBeLessThan(plain - 3);
+    expect(diameter({ showLegend: true, legendPos: 'r' })).toBe(plain);
+    // Without groups and scale: a quarter of the plot, as in LibreOffice.
+    const plotAreaManualLayout = { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
+    expect(diameter({ plotAreaManualLayout })).toBe(plain);
+    expect(diameter({ plotAreaManualLayout, bubbleScale: null })).toBeCloseTo(130 / 4, 5);
   });
 
   it('normalizes every bubble series against one chart-group maximum', () => {
