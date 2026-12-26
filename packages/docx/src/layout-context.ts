@@ -188,6 +188,9 @@ export function withoutClosingMarkHangAdmission(story: StoryContext): StoryConte
 export interface LineGridPolicy {
   readonly active: boolean;
   readonly pitchPt: number | null;
+  /** The cells hold the line's whole box, whatever its script
+   * (LIBREOFFICE_GRID_LINE_CELLS). */
+  readonly countsLineBoxes?: true;
 }
 
 export interface CharacterGridPolicy {
@@ -525,7 +528,9 @@ function resolveParagraphLayoutContextFor(
   // keeps its own line height and its characters' own advances.
   const headerFooterContent = story.story === 'header' || story.story === 'footer'
     || story.headerFooterHosted === true;
-  const lineGridActive = paragraphLineGrid && !headerFooterContent;
+  // LIBREOFFICE_GRID_LINE_CELLS: the grid of the page's body alone.
+  const wholeLineGrid = settings.compat.gridCountsLineBoxes;
+  const lineGridActive = paragraphLineGrid && !headerFooterContent && (!wholeLineGrid || story.mainBodyFlow === true);
   const characterGridActive = isSectionCharacterGrid(section.grid.kind) && !headerFooterContent;
   const baseRtl = paragraph.bidi === true;
   const paragraphOffAdmitted = paragraphOffJapaneseAdmitted(settings, section, story, paragraph);
@@ -574,6 +579,8 @@ function resolveParagraphLayoutContextFor(
     lineGrid: {
       active: lineGridActive,
       pitchPt: lineGridActive ? section.grid.linePitchPt : null,
+      ...(lineGridActive && wholeLineGrid && section.textDirection === 'lrTb'
+        ? { countsLineBoxes: true as const } : {}),
     },
     ...(isSectionLineGrid(section.grid.kind) ? { sectionDocumentGrid: true as const } : {}),
     characterGrid: {

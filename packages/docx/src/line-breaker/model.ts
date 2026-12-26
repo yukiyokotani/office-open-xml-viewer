@@ -1054,6 +1054,8 @@ export interface DocGridCtx {
    *  flat-point character-pitch delta, independent of font size. `linesAndChars`
    *  adds it to every character. */
   charSpacePt?: number | null;
+  /** LineGridPolicy.countsLineBoxes. */
+  countsLineBoxes?: true;
 }
 
 

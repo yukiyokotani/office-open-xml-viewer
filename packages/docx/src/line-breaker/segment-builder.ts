@@ -3181,7 +3181,9 @@ function appendRunsToSegments(
       segs.push({
         text: '',
         metricOnly: true,
-        ...(environment.layoutServices?.text.libreOfficeLineBoxes === true ? {} : { floatingAnchor: true as const }),
+        // (On a grid LIBREOFFICE_GRID_LINE_CELLS leaves the anchor out too.)
+        ...(environment.layoutServices?.text.libreOfficeLineBoxes === true && environment.lineGridActive !== true
+          ? {} : { floatingAnchor: true as const }),
         ...(eastAsian ? { metricEastAsian: true as const } : {}),
         bold,
         italic,
