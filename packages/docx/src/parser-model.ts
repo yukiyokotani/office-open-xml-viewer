@@ -276,7 +276,8 @@ interface UnavailableDrawingSidecarEntry {
  * field; normalization moves it here so the public model never exposes it. */
 const inlineObjectPositions = new WeakMap<object, number>();
 
-/** WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: normalized paragraphs that join
+/** WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT and
+ * WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT: normalized paragraphs that join
  * their next sibling, decided again by every normalization of their story
  * (never a field of the public model). */
 const joinsNextParagraphs = new WeakSet<object>();
@@ -1482,14 +1483,7 @@ function hiddenAnchorParagraphJoinsNext(
   index: number,
 ): boolean {
   void WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT;
-  if (paragraph.markVanish !== true || paragraph.framePr || paragraph.numbering || paragraph.shading
-    || Object.values(paragraph.borders ?? {}).some((edge) => edge != null)
-    || paragraphHasUnavailableDrawing(paragraph)) return false;
-  const anchored = (run: Readonly<DocRun>) => (run as Readonly<InternalAnchorRunWire>).__anchorAcquisition !== undefined;
-  const runs = paragraph.runs ?? [];
-  if (!runs.some(anchored)
-    || !runs.every((run) => anchored(run) || (run as Readonly<{ type: string }>).type === 'anchorHost'
-      || (run.type === 'text' && run.text.length === 0))) return false;
+  if (paragraph.markVanish !== true || !holdsOnlyFloatingDrawings(paragraph)) return false;
   // The block it joins: swallowed hidden paragraphs in between join it too.
   let nextIndex = index + 1;
   while (nextIndex < siblings.length) {
@@ -1500,6 +1494,34 @@ function hiddenAnchorParagraphJoinsNext(
   const next = siblings[nextIndex];
   return next?.type === 'paragraph' && next.pageBreakBefore !== true
     && paragraphFrameFact(next).framed !== 'frame';
+}
+
+/** An undecorated paragraph whose only content is floating drawings (§20.4.2.3 anchors). */
+function holdsOnlyFloatingDrawings(paragraph: Readonly<DocParagraph>): boolean {
+  if (paragraph.framePr || paragraph.numbering || paragraph.shading
+    || Object.values(paragraph.borders ?? {}).some((edge) => edge != null)
+    || paragraphHasUnavailableDrawing(paragraph)) return false;
+  const anchored = (run: Readonly<DocRun>) => (run as Readonly<InternalAnchorRunWire>).__anchorAcquisition !== undefined;
+  const runs = paragraph.runs ?? [];
+  return runs.some(anchored)
+    && runs.every((run) => anchored(run) || (run as Readonly<{ type: string }>).type === 'anchorHost'
+      || (run.type === 'text' && run.text.length === 0));
+}
+
+/** WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT: whether the body paragraph at `index`
+ * ends a section with nothing but floating drawings before a continuous start. */
+function sectionMarkDrawingsJoinNext(
+  body: readonly BodyElement[], index: number, lastSectionStart: string | null | undefined,
+): boolean {
+  const paragraph = body[index]!;
+  const before = body[index - 1]?.type;
+  if (paragraph.type !== 'paragraph' || body[index + 1]?.type !== 'sectionBreak'
+    || (before !== 'paragraph' && before !== 'table')
+    || paragraph.pageBreakBefore === true || !holdsOnlyFloatingDrawings(paragraph)) return false;
+  // A section break states the start of the section it ends.
+  const end = body.find((element, at): element is Extract<BodyElement, { type: 'sectionBreak' }> => (
+    at > index + 1 && element.type === 'sectionBreak'));
+  return (end ? end.kind : lastSectionStart) === 'continuous';
 }
 
 type InternalColumnBreak = Extract<BodyElement, { type: 'columnBreak' }> & {
@@ -2981,6 +3003,8 @@ function normalizeInternalDocumentModelWithOwnership(
   const occurrences: MathOccurrence[] = [];
   const producer = producerDocumentSettings(doc);
   const wordCellEdges = producer.__plainFontLineBoxes !== true && producer.__libreOfficeLineBoxes !== true;
+  const markDrawingsJoin = buildDocxCompatProfile(doc.settings as DocxCompatSettingsInput | undefined)
+    .sectionMarkDrawingsJoinNext;
   const defaultStyleId = (doc as InternalDocxDocumentModel)
     .__documentTypographySettings?.defaultParagraphStyleId;
   const contextualCellEdges = new Map<DocParagraph, Set<SpacingSide>>();
@@ -3260,7 +3284,8 @@ function normalizeInternalDocumentModelWithOwnership(
     // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT, decided on the authored siblings
     // before any of them is replaced.
     const joins = body.map((element, elementIndex) => element.type === 'paragraph'
-      && hiddenAnchorParagraphJoinsNext(element, body, elementIndex));
+      && (hiddenAnchorParagraphJoinsNext(element, body, elementIndex)
+        || (flow === 'body' && markDrawingsJoin && sectionMarkDrawingsJoinNext(body, elementIndex, doc.section?.sectionStart))));
     const recordJoin = (element: BodyElement, elementIndex: number): BodyElement => {
       if (element.type === 'paragraph') {
         if (joins[elementIndex]) joinsNextParagraphs.add(element);

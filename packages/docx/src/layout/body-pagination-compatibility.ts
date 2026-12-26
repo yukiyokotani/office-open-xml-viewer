@@ -808,6 +808,18 @@ export const WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT = defineCompatibilityRule({
   description: 'A vanished paragraph mark (§17.3.2.41) joins its paragraph to the next one; ECMA-376 does not say where floating drawings (§20.4.2.3) anchored in the joined paragraph go. Public corpus specimen docx-073-hidden-anchor-paragraph (a paragraph whose mark is vanished and whose only content is a wrapNone rectangle positioned 0 from the paragraph, Word for Microsoft 365 PDF exports on Windows and macOS): before an ordinary paragraph the hidden paragraph takes no line, the following text keeps its position and the rectangle stands beside its first line; when that paragraph (keepLines, two lines) moves to the next page by an automatic break, the rectangle moves with it; inside a splittable table row the hidden paragraphs take no line and the rectangle before the page-final cell line stays beside it on that page. Before a paragraph that starts with a column break, or that has pageBreakBefore (§17.3.1.23), the rectangle stays before the break. So a hidden paragraph whose only content is floating drawings, followed by a paragraph it can join, owns no line, spacing or page of its own and is kept with that paragraph; where it cannot join (a table, a framed paragraph, an explicit break, pageBreakBefore, the end of the story or cell) it keeps its own layout. Hidden empty paragraphs between them join too. Not measured: wrapping drawings (library choice: they join as well and keep their own wrap), numbered, framed, bordered or shaded hidden paragraphs (they keep their layout), hidden paragraphs that also hold text, and paragraph spacing around the joined pair (the joining paragraph takes none; the previous and next paragraphs keep their own spacing rather than folding with each other).',
 });
 
+export const WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT = defineCompatibilityRule({
+  id: 'word-section-mark-drawings-join-next',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'section-mark-anchor',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.6.17 puts the section properties into the last paragraph of the section and does not say whether that paragraph takes a line when it holds only floating drawings (§20.4.2.3). Before a continuous section start Word gives it none before compatibility mode 15, as it does an empty one (word-continuous-section-mark-spacing): the first paragraph of the next section takes its place, its space before and after are not laid out, and the drawings stand at that paragraph. In mode 15 it keeps its line. Windows Word, modes 14 and 15, 15 cases each: a wrapNone text box at the mark, 60pt above it and placed on the page, wrapSquare, wrapTopAndBottom (the next section starts below the box), a VML box, two boxes, a space before of 20pt and after of 10pt, a change to two columns. In both modes the paragraph keeps its line with one space in it and after a page break, and so does a paragraph before the mark that holds the box. An omitted mode follows mode 14, as one real Japanese document without compatSettings shows. Not measured: numbered, framed, bordered and shaded marks and marks that start a page by themselves, which keep their line.',
+});
+
 /** One flow item for {@link wordHiddenParagraphRetainedBreaks}: a hidden
  * (swallowed) paragraph, or any other item, which may block the join. */
 export type WordHiddenParagraphRunFact =
