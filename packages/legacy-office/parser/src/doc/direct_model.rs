@@ -113,7 +113,7 @@ pub(super) fn build(
             "Word story structure budget exceeded",
         ));
     }
-    let note_layout_settings = notes::validate(
+    let mut note_layout_settings = notes::validate(
         &facts.note_stories,
         &mut facts.note_references,
         facts.effective_nfib,
@@ -276,6 +276,20 @@ pub(super) fn build(
             &mut table_sequence,
             output,
         )?;
+    }
+
+    if let Some(settings) = note_layout_settings
+        .as_mut()
+        .filter(|_| !footnotes.is_empty())
+    {
+        settings.footnote_continuation_notice_story = header_resolver
+            .footnote_continuation_notice(
+                &mut facts.formatting,
+                &mut facts.pictures,
+                &mut facts.floating,
+                &mut budget,
+                &mut table_sequence,
+            )?;
     }
 
     if facts.formatting.unsupported_character_properties

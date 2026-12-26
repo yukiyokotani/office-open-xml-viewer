@@ -9,7 +9,8 @@
 //!
 //! This module computes the number Word shows for every automatic note. When
 //! the result is what the document-wide model produces, the model keeps
-//! numbering the notes. Otherwise every mark of that kind is projected as
+//! numbering the notes. Footnotes that restart on each page in some sections
+//! take the model's section numbering. Otherwise every mark of that kind is projected as
 //! the text of its number: the shape of a DOCX custom mark (17.11.14
 //! `customMarkFollows`), which the renderer draws without numbering it.
 
@@ -30,7 +31,7 @@ const MAX_MARK_BYTES: usize = 1 << 20;
 const NFC_CHICAGO: u16 = 9;
 
 /// Numbering of one note kind.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct Numbering {
     /// ECMA-376 17.18.59 ST_NumberFormat of the document-wide model.
     pub(super) format: &'static str,
@@ -43,6 +44,9 @@ pub(super) struct Numbering {
     /// Every automatic note is numbered by its place on its page (ECMA-376
     /// 17.11.19 eachPage), which the layout counts.
     pub(super) each_page: bool,
+    /// The numbering of each section, when it differs between sections and
+    /// some of them restart on each page; empty otherwise.
+    pub(super) sections: Vec<docx_model::NoteNumberingWire>,
 }
 
 /// The format, first number and restart rule of one section.
@@ -168,8 +172,13 @@ pub(super) fn assign(
         .iter()
         .zip(hidden)
         .any(|(entry, hidden)| entry.automatic && *hidden);
-    let computed = !uniform || name.is_none() || any_hidden;
-    if per_page && (computed || continued) {
+    let by_section = if per_page && !uniform && !any_hidden {
+        section_numbering(sections.len(), scope_of, default_format)
+    } else {
+        Vec::new()
+    };
+    let computed = by_section.is_empty() && (!uniform || name.is_none() || any_hidden);
+    if per_page && by_section.is_empty() && (computed || continued) {
         // Pages exist only after layout: numbers computed here, and those of
         // a document that restarts in some sections only, count on across
         // pages.
@@ -212,7 +221,36 @@ pub(super) fn assign(
         start,
         marks,
         each_page: each_page && !computed,
+        sections: by_section,
     })
+}
+
+/// The numbering of every section as the model states it, or nothing when a
+/// section has one the layout does not count: a format without a name, or a
+/// continuing count that its first number offsets.
+fn section_numbering(
+    count: usize,
+    scope_of: impl Fn(usize) -> Scope,
+    default_format: u16,
+) -> Vec<docx_model::NoteNumberingWire> {
+    (0..count)
+        .map(|section| {
+            let scope = scope_of(section);
+            let restart = match scope.restart {
+                RESTART_EACH_SECTION => "eachSect",
+                RESTART_EACH_PAGE => "eachPage",
+                _ if section == 0 || scope.start <= 1 => "continuous",
+                _ => return None,
+            };
+            Some(docx_model::NoteNumberingWire {
+                format: Some(model_format(scope.format, default_format)?.to_string()),
+                start: Some(first_number(scope.start)),
+                restart: Some(restart.to_string()),
+                ..Default::default()
+            })
+        })
+        .collect::<Option<_>>()
+        .unwrap_or_default()
 }
 
 /// ECMA-376 17.11.20: the first number is at least 1. MS-DOC 2.7.2 allows
@@ -385,6 +423,7 @@ mod tests {
                 start: 3,
                 marks: None,
                 each_page: false,
+                sections: Vec::new(),
             }
         );
     }
@@ -456,6 +495,46 @@ mod tests {
                 "Word section note properties in a DOP-scoped document"
             )]
         );
+    }
+
+    #[test]
+    fn a_restart_on_each_page_of_some_sections_is_stated_by_section() {
+        let notes = story(&[(1, true), (9, true)]);
+        let numbered = |second_section: sections::NoteProperties| {
+            let mut first = sections::Section::for_test(4, 2);
+            first.set_note_properties_for_test(sections::NoteProperties {
+                footnote_format: Some(3),
+                footnote_restart: Some(RESTART_EACH_PAGE),
+                ..Default::default()
+            });
+            let mut second = sections::Section::for_test(20, 2);
+            second.set_note_properties_for_test(second_section);
+            assign(&notes, &[false; 2], 0x0101, &dop(0, 1, 0), &[first, second]).unwrap()
+        };
+        crate::rejection::take_best_effort();
+        let numbering = numbered(sections::NoteProperties::default());
+        assert_eq!(numbering.marks, None);
+        assert!(!numbering.each_page);
+        let stated: Vec<_> = numbering
+            .sections
+            .iter()
+            .map(|section| (section.format.as_deref(), section.restart.as_deref()))
+            .collect();
+        assert_eq!(
+            stated,
+            [
+                (Some("upperLetter"), Some("eachPage")),
+                (Some("decimal"), Some("continuous")),
+            ]
+        );
+        assert!(crate::rejection::take_best_effort().is_empty());
+        // Symbols, which the layout does not count, stay with the reader.
+        let numbering = numbered(sections::NoteProperties {
+            footnote_format: Some(NFC_CHICAGO),
+            ..Default::default()
+        });
+        assert!(numbering.sections.is_empty());
+        assert_eq!(numbering.marks.unwrap()[1].as_deref(), Some("\u{2020}"));
     }
 
     #[test]
