@@ -1,5 +1,5 @@
 import { drawingMLTileOrigin, isDrawingMLTileBrush, isVmlImageBrush } from './vml-image-brush.js';
-import { drawImageCropped, paintOptionalImagePlaceholder } from '@silurus/ooxml-core';
+import { drawImageCropped, paintDrawingMLShape, paintOptionalImagePlaceholder } from '@silurus/ooxml-core';
 import type { ImagePaintResourceDescriptor, LayoutRect } from '../layout/types.js';
 import { isUnavailablePaintResourceHandle, type ResolvedPaintResource } from './resource-session.js';
 import type { PaintCanvas2D } from './types.js';
@@ -19,6 +19,34 @@ export function drawableHandle(
     );
   }
   return resource.handle as CanvasImageSource;
+}
+
+/** Word draws the outline of a picture (§20.1.2.2.24) wholly outside it and
+ * ignores `a:ln@algn`; it takes no room in the layout. Painted before the
+ * picture, a solid line reaches one device pixel under it, so that no
+ * background shows between the two antialiased edges. */
+function paintPictureOutline(
+  descriptor: ImagePaintResourceDescriptor,
+  outline: NonNullable<ImagePaintResourceDescriptor['outline']>,
+  bounds: LayoutRect,
+  ctx: PaintCanvas2D,
+): void {
+  const matrix = ctx.getTransform?.();
+  const seam = !matrix || outline.dashStyle || outline.customDash
+    ? 0 : 1 / Math.hypot(matrix.a, matrix.b);
+  const outset = (outline.width - seam) / 2;
+  paintDrawingMLShape(ctx as CanvasRenderingContext2D, {
+    rect: {
+      x: bounds.xPt - outset, y: bounds.yPt - outset,
+      w: bounds.widthPt + 2 * outset, h: bounds.heightPt + 2 * outset,
+    },
+    geometry: { kind: 'preset', name: 'rect', adjustments: [] },
+    fill: null,
+    stroke: { ...outline, width: outline.width + seam },
+    transform: {
+      rotationDeg: descriptor.rotation ?? 0, flipH: descriptor.flipH ?? false, flipV: descriptor.flipV ?? false,
+    },
+  }, 1);
 }
 
 /** Thin canonical image adapter. The shared core primitive owns crop and
@@ -74,6 +102,7 @@ export function paintImageResource(
   const placeholder = isUnavailablePaintResourceHandle(resource.handle) ? resource.handle.placeholder : undefined;
   if (!image && !placeholder) return;
   const options = { transform: { rotation: descriptor.rotation, flipH: descriptor.flipH, flipV: descriptor.flipV, alpha: descriptor.alpha } };
+  if (descriptor.outline) paintPictureOutline(descriptor, descriptor.outline, bounds, ctx);
   if (image) {
     drawImageCropped(ctx as CanvasRenderingContext2D, image, descriptor.srcRect,
       bounds.xPt, bounds.yPt, bounds.widthPt, bounds.heightPt, options);

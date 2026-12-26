@@ -536,6 +536,7 @@ pub(super) fn project(
                                     anchor_y_relative_from: None,
                                     anchor_acquisition: None,
                                     list_label: None,
+                                    outline: None,
                                 })),
                             )?;
                         }

@@ -462,6 +462,7 @@ impl Store<'_> {
             anchor_y_relative_from: Some(facts.vertical.into()),
             anchor_acquisition: Some(acquisition),
             list_label: None,
+            outline: None,
         };
         let required = image_payload(&image)?;
         *remaining_bytes = remaining_bytes
