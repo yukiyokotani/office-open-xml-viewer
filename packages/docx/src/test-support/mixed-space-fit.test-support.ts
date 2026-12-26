@@ -1,7 +1,8 @@
 import { calcEffectiveFontPx, EAST_ASIAN_RE } from '../layout/text.js';
 import { wordCompressedAutoSpaceFloorPt, wordCompressedSpaceFloor } from '../layout/line-compatibility.js';
 import { COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION } from '../line-breaker/text-runs.js';
-import type { LayoutSeg, LayoutTextSeg } from '../line-breaker/model.js';
+import { segmentCharacterGridDeltaPx } from '../line-breaker/advance.js';
+import type { DocGridCtx, LayoutSeg, LayoutTextSeg } from '../line-breaker/model.js';
 import type { PassOperationState } from '../line-breaker/pass-operations.js';
 
 interface LineTail { tailPx: number; coreLast: string | undefined; afterSpace: boolean }
@@ -30,12 +31,13 @@ function trailingSpaceCount(text: string): number {
   return text.length - text.replace(/ +$/u, '').length;
 }
 
-function spaceRoom(segment: LayoutTextSeg, count: number, scale: number): number {
+function spaceRoom(segment: LayoutTextSeg, count: number, scale: number, grid: DocGridCtx | undefined): number {
   if (segment.widthBalanceSpaceSequence) return 0;
   return Math.max(
     0,
     segment.mixedNaturalTrailingSpacePx! - count *
-      wordCompressedSpaceFloor(calcEffectiveFontPx(segment, scale), segment.mixedSpaceAverageWidthRatio!),
+      (wordCompressedSpaceFloor(calcEffectiveFontPx(segment, scale), segment.mixedSpaceAverageWidthRatio!)
+        + segmentCharacterGridDeltaPx(segment, grid, scale)),
   );
 }
 
@@ -45,7 +47,7 @@ function autoSpaceRoom(segment: LayoutTextSeg, scale: number): number {
     - wordCompressedAutoSpaceFloorPt(segment.autoSpaceBeforePt) * scale);
 }
 
-function scanLine(line: readonly LayoutSeg[], scale: number): LineSpaces {
+function scanLine(line: readonly LayoutSeg[], scale: number, grid: DocGridCtx | undefined): LineSpaces {
   let eastAsian = false;
   const autoSpaceCapacity = line.reduce((sum, item) =>
     sum + ('text' in item && !inkless(item) ? autoSpaceRoom(item, scale) : 0), 0);
@@ -64,7 +66,7 @@ function scanLine(line: readonly LayoutSeg[], scale: number): LineSpaces {
       !item.text.slice(0, item.text.length - spaces).includes(' ')
     ) {
       count += spaces;
-      spaceCapacity += spaceRoom(item, spaces, scale);
+      spaceCapacity += spaceRoom(item, spaces, scale, grid);
     } else if (!neutral(item, item.text)) {
       return invalid();
     }
@@ -98,11 +100,11 @@ function tailAfter(previous: LineTail, item: LayoutSeg, measure: MixedSpaceMeasu
 }
 
 /** Independent full scan checks the incremental summary used by production. */
-function assertSummary({ breakerState, scale, strNaturalAdvance }: PassOperationState): void {
+function assertSummary({ breakerState, scale, strNaturalAdvance, characterGrid }: PassOperationState): void {
   if (!breakerState.mixedSpaceEnabled) return;
   const state = breakerState.mixedSpace;
   const line = breakerState.currentLine;
-  const full = scanLine(line, scale);
+  const full = scanLine(line, scale, characterGrid);
   const valid = state.invalidItems === 0;
   let tail = EMPTY_TAIL;
   let before = '';

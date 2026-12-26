@@ -283,18 +283,12 @@ pub(super) fn build(
         || facts.formatting.unsupported_piece_properties
         || facts.formatting.unsupported_table_properties
     {
-        return Err(unsupported(
-            "direct DOC model encountered unsupported formatting",
-        ));
+        // The property was left out where it was met; the text is complete.
+        crate::rejection::skipped("direct DOC model encountered unsupported formatting");
     }
-    facts
-        .pictures
-        .omitted
-        .admit("direct DOC model encountered omitted drawing content")?;
     if facts.floating.omitted {
-        return Err(unsupported(
-            "direct DOC model encountered omitted drawing content",
-        ));
+        // The other drawings and the text do not depend on the missing one.
+        crate::rejection::skipped("direct DOC model encountered omitted drawing content");
     }
 
     let mut document = Document {
@@ -2043,28 +2037,37 @@ mod tests {
         let mut table = table;
         table[art + 8] = 1; // Relabel the drawing container as the header's.
         let relabeled = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
-        assert!(
+        let document =
             super::super::direct_model(&CompoundFile::open(&relabeled).unwrap(), 1024 * 1024)
-                .unwrap_err()
-                .contains("omitted drawing content")
-        );
+                .unwrap()
+                .document;
+        assert!(matches!(
+            &document.body[0],
+            BodyElement::Paragraph(paragraph)
+                if !paragraph.runs.iter().any(|run| matches!(run, DocRun::Shape(_)))
+        ));
     }
 
     #[test]
-    fn foreign_textbox_owner_fails_closed() {
+    fn a_shape_shows_the_text_it_names_whatever_shape_owns_it() {
         let bytes = drawing_shape_source(Some("Inside\r"), false);
         let cfb = CompoundFile::open(&bytes).unwrap();
         let word = cfb.stream("WordDocument").unwrap();
         let mut table = cfb.stream("0Table").unwrap();
-        // Point the FTXBXS at another shape identifier.
+        // Point the FTXBXS at another shape identifier, as for the second of
+        // two header shapes that share one text.
         let ftxbxs = u32::from_le_bytes(word[0x25a..0x25e].try_into().unwrap()) as usize;
         table[ftxbxs + 12 + 14] = 3;
         let foreign = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
-        assert!(
-            super::super::direct_model(&CompoundFile::open(&foreign).unwrap(), 1024 * 1024)
-                .unwrap_err()
-                .contains("another shape")
-        );
+        let body = |bytes: &[u8]| {
+            let cfb = CompoundFile::open(bytes).unwrap();
+            let document = super::super::direct_model(&cfb, 1024 * 1024)
+                .unwrap()
+                .document;
+            serde_json::to_value(&document.body).unwrap()
+        };
+        assert!(body(&bytes).to_string().contains("Inside"));
+        assert_eq!(body(&foreign), body(&bytes));
     }
 
     pub(super) fn passive_special_source(source: &[u8]) -> Vec<u8> {
@@ -2083,7 +2086,8 @@ mod tests {
         let chpx = [&[0x55, 0x08, 1], chpx].concat();
         page[64] = chpx.len() as u8;
         page[65..65 + chpx.len()].copy_from_slice(&chpx);
-        build_scoped_cfb(&[("WordDocument", word), ("0Table", table)])
+        let data = cfb.stream("Data").unwrap_or_default();
+        build_scoped_cfb(&[("WordDocument", word), ("0Table", table), ("Data", data)])
     }
 
     fn make_normal_style_self_referential(bytes: &[u8]) -> Vec<u8> {
@@ -2356,7 +2360,7 @@ mod tests {
         assert_eq!(header_markers, ["1.", "1."]);
     }
 
-    const INLINE_PICTURE_RUN: &str = r#"{"allowOverlap":true,"anchor":false,"anchorXFromMargin":false,"anchorXPt":0.0,"anchorYFromPara":false,"anchorYPt":0.0,"colorReplaceFrom":null,"flipH":true,"flipV":true,"heightPt":72.0,"imagePath":"legacy-doc/image/0","mimeType":"image/png","rotation":90.0,"srcRect":{"b":0.25,"l":0.375,"r":0.5,"t":0.125},"type":"image","widthPt":36.0}"#;
+    const INLINE_PICTURE_RUN: &str = r#"{"__inlineObjectOrigin":"drawingml","allowOverlap":true,"anchor":false,"anchorXFromMargin":false,"anchorXPt":0.0,"anchorYFromPara":false,"anchorYPt":0.0,"colorReplaceFrom":null,"flipH":true,"flipV":true,"heightPt":36.0,"imagePath":"legacy-doc/image/0","mimeType":"image/png","rotation":90.0,"srcRect":{"b":0.25,"l":0.375,"r":0.5,"t":0.125},"type":"image","widthPt":72.0}"#;
 
     fn image_runs(document: &Document) -> Vec<&docx_model::ImageRun> {
         document
@@ -2375,6 +2379,53 @@ mod tests {
     }
 
     #[test]
+    fn an_inline_drawing_moves_with_its_character() {
+        let model = |bytes: &[u8]| {
+            let cfb = CompoundFile::open(bytes).unwrap();
+            super::super::direct_model(&cfb, 1024 * 1024).unwrap()
+        };
+        // sprmCHpsPos -10: 5 pt below the baseline.
+        let picture = special_source_with_chpx(
+            &picture_source("\u{1}\r", false),
+            &[0x03, 0x6a, 0, 0, 0, 0, 0x45, 0x48, 0xf6, 0xff],
+        );
+        let result = model(&picture);
+        assert_eq!(image_runs(&result.document)[0].inline_position, Some(-5.0));
+
+        // The same shape anchored, then pseudo-inline at its character.
+        let anchored = drawing_shape_source(None, false);
+        let cfb = CompoundFile::open(&anchored).unwrap();
+        let word = cfb.stream("WordDocument").unwrap();
+        let mut table = cfb.stream("0Table").unwrap();
+        let spa = u32::from_le_bytes(word[0x1da..0x1de].try_into().unwrap()) as usize + 12;
+        for (at, value) in [0i32, 0, 2000, 1000].iter().enumerate() {
+            table[spa + at * 4..][..4].copy_from_slice(&value.to_le_bytes());
+        }
+        let fill = [&0x181u16.to_le_bytes()[..], &0x00ff_0000u32.to_le_bytes()].concat();
+        let options = table.windows(6).position(|bytes| bytes == fill).unwrap();
+        for (at, (key, value)) in [(0x390u16, 3u32), (0x392, 3), (0x53f, 0x1_0001)]
+            .iter()
+            .enumerate()
+        {
+            table[options + at * 6..][..2].copy_from_slice(&key.to_le_bytes());
+            table[options + at * 6 + 2..][..4].copy_from_slice(&value.to_le_bytes());
+        }
+        let inline = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
+        for (bytes, expected) in [(&anchored, None), (&inline, Some(5.0))] {
+            let raised = special_source_with_chpx(bytes, &[0x45, 0x48, 10, 0]);
+            let result = model(&raised);
+            let BodyElement::Paragraph(paragraph) = &result.document.body[0] else {
+                panic!("body paragraph")
+            };
+            let Some(DocRun::Shape(shape)) = paragraph.runs.last() else {
+                panic!("shape: {:?}", paragraph.runs)
+            };
+            assert_eq!(shape.inline, expected.is_some());
+            assert_eq!(shape.inline_position, expected);
+        }
+    }
+
+    #[test]
     fn inline_picture_result_owns_one_resource_and_preserves_model_geometry() {
         let bytes = picture_source("\u{1}\u{1}\r", false);
         let result = {
@@ -2387,7 +2438,7 @@ mod tests {
         assert_eq!(result.resources.len(), 1);
         assert_eq!(images[0].image_path, result.resources[0].key);
         assert_eq!(images[0].mime_type, "image/png");
-        assert_eq!((images[0].width_pt, images[0].height_pt), (36.0, 72.0));
+        assert_eq!((images[0].width_pt, images[0].height_pt), (72.0, 36.0));
         assert_eq!(images[0].rotation, 90.0);
         assert!(images[0].flip_h && images[0].flip_v);
         assert_eq!(images[0].src_rect.as_ref().unwrap().l, 0.375);
@@ -3441,12 +3492,12 @@ mod tests {
         let slots = [None, Some("\u{8}\r"), None, None, None, None];
         let header_float = source_with_typography("B\r", &sections, None, None, None, Some(&slots));
         let header_float = passive_special_source(&header_float);
+        // A float character without its anchor leaves only the drawing out.
         assert!(super::super::direct_model(
             &CompoundFile::open(&header_float).unwrap(),
             1024 * 1024,
         )
-        .unwrap_err()
-        .contains("omitted drawing content"));
+        .is_ok());
         let bytes = source(&format!("{}\r", "x".repeat(100)));
         let cfb = CompoundFile::open(&bytes).unwrap();
         assert!(super::super::direct_model(&cfb, 64 * 1024).is_ok());
@@ -3587,7 +3638,7 @@ mod tests {
     fn incomplete_acquisition_never_returns_a_successful_partial_document() {
         let bytes = source("Visible\r");
         let cfb = CompoundFile::open(&bytes).unwrap();
-        for case in 0..8 {
+        for case in 0..3 {
             let result = super::super::with_acquired_doc(&cfb, |mut facts| {
                 match case {
                     0 => facts.sections.clear(),
@@ -3595,11 +3646,6 @@ mod tests {
                         .sections
                         .push(super::super::sections::Section::for_test(8, 0)),
                     2 => facts.formatting.missing_tables = true,
-                    3 => facts.formatting.unsupported_character_properties = true,
-                    4 => facts.formatting.unsupported_paragraph_properties = true,
-                    5 => facts.formatting.unsupported_piece_properties = true,
-                    6 => facts.pictures.omitted.defer("test"),
-                    7 => facts.floating.omitted = true,
                     _ => unreachable!(),
                 }
                 build(facts, 1024 * 1024)
@@ -4264,8 +4310,9 @@ mod tests {
             assert_eq!(before - facts.pictures.remaining_media_bytes(), charged);
             // Shape 100 stays outside the inline picture-frame class.
             let mut model_budget = 1024;
+            crate::rejection::take_best_effort();
             assert_eq!(facts.pictures.direct_inline(0, &mut model_budget)?, None);
-            assert!(facts.pictures.omitted.is_pending());
+            assert_eq!(crate::rejection::take_best_effort().len(), 1);
             assert!(!facts.pictures.has_selected_direct_resources());
 
             // A failed acquisition commits neither budget nor a cache entry.

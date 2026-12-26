@@ -12,12 +12,13 @@ use ooxml_common::blip::{
 };
 use ooxml_common::depth::{parse_guarded, DepthGuard};
 use ooxml_common::drawing::{DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
-use ooxml_common::math::{parse_styled_omath, MathLook, MathSettings};
+use ooxml_common::math::{display_equations, parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::ns::{attr_ns, is_a_ns, is_xdr_ns, relationships};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::theme::ThemeFormatScheme;
 use ooxml_common::units::EMU_PER_PX_96DPI;
-use std::collections::HashMap;
+use roxmltree::NodeId;
+use std::collections::{HashMap, HashSet};
 // `Cursor` is only used to build in-memory archives in this module's tests; the
 // production archive type is `crate::XlsxZip`.
 #[cfg(test)]
@@ -903,6 +904,7 @@ fn math_run_shape(
     om: roxmltree::Node,
     display: bool,
     jc: Option<String>,
+    continues: bool,
     theme_colors: &[String],
 ) -> Option<ShapeTextRun> {
     let settings = MathSettings {
@@ -910,20 +912,13 @@ fn math_run_shape(
         box_breaks: true,
         ..Default::default()
     };
-    // An object without control properties takes the look of the first run
-    // (Excel's PDF).
-    let first = om
-        .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "r");
-    let math = parse_styled_omath(om, settings, &|node| {
-        let own = Some(node).filter(|n| matches!(n.tag_name().name(), "r" | "ctrlPr"));
-        own.or(first)
-            .map_or_else(MathLook::default, |run| math_look_shape(run, theme_colors))
-    });
+    let read = |node: roxmltree::Node| math_look_shape(node, theme_colors);
+    let math = parse_styled_omath(om, settings, &ooxml_common::math::drawing_look(om, &read));
     (!math.nodes.is_empty()).then_some(ShapeTextRun::Math {
         nodes: math.nodes,
         display,
         jc,
+        continues,
         font_size: math.size,
         color: math.color,
     })
@@ -937,32 +932,42 @@ fn math_run_shape(
 /// `ooxml_common::math` OMML→AST parser unchanged.
 fn push_math_runs_shape(
     node: roxmltree::Node,
+    displays: &HashSet<NodeId>,
     theme_colors: &[String],
     runs: &mut Vec<ShapeTextRun>,
 ) {
     match node.tag_name().name() {
-        "oMath" => runs.extend(math_run_shape(node, false, None, theme_colors)),
+        "oMath" => {
+            let display = displays.contains(&node.id());
+            runs.extend(math_run_shape(node, display, None, false, theme_colors));
+        }
         "oMathPara" => {
             let jc = ooxml_common::math::justification(node);
-            runs.extend(
-                node.children()
-                    .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
-                    .filter_map(|om| math_run_shape(om, true, jc.clone(), theme_colors)),
-            );
+            let first = runs.len();
+            for om in node.children().filter(|n| n.tag_name().name() == "oMath") {
+                let (display, continues) = (displays.contains(&om.id()), runs.len() > first);
+                runs.extend(math_run_shape(
+                    om,
+                    display,
+                    jc.clone(),
+                    continues,
+                    theme_colors,
+                ));
+            }
         }
         "AlternateContent" => {
             if let Some(sel) =
                 ooxml_common::mce::select_alternate_content(node, &xlsx_understands_ns)
             {
                 for c in sel.children().filter(|n| n.is_element()) {
-                    push_math_runs_shape(c, theme_colors, runs);
+                    push_math_runs_shape(c, displays, theme_colors, runs);
                 }
             }
         }
         // a14:m wrapper (local name "m") holds an m:oMathPara / m:oMath.
         "m" => {
             for c in node.children().filter(|n| n.is_element()) {
-                push_math_runs_shape(c, theme_colors, runs);
+                push_math_runs_shape(c, displays, theme_colors, runs);
             }
         }
         _ => {}
@@ -1039,6 +1044,7 @@ pub(crate) fn parse_tx_body(
                 let mut space_before: Option<SpaceLine> = None;
                 let mut space_after: Option<SpaceLine> = None;
                 let mut runs: Vec<ShapeTextRun> = Vec::new();
+                let mut displays = None;
                 for pc in c.children().filter(|n| n.is_element()) {
                     match pc.tag_name().name() {
                         "pPr" => {
@@ -1198,7 +1204,8 @@ pub(crate) fn parse_tx_body(
                         // bare `m:oMath` / `m:oMathPara`, the `a14:m` wrapper
                         // (local name "m"), or `mc:AlternateContent`.
                         "oMath" | "oMathPara" | "AlternateContent" | "m" => {
-                            push_math_runs_shape(pc, theme_colors, &mut runs);
+                            let displays = displays.get_or_insert_with(|| display_equations(c));
+                            push_math_runs_shape(pc, displays, theme_colors, &mut runs);
                         }
                         _ => {}
                     }
@@ -2671,8 +2678,8 @@ mod math_tests {
     }
 
     /// Inline math is a bare `a14:m` (local name "m") directly under `a:p`,
-    /// holding `m:oMath` (not oMathPara). It extracts as inline (display:false)
-    /// and inherits size + colour from the math run's `a:rPr`.
+    /// holding `m:oMath` (not oMathPara). Alone on its line Excel draws it as a
+    /// display. It inherits size + colour from the math run's `a:rPr`.
     #[test]
     fn parses_inline_bare_a14m_with_size_and_color() {
         let xml = format!(
@@ -2698,7 +2705,7 @@ mod math_tests {
                 nodes,
                 ..
             } => {
-                assert!(!*display, "bare a14:m + m:oMath → inline");
+                assert!(*display, "alone on its line");
                 assert_eq!(*font_size, Some(28.0), "size from math run rPr sz/100");
                 assert_eq!(
                     color.as_deref(),
@@ -2728,6 +2735,39 @@ mod math_tests {
         assert_eq!(run["nodes"][0]["__color"], "#7030A0");
         assert_eq!(run["nodes"][1]["__size"], 2.0);
         assert_eq!(run["nodes"][1]["__color"], "currentColor");
+    }
+
+    /// Excel's PDF: an equation beside text is no display, not even one in an
+    /// `m:oMathPara`, and each equation of an `m:oMathPara` has its line.
+    #[test]
+    fn math_beside_text_is_inline() {
+        let om = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+        let text = "<a:r><a:t>E=</a:t></a:r>";
+        for (content, expected) in [
+            (
+                format!("{text}<a14:m><m:oMathPara>{om}</m:oMathPara></a14:m>"),
+                vec![(false, false)],
+            ),
+            (
+                format!("{text}<a:br/><a14:m>{om}</a14:m>"),
+                vec![(true, false)],
+            ),
+            (
+                format!("<a14:m><m:oMathPara>{om}{om}</m:oMathPara></a14:m>"),
+                vec![(true, false), (true, true)],
+            ),
+        ] {
+            let xml = format!("<xdr:txBody {NS}><a:p>{content}</a:p></xdr:txBody>");
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let body = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+            let runs = body.paragraphs[0].runs.iter().filter_map(|run| match run {
+                ShapeTextRun::Math {
+                    display, continues, ..
+                } => Some((*display, *continues)),
+                _ => None,
+            });
+            assert_eq!(runs.collect::<Vec<_>>(), expected, "{content}");
+        }
     }
 
     /// Text + break + math coexist in one paragraph; the run order is preserved

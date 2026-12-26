@@ -28,6 +28,8 @@ export type JustifiedCompressionOption = boolean | Readonly<{
   /** Lines with East Asian text follow WORD_MODE15_JUSTIFIED_SHARES; the
    * characters whose boundaries count there. */
   shares?: JustifiedGapCharacters;
+  /** WORD_LATIN_LINE_END_ROOM: a mark hangs where the spaces take the rest. */
+  marksHang?: boolean;
 }>;
 
 export function layoutLines(
@@ -236,6 +238,7 @@ export function layoutLines(
     justifiedCompressionAdmissionOnly: typeof justifiedCompression === 'object'
       && justifiedCompression.admissionOnly === true,
     justifiedShares: typeof justifiedCompression === 'object' ? justifiedCompression.shares : undefined,
+    justifiedMarksHang: typeof justifiedCompression === 'object' && justifiedCompression.marksHang === true,
     lineEndIdeographicSpaceHangs,
     ...(lineFit ? { lineFit } : {}),
     ...(cjkClosingMarkHang ? { cjkClosingMarkHang } : {}), internalLimitScale, passContext,

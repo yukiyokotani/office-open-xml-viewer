@@ -378,7 +378,7 @@ impl Store<'_> {
             .into_iter()
             .collect();
         let align = if pseudo_inline {
-            super::pseudo_inline_alignment(anchor, &head.placement)?
+            super::pseudo_inline_alignment(anchor, &head.placement, 0.0)?
         } else {
             direct_alignment(anchor, &head.placement)
         };

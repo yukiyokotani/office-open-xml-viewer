@@ -183,14 +183,10 @@ it.each(['cached', 'no engine', 'conversion', 'rasterization'] as const)('%s pre
           expect(image).toMatchObject({ w: 72, h: 48, angle: 0 });
           if (vert === 'horz') {
             horizontalImage = image;
-            if (!display) {
-              expect(image.x - calls[0].x).toBeCloseTo(10);
-              expect(calls[1].x - image.x).toBeCloseTo(image.w);
-              expect(calls[1].y).toBeCloseTo(calls[0].y);
-            } else {
-              expect(image.y).toBeGreaterThan(calls[0].y);
-              expect(calls[1].y).toBeGreaterThan(image.y + image.h);
-            }
+            // Beside text every equation shares the line (Excel's PDF).
+            expect(image.x - calls[0].x).toBeCloseTo(10);
+            expect(calls[1].x - image.x).toBeCloseTo(image.w);
+            expect(calls[1].y).toBeCloseTo(calls[0].y);
           } else {
             expect(image.w).toBe(horizontalImage!.w);
             expect(image.h).toBe(horizontalImage!.h);
@@ -224,4 +220,16 @@ it.each(['cached', 'no engine', 'conversion', 'rasterization'] as const)('%s pre
   } finally {
     vi.mocked(rasterizeMathSvg).mockResolvedValue({ source: {} as CanvasImageSource, widthPx: 3, heightPx: 2 });
   }
+});
+
+it('draws equal equations of a sheet once', async () => {
+  const equation = (text: string) => ({ type: 'math', display: false, fontSize: 18,
+    nodes: [{ kind: 'run', text, style: 'italic' }] });
+  const mathMLToSvg = vi.fn(async () => ({ svg: '<svg/>', widthEm: 1, ascentEm: 1, descentEm: 0 }));
+  vi.mocked(rasterizeMathSvg).mockClear();
+  await prepareWorksheetMath({ shapeGroups: [{ shapes: [{ text: { paragraphs: [
+    { runs: [equation('x'), equation('y'), equation('x')] }] } }] }] } as never,
+  { loadMathJax: async () => {}, mathMLToSvg });
+  expect(mathMLToSvg).toHaveBeenCalledTimes(2);
+  expect(rasterizeMathSvg).toHaveBeenCalledTimes(2);
 });

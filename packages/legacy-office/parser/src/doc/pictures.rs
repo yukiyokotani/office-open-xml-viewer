@@ -22,8 +22,6 @@ pub(super) struct Store<'a> {
     budget: usize,
     remaining_bytes: usize,
     occurrences: u32,
-    /// Inline picture frames that produced no picture.
-    pub omitted: crate::rejection::Deferred,
     /// The hidden `_PictureBullets` document, when the source has one.
     bullet_document: Option<super::picture_bullets::Document<'a>>,
     /// Acquired picture-bullet frames by PICF offset. Retained as source
@@ -42,7 +40,6 @@ impl<'a> Store<'a> {
             budget: 1_000_000,
             remaining_bytes: 128 * 1024 * 1024,
             occurrences: 0,
-            omitted: Default::default(),
             bullet_document: None,
             bullets: BTreeMap::new(),
         }
@@ -245,7 +242,7 @@ fn read_with_limit<'a>(
     placeholder: &mut bool,
     raster: crate::officeart::raster::Raster,
 ) -> Result<Option<Picture<'a>>, String> {
-    // MS-ODRAW 2.2.40: groups, deleted shapes, OLE and connectors are not
+    // MS-ODRAW 2.2.40: groups, deleted shapes and connectors are not
     // passive picture frames, and the inline consumer admits only the
     // msosptPictureFrame (75) class. Do not dereference other BLIPs.
     let Some(frame) = read_frame(data, offset, budget, remaining_bytes, raster, |shape| {
@@ -268,9 +265,17 @@ fn read_with_limit<'a>(
     if props.crop[0] + props.crop[1] >= 100000 || props.crop[2] + props.crop[3] >= 100000 {
         return Err(unsupported("empty Word picture crop"));
     }
+    // The PICF states the box in the line, which holds the turned bounds as
+    // an anchor rectangle does: Word writes a picture of 108 x 36 pt turned
+    // by 90 degrees as 36 x 108 pt.
+    let (unturned, _) = super::floating::oriented(
+        [0.0, 0.0, frame.extent[0] as f64, frame.extent[1] as f64],
+        props.rotation as f64 / 60_000.0,
+        [false; 2],
+    );
     Ok(Some(Picture {
         image,
-        extent: frame.extent,
+        extent: [unturned[2] as i64, unturned[3] as i64],
         crop: props.crop,
         flip: props.flip,
         rotation: props.rotation,
@@ -342,7 +347,9 @@ fn read_frame<'a>(
                 }
                 props.shape = Some(record.instance);
                 let flags = u32_at(record.payload, 4)?;
-                props.passive_picture = flags & 0x11d == 0;
+                // fOleShape (0x10) only says that an object belongs to the
+                // frame, as for a floating picture; the object is not read.
+                props.passive_picture = flags & 0x10d == 0;
                 props.flip = [flags & 0x40 != 0, flags & 0x80 != 0];
             }
             _ => {} // No client data, OLE, script, or external resources executed.
@@ -405,7 +412,8 @@ pub(super) struct Options {
     pub crop: [i64; 4],
     flip: [bool; 2],
     pub rotation: i64,
-    pseudo_inline: bool,
+    /// fPseudoInline of the Diagram Boolean Properties (MS-ODRAW).
+    pub pseudo_inline: bool,
     /// MS-ODRAW 2.3.4.7 pWrapPolygonVertices (0x0383) is present: the
     /// authored tight/through contour.
     pub authored_wrap_contour: bool,
@@ -573,7 +581,8 @@ mod tests {
             let second = store.direct_inline(0, &mut model_budget).unwrap().unwrap();
             assert_eq!(first, second);
             assert_eq!(first.mime_type, mime);
-            assert_eq!((first.width_pt, first.height_pt), (36.0, 72.0));
+            // The unturned size of a 36 x 72 pt box in the line.
+            assert_eq!((first.width_pt, first.height_pt), (72.0, 36.0));
             assert_eq!(first.rotation, 90.0);
             assert!(first.flip_h && first.flip_v);
             let crop = first.crop.unwrap();
@@ -747,11 +756,12 @@ mod tests {
     fn pseudo_inline_placeholders_project_nothing_but_other_empty_frames_are_omitted() {
         let placeholder = fixture(&[(0x53f, 0x0001_0001)], &[]);
         let mut store = Store::new(&placeholder);
+        crate::rejection::take_best_effort();
         assert!(store
             .direct_inline(0, &mut usize::MAX.clone())
             .unwrap()
             .is_none());
-        assert!(!store.omitted.is_pending());
+        assert_eq!(crate::rejection::take_best_effort(), []);
         // An explicit false, or a BLIP-referencing frame, is not a placeholder.
         for properties in [
             &[(0x53fu16, 0x0001_0000u32)][..],
@@ -761,7 +771,7 @@ mod tests {
             let mut store = Store::new(&data);
             let result = store.direct_inline(0, &mut usize::MAX.clone());
             assert!(
-                result.is_err() || store.omitted.is_pending(),
+                result.is_err() || !crate::rejection::take_best_effort().is_empty(),
                 "{properties:x?}"
             );
             assert!(store.placeholders.is_empty());
@@ -836,13 +846,24 @@ mod tests {
     fn non_picture_and_external_only_shapes_are_not_fabricated() {
         let data = fixture(&[(0x0106, 2)], &[]);
         assert!(read(&data, 0, &mut 100).unwrap().is_none());
-        for flag in [1u32, 4, 8, 16, 256] {
+        for flag in [1u32, 4, 8, 256] {
             let mut data = fixture(&[(0x104, 1)], &[record(0xf01e, 0, &[])]);
             data[88..92].copy_from_slice(&flag.to_le_bytes());
-            // A malformed BLIP is deliberately not dereferenced on an OLE,
+            // A malformed BLIP is deliberately not dereferenced on a
             // deleted, group, patriarch or connector shape.
             assert!(read(&data, 0, &mut 100).unwrap().is_none());
         }
+    }
+    #[test]
+    fn the_picture_of_an_embedded_object_is_shown() {
+        let mut data = fixture(&[(0x104, 1)], &[raster()]);
+        data[88..92].copy_from_slice(&0xa10u32.to_le_bytes());
+        let picture = read(&data, 0, &mut 100).unwrap().expect("OLE picture");
+        assert_eq!(picture.image.bytes, png());
+        // An object without one shows nothing.
+        let mut data = fixture(&[], &[]);
+        data[88..92].copy_from_slice(&0xa10u32.to_le_bytes());
+        assert!(read(&data, 0, &mut 100).unwrap().is_none());
     }
     #[test]
     fn ranges_dimensions_and_work_are_bounded() {
@@ -898,13 +919,17 @@ mod tests {
         bse[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
         let data = fixture(&[(0x104, 1)], &[record(0xf007, 0x62, &bse)]);
         let mut store = Store::new(&data);
+        crate::rejection::take_best_effort();
         assert!(store
             .direct_inline(0, &mut usize::MAX.clone())
             .unwrap()
             .is_none());
         assert_eq!(
-            store.omitted.reason(),
-            Some("Word inline picture frame without a picture")
+            crate::rejection::take_best_effort(),
+            [(
+                crate::rejection::BestEffort::Skipped,
+                "Word inline picture frame without a picture"
+            )]
         );
         assert!(store
             .finish_direct_resources(&mut usize::MAX.clone())

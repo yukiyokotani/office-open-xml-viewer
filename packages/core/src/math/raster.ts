@@ -2,29 +2,20 @@ import { recolorSvg, type MathSvg } from './mathjax.js';
 import { createAuxCanvas, type AuxContext } from '../canvas/aux-canvas.js';
 import { clampCanvasSize } from '../canvas/clamp.js';
 
-const MATH_RASTER_PX_PER_EM = 256;
-const MATH_RASTER_CACHE_PX_PER_EM = 64;
+const MATH_RASTER_PX_PER_EM = 64;
+/** An equation is drawn at twice its picture's resolution and reduced once:
+ * nearer to the exact coverage of thin rules than one drawing at 64 px/em, and
+ * than two reductions from 256 px/em, whose odd sizes do not halve exactly. On
+ * a canvas without a GPU the reductions take most of the time of an equation,
+ * and they grow with the area. */
+const MATH_RASTER_SUPERSAMPLE = 2;
 
 export interface RasterizedMathSvg {
   readonly source: CanvasImageSource;
   readonly widthPx: number;
   readonly heightPx: number;
-}
-
-/** Give the standalone SVG deterministic intrinsic pixels for its auxiliary
- * Canvas backing store. MathJax otherwise emits `ex` dimensions whose raster
- * resolution can vary by realm and then blur on HiDPI output. */
-export function sizeMathSvgForRaster(
-  svg: string,
-  widthEm: number,
-  heightEm: number,
-): string {
-  const widthPx = Math.max(1, Math.round(widthEm * MATH_RASTER_PX_PER_EM));
-  const heightPx = Math.max(1, Math.round(heightEm * MATH_RASTER_PX_PER_EM));
-  return svg.replace(/<svg([^>]*?)>/, (_match, attributes: string) => {
-    const clean = attributes.replace(/\s(?:width|height)="[^"]*"/g, '');
-    return `<svg${clean} width="${widthPx}" height="${heightPx}">`;
-  });
+  /** The colour it was drawn in. */
+  readonly color?: string;
 }
 
 interface PaintState {
@@ -55,21 +46,14 @@ function decodeXmlText(value: string): string {
   });
 }
 
+const PRESENTATION_ATTRIBUTES =
+  /(?:^|\s)(fill|stroke|stroke-width|stroke-linecap|stroke-linejoin|fill-rule|opacity|style)="([^"]*)"/g;
+
 function presentationAttributes(source: string): Map<string, string> {
+  // One pass: the source of a glyph includes its whole outline.
   const properties = new Map<string, string>();
-  for (const name of [
-    'fill',
-    'stroke',
-    'stroke-width',
-    'stroke-linecap',
-    'stroke-linejoin',
-    'fill-rule',
-    'opacity',
-  ]) {
-    const value = attribute(source, name);
-    if (value !== undefined) properties.set(name, value);
-  }
-  const style = attribute(source, 'style');
+  for (const [, name, value] of source.matchAll(PRESENTATION_ATTRIBUTES)) properties.set(name, value);
+  const style = properties.get('style');
   if (style) {
     for (const declaration of style.split(';')) {
       const separator = declaration.indexOf(':');
@@ -304,56 +288,41 @@ export async function rasterizeMathSvg(
 }
 
 /** `source` reduced to the given size, or undefined without a Canvas. */
-function reduced(source: CanvasImageSource, widthPx: number, heightPx: number): CanvasImageSource & Size | undefined {
+function reduced(
+  source: CanvasImageSource,
+  widthPx: number,
+  heightPx: number,
+  quality: ImageSmoothingQuality,
+): CanvasImageSource & Size | undefined {
   const canvas = createAuxCanvas(widthPx, heightPx);
   const context = canvas?.getContext('2d');
   if (!canvas || !context) return undefined;
   context.imageSmoothingEnabled = true;
-  context.imageSmoothingQuality = 'high';
+  context.imageSmoothingQuality = quality;
   context.drawImage(source, 0, 0, widthPx, heightPx);
   return canvas;
 }
 
 function rasterize(output: MathSvg, color: string): RasterizedMathSvg {
-  const requestedWidth = output.widthEm * MATH_RASTER_PX_PER_EM;
-  const requestedHeight = (output.ascentEm + output.descentEm) * MATH_RASTER_PX_PER_EM;
-  const { width: widthPx, height: heightPx } = clampCanvasSize(
-    requestedWidth,
-    requestedHeight,
+  const pxPerEm = MATH_RASTER_PX_PER_EM * MATH_RASTER_SUPERSAMPLE;
+  const clamped = clampCanvasSize(
+    output.widthEm * pxPerEm,
+    (output.ascentEm + output.descentEm) * pxPerEm,
   );
-  const canvas = createAuxCanvas(widthPx, heightPx);
+  const widthPx = Math.max(1, Math.floor(clamped.width / MATH_RASTER_SUPERSAMPLE));
+  const heightPx = Math.max(1, Math.floor(clamped.height / MATH_RASTER_SUPERSAMPLE));
+  const canvas = createAuxCanvas(widthPx * MATH_RASTER_SUPERSAMPLE, heightPx * MATH_RASTER_SUPERSAMPLE);
   const context = canvas?.getContext('2d');
   if (!canvas || !context || typeof Path2D === 'undefined') {
     throw new Error('Math SVG rasterization requires Canvas 2D and Path2D support');
   }
-  const svg = sizeMathSvgForRaster(
-    recolorSvg(output.svg, color),
-    output.widthEm,
-    output.ascentEm + output.descentEm,
-  );
-  drawMathJaxSvg(context, svg, widthPx, heightPx);
-  let source: CanvasImageSource = canvas;
-  let cachedWidthPx = widthPx;
-  let cachedHeightPx = heightPx;
-  // Chromium does not materially distinguish `low` and `high` quality when a
-  // very dense CanvasImageSource is reduced directly to typical text size.
-  // Build a small mip level once, while the resource is prepared, so every
-  // later Window/Worker paint performs only a modest final reduction. Two 2x
-  // passes retain the 256 px/em path detail without paying that 16x reduction
-  // on every frame.
-  const targetScale = MATH_RASTER_CACHE_PX_PER_EM / MATH_RASTER_PX_PER_EM;
-  const targetWidthPx = Math.max(1, Math.round(widthPx * targetScale));
-  const targetHeightPx = Math.max(1, Math.round(heightPx * targetScale));
-  while (cachedWidthPx > targetWidthPx || cachedHeightPx > targetHeightPx) {
-    const nextWidthPx = Math.max(targetWidthPx, Math.ceil(cachedWidthPx / 2));
-    const nextHeightPx = Math.max(targetHeightPx, Math.ceil(cachedHeightPx / 2));
-    const next = reduced(source, nextWidthPx, nextHeightPx);
-    if (!next) break;
-    source = next;
-    cachedWidthPx = nextWidthPx;
-    cachedHeightPx = nextHeightPx;
-  }
-  return { source, widthPx: cachedWidthPx, heightPx: cachedHeightPx };
+  drawMathJaxSvg(context, recolorSvg(output.svg, color), canvas.width, canvas.height);
+  // At exactly a half, `low` (bilinear) is the average of four pixels; `high`
+  // gives the same pixels in Chromium and takes twice the time.
+  const source = reduced(canvas, widthPx, heightPx, 'low');
+  return source
+    ? { source, widthPx, heightPx, color }
+    : { source: canvas, widthPx: canvas.width, heightPx: canvas.height, color };
 }
 
 interface Size { readonly width: number; readonly height: number }
@@ -389,7 +358,7 @@ export function drawMathRaster(
     if (reduction > 3 && Number.isFinite(reduction)) {
       for (; reduction > 2; reduction /= 2) {
         const half = halves.get(image)
-          ?? reduced(image, Math.ceil(image.width / 2), Math.ceil(image.height / 2));
+          ?? reduced(image, Math.ceil(image.width / 2), Math.ceil(image.height / 2), 'high');
         if (!half) break;
         halves.set(image, half);
         image = half;
@@ -406,6 +375,8 @@ export function tintMathRaster(
   raster: RasterizedMathSvg,
   color: string,
 ): CanvasImageSource {
+  // Callers rasterize in black, the colour of most equations.
+  if (color === raster.color) return raster.source;
   const output = ownColors.get(raster);
   if (output) return rasterize(output, color).source;
   const canvas = createAuxCanvas(raster.widthPx, raster.heightPx);

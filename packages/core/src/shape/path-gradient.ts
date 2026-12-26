@@ -454,7 +454,8 @@ function paintPyramid(
   target.rect(-px, -py, 1 + 2 * px, 1 + 2 * py);
   target.clip();
   target.fillStyle = gradient(oy, 0, 1);
-  target.fillRect(-px, -py, 1 + 2 * px, 1 + 2 * py);
+  // Past the clip, so that an edge pixel is not antialiased twice.
+  target.fillRect(-1, -1, 3, 3);
   target.restore();
   target.beginPath();
   for (const edge of [0, 1]) {

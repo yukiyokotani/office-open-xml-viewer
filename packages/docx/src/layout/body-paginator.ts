@@ -2305,7 +2305,7 @@ function* paginateBodyPassSteps(
       const nextLocation = acquisitionLocation(state);
       // A modern common note area spans every body column; its band
       // closes with the page, after the reference transaction resolves.
-      if (nextLocation.flowDomainId !== previousFlowDomainId && !noteController) noteProgress.openBand();
+      if (nextLocation.flowDomainId !== previousFlowDomainId && !noteController) noteProgress.assertProgress();
       session.moveAcquisitionCursor(nextLocation);
       // WORD_PER_COLUMN_FOOTNOTE_BANDS: a new column owns its own note band;
       // continuations of the previous column's notes open it.

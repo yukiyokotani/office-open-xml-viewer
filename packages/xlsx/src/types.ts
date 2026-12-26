@@ -774,9 +774,9 @@ export type ShapeTextRun =
       type: 'math';
       /** OMML AST (shared `MathNode` model) for the equation. */
       nodes: MathNode[];
-      /** true = block (`m:oMathPara`), false = inline (`m:oMath`). */
+      /** true = alone on its line, false = beside text. */
       display: boolean;
-      /** Point size when the run carries an explicit `rPr@sz`; else inherit. */
+      /** Point size when the run carries an explicit `rPr@sz`; else 11. */
       fontSize?: number;
       color?: string;
     };

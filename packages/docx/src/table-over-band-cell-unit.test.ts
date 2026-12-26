@@ -70,7 +70,7 @@ function layout(body: string, { mode, narrow = false, plain = false, footnote, c
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
-      ${mode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+      ${mode || footnote ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
       ${footnote ? `<Relationship Id="notes" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
       ${image ? `<Relationship Id="img" Type="${rel}/image" Target="media/a.png"/>` : ''}
       ${headers ? `<Relationship Id="hFirst" Type="${rel}/header" Target="header1.xml"/><Relationship Id="hDefault" Type="${rel}/header" Target="header2.xml"/>` : ''}
@@ -93,9 +93,10 @@ function layout(body: string, { mode, narrow = false, plain = false, footnote, c
     </w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>`],
     ...(footnote ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">${separator('separator', -1)}${separator('continuationSeparator', 0)}${(footnote === true ? [para('NOTE')] : footnote)
       .map((body, index) => `<w:footnote w:id="${index + 1}">${body}</w:footnote>`).join('')}</w:footnotes>`] as [string, string]] : []),
-    ...(mode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
-      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
-    </w:compat></w:settings>`] as [string, string]] : []),
+    ...(mode || footnote ? [['word/settings.xml', `<w:settings xmlns:w="${w}">
+      ${footnote ? '<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>' : ''}
+      ${mode ? `<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat>` : ''}
+    </w:settings>`] as [string, string]] : []),
   ]);
   const parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
   const document = plain ? { ...parsed, settings: { ...parsed.settings, __plainTableRowPagination: true } } : parsed;
