@@ -3786,10 +3786,8 @@ function plannedBaselinePt(
   // Windows Word 16.0 #1885 controls: ruby lines under automatic multiples
   // keep the same top-pinned baseline as text lines (the guide's top is part
   // of the line's natural box, WORD_RUBY_LINE_ASCENT).
-  // Lines without ruby in a ruby paragraph (its uniform reserve) are
-  // unmeasured and stay centred.
   const autoMultiple = context.lineSpacing?.rule === 'auto'
-    && (!context.hasRuby || measuredRubyLine(raw))
+    && (raw.hasRuby !== true || measuredRubyLine(raw))
     && !context.lineGrid.active;
   const compressedAuto = autoMultiple && (context.lineSpacing?.value ?? 1) < 1;
   const centerBoxPt = autoMultiple && !compressedAuto
@@ -5394,7 +5392,7 @@ function planMeasuredLines(
     && textService?.libreOfficeLineBoxes !== true
     && !nonHorizontalContainerFlow
     && (flow.pageWritingMode === 'vertical-rl' || (!verticalPageFrame && flow.verticalCJK !== true))
-    && !context.lineGrid.active && context.sectionDocumentGrid !== true && !context.hasRuby
+    && !context.lineGrid.active && context.sectionDocumentGrid !== true
     && context.lineSpacing?.rule === 'auto' && context.lineSpacing.value > 1;
   const exactWordLineBoxes = exactLineBaselinePt !== undefined
     && (textService?.libreOfficeLineBoxes !== true
@@ -5460,7 +5458,6 @@ function planMeasuredLines(
     void WORD_RUBY_LINE_ASCENT;
     const atLeastRubyLine = !specified && measuredRubyLine(raw)
       && context.lineSpacing?.rule === 'atLeast'
-      && compat.specifiedTextLineBoxMode15
       && !context.lineGrid.active && raw.topY === undefined;
     // WORD_VERTICAL_LINE_CENTRED_BOX: an off-grid atLeast line of an upright
     // vertical section keeps its centred box at the tail and puts the added
@@ -5484,14 +5481,14 @@ function planMeasuredLines(
     // the whole line; half of the space the minimum adds moves it down. A
     // line above its minimum got none: its height may be its mark's cells.
     void WORD_AT_LEAST_LINE_LEADING_BEFORE;
-    const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast' && !context.hasRuby
+    const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast'
       && measuredLine.advancePt <= context.lineSpacing.value
       && !verticalPageFrame && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
       && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
       ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, lineBoxHeight(
         null, raw.ascent, raw.descent, 1,
         context.lineGrid.active ? { type: 'lines', linePitchPt: context.lineGrid.pitchPt } : undefined,
-        false, raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined, undefined, 0, raw.latinGridCountSingle,
+        raw.hasRuby === true, raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined, undefined, 0, raw.latinGridCountSingle,
       ))) / 2
       : 0;
     const flowBaselinePt = extraAboveLine
@@ -5852,7 +5849,7 @@ function planMeasuredLines(
     const ownSpacing = context.lineSpacing?.rule === 'auto' && !raw.positionAuto && !raw.sharedPosition
       ? null : context.lineSpacing;
     const ownHeightPt = context.lineGrid.active ? lineBoxHeight(
-      ownSpacing, raw.ascent, raw.descent, 1, undefined, context.hasRuby,
+      ownSpacing, raw.ascent, raw.descent, 1, undefined, raw.hasRuby === true,
       raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined,
       raw.positionAuto, raw.inlinePictureTextSingle, raw.latinGridCountSingle,
     ) : measuredLine.advancePt;
@@ -5862,7 +5859,7 @@ function planMeasuredLines(
     const pageEdgeOverhangPt = !context.lineGrid.active && libreOfficeLines
       && context.lineSpacing?.rule === 'auto' && context.lineSpacing.value > 1
       ? Math.max(0, measuredLine.advancePt - lineBoxHeight(
-        null, raw.ascent, raw.descent, 1, undefined, context.hasRuby, raw.intendedSingle,
+        null, raw.ascent, raw.descent, 1, undefined, raw.hasRuby === true, raw.intendedSingle,
         raw.eastAsian, raw.gridCountSingle,
       ))
       : 0;
@@ -5871,7 +5868,7 @@ function planMeasuredLines(
     // plannedBaselinePt) may hang. Only lines whose advance is the single
     // line times the multiple (§17.3.1.33): an inline picture's or a
     // uniformly positioned line's allocation is unmeasured here.
-    const wordSingleLinePt = wordAutoMultipleOverhang && !raw.sharedPosition
+    const wordSingleLinePt = wordAutoMultipleOverhang && raw.hasRuby !== true && !raw.sharedPosition
       && !((raw.inlinePictureTextSingle ?? 0) > 0)
       ? lineBoxHeight(null, raw.ascent, raw.descent, 1, undefined, false, raw.intendedSingle)
       : undefined;

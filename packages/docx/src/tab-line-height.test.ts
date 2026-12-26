@@ -226,21 +226,21 @@ describe('the mark\'s line and the other line allocations', () => {
     expect(leaders.filter(({ origin }) => origin.xPt >= 105 && origin.xPt < 165)).toHaveLength(0);
   });
 
-  it('keeps the one advance of a ruby paragraph', () => {
+  it('gives a line of tabs its own cell beside a line with ruby', () => {
     const ruby = run('\u6f22', { fontSize: 32, ruby: { text: '\u304b\u3093', fontSizePt: 12, hpsRaisePt: 24 } } as object);
     const { pages } = layout([para([ruby, lineBreak, run('\t')]), para([run('next')])],
       { ...GRID, pageHeight: 160 } as SectionProps);
-    expect((pages[0]!.layers.body[0] as ParagraphLayout).lines.map((line) => line.advancePt)).toEqual([54, 54]);
-    expect(pages).toHaveLength(2);
+    expect((pages[0]!.layers.body[0] as ParagraphLayout).lines.map((line) => line.advancePt)).toEqual([54, 18]);
+    expect(pages).toHaveLength(1);
   });
 
-  it('leaves a ruby paragraph\'s allocation alone where a line of tabs would exceed it', () => {
+  it('gives a line of tabs the mark\'s height in a paragraph with ruby', () => {
     const ruby = run('\u6f22', { ruby: { text: '\u304b', fontSizePt: 6, hpsRaisePt: 10 } } as object);
     const tabs = (extra: object) => first([para([ruby, lineBreak, run('\t', { fontSize: 40 }), ...(extra as Run[])],
       mark(60))]).lines.map((line) => line.advancePt);
     const [text, last] = tabs([]);
-    expect(last).toBeCloseTo(text!, 6);
-    expect(last).toBeLessThan(60);
+    expect(last).toBeCloseTo(72, 6);
+    expect(text).toBeLessThan(60);
   });
 
   // One 24 pt tab against an empty paragraph with the same 12 pt mark: the
