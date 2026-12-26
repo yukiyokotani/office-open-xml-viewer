@@ -33,6 +33,7 @@ import type { LegendCells, LegendEntryText, OfficeLegendKey } from './legend-cel
 import { officeTitleBand } from './title.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { legendSeriesWithTrendlines } from './trendline.js';
+import { canvasLineJoin } from '../../draw/line-join';
 
 
 /** Line-shaped legend swatch styles match Excel's actual chart-type
@@ -480,9 +481,7 @@ function drawLegendSwatchBody(
       outlineCustomDash, outlineDash, ctx.lineWidth,
     ));
     ctx.lineCap = outlineCap === 'rnd' ? 'round' : outlineCap === 'sq' ? 'square' : 'butt';
-    ctx.lineJoin = outlineJoin === 'round' || outlineJoin === 'bevel'
-      ? outlineJoin
-      : 'miter';
+    ctx.lineJoin = canvasLineJoin(outlineJoin);
     ctx.beginPath();
     const ly = y + h / 2;
     ctx.moveTo(x, ly);
@@ -507,9 +506,7 @@ function drawLegendSwatchBody(
         outlineCustomDash, outlineDash, ctx.lineWidth,
       ));
       ctx.lineCap = outlineCap === 'rnd' ? 'round' : outlineCap === 'sq' ? 'square' : 'butt';
-      ctx.lineJoin = outlineJoin === 'round' || outlineJoin === 'bevel'
-        ? outlineJoin
-        : 'miter';
+      ctx.lineJoin = canvasLineJoin(outlineJoin);
       ctx.strokeRect(
         x + outlineWidth / 2,
         y + outlineWidth / 2,

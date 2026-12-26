@@ -9,6 +9,7 @@ import {
   chartStyleFillDecision,
 } from './style-paint.js';
 import { paintActiveChartImageFill } from './image-fill-context.js';
+import { canvasLineJoin } from '../draw/line-join';
 
 /** Resolve only the fill component of a label shape. Hosts use this same pure
  * decision before rendering to warm picture fills; the painter's full label
@@ -171,9 +172,7 @@ export function paintChartLabelBox(
     if (box.borderCap === 'rnd') target.lineCap = 'round';
     else if (box.borderCap === 'sq') target.lineCap = 'square';
     else if (box.borderCap === 'flat') target.lineCap = 'butt';
-    if (box.borderJoin === 'round') target.lineJoin = 'round';
-    else if (box.borderJoin === 'bevel') target.lineJoin = 'bevel';
-    else if (box.borderJoin === 'miter') target.lineJoin = 'miter';
+    target.lineJoin = canvasLineJoin(box.borderJoin);
     // Compound rails remain parsed-only until Office rail geometry is established;
     // painting a single authored stroke is preferable to inventing rail ratios.
     target.strokeRect(rect.x, rect.y, rect.w, rect.h);

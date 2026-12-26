@@ -1,5 +1,6 @@
 import type { Stroke } from '../types/common';
 import { drawingmlLineDashArray, shapeStrokeDashArray } from '../draw/dash';
+import { canvasLineJoin } from '../draw/line-join';
 export interface ResolvedStrokeGeometry {
   readonly lineWidth: number;
   readonly lineCap: 'butt' | 'round' | 'square';
@@ -19,7 +20,7 @@ export function resolveStrokeGeometry(stroke: Stroke | null, scale: number): Res
   const requestedCap = stroke.lineCap ?? 'butt';
   const hasZeroDash = dash.some((length, index) => index % 2 === 0 && length === 0);
   const value = { lineWidth: lw, lineCap: requestedCap === 'butt' && hasZeroDash ? 'square' as const : requestedCap,
-    lineJoin: stroke.lineJoin ?? 'miter', miterLimit: stroke.miterLimit ?? 10, dash: Object.freeze(dash) };
+    lineJoin: canvasLineJoin(stroke.lineJoin), miterLimit: stroke.miterLimit ?? 10, dash: Object.freeze(dash) };
   if (!Number.isFinite(value.lineWidth) || !Number.isFinite(value.miterLimit) || value.miterLimit <= 0
     || !value.dash.every((v) => Number.isFinite(v) && v >= 0)) throw new RangeError('Invalid resolved DrawingML stroke');
   return Object.freeze(value);

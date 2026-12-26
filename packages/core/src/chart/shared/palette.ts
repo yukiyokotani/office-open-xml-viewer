@@ -6,6 +6,7 @@ import { resolveNativeFill as resolveFill } from '../../shape/paint.js';
 import { axisLineWidthPx } from '../axis-style.js';
 import { drawingmlLineDashArray } from '../../draw/dash.js';
 import { chartStyleEffectOwner, paintChartStyleEffects } from '../style-effects.js';
+import { canvasLineJoin } from '../../draw/line-join';
 
 
 // ─── Palette + helpers ──────────────────────────────────────────────────────
@@ -121,7 +122,7 @@ export function applyClassicStyleLine(
     ctx.setLineDash(lineDash);
   }
   ctx.lineCap = line.cap === 'rnd' ? 'round' : line.cap === 'sq' ? 'square' : 'butt';
-  ctx.lineJoin = line.join === 'round' || line.join === 'bevel' ? line.join : 'miter';
+  ctx.lineJoin = canvasLineJoin(line.join);
   return true;
 }
 

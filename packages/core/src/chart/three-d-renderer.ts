@@ -138,6 +138,7 @@ import {
   chartStyleDashChoice,
   rawLinkedChartStyleRole,
 } from './effective-style.js';
+import { canvasLineJoin } from '../draw/line-join';
 
 interface ThreeDLegendTextStyle {
   fontPx: number;
@@ -640,8 +641,7 @@ function threeDDatumPaint(
     lineDash: dash?.lineDash,
     lineCustomDash: dash?.lineCustomDash,
     lineCap: lineCapValue === 'rnd' ? 'round' : lineCapValue === 'sq' ? 'square' : 'butt',
-    lineJoin: lineJoinValue === 'round' || lineJoinValue === 'bevel'
-      ? lineJoinValue : 'miter',
+    lineJoin: canvasLineJoin(lineJoinValue),
   };
 }
 
@@ -1331,7 +1331,7 @@ function paintThreeDMarker(
     ctx.lineWidth = lineWidth;
     ctx.setLineDash(drawingmlLineDashArray(lineCustomDash, lineDash, lineWidth));
     ctx.lineCap = lineCap === 'rnd' ? 'round' : lineCap === 'sq' ? 'square' : 'butt';
-    ctx.lineJoin = lineJoin === 'round' || lineJoin === 'bevel' ? lineJoin : 'miter';
+    ctx.lineJoin = canvasLineJoin(lineJoin);
   }
   switch (symbol) {
     case 'square':
@@ -2673,8 +2673,7 @@ function walls(
     ));
     ctx.lineCap = effective.lineCap === 'rnd'
       ? 'round' : effective.lineCap === 'sq' ? 'square' : 'butt';
-    ctx.lineJoin = effective.lineJoin === 'round' || effective.lineJoin === 'bevel'
-      ? effective.lineJoin : 'miter';
+    ctx.lineJoin = canvasLineJoin(effective.lineJoin);
     for (const face of faces) {
       if (face.points.length < 2) continue;
       const edges = face.points.map((point, index) => ({

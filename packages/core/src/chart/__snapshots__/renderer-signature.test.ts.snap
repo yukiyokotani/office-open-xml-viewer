@@ -81,6 +81,7 @@ fill fs=#4472C4 ga=1
 set strokeStyle=#4472C4
 set lineWidth=1.5
 setLineDash
+set lineJoin=round
 stroke ss=#4472C4 lw=1.5 dash=
 set font=11px sans-serif
 set textBaseline=middle
@@ -1545,6 +1546,7 @@ restore
 set strokeStyle=#4472C4
 set lineWidth=2.3625
 setLineDash
+set lineJoin=round
 save
 beginPath
 rect 12,57.5,640,271.32
@@ -2416,8 +2418,10 @@ fill fs=rgba(68,114,196,0.25) ga=1
 set strokeStyle=#4472C4
 set lineWidth=2
 setLineDash
+set lineJoin=round
 stroke ss=#4472C4 lw=2 dash=
 setLineDash
+set lineJoin=miter
 beginPath
 moveTo 309.95,152.841
 lineTo 450.7872,166.3142
@@ -2429,8 +2433,10 @@ set fillStyle=rgba(237,125,49,0.25)
 fill fs=rgba(237,125,49,0.25) ga=1
 set strokeStyle=#ED7D31
 setLineDash
+set lineJoin=round
 stroke ss=#ED7D31 lw=2 dash=
 setLineDash
+set lineJoin=miter
 set font=10.5px sans-serif
 set fillStyle=#4472C4
 set strokeStyle=#4472C4
@@ -2688,6 +2694,7 @@ rect 60.75,57.5,524.44,271.32
 clip
 set strokeStyle=#4472C4
 set lineWidth=1.5
+set lineJoin=round
 beginPath
 moveTo 148.1567,251.3
 lineTo 235.5633,173.78
@@ -2844,6 +2851,7 @@ fill fs=#4472C4 ga=1
 set strokeStyle=#4472C4
 set lineWidth=1.5
 setLineDash
+set lineJoin=round
 stroke ss=#4472C4 lw=1.5 dash=
 beginPath
 moveTo 140.3917,231.8
@@ -3610,6 +3618,7 @@ restore
 set strokeStyle=#4472C4
 set lineWidth=2.3625
 setLineDash
+set lineJoin=round
 save
 beginPath
 rect 12,33.35,640,315.42
@@ -3840,6 +3849,7 @@ set fillStyle=#5B9BD5
 fillRect 67.4601,123.7286,110.9098,234.0714 fs=#5B9BD5
 set strokeStyle=#5B9BD5
 setLineDash
+set lineJoin=round
 strokeRect 67.4601,123.7286,110.9098,234.0714 ss=#5B9BD5 lw=1
 save
 set strokeStyle=#000000
@@ -3909,6 +3919,7 @@ set fillStyle=#5B9BD5
 fillRect 43.8556,123.7286,115.4887,234.0714 fs=#5B9BD5
 set strokeStyle=#5B9BD5
 setLineDash
+set lineJoin=round
 strokeRect 43.8556,123.7286,115.4887,234.0714 ss=#5B9BD5 lw=1
 save
 set strokeStyle=#000000

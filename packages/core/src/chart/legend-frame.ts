@@ -10,6 +10,7 @@ import {
   chartStyleFillCascade,
 } from './style-paint.js';
 import { paintActiveChartImageFill } from './image-fill-context.js';
+import { canvasLineJoin } from '../draw/line-join';
 
 /** Effective legend-frame fill before renderer materialization. Kept beside
  * the frame painter so host image preflight and Canvas selection cannot drift. */
@@ -85,8 +86,7 @@ export function paintLegendFrame(
           target.strokeStyle = stroke;
           target.lineCap = chart.legendLineCap === 'rnd'
             ? 'round' : chart.legendLineCap === 'sq' ? 'square' : 'butt';
-          target.lineJoin = chart.legendLineJoin === 'round' || chart.legendLineJoin === 'bevel'
-            ? chart.legendLineJoin : 'miter';
+          target.lineJoin = canvasLineJoin(chart.legendLineJoin);
           target.setLineDash(drawingmlLineDashArray(
             chart.legendLineCustomDash, chart.legendLineDash, width,
           ));

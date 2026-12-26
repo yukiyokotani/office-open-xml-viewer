@@ -66,6 +66,7 @@ import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js'
 import { localizedCategoryText } from '../chart-number-format.js';
 import { MAX_CANVAS_MARKER_GRADIENT_STOPS, MAX_CANVAS_MARKER_PAINT_COMPONENTS } from '../shared/paint-limits.js';
 import { axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
+import { canvasLineJoin } from '../../draw/line-join';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Surface / contour chart (ECMA-376 §21.2.2.204)
@@ -962,8 +963,7 @@ export function renderSurfaceChart(
         ));
         ctx.lineCap = effective.lineCap === 'rnd'
           ? 'round' : effective.lineCap === 'sq' ? 'square' : 'butt';
-        ctx.lineJoin = effective.lineJoin === 'round' || effective.lineJoin === 'bevel'
-          ? effective.lineJoin : 'miter';
+        ctx.lineJoin = canvasLineJoin(effective.lineJoin);
         ctx.stroke();
       }
     }
@@ -1237,7 +1237,7 @@ export function renderSurfaceChart(
       const cap = directGeometry?.lineCap ?? linkedGeometry?.lineCap ?? numericGeometry?.lineCap;
       const join = directGeometry?.lineJoin ?? linkedGeometry?.lineJoin ?? numericGeometry?.lineJoin;
       ctx.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt';
-      ctx.lineJoin = join === 'round' || join === 'bevel' ? join : 'miter';
+      ctx.lineJoin = canvasLineJoin(join);
       ctx.stroke();
     }
   }
@@ -1275,7 +1275,7 @@ export function renderSurfaceChart(
       const cap = style.lineCap;
       const join = style.lineJoin;
       ctx.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt';
-      ctx.lineJoin = join === 'round' || join === 'bevel' ? join : 'miter';
+      ctx.lineJoin = canvasLineJoin(join);
       ctx.stroke();
     }
   }

@@ -12,6 +12,7 @@ import { indexChartPlotGroups } from '../plot-groups.js';
 import { dashPatternForPreset } from './geometry.js';
 import type { ChartExStyle } from './chartex-style.js';
 import { chartExSeriesFormatIndex } from './palette.js';
+import { canvasLineJoin } from '../../draw/line-join';
 
 
 export function applyDecorationLineStyle(
@@ -40,7 +41,7 @@ export function applyDecorationLineStyle(
     : Math.max(1, 0.75 * ptToPx);
   ctx.setLineDash(dashPatternForPreset(style.dash ?? undefined, ctx.lineWidth));
   ctx.lineCap = style.cap === 'rnd' ? 'round' : style.cap === 'sq' ? 'square' : 'butt';
-  ctx.lineJoin = style.join === 'round' || style.join === 'bevel' ? style.join : 'miter';
+  ctx.lineJoin = canvasLineJoin(style.join);
   return true;
 }
 
