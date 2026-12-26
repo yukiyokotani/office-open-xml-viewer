@@ -169,9 +169,7 @@ export function paintChartLabelBox(
       target.lineWidth,
       box.borderCap,
     ));
-    if (box.borderCap === 'rnd') target.lineCap = 'round';
-    else if (box.borderCap === 'sq') target.lineCap = 'square';
-    else if (box.borderCap === 'flat') target.lineCap = 'butt';
+    target.lineCap = box.borderCap === 'rnd' ? 'round' : box.borderCap === 'sq' ? 'square' : 'butt';
     if (box.borderJoin === 'round') target.lineJoin = 'round';
     else if (box.borderJoin === 'bevel') target.lineJoin = 'bevel';
     else if (box.borderJoin === 'miter') target.lineJoin = 'miter';

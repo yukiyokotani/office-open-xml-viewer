@@ -2,7 +2,7 @@
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { EMU_PER_PT } from '../../units.js';
 import { indexChartPlotGroups } from '../plot-groups.js';
-import { dashPatternForPreset } from './geometry.js';
+import { setPresetLineDash } from './geometry.js';
 import { scatterXValue } from './scatter-geometry.js';
 
 /** Error-bar stroke width in canvas pixels. `<a:ln w>` is EMU (ECMA-376
@@ -42,7 +42,7 @@ export function drawSeriesErrorBars(
   ctx.save();
   ctx.strokeStyle = eb.color ? `#${eb.color}` : fallbackColor;
   ctx.lineWidth = errorBarLineWidthPx(eb, ptToPx);
-  ctx.setLineDash(dashPatternForPreset(eb.dash, ctx.lineWidth));
+  setPresetLineDash(ctx, eb.dash, eb.style?.lineCap);
   const drawPlus = eb.barType === 'plus' || eb.barType === 'both';
   const drawMinus = eb.barType === 'minus' || eb.barType === 'both';
   const isX = eb.dir === 'x';
@@ -151,7 +151,7 @@ export function drawCategoryErrorBars(
   ctx.save();
   ctx.strokeStyle = eb.color ? `#${eb.color}` : fallbackColor;
   ctx.lineWidth = errorBarLineWidthPx(eb, ptToPx);
-  ctx.setLineDash(dashPatternForPreset(eb.dash, ctx.lineWidth));
+  setPresetLineDash(ctx, eb.dash, eb.style?.lineCap);
   const capHalf = errorBarCapHalfPx(ptToPx);
   for (let ci = 0; ci < n; ci++) {
     if (s.values[ci] == null) continue;

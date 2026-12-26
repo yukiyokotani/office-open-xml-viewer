@@ -88,6 +88,17 @@ export function dashPatternForPreset(
 }
 
 
+/** Set the dash and the cap of one line together, for its `lineWidth`. A line
+ * without a cap has flat ends: never those of the series drawn before it, whose
+ * round caps (Office's default for a series line) would close the gaps. */
+export function setPresetLineDash(
+  ctx: CanvasRenderingContext2D, preset: string | null | undefined, cap?: string | null,
+): void {
+  ctx.setLineDash(dashPatternForPreset(preset ?? undefined, ctx.lineWidth, cap));
+  ctx.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt';
+}
+
+
 export function dashPatternForLine(
   customDash: ChartModel['chartBorderCustomDash'],
   preset: string | null | undefined,

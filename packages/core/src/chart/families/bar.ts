@@ -111,7 +111,7 @@ import { axisPairPitchPx, axisPairTitlePx, joinedPlotSide, paintHorizontalBarPai
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { drawScatterSeriesLayer, scatterCoordinates } from '../shared/scatter-paint.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { clamp, appendCurve, datesLeavePlot, leavesPlot, markRect, paintWithin, dashPatternForPreset } from '../shared/geometry.js';
+import { clamp, appendCurve, datesLeavePlot, leavesPlot, markRect, paintWithin, setPresetLineDash } from '../shared/geometry.js';
 
 import { chartExDataPointFill, chartExDataPointPaint, paintClassicDataPointPath, paintClassicDataPointRect, applyChartExSeriesLineStyle, applyResolvedChartExLineStyle, chartExLegendSeries, resolveChartExLineChain, resolveChartExPointFill, resolveChartExPointLine, chartExSolidLineCarrier } from '../shared/chartex-style.js';
 
@@ -3449,7 +3449,7 @@ function drawBarErrorBars(
   ctx.save();
   ctx.strokeStyle = eb.color ? `#${eb.color}` : fallbackColor;
   ctx.lineWidth = errorBarLineWidthPx(eb, ptToPx);
-  ctx.setLineDash(dashPatternForPreset(eb.dash, ctx.lineWidth));
+  setPresetLineDash(ctx, eb.dash, eb.style?.lineCap);
   const capHalf = errorBarCapHalfPx(ptToPx);
   for (let ci = 0; ci < n; ci++) {
     if (s.values[ci] == null) continue;

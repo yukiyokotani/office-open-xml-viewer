@@ -27,6 +27,7 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
+import { setPresetLineDash } from './shared/geometry.js';
 import {
   axisLabelAscentPx, axisLabelBox, axisLabelFontCss, catAxisReversed, catLabelRotationRad, clusteredBarsRunUp,
   OFFICE_AXIS_PT, percentAxisFormatCode, primaryAxisTitleExtents, tickLabelGapPx,
@@ -1584,7 +1585,7 @@ function drawThreeDDataLabel(
     ctx.lineWidth = defaults.leaderLineWidthEmu != null
       ? Math.max(0.25, defaults.leaderLineWidthEmu / EMU_PER_PT * ptToPx)
       : 0.75 * ptToPx;
-    ctx.setLineDash(pptxPresetDashArray(defaults.leaderLineDash ?? 'solid', ctx.lineWidth));
+    setPresetLineDash(ctx, defaults.leaderLineDash, defaults.leaderLineStyle?.lineCap);
     ctx.stroke();
   }
   paintChartLabelBox(ctx, labelBox, placement.rect, ptToPx, shapeRotationDeg);
@@ -2104,8 +2105,9 @@ function paintThreeDLineLegendKey(
               ) ?? 'rgba(0,0,0,0)';
         target.lineWidth = lineWidth;
         target.setLineDash(drawingmlLineDashArray(
-          datum.lineCustomDash, datum.lineDash, lineWidth,
+          datum.lineCustomDash, datum.lineDash, lineWidth, datum.lineCap,
         ));
+        target.lineCap = datum.lineCap;
         target.stroke();
         target.setLineDash([]);
       };
@@ -2372,6 +2374,7 @@ function applyThreeDStroke(ctx: CanvasRenderingContext2D, stroke: ThreeDStroke):
   ctx.strokeStyle = stroke.color;
   ctx.lineWidth = stroke.width;
   ctx.setLineDash(stroke.dash);
+  ctx.lineCap = 'butt';
 }
 
 function walls(
