@@ -872,7 +872,10 @@ impl<'a> Reader<'a> {
             Some(cap) => dotted_circle_base(&mut cap.runs),
             None => dotted_circle_base(&mut collected.paragraph.runs),
         }
-        if let Some(label) = list.and_then(|list| list.label) {
+        // A paragraph that shows nothing and whose mark is hidden is no line of
+        // its own (LibreOffice counts it in the list and draws no label).
+        let shown = !mark.hidden || !collected.paragraph.runs.is_empty();
+        if let Some(label) = list.and_then(|list| list.label).filter(|_| shown) {
             self.list_label(label, &mut inline.contexts, &mut collected.paragraph)?;
         }
         // Anchored frames whose anchor is this paragraph's page or an
