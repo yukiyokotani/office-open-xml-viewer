@@ -18499,16 +18499,14 @@ fn vml_word_z_order(style: &str) -> (bool, Option<u32>, AnchorValueStatusWire) {
     };
     // ECMA-376 Part 4 §19.1.2.19 defines signed VML z-index ordering;
     // DrawingML §20.4.2.3 defines unsigned relativeHeight separately. Word
-    // numbers both alike: where it writes one shape in both forms, z-index
-    // equals relativeHeight, less 0x1E000000 for a shape behind the text.
-    // Word stacks by these numbers across both forms, with one exception that
-    // is not modelled: in some documents every VML shape lies over every
-    // DrawingML object on its side of the text (a lone VML shape behind the
-    // text; numbers repeated in front of and behind it).
+    // stacks both alike by these numbers in front of the text. Behind it, z-index
+    // is relativeHeight less 0x1E000000 where Word writes one shape in both
+    // forms, but documents with few shapes show every VML shape over every
+    // DrawingML one: bias the range to stand above it, in its own order.
     (
         signed < 0,
         Some(if signed < 0 {
-            signed.saturating_add(0x1E00_0000).max(0) as u32
+            (i64::from(signed) - i64::from(i32::MIN)) as u32
         } else {
             signed as u32
         }),
@@ -40294,15 +40292,17 @@ mod ole_object_tests {
         assert!(vml_word_z_order("z-index:251668000").1 < Some(251669000));
     }
 
-    /// The pairs Word writes for one shape in `mc:Choice` and `mc:Fallback`,
-    /// in front of and behind the text.
+    /// In front of the text `z-index` and `relativeHeight` count alike; behind
+    /// it VML shapes stand above DrawingML ones and keep their own order.
     #[test]
-    fn vml_z_index_shares_the_numbering_of_relative_height() {
-        for (z_index, relative_height) in [(251_659_264, 251_659_264), (-251_658_240, 251_658_240)]
-        {
-            let (behind, height, _) = vml_word_z_order(&format!("z-index:{z_index}"));
-            assert_eq!((behind, height), (z_index < 0, Some(relative_height)));
-        }
+    fn vml_z_index_shares_the_numbering_of_relative_height_in_front() {
+        let order = |z_index: i32| vml_word_z_order(&format!("z-index:{z_index}"));
+        assert_eq!(
+            (order(251_659_264).0, order(251_659_264).1),
+            (false, Some(251_659_264))
+        );
+        assert!(order(-251_658_240).0 && order(-251_658_240).1 > Some(0x1E00_0000));
+        assert!(order(-251_658_240).1 < order(-251_657_216).1);
     }
 
     /// When the `<v:shape>` carries no CSS `style` dimensions, the size falls
@@ -41019,7 +41019,10 @@ mod vml_pict_tests {
             AnchorAxisChoiceWire::Offset { value_pt } if (value_pt - 12.0).abs() < 1e-6
         ));
         assert_eq!(acquisition.behavior.behind_doc, Some(true));
-        assert_eq!(acquisition.behavior.relative_height, Some(0x1E00_0000 - 5),);
+        assert_eq!(
+            acquisition.behavior.relative_height,
+            Some((i64::from(-5) - i64::from(i32::MIN)) as u32),
+        );
         assert_eq!(acquisition.wrap.kind, AnchorWrapKindWire::None);
         assert_eq!(acquisition.wrap.distances.left_pt, Some(2.0));
         assert_eq!(acquisition.wrap.distances.right_pt, Some(3.0));
@@ -41278,7 +41281,7 @@ mod vml_pict_tests {
             .collect::<Vec<_>>();
         assert_eq!(
             stacking,
-            [(true, false, 251_666_432), (true, true, 251_658_240)]
+            [(true, false, 251_666_432), (true, true, 1_895_825_408)]
         );
     }
 
