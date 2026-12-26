@@ -9,7 +9,7 @@ import {
   graphemeClusterOffsets, isSymbolFontFamily, type HyperlinkTarget,
 } from '@silurus/ooxml-core';
 import { classifyPptxHyperlink } from '../hyperlink';
-import type { PowerPointFaceMetrics } from '../powerpoint-line-metrics.js';
+import { convertedSymbolMetrics, type PowerPointFaceMetrics } from '../powerpoint-line-metrics.js';
 import { emptyEastAsianSlotCjkLang, isEastAsianSlotSymbol } from '../east-asian-default.js';
 import { runTextFontData, type PptxFontSlot, type PptxTextFontData } from '../run-font-data.js';
 import {
@@ -589,7 +589,11 @@ export function paragraphInputRuns(
           glyph = segments.map((part) => part.text).join('') + cluster.slice(ch.length);
           font = buildFont(bold, italic, drawSizePx,
             converted ? 'sans-serif' : symbolFamily, rc, glyph);
-          share = undefined;
+          // The symbol font sizes the line beside the run's latin face, whether
+          // the host paints it or its converted text (PowerPoint's PDF of a
+          // Wingdings arrow in lines of Calibri).
+          share = converted ? convertedSymbolMetrics(authoredFamilyOf(symbolFamily, rc))
+            : lineMetricFor(symbolFamily, bold, italic, rc, measureCtx, undefined, glyph, font);
           face = converted ? 'sans-serif' : symbolFamily;
         } else if (segments[0]!.text !== ch) {
           // A kept bare code written F0-shifted (core symbol-font.ts): the

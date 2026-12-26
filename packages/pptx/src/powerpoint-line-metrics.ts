@@ -1,4 +1,4 @@
-import { canvasFontFaceBox, fontBoxCoverage, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM, type CanvasFontBoxProbeContext } from '@silurus/ooxml-core';
+import { canvasFontFaceBox, convertedSymbolLineBox, fontBoxCoverage, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM, type CanvasFontBoxProbeContext } from '@silurus/ooxml-core';
 import { excelMeasuredLineRatios } from '@silurus/ooxml-core/internal/office-auto-line';
 
 /**
@@ -123,6 +123,10 @@ function measureFaceMetrics(
 ): PowerPointFaceMetrics | null {
   const glyph = canvasFontFaceBox(context, font, ' ');
   if (!glyph || !(glyph.ascent > 0 && glyph.descent >= 0)) return null;
+  return metricsOfBox(glyph, farEast);
+}
+
+function metricsOfBox(glyph: ExcelLineBox, farEast: boolean): PowerPointFaceMetrics | null {
   const share = glyph.ascent / (glyph.ascent + glyph.descent);
   if (!(share > 0 && share < 1)) return null;
   const ratios = excelMeasuredLineRatios(glyph, farEast);
@@ -131,6 +135,22 @@ function measureFaceMetrics(
     glyph: Object.freeze(glyph),
     excel: ratios ? Object.freeze({ ascent: ratios.ascentRatio, descent: ratios.descentRatio }) : undefined,
   });
+}
+
+const convertedSymbols = new Map<string, PowerPointFaceMetrics | null>();
+
+/** The metrics of symbol-font text painted converted, in a face the document
+ *  does not name: those of the symbol font (core convertedSymbolLineBox). */
+export function convertedSymbolMetrics(family: string): PowerPointFaceMetrics | undefined {
+  const box = convertedSymbolLineBox(family);
+  if (!box) return undefined;
+  const key = `${box.designAscentRatio} ${box.designDescentRatio}`;
+  let metrics = convertedSymbols.get(key);
+  if (metrics === undefined) {
+    metrics = metricsOfBox({ ascent: box.designAscentRatio, descent: box.designDescentRatio }, false);
+    convertedSymbols.set(key, metrics);
+  }
+  return metrics ?? undefined;
 }
 
 /** One run's contribution to a line: its authored size and ascent share. */

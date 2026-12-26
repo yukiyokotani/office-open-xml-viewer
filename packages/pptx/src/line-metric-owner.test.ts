@@ -143,6 +143,38 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(metric?.excel?.descent).toBeCloseTo(0.25 + 0.1875, 6);
   });
 
+  it('sizes a line with a symbol by the symbol font, so its text box keeps the metric lines', () => {
+    const arrow = (sym: string) => {
+      const para = paragraph('Ab ', 'Latin Face');
+      return { ...para, runs: [...para.runs, { ...para.runs[0], text: '\uf0df', fontFamilySym: sym }] } as Paragraph;
+    };
+    const rc = {
+      themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'],
+    } as RenderContext;
+    // No Wingdings on the host: the arrow is converted, its line is not.
+    const converted = metricOf(realm('Latin Face', '__served'), arrow('Wingdings'), rc, '←');
+    expect(converted?.share).toBeCloseTo(1841 / (1841 + 432), 6);
+    // The host's own face is measured.
+    const kept = { ...rc, symbolFaces: {
+      draws: () => true, segments: (text: string) => [{ text, mapped: false }],
+    } } as unknown as RenderContext;
+    expect(metricOf(realm('Latin Face', 'Wingdings'), arrow('Wingdings'), kept, '\uf0df')?.glyph)
+      .toEqual({ ascent: 0.9, descent: 0.3 });
+    // An arrow in the second line does not move the first one.
+    const firstBaseline = (second: Paragraph) => {
+      const ctx = realm('Latin Face', '__served');
+      const at: number[] = [];
+      ctx.fillText = (_text: string, _x: number, y: number) => { at.push(y); };
+      renderTextBody(ctx, {
+        verticalAnchor: 't', paragraphs: [paragraph('Ab', 'Latin Face'), second],
+        defaultFontSize: 24, defaultBold: null, defaultItalic: null,
+        lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'none', vert: 'horz', autoFit: 'sp',
+      } as unknown as TextBody, 0, 0, 400, 100, 1 / 12700, null, 0, false, false, '#000000', undefined, rc);
+      return at[0];
+    };
+    expect(firstBaseline(arrow('Wingdings'))).toBeCloseTo(firstBaseline(paragraph('Ab', 'Latin Face'))!, 6);
+  });
+
   it('keeps answers per render, so another canvas or replaced faces are measured afresh', () => {
     const render = (): RenderContext => ({
       themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'],
