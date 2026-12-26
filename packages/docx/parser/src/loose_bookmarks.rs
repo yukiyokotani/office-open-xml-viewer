@@ -27,26 +27,28 @@ pub(crate) fn attach(names: &mut Vec<String>, blocks: &mut [BodyElement]) {
     ) {
         return names.clear();
     }
-    let paragraph = blocks.iter_mut().find_map(|block| match block {
-        BodyElement::Paragraph(paragraph) => Some(&mut **paragraph),
-        BodyElement::Table(table) => {
-            let mut cells = table.rows.iter_mut().flat_map(|row| &mut row.cells);
-            cells.find_map(|cell| first_paragraph(&mut cell.content))
+    for block in blocks {
+        match block {
+            BodyElement::Paragraph(paragraph) => return give(names, paragraph),
+            BodyElement::Table(table) => {
+                for row in &mut table.rows {
+                    for cell in &mut row.cells {
+                        for element in &mut cell.content {
+                            if let CellElement::Paragraph(paragraph) = element {
+                                return give(names, paragraph);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
-        _ => None,
-    });
-    if let Some(paragraph) = paragraph {
-        let own = std::mem::take(&mut paragraph.bookmarks_before);
-        paragraph.bookmarks_before = std::mem::take(names);
-        paragraph.bookmarks_before.extend(own);
     }
 }
 
-fn first_paragraph(content: &mut [CellElement]) -> Option<&mut DocParagraph> {
-    content.iter_mut().find_map(|element| match element {
-        CellElement::Paragraph(paragraph) => Some(&mut **paragraph),
-        CellElement::Table(_) => None,
-    })
+fn give(names: &mut Vec<String>, paragraph: &mut DocParagraph) {
+    names.append(&mut paragraph.bookmarks_before);
+    std::mem::swap(names, &mut paragraph.bookmarks_before);
 }
 
 /// The names between a paragraph of a table cell and the block before it, up
@@ -55,16 +57,18 @@ pub(crate) fn before_cell_paragraph(paragraph: roxmltree::Node) -> Vec<String> {
     let mut names = Vec::new();
     let mut node = paragraph;
     loop {
-        for sibling in node.prev_siblings().skip(1).filter(|n| n.is_element()) {
-            if !is_w_ns(sibling.tag_name().namespace()) {
+        while let Some(sibling) = node.prev_sibling() {
+            node = sibling;
+            if !is_w_ns(node.tag_name().namespace()) {
                 continue;
             }
-            match sibling.tag_name().name() {
-                "bookmarkStart" => names.extend(attr_w(sibling, "name")),
-                "p" | "tbl" | "tr" | "tc" | "sdt" => {
-                    names.reverse();
-                    return names;
+            match node.tag_name().name() {
+                "bookmarkStart" => {
+                    if let Some(name) = attr_w(node, "name") {
+                        names.insert(0, name);
+                    }
                 }
+                "p" | "tbl" | "tr" | "tc" | "sdt" => return names,
                 _ => {}
             }
         }
@@ -75,9 +79,7 @@ pub(crate) fn before_cell_paragraph(paragraph: roxmltree::Node) -> Vec<String> {
             {
                 parent
             }
-            _ => break,
+            _ => return names,
         };
     }
-    names.reverse();
-    names
 }

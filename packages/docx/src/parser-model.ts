@@ -422,7 +422,7 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
   __pageObjects?: PageObjectStoryWire[];
   readonly diagnostics?: readonly ParseDiagnosticWire[];
   /** Styles that STYLEREF fields of headers and footers can name. */
-  readonly __styleReferences?: readonly import('./layout/reference-fields.js').StyleReference[];
+  readonly __styleReferences?: readonly string[];
   readonly __pageLayoutSettings?: Readonly<{
     mirrorMargins?: boolean;
     gutterAtTop?: boolean;

@@ -215,11 +215,11 @@ pub struct Document {
     pub page_background: Option<PageBackgroundWire>,
     /// Private parser/layout wire: the styles that the STYLEREF fields
     /// (§17.16.5.59) of headers and footers can name, each as its type
-    /// (§17.18.83), its id and its §17.7.4.9 `w:name` with the names of
-    /// §17.7.4.1 `w:aliases` behind it, after commas. Omitted when no header or
-    /// footer has such a field.
+    /// (§17.18.83), its id, its §17.7.4.9 `w:name` and its §17.7.4.1
+    /// `w:aliases` on lines of their own. Omitted when no header or footer has
+    /// such a field.
     #[serde(rename = "__styleReferences", skip_serializing_if = "Vec::is_empty")]
-    pub style_references: Vec<[String; 3]>,
+    pub style_references: Vec<String>,
 }
 
 /// Paint-ready document background (see `Document::page_background`). Layers

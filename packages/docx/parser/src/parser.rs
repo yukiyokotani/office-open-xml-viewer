@@ -1292,7 +1292,7 @@ impl ChartMap {
 }
 
 struct DocumentParseEnvironment {
-    style_references: Vec<[String; 3]>,
+    style_references: Vec<String>,
     rels_xml: String,
     rel_map: HashMap<String, String>,
     /// `word/_rels/document.xml.rels` with TargetMode retained, for resolving
@@ -1392,11 +1392,11 @@ fn validate_referenced_story_ilvls(
         let Ok(xml) = read_zip_string(zip, &path) else {
             continue;
         };
-        *names_styles |= crate::style_references::in_story(&xml)
-            && rel
-                .relationship_type
-                .as_deref()
-                .is_some_and(|kind| kind.ends_with("/header") || kind.ends_with("/footer"));
+        *names_styles |= rel
+            .relationship_type
+            .as_deref()
+            .is_some_and(|kind| kind.ends_with("/header") || kind.ends_with("/footer"))
+            && crate::style_references::in_story(&xml);
         if error.is_some() || !xml.contains("ilvl") {
             continue;
         }
@@ -1421,9 +1421,15 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
     let styles_path =
         find_rel_part(&rels_xml, "styles").unwrap_or_else(|| Some("word/styles.xml".to_string()));
     let styles_xml = read_part_string(zip, styles_path.as_deref()).unwrap_or_default();
-    let mut word_ilvl_error = parse_guarded(&styles_xml)
-        .ok()
-        .and_then(|document| validate_paragraph_ilvls(document.root_element()).err());
+    let mut names_styles = false;
+    let story_error = validate_referenced_story_ilvls(zip, &rels_xml, &mut names_styles);
+    let mut style_references = Vec::new();
+    let mut word_ilvl_error = parse_guarded(&styles_xml).ok().and_then(|document| {
+        if names_styles {
+            style_references = crate::style_references::styles(document.root_element());
+        }
+        validate_paragraph_ilvls(document.root_element()).err()
+    });
     let mut style_map = StyleMap::parse_part(
         &styles_xml,
         styles_path.as_deref().unwrap_or("word/styles.xml"),
@@ -1447,15 +1453,8 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
                 .err()
         });
     }
-    let mut names_styles = false;
-    let story_error = validate_referenced_story_ilvls(zip, &rels_xml, &mut names_styles);
     word_ilvl_error = word_ilvl_error.or(story_error);
     let mut num_map = NumberingMap::parse(&numbering_xml, &numbering_media_map);
-    let style_references = if names_styles {
-        crate::style_references::styles(&styles_xml)
-    } else {
-        Vec::new()
-    };
     style_map.referenced = !style_references.is_empty();
     num_map.records_references = style_map.referenced;
     // Picture bullets are sized from their picture's natural size

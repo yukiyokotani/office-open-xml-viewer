@@ -1,5 +1,4 @@
 import { japaneseOffOrdinarySource } from './kinsoku-off-edges.js';
-import type { StyleReference } from './reference-fields.js';
 import type {
   BodyElement,
   DocNote,
@@ -167,7 +166,7 @@ export interface LayoutSourceStoreInput {
    * the paragraph that holds them or follows them. */
   readonly bookmarkParagraphs?: readonly Readonly<{ source: SourceRef; names: readonly string[] }>[];
   /** The styles that a STYLEREF field of a header or footer can name. */
-  readonly styleReferences?: readonly StyleReference[];
+  readonly styleReferences?: readonly string[];
   readonly fatalParse: FatalParseFact | null;
 }
 

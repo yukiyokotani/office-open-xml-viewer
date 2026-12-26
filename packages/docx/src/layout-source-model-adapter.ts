@@ -1092,7 +1092,7 @@ function buildLayoutSourceModelAdapter(
     hasPaginationFields,
     requiresDomVerticalGlyphLayout,
     carriesRunLanguage,
-    ...(styleReferences ? { styleReferences: deepFreezePlainData(structuredClone(styleReferences)) as typeof styleReferences } : {}),
+    ...(styleReferences ? { styleReferences: Object.freeze([...styleReferences]) } : {}),
     ...(referenceParagraphs.length > 0
       ? { referenceParagraphs: Object.freeze(referenceParagraphs), bookmarkParagraphs: deepFreezePlainData(bookmarkParagraphs) }
       : {}),

@@ -544,6 +544,12 @@ fn parse_level_def(lvl_node: roxmltree::Node, pic_bullets: &HashMap<u32, PicBull
 /// one of the paragraph's own level too, is then read live.
 const MARKED_LEVEL: u32 = 9;
 
+/// The placeholder of each level as `reference_numbers` marks it.
+const MARKED_PLACEHOLDERS: [&str; 9] = [
+    "\x01%1\0", "\x02%2\0", "\x03%3\0", "\x04%4\0", "\x05%5\0", "\x06%6\0", "\x07%7\0", "\x08%8\0",
+    "\x09%9\0",
+];
+
 impl NumberingMap {
     /// Count one paragraph and give the level that shows its label with the
     /// label's text. The counters influence a paragraph through this only.
@@ -933,32 +939,29 @@ impl NumberingMap {
 
     /// `NumberingInfo::reference_numbers` of the paragraph just counted.
     pub(crate) fn reference_numbers(&self, num_id: u32, level: u32) -> Vec<String> {
-        (0..=level)
-            .map(|index| {
-                let Some(own) = self.get_level(num_id, index) else {
-                    return String::new();
-                };
-                if own.format == "bullet" {
-                    return String::new();
-                }
-                let mut text = own.text.clone();
-                for placeholder in 1..=index + 1 {
-                    let mark = char::from(placeholder as u8);
-                    text = text.replace(
-                        &format!("%{placeholder}"),
-                        &format!("{mark}%{placeholder}\0"),
-                    );
-                }
-                let marked = LevelFacts {
-                    start: 0,
-                    restart: None,
-                    format: "",
-                    text: &text,
-                    legal: own.legal,
-                };
-                self.resolve_text_with_zero_mode(num_id, MARKED_LEVEL, 0, false, Some(marked))
-            })
-            .collect()
+        let mut numbers = Vec::new();
+        for index in 0..=level {
+            let own = self.get_level(num_id, index);
+            let Some(own) = own.filter(|own| own.format != "bullet") else {
+                numbers.push(String::new());
+                continue;
+            };
+            let mut text = own.text.clone();
+            for marked in MARKED_PLACEHOLDERS.iter().take(index as usize + 1) {
+                text = text.replace(&marked[1..3], marked);
+            }
+            let marked = LevelFacts {
+                start: 0,
+                restart: None,
+                format: "",
+                text: &text,
+                legal: own.legal,
+            };
+            let number =
+                self.resolve_text_with_zero_mode(num_id, MARKED_LEVEL, 0, false, Some(marked));
+            numbers.push(number);
+        }
+        numbers
     }
 
     fn resolve_text_with_zero_mode(

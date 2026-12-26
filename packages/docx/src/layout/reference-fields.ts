@@ -322,9 +322,10 @@ interface StyleQuery extends Instruction {
   readonly style: StyleReference;
 }
 
-/** Type, id and names (`w:name`, then `w:aliases`, after commas) of a style
- * that a STYLEREF field can name (parser: style_references.rs). */
-export type StyleReference = readonly [type: string, id: string, names: string];
+/** Type, id, `w:name` and `w:aliases` (names between commas) of a style that a
+ * STYLEREF field can name, one line each in the model (parser:
+ * style_references.rs). */
+type StyleReference = readonly string[];
 
 /**
  * The style that a STYLEREF instruction names (WORD_STYLEREF_RESULT).
@@ -337,7 +338,7 @@ export type StyleReference = readonly [type: string, id: string, names: string];
 function styleNamed(name: string, styles: readonly StyleReference[]): StyleReference | undefined {
   const wanted = (/^[1-9]$/.test(name) ? `heading ${name}` : name).toLowerCase();
   const id = name.replace(/[^a-z0-9]/gi, '');
-  return styles.find(([, , names]) => `,${names},`.toLowerCase().includes(`,${wanted},`))
+  return styles.find(([, , ...names]) => `,${names},`.toLowerCase().includes(`,${wanted},`))
     ?? styles.find((style) => id !== name && id !== '' && style[1] === id);
 }
 
@@ -360,10 +361,11 @@ export function createStyleReferences(source: LayoutSourceStore | undefined): Re
   of(layout: Pick<DocumentLayout, 'pages'>): readonly ReferenceResults[];
 }> | undefined {
   if (!source?.styleReferences) return undefined;
+  const styles = source.styleReferences.map((style) => style.split('\n'));
   const queries = [...new Set(placedFields(source, true)
     .filter(({ source: { story, storyInstance } }) => /^(?:header|footer)/.test(story === 'textbox' ? storyInstance : story))
     .map(({ instruction }) => instruction))]
-    .flatMap((instruction) => styleQuery(instruction, source.styleReferences!) ?? []);
+    .flatMap((instruction) => styleQuery(instruction, styles) ?? []);
   if (queries.length === 0) return undefined;
   const of = (layout: Pick<DocumentLayout, 'pages'>) => styleReferenceTexts(queries, source, layout.pages);
   return { of, next: settlingTexts(of) };
