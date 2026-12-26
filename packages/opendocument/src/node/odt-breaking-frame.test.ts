@@ -33,14 +33,14 @@ const LOEXT = 'urn:org:documentfoundation:names:experimental:office:xmlns:loext:
 
 /** The texts of a frame (each "r<n>") on each page, and the tops of its parts.
  * The page is 842pt high with margins of 56.7pt. */
-async function pagesOf(content: string, y: string, verticalRel: string, { other = '', before = 'before', tabOverMargin, position = 'from-left', frame = 'fo:border="none" fo:padding="0pt"' }: { other?: string; before?: string | null; tabOverMargin?: boolean; position?: string; frame?: string } = {}) {
+async function pagesOf(content: string, y: string, verticalRel: string, { other = '', before = 'before', overlap = !other, tabOverMargin, position = 'from-left', frame = 'fo:border="none" fo:padding="0pt"' }: { other?: string; overlap?: boolean; before?: string | null; tabOverMargin?: boolean; position?: string; frame?: string } = {}) {
   const model = await materializeDocxDocument(buildOdtFixture({
     ...(tabOverMargin === undefined ? {} : {
       extraFiles: [['settings.xml', `<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" office:version="1.3"><office:settings><config:config-item-set config:name="ooo:configuration-settings"><config:config-item config:name="TabOverMargin" config:type="boolean">${tabOverMargin}</config:config-item></config:config-item-set></office:settings></office:document-settings>`] as const],
     }),
     styles: '<style:style style:name="P" style:family="paragraph" style:parent-style-name="L"><style:paragraph-properties fo:break-before="page"/></style:style><style:style style:name="L" style:family="paragraph"><style:paragraph-properties fo:line-height="10pt" fo:margin-top="0pt" fo:margin-bottom="0pt"/></style:style>',
-    automaticStyles: `<style:style style:name="W" style:family="table"><style:table-properties style:width="200pt" table:align="left" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"/></style:style><style:style style:name="WC" style:family="table-column"><style:table-column-properties style:column-width="200pt"/></style:style><style:style style:name="M" style:family="table-cell"><style:table-cell-properties fo:padding="6pt" fo:border="none"/></style:style><style:style style:name="R" style:family="table-row"><style:table-row-properties style:min-row-height="20pt"/></style:style><style:style style:name="X" style:family="table-row"><style:table-row-properties style:row-height="300pt"/></style:style><style:style style:name="F" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="${position}" style:horizontal-rel="page" style:vertical-pos="from-top" style:vertical-rel="${verticalRel}" ${frame} loext:allow-overlap="${other ? 'false' : 'true'}" xmlns:loext="${LOEXT}"/></style:style>`,
-    body: `${before === null ? '' : `<text:p text:style-name="L">${other}${before}</text:p>`}<text:p text:style-name="${before === null ? 'P' : 'L'}"><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:loext="${LOEXT}" draw:style-name="F" text:anchor-type="paragraph" svg:x="100pt" svg:y="${y}" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>${content}</draw:text-box></draw:frame>anchor</text:p>`,
+    automaticStyles: `<style:style style:name="W" style:family="table"><style:table-properties style:width="200pt" table:align="left" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"/></style:style><style:style style:name="WC" style:family="table-column"><style:table-column-properties style:column-width="200pt"/></style:style><style:style style:name="M" style:family="table-cell"><style:table-cell-properties fo:padding="6pt" fo:border="none"/></style:style><style:style style:name="R" style:family="table-row"><style:table-row-properties style:min-row-height="20pt"/></style:style><style:style style:name="X" style:family="table-row"><style:table-row-properties style:row-height="300pt"/></style:style><style:style style:name="F" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="${position}" style:horizontal-rel="page" style:vertical-pos="from-top" style:vertical-rel="${verticalRel}" ${frame} loext:allow-overlap="${!other}" xmlns:loext="${LOEXT}"/></style:style><style:style style:name="G" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="${position}" style:horizontal-rel="page" style:vertical-pos="from-top" style:vertical-rel="${verticalRel}" ${frame} loext:allow-overlap="${overlap}" xmlns:loext="${LOEXT}"/></style:style>`,
+    body: `${before === null ? '' : `<text:p text:style-name="L">${other}${before}</text:p>`}<text:p text:style-name="${before === null ? 'P' : 'L'}"><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:loext="${LOEXT}" draw:style-name="G" text:anchor-type="paragraph" svg:x="100pt" svg:y="${y}" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>${content}</draw:text-box></draw:frame>anchor</text:p>`,
   }), { odt: testOdtSource() }) as unknown as DocxDocumentModel;
   const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
   return pages.map((page) => {
@@ -130,4 +130,30 @@ describe('a text frame that may break between pages', () => {
       expect(page!.lefts).toEqual([left]);
     }
   });
+
+  it('stays over an earlier frame that may not overlap, where it may itself', async () => {
+    const other = `<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:loext="${LOEXT}" draw:style-name="F" text:anchor-type="paragraph" svg:x="150pt" svg:y="150pt" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>${
+      table(names(100, 110).map((text) => row(text)).join(''))}</draw:text-box></draw:frame>`;
+    const placesOf = async (overlap: boolean) => (await pagesOf(
+      table(row('r0') + row('r1')), '200pt', 'page', { other, overlap })).map((page) => [page.lefts, page.tops]);
+    expect(await placesOf(true)).toEqual([[[150, 100], [150, 200]]]);
+    expect(await placesOf(false)).toEqual([[[150, 100], [150, 350]]]);
+  });
+
+  // Two columns of 231pt, 57 and 308pt from the page edge; the frame is 100pt
+  // wide and its table narrower or wider, at the left of the frame. A column
+  // holds 72 lines.
+  it.each([['right', 80, [188, 439]], ['right', 99.9, [188, 439]], ['right', 130, [188, 439]], ['center', 80, [122, 373]]] as const)(
+    'stands in its own column (%s, a table of %dpt)', async (position, width, lefts) => {
+      const frame = (name: string) => `<text:p text:style-name="L"><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:loext="${LOEXT}" draw:name="${name}" draw:style-name="F" text:anchor-type="paragraph" svg:width="100pt" loext:may-break-between-pages="true"><draw:text-box><table:table table:style-name="W"><table:table-column table:style-name="WC"/>${row('r0')}</table:table></draw:text-box></draw:frame>anchor</text:p>`;
+      const lines = (count: number) => '<text:p text:style-name="L">line</text:p>'.repeat(count);
+      const model = await materializeDocxDocument(buildOdtFixture({
+        styles: '<style:style style:name="L" style:family="paragraph"><style:paragraph-properties fo:line-height="10pt" fo:margin-top="0pt" fo:margin-bottom="0pt"/></style:style>',
+        automaticStyles: `<style:style style:name="S" style:family="section"><style:section-properties><style:columns fo:column-count="2" fo:column-gap="20pt"/></style:section-properties></style:style><style:style style:name="W" style:family="table"><style:table-properties style:width="${width}pt" table:align="left" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"/></style:style><style:style style:name="WC" style:family="table-column"><style:table-column-properties style:column-width="${width}pt"/></style:style><style:style style:name="F" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="${position}" style:horizontal-rel="paragraph" style:vertical-pos="from-top" style:vertical-rel="paragraph" fo:border="none" fo:padding="0pt"/></style:style>`,
+        body: `<text:section text:style-name="S" text:name="s">${frame('A')}${lines(80)}${frame('B')}${lines(5)}</text:section>`,
+      }), { odt: testOdtSource() }) as unknown as DocxDocumentModel;
+      const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
+      expect(pages.flatMap((page) => page.layers.body.filter((node) => node.kind === 'table'))
+        .map((node) => Math.round(node.flowBounds.xPt))).toEqual(lefts);
+    });
 });

@@ -27,12 +27,12 @@ const context = {
 } as unknown as CanvasRenderingContext2D;
 
 /** The body of each page: the row, with `trPr`, below `before` lines of text. */
-function bodies(before: number, vertAnchor: string, tblpY: number, mode: number, trPr = '', vMerge = '', content = names('L', 0, 25).map(para).join('')): string[] {
+function bodies(before: number, vertAnchor: string, tblpY: number, mode: number | 'plain', trPr = '', vMerge = '', content = names('L', 0, 25).map(para).join('')): string[] {
   return tableBodies(before, vertAnchor, tblpY, mode, `<w:tr><w:trPr>${trPr}</w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${vMerge}</w:tcPr>${content}</w:tc></w:tr>`);
 }
 const cell = (lines: string[], vMerge = '') => (
   `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${vMerge}</w:tcPr>${lines.map(para).join('')}</w:tc>`);
-function tableBodies(before: number, vertAnchor: string, tblpY: number, mode: number, rows: string): string[] {
+function tableBodies(before: number, vertAnchor: string, tblpY: number, mode: number | 'plain', rows: string): string[] {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>'],
@@ -41,9 +41,11 @@ function tableBodies(before: number, vertAnchor: string, tblpY: number, mode: nu
       </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${rows}</w:tbl>${para('AFTER')}
       <w:sectPr><w:pgSz w:w="6000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`],
-    ['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat></w:settings>`],
+    ['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode === 'plain' ? 15 : mode}"/></w:compat></w:settings>`],
   ]);
-  const { document } = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes))));
+  const parsed = JSON.parse(new TextDecoder().decode(parse_docx(bytes)));
+  if (mode === 'plain') parsed.settings.__plainTableRowPagination = true;
+  const { document } = normalizeInternalDocumentModel(parsed);
   const { pages } = layoutDocument(document, createLayoutServices(document, { measureContext: context }), { currentDateMs: 0 });
   return pages.map((page) => JSON.stringify(page.layers.body));
 }
@@ -78,6 +80,15 @@ it.each([
   ['exact', 14, height('exact', 130), [[0, null], [25, 20]]],
 ] as const)('places a tall %s row by mode %s', (_name, mode, trPr, expected) => {
   expect(placed(6, 'text', 0, mode, trPr)).toEqual(expected);
+});
+
+// The setting of a producer without Word's row rules.
+it.each([
+  ['cantSplit', '<w:cantSplit/>', [[0, null], [25, 20]]],
+  ['atLeast', height('atLeast', 250), [[4, 80], [10, 20], [10, 20], [1, 20]]],
+  ['exact', height('exact', 250), [[4, 80], [10, 20], [10, 20], [1, 20]]],
+] as const)('places a tall %s row under the producer setting as before', (_name, trPr, expected) => {
+  expect(placed(6, 'text', 0, 'plain', trPr)).toEqual(expected);
 });
 
 it('raises a page-anchored cantSplit row before mode 15 and cuts it in mode 15', () => {

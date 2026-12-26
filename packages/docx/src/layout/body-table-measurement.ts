@@ -1909,14 +1909,15 @@ type InFlowTableFragment =
  * that holds a section of several columns keeps the band-end clip. Floating tables and
  * tables in notes are placed by their own rules and are given none. */
 function wordTableRowPolicies(
-  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'>,
+  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'overBandHeaderRowMoves' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'>,
   request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage'>,
-): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
+): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'overBandHeaderRowMoves' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
   // WORD_OVER_BAND_CELL_UNIT is measured on pages of one column without a
   // footnote reserve; elsewhere the band-end clip is kept.
   const cellUnitOff = request.multiColumnPage === true || request.footnoteReservePage === true;
   return {
-    overBandCantSplitRow: compat.overBandCantSplitRow === 'clip' ? undefined : compat.overBandCantSplitRow,
+    overBandCantSplitRow: compat.overBandCantSplitRow,
+    overBandHeaderRowMoves: compat.overBandHeaderRowMoves,
     // #2505 measured whole-row admission only on single-column pages.
     repeatedHeaderRowAdmission: request.multiColumnPage && compat.repeatedHeaderRowAdmission === 'whole-row'
       ? 'header-rows' : compat.repeatedHeaderRowAdmission,
@@ -1934,7 +1935,7 @@ function inFlowTableRowRules(
   request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage' | 'freshPageBlockExtentPt' | 'pageHasContent'
     | 'followsKeepWithNext' | 'startsFullRegion' | 'breakBeforeRowIndex'>,
 ): Pick<TableFragmentContext, 'clipsOverBandTrack' | 'clipsNestedOverBandTrack' | 'pageBandBoundPt' | 'keepNextRows' | 'breakBeforeRowIndex'
-  | 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
+  | 'overBandCantSplitRow' | 'overBandHeaderRowMoves' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
   return {
     // A row whose authored exact or atLeast track exceeds a fresh band is
     // clipped at the band end (TableFragmentContext.clipsOverBandTrack).
@@ -2811,13 +2812,16 @@ function measurePositionedTable(
   /** The place that `resolveFloatPlacement` starts from. */
   const unsettled = overPageTop ? { xPt: raw.x, yPt: authored.yPt, settled: false } : undefined;
   const blockers = ownPrescan ? [] : bodyTableBlockers(context, request, table, positioning);
+  // LIBREOFFICE_BREAKING_FRAME: only its own setting keeps a frame off others.
+  const mayOverlap = state.layoutSettings.compat.neverTableSearch === 'below' && table.overlap !== 'never';
   let transaction: FloatingParentTransactionPass;
   let startPt = authored;
   if (ownPrescan) {
     if (positioning.vertAnchor === 'text' || cutsPageAnchored) startPt = { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt };
     transaction = transactionAt(startPt === authored ? undefined : { ...startPt, settled: true });
   } else {
-    transaction = transactionAt(blockers.length > 0 || movedRightPt > 0 || raisedRowTopPt !== null || keptRowEndAt(raw.y) !== null ? { ...authored, settled: true } : unsettled);
+    transaction = transactionAt(blockers.length > 0 || mayOverlap || movedRightPt > 0 || raisedRowTopPt !== null
+        || keptRowEndAt(raw.y) !== null ? { ...authored, settled: true } : unsettled);
     if (blockers.length > 0 && transaction.kind === 'candidate') {
       const destination = displacedBodyTableDestination(
         context, request, { retained, cursor, positioning, frames, raw }, authored, transaction.fragment.advancePt, blockers,
@@ -2948,10 +2952,11 @@ function measurePositionedTable(
 }
 
 /** WORD_FLOATING_TABLE_TALL_ROW by compatibility mode; none in a vertical
- * section, which is unmeasured. */
+ * section, which is unmeasured, and none under the producer setting that also
+ * turns `overBandHeaderRowMoves` off. */
 function floatingTallRowPolicy(state: BodyTableMeasurementContext['state']): 'continue' | 'whole' | undefined {
-  const policy = state.layoutSettings.compat.overBandCantSplitRow;
-  return policy === 'clip' || state.verticalPhys !== undefined ? undefined : policy;
+  const { overBandCantSplitRow: policy, overBandHeaderRowMoves } = state.layoutSettings.compat;
+  return !overBandHeaderRowMoves || state.verticalPhys !== undefined ? undefined : policy;
 }
 
 /** WORD_FLOATING_TABLE_TALL_ROW: where a row placed whole at a page start in
@@ -3039,7 +3044,7 @@ function bodyTableBlockers(
   const placedDrawings = avoidsWrapped
     ? new Set(sessionState.drawingCollisionRegistry.entries.map((entry) => entry.occurrenceId)) : null;
   return entries.filter((entry) => {
-    if (entry.kind === 'table') return never || entry.overlap === 'never';
+    if (entry.kind === 'table') return never || (search !== 'below' && entry.overlap === 'never');
     if (!avoidsWrapped) return false;
     return entry.kind === 'frame'
       ? (entry.avoidedByTablesAfter ?? sourceIndex) < sourceIndex
