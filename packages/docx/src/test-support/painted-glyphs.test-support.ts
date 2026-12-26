@@ -268,7 +268,7 @@ export function initParser(): Promise<unknown> {
     .then((wasmBytes) => init({ module_or_path: wasmBytes }));
 }
 
-/** Lay out a one-section document of `body` (compatibility mode 15; text
+/** Lay out a one-section document of `body` (compatibility mode 15 unless given; text
  * area 468pt wide from (72, 72), or a tbRl section) with the oracle's
  * metrics, and paint its first page on the oracle. */
 export async function paintedDocument(body: string, options: Readonly<{
@@ -276,6 +276,7 @@ export async function paintedDocument(body: string, options: Readonly<{
   section?: string;
   /** Kerned pairs, by the ems the first character's advance loses. */
   kerning?: Readonly<Record<string, number>>;
+  compatibilityMode?: number;
   /** Further package parts by name, with the relationships of the main
    * document part to them and their content-type declarations. */
   parts?: Readonly<Record<string, string | Uint8Array>>;
@@ -303,7 +304,7 @@ export async function paintedDocument(body: string, options: Readonly<{
       + 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>'
       + `${options.relationships ?? ''}</Relationships>`)],
     ['word/settings.xml', encode(`<w:settings ${W}><w:compat><w:compatSetting w:name="compatibilityMode" `
-      + 'w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>')],
+      + 'w:uri="http://schemas.microsoft.com/office/word" ' + `w:val="${options.compatibilityMode ?? 15}"/></w:compat></w:settings>`)],
     ['word/document.xml', encode(`<w:document ${W} ${DRAWING}><w:body>${body}<w:sectPr>${section}</w:sectPr></w:body></w:document>`)],
     ...Object.entries(options.parts ?? {}).map(([name, content]) => (
       [name, typeof content === 'string' ? encode(content) : content] as [string, Uint8Array])),
