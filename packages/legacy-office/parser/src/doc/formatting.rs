@@ -48,9 +48,9 @@ struct CachedParagraphProperties {
     /// True only while the effective alignment still comes from the table
     /// style. A later paragraph-style/direct/list write clears this marker.
     table_alignment: bool,
-    /// Absolute indents of the paragraph style that selects the list
-    /// (sprmPIlfo) and of the styles based on it.
-    list_style_indents: DirectParagraphProperties,
+    /// Absolute indents and tab stop changes of the paragraph style that
+    /// selects the list (sprmPIlfo) and of the styles based on it.
+    list_style_properties: DirectParagraphProperties,
 }
 
 /// Raw MS-DOC 2.9.112 GRFSTD language-compatibility facts. Interpretation is
@@ -75,11 +75,13 @@ impl StyleLanguageCompatibility {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct DirectParagraphProperties {
     bidi: Option<bool>,
     alignment: Option<(u16, u8)>,
     absolute_indents: [Option<(u16, i16)>; 6],
+    /// The tab stop changes (sprmPChgTabsPapx, sprmPChgTabs) in order.
+    tabs: Vec<(u16, Vec<u8>)>,
     /// sprmPIlfo is present or, outside a paragraph style, sprmPIlvl alone: a
     /// paragraph that states only its level selects that level's formatting,
     /// as a direct w:numPr with only w:ilvl does. A style based on the list
@@ -349,7 +351,7 @@ impl<'a> Formatting<'a> {
         } else {
             let mut props = paragraph::Properties::default();
             let mut table_alignment = self.apply_table_paragraph_style(&mut props, table_style)?;
-            let mut list_style_indents = DirectParagraphProperties::default();
+            let mut list_style_properties = DirectParagraphProperties::default();
             for id in self.chain(style, 1)? {
                 let bytes = self.styles[id].as_ref().expect("validated style").papx;
                 let applied = self.apply_paragraph_from(
@@ -361,17 +363,18 @@ impl<'a> Formatting<'a> {
                     table_alignment = false;
                 }
                 if applied.selects_list {
-                    list_style_indents = applied;
-                } else if list_style_indents.selects_list {
+                    list_style_properties = applied;
+                } else if list_style_properties.selects_list {
                     for indent in applied.absolute_indents.into_iter().flatten() {
-                        list_style_indents.push_absolute_indent(indent);
+                        list_style_properties.push_absolute_indent(indent);
                     }
+                    list_style_properties.tabs.extend(applied.tabs);
                 }
             }
             let cached = CachedParagraphProperties {
                 properties: props,
                 table_alignment,
-                list_style_indents,
+                list_style_properties,
             };
             if self.paragraph_layout_cache.len() >= MAX_TABLE_AWARE_CACHE_ENTRIES {
                 self.paragraph_layout_cache.clear();
@@ -381,7 +384,7 @@ impl<'a> Formatting<'a> {
         };
         let mut props = cached.properties;
         let mut table_alignment = cached.table_alignment;
-        let list_style_indents = cached.list_style_indents;
+        let list_style_properties = cached.list_style_properties;
         let direct = self
             .paragraphs
             .at(fc)
@@ -451,6 +454,7 @@ impl<'a> Formatting<'a> {
                 level: reference.level,
             };
             let original = props.clone();
+            props.clear_list_tabs();
             // The level's own properties follow the style/direct/PCD
             // properties (MS-DOC 2.4.6.3 part 3). Word does not apply the
             // paragraph properties of the style a level is linked to
@@ -496,12 +500,25 @@ impl<'a> Formatting<'a> {
             // Where the paragraph selects the list, the level overrides the
             // style (listed List Paragraph text in many documents).
             if !direct_properties.selects_list {
-                for (code, value) in list_style_indents.absolute_indents.into_iter().flatten() {
+                for (code, value) in list_style_properties.absolute_indents.into_iter().flatten() {
                     props.apply(code, &value.to_le_bytes())?;
                 }
             }
             for (code, value) in direct_properties.absolute_indents.into_iter().flatten() {
                 props.apply(code, &value.to_le_bytes())?;
+            }
+            // Tab stops follow the indents: what the paragraph, or the style
+            // that selects the list, deletes and adds holds against the stop
+            // of the level, and a list the paragraph selects replaces the
+            // list tab (TBD.jc 6) of its style. Word for Windows PDF output
+            // starts the text of such items at the indent where the stop of
+            // the level is deleted and at the stop where it is not.
+            let mut tabs = direct_properties.tabs;
+            if !direct_properties.selects_list {
+                tabs.splice(..0, list_style_properties.tabs);
+            }
+            for (code, operand) in &tabs {
+                props.apply(*code, operand)?;
             }
             if reference.preserve_indent {
                 props.preserve_list_indent(&original);
@@ -746,6 +763,8 @@ impl<'a> Formatting<'a> {
                 } else if matches!(code, 0x840e | 0x840f | 0x845d | 0x845e | 0x8411 | 0x8460) {
                     // Properties::apply validated the signed XAS operand above.
                     direct_properties.push_absolute_indent((code, u16_at(operand, 0)? as i16));
+                } else if matches!(code, 0xc60d | 0xc615) {
+                    direct_properties.tabs.push((code, operand.to_vec()));
                 }
                 Ok(())
             },
@@ -5398,6 +5417,39 @@ mod tests {
             .direct_text_run(0, None, 0, 1, &[], "x".into())
             .unwrap_err()
             .contains("outside CLX"));
+    }
+
+    #[test]
+    fn tab_stops_of_the_paragraph_and_the_list_style_hold_against_the_level() {
+        let mut f = empty();
+        // The style selects the list, with a list tab at 300.
+        f.styles = vec![Some(Style {
+            kind: 1,
+            base: 0xfff,
+            chpx: &[],
+            papx: &[0x0b, 0x46, 1, 0, 0x0d, 0xc6, 5, 0, 1, 0x2c, 1, 6],
+            table: None,
+            language_compatibility: StyleLanguageCompatibility::default(),
+        })];
+        // The level: a list tab at 360.
+        f.numbering = level_paragraph_formatting(vec![0x0d, 0xc6, 5, 0, 1, 0x68, 1, 6]);
+        f.numbering.lists[0].styles = [0xfff; 9];
+        let mut stops = |piece: &[u8]| -> Vec<f64> {
+            let listed = f.direct_paragraph(0, None, 0, 1, &[piece]).unwrap();
+            listed
+                .paragraph
+                .tab_stops
+                .iter()
+                .map(|tab| tab.pos)
+                .collect()
+        };
+        assert_eq!(stops(&[]), [15.0, 18.0]);
+        // The paragraph deletes the stop of the level and adds one at 400.
+        let change = [0x0d, 0xc6, 7, 1, 0x68, 1, 1, 0x90, 1, 6];
+        assert_eq!(stops(&change), [15.0, 20.0]);
+        // A list the paragraph selects replaces the list tab of the style.
+        assert_eq!(stops(&list_piece(1)), [18.0]);
+        assert_eq!(stops(&[list_piece(1), change.to_vec()].concat()), [20.0]);
     }
 
     #[test]
