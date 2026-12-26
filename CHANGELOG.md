@@ -7,30 +7,24 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including the merge of #3113. To extend the
-section, add the PRs of `git log --first-parent 52fffc35d..main`. The times
-and memory under Performance were measured at d928c2f3e (#3004) against v0.91.2,
-the time of 400 equations at 8eae2727a, before #3067 and #3072.
-The sizes under "Download size" must be checked again at the final commit.
-Entries written before the merge, from the PR texts: #3059, #3061, #3068,
-#3073, #3075, #3080 to #3082, #3085, #3091, #3093, #3095, #3098, #3100, #3102,
-#3104, #3106, #3108 to #3112, #3114, #3116, #3120 to #3123, #3125, #3130, #3131,
-#3133 and #3139. #3127 has no entry: no release had its defect. #3139
-has one for footnotes only, for the same reason.
-Waiting for the merge as well, added after those: #3118, #3119, #3124, #3128,
-#3129, #3138, #3132, #3134, #3135, #3137, #3140 to #3143, #3145 to #3152, #3154
-and #3157. #3144 is not in a batch, and it is not certain that 0.92.0 will have
-it. #3129 replaces a part of #3120. The parser sizes of #3121 are left for the
-final measurement. If one of them drops out, delete the bullets with its
-number, and its paragraph in the announcement. Some bullets hold two of these
-PRs: #3073 and #3133, #3080 and #3131, #3120 and #3129, #3149 and #3151, #3142
-and #3154, #3109 and #3157; one holds #3108, #3118, #3119 and #3130; delete
-only the sentences of one there. #3110 and #3111 also have a sentence in a
-bullet of a merged PR.
-#3068 is also described in
-docs/legacy-office-conversion.md (footnotes that restart on each page) and in
-the DOC row of site/src/pages/legacy-office.astro; without it, a restart per
-page counts on across pages.
+<!-- DRAFT. Covers main up to and including the merge of #3117 (320dcc820). To
+extend the section, add the PRs of `git log --first-parent 320dcc820..main`. The
+times and memory under Performance were measured at d928c2f3e (#3004) against
+v0.91.2, the time of 400 equations at 8eae2727a, before #3067 and #3072.
+The sizes under "Download size" must be checked again at the final commit; the
+parser sizes of #3121 are left for that measurement.
+No entry, because no release had the defect: #3127, #3166, and #3139 except for
+its part on footnotes. #3156 has only specimens.
+NOT MERGED YET, written from the PR texts, to be checked after the merge:
+- #3158: #3124, #3128, #3129, #3132, #3135, #3137, #3138, #3142, #3145 to #3148,
+  #3152, #3154, #3155 and #3157.
+- #3165: #3082, #3105, #3134, #3140, #3141, #3143, #3144, #3149 to #3151, #3153
+  and #3159 to #3163.
+If one of them drops out, delete the bullets with its number, and its paragraph
+in the announcement. Some bullets hold two PRs, so delete only the sentences of
+one there: #3120 (merged) and #3129, #3109 (merged) and #3157, #3149 and #3151,
+#3142 and #3154. The bullet on values out of range belongs to #3165; only its
+group of drawings comes from #3158.
 Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
@@ -557,7 +551,15 @@ change; read the next section before upgrading.
   (#3084).
 - **Cells with nested floating tables:** a paragraph beside a nested floating
   table goes on correctly on the next page. Some of these documents did not
-  open, and in others lines of the paragraph were lost (#3150).
+  open, and in others lines of the paragraph were lost. Paragraphs in cells
+  whose page number fields change their length from page to page go on correctly
+  as well (#3150).
+- **Documents with values out of range:** a reference to a footnote that the
+  file does not hold, margins or columns beyond the edge of the page, negative
+  space after a paragraph, negative frame sizes, a drawing without a position,
+  and a group of drawings without a width or height no longer keep a document
+  from opening. In all formats, neither does a corner limit of 0 of a line
+  (#3158, #3165).
 - **Floating tables that move to the next page:** a floating table of which no
   row fits on the page keeps its distance from its paragraph on the next page.
   It used to start at the top of the text there (#3085).
@@ -602,6 +604,12 @@ change; read the next section before upgrading.
   reach into the bottom margin with half of the spare room of its grid cells
   also when it holds an inline picture or shape, and so may a paragraph that
   holds only anchored drawings. They used to move to the next page (#3143).
+- **Lines with low pictures:** a line that holds only an inline picture lower
+  than the text is at least as high as one line of text. Some of these lines
+  used to be too low or too high, which moved what follows (#3161).
+- **Lines of an exact height beside a drawing:** the text stands at the same
+  height in the line as without the drawing. It used to be centred in the line,
+  far too high in very tall lines (#3163).
 - **Space below floating objects:** in compatibility modes 11 and 12 and in
   documents that state no mode, the space before a paragraph is kept below a
   floating object, as in modes 14 and 15 (#3068).
@@ -611,12 +619,21 @@ change; read the next section before upgrading.
   or body text used to stand in the wrong place in such documents (#3134).
 - **Outlines of pictures:** the line of a picture is drawn, around the picture
   as in Word. It used to be missing (#3148).
+- **Shapes of pictures:** a picture that Word cut to a shape, such as an
+  ellipse or a rounded rectangle, is cut to it, and its line follows that
+  shape. The whole rectangle used to be drawn. Pictures with soft edges still
+  have hard ones (#3159).
 - **Old Word shapes (VML):** VML shapes, as older Word files hold them, are
   stacked with all other shapes and pictures of the page by their `z-index`.
   Many of them used to lie below every picture, so that labels over a picture
   were hidden (#3149). Shapes that are turned by a fraction of a degree are
   turned, curved arrows, braces, smileys and scrolls have their outline, and
   colours such as `#rgb`, `rgb(r,g,b)` and `buttonFace` are read (#3151).
+  Shapes behind the text stand at their paragraph, where some used to stand too
+  high on the page (#3149).
+- **Arcs, shadows and WordArt in old Word shapes (VML):** arcs with their own
+  end angle no longer disappear, and a shadow is drawn only where the shape
+  turns it on, as in Word. In Node, WordArt has its outline (#3160).
 - **Upright text in turned shapes:** text that stays upright in a shape turned
   by 90 or 270 degrees is laid out in the box that the turned shape covers on
   the page. It used to be set in the box before the turn, in a narrow column
@@ -663,6 +680,10 @@ change; read the next section before upgrading.
   twice. On pages with several columns, text keeps clear of a table positioned
   from the page or the margins in another column, so page counts can change
   (#3061).
+- **Footnotes of positioned tables in columns:** on pages with several columns,
+  the footnotes of positioned tables are printed once, and the rows leave room
+  for them. The notes could be printed twice, text could be lost, and some of
+  these documents did not open (#3162).
 - **Upright text in tables of footnotes:** upright text in a row that continues
   in the footnotes of the next page is laid out for the part of the row on each
   page. It used to be cut off at the edge of the cell (#3139).
@@ -868,6 +889,11 @@ change; read the next section before upgrading.
   alignment, comes from the master. It used to come from the first layout
   placeholder of the same type, so text could be bold or in the middle instead
   of at the top (#3075).
+- **List levels in PowerPoint:** alignment, text direction, bold, italic,
+  capitals and reflection of deeper list levels come from the style of that
+  level. They used to come from the first level, and a text direction in a list
+  style was not read. Text boxes and shapes take these properties from the
+  default text style of the presentation too (#3105).
 - **PowerPoint slide backgrounds:** a background picture in SVG is drawn sharp
   also when the file states a small size for it (#3073).
 - **PowerPoint fills, pictures and links:** tiled picture fills repeat instead
@@ -1197,6 +1223,14 @@ change; read the next section before upgrading.
   darker shades of a shape are drawn. Mirrored shapes that are turned have the
   direction of LibreOffice, and arcs of some shapes run the right way round. In
   ODT and ODS files, an outline inside another one is a hole (#3123).
+- **ODT line grids and borders:** on pages with a line grid, lines, empty
+  paragraphs and tables take as many grid lines as in LibreOffice, and text
+  boxes and notes do not follow the grid. Page counts can change. Neighbouring
+  paragraphs with equal borders share one box, without a line between them
+  (#3153).
+- **ODT dashed lines:** the lines of shapes have the dashes that the document
+  defines. Only two patterns used to be drawn, so long dots stood too close
+  together (#3155).
 - **ODT:** whether adjoining paragraph margins add up or the larger one
   applies, and whether the last margin in a cell, header or footer counts,
   follows the settings of the file. The gutter is no longer added to the page
