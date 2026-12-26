@@ -183,6 +183,10 @@ describe('PowerPoint line metric of the painting face', () => {
     } } as unknown as RenderContext;
     const [first, second] = baselines(large, convert);
     expect(second! - first!).toBeCloseTo(1.2 * (24 * 0.2 + 38.4 * (2059 / 2509)), 4);
+    // At the end of the paragraph, its mark has the run's latin face.
+    large.runs = large.runs.slice(0, 2);
+    const [above, last] = baselines(large, convert);
+    expect(last! - above!).toBeCloseTo(1.2 * (24 * 0.2 + 38.4 * (2059 / 2509) / (2059 / 2509 + 0.2)), 4);
   });
 
   it('keeps answers per render, so another canvas or replaced faces are measured afresh', () => {

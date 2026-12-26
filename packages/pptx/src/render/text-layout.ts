@@ -536,7 +536,7 @@ export function paragraphInputRuns(
       if (group) {
         input.push({ type: 'text', text: group,
           style: { ...baseStyle, font: groupFont, lineMetric: groupShare,
-            lineMetricLatin: groupSymbol ? undefined : latinShare, faceFamily: groupFamily, faceFamilyLatin: family,
+            ...(groupSymbol ? { lineMetricMark: latinShare ?? undefined } : { lineMetricLatin: latinShare }), faceFamily: groupFamily, faceFamilyLatin: family,
             fontLatin: stackFontFor('latin', family, '') } });
       }
       group = '';
@@ -649,7 +649,7 @@ export function paragraphInputRuns(
     // stay apart, or the merged segment would drop one slot's share and a
     // purely visual difference (colour) would decide the line height.
     && a.lineMetric === b.lineMetric
-    && a.lineMetricLatin === b.lineMetricLatin;
+    && a.lineMetricLatin === b.lineMetricLatin && a.lineMetricMark === b.lineMetricMark;
   return { input, sameStyle, breakMarks };
 }
 
@@ -820,7 +820,8 @@ export function layoutParagraph(
   //   24 pt and 60 pt runs, in the run's face or another;
   // - #1663: the same marks without a face of their own (a:br without rPr,
   //   lang-only or size-only rPr / endParaRPr) contribute the face they
-  //   inherit from the list style. An omitted endParaRPr contributes nothing.
+  //   inherit from the list style. An omitted endParaRPr contributes the
+  //   latin face of the last run, which shows after a symbol only (pptx-037).
   // A mark alone on its line keeps its own size (the empty-line rules above).
   const followingMark = (mark: LayoutSegment, lineSegments: readonly LayoutSegment[]): LayoutSegment => {
     const previous = lineSegments[lineSegments.length - 1];
@@ -857,10 +858,12 @@ export function layoutParagraph(
     const breakStyle = endsInBreak ? (input[line.endBreakRun!] as { style?: LayoutSegment }).style : undefined;
     const breakMark = endsInBreak ? breakMarks.get(line.endBreakRun!) : undefined;
     const hasText = line.segments.length > 0;
+    const last = content[content.length - 1];
     const metricMarks = hasText
       ? [
           ...(breakMark ? [followingMark(breakMark, content)] : []),
           ...(isLastLine && endMark ? [followingMark(endMark, content)] : []),
+          ...(isLastLine && !endMark && last?.lineMetricMark ? [{ ...last, text: '', lineMetric: last.lineMetricMark }] : []),
         ]
       : [];
     return {
