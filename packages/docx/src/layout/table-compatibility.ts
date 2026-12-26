@@ -1346,6 +1346,18 @@ export const WORD_FLOATING_TABLE_CANT_SPLIT = defineCompatibilityRule({
   description: 'In compatibility mode 15 a row of a floating table is cut at the page end as if it had no cantSplit; before mode 15, and in a table of the text in both modes, cantSplit moves the row to the next page. Windows Word, eight tables each floating (w:vertAnchor="text") and in the text, modes 14 and 15: two or four lines of 20pt left on the page, a first or second row of 6 lines, automatic or at least 40pt high, the last row of a vertical merge with 3 lines beside a merged cell of 2 or 9 lines, and a row of 36 lines, taller than a page. Not measured: the other earlier modes and an omitted mode, which follow mode 14; vertical sections, which keep cantSplit; other anchors, which are cut alike (word-floating-table-tall-row measured a tall row on a page anchor).',
 });
 
+export const WORD_FLOATING_TABLE_MOVES_WITH_OFFSET = defineCompatibilityRule({
+  id: 'word-floating-table-moves-with-offset',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'floating-table-moved-offset',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'A table anchored to text (w:vertAnchor="text") of which no row fits on the page moves to the next page together with its anchor paragraph and keeps w:tblpY there: the paragraph starts at the text top and the table stands tblpY below it. A table that is cut continues at the text top. Windows Word, ten cases each in modes 14 and 15: tblpY 0, 20, 30, 60 and 200pt, no to five lines of room, three rows of one line, a row at least 100pt high and a row of exactly 60pt. Accepted differences: with room left for the anchor paragraph but not for the table, mode 14 instead leaves the first row on the page, past the text area; and with tblpY -20pt and no room for the anchor paragraph Word moves the whole table, while its first row, which fits, is left here. Library choice: a table that finds no room at its offset on the next page either starts at the text top.',
+});
+
 export const WORD_FLOATING_TABLE_TALL_ROW = defineCompatibilityRule({
   id: 'word-floating-table-tall-row',
   evidence: {

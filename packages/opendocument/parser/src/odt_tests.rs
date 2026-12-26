@@ -1375,6 +1375,151 @@ fn custom_shapes_evaluate_their_geometry() {
     );
 }
 
+/// The points of a custom shape's sub-paths, 100 pt wide and 50 pt high,
+/// as shares of its box.
+fn custom_shape_points(geometry: &str) -> Vec<Vec<(f64, f64)>> {
+    let body = format!(
+        r##"<text:p><draw:custom-shape xmlns:drawooo="http://openoffice.org/2010/draw" text:anchor-type="paragraph" svg:width="100pt" svg:height="50pt">{geometry}</draw:custom-shape>x</text:p>"##
+    );
+    let document = read_fixture(Fixture {
+        body: &body,
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    shape_points(shape)
+}
+
+fn only_shape(document: &docx_model::Document) -> &docx_model::ShapeRun {
+    paragraphs(&document.body)[0]
+        .runs
+        .iter()
+        .find_map(|run| match run {
+            DocRun::Shape(shape) => Some(shape.as_ref()),
+            _ => None,
+        })
+        .expect("a shape")
+}
+
+fn shape_points(shape: &docx_model::ShapeRun) -> Vec<Vec<(f64, f64)>> {
+    let round = |v: f64| (v * 1000.0).round() / 1000.0;
+    shape
+        .subpaths
+        .iter()
+        .map(|path| {
+            path.iter()
+                .filter_map(|command| match command {
+                    docx_model::PathCmd::MoveTo { x, y }
+                    | docx_model::PathCmd::LineTo { x, y }
+                    | docx_model::PathCmd::CubicBezTo { x, y, .. } => Some((round(*x), round(*y))),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn an_empty_view_box_leaves_the_path_in_the_shapes_own_size() {
+    // LibreOffice writes `svg:viewBox="0 0 0 0"` for the DrawingML
+    // shapes of a Word document: the path is in the shape's own size, which its equations
+    // call logwidth and logheight.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" draw:type="ooxml-rect" draw:enhanced-path="M 0 0 L ?f3 0 ?f3 ?f2 0 ?f2 Z N"><draw:equation draw:name="f2" draw:formula="logheight"/><draw:equation draw:name="f3" draw:formula="logwidth"/></draw:enhanced-geometry>"##
+        ),
+        [[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]]
+    );
+    // One empty axis only: the other keeps the view box.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 200 0" draw:enhanced-path="M 0 0 L 100 ?f0 N"><draw:equation draw:name="f0" draw:formula="logheight/2"/></draw:enhanced-geometry>"##
+        ),
+        [[(0.0, 0.0), (0.5, 0.5)]]
+    );
+    // Without the attribute the path is in 21600 units.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry draw:enhanced-path="M 0 0 L 10800 21600 N"/>"##
+        ),
+        [[(0.0, 0.0), (0.5, 1.0)]]
+    );
+}
+
+#[test]
+fn sub_view_sizes_give_each_path_its_units() {
+    let two = "M 0 0 L 100 50 N M 0 0 L 100 50 N";
+    // Each path set (up to its N) has its own pair, whatever the view box.
+    for view in ["0 0 0 0", "0 0 21600 21600"] {
+        assert_eq!(
+            custom_shape_points(&format!(
+                r##"<draw:enhanced-geometry svg:viewBox="{view}" draw:type="ooxml-non-primitive" drawooo:sub-view-size="100 50 200 100" draw:enhanced-path="{two}"/>"##
+            )),
+            [[(0.0, 0.0), (1.0, 1.0)], [(0.0, 0.0), (0.5, 0.5)]],
+            "{view}"
+        );
+    }
+    // A path past the pairs is in the view box's units again.
+    assert_eq!(
+        custom_shape_points(&format!(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 400 400" drawooo:sub-view-size="100 50" draw:enhanced-path="{two}"/>"##
+        )),
+        [[(0.0, 0.0), (1.0, 1.0)], [(0.0, 0.0), (0.25, 0.125)]]
+    );
+    // A line has no extent on one axis; the other keeps its scale.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" drawooo:sub-view-size="100 0" draw:enhanced-path="M 0 0 L 100 0 N"/>"##
+        ),
+        [[(0.0, 0.0), (1.0, 0.0)]]
+    );
+    // `width` and its companions are the size of the path being read.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" drawooo:sub-view-size="100 50 200 100" draw:enhanced-path="M 0 0 L ?w ?b N M 0 0 L ?w ?b N"><draw:equation draw:name="w" draw:formula="width"/><draw:equation draw:name="b" draw:formula="bottom/2"/></draw:enhanced-geometry>"##
+        ),
+        [[(0.0, 0.0), (1.0, 0.5)], [(0.0, 0.0), (1.0, 0.5)]]
+    );
+}
+
+#[test]
+fn the_extended_path_replaces_the_one_without_its_arcs() {
+    // LibreOffice writes a path with arc commands twice: the ODF attribute
+    // without the arcs, the whole path in its own namespace.
+    let points = custom_shape_points(
+        r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" draw:type="ooxml-ellipse" draw:enhanced-path="M 0 ?h Z N" drawooo:enhanced-path="M 0 ?h G ?w ?h 180 360 Z N"><draw:equation draw:name="w" draw:formula="logwidth/2"/><draw:equation draw:name="h" draw:formula="logheight/2"/></draw:enhanced-geometry>"##,
+    );
+    assert_eq!(
+        points,
+        [[
+            (0.0, 0.5),
+            (0.0, 0.5),
+            (0.5, 0.0),
+            (1.0, 0.5),
+            (0.5, 1.0),
+            (0.0, 0.5)
+        ]]
+    );
+}
+
+#[test]
+fn flat_freeform_lines_keep_the_scale_of_their_length() {
+    // LibreOffice writes a level polyline or path with `svg:viewBox="0 0
+    // 8000 0"`: no extent on one axis is not a missing view box.
+    for line in [
+        r##"<draw:polyline svg:width="100pt" svg:height="0pt" svg:viewBox="0 0 8000 0" draw:points="0,0 2000,0 8000,0"/>"##,
+        r##"<draw:path svg:width="100pt" svg:height="0pt" svg:viewBox="0 0 8000 0" svg:d="M0 0h2000l6000 0"/>"##,
+    ] {
+        let document = read_fixture(Fixture {
+            body: &format!("<text:p>{line}x</text:p>"),
+            ..Fixture::default()
+        });
+        assert_eq!(
+            shape_points(only_shape(&document)),
+            [[(0.0, 0.0), (0.25, 0.0), (1.0, 0.0)]]
+        );
+    }
+}
+
 #[test]
 fn shape_line_caps_and_joins_use_the_canvas_vocabulary() {
     // The DOCX model's stroke cap is a canvas name; DrawingML's `flat` /
@@ -2252,32 +2397,207 @@ fn transforms_compose_in_order() {
 }
 
 #[test]
-fn shape_text_takes_its_text_style() {
-    // §19.227: `draw:text-style-name` names a paragraph style for the
-    // object's text, under each paragraph's own style and over the graphic
-    // style.
-    let automatic = r##"<style:style style:name="gr1" style:family="graphic"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-size="30pt"/></style:style><style:style style:name="PT" style:family="paragraph"><style:text-properties fo:font-size="20pt"/></style:style><style:style style:name="P9" style:family="paragraph"><style:text-properties fo:font-size="9pt"/></style:style>"##;
-    let body = r##"<text:p><draw:rect draw:style-name="gr1" draw:text-style-name="PT" text:anchor-type="paragraph" svg:width="80pt" svg:height="40pt"><text:p>a</text:p><text:p text:style-name="P9">b</text:p></draw:rect>x</text:p>"##;
+fn custom_shape_text_stays_in_its_text_area() {
+    let insets = |geometry: &str| {
+        let document = read_fixture(Fixture {
+            automatic: r##"<style:style style:name="gr1" style:family="graphic"><style:graphic-properties fo:padding-left="5pt"/></style:style>"##,
+            body: &format!(
+                r##"<text:p><draw:custom-shape xmlns:drawooo="http://openoffice.org/2010/draw" draw:style-name="gr1" text:anchor-type="paragraph" svg:width="100pt" svg:height="50pt"><text:p>a</text:p><draw:enhanced-geometry {geometry}><draw:equation draw:name="w" draw:formula="logwidth/4"/><draw:equation draw:name="h" draw:formula="logheight/2"/></draw:enhanced-geometry></draw:custom-shape>x</text:p>"##
+            ),
+            ..Fixture::default()
+        });
+        let shape = only_shape(&document);
+        [
+            shape.text_inset_l,
+            shape.text_inset_t,
+            shape.text_inset_r,
+            shape.text_inset_b,
+        ]
+        .map(|v| (v * 1000.0).round() / 1000.0)
+    };
+    let path = r##"draw:enhanced-path="M 0 0 L 100 100 N""##;
+    let view = r##"svg:viewBox="0 0 100 100""##;
+    // The first of two areas counts.
+    let area = r##"draw:text-areas="10 20 70 100 0 0 1 1""##;
+    assert_eq!(
+        insets(&format!("{view} {area} {path}")),
+        [15.0, 10.0, 30.0, 0.0]
+    );
+    // It is mirrored with the shape; the turn of a vertically mirrored
+    // shape's text mirrors both axes once more.
+    let mirrored = |mirrors: &str| insets(&format!("{view} {area} {path} {mirrors}"));
+    let (across, down) = (
+        r##"draw:mirror-horizontal="true""##,
+        r##"draw:mirror-vertical="true""##,
+    );
+    assert_eq!(mirrored(across), [35.0, 10.0, 10.0, 0.0]);
+    assert_eq!(mirrored(down), [35.0, 10.0, 10.0, 0.0]);
+    assert_eq!(
+        mirrored(&format!("{across} {down}")),
+        [15.0, 10.0, 30.0, 0.0]
+    );
+    // In the shape's own size, also where the path has other units.
+    assert_eq!(
+        insets(&format!(
+            r##"svg:viewBox="0 0 0 0" drawooo:sub-view-size="100 100" draw:text-areas="?w ?h logwidth logheight" {path}"##
+        )),
+        [30.0, 25.0, 0.0, 0.0]
+    );
+    assert_eq!(insets(&format!("{view} {path}")), [5.0, 0.0, 0.0, 0.0]);
+    // An area that is none leaves the text the whole box.
+    for area in ["50 50 50 50", "a b c d", "0 0 1e999 100", "70 100 10 20"] {
+        assert_eq!(
+            insets(&format!(r##"{view} draw:text-areas="{area}" {path}"##)),
+            [5.0, 0.0, 0.0, 0.0],
+            "{area}"
+        );
+    }
+}
+
+#[test]
+fn group_members_keep_their_order() {
+    // Later members paint over earlier ones: a grouped card is a filled
+    // shape with a text shape on it.
+    let member =
+        |x: u32| format!(r##"<draw:rect svg:x="{x}pt" svg:width="80pt" svg:height="20pt"/>"##);
+    let group = |attributes: &str| {
+        format!(
+            r##"<draw:g {attributes}>{}<draw:g>{}{}</draw:g>{}</draw:g>"##,
+            member(1),
+            member(2),
+            member(3),
+            member(4)
+        )
+    };
+    let order = |elements: &[BodyElement]| -> Vec<f64> {
+        paragraphs(elements)
+            .iter()
+            .flat_map(|p| &p.runs)
+            .filter_map(|run| match run {
+                DocRun::Shape(shape) => Some(shape.anchor_x_pt),
+                _ => None,
+            })
+            .collect()
+    };
     let document = read_fixture(Fixture {
-        automatic,
-        body,
+        body: &format!(
+            "<text:p>{}x</text:p>",
+            group(r##"text:anchor-type="paragraph""##)
+        ),
         ..Fixture::default()
     });
-    let shape = paragraphs(&document.body)[0]
-        .runs
+    assert_eq!(order(&document.body), [1.0, 2.0, 3.0, 4.0]);
+    let document = read_fixture(Fixture {
+        body: &format!(
+            "{}<text:p>x</text:p>",
+            group(r##"text:anchor-type="page" text:anchor-page-number="1""##)
+        ),
+        ..Fixture::default()
+    });
+    let on_page: Vec<f64> = document
+        .page_objects
         .iter()
-        .find_map(|run| match run {
-            DocRun::Shape(shape) => Some(shape),
-            _ => None,
-        })
-        .unwrap();
-    let paragraph = |index: usize| match &shape.text_box_content[index] {
-        TextBoxBlockWire::Body(BodyElement::Paragraph(p)) => p,
-        _ => panic!("a paragraph"),
+        .flat_map(|object| order(&object.body))
+        .collect();
+    assert_eq!(on_page, [1.0, 2.0, 3.0, 4.0]);
+}
+
+#[test]
+fn shape_text_takes_nothing_from_its_text_style() {
+    // LibreOffice Writer writes its drawing defaults (18 pt) in the style
+    // `draw:text-style-name` names and draws the text without them.
+    let automatic = r##"<style:style style:name="PT" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-size="18pt"/></style:style><style:style style:name="P9" style:family="paragraph"><style:text-properties fo:font-size="9pt"/></style:style>"##;
+    let styles = r##"<style:default-style style:family="paragraph"><style:text-properties fo:font-size="11pt"/></style:default-style>"##;
+    for body in [
+        r##"<text:p><draw:rect draw:text-style-name="PT" text:anchor-type="paragraph" svg:width="80pt" svg:height="40pt"><text:p>a</text:p><text:p text:style-name="P9">b</text:p></draw:rect>x</text:p>"##,
+        r##"<text:p><draw:frame draw:text-style-name="PT" text:anchor-type="paragraph" svg:width="80pt" svg:height="40pt"><draw:text-box><text:p>a</text:p><text:p text:style-name="P9">b</text:p></draw:text-box></draw:frame>x</text:p>"##,
+    ] {
+        let document = read_fixture(Fixture {
+            automatic,
+            styles,
+            body,
+            ..Fixture::default()
+        });
+        let shape = only_shape(&document);
+        let paragraph = |index: usize| match &shape.text_box_content[index] {
+            TextBoxBlockWire::Body(BodyElement::Paragraph(p)) => p,
+            _ => panic!("a paragraph"),
+        };
+        assert_eq!(text_runs(paragraph(0))[0].font_size, 11.0);
+        assert_eq!(paragraph(0).alignment, "left");
+        assert_eq!(text_runs(paragraph(1))[0].font_size, 9.0);
+    }
+}
+
+#[test]
+fn group_members_are_placed_by_their_group_and_their_offsets() {
+    // As LibreOffice writes a grouped Word shape with text: the member's
+    // style inherits a frame style's alignment, relation and wrap; the group
+    // is anchored to the page and lies over the text.
+    let automatic = r##"<style:style style:name="Fr" style:family="graphic"><style:graphic-properties style:wrap="parallel" fo:margin-left="9pt" style:horizontal-pos="center" style:horizontal-rel="paragraph-content" style:vertical-pos="top" style:vertical-rel="paragraph-content"/></style:style><style:style style:name="gr2" style:family="graphic" style:parent-style-name="Fr"/><style:style style:name="gr1" style:family="graphic"><style:graphic-properties style:wrap="run-through" style:run-through="background" style:horizontal-pos="from-left" style:horizontal-rel="page" style:vertical-pos="from-top" style:vertical-rel="page"/></style:style>"##;
+    let member = |anchor: &str| {
+        format!(
+            r##"<text:p><draw:g text:anchor-type="{anchor}" draw:z-index="7" draw:style-name="gr1"><draw:rect draw:style-name="gr2" svg:x="30pt" svg:y="40pt" svg:width="80pt" svg:height="20pt"><text:p>a</text:p></draw:rect></draw:g>x</text:p>"##
+        )
     };
-    assert_eq!(text_runs(paragraph(0))[0].font_size, 20.0);
-    assert_eq!(paragraph(0).alignment, "center");
-    assert_eq!(text_runs(paragraph(1))[0].font_size, 9.0);
+    let document = read_fixture(Fixture {
+        automatic,
+        body: &member("char"),
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    assert_eq!((shape.anchor_x_pt, shape.anchor_y_pt), (30.0, 40.0));
+    assert_eq!(
+        (&shape.anchor_x_align, &shape.anchor_y_align),
+        (&None, &None)
+    );
+    assert_eq!(shape.anchor_x_relative_from.as_deref(), Some("page"));
+    assert_eq!(shape.anchor_y_relative_from.as_deref(), Some("page"));
+    assert_eq!(shape.wrap_mode.as_deref(), Some("none"));
+    assert_eq!(shape.dist_left, 0.0);
+    assert!(shape.behind_doc);
+    assert_eq!(shape.z_order, 251_658_240 + 7);
+    // A group that may not cover other objects, right in the text area: its
+    // members still cover each other, and their offsets, which do not count
+    // from that area, stay beside the anchor.
+    let document = read_fixture(Fixture {
+        automatic: &automatic
+            .replace(
+                r##"style:horizontal-pos="from-left" style:horizontal-rel="page""##,
+                r##"style:horizontal-pos="right" style:horizontal-rel="page-content""##,
+            )
+            .replace(
+                r##"style:run-through="background""##,
+                r##"loext:allow-overlap="false""##,
+            ),
+        body: &member("char"),
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    assert!(
+        shape
+            .anchor_acquisition
+            .as_ref()
+            .unwrap()
+            .behavior
+            .allow_overlap
+            == Some(true)
+    );
+    assert_eq!(shape.anchor_x_pt, 30.0);
+    assert_eq!(shape.anchor_x_relative_from.as_deref(), Some("column"));
+    assert_eq!(shape.anchor_y_relative_from.as_deref(), Some("page"));
+    // The members of an as-character group keep their offsets too.
+    let document = read_fixture(Fixture {
+        automatic,
+        body: &member("as-char"),
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    assert_eq!((shape.anchor_x_pt, shape.anchor_y_pt), (30.0, 40.0));
+    assert_eq!(
+        (&shape.anchor_x_align, &shape.anchor_y_align),
+        (&None, &None)
+    );
 }
 
 #[test]

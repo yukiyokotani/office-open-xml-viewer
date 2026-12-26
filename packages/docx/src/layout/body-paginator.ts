@@ -4102,6 +4102,33 @@ function* paginateBodyPassSteps(
       keptAbove: [...(awaitedCut?.flowDomainId === flowDomainId ? awaitedCut.keptAbove : []), keptRunKey(entryIndex)],
     });
   };
+  // WORD_DROP_CAP_MOVES_WITH_PARAGRAPH: the run of consecutive caps placed
+  // last, by the entry of its first cap, and the column that each run sent on
+  // has left. A run is sent on once, wherever its paragraph goes afterwards.
+  let placedDropCaps: Readonly<{ firstEntryIndex: number; column: string; startsColumn: boolean }> | null = null;
+  const dropCapsLeaving = new Map<number, string>();
+  /** The entry of the first of the consecutive drop caps right before
+   * `entryIndex`, or `entryIndex` where there is none. */
+  const dropCapRunStart = (entryIndex: number): number => {
+    let first = entryIndex;
+    for (let at = entryIndex - 1; at >= 0; at -= 1) {
+      const entry = input.sequence[at]!;
+      if (entry.kind === 'body-block' && entry.block.kind === 'paragraph' && entry.block.framed === 'drop-cap') first = at;
+      else if (entry.kind !== 'consume-source') break;
+    }
+    return first;
+  };
+  /** Before the paragraph, or a further cap, leaves a column that has no part
+   * of it: lays the page out again with the caps before it leaving too. */
+  const takeDropCapsAlong = (entryIndex: number): void => {
+    if (!compat.dropCapMovesWithParagraph || !canRecoverOnPage || !placedDropCaps || placedDropCaps.startsColumn) return;
+    const { firstEntryIndex, column } = placedDropCaps;
+    if (dropCapsLeaving.has(firstEntryIndex) || firstEntryIndex === entryIndex
+      || firstEntryIndex !== dropCapRunStart(entryIndex)
+      || column !== acquisitionLocation(state).flowDomainId) return;
+    dropCapsLeaving.set(firstEntryIndex, column);
+    throw new PinnedTablePageReplay();
+  };
   settleAwaitedCutBeforeColumnClose = () => {
     if (awaitedCut?.flowDomainId !== acquisitionLocation(state).flowDomainId) return;
     awaitedCut.keptAbove.forEach((key) => movesWholeWithNext.add(key));
@@ -4754,6 +4781,7 @@ function* paginateBodyPassSteps(
               || (recoveryAllowed('footnote', notes.ids) && notes.reservePt > freshNotePageExtent(state)))
             && pageCanGainSpaceByRelocating()
           ) {
+            if (block.framed === 'drop-cap') takeDropCapsAlong(entryIndex);
             yield* commitTransition(
               reserveInvadesCommittedPageContent
                 ? advanceToPage(state.flow, state.flow.section, 'overflow')
@@ -4761,6 +4789,21 @@ function* paginateBodyPassSteps(
               entryIndex,
             );
             continue;
+          }
+          if (block.framed === 'drop-cap' && acquired.relocationBlockExtentPt !== undefined
+            && dropCapRunStart(entryIndex) === entryIndex) {
+            const column = acquisitionLocation(state).flowDomainId;
+            if (dropCapsLeaving.get(entryIndex) === column) {
+              yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
+              continue;
+            }
+            placedDropCaps = Object.freeze({
+              firstEntryIndex: entryIndex,
+              column,
+              // Nothing stands above it, whatever notes the page holds.
+              startsColumn: !pageCanGainSpaceByRelocating()
+                || atMostWithinLayoutPrecision(location.cursorPt.yPt, state.flow.regionStartBlockPt),
+            });
           }
           if (acquired.frameCarry && frameRunDeferred(acquired.frameCarry.runKey)) {
             yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
@@ -5135,6 +5178,7 @@ function* paginateBodyPassSteps(
             keepNextCut = cutsKeptParagraphs && !startsFreshPage
               && !block.keepLines && acquired.fragmentation.kind === 'splittable' && acquired.layout.lines.length > 1;
             if (!keepNextCut) {
+              if (cursor.boundary === null) takeDropCapsAlong(entryIndex);
               yield* commitTransition(
                 startsFreshPage
                   ? advanceToPage(state.flow, state.flow.section, 'overflow')
@@ -5295,15 +5339,18 @@ function* paginateBodyPassSteps(
         // fits here, with the footnote plans charged while selecting it.
         const selectFragment = (measured: AcquiredParagraphBlock, lineLimit?: number) => {
           // WORD_SECTION_MARK_BLANK_PAGE_SUPPRESSION.
-          const endsPageSection = followingEntry?.kind === 'begin-section'
-            && startsOnNewPage(followingEntry.section.startType);
+          // WORD_CONTINUOUS_SECTION_MARK_SPACING: a mark that keeps its line
+          // before a continuous section does not leave a full page either.
+          const markStaysOnPage = followingEntry?.kind === 'begin-section'
+            && (startsOnNewPage(followingEntry.section.startType)
+              || (followingEntry.section.startType === 'continuous' && !compat.sectionEndKeepsEmptyParagraph));
           // The empty-mark allowance can apply only to an undecorated inkless
           // mark that starts here, without keepNext unless it ends a section
-          // before one that starts a page; any other fragment ignores
+          // on this page; any other fragment ignores
           // the reserve, so its whole-note acquisition is not performed (it
           // would otherwise touch every note of a long paragraph per attempt).
           const markReserveMatters = fragmentCursor.boundary === null && block.inkless === true
-            && (!block.keepNext || endsPageSection) && isUndecoratedInklessMark(measured.layout);
+            && (!block.keepNext || markStaysOnPage) && isUndecoratedInklessMark(measured.layout);
           const markReservePt = markReserveMatters
             ? footnoteAdmission(measured.layout, location.availableBounds.widthPt).reservePt
             : 0;
@@ -5325,7 +5372,7 @@ function* paginateBodyPassSteps(
                 && ![...(columnBandReservesByPage.get(state.flow.pageIndex)?.values() ?? [])]
                   .some((reservePt) => reservePt > 0),
               physicalRegionBottomIsActive,
-              endsPageSection,
+              markStaysOnPage,
               markExtentPt: measured.blockExtentPt,
               markOnLineGrid: measured.markOnLineGrid === true,
               markMultipleLeadingPt: measured.markMultipleLeadingPt ?? 0,
@@ -5379,7 +5426,6 @@ function* paginateBodyPassSteps(
             (fragment) => notePlans
               ? notePlans.reservePt(fragment.lines.length)
               : footnoteAdmission(fragment, location.availableBounds.widthPt).reservePt,
-            measured.uniformRubyAdvancePt,
             (reservePt) => !footnoteReserveInvadesCommittedPageContent(reservePt),
           );
           return {
@@ -5396,6 +5442,7 @@ function* paginateBodyPassSteps(
           if (compat.keepNextSplit === 'last-lines') {
             ({ selected, notePlans } = selectFragment(acquired, acquired.layout.lines.length - 1));
           } else {
+            if (cursor.boundary === null) takeDropCapsAlong(entryIndex);
             yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex, true);
             continue;
           }
@@ -5519,6 +5566,7 @@ function* paginateBodyPassSteps(
           session.moveAcquisitionCursor(location);
         }
         if (selected.requiresFreshFlowRegion) {
+          if (cursor.boundary === null) takeDropCapsAlong(entryIndex);
           yield* commitTransition(
             advanceColumnOrPage(state.flow, 'overflow'),
             entryIndex,
@@ -6313,7 +6361,7 @@ function* paginateBodyPassSteps(
           }
           const rebasesFloatingTableOnFreshFrame = !state.flow.pageHasContent
             && acquired.nextCursor?.floatingContinuationFrame === 'fresh-text'
-            && cursor?.floatingContinuationFrame === undefined;
+            && cursor?.floatingContinuationFrame !== 'fresh-text';
           // A floating continuation frame or an owner-segment entry is state
           // the next region's request must carry; plain tables keep theirs.
           if (acquired.nextCursor?.floatingContinuationFrame !== undefined

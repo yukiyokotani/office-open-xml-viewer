@@ -1660,7 +1660,6 @@ function hangingSpaceVisibleLength(
 function withoutHangingSpaceDecoration(
   placement: TextPlacement,
   visible: number,
-  keepUnderline: boolean,
 ): TextPlacement {
   const trimPt = placement.clusters
     .filter((cluster) => cluster.range.start >= placement.range.start + visible)
@@ -1668,7 +1667,7 @@ function withoutHangingSpaceDecoration(
     + (placement.ownedTrailingSlackPt ?? 0);
   if (trimPt <= 0) return placement;
   const kept = (decoration: TextDecorationLayout): boolean =>
-    decoration.kind === 'overline' || (keepUnderline && decoration.kind === 'underline');
+    decoration.kind === 'overline';
   // A piece in several paints (paintSpans) holds a rule and a background per
   // stretch: each ends where the one rule of the same text in one run does.
   const endPt = placement.paintSpans
@@ -2301,6 +2300,12 @@ export function planLine(input: PlanLineInput): LineLayout {
     perGapPt = distribution?.perGap ?? 0;
     stretchByIndex = distribution?.perSeg ?? null;
     distributedWidthPt = distributedDelta(distribution);
+    // A character by itself, in Word's layout (runDirectionUnauthored is
+    // LibreOffice's) and without a list label.
+    centreUnjustified = input.alignment === 'distribute' && distributedWidthPt <= 0 && justifySlackPt > 0
+      && !input.runDirectionUnauthored && !input.numbering
+      && segments.every((segment) => segment.kind === 'text' || segment.kind === 'anchor-host')
+      && /^\s*\S\s*$/u.test(segments.map((segment) => segment.kind === 'text' ? segment.text : '').join(''));
   } else if (line.justifiedCompressionPt !== undefined
     && (line.justifiedCompressionPt > 0
       || (input.alignment !== 'distribute' && input.alignment !== 'lowKashida'
@@ -2925,10 +2930,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   joinRaisedUnderlines(placements, shiftedUnderlines);
   // WORD_LINE_END_SPACE_HANGS: no decoration over the hanging line-end
   // spaces; with ulTrailSpace (§17.15.3.8) they keep every decoration up to
-  // the line's band edge. A snapToChars underline keeps
-  // WORD_SNAP_TO_CHARS_TERMINAL_UNDERLINE.
-  const keepUnderline = segments.some((segment) =>
-    segment.kind === 'text' && segment.decorationTerminalAdvancePt !== undefined);
+  // the line's band edge.
   if (hangingLineEndSpacePt > 0) {
     const bandEndPt = lineLeftPt + availableWidthPt;
     for (let index = placements.length - 1; index >= 0; index -= 1) {
@@ -2938,7 +2940,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       const visible = hangingSpaceVisibleLength(placement.text);
       placements[index] = input.ulTrailSpace === true
         ? withDecorationClippedAt(placement, bandEndPt)
-        : withoutHangingSpaceDecoration(placement, visible, keepUnderline);
+        : withoutHangingSpaceDecoration(placement, visible);
       if (visible > 0) break;
     }
   }
@@ -3784,10 +3786,8 @@ function plannedBaselinePt(
   // Windows Word 16.0 #1885 controls: ruby lines under automatic multiples
   // keep the same top-pinned baseline as text lines (the guide's top is part
   // of the line's natural box, WORD_RUBY_LINE_ASCENT).
-  // Lines without ruby in a ruby paragraph (its uniform reserve) are
-  // unmeasured and stay centred.
   const autoMultiple = context.lineSpacing?.rule === 'auto'
-    && (!context.hasRuby || measuredRubyLine(raw))
+    && (raw.hasRuby !== true || measuredRubyLine(raw))
     && !context.lineGrid.active;
   const compressedAuto = autoMultiple && (context.lineSpacing?.value ?? 1) < 1;
   const centerBoxPt = autoMultiple && !compressedAuto
@@ -5392,7 +5392,7 @@ function planMeasuredLines(
     && textService?.libreOfficeLineBoxes !== true
     && !nonHorizontalContainerFlow
     && (flow.pageWritingMode === 'vertical-rl' || (!verticalPageFrame && flow.verticalCJK !== true))
-    && !context.lineGrid.active && context.sectionDocumentGrid !== true && !context.hasRuby
+    && !context.lineGrid.active && context.sectionDocumentGrid !== true
     && context.lineSpacing?.rule === 'auto' && context.lineSpacing.value > 1;
   const exactWordLineBoxes = exactLineBaselinePt !== undefined
     && (textService?.libreOfficeLineBoxes !== true
@@ -5458,7 +5458,6 @@ function planMeasuredLines(
     void WORD_RUBY_LINE_ASCENT;
     const atLeastRubyLine = !specified && measuredRubyLine(raw)
       && context.lineSpacing?.rule === 'atLeast'
-      && compat.specifiedTextLineBoxMode15
       && !context.lineGrid.active && raw.topY === undefined;
     // WORD_VERTICAL_LINE_CENTRED_BOX: an off-grid atLeast line of an upright
     // vertical section keeps its centred box at the tail and puts the added
@@ -5482,14 +5481,14 @@ function planMeasuredLines(
     // the whole line; half of the space the minimum adds moves it down. A
     // line above its minimum got none: its height may be its mark's cells.
     void WORD_AT_LEAST_LINE_LEADING_BEFORE;
-    const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast' && !context.hasRuby
+    const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast'
       && measuredLine.advancePt <= context.lineSpacing.value
       && !verticalPageFrame && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
       && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
       ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, lineBoxHeight(
         null, raw.ascent, raw.descent, 1,
         context.lineGrid.active ? { type: 'lines', linePitchPt: context.lineGrid.pitchPt } : undefined,
-        false, raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined, undefined, 0, raw.latinGridCountSingle,
+        raw.hasRuby === true, raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined, undefined, 0, raw.latinGridCountSingle,
       ))) / 2
       : 0;
     const flowBaselinePt = extraAboveLine
@@ -5850,7 +5849,7 @@ function planMeasuredLines(
     const ownSpacing = context.lineSpacing?.rule === 'auto' && !raw.positionAuto && !raw.sharedPosition
       ? null : context.lineSpacing;
     const ownHeightPt = context.lineGrid.active ? lineBoxHeight(
-      ownSpacing, raw.ascent, raw.descent, 1, undefined, context.hasRuby,
+      ownSpacing, raw.ascent, raw.descent, 1, undefined, raw.hasRuby === true,
       raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined,
       raw.positionAuto, raw.inlinePictureTextSingle, raw.latinGridCountSingle,
     ) : measuredLine.advancePt;
@@ -5860,7 +5859,7 @@ function planMeasuredLines(
     const pageEdgeOverhangPt = !context.lineGrid.active && libreOfficeLines
       && context.lineSpacing?.rule === 'auto' && context.lineSpacing.value > 1
       ? Math.max(0, measuredLine.advancePt - lineBoxHeight(
-        null, raw.ascent, raw.descent, 1, undefined, context.hasRuby, raw.intendedSingle,
+        null, raw.ascent, raw.descent, 1, undefined, raw.hasRuby === true, raw.intendedSingle,
         raw.eastAsian, raw.gridCountSingle,
       ))
       : 0;
@@ -5869,7 +5868,7 @@ function planMeasuredLines(
     // plannedBaselinePt) may hang. Only lines whose advance is the single
     // line times the multiple (§17.3.1.33): an inline picture's or a
     // uniformly positioned line's allocation is unmeasured here.
-    const wordSingleLinePt = wordAutoMultipleOverhang && !raw.sharedPosition
+    const wordSingleLinePt = wordAutoMultipleOverhang && raw.hasRuby !== true && !raw.sharedPosition
       && !((raw.inlinePictureTextSingle ?? 0) > 0)
       ? lineBoxHeight(null, raw.ascent, raw.descent, 1, undefined, false, raw.intendedSingle)
       : undefined;
@@ -8507,6 +8506,7 @@ function wrapExclusionFloatRects(
       : squareWrapGap !== 'fit' && exclusion.wrap === 'square' && (exclusion.anchorOccurrenceId !== undefined
         || (squareWrapGap === 'sole' && exclusion.verticalOwnership === 'page'))
         ? { leastBoundedGapPt: WORD_SQUARE_WRAP_LEAST_GAP_PT } : {}),
+    ...(exclusion.dropCap === true ? { dropCap: true as const } : {}),
   }));
 }
 
@@ -8834,6 +8834,7 @@ function exclusionSetState(exclusions: readonly WrapExclusion[]): string {
     ...(exclusion.wordMode14TightAnchor === true ? { wordMode14TightAnchor: true } : {}),
     ...(exclusion.bandStartInclusive === true ? { bandStartInclusive: true } : {}),
     ...(exclusion.leastBoundedGapPt === undefined ? {} : { leastBoundedGapPt: exclusion.leastBoundedGapPt }),
+    ...(exclusion.dropCap === true ? { dropCap: true } : {}),
   })));
 }
 
@@ -10637,7 +10638,9 @@ function projectAcquiredParagraph(
         }];
       })
     : [];
-  const trailingExtentPt = options.trailingExtentPt ?? measured.requestedSpaceAfterPt;
+  // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: a joining paragraph has no spacing.
+  const trailingExtentPt = paragraph.joinsNextParagraph
+    ? 0 : options.trailingExtentPt ?? measured.requestedSpaceAfterPt;
   const cellContainmentBounds = unionLayoutRects(cellContainmentRects);
   // The result is sealed in place as processed plain data only when the
   // whole acquisition is engine-built (acquisitionYieldsOwnedPlainData).

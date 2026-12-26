@@ -106,6 +106,11 @@ export interface DocxCompatProfile {
    * (and any later mode). Earlier modes cut them below it, and use them.
    * @compatRule word-keep-next-row */
   readonly keptRowsLeaveHeading: boolean;
+  /** Compatibility mode 15, and a producer whose drop caps are letters of
+   * their paragraph (`__plainTableRowPagination`): a drop cap follows its
+   * paragraph to the next column or page.
+   * @compatRule word-drop-cap-moves-with-paragraph */
+  readonly dropCapMovesWithParagraph: boolean;
   /** Where a page may end within a paragraph kept with the next
    * (§17.3.1.15): where the paragraph itself does not fit (`overflow`), and
    * in compatibility mode 15 (and any later mode) also before the last lines
@@ -535,6 +540,12 @@ export interface DocxCompatProfile {
    * none: compatibility mode omitted, 12, 14 or 15 (mode 11 is unmeasured).
    * @compatRule word-section-mark-page-break */
   readonly loneSectionMarkCollapses: boolean;
+  /** Before compatibility mode 15 (and with an omitted mode) of a Word source.
+   * @compatRule word-section-mark-drawings-join-next */
+  readonly sectionMarkDrawingsJoinNext: boolean;
+  /** Compatibility mode 15: the empty mark of a section keeps its line below a table.
+   * @compatRule word-continuous-section-mark-spacing */
+  readonly sectionMarkBelowTableKeepsLine: boolean;
   /** Under a producer setting only, never for a DOCX file: an empty paragraph
    * that ends a section keeps its line. In Word documents it is the
    * section mark, which takes none before a continuous section.
@@ -601,6 +612,7 @@ export function buildDocxCompatProfile(
     repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true ? 'header-rows'
       : omitted ? 'whole-row' : preMode15 ? 'header-rows' : 'next-unit',
     keptRowsLeaveHeading: mode15 && settings?.__plainTableRowPagination !== true,
+    dropCapMovesWithParagraph: !preMode15 || settings?.__plainTableRowPagination === true,
     keepNextSplit: settings?.__plainTableRowPagination === true ? 'none' : mode15 ? 'last-lines' : 'overflow',
     overBandExactRow: settings?.__plainTableRowPagination === true ? 'plain'
       : preMode15 ? 'band-clip' : 'unclipped',
@@ -681,7 +693,9 @@ export function buildDocxCompatProfile(
     ww11IndentRules,
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
+    sectionMarkDrawingsJoinNext: preMode15 && settings?.__plainTableRowPagination !== true,
     loneSectionMarkCollapses: omitted || mode === 12 || mode14 || mode15,
+    sectionMarkBelowTableKeepsLine: mode15,
     sectionEndKeepsEmptyParagraph: settings?.__plainTableRowPagination === true,
   });
 }

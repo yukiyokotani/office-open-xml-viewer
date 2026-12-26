@@ -23,6 +23,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageWideFootnoteArea: mode === 15,
     rowStaysAboveFootnoteStart: mode === 15 && s.__plainTableRowPagination !== true,
     keptRowsLeaveHeading: mode === 15 && s.__plainTableRowPagination !== true,
+    dropCapMovesWithParagraph: (mode !== undefined && mode >= 15) || s.__plainTableRowPagination === true,
     // Word's rules, off for a model that is not a Word document.
     rowMinimumInsideCellMargins: s.__plainTableRowPagination !== true,
     wordFootnotePageEnds: s.__plainTableRowPagination !== true,
@@ -94,7 +95,9 @@ function previousGates(s: DocxCompatSettingsInput) {
     ww11IndentRules: s.ww11IndentRules === true,
     doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true,
     noTabHangInd: s.noTabHangInd === true,
+    sectionMarkDrawingsJoinNext: mode === undefined || mode < 15,
     loneSectionMarkCollapses: mode === undefined || [12, 14, 15].includes(mode),
+    sectionMarkBelowTableKeepsLine: mode === 15,
     // The OpenDocument reader's models only, never a Word document's.
     sectionEndKeepsEmptyParagraph: false,
   };
