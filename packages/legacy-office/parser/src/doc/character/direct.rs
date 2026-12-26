@@ -140,7 +140,7 @@ impl Properties {
             snap_to_grid: self.direct_only.snap_to_grid,
             // MS-DOC 2.6.1 sprmCShd/sprmCShd80: a single-color fill only.
             background: match &self.direct_only.shading {
-                Some(ShadingFill::Rgb(fill)) => Some(fill.clone()),
+                Some(ShadingFill::Rgb(fill) | ShadingFill::OverAuto(fill)) => Some(fill.clone()),
                 Some(ShadingFill::None) | None => None,
             },
             border,
@@ -185,6 +185,7 @@ impl Properties {
             caps: run.all_caps,
             small_caps: run.small_caps,
             color_auto,
+            auto_fill_shading: matches!(self.direct_only.shading, Some(ShadingFill::OverAuto(_))),
             vertical_align: match (vertical_token, run.vert_align.clone()) {
                 (Some(raw), Some(value)) => valid_wire(raw, value),
                 // A valid DOC baseline clears super/sub. The current normalized
@@ -1584,6 +1585,17 @@ mod tests {
         assert_eq!(public_run(&pct)["background"], "d9d9d9");
         let pct = applied(&[(0xca71, cshd([0, 0, 0, 0xff], [0xff, 0xff, 0xff, 0], 0x26))]);
         assert_eq!(public_run(&pct)["background"], "d9d9d9");
+        // The renderer takes black automatic text on a pattern over an
+        // automatic background, as for a DOCX.
+        for (background, over_auto) in [([0, 0, 0, 0xff], true), ([0xff, 0xff, 0xff, 0], false)] {
+            let run = applied(&[(0xca71, cshd([0, 0, 0, 0xff], background, 8))])
+                .direct_text_run("x".into(), &[])
+                .unwrap()
+                .unwrap();
+            assert_eq!(run.background.as_deref(), Some("808080"));
+            let wire = run.typography_acquisition.unwrap();
+            assert_eq!(wire.auto_fill_shading, over_auto);
+        }
         let cleared = applied(&[(0xca71, cshd([0, 0, 0, 0xff], [0xff; 4], 0))]);
         assert!(public_run(&cleared)["background"].is_null());
     }
