@@ -6355,21 +6355,23 @@ function* paginateBodyPassSteps(
           const held = last.layout.clipBounds === undefined && flowChargePt(last) > bandPt ? requestAt(bandPt) : last;
           return { acquired: held, notes: deferredFootnotes(footnoteIdsInRetainedSlice(held.layout)) };
         };
-        /** Whether the page or column starts with a row that it does not hold
-         * beside the whole notes of the row's lines on it. */
+        /** Whether the page or column starts with a row, below the header rows,
+         * that it does not hold beside the whole notes of the lines to its end. */
         const startsWithRowPastNotes = (table: typeof acquired): boolean => {
-          const row = table.layout.rows[0];
+          const row = table.layout.rows.find((candidate) => !candidate.repeatedHeader);
           if (!row || state.flow.cursorBlockPt > state.flow.pageContentStartBlockPt + 1e-6) return false;
           const endPt = flowOffsetPt(table) + row.flowBounds.yPt + row.flowBounds.heightPt - table.layout.flowBounds.yPt;
           const ids = noteLinesOf(table).flatMap((line) => (line.aboveRowPt < endPt ? line.ids : []));
           return ids.length > 0 && !admittedEndFits(endPt, footnoteAdmissionForIds(ids, location.availableBounds.widthPt).reservePt);
         };
-        // Mode 14 does not divide the note of a positioned table: the table gets
-        // what the whole note leaves (WORD_FOOTNOTED_LINE_KEPT). Library policy,
+        // Mode 14 does not divide the note of a table positioned at the text,
+        // and in several columns of no positioned table: the table gets what
+        // the whole note leaves (WORD_FOOTNOTED_LINE_KEPT). Library policy,
         // not measured: a row that starts the page, which gains nothing by
         // moving, is cut like one of any other table.
         const notesStayWhole = acquired.placement?.coordinateSpace === 'logical-body'
-          && acquired.placement.sectionFlowOwnership === 'host-flow' && compat.wordFootnotePageEnds
+          && (acquired.placement.sectionFlowOwnership === 'host-flow' || activeRegion(state).columns.length > 1)
+          && compat.wordFootnotePageEnds
           && !compat.rowStaysAboveFootnoteStart && !startsWithRowPastNotes(acquired);
         const keptLine = !acquired.requiresFreshFlowRegion && !notesStayWhole
           && (notes.continuations.length > 0 || !admittedEndFits(flowChargePt(acquired), notes.reservePt))

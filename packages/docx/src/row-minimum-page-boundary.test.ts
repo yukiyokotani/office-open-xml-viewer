@@ -386,12 +386,12 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
       /** Per page, the lines of the rows and of the notes, `leftPt` above the end of the page. Each row: its
        * lines, the lines that refer to a note, more of the row. The first note has `noteLines[0]` lines, and so on. */
       const kept = (leftPt: number, mode: number, rows: readonly (readonly [number, readonly number[], object?])[],
-        noteLines: readonly number[], more: object = {}) => {
+        noteLines: readonly number[], more: object = {}, section: object = {}) => {
         let id = 0;
         const body = table(...rows.map(([size, refs, more]) => ({ ...row([paras('l', size).map((entry, index) => (refs.includes(index + 1)
           ? { ...entry, runs: [...entry.runs, referring(`n${++id}`)] } : entry))]), ...more })));
         const { pages: laid } = layout([...paras('p', 20 - Math.ceil(leftPt / 10)), { ...body, ...more }, para('z')], mode,
-          noteLines.map((count, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', count) })), { allowFootnoteContinuation: true });
+          noteLines.map((count, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', count) })), { allowFootnoteContinuation: true }, section);
         return laid.map((page) => [page.layers.body.flatMap((node) => textOf(node as Block)).filter((value) => value.startsWith('l')).length,
           Math.max(0, page.layers.notes.reduce((sum, node) => sum + node.flowBounds.heightPt, -6) / 10)]);
       };
@@ -524,6 +524,18 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(positioned(40, [[8, [5]]], [8])[0]).toEqual([4, 0]);
       });
 
+      // Windows Word, a table of four rows, 33 lines: in two columns no line and no note stay on the first page.
+      it('does not divide the note of a table positioned at the margin in several columns (mode 14)', () => {
+        const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'margin', horzAnchor: 'text',
+          horzSpecified: true, tblpX: 0, tblpY: 140, tblpXSpec: null, tblpYSpec: null };
+        const rows: Parameters<typeof kept>[2] = [[8, [2]], [8, []], [8, []], [9, []]];
+        // The table starts in the last column of the page, with 60pt left.
+        const pages = (count: number) => kept(60 - (count - 1) * 200, 14, rows, [6], { tblpPr: at },
+          { columns: { count, spacePt: 20, equalWidth: true, cols: [] } });
+        expect(pages(1)[0]).toEqual([2, 3]);
+        expect(pages(2)).toEqual([[0, 0], [33, 6]]);
+      });
+
       it('cuts a row at the top of a page like one of another table where the page does not hold it with its notes (mode 14)', () => {
         const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
           horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
@@ -531,12 +543,14 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         const cases: [Parameters<typeof kept>[2], number[]][] = [
           [[[14, [12]]], [18]], [[[30, [12]]], [18]], [[[30, [25]]], [18]], [[[14, [3, 12]]], [9, 9]],
           [[[40, [10, 20, 30]]], [15, 15, 15]], [[[14, [12]], [6, [3]]], [18, 8]],
+          [[[1, [], { isHeader: true }], [30, [12]]], [18]], [[[1, [], { isHeader: true }], [30, [12]]], [22]],
         ];
         for (const [rows, notes] of cases) for (const leftPt of [20, 200]) {
           const pages = kept(leftPt, 14, rows, notes, { tblpPr: at });
           const lines = rows.reduce((sum, [size]) => sum + size, 0);
           const units = lines + notes.reduce((sum, count) => sum + count, 0);
-          expect(pages.reduce((sum, [count]) => sum + count!, 0)).toBe(lines);
+          // A header row is on every page.
+          expect(pages.reduce((sum, [count]) => sum + count!, 0)).toBe(lines + (rows[0]![2] ? pages.length - 1 : 0));
           expect(pages.length, JSON.stringify([rows, leftPt, pages])).toBeLessThanOrEqual(Math.ceil(units / 16) + 1);
         }
         // The line of the reference stays with the start of its note.
