@@ -1,6 +1,6 @@
 /** What every slide painter shares: the render context, the text-run callback and the EMU scale. */
 import {
-  type CjkLang, type OwningFamily, hexToRgba as hexToRgbaCore, type SymbolFaceOracle,
+  type CjkLang, type OwningFamily, hexToRgba as hexToRgbaCore, type SymbolFaceOracle, type SentinelControls,
   type FontSubstituteScript, type MathRenderer, type SvgImageSource, type HyperlinkTarget,
 } from '@silurus/ooxml-core';
 import type { MediaElement, TableElement, TableRowHeightRule, ChartElement } from '../types';
@@ -43,6 +43,11 @@ export interface RenderContext {
   /** Symbol-font faces of this render (core symbol-face.ts), judged in the
    *  painting context. Absent: the 0.89 conversion subset. */
   symbolFaces?: SymbolFaceOracle;
+  /** The body in layout takes the natural boxes of its faces
+   *  (compatLnSpc="0"), so their Far East class is asked (lineMetricFor).
+   *  `fitted`: PowerPoint chose the size of the text, as SmartArt's, so that
+   *  these lines fill its box. */
+  naturalLines?: true | 'fitted';
   /** Line-metric answers of this render (lineMetricFor): which family of a
    *  stack paints a text, and the measured box of that face. Both depend on
    *  the faces of the painting canvas's document at render time. Created by
@@ -196,6 +201,12 @@ export interface RenderLineFaces {
   readonly fonts: Map<string, FontOwners>;
   readonly lists: Map<string, FontOwners>;
   readonly metrics: PowerPointFaceMetricsCache;
+  /** Whether a face draws East Asian letters, by its Canvas font. */
+  readonly farEast: Map<string, boolean>;
+  /** The route sentinels' own drawing of those letters. */
+  readonly farEastControls: SentinelControls;
+  /** What each owning family is to an authored one (font-stack faceRole). */
+  readonly roles: Map<string, Map<string, 'authored' | 'substitute' | 'other'>>;
   /** Whether these faces can judge ownership at all (core sentinelsWork),
    *  once asked. */
   judgeable?: boolean;

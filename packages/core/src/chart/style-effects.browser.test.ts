@@ -46,16 +46,19 @@ describe.skipIf(!existsSync(chromium.executablePath()))('chart effect coverage p
             softEdges: [{ radius: 10 * 12700 }], effectAuthored: true } }],
         showLegend: false, showDataLabels: false,
       } as import('../types/chart').ChartModel, { x: 0, y: 0, w: 400, h: 400 }, 1);
-      return [9, 14, 19].map(x => [...ctx.getImageData(x, 200, 1, 1).data]);
+      return [...ctx.getImageData(0, 200, 20, 1).data];
     });
-    // The previous renderer retains the red outline here. A geometry-only
-    // coverage raster turns these outside-the-circle stroke pixels nearly white.
-    for (const [i, pixel] of pixels.entries()) {
-      expect(pixel[0]).toBe(255);
-      expect(pixel[1]).toBeLessThanOrEqual([17, 0, 0][i]);
-      expect(pixel[2]).toBeLessThanOrEqual([17, 0, 0][i]);
-      expect(pixel[3]).toBe(255);
-    }
+    // The outline covers x = 1 to 21, half of it outside the circle, and the edge
+    // feathers inward from the outline's own rim: gone at the rim, half there 0.9
+    // of the radius inside it, whole at the inner side. A geometry-only coverage
+    // raster leaves everything up to x = 11 nearly white.
+    const green = pixels.filter((_, i) => i % 4 === 1);
+    expect(pixels.filter((_, i) => i % 4 === 0).every(red => red === 255)).toBe(true);
+    expect(green[2]).toBeGreaterThan(245);
+    expect(green[8]).toBeGreaterThan(127);
+    expect(green[11]).toBeLessThan(127);
+    expect(green[19]).toBeLessThanOrEqual(2);
+    for (let x = 2; x < 20; x++) expect(green[x]).toBeLessThanOrEqual(green[x - 1]);
   });
 
   for (const effect of ['softEdge', 'innerShadow'] as const) {
@@ -69,14 +72,17 @@ describe.skipIf(!existsSync(chromium.executablePath()))('chart effect coverage p
           return canvas.getContext('2d') as CanvasRenderingContext2D;
         };
         const actual = make(), reference = make();
-        const bbox = { x: 100.25, y: 100.25, w: 100, h: 100 };
-        const softEdge = { radius: 30 * 12700 };
+        // The feather is as deep as its radius, so the line is thicker than that and
+        // the box holds half its width; the miter tip still lies 6 px beyond it.
+        const lineWidth = effect === 'softEdge' ? 10 : 20, pad = effect === 'softEdge' ? 5 : 0;
+        const bbox = { x: 100.25 - pad, y: 100.25 - pad, w: 100 + pad * 2, h: 100 + pad * 2 };
+        const softEdge = { radius: 4.2 * 12700 };
         const innerShadow = { color: '000000', alpha: 0.5, blur: 10 * 12700,
           dist: 5 * 12700, dir: 45 };
         const paint = (ctx: import('../canvas/aux-canvas').AuxContext) => {
           ctx.setTransform({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
           ctx.strokeStyle = '#ff0000';
-          ctx.lineWidth = 20;
+          ctx.lineWidth = lineWidth;
           ctx.lineCap = 'square';
           ctx.lineJoin = 'miter';
           ctx.beginPath();
@@ -103,14 +109,17 @@ describe.skipIf(!existsSync(chromium.executablePath()))('chart effect coverage p
         const b = reference.getImageData(0, 0, 400, 400).data;
         let missing = 0;
         let shadowed = 0;
-        // Inspect fully covered cap/miter interiors; AA differs intentionally
-        // under the established nonzero-support coverage policy.
-        for (const [x, y] of [[150, 85], [97, 205], [203, 205]]) {
+        // Inspect cap/miter interiors outside the geometry's box. The established
+        // nonzero-support coverage policy moves the outline by less than a pixel,
+        // which changes the shadow by at most its steepest slope, 0.5 * 255 over
+        // sqrt(2 pi) deviations of 10/3 px; a mask without them differs by 36.
+        for (const [x, y] of effect === 'softEdge'
+          ? [[150, 97], [99, 202], [201, 202]] : [[150, 85], [97, 205], [203, 205]]) {
           const p = (y * 400 + x) * 4;
           if (b[p + 3] <= 20) throw new Error('Reference probe missed the painted outline');
           if (effect === 'innerShadow') {
             if (b[p] < 250) shadowed++;
-            if (Math.abs(a[p] - b[p]) > 3) missing++;
+            if (Math.abs(a[p] - b[p]) > 15) missing++;
           } else if (a[p + 3] < b[p + 3] - 5) missing++;
         }
         if (effect === 'innerShadow' && !shadowed) throw new Error('Reference probes missed the inset shadow');

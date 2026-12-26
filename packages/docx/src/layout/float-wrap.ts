@@ -115,6 +115,8 @@ interface FloatRectCore {
    * holds text only when it is at least this wide
    * (WrapExclusion.leastBoundedGapPt). */
   leastBoundedGapPt?: number;
+  /** A drop cap in the text (WrapExclusion.dropCap). */
+  dropCap?: true;
   /** Hex key of the image bitmap (used to defer drawing until final Y is known). */
   imageKey: string;
   /** Absolute X of the object box in the consuming wrap context's linear unit
@@ -1076,7 +1078,7 @@ export function pictureStripEnd(
   let ends = false;
   let pictureBottomPt = Number.POSITIVE_INFINITY;
   for (const { rect } of prepared.floats) {
-    if ((rect.mode === 'square' && rect.leastBoundedGapPt === undefined)
+    if ((rect.mode === 'square' && rect.leastBoundedGapPt === undefined && !rect.dropCap)
       || !floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)) continue;
     const beside = topY + heightPt > rect.yTop && topY < rect.yBottom;
     const besideNext = nextTopY + nextHeightPt > rect.yTop && nextTopY < rect.yBottom;

@@ -352,7 +352,7 @@ pub fn custom_geometry(
     else {
         return Ok(None);
     };
-    let Some(path) = geometry.attribute((NS_DRAW, "enhanced-path")) else {
+    let Some(path) = xml::enhanced_path(geometry) else {
         return Ok(None);
     };
     let view: Vec<f64> = geometry
@@ -381,6 +381,7 @@ pub fn custom_geometry(
                 .collect()
         })
         .unwrap_or_default();
+    let log = (size_pt.0 * 2540.0 / 72.0, size_pt.1 * 2540.0 / 72.0);
     if view.2 <= 0.0 || view.3 <= 0.0 {
         // An empty view box (LibreOffice writes `0 0 0 0` for shapes it
         // imported from OOXML) leaves the path in the shape's own size:
@@ -388,12 +389,7 @@ pub fn custom_geometry(
         // equations call `logwidth` / `logheight` (1/100 mm).
         view = match sub_views.first() {
             Some((w, h)) => (0.0, 0.0, *w, *h),
-            None => (
-                0.0,
-                0.0,
-                size_pt.0 * 2540.0 / 72.0,
-                size_pt.1 * 2540.0 / 72.0,
-            ),
+            None => (0.0, 0.0, log.0, log.1),
         };
     }
     let equation_nodes: Vec<_> = geometry
@@ -430,7 +426,7 @@ pub fn custom_geometry(
         names,
         modifiers,
         view,
-        log: (size_pt.0 * 2540.0 / 72.0, size_pt.1 * 2540.0 / 72.0),
+        log,
         failure: None,
     };
     // Equations mostly reference earlier ones: evaluating them in order
@@ -441,12 +437,22 @@ pub fn custom_geometry(
     }
     let tokens = tokens(path, &mut env)?;
     let mut paths: Vec<PathInfo> = Vec::new();
-    let new_path = |index: usize| PathInfo {
-        w: sub_views.get(index).map_or(view.2, |v| v.0).max(1.0),
-        h: sub_views.get(index).map_or(view.3, |v| v.1).max(1.0),
-        fill: None,
-        stroke: true,
-        commands: Vec::new(),
+    let new_path = |index: usize| {
+        let (w, h) = match sub_views.get(index) {
+            // A path without a size of its own (the bubbles of a cloud
+            // callout) is in the shape's own size.
+            Some((w, h)) if *w <= 0.0 && *h <= 0.0 => log,
+            Some(size) => *size,
+            None => (view.2, view.3),
+        };
+        PathInfo {
+            w: w.max(1.0),
+            h: h.max(1.0),
+            fill: None,
+            stroke: true,
+            even_odd: true,
+            commands: Vec::new(),
+        }
     };
     let mut current = new_path(0);
     let (ox, oy) = (view.0, view.1);
@@ -528,7 +534,9 @@ pub fn custom_geometry(
                     if sweep <= 0.0 {
                         sweep += 360.0;
                     }
-                    for (j, (x, y)) in arc_points(cx, cy, c[2], c[3], start, sweep)
+                    // Clockwise on the page, as LibreOffice draws them
+                    // (`arc_points` counts the other way).
+                    for (j, (x, y)) in arc_points(cx, cy, c[2], c[3], -start, -sweep)
                         .into_iter()
                         .enumerate()
                     {
@@ -660,6 +668,10 @@ pub fn custom_geometry(
                     }
                     'F' => current.fill = Some("none".into()),
                     'S' => current.stroke = false,
+                    'H' => current.fill = Some("darken".into()),
+                    'I' => current.fill = Some("darkenLess".into()),
+                    'J' => current.fill = Some("lighten".into()),
+                    'K' => current.fill = Some("lightenLess".into()),
                     _ => {}
                 }
                 command = c;
@@ -964,6 +976,7 @@ pub fn svg_path(d: &str, view: (f64, f64, f64, f64)) -> Result<Option<PathInfo>,
         h: view.3.max(1.0),
         fill: None,
         stroke: true,
+        even_odd: true,
         commands,
     }))
 }
@@ -1085,6 +1098,61 @@ mod tests {
         }
         assert_eq!((paths[1].w, paths[1].h), (10.0, 10.0));
         assert!(matches!(paths[1].commands.last(), Some(PathCmd::Close)));
+    }
+
+    #[test]
+    fn an_empty_extended_path_leaves_the_other_one() {
+        let xml = format!(
+            r#"<draw:custom-shape xmlns:draw="{NS_DRAW}" xmlns:drawooo="{NS_DRAWOOO}"><draw:enhanced-geometry draw:enhanced-path="M 0 0 L 9 9 N" drawooo:enhanced-path=" "/></draw:custom-shape>"#
+        );
+        assert_eq!(geometry(&xml).unwrap().unwrap()[0].commands.len(), 2);
+    }
+
+    #[test]
+    fn the_extended_path_replaces_the_one_without_its_arcs() {
+        // An ellipse as LibreOffice writes one that came from Excel.
+        let xml = format!(
+            r#"<draw:custom-shape xmlns:draw="{NS_DRAW}" xmlns:svg="{NS_SVG}" xmlns:drawooo="{NS_DRAWOOO}"><draw:enhanced-geometry svg:viewBox="0 0 0 0" draw:enhanced-path="M 0 ?h Z N" drawooo:enhanced-path="M 0 ?h G ?w ?h 180 90 ?w ?h 270 90 ?w ?h 0 90 ?w ?h 90 90 Z N"><draw:equation draw:name="w" draw:formula="logwidth/2"/><draw:equation draw:name="h" draw:formula="logheight/2"/></draw:enhanced-geometry></draw:custom-shape>"#
+        );
+        let paths = geometry(&xml).unwrap().unwrap();
+        let (width, height) = (paths[0].w, paths[0].h);
+        let points = paths[0].commands.iter().filter_map(|c| match c {
+            PathCmd::MoveTo { x, y } | PathCmd::LineTo { x, y } => Some((x / width, y / height)),
+            _ => None,
+        });
+        let points: Vec<_> = points.collect();
+        for (x, y) in &points {
+            assert!(((x - 0.5).hypot(y - 0.5) - 0.5).abs() < 1e-6, "{x} {y}");
+        }
+        for (x, y) in [(0.5, 0.0), (1.0, 0.5), (0.5, 1.0)] {
+            let near = |p: &(f64, f64)| (p.0 - x).hypot(p.1 - y) < 1e-6;
+            assert!(points.iter().any(near), "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn a_sub_view_of_no_size_is_the_shapes_own() {
+        // The cloud callout of Excel: a cloud in units of its preset, bubbles in
+        // 1/100 mm; then the shades of the other presets.
+        let xml = format!(
+            r#"<draw:custom-shape xmlns:draw="{NS_DRAW}" xmlns:svg="{NS_SVG}" xmlns:drawooo="{NS_DRAWOOO}"><draw:enhanced-geometry svg:viewBox="0 0 0 0" drawooo:sub-view-size="43200 43200 0 0" drawooo:enhanced-path="M 0 0 L 43200 43200 Z N M 0 0 L logwidth logheight Z N H M 0 0 L 9 9 N I M 0 0 L 9 9 N J M 0 0 L 9 9 N K M 0 0 L 9 9 N"/></draw:custom-shape>"#
+        );
+        let paths = geometry(&xml).unwrap().unwrap();
+        assert_eq!((paths[0].w, paths[0].h), (43200.0, 43200.0));
+        // One inch is 2540 of them.
+        assert_eq!((paths[1].w, paths[1].h), (2540.0, 2540.0));
+        assert!(matches!(
+            paths[1].commands[1],
+            PathCmd::LineTo {
+                x: 2540.0,
+                y: 2540.0
+            }
+        ));
+        let fills: Vec<_> = paths[2..].iter().map(|p| p.fill.as_deref()).collect();
+        assert_eq!(
+            fills,
+            ["darken", "darkenLess", "lighten", "lightenLess"].map(Some)
+        );
     }
 
     fn shape(equations: &str, path: &str) -> String {
@@ -1324,5 +1392,18 @@ mod tests {
             svg_path(&long, (0.0, 0.0, 1.0, 1.0)).err(),
             Some(over_limit())
         );
+    }
+
+    #[test]
+    fn a_path_set_is_filled_alternately_and_its_ellipses_run_clockwise() {
+        let paths = geometry(&shape("", "U 50 50 50 50 0 180 N"))
+            .unwrap()
+            .unwrap();
+        assert!(paths[0].even_odd);
+        // From 3 o'clock to 9 o'clock below the centre.
+        assert!(paths[0].commands.iter().all(|command| match command {
+            PathCmd::MoveTo { y, .. } | PathCmd::LineTo { y, .. } => *y > 50.0 - 1e-6,
+            _ => true,
+        }));
     }
 }

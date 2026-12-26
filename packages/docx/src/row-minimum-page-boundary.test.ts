@@ -72,6 +72,23 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
       .map((page) => page.length)).toEqual([16, 20, 5]);
   });
 
+  it.each([14, 15])('holds for each part of a row that is cut (mode %d)', (mode) => {
+    const parts = (rowOf: ReturnType<typeof row>, before = 14) => layout([...paras('p', before), table(rowOf), para('z')], mode).pages
+      .flatMap((page) => page.layers.body.filter((node) => node.kind === 'table')
+        .map((node) => (node as TableLayout).rows[0]!.heightPt));
+    // 60pt left: six lines, then one; four lines fill neither part of 50pt.
+    expect(parts(row([lines], 50))).toEqual([60, 50]);
+    expect(parts(row([lines]))).toEqual([60, 10]);
+    // A part longer than the minimum keeps its own height.
+    expect(parts(row([paras('l', 16)], 50))).toEqual([60, 100]);
+    // A cell at the bottom is aligned in the first part only.
+    const bottom = row([lines, [para('b')]], 50);
+    const shifts = layout([...paras('p', 14), table({ ...bottom, cells: bottom.cells.map((entry) => ({ ...entry, vAlign: 'bottom' })) })], mode)
+      .pages.map((page) => (page.layers.body.at(-1) as TableLayout).rows[0]!.cells
+        .map((entry) => entry.blockShiftPt ?? 0));
+    expect(shifts).toEqual([[0, 50], [0, 0]]);
+  });
+
   it('takes the first header rows along in compatibility mode 15 only', () => {
     const body = [...lead, table(row([[para('h')]], undefined, true), row([lines], 60)), para('z')];
     const above = lead.map((_, index) => `p${index + 1}`);

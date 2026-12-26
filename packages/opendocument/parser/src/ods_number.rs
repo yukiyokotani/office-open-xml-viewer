@@ -888,9 +888,9 @@ fn section_code(
                     code.push_str(if long(child) { "yyyy" } else { "yy" });
                 }
             }
-            // LibreOffice's short era is the abbreviated era name (明), which
-            // SpreadsheetML spells `gg`; its long era `ggg` (明治).
-            "era" => code.push_str(if long(child) { "ggg" } else { "gg" }),
+            // LibreOffice reads a short era as `g` (M) and a long one as `ggg`
+            // (明治); `gg` (明) is written as a short one too, and lost.
+            "era" => code.push_str(if long(child) { "ggg" } else { "g" }),
             "day-of-week" => code.push_str(if long(child) { "dddd" } else { "ddd" }),
             // §16.29.18 / §16.29.17: the formatter's calendar-field brackets.
             // LibreOffice shows the short quarter as `Q1` and the long one
@@ -1130,11 +1130,13 @@ mod tests {
             r##"<number:date-style style:name="D2"><number:day/><number:text>-</number:text><number:month number:textual="true"/><number:text> </number:text><number:hours/><number:text>:</number:text><number:minutes number:style="long"/><number:text> </number:text><number:am-pm/></number:date-style>"##,
             r##"<number:time-style style:name="T" number:truncate-on-overflow="false"><number:hours/><number:text>:</number:text><number:minutes number:style="long"/><number:text>:</number:text><number:seconds number:style="long" number:decimal-places="2"/></number:time-style>"##,
             r##"<number:date-style style:name="J"><number:era number:style="long" number:calendar="gengou"/><number:year number:calendar="gengou"/><number:text>年</number:text></number:date-style>"##,
+            r##"<number:date-style style:name="S"><number:era number:calendar="gengou"/><number:year number:calendar="gengou"/></number:date-style>"##,
         ));
         assert_eq!(data.code("D").unwrap().0.code, "yyyy-mm-dd");
         assert_eq!(data.code("D2").unwrap().0.code, "d-mmm h:mm AM/PM");
         assert_eq!(data.code("T").unwrap().0.code, "[h]:mm:ss.00");
         assert_eq!(data.code("J").unwrap().0.code, "[$-411]ggge\"年\"");
+        assert_eq!(data.code("S").unwrap().0.code, "[$-411]ge");
     }
 
     #[test]

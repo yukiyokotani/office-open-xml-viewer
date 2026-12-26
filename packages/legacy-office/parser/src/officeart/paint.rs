@@ -47,6 +47,19 @@ pub(crate) struct Paint {
     pub(crate) lined: Option<bool>,
     pub(crate) width: Option<u32>,
     pub(crate) dash: Option<u32>,
+    /// MS-ODRAW 2.3.8.16 lineStyle.
+    #[cfg(feature = "direct-ppt")]
+    pub(crate) line_style: Option<u32>,
+    /// MS-ODRAW 2.3.13 fShadow, when its use bit is set.
+    #[cfg(feature = "direct-ppt")]
+    pub(crate) shadowed: Option<bool>,
+    /// The shadow style properties 0x0200-0x0211 (MS-ODRAW 2.3.13.1-11 and
+    /// the scale and skew of a msoshadowRich shadow), by their low byte.
+    #[cfg(feature = "direct-ppt")]
+    pub(crate) shadow: [Option<u32>; 18],
+    /// MS-ODRAW 2.3.13.22 shadowSoftness, the blur radius in EMUs.
+    #[cfg(feature = "direct-ppt")]
+    pub(crate) shadow_softness: Option<u32>,
 }
 impl Paint {
     fn merge_boolean(
@@ -164,6 +177,10 @@ impl Paint {
             lined: self.lined.or(parent.lined),
             width: self.width.or(parent.width),
             dash: self.dash.or(parent.dash),
+            line_style: self.line_style.or(parent.line_style),
+            shadowed: self.shadowed.or(parent.shadowed),
+            shadow: std::array::from_fn(|i| self.shadow[i].or(parent.shadow[i])),
+            shadow_softness: self.shadow_softness.or(parent.shadow_softness),
         }
     }
     pub fn property(&mut self, id: u16, value: u32) -> Result<(), String> {
@@ -223,12 +240,20 @@ impl Paint {
                 }
                 self.width = Some(value);
             }
+            #[cfg(feature = "direct-ppt")]
+            0x1cd => self.line_style = Some(value),
             0x1ce => {
                 if crate::officeart::stroke::preset_dash(value).is_none() {
                     return Err(unsupported("invalid OfficeArt line dashing"));
                 }
                 self.dash = Some(value);
             }
+            #[cfg(feature = "direct-ppt")]
+            0x200..=0x211 => self.shadow[usize::from(id - 0x200)] = Some(value),
+            #[cfg(feature = "direct-ppt")]
+            0x21c => self.shadow_softness = Some(value),
+            #[cfg(feature = "direct-ppt")]
+            0x23f if value & 0x0002_0000 != 0 => self.shadowed = Some(value & 2 != 0),
             _ => self.details.property(id, value)?,
         }
         Ok(())

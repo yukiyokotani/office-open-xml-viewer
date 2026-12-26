@@ -386,6 +386,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     ...COMMON,
     'ShapeTextRun<type=math>.__continues: missing-in-ts': 'internal channel',
     'ShapeTextRun<type=math>.__jc: missing-in-ts': 'internal channel',
+    'PathInfo.__evenOdd: missing-in-ts': 'internal ODF fill rule',
     'NumFmt.__sectionLocales: missing-in-ts': 'internal ODF separator metadata',
     'Worksheet.__defaultFontScheme: missing-in-ts': 'internal channel',
     // showValue="0"; read by conditional-format.ts through its own type.
@@ -422,6 +423,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'ShapeInfo.strokeAlignment: ts-narrower-literal ["ctr","in"]': 'OOXML closed vocabulary',
     'ShapeInfo.strokeLineCap: ts-narrower-literal ["butt","round","square"]': 'OOXML closed vocabulary',
     'ShapeInfo.strokeLineJoin: ts-narrower-literal ["bevel","miter","round"]': 'OOXML closed vocabulary',
+    'ShapeParagraph.bullet<type=blip>: variant-missing-in-ts': 'the parser keeps char and autoNum markers only',
     'ShapeText.horzOverflow: ts-narrower-literal ["clip","overflow"]': 'OOXML closed vocabulary',
     'ShapeText.vertOverflow: ts-narrower-literal ["clip","ellipsis","overflow"]': 'OOXML closed vocabulary',
   },
@@ -1028,6 +1030,7 @@ export const MODEL_WIRE_TS_WIDENING_ALLOWLIST = {
       'MathNode<kind=subSup>': ['sub', 'sup'],
       'MathNode<kind=sup>': ['sup'],
       'SecondaryValueAxis': ['majorGridlines', 'minorGridlines'],
+      'ShapeBullet<type=autoNum>': ['fontFamily', 'sizePct'],
       'ShapeInfo': ['zOrder'],
       'ShapeText': ['anchorCtr', 'autoFit', 'spcFirstLastPara', 'vert'],
       'TableInfo': ['isCustom'],

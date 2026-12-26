@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { layoutLines, lineBoxHeight, type LayoutTextSeg, type WrapLayoutCtx } from '../line-layout.js';
+import { layoutLines, lineBoxHeight, type LayoutSeg, type LayoutTextSeg, type WrapLayoutCtx } from '../line-layout.js';
+import type { TabStop } from '../types.js';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
 import { runLineBreakerPass } from '../line-breaker/pass-driver.js';
 import { convergeLineWrap } from './line-wrap-convergence.js';
@@ -72,6 +73,56 @@ describe('Word measured gap continuation (#1670)', () => {
   });
 });
 
+describe('a tab beside a float (WORD_TAB_GLUED_TO_FOLLOWING_TEXT)', () => {
+  const tab = (displaced = false): LayoutSeg => ({ isTab: true, fontSize: 10, measuredWidth: 0, bold: false,
+    italic: false, ...(displaced ? { displacedFloatTabFrame: true } : {}) }) as unknown as LayoutSeg;
+  // A 200pt column with automatic stops every 36pt; five points a character.
+  const layOut = (segs: LayoutSeg[], floats: FloatRect[], stops: number[] = []) =>
+    layoutLines(context(), segs, 200, 0, 1, stops.map((pos) => ({ pos, alignment: 'left', leader: 'none' }) as TabStop),
+      wrap(floats)).map((line) => [line.topY, line.xOffset,
+      line.segments.map((seg) => 'text' in seg ? seg.text : Math.round(seg.measuredWidth)).join('|')]);
+
+  it('takes a gap only with the first unit of the text after it', () => {
+    // The gap from 150 to 200pt; the stop at 180pt leaves 20pt.
+    const end = [obstacle(0, 150, 'square')];
+    expect(layOut([tab(), token('ABCD')], end)).toEqual([[0, 150, '30|ABCD']]);
+    expect(layOut([tab(), token('ABCDE')], end)).toEqual([[60, 0, '36|ABCDE']]);
+    expect(layOut([tab(), token('日本語の文')], [obstacle(0, 181, 'square')])).toEqual([[60, 0, '36|日本語の文']]);
+    // The stop of the paragraph lies in the picture, in the gap, or past it.
+    expect(layOut([tab(), token('ABCDE')], end, [100])).toEqual([[60, 0, '100|ABCDE']]);
+    expect(layOut([tab(), token('ABCDE')], end, [160])).toEqual([[0, 150, '10|ABCDE']]);
+    expect(layOut([tab(), token('ABC')], [obstacle(50, 200, 'square')], [100])).toEqual([[60, 0, '100|ABC']]);
+    // Below the picture the word is broken behind the stop, as on any line.
+    expect(layOut([tab(), token('ABCDE')], end, [190])).toEqual([[60, 0, '190|AB'], [70, 0, 'CDE']]);
+  });
+
+  it('counts no anchored drawing before the tab as content of the line', () => {
+    const anchor = { ...token(''), metricOnly: true } as LayoutSeg;
+    const texts = (floats: FloatRect[]) => layOut([anchor, tab(), token('ABCDE')], floats, [190]).map(([top, , text]) => [top, text]);
+    expect(texts([obstacle(0, 150, 'square')])).toEqual([[60, '|190|AB'], [70, 'CDE']]);
+    expect(texts([])).toEqual([[0, '|190|AB'], [10, 'CDE']]);
+  });
+
+  it('looks for the next gap that holds both', () => {
+    const middle = [obstacle(50, 130, 'square')];
+    expect(layOut([tab(), token('ABC')], middle)).toEqual([[0, 130, '14|ABC']]);
+    expect(layOut([tab(), token('ABCDEFGHIJKL')], middle)).toEqual([[60, 0, '36|ABCDEFGHIJKL']]);
+  });
+
+  it('leaves a line that holds more with the text after it', () => {
+    const end = [obstacle(0, 150, 'square')];
+    expect(layOut([token('X'), tab(), token('ABCDE')], end)).toEqual([[0, 150, 'X'], [60, 0, '36|ABCDE']]);
+    expect(layOut([tab(), tab(), token('ABCDE')], [obstacle(0, 140, 'square')]))
+      .toEqual([[0, 140, '4'], [10, 140, '4|ABCDE']]);
+  });
+
+  it('stays in the gap with no text directly after it, and before mode 15', () => {
+    const end = [obstacle(0, 150, 'square')];
+    expect(layOut([tab()], end)).toEqual([[0, 150, '30']]);
+    expect(layOut([tab(), token(' '), token('ABCDE')], end)[0]).toEqual([0, 150, '30| ']);
+    expect(layOut([tab(true), token('ABCDE')], end)[0]![0]).toBe(0);
+  });
+});
 
 describe('physical line allocation regressions', () => {
   it.each([20, 80])('probes all %i float gaps in the same pass', (count) => {

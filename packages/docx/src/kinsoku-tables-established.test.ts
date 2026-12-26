@@ -171,7 +171,7 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
       }
     }
     expect(lines.slice(0, REPROS.length)).toEqual([
-      'x @20|a@40|b@50|c@60\n @20\nabcde@20\nf@20',
+      'x @20|a@40|b@50|c@60| @70\nabcde@20\nf@20',
       '漢漢漢（@20\nabcd @20\nxxxx@20\nx@20',
     ]);
     // The digest of these lines as the line breaker laid them out before the
@@ -199,8 +199,10 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // lines, WORD_EAST_ASIAN_AUTO_SPACE), and that a justified line of mode 15
     // with East Asian text ends where its marks, gaps and spaces allow
     // together (12 of the paragraphs end a line elsewhere,
-    // WORD_MODE15_JUSTIFIED_SHARES). A change to the established rules
+    // WORD_MODE15_JUSTIFIED_SHARES), and that the spaces after a full line
+    // stay on it instead of starting the next one (79 of the paragraphs,
+    // WORD_LINE_END_SPACES_START_NO_LINE). A change to the established rules
     // changes it.
-    expect(digest(lines.join('\n\n'))).toBe('cd94639c');
+    expect(digest(lines.join('\n\n'))).toBe('7bb6636a');
   }, 120_000);
 });

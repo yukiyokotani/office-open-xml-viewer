@@ -2,7 +2,6 @@
 import {
   FONT_BASELINE_SENTINEL, FONT_SPACE_SENTINEL,
 } from '@silurus/ooxml-core/internal/font-measurement-sentinels';
-import { formatAutoNum } from '../autonum-label.js';
 import { bulletMarkerFamily } from '../bullet-marker-family.js';
 import {
   type ShapeElement, type TextBody, type Paragraph, type BlipBullet, asBullet,
@@ -25,7 +24,7 @@ import {
 } from '../stacked-text.js';
 import {
   drawingMlLineHeight, drawingMlSpacedLineBox, drawingMlEquationX, drawingMlFirstLine, drawingMlLineX, drawingMlHangingSpace, drawingMlLineShouldJustify,
-  drawingMlBlockTop, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type Justified,
+  drawingMlBlockTop, drawingMlListLabel, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type Justified,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
   type RenderContext, type TextRunCallback, emuToPx, hexToRgba, type FetchImage,
@@ -33,7 +32,7 @@ import {
 import { transformedEffectBounds } from './effects.js';
 import type { LayoutSegment, LayoutLine } from './text-model.js';
 import {
-  normalizeFontFamily, buildFont, lineMetricFor, symbolFaceSegments, authoredFamilyOf,
+  normalizeFontFamily, buildFont, createLineFaces, lineMetricFor, symbolFaceSegments, authoredFamilyOf,
 } from './font-stack.js';
 import { paintEquation } from './math.js';
 import {
@@ -45,6 +44,7 @@ import {
   type TextPaint, resolveSegmentTextPaint, paintTransformedGradientText, applyTextRunReflection,
 } from './text-paint.js';
 import { renderWarpedText } from './warped-text.js';
+import { distributeTextColumns, lastLineHeight } from '../text-columns.js';
 import { type TableCellText, type CallLayouts, tableParagraphLayout } from './table-layout-memo.js';
 
 /** Authored picture-bullet height before Canvas scale and normAutofit shrink.
@@ -112,46 +112,11 @@ export function paragraphHasRenderableContent(para: Paragraph): boolean {
   return false;
 }
 
-/**
- * Resolve the bullet/number marker *label string* for a paragraph, mutating
- * the per-level autoNum counter map as a side effect. Returns '' (= no marker)
- * for `none`/`inherit` bullets and for empty paragraphs.
- *
- * Empty-paragraph handling (PowerPoint reference behaviour, see
- * `paragraphHasRenderableContent`): when the paragraph has no renderable
- * content we draw no marker AND do not advance the autoNum counter, so a blank
- * line between numbered items keeps the sequence going (… "1." / "" / "2." …).
- *
- * The counter-reset semantics (clear on char bullets / non-list paragraphs)
- * are intentionally kept here so the same map walk the renderer relied on is
- * exercised by the unit tests. Font and colour resolution stay in the renderer
- * because they depend on canvas/theme context.
- */
-export function resolveBulletLabel(
-  para: Paragraph,
-  autoNumCounters: Map<number, number>,
-): string {
-  const hasContent = paragraphHasRenderableContent(para);
-  if (para.bullet.type === 'char') {
-    // Reset counters when switching to char bullets.
-    autoNumCounters.clear();
-    // The authored code; paragraphBullet converts it against the selected
-    // face (symbolFaceSegments), which needs the render context.
-    return hasContent ? para.bullet.char : '';
-  }
-  if (para.bullet.type === 'autoNum') {
-    if (!hasContent) return '';
-    const lvl = para.lvl;
-    if (!autoNumCounters.has(lvl)) {
-      autoNumCounters.set(lvl, para.bullet.startAt ?? 1);
-    } else {
-      autoNumCounters.set(lvl, autoNumCounters.get(lvl)! + 1);
-    }
-    return formatAutoNum(autoNumCounters.get(lvl)!, para.bullet.numType);
-  }
-  // none / inherit — not a list paragraph; reset autoNum counters.
-  autoNumCounters.clear();
-  return '';
+/** {@link drawingMlListLabel} of a paragraph: '' for `none`/`inherit`/`blip`
+ * bullets and for empty paragraphs. The authored code: paragraphBullet converts
+ * it against the selected face (symbolFaceSegments). */
+export function resolveBulletLabel(para: Paragraph, autoNumCounters: Map<number, number>): string {
+  return drawingMlListLabel(para.bullet, para.lvl, paragraphHasRenderableContent(para), autoNumCounters);
 }
 
 /** Shared marker content, font, color and size resolution (§21.1.2.4).
@@ -520,9 +485,7 @@ function metricBlockAnchorHeight(
   requiredHeight: number,
 ): number {
   const last = lines[lines.length - 1];
-  return last?.metricAscent !== undefined && last.metricNaturalDescent !== undefined
-    ? requiredHeight - (last.lineHeight - last.metricAscent) + last.metricNaturalDescent
-    : requiredHeight;
+  return last ? requiredHeight - last.lineHeight + lastLineHeight(last) : requiredHeight;
 }
 
 /** A segment's baseline displacement in paint: the run's a:rPr@baseline
@@ -731,6 +694,10 @@ export function renderTextBody(
 
   const authored = body;
   body = storedAutofitBody(authored);
+  if (body.compatLnSpc === false && !rc.naturalLines) {
+    rc.lineFaces ??= createLineFaces();
+    rc = { ...rc, naturalLines: true };
+  }
   // Shared table layouts are keyed by the authored paragraphs.
   const tableLayouts = body === authored ? tableCell?.layouts : undefined;
   const textRect = drawingMlTextRect(bw, bh, {
@@ -740,11 +707,12 @@ export function renderTextBody(
   let rPad = emuToPx(body.rIns, scale);
   let tPad = emuToPx(body.tIns, scale);
   let bPad = emuToPx(body.bIns, scale);
-  // Insets that together exceed the box (drawingMlTextRect). Table cells are
-  // not measured.
+  // Insets that together exceed the box (drawingMlTextRect), a box of no
+  // height included, unless its spAutoFit gives it the height of the content
+  // (below). Table cells are not measured.
   if (!tableCell && !measureOnly) {
     if (lPad + rPad > bw) { lPad = textRect.left; rPad = bw - lPad; }
-    if (bh > 0 && tPad + bPad > bh) { tPad = textRect.top; bPad = bh - tPad; }
+    if ((bh > 0 || body.autoFit !== 'sp') && tPad + bPad > bh) { tPad = textRect.top; bPad = bh - tPad; }
   }
   // ECMA-376 §20.1.10.5 spAutoFit: "the shape's height and width should resize
   // to accommodate the text". The bbox is no longer a wrap boundary in that
@@ -1124,7 +1092,7 @@ export function renderTextBody(
       if (metric && metricOk && !(measureOnly && !isSpAutoFit && !measureNaturalLineSpacing && !para.spaceLine)) {
         const emptyLinePx = equations.sizePx > 0 ? equations.sizePx * 1.2 : naturalSingle;
         const textLine = alignedLine ?? (compatOff
-          ? powerPointCompatOffNaturalLine(metricRuns.map((r) => ({ sizePx: r.sizePx, box: r.face.excel! })))
+          ? powerPointCompatOffNaturalLine(metricRuns)
           : metricRuns.length > 0
             ? powerPointNaturalLine(metricRuns.map((r) => ({ sizePx: r.sizePx, share: r.face.share })))
             : { ascent: emptyLinePx * 0.8, descent: emptyLinePx * 0.2 });
@@ -1286,20 +1254,11 @@ export function renderTextBody(
       // The content must fit the frame both ways (ODF §20.360): a line may
       // overflow the width (no-wrap text, or an unbreakable piece wider
       // than the column), and with several text columns the height that
-      // must fit is each column's share as the lines are distributed below.
+      // must fit is that of the columns the lines are distributed over below.
       const available = Math.max(0, bh - tPad - bPad);
-      const heightOverflows = (lines: LineEntry[], height: number): boolean => {
-        if (numCol <= 1 || height <= available) return height > available;
-        const perColumn = Math.ceil(lines.length / numCol);
-        for (let start = 0; start < lines.length; start += perColumn) {
-          let columnHeight = 0;
-          for (const entry of lines.slice(start, start + perColumn)) {
-            columnHeight += entry.topGapPx + entry.linePx;
-          }
-          if (columnHeight > available + 0.5) return true;
-        }
-        return false;
-      };
+      const heightOverflows = (lines: LineEntry[], height: number): boolean =>
+        height > available
+        && (numCol <= 1 || distributeTextColumns(lines, numCol, available, 0.5).height > available);
       const overflows = (lines: LineEntry[], height: number) =>
         heightOverflows(lines, height) || lines.some((entry) => lineOverflowsWidth(ctx, entry));
       if (overflows(allLines, requiredHeight)) {
@@ -1359,23 +1318,12 @@ export function renderTextBody(
   // at 80/90/150 % and 100/140 pt, ctr and b, Arial and Meiryo; normAutofit
   // lnSpcReduction likewise).
   const lastMetric = allLines[allLines.length - 1];
-  // Model sources with shrink-to-fit fitted the text per column: when the
-  // lines are distributed over columns (below), the block anchored is the
-  // tallest column, not all lines stacked.
-  const columnedHeight = (() => {
-    if (!body.shrinkOnOverflow || numCol <= 1 || bh === 0 || allLines.length === 0) return null;
-    const trailing = Math.max(0, lastMetric.linePx - lastMetric.lineHeight);
-    if (requiredHeight - trailing <= Math.max(0, bh - tPad - bPad) + 0.5) return null;
-    const perColumn = Math.ceil(allLines.length / numCol);
-    let tallest = 0;
-    for (let start = 0; start < allLines.length; start += perColumn) {
-      let height = 0;
-      for (const entry of allLines.slice(start, start + perColumn)) height += entry.topGapPx + entry.linePx;
-      tallest = Math.max(tallest, height);
-    }
-    return tallest;
-  })();
-  const anchorHeight = columnedHeight ?? metricBlockAnchorHeight(allLines, requiredHeight);
+  // The lines of a body with text columns. Without a height to fill, as in a
+  // box that grows with its text, one column holds all.
+  const columns = distributeTextColumns(allLines, bh === 0 ? 1 : numCol, Math.max(0, effectiveBh - tPad - bPad),
+    body.shrinkOnOverflow ? 0.5 : 0);
+  const anchorHeight = numCol > 1 && bh !== 0
+    ? columns.height : metricBlockAnchorHeight(allLines, requiredHeight);
   let cursorY: number;
   const contentH = Math.max(0, effectiveBh - tPad - bPad);
   if (anchor === 'ctr') {
@@ -1403,66 +1351,25 @@ export function renderTextBody(
   // `body.wrap === "none"` means horizontal non-wrap; it doesn't affect
   // clipping per spec either, so we just don't clip.
 
-  // Multi-column flow state. PowerPoint's actual behaviour with `numCol`:
-  //
-  // - If the total content height fits within a single column, ALL paragraphs
-  //   stay in column 0 even when `numCol > 1`. (Sample-2 slide-13's "従来"
-  //   box has 4 paragraphs in a `numCol="2"` body; PowerPoint stacks them
-  //   vertically because they fit, not 2+2.)
-  // - Otherwise, paragraphs are distributed *balanced* (each column gets
-  //   roughly ⌈N/numCol⌉ entries) so parallel rows across columns line up.
-  //   (Sample-2 slide-13's "新機能" box has 9 paragraphs that overflow a
-  //   single column; the right column starts with a blank paragraph so the
-  //   blue 利用履歴/価値観/属性詳細 sit at the same y as 年齢/性別/居住地.)
-  //
-  // A pure overflow-driven advance would either pack column 0 maximally and
-  // shift the right column up (breaking row alignment) or never collapse
-  // multi-col to single when content fits.
-  //
-  // We pre-compute, for each entry, which column it belongs to. Column 0
-  // starts at the initial cursorY; each subsequent column resets the cursor
-  // and shifts X by colWidth + spcCol.
+  // Column 0 starts at the initial cursorY; each further column resets the
+  // cursor and shifts X by colWidth + spcCol.
   const colTopY = cursorY;
   const colWidthShift = numCol > 1
     ? (bw - lPad - rPad - (numCol - 1) * spcColPx) / numCol + spcColPx
     : 0;
-  const colHeightCapacity = Math.max(0, effectiveBh - tPad - bPad);
-  // When `bh === 0` (caller relies on auto-height) the capacity is unbounded
-  // and content always fits, so a multi-col directive collapses to single col.
-  // `spcAft` is spacing AFTER a paragraph. On the final line there is no
-  // following content, so that trailing gap cannot by itself fill the column
-  // and force otherwise-fitting text into the next overflow container
-  // (ECMA-376 §21.1.2.1.1 bodyPr@numCol). Keep it for drawing/anchoring, but
-  // exclude it from the one-column overflow decision. A common boundary case
-  // is a heading plus three short bullets whose final 3pt spcAft alone crosses
-  // a rounded-rectangle text-rect capacity.
-  const lastEntry = allLines[allLines.length - 1];
-  const trailingSpaceAfter = lastEntry
-    ? Math.max(0, lastEntry.linePx - lastEntry.lineHeight)
-    : 0;
-  const occupiedHeight = requiredHeight - trailingSpaceAfter;
-  const fitsInOneCol = bh === 0 || occupiedHeight <= colHeightCapacity + 0.5;
-  const useMultiCol = numCol > 1 && !fitsInOneCol;
-  const linesPerCol = useMultiCol ? Math.ceil(allLines.length / numCol) : allLines.length;
   let colIdx = 0;
-  let entriesInCol = 0;
 
-  for (const entry of allLines) {
+  for (const [entryIdx, entry] of allLines.entries()) {
     const { linePx, lineHeight, topGapPx, textXOffset, bulletLabel, bulletFont, bulletColor, bulletFollowsText, bulletImage, alignment, isLastLine, useResolvedFontMetrics, metricAscent } = entry;
     // Not const: resolved tab widths go on a copy (the laid-out line may be a
     // table's measured layout, tableParagraphLayout, and stays unmodified).
     let line = entry.line;
-    // Balanced column advance: when the current column has reached its share
-    // of paragraphs, jump to the next one. PowerPoint never breaks a single
-    // line across columns and never spills past the last column — anything
-    // beyond the last column simply runs past the bbox, matching PPT.
-    if (numCol > 1 && colIdx < numCol - 1 && entriesInCol >= linesPerCol) {
+    if (entryIdx > 0 && entryIdx === columns.starts[colIdx + 1]) {
       colIdx++;
-      entriesInCol = 0;
       cursorY = colTopY;
+    } else {
+      cursorY += topGapPx;
     }
-    cursorY += topGapPx;
-    entriesInCol++;
     // The painted line box: in flow, or (mongolianVert) reflected across the
     // inset rectangle, which also reflects the anchored block and keeps the
     // insets where eaVert has them. The axis is the midpoint of the two inset

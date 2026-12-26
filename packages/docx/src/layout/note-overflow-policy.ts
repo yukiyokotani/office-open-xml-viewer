@@ -14,10 +14,11 @@ type NoteKind = 'footnote' | 'endnote';
  * rejection. Each note has its own allowance; unrelated source buys no work.
  *
  * The allowance is for one pagination of the body. Page anchors, column
- * balance and header reserves settle by paginating the body again, and each
- * of those passes places every recovered note anew: a pass that opens with
- * recovered notes adds one allowance (openBodyPass). Their number is limited
- * where they start (anchorPassAllowance and the other pass limits). */
+ * balance and header reserves settle by paginating the body again, and each of
+ * those passes places every recovered note anew. A pass that opens with
+ * recovered notes therefore adds one allowance to the pool (openBodyPass).
+ * Their number is limited where they are started (anchorPassAllowance and the
+ * other pass limits), so the total work stays finite. */
 export const NOTE_RECOVERY_WORK_MULTIPLIER = 32;
 /** The same sweeps for the table of a note, in copies of its whole layout:
  * each of them cuts the table at the end of a column by at most eight trials. */

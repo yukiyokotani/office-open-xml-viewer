@@ -12,6 +12,8 @@ pub(in crate::doc) enum ShadingFill {
     None,
     /// Lowercase RGB hex of the completely covering color.
     Rgb(String),
+    /// The same for a pattern over an automatic background, which is white.
+    OverAuto(String),
 }
 
 /// Decode an SHDOperand (`modern`, MS-DOC 2.9.249: cb = 10 then Shd) or a
@@ -31,7 +33,9 @@ pub(in crate::doc) fn fill(operand: &[u8], modern: bool) -> Result<Option<Shadin
     let Some(shading) = shading else {
         return Ok(None);
     };
+    let over_auto = shading.has_auto_background();
     Ok(shading.direct_fill().map(|fill| match fill {
+        Some(fill) if over_auto => ShadingFill::OverAuto(fill),
         Some(fill) => ShadingFill::Rgb(fill),
         // ShdAuto / ShdNil / a clear pattern over an automatic background:
         // no shading is applied (MS-DOC 2.9.247).
@@ -104,7 +108,7 @@ mod tests {
         // An automatic background is white.
         assert_eq!(
             fill(&modern(auto, auto, 0x26), true).unwrap(),
-            Some(ShadingFill::Rgb("d9d9d9".into()))
+            Some(ShadingFill::OverAuto("d9d9d9".into()))
         );
         // Hatch patterns are not one color.
         for ipat in [14u16, 25, 0x3d] {
@@ -148,7 +152,7 @@ mod tests {
         // solid, icoFore = 6 (red).
         assert_eq!(
             fill(&(0x0400u16 | 6).to_le_bytes(), false).unwrap(),
-            Some(ShadingFill::Rgb("ff0000".into()))
+            Some(ShadingFill::OverAuto("ff0000".into()))
         );
         assert!(fill(&[0], false).is_err());
         assert!(fill(&(17u16).to_le_bytes(), false).is_err());

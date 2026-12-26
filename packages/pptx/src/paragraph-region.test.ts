@@ -9,7 +9,7 @@ import type { Paragraph, TextBody } from './types';
 const PT = 12700;
 const BOX = 200;
 
-function paint(para: Partial<Paragraph> & { text: string | object[] }, body: Partial<TextBody> = {}, rc = {}) {
+function paint(para: Partial<Paragraph> & { text: string | object[] }, body: Partial<TextBody> = {}, rc = {}, height = 100) {
   const drawn: { text: string; x: number; y: number; shadowBlur?: number }[] = [];
   let font = '';
   const ctx = {
@@ -41,7 +41,7 @@ function paint(para: Partial<Paragraph> & { text: string | object[] }, body: Par
   renderTextBody(ctx, {
     verticalAnchor: 't', paragraphs: [paragraph], defaultFontSize: 10, defaultBold: null, defaultItalic: null,
     lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none', ...body,
-  } as unknown as TextBody, 0, 0, BOX, 100, 1 / PT, null, 0, false, false, '#000000', undefined, {
+  } as unknown as TextBody, 0, 0, BOX, height, 1 / PT, null, 0, false, false, '#000000', undefined, {
     themeMajorFont: null, themeMinorFont: null, dpr: 1, loneTabAtLeftStop: true, ...rc,
   });
   return drawn;
@@ -195,6 +195,15 @@ describe('insets larger than the box', () => {
     // Both pairs cross at 60: (90 + 100 - 70) / 2 and (100 + 100 - 80) / 2.
     expect(at(90, 70)).toBe(at(100, 80));
     expect(at(90, 70) - at(80, 80)).toBeCloseTo(10, 5);
+  });
+
+  it('put the lower edge of bottom-anchored text there in a box of no height', () => {
+    const at = (tIns: number, bIns: number, autoFit = 'none') =>
+      paint({ text: 'ab' }, { verticalAnchor: 'b', autoFit, tIns: tIns * PT, bIns: bIns * PT }, {}, 0)[0].y;
+    expect(at(0, 0) - at(10, 10)).toBeCloseTo(0, 5);
+    expect(at(0, 0) - at(4, 30)).toBeCloseTo(13, 5);
+    // A box that takes the height of its text keeps its insets around it.
+    expect(at(0, 0, 'sp') - at(4, 30, 'sp')).toBeCloseTo(30, 5);
   });
 
   it('start the text there for every alignment', () => {

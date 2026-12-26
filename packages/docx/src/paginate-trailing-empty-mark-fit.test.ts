@@ -276,4 +276,33 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     // A mark with text does need a page.
     expect(sectionPages(kind, mark, note, 'x').filter((count) => count > 0).length).toBe(3);
   });
+
+  // WORD_CONTINUOUS_SECTION_MARK_SPACING: a mark never starts a page (60pt of body).
+  it.each([
+    ['below a table', 20, 20], ['below a table', 14, 30], ['alone in its section', 20, 20],
+    ['alone in its section', 14, 30], ['alone in its section', 6, 20],
+  ] as const)('keeps the line of a mark %s on the page: %dpt left, a mark of %dpt', (place, room, markPt) => {
+    const exact = (value: number) => ({ lineSpacing: { rule: 'exact' as const, value } });
+    const end = (kind: string) => ({
+      type: 'sectionBreak', kind,
+      geom: { pageWidth: 200, pageHeight: 80, marginTop: 10, marginRight: 10, marginBottom: 10, marginLeft: 10,
+        headerDistance: 4, footerDistance: 4 },
+    }) as unknown as BodyElement;
+    const table = {
+      type: 'table', colWidths: [100], borders: {}, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0,
+      cellMarginRight: 0, jc: 'left', rows: [{ isHeader: false, rowHeight: 20, rowHeightRule: 'exact', cells: [{
+        content: B(para('cell', exact(10))), colSpan: 1, vMerge: null, borders: {}, background: null, vAlign: 'top',
+        widthPt: 100,
+      }] }],
+    } as unknown as BodyElement;
+    const above = place === 'below a table'
+      ? [...B(para('a', exact(40 - room))), table]
+      : [...B(para('a', exact(60 - room))), end('continuous')];
+    const model = doc([...above, ...B(para('', exact(markPt))), end('continuous'), ...B(para('after', exact(6)))],
+      80, { sectionStart: 'continuous' });
+    const pages = bodyPages({ ...model, settings: { compatibilityMode: 15 } } as unknown as DocxDocumentModel);
+    expect(pages.length).toBe(2);
+    // The next section starts at the top of the next page.
+    expect(pages[1]!.map((node) => Math.round(node.flowBounds.yPt))).toEqual([10]);
+  });
 });

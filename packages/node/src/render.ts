@@ -225,6 +225,47 @@ function installBlurDeviationShim(factory: NodeCanvasFactory): () => void {
   return () => { Object.defineProperty(prototype, 'filter', filter); };
 }
 
+interface SpacingCalibration { prototype: object; measureText: PropertyDescriptor }
+const spacingCalibrations = new WeakMap<NodeCanvasFactory, SpacingCalibration | null>();
+
+/** Whether the factory's canvas gives an empty text a unit of letter spacing. */
+function calibrateLetterSpacing(factory: NodeCanvasFactory): SpacingCalibration | null {
+  try {
+    const ctx = factory.createCanvas(1, 1).getContext('2d') as unknown as CanvasRenderingContext2D;
+    const prototype = Object.getPrototypeOf(ctx) as object;
+    const measureText = Object.getOwnPropertyDescriptor(prototype, 'measureText');
+    if (typeof measureText?.value !== 'function' || !measureText.configurable) return null;
+    ctx.letterSpacing = '8px';
+    return Math.abs(ctx.measureText('').width - 8) < 0.01 ? { prototype, measureText } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A browser measures one unit of `letterSpacing` per character. skia-canvas
+ * measures a zero-width character after the text and with it one unit more,
+ * which its paint does not have. Take that unit off.
+ */
+function installLetterSpacingShim(factory: NodeCanvasFactory): () => void {
+  let calibration = spacingCalibrations.get(factory);
+  if (calibration === undefined) spacingCalibrations.set(factory, calibration = calibrateLetterSpacing(factory));
+  if (!calibration) return () => undefined;
+  const { prototype, measureText } = calibration;
+  Object.defineProperty(prototype, 'measureText', {
+    ...measureText,
+    value(this: CanvasRenderingContext2D, text: string, ...rest: unknown[]) {
+      const metrics = measureText.value.call(this, text, ...rest) as TextMetrics;
+      const unit = parseFloat(this.letterSpacing);
+      return unit ? Object.create(metrics, {
+        width: { value: text ? metrics.width - unit : 0 },
+        actualBoundingBoxRight: { value: metrics.actualBoundingBoxRight - unit },
+      }) as TextMetrics : metrics;
+    },
+  });
+  return () => { Object.defineProperty(prototype, 'measureText', measureText); };
+}
+
 /**
  * Run one renderer while this process owns the browser-canvas compatibility
  * globals. Node globals are process-wide, so DOCX and PPTX operations share one
@@ -242,9 +283,11 @@ export function withNodeCanvasRuntime<T>(
       : installImageBitmapShim(factory);
     const restoreOffscreen = installOffscreenCanvasShim(factory);
     const restoreBlur = installBlurDeviationShim(factory);
+    const restoreSpacing = installLetterSpacingShim(factory);
     try {
       return await operation();
     } finally {
+      restoreSpacing();
       restoreBlur();
       restoreOffscreen();
       restoreImageBitmap();
