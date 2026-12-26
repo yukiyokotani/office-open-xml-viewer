@@ -473,12 +473,12 @@ export const WORD_LOWERED_DROP_CAP_BOX = defineCompatibilityRule({
   id: 'word-lowered-drop-cap-box',
   evidence: {
     kind: 'office-observation',
-    syntheticFixtureId: 'docx-046-lists-contents-dropcap',
+    syntheticFixtureId: 'lowered-drop-cap-box',
     application: 'Microsoft Word',
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'The glyph of a drop cap is lowered by the w:position of its run. ECMA-376 does not say whether that grows its line or moves the paragraph beside it. Word does neither: the first line of that paragraph stands where it would stand without the drop cap, and w:lines gives the height of the cap. Evidence: the Word PDFs of docx-046 for Windows and Mac (a 36pt cap lowered by 7pt; the text follows the caption above it at the same distance as the paragraph after the next caption), and a Windows PDF of a 58.5pt cap lowered by 5pt.',
+  description: 'The glyph of a drop cap is lowered by the w:position of its run. ECMA-376 does not say whether that grows its line or moves the paragraph beside it. Word does neither: the first line of that paragraph stands where it would stand without the drop cap, and w:lines gives the height of the cap. Evidence: a Windows control with caps of 2, 3 and 4 lines in the text and in the margin, lowered by 0, 3, 7 and 12pt and raised by 5pt, with an exact and an automatic line, below a paragraph with and without space after and at the page top, without a grid and on lines and linesAndChars grids, in modes 14 and 15; and the Word PDFs of docx-046 for Windows and Mac.',
 });
 
 /** Whether a framed paragraph's baseline shift contributes to its line box.
