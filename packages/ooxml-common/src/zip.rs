@@ -614,6 +614,42 @@ fn signed_descriptor_matches(
 /// APPNOTE 4.4.3.2: version needed 4.5 marks ZIP64 format extensions.
 const ZIP64_VERSION_NEEDED: u16 = 45;
 
+/// Compatibility policy: a streaming writer that cannot know whether an entry
+/// will exceed 4 GiB marks the local header 4.5, leaves its CRC and sizes zero
+/// and writes the signed data descriptor with 8-byte sizes (APPNOTE 4.3.9.2),
+/// but announces no ZIP64 extra field and writes a classic central entry for a
+/// small one. Apache POI's streaming workbook writer (`SXSSFWorkbook`) writes
+/// every entry so by default since 5.0.0, as the form of ZIP64 it documents as
+/// compatible with Excel. Python's `zipfile` and Info-ZIP read it, LibreOffice
+/// 24.2 does not. Nothing here selects a size: the central entry does, and the
+/// descriptor must repeat its CRC and both sizes. A local ZIP64 field would
+/// select nothing either, so it is not inspected.
+fn streamed_zip64_entry(
+    data: &[u8],
+    local: usize,
+    descriptor: usize,
+    directory_start: usize,
+    entry: CentralEntry,
+    fields: CentralEntryFields,
+) -> bool {
+    le_u16(data, local + 4) == Some(ZIP64_VERSION_NEEDED)
+        && le_u16(data, entry.header + 6).is_some_and(|version| version < ZIP64_VERSION_NEEDED)
+        && !fields.zip64_sizes
+        && fields.flags & (1 << 3) != 0
+        && [14, 18, 22]
+            .into_iter()
+            .all(|field| le_u32(data, local + field) == Some(0))
+        && signed_descriptor_matches(
+            data,
+            descriptor,
+            directory_start,
+            CentralEntryFields {
+                zip64_sizes: true,
+                ..fields
+            },
+        )
+}
+
 /// ECMA-376 Part 2, Annex B.2 requires the local and central "version needed
 /// to extract" values to agree. Compatibility policy (#1976): a writer that
 /// reserves a local ZIP64 field before the sizes are known marks that header
@@ -710,7 +746,6 @@ fn validate_local_entry(
     if data_start > directory.start
         || data.get(local_name_start..local_extra_start)
             != data.get(entry.name.start..entry.name.start + entry.name.len)
-        || !local_version_needed_matches(data, local, local_extra, entry, fields)
         || le_u16(data, local + 6) != Some(fields.flags)
         || le_u16(data, local + 8) != Some(fields.compression_method)
     {
@@ -727,7 +762,14 @@ fn validate_local_entry(
     if payload_end > directory.start {
         return None;
     }
-    if fields.flags & (1 << 3) != 0 {
+    let streamed_zip64 =
+        streamed_zip64_entry(data, local, payload_end, directory.start, entry, fields);
+    if !streamed_zip64 && !local_version_needed_matches(data, local, local_extra, entry, fields) {
+        return None;
+    }
+    if streamed_zip64 {
+        // Every duplicated field is compared by streamed_zip64_entry.
+    } else if fields.flags & (1 << 3) != 0 {
         let local_crc = le_u32(data, local + 14)?;
         let local_compressed = le_u32(data, local + 18)?;
         let local_uncompressed = le_u32(data, local + 22)?;
@@ -2507,6 +2549,33 @@ mod tests {
                 .unwrap();
             assert_eq!(actual, body);
         }
+    }
+
+    #[test]
+    fn compatibility_accepts_streamed_zip64_descriptors_with_classic_central_entry() {
+        let body = b"streamed ZIP64 descriptor";
+        let size = body.len() as u32;
+        // The form of Apache POI's SXSSFWorkbook: 8-byte descriptor sizes.
+        let widened = |local_version: u16, high: u32| {
+            let mut bytes = local_version_zip(body, local_version, 20, &[], true);
+            let central = last_signature(&bytes, CENTRAL_DIRECTORY_HEADER_SIGNATURE);
+            let sizes = [size, high, size, 0].map(u32::to_le_bytes).concat();
+            bytes.splice(central - 8..central, sizes);
+            let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+            bytes[eocd + 16..eocd + 20].copy_from_slice(&(central as u32 + 8).to_le_bytes());
+            bytes
+        };
+        let mut archive = open_validated_zip(widened(45, 0)).unwrap();
+        let mut actual = Vec::new();
+        archive
+            .by_index(0)
+            .unwrap()
+            .read_to_end(&mut actual)
+            .unwrap();
+        assert_eq!(actual, body);
+
+        // Sizes the central entry does not repeat stay rejected.
+        assert!(preflight_archive_limits(&widened(45, 1)).is_err());
     }
 
     #[test]
