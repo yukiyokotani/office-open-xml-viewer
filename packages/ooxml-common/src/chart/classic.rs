@@ -697,6 +697,7 @@ pub(super) fn parse_classic_impl(
             title_node,
             color_resolver,
             linked_role(&chart_style_roles, "title"),
+            chart_props,
         )
     });
     // Title font size in hundredths of a point — taken from the first
@@ -3606,6 +3607,13 @@ pub(super) fn parse_classic_impl(
             title_font_italic,
         )
     };
+    let title_rich_runs = title_rich_runs.or_else(|| {
+        let stated = title_font_bold
+            .or_else(|| chart_text_style.as_ref()?.font_bold)
+            .or_else(|| linked_role(&chart_style_roles, "title")?.font_bold);
+        let bold = stated.is_none().then_some(true);
+        spaced_plain_title_run(title.as_ref(), title_node_opt, chart_props, bold)
+    });
     Some(ChartModel {
         chart_type,
         title,

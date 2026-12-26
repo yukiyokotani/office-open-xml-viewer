@@ -1287,6 +1287,14 @@
     "source": "1b7512583a919ab58886a51b492e8bb4c3b2fc7fe494d4ac79cbb592606db2f5",
     "pdf": "2fb788ea869e95b7490047c5cb5067a82069bcc7bad26fbe3966d20e01027d0e"
   },
+  "docx-183-floating-merged-cell-page-cut.mac.pdf": {
+    "source": "6b477f627f161c2b430719cd8ea18a89fa9d44c08e5c15fa47cd57b32c54e1db",
+    "pdf": "105e482d6cfafd6866a3a0ce6c5b612c5d0297731886f4daaad53d53c7444368"
+  },
+  "docx-183-floating-merged-cell-page-cut.win.pdf": {
+    "source": "6b477f627f161c2b430719cd8ea18a89fa9d44c08e5c15fa47cd57b32c54e1db",
+    "pdf": "a21d61be9c397d034979ee6b68e77297730b4ff41ce0dd46bbba35ad16f458e8"
+  },
   "docx-180-page-ends-spacing-notes.mac.pdf": {
     "source": "7404c24b830b2b54d6167a146d1f367bf0e1f22484f0f0597b42060b85fdeac0",
     "pdf": "c3aa2244a4be0232dd120862f5a05f9356f7b592a168ce224752e0384132fb1b"

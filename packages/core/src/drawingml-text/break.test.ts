@@ -368,3 +368,31 @@ describe('empty runs across the cluster pass', () => {
     expect(lines('E', 'br', 'br', 'a')).toEqual(['object', '', 'text']);
   });
 });
+
+describe('clusters that take one position of the line', () => {
+  const pairs = (texts: string[], maxWidth: number, nonMonotoneMeasure = false) =>
+    breakDrawingMlText(texts.map((text) => ({ type: 'text' as const, text, style: 'a' })), {
+      maxWidth, nonMonotoneMeasure,
+      measureText: (text) => (text.match(/[0-9]{1,2}|[^0-9]/g) ?? []).length * 10,
+      joinClusters: (left, right) => /^[0-9]{2}$/.test(left + right),
+    }).map((line) => line.segments.map((part) => (part.type === 'text' ? part.text : '')).join(''));
+
+  it('never splits them, whichever rule moves the break', () => {
+    for (const nonMonotone of [false, true]) {
+      // An overwide number, then a full stop that may not start a line.
+      expect(pairs(['123456'], 25, nonMonotone)).toEqual(['1234', '56']);
+      expect(pairs(['漢字12。'], 30, nonMonotone)).toEqual(['漢字', '12。']);
+      // More clusters than the context that later advances are measured in.
+      expect(pairs(['12345678901234'], 60, nonMonotone)).toEqual(['123456789012', '34']);
+      // A pair that opens the line stays, although no legal break is left.
+      expect(pairs(['12。'], 10, nonMonotone)).toEqual(['12', '。']);
+    }
+  });
+
+  it('joins within one input run only', () => {
+    const [line] = breakDrawingMlText([
+      { type: 'text', text: '1', style: 'a' }, { type: 'text', text: '23', style: 'b' },
+    ], { maxWidth: 10, measureText: () => 10, joinClusters: () => true });
+    expect(line.segments).toMatchObject([{ text: '1', sources: [{ run: 0, start: 0, end: 1 }] }]);
+  });
+});

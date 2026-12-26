@@ -6,8 +6,8 @@ import { createLayoutServices } from './layout-runtime.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { initSync, parse_docx } from './wasm/docx_parser.js';
 
-// A row of a floating table (§17.4.57) goes on over the page end like any
-// other (§17.4.6): a page of 100pt of text, lines of 10pt, a row of 25 lines.
+// Rows of a floating table (§17.4.57) go on over the page end like any other
+// (§17.4.6): a page of 100pt of text, lines of 10pt, by default a row of 25 lines.
 
 const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
@@ -27,18 +27,25 @@ const context = {
 } as unknown as CanvasRenderingContext2D;
 
 /** The body of each page: the row, with `trPr`, below `before` lines of text. */
-function bodies(before: number, vertAnchor: string, tblpY: number, mode: number, trPr = '', vMerge = '', content = names('L', 0, 25).map(para).join('')): string[] {
+function bodies(before: number, vertAnchor: string, tblpY: number, mode: number | 'plain', trPr = '', vMerge = '', content = names('L', 0, 25).map(para).join('')): string[] {
+  return tableBodies(before, vertAnchor, tblpY, mode, `<w:tr><w:trPr>${trPr}</w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${vMerge}</w:tcPr>${content}</w:tc></w:tr>`);
+}
+const cell = (lines: string[], vMerge = '') => (
+  `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${vMerge}</w:tcPr>${lines.map(para).join('')}</w:tc>`);
+function tableBodies(before: number, vertAnchor: string, tblpY: number, mode: number | 'plain', rows: string): string[] {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>'],
     ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${names('B', 0, before).map(para).join('')}<w:tbl><w:tblPr>
       <w:tblpPr w:vertAnchor="${vertAnchor}" w:horzAnchor="margin" w:tblpX="0" w:tblpY="${tblpY}"/><w:tblW w:w="2000" w:type="dxa"/><w:tblLayout w:type="fixed"/>
-      </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr>${trPr}</w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${vMerge}</w:tcPr>${content}</w:tc></w:tr></w:tbl>${para('AFTER')}
+      </w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${rows}</w:tbl>${para('AFTER')}
       <w:sectPr><w:pgSz w:w="6000" w:h="2800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${w}"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="16"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`],
-    ['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat></w:settings>`],
+    ['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode === 'plain' ? 15 : mode}"/></w:compat></w:settings>`],
   ]);
-  const { document } = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes))));
+  const parsed = JSON.parse(new TextDecoder().decode(parse_docx(bytes)));
+  if (mode === 'plain') parsed.settings.__plainTableRowPagination = true;
+  const { document } = normalizeInternalDocumentModel(parsed);
   const { pages } = layoutDocument(document, createLayoutServices(document, { measureContext: context }), { currentDateMs: 0 });
   return pages.map((page) => JSON.stringify(page.layers.body));
 }
@@ -75,6 +82,15 @@ it.each([
   expect(placed(6, 'text', 0, mode, trPr)).toEqual(expected);
 });
 
+// The setting of a producer without Word's row rules.
+it.each([
+  ['cantSplit', '<w:cantSplit/>', [[0, null], [25, 20]]],
+  ['atLeast', height('atLeast', 250), [[4, 80], [10, 20], [10, 20], [1, 20]]],
+  ['exact', height('exact', 250), [[4, 80], [10, 20], [10, 20], [1, 20]]],
+] as const)('places a tall %s row under the producer setting as before', (_name, trPr, expected) => {
+  expect(placed(6, 'text', 0, 'plain', trPr)).toEqual(expected);
+});
+
 it('raises a page-anchored cantSplit row before mode 15 and cuts it in mode 15', () => {
   expect(placed(1, 'page', 1200, 14, '<w:cantSplit/>')).toEqual([[25, 0]]);
   expect(placed(1, 'page', 1200, 15, '<w:cantSplit/>').map(([lines]) => lines)).toEqual([6, 10, 9]);
@@ -82,6 +98,28 @@ it('raises a page-anchored cantSplit row before mode 15 and cuts it in mode 15',
 
 it('cuts a tall cantSplit row that opens a vertical merge', () => {
   expect(rowLines(0, 'text', 0, 14, '<w:cantSplit/>', '<w:vMerge w:val="restart"/>').map((lines) => lines.length)).toEqual([10, 10, 5]);
+});
+
+// WORD_MERGED_CELL_PAGE_CUT and WORD_FLOATING_TABLE_CANT_SPLIT: five lines left.
+const mergedRows = (trPr: string) => [1, 2, 3].map((row) => `<w:tr><w:trPr>${trPr}</w:trPr>${
+  row === 1 ? cell(names('L', 0, 8), '<w:vMerge w:val="restart"/>') : cell([''], '<w:vMerge/>')}${cell([`R${row}`])}</w:tr>`).join('');
+it.each([
+  ['', 14, ['L0 R1 L1 R2 L2 R3 L3 L4', 'L5 L6 L7']],
+  ['', 15, ['L0 R1 L1 R2 L2 R3 L3 L4', 'L5 L6 L7']],
+  ['<w:cantSplit/>', 14, ['L0 R1 L1 R2', 'L2 R3 L3 L4 L5 L6 L7']],
+  ['<w:cantSplit/>', 15, ['L0 R1 L1 R2 L2 R3 L3 L4', 'L5 L6 L7']],
+])('cuts a merged cell beside its rows (%s, mode %s)', (trPr, mode, expected) => {
+  const shown = tableBodies(5, 'text', 0, mode, mergedRows(trPr)).map((body) => (
+    [...body.matchAll(/"kind":"text"[^{}]*?"text":"([LR]\d+)"/g)].map((match) => match[1]!).sort()));
+  expect(shown).toEqual(expected.map((page) => page.split(' ').sort()));
+});
+
+it.each([
+  [14, [0, 8]],
+  [15, [5, 3]],
+])('keeps a cantSplit row of eight lines whole before mode 15 only (mode %s)', (mode, expected) => {
+  const row = `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(names('L', 0, 8))}</w:tr>`;
+  expect(tableBodies(5, 'text', 0, mode, row).map((body) => linesOf(body).length)).toEqual(expected);
 });
 
 // The nested floating table fills the cell, so the text after it goes below

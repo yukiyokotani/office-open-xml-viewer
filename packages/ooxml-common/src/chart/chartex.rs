@@ -2272,27 +2272,20 @@ fn parse_chartex_impl(
 
     let categories_numeric =
         (categories_are_numbers && labels_carry_decimal_point(&categories)).then_some(true);
+    let chartex_title_runs =
+        spaced_plain_title_run(chartex_title.as_ref(), chartex_title_node, None, None).or_else(
+            || {
+                // One run, because the plain title of the public model is bold by default.
+                let text = chartex_title.clone().filter(|_| chartex_title_automatic)?;
+                Some(vec![ChartTextRun {
+                    text,
+                    ..chart_text_break_run()
+                }])
+            },
+        );
     let mut model = ChartModel {
         chart_type: chart_type.clone(),
-        // One run, because the plain title of the public model is bold by default.
-        title_rich_runs: chartex_title
-            .as_ref()
-            .filter(|_| chartex_title_automatic)
-            .map(|text| {
-                vec![ChartTextRun {
-                    text: text.clone(),
-                    font_size_hpt: None,
-                    bold: None,
-                    italic: None,
-                    color: None,
-                    color_paint_authored: None,
-                    color_hidden: None,
-                    font_face: None,
-                    language: None,
-                    baseline: None,
-                    paragraph_align: None,
-                }]
-            }),
+        title_rich_runs: chartex_title_runs,
         title: chartex_title,
         title_present: chartex_title_present,
         // chartEx data lives in its structured fields; not asserted here.

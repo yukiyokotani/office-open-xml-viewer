@@ -62,6 +62,9 @@ export type LayoutSegment = {
   sourceRunId?: number;
   /** Cascaded `rPr@lang` of the authored run; selects kinsoku across seams. */
   lang?: string;
+  /** One or two digits standing upright in vertical table text: the ascent and
+   * descent of their font, whose sum is their advance along the line. */
+  uprightDigits?: { ascent: number; descent: number };
   /** The rPr@spc that follows the text segment before this text or equation. */
   leadingLetterSpacingPx?: number;
   baseline?: number;

@@ -178,6 +178,7 @@ pub(super) fn chart_text_break_run() -> ChartTextRun {
         font_face: None,
         language: None,
         baseline: None,
+        letter_spacing: None,
         paragraph_align: None,
     }
 }
@@ -241,8 +242,40 @@ pub(super) fn chart_text_run_from_node(
                 node.attribute("baseline")
                     .and_then(parse_chart_text_percentage)
             }),
+        letter_spacing: None,
         paragraph_align: None,
     })
+}
+
+/// `spc` in points from the first of these properties that states it, `None`
+/// where that is 0.
+pub(super) fn chart_text_letter_spacing<'a, 'input: 'a>(
+    nodes: impl IntoIterator<Item = Option<Node<'a, 'input>>>,
+) -> Option<f64> {
+    nodes
+        .into_iter()
+        .flatten()
+        .find_map(|node| crate::units::text_point_to_pt(node.attribute("spc")?))
+        .filter(|spacing| *spacing != 0.0)
+}
+
+/// The one run of a title without runs of its own (automatic, a cached cell, or
+/// a ChartEx title) where its text has letter spacing, `None` where it has none.
+/// `bold` is the weight that neither the title nor a chart style states.
+pub(super) fn spaced_plain_title_run(
+    text: Option<&String>,
+    title: Option<Node>,
+    chart_props: Option<Node>,
+    bold: Option<bool>,
+) -> Option<Vec<ChartTextRun>> {
+    let own = title.map(title_text_property_nodes).unwrap_or_default();
+    let letter_spacing = chart_text_letter_spacing(own.into_iter().map(Some).chain([chart_props]))?;
+    Some(vec![ChartTextRun {
+        text: text?.clone(),
+        bold,
+        letter_spacing: Some(letter_spacing),
+        ..chart_text_break_run()
+    }])
 }
 
 pub(super) const MAX_CHART_TITLE_RICH_SCALARS: usize = 16_384;
@@ -259,6 +292,7 @@ pub(super) fn parse_chart_title_rich_runs(
     title: Node,
     resolver: &dyn ColorResolver,
     linked: Option<&ChartExElementStyle>,
+    chart_props: Option<Node>,
 ) -> Option<Vec<ChartTextRun>> {
     let rich = child(title, "tx").and_then(|tx| child(tx, "rich"))?;
     let text_body_default = child(rich, "lstStyle").and_then(|style| {
@@ -286,6 +320,7 @@ pub(super) fn parse_chart_title_rich_runs(
                 font_face: None,
                 language: None,
                 baseline: None,
+                letter_spacing: None,
                 paragraph_align: None,
             });
             scalar_count += 1;
@@ -319,6 +354,14 @@ pub(super) fn parse_chart_title_rich_runs(
             {
                 run.font_size_hpt = run.font_size_hpt.or(Some(1800));
             }
+            // A paragraph without `defRPr` takes nothing from the chart's text,
+            // see [`rich_title_text_defaults`].
+            run.letter_spacing = chart_text_letter_spacing([
+                child(run_node, "rPr"),
+                paragraph_default,
+                text_body_default,
+                chart_props.filter(|_| paragraph_default.is_some()),
+            ]);
             let remaining = MAX_CHART_TITLE_RICH_SCALARS - scalar_count;
             run.text = run.text.chars().take(remaining).collect();
             scalar_count += run.text.chars().count();

@@ -4,20 +4,20 @@ import { pptxRunFrameTransform } from './run-frame-transform.js';
 
 export interface PptxRunFrame { div: HTMLDivElement; w: number; h: number; x: number; y: number }
 
-/** Run frame shared by selection and find. Only `cellHorzOverflow` admits the
+/** Run frame shared by selection and find. It clips no more than the painter,
+ * which lets text overflow its shape: only `cellHorzOverflow` admits the
  * physical cell x clip, which the renderer emits for horizontal bodies alone;
- * other runs, including vertical table cells, keep the shape-frame overflow.
+ * other runs, including vertical table cells, show wherever they reach.
  *
  * A frame without width or height has no box to place its text in by
  * percentages. It gets one of a line's height around the same centre, which
- * `x` and `y` add to the text's place in the frame, and hides nothing.
+ * `x` and `y` add to the text's place in the frame.
  */
 export function createPptxRunFrame(
   ownerDocument: Document, run: PptxTextRunInfo, cssWidth: number, cssHeight: number,
-  pointerEvents: 'all' | 'none', shapeOverflow: 'visible' | 'hidden',
+  pointerEvents: 'all' | 'none',
 ): PptxRunFrame {
   const frame = ownerDocument.createElement('div');
-  const cell = run.cellHorzOverflow !== undefined;
   const w = run.shapeW > 0 ? run.shapeW : run.h;
   const h = run.shapeH > 0 ? run.shapeH : run.h;
   const x = (w - run.shapeW) / 2;
@@ -25,7 +25,7 @@ export function createPptxRunFrame(
   frame.style.cssText = `position:absolute;` +
     `left:${overlayPercent(run.shapeX - x, cssWidth)};top:${overlayPercent(run.shapeY - y, cssHeight)};` +
     `width:${overlayPercent(w, cssWidth)};height:${overlayPercent(h, cssHeight)};` +
-    `pointer-events:${pointerEvents};overflow:${cell || x > 0 || y > 0 ? 'visible' : shapeOverflow};`;
+    `pointer-events:${pointerEvents};overflow:visible;`;
   if (run.cellHorzOverflow === 'clip') {
     // CSS Overflow 3 §3.1: clip + visible retains single-axis clipping, whereas
     // hidden + visible would compute the other axis to auto.
