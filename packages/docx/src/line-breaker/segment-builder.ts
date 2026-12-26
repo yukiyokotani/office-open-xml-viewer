@@ -1,7 +1,7 @@
 import { deferPunctuationCompressions } from './punctuation-on-demand.js';
 import { seamLeadForbidden, textBreakForbidden } from './kinsoku.js';
 import { compatOf } from '../layout/compat-profile.js';
-import { complexSlotSlices, paragraphBidiText, type ComplexSlots } from './complex-slots.js';
+import { complexSlotSlices, paragraphBidiText, type BidiPart, type ComplexSlots } from './complex-slots.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
@@ -668,7 +668,11 @@ export function appendTextPiece(
           // A symbol keeps its font: its code means nothing in another one.
           if (forceCs || (slice.complex && !(symbolicRun(false) ?? isSymbolFontFamily(base.fontFamily)))) emit(slice.text, 'cs');
           else emitWord(slice.text);
-          for (const seg of segs.slice(first)) (seg as LayoutTextSeg).bidiContext = slice.context;
+          let { start } = slice;
+          for (const seg of segs.slice(first) as LayoutTextSeg[]) {
+            seg.bidiSpan = { levels: state.complexSlots.bidi.levels, start };
+            start += seg.text.length;
+          }
         }
       } else if (forceCs) {
         // The numbers of a w:rtl run are segments of their own (digitSlices).
@@ -2737,18 +2741,21 @@ function paragraphComplexSlots(
   const baseRtl = environment.paragraphRtl === true;
   if (!baseRtl && !runs.some((run) => run.type === 'text' && hasStrongRtl(run.text))) return undefined;
   const found = new Map<number, ComplexSlots>();
-  let texts: string[] = [];
-  let members: number[] = [];
+  let parts: BidiPart[] = [];
+  let members: [runIndex: number, start: number][] = [];
+  let length = 0;
   const resolve = (): void => {
-    const bidi = paragraphBidiText(texts, baseRtl);
-    let start = 0;
-    for (const [index, text] of texts.entries()) {
-      found.set(members[index]!, { bidi, start });
-      start += text.length;
-    }
-    texts = [];
+    const bidi = paragraphBidiText(parts, baseRtl);
+    for (const [runIndex, start] of members) found.set(runIndex, { bidi, start });
+    parts = [];
     members = [];
+    length = 0;
   };
+  const add = (text: string, field?: BidiPart['field']): void => {
+    parts.push({ text, field });
+    length += text.length;
+  };
+  let label = false;
   let sequenceEnd = -1;
   for (const [runIndex, sourceRun] of runs.entries()) {
     if (runIndex <= sequenceEnd) continue;
@@ -2760,13 +2767,27 @@ function paragraphComplexSlots(
       resolve();
       continue;
     }
-    members.push(runIndex);
-    // An object is one neutral character.
-    texts.push(run.type === 'text'
-      ? transformedRunText(run.noteRef ? noteReferenceLabel(run, run.noteRef, environment)
-        : (run as ParagraphTextBearingRun).optionalHyphen ? '-' : run.text, run, environment)
-      : run.type === 'field' ? transformedRunText(resolveFieldText(run as FieldRun, environment), run, environment)
-        : '\ufffc');
+    // (A list label is no text of the paragraph: it is ordered by itself.)
+    const isLabel = (run as { listLabel?: string }).listLabel !== undefined;
+    if (label && !isLabel) resolve();
+    label = isLabel;
+    members.push([runIndex, length]);
+    for (const source of sequence?.sources ?? [undefined]) {
+      // (An optional hyphen shows nothing inside a sequence.)
+      if (source && source.end === source.start) continue;
+      const part = source === undefined ? run : runs[source.runIndex]!;
+      if (part.type === 'field') {
+        add(transformedRunText(resolveFieldText(part as FieldRun, environment), part, environment), 'number');
+      } else if (part.type !== 'text') {
+        add('\ufffc');
+      } else if (part.noteRef) {
+        add(transformedRunText(noteReferenceLabel(part, part.noteRef, environment), part, environment), 'number');
+      } else {
+        const bearing = part as ParagraphTextBearingRun;
+        add(transformedRunText(bearing.optionalHyphen ? '-' : part.text, part, environment),
+          bearing.fieldValue ? 'text' : undefined);
+      }
+    }
   }
   resolve();
   return found;

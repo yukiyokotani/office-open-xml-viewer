@@ -1047,6 +1047,7 @@ impl<'a> Reader<'a> {
                 styles: label.styles.into(),
                 parent: Some(0),
                 link: None,
+                field_in: None,
             });
             (contexts.len() - 1) as u32
         };

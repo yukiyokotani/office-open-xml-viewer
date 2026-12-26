@@ -376,6 +376,9 @@ pub(super) struct TextContext<'a> {
     pub styles: Rc<[StyleRef<'a>]>,
     pub parent: Option<u32>,
     pub link: Option<Rc<(Option<String>, Option<String>)>>,
+    /// The value of a text field: the context the field stands in, whose
+    /// formatting this one repeats.
+    pub field_in: Option<u32>,
 }
 
 /// One paragraph's flattened inline content.
@@ -399,6 +402,7 @@ impl<'a> Inline<'a> {
                 styles: chain,
                 parent: None,
                 link: None,
+                field_in: None,
             }],
             by_span: HashMap::new(),
             tokens: Vec::new(),
@@ -583,7 +587,8 @@ impl<'a> Reader<'a> {
                         || child.attribute((NS_TEXT, "select-page")) == Some("next")
                     {
                         // An adjacent page's number: its displayed text.
-                        self.inline(child, context, inline, depth + 1)?;
+                        let value = field_context(context, inline);
+                        self.inline(child, value, inline, depth + 1)?;
                     } else {
                         self.field(child, "page", "PAGE", context, inline)?;
                     }
@@ -615,15 +620,20 @@ impl<'a> Reader<'a> {
                     | "bibliography-mark",
                 ) => {
                     if name == "bibliography-mark" {
-                        self.inline(child, context, inline, depth + 1)?;
+                        let value = field_context(context, inline);
+                        self.inline(child, value, inline, depth + 1)?;
                     }
                 }
                 (Some(NS_OFFICE), "annotation" | "annotation-end") => {}
                 // Every other text field (§7) shows its current value, which
                 // the producer stores as the element's content; meta
                 // elements and content controls hold ordinary text.
-                (Some(NS_TEXT), _) | (Some(NS_LOEXT), _) => {
+                (Some(NS_TEXT), "meta" | "meta-field") | (Some(NS_LOEXT), _) => {
                     self.inline(child, context, inline, depth + 1)?;
+                }
+                (Some(NS_TEXT), _) => {
+                    let value = field_context(context, inline);
+                    self.inline(child, value, inline, depth + 1)?;
                 }
                 // Drawing shapes and frames anchored in the paragraph (§9).
                 (Some(NS_DRAW), _) => {
@@ -686,6 +696,7 @@ impl<'a> Reader<'a> {
             styles,
             parent: Some(context),
             link,
+            field_in: None,
         });
         let index = (inline.contexts.len() - 1) as u32;
         inline.by_span.insert((context, name.to_string()), index);
@@ -718,6 +729,7 @@ impl<'a> Reader<'a> {
             styles,
             parent: Some(context),
             link: Some(Rc::new(target)),
+            field_in: None,
         });
         Ok((inline.contexts.len() - 1) as u32)
     }
@@ -895,6 +907,7 @@ impl<'a> Reader<'a> {
                     styles,
                     parent: Some(context),
                     link,
+                    field_in: None,
                 });
                 (inline.contexts.len() - 1) as u32
             }
@@ -922,12 +935,14 @@ impl<'a> Reader<'a> {
             styles: paragraph_chain.into(),
             parent: None,
             link: None,
+            field_in: None,
         }];
         if let Some(style) = style.and_then(|name| self.find_common_style(Family::Text, name)) {
             contexts.push(TextContext {
                 styles: self.style_chain(style)?,
                 parent: Some(0),
                 link: None,
+                field_in: None,
             });
         }
         let context = (contexts.len() - 1) as u32;
@@ -1232,6 +1247,9 @@ impl<'a> Reader<'a> {
                 Token::Char(c, context) => (c, context),
                 Token::Space(context) => (' ', context),
             };
+            // A field's value is a run of its own only where text is ordered.
+            let field_in = contexts[context as usize].field_in;
+            let context = field_in.filter(|_| !complex_slots).unwrap_or(context);
             let class = table_22(c)
                 .or_else(|| weak.get(index).copied().flatten())
                 .unwrap_or(previous_class);
@@ -1283,6 +1301,7 @@ impl<'a> Reader<'a> {
                 let mut run = properties.text_run();
                 push(&mut run.text);
                 run.space_advance_pt = advance;
+                run.field_value = complex_slots && field_in.is_some();
                 if complex_slots && class != ScriptClass::Complex {
                     self.complex_properties(&mut cache, contexts, context)?
                         .fill_complex_slot(&mut run);
@@ -1637,6 +1656,22 @@ fn weak_classes(tokens: &[Token]) -> Vec<Option<ScriptClass>> {
         }
     }
     classes
+}
+
+/// The context of a text field's value in `context`.
+fn field_context(context: u32, inline: &mut Inline<'_>) -> u32 {
+    if inline.contexts.len() >= MAX_PARAGRAPH_CONTEXTS {
+        return context;
+    }
+    let outer = &inline.contexts[context as usize];
+    let value = TextContext {
+        styles: outer.styles.clone(),
+        parent: outer.parent,
+        link: outer.link.clone(),
+        field_in: Some(outer.field_in.unwrap_or(context)),
+    };
+    inline.contexts.push(value);
+    (inline.contexts.len() - 1) as u32
 }
 
 /// §6.1.2 white-space collapsing over a paragraph's character data: tab, CR
