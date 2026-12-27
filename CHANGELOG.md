@@ -1102,6 +1102,9 @@ as medians in headless Chromium on Linux.
 - **Pies, doughnuts and radar charts:** circles, rings, pie-of-pie and
   bar-of-pie plots and radar rings take Office's sizes, and radar charts with
   one or two categories are drawn (#2722, #2798, #2815, #2878).
+- **Vertical category labels:** labels below or above the plot whose text
+  direction is set to vertical are turned by 90 degrees. They used to stay
+  horizontal. Stacked upright characters are drawn turned as well (#3179).
 - **Charts with more than 10,000 points:** such a chart shows a note in its
   frame, and no longer keeps its page, sheet or slide from being drawn (#3094).
 - **Bubble sizes:** the largest bubble of a chart follows the size of the chart
