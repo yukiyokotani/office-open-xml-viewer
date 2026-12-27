@@ -131,6 +131,38 @@ describe('PptxScrollViewer progressive layout', () => {
     },
   );
 
+  it('moves a mounted slide only by what a late review rail lacks', async () => {
+    installDom();
+    const engine = new FakePptxEngine(3, WIDTH, HEIGHT, 'worker');
+    engine.commentsBySlide = [[], [], [{
+      id: 'later-narrow', author: 'Reviewer', text: 'Later', x: 100, y: 100,
+    }]];
+    engine.setLayoutProgress(1, false);
+    const container = makeContainer();
+    const viewer = PptxScrollViewer.fromPresentation(
+      container as unknown as HTMLElement,
+      engine.asPres(),
+      { comments: true, overscan: 0, width: 480, paddingLeft: 10, paddingRight: 10 },
+    ) as PptxScrollViewer;
+    const state = viewer as unknown as { _slots: Map<number, { canvas: FakeEl; wrapper: FakeEl }> };
+    const scrollHost = container.children[0]!.children[0]!;
+    const spacer = scrollHost.children[0]!;
+    scrollHost.clientWidth = 800;
+    viewer.relayout();
+    const slot = state._slots.get(0)!;
+    const openingCanvas = slot.canvas;
+    const openingWidth = parseFloat(spacer.style.width);
+    expect(slot.wrapper.style.left).toBe('160px');
+
+    engine.setLayoutProgress(3, true);
+    await vi.waitFor(() => expect(parseFloat(spacer.style.width)).toBeGreaterThan(openingWidth));
+    const rail = parseFloat(spacer.style.width) - openingWidth;
+    expect(parseFloat(slot.wrapper.style.left)).toBe(800 - 10 - rail - 480);
+    expect(rail).toBeLessThan(800 - 20 - 480);
+    expect(slot.canvas).toBe(openingCanvas);
+    viewer.destroy();
+  });
+
   it('keeps authored slide screen position stable when a left review rail appears', async () => {
     installDom();
     const engine = new FakePptxEngine(3, WIDTH, HEIGHT, 'worker');

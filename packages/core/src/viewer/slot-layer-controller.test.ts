@@ -28,7 +28,7 @@ it('positions a left review rail and previews its marker at the committed scale'
     resetMarkerTransform: () => true,
     resetDecorationVisibility: () => false,
   });
-  layers.position(0, slot, 24, 300, 200, 500, 12);
+  layers.position(0, slot, 24, 300, 200, 500, 12, 12);
   expect(slot.wrapper.style.left).toBe('calc(100px + var(--ooxml-review-origin-x, 0px))');
   expect(slot.commentDecorationLayer!.style.left).toBe('-80px');
   layers.preview(slot, 600, 400, 2);
