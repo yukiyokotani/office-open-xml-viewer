@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { OptionalImageCodecUnavailableError, TiffDecodeError, OoxmlResourceLimitError } from '@silurus/ooxml-core';
+import { OoxmlDecodedImageLimitError, OptionalImageCodecUnavailableError, TiffDecodeError, OoxmlResourceLimitError } from '@silurus/ooxml-core';
 import type { Slide } from './types.js';
 
 const coreMocks = vi.hoisted(() => ({
@@ -34,6 +34,7 @@ function canvas(
 ): HTMLCanvasElement {
   const state: Record<string, unknown> = {
     fillStyle: '', strokeStyle: '', globalAlpha: 1, lineWidth: 1,
+    getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
   };
   const context = new Proxy(state, {
     get(target, property: string) {
@@ -91,6 +92,24 @@ describe('PPTX display-sized picture decode', () => {
     });
     expect(fillText).toHaveBeenCalledWith('PICT image unsupported', 240, 180, 480);
     expect(coreMocks.decode.mock.calls.map(([path]) => path)).toEqual(['media/image-b']);
+  });
+
+  it('leaves out a picture over the pixel limit and paints the others', async () => {
+    const drawImage = vi.fn();
+    coreMocks.decode.mockImplementation(async (path: string) => {
+      if (path === 'media/huge.png') throw new OoxmlDecodedImageLimitError('image-pixels', 1, 2);
+      return coreMocks.bitmap;
+    });
+    const frame = { type: 'picture', x: 0, y: 0, width: 4_572_000, height: 3_429_000,
+      rotation: 0, flipH: false, flipV: false, mimeType: 'image/png' };
+    const slide = { index: 0, slideNumber: 1, background: null, elements: [
+      { ...frame, imagePath: 'media/huge.png' }, { ...frame, imagePath: 'media/small.png' },
+    ] } as Slide;
+    await renderSlide(canvas(drawImage), slide, 9_144_000, 6_858_000, {
+      width: 960, dpr: 1,
+      fetchImage: async () => new Blob([pngHeader(2, 1) as BlobPart], { type: 'image/png' }),
+    });
+    expect(drawImage).toHaveBeenCalledTimes(1);
   });
 
   it.each(['picture', 'background', 'poster', 'svg-fallback', 'shape-fill', 'chart-fill', 'bullet', 'image-planning'] as const)(

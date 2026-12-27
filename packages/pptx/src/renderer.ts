@@ -820,7 +820,7 @@ async function preparePicture(
       try {
         bitmap = await getCachedSvgImageByPath(el.svgImagePath, fetchImage, svgOptions);
       } catch (error) {
-        if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error)) throw error;
+        if (isTerminalImageAcquisitionError(error)) throw error;
         // §20.1.8.23 duotone recolour applies only to the raster fallback — an
         // SVG vector original has no readable pixel grid (matches xlsx).
         bitmap = dataIsSvg
@@ -2259,7 +2259,7 @@ async function renderSlideLeased(
                 workerDecoder: svgDecoder,
               });
             } catch (error) {
-              if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error)) throw error;
+              if (isTerminalImageAcquisitionError(error)) throw error;
               bitmap = await decodeFallback();
             }
           } else {
@@ -2334,7 +2334,7 @@ async function renderSlideLeased(
                 ...(target ?? {}), workerDecoder: svgDecoder,
               });
             } catch (error) {
-              if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error)) throw error;
+              if (isTerminalImageAcquisitionError(error)) throw error;
               image = await fallback();
             }
           } else {

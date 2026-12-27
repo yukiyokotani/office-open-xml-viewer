@@ -1340,8 +1340,8 @@ Stable failures can be narrowed without parsing message strings:
   `details.violation` contains the resource, metric, limit, observed value, and
   usage snapshot.
 - `OoxmlDecodedImageLimitError`
-  (`code === 'ooxml-decoded-image-limit'`) — a raster crossed an image pixel or
-  active decoded-byte ceiling, or an EMF or WMF picture crossed a limit on what
+  (`code === 'ooxml-decoded-image-limit'`) — the pictures of a page, slide or
+  sheet crossed the active decoded-byte ceiling, or an EMF or WMF picture crossed a limit on what
   one record holds or on the path and clip work of its drawing. Its `metric`,
   `limit`, and `observed` properties are stable.
 - `TiffDecodeError` (`code === 'ooxml-tiff-decode'`) — a recognized TIFF part
@@ -1519,7 +1519,7 @@ from the file, so treat them as untrusted text: put them in the DOM with
     },
   });
   ```
-  `resolution` defaults to `'native-if-fit'`. Use `'display'` when minimizing retained raster pixels is more important than preserving source-resolution sampling. `decodedByteBudget` accepts a positive safe integer from 4 bytes through 512 MiB. This configures planned and retained decoded RGBA ownership; it does not measure browser decoder intermediates or disable the encoded-source, per-axis, or per-surface hard safety ceilings. A strict aggregate crossing or any hard-ceiling crossing rejects with `OoxmlDecodedImageLimitError` (`code === 'ooxml-decoded-image-limit'`) instead of silently omitting the image.
+  `resolution` defaults to `'native-if-fit'`. Use `'display'` when minimizing retained raster pixels is more important than preserving source-resolution sampling. `decodedByteBudget` accepts a positive safe integer from 4 bytes through 512 MiB. This configures planned and retained decoded RGBA ownership; it does not measure browser decoder intermediates or disable the encoded-source, per-axis, or per-surface hard safety ceilings. A crossing of the aggregate budget rejects with `OoxmlDecodedImageLimitError` (`code === 'ooxml-decoded-image-limit'`). A picture that by itself is over the pixel or per-axis ceiling (more than 2^27 = 134,217,728 source pixels, for example) is not decoded: its box stays empty and the rest of the page, slide or sheet is drawn.
 
   The package counters and raster-image guards are deterministic admission limits, not exact JavaScript/WASM process-memory accounting. XML trees, document models, canvas backing stores, browser decoder overhead, renderer state, and browser-managed SVG/vector parse or decoded storage can still require several times the measured input. SVG has no portable decoded-byte measure or explicit browser release primitive; the library count-bounds its cache and revokes owned object URLs, but cannot charge it as RGBA bytes. The defaults therefore reduce risk but cannot promise that an OOM is impossible on every device. Running parse and render work in `mode: 'worker'` can contain many failures away from the main UI thread, but a Worker is not a separate operating-system process or a strict memory sandbox.
 

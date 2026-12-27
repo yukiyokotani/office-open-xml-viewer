@@ -1025,9 +1025,12 @@ describe('render-orchestrator image decode (lazy bytes)', () => {
     expect(isOptionalImageUnavailable(cache, 'xl/media/broken.tiff', 'tiff')).toBe(true);
   });
 
-  it('keeps decoded-image limit failures fail-closed for TIFF pictures', async () => {
+  it.each([
+    { metric: 'active-decoded-bytes', rejects: true },
+    { metric: 'image-pixels', rejects: false },
+  ] as const)('a $metric limit of one TIFF picture rejects the sheet: $rejects', async ({ metric, rejects }) => {
     const bytes = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0]);
-    const failure = new OoxmlDecodedImageLimitError('image-pixels', 10, 11);
+    const failure = new OoxmlDecodedImageLimitError(metric, 10, 11);
     const render = vi.fn(async () => {
       throw failure;
     });
@@ -1044,9 +1047,9 @@ describe('render-orchestrator image decode (lazy bytes)', () => {
     ws.shapeGroups = [];
     const cache = new Map<string, CanvasImageSource | null>();
 
-    await expect(prefetchImages(ws, cache, fetchImage, {
-      tiff: { render },
-    })).rejects.toBe(failure);
+    const prefetch = prefetchImages(ws, cache, fetchImage, { tiff: { render } });
+    if (rejects) await expect(prefetch).rejects.toBe(failure);
+    else await expect(prefetch).resolves.toBeUndefined();
     expect(cache.size).toBe(0);
   });
 

@@ -60,7 +60,7 @@ describe('authored DOCX image colour effects', () => {
   });
 
   it('keeps a preferred SVG quota failure terminal instead of retrying another representation', async () => {
-    const failure = new OoxmlDecodedImageLimitError('image-pixels', 1, 2);
+    const failure = new OoxmlDecodedImageLimitError('active-decoded-bytes', 1, 2);
     vi.mocked(getCachedBitmapByPath).mockRejectedValueOnce(failure);
     await expect(preloadPaintImages([{
       kind: 'image', resourceKey: 'quota', partPath: 'picture.emf', mimeType: 'image/x-emf',

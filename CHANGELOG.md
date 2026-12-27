@@ -119,7 +119,10 @@ change; read the next section before upgrading.
   still reports the line feeds (#2607).
 - **Pictures that cannot be decoded:** in a Word document, such a picture
   leaves its box empty instead of making `renderPage` reject. TIFF decode
-  errors, resource limits and invalid effect data still reject (#2926). When
+  errors, resource limits and invalid effect data still reject (#2926). A
+  picture that by itself is over the pixel or per-axis limit now also leaves
+  its box empty in a Word document, a PowerPoint slide and an Excel sheet,
+  instead of an `OoxmlDecodedImageLimitError` for the whole page (#3173). When
   the parser worker is lost, times out or crashes, the render of a slide or
   sheet that needs pictures from it now rejects, as that of a Word page already
   did, instead of painting without them (#2932).

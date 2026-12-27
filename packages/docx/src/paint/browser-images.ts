@@ -223,9 +223,9 @@ async function drawingMLTileCell(
   descriptor: DeepReadonly<ImagePaintResourceDescriptor>,
   source: DecodedImage,
   fetchImage: DocxFetchImage,
-): Promise<ImageBitmap | null> {
+): Promise<ImageBitmap | null | undefined> {
   const geometry = drawingMLTileGeometry(descriptor, source);
-  if (!geometry?.needsCell) return null;
+  if (!geometry?.needsCell) return undefined;
   const tilesX = geometry.flipX ? 2 : 1;
   const tilesY = geometry.flipY ? 2 : 1;
   const cellWidth = geometry.tileWidthPx * tilesX;
@@ -835,8 +835,12 @@ export async function preloadPaintImages(
     if (dpi) embeddedTileDpi.set(source, dpi);
     const key = drawingMLTileCellKey(descriptor);
     if (decoded.has(key)) continue;
-    const cell = await drawingMLTileCell(descriptor, source as DecodedImage, fetchImage);
-    if (cell) decoded.set(key, cell);
+    const cell = await drawingMLTileCell(descriptor, source as DecodedImage, fetchImage)
+      .catch((error: unknown) => {
+        if (isTerminalImageAcquisitionError(error)) throw error;
+        return null;
+      });
+    if (cell !== undefined) decoded.set(key, cell);
   }
   return decoded;
 }
