@@ -45,7 +45,7 @@ export interface Announcement {
 export const announcements: readonly Announcement[] = [
   {
     slug: 'v092-word-line-and-page-layout-and-charts',
-    date: '2026-12-24',
+    date: '2026-12-28',
     label: 'Release note',
     version: 'v0.92.0',
     title: 'Word line and page layout, heading outline and more chart types in v0.92.0',
