@@ -672,13 +672,13 @@ describe('the index of a column', () => {
     { row, col: 1, anchorRow: 1, anchorCol: 1, depth: 0, cellIndex: cells, definedNames: new Map() });
 
   it.each([
-    ['COUNTIF($A$1:$A$102,"b")', 'unsupported'], ['COUNTIF($A$2:$A$9,"b")', 2], ['COUNTIF($A$2:A9,"b")', 2],
-    ['COUNTIF($A$2:$A$102,7)', 3], ['COUNTIF($A$5:$A$102,7)', 2], ['COUNTIFS($A$5:$A$102,1)', 'unsupported'],
+    ['COUNTIF($A$1:$A$102,"b")', 3], ['COUNTIF($A$2:$A$9,"b")', 2], ['COUNTIF($A$2:A9,"b")', 2],
+    ['COUNTIF($A$2:$A$102,7)', 3], ['COUNTIF($A$5:$A$102,7)', 2], ['COUNTIFS($A$5:$A$102,1)', 1],
     ['COUNTIF($A$5:$A$102,1)', 1], ['COUNTIFS($A$2:$A$102,7,$A$2:$A$102,">6")', 2],
     ['MATCH("b",$A$1:$A$102,0)', 2], ['MATCH("strasse",$A$1:$A$102,0)', 10], ['MATCH("b",A3:A102,0)', 1],
     ['MATCH("straSSe",$A$2:$A$102,0)', 9], ['MATCH(7,$A$1:$A$102,0)', 5], ['MATCH(101,A20:A102,0)', '#N/A'],
     ['SUMPRODUCT(--($A$2:$A$102="B"))', 3], ['SUMPRODUCT(--($A$2:$A$102<>7))', 99], ['SUMPRODUCT(--(A5:A102=7))', 2],
-    ['SUMPRODUCT(--($A$1:$A$102="b"))', 'unsupported'],
+    ['SUMPRODUCT(--($A$1:$A$102="b"))', 3],
     ['LARGE($A$1:$A$102,1)', 189], ['SMALL(A9:A102,2)', 7], ['RANK(100,$A$1:$A$102,1)', 4],
     // One row of one column is not its whole column.
     ['HLOOKUP("a",$A$2:$A$102,1,FALSE)', '#N/A'],
@@ -723,7 +723,7 @@ describe('the index of a column', () => {
     }
   });
 
-  it('counts numbers written as text, and leaves a blank criterion undecided', () => {
+  it('counts numbers written as text, and reads a blank criterion as 0', () => {
     const list: Raw[] = [1, '2', true, null, 'b', 1, null, 0];
     const mixed = new Map(list.flatMap((v, i) => (v === null ? [] : [[`${i + 1}:1`, { row: i + 1, col: 1, styleIndex: 0, value: cellValue(v) }] as const])));
     const run = (formula: string) => {
@@ -732,7 +732,7 @@ describe('the index of a column', () => {
     };
     expect(run('COUNTIF(A3:A8,"1")')).toBe(1);
     expect(run('COUNTIF(A5:A8,1)')).toBe(1);
-    expect(run('COUNTIF(A5:A8,B1)')).toBe('unsupported');
+    expect(run('COUNTIF(A5:A8,B1)')).toBe(1);
     expect(run('COUNTIF(A5:A8,"")')).toBe(1);
     expect(run('COUNTIF(A3:A8,TRUE)')).toBe(1);
     expect(run('COUNTIF(A1:A8,2)')).toBe(1);

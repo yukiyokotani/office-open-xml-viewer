@@ -207,8 +207,8 @@ const replacedHeuristics = [
   ['"10"<"2"', true],
   // Numbers precede text, and text the logicals, as in a sorted lookup table.
   ['TRUE>=1', true],
-  // Ordering of punctuation against letters is not code-unit order.
-  ['A3<=A4', unsupported],
+  // Punctuation precedes letters.
+  ['A3<=A4', false],
   // Only "" matches a cell that holds empty text.
   ['COUNTIF(A1:A7,"")', 2],
   ['COUNTIF(A1:A7,"=")', 1],

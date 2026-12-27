@@ -253,9 +253,10 @@ change; read the next section before upgrading.
   columns, `^`, `%` and element-wise arrays; and formulas as thresholds and as
   operands of "cell value" rules. Dates follow the workbook's 1900 or 1904 date
   system. COUNTIF, SUMIF and AVERAGEIF take a text such as `007` as the number
-  that it spells when they test for equality, as Excel does. A rule that cannot
-  be evaluated does not apply its format; the README lists what is not covered
-  (#1547, #2516, #2528, #2695, #2804, #2880).
+  that it spells when they test for equality, and compare `>` and `<` only with
+  cells of the same type, as Excel does. A rule that cannot be evaluated does not
+  apply its format; the README lists what is not covered (#1547, #2516, #2528,
+  #2695, #2804, #2880).
 - **Type names in Excel models:** `@silurus/ooxml/xlsx` exports the types
   `Bullet`, for the list marker in `ShapeParagraph.bullet`, and
   `DrawingAnchorTag`, for the anchor kind in `anchorTag` (#3170).
