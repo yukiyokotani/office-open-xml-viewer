@@ -104,9 +104,10 @@ export function canvasShapeFontBoxProbe(
   };
 }
 
-/** Answers of one shape body's paint (canvasPaintingFaceBox): which family
+/** Answers of one synchronous paint (canvasPaintingFaceBox): which family
  * paints a character, and each face's box. They depend on the faces of the
- * painting canvas's document at paint time, so a body keeps its own. */
+ * painting canvas's document at paint time, so the shapes of one drawing pass
+ * share them and the next pass asks again. */
 export interface ShapePaintingFaces {
   readonly owners: Map<string, OwningFamily | null>;
   readonly boxes: Map<string, ShapeFontBox | null>;

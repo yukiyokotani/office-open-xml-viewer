@@ -2865,12 +2865,17 @@ export function renderViewport(
   }
 
   // ── Anchored DrawingML objects, in authored z-order ───────────
-  renderAnchoredDrawings(
-    ctx, worksheet, colAxis, rowAxis, opts.loadedImages, cs,
-    startRow, startCol, scrollOffsetX, scrollOffsetY,
-    scrollAreaX, scrollAreaY, scrollAreaW, scrollAreaH,
-    worksheet.rightToLeft === true, canvasW, opts.threeD, opts.regionMap, opts.chartEx, cjkFallback, regionalFormat
-  );
+  drawingPassFaces = shapePaintingFaces();
+  try {
+    renderAnchoredDrawings(
+      ctx, worksheet, colAxis, rowAxis, opts.loadedImages, cs,
+      startRow, startCol, scrollOffsetX, scrollOffsetY,
+      scrollAreaX, scrollAreaY, scrollAreaW, scrollAreaH,
+      worksheet.rightToLeft === true, canvasW, opts.threeD, opts.regionMap, opts.chartEx, cjkFallback, regionalFormat
+    );
+  } finally {
+    drawingPassFaces = undefined;
+  }
 
   // ── Anchored slicers (Office 2010+ pivot/table filter buttons) ──
   if (!chartSheet && worksheet.slicers && worksheet.slicers.length > 0) {
@@ -3149,6 +3154,10 @@ type AnchoredDrawing =
   | { kind: 'image'; zOrder: number; fallbackOrder: number; anchor: ImageAnchor }
   | { kind: 'shape'; zOrder: number; fallbackOrder: number; anchor: ShapeAnchor; shape: ShapeInfo }
   | { kind: 'chart'; zOrder: number; fallbackOrder: number; anchor: ChartAnchor };
+
+/** The painting faces of the shapes of one drawing pass. The pass is
+ * synchronous, so the faces of the document cannot change during it. */
+let drawingPassFaces: ReturnType<typeof shapePaintingFaces> | undefined;
 
 /** Paint worksheet drawing objects in their DrawingML document order.
  *
@@ -4150,7 +4159,7 @@ export function drawShapeText(
     && txt.paragraphs.some((p) => p.runs.some((run) => run.type === 'text'));
   const installed = installedFamiliesByContext.get(ctx);
   const fontBoxProbe = canvasShapeFontBoxProbe(ctx);
-  const paintingFaces = shapePaintingFaces();
+  const paintingFaces = drawingPassFaces ?? shapePaintingFaces();
   // The line box of `text` painted with a run's style. A symbol piece keeps
   // the line box of its authored run, as converted cell text keeps its cell
   // font's line metrics (symbolPaintShapeText). When the realm cannot judge
