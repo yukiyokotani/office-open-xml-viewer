@@ -38,6 +38,7 @@
 
 import {
   decodeRasterOrMetafile,
+  assertSourceRasterBudget,
   decodeRasterOrMetafileWithInspection,
   type IncompleteMetafilePolicy,
 } from './raster-or-metafile.js';
@@ -1075,7 +1076,8 @@ export function dropCachedDerivedBitmapNamespace(
  * The cache is bounded by count and decoded RGBA weight. Decodes are also
  * concurrency-limited, and one render-pass lease cannot accumulate more than
  * the shared active decoded-byte ceiling. Quota crossings reject with
- * `OoxmlDecodedImageLimitError`; they are never converted to a silent omission.
+ * `OoxmlDecodedImageLimitError`; `isTerminalImageAcquisitionError` says which of
+ * them a renderer passes on and which leave only the picture out.
  * `owner` defaults to the loader identity. Supplying it explicitly lets a
  * document unite resources obtained through different byte APIs (for example
  * PPTX picture parts and media-poster parts) under one cache, queue and budget.
@@ -1209,6 +1211,14 @@ export function getCachedBitmapByPath(
         assertCurrentCacheGeneration(owner, generation);
         return play(withOwnerFontFamilies(normalizedBitmapOptions(opts), owner));
       });
+    }
+    try {
+      // The kept inspection answers every later render of the picture without
+      // reading its bytes, which can be tens of megabytes, once more.
+      assertSourceRasterBudget(profile.inspection.dimensions);
+    } catch (error) {
+      profile.initialBlob = undefined;
+      throw error;
     }
     if (!targetWidthPx && !targetHeightPx) {
       return decode(cachedBitmapVariantKey(imagePath), profile, false);

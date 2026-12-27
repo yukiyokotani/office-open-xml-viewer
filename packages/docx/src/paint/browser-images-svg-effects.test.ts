@@ -131,12 +131,11 @@ describe('aspect-mismatched SVG pictures (#1950)', () => {
     expect([...images.values()][0]).toBeInstanceOf(HostImage);
   });
 
-  it('still rejects a worker SVG raster beyond the coverage grid', async () => {
+  it('still leaves out a worker SVG raster beyond the coverage grid', async () => {
     vi.stubGlobal('Image', undefined);
     const close = vi.fn();
     const oversized = vi.fn(async () => ({ width: 960, height: 960, close }) as unknown as ImageBitmap);
-    await expect(preload(0.9, fetchSvgOnly(), oversized))
-      .rejects.toMatchObject({ code: 'ooxml-decoded-image-limit', metric: 'image-pixels' });
+    await expect(preload(0.9, fetchSvgOnly(), oversized)).resolves.toEqual(new Map());
     expect(close).toHaveBeenCalledTimes(1);
   });
 });

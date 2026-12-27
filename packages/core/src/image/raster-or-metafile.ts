@@ -208,6 +208,13 @@ function rasterLimitError(
   );
 }
 
+/** Refuse a source grid that no decoder may be given. */
+export function assertSourceRasterBudget(dimensions: RasterDimensions | null): void {
+  if (dimensions && sourceRasterExceedsBudget(dimensions)) {
+    throw rasterLimitError(dimensions, MAX_RASTER_SOURCE_DIMENSION, MAX_RASTER_SOURCE_PIXELS);
+  }
+}
+
 export async function decodeRasterOrMetafile(
   data: Blob,
   opts: DecodeRasterOptions = {},
@@ -261,9 +268,7 @@ export async function decodeRasterOrMetafileWithInspection(
 
   const inspection = knownInspection ?? await inspectRasterBlob(data, head);
   const rasterDimensions = inspection.dimensions;
-  if (rasterDimensions && sourceRasterExceedsBudget(rasterDimensions)) {
-    throw rasterLimitError(rasterDimensions, MAX_RASTER_SOURCE_DIMENSION, MAX_RASTER_SOURCE_PIXELS);
-  }
+  assertSourceRasterBudget(rasterDimensions);
   // Prefer content sniffing because OOXML producers sometimes label TIFF parts
   // as application/octet-stream. MIME remains a second recognition signal so
   // valid-but-unsupported TIFF container versions and damaged TIFF parts fail
