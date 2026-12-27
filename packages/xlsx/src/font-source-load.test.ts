@@ -92,6 +92,24 @@ describe('XLSX font-source demand', () => {
     expect(demand.take()).toBeNull();
   });
 
+  it('demands the region of the charset of a shape face, and the first text face for a marker without its own', () => {
+    const shapes = (paragraph: object) => sheet([], { shapeGroups: [{ shapes: [{ geom: { type: 'preset', name: 'rect' }, text: {
+      paragraphs: [paragraph],
+    } }] }] as never });
+    const text = (value: string, fontFace: string, fontCharset?: number) =>
+      ({ type: 'text', text: value, fontFace, bold: false, italic: false, size: 11, ...(fontCharset === undefined ? {} : { fontCharset }) });
+    const demanded = (paragraph: object) => {
+      const demand = new XlsxFontDemand(workbook(), 'jp', []);
+      demand.take();
+      demand.worksheetParts(shapes(paragraph));
+      return demand.take();
+    };
+    expect(demanded({ runs: [text('\u76f4', 'SimSun', -122)] })?.fallbackFamilies).toEqual(['Noto Sans SC', 'Noto Serif SC']);
+    // U+F06C of Wingdings paints as U+25CF where the face is absent.
+    const marker = { type: 'char', char: '\uF06C' };
+    expect(demanded({ bullet: marker, runs: [text('a', 'Wingdings')] })?.scalars).toContain(0x25cf);
+  });
+
   it('demands for printable-ASCII text in a style font exactly what the same text demands as a rich run', () => {
     // A rich run names its face, so it is always collected; plain shared and
     // cell text in a style font must add the same scalars (none beyond the
