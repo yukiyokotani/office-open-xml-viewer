@@ -27544,6 +27544,23 @@ describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint co
     second.forEach((y, index) => expect(y).toBeCloseTo(level([30, 40, 50, 30, 20][index]), 6));
   });
 
+  it('starts an area beside horizontal bars where the category axis crosses', () => {
+    // PowerPoint controls: a reversed value axis hangs the area from the top
+    // edge; with negative values it starts at zero inside the plot.
+    for (const [over, side] of [[{}, 1], [{ valAxisOrientation: 'maxMin' }, 0]] as const) {
+      const { rec, plot, bottom } = render({
+        ...over, chartType: 'clusteredBarH',
+        series: [
+          series({ values: [2, 3, 1, 2, 1], color: '123456', seriesType: 'bar' }),
+          series({ values: [1, 2, 3, 2, 1], color: '654321', seriesType: 'area' }),
+        ],
+      });
+      const area = rec.filledPaths.find(path => path.fillStyle === '#654321')!;
+      const base = side ? bottom : plot.y;
+      area.points.slice(-5).forEach(point => expect(point.y).toBeCloseTo(base, 6));
+    }
+  });
+
   it('keeps stacked columns on zero beside an axis that crosses elsewhere', () => {
     const { bars, bottom, cat, plot } = render({ chartType: 'stackedBar', catAxisCrossesAt: 30 });
     expect(cat()[0].y).toBeCloseTo(plot.y + plot.h / 2, 6);
