@@ -106,7 +106,7 @@ not be committed:
 - `packages/legacy-office/public/private/{doc,xls,ppt}/` (with paired OOXML
   controls)
 - `packages/opendocument/public/private/{odt,ods,odp}/` (with their PDFs)
-- `packages/*/src/*privateDemo.stories.ts`
+- `packages/{docx,xlsx,pptx}/src/*.privateDemo.stories.ts`
 
 Generated `packages/*/src/wasm/`, VRT screenshots and diffs stay local too.
 A worktree may copy private stories/samples from the main checkout, without

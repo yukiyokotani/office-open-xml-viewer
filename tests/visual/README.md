@@ -130,4 +130,3 @@ Fast-tier baselines are stored separately from full-tier ones. Structural
 features do not capture geometry-dependent behaviour such as text wrapping,
 autofit, pagination or value formatting, so the full `vrt:private` runs after
 each batch merge and at release ([VRT tiers](../../docs/workflow/vrt.md#vrt-tiers)).
-DOCX has no fast tier yet.
