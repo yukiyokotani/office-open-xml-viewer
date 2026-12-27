@@ -105,16 +105,21 @@ impl Paint {
             return Some(Fill::None);
         }
         // fillUseRect places only a picture fill here (its fill rectangle is
-        // carried by `image_fill`); other fills with a rectangle are not
-        // projected.
-        if self.fill_rect.unwrap_or(false) && !(self.fill_type == Some(3) && image_fill.is_some()) {
+        // carried by `image_fill`). A solid colour looks the same in any
+        // rectangle, and LibreOffice writes one beside it; other
+        // fills with a rectangle are not projected.
+        let solid = self.fill_type.unwrap_or(0) == 0;
+        if self.fill_rect.unwrap_or(false)
+            && !solid
+            && !(self.fill_type == Some(3) && image_fill.is_some())
+        {
             return None;
         }
         if matches!(self.fill_type.unwrap_or(0), 2 | 3) {
             return image_fill
                 .filter(|_| self.background_image().is_some() || self.texture_image().is_some());
         }
-        (self.fill_type.unwrap_or(0) == 0)
+        solid
             .then(|| {
                 model_solid(
                     self.fill.unwrap_or(0xffffff),
@@ -717,8 +722,15 @@ mod tests {
         };
         assert!(p.background_model(None, Some(image.clone())).is_some());
         assert!(p.background_model(None, None).is_none());
-        p.property(0x180, 0).unwrap();
+        p.property(0x180, 1).unwrap();
         assert!(p.background_model(None, Some(image)).is_none());
+        // A solid colour fills the slide whatever its rectangle.
+        p.property(0x180, 0).unwrap();
+        p.property(0x181, 0).unwrap();
+        assert!(matches!(
+            p.background_model(None, None),
+            Some(Fill::Solid { ref color }) if color == "000000"
+        ));
     }
     #[test]
     fn foreground_picture_fill_preserves_use_bits_opacity_and_master_values() {

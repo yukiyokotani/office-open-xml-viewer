@@ -474,6 +474,22 @@ export function attachReferenceResults(owner: object, results: ReferenceResults)
   referenceResults.set(owner, results);
 }
 
+const joinedReferenceResults = new WeakMap<ReferenceResults, WeakMap<ReferenceResults, ReferenceResults>>();
+
+/** The results of a pass with those of one page before them. Caches tell
+ * results apart by identity, so the same two give the same object. */
+export function joinReferenceResults(
+  pass: ReferenceResults | undefined,
+  page: ReferenceResults,
+): ReferenceResults {
+  if (!pass || pass === page) return page;
+  let byPage = joinedReferenceResults.get(pass);
+  if (!byPage) joinedReferenceResults.set(pass, byPage = new WeakMap());
+  let joined = byPage.get(page);
+  if (!joined) byPage.set(page, joined = Object.freeze({ ...pass, ...page }));
+  return joined;
+}
+
 export function referenceResultsOf(owner: object): ReferenceResults | undefined {
   return referenceResults.get(owner);
 }

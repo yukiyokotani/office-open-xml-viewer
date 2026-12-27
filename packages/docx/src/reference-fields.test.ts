@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { textRunsForPage } from './text-run-projection.js';
 import { initParser, paintedDocument, withAdvances } from './test-support/painted-glyphs.test-support.js';
 
@@ -159,6 +159,85 @@ describe('PAGEREF', () => {
     expect(shown.join('')).not.toContain('777');
   });
 
+  // Every kind of text that can stand beside a result without a space.
+  describe.each([
+    ['a no-break hyphen', '<w:r><w:noBreakHyphen/></w:r>', '-'],
+    ['a no-break hyphen with text', '<w:r><w:noBreakHyphen/><w:t>x</w:t></w:r>', '-x'],
+    ['text with a no-break hyphen', '<w:r><w:t>x</w:t><w:noBreakHyphen/></w:r>', 'x-'],
+    ['text', run('x'), 'x'],
+    ['an optional hyphen', `<w:r><w:softHyphen/></w:r>${run('x')}`, 'x'],
+    // The text of a run has no tab.
+    ['a tab', '<w:r><w:tab/></w:r>', ''],
+    ['a symbol', '<w:r><w:sym w:font="Arial" w:char="002B"/></w:r>', '+'],
+    ['a line break', '<w:r><w:cr/></w:r>', ''],
+  ])('beside %s', (_name, mark_, shown) => {
+    const page = field('PAGEREF a', run('7'));
+    it.each([
+      ['two fields', page + mark_ + page, `2${shown}2`],
+      ['text before', run('p') + mark_ + page, `p${shown}2`],
+      ['fields in a hyperlink', `<w:hyperlink w:anchor="a">${page}${mark_}${page}</w:hyperlink>`, `2${shown}2`],
+      ['fields in another field', field('HYPERLINK \\l &quot;a&quot;', page) + mark_ + field('TOC \\h', page), `2${shown}2`],
+      ['a simple field', `<w:fldSimple w:instr="PAGEREF a">${run('7')}</w:fldSimple>${mark_}${page}`, `2${shown}2`],
+    ])('replaces only the result: %s', async (_place, content, expected) => {
+      const text = (await texts(`<w:p>${content}</w:p>${BREAK}${target('a')}`))[0]!;
+      expect(text.replaceAll('\u00ad', '')).toBe(expected);
+    });
+  });
+
+  it('replaces only the result where a no-break hyphen opens it or its fields share one run', async () => {
+    const opened = field('PAGEREF a', '<w:r><w:noBreakHyphen/><w:t>7</w:t></w:r>');
+    expect((await texts(`<w:p>${run('p')}${opened}</w:p>${BREAK}${target('a')}`))[0]).toBe('p2');
+    const char = (type: string) => `<w:fldChar w:fldCharType="${type}"/>`;
+    const one = `${char('begin')}<w:instrText>PAGEREF a</w:instrText>${char('separate')}<w:t>7</w:t>${char('end')}`;
+    expect((await texts(`<w:p><w:r>${one}<w:noBreakHyphen/>${one}</w:r></w:p>${BREAK}${target('a')}`))[0]).toBe('2-2');
+  });
+
+  it('keeps a no-break hyphen beside a result on the line of the result', async () => {
+    const page = field('PAGEREF a', run('7'));
+    const { layout } = await laidOut(`<w:p>${run('m '.repeat(200))}${page}<w:r><w:noBreakHyphen/></w:r>${page}</w:p>${BREAK}${target('a')}`);
+    for (const [index] of layout.pages.entries()) {
+      for (const block of layout.pages[index]!.layers.body) {
+        if (block.kind !== 'paragraph') continue;
+        for (const line of block.lines) {
+          const text = (line.placements as readonly { text?: string }[]).map((item) => item.text ?? '').join('');
+          expect(text).not.toMatch(/^-|-$/);
+        }
+      }
+    }
+  });
+
+  it('leaves the runs of a document without a reference field as they are', async () => {
+    const hyphen = '<w:r><w:noBreakHyphen/></w:r>';
+    const { model } = await laidOut(`<w:p>${field('REF a', run('7'))}${hyphen}${run('p')}${hyphen}</w:p>`
+      + `<w:p>${field('PAGEREF a', run('7'))}</w:p><w:p>${run('q')}${hyphen}</w:p>`);
+    const runs = (model as unknown as { body: { runs: { text: string }[] }[] }).body.map((block) => block.runs?.map(({ text }) => text));
+    expect(runs.slice(0, 3)).toEqual([['7-', 'p-'], ['7'], ['q-']]);
+    expect(JSON.stringify(model)).not.toMatch(/ocked/);
+  });
+
+  describe('a locked field (w:fldLock)', () => {
+    const lock = (content: string) => content.replace('w:fldCharType="begin"', 'w:fldCharType="begin" w:fldLock="true"')
+      .replace('<w:fldSimple', '<w:fldSimple w:fldLock="1"');
+    const complex = field('PAGEREF a', run('7'));
+    const simple = `<w:fldSimple w:instr="PAGEREF a">${run('7')}</w:fldSimple>`;
+    it.each([
+      ['a complex field', lock(complex), '7'],
+      ['a simple field', lock(simple), '7'],
+      ['beside equal ones that are not locked', `${lock(complex)}|${complex}|${lock(simple)}|${simple}`.replaceAll('|', run('|')), '7|2|7|2'],
+      ['w:fldLock="false"', complex.replace('"begin"', '"begin" w:fldLock="false"'), '2'],
+      ['a field in the result of a locked one', lock(field('TOC \\h', complex + simple)), '77'],
+      ['a field after a locked one', lock(field('REF a', run('r'))) + complex, 'r2'],
+    ])('keeps its stored result: %s', async (_name, content, expected) => {
+      expect((await texts(`<w:p>${content}</w:p>${BREAK}${target('a')}`))[0]).toBe(expected);
+    });
+
+    it('computes PAGE and NUMPAGES', async () => {
+      const numbers = ['PAGE', 'NUMPAGES'].map((name) => lock(field(name, run('7')))
+        + lock(`<w:fldSimple w:instr="${name}">${run('7')}</w:fldSimple>`)).join('');
+      expect((await texts(`<w:p>${numbers}</w:p>${BREAK}${target('a')}`))[0]).toBe('1122');
+    });
+  });
+
   it('shows the computed text in a table cell', async () => {
     const cell = (content: string) => '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>'
       + `<w:tr><w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr>${content}</w:tc></w:tr></w:tbl><w:p/>`;
@@ -223,6 +302,19 @@ describe('STYLEREF in a header', () => {
       + `<w:fldSimple w:instr="STYLEREF 1">${run('stored')}</w:fldSimple>`, cell)).toEqual(['A|A|A']);
   });
 
+  it('keeps the separator between two fields', async () => {
+    expect(await headers(`${styleref('1')}<w:r><w:noBreakHyphen/></w:r>${styleref('1 \\l')}`, `${head('A')}${head('B')}`)).toEqual(['A-B']);
+  });
+
+  it('keeps the stored result of a locked field beside an equal one', async () => {
+    const lock = 'w:fldLock="true"';
+    const locked = styleref('1').replace('"begin"', `"begin" ${lock}`);
+    const simple = (attribute: string) => `<w:fldSimple w:instr="STYLEREF 1" ${attribute}>${run('stored')}</w:fldSimple>`;
+    const empty = `<w:r><w:fldChar w:fldCharType="begin" ${lock}/></w:r><w:r><w:instrText>STYLEREF 1</w:instrText></w:r>${mark('end')}`;
+    expect(await headers([locked, styleref('1'), simple(lock), simple(''), empty].join(run('|')), head('A')))
+      .toEqual(['stored|A|stored|A|']);
+  });
+
   it('reads the field name without regard to case, also in an instruction of several runs', async () => {
     const divided = (...parts: string[]) => mark('begin') + parts.map((part) => `<w:r><w:instrText xml:space="preserve">${part}</w:instrText></w:r>`).join('');
     const body = `${head('A')}${BREAK}${head('B')}`;
@@ -274,6 +366,36 @@ describe('STYLEREF in a header', () => {
   it('adds nothing to the model of a document without such a header field', async () => {
     const { model } = await laidOut(`${head('A', numbered(1, 0))}<w:p>${styleref('1')}${term('t')}</w:p>`);
     expect(JSON.stringify(model)).not.toMatch(/__(?:styleReferences|referenceNumbers|characterStyleId)/);
+  });
+
+  it('joins the texts of the document and of the page, also in a text box', async () => {
+    const both = `${field('PAGEREF a')}${styleref('1')}`;
+    const box = '<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape style="width:200pt;height:40pt" type="#_x0000_t202"><v:textbox><w:txbxContent>'
+      + `<w:p>${both}</w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+    const body = `${head('A')}${BREAK}${head('B')}${target('a')}`;
+    expect(await headers(both, body)).toEqual(['2A', '2B']);
+    const boxes = await headers(box, body, (text) => text.replace(/[^2AB]/g, ''));
+    expect(boxes.map((text) => [...text].sort().join(''))).toEqual(['2AA', '2BB']);
+  });
+
+  it('names the texts of the document in the cache keys of its stories, and does not repeat them', async () => {
+    const box = '<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape style="width:200pt;height:40pt" type="#_x0000_t202"><v:textbox><w:txbxContent>'
+      + `<w:p>${run('box')}</w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+    const stringify = JSON.stringify;
+    const keys: string[] = [];
+    const spy = vi.spyOn(JSON, 'stringify').mockImplementation(((...args: Parameters<typeof JSON.stringify>) => {
+      const text = stringify(...args);
+      if (typeof text === 'string' && /"(?:header|endnote|textbox)"|^\["note"/.test(text)) keys.push(text);
+      return text;
+    }) as typeof JSON.stringify);
+    try {
+      const pages = await headers(run('H'), `<w:p>${field('PAGEREF a')}<w:r><w:endnoteReference w:id="1"/></w:r>${box}</w:p>${BREAK}${target('a')}`);
+      expect(pages.length).toBeGreaterThan(2);
+    } finally { spy.mockRestore(); }
+    // Keys of stories; the model itself is written with its fields.
+    const own = keys.filter((key) => key.includes('"PAGEREF a":'));
+    expect(keys.length).toBeGreaterThan(5);
+    expect(own).toEqual([]);
   });
 
   it('shows the page of a bookmark in a header', async () => {

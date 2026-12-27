@@ -770,6 +770,7 @@ mod private_typography_wire_tests {
                 field_type: "ref".to_string(),
                 instruction: "REF DestinationBookmark \\h".to_string(),
                 hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                locked: false,
             }],
         );
         assert_eq!(
@@ -781,6 +782,7 @@ mod private_typography_wire_tests {
                 field_type: "ref".to_string(),
                 instruction: "REF DestinationBookmark \\h".to_string(),
                 hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                locked: false,
             }],
             "the ignored lastRenderedPageBreak must not leave a stale boundary index",
         );
@@ -819,6 +821,7 @@ mod private_typography_wire_tests {
                     field_type: "ref".to_string(),
                     instruction: "REF DestinationBookmark \\h".to_string(),
                     hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                    locked: false,
                 },
                 ComplexFieldBoundaryWire {
                     occurrence_id: 0,
@@ -827,6 +830,7 @@ mod private_typography_wire_tests {
                     field_type: "ref".to_string(),
                     instruction: "REF DestinationBookmark \\h".to_string(),
                     hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                    locked: false,
                 },
             ],
             "dropping the empty leading chunk must not orphan its complex-field start",
@@ -10203,6 +10207,9 @@ struct FieldFrame {
     field_type: String,
     /// REF/PAGEREF bookmark when the field-specific `\\h` switch is authored.
     hyperlink_anchor: Option<String>,
+    /// §17.16.18 `w:fldLock`, of this field or of one around it, whose stored
+    /// result includes the result of this field.
+    locked: bool,
     /// ECMA-376 §17.16.17 ffData legacy checkbox state. `checked` overrides
     /// `default`; absence means this field is not a checkbox form field.
     legacy_checkbox_checked: Option<bool>,
@@ -10268,6 +10275,9 @@ struct FieldState {
     /// `(stack index, anchor)` of every open frame past `separate` whose
     /// rendered result is a REF/PAGEREF `\h` hyperlink, innermost last.
     result_anchors: Vec<(usize, String)>,
+    /// Boundaries up to and including the last one of a field that layout
+    /// computes, so `at_reference_edge` needs no search.
+    reference_edge: usize,
 }
 
 impl FieldState {
@@ -10287,6 +10297,19 @@ impl FieldState {
     /// covered too; instruction-phase runs never reach the render path.
     fn in_toc(&self) -> bool {
         self.open_toc_frames != 0
+    }
+
+    /// Whether the next run stands at the edge of the stored result of a
+    /// PAGEREF or STYLEREF field. Layout replaces the runs of that result as a
+    /// whole, so no text may join across its edge. The state outlives a
+    /// paragraph and the boundaries do not: the boundary itself decides.
+    fn at_reference_edge(&self, boundaries: &[ComplexFieldBoundaryWire], runs: usize) -> bool {
+        self.reference_edge
+            .checked_sub(1)
+            .and_then(|last| boundaries.get(last))
+            .is_some_and(|edge| {
+                edge.run_index == runs && is_reference(&edge.field_type, &edge.instruction)
+            })
     }
 
     /// The innermost open frame past `separate`, rendering its stored result,
@@ -10552,9 +10575,14 @@ fn parse_para_content(
                     }
                 }
                 let fallback = extract_text_from_runs(child);
-                runs.push(make_field_run(
-                    &instr, &fmt, &fallback, theme, revision, link,
-                ));
+                let mut run = make_field_run(&instr, &fmt, &fallback, theme, revision, link);
+                if let DocRun::Field(run) = &mut run {
+                    let locked = field.top().is_some_and(|outer| outer.locked)
+                        || on_off_attr(child, "fldLock") == Some(true);
+                    run.locked =
+                        locked && is_reference(&classify_complex_field(&instr).field_type, &instr);
+                }
+                runs.push(run);
             }
             "oMath" => {
                 let display = crate::math::is_alone_in_paragraph(child, style_map.final_view);
@@ -10795,6 +10823,7 @@ fn run_legacy_checkbox(r_node: roxmltree::Node) -> LegacyCheckbox {
 fn begin_complex_field(
     field: &mut FieldState,
     r_node: roxmltree::Node,
+    fld_char: roxmltree::Node,
     checkbox_cache: &mut Option<LegacyCheckbox>,
     control_fmt: &mut impl FnMut() -> RunFmt,
 ) {
@@ -10832,6 +10861,8 @@ fn begin_complex_field(
         fmt: legacy_checkbox_fmt,
         legacy_checkbox_checked,
         legacy_checkbox_nested,
+        locked: field.top().is_some_and(|outer| outer.locked)
+            || on_off_attr(fld_char, "fldLock") == Some(true),
         ..FieldFrame::default()
     });
 }
@@ -10857,12 +10888,15 @@ fn separate_complex_field(
         let semantics = classify_complex_field(&frame.instruction);
         frame.field_type = semantics.field_type;
         frame.hyperlink_anchor = semantics.hyperlink_anchor;
-        if !frame.substitute {
-            complex_field_boundaries.push(complex_field_boundary(frame, "start", runs.len()));
-        }
         let anchor = (!frame.substitute)
             .then(|| frame.hyperlink_anchor.clone())
             .flatten();
+        if !frame.substitute {
+            complex_field_boundaries.push(complex_field_boundary(frame, "start", runs.len()));
+            if is_reference(&frame.field_type, &frame.instruction) {
+                field.reference_edge = complex_field_boundaries.len();
+            }
+        }
         if let Some(anchor) = anchor {
             field.result_anchors.push((index, anchor));
         }
@@ -10925,11 +10959,15 @@ fn end_complex_field(
                 .map(|start| start.run_index);
             if frame.past_separate {
                 complex_field_boundaries.push(complex_field_boundary(&frame, "end", runs.len()));
+                if is_reference(&frame.field_type, &frame.instruction) {
+                    field.reference_edge = complex_field_boundaries.len();
+                }
             }
             // A STYLEREF whose stored result is absent or empty still shows
             // the text of its style: a run without text holds its place.
             // In the instruction of another field it is not shown.
-            if (!frame.past_separate || start == Some(runs.len()))
+            if !frame.locked
+                && (!frame.past_separate || start == Some(runs.len()))
                 && field
                     .stack
                     .iter()
@@ -10976,6 +11014,8 @@ fn handle_run_in_para(
 ) {
     let link_href = link.map(|link| link.href.clone());
     let link_anchor = link.and_then(|link| link.anchor.clone());
+    let preserve_comment_boundary =
+        preserve_comment_boundary || field.at_reference_edge(complex_field_boundaries, runs.len());
     // ECMA-376 §17.3.2.25 allows any combination of run content, while
     // §17.16.18 gives fldChar its position in that parent run. Word may serialize
     // the complete begin/instruction/separate/result/end sequence in one CT_R,
@@ -11048,9 +11088,13 @@ fn handle_run_in_para(
                 }
 
                 match attr_w(child, "fldCharType").as_deref() {
-                    Some("begin") => {
-                        begin_complex_field(field, r_node, &mut checkbox_cache, &mut control_fmt)
-                    }
+                    Some("begin") => begin_complex_field(
+                        field,
+                        r_node,
+                        child,
+                        &mut checkbox_cache,
+                        &mut control_fmt,
+                    ),
                     Some("separate") => {
                         separate_complex_field(field, runs, complex_field_boundaries)
                     }
@@ -11065,6 +11109,8 @@ fn handle_run_in_para(
                     ),
                     _ => {}
                 }
+                preserve_segment_boundary |=
+                    field.at_reference_edge(complex_field_boundaries, runs.len());
                 continue;
             }
 
@@ -11261,7 +11307,13 @@ fn complex_field_boundary(
         field_type: frame.field_type.clone(),
         instruction: frame.instruction.trim().to_string(),
         hyperlink_anchor: frame.hyperlink_anchor.clone(),
+        locked: frame.locked && is_reference(&frame.field_type, &frame.instruction),
     }
+}
+
+/// Whether layout computes the result of a complex field.
+fn is_reference(field_type: &str, instruction: &str) -> bool {
+    field_type == "pageRef" || crate::style_references::is_field(instruction)
 }
 
 fn extract_text_from_runs(node: roxmltree::Node) -> String {
@@ -11682,6 +11734,7 @@ fn make_field_run(
         highlight: fmt.highlight.clone(),
         emphasis_mark: fmt.emphasis_mark.clone(),
         typography_acquisition: Some(run_typography_wire(fmt, None, revision)),
+        locked: false,
     }))
 }
 
@@ -21595,6 +21648,7 @@ mod tests {
                             field_type: "other".into(),
                             instruction: String::new(),
                             hyperlink_anchor: None,
+                            locked: false,
                         });
                 }
                 // The previous normalizer plus `endsAtHardBreak` on every

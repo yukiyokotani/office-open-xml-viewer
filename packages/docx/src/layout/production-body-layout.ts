@@ -71,6 +71,7 @@ import type { LayoutOptions } from './options.js';
 import { createStoryLayoutCache, type StoryLayoutCache } from './story-layout-cache.js';
 import {
   attachReferenceResults,
+  joinReferenceResults,
   createLayoutServicesRuntimeView,
   referenceResultsOf,
   layoutSourceStoreOf,
@@ -952,6 +953,10 @@ function acquireBodyStoryLayout(
   const runtime = paragraphAcquisitionCacheOf(services);
   const field = fieldAcquisitionContextOf(services);
   const pageField = field.resolveDestinationPage?.(request.pageIndex);
+  // The texts of a pass are one immutable object with an entry for each
+  // reference of the document: a key names it and does not repeat it.
+  const resultsKey = (results: typeof field.references) =>
+    results && runtime ? runtime.objectIdentity(results) : results ?? null;
   const pageLocalNote = continuedNote && !reusableNote;
   // Each trial height of a page's note area asks again for the same rest of a
   // note in every note column, below its separator or at its top: the latest
@@ -974,7 +979,7 @@ function acquireBodyStoryLayout(
     pageFrames: sharedAcquisition ? null : request.pageFrames ?? null,
     sourceStart: request.sourceStart ?? null,
     upright: request.uprightExclusions?.length ? request.uprightExclusions : null,
-    ...(request.references ? { references: request.references } : {}),
+    ...(request.references ? { references: resultsKey(request.references) } : {}),
     fields,
   });
   const pageStoryCache = (request.source.story === 'header' || request.source.story === 'footer')
@@ -1014,7 +1019,7 @@ function acquireBodyStoryLayout(
     // footer or text-box root has no numbered-note reference of its own.
     pageField ?? null, dependencies.state.pageNumberFormat ?? null,
     // PAGEREF texts of this pass (request.references has the page's own).
-    field.references ?? null,
+    resultsKey(field.references),
   ]) : placement;
   const acquire = (): StoryLayout => {
     // This ledger is shared by all passes/service views of this pagination,
@@ -1032,7 +1037,7 @@ function acquireBodyStoryLayout(
     const { widthPt, xPt, yPt } = request.container.bounds;
     // The PAGEREF texts belong to a pass, and this layout outlives it.
     const key = JSON.stringify(['note', dependencies.headerFooterContext, request.section, widthPt, fields,
-      field.references ?? null]);
+      resultsKey(field.references)]);
     const known = runtime!.get(root, key) as StoryLayout | undefined;
     // The allowance of a recovered note is measured by its source.
     if (overflowingNote) noteOverflowPolicyOf(services)?.registerSource(request.source, workBudget!.sourceUnits(root));
@@ -1169,9 +1174,7 @@ function layoutBodyStory(
   });
   if (recoveryPolicy) attachNoteRecoveryOwner(storyServices, request.source);
   if (request.references) {
-    // Caches tell results apart by identity: copy only to join two.
-    attachReferenceResults(storyServices, fieldContext.references
-      ? Object.freeze({ ...fieldContext.references, ...request.references }) : request.references);
+    attachReferenceResults(storyServices, joinReferenceResults(fieldContext.references, request.references));
   }
   candidate.layoutServices = storyServices;
   // Content only a page position places (header/footer root hosts, the

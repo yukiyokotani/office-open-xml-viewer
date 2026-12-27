@@ -202,6 +202,8 @@ type ParagraphTextFacts = Readonly<{
   listLabel?: 'start' | 'end' | 'center';
   /** The shown value of a text field (LIBREOFFICE_PARAGRAPH_BIDI). */
   fieldValue?: true;
+  /** {@link ComplexFieldBoundaryInput.locked}, of a simple field. */
+  locked?: true;
   /** Parser-projected CT_R boundary constraint around an authored
    * `<w:noBreakHyphen/>`. These names are layout facts, not parser wire keys. */
   noBreakBefore?: boolean;
@@ -355,6 +357,8 @@ export interface ComplexFieldBoundaryInput {
   readonly fieldType: 'ref' | 'pageRef' | 'other';
   readonly instruction: string;
   readonly hyperlinkAnchor?: string;
+  /** A PAGEREF or STYLEREF field that keeps its stored result (w:fldLock). */
+  readonly locked?: true;
 }
 
 export type ParagraphAcquisitionInput = DeepReadonly<Omit<DocParagraph, 'runs'>> & Readonly<{
