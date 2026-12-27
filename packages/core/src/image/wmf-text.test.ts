@@ -634,6 +634,12 @@ describe('WMF text: SYMBOL_CHARSET', () => {
     expect(run.unsupported).toEqual([]);
   });
 
+  it('gives no substitute to a face that draws some of the codes, for the host has it', () => {
+    const decoded = decodeWmfTextBytes(new Uint8Array(ascii('0 1')), 2, 'Private Symbols', (code) => code !== 0x20, true, 0x12);
+    expect(decoded).toMatchObject({ incomplete: 'unsupported symbol encoding' });
+    expect('units' in decoded && decoded.units.map((unit) => unit.text + unit.face)).toEqual(['\uf030authored', '\uf020authored', '\uf031authored']);
+  });
+
   it('reports a code the substitute lacks too', () => {
     const run = play(picture(font({ charset: 2, face: 'Private Symbols', pitchAndFamily: 0x12 }), extText(0, 50, [0x31, 0x80])));
     expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([['\uf031\uf080', '400 20px "Private Symbols", serif']]);

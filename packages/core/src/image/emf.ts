@@ -1956,7 +1956,9 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       }
       if (!allDrawn) {
         let gap = false;
-        const repertoire = metafileSymbolRepertoireFace(font.face, font.pitchAndFamily);
+        // A face that draws some of the codes is on this host: no substitute.
+        const present = pieces.some((char) => { const code = symbolCode(char); return code !== null && drawn(code); });
+        const repertoire = present ? font.face : metafileSymbolRepertoireFace(font.face, font.pitchAndFamily);
         const converted = pieces.map((char) => {
           const code = symbolCode(char);
           const mapped = code === null ? char : metafileSymbolCodeToUnicode(code, repertoire);

@@ -994,6 +994,14 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(partial.ctx.font).toBe('12px sans-serif');
   });
 
+  it('gives no substitute to a face that draws some of the codes, for the host has it', () => {
+    const m = makeRecordingCtx((font, text) => font.includes('"Private Symbols"') && text === '\uf030');
+    const report = vi.fn();
+    playEmf(symbolTextFile('Private Symbols', 2, '\uf030\uf020', 0, [], 0x12), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf030\uf020');
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (unsupported symbol encoding)']);
+  });
+
   it.each([
     [0, 'sans-serif'], // FF_DONTCARE
     [0x12, 'serif'], // FF_ROMAN | VARIABLE_PITCH

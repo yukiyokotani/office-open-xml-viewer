@@ -323,7 +323,8 @@ export function decodeWmfTextBytes(
     const fontCoded = Array.from(bytes, (byte) => String.fromCharCode(0xf000 + byte));
     const authored = (): TextUnit[] => fontCoded.map((text, index) => ({ text, start: index, count: 1, face: 'authored' }));
     if (bytes.every((byte) => faceDrawsCode(byte))) return { units: authored() };
-    const repertoire = metafileSymbolRepertoireFace(face, pitchAndFamily);
+    // A face that draws some of the codes is on this host: no substitute.
+    const repertoire = bytes.some((byte) => faceDrawsCode(byte)) ? face : metafileSymbolRepertoireFace(face, pitchAndFamily);
     const mapped = Array.from(bytes, (byte) => metafileSymbolCodeToUnicode(byte, repertoire));
     if (mapped.some((text) => text === undefined)) return { units: authored(), incomplete: 'unsupported symbol encoding' };
     return { units: mapped.map((text, index) => ({ text: text!, start: index, count: 1, face: 'symbol' })) };

@@ -991,9 +991,9 @@ as medians in headless Chromium on Linux.
   too (#3063).
 
 - **EMF and WMF text in a symbol font that is missing:** its characters are
-  drawn as Office draws them on a computer without the font, from Symbol for a
-  roman font and from Wingdings for most others. They used to be boxes in EMF
-  pictures, and always came from Symbol in WMF pictures.
+  taken from the font that Windows puts in its place, Symbol for a roman font
+  and Wingdings for most others. They used to be boxes in EMF pictures, and
+  always came from Symbol in WMF pictures (#3177).
 
 ### Fixed: equations
 
