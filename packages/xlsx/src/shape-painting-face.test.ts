@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/internal/font-sources';
 import { canvasPaintingFaceBox, canvasShapeFontBoxProbe, shapeRunLineRatios } from './shape-office-line.js';
-import { drawShapeText } from './renderer.js';
-import type { ShapeText, ShapeTextRun } from './types.js';
+import { drawShapeText, renderViewport } from './renderer.js';
+import type { ShapeText, ShapeTextRun, Styles, Worksheet } from './types.js';
 
 // The shape line box is read from the faces that paint the run in its paint
 // stack, proven with the route sentinels; the Far East class is the authored
@@ -194,5 +194,43 @@ describe('shape line boxes per broken line', () => {
       expect(ctx.textBaseline).toBe(baseline);
       expect(ctx.font).toBe('9px serif');
     }
+  });
+});
+
+describe('painting faces of the shapes of a sheet', () => {
+  /** Measurements with a sentinel in the stack while `count` shapes of the same text paint. */
+  const probes = (count: number): { probes: number; texts: string[] } => {
+    const ctx = realm(true);
+    let asked = 0;
+    const counting = new Proxy(ctx, {
+      get: (target, key) => key === 'measureText'
+        ? (text: string) => {
+          if (SENTINEL_NAMES.some((name) => target.font.includes(name))) asked++;
+          return target.measureText(text);
+        }
+        : target[key as keyof typeof target],
+      set: (target, key, value) => { (target as unknown as Record<string | symbol, unknown>)[key] = value; return true; },
+    });
+    const px = 9525;
+    const styles = { fonts: [{ size: 11, name: 'Latin Face', bold: false, italic: false }], fills: [], borders: [],
+      cellXfs: [{ fontId: 0, fillId: 0, borderId: 0, numFmtId: 0 }], numFmts: [], dxfs: [] } as unknown as Styles;
+    const shape = { x: 0, y: 0, w: 1, h: 1, rot: 0, flipH: false, flipV: false, fillColor: null, strokeColor: null, strokeWidth: 0,
+      geom: { type: 'custom', paths: [] }, text: body([run('Shape', 'Latin Face')]) };
+    const sheet = { name: 'S', rows: [], colWidths: {}, rowHeights: {}, showGridlines: false, defaultColWidth: 8.43, defaultRowHeight: 15,
+      mergeCells: [], freezeRows: 0, freezeCols: 0, conditionalFormats: [], images: [], charts: [], defaultFontFamily: 'Latin Face', defaultFontSize: 11,
+      shapeGroups: Array.from({ length: count }, (_, i) => ({ fromCol: 1, fromColOff: 0, fromRow: 1 + i, fromRowOff: 0, toCol: 1, toColOff: 200 * px,
+        toRow: 1 + i, toRowOff: 40 * px, nativeExtCx: 200 * px, nativeExtCy: 40 * px, editAs: 'oneCell', shapes: [shape] })) } as unknown as Worksheet;
+    (ctx as unknown as { canvas: unknown }).canvas = { width: 800, height: 600 };
+    renderViewport(counting, sheet, styles, { row: 1, col: 1, rows: 30, cols: 10 });
+    return { probes: asked, texts: (ctx as unknown as { draws: { text: string }[] }).draws.map((draw) => draw.text).filter((text) => text === 'Shape') };
+  };
+
+  it('asks once for all the shapes of a paint which faces draw their characters', () => {
+    const one = probes(1);
+    const ten = probes(10);
+    expect(one.texts).toHaveLength(1);
+    expect(ten.texts).toHaveLength(10);
+    expect(one.probes).toBeGreaterThan(0);
+    expect(ten.probes).toBe(one.probes);
   });
 });
