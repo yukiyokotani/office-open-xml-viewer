@@ -270,7 +270,10 @@ describe('isComplexScriptCodePoint — §17.3.2.26 cs-axis blocks', () => {
 
 describe('cjkPaintFaceNames', () => {
   it('names the chain heads the paint stack selects for CJK text', () => {
-    expect(cjkPaintFaceNames('sc', 'かな')).toEqual(['Noto Sans SC', 'Noto Serif SC']);
+    expect(cjkPaintFaceNames('sc', '漢')).toEqual(['Noto Sans SC', 'Noto Serif SC']);
+    // The faces of a script's own language follow the heads.
+    expect(cjkPaintFaceNames('sc', 'かな')).toEqual(['Noto Sans SC', 'Noto Serif SC', 'Noto Sans JP', 'Noto Serif JP']);
+    expect(cjkPaintFaceNames('jp', '한')).toEqual(['Noto Sans JP', 'Noto Serif JP', 'Noto Sans KR', 'Noto Serif KR']);
     expect(cjkPaintFaceNames('hk', '漢')).toEqual(['Noto Sans HK']);
     expect(cjkPaintFaceNames('kr', 'abc')).toEqual([]);
     expect(cjkPaintFaceNames(null, '漢')).toEqual([]);

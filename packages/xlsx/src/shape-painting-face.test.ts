@@ -2,16 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/internal/font-sources';
 import { canvasPaintingFaceBox, canvasShapeFontBoxProbe, shapeRunLineRatios } from './shape-office-line.js';
 import { drawShapeText, renderViewport } from './renderer.js';
+import { fontSourcesByContext } from './render/cell-fonts.js';
 import type { ShapeText, ShapeTextRun, Styles, Worksheet } from './types.js';
 
 // The shape line box is read from the faces that paint the run in its paint
-// stack, proven with the route sentinels; the Far East class is the authored
-// face's charset, whichever face paints.
+// stack, proven with the route sentinels; the authored face's charset gives the
+// Far East class of that face, and 1.3 em where another paints instead.
 
 type TextRun = Extract<ShapeTextRun, { type: 'text' }>;
 const SENTINEL_NAMES: readonly string[] = SENTINELS.map((s) => s.family);
 const BOXES: Record<string, [number, number]> = {
-  'Latin Face': [0.8, 0.2], 'Wide Face': [1.0, 0.3], '__served': [0.9, 0.3], 'sans-serif': [0.7, 0.3],
+  'Noto Sans JP': [1.16, 0.288], 'Latin Face': [0.8, 0.2], 'Wide Face': [1.0, 0.3], '__served': [0.9, 0.3], 'sans-serif': [0.7, 0.3],
 };
 const GENERIC = new Set(['serif', 'sans-serif', 'monospace']);
 const COVERS: Record<string, (ch: string) => boolean> = {
@@ -113,16 +114,49 @@ describe('shape line box of the painting faces', () => {
     expect(ratios).toEqual({ ascentRatio: 1, descentRatio: 0.3 });
   });
 
-  it('measures the served substitute of an absent face and applies the authored Far East class', () => {
+  it('gives an absent Far East face 1.3 em, centred on the box of the face that paints', () => {
     const ctx = realm();
     const font = '12px "Absent Face", "__served", sans-serif';
     const box = canvasPaintingFaceBox(ctx, font, 'Ab');
     expect(box).toEqual({ ascent: 0.9, descent: 0.3 });
     const farEast = shapeRunLineRatios(run('Ab', 'Absent Face', -128), undefined, noProbe, box);
-    expect(farEast!.ascentRatio).toBeCloseTo(0.9 + 0.18, 6);
-    expect(farEast!.descentRatio).toBeCloseTo(0.3 + 0.18, 6);
+    expect(farEast!.ascentRatio).toBeCloseTo(0.9 + 0.05, 6);
+    expect(farEast!.descentRatio).toBeCloseTo(0.3 + 0.05, 6);
     expect(shapeRunLineRatios(run('Ab', 'Absent Face', 0), undefined, noProbe, box))
       .toEqual({ ascentRatio: 0.9, descentRatio: 0.3 });
+  });
+
+  it('gives the class to the authored face alone when a fallback paints a part', () => {
+    const ctx = realm();
+    const font = '12px "Latin Face", "Wide Face", sans-serif';
+    const box = canvasPaintingFaceBox(ctx, font, 'A一', undefined, ['Latin Face']);
+    expect(box).toEqual({ ascent: 1, descent: 0.3, authored: { ascent: 0.8, descent: 0.2 } });
+    // 1.3 x (0.8 + 0.2), and the ascent of the fallback above it.
+    const ratios = shapeRunLineRatios(run('A一', 'Latin Face', -128), undefined, noProbe, box)!;
+    expect(ratios.ascentRatio).toBeCloseTo(1, 6);
+    expect(ratios.descentRatio).toBeCloseTo(0.35, 6);
+  });
+
+  it('paints an absent Far East face with 1.3 em lines whatever the box of the fallback', () => {
+    // Noto Sans JP (1.448 em) paints both the ideographs and the digits.
+    const [first, second] = baselines(body([run('一二', 'Absent Face', -128), { type: 'break' } as never, run('12', 'Absent Face', -128)]));
+    expect(first).toBeCloseTo((1.16 - 0.074) * PX, 6);
+    expect(second! - first!).toBeCloseTo(1.3 * PX, 6);
+  });
+
+  it('gives 1.3 x its own box to a Far East face that paints, also under its served name', () => {
+    const pitch = (fontFace: string, served?: string) => {
+      const ctx = realm();
+      if (served) {
+        fontSourcesByContext.set(ctx, { families: new Map([[fontFace.toLowerCase(), served]]),
+          substitutions: new Map(), regularAliases: new Map() } as never);
+      }
+      drawShapeText(ctx, body([run('一', fontFace, -128), { type: 'break' } as never, run('二', fontFace, -128)]), 400, 900, 1);
+      const [first, second] = (ctx as unknown as { draws: { y: number }[] }).draws;
+      return (second!.y - first!.y) / PX;
+    };
+    expect(pitch('Wide Face')).toBeCloseTo(1.3 * 1.3, 6);
+    expect(pitch('Absent Face', '__served')).toBeCloseTo(1.3 * 1.2, 6);
   });
 
   it('keeps the ordinary line box when a generic face paints', () => {
@@ -161,9 +195,11 @@ describe('shape line boxes per broken line', () => {
     expect(lines[1]).toBeCloseTo((0.8 + 0.2) * PX + 0.6 * PX, 6);
   });
 
-  it('shapes adjacent same-font runs differing only in charset as one segment', () => {
+  it('shapes adjacent same-font runs whose charsets name no fallback region as one segment', () => {
+    expect(painted(body([run('Ab', 'Latin Face', 0), run('Cd', 'Latin Face')])).map((draw) => draw.text)).toEqual(['AbCd']);
+    // An East Asian charset leads the run's own fallbacks with its region.
     const draws = painted(body([run('Ab', 'Latin Face', 0), run('Cd', 'Latin Face', -128)]));
-    expect(draws.map((draw) => draw.text)).toEqual(['AbCd']);
+    expect(draws.map((draw) => draw.text)).toEqual(['Ab', 'Cd']);
     const farEastClass = baselines(body([run('AbCd', 'Latin Face', -128)]));
     expect(draws[0]!.y).toBeCloseTo(farEastClass[0]!, 6);
   });

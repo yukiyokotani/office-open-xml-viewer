@@ -152,8 +152,9 @@ export interface DocxDocumentSession
    * outline level (its own or from its style, as Heading 1–9 have), tables
    * included and headings without text left out, in document order. `level` is
    * 1–9 and `pageIndex` is the page of this session the heading begins on, as
-   * {@link renderPage} takes it. Tracked changes are read as the pages show
-   * them. Rejects after `close()` and once the session's signal aborted.
+   * {@link renderPage} takes it. Tracked changes split and join
+   * paragraphs as the pages show them; deleted text is left out also while
+   * `showTrackedChanges` paints it. Rejects after `close()` and once the session's signal aborted.
    */
   getOutline(): Promise<readonly DocxOutlineEntry[]>;
 }

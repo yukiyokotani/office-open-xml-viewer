@@ -281,8 +281,8 @@ it('preloads the CJK face a slot charset leads the paint stack with, for Kana to
   }] }] } }] } as unknown as Slide;
   const fonts = new PptxFontPreloadAccumulator('Calibri', 'Calibri', undefined, undefined, 'jp');
   fonts.addSlide(slide);
-  // The run's route alone: no generic Kana demand for JP ahead of it.
-  expect(fonts.names()).toEqual(['Calibri', 'Example EA', 'Noto Sans SC', 'Noto Serif SC']);
+  // JP follows, for a source that does not serve SC.
+  expect(fonts.names()).toEqual(['Calibri', 'Example EA', 'Noto Sans SC', 'Noto Serif SC', 'Noto Sans JP', 'Noto Serif JP']);
 });
 
 it('keeps the union of stable per-slide preferences during progressive preflight', () => {
