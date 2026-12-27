@@ -130,7 +130,7 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         modules: ['DOCX', 'XLSX', 'PPTX'],
         paragraphs: [
           'In vertical Word sections, East Asian list labels stand upright, and other labels are turned and centred like the text of their line. Inline pictures are centred on their line, also in table cells and text boxes with upright vertical text. Footnotes and endnotes are placed around upright tables.',
-          'Vertical text is measured fewer times during layout, in browsers and in Node. A generated document of about 100 vertical Japanese pages is laid out in less than half the time of v0.91.2.',
+          'Vertical text is measured fewer times during layout, in browsers and in Node.',
           'Excel shapes render vertical text, and PowerPoint renders the `mongolianVert` direction.',
         ],
       },
@@ -152,13 +152,13 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         ],
       },
       {
-        title: 'Reopening documents, painting sheets and drawing equations',
+        title: 'Speed, memory and download size',
         modules: ['DOCX', 'XLSX', 'PPTX'],
         paragraphs: [
-          'When a Word document is loaded again after an edit, unchanged paragraphs reuse their measurements for up to 30 seconds after the previous document is destroyed, and the load can reuse its worker. When the same file is opened again directly after its document was destroyed, the first page appears on average in about half the time of v0.91.2 for Word documents, a third for presentations and a quarter for workbooks.',
-          'The first opening of a file shows its first page about 10% earlier on average when no font source is used. Painting sheets with many cells and switching to sheets whose charts read other sheets take less time. Some sheets with charts take about 10% longer to repaint after a zoom.',
-          'Peak memory in Node is about 40% lower on average. Word documents in the browser take about 10% more memory on average.',
-          'Equations are drawn with less work. In a browser without a GPU, converting and drawing 400 different equations takes about 0.8 instead of 3.0 seconds; with a GPU the gain is small.',
+          'On generated files, v0.92.0 opens a Word document with 50 pages of text in 4.82 instead of 5.59 seconds, one with 200 equations in 1.44 instead of 2.14 seconds, and one with 400 footnotes in two columns in 13.6 instead of 20.0 seconds. A workbook with 45,000 rows of five numbers opens in 239 instead of 290 ms, one with 30 charts in 240 instead of 379 ms, and a presentation with 100 slides in 261 instead of 321 ms.',
+          'Opened again directly after it was destroyed, the same Word document takes 3.93 instead of 5.21 seconds and the same presentation 136 instead of 283 ms. After an edit, unchanged paragraphs of a Word document reuse their measurements for up to 30 seconds after the previous document is destroyed. For this, an open Word document keeps about 2 to 14 MB more memory.',
+          'Some files are slower. A Word document with a REF or PAGEREF field in every paragraph opens in 2.02 instead of 1.59 seconds, because the page numbers are now computed. A DOC file whose notes restart on each page opens in 12.7 instead of 5.2 seconds; the numbers of its notes used to be wrong. The first drawing of four pages with 200 equations takes 120 instead of 71 ms. Glows and soft edges are drawn as in PowerPoint and take longer: about 15 instead of 7 ms for a slide with twelve glows, and 100 instead of 61 ms to draw a slide with 120 soft edges again.',
+          'The compressed JavaScript of the Word entry and of the Node entry is about 15% larger than in v0.91.2; for Word with its parser, the download grows by about 7%.',
         ],
       },
       {

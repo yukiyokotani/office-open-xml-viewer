@@ -7,14 +7,15 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including the merge of #3170 (ec43836c1). To
-extend the section, add the PRs of `git log --first-parent ec43836c1..main`. The
-times and memory under Performance were measured at d928c2f3e (#3004) against
-v0.91.2, the time of 400 equations at 8eae2727a, before #3067 and #3072.
-The sizes under "Download size" are those of ec43836c1.
+<!-- DRAFT. Covers main up to and including the merge of #3171 (4e51f10e4). To
+extend the section, add the PRs of `git log --first-parent 4e51f10e4..main`. The
+figures under Performance compare the npm packages of 0.91.2 with a production
+build of 6d0b365ef. The sizes under "Download size" are those of ec43836c1.
 No entry, because no release had the defect: #3127, #3166, #3139 except for its
-part on footnotes, the scrolling of number cells in #3167, and the separators
-beside page references in #3169. #3156 has only specimens.
+part on footnotes, the scrolling of number cells in #3167, the separators beside
+page references in #3169, and, once it is merged, #3172 (scrolling sheets with
+many text shapes). #3156 has only specimens, #3171 only a demo file and README
+pictures.
 Only two steps remain, for the release PR: set the date in the heading and
 remove this comment. -->
 
@@ -315,17 +316,32 @@ change; read the next section before upgrading.
 
 ### Performance
 
+The times and memory below compare 0.91.2 with this release on generated files,
+as medians in headless Chromium on Linux.
+
+- **Opening:** a Word document with 50 pages of text opens in 4.82 instead of
+  5.59 seconds, and drawing all its pages takes 764 instead of 899 ms. A
+  workbook with 45,000 rows of five numbers opens in 239 instead of 290 ms, and
+  a presentation with 100 slides in 261 instead of 321 ms.
 - **Reloading:** a load can reuse the worker of a destroyed document, which
-  saves starting a worker and compiling WebAssembly (#2529, #2556). When the
-  same file is opened again directly after its document was destroyed, the
-  first page appears on average in about half the time of 0.91.2 for Word
-  documents, a third for presentations and a quarter for workbooks. DOC, XLS,
-  PPT and OpenDocument files gain less or nothing. When a Word document is
-  loaded again after an edit, most unchanged text paragraphs reuse their
-  measurements for up to 30 seconds after the previous document is destroyed
-  (#2725, #2755, #2888, #2969, #2989). A Word reload in main mode with
-  `progressiveLayout` no longer waits for the previous document to finish its
-  layout (#2544, #2597).
+  saves starting a worker and compiling WebAssembly (#2529, #2556). Opened again
+  directly after it was destroyed, the same Word document takes 3.93 instead of
+  5.21 seconds and the same presentation 136 instead of 283 ms. DOC, XLS, PPT
+  and OpenDocument files gain less or nothing. When a Word document is loaded
+  again after an edit, most unchanged text paragraphs reuse their measurements
+  for up to 30 seconds after the previous document is destroyed (#2725, #2755,
+  #2888, #2969, #2989). A Word reload in main mode with `progressiveLayout` no
+  longer waits for the previous document to finish its layout (#2544, #2597).
+- **Slower than in 0.91.2:**
+  - A Word document with a REF or PAGEREF field in every paragraph opens in 2.02
+    instead of 1.59 seconds, because the page numbers are now computed (#3082).
+  - A DOC file whose notes restart on each page opens in 12.7 instead of 5.2
+    seconds. The numbers of its notes used to be wrong (#3068).
+  - The first drawing of four pages with 200 equations takes 120 instead of 71
+    ms; the document itself opens faster (see Equations).
+  - Glows and soft edges take longer, because they are drawn as PowerPoint draws
+    them (#3065): about 15 instead of 7 ms for a slide with twelve glows, and
+    100 instead of 61 ms to draw a slide with 120 soft edges again.
 - **Word layout:** tables without fields, notes or anchors are laid out once
   when the pages of a document need several passes, table layouts are copied
   less often, and European and Cyrillic text is segmented faster (#2703,
@@ -334,51 +350,43 @@ change; read the next section before upgrading.
   grows with the square of their length (#2665, #2681, #2738).
 - **Equations:** the picture of an equation is drawn with less work, and equal
   equations of a slide or sheet share one picture. A Word document converts and
-  draws equal equations once, so a document that repeats its equations opens
-  faster (#3017). In a browser without a GPU, converting and drawing 400
-  different equations takes about 0.8 instead of 3.0 seconds; with a GPU the
-  gain is small (#3053).
+  draws equal equations once (#3017, #3053). A document with 200 equations opens
+  in 1.44 instead of 2.14 seconds.
 - **Word documents with many footnotes:** a note is laid out once for each
   width, no longer for every page, and the search for the space of the notes
-  does not repeat layouts. Documents with several columns gain most. (#3058).
+  does not repeat layouts. Documents with several columns gain most: one with 400
+  footnotes in two columns opens in 13.6 instead of 20.0 seconds (#3058).
 - **Paragraphs kept with the next one:** a paragraph that is tried on a page and
   then placed at the same position is measured once. Rounding could make it
   count as two positions (#3060).
 - **Vertical text in Word:** the characters of vertical text are measured once
   per font and format instead of for every line and table that is tried, in
-  browsers and in Node (#2973, #2979). A generated document of about 100
-  vertical Japanese pages shows its first page after 1.5 instead of 3.1 seconds
-  and is laid out completely after 2.7 instead of 6.0 seconds.
-- **Excel charts:** switching to a sheet whose charts read other sheets is
-  faster: in a test workbook with 120 charts it takes about 0.5 instead of
-  2.2 seconds (#2138, #2509, #2729).
+  browsers and in Node (#2973, #2979).
+- **Excel charts:** a workbook with 30 charts opens in 240 instead of 379 ms, and
+  switching to a sheet whose charts read other sheets is faster (#2138, #2509,
+  #2729).
 - **Excel cells:** painting a sheet builds each cell font once, measures fewer
   numbers and skips the right-to-left pass for texts that do not need it
-  (#2987). In a generated sheet with 120,000 cells, painting takes about 15%
-  less time, and opening takes as long as before. Over nine workbooks, opening
-  uses about a third less processor time on average. Some sheets with charts
-  take about 10% longer to repaint after a zoom. Rows without a stated height
-  in a sheet with its own default height are now measured, once: about 60 ms
-  for 100,000 rows (#3028).
+  (#2987). Some sheets with charts take a little longer to repaint after a zoom.
+  Rows without a stated height in a sheet with its own default height are now
+  measured, once (#3028).
+- **PPT pictures:** pictures with outlines are drawn in 85 instead of 171 ms in
+  a test file.
 - **Excel search and narrow Word columns:** searching a workbook with many
   number formats, showing many matches, and laying out Word tables with many
   narrow columns take less time (#3094).
 - **Measuring with the drawn fonts:** without the built-in font metrics (see
   Changed), documents need more text measurements. To limit them, the text of
   slides, charts and Word documents is measured in whole runs instead of single
-  characters, and the results are kept. Without font sources, the first opening
-  of a file shows its first page about 10% earlier than in 0.91.2 and uses
-  about 23% less processor time, on average over 63 files of all formats. The
-  alternate font names of a Word document are requested together with its other
-  fonts. With a font source, a document whose missing font names an alternate
-  can load one more web font than before, so its first page can appear a little
-  later (#2546, #2569, #2736, #2986, #2989, #2991).
-- **Memory:** in Node, peak memory is about 40% lower on average over nine
-  files. In the browser, Word documents in the scroll viewer take about 10%
-  more memory on average, and their kept measurements stay in memory for a
-  while after `destroy()` (see Reloading).
-- **Parsing:** Word, PowerPoint and ODP files are parsed about 2.5% faster on
-  average (#3121).
+  characters, and the results are kept. The alternate font names of a Word
+  document are requested together with its other fonts. With a font source, a
+  document whose missing font names an alternate can load one more web font
+  than before, so its first page can appear a little later (#2546, #2569,
+  #2736, #2986, #2989, #2991).
+- **Memory:** an open Word document keeps about 2 to 14 MB more, so that it opens
+  again faster, and its kept measurements stay in memory for a while after
+  `destroy()` (see Reloading). In Node, peak memory is lower.
+- **Parsing:** Word, PowerPoint and ODP files are parsed a little faster (#3121).
 - **Download size:** with gzip, the PowerPoint entry goes from 333 to 321 KiB,
   because the built-in font metrics are gone (#2512). New features outweigh that
   in the Excel entry, which grows from 338 to 344 KiB, the Word entry, from 652
