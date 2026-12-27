@@ -130,8 +130,8 @@ assert.deepEqual(
 const metafileExports = moduleExports(path.join(typesDir, 'metafile.d.ts'));
 assert.deepEqual(
   [...metafileExports.keys()].sort(),
-  ['MetafileRenderOptions', 'MetafileRenderer', 'metafile'],
-  'The ./metafile declaration entry must expose only the stand-alone renderer and its types.',
+  ['MetafileRenderOptions', 'MetafileRenderer', 'OoxmlDecodedImageLimitError', 'isOoxmlDecodedImageLimitError', 'metafile'],
+  'The ./metafile declaration entry must expose only the stand-alone renderer, its types and its error.',
 );
 
 for (const [entry, constant, factory, options] of [

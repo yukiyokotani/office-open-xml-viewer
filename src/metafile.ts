@@ -19,6 +19,11 @@ export const metafile: MetafileRenderer = {
   },
 };
 
+// The error of render() for a picture beyond the processing limits.
+export {
+  OoxmlDecodedImageLimitError,
+  isOoxmlDecodedImageLimitError,
+} from '../packages/core/src/image/pixel-budget.js';
 export type {
   MetafileRenderer,
   MetafileRenderOptions,
