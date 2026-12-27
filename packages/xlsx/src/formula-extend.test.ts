@@ -209,10 +209,10 @@ const replacedHeuristics = [
   ['TRUE>=1', true],
   // Ordering of punctuation against letters is not code-unit order.
   ['A3<=A4', unsupported],
-  // A cell holding empty text against an empty criterion is unsettled.
-  ['COUNTIF(A1:A7,"")', unsupported],
-  ['COUNTIF(A1:A7,"=")', unsupported],
-  ['COUNTIF(A1:A7,"<>")', unsupported],
+  // Only "" matches a cell that holds empty text.
+  ['COUNTIF(A1:A7,"")', 2],
+  ['COUNTIF(A1:A7,"=")', 1],
+  ['COUNTIF(A1:A7,"<>")', 6],
 ] as const;
 
 it.each(replacedHeuristics)('replaces the heuristic result of %s', (formula, expected) => {

@@ -634,8 +634,8 @@ describe('the index of a column', () => {
 
   it.each([
     ['COUNTIF($A$1:$A$102,"b")', 'unsupported'], ['COUNTIF($A$2:$A$9,"b")', 2], ['COUNTIF($A$2:A9,"b")', 2],
-    ['COUNTIF($A$2:$A$102,7)', 'unsupported'], ['COUNTIF($A$5:$A$102,7)', 2], ['COUNTIFS($A$5:$A$102,1)', 'unsupported'],
-    ['COUNTIF($A$5:$A$102,1)', 1], ['COUNTIFS($A$2:$A$102,7,$A$2:$A$102,">6")', 'unsupported'],
+    ['COUNTIF($A$2:$A$102,7)', 3], ['COUNTIF($A$5:$A$102,7)', 2], ['COUNTIFS($A$5:$A$102,1)', 'unsupported'],
+    ['COUNTIF($A$5:$A$102,1)', 1], ['COUNTIFS($A$2:$A$102,7,$A$2:$A$102,">6")', 2],
     ['MATCH("b",$A$1:$A$102,0)', 2], ['MATCH("strasse",$A$1:$A$102,0)', 10], ['MATCH("b",A3:A102,0)', 1],
     ['MATCH("straSSe",$A$2:$A$102,0)', 9], ['MATCH(7,$A$1:$A$102,0)', 5], ['MATCH(101,A20:A102,0)', '#N/A'],
     ['SUMPRODUCT(--($A$2:$A$102="B"))', 3], ['SUMPRODUCT(--($A$2:$A$102<>7))', 99], ['SUMPRODUCT(--(A5:A102=7))', 2],
@@ -696,7 +696,7 @@ describe('the index of a column', () => {
     expect(run('COUNTIF(A5:A8,B1)')).toBe('unsupported');
     expect(run('COUNTIF(A5:A8,"")')).toBe(1);
     expect(run('COUNTIF(A3:A8,TRUE)')).toBe(1);
-    // Excel's answer for a text that reads as the number is not established.
-    expect(run('COUNTIF(A1:A8,1)')).toBe('unsupported');
+    expect(run('COUNTIF(A1:A8,2)')).toBe(1);
+    expect(run('COUNTIF(A1:A8,1)')).toBe(2);
   });
 });

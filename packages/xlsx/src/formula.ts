@@ -5,7 +5,7 @@ import { DATE_FUNCTIONS } from './formula-dates.js';
 import { areaEquality, candidates, columnIndex, countBlanks, countCandidates, indexPart, type Key, LOOKUP_FUNCTIONS } from './formula-lookup.js';
 import { STATISTICAL_FUNCTIONS } from './formula-statistics.js';
 import {
-  applyCmp, asciiFold, broadcast, cellTextIsNumberLike, type Column, compilePattern, EvalArray, errorOf, evalArray, type EvalCtx,
+  applyCmp, asciiFold, broadcast, cellTextIsNumberLike, type Column, compilePattern, criterionNumber, EvalArray, errorOf, evalArray, type EvalCtx,
   type EvalScalar, type EvalValue, extendedNumber, filled, findPattern, flatten, foldText, formulaError, FormulaErrorValue,
   type FormulaEvaluation, FormulaFailure, type FormulaFunction, isLogicalSpelling, isMulti, isNumberLikeText,
   keptRows, MAX_AREA_CELLS, numberOf, numbersOf, operand, orderKey, parseNumericText, singleCellValue, textEquals, textOperandMatch, toBool, toNum,
@@ -719,7 +719,7 @@ function selection(
     if (share < 1 && name !== 'COUNTIF') {
       partOf(swept!.rect, sheet).eachColumn((column) => {
         const { largest, numberLike, unfoldable } = columnIndex(column);
-        most = Math.max(most, unfoldable.length + (lookup ? 1 : 2 * largest + numberLike.length));
+        most = Math.max(most, unfoldable.length + (lookup ? 1 : 3 * largest + numberLike.length));
       });
     }
     const scans = share && Math.min(times * share, different(i));
@@ -1647,6 +1647,9 @@ function roundHalfAwayFromZero(x: number, digits: number): number {
 // pairing of criterion and cell value, the criterion is unsupported (the rule
 // does not apply), never a guess; the remaining pairings keep the previous
 // evaluator's results. Each pairing is commented below.
+// Two pairings follow Excel's generally known results, not a control of this
+// library: an equality also matches a text that spells the number, and `""`,
+// `"="` and `"<>"` treat empty text as `emptyOperandCriterion` says.
 
 /** A whole-cell predicate; throws `unsupported` where Excel's result is not
  *  established. */
@@ -1672,12 +1675,19 @@ function compareNumbers(op: string, a: number, b: number): boolean {
 
 /** A number criterion with comparison `op`. */
 function numberCriterion(op: string, n: number): Criterion {
+  const ordered = op !== '=' && op !== '<>';
   return Object.assign((v: EvalScalar) => {
     if (typeof v === 'number') return compareNumbers(op, v, n);
-    // Numeric text: whether Excel reads it as the number is not documented.
-    if (typeof v === 'string' && cellTextIsNumberLike(v)) throw new FormulaFailure('unsupported');
+    // `=` and `<>` take a text that spells a number as that number, while an
+    // order ignores every text. A spelling that may be a number in some locale
+    // (a date, a percentage, a grouped number) is left undecided.
+    if (typeof v === 'string' && !ordered && cellTextIsNumberLike(v)) {
+      const spelled = criterionNumber(v);
+      if (spelled === null) throw new FormulaFailure('unsupported');
+      return compareNumbers(op, spelled, n);
+    }
     // A logical against an ordered number criterion is not documented.
-    if (typeof v === 'boolean' && op !== '=' && op !== '<>') throw new FormulaFailure('unsupported');
+    if (typeof v === 'boolean' && ordered) throw new FormulaFailure('unsupported');
     // Text, blank, logical and error cells are not that number: only `<>`
     // matches them (the previous evaluator's result; OpenFormula §4.11.8).
     return op === '<>';
@@ -1713,15 +1723,12 @@ function textEqualityCriterion(op: string, operand: string): Criterion {
   }, equal && typeof pattern === 'string' ? { key: pattern } : {});
 }
 
-/** An empty operand ("", "=" or "<>"): `=` matches a blank cell, `<>` any
- * other value (previous result). A cell holding empty text is not
- * established for either. */
-function emptyOperandCriterion(op: string): Criterion {
-  const equal = op !== '<>';
-  return Object.assign((v: EvalScalar) => {
-    if (v === '') throw new FormulaFailure('unsupported');
-    return (v === null) === equal;
-  }, equal ? { key: '' } : {});
+/** A criterion without an operand. `""` matches a blank cell and one that holds
+ * empty text, such as the result of a formula; `"="` matches only the blank
+ * cell, and `"<>"` every other one, empty text included. */
+function emptyOperandCriterion(op: string | undefined): Criterion {
+  if (op === '<>') return (v) => v !== null;
+  return Object.assign((v: EvalScalar) => v === null || (v === '' && !op), { key: '' });
 }
 
 /** A text criterion with an ordered operator: case-insensitive order of text
@@ -1769,9 +1776,9 @@ function compileCriterion(criteria: EvalValue, emptyAsZero: boolean): Criterion 
   const operand = m[2]!;
   if (operand === '') {
     if (op !== '=' && op !== '<>') throw new FormulaFailure('unsupported');
-    return emptyOperandCriterion(op);
+    return emptyOperandCriterion(m[1]);
   }
-  const n = parseNumericText(operand);
+  const n = criterionNumber(operand);
   if (n !== null) return numberCriterion(op, n);
   if (isNumberLikeText(operand)) throw new FormulaFailure('unsupported');
   return op === '=' || op === '<>' ? textEqualityCriterion(op, operand) : textOrderCriterion(op, operand);

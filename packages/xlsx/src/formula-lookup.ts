@@ -1,5 +1,5 @@
 import {
-  applyCmp, below, cellTextIsNumberLike, type Column, type ColumnIndex, compilePattern, EvalArray, evalArray, type EvalScalar,
+  applyCmp, below, cellTextIsNumberLike, type Column, type ColumnIndex, compilePattern, criterionNumber, EvalArray, evalArray, type EvalScalar,
   type EvalValue, foldText, formulaError, FormulaErrorValue, FormulaFailure, type FormulaFunction, isLogicalSpelling, MAX_AREA_CELLS, operand,
   type PlainScalar, singleCellValue, textOperandMatch, textOrder, toBool, toNum,
 } from './formula-values.js';
@@ -58,28 +58,33 @@ function settled(step: () => void): boolean {
 export type Key = number | string | boolean;
 /** Marks the key of an error value. Not a character of an XML text. */
 const ERROR = '\ufffe';
+/** Marks the key of a text that spells a number. */
+const SPELLED = '\uffff';
 
 /** The index of a column, for the equality tests a rule repeats for every row it
  *  formats. It serves every range that lies in the column. */
 export function columnIndex(column: Column): ColumnIndex {
   if (column.index) return column.index;
   const index: ColumnIndex = { equal: new Map(), largest: 0, numberLike: [], unfoldable: [], errors: [] };
+  const list = (key: Key, r: number) => {
+    const rows = index.equal.get(key);
+    // An array that begins empty reserves far more room than for one row.
+    if (!rows) index.equal.set(key, [r]);
+    index.largest = Math.max(index.largest, rows ? rows.push(r) : 1);
+  };
   column.values.forEach((v, i) => {
     const r = column.rows[i]!;
     let key: Key | undefined;
     if (typeof v === 'string') {
       if (!settled(() => { key = foldText(v); })) index.unfoldable.push(r);
       let numberLike = true;
-      if (!settled(() => { numberLike = cellTextIsNumberLike(v); }) || numberLike) index.numberLike.push(r);
+      const n = settled(() => { numberLike = cellTextIsNumberLike(v); }) && numberLike ? criterionNumber(v) : null;
+      if (n !== null) list(SPELLED + n, r); else if (numberLike) index.numberLike.push(r);
     } else if (v instanceof FormulaErrorValue) {
       index.errors.push(r);
       key = ERROR + v.code.toLowerCase();
     } else key = v!;
-    if (key === undefined) return;
-    const rows = index.equal.get(key);
-    // An array that begins empty reserves far more room than for one row.
-    if (!rows) index.equal.set(key, [r]);
-    index.largest = Math.max(index.largest, rows ? rows.push(r) : 1);
+    if (key !== undefined) list(key, r);
   });
   return column.index = index;
 }
@@ -110,7 +115,7 @@ const listsOf = (key: Key) => ({ equal, numberLike, unfoldable }: ColumnIndex): 
   equal.get(key),
   ...(typeof key === 'boolean' ? [equal.get('true'), equal.get('false')]
     // An *IFS function may read a logical as a number.
-    : typeof key === 'number' ? [numberLike, key === 0 || key === 1 ? equal.get(!!key) : undefined]
+    : typeof key === 'number' ? [equal.get(SPELLED + key), numberLike, key === 0 || key === 1 ? equal.get(!!key) : undefined]
     : [unfoldable, equal.get(ERROR + key), ...(isLogicalSpelling(key) ? [equal.get(true), equal.get(false)] : [])]),
 ];
 

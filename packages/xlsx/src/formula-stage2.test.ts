@@ -129,8 +129,35 @@ describe('criteria', () => {
   });
 
   it.each([
-    // Numeric text against a numeric criterion.
-    'COUNTIF(B1:B5,"=10")', 'COUNTIF(B5,">1")',
+    // An equality reads a text that spells a number; an order ignores it.
+    ['COUNTIF(B1:B5,"=10")', 3], ['COUNTIF(B1:B5,10)', 3], ['COUNTIF(B1:B5,"<>10")', 2], ['COUNTIF(B1:B5,">1")', 4],
+    ['SUMIF(B1:B5,10)', 20], ['SUMIF(B1:B5,"10",B1:B5)', 20], ['AVERAGEIF(B4:B5,10,B1)', 6.5],
+    ['COUNTIFS(B1:B5,10)', 3], ['SUMIFS(B1:B5,B1:B5,"10")', 20], ['_xlfn.MAXIFS(B1:B4,B2:B5,10)', 10],
+    // MATCH does not.
+    ['MATCH("10",B1:B5,0)', 5], ['MATCH(10,B5:B5,0)', '#N/A'],
+  ] as const)('reads numeric text in %s', (formula, expected) => {
+    expect(codeIn(cells)(formula)).toEqual(expected === '#N/A' ? { kind: 'error', code: expected } : value(expected));
+  });
+
+  it('counts the spellings of a number together, through the index and in a scan', () => {
+    const texts = ['7', '07', '7.0', ' 7', '70E-1', '8', 'x7', '1234567890123456', '1234567890123457', '1234567890123400', ''];
+    const count = evalIn([...texts.map((text, i) => t(i + 1, 1, text)), n(12, 1, 7), n(13, 1, 8)]);
+    for (const area of ['A1:A20', 'IF(TRUE,A1:A20)']) {
+      for (const [criterion, expected] of [
+        ['A1', 6], ['A12', 6], ['"=7"', 6], ['"<>7"', 14], ['A6', 2], ['"x7"', 1], ['">7"', 1],
+        // 15 digits are significant.
+        ['A8', 2], ['A10', 1], ['""', 8], ['"="', 7], ['"<>"', 13],
+      ] as const) expect([area, criterion, count(`COUNTIF(${area},${criterion})`)]).toEqual([area, criterion, value(expected)]);
+    }
+  });
+
+  it.each(['1/2/2024', '5%', '1,234', '$7', '555-1234'])('leaves %s undecided against a number', (text) => {
+    const count = evalIn([n(1, 1, 7), t(2, 1, text)]);
+    expect(count('COUNTIF(A1:A2,7)')).toEqual(unsupported);
+    expect(count('COUNTIF(A1:A2,">6")')).toEqual(value(1));
+  });
+
+  it.each([
     // A logical against an ordered number criterion, or another spelling.
     'COUNTIF(A7,">0")', 'COUNTIF(A7,"true")', 'COUNTIF(B7,"#n/a")', 'COUNTIF(A1:A7,"<m")',
     // Locale-dependent operands, a stray tilde, and long criteria.
@@ -352,7 +379,7 @@ describe('long texts', () => {
   });
 
   it('leaves a longer text of digits undecided', () => {
-    expect(evaluateFormula('COUNTIF(A1,1)', ctx([t(1, 1, '1'.repeat(63) + '2')]))).toEqual(unsupported);
+    expect(evaluateFormula('COUNTIF(A1,1)', ctx([t(1, 1, '1'.repeat(65))]))).toEqual(unsupported);
     expect(evaluateFormula('COUNTIF(A1,1)', ctx([t(1, 1, '1'.repeat(1000))]))).toEqual(unsupported);
   });
 

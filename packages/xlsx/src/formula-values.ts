@@ -31,12 +31,12 @@ export interface Column { rows: number[]; values: EvalScalar[]; index?: ColumnIn
 
 /** The sheet rows of a column, ascending, by what they hold. */
 export interface ColumnIndex {
-  /** By number, folded text, logical, or error code. */
+  /** By number, folded text, logical, error code, or the number a text spells. */
   equal: Map<number | string | boolean, number[]>;
   /** The length of the longest list in `equal`. */
   largest: number;
-  /** Text that may be read as a number, or has no established case fold. An
-   *  equality test over such a row decides element by element. */
+  /** Text that may be read as a number in some locale, or has no established
+   *  case fold. An equality test over such a row decides element by element. */
   numberLike: number[];
   unfoldable: number[];
   errors: number[];
@@ -345,6 +345,17 @@ export function parseNumericText(s: string): number | null {
   if (!/^ *[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)? *$/u.test(s)) return null;
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
+}
+
+/** The number a criterion or a cell text spells for COUNTIF and its relatives.
+ *  Excel keeps 15 significant digits and replaces the further ones with 0
+ *  (Microsoft "Excel specifications and limits"), so longer identifiers that
+ *  agree in the first 15 are equal there. */
+export function criterionNumber(s: string): number | null {
+  if (s.length <= 15) return parseNumericText(s);
+  let digits = 0;
+  return parseNumericText(s.replace(/[eE].*|\d/gsu, (c) => (
+    c <= '9' && (digits || c !== '0') && ++digits > 15 ? '0' : c)));
 }
 
 // Excel also accepts a trailing percent for these four functions. Formatted
