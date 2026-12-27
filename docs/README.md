@@ -19,7 +19,7 @@ to it.
 - [`opendocument.md`](opendocument.md) — the experimental
   `@silurus/ooxml-opendocument` companion.
 - [`migration-0.90.md`](migration-0.90.md) — font sources (`fonts`) replace
-  `useGoogleFonts`. The 0.90 deprecation warning prints this path.
+  `useGoogleFonts`. The `useGoogleFonts` deprecation warning prints this path.
 
 ## Core beliefs
 

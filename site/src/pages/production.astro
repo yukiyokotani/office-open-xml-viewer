@@ -154,8 +154,9 @@ if (bitmap) {
         <p>
           Omit a module when the product does not need that content. Its main-mode implementation
           stays outside the ordinary format import graph, while built-in capabilities such as
-          classic 2-D charts remain available. The separately loaded render-worker asset is
-          self-contained so it can render enabled first-party modules without another download.
+          classic 2-D charts remain available. The separately loaded render-worker asset
+          contains the first-party modules, so it renders them without another module download; only
+          equations also fetch the MathJax asset, when a document contains one.
         </p>
         <p>
           Try Yours and the VS Code extension enable every first-party optional rendering module. Applications
@@ -211,8 +212,10 @@ if (bitmap) {
           <code>@silurus/ooxml/metafile</code> is not a viewer option. As a small by-product, it
           renders a stand-alone EMF or WMF file to a bitmap. The result is <code>null</code> when
           the bytes are not an EMF or WMF, whatever the target size, or when the picture draws nothing. <code>render()</code> rejects
-          a target size that is not a positive finite number with a <code>RangeError</code>, and
-          rejects where there is no canvas; Node needs the canvas shims from
+          a target size that is not a positive finite number with a <code>RangeError</code>, and a
+          picture whose records exceed a processing limit with
+          an <code>OoxmlDecodedImageLimitError</code>, which <code>isOoxmlDecodedImageLimitError</code> from
+          the same entry recognises. It also rejects where there is no canvas; Node needs the canvas shims from
           <code>@silurus/ooxml/node</code> first. In Node the result is a canvas of the package
           behind the shims, and its <code>close()</code> frees nothing.
         </p>

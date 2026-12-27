@@ -64,7 +64,7 @@ const viewer = new PptxViewer(canvas, { odp });`;
 const formats = [
   ['ODP, OTP', '@silurus/ooxml-opendocument/odp', 'odp', 'createOdp()', 'PptxViewer, PptxScrollViewer, PptxPresentation.load, openPptxPresentation, materializePptxPresentation', 'odp-source-module.mjs, opendocument_odp_bg.wasm'],
   ['ODT, OTT', '@silurus/ooxml-opendocument/odt', 'odt', 'createOdt()', 'DocxViewer, DocxScrollViewer, DocxDocument.load, openDocxDocument, materializeDocxDocument', 'odt-source-module.mjs, opendocument_odt_bg.wasm'],
-  ['ODS, OTS', '@silurus/ooxml-opendocument/ods', 'ods', 'createOds()', 'XlsxViewer, XlsxWorkbook.load, openXlsxWorkbook, materializeXlsxWorkbook', 'ods-source-module.mjs, opendocument_ods_bg.wasm'],
+  ['ODS, OTS', '@silurus/ooxml-opendocument/ods', 'ods', 'createOds()', 'XlsxViewer, XlsxSheetViewer, XlsxWorkbook.load, openXlsxWorkbook, materializeXlsxWorkbook', 'ods-source-module.mjs, opendocument_ods_bg.wasm'],
 ];
 ---
 
@@ -183,7 +183,7 @@ const formats = [
           resource limit. The readers never execute scripts, macros or forms, and never fetch external
           resources: linked files outside the package are not drawn.</p>
         <p>This differs from the experimental <a href="/legacy-office#errors">legacy DOC/XLS/PPT readers</a>,
-          which still reject the whole document with <code>unsupported-content</code> for some
+          which still reject some DOC and XLS documents with <code>unsupported-content</code> for
           structures they cannot map (<a href="https://github.com/yukiyokotani/office-open-xml-viewer/issues/2263">issue #2263</a>).</p>
         <p>A source claims a package only by its <code>mimetype</code> file, so admission inspects the bytes,
           not the filename. Other inputs, including other OpenDocument families, continue on the OOXML
@@ -258,9 +258,9 @@ const formats = [
           <li>Packages over the ZIP and package limits, including your <code>resourceLimits</code>, reject
             with <code>OoxmlResourceLimitError</code> (<code>code === 'ooxml-resource-limit'</code>).</li>
           <li>A document over the reader's memory or work budget, or over a count bound such as 10,000 slides
-            or 8 million materialized cells, rejects with an error whose message names the limit. Many
-            per-element bounds (for example nesting depth, gradient stops or shape formula work) clamp or
-            drop only the content beyond them, without rejecting the document.</li>
+            or 8 million materialized cells, rejects with an error whose message names the limit. In
+            presentations, some per-element bounds (for example gradient stops or shape formula work)
+            simplify only that feature, without rejecting the document.</li>
           <li>A stale viewer/add-on combination fails before input loading with
             <code>companion-runtime-mismatch</code>.</li>
         </ul>

@@ -92,7 +92,7 @@ launched from the separate MCP configurations used by the Claude Code and Codex
 VS Code extensions.
 
 **Settings:**
-- `ooxmlViewer.mcpServer.enabled`: `auto` (default — prompt only when the workspace contains OOXML files), `always`, or `never`.
+- `ooxmlViewer.mcpServer.enabled`: `auto` (default — when the workspace contains OOXML files, use a matching binary that is already installed, or else ask before downloading one), `always`, or `never`.
 - `ooxmlViewer.mcpServer.restrictToWorkspaceFolders`: `true` (default) lets the MCP file tools read only files inside the local workspace folders; symlinks are resolved before the check, and other paths — including a preview opened from outside the workspace — are rejected with `path_outside_allowed_roots`. A window without a local folder is not restricted. Set it to `false` to let the agent read any local file.
 - `ooxmlViewer.mcpServer.binaryPath`: optional absolute path to a pre-installed binary.
 
@@ -108,6 +108,7 @@ Office files often reference fonts that aren't installed on your machine — `Ca
 Enabling **`ooxmlViewer.useGoogleFonts`** lets the preview load optional substitutes from the Google Fonts CDN. These may improve text widths when an Office font is unavailable; they do not guarantee matching Office line breaks or vertical layout:
 
 - **Calibri → [Carlito](https://fonts.google.com/specimen/Carlito)**, **Cambria → [Caladea](https://fonts.google.com/specimen/Caladea)** (advance-width alternatives for the base text faces; Calibri Light and Cambria Math are distinct).
+- **Franklin Gothic Book / Medium → Libre Franklin** (a visual substitute).
 - **Arabic, Hebrew, CJK, Cyrillic, Thai and Devanagari** text → the matching **Noto** families.
 - A handful of common web fonts (Open Sans, Roboto, Lato, Montserrat, …) when a document asks for them directly.
 
@@ -116,7 +117,7 @@ Enabling **`ooxmlViewer.useGoogleFonts`** lets the preview load optional substit
 **Settings:**
 - `ooxmlViewer.useGoogleFonts`: `false` (default — fully offline) or `true` (load optional webfont substitutes and script fallbacks from the CDN). Force-disabled in untrusted workspaces. Toggling it re-renders already-open previews immediately.
 
-The setting keeps its name. When it is on, the preview passes the library's `fonts: [googleFonts()]` load option (the library's own `useGoogleFonts` option is removed and ignored), so the requests and the two CSP origins are exactly those of `googleFonts()`: stylesheets under `connect-src`, font files under both `connect-src` (the library fetches the subsets it lays out with) and `font-src`.
+The setting keeps its name. When it is on, the preview passes the library's `fonts: [googleFonts()]` load option (the library's own `useGoogleFonts` option is removed and ignored).
 
 ## Privacy & Security
 
