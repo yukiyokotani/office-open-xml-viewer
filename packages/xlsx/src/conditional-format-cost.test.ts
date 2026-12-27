@@ -573,6 +573,45 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(pushed).toBeLessThan(50);
   });
 
+  it.each([['SUM', (r: number): Raw => r], ['COUNTIF', (r: number): Raw => `n${r % 300}`]] as const)(
+    'compiles a growing range of %s in every row without reading each one again', (name, value) => {
+      const rows = 2048;
+      let reads = 0;
+      const at = sheetContext({ cellIndex: new Map(), definedNames: new Map() });
+      const values = new Proxy(Array.from({ length: rows }, (_, i) => value(i + 1)), {
+        get(target, key) { if (typeof key === 'string' && key !== 'length' && !Number.isNaN(Number(key))) reads++; return Reflect.get(target, key); },
+      });
+      at.store.grid = { columns: new Map([[1, { rows: Array.from({ length: rows }, (_, i) => i + 1), values }]]), lastRow: rows, lastCol: 1 };
+      const formula = (r: number) => (name === 'SUM' ? `SUM($A$1:$A$${r})>10000` : `COUNTIF($A$1:$A$${r},$A$${r})>1`);
+      // The latest rule comes first in a file that Excel wrote.
+      for (let r = rows; r > 0; r--) compileRuleFormula(formula(r), at, [{ top: r, left: 2, bottom: r, right: 2 }], false);
+      // All of them together hold two million.
+      expect(reads).toBeLessThan(40 * rows);
+    });
+
+  it('keeps the results of one rule per row within the limit', () => {
+    const limit = 1 << 20;
+    const text = 'k'.repeat(8192);
+    const rows = 1100;
+    const cells = new Map<string, Cell>();
+    for (let row = 1; row <= rows; row++) for (const col of [1, 2]) cells.set(`${row}:${col}`, { row, col, styleIndex: 0, value: cellValue(text) });
+    const at = sheetContext({ cellIndex: cells, definedNames: new Map() });
+    const rules = Array.from({ length: rows }, (_, i) => (
+      compileRuleFormula(`LEN(_xlfn.CONCAT($A${i + 1}:$B${i + 1}))>16000`, at, [{ top: i + 1, left: 3, bottom: i + 1, right: 3 }], false)));
+    let sweeps = 0;
+    const all = at.store.results;
+    const { values } = all;
+    all.values = function () { sweeps++; return values.call(this); };
+    for (const [i, rule] of rules.entries()) {
+      expect(evaluateRule(rule, at, i + 1, 3)).toEqual({ kind: 'value', value: true });
+      if (at.store.held > limit) expect([i, at.store.held]).toEqual([i, `at most ${limit}`]);
+    }
+    let held = 0;
+    for (const results of values.call(all)) for (const [key, value] of results) held += 1 + ((key.length + String(value).length) >> 4);
+    expect(at.store.held).toBe(held);
+    expect(sweeps).toBeLessThan(5);
+  });
+
   it('does not repeat work for a paint of the same rows', () => {
     const cf = sheet(ROWS, orders, [`SUMPRODUCT((LEN($A$2:$A$${ROWS})=LEN($A2))*($D$2:$D$${ROWS}>$D2))<0`]);
     for (let i = 0; i < 2; i++) {

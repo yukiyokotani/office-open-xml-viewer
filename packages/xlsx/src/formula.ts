@@ -8,7 +8,7 @@ import {
   applyCmp, asciiFold, broadcast, cellTextIsNumberLike, type Column, compilePattern, criterionNumber, EvalArray, errorOf, evalArray, type EvalCtx,
   type EvalScalar, type EvalValue, extendedNumber, filled, findPattern, flatten, foldText, formulaError, FormulaErrorValue,
   type FormulaEvaluation, FormulaFailure, type FormulaFunction, isLogicalSpelling, isMulti, isNumberLikeText,
-  keptRows, MAX_AREA_CELLS, numberOf, numbersOf, operand, orderKey, parseNumericText, singleCellValue, textEquals, textOperandMatch, toBool, toNum,
+  keptRows, MAX_AREA_CELLS, numberOf, numbersOf, operand, orderKey, parseNumericText, singleCellValue, type Texts, textEquals, textOperandMatch, toBool, toNum,
   toScalar, toStr,
 } from './formula-values.js';
 export type { FormulaEvaluation } from './formula-values.js';
@@ -518,11 +518,6 @@ interface Estimate {
   times(byRow: boolean, byCol: boolean): number;
 }
 
-/** The texts a value may be: the mean length of an element, the longest one,
- *  the part of them with a character that is special in a criterion, the
- *  longest with a `?`, and how many are too long to be hashed. */
-interface Texts { chars: number; longest: number; special: number; wild: number; long: number }
-
 /** The most work a node can take for the data of the sheet: the largest size of
  * its value (`EvalArray.height` is what `rows` stand for), its texts, the units
  * computing it takes apart from kept results, and what it depends on. */
@@ -560,6 +555,37 @@ interface Facts extends Texts {
   cells: number; filled: number; tallest: number; fullest: number; read: number; kinds: number; values: number;
 }
 
+function addTexts(all: Texts, { chars, longest, special, wild, long }: Texts): void {
+  all.chars += chars;
+  all.longest = Math.max(all.longest, longest);
+  all.special += special;
+  all.wild = Math.max(all.wild, wild);
+  all.long += long;
+}
+
+const TEXT_BLOCK = 64;
+
+/** Adds the texts among the entries `from` to `to` of a column, block by block:
+ *  a sheet may have one rule per row, each with a longer range than the last. */
+function addTextsOf(all: Texts, column: Column, from: number, to: number): void {
+  const { values } = column;
+  const blocks = column.texts ??= [];
+  for (let i = from; i < to;) {
+    if (i % TEXT_BLOCK || i + TEXT_BLOCK > to) {
+      const v = values[i++]!;
+      if (typeof v === 'string') addTexts(all, literal(v));
+      continue;
+    }
+    let block = blocks[i / TEXT_BLOCK];
+    if (!block) {
+      block = blocks[i / TEXT_BLOCK] = { ...NO_TEXT };
+      for (const v of values.slice(i, i + TEXT_BLOCK)) if (typeof v === 'string') addTexts(block, literal(v));
+    }
+    addTexts(all, block);
+    i += TEXT_BLOCK;
+  }
+}
+
 const partOf = ({ r1, c1, r2, c2 }: CellRect, ctx: SheetCtx): EvalArray => (
   new EvalArray(r2 - r1 + 1, c2 - c1 + 1, 0, undefined, { columns: gridOf(ctx).columns, top: r1, left: c1 }));
 
@@ -574,28 +600,21 @@ function factsOf(rect: CellRect, ctx: SheetCtx, ...criteria: [] | [blanks: boole
   const [blanks, several] = criteria;
   const different = new Set<EvalScalar>();
   const add = (v: EvalScalar) => {
-    if (blanks === undefined) {
-      const { chars, longest, special, wild, long } = literal(v);
-      all.chars += chars;
-      all.longest = Math.max(all.longest, longest);
-      all.special += special;
-      all.long += long;
-      all.wild = Math.max(all.wild, wild);
-      return;
-    }
-    const reads = Number(readsAll(v, blanks, several!));
+    const reads = Number(readsAll(v, blanks!, several!));
     all.read += reads;
     if (literal(v).long) all.values++;
     else if (different.size === different.add(v).size) return;
     all.kinds += reads;
   };
-  partOf(rect, ctx).eachColumn(({ values }, _, from, to) => {
+  partOf(rect, ctx).eachColumn((column, _, from, to) => {
     const { chars } = all;
     all.filled += to - from;
-    for (let i = from; i < to; i++) add(values[i]!);
+    if (blanks === undefined) addTextsOf(all, column, from, to);
+    else for (let i = from; i < to; i++) add(column.values[i]!);
     all.tallest = Math.max(all.tallest, to - from);
     all.fullest = Math.max(all.fullest, all.chars - chars);
   });
+  if (blanks === undefined) return all;
   // The blanks are a value too.
   const { read } = all;
   add(null);
@@ -1037,12 +1056,19 @@ function keptResult(n: FormulaNode, { inputs, results }: NonNullable<FormulaNode
     }
     const held = heldUnits(key, result);
     if ((store.held += held) > MAX_HELD_UNITS) {
-      store.held = held;
+      let alone = 0;
       for (const all of store.results.values()) {
         // A result that is the same for all cells is the only one of its call.
         if (all.size > 1) all.clear();
-        else for (const [kept, value] of all) store.held += heldUnits(kept, value);
+        else for (const [kept, value] of all) alone += heldUnits(kept, value);
       }
+      // As many as there are rules, they may fill the store too. Each eviction
+      // frees half of it, so that not every new result needs one.
+      if (alone > MAX_HELD_UNITS / 2) {
+        for (const all of store.results.values()) all.clear();
+        alone = 0;
+      }
+      store.held = alone + held;
     }
     results.set(key, result);
   }

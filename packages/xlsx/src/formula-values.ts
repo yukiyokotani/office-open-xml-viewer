@@ -27,7 +27,17 @@ export class FormulaErrorValue {
 
 export type EvalScalar = number | boolean | string | null | FormulaErrorValue;
 /** The cells of one column of the sheet that hold a value, by ascending row. */
-export interface Column { rows: number[]; values: EvalScalar[]; index?: ColumnIndex }
+export interface Column {
+  rows: number[]; values: EvalScalar[]; index?: ColumnIndex;
+  /** What the texts of each full block of `TEXT_BLOCK` values are. */
+  texts?: Texts[];
+}
+
+/** The texts a value may be: the mean length of an element, the longest one,
+ *  the part of them with a character that is special in a criterion, the
+ *  longest with a `?`, and how many are too long to be hashed. Of a part of the
+ *  sheet: the sum of the lengths, and the number of special ones. */
+export interface Texts { chars: number; longest: number; special: number; wild: number; long: number }
 
 /** The sheet rows of a column, ascending, by what they hold. */
 export interface ColumnIndex {
