@@ -433,7 +433,9 @@ export class XlsxFontDemand {
         if (eastAsian) this.addFamily(eastAsian);
         if (symbol) this.addFamily(symbol);
         this.addText(run.text, family, [symbol], false, { charset: run.fontCharset });
-        if (eastAsian) this.prove(eastAsian, run.text);
+        // Stacked text paints it without the charset, a record of `a:latin`.
+        if (eastAsian && eastAsian !== family && text.vert?.startsWith('wordArtVert')) this.addText(run.text, eastAsian);
+        else if (eastAsian) this.prove(eastAsian, run.text);
       }
       // The list marker's own face (`a:buFont`); without one it takes the
       // text's.

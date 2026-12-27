@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/internal/font-sources';
 import { canvasPaintingFaceBox, canvasShapeFontBoxProbe, shapeRunLineRatios } from './shape-office-line.js';
 import { drawShapeText, renderViewport } from './renderer.js';
+import { fontSourcesByContext } from './render/cell-fonts.js';
 import type { ShapeText, ShapeTextRun, Styles, Worksheet } from './types.js';
 
 // The shape line box is read from the faces that paint the run in its paint
@@ -141,6 +142,21 @@ describe('shape line box of the painting faces', () => {
     const [first, second] = baselines(body([run('一二', 'Absent Face', -128), { type: 'break' } as never, run('12', 'Absent Face', -128)]));
     expect(first).toBeCloseTo((1.16 - 0.074) * PX, 6);
     expect(second! - first!).toBeCloseTo(1.3 * PX, 6);
+  });
+
+  it('gives 1.3 x its own box to a Far East face that paints, also under its served name', () => {
+    const pitch = (fontFace: string, served?: string) => {
+      const ctx = realm();
+      if (served) {
+        fontSourcesByContext.set(ctx, { families: new Map([[fontFace.toLowerCase(), served]]),
+          substitutions: new Map(), regularAliases: new Map() } as never);
+      }
+      drawShapeText(ctx, body([run('一', fontFace, -128), { type: 'break' } as never, run('二', fontFace, -128)]), 400, 900, 1);
+      const [first, second] = (ctx as unknown as { draws: { y: number }[] }).draws;
+      return (second!.y - first!.y) / PX;
+    };
+    expect(pitch('Wide Face')).toBeCloseTo(1.3 * 1.3, 6);
+    expect(pitch('Absent Face', '__served')).toBeCloseTo(1.3 * 1.2, 6);
   });
 
   it('keeps the ordinary line box when a generic face paints', () => {

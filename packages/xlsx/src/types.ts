@@ -1089,10 +1089,11 @@ export type CellValue =
        *  `<phoneticPr>`. */
       phoneticPr?: PhoneticProperties;
       /** The line feeds of `text` are the boundaries of the cell's display
-       *  content (the paragraphs and line breaks of an OpenDocument cell),
-       *  which start a line whatever the cell's `wrapText`. Absent for a
-       *  SpreadsheetML string, whose line feeds break a line only under
-       *  `wrapText` (ECMA-376 §18.8.1). */
+       *  content (the paragraphs and line breaks of an OpenDocument cell, the
+       *  line breaks of a quoted CSV or TSV field), which start a line
+       *  whatever the cell's `wrapText`. Absent for a SpreadsheetML string,
+       *  whose line feeds break a line only under `wrapText` (ECMA-376
+       *  §18.8.1). */
       explicitBreaks?: boolean;
     }
   | { type: 'number'; number: number }

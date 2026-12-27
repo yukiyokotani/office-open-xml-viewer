@@ -274,6 +274,9 @@ export function fallbackFamilyList(
   return [...before.map(quoteCssFontFamily), stack.generic, ...rest.map(quoteCssFontFamily)].join(', ');
 }
 
+const KANA_RE = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const HANGUL_RE = /\p{Script=Hangul}/u;
+
 /**
  * The library CJK faces that paint `text` in a stack whose CJK chain is
  * `lang`'s ({@link cjkFallbackChain}): each variant's chain head, which takes
@@ -284,12 +287,19 @@ export function fallbackFamilyList(
  * (Kana in a face recorded as GB2312 paints with the SC face, not JP).
  * Both variants are named, as the script preload does: the stack's generic
  * class decides which one paints.
+ *
+ * Kana and Hangul also name the face of their own language after the heads: a
+ * font source may not serve the head, and the Korean face alone holds Hangul.
+ * The same chain reaches that face later, so the text still paints.
  */
 export function cjkPaintFaceNames(lang: CjkLang | null | undefined, text: string): string[] {
   if (!lang || !containsCjkScript(text)) return [];
-  return (['sans', 'serif'] as const)
-    .map((variant) => cjkFallbackChain(lang, variant)[0])
-    .filter((name): name is string => name !== undefined);
+  const langs = [lang];
+  if (lang !== 'jp' && KANA_RE.test(text)) langs.push('jp');
+  if (lang !== 'kr' && HANGUL_RE.test(text)) langs.push('kr');
+  return langs.flatMap((each) => (['sans', 'serif'] as const)
+    .map((variant) => cjkFallbackChain(each, variant)[0])
+    .filter((name): name is string => name !== undefined));
 }
 
 /**
