@@ -7,21 +7,22 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including the merge of #3158 (53fbed926). To
-extend the section, add the PRs of `git log --first-parent 53fbed926..main`. The
+<!-- DRAFT. Covers main up to and including the merge of #3167 (24c992be8). To
+extend the section, add the PRs of `git log --first-parent 24c992be8..main`. The
 times and memory under Performance were measured at d928c2f3e (#3004) against
 v0.91.2, the time of 400 equations at 8eae2727a, before #3067 and #3072.
 The sizes under "Download size" must be checked again at the final commit; the
 parser sizes of #3121 are left for that measurement.
-No entry, because no release had the defect: #3127, #3166, and #3139 except for
-its part on footnotes. #3156 has only specimens.
-NOT MERGED YET, written from the PR texts, to be checked after the merge of
-#3165: #3082, #3105, #3134, #3140, #3141, #3143, #3144, #3149 to #3151, #3153
-and #3159 to #3163. If one of them drops out, delete the bullets with its
-number, and its paragraph in the announcement; the bullet on VML shapes holds
-#3149 and #3151, so delete only the sentences of one there. Of the bullet on
-values out of range only the group of drawings is on main (#3158); the rest
-comes with #3165.
+No entry, because no release had the defect: #3127, #3166, #3139 except for its
+part on footnotes, and the scrolling of number cells in #3167. #3156 has only
+specimens.
+NOT MERGED YET, written from the PR texts and the head 81d8a8323 of #3165, to
+be checked after its merge: #3082, #3105, #3134, #3140, #3141, #3143, #3144,
+#3149 to #3151, #3153 and #3159 to #3163. If one of them drops out, delete the
+bullets with its number, and its paragraph in the announcement; the bullet on
+VML shapes holds #3149 and #3151, so delete only the sentences of one there.
+Bullets that name #3165 describe commits of the batch itself. Of the bullet on
+values out of range only the group of drawings is on main (#3158).
 Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
@@ -103,14 +104,15 @@ change; read the next section before upgrading.
   callbacks and search still report the value (#2592, #2612, #2742).
 - **Fonts without data in the document:** these defaults changed. CSV and TSV
   previews use the generic sans-serif fallback instead of Calibri. Excel cells
-  that name no font use the workbook's default font. PowerPoint text that no
-  font slot or theme resolves uses the generic sans-serif fallback. Word text
-  whose Latin or complex-script font is left out by document defaults that are
-  present (`w:rPrDefault`) uses Times New Roman. A font that is not installed,
-  and for which the document records no family, pitch or PANOSE data, falls
-  back to a sans-serif face, also when it is a serif or monospaced font; the
-  `fonts` option supplies the real one. Pass `fonts` or install the fonts if a
-  document must keep a certain face (#2496, #2502, #2853).
+  that name no font use the workbook's default font, and text in Excel shapes
+  that names none uses the font of the workbook theme (#3167). PowerPoint text
+  that no font slot or theme resolves uses the generic sans-serif fallback.
+  Word text whose Latin or complex-script font is left out by document defaults
+  that are present (`w:rPrDefault`) uses Times New Roman. A font that is not
+  installed, and for which the document records no family, pitch or PANOSE
+  data, falls back to a sans-serif face, also when it is a serif or monospaced
+  font; the `fonts` option supplies the real one. Pass `fonts` or install the
+  fonts if a document must keep a certain face (#2496, #2502, #2853).
 - **Line feeds in Excel cells:** a line feed breaks the line only when the cell
   has Wrap Text. Without it the value is painted on one line; `onTextRun`
   still reports the line feeds (#2607).
@@ -551,6 +553,14 @@ change; read the next section before upgrading.
   open, and in others lines of the paragraph were lost. Paragraphs in cells
   whose page number fields change their length from page to page go on correctly
   as well (#3150).
+- **Tables that continue in a column of another width:** the text of a cell goes
+  on where it was cut, also right-to-left text. Words used to be lost or printed
+  twice, or the document did not open. In a narrower column, the ends of the
+  lines can be cut off at the edge of the cell (#3165).
+- **Floating tables placed from the margin or the page:** in sections with
+  several columns, a table that does not fit on the page continues on the next
+  page. Its parts used to be printed over one another. Such documents can have
+  more pages (#3165).
 - **Documents with values out of range:** a reference to a footnote that the
   file does not hold, margins or columns beyond the edge of the page, negative
   space after a paragraph, negative frame sizes, a drawing without a position,
@@ -601,6 +611,10 @@ change; read the next section before upgrading.
   reach into the bottom margin with half of the spare room of its grid cells
   also when it holds an inline picture or shape, and so may a paragraph that
   holds only anchored drawings. They used to move to the next page (#3143).
+- **Height of lines with pictures on a document grid:** a line whose height
+  comes from an inline picture takes whole cells of the grid, as in Word, also
+  where the picture is raised or the line spacing is "at least". What follows
+  such a line can move, and page breaks with it (#3165).
 - **Lines with low pictures:** a line that holds only an inline picture lower
   than the text is at least as high as one line of text. Some of these lines
   used to be too low or too high, which moved what follows (#3161).
@@ -680,7 +694,10 @@ change; read the next section before upgrading.
 - **Footnotes of positioned tables in columns:** on pages with several columns,
   the footnotes of positioned tables are printed once, and the rows leave room
   for them. The notes could be printed twice, text could be lost, and some of
-  these documents did not open (#3162).
+  these documents did not open (#3162). Before compatibility mode 15, such a
+  footnote, and that of a floating table placed at its paragraph, is not divided
+  between pages where the page has room for it, as in Word. The lines of the row
+  that do not fit above it continue on the next page (#3162, #3165).
 - **Upright text in tables of footnotes:** upright text in a row that continues
   in the footnotes of the next page is laid out for the part of the row on each
   page. It used to be cut off at the edge of the cell (#3139).
@@ -690,7 +707,9 @@ change; read the next section before upgrading.
   labels stand upright, other labels and symbol-font text are turned and
   centred, and a larger label widens its line (#2965, #2970). Embedded fonts
   use their vertical glyphs in Firefox (#2517). Punctuation in vertical text is
-  compressed only where the line needs the room (#3024).
+  compressed only where the line needs the room (#3024). Inline pictures are
+  centred on their line, as in Word; they used to stand beside its middle
+  (#3165).
 - **Text boxes and ruby:** text boxes with `wrap="none"` are not wrapped at the
   box (#2599), and insets start inside an outline that is not painted (#2856).
   `rightVertical` ruby is set as a column to the right of the base, with Word's
@@ -824,7 +843,9 @@ change; read the next section before upgrading.
 - **Excel shapes and slicers:** text in flipped shapes is no longer mirrored
   (#2646), and symbol characters in a slicer header use the header's size and
   weight (#2522). Text stands in the text rectangle of a preset shape, also
-  when the shape is flipped (#3027).
+  when the shape is flipped (#3027). Text that names no font takes the font of
+  the workbook theme that its shape refers to, as in Excel. It used to be drawn
+  in Calibri, whatever the theme (#3167).
 
 ### Fixed: PowerPoint
 
@@ -1224,7 +1245,8 @@ change; read the next section before upgrading.
   paragraphs and tables take as many grid lines as in LibreOffice, and text
   boxes and notes do not follow the grid. Page counts can change. Neighbouring
   paragraphs with equal borders share one box, without a line between them
-  (#3153).
+  (#3153). Text frames that may break between pages do not follow the grid
+  either (#3165).
 - **ODT dashed lines:** the lines of shapes have the dashes that the document
   defines. Only two patterns used to be drawn, so long dots stood too close
   together (#3155).
