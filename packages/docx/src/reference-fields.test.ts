@@ -315,6 +315,12 @@ describe('STYLEREF in a header', () => {
       .toEqual(['stored|A|stored|A|']);
   });
 
+  it('leaves out w:sym characters, which the font of the field does not have, and no other text', async () => {
+    const symbol = '<w:r><w:sym w:font="Symbol" w:char="F061"/></w:r>';
+    const heading = head('A').replace('</w:p>', `${symbol}${run('b\uf012')}</w:p>`);
+    expect(await headers(styleref('1'), heading)).toEqual(['Ab\uf012']);
+  });
+
   it('reads the field name without regard to case, also in an instruction of several runs', async () => {
     const divided = (...parts: string[]) => mark('begin') + parts.map((part) => `<w:r><w:instrText xml:space="preserve">${part}</w:instrText></w:r>`).join('');
     const body = `${head('A')}${BREAK}${head('B')}`;

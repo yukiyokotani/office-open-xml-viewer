@@ -449,7 +449,7 @@ function styleText({ paragraph, runs }: StyleHit, { switches, format }: StyleQue
   const text = /[nrstw]/.test(switches) ? styleNumber(paragraph, switches) : runs.map((run) => {
     if (run.type === 'field') return run.fallbackText;
     if (run.type === 'break') return ' ';
-    return isShownText(run) && !run.noteRef ? run.text : '';
+    return isShownText(run) && !run.noteRef && !('symbolCharacter' in run) ? run.text : '';
   }).join('').slice(0, WORD_STYLEREF_TEXT_UNITS);
   return /^u/i.test(format) ? text?.toUpperCase() : format ? text?.toLowerCase() : text;
 }
