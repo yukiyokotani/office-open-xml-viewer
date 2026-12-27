@@ -16,6 +16,10 @@ parser sizes of #3121 are left for that measurement.
 No entry, because no release had the defect: #3127, #3166, #3139 except for its
 part on footnotes, the scrolling of number cells in #3167, and the separators
 beside page references in #3169. #3156 has only specimens.
+NOT MERGED YET: #3170, written from its head 9f16da701. If it drops out, take
+out the bullet on type names and, in the bullet on stand-alone EMF and WMF
+pictures, the export of the error and its guard; README.md and
+site/src/pages/production.astro name them too.
 Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
@@ -195,10 +199,11 @@ change; read the next section before upgrading.
   the canvas shims of `@silurus/ooxml/node`, in Node. A target size that is not
   a positive finite number rejects with a `RangeError`, and a picture whose
   records exceed a processing limit with an `OoxmlDecodedImageLimitError`. The
-  entry exports the types `MetafileRenderer` and `MetafileRenderOptions`. In
-  Node the result is a canvas of the package behind the shims, and its
-  `close()` frees nothing. Documents draw such pictures without it. Thanks to
-  @samli-jolli (#2676, #2677, #2876, #2999).
+  entry exports this error with its guard `isOoxmlDecodedImageLimitError`, and
+  the types `MetafileRenderer` and `MetafileRenderOptions`. In Node the result
+  is a canvas of the package behind the shims, and its `close()` frees nothing.
+  Documents draw such pictures without it. Thanks to @samli-jolli (#2676,
+  #2677, #2876, #2999, #3170).
 - **Mixed area, column and line charts:** the groups combine in any order, on
   the primary or secondary value axis, clustered, stacked or percent-stacked
   (#2739).
@@ -249,6 +254,9 @@ change; read the next section before upgrading.
   operands of "cell value" rules. Dates follow the workbook's 1900 or 1904 date
   system. A rule that cannot be evaluated does not apply its format; the README
   lists what is not covered (#1547, #2516, #2528, #2695, #2804, #2880).
+- **Type names in Excel models:** `@silurus/ooxml/xlsx` exports the types
+  `Bullet`, for the list marker in `ShapeParagraph.bullet`, and
+  `DrawingAnchorTag`, for the anchor kind in `anchorTag` (#3170).
 - **Model fields:** all are optional.
   - Word: `DocParagraph.topLinePunct` and `continuesParagraph`;
     `DocSettings.kinsokuCustomTables` and `eastAsiaLanguage`.

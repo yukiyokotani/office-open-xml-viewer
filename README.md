@@ -408,7 +408,8 @@ pixels per inch. A target size that is not a positive finite number rejects with
 `RangeError`. Very large sizes are reduced in proportion. The result is `null`
 when the bytes are not an EMF or WMF, whatever the target size, or when the picture
 draws nothing. A picture whose records exceed a processing limit, for example on
-clip work, rejects with an `OoxmlDecodedImageLimitError`. `render()` also
+clip work, rejects with an `OoxmlDecodedImageLimitError`; test for it with
+`isOoxmlDecodedImageLimitError(error)`, imported from the same entry. `render()` also
 rejects where there is no canvas; in Node, call `installOffscreenCanvasShim` and
 `installImageBitmapShim` from `@silurus/ooxml/node` first. In Node the result is a
 canvas of the package behind the shims, and its `close()` frees nothing.
