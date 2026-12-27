@@ -68,9 +68,10 @@ export function beginCfPass(cfCtx: CfContext): void {
   if (cfCtx.sheet) beginFormulaPass(cfCtx.sheet);
 }
 
-/** Whether a rule can change a cell's text or its measured size: it sets a
- *  number format or a font toggle. */
+/** Whether a rule can change a cell's text or its measured size: it hides the
+ *  value, or sets a number format or a font toggle. */
 function changesText(rule: CfRule, dxfs: Dxf[]): boolean {
+  if ((rule as HiddenValueRule).hideValue) return true;
   const dxf = 'dxfId' in rule && rule.dxfId != null ? dxfs[rule.dxfId] : undefined;
   return !!dxf && (!!dxf.numFmt || DXF_FONT_TOGGLES.some((key) => dxfFontToggle(dxf, key) !== undefined));
 }

@@ -224,6 +224,33 @@ describe('XlsxFindController cursor + highlights', () => {
     expect(plain).toEqual({ text: '3.14' });
   });
 
+  it('finds no value that a bar or an icon stands in for', () => {
+    const hook = XlsxWorkbook.prototype[xlsxCellDisplayTexts] as
+      (this: unknown, ws: Worksheet) => (cell: Worksheet['rows'][number]['cells'][number]) => CellDisplayTexts;
+    const styles = {
+      fonts: [], fills: [], borders: [], numFmts: [], cellXfs: [{ fontId: 0, fillId: 0, borderId: 0, numFmtId: 0 }],
+      dxfs: [{ font: null, fill: null, border: null }],
+    } as unknown as Styles;
+    const cells = [12345, 5].map((number, i) => ({ row: i + 1, col: 1, styleIndex: 0, value: { type: 'number' as const, number } }));
+    const bound = (kind: string, value: string) => ({ kind, value });
+    const bar = { type: 'dataBar', color: '#638EC6', min: bound('min', ''), max: bound('max', ''), gradient: true, priority: 2 };
+    const icons = { type: 'iconSet', iconSet: '3Arrows', reverse: false, cfvos: [0, 33, 67].map((n) => bound('percent', String(n))), priority: 2 };
+    const texts = (...rules: object[]) => {
+      const ws = { name: 'S', rows: cells.map((cell) => ({ index: cell.row, height: null, cells: [cell] })),
+        conditionalFormats: [{ sqref: [{ top: 1, left: 1, bottom: 2, right: 1 }], rules }] } as unknown as Worksheet;
+      const display = hook.call({ parsedWorkbook: { styles }, regionalFormat: 'en-US' }, ws);
+      return cells.map((cell) => { const { text, alternates } = display(cell); return [text, ...alternates?.() ?? []][0]; });
+    };
+    for (const rule of [bar, icons]) {
+      expect(texts(rule)).toEqual(['12345', '5']);
+      expect(texts({ ...rule, hideValue: true })).toEqual(['', '']);
+      // A rule before it that stops keeps the value.
+      const stop = { type: 'expression', formula: '$A1<10', dxfId: 0, priority: 1, stopIfTrue: true };
+      expect(texts(stop, { ...rule, hideValue: true })).toEqual(['', '5']);
+      expect(texts({ ...stop, stopIfTrue: false }, { ...rule, hideValue: true })).toEqual(['', '']);
+    }
+  });
+
   it('invalidate clears matches + cursor', async () => {
     const c = controllerFor([{ name: 'S', cells: [cell(1, 1, 'a')] }]);
     await c.find('a');

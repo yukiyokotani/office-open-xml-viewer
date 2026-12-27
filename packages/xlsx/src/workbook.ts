@@ -67,7 +67,7 @@ import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
 import { xlsxWorksheetShapeLineFamilies } from './font-requests.js';
 import { cellDisplayTexts, formatCellValue, indexStyleNumFmts } from './number-format.js';
-import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
+import { beginCfPass, type CfResult, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import {
   addWorksheetUsage,
   addWorksheetCacheUsage,
@@ -1617,7 +1617,7 @@ export class XlsxWorkbook {
 
   /** @internal For one worksheet, each cell's displayed text under its
    *  effective number format, conditional formatting's override included (as
-   *  paint resolves it), with each shorter form a General number can display
+   *  paint resolves it) and empty under a bar or icon that stands alone, with each shorter form a General number can display
    *  at a narrower column (ECMA-376 §18.8.30) on demand; paint picks one by
    *  width, so find matches any of them. The conditional formats are compiled
    *  once per call. Every cell has an empty text before the workbook is
@@ -1634,7 +1634,8 @@ export class XlsxWorkbook {
     // cells × number formats.
     const numFmtIndex = indexStyleNumFmts(styles.numFmts);
     return (cell) => {
-      const numFmt = cf ? evaluateCf(cell, cell.row, cell.col, cf, dxfs, rules).numFmt : null;
+      const { numFmt, hideValue } = cf ? evaluateCf(cell, cell.row, cell.col, cf, dxfs, rules) : {} as CfResult;
+      if (hideValue) return { text: '' };
       return cellDisplayTexts(cell, styles, numFmt, ws.date1904, this.regionalFormat, numFmtIndex);
     };
   }
