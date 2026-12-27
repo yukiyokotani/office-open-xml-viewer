@@ -851,7 +851,10 @@ fn maps_line_heights_borders_and_padding() {
     // The border's outside sits at the margin; the text after the border and
     // its padding.
     assert_eq!(p[2].indent_left, 13.0);
-    let left = p[2].borders.as_ref().unwrap().left.as_ref().unwrap();
+    let borders = p[2].borders.as_ref().unwrap();
+    // Equal borders of neighbours join without a line between them.
+    assert!(borders.bottom.is_some() && borders.between.is_none());
+    let left = borders.left.as_ref().unwrap();
     assert_eq!(
         (left.width, left.space, left.color.as_deref()),
         (1.0, 2.0, Some("ff0000"))
@@ -3524,6 +3527,39 @@ fn a_breaking_frame_of_a_table_is_a_floating_table() {
 }
 
 #[test]
+fn a_breaking_frame_is_off_the_page_grid() {
+    fn snaps(table: &DocTable) -> Vec<Option<bool>> {
+        let cells = table.rows.iter().flat_map(|row| &row.cells);
+        cells
+            .flat_map(|cell| &cell.content)
+            .flat_map(|element| match element {
+                CellElement::Paragraph(p) => vec![p.snap_to_grid],
+                CellElement::Table(nested) => snaps(nested),
+            })
+            .collect()
+    }
+    let nested = format!(
+        r##"<table:table><table:table-column/><table:table-row><table:table-cell><text:p/>{FRAME_TABLE}</table:table-cell></table:table-row></table:table>"##
+    );
+    // A table alone, one with a table in it, and text, which is read as a
+    // table of one cell.
+    for content in [FRAME_TABLE, &nested, "<text:p>a</text:p>"] {
+        let document = read_breaking_frame("", r##"fo:padding="0pt" fo:border="none""##, content);
+        let snaps = snaps(floating_table(&document));
+        assert!(
+            !snaps.is_empty() && snaps.iter().all(|snap| *snap == Some(false)),
+            "{snaps:?}"
+        );
+    }
+    // A table of the body follows the grid.
+    let document = read_fixture(Fixture {
+        body: FRAME_TABLE,
+        ..Fixture::default()
+    });
+    assert_eq!(snaps(floating_table(&document)), [None]);
+}
+
+#[test]
 fn a_breaking_frame_with_text_on_one_side_leaves_the_other_no_room() {
     let document = read_breaking_frame(
         r##"svg:y="0pt""##,
@@ -3712,6 +3748,68 @@ fn a_breaking_frame_outside_the_body_text_stays_a_shape() {
         .runs
         .iter()
         .any(|run| matches!(run, DocRun::Shape(_))));
+}
+
+/// settings.xml with one LibreOffice layout item.
+fn settings_item(name: &str, value: bool) -> String {
+    format!(
+        r##"<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office"><office:settings><config:config-item-set config:name="ooo:configuration-settings"><config:config-item config:name="{name}" config:type="boolean">{value}</config:config-item></config:config-item-set></office:settings></office:document-settings>"##
+    )
+}
+
+#[test]
+fn an_empty_line_on_a_grid_of_an_imported_document_is_asian() {
+    let automatic = r##"<style:style style:name="E" style:family="paragraph"><style:text-properties style:font-name="Latin" style:font-name-asian="Asian" fo:font-size="18pt" style:font-size-asian="20pt"/></style:style>"##;
+    let grid = r##" style:layout-grid-mode="line" style:layout-grid-base-height="20pt""##;
+    let mark = |page: &str, item: bool| {
+        let settings = settings_item("ApplyParagraphMarkFormatToEmptyLineAtEndOfParagraph", item);
+        let document = read_fixture(Fixture {
+            automatic,
+            page,
+            body: r##"<text:p text:style-name="E"/><text:p text:style-name="E">a</text:p>"##,
+            files: &[("settings.xml", settings.as_bytes())],
+            ..Fixture::default()
+        });
+        let p = paragraphs(&document.body);
+        let facts = |i: usize| {
+            let facts = p[i].paragraph_mark_font_facts.as_ref().unwrap();
+            assert_eq!(p[i].default_font_size, facts.font_size);
+            assert_eq!(p[i].default_font_family, facts.font_family);
+            (facts.font_family.clone().unwrap(), facts.font_size.unwrap())
+        };
+        // Text after all: the mark stays Latin.
+        assert_eq!(facts(1), ("Latin".into(), 18.0));
+        facts(0)
+    };
+    assert_eq!(mark(grid, true), ("Asian".into(), 20.0));
+    assert_eq!(mark(grid, false), ("Latin".into(), 18.0));
+    assert_eq!(mark("", true), ("Latin".into(), 18.0));
+}
+
+#[test]
+fn a_page_grid_reaches_table_lines_unless_the_settings_say_no() {
+    let read = |files: &[(&str, &[u8])]| {
+        read_fixture(Fixture {
+            body: "<text:p>a</text:p>",
+            files,
+            ..Fixture::default()
+        })
+        .settings
+        .unwrap()
+        .adjust_line_height_in_table
+    };
+    assert_eq!(read(&[]), Some(true));
+    for (name, value, expected) in [
+        ("MsWordCompGridMetrics", true, true),
+        ("AdjustTableLineHeightsToGridHeight", true, true),
+        ("AdjustTableLineHeightsToGridHeight", false, false),
+    ] {
+        let settings = settings_item(name, value);
+        assert_eq!(
+            read(&[("settings.xml", settings.as_bytes())]),
+            Some(expected)
+        );
+    }
 }
 
 /// The shape written as `geometry` in a 100 pt square, turned as authored.

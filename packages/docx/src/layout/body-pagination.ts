@@ -10,6 +10,9 @@ import type { PageFlowEvent, PageFlowState, PageFlowTransition } from './paginat
 export type CanonicalPageDraft = Readonly<{
   kind: 'content' | 'parity-blank' | 'section-blank';
   accumulator: LayoutPageAccumulator;
+  /** The positioned tables of the page that stand in the flow of their anchor
+   * (w:vertAnchor text): they add no flow advance, but notes start below them. */
+  positionedTableEnds?: readonly Readonly<{ flowDomainId: string; endPt: number }>[];
   /** Flow domains of authored page breaks, which retain no node
    * (WORD_CONTINUOUS_SECTION_PAGE_NUMBER_RESTART). */
   breakFlowDomainIds?: readonly string[];

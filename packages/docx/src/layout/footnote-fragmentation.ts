@@ -1,5 +1,9 @@
 import type { NoteSourceContinuation } from './body-layout-kernel.js';
 import { engineContinuation, sliceParagraphLayout } from './paragraph.js';
+import {
+  indexParagraph, lineSourcePosition, sameSourcePosition,
+  type ChargePartitionWork, type LineSourcePosition, type ParagraphContinuationIndex,
+} from './line-source-position.js';
 import { projectBodyOccurrence } from './occurrence-projection.js';
 import { isDeepFrozenPlainDataRoot } from './plain-data.js';
 import { placeNoteSeparatorOccurrence } from './reserved-note-separators.js';
@@ -8,8 +12,6 @@ import { partitionFootnoteTable } from './footnote-table-fragmentation.js';
 import { wordFootnoteParagraphLineEnd } from './body-pagination-compatibility.js';
 import type { TableFragmentCursor } from './table-pagination.js';
 import type { NoteLayout, NoteSeparatorLayout, PaintNode, ParagraphLayout, SourceRef, StoryLayout, TableLayout } from './types.js';
-
-type ChargePartitionWork = (source: SourceRef, units: number) => void;
 
 export interface FootnoteCursor {
   readonly sourceContinuation?: NoteSourceContinuation;
@@ -20,7 +22,7 @@ export interface FootnoteCursor {
   /** Table paginator cut (rows/cell units), independent of note lineIndex. */
   readonly tableCursor?: TableFragmentCursor;
   readonly inlineExtentPt: number;
-  readonly sourcePosition: Readonly<{ runIndex: number; offset: number }> | number | null;
+  readonly sourcePosition: LineSourcePosition;
   /** The cut was made in a note laid out around the upright blocks of its
    * page (NoteLayoutAcquisitionInput.wrapsUprightBlocks): its line index
    * holds for that layout only, so the suffix is acquired again from
@@ -28,66 +30,8 @@ export interface FootnoteCursor {
   readonly uprightWrapped?: true;
   /** The cut paragraph switches §17.3.1.44 widow control off. */
   readonly widowControlOff?: true;
-}
-
-/** Resolve a shaped cut back to its source run, independent of preceding
- * PAGE/NUMPAGES display lengths. A line cursor may be reused only when its
- * source cut is unchanged. A width change starts a fresh shaped suffix at
- * sourceContinuation instead; this guard protects reuse of a shaped epoch. */
-interface ParagraphContinuationIndex {
-  readonly advances: Float64Array;
-  readonly runStarts: ReadonlyMap<number, number>;
-}
-
-function indexParagraph(block: ParagraphLayout, charge?: ChargePartitionWork): ParagraphContinuationIndex {
-  charge?.(block.source, block.lines.length);
-  const advances = new Float64Array(block.lines.length + 1);
-  const runStarts = new Map<number, number>();
-  const record = (runIndex: number, start: number) =>
-    runStarts.set(runIndex, Math.min(runStarts.get(runIndex) ?? start, start));
-  block.lines.forEach((line, index) => {
-    const previous = block.lines[index - 1];
-    const gap = previous ? Math.max(0, line.bounds.yPt - (previous.bounds.yPt + previous.advancePt)) : 0;
-    advances[index + 1] = advances[index]! + gap + line.advancePt;
-    if (!Number.isFinite(advances[index + 1])) throw new RangeError('Invalid footnote line advance');
-    charge?.(block.source, line.placements.length);
-    for (const placement of line.placements) {
-      if (placement.kind === 'text' && placement.sourceRuns) {
-        charge?.(block.source, placement.sourceRuns.length);
-        for (const run of placement.sourceRuns) record(run.sourceRunIndex, run.range.start);
-      } else if ((placement.kind === 'text' || placement.kind === 'resource')
-        && placement.sourceRunIndex !== undefined) record(placement.sourceRunIndex, placement.range.start);
-    }
-  });
-  return { advances, runStarts };
-}
-
-function lineSourcePosition(block: ParagraphLayout, lineIndex: number,
-  index: ParagraphContinuationIndex): FootnoteCursor['sourcePosition'] {
-  const line = block.lines[lineIndex];
-  if (!line) return null;
-  const first = line.placements.find(placement => placement.kind !== 'text'
-    || placement.role !== 'numbering-marker');
-  // Coalesced glyph sequences retain each original run's ownership range.
-  // sourceRunIndex alone names only the sequence's first run and would reject
-  // an unchanged cut whenever an earlier resolved field changes display length.
-  const owner = first?.kind === 'text'
-    ? first.sourceRuns?.find(run => run.range.start <= first.range.start && first.range.start < run.range.end)
-    : undefined;
-  const runIndex = owner?.sourceRunIndex ?? (first && (first.kind === 'text' || first.kind === 'resource')
-    ? first.sourceRunIndex : undefined);
-  if (first && runIndex !== undefined) {
-    const runStart = index.runStarts.get(runIndex) ?? first.range.start;
-    return Object.freeze({ runIndex, offset: first.range.start - runStart });
-  }
-  // Atomic controls without source-run metadata use their occurrence offset.
-  // A changed offset is rejected conservatively rather than guessing a cut.
-  return line.range.start;
-}
-
-function sameSourcePosition(a: FootnoteCursor['sourcePosition'], b: FootnoteCursor['sourcePosition']): boolean {
-  return typeof a === 'object' && a !== null && typeof b === 'object' && b !== null
-    ? a.runIndex === b.runIndex && a.offset === b.offset : a === b;
+  /** The height of the line after the cut. */
+  readonly nextLinePt?: number;
 }
 
 /**
@@ -347,6 +291,7 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
       sourcePosition: block.kind === 'table' ? null : lineSourcePosition(block, lineIndex, indexOf(block)),
       ...(acquired.acquisitionSourceStart ? { acquisitionStart: acquired.acquisitionSourceStart } : {}),
       ...(block.kind === 'paragraph' && block.noteWidowControlOff ? { widowControlOff: true as const } : {}),
+      ...(block.kind === 'paragraph' && block.lines[lineIndex] ? { nextLinePt: block.lines[lineIndex]!.advancePt } : {}),
       ...(block.kind === 'table' ? { sourceContinuation: Object.freeze({
         blockIndex: block.source.path[0]!, paragraph: Object.freeze({ boundary: null }),
       }) } : {}),

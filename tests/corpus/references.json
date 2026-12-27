@@ -1319,6 +1319,14 @@
     "source": "6b477f627f161c2b430719cd8ea18a89fa9d44c08e5c15fa47cd57b32c54e1db",
     "pdf": "a21d61be9c397d034979ee6b68e77297730b4ff41ce0dd46bbba35ad16f458e8"
   },
+  "docx-184-page-and-style-references.mac.pdf": {
+    "source": "b2458b1f130e6f3325617db8af647fb7a19e4515371780e8f9843f6bd7c066f8",
+    "pdf": "45020795fe3be3a6691a454ade07f9b287e0e2405ae2748c72cc303de9518417"
+  },
+  "docx-184-page-and-style-references.win.pdf": {
+    "source": "b2458b1f130e6f3325617db8af647fb7a19e4515371780e8f9843f6bd7c066f8",
+    "pdf": "3d4899f5d1ad47dd4da26dca26aae7d1e2ff75be7a86147d8313c91a7b68ae7d"
+  },
   "docx-185-section-mark-drawings.mac.pdf": {
     "source": "25b677ff165b7984652646aedd864089fcf4a1a829561ac59c983a5ade1fded2",
     "pdf": "5f133f21cbb1c927afc7099d4fe0178f06d85a0c505a8c57559a28a125bc5abe"
@@ -1374,6 +1382,14 @@
   "docx-191-margin-drop-cap.win.pdf": {
     "source": "75a0fe641c023f40aadd661fd29efd3f7078fbea75f8b7b89166e4fc14d35182",
     "pdf": "308f99620431726cf5482491fb4ca5a46c8b27c22810abcfe206754028a41206"
+  },
+  "docx-192-vml-shapes.mac.pdf": {
+    "source": "90250b16c542f59f45abb5f455f46e6c1c8d117d45681e7a6ca164c4cf4c76c8",
+    "pdf": "f3d7676a998ee8876c30bbc446c7a74ef8d31da80a66f71a131637f4d9ac10e6"
+  },
+  "docx-192-vml-shapes.win.pdf": {
+    "source": "90250b16c542f59f45abb5f455f46e6c1c8d117d45681e7a6ca164c4cf4c76c8",
+    "pdf": "68c40ac9ca8277afc61eae93684c73d8824ff601ec9faf8cf9056f7b4d51487f"
   },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",

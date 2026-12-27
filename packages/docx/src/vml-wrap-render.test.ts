@@ -184,3 +184,12 @@ it('wraps around the bounding rectangle of a polygon beyond the vertex budget', 
   expect(actual.diagnostics).toEqual([]);
   expect(Buffer.compare(Buffer.from(actual.pixels), Buffer.from(reference.pixels))).toBe(0);
 });
+
+it('lays out a page-placed picture beside a shape that states only its vertical frame', async () => {
+  const page = ';mso-position-horizontal-relative:page;mso-position-vertical-relative:page';
+  const shape = '<v:rect style="position:absolute;margin-left:200pt;margin-top:60pt;width:40pt;height:40pt;z-index:2;mso-position-vertical-relative:page" fillcolor="blue" stroked="f"/>';
+  const { blue } = await render(
+    `${picture('<w10:wrap type="square"/>', null, page)}</w:pict></w:r><w:r><w:pict>${shape}`,
+  );
+  expect(blue).toBeGreaterThanOrEqual(72 * 144 + 40 * 40);
+});

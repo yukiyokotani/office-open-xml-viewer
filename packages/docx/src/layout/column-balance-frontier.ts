@@ -1,4 +1,5 @@
 import { adjustForWidowOrphan } from '../line-fit-policy.js';
+import { wordSectionMarkOutsideBalance } from './body-pagination-compatibility.js';
 import type { BodyLayoutInput } from './body-layout-input.js';
 import {
   solveExactColumnBalance,
@@ -80,8 +81,12 @@ function retainedColumnBalanceFragments(
   const domains = new Set(outgoing.flowDomainIds);
   const nodes = new Map(page.layers.body.map((node) => [node.id, node]));
   const policies = balanceSourcePolicies(input);
+  const markOutside = input.compat?.sectionMarkBelowTableKeepsLine === true
+    && !input.compat.sectionEndKeepsEmptyParagraph;
   const fragments: Array<{
     extentPt: number;
+    closingPt: number | undefined;
+    openingPt: number | undefined;
     breakAfter: ColumnBalanceFragment['breakAfter'];
     sequenceIndex: number;
     sourceIdentity: string;
@@ -96,6 +101,11 @@ function retainedColumnBalanceFragments(
     const identity = sourceKey(node.source);
     const policy = policies.get(identity);
     if (!policy) continue;
+    // A row kept with the mark takes its line along, so the balance counts it.
+    // So it does below a floating table, which has no rows to balance.
+    const above = fragments.at(-1);
+    if (markOutside && above && !above.keptRow && nodes.get(above.nodeId)?.kind === 'table'
+      && wordSectionMarkOutsideBalance(input.sequence, policy.sequenceIndex)) continue;
     // The page admits a last line by less than its advance where its extra
     // space may hang below the body bottom (WORD_AUTO_MULTIPLE_LINE_PAGE_FIT,
     // WORD_GRID_LINE_CONTENT_FIT_ADMISSION, LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT).
@@ -123,8 +133,15 @@ function retainedColumnBalanceFragments(
       && node.rows[index]?.keepNext === true
       && outgoing.coordinateSpace.writingMode === 'horizontal-tb'
       && footnoteIdsInRetainedSlice({ ...node, rows: [node.rows[index]!] }).length === 0;
+    // The last row of a table fragment holds its own bottom rule. A column that
+    // ends after another row draws that row's rule there and needs its width.
+    const closingPt = (index: number) => (node.kind === 'table' && index < pieces.length - 1
+      ? node.rows[index]!.closingRulePt : undefined);
     pieces.forEach((piece, index) => fragments.push({
       extentPt: piece,
+      closingPt: closingPt(index),
+      // The first row of a table fragment holds the spacing above it already.
+      openingPt: node.kind === 'table' && index > 0 ? node.rows[index]!.openingSpacingPt : undefined,
       breakAfter: 'allowed',
       sequenceIndex: policy.sequenceIndex,
       sourceIdentity: identity,

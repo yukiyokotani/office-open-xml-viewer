@@ -60,7 +60,7 @@ fn group_spec(group: roxmltree::Node, root: bool) -> Option<DrawingGroupSpec> {
         rotation_degrees: if root {
             0.0
         } else {
-            vml_css_length_pt(style, "rotation").unwrap_or(0.0)
+            vml_css_rotation_deg(style)
         },
         flip_h: flip.contains('x'),
         flip_v: flip.contains('y'),
@@ -147,9 +147,7 @@ fn root_effect(group: roxmltree::Node, spec: DrawingGroupSpec, effect: [f64; 6])
         return effect;
     }
     let style = group.attribute("style").unwrap_or("");
-    let radians = vml_css_length_pt(style, "rotation")
-        .unwrap_or(0.0)
-        .to_radians();
+    let radians = vml_css_rotation_deg(style).to_radians();
     let (sin, cos) = radians.sin_cos();
     // Unlike text in a leaf textbox, a group's descendants are vectors:
     // group_spec already baked root reflection into their coordinate map.
@@ -235,8 +233,7 @@ fn parse_present_groups(
                 group,
                 &shape_types,
                 GroupTransform::IDENTITY,
-                false,
-                result.len() as u32,
+                None,
                 theme,
                 media_map,
                 chart_map,
@@ -328,8 +325,7 @@ fn parse_present_groups(
                 parent,
                 &shape_types,
                 transform,
-                true,
-                children.len() as u32,
+                Some(children.len() as u32),
                 theme,
                 media_map,
                 chart_map,
@@ -359,7 +355,7 @@ fn parse_present_groups(
             inline: !absolute,
             width_pt: spec.ext_x,
             height_pt: spec.ext_y,
-            rotation: vml_css_length_pt(style, "rotation").unwrap_or(0.0),
+            rotation: vml_css_rotation_deg(style),
             flip_h: vml_css_str(style, "flip").is_some_and(|s| s.contains('x')),
             flip_v: vml_css_str(style, "flip").is_some_and(|s| s.contains('y')),
             text_box_content: vec![TextBoxBlockWire::Body(BodyElement::Paragraph(Box::new(
@@ -413,6 +409,8 @@ fn parse_present_groups(
 
 // One acquisition boundary for CT_Group members and pict siblings (Part 4
 // §19.1.2). All leaves retain the same geometry, resource and decoration facts.
+// `group_order` is the paint position of a member in its group; a pict sibling
+// (`None`) is stacked on the page by its own z-index.
 #[allow(clippy::too_many_arguments)]
 fn acquire_leaf<'a, 'input>(
     style_map: &StyleMap,
@@ -420,8 +418,7 @@ fn acquire_leaf<'a, 'input>(
     child: roxmltree::Node<'a, 'input>,
     shape_types: &HashMap<&str, roxmltree::Node<'a, 'input>>,
     transform: GroupTransform,
-    within_group: bool,
-    z_order: u32,
+    group_order: Option<u32>,
     theme: &ThemeColors,
     media_map: &HashMap<String, String>,
     chart_map: &ChartMap,
@@ -465,8 +462,7 @@ fn acquire_leaf<'a, 'input>(
             child,
             shape_type,
             transform,
-            within_group,
-            z_order,
+            group_order,
             theme,
             media_map,
             chart_map,
@@ -484,8 +480,7 @@ fn acquire_typed_leaf(
     child: roxmltree::Node,
     shape_type: Option<roxmltree::Node>,
     transform: GroupTransform,
-    within_group: bool,
-    z_order: u32,
+    group_order: Option<u32>,
     theme: &ThemeColors,
     media_map: &HashMap<String, String>,
     chart_map: &ChartMap,
@@ -533,7 +528,7 @@ fn acquire_typed_leaf(
         // sibling). Retain placement only, so pictures, shadows and text can
         // never escape the visibility gate through another paint layer.
         shape = ShapeRun {
-            inline: !within_group
+            inline: group_order.is_none()
                 && vml_image::present(child, shape_type)
                 && vml_css_str(style, "position") != Some("absolute"),
             text_box_content: Vec::new(),
@@ -559,15 +554,15 @@ fn acquire_typed_leaf(
         // above the image. A picture does not use the host's custom path.
         // Preserve the former ImageRun's inline ownership when a standalone
         // picture gains a backing brush; group placement belongs to its wrapper.
-        shape.inline = !within_group && !picture.anchor;
+        shape.inline = group_order.is_none() && !picture.anchor;
         shape.vml_picture = Some(Box::new(picture));
     }
-    if within_group {
+    if let Some(z_order) = group_order {
+        shape.z_order = z_order;
         shape.anchor_acquisition = None;
         shape.anchor_x_relative_from = Some("column".into());
         shape.anchor_y_relative_from = Some("paragraph".into());
     }
-    shape.z_order = z_order;
     let (x, y, width, height, rotation, flip_h, flip_v) = (
         &mut shape.anchor_x_pt,
         &mut shape.anchor_y_pt,
@@ -618,13 +613,13 @@ fn acquire_typed_leaf(
 mod tests {
     use super::*;
 
-    fn parse(xml: &str) -> (ShapeRun, Vec<PendingParseDiagnostic>) {
+    fn parse_runs(xml: &str) -> (Vec<DocRun>, Vec<PendingParseDiagnostic>) {
         let xml = format!(
             r#"<w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{xml}</w:pict>"#
         );
         let doc = XmlDoc::parse(&xml).unwrap();
         let mut diagnostics = Vec::new();
-        let mut runs = parse_groups(
+        let runs = parse_groups(
             &StyleMap::default(),
             &mut NumberingMap::default(),
             doc.root_element(),
@@ -636,6 +631,11 @@ mod tests {
             &mut diagnostics,
         )
         .unwrap();
+        (runs, diagnostics)
+    }
+
+    fn parse(xml: &str) -> (ShapeRun, Vec<PendingParseDiagnostic>) {
+        let (mut runs, diagnostics) = parse_runs(xml);
         let DocRun::Shape(shape) = runs.remove(0) else {
             panic!("group wrapper")
         };
@@ -1009,6 +1009,21 @@ mod tests {
             })
             .collect();
         assert_eq!(positions, vec![0.0, 5.0, 10.0]);
+    }
+
+    /// A pict sibling is placed by its own style; only members take the order
+    /// of their group.
+    #[test]
+    fn a_shape_beside_a_group_keeps_its_z_index() {
+        let (runs, _) = parse_runs(
+            r#"<v:group style="position:absolute;width:10pt;height:10pt;z-index:5"><v:rect style="width:10;height:10;z-index:9"/></v:group>
+               <v:rect style="position:absolute;width:10pt;height:10pt;z-index:251666432"/>"#,
+        );
+        let [DocRun::Shape(group), DocRun::Shape(sibling)] = &runs[..] else {
+            panic!("two shapes")
+        };
+        assert_eq!(sibling.z_order, 251_666_432);
+        assert!(matches!(&children(group)[0], DocRun::Shape(member) if member.z_order == 0));
     }
 
     #[test]

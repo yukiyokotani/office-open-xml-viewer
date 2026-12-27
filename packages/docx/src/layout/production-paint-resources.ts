@@ -11,7 +11,7 @@ import type {
 import type { ImageMetadataRecord, MathOccurrence, PictureBulletSizeResolver } from './resources.js';
 import type { BodyAcquisitionInputProjections } from './acquisition-input-projections.js';
 import { mathDrawingKeys } from './math-drawings.js';
-import { shapeStroke, type ShapeStrokeFacts } from './shape-drawing-plan.js';
+import { shapeGeometry, shapeStroke, type ShapeGeometryFacts, type ShapeStrokeFacts } from './shape-drawing-plan.js';
 import { chartResourceKey, imageResourceKey, vmlPictureResourceKey, vmlStrokeResourceKey, vmlEdgeResourceKey } from './source-key.js';
 import { documentPageBackgroundStory, documentPageObjects } from '../page-object-wire.js';
 import { pageObjectStorySource } from './body-layout-input.js';
@@ -29,7 +29,7 @@ export function chartPaintResourceKey(source: import('./types.js').SourceRef): s
   return chartResourceKey(source);
 }
 
-type ImageDescriptorOptions = Partial<ImageRun> & Pick<ImagePaintResourceDescriptor, 'vmlFill' | 'vmlStrokePattern' | 'effectHost' | 'tile' | 'outline'>;
+type ImageDescriptorOptions = Partial<ImageRun> & Pick<ImagePaintResourceDescriptor, 'vmlFill' | 'vmlStrokePattern' | 'effectHost' | 'tile' | 'outline' | 'geometry'>;
 
 type ImageDescriptorCandidate = Omit<ImagePaintResourceDescriptor, 'intrinsicSize' | 'mimeType'>;
 
@@ -59,6 +59,7 @@ function imageCandidate(
     ...(run.blipEffects?.length ? { blipEffects: run.blipEffects.map(effect => ({ ...effect })) } : {}),
     ...(run.effectHost === undefined ? {} : { effectHost: { ...run.effectHost } }),
     ...(run.outline === undefined ? {} : { outline: run.outline }),
+    ...(run.geometry === undefined ? {} : { geometry: run.geometry }),
   };
 }
 
@@ -95,10 +96,13 @@ function collectDescriptorCandidates(
   };
   const visitRun = (run: DocRun, source: import('./types.js').SourceRef): void => {
     if (run.type === 'image') {
-      const line = (run as Readonly<{ __outline?: ShapeStrokeFacts }>).__outline;
+      const { __outline: line, __geometry: cut } =
+        run as Readonly<{ __outline?: ShapeStrokeFacts; __geometry?: ShapeGeometryFacts }>;
       const outline = line && shapeStroke(line);
       addImage('image', source, run.imagePath, run.mimeType, run.widthPt, run.heightPt,
-        outline ? { ...run, outline } : run);
+        outline || cut
+          ? { ...run, ...(outline ? { outline } : {}), ...(cut ? { geometry: shapeGeometry(cut) } : {}) }
+          : run);
       return;
     }
     if (run.type === 'chart') {

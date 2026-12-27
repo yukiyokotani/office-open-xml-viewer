@@ -174,10 +174,11 @@ describe('Word specified spacing for ordinary Latin text', () => {
     expect(paragraph.flowBounds.heightPt).toBe(120);
   });
 
-  it('preserves the exact-line partition only where the float changes the line window', () => {
+  it('keeps four fifths of an exact line where a float changes the line window', () => {
+    // WORD_EXACT_LINE_BASELINE: Windows PDFs of exact 20 and 680pt lines beside square boxes.
     const paragraph = render('Arial', 10, { rule: 'exact', value: 30, explicit: true },
       false, undefined, 15, false, 10, true);
-    expect(paragraph.lines.map(line => line.baselinePt - line.bounds.yPt)).toEqual([17, 17, 24]);
+    expect(paragraph.lines.map(line => line.baselinePt - line.bounds.yPt)).toEqual([24, 24, 24]);
   });
 
   it('keeps installed local aliases in the authored-face baseline class', () => {

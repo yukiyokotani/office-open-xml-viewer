@@ -8,7 +8,7 @@ import { libreOfficeLineBox, LIBRARY_ABSENT_FAR_EAST_FACE_LINE, WORD_FAR_EAST_SI
 /** How a face's tables become a line box: Word's projection (OOXML), the same
  * without the face's line gap (WORD_NO_LEADING_LINE), the
  * plain hhea box of a producer's grid-snapped lines (`plainLineBoxes`), or
- * LIBREOFFICE_FONT_LINE_BOX for a producer's unsnapped lines
+ * LIBREOFFICE_FONT_LINE_BOX for a producer's horizontal lines, snapped or not
  * (`libreOfficeLineBoxes`). */
 export type FontLineBoxProjection = 'word' | 'word-no-leading' | 'plain' | 'libreoffice' | 'libreoffice-no-leading'
   | 'libreoffice-ms-word-grid' | 'libreoffice-ms-word-grid-no-leading';
@@ -31,9 +31,9 @@ export function wordLineBoxes(
   return text?.libreOfficeLineBoxes !== true && text?.plainLineBoxes !== true;
 }
 
-/** The projection of a producer's line boxes: grid-snapped lines of a
- * `plainLineBoxes` producer take the plain box, unsnapped lines of a
- * `libreOfficeLineBoxes` producer LIBREOFFICE_FONT_LINE_BOX; OOXML keeps
+/** The projection of a producer's line boxes: horizontal lines of a
+ * `libreOfficeLineBoxes` producer take LIBREOFFICE_FONT_LINE_BOX, other
+ * grid-snapped lines of a `plainLineBoxes` producer the plain box; OOXML keeps
  * Word's projection, without the line gap under WORD_NO_LEADING_LINE. */
 export function fontLineBoxProjection(
   service: Pick<TextLayoutService, 'plainLineBoxes' | 'libreOfficeLineBoxes' | 'libreOfficeMsWordGridMetrics'
@@ -44,10 +44,13 @@ export function fontLineBoxProjection(
   vertical = false,
 ): FontLineBoxProjection {
   if (service?.noExternalLeading === true && wordLineBoxes(service)) return 'word-no-leading';
-  if (lineGridActive) return service?.plainLineBoxes === true ? 'plain' : 'word';
-  if (service?.libreOfficeLineBoxes !== true || vertical) return 'word';
+  const ownLines = service?.libreOfficeLineBoxes === true && !vertical;
+  if (lineGridActive && !ownLines) return service?.plainLineBoxes === true ? 'plain' : 'word';
+  if (!ownLines) return 'word';
   const leading = service.noExternalLeading === true ? '-no-leading' : '';
-  return service.libreOfficeMsWordGridMetrics === true
+  // LIBREOFFICE_GRID_LINE_CELLS: a snapped line has the same box, without the
+  // share that MsWordCompGridMetrics adds off the grid.
+  return !lineGridActive && service.libreOfficeMsWordGridMetrics === true
     ? `libreoffice-ms-word-grid${leading}` : `libreoffice${leading}`;
 }
 

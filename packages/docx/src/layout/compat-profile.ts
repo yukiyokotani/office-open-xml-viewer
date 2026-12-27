@@ -8,6 +8,19 @@ export type HeaderFooterDisplayedExtentMode = 'whole-story' | 'mode15' | 'pre-mo
 /** Dashes that break words (word-dash-line-breaks). */
 export type DashLineBreaks = 'all' | 'en-dash' | 'none' | 'uax14';
 
+/** Where bordered neighbours with other left or right edges do not join. */
+export type ParagraphBoxSplit = boolean | 'every-border';
+
+/** The split in the main body, or in a detached story (header, footer, note,
+ * text box), which only `'every-border'` reaches. */
+export function paragraphBoxSplit(
+  compat: Readonly<{ paragraphBorderBoxSplitsOnEdgeChange: ParagraphBoxSplit }>,
+  mainBody: boolean,
+): ParagraphBoxSplit {
+  const split = compat.paragraphBorderBoxSplitsOnEdgeChange;
+  return split === 'every-border' ? split : mainBody && split;
+}
+
 /**
  * Document-level compatibility profile.
  *
@@ -72,6 +85,12 @@ export interface DocxCompatProfile {
    * @compatRule word-header-footer-positioned-table
    * @compatRule word-body-table-at-story-table */
   readonly headerFooterTextWrapsTables: boolean;
+  /** The drawings of a header that its own text is laid out over, as if they
+   * were not there: topAndBottom ones before compatibility mode 15, none from
+   * mode 15 on, and every one for a producer that shows stories whole
+   * (`__wholeHeaderFooterStories`).
+   * @compatRule word-header-anchor-wrap */
+  readonly headerTextOverDrawings: 'none' | 'topAndBottom' | 'every';
   /** An earlier or omitted compatibility mode of a Word source (not a
    * producer that shows stories whole) places a body table row that starts a
    * page whose interval a header or footer narrows whole past the band.
@@ -344,6 +363,12 @@ export interface DocxCompatProfile {
    */
   readonly inlinePictureAutoLeading: boolean;
   /**
+   * What gives a line of inline drawings its least height: the paragraph mark
+   * before compatibility mode 15, the run of each drawing in it.
+   * @compatRule word-inline-picture-auto-leading
+   */
+  readonly inlinePictureLeastLine: 'mark' | 'run';
+  /**
    * Compatibility mode other than 15 (including omitted).
    * @compatRule word-line-end-justification
    */
@@ -412,10 +437,13 @@ export interface DocxCompatProfile {
    * paragraphs and cells of main-body tables (StoryContext.mainBodyFlow);
    * headers, footers, notes and text boxes keep the group. Every other
    * mode keeps the ECMA-376 §17.3.1.24 group; that includes a binary Word
-   * document, whose model is compatibility mode 11.
+   * document, whose model is compatibility mode 11. `'every-border'`:
+   * LibreOffice joins no paragraphs whose left or right edges differ,
+   * whatever sides have a border (24.2 PDFs: another left or right margin or
+   * a hanging indent; four sides or top and bottom only; body, cells, notes).
    * @compatRule word-paragraph-border-flow-reservation
    */
-  readonly paragraphBorderBoxSplitsOnEdgeChange: boolean;
+  readonly paragraphBorderBoxSplitsOnEdgeChange: ParagraphBoxSplit;
 
   // Line breaking.
   /**
@@ -471,6 +499,13 @@ export interface DocxCompatProfile {
    * @compatRule libreoffice-paragraph-bidi
    */
   readonly runDirectionUnauthored: boolean;
+  /**
+   * The cells of a line grid hold a line's whole box, whatever its script,
+   * instead of Word's design height of its East Asian text (the producer
+   * setting `__plainFontLineBoxes`).
+   * @compatRule libreoffice-grid-line-cells
+   */
+  readonly gridCountsLineBoxes: boolean;
   /**
    * Compatibility mode omitted or below 15.
    * @compatRule word-grid-right-indent-pitch-alignment
@@ -573,6 +608,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
     readonly __noLeading?: boolean;
     readonly __plainTableRowPagination?: boolean;
     readonly __pageTablesPassMargin?: boolean;
+    readonly __plainFontLineBoxes?: boolean;
     readonly __libreOfficeLineBoxes?: boolean;
   };
 
@@ -610,6 +646,7 @@ export function buildDocxCompatProfile(
     headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories === true ? 'whole-story'
       : preMode15 ? 'pre-mode15' : 'mode15',
     headerFooterTextWrapsTables: settings?.__wholeHeaderFooterStories === true || !preMode15,
+    headerTextOverDrawings: settings?.__wholeHeaderFooterStories === true ? 'every' : preMode15 ? 'topAndBottom' : 'none',
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
     overBandCantSplitRow: preMode15 && settings?.__plainTableRowPagination !== true ? 'whole' : 'continue',
     overBandHeaderRowMoves: settings?.__plainTableRowPagination !== true,
@@ -650,6 +687,7 @@ export function buildDocxCompatProfile(
     specifiedTextLineBoxMode15: mode15,
     verticalExactLineAxisMode15: mode15,
     inlinePictureAutoLeading: mode15,
+    inlinePictureLeastLine: mode15 ? 'run' : 'mark',
     gridEdgeBesideFloatKeepsRelief: mode15,
     hostFloatBottomMarginDeferral: mode15,
     neverTableSearch: settings?.__plainTableRowPagination === true ? 'below' : mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
@@ -667,7 +705,7 @@ export function buildDocxCompatProfile(
     mode14ColumnLineStartOrigin: mode14,
     throughWrapStepsLines: mode15,
     squareWrapGap: settings?.__plainTableRowPagination === true ? 'fit' : preMode15 ? 'sole' : 'least',
-    paragraphBorderBoxSplitsOnEdgeChange: mode15,
+    paragraphBorderBoxSplitsOnEdgeChange: settings?.__libreOfficeLineBoxes === true ? 'every-border' : mode15,
     tabDisplacedReadingFrame: preMode15,
     latinInterwordXavgFloor: latinLineEndRoom,
     compressedSpaceLineFitMode: authoredPreMode15,
@@ -677,6 +715,7 @@ export function buildDocxCompatProfile(
     dashLineBreaks: settings?.__plainTableRowPagination === true ? 'uax14'
       : !preMode15 || !compressesPunctuation ? 'all' : mode14 ? 'en-dash' : 'none',
     runDirectionUnauthored: settings?.__libreOfficeLineBoxes === true,
+    gridCountsLineBoxes: settings?.__plainFontLineBoxes === true,
     gridRightIndentPitchAlignment: preMode15,
     snapToCharsCellsFillWidth: mode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',

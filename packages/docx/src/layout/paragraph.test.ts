@@ -931,7 +931,7 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
     } as unknown as CanvasRenderingContext2D;
   }
 
-  function measureInlineParagraph(runs: DocParagraph['runs'], multiple: number | null = 1, options: { markFontSize?: number; context?: CanvasRenderingContext2D; documentHasEastAsianText?: boolean; compatibilityMode?: number; admitRunLeading?: boolean; exactPt?: number; atLeastPt?: number; vertical?: boolean | 'lr'; source?: typeof source | { story: 'header'; storyInstance: string; path: readonly number[] } } = {}) {
+  function measureInlineParagraph(runs: DocParagraph['runs'], multiple: number | null = 1, options: { markFontSize?: number; context?: CanvasRenderingContext2D; documentHasEastAsianText?: boolean; compatibilityMode?: number; admitRunLeading?: boolean; exactPt?: number; atLeastPt?: number; vertical?: boolean | 'lr'; libreOffice?: true; source?: typeof source | { story: 'header'; storyInstance: string; path: readonly number[] } } = {}) {
     const selectedContext = options.context ?? measureContext;
     const value = {
       ...paragraph, runs, defaultFontSize: options.markFontSize ?? 10, defaultFontFamily: 'Test Sans',
@@ -956,6 +956,7 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
       },
       body: [], headers: { default: null, first: null, even: null },
       footers: { default: null, first: null, even: null },
+      ...(options.libreOffice ? { settings: { __libreOfficeLineBoxes: true } as never } : {}),
     }, { measureContext: selectedContext });
     const environment = {
       documentHasEastAsianText: options.documentHasEastAsianText ?? false, pageWritingMode: 'horizontal-tb' as const,
@@ -1343,16 +1344,23 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
       .toBeCloseTo(natural + markSingle / 2, 10);
   });
 
-  it('keeps the existing East Asian slot policy when acquiring inline-run leading', () => {
-    const context = inlineFontMetricContext(true);
-    const options = { context, documentHasEastAsianText: true };
-    // The East Asian probe box of the context above at the run's 20pt. An empty
-    // paragraph is no reference: WORD_EMPTY_MARK_ASCII_FACE measures its mark
-    // with the ascii face, while object-run leading keeps the slot policy.
-    const runSingle = 20 * (1.4 + 0.2);
+  it('takes the leading of a line of drawings from the Latin face in a document with East Asian text', () => {
+    // WORD_INLINE_PICTURE_AUTO_LEADING: a Word control (picture-min) gives 1.5
+    // times the line of Times New Roman, not of the East Asian face.
+    const options = { context: inlineFontMetricContext(true), documentHasEastAsianText: true };
     const object = { ...inlineShape(40), __inlineObjectFontFacts: { fontSize: 20, fontFamily: 'Test Sans' } };
-    expect(measureInlineParagraph([object], 1.5, options).lines[0]!.advancePt)
-      .toBeCloseTo(40 + runSingle / 2, 10);
+    const latin = measureInlineParagraph([object], 1.5, { context: options.context }).lines[0]!.advancePt;
+    expect(latin).toBeLessThan(40 + 20 * (1.4 + 0.2) / 2);
+    expect(measureInlineParagraph([object], 1.5, options).lines[0]!.advancePt).toBeCloseTo(latin, 10);
+  });
+
+  it.each([{ libreOffice: true as const }, { vertical: true }, { vertical: 'lr' as const }])('leaves the leading of such a line as it was: %j', (scope) => {
+    const context = inlineFontMetricContext(true);
+    const object = { ...inlineShape(40), __inlineObjectFontFacts: { fontSize: 10, fontFamily: 'Test Sans' } };
+    const height = (documentHasEastAsianText: boolean) =>
+      measureInlineParagraph([object], 1.5, { ...scope, context, documentHasEastAsianText }).lines[0]!.advancePt;
+    // Half of the 10pt line: 1.6 em of the East Asian face, 1 em of the Latin one.
+    expect(height(true) - height(false)).toBeCloseTo(3, 10);
   });
 
   it('places an inline shape bottom on the visible text baseline', () => {

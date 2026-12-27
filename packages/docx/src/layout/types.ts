@@ -678,6 +678,8 @@ export type ImagePaintResourceDescriptor = Readonly<{
    * painted bounds (independent of `intrinsicSize`). */
   tile?: DeepReadonly<import('@silurus/ooxml-core').TileInfo>;
   blipEffects?: DeepReadonly<import('@silurus/ooxml-core').BlipEffect[]>;
+  /** The geometry of `pic:spPr` that cuts the picture; absent for its box. */
+  geometry?: import('@silurus/ooxml-core').DrawingMLShapeGeometry;
   /** `pic:spPr/a:ln`, painted outside the picture. */
   outline?: DeepReadonly<Stroke>;
   /** Host shape orientation for CT_Blip effects on a shape blip fill
@@ -1076,6 +1078,13 @@ export interface TableRowLayout extends LayoutNodeBase {
   readonly heightPt: number;
   readonly contentHeightPt: number;
   readonly repeatedHeader?: boolean;
+  /** What the row needs below its advance where a fragment of the table ends
+   * after it (its bottom rule, the outer cell spacing), for the balance of
+   * columns; absent when none. */
+  readonly closingRulePt?: number;
+  /** What the row needs above its advance where a fragment of a table with
+   * cell spacing starts with it; absent without cell spacing. */
+  readonly openingSpacingPt?: number;
   /** {@link TableRowLayoutInput.keepNext}, for the balance of columns. */
   readonly keepNext?: true;
 }

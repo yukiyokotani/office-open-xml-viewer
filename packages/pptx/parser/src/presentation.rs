@@ -9,7 +9,8 @@ use crate::fill::parse_background;
 use crate::limits::{note_layout_master_parse, pptx_internal_limits, pptx_slide_json_limit};
 use crate::markdown::{render_review_comments_md, render_slide_md, MarkdownWriter};
 use crate::master::{
-    build_master_bundle, default_text_level_colors, parse_layout, parse_master_level_bullets,
+    build_master_bundle, default_text_level_bullets, default_text_level_colors,
+    default_text_level_run_properties, parse_layout, parse_master_level_bullets,
     parse_master_level_colors, parse_master_level_run_properties, parse_master_txstyle_color,
     DefaultTextLevels, EffectiveMaster, MasterStyleTier, ParsedLayout, ParsedMaster,
 };
@@ -846,6 +847,8 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
                 .unwrap_or_default();
             let default_text = DefaultTextLevels {
                 colors: default_text_level_colors(dts, &theme),
+                run_properties: default_text_level_run_properties(dts, &theme),
+                bullets: default_text_level_bullets(dts, &theme),
                 ..bundle.default_text.clone()
             };
             EffectiveMaster {
@@ -907,9 +910,7 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
                 &bundle.master_anchors,
                 &bundle.master_body_pr,
                 &bundle.master_transforms,
-                &bundle.master_alignments,
-                &bundle.master_ea_ln_brk,
-                &bundle.master_spacing,
+                &bundle.master_level_paragraphs,
                 layout_theme,
                 layout_part,
                 layout_rels,

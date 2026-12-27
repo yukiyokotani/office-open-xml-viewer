@@ -19,6 +19,32 @@ use docx_model::{
     ShapeRun, SrcRect, TblpPr, TextBoxBlockWire,
 };
 
+/// LibreOffice has the line grid of a page (`style:layout-grid-mode`)
+/// in the page's body alone, not in the content of a frame. The layout knows
+/// a frame that is read as a floating table only as a table of the body.
+fn leave_page_grid(content: &mut [BodyElement]) {
+    fn leave(table: &mut DocTable) {
+        for element in table
+            .rows
+            .iter_mut()
+            .flat_map(|row| &mut row.cells)
+            .flat_map(|cell| &mut cell.content)
+        {
+            match element {
+                CellElement::Paragraph(paragraph) => paragraph.snap_to_grid = Some(false),
+                CellElement::Table(nested) => leave(nested),
+            }
+        }
+    }
+    for element in content {
+        match element {
+            BodyElement::Paragraph(paragraph) => paragraph.snap_to_grid = Some(false),
+            BodyElement::Table(nested) => leave(nested),
+            _ => {}
+        }
+    }
+}
+
 /// Drawing definitions of `office:styles` (§16.40-§16.46): gradients,
 /// hatches, fill images, markers and dash styles, by `draw:name`.
 #[derive(Default)]
@@ -145,6 +171,7 @@ pub(super) fn inline_image(
         anchor_acquisition: None,
         list_label,
         outline: None,
+        geometry: None,
     }
 }
 
@@ -962,6 +989,7 @@ impl<'a> Reader<'a> {
         };
         let inner = (width - left - right - 2.0 * border_width).max(1.0);
         let mut content = self.contained_story_in(text_box, inner, graphic.chain.clone(), false)?;
+        leave_page_grid(&mut content);
         let bare = border.is_none() && fill.is_none() && left + top + right + bottom == 0.0;
         // Where the table lies within the frame, and the room it leaves there:
         // text wraps around the frame.

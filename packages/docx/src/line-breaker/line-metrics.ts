@@ -4,7 +4,7 @@ import { canvasFontRouteFaces, measureResolvedCanvasFontBoxRatio, SYNTHETIC_ASCE
 import type { NumberingMarkerShapeInput } from '../layout/types.js';
 import type { MeasurementTextContext } from '../layout/measurement-capabilities.js';
 import type { ParagraphLayoutSource, TextLayoutService } from '../layout/text.js';
-import { wordDegenerateLineSpacingIsSingle, wordEastAsianGridLineCells, wordFarEastSingleLinePx, wordUseFeLayoutInheritedGridHeightPx, wordUseFeLayoutParagraphMarkGridAdvancePx, wordInlinePictureAutoLineHeightPx, wordLatinDesignGridSingleHeight, gridCellsExtent, WORD_EMPTY_MARK_ASCII_FACE, WORD_EMPTY_MARK_DESIGN_GRID_CELLS, WORD_GRID_SPECIFIED_LINE_CELLS, WORD_MARK_POSITION_LINE_HEIGHT, wordVerticalSingleLinePx } from '../layout/line-compatibility.js';
+import { libreOfficeEmptyLineIsOneCell, wholeGridExtent, wordDegenerateLineSpacingIsSingle, wordEastAsianGridLineCells, wordFarEastSingleLinePx, wordUseFeLayoutInheritedGridHeightPx, wordUseFeLayoutParagraphMarkGridAdvancePx, wordInlinePictureAutoLineHeightPx, wordLatinDesignGridSingleHeight, gridCellsExtent, WORD_EMPTY_MARK_ASCII_FACE, WORD_EMPTY_MARK_DESIGN_GRID_CELLS, WORD_GRID_SPECIFIED_LINE_CELLS, WORD_MARK_POSITION_LINE_HEIGHT, wordVerticalSingleLinePx } from '../layout/line-compatibility.js';
 import { type DocGridCtx, type LayoutLine } from './model.js';
 import { isGridLineRule } from './advance.js';
 import { buildFont, getDefaultFontFamily, getDefaultFontSize } from './font-routes.js';
@@ -122,6 +122,8 @@ export function lineBoxHeight(
   // (§17.6.5 / §17.3.1.32), so `word-east-asian-grid-line-allocation` gates
   // whole-cell allocation on the line's script.
   const gridSingleCell = (): number => {
+    // LIBREOFFICE_GRID_LINE_CELLS: another producer's cells hold the whole line.
+    if (grid?.countsLineBoxes) return wholeGridExtent(natural, pitchPx);
     if (!eastAsian) {
       // WORD_LATIN_DESIGN_GRID_CELLS admits design metrics only; unknown
       // Canvas boxes keep the existing floor.
@@ -487,6 +489,14 @@ export function paragraphMarkLineMetrics(
   // the baseline, and that whole box then follows the paragraph's line rule.
   // Exact spacing ignores the picture (the caller passes no minimum).
   asc = Math.max(asc, minimumAscentPx);
+  // LIBREOFFICE_GRID_LINE_CELLS: an empty paragraph's one cell.
+  const oneCellPx = emptyMark && minimumAscentPx <= 0 && grid?.countsLineBoxes && isGridLineRule(grid)
+    && libreOfficeEmptyLineIsOneCell(para, effectiveLineSpacing) ? grid.linePitchPt! * scale : Infinity;
+  if (asc + desc > oneCellPx) {
+    const share = oneCellPx / (asc + desc);
+    asc *= share;
+    desc *= share;
+  }
   // A mark that WORD_EMPTY_MARK_ASCII_FACE moved off its East Asian routing
   // keeps the design height of a selected resource that records only its Far
   // East line: that face has no other design line, and the line height is a
@@ -513,6 +523,10 @@ export function paragraphMarkLineMetrics(
     const half = verticalSingle(asc + desc) / 2;
     asc = half;
     desc = half;
+  }
+  if (oneCellPx < Infinity) {
+    designIntendedSingle = Math.min(designIntendedSingle, oneCellPx);
+    intendedSingle = Math.min(intendedSingle, oneCellPx);
   }
   let gridCountSingle = eastAsian
     ? Math.max(

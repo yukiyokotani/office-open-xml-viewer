@@ -948,6 +948,8 @@ pub struct StyleMap {
     pub(crate) zero_frame_y_is_inline: bool,
     /// The parse builds the final view (`final_view.rs`).
     pub(crate) final_view: bool,
+    /// A header or footer names a style (`style_references`).
+    pub(crate) referenced: bool,
     /// The document's `m:mathPr` (settings part, ECMA-376 §22.1.2.62).
     pub(crate) math_settings: ooxml_common::math::MathSettings,
 }
@@ -1350,6 +1352,7 @@ impl StyleMap {
             keeps_space_of_same_style_in_tables: false,
             zero_frame_y_is_inline: false,
             final_view: false,
+            referenced: false,
             math_settings: Default::default(),
         }
     }
@@ -1368,6 +1371,7 @@ impl StyleMap {
             keeps_space_of_same_style_in_tables: false,
             zero_frame_y_is_inline: false,
             final_view: false,
+            referenced: false,
             math_settings: Default::default(),
         }
     }
@@ -2345,7 +2349,8 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             fmt.space_before = Some(twips_to_pt(&v));
         }
         if let Some(v) = attr_w(sp, "after") {
-            fmt.space_after = Some(twips_to_pt(&v));
+            // ST_TwipsMeasure has no sign; the layout takes none either.
+            fmt.space_after = Some(twips_to_pt(&v).max(0.0));
         }
         if let Some(v) = attr_w(sp, "line") {
             let rule = attr_w(sp, "lineRule").unwrap_or_else(|| "auto".to_string());
@@ -2656,8 +2661,8 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             h_rule: attr_w(fp, "hRule"),
             h_space: twips("hSpace"),
             v_space: twips("vSpace"),
-            w: twips("w"),
-            h: twips("h"),
+            w: twips("w").map(|v| v.max(0.0)),
+            h: twips("h").map(|v| v.max(0.0)),
             x: twips("x"),
             y: twips("y"),
             x_align: attr_w(fp, "xAlign"),

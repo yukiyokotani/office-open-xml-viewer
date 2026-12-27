@@ -357,14 +357,12 @@ describe('reviewed note admission regressions', () => {
     } finally { finalizer.mockRestore(); policy.mockRestore(); }
   });
 
-  it('preserves admission geometry when recovered columns fail finalization', () => {
+  it('opens a document whose recovered columns pass the page edge', () => {
     const model = document('footnote', Array.from({ length: 9 }, () => paragraph('n;')), 11, 3);
     model.section.columns = { count: 3, spacePt: 10, equalWidth: false, sep: false,
       cols: [40, 60, 80].map(widthPt => ({ widthPt, spacePt: 10 })) };
     model.body = [paragraph('before;'), paragraph('before;'), ...model.body] as BodyElement[];
-    expect(() => render(model, false)).toThrow(expect.objectContaining({
-      name: 'FootnoteAdmissionOverflowError', reservePt: 96, admissionChargePt: 106, freshPageExtentPt: 80,
-    }));
+    expect(() => render(model, false)).not.toThrow();
   });
 
   it('charges every repeated table materialization before an inner recovery loop can fan out', () => {

@@ -17,7 +17,8 @@ beforeAll(async () => {
  *
  * A paragraph is its number of words; `40:20` ends with a reference to a note
  * of 20 words. `T1440@285,246` is a table with columns of that width at that
- * offset from its text (`TP…`: from the page). `/` separates rows, `|` cells
+ * offset from its text (`TP…`: from the page; `Tm…`, `TPp…`: across from the
+ * margin or the page). `/` separates rows, `|` cells
  * and `;` paragraphs. */
 const CASES: ReadonlyArray<readonly [string, mode: number | null, columns: number, blocks: readonly string[]]> = [
   ['a row whose rest has notes', 15, 2, [
@@ -59,11 +60,11 @@ function build(mode: number | null, columns: number, blocks: readonly string[]) 
     return `<w:p><w:pPr><w:spacing w:after="120"/></w:pPr>${run}<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="${noteId}"/></w:r></w:p>`;
   };
   const body = blocks.map((block) => {
-    const table = /^T(P?)(\d+)@(\d+),(\d+) (.*)$/.exec(block);
+    const table = /^T(P?)([mp]?)(\d+)@(\d+),(\d+) (.*)$/.exec(block);
     if (!table) return paragraph(block);
-    const [, page, width, x, y, content] = table;
+    const [, page, across, width, x, y, content] = table;
     const rows = content!.split(' / ').map((row) => row.split(' | '));
-    return `<w:tbl><w:tblPr><w:tblpPr w:leftFromText="142" w:rightFromText="142" w:vertAnchor="${page ? 'page' : 'text'}" w:horzAnchor="text" w:tblpX="${x}" w:tblpY="${y}"/><w:tblW w:w="${Number(width) * rows[0]!.length}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${`<w:gridCol w:w="${width}"/>`.repeat(rows[0]!.length)}</w:tblGrid>${rows.map((row) =>
+    return `<w:tbl><w:tblPr><w:tblpPr w:leftFromText="142" w:rightFromText="142" w:vertAnchor="${page ? 'page' : 'text'}" w:horzAnchor="${across ? { m: 'margin', p: 'page' }[across] : 'text'}" w:tblpX="${x}" w:tblpY="${y}"/><w:tblW w:w="${Number(width) * rows[0]!.length}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${`<w:gridCol w:w="${width}"/>`.repeat(rows[0]!.length)}</w:tblGrid>${rows.map((row) =>
       `<w:tr>${row.map((cell) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${cell.split(' ; ').map(paragraph).join('')}</w:tc>`).join('')}</w:tr>`).join('')}</w:tbl>`;
   }).join('');
   const separator = (type: string, id: number) =>
@@ -136,5 +137,25 @@ describe('a floating table row with footnotes that is taller than its page', () 
         measureContext: measureContext(), allowFootnoteContinuation: continues,
       }), { currentDateMs: 0 }) as DocumentLayout;
       expect(printedWords(layout).sort()).toEqual(written);
+    });
+});
+
+// The place across does not follow the column. Library policy: Word does not cut a positioned table in several columns.
+describe('a table positioned from the margin or the page that is cut in two columns', () => {
+  it.each([12, 14, 15].flatMap((mode) => ['', ':12'].map((note) => [mode, note] as const)))(
+    'goes on on the next page, not over its last part (mode %d, note "%s")', (mode, note) => {
+      for (const table of ['Tm1440@100,100', 'TPp1440@1540,8000']) {
+        const row = `80${note} | 3`;
+        const { written, document } = build(mode, 2, ['60', `${table} ${Array.from({ length: 5 }, () => row).join(' / ')}`, '40']);
+        const layout = layoutDocument(document, createLayoutServices(document, {
+          measureContext: measureContext(), allowFootnoteContinuation: true,
+        }), { currentDateMs: 0 }) as DocumentLayout;
+        expect(printedWords(layout).sort()).toEqual(written);
+        const parts = layout.pages.map((page) => page.layers.body.filter((node) => node.kind === 'table').map((node) => node.flowBounds));
+        expect(parts.filter((page) => page.length > 0).length).toBeGreaterThan(1);
+        for (const page of parts) for (const [index, a] of page.entries()) for (const b of page.slice(index + 1)) {
+          expect(a.xPt + a.widthPt <= b.xPt || b.xPt + b.widthPt <= a.xPt || a.yPt + a.heightPt <= b.yPt || b.yPt + b.heightPt <= a.yPt).toBe(true);
+        }
+      }
     });
 });

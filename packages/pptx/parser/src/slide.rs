@@ -4,8 +4,7 @@ use crate::comments::load_pptx_comments;
 use crate::fill::parse_background;
 use crate::limits::{note_layout_master_parse, pptx_internal_limits};
 use crate::master::{
-    read_show_master_sp, EffectiveMaster, LayoutPlaceholders, MasterStyleTier, ParsedLayout,
-    ParsedMaster,
+    read_show_master_sp, EffectiveMaster, LayoutPlaceholders, ParsedLayout, ParsedMaster,
 };
 use crate::package::{
     parse_preflighted_pptx_xml, parse_preflighted_pptx_xml_with_limit, read_zip_str, PptxZip,
@@ -79,10 +78,6 @@ pub(crate) fn parse_slide(
         master_smartart_drawings,
         master_bg,
         master_decorative,
-        master_bold,
-        master_italic,
-        master_caps,
-        master_reflection,
         master_color,
         ..
     } = bundle;
@@ -110,40 +105,6 @@ pub(crate) fn parse_slide(
     // master txStyles fallbacks below can be layered on without mutating the
     // shared/cached instance.
     let mut lph = parsed_layout.placeholders.clone();
-    // Fall back to master txStyles defRPr @b/@i when the layout did not specify
-    // bold/italic for a placeholder type. Without this, e.g. the master titleStyle's
-    // b="1" is not applied to ctrTitle / title placeholders.
-    for (t, b) in master_bold.iter() {
-        lph.by_type_bold.entry(t.clone()).or_insert(*b);
-    }
-    for (t, i) in master_italic.iter() {
-        lph.by_type_italic.entry(t.clone()).or_insert(*i);
-    }
-    for (t, c) in master_caps.iter() {
-        lph.by_type_caps.entry(t.clone()).or_insert(c.clone());
-    }
-    for (t, reflection) in master_reflection.iter() {
-        lph.by_type_reflection
-            .entry(t.clone())
-            .or_insert_with(|| reflection.clone());
-    }
-    for (idx, slot) in lph.by_idx_defaults.iter_mut() {
-        let Some(t) = lph.by_idx_placeholder_type.get(idx) else {
-            continue;
-        };
-        slot.bold = slot
-            .bold
-            .or_else(|| MasterStyleTier::get(master_bold, t).copied());
-        slot.italic = slot
-            .italic
-            .or_else(|| MasterStyleTier::get(master_italic, t).copied());
-        if slot.caps.is_none() {
-            slot.caps = MasterStyleTier::get(master_caps, t).cloned();
-        }
-        if slot.reflection.is_none() {
-            slot.reflection = MasterStyleTier::get(master_reflection, t).cloned();
-        }
-    }
     for (t, c) in master_color.iter() {
         lph.by_type_master_color
             .entry(t.clone())

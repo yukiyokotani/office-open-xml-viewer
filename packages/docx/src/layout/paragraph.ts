@@ -181,8 +181,10 @@ import {
 } from './paragraph-wrap-registry.js';
 import {
   paragraphAcquisitionCacheOf,
+  referenceResultsOf,
   type ParagraphAcquisitionRuntimeCache,
 } from './runtime-state.js';
+import { withReferenceResults } from './reference-fields.js';
 import {
   wordLayoutInCellOwnsRowContainment,
   wordRotatedCellPictureFrames,
@@ -3314,6 +3316,11 @@ export interface ParagraphAcquisitionOptions {
    * (DrawingLayout.anchorLayer.cellTopVertical).
    */
   readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
+  /** WORD_HEADER_ANCHOR_WRAP, set for a paragraph of a header: the block
+   * translation its flow still receives, through which the exclusion of a
+   * page-placed drawing is stated in the story; or the drawings that the text
+   * of the story is laid out over (DocxCompatProfile.headerTextOverDrawings). */
+  readonly headerWrapBand?: number | 'topAndBottom' | 'every';
   /**
    * The page frames that translation reaches, when they are not the
    * `anchorFrames` page: in a text box story, the destination page carried
@@ -5421,7 +5428,7 @@ function planMeasuredLines(
     // centres text when the exact line is taller than its content).
     const exactTextLine = exactWordLineBoxes && !nonHorizontalContainerFlow
       && (!verticalPageFrame || (flow.verticalCJK === true && compat.verticalExactLineAxisMode15))
-      && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
+      && (!verticalPageFrame || raw.wrapAffected !== true || clearOfOtherExclusions(raw))
       && !raw.segments.some((segment) => 'math' in segment);
     const horizontalExactWordLine = exactTextLine && !verticalPageFrame;
     const exactObjectClass = wordInlineObjectExactLineApplies({
@@ -5434,8 +5441,7 @@ function planMeasuredLines(
     // Table cells and text boxes apply their own content clips.
     const exactObjectClips = exactObjectClass && source.story !== 'textbox' && source.path.length === 1;
     // WORD_EXACT_LINE_BASELINE: the baseline or centred vertical axis sits
-    // four fifths down an exact line. Float-conditioned lines keep their
-    // partition (WORD_SPECIFIED_TEXT_LINE_BOX's side-gap counterexample). Fixed lines of
+    // four fifths down an exact line, beside a float too. Fixed lines of
     // a LibreOffice producer (`libreOfficeLineBoxes`) take their own placement
     // (`__lineExtraAbove` below, else the centred box); only their
     // inline-object lines retain WORD_INLINE_OBJECT_EXACT_LINE.
@@ -5483,9 +5489,10 @@ function planMeasuredLines(
     void WORD_AT_LEAST_LINE_LEADING_BEFORE;
     const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast'
       && measuredLine.advancePt <= context.lineSpacing.value
-      && !verticalPageFrame && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
+      && (!verticalPageFrame || raw.objectGridCellsPt !== undefined)
+      && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
       && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
-      ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, lineBoxHeight(
+      ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, raw.objectGridCellsPt ?? 0, lineBoxHeight(
         null, raw.ascent, raw.descent, 1,
         context.lineGrid.active ? { type: 'lines', linePitchPt: context.lineGrid.pitchPt } : undefined,
         raw.hasRuby === true, raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined, undefined, 0, raw.latinGridCountSingle,
@@ -5503,7 +5510,8 @@ function planMeasuredLines(
       ? measuredLine.topYPt + specified.baselineOffsetPt
       : atLeastRubyLine || atLeastVerticalLine
           ? measuredLine.topYPt + measuredLine.advancePt - (raw.visibleDescent ?? raw.descent)
-          : plannedBaselinePt(measuredLine, context, libreOfficeLines) + atLeastLeadingShiftPt;
+          : plannedBaselinePt(measuredLine, context, libreOfficeLines)
+            + (blockReflectedLines ? -atLeastLeadingShiftPt : atLeastLeadingShiftPt);
     // WORD_VERTICAL_LINE_CENTRED_BOX: the space an automatic multiple adds
     // after the line and an atLeast minimum adds before it follow the strip
     // order. A tbLrV line is reflected across its band at paint, so its extra
@@ -7210,14 +7218,24 @@ function acquireAnchorOccurrence(
     ...(textBoxIds.length ? { textBoxIds } : {}),
   };
   const wrapBounds = effectiveResult.geometry.wrapBounds;
-  const exclusion = wrapBounds && effectiveResult.geometry.wrap.kind !== 'none' ? {
+  const wrapOwnership = anchorAxisOwnership(
+    effectiveResult,
+    'vertical',
+    behavior.layoutInCell && options.anchorCellBounds !== undefined,
+  );
+  const { headerWrapBand } = options;
+  const storyShiftPt = typeof headerWrapBand === 'number' && wrapOwnership === 'page' ? -headerWrapBand : 0;
+  const wrapPolygon = wrapBounds ? effectiveResult.geometry.wrap.polygon?.points ?? rectanglePolygon(wrapBounds) : [];
+  const exclusion = wrapBounds && effectiveResult.geometry.wrap.kind !== 'none'
+    && headerWrapBand !== 'every' && headerWrapBand !== effectiveResult.geometry.wrap.kind ? {
     id: `${options.id}:anchor-exclusion:${occurrenceId}`,
     wrap: effectiveResult.geometry.wrap.kind,
     ...(effectiveResult.geometry.wrap.side
       ? { wrapSide: effectiveResult.geometry.wrap.side }
       : {}),
-    bounds: wrapBounds,
-    polygon: effectiveResult.geometry.wrap.polygon?.points ?? rectanglePolygon(wrapBounds),
+    bounds: storyShiftPt === 0 ? wrapBounds : { ...wrapBounds, yPt: wrapBounds.yPt + storyShiftPt },
+    polygon: storyShiftPt === 0 ? wrapPolygon
+      : wrapPolygon.map((point) => ({ ...point, yPt: point.yPt + storyShiftPt })),
     anchorOccurrenceId: occurrenceId,
     ...(options.anchorLineExemptions?.has(occurrenceId)
       ? { anchorLineExemptTopPt: options.anchorLineExemptions.get(occurrenceId)! }
@@ -7226,11 +7244,8 @@ function acquireAnchorOccurrence(
       && compatOf(options.environment).mode14TightAnchor
       ? { wordMode14TightAnchor: true }
       : {}),
-    verticalOwnership: anchorAxisOwnership(
-      effectiveResult,
-      'vertical',
-      behavior.layoutInCell && options.anchorCellBounds !== undefined,
-    ),
+    // Stated in the story, it moves with the story.
+    verticalOwnership: storyShiftPt === 0 ? wrapOwnership : 'host',
   } satisfies WrapExclusion : undefined;
   const collision: DrawingMLCollisionEntryPt = {
     occurrenceId,
@@ -8942,6 +8957,11 @@ function percentageHorizontalRuleRun(run: ParagraphAcquisitionInput['runs'][numb
   return run.type === 'shape' && ((run as Partial<ParagraphShapeRun>).horizontalRule?.widthFraction ?? null) !== null;
 }
 
+function referenceKey(cache: ParagraphAcquisitionRuntimeCache, services: import('./types.js').LayoutServices | undefined): number | null {
+  const results = services && referenceResultsOf(services);
+  return results ? cache.objectIdentity(results) : null;
+}
+
 function paragraphAcquisitionKey(
   cache: ParagraphAcquisitionRuntimeCache,
   paragraph: ParagraphAcquisitionInput,
@@ -9099,6 +9119,9 @@ function paragraphAcquisitionKey(
       keysPageFields ? environment.displayPageNumber ?? null : null,
       keysPageFields ? environment.pageNumberFormat ?? null : null,
       keysPageFields ? environment.currentDateMs ?? null : null,
+      // The paragraph's own reference fields make it another object
+      // (withReferenceResults); a nested story reads them from the services.
+      nestsEnvironment ? referenceKey(cache, layoutServices) : null,
       // One ordinal per session's exact note numbers and per-note formats.
       !keysNotes ? null : cache.noteNumberingKey(
         environment.noteNumbers ?? EMPTY_NOTE_NUMBERS, environment.noteNumbering?.formats,
@@ -9219,6 +9242,7 @@ function paragraphAcquisitionKey(
     lineOnly || options.anchorCellBounds === undefined ? null : options.anchorCellSplitRow === true,
     lineOnly || !hasCompleteTextBox || !options.acquireCompleteStory
       ? null : cache.objectIdentity(options.acquireCompleteStory),
+    lineOnly || !hasAnchoredPayload ? null : options.headerWrapBand ?? null,
     lineOnly || !hasCompleteTextBox || !options.hostFlowPageTranslationPt
       ? null
       : [options.hostFlowPageTranslationPt.xPt, options.hostFlowPageTranslationPt.yPt,
@@ -9546,7 +9570,8 @@ export function acquireParagraphResult(
       ).layout,
     });
   }
-  paragraph = fitInlineUnwrappedTextBoxes(paragraph, options);
+  paragraph = fitInlineUnwrappedTextBoxes(
+    withReferenceResults(paragraph, options.environment.layoutServices), options);
   options = settledStart(paragraph, options);
   const cache = options.environment.layoutServices
     ? paragraphAcquisitionCacheOf(options.environment.layoutServices)
@@ -10039,6 +10064,7 @@ export function acquireRetainedFrameGroup(
     options.environment.displayPageNumber ?? null,
     options.environment.pageNumberFormat ?? null,
     options.environment.currentDateMs ?? null,
+    (options.environment.layoutServices && referenceResultsOf(options.environment.layoutServices)) ?? null,
     options.environment.documentHasEastAsianText,
     options.environment.layoutServices?.text.fingerprint ?? null,
     options.environment.layoutServices?.images.fingerprint ?? null,

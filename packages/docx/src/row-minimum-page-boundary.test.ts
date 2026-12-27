@@ -386,12 +386,12 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
       /** Per page, the lines of the rows and of the notes, `leftPt` above the end of the page. Each row: its
        * lines, the lines that refer to a note, more of the row. The first note has `noteLines[0]` lines, and so on. */
       const kept = (leftPt: number, mode: number, rows: readonly (readonly [number, readonly number[], object?])[],
-        noteLines: readonly number[], more: object = {}) => {
+        noteLines: readonly number[], more: object = {}, section: object = {}) => {
         let id = 0;
         const body = table(...rows.map(([size, refs, more]) => ({ ...row([paras('l', size).map((entry, index) => (refs.includes(index + 1)
           ? { ...entry, runs: [...entry.runs, referring(`n${++id}`)] } : entry))]), ...more })));
         const { pages: laid } = layout([...paras('p', 20 - Math.ceil(leftPt / 10)), { ...body, ...more }, para('z')], mode,
-          noteLines.map((count, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', count) })), { allowFootnoteContinuation: true });
+          noteLines.map((count, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', count) })), { allowFootnoteContinuation: true }, section);
         return laid.map((page) => [page.layers.body.flatMap((node) => textOf(node as Block)).filter((value) => value.startsWith('l')).length,
           Math.max(0, page.layers.notes.reduce((sum, node) => sum + node.flowBounds.heightPt, -6) / 10)]);
       };
@@ -486,11 +486,107 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         expect(kept(180, mode, rows, [8], { borders: ruled })[0]).toEqual([mode === 15 ? 10 : 9, 0]);
       });
 
-      it.each([14, 15])('leaves a positioned table and its notes as they are (mode %d)', (mode) => {
-        // Its rows take no room of the text: the start of the note would print over them.
+      it.each([12, 14, 15])('cuts a nested table with an exact row that refers to a note like one that is not nested (mode %d)', (mode) => {
+        const pages = (nested: boolean, count: number, every: number, noteLines: number, lead = 0) => {
+          let id = 0;
+          const refer = (entry: ReturnType<typeof para>) => ({ ...entry, runs: [...entry.runs, referring(`n${++id}`)] });
+          const rows = table(row([paras('l', count).map((entry, index) => (index % every === 0 ? refer(entry) : entry))]),
+            { ...row([[refer(para('l'))]]), rowHeight: 20, rowHeightRule: 'exact' });
+          const around = lead ? table(row([paras('l', lead)]), { ...row([[rows]]), rowHeight: 100, rowHeightRule: 'exact' }) : table(row([[rows]]));
+          const { pages: laid } = layout([nested ? around : rows, para('z')], mode,
+            Array.from({ length: id }, (_, index) => ({ id: `n${index + 1}`, text: '', content: paras('n', noteLines) })), { allowFootnoteContinuation: true });
+          return laid.map((page) => [page.layers.body.flatMap((node) => textOf(node as Block)).filter((value) => value.startsWith('l')).length,
+            Math.max(0, page.layers.notes.reduce((sum, node) => sum + node.flowBounds.heightPt, -6) / 10)]);
+        };
+        for (const [count, every, noteLines] of [[8, 2, 3], [12, 3, 2], [24, 3, 2], [24, 6, 4]] as const) {
+          expect(pages(true, count, every, noteLines)).toEqual(pages(false, count, every, noteLines));
+        }
+        // The last lines stay together: none of the pages between is left without a line.
+        expect(pages(true, 24, 3, 4)).toEqual([[7, 12], [9, 10], [8, 10], [1, 4]]);
+        // An exact row around it is not cut either.
+        expect(pages(true, 1, 1, 9, 10)).toEqual([[10, 0], [2, 9], [0, 9]]);
+      });
+
+      // Windows Word, tables of three and four rows with one or two notes (WORD_FOOTNOTED_LINE_KEPT).
+      it('counts the notes of the rows that stay for a positioned table in mode 14', () => {
         const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
           horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
-        expect(kept(50, mode, [[1, [1]], [1, []], [1, []], [1, []]], [8], { tblpPr: at })).toEqual([[0, 0], [4, 8]]);
+        const positioned = (leftPt: number, rows: Parameters<typeof kept>[2], notes: number[]) => kept(leftPt, 14, rows, notes, { tblpPr: at });
+        // The notes of all rows together leave no room. The second row has none beside its own note.
+        expect(positioned(200, [[6, [2]], [6, [3]], [6, [3]]], [8, 8, 8])).toEqual([[6, 8], [6, 8], [6, 8]]);
+        // The first line of the second row stays: its reference lies below the page's room.
+        expect(positioned(160, [[6, [2]], [6, [3]]], [8, 8])[0]).toEqual([7, 8]);
+        // The note counts although its line goes on; a row without room beside it goes on whole.
+        expect(positioned(70, [[8, [5]]], [3])[0]).toEqual([3, 0]);
+        expect(positioned(70, [[8, [5]]], [8])[0]).toEqual([0, 0]);
+        expect(positioned(100, [[8, [7]], [1, []]], [25])[0]).toEqual([0, 0]);
+        // Without the reference in the lines that fit, it does not.
+        expect(positioned(40, [[8, [5]]], [8])[0]).toEqual([4, 0]);
+      });
+
+      // Windows Word, a table of four rows, 33 lines: in two columns no line and no note stay on the first page.
+      it('does not divide the note of a table positioned at the margin in several columns (mode 14)', () => {
+        const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'margin', horzAnchor: 'text',
+          horzSpecified: true, tblpX: 0, tblpY: 140, tblpXSpec: null, tblpYSpec: null };
+        const rows: Parameters<typeof kept>[2] = [[8, [2]], [8, []], [8, []], [9, []]];
+        // The table starts in the last column of the page, with 60pt left.
+        const pages = (count: number) => kept(60 - (count - 1) * 200, 14, rows, [6], { tblpPr: at },
+          { columns: { count, spacePt: 20, equalWidth: true, cols: [] } });
+        expect(pages(1)[0]).toEqual([2, 3]);
+        expect(pages(2)).toEqual([[0, 0], [33, 6]]);
+      });
+
+      // Windows Word, rows of 14 and 30 lines at the top of a page, notes of 14 and 16 lines (WORD_FOOTNOTED_LINE_KEPT).
+      it.each([12, 14])('goes on with a positioned row beside room for its whole note (mode %d)', (mode) => {
+        const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
+          horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
+        const pages = (size: number, ref: number, note: number) => kept(20, mode, [[size, [ref]], [1, []]], [note], { tblpPr: at });
+        expect(pages(14, 12, 14)).toEqual([[2, 0], [5, 0], [5, 14], [3, 0]]);
+        expect(pages(30, 12, 14)).toEqual([[2, 0], [5, 0], [5, 14], [19, 0]]);
+        expect(pages(14, 5, 16)).toEqual([[2, 0], [3, 16], [10, 0]]);
+        // Room for one line: no page takes one line after another.
+        expect(pages(14, 12, 18).map(([lines]) => lines)).toEqual([2, 10, 3]);
+      });
+
+      it('cuts a row at the top of a page like one of another table where the page does not hold it with its notes (mode 14)', () => {
+        const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
+          horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
+        // Beside the whole note, page after page would take one line.
+        const cases: [Parameters<typeof kept>[2], number[]][] = [
+          [[[14, [12]]], [18]], [[[30, [12]]], [18]], [[[30, [25]]], [18]], [[[14, [3, 12]]], [9, 9]],
+          [[[40, [10, 20, 30]]], [15, 15, 15]], [[[14, [12]], [6, [3]]], [18, 8]],
+          [[[1, [], { isHeader: true }], [30, [12]]], [18]], [[[1, [], { isHeader: true }], [30, [12]]], [22]],
+        ];
+        for (const [rows, notes] of cases) for (const leftPt of [20, 200]) {
+          const pages = kept(leftPt, 14, rows, notes, { tblpPr: at });
+          const lines = rows.reduce((sum, [size]) => sum + size, 0);
+          const units = lines + notes.reduce((sum, count) => sum + count, 0);
+          // A header row is on every page.
+          expect(pages.reduce((sum, [count]) => sum + count!, 0)).toBe(lines + (rows[0]![2] ? pages.length - 1 : 0));
+          expect(pages.length, JSON.stringify([rows, leftPt, pages])).toBeLessThanOrEqual(Math.ceil(units / 16) + 1);
+        }
+        // The line of the reference stays with the start of its note.
+        expect(kept(20, 14, [[14, [12]]], [18], { tblpPr: at }).map(([lines]) => lines)).toEqual([2, 10, 2]);
+      });
+
+      it.each([14, 15])('keeps the rows above an exact row of a nested table (mode %d)', (mode) => {
+        const exact = { ...row([[{ ...para('x'), runs: [run('x'), referring('n1')] }]], 40), rowHeightRule: 'exact' };
+        const body = [...paras('p', 8), table(row([[table(row([paras('l', 8)]), exact), para('e')]])), para('z')];
+        const { pages: laid } = layout(body, mode, [{ id: 'n1', text: '', content: paras('n', 3) }], { allowFootnoteContinuation: true });
+        expect(laid.map((page) => page.layers.body.flatMap((node) => textOf(node as Block)).length)).toEqual([16, 3]);
+      });
+
+      it.each([14, 15])('keeps the lines of a positioned table like those of another table in mode 15 only (mode %d)', (mode) => {
+        // Its rows add no flow advance, but the start of the note is laid out below them.
+        // Mode 14 does not divide its note (WORD_FOOTNOTED_LINE_KEPT).
+        const at = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0, vertAnchor: 'text', horzAnchor: 'text',
+          horzSpecified: true, tblpX: 0, tblpY: 0, tblpXSpec: null, tblpYSpec: null };
+        const rows: Parameters<typeof kept>[2] = [[1, [1]], [1, []], [1, []], [1, []]];
+        expect(kept(50, mode, rows, [8], { tblpPr: at })).toEqual(mode === 15 ? [[1, 3], [3, 5]] : [[0, 0], [4, 8]]);
+        expect(kept(50, mode, rows, [8])).toEqual([[1, 3], [3, 5]]);
+        // The whole note leaves the table two lines, also with rules.
+        const long: typeof rows = [[5, [3]], [1, []]];
+        expect(kept(50, 14, long, [2], { tblpPr: at, borders: ruled })).toEqual([[2, 0], [4, 2]]);
       });
 
       it('does not cut the note of an earlier line', () => {
