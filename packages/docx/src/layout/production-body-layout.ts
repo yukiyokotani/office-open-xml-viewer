@@ -195,6 +195,7 @@ import {
   type UprightTableBoxVersions,
 } from './upright-block-index.js';
 import { ownedParagraphAnchorCollisions, inheritedParagraphAuthorityForReacquisition, TRANSIENT_TABLE_FINAL_FRAME_EXCLUSION_PREFIX } from './paragraph-wrap-registry.js';
+import { cellParagraphAcquisition, derivedCellParagraph, joinCutParagraph, rememberCellParagraphAcquisition } from './cut-cell-paragraph.js';
 import { acquireRegisteredParagraph } from './registered-paragraph-acquisition.js';
 import { floatWrapsText, paragraphAnchorCollisions, paragraphWrapExclusions } from './paragraph-float-authority.js';
 import { applyDrawingMLCollisionRegistryDelta, createDrawingMLCollisionRegistry, drawingMLCollisionRegistryDelta, validateDrawingMLCollisionRegistryDelta } from './drawingml-collision-registry.js';
@@ -374,6 +375,7 @@ function buildMeasureState(
         paragraphBorderEdges,
         inheritedAuthority,
         sourceRef,
+        continuation,
       ) => {
         const source = sourceRef ?? {
           story: 'body' as const,
@@ -382,7 +384,7 @@ function buildMeasureState(
         };
         const publicRuns = paragraph.runs.filter((run, runIndex) =>
           publicAnchorBridge(source, runIndex) !== null);
-        if (publicRuns.length > 0) {
+        if (publicRuns.length > 0 && !continuation) {
           // Hand-built compatibility runs have no parser anchor/host acquisition
           // facts, so their paragraph-top projection stays outside the parser
           // fixed point until the public bridge is removed.
@@ -394,13 +396,13 @@ function buildMeasureState(
         }
         const context = resolveStateParagraphLayoutContext(cellState, paragraph);
         const topBorder = paragraphContextWithTopBorder(
-          context, paragraph, paragraphBorderEdges?.top ?? 'top', true,
+          context, paragraph, paragraphBorderEdges?.top ?? 'top', true, continuation !== undefined,
         );
         // Space before is suppressed above, so the context holds the reservation alone.
         const borderBeforePt = topBorder.suppressSpaceBefore ? 0 : topBorder.context.spaceBeforePt;
         const borderAfterPt = paragraphBorderEdges?.bottom === 'none'
           ? 0 : bottomBorderExtentPt(paragraph.borders);
-        const layout = acquireRegisteredParagraph(
+        const { layout, measured } = acquireRegisteredParagraph(
           cellState,
           cellState.acquisitionInputs.paragraphAcquisitionInput(paragraph, source),
           {
@@ -440,7 +442,8 @@ function buildMeasureState(
             ...(paragraphBorderEdges ? { paragraphBorderEdges } : {}),
             // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
             trailingExtentPt: context.spaceAfterPt + borderAfterPt,
-            continuesFromPrevious: false,
+            continuesFromPrevious: continuation !== undefined,
+            ...(continuation ? { sourceRangeStart: continuation.sourceRangeStart } : {}),
             // WORD_STORY_VML_PAGE_POSITION: a cell's page-positioned story
             // shape takes the real page and the enclosing story's column,
             // not the cell band of a story laid out without a page bottom.
@@ -466,22 +469,27 @@ function buildMeasureState(
             }),
           },
           inheritedAuthority,
-        ).layout;
-        if (paragraph.spaceBefore === 0 && borderBeforePt === 0 && borderAfterPt === 0) return layout;
-        return Object.freeze({
+          continuation,
+        );
+        if (layout.lines.length > 1 || continuation) {
+          rememberCellParagraphAcquisition(layout, paragraphSourceBoundaries(measured), paragraphBorderEdges);
+        }
+        const spaceBeforePt = continuation ? 0 : paragraph.spaceBefore;
+        if (spaceBeforePt === 0 && borderBeforePt === 0 && borderAfterPt === 0) return layout;
+        return derivedCellParagraph({
           ...layout,
           flowBounds: Object.freeze({
             ...layout.flowBounds,
-            heightPt: layout.flowBounds.heightPt + paragraph.spaceBefore,
+            heightPt: layout.flowBounds.heightPt + spaceBeforePt,
           }),
-          advancePt: layout.advancePt + paragraph.spaceBefore,
+          advancePt: layout.advancePt + spaceBeforePt,
           spacing: Object.freeze({
             ...layout.spacing,
-            beforePt: (layout.spacing?.beforePt ?? 0) + paragraph.spaceBefore,
+            beforePt: (layout.spacing?.beforePt ?? 0) + spaceBeforePt,
             ...(borderBeforePt > 0 ? { borderBeforePt } : {}),
             ...(borderAfterPt > 0 ? { borderAfterPt } : {}),
           }),
-        });
+        }, [layout]);
       },
       registerFloatingTable: (state, request) => {
         const usesTextX = !request.positioning.horzSpecified
@@ -4451,17 +4459,23 @@ function reacquireBodyTableBlock(
   };
   const inheritedAuthority = inheritedParagraphAuthorityForReacquisition(request.acquired);
   const tableAcquisition = state.retainedTableAcquisition;
-  return tableAcquisition.acquireParagraph(
+  const { cut } = request;
+  const boundary = cut && cellParagraphAcquisition(cut.paragraph)?.lineEndBoundaries[cut.lineStart - 1];
+  if (cut && !boundary) return cut.paragraph;
+  const layout = tableAcquisition.acquireParagraph(
     candidate,
     source,
     request.acquired.flowBounds.widthPt,
     request.acquired.source.path,
     request.acquired.flowDomainId,
-    undefined,
+    cut ? cellParagraphAcquisition(request.acquired)?.borderEdges : undefined,
     inheritedAuthority,
     // A story table's paragraph keeps its own story (headers, notes).
     request.acquired.source,
+    cut && boundary ? { boundary, sourceRangeStart: cut.paragraph.lines[cut.lineStart]!.range.start } : undefined,
   );
+  if (!cut) return layout;
+  return layout.lines.length > 0 ? joinCutParagraph(cut, layout) : cut.paragraph;
 }
 
 /** Bound acquirers per session callback, owner section context, page
