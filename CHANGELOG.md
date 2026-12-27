@@ -7,20 +7,15 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including the merge of #3165 (ac73cbd7d). To
-extend the section, add the PRs of `git log --first-parent ac73cbd7d..main`. The
+<!-- DRAFT. Covers main up to and including the merge of #3169 (44061b8b6). To
+extend the section, add the PRs of `git log --first-parent 44061b8b6..main`. The
 times and memory under Performance were measured at d928c2f3e (#3004) against
 v0.91.2, the time of 400 equations at 8eae2727a, before #3067 and #3072.
 The sizes under "Download size" must be checked again at the final commit; the
 parser sizes of #3121 are left for that measurement.
 No entry, because no release had the defect: #3127, #3166, #3139 except for its
-part on footnotes, and the scrolling of number cells in #3167. #3156 has only
-specimens.
-NOT MERGED YET: #3168, written from its head 6d0b365ef. If it drops out, take
-its number out of the bullets on tables that continue in a column of another
-width and on vertical sections: there, line ends can then be cut off in a
-narrower column, and pictures are centred in vertical sections only. Bullets
-that name #3165 describe commits of the batch itself.
+part on footnotes, the scrolling of number cells in #3167, and the separators
+beside page references in #3169. #3156 has only specimens.
 Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
@@ -769,8 +764,8 @@ change; read the next section before upgrading.
   STYLEREF fields in headers and footers show the heading that applies to each
   page. Both used to show the text stored in the file. That text stays where
   the result cannot be computed, as for an unknown bookmark, for a bookmark in
-  a paragraph that continues on the next page and for STYLEREF in the body, and
-  in Markdown and DOC files (#3082).
+  a paragraph that continues on the next page and for STYLEREF in the body, in
+  locked fields (`w:fldLock`), and in Markdown and DOC files (#3082, #3169).
 - **Restarted page numbers:** when a continuous section restarts the page
   numbers and begins with a page break, the restart counts from the page of the
   break. It used to come one page late, and an odd-page or even-page section
@@ -1191,9 +1186,10 @@ change; read the next section before upgrading.
   pie slice, the hole of a doughnut, and the place and rotation of axis titles
   come from the file. Inverted negative columns with an automatic line have a
   black outline (#3070).
-- **PPT files:** background pictures and gradients with their own rectangle,
-  one-bit patterns, and connectors and freeforms written by LibreOffice are
-  drawn (#2548, #2554, #2583, #2586, #2587, #2589, #2650). Text in shapes
+- **PPT files:** background pictures, gradients and solid colours with their own
+  rectangle, one-bit patterns, and connectors and freeforms written by
+  LibreOffice are drawn (#2548, #2554, #2583, #2586, #2587, #2589, #2650,
+  #3169). Text in shapes
   linked to the master takes its paragraph levels, subtitles are centred where
   the master says so, and links take the link colour of the colour scheme
   (#3010).

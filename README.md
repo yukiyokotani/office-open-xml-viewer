@@ -1047,7 +1047,7 @@ file without uploading it.
 | **Advanced** | Footnotes — numbered markers, authored separators and paragraph continuation across pages; column placement follows document compatibility settings (`w:footnoteReference` / `w:footnoteRef`, §17.11) | ✅ |
 | | Endnotes — reference markers + document-end bodies, including paragraph continuation across pages (`w:endnoteReference`, §17.11) | ✅ |
 | | Page-number formats (`w:pgNumType` restart / format §17.6.12, §17.18.59 — decimal, roman, letter, hex, dash, and Arabic, Hebrew, Hindi, Thai, Russian, Chinese, Japanese and Korean formats; the PAGE `\*` switches that do not depend on the language) | ✅ |
-| | Page references and running headings (`PAGEREF`, computed from the page of the bookmark; `STYLEREF` in headers and footers) — where the result cannot be computed, the stored text is shown | ✅ |
+| | Page references and running headings (`PAGEREF`, computed from the page of the bookmark; `STYLEREF` in headers and footers) — where the result cannot be computed or the field is locked, the stored text is shown | ✅ |
 | | Field date/time pictures (`TIME` / `DATE` field `\@` format, §17.16.5.72 / .16) | ✅ |
 | | `w:snapToGrid` opt-out of the document grid (§17.3.1.32) | ✅ |
 | | Track changes (§17.13.5 `w:ins` / `w:del` / `w:moveFrom` / `w:moveTo`) — the default render is the FINAL state (deletions and moved-away text hidden, deleted paragraph marks and table rows removed); the opt-in markup view (`showTrackedChanges`) draws insertions underlined and deletions struck through, text and line in the author's colour, and moves (a source and destination paired by their named move ranges) with double lines in one fixed green, plus margin change bars, and body-story revision records are available as data | ✅ |
