@@ -70,6 +70,13 @@ change; read the next section before upgrading.
   shape, and in PowerPoint and Excel false beside text. In Word it stays true
   for every `m:oMathPara`. It used to say whether the file has an `m:oMathPara`
   (#3030, #3038, #3046).
+- **Equation nodes in the model:** in an equation that mixes font sizes or
+  colours, each object, such as a fraction or a root, now stands inside a node
+  of kind `'group'` (`MathGroup`), at every level. A linear fraction, written
+  a/b, is now a group that holds three groups, the numerator, a `/` and the
+  denominator, instead of a `'fraction'` node. The type is not new, but the
+  parser did not write it before. Code that reads equation nodes must also read
+  the `items` of groups (#3008).
 - **Shadows, glows and soft edges:** these effects change their size on the
   slides of PPTX, PPT and ODP files. In charts, shadows and soft edges change
   in all formats, and glows do not. Update image baselines that contain them
@@ -130,6 +137,9 @@ change; read the next section before upgrading.
 - **Node, TypeScript:** `openDocxDocument` can now also be called without a
   canvas factory and no longer throws a `TypeError` then. A wrapper typed as
   `typeof openDocxDocument` must accept both call forms (#2507).
+  `DocxDocumentSession` has the new required method `getOutline()`. TypeScript
+  code that implements the type itself, such as a test double, must add it
+  (#2999).
 - **Custom line-breaking characters:** `DocSettings.noLineBreaksBefore` and
   `noLineBreaksAfter` are deprecated. Use `DocSettings.kinsokuCustomTables`
   (type `DocKinsokuCustomTables`), which keeps each set with its language as a
@@ -188,10 +198,12 @@ change; read the next section before upgrading.
 - **Stand-alone EMF and WMF pictures:** the new entry `@silurus/ooxml/metafile`
   renders the bytes of an EMF or WMF picture to a bitmap, in browsers and, with
   the canvas shims of `@silurus/ooxml/node`, in Node. A target size that is not
-  a positive finite number rejects with a `RangeError`. In Node the result is a
-  canvas of the package behind the shims, and its `close()` frees nothing.
-  Documents draw such pictures without it. Thanks to @samli-jolli (#2676,
-  #2677, #2876, #2999).
+  a positive finite number rejects with a `RangeError`, and a picture whose
+  records exceed a processing limit with an `OoxmlDecodedImageLimitError`. The
+  entry exports the types `MetafileRenderer` and `MetafileRenderOptions`. In
+  Node the result is a canvas of the package behind the shims, and its
+  `close()` frees nothing. Documents draw such pictures without it. Thanks to
+  @samli-jolli (#2676, #2677, #2876, #2999).
 - **Mixed area, column and line charts:** the groups combine in any order, on
   the primary or secondary value axis, clustered, stacked or percent-stacked
   (#2739).
