@@ -93,21 +93,27 @@ describe('XLSX font-source demand', () => {
   });
 
   it('demands the region of the charset of a shape face, and the first text face for a marker without its own', () => {
-    const shapes = (paragraph: object) => sheet([], { shapeGroups: [{ shapes: [{ geom: { type: 'preset', name: 'rect' }, text: {
-      paragraphs: [paragraph],
+    const shapes = (paragraph: object, vert?: string) => sheet([], { shapeGroups: [{ shapes: [{ geom: { type: 'preset', name: 'rect' }, text: {
+      paragraphs: [paragraph], vert,
     } }] }] as never });
     const text = (value: string, fontFace: string, fontCharset?: number) =>
       ({ type: 'text', text: value, fontFace, bold: false, italic: false, size: 11, ...(fontCharset === undefined ? {} : { fontCharset }) });
-    const demanded = (paragraph: object) => {
-      const demand = new XlsxFontDemand(workbook(), 'jp', []);
+    const demanded = (paragraph: object, vert?: string, region: 'jp' | 'sc' = 'jp') => {
+      const demand = new XlsxFontDemand(workbook(), region, []);
       demand.take();
-      demand.worksheetParts(shapes(paragraph));
+      demand.worksheetParts(shapes(paragraph, vert));
       return demand.take();
     };
     expect(demanded({ runs: [text('\u76f4', 'SimSun', -122)] })?.fallbackFamilies).toEqual(['Noto Sans SC', 'Noto Serif SC']);
     // Only the Korean face holds Hangul.
     expect(demanded({ runs: [text('\uc548 \u65e5', 'MS PGothic', -128)] })?.fallbackFamilies)
       .toEqual(['Noto Sans JP', 'Noto Serif JP', 'Noto Sans KR', 'Noto Serif KR']);
+    // Stacked text paints Han with `a:ea`, to which the charset does not
+    // belong: the region of the document decides.
+    const stacked = { runs: [{ ...text('\u76f4', 'MS PGothic', -128), fontFaceEa: 'SimSun' }] };
+    expect(demanded(stacked, undefined, 'sc')?.fallbackFamilies).toEqual(['Noto Sans JP', 'Noto Serif JP']);
+    expect(demanded(stacked, 'wordArtVert', 'sc')?.fallbackFamilies)
+      .toEqual(['Noto Sans JP', 'Noto Serif JP', 'Noto Sans SC', 'Noto Serif SC']);
     // U+F06C of Wingdings paints as U+25CF where the face is absent.
     const marker = { type: 'char', char: '\uF06C' };
     expect(demanded({ bullet: marker, runs: [text('a', 'Wingdings')] })?.scalars).toContain(0x25cf);
