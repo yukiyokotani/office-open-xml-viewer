@@ -259,6 +259,7 @@ export type {
   SparklineGroup,
   Sparkline,
   // Drawings / shapes (reachable via Worksheet drawings).
+  DrawingAnchorTag,
   ImageAnchor,
   Duotone,
   BlipEffect,
@@ -293,6 +294,9 @@ export type {
   LegendManualLayout,
 } from './types.js';
 
+// The list marker of ShapeParagraph.bullet: without the picture bullet that
+// the `Bullet` of the PPTX model adds.
+export type { Bullet } from '@silurus/ooxml-core';
 export type { BlendMode, BlipEffectContainer, BlipEffectFill, BlipEffectImageFill } from '@silurus/ooxml-core';
 // Font sources for `LoadOptions.fonts` (structured-clone-safe descriptors).
 export {
