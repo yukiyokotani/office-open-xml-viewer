@@ -55,8 +55,10 @@ export function storedZip(files: ReadonlyArray<readonly [string, string | Uint8A
     local.push(
       ...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0),
       ...u32(checksum), ...u32(data.length), ...u32(data.length),
-      ...u16(nameBytes.length), ...u16(0), ...nameBytes, ...data,
+      ...u16(nameBytes.length), ...u16(0), ...nameBytes,
     );
+    // Not spread into the call: a large item would exceed the argument limit.
+    for (const byte of data) local.push(byte);
     central.push(
       ...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0),
       ...u32(checksum), ...u32(data.length), ...u32(data.length),
