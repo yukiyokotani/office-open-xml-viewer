@@ -34,6 +34,7 @@ import { paragraphCharacterGrid } from '../paragraph-measure.js';
 import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, nextTabStop, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
 import { WORD_TOP_LINE_COMPRESSED_PUNCTUATION, wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import { compatOf } from './compat-profile.js';
+import { withReferenceResults } from './reference-fields.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, TextFontSlots } from './text.js';
 import { projectEffectiveCellPreferredWidth, type TableLayoutSource } from './table-source-acquisition.js';
 import type { DeepReadonly, TablePreferredWidthConstraint } from './types.js';
@@ -932,6 +933,7 @@ export function measureParagraphIntrinsicWidths(
   // their start table the established table lacks, which could only widen a
   // minimum, and no control measures their AutoFit effect.
   const context = establishedParagraphContext(tablesContext);
+  paragraph = withReferenceResults(paragraph, environment.layoutServices);
   if (!Number.isFinite(maximumWidthPt) || maximumWidthPt < 0) {
     throw new RangeError('maximumWidthPt must be finite and non-negative');
   }

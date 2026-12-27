@@ -1,3 +1,4 @@
+import type { ParagraphBoxSplit } from './compat-profile.js';
 import type {
   BorderSpec,
   CellBorders,
@@ -56,7 +57,7 @@ export interface RetainedTableAcquisitionDependencies<State> {
   ): LogicalTableDecision;
   layoutServices(state: State): LayoutServices | undefined;
   /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
-  splitsChangedBorderBox(state: State): boolean;
+  splitsChangedBorderBox(state: State): ParagraphBoxSplit;
   /** The document's paragraph gap fold. Absent: `maximum`. */
   paragraphGapFold?(state: State): ParagraphGapFold;
   /** WORD_CELL_WIDOW_CONTROL. */

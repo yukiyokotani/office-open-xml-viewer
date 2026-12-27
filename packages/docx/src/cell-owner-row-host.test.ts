@@ -1568,18 +1568,20 @@ describe('cell-owner row host at the production layout boundary', () => {
     // placement; a same-format one joins the preceding text's glyph sequence
     // as one of its source-run owners, which the cell's page-dependence test
     // used to miss (page 1's value carried).
-    const pageField = (bold: boolean) => ({
-      type: 'field', fieldType: 'page', instruction: 'PAGE', fallbackText: '?',
+    const pageField = (bold: boolean, fieldType: 'page' | 'numPages' = 'page') => ({
+      type: 'field', fieldType, instruction: fieldType === 'page' ? 'PAGE' : 'NUMPAGES', fallbackText: '?',
       bold, italic: false, underline: false, strikethrough: false, fontSize: 10,
       color: null, fontFamily: 'NotInMetrics', background: null, vertAlign: null,
     } as unknown as DocParagraph['runs'][number]);
-    const long = (field: DocParagraph['runs'][number] | null) => {
-      const authored = paragraph(Array.from({ length: 400 }, () => 'ab').join(' ') + ' ');
+    const long = (field: DocParagraph['runs'][number] | null, after = 0) => {
+      const words = (count: number) => Array.from({ length: count }, () => 'ab ').join('');
+      const authored = paragraph(words(400 - after));
       if (field) authored.runs.push(field);
+      if (after > 0) authored.runs.push(...paragraph(` ${words(after)}`).runs);
       return authored as CellElement;
     };
-    const document = (field: DocParagraph['runs'][number] | null) => layout([table([row([cell([
-      long(field),
+    const document = (field: DocParagraph['runs'][number] | null, after = 0) => layout([table([row([cell([
+      long(field, after),
     ])])], { colWidths: [320] } as Partial<DocTable>)]);
     const own = (boxes: readonly Box[]) => boxes.filter((box) => box.path.join() === '0,0,0,0');
     for (const bold of [true, false]) {
@@ -1597,7 +1599,13 @@ describe('cell-owner row host at the production layout boundary', () => {
       const lineTops = (boxes: readonly Box[]) => [...new Set(own(boxes).map((box) => box.y))];
       expect(lineTops(runs(result, 1)), label).toEqual(lineTops(runs(document(null), 1)));
     }
-    // Four layouts of a 400-word cell paragraph cut across pages (~3.5 s on an
+    // In the middle of the lines that go on, too, and the number of pages.
+    for (const field of [pageField(false), pageField(true), pageField(false, 'numPages')]) {
+      const result = document(field, 30);
+      const numbers = (page: number) => own(runs(result, page)).filter((box) => /^\s*\d+\s*$/.test(box.text)).map((box) => box.text.trim());
+      expect([numbers(0), numbers(1)]).toEqual([[], ['2']]);
+    }
+    // Seven layouts of a 400-word cell paragraph cut across pages (~6 s on an
     // idle machine); the default 5 s budget is too tight on loaded CI runners.
   }, 30_000);
 

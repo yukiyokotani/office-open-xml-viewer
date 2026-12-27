@@ -169,6 +169,9 @@ export class PageNoteController {
     const capacityPt = Math.min(this.maximumPt, Math.max(0, roomPt),
       ids.some(id => this.missed.has(id)) ? base.heightPt : Infinity);
     if (this.holds(ids) && atMostWithinLayoutPrecision(this.retained.heightPt, capacityPt)) return;
+    // The body has no room for the unit beside the area of a trial that also
+    // holds later references: the trial has failed, and a smaller one can hold.
+    if (this.search && !this.search.finalizing && this.search.addedIds.some(id => !ids.includes(id))) this.beforePageClose();
     // The references of a trial that did not end are not on the page yet.
     if (this.search) {
       this.sources = this.search.baseSources;
@@ -190,12 +193,22 @@ export class PageNoteController {
   }
 
   /** Whether the page keeps these references whatever room is left for the notes. */
-  holds(ids: readonly string[]): boolean { return ids.every(id => this.held.has(id)); }
+  private holds(ids: readonly string[]): boolean { return ids.every(id => this.held.has(id)); }
+
+  /** Whether the page has these references' notes, planned or kept: one that
+   * waits for the next page holds back only the references after it. */
+  has(ids: readonly string[]): boolean {
+    const heads = new Set(this.retained.chunks.map(chunk => chunk.layout.source.storyInstance));
+    return ids.every(id => this.held.has(id) || heads.has(id));
+  }
 
   /** The first line of the body on the page does not fit beside the notes. A
    * trial of the area ends; otherwise the area gives up its last lines. */
   covered(ids: readonly string[]): void {
-    if (this.search && !this.search.finalizing) this.beforePageClose();
+    // Also where the line fitted beside the trial, but not beside the balanced
+    // area made of it: the page then keeps the area of the trial. Cutting the
+    // balanced area would repeat the same search on every replay.
+    if (this.search && !(this.search.finalizing && this.search.unbalanced)) this.beforePageClose();
     this.hold(ids, this.retained.heightPt - 1);
   }
 

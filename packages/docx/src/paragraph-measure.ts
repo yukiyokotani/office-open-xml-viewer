@@ -27,6 +27,7 @@ import {
   type WrapLayoutCtx,
   KinsokuTablesUnsafeStop,
 } from './line-layout.js';
+import { withReferenceResults } from './layout/reference-fields.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, ParagraphImageRun } from './layout/text.js';
 import type { WrapOracle } from './layout/float-wrap-oracle.js';
 import type { ClearBreakQuery } from './layout/float-wrap.js';
@@ -35,7 +36,8 @@ import { wordEmptyMarkMinimumStartWidthPx } from './layout/compatibility.js';
 import { compatOf } from './layout/compat-profile.js';
 import {
   WORD_ANCHOR_LINE_HEIGHT,
-  WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION,
+  wordInlineObjectGridLineAdmitted,
+  wordVerticalInlineObjectPositionPt,
   WORD_PICTURE_BULLET_LINE_PARTICIPATION,
   WORD_SPACE_LINE_HEIGHT,
   WORD_TAB_ONLY_LINE_MARK_HEIGHT,
@@ -204,6 +206,7 @@ function paragraphGrid(context: ParagraphLayoutContext): DocGridCtx {
       ? characterGrid.type
       : context.lineGrid.active ? 'lines' : null,
     linePitchPt: context.lineGrid.active ? context.lineGrid.pitchPt : null,
+    ...(context.lineGrid.countsLineBoxes ? { countsLineBoxes: true as const } : {}),
     characterPitchPt: context.characterGrid.active ? context.characterGrid.pitchPt : null,
     charSpacePt: context.characterGrid.active ? context.characterGrid.deltaPt : null,
   };
@@ -271,6 +274,7 @@ export function measureParagraph(
     readonly boundary: LineBoundary;
   },
 ): MeasuredParagraph {
+  paragraph = withReferenceResults(paragraph, environment.layoutServices);
   const grid = paragraphGrid(context);
   if (context.characterGrid.cellsFillWidth && !placement.noWrap && grid.characterPitchPt) {
     grid.characterPitchPt = wordSnapToCharsCellPt(placement.availableWidthPt, grid.characterPitchPt);
@@ -554,6 +558,14 @@ export function measureParagraph(
     kinsoku: context.kinsoku,
   });
   if (segments.length === 0) return measureMarkOnly(true);
+  if (uprightVerticalLine && context.lineSpacing?.rule !== 'exact'
+    && environment.layoutServices?.text.libreOfficeLineBoxes !== true) {
+    for (const segment of segments) {
+      if ('imagePath' in segment && !segment.anchor && segment.listLabel === undefined) {
+        segment.positionPt = wordVerticalInlineObjectPositionPt(segment.heightPt, segment.positionPt);
+      }
+    }
+  }
   // WORD_TAB_ONLY_LINE_MARK_HEIGHT was not measured on a line that a page or
   // column break ends: its tabs keep their em boxes, beside anchors too.
   const markEndsLastLine = paragraphMarkEndsLastLine(paragraph, context);
@@ -612,6 +624,13 @@ export function measureParagraph(
       && environment.pageWritingMode === 'horizontal-tb'
       && environment.verticalCJK !== true && environment.verticalPageFrame !== true
       && !context.lineGrid.active && !context.characterGrid.active && !context.baseRtl;
+    // The leading of a line that holds drawings only is that of the Latin face
+    // in Word; vertical pages were not measured.
+    const drawingsOnly = environment.layoutServices?.text.libreOfficeLineBoxes !== true
+      && environment.pageWritingMode === 'horizontal-tb'
+      && environment.verticalCJK !== true && environment.verticalPageFrame !== true
+      && !context.lineGrid.active && !context.characterGrid.active
+      && paragraph.runs.every(isInlineDrawingRun);
     let fallbackSinglePx: number | undefined;
     for (const segment of segments) {
       if (!('imagePath' in segment) || segment.inlinePicture !== true) continue;
@@ -622,7 +641,7 @@ export function measureParagraph(
         : undefined;
       const shapeInput = useRunFont ? objectRun?.inlineObjectShapeInput : undefined;
       const measureSingle = () => paragraphMarkLineMetrics(
-        paragraph, 1, undefined, false, markUsesEastAsianGrid,
+        paragraph, 1, undefined, false, markUsesEastAsianGrid && !drawingsOnly,
         measurer.context, fontFamilyClasses, null, environment.resolvedLocalFonts,
         environment.layoutServices?.text, shapeInput ?? environment.paragraphMarkShapeInput,
       ).advancePx;
@@ -636,10 +655,11 @@ export function measureParagraph(
   // ECMA-376 §17.3.1.33: a line height never specified in the style hierarchy
   // sizes each line automatically from its contents, the same allocation as
   // authored auto single spacing, so both take this minimum.
-  if ((context.lineSpacing == null
-    || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value >= 1))
+  if ((context.lineSpacing == null || context.lineSpacing.rule === 'auto')
     && environment.inlineObjectRunLeadingAdmitted === true
-    && compat.inlinePictureAutoLeading && !paragraph.numbering && !paragraph.framePr
+    // LibreOffice gives a line of pictures their height alone.
+    && (compat.inlinePictureAutoLeading || environment.layoutServices?.text.libreOfficeLineBoxes !== true)
+    && !paragraph.numbering && !paragraph.framePr
     && environment.pageWritingMode === 'horizontal-tb'
     && environment.verticalCJK !== true && environment.verticalPageFrame !== true
     && !context.lineGrid.active && !context.characterGrid.active && !context.baseRtl
@@ -655,9 +675,12 @@ export function measureParagraph(
       if (!run || (run.type !== 'shape' && run.type !== 'image' && run.type !== 'unavailableDrawing')
         || !run.inlineObjectShapeInput) continue;
       if (run.inlineObjectOrigin !== 'drawingml' && !(run.inlineObjectOrigin === 'vmlStaticTextbox' && boxOnly)) continue;
-      const minimum = paragraphMarkLineMetrics(paragraph, 1, undefined, false, markUsesEastAsianGrid,
+      // The object is no East Asian character: its run, or the mark, gives the
+      // Latin face whatever its hint and the scripts of the document.
+      const font = compat.inlinePictureLeastLine === 'run' ? run.inlineObjectShapeInput : environment.paragraphMarkShapeInput;
+      const minimum = paragraphMarkLineMetrics(paragraph, 1, undefined, false, false,
         measurer.context, fontFamilyClasses, null, environment.resolvedLocalFonts,
-        environment.layoutServices?.text, run.inlineObjectShapeInput).advancePx;
+        environment.layoutServices?.text, font && { ...font, fontHint: undefined }).advancePx;
       if (run.inlineObjectOrigin === 'drawingml') segment.objectRunBaselineMinimumPx = minimum;
       else segment.objectRunAdvanceMinimumPx = minimum;
     }
@@ -832,22 +855,22 @@ export function measureParagraph(
       // §20.4.2.8: wp:inline objects affect their line's height like glyphs.
       // §17.6.5 / §17.3.1.32 govern grid participation and the exact override.
       // WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION reuses text grid allocation
-      // and the existing centered baseline for pictures/charts/shapes;
-      // retain the separate atLeast path and floating-anchor origin rules.
-      void WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION;
-      if (context.lineGrid.active
-        && (context.lineSpacing == null || context.lineSpacing.rule === 'auto')
-        // Only an object supplying the line's ascent owns this allocation.
-        // A small object beside taller text must retain that text's grid policy.
+      // and the existing centered baseline for pictures/charts/shapes.
+      let objectGridCellsPt: number | undefined;
+      // Only an object supplying the line's ascent owns this allocation.
+      // A small object beside taller text must retain that text's grid policy.
+      if (context.lineGrid.active && wordInlineObjectGridLineAdmitted(context.lineSpacing)
         && line.ascent + line.descent >= line.intendedSingle
         && (line.segments.some((segment) => 'imagePath' in segment && !segment.anchor
-          && segment.heightPt >= line.ascent)
+          && segment.heightPt + Math.max(0, segment.positionPt ?? 0) >= line.ascent)
           // A picture-bullet marker on the first line is that inline object
           // (WORD_PICTURE_BULLET_LINE_PARTICIPATION).
           || (firstPhysicalLine && pictureMarkerHeightPt! >= line.ascent))) {
-        advancePt = snapParagraphLineToGrid(advancePt, grid);
+        objectGridCellsPt = snapParagraphLineToGrid(line.ascent + line.descent, grid);
+        advancePt = Math.max(objectGridCellsPt, context.lineSpacing?.rule === 'atLeast'
+          ? advancePt : snapParagraphLineToGrid(advancePt, grid));
       }
-      allocations.push({ layout: line, advancePt });
+      allocations.push({ layout: objectGridCellsPt === undefined ? line : { ...line, objectGridCellsPt }, advancePt });
     }
     return allocations;
   };

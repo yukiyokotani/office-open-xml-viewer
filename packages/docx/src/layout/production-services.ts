@@ -542,7 +542,8 @@ export function createProductionTextLayoutService(
     } : {}),
     ...(context ? {
       glyphContours: (request: Parameters<typeof acquireCanvasGlyphContours>[0]) =>
-        acquireCanvasGlyphContours(request, options.textAdvancePlanner),
+        acquireCanvasGlyphContours(request, options.textAdvancePlanner,
+          options.symbolProbeCanvas as Parameters<typeof acquireCanvasGlyphContours>[2]),
       glyphContourFingerprint: 'canvas-half-coverage-contours-v3',
       ...(supportsDirectedContext ? { glyphContoursSupportDirection: true as const } : {}) } : {}),
     fonts: createFontResolver(inventory, {

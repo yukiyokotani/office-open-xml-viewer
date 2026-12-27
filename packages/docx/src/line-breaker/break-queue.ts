@@ -322,9 +322,10 @@ export interface GapTransaction {
   /** WORD_NUMBERED_FIRST_LINE_GAP_FIT: `numberingHead` in a window that may
    * hang its trailing overflow punctuation (one not ending at an exclusion). */
   numberingHangingHead?: number;
-  /** The rejected head is an object: WORD_SQUARE_WRAP_GAP breaks words only,
-   * so the line keeps asking for a window that holds it. */
-  objectHead?: true;
+  /** The rejected head is an object, which WORD_SQUARE_WRAP_GAP does not
+   * break: before mode 15 a drawing takes the first gap, whatever it needs; an
+   * equation keeps asking for a window that holds it. */
+  objectHead?: 'drawing' | 'math';
   /** WORD_TAB_GLUED_TO_FOLLOWING_TEXT: whether a window, given by its edges
    * in the paragraph's coordinates, holds the rejected tab that starts the
    * line together with the text after it. */

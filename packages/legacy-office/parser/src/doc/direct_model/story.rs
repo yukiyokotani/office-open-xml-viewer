@@ -519,6 +519,7 @@ pub(super) fn project(
                                     anchor_acquisition: None,
                                     list_label: None,
                                     outline: None,
+                                    geometry: None,
                                 })),
                             )?;
                         }

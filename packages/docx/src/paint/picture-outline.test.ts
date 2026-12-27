@@ -21,6 +21,8 @@ function recorder() {
     rotate: (angle: number) => { turns.push(angle); },
     setLineDash: (dash: number[]) => { state.dash = dash; },
     stroke: () => { ops.push({ op: 'stroke', path, width: state.lineWidth as number, dash: state.dash as number[] }); },
+    bezierCurveTo: (_a: number, _b: number, _c: number, _d: number, x: number, y: number) => { path.push([x, y]); },
+    clip: (rule?: string) => { ops.push({ op: rule === 'evenodd' ? 'clip outside' : 'clip', path, width: 0, dash: [] }); },
     drawImage: () => { ops.push({ op: 'image', path: [], width: 0, dash: [] }); },
   };
   const ctx = new Proxy(state, {
@@ -29,7 +31,7 @@ function recorder() {
   return { ctx, ops, turns };
 }
 
-function paint(outline: object | undefined, extra: object = {}) {
+function paint(outline: object | undefined, extra: object = {}, widthPt = 200) {
   const run = {
     type: 'image', imagePath: 'word/media/a.png', mimeType: 'image/png', widthPt: 200, heightPt: 100,
     ...extra, ...(outline ? { __outline: outline } : {}),
@@ -49,7 +51,7 @@ function paint(outline: object | undefined, extra: object = {}) {
     imageResourceKey({ story: 'body', storyInstance: 'body', path: [0, 0] }, 'word/media/a.png'), 'image');
   const { ctx, ops, turns } = recorder();
   paintImageResource({ descriptor, handle: { width: 8, height: 4 } } as never,
-    { xPt: 50, yPt: 60, widthPt: 200, heightPt: 100 }, ctx as never);
+    { xPt: 50, yPt: 60, widthPt, heightPt: 100 }, ctx as never);
   return { ops, turns };
 }
 
@@ -79,6 +81,46 @@ describe('picture outline', () => {
   it('turns with the picture', () => {
     const { turns } = paint({ stroke: 'FF0000', strokeWidth: 6 }, { rotation: 90 });
     expect(turns).toEqual([Math.PI / 2, Math.PI / 2]);
+  });
+
+  // §20.1.9.18: the geometry of a picture is its silhouette.
+  it('cuts the picture to its geometry and follows it', () => {
+    const ellipse = { __geometry: { presetGeometry: 'ellipse' } };
+    expect(paint(undefined, ellipse).ops.map(({ op }) => op)).toEqual(['clip', 'image']);
+    const { ops } = paint({ stroke: 'FF0000', strokeWidth: 6 }, { ...ellipse, rotation: 90 });
+    // The outer half of a doubled stroke, a device pixel inside, the picture.
+    expect(ops.map(({ op, width }) => [op, width])).toEqual([
+      ['clip outside', 0], ['stroke', 12], ['clip', 0], ['stroke', 1], ['clip', 0], ['image', 0],
+    ]);
+  });
+
+  it('sets the dashes of a cut picture on the parallel line', () => {
+    const triangle = { __geometry: { subpaths: [[
+      { cmd: 'moveTo', x: 0.5, y: 0 }, { cmd: 'lineTo', x: 1, y: 1 }, { cmd: 'lineTo', x: 0, y: 1 }, { cmd: 'close' },
+    ]] } };
+    const { ops } = paint({ stroke: 'FF0000', strokeWidth: 6, strokeDash: 'dash', strokeJoin: 'miter' }, triangle);
+    expect(ops.map(({ op }) => op)).toEqual(['stroke', 'clip', 'image']);
+    expect(ops[0]!.width).toBe(6);
+    expect(frame(ops[0]!.path)[3]).toBeCloseTo(163);
+    expect(frame(ops[2 - 1]!.path)).toEqual([50, 250, 60, 160]);
+  });
+
+  it('is centred on the outline paths of a preset that has its own', () => {
+    const { ops } = paint({ stroke: 'FF0000', strokeWidth: 6 }, { __geometry: { presetGeometry: 'cube' } });
+    expect(ops.slice(0, 2).map(({ op }) => op)).toEqual(['clip', 'image']);
+    expect(ops.slice(2).map(({ op, width }) => [op, width])).toContainEqual(['stroke', 6]);
+    expect(ops.slice(2).every(({ op }) => op === 'stroke')).toBe(true);
+  });
+
+  it('keeps the box of a picture that its geometry cannot cut', () => {
+    const line = { stroke: 'FF0000', strokeWidth: 6, strokeDash: 'dash' };
+    // The scaled coordinates overflow, so no finite path exists.
+    const endless = { __geometry: { subpaths: [[
+      { cmd: 'moveTo', x: 0, y: 0 }, { cmd: 'lineTo', x: 1e308, y: 0 }, { cmd: 'lineTo', x: 0, y: 1 }, { cmd: 'close' },
+    ]] } };
+    expect(paint(line, endless).ops).toEqual(paint(line).ops);
+    const ellipse = { __geometry: { presetGeometry: 'ellipse' } };
+    expect(paint(line, ellipse, 0).ops).toEqual(paint(line, {}, 0).ops);
   });
 
   it('is absent without a line', () => {

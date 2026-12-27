@@ -1,3 +1,4 @@
+import type { ParagraphBoxSplit } from './compat-profile.js';
 import type { ParagraphBorders, ParaBorderEdge } from '../types.js';
 import type { ParagraphLayoutSource } from './text.js';
 import { paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
@@ -247,12 +248,13 @@ function visibleBorderOnAllSides(borders: ParagraphBorders | null | undefined): 
  * four sides splits where its painted left or right edge moves. The split
  * is decided only where both painted boxes are known from the paragraph
  * properties alone; any other pair keeps the §17.3.1.24 group, as does every
- * group that is not a four-sided box or that has a visible between border. */
-function boxEdgesSplitGroup(previous: ParagraphLayoutSource, current: ParagraphLayoutSource): boolean {
-  if (!visibleBorderOnAllSides(current.borders)) return false;
+ * group that is not a four-sided box or that has a visible between border.
+ * `everyBorder` leaves those two limits out. */
+function boxEdgesSplitGroup(previous: ParagraphLayoutSource, current: ParagraphLayoutSource, everyBorder: boolean): boolean {
+  if (!everyBorder && !visibleBorderOnAllSides(current.borders)) return false;
   // An authored w:between rule is the group's own separator (§17.3.1.7);
   // the split would replace it with a bottom and a top edge.
-  if (visibleEdge(current.borders?.between)) return false;
+  if (!everyBorder && visibleEdge(current.borders?.between)) return false;
   if (!paintedBoxFollowsIndents(previous) || !paintedBoxFollowsIndents(current)) return false;
   if (!sameGridRightAdjustment(previous, current)) return false;
   return paintedBoxMoves(previous, current);
@@ -273,7 +275,7 @@ function paintedBoxMoves(previous: ParagraphLayoutSource, current: ParagraphLayo
 export function paragraphsShareBorderBox(
   previous: ParagraphLayoutSource | null,
   current: ParagraphLayoutSource | null,
-  splitChangedBox = false,
+  splitChangedBox: ParagraphBoxSplit = false,
 ): boolean {
   if (!previous || !current || previous.framePr || current.framePr) return false;
   // WORD_PARAGRAPH_BOX_GAP: the box ends on the page the paragraph leaves.
@@ -281,7 +283,7 @@ export function paragraphsShareBorderBox(
   return hasGroupingParagraphBorder(previous.borders)
     && hasGroupingParagraphBorder(current.borders)
     && sameParagraphBorders(previous.borders, current.borders)
-    && !(splitChangedBox && boxEdgesSplitGroup(previous, current));
+    && !(splitChangedBox && boxEdgesSplitGroup(previous, current, splitChangedBox === 'every-border'));
 }
 
 /** WORD_PARAGRAPH_BOX_GAP: whether two neighbours continue one shaded box:
@@ -304,7 +306,7 @@ export function resolveParagraphBorderEdges(
   current: ParagraphLayoutSource,
   next: ParagraphLayoutSource | null,
   groupedFrameFlow = false,
-  splitChangedBox = false,
+  splitChangedBox: ParagraphBoxSplit = false,
   fold: ParagraphGapFold = 'maximum',
 ): ParagraphBorderEdges {
   const shares = (left: ParagraphLayoutSource | null, right: ParagraphLayoutSource | null): boolean =>

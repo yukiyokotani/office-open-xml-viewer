@@ -56,6 +56,7 @@ export function sharedLineFields(
     intendedSingle: last.intendedSingle,
     inlinePictureTextSingle: last.inlinePictureTextSingle,
     latinGridCountSingle: last.latinGridCountSingle,
+    objectGridCellsPt: last.objectGridCellsPt,
     gridCountSingle: last.gridCountSingle,
     markAdvance: last.markAdvance,
     positionAuto: last.positionAuto,

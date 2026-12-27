@@ -287,6 +287,7 @@ impl Store {
                 .map_err(|_| unsupported("Word list instance identifier overflow"))?,
             // DOC list instances carry no OOXML abstractNum; identity stays numId-based.
             abstract_num_id: None,
+            reference_numbers: Vec::new(),
             level: u32::from(reference.level),
             format: number_format::name(effective_format(current, current, false))?.to_string(),
             text,

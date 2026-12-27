@@ -23,6 +23,7 @@ import { LayoutInvariantError } from './diagnostics.js';
 import { noteOverflowPolicyOf, noteRecoveryOwnerOf } from './note-overflow-policy.js';
 import { layoutLimitScaleOf, paragraphAcquisitionCacheOf } from './runtime-state.js';
 import { adjustForWidowOrphan } from '../line-fit-policy.js';
+import { startsLineAtSameSource } from './line-source-position.js';
 import type { StoryPageFrames } from './story-page-frames.js';
 import { engineContinuation, paragraphInSplitRow, sliceParagraphLayout } from './paragraph.js';
 import {
@@ -122,6 +123,46 @@ interface TableCellFragmentCursor {
   readonly paragraphLineStart: number;
   readonly nestedCursor: TableFragmentCursor | null;
   readonly nestedFragmentIndex: number;
+  /** The paragraph `paragraphLineStart` counts in: the next page can lay it out
+   * in other lines (paragraphAtCut). */
+  readonly cutParagraph?: ParagraphLayout;
+}
+
+/** The lines a cut paragraph goes on in. A line count holds only where the line
+ * starts at the same place of the text: elsewhere it skips or repeats text, or
+ * lies past the end and the table never advances. A paragraph has other lines
+ * on the next page where it wrapped around a floating table (§17.4.57), which
+ * stands on the page of its anchor only, where its own PAGE fields break them
+ * elsewhere, where a PAGE field of any other cell gives the columns of an
+ * autofit table (§17.4.52) other widths there, and where the table goes on in a
+ * section column of another width (§17.6.3). It then keeps the lines it was
+ * cut in, with their width and page number (library choice: a cell cursor holds
+ * no text position to lay the rest out from). */
+function paragraphAtCut(
+  layout: TableCellBlockInput['layout'] | undefined,
+  { paragraphLineStart, cutParagraph }: Pick<TableCellFragmentCursor, 'paragraphLineStart' | 'cutParagraph'>,
+): ParagraphLayout | null {
+  if (layout?.kind !== 'paragraph') return null;
+  return !cutParagraph || startsLineAtSameSource(layout, cutParagraph, paragraphLineStart) ? layout : cutParagraph;
+}
+
+/** The row a continuation cursor goes on with (paragraphAtCut). */
+function rowAtCursor(row: TableRowLayoutInput, cursor: TableFragmentCursor): TableRowLayoutInput {
+  if (!cursor.cells.some((cell) => cell.cutParagraph)) return row;
+  return {
+    ...row,
+    cells: row.cells.map((cell, index) => {
+      const cellCursor = cursor.cells[index] ?? emptyCellCursor();
+      const { blockIndex } = cellCursor;
+      const layout = cell.blocks[blockIndex]?.layout;
+      const kept = paragraphAtCut(layout, cellCursor);
+      if (!kept || kept === layout) return cell;
+      return {
+        ...cell,
+        blocks: cell.blocks.map((block, at) => (at === blockIndex ? { ...block, layout: kept } : block)),
+      };
+    }),
+  };
 }
 
 export interface TableFragmentCursor {
@@ -152,6 +193,8 @@ interface MergedCellCarry {
   readonly columnSpan: number;
   readonly blockIndex: number;
   readonly paragraphLineStart: number;
+  /** As in a cell cursor. */
+  readonly cutParagraph?: ParagraphLayout;
 }
 
 /**
@@ -494,6 +537,10 @@ export interface TableFragmentResult {
 }
 
 
+/** A cursor as text, without the geometry a cut paragraph holds. */
+const cursorPosition = (cursor: Partial<TableFragmentCursor> | null): string => (
+  JSON.stringify(cursor, (key, value: unknown) => (key === 'cutParagraph' ? undefined : value)));
+
 /** An optional anchor refinement may replace only a pagination-equivalent result. */
 export function acceptTableAnchorReferenceRefinement(
   original: TableFragmentResult,
@@ -505,7 +552,7 @@ export function acceptTableAnchorReferenceRefinement(
   if (adjusted.fragment && !adjusted.requiresFreshPage
     && adjusted.fragment.advancePt === original.fragment.advancePt
     && JSON.stringify(adjusted.fragment.flowBounds) === JSON.stringify(original.fragment.flowBounds)
-    && JSON.stringify(adjusted.nextCursor) === JSON.stringify(original.nextCursor)) return adjusted;
+    && cursorPosition(adjusted.nextCursor) === cursorPosition(original.nextCursor)) return adjusted;
   // Keep the complete original transaction, including registry lineage. This
   // does not catch acquisition errors or relax any geometry validation.
   return Object.freeze({
@@ -1811,15 +1858,15 @@ function remainingRowAtCursor(
               if (remaining.fragment) return { ...block, layout: remaining.fragment };
             }
           }
-          if (blockOffset !== 0
-            || cellCursor.paragraphLineStart === 0
-            || block.layout.kind !== 'paragraph') return block;
+          const paragraph = blockOffset === 0 && cellCursor.paragraphLineStart > 0
+            ? paragraphAtCut(block.layout, cellCursor) : null;
+          if (!paragraph) return block;
           return {
             ...block,
             layout: paragraphSlice(
-              block.layout,
+              paragraph,
               cellCursor.paragraphLineStart,
-              block.layout.lines.length,
+              paragraph.lines.length,
               context,
             ),
           };
@@ -2038,23 +2085,21 @@ function finalFrameRow(
           heightPt: placement.exclusionBounds.heightPt,
         }));
         if (exclusions.length === 0 || block.layout.kind !== 'paragraph') return block;
-        return {
-          ...block,
-          layout: reacquire({
-            logicalRowIndex: row.logicalRowIndex,
-            logicalCellIndex,
-            sourceBlockIndex: block.sourceBlockIndex,
-            ownership,
-            page: context.page,
-            ...repeatedHeaderFieldPage(ownership, context, row),
-            acquired: block.layout,
-            ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
-              ...(cell.verticalText && row.heightRule === 'exact' ? { verticalCellExactRow: true as const } : {}),
-              ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
-              ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
-            floatingTableExclusions: Object.freeze(exclusions),
-          }),
-        };
+        const layout = reacquire({
+          logicalRowIndex: row.logicalRowIndex,
+          logicalCellIndex,
+          sourceBlockIndex: block.sourceBlockIndex,
+          ownership,
+          page: context.page,
+          ...repeatedHeaderFieldPage(ownership, context, row),
+          acquired: block.layout,
+          ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+          ...(cell.verticalText && row.heightRule === 'exact' ? { verticalCellExactRow: true as const } : {}),
+          ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
+          ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
+          floatingTableExclusions: Object.freeze(exclusions),
+        });
+        return { ...block, layout };
       }),
     })),
   });
@@ -2344,6 +2389,7 @@ function selectCell(
   // Paragraph and whole blocks selected from the cell's start to its end are
   // the source's; a nested table's fragment is only when its own pass says so.
   let wholeSource = blockIndex === 0 && paragraphLineStart === 0 && nestedCursor === null;
+  let cutParagraph: ParagraphLayout | undefined;
   let clipsAuthoredTrack = false;
   let wholePastBand = false;
   let exactRowPastBand = false;
@@ -2398,6 +2444,7 @@ function selectCell(
       range.push(selected.range);
       if (selected.lineEnd < child.lines.length) {
         paragraphLineStart = selected.lineEnd;
+        cutParagraph = child;
         break;
       }
       blockIndex += 1;
@@ -2481,7 +2528,10 @@ function selectCell(
   return {
     input: { ...cell, blocks },
     range,
-    next: Object.freeze({ blockIndex, paragraphLineStart, nestedCursor, nestedFragmentIndex }),
+    next: Object.freeze({
+      blockIndex, paragraphLineStart, nestedCursor, nestedFragmentIndex,
+      ...(cutParagraph ? { cutParagraph } : {}),
+    }),
     complete,
     wholeSource: wholeSource && complete,
     ...(clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
@@ -4091,20 +4141,24 @@ function leadingHeaderLeastHeightOf(input: TableLayoutInput): number {
   return leastPt;
 }
 
+/** For the rest of a paragraph (blocksFrom), the paragraph its line count
+ * goes on in. */
+const wholeParagraphs = new WeakMap<ParagraphLayout, ParagraphLayout>();
+
 /** The blocks of a cell from a position on. */
 function blocksFrom(
   cell: TableCellLayoutInput,
-  from: Pick<MergedCellCarry, 'blockIndex' | 'paragraphLineStart'>,
+  from: Pick<MergedCellCarry, 'blockIndex' | 'paragraphLineStart' | 'cutParagraph'>,
   context: TableFragmentContext,
 ): readonly TableCellBlockInput[] {
-  return cell.blocks.slice(from.blockIndex).map((block, offset) => (
-    offset !== 0 || from.paragraphLineStart === 0 || block.layout.kind !== 'paragraph' ? block : {
-      ...block,
-      // The paragraph is cut already: §17.3.1.14 has no say in its rest.
-      keepLines: false,
-      layout: paragraphSlice(block.layout, from.paragraphLineStart, block.layout.lines.length, context),
-    }
-  ));
+  return cell.blocks.slice(from.blockIndex).map((block, offset) => {
+    const paragraph = offset === 0 && from.paragraphLineStart > 0 ? paragraphAtCut(block.layout, from) : null;
+    if (!paragraph) return block;
+    const layout = paragraphSlice(paragraph, from.paragraphLineStart, paragraph.lines.length, context);
+    wholeParagraphs.set(layout, paragraph);
+    // The paragraph is cut already: §17.3.1.14 has no say in its rest.
+    return { ...block, keepLines: false, layout };
+  });
 }
 
 function cellAtColumns(
@@ -4115,11 +4169,22 @@ function cellAtColumns(
     cell.columnStart === place.columnStart && cell.columnSpan === place.columnSpan));
 }
 
+/** Whether two cursors of one position (cursorPosition) go on in the same lines,
+ * those of nested tables included. */
+function sameCutParagraphs(a: TableFragmentCursor, b: TableFragmentCursor): boolean {
+  return a.cells.every((cell, index) => {
+    const other = b.cells[index];
+    return cell.cutParagraph === other?.cutParagraph && (cell.nestedCursor === null
+      || (!!other?.nestedCursor && sameCutParagraphs(cell.nestedCursor, other.nestedCursor)));
+  }) && (a.mergedCells ?? []).every((carry, index) => carry.cutParagraph === b.mergedCells?.[index]?.cutParagraph);
+}
+
 /** The latest continuation of a table (carriedMergeSource): a page may ask for
  * its own again, the next page does not. Only one is kept, because each has
  * row lists as long as the table's. */
 const carriedMergeSources = new WeakMap<RetainedTableAcquisition, Readonly<{
   key: string;
+  cursor: TableFragmentCursor;
   source: RetainedTableAcquisition;
 }>>();
 
@@ -4136,9 +4201,9 @@ function carriedMergeSource(
   context: TableFragmentContext,
 ): RetainedTableAcquisition {
   const { headerPages: _pagesOnly, ...position } = cursor;
-  const key = JSON.stringify(position);
+  const key = cursorPosition(position);
   const latest = carriedMergeSources.get(acquired);
-  if (latest?.key === key) return latest.source;
+  if (latest?.key === key && sameCutParagraphs(cursor, latest.cursor)) return latest.source;
   const { rowIndex } = cursor;
   const row = acquired.input.rows[rowIndex]!;
   const cells = [...row.cells];
@@ -4189,7 +4254,7 @@ function carriedMergeSource(
   floatingTableIndexes.set(result, floatingTableIndexOf(acquired));
   mergeOpenersBySource.set(result, mergeOpeners(acquired));
   if (!needsNestedPageOrigins(acquired, context.chargeSourceScan)) markWithoutNestedPageOrigins(result);
-  carriedMergeSources.set(acquired, { key, source: result });
+  carriedMergeSources.set(acquired, { key, cursor, source: result });
   return result;
 }
 
@@ -4384,12 +4449,16 @@ function placeMergedCells(
     // went on with the rest of it (carriedMergeSource).
     const from = merge.rowIndex === cursor.rowIndex
       ? cursor.mergedCells?.find((carry) => carry.columnStart === cell.columnStart) : undefined;
+    // This page may hold no line of the rest: it is still cut where it was.
+    const rest = selection.next.blockIndex === 0 ? from : undefined;
+    const cut = selection.next.cutParagraph;
+    const cutParagraph = cut ? wholeParagraphs.get(cut) ?? cut : rest?.cutParagraph;
     carries.push(Object.freeze({
       columnStart: cell.columnStart,
       columnSpan: cell.columnSpan,
       blockIndex: (from?.blockIndex ?? 0) + selection.next.blockIndex,
-      paragraphLineStart: selection.next.paragraphLineStart
-        + (selection.next.blockIndex === 0 ? from?.paragraphLineStart ?? 0 : 0),
+      paragraphLineStart: selection.next.paragraphLineStart + (rest?.paragraphLineStart ?? 0),
+      ...(cutParagraph ? { cutParagraph } : {}),
     }));
   }
   if (!next || carries.length === 0) return { selected: placed, nextCursor: next };
@@ -4579,12 +4648,12 @@ function takeTableFragmentPass(
     const rowCursor = rowIndex === cursor.rowIndex
       ? cursor
       : Object.freeze({ rowIndex, rowFragmentIndex: 0, cells: Object.freeze([]) });
-    const occurrenceRow = rowForOccurrence(
+    const occurrenceRow = rowAtCursor(rowForOccurrence(
       source,
       source.input.rows[rowIndex]!,
       ownership,
       context,
-    );
+    ), rowCursor);
     const position = selected.length;
     const hint = hints.get(position);
     const acquiredRow = placeRowNestedContent(

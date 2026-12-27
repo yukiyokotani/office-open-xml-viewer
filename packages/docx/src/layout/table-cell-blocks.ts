@@ -1,3 +1,4 @@
+import type { ParagraphBoxSplit } from './compat-profile.js';
 import type { FlowFragment } from './flow-fragment.js';
 import type { ParagraphLayout } from './types.js';
 import { authoredParagraphSpacing, paragraphGapFoldOf, paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
@@ -41,7 +42,7 @@ export interface TableCellBlockAcquisitionDependencies<State> {
   ): FlowFragment;
   advanceState(state: State, advancePt: number): void;
   /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
-  splitsChangedBorderBox(state: State): boolean;
+  splitsChangedBorderBox(state: State): ParagraphBoxSplit;
   /** The document's paragraph gap fold. Absent: `maximum`. */
   paragraphGapFold?(state: State): ParagraphGapFold;
 }

@@ -720,6 +720,9 @@ export interface LayoutImageSeg extends LayoutSegSource {
   mimeType: string;
   widthPt: number;
   heightPt: number;
+  /** WORD_INLINE_PICTURE_LINE_FIT: the width that has to fit the line, where
+   * it is not `widthPt`. */
+  lineFitWidthPt?: number;
   /** Participates in WORD_INLINE_PICTURE_AUTO_LEADING: an inline picture or
    * drawing shape (WPS/VML text box); chart boxes do not opt in. */
   inlinePicture?: true;
@@ -890,6 +893,9 @@ export interface LayoutLine {
   inlinePictureTextSingle?: number;
   /** Admitted Latin design height; native fallback boxes do not establish grid cells. */
   latinGridCountSingle?: number;
+  /** pt — the whole grid cells of a line whose height an inline object gives
+   * (WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION). */
+  objectGridCellsPt?: number;
   /** What the w:position of the line's items adds to its single line: an
    * automatic multiple applies to the single line alone
    * (WORD_POSITIONED_RUN_LINE_BOX). */
@@ -989,6 +995,8 @@ export interface WrapLayoutCtx {
     sweepHints?: LineSweepHints;
     /** LineFloatReference.keepsHead of this line. */
     keepsHead?: boolean;
+    /** LineFloatReference.drawingHead of this line. */
+    drawingHead?: boolean;
   }) => {
     topYPt: number;
     xOffsetPt: number;
@@ -1049,6 +1057,8 @@ export interface DocGridCtx {
    *  flat-point character-pitch delta, independent of font size. `linesAndChars`
    *  adds it to every character. */
   charSpacePt?: number | null;
+  /** LineGridPolicy.countsLineBoxes. */
+  countsLineBoxes?: true;
 }
 
 

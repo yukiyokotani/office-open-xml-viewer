@@ -234,6 +234,8 @@ export interface InternalRunFontFacts extends InternalRunSlotMetadata {
 
 export interface InternalNumberingInfo extends NumberingInfo {
   fontFacts?: InternalRunFontFacts;
+  /** What the number switches of STYLEREF show (reference-fields.ts). */
+  __referenceNumbers?: readonly string[];
 }
 
 export interface InternalDocParagraph extends DocParagraph {
@@ -253,6 +255,8 @@ export interface InternalDocParagraph extends DocParagraph {
   /** Note shapes the paragraph carries (withNoteShapeHostParagraph), numbered
    * after its runs. */
   __carriedAnchorRuns?: readonly DocRun[];
+  /** Names of the bookmarks between the block before and this paragraph. */
+  readonly __bookmarksBefore?: readonly string[];
 }
 
 type UnavailableDrawingRunWire = Omit<
@@ -418,6 +422,8 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
   fontFamilyAltNames?: Record<string, readonly string[]>;
   __pageObjects?: PageObjectStoryWire[];
   readonly diagnostics?: readonly ParseDiagnosticWire[];
+  /** Styles that STYLEREF fields of headers and footers can name. */
+  readonly __styleReferences?: readonly string[];
   readonly __pageLayoutSettings?: Readonly<{
     mirrorMargins?: boolean;
     gutterAtTop?: boolean;
@@ -2478,10 +2484,11 @@ export function paragraphAcquisitionInput(
         __inlineGroupRotation: privateGroupRotation,
         __vmlHorizontalRule: privateHorizontalRule,
         __outline: _privateOutline,
+        __geometry: _privateGeometry,
         ...publicRun
       } = run as typeof run & InternalAnchorRunWire & Pick<InternalNoBreakHyphenWire, '__listLabel'>
         & { __inlineObjectFontFacts?: InternalRunFontFacts; __inlineObjectOrigin?: string; __inlineGroupRotation?: number;
-          __vmlHorizontalRule?: unknown; __outline?: unknown };
+          __vmlHorizontalRule?: unknown; __outline?: unknown; __geometry?: unknown };
       const inlineFont = inlineObjectShapeInput(originalRun);
       const inlinePositionPt = inlineObjectPositionPt(originalRun);
       const inlineOrigin = privateInlineOrigin === 'drawingml' || privateInlineOrigin === 'vmlStaticTextbox'
@@ -3011,6 +3018,10 @@ function normalizeInternalDocumentModelWithOwnership(
   retainedInput?: RetainedParagraphInput,
 ): NormalizedDocumentInput {
   doc = withNoteShapeHostParagraph(doc);
+  const notes = new Set([
+    ...(doc.footnotes ?? []).map(({ id }) => noteName({ kind: 'footnote', id })),
+    ...(doc.endnotes ?? []).map(({ id }) => noteName({ kind: 'endnote', id })),
+  ]);
   const occurrences: MathOccurrence[] = [];
   const producer = producerDocumentSettings(doc);
   const wordCellEdges = producer.__plainFontLineBoxes !== true && producer.__libreOfficeLineBoxes !== true;
@@ -3047,6 +3058,13 @@ function normalizeInternalDocumentModelWithOwnership(
         if (wirePosition !== undefined) {
           const { __inlinePosition: _privatePosition, ...publicRun } = wireRun as typeof wireRun & { __inlinePosition?: unknown };
           rawRun = publicRun as typeof wireRun;
+          runsChanged = true;
+        }
+        // A reference to a note that the file does not hold is only its mark:
+        // the layout gives every reference with an id room for a note. Inside a
+        // note none is given, and a mark without an id is the note's own.
+        if (rawRun.type === 'text' && story !== 'footnote' && story !== 'endnote' && rawRun.noteRef?.id && !notes.has(noteName(rawRun.noteRef))) {
+          rawRun = { ...rawRun, noteRef: { ...rawRun.noteRef, id: '' } };
           runsChanged = true;
         }
         // A run normalized before carries its fact in the side table; any
