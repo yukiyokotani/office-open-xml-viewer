@@ -558,14 +558,6 @@ export function measureParagraph(
     kinsoku: context.kinsoku,
   });
   if (segments.length === 0) return measureMarkOnly(true);
-  if (uprightVerticalLine && context.lineSpacing?.rule !== 'exact'
-    && environment.layoutServices?.text.libreOfficeLineBoxes !== true) {
-    for (const segment of segments) {
-      if ('imagePath' in segment && !segment.anchor && segment.listLabel === undefined) {
-        segment.positionPt = wordVerticalInlineObjectPositionPt(segment.heightPt, segment.positionPt);
-      }
-    }
-  }
   // WORD_TAB_ONLY_LINE_MARK_HEIGHT was not measured on a line that a page or
   // column break ends: its tabs keep their em boxes, beside anchors too.
   const markEndsLastLine = paragraphMarkEndsLastLine(paragraph, context);
@@ -592,6 +584,14 @@ export function measureParagraph(
           measurer.context, fontFamilyClasses, null, environment.resolvedLocalFonts,
           environment.layoutServices?.text, font).advancePx,
     });
+  }
+  if ((uprightVerticalLine || environment.verticalFrameLines === 'upright') && context.lineSpacing?.rule !== 'exact'
+    && environment.layoutServices?.text.libreOfficeLineBoxes !== true) {
+    for (const segment of segments) {
+      if ('imagePath' in segment && !segment.anchor && segment.listLabel === undefined) {
+        segment.positionPt = wordVerticalInlineObjectPositionPt(segment.heightPt, segment.positionPt);
+      }
+    }
   }
   const pictureMarkerHeightPt = firstLinePictureMarkerHeightPt;
   if (pictureMarkerSegmentHeightPt !== undefined) {
