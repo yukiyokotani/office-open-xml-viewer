@@ -4457,9 +4457,11 @@ function reacquireBodyTableBlock(
     cellParagraphAnchorReferenceDeltaPt: referenceDelta,
     ...fieldPageNumber(state, request.fieldPageIndex),
   };
-  const inheritedAuthority = inheritedParagraphAuthorityForReacquisition(request.acquired);
-  const tableAcquisition = state.retainedTableAcquisition;
   const { cut } = request;
+  // The rest of a cut paragraph opens its page or column: the floats of the
+  // blocks above it stay on an earlier one, and it does not wrap around them.
+  const inheritedAuthority = cut ? undefined : inheritedParagraphAuthorityForReacquisition(request.acquired);
+  const tableAcquisition = state.retainedTableAcquisition;
   const boundary = cut && cellParagraphAcquisition(cut.paragraph)?.lineEndBoundaries[cut.lineStart - 1];
   if (cut && !boundary) return cut.paragraph;
   const layout = tableAcquisition.acquireParagraph(

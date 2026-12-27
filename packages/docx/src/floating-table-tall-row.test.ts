@@ -296,6 +296,23 @@ it.each([
   }
 });
 
+// A picture beside the text above the cut stays in its column: the rest of the
+// paragraph starts at the edge of its cell.
+it.each([[2400, 1800], [1800, 2400]])('does not wrap the rest of a cell paragraph around a picture of the column before (%s, %s)', (...widths) => {
+  const text = names('L', 100, 170);
+  const extent = 'cx="508000" cy="762000"';
+  const picture = `<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent ${extent}/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="S"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${extent}/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+  const pages = wrapsInColumns(percentTable(`<w:tr><w:tc><w:p>${picture}</w:p>${para(text.join(' '))}</w:tc></w:tr>`), widths);
+  expect(pages.flatMap(wordsOf)).toEqual(text);
+  const fragments = pages.flatMap((page) => nodesOf(JSON.parse(page), 'paragraph'))
+    .filter((paragraph) => JSON.stringify(paragraph).includes('"text":"L1'));
+  const firstLineLeft = fragments.map((paragraph) => (
+    (paragraph.lines as { bounds: { xPt: number } }[])[0]!.bounds.xPt - (paragraph.flowBounds as { xPt: number }).xPt));
+  expect(fragments.length).toBeGreaterThan(1);
+  expect(firstLineLeft[0]).toBeCloseTo(40);
+  for (const left of firstLineLeft.slice(1)) expect(left).toBeCloseTo(0);
+});
+
 // The second column holds only a row lower than a line: the merged cell is still
 // cut where the first column cut it.
 it('goes on with a merged cell after a column that holds none of its lines', () => {
