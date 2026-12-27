@@ -156,7 +156,7 @@ export interface BorderEdge {
     style: string;
     color: string | null;
 }
-type Bullet = {
+export type Bullet = {
     type: 'none';
 } | {
     type: 'inherit';
@@ -1300,7 +1300,7 @@ export interface DefinedName {
     name: string;
     formula: string;
 }
-type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor' | 'absoluteAnchor';
+export type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor' | 'absoluteAnchor';
 export interface DrawingMLCustomDashSegment {
     dash: number;
     space: number;
