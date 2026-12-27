@@ -108,6 +108,7 @@ describe('dense category labels', () => {
     ['an authored interval', 12, { catAxisTickLabelSkip: 3 }, 3],
     ['an authored interval in reversed order', 12, { catAxisTickLabelSkip: 3, catAxisOrientation: 'maxMin' }, 3],
     ['the fewest at which the lines do not overlap', 40, {}, 3],
+    ['the same with an angle, as they are drawn flat', 40, { catAxisLabelRotation: 90 * 60_000 }, 3],
     ['every label where the file says so', 40, { catAxisTickLabelSkip: 1 }, 1],
   ])('beside horizontal bars show %s', (_name, count, over, skip) => {
     const texts: string[] = [];
