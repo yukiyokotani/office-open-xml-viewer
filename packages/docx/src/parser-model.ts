@@ -347,6 +347,7 @@ export interface InternalComplexFieldBoundaryWire {
   readonly fieldType: 'ref' | 'pageRef' | 'other';
   readonly instruction: string;
   readonly hyperlinkAnchor?: string;
+  readonly locked?: true;
 }
 
 type TextOnlyMetadata = Pick<
@@ -2364,6 +2365,7 @@ export function paragraphAcquisitionInput(
     ...(boundary.hyperlinkAnchor === undefined
       ? {}
       : { hyperlinkAnchor: boundary.hyperlinkAnchor }),
+    ...(boundary.locked === true ? { locked: true } : {}),
   }));
   const numbering = semanticParagraph.numbering as (InternalNumberingInfo) | null;
   const canonicalNumbering = numbering == null ? null : (({
@@ -2556,9 +2558,11 @@ export function paragraphAcquisitionInput(
         __spaceAdvancePt: spaceAdvancePt,
         __listLabel: listLabel,
         __fieldValue: fieldValue,
+        __fieldLock: fieldLock,
         ...publicRun
       } = run as typeof run & InternalNoBreakHyphenWire & {
         __typographyAcquisition?: InternalRunTypographyWire;
+        __fieldLock?: true;
       };
       const noBreakRanges = run.type === 'text'
         ? noBreakHyphenOffsets
@@ -2574,6 +2578,7 @@ export function paragraphAcquisitionInput(
           && Number.isFinite(spaceAdvancePt) && spaceAdvancePt >= 0 ? { spaceAdvancePt } : {}),
         ...(run.type === 'text' && isListLabel(listLabel) ? { listLabel } : {}),
         ...(run.type === 'text' && fieldValue === true ? { fieldValue: true } : {}),
+        ...(fieldLock === true && run.type === 'field' ? { locked: true } : {}),
         ...(noBreakBefore === true ? { noBreakBefore: true } : {}),
         ...(noBreakAfter === true ? { noBreakAfter: true } : {}),
         ...(noBreakRanges?.length ? { noBreakRanges: Object.freeze(noBreakRanges) } : {}),

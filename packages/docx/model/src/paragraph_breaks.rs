@@ -716,6 +716,7 @@ mod tests {
             field_type: "other".into(),
             instruction: "PAGE".into(),
             hyperlink_anchor: None,
+            locked: false,
         };
         for runs in [
             vec![
@@ -1110,6 +1111,7 @@ mod tests {
                     field_type: "other".into(),
                     instruction: String::new(),
                     hyperlink_anchor: None,
+                    locked: false,
                 });
         }
         let mut count = 0;
@@ -1148,6 +1150,7 @@ mod tests {
                     field_type: "other".into(),
                     instruction: String::new(),
                     hyperlink_anchor: None,
+                    locked: false,
                 });
         }
         let (_, work) = measured(|| split_para_on_page_breaks(para, false));
@@ -1171,6 +1174,7 @@ mod tests {
                     field_type: "other".into(),
                     instruction: String::new(),
                     hyperlink_anchor: None,
+                    locked: false,
                 });
         }
         let (_, work) = measured(|| split_para_on_page_breaks(para, false));

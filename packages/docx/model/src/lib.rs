@@ -1806,6 +1806,10 @@ pub struct ComplexFieldBoundaryWire {
     pub instruction: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hyperlink_anchor: Option<String>,
+    /// §17.16.18 `w:fldLock` of a PAGEREF or STYLEREF field, which keeps its
+    /// stored result.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
@@ -3579,6 +3583,9 @@ pub struct FieldRun {
         skip_serializing_if = "Option::is_none"
     )]
     pub typography_acquisition: Option<RunTypographyWire>,
+    /// `ComplexFieldBoundaryWire::locked`, of a w:fldSimple (§17.16.19).
+    #[serde(rename = "__fieldLock", skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
