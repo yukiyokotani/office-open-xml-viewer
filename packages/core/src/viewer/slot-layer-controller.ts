@@ -1,5 +1,6 @@
 import { renderCanvasElementOutline } from '../internal/canvas-viewer-mechanics';
 import { previewSlotHost, resetSlotHost, type SlotHost } from './slot-scroller';
+import { unitLeft } from './unit-placement';
 
 export interface LayerSlot extends SlotHost {
   elementLayer: HTMLDivElement | null;
@@ -28,20 +29,21 @@ export class SlotLayerController<Slot extends LayerSlot> {
   constructor(private readonly hooks: LayerHooks<Slot>) {}
 
   position(unit: number, slot: Slot, top: number, width: number, height: number,
-    viewportWidth: number, padLeft: number): void {
+    viewportWidth: number, padLeft: number, padRight: number): void {
     slot.wrapper.style.top = `${top}px`;
     slot.wrapper.style.width = `${width}px`;
     slot.wrapper.style.height = `${height}px`;
     this.hooks.syncMargin(slot.commentMargin);
+    const extent = this.hooks.marginExtent();
     if (slot.commentDecorationLayer) {
-      const extent = this.hooks.marginExtent();
       slot.commentDecorationLayer.style.left = this.hooks.marginSide() === 'left'
         ? `${-extent}px` : '0px';
       slot.commentDecorationLayer.style.width = `${width + extent}px`;
       slot.commentDecorationLayer.style.height = `${height}px`;
     }
     this.hooks.redrawOutline(unit, slot);
-    const authoredLeft = Math.max(padLeft, (viewportWidth - width) / 2);
+    const authoredLeft = unitLeft(viewportWidth, width, padLeft, padRight,
+      this.hooks.marginSide() === 'right' ? extent : 0);
     slot.wrapper.style.left = this.hooks.marginSide() === 'left' && this.hooks.commentsEnabled()
       ? `calc(${authoredLeft}px + var(--ooxml-review-origin-x, 0px))`
       : `${authoredLeft}px`;
