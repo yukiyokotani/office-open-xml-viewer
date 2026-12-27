@@ -573,6 +573,45 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(pushed).toBeLessThan(50);
   });
 
+  it.each([['SUM', (r: number): Raw => r], ['COUNTIF', (r: number): Raw => `n${r % 300}`]] as const)(
+    'compiles a growing range of %s in every row without reading each one again', (name, value) => {
+      const rows = 2048;
+      let reads = 0;
+      const at = sheetContext({ cellIndex: new Map(), definedNames: new Map() });
+      const values = new Proxy(Array.from({ length: rows }, (_, i) => value(i + 1)), {
+        get(target, key) { if (typeof key === 'string' && key !== 'length' && !Number.isNaN(Number(key))) reads++; return Reflect.get(target, key); },
+      });
+      at.store.grid = { columns: new Map([[1, { rows: Array.from({ length: rows }, (_, i) => i + 1), values }]]), lastRow: rows, lastCol: 1 };
+      const formula = (r: number) => (name === 'SUM' ? `SUM($A$1:$A$${r})>10000` : `COUNTIF($A$1:$A$${r},$A$${r})>1`);
+      // The latest rule comes first in a file that Excel wrote.
+      for (let r = rows; r > 0; r--) compileRuleFormula(formula(r), at, [{ top: r, left: 2, bottom: r, right: 2 }], false);
+      // All of them together hold two million.
+      expect(reads).toBeLessThan(40 * rows);
+    });
+
+  it('keeps the results of one rule per row within the limit', () => {
+    const limit = 1 << 20;
+    const text = 'k'.repeat(8192);
+    const rows = 1100;
+    const cells = new Map<string, Cell>();
+    for (let row = 1; row <= rows; row++) for (const col of [1, 2]) cells.set(`${row}:${col}`, { row, col, styleIndex: 0, value: cellValue(text) });
+    const at = sheetContext({ cellIndex: cells, definedNames: new Map() });
+    const rules = Array.from({ length: rows }, (_, i) => (
+      compileRuleFormula(`LEN(_xlfn.CONCAT($A${i + 1}:$B${i + 1}))>16000`, at, [{ top: i + 1, left: 3, bottom: i + 1, right: 3 }], false)));
+    let sweeps = 0;
+    const all = at.store.results;
+    const { values } = all;
+    all.values = function () { sweeps++; return values.call(this); };
+    for (const [i, rule] of rules.entries()) {
+      expect(evaluateRule(rule, at, i + 1, 3)).toEqual({ kind: 'value', value: true });
+      if (at.store.held > limit) expect([i, at.store.held]).toEqual([i, `at most ${limit}`]);
+    }
+    let held = 0;
+    for (const results of values.call(all)) for (const [key, value] of results) held += 1 + ((key.length + String(value).length) >> 4);
+    expect(at.store.held).toBe(held);
+    expect(sweeps).toBeLessThan(5);
+  });
+
   it('does not repeat work for a paint of the same rows', () => {
     const cf = sheet(ROWS, orders, [`SUMPRODUCT((LEN($A$2:$A$${ROWS})=LEN($A2))*($D$2:$D$${ROWS}>$D2))<0`]);
     for (let i = 0; i < 2; i++) {
@@ -633,13 +672,13 @@ describe('the index of a column', () => {
     { row, col: 1, anchorRow: 1, anchorCol: 1, depth: 0, cellIndex: cells, definedNames: new Map() });
 
   it.each([
-    ['COUNTIF($A$1:$A$102,"b")', 'unsupported'], ['COUNTIF($A$2:$A$9,"b")', 2], ['COUNTIF($A$2:A9,"b")', 2],
-    ['COUNTIF($A$2:$A$102,7)', 'unsupported'], ['COUNTIF($A$5:$A$102,7)', 2], ['COUNTIFS($A$5:$A$102,1)', 'unsupported'],
-    ['COUNTIF($A$5:$A$102,1)', 1], ['COUNTIFS($A$2:$A$102,7,$A$2:$A$102,">6")', 'unsupported'],
+    ['COUNTIF($A$1:$A$102,"b")', 3], ['COUNTIF($A$2:$A$9,"b")', 2], ['COUNTIF($A$2:A9,"b")', 2],
+    ['COUNTIF($A$2:$A$102,7)', 3], ['COUNTIF($A$5:$A$102,7)', 2], ['COUNTIFS($A$5:$A$102,1)', 1],
+    ['COUNTIF($A$5:$A$102,1)', 1], ['COUNTIFS($A$2:$A$102,7,$A$2:$A$102,">6")', 2],
     ['MATCH("b",$A$1:$A$102,0)', 2], ['MATCH("strasse",$A$1:$A$102,0)', 10], ['MATCH("b",A3:A102,0)', 1],
     ['MATCH("straSSe",$A$2:$A$102,0)', 9], ['MATCH(7,$A$1:$A$102,0)', 5], ['MATCH(101,A20:A102,0)', '#N/A'],
     ['SUMPRODUCT(--($A$2:$A$102="B"))', 3], ['SUMPRODUCT(--($A$2:$A$102<>7))', 99], ['SUMPRODUCT(--(A5:A102=7))', 2],
-    ['SUMPRODUCT(--($A$1:$A$102="b"))', 'unsupported'],
+    ['SUMPRODUCT(--($A$1:$A$102="b"))', 3],
     ['LARGE($A$1:$A$102,1)', 189], ['SMALL(A9:A102,2)', 7], ['RANK(100,$A$1:$A$102,1)', 4],
     // One row of one column is not its whole column.
     ['HLOOKUP("a",$A$2:$A$102,1,FALSE)', '#N/A'],
@@ -684,7 +723,22 @@ describe('the index of a column', () => {
     }
   });
 
-  it('counts numbers written as text, and leaves a blank criterion undecided', () => {
+  it('paints a stopping rule before hidden values that is too costly for every cell', () => {
+    const rows = 6000;
+    const cf = sheet(rows, (r) => [r], [`COUNTIF($A$1:$A$${rows},">"&$A2)>${rows - 30}`], { stopIfTrue: true });
+    const { worksheet } = cf;
+    const bar = { type: 'dataBar', color: '#638EC6', min: { kind: 'min', value: '' }, max: { kind: 'max', value: '' }, gradient: true,
+      priority: 2, hideValue: true } as unknown as CfRule;
+    const both = compileCf({ ...worksheet, conditionalFormats: [
+      ...worksheet.conditionalFormats, { sqref: worksheet.conditionalFormats[0]!.sqref, rules: [bar] },
+    ] } as Worksheet, undefined, DXFS);
+    expect(paint(cf, 2)[0]).toBeGreaterThan(0);
+    expect(paint(both, 2)).toEqual(paint(cf, 2));
+    // The search leaves the rule out.
+    expect(textRules(both, DXFS).map(({ rule }) => rule.type)).toEqual(['dataBar']);
+  });
+
+  it('counts numbers written as text, and reads a blank criterion as 0', () => {
     const list: Raw[] = [1, '2', true, null, 'b', 1, null, 0];
     const mixed = new Map(list.flatMap((v, i) => (v === null ? [] : [[`${i + 1}:1`, { row: i + 1, col: 1, styleIndex: 0, value: cellValue(v) }] as const])));
     const run = (formula: string) => {
@@ -693,10 +747,10 @@ describe('the index of a column', () => {
     };
     expect(run('COUNTIF(A3:A8,"1")')).toBe(1);
     expect(run('COUNTIF(A5:A8,1)')).toBe(1);
-    expect(run('COUNTIF(A5:A8,B1)')).toBe('unsupported');
+    expect(run('COUNTIF(A5:A8,B1)')).toBe(1);
     expect(run('COUNTIF(A5:A8,"")')).toBe(1);
     expect(run('COUNTIF(A3:A8,TRUE)')).toBe(1);
-    // Excel's answer for a text that reads as the number is not established.
-    expect(run('COUNTIF(A1:A8,1)')).toBe('unsupported');
+    expect(run('COUNTIF(A1:A8,2)')).toBe(1);
+    expect(run('COUNTIF(A1:A8,1)')).toBe(2);
   });
 });

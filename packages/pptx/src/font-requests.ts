@@ -113,7 +113,7 @@ const firstNumber = (bullet: Extract<Bullet, { type: 'autoNum' }>): string =>
  * `faces` are the library CJK faces each routed run's stack paints its CJK
  * text with (core cjkPaintFaceNames), and `texts` the slide's painted text
  * left for the generic script demand — a routed run contributes only its
- * non-CJK text, so no other region's faces are requested for it.
+ * non-CJK text, so it requests another region's faces only for Kana or Hangul.
  */
 function slideTextDemand(slide: Slide, fallback: CjkLang | null): { faces: string[]; texts: string[] } {
   const faces: string[] = [];

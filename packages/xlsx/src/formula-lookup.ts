@@ -1,5 +1,5 @@
 import {
-  applyCmp, below, cellTextIsNumberLike, type Column, type ColumnIndex, compilePattern, EvalArray, evalArray, type EvalScalar,
+  below, type Column, type ColumnIndex, compilePattern, criterionNumber, EvalArray, evalArray, type EvalScalar,
   type EvalValue, foldText, formulaError, FormulaErrorValue, FormulaFailure, type FormulaFunction, isLogicalSpelling, MAX_AREA_CELLS, operand,
   type PlainScalar, singleCellValue, textOperandMatch, textOrder, toBool, toNum,
 } from './formula-values.js';
@@ -45,41 +45,35 @@ function areaOf(v: EvalValue): EvalArray {
   return evalArray([v], 1);
 }
 
-/** Runs a step, or reports that it is unsupported. */
-function settled(step: () => void): boolean {
-  try { step(); return true; } catch (error) {
-    if (error instanceof FormulaFailure) return false;
-    throw error;
-  }
-}
-
 /** What the index can answer a criterion with: the number, the folded text or
  *  the logical it is equal to. */
 export type Key = number | string | boolean;
 /** Marks the key of an error value. Not a character of an XML text. */
 const ERROR = '\ufffe';
+/** Marks the key of a text that spells a number. */
+const SPELLED = '\uffff';
 
 /** The index of a column, for the equality tests a rule repeats for every row it
  *  formats. It serves every range that lies in the column. */
 export function columnIndex(column: Column): ColumnIndex {
   if (column.index) return column.index;
-  const index: ColumnIndex = { equal: new Map(), largest: 0, numberLike: [], unfoldable: [], errors: [] };
-  column.values.forEach((v, i) => {
-    const r = column.rows[i]!;
-    let key: Key | undefined;
-    if (typeof v === 'string') {
-      if (!settled(() => { key = foldText(v); })) index.unfoldable.push(r);
-      let numberLike = true;
-      if (!settled(() => { numberLike = cellTextIsNumberLike(v); }) || numberLike) index.numberLike.push(r);
-    } else if (v instanceof FormulaErrorValue) {
-      index.errors.push(r);
-      key = ERROR + v.code.toLowerCase();
-    } else key = v!;
-    if (key === undefined) return;
+  const index: ColumnIndex = { equal: new Map(), largest: 0, errors: [] };
+  const list = (key: Key, r: number) => {
     const rows = index.equal.get(key);
     // An array that begins empty reserves far more room than for one row.
     if (!rows) index.equal.set(key, [r]);
     index.largest = Math.max(index.largest, rows ? rows.push(r) : 1);
+  };
+  column.values.forEach((v, i) => {
+    const r = column.rows[i]!;
+    if (typeof v === 'string') {
+      list(foldText(v), r);
+      const n = criterionNumber(v);
+      if (n !== null) list(SPELLED + n, r);
+    } else if (v instanceof FormulaErrorValue) {
+      index.errors.push(r);
+      list(ERROR + v.code.toLowerCase(), r);
+    } else list(v!, r);
   });
   return column.index = index;
 }
@@ -104,14 +98,12 @@ function positions(area: EvalArray, lists: (index: ColumnIndex) => Lists, most =
   return out.sort((a, b) => a - b);
 }
 
-/** The lists of all elements a criterion with this key may match or leave
- *  undecided, which is the same for all of one list. */
-const listsOf = (key: Key) => ({ equal, numberLike, unfoldable }: ColumnIndex): Lists => [
+/** The lists of all elements a criterion with this key may match, which is the
+ *  same for all of one list. */
+const listsOf = (key: Key) => ({ equal }: ColumnIndex): Lists => [
   equal.get(key),
-  ...(typeof key === 'boolean' ? [equal.get('true'), equal.get('false')]
-    // An *IFS function may read a logical as a number.
-    : typeof key === 'number' ? [numberLike, key === 0 || key === 1 ? equal.get(!!key) : undefined]
-    : [unfoldable, equal.get(ERROR + key), ...(isLogicalSpelling(key) ? [equal.get(true), equal.get(false)] : [])]),
+  ...(typeof key === 'number' ? [equal.get(SPELLED + key)]
+    : typeof key === 'string' ? [equal.get(ERROR + key), isLogicalSpelling(key) ? equal.get(key === 'true') : undefined] : []),
 ];
 
 export function countBlanks(area: EvalArray): number {
@@ -136,8 +128,7 @@ export function countCandidates(area: EvalArray, key: Key, test: (v: EvalScalar)
 /** `=` or `<>` between an area of the sheet and one value, or undefined where
  *  all elements have to be compared one by one. */
 export function areaEquality(area: EvalArray, value: EvalScalar, equal: boolean): EvalArray | undefined {
-  if (!area.sheet || area.length > MAX_AREA_CELLS || value instanceof FormulaErrorValue
-    || (typeof value === 'string' && !settled(() => foldText(value)))) return undefined;
+  if (!area.sheet || area.length > MAX_AREA_CELLS || value instanceof FormulaErrorValue) return undefined;
   // A blank equals 0, FALSE, empty text and another blank.
   const out = new Array<EvalScalar>(area.length).fill(value ? !equal : equal);
   if (!value) {
@@ -147,9 +138,6 @@ export function areaEquality(area: EvalArray, value: EvalScalar, equal: boolean)
   }
   for (const i of positions(area, (index) => (value === null ? [0, '', false]
     : [typeof value === 'string' ? foldText(value) : value]).map((key) => index.equal.get(key)))) out[i] = equal;
-  if (value === null || typeof value === 'string') {
-    for (const i of positions(area, (index) => [index.unfoldable])) out[i] = applyCmp(equal ? '=' : '<>', area.at(i) as string, value);
-  }
   for (const i of positions(area, (index) => [index.errors])) out[i] = area.at(i);
   return evalArray(out, area.cols, area.more);
 }
@@ -165,8 +153,7 @@ function exactPosition(value: PlainScalar, v: Vector): number {
   let rows: number[] | undefined;
   if (v.filled && !Array.isArray(key)) {
     const line = new EvalArray(area.rows, 1, 0, undefined, { ...area.sheet!, left: area.sheet!.left + v.start });
-    rows = positions(line, (index) => [index.equal.get(key!)], 1)
-      .concat(typeof key === 'string' ? positions(line, (index) => [index.unfoldable]) : []).sort((a, b) => a - b);
+    rows = positions(line, (index) => [index.equal.get(key!)], 1);
   }
   let j = 0;
   const after = rows ? () => rows![j++] ?? Infinity : (i: number) => next(v, i + 1);

@@ -51,6 +51,9 @@ export interface CompiledCfRule {
   /** The formulas evaluated for each cell: the condition of an `expression`
    *  or scale rule, or the formula operands of `cellIs`. */
   formulas?: RuleFormula[];
+  /** Painted, but too costly to evaluate for every cell: `textRules` leaves it
+   *  out. */
+  paintOnly?: boolean;
 }
 
 export interface CfContext {
@@ -68,20 +71,21 @@ export function beginCfPass(cfCtx: CfContext): void {
   if (cfCtx.sheet) beginFormulaPass(cfCtx.sheet);
 }
 
-/** Whether a rule can change a cell's text or its measured size: it sets a
- *  number format or a font toggle. */
+/** Whether a rule can change a cell's text or its measured size: it hides the
+ *  value, or sets a number format or a font toggle. */
 function changesText(rule: CfRule, dxfs: Dxf[]): boolean {
+  if ((rule as HiddenValueRule).hideValue) return true;
   const dxf = 'dxfId' in rule && rule.dxfId != null ? dxfs[rule.dxfId] : undefined;
   return !!dxf && (!!dxf.numFmt || DXF_FONT_TOGGLES.some((key) => dxfFontToggle(dxf, key) !== undefined));
 }
 
 /** The rules a pass over the whole sheet needs for the texts and their size:
  *  those that change them, and before the last of these the ones that stop
- *  lower rules. */
+ *  lower rules, unless they are too costly there (`paintOnly`). */
 export function textRules({ compiled }: CfContext, dxfs: Dxf[]): CompiledCfRule[] {
   const changing = compiled.map((entry) => changesText(entry.rule, dxfs));
   const last = changing.lastIndexOf(true);
-  return compiled.filter((entry, i) => i <= last && (changing[i] || entry.rule.stopIfTrue || entry.firstMatchBlock !== undefined));
+  return compiled.filter((entry, i) => i <= last && !entry.paintOnly && (changing[i] || entry.rule.stopIfTrue || entry.firstMatchBlock !== undefined));
 }
 
 export interface CfResult {
@@ -250,6 +254,8 @@ export function compileCf(
   // formulas are compiled in this order too, which decides what they may cost.
   rules.sort((a, b) => (a.rule.priority ?? 0) - (b.rule.priority ?? 0));
   const last = rules.map(({ rule }) => changesText(rule, dxfs)).lastIndexOf(true);
+  // The last rule that changes the size of a text: a hidden value changes none.
+  const lastSized = rules.map(({ rule }) => !(rule as HiddenValueRule).hideValue && changesText(rule, dxfs)).lastIndexOf(true);
   // What the scale and statistical rules of each block compute from the numbers
   // of its range. That is done last, for one block at a time: together the
   // samples of overlapping ranges can be many times the cells of the sheet.
@@ -263,7 +269,15 @@ export function compileCf(
     };
     // Whether `textRules` names the rule.
     const everywhere = i <= last && (rule.stopIfTrue || !!cf.firstMatch || changesText(rule, dxfs));
-    const compile = (formula: string) => compileRuleFormula(formula, sheet, cf.sqref, everywhere);
+    const compile = (formula: string) => {
+      const whole = compileRuleFormula(formula, sheet, cf.sqref, everywhere);
+      // The row heights need no rule after `lastSized`, only a search does:
+      // one too costly for that still paints the cells in view.
+      if (!everywhere || i <= lastSized || !(whole.node instanceof FormulaFailure)) return whole;
+      const painted = compileRuleFormula(formula, sheet, cf.sqref, false);
+      if (!(painted.node instanceof FormulaFailure)) entry.paintOnly = true;
+      return painted;
+    };
     const condition = rule.type === 'expression' ? rule.formula : 'activeFormula' in rule ? rule.activeFormula : undefined;
     if (condition != null) entry.formulas = [compile(condition)];
     if (cf.firstMatch && rule.type !== 'colorScale' && rule.type !== 'dataBar' && rule.type !== 'iconSet') {
