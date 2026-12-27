@@ -1701,8 +1701,8 @@ function compareNumbers(op: string, a: number, b: number): boolean {
 /** A number criterion with comparison `op`. `=` and `<>` take a text that spells
  * a number as that number, while an order ignores every text. A text that is a
  * number only in some locale (a date, a percentage, a grouped number) is not
- * equal to any: a rule that misses a second spelling of a value is better than
- * none for the whole range. */
+ * equal to any, as in 0.91.2: a rule that takes a second spelling of a value for
+ * another value is better than none for the whole range. */
 function numberCriterion(op: string, n: number): Criterion {
   const equality = op === '=' || op === '<>';
   return Object.assign((v: EvalScalar) => {

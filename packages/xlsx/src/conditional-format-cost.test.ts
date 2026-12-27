@@ -723,6 +723,21 @@ describe('the index of a column', () => {
     }
   });
 
+  it('paints a stopping rule before hidden values that is too costly for every cell', () => {
+    const rows = 6000;
+    const cf = sheet(rows, (r) => [r], [`COUNTIF($A$1:$A$${rows},">"&$A2)>${rows - 30}`], { stopIfTrue: true });
+    const { worksheet } = cf;
+    const bar = { type: 'dataBar', color: '#638EC6', min: { kind: 'min', value: '' }, max: { kind: 'max', value: '' }, gradient: true,
+      priority: 2, hideValue: true } as unknown as CfRule;
+    const both = compileCf({ ...worksheet, conditionalFormats: [
+      ...worksheet.conditionalFormats, { sqref: worksheet.conditionalFormats[0]!.sqref, rules: [bar] },
+    ] } as Worksheet, undefined, DXFS);
+    expect(paint(cf, 2)[0]).toBeGreaterThan(0);
+    expect(paint(both, 2)).toEqual(paint(cf, 2));
+    // The search leaves the rule out.
+    expect(textRules(both, DXFS).map(({ rule }) => rule.type)).toEqual(['dataBar']);
+  });
+
   it('counts numbers written as text, and reads a blank criterion as 0', () => {
     const list: Raw[] = [1, '2', true, null, 'b', 1, null, 0];
     const mixed = new Map(list.flatMap((v, i) => (v === null ? [] : [[`${i + 1}:1`, { row: i + 1, col: 1, styleIndex: 0, value: cellValue(v) }] as const])));
