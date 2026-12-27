@@ -231,7 +231,11 @@ async function drawingMLTileCell(
   const cellWidth = geometry.tileWidthPx * tilesX;
   const cellHeight = geometry.tileHeightPx * tilesY;
   const pixels = cellWidth * cellHeight;
-  if (cellWidth > MAX_RASTER_DIMENSION || cellHeight > MAX_RASTER_DIMENSION || pixels > MAX_RASTER_PIXELS) {
+  const axis = Math.max(cellWidth, cellHeight);
+  if (axis > MAX_RASTER_DIMENSION) {
+    throw new OoxmlDecodedImageLimitError('image-dimension', MAX_RASTER_DIMENSION, axis);
+  }
+  if (pixels > MAX_RASTER_PIXELS) {
     throw new OoxmlDecodedImageLimitError('image-pixels', MAX_RASTER_PIXELS, pixels);
   }
   const draws = (tilesX + 2 * geometry.padX) * (tilesY + 2 * geometry.padY);
@@ -837,7 +841,7 @@ export async function preloadPaintImages(
     if (decoded.has(key)) continue;
     const cell = await drawingMLTileCell(descriptor, source as DecodedImage, fetchImage)
       .catch((error: unknown) => {
-        if (isTerminalImageAcquisitionError(error)) throw error;
+        if (isTerminalImageAcquisitionError(error) || !isOoxmlDecodedImageLimitError(error)) throw error;
         return null;
       });
     if (cell !== undefined) decoded.set(key, cell);

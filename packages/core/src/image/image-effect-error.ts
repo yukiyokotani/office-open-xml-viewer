@@ -18,9 +18,9 @@ export function imageEffectError(error: unknown): unknown {
   return new OoxmlError('unsupported-image-effect', 'Image effect preparation or evaluation failed');
 }
 
-/** Whether one picture's own raster is larger than a decode may be. The memory
- * budget that all pictures share and the work of an effect chain have metrics
- * of their own. */
+/** Whether one picture needs a larger raster than a decode, or an effect that
+ * enlarges it, may take. The memory budget that all pictures share and the
+ * work of decoders and effect chains have metrics of their own. */
 function isOversizedPictureError(error: unknown): boolean {
   const metric = getOoxmlDecodedImageLimitDetails(error)?.metric;
   return metric === 'image-pixels' || metric === 'image-dimension';

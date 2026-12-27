@@ -927,6 +927,24 @@ describe('getCachedBitmapByPath', () => {
     expect(cib).toHaveBeenCalledOnce();
   });
 
+  it('reads a source over the pixel limit once and never decodes it', async () => {
+    const png = new Uint8Array(26);
+    png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    png.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8);
+    const view = new DataView(png.buffer);
+    view.setUint32(16, 12_000);
+    view.setUint32(20, 12_000);
+    const fetchImage = vi.fn(async () => new Blob([png as BlobPart], { type: 'image/png' }));
+    const cib = vi.fn();
+    vi.stubGlobal('createImageBitmap', cib);
+    for (const options of [{}, { targetWidthPx: 100, targetHeightPx: 100 }, {}]) {
+      await expect(getCachedBitmapByPath('word/media/huge.png', 'image/png', fetchImage, options))
+        .rejects.toMatchObject({ metric: 'image-pixels', limit: 1 << 27, observed: 144_000_000 });
+    }
+    expect(fetchImage).toHaveBeenCalledOnce();
+    expect(cib).not.toHaveBeenCalled();
+  });
+
   it('rejects and closes an oversized decode when its header was not recognized', async () => {
     const close = vi.fn();
     vi.stubGlobal(

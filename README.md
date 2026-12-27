@@ -1341,9 +1341,11 @@ Stable failures can be narrowed without parsing message strings:
   usage snapshot.
 - `OoxmlDecodedImageLimitError`
   (`code === 'ooxml-decoded-image-limit'`) — the pictures of a page, slide or
-  sheet crossed the active decoded-byte ceiling, or an EMF or WMF picture crossed a limit on what
-  one record holds or on the path and clip work of its drawing. Its `metric`,
-  `limit`, and `observed` properties are stable.
+  sheet crossed the active decoded-byte ceiling, an effect or TIFF picture
+  crossed a work limit, or an EMF or WMF picture crossed a limit on what one
+  record holds or on the path and clip work of its drawing. A stand-alone TIFF,
+  EMF or WMF picture also reports its pixel and per-axis limits with it. Its
+  `metric`, `limit`, and `observed` properties are stable.
 - `TiffDecodeError` (`code === 'ooxml-tiff-decode'`) — a recognized TIFF part
   is malformed, uses a class the configured codec does not support, or fails
   during bitmap handoff. Its message is diagnostic rather than a stable subtype.
