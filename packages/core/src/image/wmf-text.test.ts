@@ -625,11 +625,18 @@ describe('WMF text: SYMBOL_CHARSET', () => {
     expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([['', '400 20px "Private Symbols", sans-serif']]);
   });
 
-  it('substitutes no other face for a symbol face the host lacks, and reports it', () => {
-    const run = play(picture(font({ charset: 2, face: 'Private Symbols', pitchAndFamily: 0x12 }), extText(0, 50, [0x31, 0x30, 0x61, 0xe6])));
-    expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([
-      ['\uf031\uf030\uf061\uf0e6', '400 20px "Private Symbols", serif'],
-    ]);
+  it.each([
+    [0x00, '\u{1f5c0}\u{1f5c1}'], [0x01, '01'], [0x02, '\u{1f5c0}\u{1f5c1}'], [0x10, '01'], [0x12, '01'],
+    [0x22, '\u{1f5c0}\u{1f5c1}'], [0x31, '\u{1f5c0}\u{1f5c1}'], [0x42, '\u{1f5c0}\u{1f5c1}'], [0x52, '\u{1f5c0}\u{1f5c1}'],
+  ])('draws a symbol face the host lacks as the face the font mapper puts in its place (PitchAndFamily %i)', (pitchAndFamily, text) => {
+    const run = play(picture(font({ charset: 2, face: 'Private Symbols', pitchAndFamily }), extText(0, 50, ascii('0 1'))));
+    expect(run.painted().join('').replaceAll('\ufe0e', '')).toBe([...text].join(' '));
+    expect(run.unsupported).toEqual([]);
+  });
+
+  it('reports a code the substitute lacks too', () => {
+    const run = play(picture(font({ charset: 2, face: 'Private Symbols', pitchAndFamily: 0x12 }), extText(0, 50, [0x31, 0x80])));
+    expect(run.texts().map((op) => [op.args[0], op.font])).toEqual([['\uf031\uf080', '400 20px "Private Symbols", serif']]);
     expect(run.unsupported).toEqual(['META_EXTTEXTOUT (unsupported symbol encoding)']);
   });
 

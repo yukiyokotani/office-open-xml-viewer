@@ -42,7 +42,7 @@
 
 import { createFontDrawsTextProbe } from '../fonts/route-sentinels.js';
 import { measureWeightedAverageCharWidth } from '../fonts/measured-face.js';
-import { hasMetafileSymbolEncoding, metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
+import { hasMetafileSymbolEncoding, metafileSymbolCodeToUnicode, metafileSymbolRepertoireFace } from '../fonts/metafile-symbol-encoding.js';
 import { officeFaceWebAlias } from '../fonts/font-stack.js';
 import { cssGenericFamily, genericClassFromPitchFamily } from '../fonts/font-class.js';
 import { cjkFallbackChain, type CjkLang } from '../fonts/scripts.js';
@@ -291,6 +291,9 @@ export function decodeWmfTextBytes(
    *  played with its unsigned reading for compatibility): DEFAULT_CHARSET
    *  then stays undefined, as it always was. */
   resolveDefault = true,
+  /** PitchAndFamily of the font, which chooses the substitute of a symbol
+   *  face the host lacks. */
+  pitchAndFamily = 0,
 ): Decoded {
   const units: TextUnit[] = [];
   if (charset === DEFAULT_CHARSET && !resolveDefault) return { problem: 'undefined character set' };
@@ -313,14 +316,15 @@ export function decodeWmfTextBytes(
     // as it did as stored (the EMF player does the same): when the host's
     // authored face draws every code, the codes stay font-coded in it (an
     // installed or served symbol face keeps its own glyphs); otherwise, when
-    // the face's published repertoire (metafile-symbol-encoding.ts) maps
-    // every code, they all convert, as for every other symbol text; and when
-    // it does not, the record stays font-coded and is reported
-    // (`incomplete`). No other face is substituted for the authored one.
+    // the face's published repertoire, or for a face without one that of the
+    // font mapper's substitute (metafileSymbolRepertoireFace), maps every
+    // code, they all convert, as for every other symbol text; and when it
+    // does not, the record stays font-coded and is reported (`incomplete`).
     const fontCoded = Array.from(bytes, (byte) => String.fromCharCode(0xf000 + byte));
     const authored = (): TextUnit[] => fontCoded.map((text, index) => ({ text, start: index, count: 1, face: 'authored' }));
     if (bytes.every((byte) => faceDrawsCode(byte))) return { units: authored() };
-    const mapped = Array.from(bytes, (byte) => metafileSymbolCodeToUnicode(byte, face));
+    const repertoire = metafileSymbolRepertoireFace(face, pitchAndFamily);
+    const mapped = Array.from(bytes, (byte) => metafileSymbolCodeToUnicode(byte, repertoire));
     if (mapped.some((text) => text === undefined)) return { units: authored(), incomplete: 'unsupported symbol encoding' };
     return { units: mapped.map((text, index) => ({ text: text!, start: index, count: 1, face: 'symbol' })) };
   }
@@ -645,7 +649,7 @@ export function drawWmfText(
   const css = (stack: string) => (px: number) => `${style}${weight} ${px}px ${stack}`;
 
   const decoded = decodeWmfTextBytes(out.bytes, font.charset, font.face,
-    playbackSymbolCoverage(s.symbolCoverage, ctx, font.face, `${style}${weight} `, s.fontFamilies), !out.negativeLength);
+    playbackSymbolCoverage(s.symbolCoverage, ctx, font.face, `${style}${weight} `, s.fontFamilies), !out.negativeLength, font.pitchAndFamily);
   if ('problem' in decoded) return decoded;
   const { units } = decoded;
   const metrics = faceMetrics(ctx, css(authored));

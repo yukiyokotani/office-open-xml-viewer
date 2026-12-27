@@ -990,6 +990,11 @@ as medians in headless Chromium on Linux.
   lost their text. Block transfers that fill an area or copy a bitmap are drawn
   too (#3063).
 
+- **EMF and WMF text in a symbol font that is missing:** its characters are
+  drawn as Office draws them on a computer without the font, from Symbol for a
+  roman font and from Wingdings for most others. They used to be boxes in EMF
+  pictures, and always came from Symbol in WMF pictures.
+
 ### Fixed: equations
 
 - **Equations in Word, PowerPoint and Excel:** tall brackets, braces, long bars
