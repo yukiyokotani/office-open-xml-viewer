@@ -109,4 +109,28 @@ describe('the grid cells of a picture line', () => {
     expect(middle(pictures[0]!.box)).toBeCloseTo(picture, 0);
     expect(middle(glyphs.find(({ character }) => character === '文')!.box)).toBeCloseTo(axis, 0);
   });
+
+  it.each([
+    // The 20pt picture reaches 22pt from the axis and the text half its box to
+    // the other side: two cells, or that height in a cell off the grid.
+    ['eaVert', 24, 36], ['mongolianVert', 24, 36], ['tbRlV', 24, 27.225],
+    ['eaVert', 0, 36], ['mongolianVert', -24, 36], ['tbRlV', -24, 27.225],
+  ])('centres a picture in a %s container (raise %d)', async (kind, position, expected) => {
+    const line = `<w:p><w:r><w:rPr><w:position w:val="${position}"/></w:rPr>${inline(20)}</w:r><w:r><w:t>文字</w:t></w:r></w:p>`;
+    const content = line + line;
+    const container = kind === 'tbRlV'
+      ? '<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="6000"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="2000" w:hRule="exact"/></w:trPr>'
+        + `<w:tc><w:tcPr><w:tcW w:w="6000" w:type="dxa"/><w:textDirection w:val="tbRlV"/></w:tcPr>${content}</w:tc></w:tr></w:tbl><w:p/>`
+      : `<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${300 * EMU}" cy="${100 * EMU}"/><wp:docPr id="9" name="B"/>`
+        + '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/>'
+        + `<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${300 * EMU}" cy="${100 * EMU}"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>${content}</w:txbxContent></wps:txbx>`
+        + `<wps:bodyPr vert="${kind}" lIns="0" tIns="0" rIns="0" bIns="0"/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+    const { pictures } = await paintedDocument(container, {
+      section: '<w:docGrid w:type="lines" w:linePitch="360"/>',
+      parts: { 'word/media/p.png': 'x' },
+      relationships: '<Relationship Id="rIdP" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/p.png"/>',
+      contentTypes: '<Default Extension="png" ContentType="image/png"/>',
+    });
+    expect(Math.abs(pictures[0]!.box.left - pictures[1]!.box.left)).toBeCloseTo(expected, 6);
+  });
 });

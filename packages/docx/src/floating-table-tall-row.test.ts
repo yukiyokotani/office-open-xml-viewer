@@ -251,6 +251,68 @@ it.each([[1500, 1900], [2000, 1700]])('goes on with right-to-left text of a tabl
   expect(pages.flat()).toEqual(text);
 });
 
+// The rest of a cut paragraph is laid out in the width of the column it goes on
+// in (§17.6.3), wider or narrower: once, with no first border, inside its cell.
+const wrapsInColumns = (table: string, twips: readonly number[]) => documentBodies(`${table}<w:p/>
+  <w:sectPr><w:pgSz w:w="${800 + twips.reduce((sum, width) => sum + width, 0)}" w:h="1800"/><w:pgMar w:top="400" w:right="400" w:bottom="400" w:left="400" w:header="0" w:footer="0" w:gutter="0"/><w:pgNumType w:fmt="lowerRoman" w:start="8"/>
+  <w:cols w:num="${twips.length}" w:equalWidth="0">${twips.map((width) => `<w:col w:w="${width}" w:space="0"/>`).join('')}</w:cols></w:sectPr>`, 15);
+interface Node { readonly [key: string]: unknown }
+const nodesOf = (value: unknown, kind: string): Node[] => {
+  if (value === null || typeof value !== 'object') return [];
+  const below = Object.values(value).flatMap((child) => nodesOf(child, kind));
+  return (value as Node).kind === kind ? [value as Node, ...below] : below;
+};
+const percentTable = (rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/></w:tblPr><w:tblGrid><w:gridCol w:w="600"/></w:tblGrid>${rows}</w:tbl>`;
+it.each([
+  ['a paragraph', '', '', ''],
+  ['a paragraph with borders and space', '<w:pBdr><w:top w:val="single" w:sz="8"/><w:bottom w:val="single" w:sz="8"/></w:pBdr><w:spacing w:before="60" w:after="60"/><w:ind w:firstLine="100"/>', '', ''],
+  ['a paragraph with a PAGE field', '', '<w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple>', ''],
+  ['a merged cell', '', '', 'merged'], ['a nested table', '', '', 'nested'],
+])('lays the rest of %s out in the width of the next column', (_name, format, field, shape) => {
+  const text = names('L', 100, 170);
+  const row = (merge: string, content: string) => `<w:tr><w:tc><w:tcPr>${merge}</w:tcPr>${content}</w:tc></w:tr>`;
+  const cut = `<w:p><w:pPr>${format}</w:pPr>${field}<w:r><w:t xml:space="preserve"> ${text.join(' ')}</w:t></w:r></w:p>`;
+  const table = percentTable(shape === 'merged'
+    ? row('<w:vMerge w:val="restart"/>', cut) + row('<w:vMerge/>', '<w:p/>')
+    : row('', shape === 'nested' ? `${percentTable(row('', cut))}<w:p/>` : cut));
+  for (const widths of [[2400, 1200], [1200, 2400, 900], [900, 1300]]) {
+    const pages = wrapsInColumns(table, widths);
+    expect(pages.flatMap(wordsOf), `${widths}`).toEqual(text);
+    const paragraphs = pages.flatMap((page) => nodesOf(JSON.parse(page), 'paragraph'));
+    const fragments = paragraphs.filter((paragraph) => JSON.stringify(paragraph).includes('"text":"L1'));
+    expect(fragments.length, `${widths}`).toBeGreaterThan(1);
+    const lineWidths = fragments.map((paragraph) => ({
+      cell: (paragraph.flowBounds as { widthPt: number }).widthPt,
+      line: Math.max(...(paragraph.lines as { bounds: { widthPt: number } }[]).map((line) => line.bounds.widthPt)),
+    }));
+    // No line is wider than its cell, and each column is filled.
+    for (const { cell, line } of lineWidths.slice(0, -1)) {
+      expect(line, `${widths}`).toBeLessThanOrEqual(cell + 5);
+      expect(line, `${widths}`).toBeGreaterThan(cell - 25 - 5);
+    }
+    expect(new Set(lineWidths.map(({ cell }) => Math.round(cell * 20))).size, `${widths}`).toBe(widths.length);
+    expect(fragments.flatMap((paragraph) => (paragraph.borders as { edge: string }[]).map((border) => border.edge)))
+      .toEqual(format ? ['top', 'bottom'] : []);
+  }
+});
+
+// A picture beside the text above the cut stays in its column: the rest of the
+// paragraph starts at the edge of its cell.
+it.each([[2400, 1800], [1800, 2400]])('does not wrap the rest of a cell paragraph around a picture of the column before (%s, %s)', (...widths) => {
+  const text = names('L', 100, 170);
+  const extent = 'cx="508000" cy="762000"';
+  const picture = `<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent ${extent}/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="S"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${extent}/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+  const pages = wrapsInColumns(percentTable(`<w:tr><w:tc><w:p>${picture}</w:p>${para(text.join(' '))}</w:tc></w:tr>`), widths);
+  expect(pages.flatMap(wordsOf)).toEqual(text);
+  const fragments = pages.flatMap((page) => nodesOf(JSON.parse(page), 'paragraph'))
+    .filter((paragraph) => JSON.stringify(paragraph).includes('"text":"L1'));
+  const firstLineLeft = fragments.map((paragraph) => (
+    (paragraph.lines as { bounds: { xPt: number } }[])[0]!.bounds.xPt - (paragraph.flowBounds as { xPt: number }).xPt));
+  expect(fragments.length).toBeGreaterThan(1);
+  expect(firstLineLeft[0]).toBeCloseTo(40);
+  for (const left of firstLineLeft.slice(1)) expect(left).toBeCloseTo(0);
+});
+
 // The second column holds only a row lower than a line: the merged cell is still
 // cut where the first column cut it.
 it('goes on with a merged cell after a column that holds none of its lines', () => {

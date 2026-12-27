@@ -18,7 +18,9 @@ import type {
  * computed text replaces the text of those runs just before a paragraph is
  * measured: line breaking, page breaking, paint, search and selection all
  * read the one retained result, and a field without a computed text keeps the
- * stored one.
+ * stored one. So does a locked field (w:fldLock, §17.16.18): it is none of
+ * the fields here, since results have the instruction as their key and an
+ * equal field that is not locked can stand beside it.
  *
  * The replaced paragraph is another object than the source paragraph. Every
  * paragraph cache is keyed by that object, so no cached paragraph can hold
@@ -62,15 +64,15 @@ function referenceFields(paragraph: ParagraphLayoutSource): readonly ReferenceFi
   const found: ReferenceField[] = [];
   const { runs, complexFieldBoundaries: boundaries = [] } = paragraph;
   runs.forEach((run, start) => {
-    if (run.type === 'field' && run.fieldType === 'other' && REFERENCE.test(run.instruction)) {
+    if (run.type === 'field' && run.fieldType === 'other' && !('locked' in run) && REFERENCE.test(run.instruction)) {
       found.push({ start, end: start + 1, first: start, instruction: run.instruction, text: run.fallbackText });
     }
   });
   // Boundary indices count public runs; a placeholder of a missing drawing
   // shifts them (parser-model projection), so such a paragraph keeps its text.
   if (boundaries.length > 0 && !runs.some((run) => run.type === 'unavailableDrawing')) {
-    for (const { boundary, instruction, occurrenceKey, runIndex: start } of boundaries) {
-      if (boundary !== 'start' || !REFERENCE.test(instruction)) continue;
+    for (const { boundary, instruction, occurrenceKey, runIndex: start, locked } of boundaries) {
+      if (boundary !== 'start' || locked || !REFERENCE.test(instruction)) continue;
       const end = boundaries.find((other) => other.boundary === 'end' && other.occurrenceKey === occurrenceKey)?.runIndex;
       const result = runs.slice(start, end ?? start);
       const first = result.findIndex(isShownText);
