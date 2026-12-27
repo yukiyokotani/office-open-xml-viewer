@@ -7,8 +7,8 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including the merge of #3167 (24c992be8). To
-extend the section, add the PRs of `git log --first-parent 24c992be8..main`. The
+<!-- DRAFT. Covers main up to and including the merge of #3165 (ac73cbd7d). To
+extend the section, add the PRs of `git log --first-parent ac73cbd7d..main`. The
 times and memory under Performance were measured at d928c2f3e (#3004) against
 v0.91.2, the time of 400 equations at 8eae2727a, before #3067 and #3072.
 The sizes under "Download size" must be checked again at the final commit; the
@@ -16,13 +16,11 @@ parser sizes of #3121 are left for that measurement.
 No entry, because no release had the defect: #3127, #3166, #3139 except for its
 part on footnotes, and the scrolling of number cells in #3167. #3156 has only
 specimens.
-NOT MERGED YET, written from the PR texts and the head 81d8a8323 of #3165, to
-be checked after its merge: #3082, #3105, #3134, #3140, #3141, #3143, #3144,
-#3149 to #3151, #3153 and #3159 to #3163. If one of them drops out, delete the
-bullets with its number, and its paragraph in the announcement; the bullet on
-VML shapes holds #3149 and #3151, so delete only the sentences of one there.
-Bullets that name #3165 describe commits of the batch itself. Of the bullet on
-values out of range only the group of drawings is on main (#3158).
+NOT MERGED YET: #3168, written from its head 6d0b365ef. If it drops out, take
+its number out of the bullets on tables that continue in a column of another
+width and on vertical sections: there, line ends can then be cut off in a
+narrower column, and pictures are centred in vertical sections only. Bullets
+that name #3165 describe commits of the batch itself.
 Before tagging, set the date in the heading and remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
@@ -554,9 +552,8 @@ change; read the next section before upgrading.
   whose page number fields change their length from page to page go on correctly
   as well (#3150).
 - **Tables that continue in a column of another width:** the text of a cell goes
-  on where it was cut, also right-to-left text. Words used to be lost or printed
-  twice, or the document did not open. In a narrower column, the ends of the
-  lines can be cut off at the edge of the cell (#3165).
+  on where it was cut, in lines of the new width, also right-to-left text. Words
+  used to be lost or printed twice, or the document did not open (#3165, #3168).
 - **Floating tables placed from the margin or the page:** in sections with
   several columns, a table that does not fit on the page continues on the next
   page. Its parts used to be printed over one another. Such documents can have
@@ -708,8 +705,8 @@ change; read the next section before upgrading.
   centred, and a larger label widens its line (#2965, #2970). Embedded fonts
   use their vertical glyphs in Firefox (#2517). Punctuation in vertical text is
   compressed only where the line needs the room (#3024). Inline pictures are
-  centred on their line, as in Word; they used to stand beside its middle
-  (#3165).
+  centred on their line, as in Word, also in table cells and text boxes with
+  upright vertical text. They used to stand beside its middle (#3165, #3168).
 - **Text boxes and ruby:** text boxes with `wrap="none"` are not wrapped at the
   box (#2599), and insets start inside an outline that is not painted (#2856).
   `rightVertical` ruby is set as a column to the right of the base, with Word's

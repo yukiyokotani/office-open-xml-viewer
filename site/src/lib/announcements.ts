@@ -119,7 +119,7 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
           'The characters that cannot start or end a line follow tables per East Asian language, also across spaces. Korean text breaks at spaces and after dashes instead of between any two syllables. Which spaces and full-width marks give way for the last word of a line follows the compatibility mode of the document.',
           'Spaces do not make a line higher than its text or its inline pictures, superscript and subscript count with the full size of their run, and one character that a font lacks does not change the height of the other lines.',
           'The last line of a page or column stays when only its extra spacing does not fit, also above a tall footer, on a document grid and in vertical sections. A paragraph kept with the next is divided between two pages where Word divides it. In documents without a default paragraph style, which some programs generate, a single line can stand alone at a page end, as in Word. Columns on pages with footnotes are balanced by their own text.',
-          'In sections with several columns, a floating table that is placed from the margin or the page continues on the next page instead of printing over itself, and a table that goes on in a column of another width continues where its text was cut. Lines whose height comes from an inline picture take whole cells of the document grid.',
+          'In sections with several columns, a floating table that is placed from the margin or the page continues on the next page instead of printing over itself, and a table that goes on in a column of another width continues where its text was cut, in lines of the new width. Lines whose height comes from an inline picture take whole cells of the document grid.',
           'A document with a "next column" section followed by a continuous section on the same page now opens.',
           'Page numbers in tables of contents and other PAGEREF fields, and headings that headers and footers show with STYLEREF fields, follow the pages of the library instead of the text stored in the file.',
           'Outline, shadow, emboss and imprint effects, horizontal rules and clearing breaks are rendered. With `showTrackedChanges`, tracked insertions and deletions take the colour of their author.',
@@ -129,7 +129,7 @@ for (const { level, text, pageIndex } of await doc.getOutline()) {
         title: 'Vertical text',
         modules: ['DOCX', 'XLSX', 'PPTX'],
         paragraphs: [
-          'In vertical Word sections, East Asian list labels stand upright, and other labels are turned and centred like the text of their line. Inline pictures are centred on their line. Footnotes and endnotes are placed around upright tables.',
+          'In vertical Word sections, East Asian list labels stand upright, and other labels are turned and centred like the text of their line. Inline pictures are centred on their line, also in table cells and text boxes with upright vertical text. Footnotes and endnotes are placed around upright tables.',
           'Vertical text is measured fewer times during layout, in browsers and in Node. A generated document of about 100 vertical Japanese pages is laid out in less than half the time of v0.91.2.',
           'Excel shapes render vertical text, and PowerPoint renders the `mongolianVert` direction.',
         ],
