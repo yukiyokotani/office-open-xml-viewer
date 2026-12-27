@@ -1,3 +1,4 @@
+import type { LineBoundary } from '../line-layout.js';
 import type { ParagraphBoxSplit } from './compat-profile.js';
 import type {
   BorderSpec,
@@ -93,6 +94,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
       collisions: readonly DrawingMLCollisionEntryPt[];
     }>,
     source?: SourceRef,
+    /** Lays out only the text after this place (CellParagraphCut). */
+    continuation?: Readonly<{ boundary: LineBoundary; sourceRangeStart: number }>,
   ): ParagraphLayout;
   registerFloatingTable(
     state: State,
