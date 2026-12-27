@@ -1,4 +1,5 @@
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
+import { parseFamilyList, quoteCssFontFamily } from '@silurus/ooxml-core/internal/css-font-family';
 import { inheritCellFontLanguage } from './internal/cell-font-language.js';
 import { drawShapeStackedText } from './shape-stacked-text.js';
 import { cellXfAt, effectiveCellStyleIndex } from './internal/cell-style.js';
@@ -4111,7 +4112,7 @@ export function drawShapeText(
   const textFamily = (run: ShapeTextRunPiece, text: string | XlsxTextCoverage = run.text): string => run.symbolUnicode
     ? contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)
     : contextScoped(ctx, fontStackFor(run.fontFace, cjkFallback, text,
-      contextSubstitutions(ctx), contextRegularAlias(ctx, run.fontFace)));
+      contextSubstitutions(ctx), contextRegularAlias(ctx, run.fontFace), { charset: run.fontCharset }));
   const textFont = (run: ShapeTextRunPiece, fontScale = 1, family = textFamily(run)): { font: string; px: number } => {
     const size = run.size > 0 ? run.size : DEFAULT_FONT_SIZE;
     const px = size * PT_TO_PX * cs * fontScale;
@@ -4130,7 +4131,9 @@ export function drawShapeText(
     drawShapeStackedText(ctx, txt, txt.vert, rect, PT_TO_PX * cs, (run, text) => {
       const face = isCjkBreakChar(text.codePointAt(0) ?? 0)
         ? run.fontFaceEa ?? run.fontFace : run.fontFace;
-      return { ...textFont({ ...run, text, fontFace: face }, fontScale), face };
+      // `fontCharset` is the record of `a:latin` alone.
+      const fontCharset = face === run.fontFace ? run.fontCharset : undefined;
+      return { ...textFont({ ...run, text, fontFace: face, fontCharset }, fontScale), face };
     }, (run, precedingSizePt) => {
       const render = mathRenders.get(run.nodes);
       // Match horizontal input: optional/failed equations contribute neither
@@ -4160,6 +4163,18 @@ export function drawShapeText(
   const installed = installedFamiliesByContext.get(ctx);
   const fontBoxProbe = canvasShapeFontBoxProbe(ctx);
   const paintingFaces = drawingPassFaces ?? shapePaintingFaces();
+  // The names a face itself paints under in textFamily: its own, the private
+  // name of a served one, or its loaded regular alias.
+  const ownNames = new Map<string, readonly string[]>();
+  const ownNamesOf = (face: string): readonly string[] => {
+    let names = ownNames.get(face);
+    if (!names) {
+      const own = [face.trim(), contextRegularAlias(ctx, face)].flatMap((name) => name ? [quoteCssFontFamily(name)] : []);
+      names = (parseFamilyList(contextScoped(ctx, own.join(', '))) ?? []).map((entry) => entry.name);
+      ownNames.set(face, names);
+    }
+    return names;
+  };
   // The line box of `text` painted with a run's style. A symbol piece keeps
   // the line box of its authored run, as converted cell text keeps its cell
   // font's line metrics (symbolPaintShapeText). When the realm cannot judge
@@ -4168,9 +4183,10 @@ export function drawShapeText(
     if (!metricBody || !source) return undefined;
     const authored = source.symbolSource ?? source;
     if (!authored.fontFace) return undefined;
+    const own = ownNamesOf(authored.fontFace);
     const painting = source.symbolSource
-      ? canvasPaintingFaceBox(ctx, textFont(authored as ShapeTextRunPiece).font, authored.text, paintingFaces)
-      : canvasPaintingFaceBox(ctx, font, text || ' ', paintingFaces);
+      ? canvasPaintingFaceBox(ctx, textFont(authored as ShapeTextRunPiece).font, authored.text, paintingFaces, own)
+      : canvasPaintingFaceBox(ctx, font, text || ' ', paintingFaces, own);
     return shapeRunLineRatios(authored, installed, fontBoxProbe, painting);
   };
 
@@ -4302,13 +4318,14 @@ export function drawShapeText(
     const text = drawingMlListLabel(bullet, lvl, hasContent, listNumbers);
     if (!text || (bullet?.type !== 'char' && bullet?.type !== 'autoNum')) return [];
     const first = p.runs.find((run) => run.type === 'text' && run.text !== '') as ShapeTextRunPiece | undefined;
+    const own = first?.symbolSource ?? first;
     const size = first && first.size > 0 ? first.size : DEFAULT_FONT_SIZE;
     const run: ShapeTextRunPiece = {
       type: 'text', text,
       bold: bullet.type === 'autoNum' && first?.bold === true, italic: bullet.type === 'autoNum' && first?.italic === true,
       size: bullet.sizePts ?? size * (bullet.sizePct ?? 100) / 100,
       color: bullet.color ?? first?.color,
-      fontFace: bullet.fontFamily ?? (first?.symbolSource ?? first)?.fontFace,
+      ...(bullet.fontFamily ? { fontFace: bullet.fontFamily } : { fontFace: own?.fontFace, fontCharset: own?.fontCharset }),
     };
     const pieces = symbolShapeRunPieces(ctx, run, (piece) => textFont(piece).font) ?? [run];
     return pieces.map((piece): Seg => {
@@ -4416,7 +4433,7 @@ export function drawShapeText(
     const restCoverage: XlsxTextCoverage[] = [];
     const restFamilies = new Map<string, string>();
     const restFamily = (index: number, face: ShapeTextRunPiece): string => {
-      const key = `${index}\u0000${face.symbolUnicode ? 1 : 0}\u0000${face.fontFace ?? ''}`;
+      const key = `${index}\u0000${face.symbolUnicode ? 1 : 0}\u0000${face.fontCharset ?? ''}\u0000${face.fontFace ?? ''}`;
       let family = restFamilies.get(key);
       if (family === undefined) {
         const base = p.runs[index] as ShapeTextRunPiece;

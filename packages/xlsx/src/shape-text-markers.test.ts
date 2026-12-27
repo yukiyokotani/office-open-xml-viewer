@@ -51,6 +51,16 @@ describe('list markers of shape text', () => {
     expect(look(number({ sizePts: 6, fontFamily: 'Georgia' }))).toEqual([expect.stringMatching(/^italic bold 8px .*Georgia/u), '#C00000']);
   });
 
+  it('leads the fallbacks with the region of the charset of the face, for the text and an inherited marker', () => {
+    const families = (fontCharset?: number, more = {}) =>
+      paint([{ ...H, bullet: char(more), runs: [run('\u76f4', { fontFace: 'SimSun', fontCharset })] }])
+        .map(({ font }) => /"Noto Sans (?:SC|TC|JP)"/u.exec(font)?.[0]);
+    expect(families(-122)).toEqual(['"Noto Sans SC"', '"Noto Sans SC"']);
+    expect(families(-120)).toEqual(['"Noto Sans TC"', '"Noto Sans TC"']);
+    // The marker's own face has no such record.
+    expect(families(-122, { fontFamily: 'Georgia' })[1]).not.toBe('"Noto Sans SC"');
+  });
+
   it('moves with a positive indent, the text directly behind it', () => {
     const calls = paint([{ marL: 20 * PX, indent: 10 * PX, bullet: char(), runs: [run('ab cd')] }], 60);
     expect(calls.map(({ text, x }) => [text.trim(), x])).toEqual([['ab', 40], ['\u2022', 30], ['cd', 20]]);

@@ -860,7 +860,8 @@ as medians in headless Chromium on Linux.
   shapes and text boxes follows the overflow settings of the file, which can cut
   it at whole lines or end it with an ellipsis. Hanging indents, right-to-left
   and justified lines, fields and empty paragraphs are laid out as in Excel
-  (#3066).
+  (#3066). The charset of a font chooses the fallback font where the font is
+  not installed (#3181).
 - **Excel shapes and slicers:** text in flipped shapes is no longer mirrored
   (#2646), and symbol characters in a slicer header use the header's size and
   weight (#2522). Text stands in the text rectangle of a preset shape, also

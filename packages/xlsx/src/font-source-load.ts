@@ -432,16 +432,22 @@ export class XlsxFontDemand {
         if (family) this.addFamily(family);
         if (eastAsian) this.addFamily(eastAsian);
         if (symbol) this.addFamily(symbol);
-        this.addText(run.text, family, [symbol]);
-        if (eastAsian) this.prove(eastAsian, run.text);
+        this.addText(run.text, family, [symbol], false, { charset: run.fontCharset });
+        // Stacked text paints it without the charset, a record of `a:latin`.
+        if (eastAsian && eastAsian !== family && text.vert?.startsWith('wordArtVert')) this.addText(run.text, eastAsian);
+        else if (eastAsian) this.prove(eastAsian, run.text);
       }
       // The list marker's own face (`a:buFont`); without one it takes the
       // text's.
       const { bullet } = paragraph;
       if (bullet?.type === 'char' || bullet?.type === 'autoNum') {
-        const family = bullet.fontFamily?.trim() || undefined;
+        const first = paragraph.runs.find((run) => run.type === 'text' && run.text !== '') as
+          Extract<(typeof paragraph.runs)[number], { type: 'text' }> | undefined;
+        const own = bullet.fontFamily?.trim();
+        const family = own || first?.fontFace?.trim() || undefined;
         if (family) this.addFamily(family);
-        this.addText(bullet.type === 'char' ? bullet.char : listNumberScalars(bullet.numType), family);
+        this.addText(bullet.type === 'char' ? bullet.char : listNumberScalars(bullet.numType), family,
+          [], false, own ? undefined : { charset: first?.fontCharset });
       }
     }
   }
