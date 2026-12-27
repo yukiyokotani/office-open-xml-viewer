@@ -7,20 +7,16 @@ the corresponding minor release.
 
 ## 0.92.0 — unreleased
 
-<!-- DRAFT. Covers main up to and including the merge of #3169 (44061b8b6). To
-extend the section, add the PRs of `git log --first-parent 44061b8b6..main`. The
+<!-- DRAFT. Covers main up to and including the merge of #3170 (ec43836c1). To
+extend the section, add the PRs of `git log --first-parent ec43836c1..main`. The
 times and memory under Performance were measured at d928c2f3e (#3004) against
 v0.91.2, the time of 400 equations at 8eae2727a, before #3067 and #3072.
-The sizes under "Download size" must be checked again at the final commit; the
-parser sizes of #3121 are left for that measurement.
+The sizes under "Download size" are those of ec43836c1.
 No entry, because no release had the defect: #3127, #3166, #3139 except for its
 part on footnotes, the scrolling of number cells in #3167, and the separators
 beside page references in #3169. #3156 has only specimens.
-NOT MERGED YET: #3170, written from its head 9f16da701. If it drops out, take
-out the bullet on type names and, in the bullet on stand-alone EMF and WMF
-pictures, the export of the error and its guard; README.md and
-site/src/pages/production.astro name them too.
-Before tagging, set the date in the heading and remove this comment. -->
+Only two steps remain, for the release PR: set the date in the heading and
+remove this comment. -->
 
 Minor release. It adds a heading outline for Word documents, cancellation of
 `load()` with an `AbortSignal`, equations and picture reads in Node,
@@ -383,12 +379,14 @@ change; read the next section before upgrading.
   while after `destroy()` (see Reloading).
 - **Parsing:** Word, PowerPoint and ODP files are parsed about 2.5% faster on
   average (#3121).
-- **Download size:** with gzip, the Excel entry goes from 338 to 330 KiB and
-  the PowerPoint entry from 333 to 305 KiB, because the built-in font metrics
-  are gone (#2512) and code for vertical text is loaded only for Word (#2951).
-  The Word entry grows from 652 to 725 KiB, the Node entry from 672 to 739 KiB,
-  and the chart renderer, which loads on demand, from 121 to 146 KiB. The Excel
-  and PowerPoint parsers are about 5% smaller (#2987, #2988, #2991). The
+- **Download size:** with gzip, the PowerPoint entry goes from 333 to 321 KiB,
+  because the built-in font metrics are gone (#2512). New features outweigh that
+  in the Excel entry, which grows from 338 to 344 KiB, the Word entry, from 652
+  to 751 KiB, and the Node entry, from 672 to 771 KiB. The chart renderer, which
+  loads on demand, grows from 121 to 150 KiB. The PowerPoint parser is about 7%
+  and the Excel parser about 4% smaller (#2987, #2988, #3121), and the Word
+  parser about 1% larger. The readers for ODP, ODS, ODT and PPT files are 23%,
+  19%, 7% and 7% smaller. The npm package grows from 7.41 to 7.66 MB. The
   bundle-size page of the site has all numbers.
 
 ### Fixed: Word

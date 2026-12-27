@@ -176,8 +176,8 @@ specification differently, the reader follows LibreOffice:
   start);
 - the nearest style that sets a font colour or the automatic colour decides
   the colour;
-- automatic text colour over a character or paragraph background is black
-  or white by LibreOffice's `Color::IsDark()` rule;
+- automatic text colour over a character or paragraph background or the fill
+  of a shape is black or white by LibreOffice's `Color::IsDark()` rule;
 - list labels are numbered and placed as LibreOffice numbers and places
   them (continued lists, phantom parents, label alignment, the list tab
   stop and tab grid);
@@ -191,9 +191,9 @@ specification differently, the reader follows LibreOffice:
   automatic escapement, approximated with a nominal ascent and descent of
   0.8 and 0.2 em (the reader has no font metrics); without a relative size
   the text keeps its size and baseline;
-- a line snapped to a layout grid takes as many cells as the face's own
-  line box needs (without Word's 1.3 East Asian box), and the page admits it
-  only when all of its cells fit.
+- a line snapped to a layout grid takes as many cells as the largest ascent
+  and descent of its parts need (each face's own line box, without Word's 1.3
+  East Asian box), and the page admits it only when all of its cells fit.
 
 ## Known differences from LibreOffice
 
