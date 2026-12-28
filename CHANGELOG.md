@@ -5,6 +5,12 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
+## 0.92.1 — unreleased
+
+- **Excel: text in fraction formats:** a cell with a fraction format such as
+  `# ?/?;(# ?/?)` showed the digits alone. The minus sign or parentheses of a
+  negative number, currency signs and units now show, as in Excel (#3183).
+
 ## 0.92.0 — 2026-12-28
 
 Minor release. It adds a heading outline for Word documents, cancellation of

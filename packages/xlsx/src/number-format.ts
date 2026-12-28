@@ -1103,7 +1103,7 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
       if (!inFrac) intSpec += ',';
       trailingCommas++;
       i++;
-    } else if (ch === '/' && (intSpec.replace(/,/g, '').length > 0)) {
+    } else if (ch === '/' && !sawSlash && intSpec.replace(/,/g, '').length > 0 && /[0-9#?]/.test(body[i + 1] ?? '')) {
       sawSlash = true;
       parts.push({ kind: 'fraction' });
       // Consume the denominator placeholders / literal.
@@ -1276,26 +1276,35 @@ function renderNumericSection(
       return s;
     };
 
+    // Without a fraction to show, a zero whole shows also under `#`: a value
+    // of 0 is `0`, not a blank cell (as in chart labels).
+    const wholeText = whole > 0 || numr === 0 || wholeSpec.includes('0') ? String(whole) : '';
+    // A pure fraction folds the whole part back into its numerator.
+    const shownNumr = hasWholePart ? numr : numr + whole * den;
+    const denText = fixedDen !== null ? String(fixedDen) : padDen(den, denSpec);
+    // Integral value: Excel blanks the whole " n/d" group (including the
+    // slash) with spaces so the whole number lines up with fractional
+    // neighbours in the column.
+    const blank = hasWholePart && numr === 0;
+
     let out = sign;
-    if (hasWholePart) {
-      // Without a fraction to show, a zero whole shows also under `#`: a value
-      // of 0 is `0`, not a blank cell (as in chart labels).
-      const wholeText = whole > 0 || numr === 0 || wholeSpec.includes('0') ? String(whole) : '';
-      if (numr === 0) {
-        // Integral value: Excel blanks the whole " n/d" group (including the
-        // slash) with spaces so the whole number lines up with fractional
-        // neighbours in the column. Width = space + numerator + slash + denom.
-        const denWidth = fixedDen !== null ? String(fixedDen).length : (denSpec.length || 1);
-        out += wholeText + ' '.repeat(1 + numSpec.length + 1 + denWidth);
-      } else {
-        const denText = fixedDen !== null ? String(fixedDen) : padDen(den, denSpec);
-        out += wholeText + ' ' + padNum(numr, numSpec) + '/' + denText;
+    let seen = 0; // placeholders of the whole part and the numerator so far
+    let pastFraction = false;
+    for (const part of lex.parts) {
+      if (part.kind === 'lit') {
+        // The literal between the whole part and the numerator belongs to
+        // showing both; every other one stays (§18.8.30).
+        const joins = hasWholePart && !pastFraction && seen === wholeSpec.length;
+        out += joins && (blank || !wholeText) ? ' '.repeat(part.text.length) : part.text;
+      } else if (part.kind === 'intph') {
+        if (++seen === wholeSpec.length) out += wholeText;
+      } else if (part.kind === 'fraction') {
+        const text = padNum(shownNumr, numSpec) + '/' + denText;
+        out += blank ? ' '.repeat(text.length) : text;
+        pastFraction = true;
+      } else if (part.kind === 'percent') {
+        out += '%';
       }
-    } else {
-      // Pure fraction: fold the whole part back into the numerator.
-      const totalNumr = numr + whole * den;
-      const denText = fixedDen !== null ? String(fixedDen) : padDen(den, denSpec);
-      out += padNum(totalNumr, numSpec) + '/' + denText;
     }
     return out;
   }
