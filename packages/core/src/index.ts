@@ -801,6 +801,7 @@ export {
   selectFormatSection,
   splitFormatSections,
   textSectionIndex,
+  fractionWithin,
 } from './excel-number-format';
 export type { ParsedFormatSection, SelectedFormatSection } from './excel-number-format';
 export { highlightBox } from './text/highlight-box';

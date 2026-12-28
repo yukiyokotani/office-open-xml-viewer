@@ -11,6 +11,8 @@ the corresponding minor release.
   `# ?/?;(# ?/?)` showed the digits alone. The minus sign or parentheses of a
   negative number, currency signs and units now show, and the spacing of the
   fraction follows Excel (#3183).
+- **Excel and charts: choice of the fraction:** `# ???/???` often showed a poor
+  approximation, or none. Fractions are now the ones Excel shows (#3183).
 - **Excel and charts: negative numbers in formats with conditions:** a format
   such as `[<1000]0;[<1000000]0.0,"K";0.0,,"M"` showed negative numbers without
   their minus sign. The sign now shows or is left out as in Excel, and a cell

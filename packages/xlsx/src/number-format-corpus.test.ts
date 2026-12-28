@@ -494,12 +494,21 @@ describe('small negative numbers measured in Excel', () => {
     ['#.#', ['-.3', '.', '-.5', '.', '-1.3', '.3', '-12.1']],
     ['# ?/8', ['- 2/8', '-0    ', '- 4/8', '-0    ', '-1 2/8', ' 2/8', '-12 1/8']],
     ['# ?/2', ['- 1/2', '-0    ', '- 1/2', '-0    ', '-1 1/2', ' 1/2', '-12    ']],
+    ['# ?/?', ['- 1/4', '-0    ', '- 1/2', '-0    ', '-1 1/4', ' 1/4', '-12    ']],
+    ['# 0/0', ['-1/4', '-0/1', '-1/2', '-0/1', '-1 1/4', '1/4', '-12 0/1']],
+    ['?/?', ['-1/4', '0/1', '-1/2', '0/1', '-5/4', '1/4', '-12/1']],
+    ['0/0', ['-1/4', '0/1', '-1/2', '0/1', '-5/4', '1/4', '-12/1']],
+    ['# ?/##?', ['- 1/4', '- 1/25', '- 1/2', '- 1/250', '-1 1/4', ' 1/4', '-12 1/10']],
   ];
   for (const [code, shown] of measured) {
     it(code, () => expect(values.map(v => fmt(v, code))).toEqual(shown));
   }
 });
 
-it('puts no minus before an improper fraction of zero', () => {
-  expect([-0.04, -0.25].map(v => fmt(v, '?/?'))).toEqual(['0/1', '-1/4']);
+it('shows the nearest fraction where a reader asks for it', () => {
+  expect([fmt(0.1, '?/?'), fmt(0.1, '?/?[/]')]).toEqual(['0/1', '1/9']);
+});
+
+it('keeps the minus before a section that is text alone', () => {
+  expect([-0.25, -5].map(v => fmt(v, '"N/A"'))).toEqual(['-N/A', '-N/A']);
 });

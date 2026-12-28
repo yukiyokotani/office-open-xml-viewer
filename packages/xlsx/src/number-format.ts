@@ -9,6 +9,7 @@ import {
   resolveRegionalFormat,
   numberSymbolTexts,
   formatSectionLocales,
+  fractionWithin,
   type NumberSymbols,
   localizedExcelBuiltinDateTexts,
   isDateFormatSection,
@@ -1003,6 +1004,8 @@ interface LexedSection {
     numSpec: string;
     denSpec: string;
     fixedDen: number | null;
+    /** `[/]`: the nearest fraction, not the one Excel chooses. */
+    nearest: boolean;
   };
 }
 
@@ -1031,6 +1034,7 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
   let sawSlash = false;
   let den = '';         // the denominator of a fraction, placeholders or digits
   let barePoint = true;
+  let nearest = false;
   // For fractions: how many placeholders stand before the last run of them.
   // That run is the numerator, so `# ?/?` splits into whole `#` and numerator
   // `?`, also where a literal stands between the numerator and the slash.
@@ -1073,6 +1077,8 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
         pushLit(dash >= 0 ? rest.slice(0, dash) : rest);
       } else if (inner === '.') {
         barePoint = false;
+      } else if (inner === '/') {
+        nearest = true;
       }
       i = end < 0 ? body.length : end + 1;
     } else if (ch === '_') {
@@ -1151,6 +1157,7 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
       numSpec: intPlaceholders.slice(wholeLen),
       denSpec: den,
       fixedDen: /[1-9]/.test(den) ? parseInt(den.replace(/[#?]/g, ''), 10) : null,
+      nearest,
     };
   }
 
@@ -1209,32 +1216,6 @@ function fillFractionText(fracDigits: string, fracSpec: string): string {
   return chars.join('');
 }
 
-/** Best rational approximation of `frac` (0<=frac<1) with a denominator of at
- *  most `maxDenDigits` digits, or an exact fixed denominator. Uses a
- *  Stern-Brocot mediant search (Excel's fraction display algorithm). */
-function approximateFraction(frac: number, maxDenDigits: number, fixedDen: number | null): [number, number] {
-  if (fixedDen !== null) return [Math.round(frac * fixedDen), fixedDen];
-  const maxDen = Math.pow(10, Math.max(maxDenDigits, 1)) - 1;
-  // The ends of the search, 0/1 and 1/1, are candidates too: 0.999 with
-  // one-digit denominators is 1/1 (the caller carries it), not 8/9.
-  let bestN = 0, bestD = 1, bestErr = Math.abs(frac);
-  if (Math.abs(1 - frac) < bestErr) { bestN = 1; bestD = 1; bestErr = Math.abs(1 - frac); }
-  let lo: [number, number] = [0, 1];
-  let hi: [number, number] = [1, 1];
-  for (let iter = 0; iter < 100; iter++) {
-    const mN = lo[0] + hi[0];
-    const mD = lo[1] + hi[1];
-    if (mD > maxDen) break;
-    const val = mN / mD;
-    const err = Math.abs(val - frac);
-    if (err < bestErr) { bestErr = err; bestN = mN; bestD = mD; }
-    if (val < frac) lo = [mN, mD];
-    else if (val > frac) hi = [mN, mD];
-    else break;
-  }
-  return [bestN, bestD];
-}
-
 /**
  * Format `num` against one already-parsed numeric section. `useMagnitude`
  * strips the sign (the negative section supplies its own minus / parentheses).
@@ -1254,10 +1235,11 @@ function renderNumericSection(
 
   // ── Fraction section (`# ?/?`, `?/8`, …) ──────────────────────────────────
   if (lex.fraction) {
-    const { wholeSpec, numSpec, denSpec, fixedDen } = lex.fraction;
+    const { wholeSpec, numSpec, denSpec, fixedDen, nearest } = lex.fraction;
     const mixed = wholeSpec.length > 0; // `# ?/?`, not the improper `?/?`
     let whole = mixed ? Math.floor(abs) : 0;
-    let [numr, den] = approximateFraction(abs % 1, denSpec.length, fixedDen);
+    let [numr, den] = fixedDen !== null ? [Math.round((abs % 1) * fixedDen), fixedDen]
+      : fractionWithin(abs % 1, denSpec.length, nearest);
     if (!mixed) numr += Math.floor(abs) * den;
     // A fraction that rounds to a whole carries into the whole part.
     else if (numr === den) { whole += 1; numr = 0; }
@@ -1343,7 +1325,8 @@ function renderNumericSection(
   const fracText = fillFractionText(fracDigits, lex.fracSpec);
 
   // Excel puts no minus before a number that rounds to zero.
-  return (/[1-9]/.test(rounded) ? sign : '') + assembleFixed(lex, intText, fracText, '', symbols.decimal);
+  const zero = (lex.intSpec || lex.fracSpec) && !/[1-9]/.test(rounded);
+  return (zero ? '' : sign) + assembleFixed(lex, intText, fracText, '', symbols.decimal);
 }
 
 /**
