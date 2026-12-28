@@ -357,11 +357,12 @@ export function parseNumericText(s: string): number | null {
  *  Measured in Excel for Windows: also with full-width digits, a percent sign or
  *  thousands separators, and with 15 significant digits, so longer identifiers
  *  that agree in those are equal. A currency or a date, which Excel reads as its
- *  locale does, is not read; `,` groups digits, as `.` is the decimal point. */
+ *  locale does, is not read; `,` groups digits, as `.` is the decimal point, but not
+ *  after a leading 0 (`0,005` of a locale with a decimal comma). */
 export function criterionNumber(s: string): number | null {
   if (!/^ *[+-]?[.\d\uff10-\uff19]/u.test(s)) return null;
   const text = !/[,%\uff10-\uff19]/u.test(s) ? s : s.replace(/[\uff10-\uff19]/gu, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
-    .replace(/^ *[+-]?\d{1,3}(?:,\d{3})+(?![\d,])/u, (grouped) => grouped.replace(/,/gu, ''))
+    .replace(/^ *[+-]?[1-9]\d{0,2}(?:,\d{3})+(?![\d,])/u, (grouped) => grouped.replace(/,/gu, ''))
     .replace(/([\d.])%( *)$/u, '$1e-2$2');
   const n = parseNumericText(text);
   if (n === null || text.length <= 15) return n;
