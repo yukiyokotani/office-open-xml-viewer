@@ -95,8 +95,8 @@ export interface DocxDocumentModel {
    *  empty and this part-tagged error (e.g. `"word/document.xml: <detail>"`) is
    *  carried — so the viewer shows a visible placeholder page instead of
    *  throwing. Absent (`undefined`) for every healthy document. Input that is not
-   *  a WordprocessingML package (not a ZIP, no `[Content_Types].xml`, or no
-   *  `word/document.xml`) is rejected with `OoxmlError('not-ooxml')` instead.
+   *  a WordprocessingML package (not a ZIP, no `[Content_Types].xml`, or no main
+   *  document part) is rejected with `OoxmlError('not-ooxml')` instead.
    *  Also listed by `DocxDocument.partFailures` (#1974). */
   parseError?: string;
 }

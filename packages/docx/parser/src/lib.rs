@@ -223,7 +223,7 @@ fn serialize_optional_document_unit(
 #[wasm_bindgen]
 pub struct DocxArchive {
     /// The admitted OPC package. Construction fails closed when the input is not
-    /// a ZIP, not an OPC package, or lacks `word/document.xml`
+    /// a ZIP, not an OPC package, or lacks a main document part
     /// (`ooxml_common::opc`), so every method operates on a real document.
     archive: parser::Zip,
     document_cursor: Option<DocumentCursorState>,
