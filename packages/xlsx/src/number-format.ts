@@ -1013,7 +1013,8 @@ type SecPart =
   | { kind: 'fracph'; ph: string }         // one fraction placeholder char
   | { kind: 'percent' }
   | { kind: 'exp' }                        // marker: emit the exponent block here
-  | { kind: 'fraction' };                  // marker: emit the whole `n/d` block here
+  | { kind: 'slash' }                      // the slash of a fraction
+  | { kind: 'den' };                       // marker: emit the denominator here
 
 /**
  * Lex one numeric section body (already stripped of `[...]` colour/condition
@@ -1028,18 +1029,20 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
   let inFrac = false;   // past the decimal point
   let exp: LexedSection['exp'];
   let sawSlash = false;
+  let den = '';         // the denominator of a fraction, placeholders or digits
   let barePoint = true;
-  // For fractions: the length of `intSpec` at the most recent gap (a literal
-  // between integer placeholders). The numerator run is everything after it, so
-  // `# ?/?` splits into whole `#` and numerator `?`.
-  let intGapLen = 0;
+  // For fractions: how many placeholders stand before the last run of them.
+  // That run is the numerator, so `# ?/?` splits into whole `#` and numerator
+  // `?`, also where a literal stands between the numerator and the slash.
+  let wholeLen = 0;
+  let afterLit = false;
   // Commas trailing the last placeholder (in int or frac position). Each scales
   // the value by 1000 (§18.8.30 comma-scaling rule). Reset by any placeholder.
   let trailingCommas = 0;
 
   const pushLit = (s: string) => {
     if (!s) return;
-    if (!inFrac && !sawSlash) intGapLen = intSpec.replace(/,/g, '').length;
+    afterLit = true;
     const last = parts[parts.length - 1];
     if (last && last.kind === 'lit') last.text += s;
     else parts.push({ kind: 'lit', text: s });
@@ -1048,7 +1051,10 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
   let i = 0;
   while (i < body.length) {
     const ch = body[i];
-    if (ch === '"') {
+    if (sawSlash && !den && /[0-9#?]/.test(ch)) {
+      while (i < body.length && /[0-9#?]/.test(body[i])) den += body[i++];
+      parts.push({ kind: 'den' });
+    } else if (ch === '"') {
       i++;
       let s = '';
       while (i < body.length && body[i] !== '"') s += body[i++];
@@ -1090,7 +1096,12 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
       i += 2;
     } else if (ch === '#' || ch === '0' || ch === '?') {
       if (inFrac) { fracSpec += ch; parts.push({ kind: 'fracph', ph: ch }); }
-      else { intSpec += ch; parts.push({ kind: 'intph', ph: ch }); }
+      else if (!sawSlash) {
+        if (afterLit) wholeLen = intSpec.replace(/,/g, '').length;
+        afterLit = false;
+        intSpec += ch;
+        parts.push({ kind: 'intph', ph: ch });
+      }
       trailingCommas = 0; // a placeholder after commas cancels trailing scaling
       i++;
     } else if (ch === '.') {
@@ -1103,15 +1114,10 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
       if (!inFrac) intSpec += ',';
       trailingCommas++;
       i++;
-    } else if (ch === '/' && !sawSlash && intSpec.replace(/,/g, '').length > 0 && /[0-9#?]/.test(body[i + 1] ?? '')) {
+    } else if (ch === '/' && !sawSlash && intSpec) {
       sawSlash = true;
-      parts.push({ kind: 'fraction' });
-      // Consume the denominator placeholders / literal.
+      parts.push({ kind: 'slash' });
       i++;
-      let den = '';
-      while (i < body.length && /[0-9#?]/.test(body[i])) den += body[i++];
-      // Store on a temporary marker via closure vars (handled below).
-      (parts[parts.length - 1] as { den?: string }).den = den;
     } else if (ch === '%') {
       hasPercent = true;
       parts.push({ kind: 'percent' });
@@ -1136,19 +1142,15 @@ function lexSection(body: string, omitRepeat = false): LexedSection {
   const intPlaceholders = intSpec.replace(/,/g, '');
 
   let fraction: LexedSection['fraction'];
-  if (sawSlash) {
-    const fracPart = parts.find(p => p.kind === 'fraction') as (SecPart & { den?: string }) | undefined;
-    const denRaw = fracPart?.den ?? '?';
-    const denLit = denRaw.match(/[0-9]+/);
-    // Split the integer placeholders into whole (before the last gap) and
-    // numerator (after it): `# ?/?` → whole `#`, numerator `?`.
-    const wholeSpec = intPlaceholders.slice(0, intGapLen);
-    const numSpec = intPlaceholders.slice(intGapLen) || '?';
+  if (!den) {
+    // A slash with no denominator after it is text (`0"m"/"s"`).
+    for (const [k, part] of parts.entries()) if (part.kind === 'slash') parts[k] = { kind: 'lit', text: '/' };
+  } else {
     fraction = {
-      wholeSpec,
-      numSpec,
-      denSpec: denRaw.replace(/[^0#?]/g, ''),
-      fixedDen: denLit ? parseInt(denLit[0], 10) : null,
+      wholeSpec: intPlaceholders.slice(0, wholeLen),
+      numSpec: intPlaceholders.slice(wholeLen),
+      denSpec: den,
+      fixedDen: /[1-9]/.test(den) ? parseInt(den.replace(/[#?]/g, ''), 10) : null,
     };
   }
 
@@ -1252,59 +1254,47 @@ function renderNumericSection(
 
   // ── Fraction section (`# ?/?`, `?/8`, …) ──────────────────────────────────
   if (lex.fraction) {
-    let whole = Math.floor(abs);
-    const frac = abs - whole;
     const { wholeSpec, numSpec, denSpec, fixedDen } = lex.fraction;
-    const hasWholePart = wholeSpec.length > 0; // e.g. `# ?/?` has a `#` whole part
-    let [numr, den] = approximateFraction(frac, denSpec.length, fixedDen);
+    const mixed = wholeSpec.length > 0; // `# ?/?`, not the improper `?/?`
+    let whole = mixed ? Math.floor(abs) : 0;
+    let [numr, den] = approximateFraction(abs % 1, denSpec.length, fixedDen);
+    if (!mixed) numr += Math.floor(abs) * den;
     // A fraction that rounds to a whole carries into the whole part.
-    if (hasWholePart && numr === den) { whole += 1; numr = 0; }
+    else if (numr === den) { whole += 1; numr = 0; }
 
-    // §18.8.30: `?` pads insignificant positions with spaces so fractions align
-    // on the slash — the numerator right-aligns (pad left), the denominator
-    // left-aligns (pad right). `0` would zero-pad instead.
-    const padNum = (n: number, ph: string): string => {
-      let s = String(n);
-      const pad = ph.includes('0') ? '0' : ' ';
-      while (s.length < ph.length) s = pad + s;
-      return s;
-    };
-    const padDen = (n: number, ph: string): string => {
-      let s = String(n);
-      const pad = ph.includes('0') ? '0' : ' ';
-      while (s.length < ph.length) s = s + pad;
-      return s;
-    };
-
-    // Without a fraction to show, a zero whole shows also under `#`: a value
-    // of 0 is `0`, not a blank cell (as in chart labels).
-    const wholeText = whole > 0 || numr === 0 || wholeSpec.includes('0') ? String(whole) : '';
-    // A pure fraction folds the whole part back into its numerator.
-    const shownNumr = hasWholePart ? numr : numr + whole * den;
-    const denText = fixedDen !== null ? String(fixedDen) : padDen(den, denSpec);
-    // Integral value: Excel blanks the whole " n/d" group (including the
-    // slash) with spaces so the whole number lines up with fractional
-    // neighbours in the column.
-    const blank = hasWholePart && numr === 0;
+    // The rules below are those of Excel for Windows (control workbooks, issue
+    // #3183). A `0` in the numerator shows the fraction of an integral value
+    // as `0/1`. Otherwise the value shows its whole part, a zero included, and
+    // `?` in the numerator blanks the rest with spaces, up to the denominator.
+    const integral = mixed && numr === 0 && !numSpec.includes('0');
+    const padded = numSpec.includes('?');
+    const wholeText = fillIntegerTemplate(whole > 0 || integral ? String(whole) : '', wholeSpec, lex.grouping ? symbols.group : null);
+    const numText = fillIntegerTemplate(String(numr), numSpec, null);
+    // The digits of the denominator are left-aligned; `0` pads before them.
+    const denText = fixedDen !== null ? String(fixedDen)
+      : String(den).padStart(denSpec.replace(/[^0]/g, '').length, '0') + denSpec.slice(String(den).length).replace(/[^?]/g, '').replace(/\?/g, ' ');
 
     let out = sign;
-    let seen = 0; // placeholders of the whole part and the numerator so far
-    let pastFraction = false;
+    let seen = 0; // placeholders so far
+    let inGroup = false; // past the whole part, up to the denominator
     for (const part of lex.parts) {
-      if (part.kind === 'lit') {
-        // The literal between the whole part and the numerator belongs to
-        // showing both; every other one stays (§18.8.30).
-        const joins = hasWholePart && !pastFraction && seen === wholeSpec.length;
-        out += joins && (blank || !wholeText) ? ' '.repeat(part.text.length) : part.text;
-      } else if (part.kind === 'intph') {
-        if (++seen === wholeSpec.length) out += wholeText;
-      } else if (part.kind === 'fraction') {
-        const text = padNum(shownNumr, numSpec) + '/' + denText;
-        out += blank ? ' '.repeat(text.length) : text;
-        pastFraction = true;
-      } else if (part.kind === 'percent') {
-        out += '%';
+      let text = '';
+      if (part.kind === 'lit') text = part.text;
+      else if (part.kind === 'percent') text = '%';
+      else if (part.kind === 'slash') text = '/';
+      else if (part.kind === 'den') text = denText;
+      else if (part.kind === 'intph') {
+        const k = ++seen - wholeSpec.length;
+        // The whole part fills its placeholders from the right, the first
+        // taking the digits that are left over.
+        if (k <= 0) text = wholeText.slice(seen === 1 ? 0 : Math.max(0, wholeText.length + k - 1), Math.max(0, wholeText.length + k));
+        else if (k === numSpec.length) text = numText;
       }
+      // A literal between the whole part and the numerator needs both.
+      const hidden = inGroup && (integral || (part.kind === 'lit' && seen === wholeSpec.length && !/\d/.test(wholeText)));
+      out += !hidden ? text : padded ? ' '.repeat(text.length) : '';
+      if (part.kind === 'intph' && seen === wholeSpec.length) inGroup = true;
+      else if (part.kind === 'den') inGroup = false;
     }
     return out;
   }
