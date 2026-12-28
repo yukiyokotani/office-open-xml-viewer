@@ -1153,10 +1153,7 @@ mod tests {
         ));
         let (format, kind) = data.code("T").unwrap();
         assert_eq!(kind, DataKind::Time);
-        assert_eq!(
-            format.code,
-            "[<=1.7976931348623157E+308]h:mm;General;@"
-        );
+        assert_eq!(format.code, "[<=1.7976931348623157E+308]h:mm;General;@");
     }
 
     #[test]
