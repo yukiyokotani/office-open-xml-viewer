@@ -841,6 +841,8 @@ fn section_code(
                         let shown = min_digits.min(slots);
                         code.push_str(&"#".repeat((slots - shown) as usize));
                         code.push_str(&"?".repeat(shown as usize));
+                        // LibreOffice shows the nearest fraction.
+                        code.push_str("[/]");
                     }
                 }
             }
@@ -1035,9 +1037,9 @@ mod tests {
         assert_eq!(code("R"), "0.##[.]");
         assert_eq!(code("E"), "#-#0.00");
         assert_eq!(code("X"), "##0.##[.]E+0");
-        assert_eq!(code("F1"), "# ?/##?");
-        assert_eq!(code("F2"), "??/?");
-        assert_eq!(code("F3"), "0 ?/##");
+        assert_eq!(code("F1"), "# ?/##?[/]");
+        assert_eq!(code("F2"), "??/?[/]");
+        assert_eq!(code("F3"), "0 ?/##[/]");
         assert_eq!(code("F4"), "# ?/16");
         assert_eq!(code("F5"), "General");
         assert_eq!(code("F6"), "General");
@@ -1063,7 +1065,7 @@ mod tests {
         ));
         let mut code = |name: &str| data.code(name).unwrap().0.code;
         assert_eq!(code("N31"), "0".repeat(31));
-        assert_eq!(code("F31"), format!("?/{}", "?".repeat(31)));
+        assert_eq!(code("F31"), format!("?/{}[/]", "?".repeat(31)));
         assert_eq!(code("LIT"), "General;General;General;\"MASKED\"");
         assert_eq!(code("AT"), "\"a@b \"@");
         assert_eq!(code("MIN"), "mm");
@@ -1132,7 +1134,7 @@ mod tests {
             "\"€\" #,##0.00;[Red]-\"€\" #,##0.00"
         );
         assert_eq!(data.code("S").unwrap().0.code, "0.00E+00");
-        assert_eq!(data.code("F").unwrap().0.code, "# ?/??");
+        assert_eq!(data.code("F").unwrap().0.code, "# ?/??[/]");
         assert_eq!(data.code("T").unwrap().0.code, "@");
     }
 

@@ -205,6 +205,7 @@ describe('section divisors (OpenDocument display factor)', () => {
   it('puts no minus before a number that rounds to zero, as worksheet cells do', () => {
     expect(['0', '0.0', '#,##0', '0%', '$0', '0.0E+00', '"N/A"', '0;-0', '# ?/?'].map((code) => formatChartValWithCode(-0.25, code)))
       .toEqual(['0', '-0.3', '0', '-25%', '$0', '-2.5E-01', '-N/A', '-0', '-1/4']);
+    expect(formatChartValWithCode(-0.04, '?/?')).toBe('0/1');
     expect(formatChartValWithCode(-40, '0.0,"K"')).toBe('0.0K');
     expect(formatChartValWithCode(-5, '[<1000]0;0.0,"K"')).toBe('-5');
   });

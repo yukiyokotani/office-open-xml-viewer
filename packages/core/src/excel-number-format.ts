@@ -47,7 +47,7 @@ export interface ParsedFormatSection {
  *  literal by the tokenizer); only colour and condition brackets are consumed
  *  here. So is `[.]`, which no stored code has: a reader writes it into a section
  *  whose decimal point shows only before a decimal (`0.##[.]`: 1 is `1`, where
- *  `0.##` gives `1.`). */
+ *  `0.##` gives `1.`), and `[/]`, which asks for the nearest fraction. */
 export function parseFormatSection(section: string): ParsedFormatSection {
   let body = '';
   let color: string | undefined;
@@ -1016,4 +1016,29 @@ export function isDateFormatSection(body: string): boolean {
     }
   }
   return false;
+}
+
+/** The fraction shown for the non-negative `value` under a denominator of
+ *  `digits` placeholders, as Excel for Windows chooses it (300 values with
+ *  one to four digits each in a control workbook): the last convergent of the
+ *  continued fraction within the bound, so 0.1 under `?/?` is `0/1`, although
+ *  1/9 is nearer. The `nearest` fraction, which `[/]` asks for, can also be
+ *  the last semiconvergent. The denominators grow at least as fast as the
+ *  Fibonacci numbers, so the loop is short whatever the bound. */
+export function fractionWithin(value: number, digits: number, nearest = false): [numerator: number, denominator: number] {
+  const largest = 10 ** Math.min(digits, 7) - 1;
+  let [p0, q0, p1, q1] = [0, 1, 1, 0];
+  let x = value;
+  for (;;) {
+    const term = Math.floor(x);
+    const q2 = q0 + term * q1;
+    if (q2 > largest) break;
+    [p0, q0, p1, q1] = [p1, q1, p0 + term * p1, q2];
+    const rest = x - term;
+    if (rest < 1e-10) return [p1, q1];
+    x = 1 / rest;
+  }
+  const steps = nearest ? Math.floor((largest - q0) / q1) : 0;
+  const [n, d] = [p0 + steps * p1, q0 + steps * q1];
+  return steps && Math.abs(n / d - value) < Math.abs(p1 / q1 - value) ? [n, d] : [p1, q1];
 }
