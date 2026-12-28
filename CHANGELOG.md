@@ -9,7 +9,8 @@ the corresponding minor release.
 
 - **Excel: text in fraction formats:** a cell with a fraction format such as
   `# ?/?;(# ?/?)` showed the digits alone. The minus sign or parentheses of a
-  negative number, currency signs and units now show, as in Excel (#3183).
+  negative number, currency signs and units now show, and the spacing of the
+  fraction follows Excel (#3183).
 
 ## 0.92.0 — 2026-12-28
 
