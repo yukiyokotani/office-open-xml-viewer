@@ -1024,8 +1024,10 @@ export function isDateFormatSection(body: string): boolean {
  *  continued fraction within the bound, so 0.1 under `?/?` is `0/1`, although
  *  1/9 is nearer. The `nearest` fraction, which `[/]` asks for, can also be
  *  the last semiconvergent. The denominators grow at least as fast as the
- *  Fibonacci numbers, so the loop is short whatever the bound. */
+ *  Fibonacci numbers, so the loop is short whatever the bound. A value that
+ *  overflowed (1.7e308 under `# ?/?%`) has no fraction: `0/1`. */
 export function fractionWithin(value: number, digits: number, nearest = false): [numerator: number, denominator: number] {
+  if (!Number.isFinite(value)) return [0, 1];
   const largest = 10 ** Math.min(digits, 7) - 1;
   let [p0, q0, p1, q1] = [0, 1, 1, 0];
   let x = value;

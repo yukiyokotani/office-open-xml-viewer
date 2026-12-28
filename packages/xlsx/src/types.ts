@@ -1189,7 +1189,8 @@ export interface NumFmt {
   numFmtId: number;
   /** The format code. For an OpenDocument sheet a section may end in `[.]`,
    *  which SpreadsheetML does not have: its decimal point shows only before a
-   *  decimal (`0.##[.]` writes 1 as `1`). */
+   *  decimal (`0.##[.]` writes 1 as `1`). One that ends in `[/]` shows the
+   *  nearest fraction, not the one Excel chooses. */
   formatCode: string;
   /** Per numeric section of `formatCode` (the text section excluded), the
    *  divisor applied to the value once the section is selected: an

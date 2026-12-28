@@ -512,3 +512,8 @@ it('shows the nearest fraction where a reader asks for it', () => {
 it('keeps the minus before a section that is text alone', () => {
   expect([-0.25, -5].map(v => fmt(v, '"N/A"'))).toEqual(['-N/A', '-N/A']);
 });
+
+it('ends for a fraction whose percentage overflows', () => {
+  expect(typeof fmt(1.7e308, '# ?/?%')).toBe('string');
+  expect(typeof fmt(1.7e308, '?/?%')).toBe('string');
+});
