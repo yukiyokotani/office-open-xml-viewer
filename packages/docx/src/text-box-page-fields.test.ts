@@ -34,6 +34,8 @@ describe('page fields in a text box', () => {
     ['of a footer', () => painted(`<w:p/>${BREAK}${BREAK}<w:p/>`, box(TOTALS)), '1/32/33/3'],
     ['in a table of a footer text box', () => painted(`<w:p/>${BREAK}<w:p/>`,
       box(`<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p>${field('NUMPAGES')}</w:p></w:tc></w:tr></w:tbl><w:p/>`)), '22'],
+    ['of the body of a section with its own numbers', () => withAdvances(() => 0.5, () => paintedDocument(
+      `<w:p/>${BREAK}${box(`<w:p>${field('PAGE')}</w:p>`)}`, { section: '<w:pgNumType w:fmt="upperRoman" w:start="7"/>' })), 'VIII'],
     ['of the body', () => painted(`<w:p/>${BREAK}${box(TOTALS)}${BREAK}<w:p/>`), '2/3'],
   ])('%s show the page and the number of pages', async (_name, paint, expected) => {
     const { layout } = await paint();
