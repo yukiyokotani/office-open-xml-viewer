@@ -206,6 +206,8 @@ describe('section divisors (OpenDocument display factor)', () => {
     expect(['0', '0.0', '#,##0', '0%', '$0', '0.0E+00', '"N/A"', '0;-0', '# ?/?'].map((code) => formatChartValWithCode(-0.25, code)))
       .toEqual(['0', '-0.3', '0', '-25%', '$0', '-2.5E-01', '-N/A', '-0', '-1/4']);
     expect(formatChartValWithCode(-0.04, '?/?')).toBe('0/1');
+    // The percentage overflows: the label must still end.
+    expect(typeof formatChartValWithCode(1.7e308, '# ?/?%')).toBe('string');
     expect(formatChartValWithCode(-40, '0.0,"K"')).toBe('0.0K');
     expect(formatChartValWithCode(-5, '[<1000]0;0.0,"K"')).toBe('-5');
   });

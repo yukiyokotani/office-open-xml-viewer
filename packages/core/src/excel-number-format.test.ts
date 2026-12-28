@@ -68,6 +68,11 @@ describe('fractionWithin', () => {
     expect(measured.map(([value]) => [1, 2, 3, 4].map((digits) => fractionWithin(value, digits).join('/')).join(' ')))
       .toEqual(measured.map(([, shown]) => shown));
   });
+  it('ends for a value that is not finite', () => {
+    for (const value of [Infinity, NaN]) {
+      expect([fractionWithin(value, 1), fractionWithin(value, 1, true)]).toEqual([[0, 1], [0, 1]]);
+    }
+  });
   it('finds the nearest fraction on request, as LibreOffice does', () => {
     expect([0.1, 0.3, 0.9].map((value) => fractionWithin(value, 1, true))).toEqual([[1, 9], [2, 7], [8, 9]]);
     expect([0.01, 0.33].map((value) => fractionWithin(value, 2, true))).toEqual([[1, 99], [32, 97]]);
