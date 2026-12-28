@@ -1268,13 +1268,14 @@ function renderNumericSection(
     // `?` in the numerator blanks the rest with spaces, up to the denominator.
     const integral = mixed && numr === 0 && !numSpec.includes('0');
     const padded = numSpec.includes('?');
+    const joined = numSpec[0] === '?'; // pads the gap before a lone fraction
     const wholeText = fillIntegerTemplate(whole > 0 || integral ? String(whole) : '', wholeSpec, lex.grouping ? symbols.group : null);
     const numText = fillIntegerTemplate(String(numr), numSpec, null);
     // The digits of the denominator are left-aligned; `0` pads before them.
     const denText = fixedDen !== null ? String(fixedDen)
-      : String(den).padStart(denSpec.replace(/[^0]/g, '').length, '0') + denSpec.slice(String(den).length).replace(/[^?]/g, '').replace(/\?/g, ' ');
+      : String(den).padStart(denSpec.replace(/[^0]/g, '').length, '0').padEnd(denSpec.replace(/[^?]/g, '').length);
 
-    let out = sign;
+    let out = mixed || numr > 0 ? sign : '';
     let seen = 0; // placeholders so far
     let inGroup = false; // past the whole part, up to the denominator
     for (const part of lex.parts) {
@@ -1291,8 +1292,9 @@ function renderNumericSection(
         else if (k === numSpec.length) text = numText;
       }
       // A literal between the whole part and the numerator needs both.
-      const hidden = inGroup && (integral || (part.kind === 'lit' && seen === wholeSpec.length && !/\d/.test(wholeText)));
-      out += !hidden ? text : padded ? ' '.repeat(text.length) : '';
+      const lone = part.kind === 'lit' && seen === wholeSpec.length && !/\d/.test(wholeText);
+      const hidden = inGroup && (integral || lone);
+      out += !hidden ? text : (integral ? padded : joined) ? ' '.repeat(text.length) : '';
       if (part.kind === 'intph' && seen === wholeSpec.length) inGroup = true;
       else if (part.kind === 'den') inGroup = false;
     }
@@ -1340,7 +1342,8 @@ function renderNumericSection(
   const intText = fillIntegerTemplate(intDigits, lex.intSpec, lex.grouping ? symbols.group : null);
   const fracText = fillFractionText(fracDigits, lex.fracSpec);
 
-  return sign + assembleFixed(lex, intText, fracText, '', symbols.decimal);
+  // Excel puts no minus before a number that rounds to zero.
+  return (/[1-9]/.test(rounded) ? sign : '') + assembleFixed(lex, intText, fracText, '', symbols.decimal);
 }
 
 /**

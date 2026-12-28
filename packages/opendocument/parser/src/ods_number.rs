@@ -395,6 +395,13 @@ impl DataStyles {
         let conditions: Vec<&str> = numeric.iter().map(|(c, _, _, _)| c.as_str()).collect();
         let mut sections: Vec<(String, f64, Option<String>)> = Vec::new();
         match conditions.as_slice() {
+            // The standard format of a text style comes third, where it keeps
+            // the minus sign whatever the condition is.
+            [condition] if base.kind == DataKind::Text => {
+                let (_, code, divisor, locale) = &numeric[0];
+                let section = (format!("{condition}{code}"), *divisor, locale.clone());
+                sections.extend([section.clone(), section, base_code]);
+            }
             // §16.3 conditions LibreOffice writes for sign-dependent formats.
             ["[>0]", "[<0]", "[=0]"] => {
                 for (_, code, divisor, locale) in &numeric {
@@ -1153,7 +1160,10 @@ mod tests {
         ));
         let (format, kind) = data.code("T").unwrap();
         assert_eq!(kind, DataKind::Time);
-        assert_eq!(format.code, "[<=1.7976931348623157E+308]h:mm;General;@");
+        assert_eq!(
+            format.code,
+            "[<=1.7976931348623157E+308]h:mm;[<=1.7976931348623157E+308]h:mm;General;@"
+        );
     }
 
     #[test]
@@ -1169,9 +1179,9 @@ mod tests {
             r##"<number:number-style style:name="E"><number:number number:decimal-places="0" number:min-integer-digits="1"/><style:map style:condition="value()&gt;=0" style:apply-style-name="TX"/></number:number-style>"##,
         ));
         for (name, code) in [
-            ("A", "[>100]0;General;@"),
+            ("A", "[>100]0;[>100]0;General;@"),
             ("B", "[>100]0;[>100]0;General;\"x\""),
-            ("C", "0;General;0;\"x\""),
+            ("C", "[>=0]0;[>=0]0;General;\"x\""),
             ("D", "0;@"),
             ("E", "0;-0;0;\"x\""),
         ] {
