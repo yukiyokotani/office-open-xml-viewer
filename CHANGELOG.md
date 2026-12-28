@@ -21,6 +21,10 @@ the corresponding minor release.
   such as -0.25 under `#,##0`, showed `-0`. It now shows `0`, as in Excel.
 - **OpenDocument spreadsheets:** a number format with a text style and one
   condition keeps the minus sign of the numbers the condition leaves out.
+- **Excel: conditional formats** select the cells that Excel for Windows selects for more
+  criteria of COUNTIF, SUMIF, AVERAGEIF and the functions with several criteria:
+  `<>` with a number, comparisons without a value, TRUE and FALSE, `~`,
+  percentages, grouped numbers and full-width digits.
 
 ## 0.92.0 — 2026-12-28
 
