@@ -11,11 +11,12 @@ the corresponding minor release.
   `# ?/?;(# ?/?)` showed the digits alone. The minus sign or parentheses of a
   negative number, currency signs and units now show, and the spacing of the
   fraction follows Excel (#3183).
-
 - **Excel and charts: negative numbers in formats with conditions:** a format
   such as `[<1000]0;[<1000000]0.0,"K";0.0,,"M"` showed negative numbers without
   their minus sign. The sign now shows or is left out as in Excel, and a cell
   that no section takes is filled with `#`.
+- **Excel and charts: small negative numbers:** a number that rounds to zero,
+  such as -0.25 under `#,##0`, showed `-0`. It now shows `0`, as in Excel.
 - **OpenDocument spreadsheets:** a number format with a text style and one
   condition keeps the minus sign of the numbers the condition leaves out.
 
