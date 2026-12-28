@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { criterionNumber } from './formula-values.js';
 import { evaluateFormula } from './formula-fixture.js';
 import type { Cell } from './types.js';
 
@@ -37,7 +38,7 @@ const SECOND_ROWS: [criterion: string, rows: Rows, match: number | string][] = [
 
 /** Where the result here differs: a currency, a date and the order of what may be
  *  a date depend on the locale, ß equals only itself, and a stray `~` in a
- *  pattern is unsupported. */
+ *  pattern is unsupported, for MATCH in every text. */
 const DIFFERENT: Record<string, number[] | 'unsupported'> = {
   '">1/2/2024"': 'unsupported', '"$5"': [24], '5': [25], '"2024/1/2"': [26], '45293': [27], '"strasse"': [33], '"straße"': [32],
   '"a~b*"': 'unsupported',
@@ -74,4 +75,8 @@ describe.each([['first', FIRST, FIRST_ROWS], ['second', SECOND, SECOND_ROWS]] as
       .toBe(!known ? selected : selected.length ? sum as number / selected.length : '#DIV/0!');
     if (match !== undefined) expect(run(`MATCH(${criterion},${area},0)`)).toBe(criterion.replace(/~[*?~]/gu, '').includes('~') ? 'unsupported' : match);
   });
+});
+
+it('reads no grouping after a leading zero', () => {
+  expect(['1,234', ' 12,345.5', '0,005', '0,123', '1,23', '1,2345'].map(criterionNumber)).toEqual([1234, 12345.5, null, null, null, null]);
 });
