@@ -1416,7 +1416,7 @@ function applyFormatCode(
   // A code with a text section alone (`@`, `"ID "@`): the number shows as General.
   if (selected === null) return { text: formatGeneralText(num, regionalFormat), general: true, generalComposed: true, textFormat: true };
   // No criterion met and no else → Excel shows "#" across the cell.
-  if (selected === 'none') return { text: '#' };
+  if (selected === 'none') return { text: '#', fill: true };
   const { section: chosen, useMagnitude } = selected;
   const locale = locales?.[selected.index];
   const symbols = numberFormatSymbols(locale, regionalFormat);

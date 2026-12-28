@@ -420,13 +420,19 @@ impl DataStyles {
         if sections.len() > MAX_NUMERIC_SECTIONS {
             return Err(crate::error::resource("number format section"));
         }
-        if text.is_some() {
-            while sections.len() < MAX_NUMERIC_SECTIONS {
-                let first = sections
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| ("General".into(), 1.0, None));
-                sections.push(first);
+        // A text section without `@` is one by its fourth place alone.
+        if text.is_some_and(|text| !has_text_placeholder(text)) {
+            match (sections.len(), numeric.is_empty()) {
+                (1, true) => {
+                    let (code, divisor, locale) = sections[0].clone();
+                    sections.push((format!("-{code}"), divisor, locale));
+                    sections.push(sections[0].clone());
+                }
+                // Zero shows as the positive values do.
+                (2, _) if conditions == ["[>=0]"] => sections.push(sections[0].clone()),
+                // The last section stays the one no condition matches.
+                (2, _) => sections.insert(0, sections[0].clone()),
+                _ => {}
             }
         }
         let mut codes: Vec<&str> = sections.iter().map(|(code, _, _)| code.as_str()).collect();
@@ -1149,8 +1155,31 @@ mod tests {
         assert_eq!(kind, DataKind::Time);
         assert_eq!(
             format.code,
-            "[<=1.7976931348623157E+308]h:mm;General;[<=1.7976931348623157E+308]h:mm;@"
+            "[<=1.7976931348623157E+308]h:mm;General;@"
         );
+    }
+
+    #[test]
+    fn a_text_section_keeps_the_others_in_place() {
+        let mut data = codes(concat!(
+            r##"<number:number-style style:name="P"><number:number number:decimal-places="0" number:min-integer-digits="1"/></number:number-style>"##,
+            r##"<number:text-style style:name="AT"><number:text-content/></number:text-style>"##,
+            r##"<number:text-style style:name="TX"><number:text>x</number:text></number:text-style>"##,
+            r##"<number:text-style style:name="A"><number:text-content/><style:map style:condition="value()&gt;100" style:apply-style-name="P"/></number:text-style>"##,
+            r##"<number:text-style style:name="B"><number:text>x</number:text><style:map style:condition="value()&gt;100" style:apply-style-name="P"/></number:text-style>"##,
+            r##"<number:text-style style:name="C"><number:text>x</number:text><style:map style:condition="value()&gt;=0" style:apply-style-name="P"/></number:text-style>"##,
+            r##"<number:number-style style:name="D"><number:number number:decimal-places="0" number:min-integer-digits="1"/><style:map style:condition="value()&gt;=0" style:apply-style-name="AT"/></number:number-style>"##,
+            r##"<number:number-style style:name="E"><number:number number:decimal-places="0" number:min-integer-digits="1"/><style:map style:condition="value()&gt;=0" style:apply-style-name="TX"/></number:number-style>"##,
+        ));
+        for (name, code) in [
+            ("A", "[>100]0;General;@"),
+            ("B", "[>100]0;[>100]0;General;\"x\""),
+            ("C", "0;General;0;\"x\""),
+            ("D", "0;@"),
+            ("E", "0;-0;0;\"x\""),
+        ] {
+            assert_eq!(data.code(name).unwrap().0.code, code, "{name}");
+        }
     }
 
     #[test]

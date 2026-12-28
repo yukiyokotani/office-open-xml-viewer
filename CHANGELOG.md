@@ -14,7 +14,10 @@ the corresponding minor release.
 
 - **Excel and charts: negative numbers in formats with conditions:** a format
   such as `[<1000]0;[<1000000]0.0,"K";0.0,,"M"` showed negative numbers without
-  their minus sign. The sign now shows or is left out as in Excel.
+  their minus sign. The sign now shows or is left out as in Excel, and a cell
+  that no section takes is filled with `#`.
+- **OpenDocument spreadsheets:** a number format with a text style and one
+  condition keeps the minus sign of the numbers the condition leaves out.
 
 ## 0.92.0 — 2026-12-28
 
