@@ -347,6 +347,24 @@ fn strict_presentation_embedded_font_uses_p_font_element() {
     assert_eq!(shared.embedded_fonts[0].font_name, "Strict Deck");
 }
 
+#[test]
+fn slide_size_without_an_area_counts_as_absent() {
+    let presentation = r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldIdLst/><p:sldSz cx="0" cy="-9"/></p:presentation>"#;
+    let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#;
+    let rels =
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#;
+    let bytes = zip_with_parts(&[
+        ("[Content_Types].xml", types.as_bytes()),
+        ("ppt/presentation.xml", presentation.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", rels.as_bytes()),
+    ]);
+    let shared = bootstrap_presentation(&mut PptxZip::new(Cursor::new(bytes)).unwrap()).unwrap();
+    assert_eq!(
+        (shared.slide_width, shared.slide_height),
+        (9_144_000, 6_858_000)
+    );
+}
+
 // ECMA-376 §19.3.1.42 sldIdLst — each parsed slide is stamped with its
 // resolved OPC part name in presentation order, so the TS side can map an
 // internal hyperlink slide jump (§21.1.2.3.5) to a 0-based index. A minimal

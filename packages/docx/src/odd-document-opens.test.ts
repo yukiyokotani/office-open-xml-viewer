@@ -12,8 +12,8 @@ beforeAll(initParser);
 
 const paragraph = (properties = '', more = '') => `<w:p><w:pPr>${properties}</w:pPr>${r('one')}${more}</w:p>`;
 
-function pagesOf(body: string, margins = 'w:left="1440" w:top="1440" w:bottom="1440"', columns = '') {
-  const document = parseBody(body, `<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:right="0" ${margins}/>${columns}`);
+function pagesOf(body: string, margins = 'w:left="1440" w:top="1440" w:bottom="1440"', columns = '', size = 'w:w="11906" w:h="16838"') {
+  const document = parseBody(body, `<w:pgSz ${size}/><w:pgMar w:right="0" ${margins}/>${columns}`);
   const { pages } = layoutDocument(document, createLayoutServices(document, { measureContext: canvas() }), { currentDateMs: 0 });
   return JSON.stringify(pages.map((page) => page.layers.roots));
 }
@@ -35,6 +35,15 @@ it.each([
   ['columns wider than the page', '', undefined, '<w:cols w:num="2" w:equalWidth="0"><w:col w:w="9000" w:space="720"/><w:col w:w="9000"/></w:cols>'],
 ])('opens with %s', (_case, properties, margins?: string, columns?: string) => {
   expect(pagesOf(paragraph(properties) + paragraph(), margins, columns)).toMatch(/"text":"o/);
+});
+
+it.each([
+  ['a page without an area', paragraph(), '', 'w:w="0" w:h="-20"'],
+  ['an unknown text direction', paragraph(), '<w:textDirection w:val="up"/>'],
+  ['a border of negative width and space', paragraph('<w:pBdr><w:top w:val="single" w:sz="-8" w:space="-5"/></w:pBdr>')],
+  ['a cell over billions of grid columns', `<w:tbl><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2147483600"/></w:tcPr>${paragraph()}</w:tc></w:tr></w:tbl><w:p/>`],
+])('opens with %s', (_case, body, more = '', size?: string) => {
+  expect(pagesOf(body, undefined, more, size)).toMatch(/"text":"o/);
 });
 
 it('leaves columns that end at the page edge as they are', () => {
