@@ -5,19 +5,7 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
-## 0.92.0 — unreleased
-
-<!-- DRAFT. Covers main up to and including the merge of #3171 (4e51f10e4). To
-extend the section, add the PRs of `git log --first-parent 4e51f10e4..main`. The
-figures under Performance compare the npm packages of 0.91.2 with a production
-build of 6d0b365ef. The sizes under "Download size" are those of ec43836c1.
-No entry, because no release had the defect: #3127, #3166, #3139 except for its
-part on footnotes, the scrolling of number cells in #3167, the separators beside
-page references in #3169, and, once it is merged, #3172 (scrolling sheets with
-many text shapes). #3156 has only specimens, #3171 only a demo file and README
-pictures.
-Only two steps remain, for the release PR: set the date in the heading and
-remove this comment. -->
+## 0.92.0 — 2026-12-28
 
 Minor release. It adds a heading outline for Word documents, cancellation of
 `load()` with an `AbortSignal`, equations and picture reads in Node,
@@ -1329,6 +1317,10 @@ as medians in headless Chromium on Linux.
   missing, and no longer with a string (#3064).
 - **Memory of `PptxScrollViewer`:** a closed viewer releases its slides and
   their canvases. The loading animation used to keep them in memory (#3073).
+- **Comments beside the page:** in `DocxScrollViewer` and `PptxScrollViewer`,
+  comment cards on the right were cut off when page and cards fit in the viewport
+  only together. The page now moves left by the width that is missing, and it
+  can do so once when the comments arrive late. Thanks to @azarenkovg (#3175).
 - **Letter spacing in Node:** slides rendered with skia-canvas measure text
   with letter spacing as a browser does. The text used to be laid out too wide,
   so centred, right-aligned and justified text moved and lines could break
