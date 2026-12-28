@@ -12,6 +12,10 @@ the corresponding minor release.
   `<>` with a number, comparisons without a value, TRUE and FALSE, `~`,
   percentages, grouped numbers and full-width digits.
 
+- **Excel and charts: negative numbers in formats with conditions:** a format
+  such as `[<1000]0;[<1000000]0.0,"K";0.0,,"M"` showed negative numbers without
+  their minus sign. The sign now shows or is left out as in Excel.
+
 ## 0.92.0 — 2026-12-28
 
 Minor release. It adds a heading outline for Word documents, cancellation of
