@@ -7,10 +7,10 @@ the corresponding minor release.
 
 ## 0.92.1 — unreleased
 
-- **Excel: text in fraction formats:** a cell with a fraction format such as
-  `# ?/?;(# ?/?)` showed the digits alone. The minus sign or parentheses of a
-  negative number, currency signs and units now show, and the spacing of the
-  fraction follows Excel (#3183).
+- Conditional formats select the cells that Excel for Windows selects for more
+  criteria of COUNTIF, SUMIF, AVERAGEIF and the functions with several criteria:
+  `<>` with a number, comparisons without a value, TRUE and FALSE, `~`,
+  percentages, grouped numbers and full-width digits.
 
 ## 0.92.0 — 2026-12-28
 
